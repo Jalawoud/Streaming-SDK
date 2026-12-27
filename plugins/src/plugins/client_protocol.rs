@@ -456,17 +456,26 @@ fn unique<'a>(root: Node<'a, '_>, key: &str) -> Option<&'a str> {
 }
 
 impl Protocol {
-    #[cfg(any(test, feature = "test-support"))]
-    #[doc(hidden)]
-    pub fn fixture(bytes: &[u8], settings: &[Setting]) -> Self {
-        assert!(settings::supported(settings));
-        let spec = Bindings::parse(bytes, settings).unwrap();
-        Self {
+    /// Validate a single protocol bundled by the embedding application with
+    /// its default settings. For installed providers use [Self::select] so all
+    /// trusted declarations, settings, guards and claim choices are applied.
+    pub fn from_declaration(bytes: &[u8], settings: &[Setting]) -> Result<Self> {
+        if !settings::supported(settings) {
+            return Err("unsupported client settings".into());
+        }
+        let spec = Bindings::parse(bytes, settings)?;
+        Ok(Self {
             files: vec![File::new("", 1, &spec)],
             spec,
             config: settings::effective(settings, &Config::new()),
             ..Default::default()
-        }
+        })
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn fixture(bytes: &[u8], settings: &[Setting]) -> Self {
+        Self::from_declaration(bytes, settings).unwrap()
     }
 
     /// Files by the end of their ID, "" for the plain binding. "b>a" reads b

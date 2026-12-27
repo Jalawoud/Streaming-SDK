@@ -49,6 +49,7 @@ impl LaunchRequest {
 /// Observed termination of the authorized application. A failed status query
 /// returns an error instead of an exit observation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "interfaces", derive(serde::Serialize, serde::Deserialize))]
 pub enum ApplicationExit {
     Success,
     Unsuccessful,

@@ -1,0 +1,5 @@
+module CStreaming [system] {
+    header "streaming_shim.h"
+    link "streaming_abi"
+    export *
+}

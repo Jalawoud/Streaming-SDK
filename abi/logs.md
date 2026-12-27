@@ -1,0 +1,74 @@
+# Host log storage and incident collection
+
+The `logs` domain requires the `managers` feature. Only a trusted host should
+open these handles. The host selects the owner, controls the store directory
+and can access records for every provider. Give plugins a scoped logger.
+
+Open with e.g. `{"database":"/absolute/path/host.db","owner":"camera"}`.
+The store uses the SDK's corresponding `host.db.logs` directory. Pass an
+absolute `directory` instead of `database` to select a dedicated store.
+Use only an application-managed log directory. Opening it can create files,
+recover a partial record and rotate old log segments. With `{}` no store is
+opened. This supports standalone parsing and reading an existing collector.
+An optional `owner` labels records submitted through the logger.
+
+All arguments and responses are JSON. Use empty bytes for no arguments.
+Void operations return `null`. Invalid inputs fail with INVALID. I/O errors,
+failed delivery or process registration conflicts return FAILED. Unknown
+methods return UNSUPPORTED.
+
+## Store operations
+
+| Method | Input | Result |
+| --- | --- | --- |
+| `parse_log_level` | A threshold name or number, e.g. `"warning"` | Canonical level, e.g. `3` |
+| `log_directory` | Database path as a JSON string | Associated log path, without opening it |
+| `directory` | none | Configured store directory |
+| `set_minimum_level` | `[revision,level]`, e.g. `[4,"warn"]` | Update ordinary diagnostics at an equal or newer revision |
+| `status` | none | `{"is_writer":true,"healthy":true,"dropped":0}` for a healthy owner with no losses |
+| `record` | [SDK diagnostic](diagnostics.md), e.g. `{"level":"Info","message":"Capture started"}` | Validate and submit with configured owner and current timestamp |
+| `submit` | One stored log object | Submit a host-prepared record with its original timestamp |
+| `flush` | none | Wait up to five seconds for the writer to flush queued records |
+| `snapshot` | none | Array of stored logs, oldest first |
+| `visit` | none | Visit oldest first and return the count |
+| `visit_reverse` | none | Visit newest first and return the count, including the last delivered record |
+
+Stored records have `timestamp_ms`, `level` (lowercase string), `plugin` and
+`message`, with optional `reason`, `outcome`, `audit_id`, `operation` and
+`action`. Keep them log-safe. A bound owner must match `plugin` on submit.
+For example, a stored message could be
+`{"timestamp_ms":1700000000000,"level":"info","plugin":"camera","message":"Ready"}`.
+
+Levels run from trace (0) to off (6). Filtering applies at submission and
+at the writer. Operational warnings and failures carry their audit IDs and
+remain eligible when ordinary messages are muted. A successful submission
+can still be filtered or lost. Call `flush` before taking a snapshot or
+changing policy when ordering matters. Check health and dropped counts.
+
+Both visitor methods call the peer synchronously with method `logs.visit`
+and one stored record per invocation. Forward callbacks return any response,
+which the SDK ignores. Reverse callbacks return JSON `true` to continue or
+`false` to stop. A callback error stops the scan and propagates its status.
+
+## Process-wide host controls
+
+Choose one logger factory at startup. The SDK retains this choice for the
+life of the process. Registering a second factory fails.
+
+- `factory.store` routes host-created plugin loggers to the current store.
+  The process retains that store even after the endpoint closes.
+- `factory.peer` routes events to the peer's `logs.record` callback as
+  `{"owner":"camera","diagnostic":{"level":"Info","message":"Ready"}}`.
+  The callback can run on other threads. Its successful response is ignored.
+  Keep the endpoint open through plugin shutdown. Closing it releases the
+  registration after outstanding calls return. Later deliveries fail.
+- `factory.record` sends one SDK diagnostic via the host's configured
+  factory using the bound owner. The default destination is stderr.
+
+Call `diagnostics.start` on a store to start the SDK's process-wide timing
+collector and incident journal. It returns the initial snapshot. Choose
+either this collector or the raw recorder in [diagnostics](diagnostics.md).
+Both require the same SDK trace stream. The collector stays active after
+the handle closes. `diagnostics.current` returns the latest snapshot or
+`null` if no collector exists. Snapshots include the run ID, timing windows,
+active operations, incidents, worker stages, history health and drop counts.

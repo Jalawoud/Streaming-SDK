@@ -35,7 +35,7 @@ fn authorize(
 /// Publish `prepare` and `event` on the given v1.0 interface. An operator
 /// selects either or both as hook participants. A forwarded call must still
 /// originate from the Moonlight host. Cleanup runs once on normal retirement.
-pub fn publish(interface: &'static str, hooks: impl SessionHooks) -> io::Result<()> {
+pub fn publish(interface: &str, hooks: impl SessionHooks) -> io::Result<()> {
     let mut router = Router::new(interface, 1, 0);
     let state = Rc::new(RefCell::new(hooks));
     let prepare = state.clone();
@@ -74,7 +74,7 @@ pub fn publish(interface: &'static str, hooks: impl SessionHooks) -> io::Result<
 /// The operator selects this operation in the session.frame_plan.v1 hook.
 /// The host independently checks the approval at dispatch.
 pub fn publish_frame_plan(
-    interface: &'static str,
+    interface: &str,
     mut plan: impl FnMut(
         &super::StreamInfo,
         &ProviderContext,
@@ -100,7 +100,7 @@ pub fn publish_frame_plan(
 /// plugin supports. Return `decision.fulfill(Ok(None))` to abstain.
 pub fn add_plan<'a, T: serde::Serialize>(
     router: &mut Router<'a>,
-    method: crate::interfaces::Method<super::StreamInfo, Option<T>>,
+    method: crate::interfaces::MethodRef<'_, super::StreamInfo, Option<T>>,
     mut plan: impl FnMut(
         &super::StreamInfo,
         &ProviderContext,

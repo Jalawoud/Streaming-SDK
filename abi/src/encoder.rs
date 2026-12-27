@@ -1,0 +1,418 @@
+//! Encoder provider and single-session owner for the versioned streaming ABI.
+use crate::common::*;
+use host::{
+    encoder::*,
+    lifecycle::{ProviderScope, ResourceReuse},
+    logging::{FailureAction, Logger},
+    outcome::{Completion, Decision},
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub(crate) mod foreign;
+#[cfg(target_os = "linux")]
+mod isolated;
+pub(crate) mod media;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Options {
+    provider: Option<String>,
+    reuse: Option<Reuse>,
+    #[cfg(target_os = "linux")]
+    channels: Option<isolated::Channels>,
+}
+
+#[derive(Deserialize, Serialize)]
+enum Reuse {
+    Independent,
+    Shared(String),
+    AfterRelease(String),
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Route {
+    candidate: String,
+    config: EncoderConfig,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Defaults {
+    codec: Codec,
+    width: u32,
+    height: u32,
+    frame_rate: FrameRate,
+    bitrate_bps: u64,
+    input: FrameKind,
+}
+
+fn bad_reply() -> EncoderError {
+    EncoderError::new(
+        EncoderErrorKind::Failed,
+        "The encoder returned an invalid reply",
+    )
+}
+
+pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
+    let options: Options = parse(config)?;
+    #[cfg(target_os = "linux")]
+    if let Some(channels) = options.channels {
+        if options.provider.as_deref() != Some("worker")
+            || peer.is_some()
+            || options.reuse.is_some()
+        {
+            return Err(Error::invalid(
+                "Worker channels require a dedicated worker endpoint",
+            ));
+        }
+        return isolated::attach(channels);
+    }
+    let provider: Option<Box<dyn Installed>> =
+        match (options.provider.as_deref(), peer, options.reuse) {
+            (Some("callback") | None, Some(peer), reuse) => {
+                let reuse = match reuse {
+                    Some(Reuse::Shared(key)) if valid_backend_id(&key) => {
+                        ResourceReuse::Shared(key)
+                    }
+                    Some(Reuse::AfterRelease(key)) if valid_backend_id(&key) => {
+                        ResourceReuse::AfterRelease(key)
+                    }
+                    None | Some(Reuse::Independent) => ResourceReuse::Independent,
+                    _ => return Err(Error::invalid("Invalid encoder resource key")),
+                };
+                Some(Box::new(foreign::Provider { peer, reuse }))
+            }
+            #[cfg(feature = "vibeshine-encode")]
+            (Some("ffmpeg"), None, None) => {
+                Some(Box::new(vibeshine_encode::FfmpegProvider::default()))
+            }
+            #[cfg(not(feature = "vibeshine-encode"))]
+            (Some("ffmpeg"), None, None) => return Err(Error::unsupported()),
+            (None, None, None) => None,
+            _ => {
+                return Err(Error::invalid(
+                    "Select ffmpeg or supply a callback encoder peer",
+                ));
+            }
+        };
+    Ok(Box::new(Encoder {
+        provider,
+        active: None,
+        logger: Logger::stderr("streaming-abi.encoder"),
+    }))
+}
+
+trait Installed: EncoderProvider {
+    #[cfg(target_os = "linux")]
+    fn publish(self: Box<Self>) -> std::io::Result<()>;
+}
+
+impl<T: EncoderProvider> Installed for T {
+    #[cfg(target_os = "linux")]
+    fn publish(self: Box<Self>) -> std::io::Result<()> {
+        worker::publish(*self)
+    }
+}
+
+struct Encoder {
+    provider: Option<Box<dyn Installed>>,
+    active: Option<Active>,
+    logger: Logger,
+}
+
+struct Active {
+    session: Box<dyn EncoderSession>,
+    scope: ProviderScope,
+    readiness: OutputReadiness,
+    config: EncoderConfig,
+    pending: BTreeMap<u64, u64>,
+    draining: bool,
+    complete: bool,
+    failed: bool,
+}
+
+impl Drop for Active {
+    fn drop(&mut self) {
+        // Session is declared before scope so even its destructor runs
+        // while the provider still owns its reserved resources.
+        self.scope.finish_with(|| self.session.cleanup());
+    }
+}
+
+impl Active {
+    fn submit(&mut self, input: &[u8], logger: &Logger) -> Result<Vec<u8>> {
+        if self.draining {
+            return Err(Error::invalid("Encoder intake is closed"));
+        }
+        let frame = media::decode_frame(input)?;
+        let sequence = frame.sequence();
+        let timestamp = frame.timestamp_ns();
+        if frame.kind() != self.config.input
+            || frame.dimensions() != (self.config.width, self.config.height)
+        {
+            return Err(Error::invalid("Frame differs from the opened input route"));
+        }
+        if self.pending.contains_key(&sequence) {
+            return Err(Error::invalid("Duplicate in-flight sequence"));
+        }
+        if self.pending.len() >= 256 {
+            return Err(Error::invalid("Poll before submitting more frames"));
+        }
+        let mut decision = Decision::default();
+        let result = self.session.submit_reported(frame, &mut decision);
+        if let Err(reason) = decision.check_result(result.is_ok()) {
+            // An ambiguous acceptance cannot safely be retried on this instance.
+            self.failed = true;
+            let error = result
+                .err()
+                .unwrap_or_else(|| EncoderError::new(EncoderErrorKind::Failed, reason));
+            let mut warning = error.warning(
+                "encoder.submit",
+                FailureAction::FailOperation,
+                "Encoder submission violated its outcome contract",
+                "Retire this encoder before submitting more frames.",
+            );
+            warning.audit_id = warning
+                .audit_id
+                .or_else(|| decision.explanation().and_then(|w| w.audit_id));
+            let decision = Decision::explained(logger, warning);
+            return json(Completion {
+                result: EncoderResult::<bool>::Err(error),
+                decision,
+            });
+        }
+        let result = result.map(|status| match status {
+            SubmitResult::Accepted => {
+                self.pending.insert(sequence, timestamp);
+                true
+            }
+            SubmitResult::Busy(_) => false,
+        });
+        json(Completion { result, decision })
+    }
+
+    fn output(&mut self, drain: bool) -> Result<Vec<u8>> {
+        let result = if drain {
+            self.draining = true;
+            if self.complete {
+                Ok(DrainResult::Complete)
+            } else {
+                self.session.drain()
+            }
+        } else {
+            if self.draining {
+                return Err(Error::invalid("Continue draining the encoder"));
+            }
+            self.session
+                .poll()
+                .map(|unit| unit.map_or(DrainResult::Pending, DrainResult::Output))
+        };
+        let result = result.and_then(|state| {
+            match &state {
+                DrainResult::Complete if !self.pending.is_empty() => return Err(bad_reply()),
+                DrainResult::Complete => self.complete = true,
+                DrainResult::Output(unit) => {
+                    if unit.bytes.is_empty()
+                        || self.pending.get(&unit.sequence) != Some(&unit.timestamp_ns)
+                        || unit
+                            .pyrowave
+                            .is_some_and(|p| p.critical_bytes > unit.bytes.len())
+                    {
+                        return Err(bad_reply());
+                    }
+                    self.pending.remove(&unit.sequence);
+                }
+                DrainResult::Pending => {}
+            }
+            Ok(state)
+        });
+        self.failed = result.is_err();
+        media::encode_output(result)
+    }
+}
+
+impl Encoder {
+    fn provider(&self) -> Result<&dyn Installed> {
+        if self.active.is_some() {
+            return Err(Error::invalid("Clean up the encoder first"));
+        }
+        self.provider
+            .as_deref()
+            .ok_or_else(|| Error::invalid("No encoder provider selected"))
+    }
+
+    fn route(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
+        let Route { candidate, config } = parse(input)?;
+        if !valid_backend_id(&candidate) {
+            return Err(Error::invalid("Invalid encoder candidate"));
+        }
+        config.validate().map_err(Error::invalid)?;
+        let provider = self.provider()?;
+        let reuse = provider.resource_reuse(&candidate, &config);
+        if method == "resource_reuse" {
+            return json(match reuse {
+                ResourceReuse::Independent => Reuse::Independent,
+                ResourceReuse::Shared(key) => Reuse::Shared(key),
+                ResourceReuse::AfterRelease(key) => Reuse::AfterRelease(key),
+            });
+        }
+        let scope = ProviderScope::new(self.logger.clone());
+        let context = scope.context();
+        if let Err(error) = context.reserve(reuse) {
+            return json(EncoderResult::<()>::Err(error.into()));
+        }
+        if method == "probe" {
+            return json(provider.probe(&candidate, &config, &context));
+        }
+        let session = match provider.open(&candidate, &config, &context) {
+            Ok(session) => session,
+            Err(error) => return json(EncoderResult::<()>::Err(error)),
+        };
+        scope.started();
+        self.active = Some(Active {
+            session,
+            scope,
+            readiness: OutputReadiness::new(self.logger.clone()),
+            config,
+            pending: BTreeMap::new(),
+            draining: false,
+            complete: false,
+            failed: false,
+        });
+        json(EncoderResult::Ok(()))
+    }
+}
+
+impl Endpoint for Encoder {
+    fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
+        match method {
+            "valid_backend_id" => json(valid_backend_id(&parse::<String>(input)?)),
+            "valid_preference" => json(valid_preference(&parse::<String>(input)?)),
+            "config" => {
+                let d: Defaults = parse(input)?;
+                json(EncoderConfig::new(
+                    d.codec,
+                    d.width,
+                    d.height,
+                    d.frame_rate,
+                    d.bitrate_bps,
+                    d.input,
+                ))
+            }
+            "validate" => json(parse::<EncoderConfig>(input)?.validate()),
+            "rtx_hdr" => json(RtxHdrSettings::from_tuning(&parse(input)?)),
+            "write_tuning" => {
+                let (settings, mut tuning): (RtxHdrSettings, BTreeMap<String, TuningValue>) =
+                    parse(input)?;
+                settings.write_tuning(&mut tuning).map_err(Error::invalid)?;
+                json(tuning)
+            }
+            "validated_error" => json(parse::<EncoderError>(input)?.validated()),
+            "check_control_reply" => {
+                let Completion {
+                    result,
+                    mut decision,
+                }: Completion<EncoderResult<ControlResult>> = parse(input)?;
+                let result = check_control_reply(
+                    result.map_err(EncoderError::validated),
+                    &mut decision,
+                    &self.logger,
+                );
+                json(Completion { result, decision })
+            }
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            "drm_pq" => {
+                json(HdrMetadata::from_drm_pq(input.try_into().map_err(
+                    |_| Error::invalid("Expected 32 DRM metadata bytes"),
+                )?))
+            }
+            #[cfg(target_os = "linux")]
+            "worker_descriptor" => {
+                let descriptor = parse(input)?;
+                worker::validate_descriptor(&descriptor).map_err(Error::invalid)?;
+                json(worker::supports_startup_handoff(&descriptor))
+            }
+            #[cfg(target_os = "linux")]
+            "worker_validate_frame" => {
+                json(worker::Client::validate_frame(&media::decode_frame(input)?))
+            }
+            #[cfg(target_os = "linux")]
+            "worker_publish" => {
+                self.provider()?;
+                let provider = self.provider.take().ok_or_else(Error::unsupported)?;
+                provider.publish()?;
+                json(())
+            }
+            "plane_bytes" => {
+                let (&index, packet) = input
+                    .split_first()
+                    .ok_or_else(|| Error::invalid("Missing plane index"))?;
+                let EncoderFrame::Cpu(frame) = media::decode_frame(packet)? else {
+                    return Err(Error::unsupported());
+                };
+                frame
+                    .plane_bytes(index as usize)
+                    .map(<[u8]>::to_vec)
+                    .ok_or_else(|| Error::invalid("Invalid CPU plane index"))
+            }
+            "mastering_metadata" => {
+                let settings: RtxHdrSettings = parse(input)?;
+                settings.validate().map_err(Error::invalid)?;
+                json(settings.mastering_metadata())
+            }
+            "validate_frame" => {
+                let frame = media::decode_frame(input)?;
+                json((
+                    frame.kind(),
+                    frame.dimensions(),
+                    frame.sequence(),
+                    frame.timestamp_ns(),
+                    frame.color(),
+                ))
+            }
+            "enumerate" => json(self.provider()?.enumerate()),
+            "resource_reuse" | "probe" | "open" => self.route(method, input),
+            "cleanup" => {
+                drop(self.active.take());
+                json(())
+            }
+            "submit" | "poll" | "control" | "output_due" | "readiness" | "drain" => {
+                let active = self
+                    .active
+                    .as_mut()
+                    .ok_or_else(|| Error::invalid("Open an encoder first"))?;
+                if active.failed {
+                    return Err(Error::invalid("Retire the failed encoder first"));
+                }
+                match method {
+                    "submit" => active.submit(input, &self.logger),
+                    "readiness" => json(active.readiness.query(active.session.as_mut())),
+                    "output_due" => json(active.session.output_due()),
+                    "control" => {
+                        if active.draining {
+                            return Err(Error::invalid("Control after drain"));
+                        }
+                        let mut decision = Decision::default();
+                        let control = parse(input)?;
+                        if let EncoderControl::SetRtxHdr(settings) = control {
+                            settings.validate().map_err(Error::invalid)?
+                        }
+                        let result =
+                            active
+                                .session
+                                .control_reported(control, &self.logger, &mut decision);
+                        let result = check_control_reply(result, &mut decision, &self.logger);
+                        json(Completion { result, decision })
+                    }
+                    _ => active.output(method == "drain"),
+                }
+            }
+            _ => Err(Error::unsupported()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,12 @@
+[package]
+name = "streaming-sdk-embedded-example"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+streaming-sdk = {path = "../../bindings/rust", features = ["embedded"]}
+streaming-abi = {path = "../..", default-features = false}
+serde_json = "1"

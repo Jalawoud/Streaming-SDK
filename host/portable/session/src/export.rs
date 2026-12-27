@@ -338,7 +338,8 @@ impl Plugin for Hooks {
     }
 }
 
-fn stream_info(stream: &bindings::Stream) -> StreamInfo {
+/// Reconstruct the negotiated properties from a portable descriptor.
+pub fn stream_info(stream: &bindings::Stream) -> StreamInfo {
     StreamInfo {
         session_id: stream.session_id,
         generation: stream.generation,
@@ -370,7 +371,8 @@ fn stream_info(stream: &bindings::Stream) -> StreamInfo {
     }
 }
 
-fn session_phase(phase: bindings::Phase) -> Phase {
+/// Translate a portable notification into the SDK phase.
+pub fn session_phase(phase: bindings::Phase) -> Phase {
     use bindings::Phase as Wire;
     match phase {
         Wire::Preparing => Phase::Preparing,

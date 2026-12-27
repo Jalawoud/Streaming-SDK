@@ -1,12 +1,15 @@
 //! Linked launch targets, version 1. Identifiers are local registration data.
 //! A remote recommendation never supplies a route, address or executable.
+pub type Contract = ContractRef<'static>;
+
+/// A borrowed registration for callers that hold the contract only for a call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Contract {
-    pub provider: &'static str,
-    pub feature: &'static str,
-    pub client: &'static str,
+pub struct ContractRef<'a> {
+    pub provider: &'a str,
+    pub feature: &'a str,
+    pub client: &'a str,
     pub version: u16,
-    pub namespace: &'static str,
+    pub namespace: &'a str,
 }
 
 pub fn identifier(s: &str) -> bool {
@@ -16,7 +19,7 @@ pub fn identifier(s: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b".-_".contains(&b))
 }
 
-impl Contract {
+impl ContractRef<'_> {
     pub fn valid(self) -> bool {
         self.version != 0
             && [self.provider, self.feature, self.client, self.namespace]
@@ -48,7 +51,7 @@ pub struct Feature {
     pub capability: String,
 }
 impl Feature {
-    pub fn matches(&self, contract: Contract, key: &str) -> bool {
+    pub fn matches(&self, contract: ContractRef<'_>, key: &str) -> bool {
         contract.valid()
             && identifier(key)
             && self.provider == contract.provider

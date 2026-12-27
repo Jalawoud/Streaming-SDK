@@ -1,0 +1,89 @@
+"""Drive the SDK worker stdio contract in separate Python processes."""
+
+import io
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bindings/python"))
+from streaming_sdk import SDK
+
+INFO = {
+    "session_id": 1, "generation": 4, "resuming": False, "app_id": 3,
+    "width": 640, "height": 480, "fps": 60, "bitrate_bps": 1000000,
+    "codec": "H264", "bit_depth": "Eight", "chroma": "Yuv420",
+    "hdr_requested": False, "audio": True, "audio_duration_ms": 5,
+    "controller": True, "haptics_pcm": False,
+}
+
+
+def worker(method, data):
+    assert json.loads(data) == INFO
+    value = {
+        "session.prepare": {"invert_left_y": True},
+        "session.frame_plan": [[1000, 0, 0, 0], [0, 1000, 0, 0], [0, 0, 1000, 0]],
+        "session.input_plan": {"pointer_percent": 66},
+    }[method]
+    return json.dumps({
+        "result": {"Ok": value}, "decision": {"disposition": "Fulfilled"}
+    }).encode()
+
+
+def frame(operation, caller, scoped):
+    request = {"caller": caller, "operation": operation, "payload": json.dumps(INFO)}
+    if scoped:
+        request = {"id": list(os.urandom(16)), "request": request}
+    encoded = json.dumps(request).encode()
+    return struct.pack(">I", len(encoded)) + encoded
+
+
+def read(stream):
+    size, = struct.unpack(">I", stream.read(4))
+    return json.loads(stream.read(size))
+
+
+def check(scoped, mode, operation):
+    config = {"interface": "sample.session", "mode": mode}
+    if mode == "processing":
+        config["operations"] = [operation]
+    requests = b"".join(
+        frame(operation, caller, scoped) for caller in ["other", "builtin:moonlight"]
+    )
+    proc = subprocess.run(
+        [sys.executable, "-B", __file__, json.dumps(config)],
+        input=requests, capture_output=True, timeout=10,
+        env=dict(os.environ, VIBESHINE_SCOPED_CALLS=str(int(scoped))),
+    )
+    assert proc.returncode == 0, proc.stderr
+    out = io.BytesIO(proc.stdout)
+    hello, denied, success = read(out), read(out), read(out)
+    assert hello["protocol"] == "vibeshine.interfaces.v" + ("4" if scoped else "3")
+    assert hello["descriptor"]["id"] == config["interface"]
+    assert operation in hello["descriptor"]["operations"]
+    assert denied["result"] == {"Err": "ProviderFailed"}, denied
+    assert denied["decision"]["explanation"]["operation"] == "session.caller"
+    assert success["decision"]["disposition"] == "Fulfilled"
+    result = json.loads(success["result"]["Ok"])
+    if mode == "listener":
+        assert result["invert_left_y"] is True
+    elif mode == "frame":
+        assert result[0] == [1000, 0, 0, 0]
+    else:
+        assert result == {"pointer_percent": 66}
+    assert out.read() == b""
+    print(hello["protocol"], mode, "denial, recovery and shutdown passed")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        sdk = SDK(os.environ["STREAMING_ABI_LIBRARY"])
+        with sdk.open("session", {"worker": True}, worker) as session:
+            session.call("publish", sys.argv[1].encode())
+    else:
+        for scoped in (False, True):
+            check(scoped, "listener", "prepare")
+            check(scoped, "frame", "plan")
+            check(scoped, "processing", "input_plan")

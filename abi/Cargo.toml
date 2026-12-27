@@ -1,0 +1,45 @@
+[package]
+name = "streaming-abi"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[features]
+default = ["managers"]
+client = ["dep:streaming-client", "dep:streaming-plugins"]
+managers = ["dep:roxmltree", "dep:streaming-host-plugins", "dep:streaming-plugins"]
+
+[build-dependencies]
+cc = "1"
+
+[dependencies]
+roxmltree = { version = "0.21.2", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+host = { package = "vibeshine-sdk", path = "../host", features = ["worker"] }
+services = { package = "streaming-host-services", path = "../host-plugins/services" }
+getrandom = "0.4"
+reporting_sdk = { package = "vibeshine-network-reporting", path = "../host-plugins/reporting" }
+stream-compat = { path = "../runtime/streaming" }
+streaming-updates = { path = "../modules/updates" }
+tsuki-sdk = { path = "../client" }
+portable_session = { package = "vibeshine-portable-session", path = "../host/portable/session" }
+security_sdk = { package = "vibeshine-sdk-security", path = "../host/security" }
+sandbox = { package = "vibeshine-sdk-sandbox", path = "../host/sandbox", features = ["security"] }
+streaming-client = { path = "../runtime", optional = true }
+streaming-host-plugins = { path = "../host-plugins", optional = true }
+streaming-plugins = { path = "../plugins", optional = true }
+vibeshine-encode = { path = "../modules/host/encode", default-features = false, features = ["ffmpeg"], optional = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+host = { package = "vibeshine-sdk", path = "../host", features = ["lifecycle-tests"] }
+tempfile = "3"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix = { version = "1.1", features = ["net"] }

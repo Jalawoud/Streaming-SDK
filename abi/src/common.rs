@@ -1,0 +1,63 @@
+use std::sync::Arc;
+pub type Result<T> = std::result::Result<T, Error>;
+#[derive(Debug)]
+pub struct Error {
+    pub code: i32,
+    pub message: String,
+}
+impl Error {
+    pub fn invalid(msg: impl ToString) -> Self {
+        Self {
+            code: 1,
+            message: msg.to_string(),
+        }
+    }
+    pub fn failed(msg: impl ToString) -> Self {
+        Self {
+            code: 2,
+            message: msg.to_string(),
+        }
+    }
+    pub fn unsupported() -> Self {
+        Self {
+            code: 3,
+            message: "unsupported operation".into(),
+        }
+    }
+}
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl std::error::Error for Error {}
+impl From<serde_json::Error> for Error {
+    fn from(e: serde_json::Error) -> Self {
+        Self::invalid(e)
+    }
+}
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Self::failed(e)
+    }
+}
+pub fn json(value: impl serde::Serialize) -> Result<Vec<u8>> {
+    Ok(serde_json::to_vec(&value)?)
+}
+pub fn parse<'a, T: serde::Deserialize<'a>>(input: &'a [u8]) -> Result<T> {
+    Ok(serde_json::from_slice(input)?)
+}
+pub trait Endpoint {
+    fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>>;
+}
+type Invoke = dyn Fn(&str, &[u8]) -> Result<Vec<u8>> + Send + Sync;
+#[derive(Clone)]
+pub struct Peer(Arc<Invoke>);
+impl Peer {
+    pub fn new(f: impl Fn(&str, &[u8]) -> Result<Vec<u8>> + Send + Sync + 'static) -> Self {
+        Self(Arc::new(f))
+    }
+    pub fn invoke(&self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
+        (self.0)(method, input)
+    }
+}

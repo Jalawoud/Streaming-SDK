@@ -17,8 +17,11 @@ pub const MAX_EVENT: usize = 8192;
 
 /// A typed extension point shared by its owner and callers. Names are stable
 /// operation IDs. Include a version in the name for incompatible schemas.
-pub struct Hook<I, O> {
-    name: &'static str,
+pub type Hook<I, O> = HookRef<'static, I, O>;
+
+/// A hook identified by a borrowed operation name.
+pub struct HookRef<'a, I, O> {
+    name: &'a str,
     types: PhantomData<fn(I) -> O>,
 }
 
@@ -57,29 +60,29 @@ impl<T> Answer<T> {
     }
 }
 
-impl<I, O> Hook<I, O> {
+impl<'a, I, O> HookRef<'a, I, O> {
     /// Check that both the named operation and every participant are granted.
     pub fn available(&self, services: &dyn Services) -> Result<bool, InterfaceError> {
-        super::Method::<(), ()>::new(HOOKS, MAJOR, 0, self.name).available(services)
+        super::MethodRef::<(), ()>::new(HOOKS, MAJOR, 0, self.name).available(services)
     }
 
     /// Declare a participant with the same input and output types. Its
     /// interface version and operation remain under the publisher's control.
-    pub const fn method(
+    pub const fn method<'id>(
         &self,
-        interface: &'static str,
+        interface: &'id str,
         major: u16,
         min_minor: u16,
-        operation: &'static str,
-    ) -> super::Method<I, O> {
-        super::Method::new(interface, major, min_minor, operation)
+        operation: &'id str,
+    ) -> super::MethodRef<'id, I, O> {
+        super::MethodRef::new(interface, major, min_minor, operation)
     }
 
-    pub const fn name(&self) -> &'static str {
+    pub const fn name(&self) -> &'a str {
         self.name
     }
 
-    pub const fn new(name: &'static str) -> Self {
+    pub const fn new(name: &'a str) -> Self {
         Self {
             name,
             types: PhantomData,
@@ -87,7 +90,7 @@ impl<I, O> Hook<I, O> {
     }
 }
 
-impl<I: Serialize, O: DeserializeOwned> Hook<I, O> {
+impl<'a, I: Serialize, O: DeserializeOwned> HookRef<'a, I, O> {
     /// Ask every participant for its own contribution on the same input.
     /// Validate each returned value before applying effects. No automatic
     /// retry is performed after a transport failure.
@@ -133,7 +136,7 @@ impl<I: Serialize, O: DeserializeOwned> Hook<I, O> {
     }
 }
 
-impl<T: Serialize + DeserializeOwned> Hook<T, T> {
+impl<'a, T: Serialize + DeserializeOwned> HookRef<'a, T, T> {
     /// Each successful JSON contribution becomes the next participant's input.
     /// Unavailable, malformed or failed replies leave the last JSON value in
     /// place. A schema mismatch is local to the owner, which must validate
@@ -149,8 +152,11 @@ impl<T: Serialize + DeserializeOwned> Hook<T, T> {
 
 /// A bounded, session-local event log. Publishing and reading require
 /// independent grants. Each reader owns its cursor and never blocks a writer.
-pub struct Topic<T> {
-    name: &'static str,
+pub type Topic<T> = TopicRef<'static, T>;
+
+/// A topic identified by a borrowed operation name.
+pub struct TopicRef<'a, T> {
+    name: &'a str,
     types: PhantomData<fn() -> T>,
 }
 
@@ -162,12 +168,12 @@ pub struct Event<T> {
     pub payload: T,
 }
 
-impl<T> Topic<T> {
-    pub const fn name(&self) -> &'static str {
+impl<'a, T> TopicRef<'a, T> {
+    pub const fn name(&self) -> &'a str {
         self.name
     }
 
-    pub const fn new(name: &'static str) -> Self {
+    pub const fn new(name: &'a str) -> Self {
         Self {
             name,
             types: PhantomData,
@@ -175,7 +181,7 @@ impl<T> Topic<T> {
     }
 }
 
-impl<T: Serialize> Topic<T> {
+impl<'a, T: Serialize> TopicRef<'a, T> {
     pub fn publish(&self, services: &dyn Services, value: &T) -> Result<u64, InterfaceError> {
         let payload = serde_json::to_string(value).map_err(|_| InterfaceError::InvalidPayload)?;
         if payload.len() > MAX_EVENT {
@@ -209,7 +215,7 @@ pub struct Delivery<T> {
     pub missed: u64,
 }
 
-impl<T: DeserializeOwned> Topic<T> {
+impl<'a, T: DeserializeOwned> TopicRef<'a, T> {
     /// Read just the newest retained event without advancing any cursor.
     /// Use this to initialize a view, then resume with [`Cursor::after`].
     pub fn latest(&self, services: &dyn Services) -> Result<Option<Event<T>>, InterfaceError> {

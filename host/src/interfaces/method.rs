@@ -6,28 +6,26 @@ use std::marker::PhantomData;
 /// A typed operation. Put these constants in the client crate so the provider
 /// and its callers agree on the name, minimum version and both payload types.
 /// The declaration carries no authority. Each invocation needs a host grant.
-pub struct Method<I, O> {
-    pub interface: &'static str,
+pub type Method<I, O> = MethodRef<'static, I, O>;
+
+/// A method whose identifiers may be borrowed from a runtime descriptor.
+pub struct MethodRef<'a, I, O> {
+    pub interface: &'a str,
     pub major: u16,
     pub min_minor: u16,
-    pub operation: &'static str,
+    pub operation: &'a str,
     types: PhantomData<fn(I) -> O>,
 }
 
-impl<I, O> Copy for Method<I, O> {}
-impl<I, O> Clone for Method<I, O> {
+impl<'a, I, O> Copy for MethodRef<'a, I, O> {}
+impl<'a, I, O> Clone for MethodRef<'a, I, O> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<I, O> Method<I, O> {
-    pub const fn new(
-        interface: &'static str,
-        major: u16,
-        min_minor: u16,
-        operation: &'static str,
-    ) -> Self {
+impl<'a, I, O> MethodRef<'a, I, O> {
+    pub const fn new(interface: &'a str, major: u16, min_minor: u16, operation: &'a str) -> Self {
         Self {
             interface,
             major,
@@ -57,7 +55,7 @@ impl<I, O> Method<I, O> {
     }
 }
 
-impl<I: Serialize, O: DeserializeOwned> Method<I, O> {
+impl<'a, I: Serialize, O: DeserializeOwned> MethodRef<'a, I, O> {
     /// Submit during the handler. Send only the receipt to a background job.
     pub fn defer(self, services: &dyn Services, input: &I) -> Result<DeferredId, InterfaceError> {
         let payload = serde_json::to_string(input).map_err(|_| InterfaceError::InvalidPayload)?;

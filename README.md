@@ -1,5 +1,7 @@
 # Streaming SDK
 
+The [shared C API and language bindings](abi/README.md) cover host and client operations, callbacks, workers and plugin management. See the [migration status](abi/README.md#migration-status) for current limits.
+
 Build a [standalone client](runtime/README.md), a [host](host/README.md) or an extension with this repository. [Tsuki](https://github.com/Nonary/Tsuki) and [Amaterasu](https://github.com/Nonary/Amaterasu) pin a revision as their `sdk` submodule. For a plugin, start with the revision used by its target application.
 
 See [plugin dependencies and authority](plugins.md) for GitHub sources, public APIs, operation claims and release locks.

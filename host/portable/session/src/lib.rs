@@ -74,7 +74,8 @@ impl Listener {
     }
 }
 
-fn stream(info: &StreamInfo) -> bindings::Stream {
+/// Convert a negotiated session into its portable descriptor.
+pub fn stream(info: &StreamInfo) -> bindings::Stream {
     bindings::Stream {
         session_id: info.session_id,
         generation: info.generation,

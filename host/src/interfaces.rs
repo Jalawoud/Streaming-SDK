@@ -13,7 +13,7 @@ pub mod catalog;
 pub mod display;
 pub mod extensions;
 mod method;
-pub use method::Method;
+pub use method::{Method, MethodRef};
 
 pub const MAX_PAYLOAD: usize = 64 * 1024;
 

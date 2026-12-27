@@ -1,0 +1,2 @@
+-keep class com.vibeshine.streaming.Endpoint { native <methods>; }
+-keep class com.vibeshine.streaming.Endpoint$Adapter { byte[] dispatch(byte[],byte[],int[]); }

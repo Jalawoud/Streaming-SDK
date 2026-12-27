@@ -1,33 +1,37 @@
 //! Local, declarative library actions. The launcher owns pairing and rechecks
 //! both advertisements on execution, including execution of a saved default.
-use crate::launch::Contract;
+use crate::launch::ContractRef;
+
+/// Linked providers can continue using static identifiers.
+pub type Action = ActionRef<'static>;
+pub type Menu = MenuRef<'static>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Action {
+pub struct ActionRef<'a> {
     /// Stable local choice ID, scoped to the contract's client ID.
-    pub id: &'static str,
-    pub label: &'static str,
-    pub target: &'static str,
+    pub id: &'a str,
+    pub label: &'a str,
+    pub target: &'a str,
     /// A different, independently paired port on the same address only.
     pub port: Option<u16>,
     /// A locally enabled action may handle ordinary Play on this same host.
     /// A remote action always requires selection or a saved preference.
     pub primary: bool,
     /// Optional per-host default preference key and label.
-    pub preference: Option<(&'static str, &'static str)>,
+    pub preference: Option<(&'a str, &'a str)>,
     /// Require local audio and focused input. Never substitute host speakers.
     pub focused: bool,
 }
 
-pub struct Menu {
-    pub contract: Contract,
-    pub source: &'static str,
-    pub actions: Vec<Action>,
+pub struct MenuRef<'a> {
+    pub contract: ContractRef<'a>,
+    pub source: &'a str,
+    pub actions: Vec<ActionRef<'a>>,
     pub message: String,
     pub configure: bool,
 }
 
-impl Menu {
+impl MenuRef<'_> {
     pub fn valid(&self) -> bool {
         use crate::launch::identifier;
         let mut seen = std::collections::BTreeSet::new();

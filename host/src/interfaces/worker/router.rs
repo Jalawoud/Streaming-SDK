@@ -2,7 +2,7 @@
 use super::{
     Decision, Descriptor, FailureAction, InterfaceError, Invocation, Logger, Warning, encode,
 };
-use crate::interfaces::Method;
+use crate::interfaces::MethodRef;
 use crate::lifecycle::ProviderContext;
 use serde::{Serialize, de::DeserializeOwned};
 use std::io;
@@ -45,7 +45,7 @@ impl<'a> Router<'a> {
     /// A failed addition leaves the previous routing table intact.
     pub fn add<I: DeserializeOwned, O: Serialize>(
         &mut self,
-        method: Method<I, O>,
+        method: MethodRef<'_, I, O>,
         mut handler: impl FnMut(&str, I, &mut Decision) -> Result<O, InterfaceError> + 'a,
     ) -> Result<(), InterfaceError> {
         self.add_with_context(method, move |caller, input, _, decision| {
@@ -57,7 +57,7 @@ impl<'a> Router<'a> {
     /// cleanup or optional helpers on the provider thread.
     pub fn add_with_context<I: DeserializeOwned, O: Serialize>(
         &mut self,
-        method: Method<I, O>,
+        method: MethodRef<'_, I, O>,
         mut handler: impl FnMut(&str, I, &ProviderContext, &mut Decision) -> Result<O, InterfaceError>
         + 'a,
     ) -> Result<(), InterfaceError> {
@@ -178,6 +178,7 @@ pub(super) fn fail(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::interfaces::Method;
     use crate::outcome::Completion;
 
     #[test]

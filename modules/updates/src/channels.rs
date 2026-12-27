@@ -29,7 +29,8 @@ struct Coordinate {
 
 /// Install immutable package pins once, before opening providers. The path
 /// locates the private state directory. No keys are loaded from that path.
-pub fn register_channels(document: &'static str, path: PathBuf) -> Result<()> {
+/// Registration owns the parsed pins, so callers may release the document on return.
+pub fn register_channels(document: &str, path: PathBuf) -> Result<()> {
     let pins: Pins = serde_json::from_str(document)?;
     let uri = format!("https://github.com/{}", pins.repository);
     if !path.is_absolute()

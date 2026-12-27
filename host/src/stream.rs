@@ -53,6 +53,11 @@ impl std::fmt::Debug for KeyboardText {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[cfg_attr(
+    feature = "json",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
 pub enum InputEvent {
     /// USB HID keyboard/keypad usage (page 0x07).
     Key {
@@ -175,6 +180,11 @@ impl InputEvent {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "json",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
 pub enum GamepadFamily {
     Unknown,
     Xbox,
@@ -184,6 +194,11 @@ pub enum GamepadFamily {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "json",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
 pub struct GamepadCapabilities {
     pub rumble: bool,
     pub touchpad: bool,
@@ -194,6 +209,11 @@ pub struct GamepadCapabilities {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "json",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
 pub enum TouchPhase {
     Down,
     Move,
@@ -202,12 +222,22 @@ pub enum TouchPhase {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "json",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
 pub enum MotionSensor {
     Accelerometer,
     Gyroscope,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "json",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
 pub enum BatteryStatus {
     Unknown,
     Discharging,
@@ -217,6 +247,11 @@ pub enum BatteryStatus {
 
 /// Feedback from a session's virtual controller for the corresponding client slot.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "json",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
 pub struct GamepadFeedback {
     pub pad: u8,
     pub effect: GamepadEffect,
@@ -226,6 +261,11 @@ pub struct GamepadFeedback {
 pub const GAMEPAD_HAPTICS_BYTES: usize = 240 * 4;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "json",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
 pub enum GamepadEffect {
     Rumble {
         low: u16,
@@ -240,7 +280,44 @@ pub enum GamepadEffect {
         hz: u16,
     },
     Lightbar([u8; 3]),
-    HapticsPcm(Box<[u8; GAMEPAD_HAPTICS_BYTES]>),
+    HapticsPcm(#[cfg_attr(feature = "json", serde(with = "pcm"))] Box<[u8; GAMEPAD_HAPTICS_BYTES]>),
+}
+
+#[cfg(feature = "json")]
+impl serde::Serialize for KeyboardText {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+#[cfg(feature = "json")]
+impl<'de> serde::Deserialize<'de> for KeyboardText {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::new(&text).ok_or_else(|| serde::de::Error::custom("invalid keyboard packet length"))
+    }
+}
+
+#[cfg(feature = "json")]
+mod pcm {
+    use super::GAMEPAD_HAPTICS_BYTES;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(
+        samples: &[u8; GAMEPAD_HAPTICS_BYTES],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        samples.as_slice().serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Box<[u8; GAMEPAD_HAPTICS_BYTES]>, D::Error> {
+        Vec::<u8>::deserialize(deserializer)?
+            .into_boxed_slice()
+            .try_into()
+            .map_err(|_| serde::de::Error::custom("invalid haptic packet length"))
+    }
 }
 
 impl GamepadEffect {

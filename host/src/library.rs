@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 /// Whether the provider could authoritatively enumerate its installed entries.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "interfaces", derive(serde::Serialize, serde::Deserialize))]
 pub enum LibraryCoverage {
     /// The provider's library was not available.
     Absent,
@@ -15,6 +16,7 @@ pub enum LibraryCoverage {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "interfaces", derive(serde::Serialize, serde::Deserialize))]
 pub enum LibraryEntryKind {
     Game,
     Tool,
@@ -24,6 +26,7 @@ pub enum LibraryEntryKind {
 /// that returned it. An installation directory is descriptive, not authority
 /// for the host to execute or read arbitrary paths.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "interfaces", derive(serde::Serialize, serde::Deserialize))]
 pub struct LibraryEntry {
     pub id: String,
     pub name: String,
@@ -34,6 +37,7 @@ pub struct LibraryEntry {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "interfaces", derive(serde::Serialize, serde::Deserialize))]
 pub struct LibrarySnapshot {
     pub coverage: LibraryCoverage,
     /// Optional source location for authenticated administrative status.
@@ -42,6 +46,7 @@ pub struct LibrarySnapshot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "interfaces", derive(serde::Serialize, serde::Deserialize))]
 pub enum ArtworkMime {
     Png,
     Jpeg,
@@ -50,12 +55,14 @@ pub enum ArtworkMime {
 
 /// Whether the image is provider-selected or explicitly selected by the user.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "interfaces", derive(serde::Serialize, serde::Deserialize))]
 pub enum ArtworkProvenance {
     Provider,
     UserOverride,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "interfaces", derive(serde::Serialize, serde::Deserialize))]
 pub struct Artwork {
     pub bytes: Vec<u8>,
     pub mime: ArtworkMime,
@@ -63,6 +70,7 @@ pub struct Artwork {
 
 /// Optional artwork metadata, returned alongside the original payload.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "interfaces", derive(serde::Serialize, serde::Deserialize))]
 pub struct ArtworkWithProvenance {
     pub artwork: Artwork,
     pub provenance: ArtworkProvenance,

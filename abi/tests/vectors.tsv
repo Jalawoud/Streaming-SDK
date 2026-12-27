@@ -1,0 +1,28 @@
+bridge	{}	echo	true	true
+application	{}	identifier	"stream.test"	true
+application	{}	identifier	"../"	false
+capture	{}	input.slot	{"GamepadArrival":{"pad":3}}	3
+capture	{}	input.adjust	{"Key":{"usage":4,"pressed":true}}	{"Key":{"usage":4,"pressed":true}}
+diagnostics	{}	outcome.fulfilled	null	{"disposition":"Fulfilled"}
+encoder	{}	valid_backend_id	"libx264"	true
+encoder	{}	valid_preference	"foo/bar"	true
+interfaces	{}	descriptor.validate	{"id":"acme.math","major":1,"minor":2,"operations":["inc"]}	{"id":"acme.math","major":1,"minor":2,"operations":["inc"]}
+network	{}	audit	null	[]
+protocol	{}	source.parameters	[{"get":"/art/{id}"},{"get":"/art/10"}]	{"id":"10"}
+reporting	{}	reason.get	"HDR_UNAVAILABLE"	{"reason":"HDR_UNAVAILABLE","classification":"warning","summary":"HDR is unavailable"}
+security	{"rules":[]}	audit	null	{"dropped":0,"entries":[]}
+session	{}	merge	[{"rumble_percent":101},{"rumble_percent":0}]	{"plan":{"haptics_percent":null,"invert_left_y":null,"invert_right_y":null,"prefer_encoder":null,"rumble_percent":0,"stick_deadzone":null},"rejected":[[0,"The rumble amplitude exceeds 100 percent"]]}
+transport	{}	controller.slot	1	1
+transport	{}	controller.slot	99	null
+viewer	{}	timing.contract	null	"presentation-timing/1"
+state	{}	files.write	{"area":"temporary","name":"v","data":[1,255]}	null
+admission	{}	driver.linux_module	"linux.module.example"	"example"
+broker	{}	audit	null	[]
+desktop	{}	stopped	null	false
+extensions	{}	is_empty	null	true
+negotiation	{}	mode_rate	60	"60"
+packages	{}	permissions.list	null	[]
+registry	{}	audit	null	[]
+repository	{}	manifest.valid_id	"example.filter"	true
+updates	{}	inventory	null	[]
+logs	{}	parse_log_level	"warning"	3
