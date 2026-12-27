@@ -170,6 +170,39 @@ have the SDK's 64 KiB UTF-8 limit.
   error (e.g. Busy), without an outer result or worker-error conversion.
   Descriptor, operation, size and authorization checks still run first.
 
+### Domain failures inside a raw reply
+
+For `provider.call_raw` and the `return` action of `layer.before_raw` or
+`layer.after_raw`, a completion may include a boolean `observed_success`.
+Omit it when `Ok` means success and `Err` means failure. Set it to false
+when a valid reply reports a refused operation. For example, a release
+method may return the serialized boolean `false` for an unknown handle.
+
+```json
+{
+  "result": {"Ok": "false"},
+  "observed_success": false,
+  "decision": {
+    "disposition": {"Changed": "FailOperation"},
+    "explanation": {
+      "operation": "display.release", "action": "FailOperation",
+      "warning": "Could not release the display", "reason": "Unknown handle",
+      "outcome": "The display was left unchanged."
+    }
+  }
+}
+```
+
+Failure requires a valid `FailOperation` explanation. An `Err` result cannot
+report success. The observation stays local to the callback. Worker frames
+carry the original result and decision. On `worker.exchange_raw` the host
+checks the decision and requires a failure explanation for any `Err`.
+The typed recipient must decode an `Ok` reply and check the decision against
+its actual effect, for example with [outcome.check](diagnostics.md).
+Typed callbacks keep the ordinary `Ok` and `Err` rules.
+
+### Callback services
+
 Within `provider.call`, `provider.call_raw`, `observer.observe`, `layer.handle`,
 and the layer before and after callbacks (including raw), use the same scoped
 `worker.cancelled`, `worker.log`, `worker.reserve`, `worker.defer_cleanup`,

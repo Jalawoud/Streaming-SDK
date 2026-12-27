@@ -58,16 +58,26 @@ def check():
     # The public wrapper must also compile outside the SDK tree. Its embedded
     # mode resolves the very same externs in the final application's link.
     check_wrapper(manifest(SRC / "rust"))
+    workers = ROOT.parent / "host/examples/plugin-interfaces"
     for path in (ROOT / "examples/rust-embedded", ROOT.parent / "host/examples/standalone",
                  ROOT.parent / "examples/host-plugins", ROOT.parent / "examples/client",
-                 ROOT.parent / "plugins/companion"):
+                 ROOT.parent / "plugins/companion", workers / "display-client",
+                 workers / "consumer", workers / "provider"):
         package = manifest(path)
+        library = path == workers / "display-client"
+        allowed = {"streaming-sdk", "serde", "serde_json"}
+        if not library:
+            allowed.add("streaming-abi")
+        if path in (workers / "consumer", workers / "provider"):
+            allowed.add("example-display-client")
         for name, dep in runtime_dependencies(package):
-            if (name not in {"streaming-sdk", "streaming-abi", "serde", "serde_json"}
-                    or dep.get("package", name) != name):
+            if name not in allowed or dep.get("package", name) != name:
                 raise ValueError(f"{path} uses backend dependency {name}")
         deps = package["dependencies"]
-        if "embedded" not in deps["streaming-sdk"]["features"] or "streaming-abi" not in deps:
+        if "streaming-sdk" not in deps:
+            raise ValueError(f"{path} must use the Rust binding")
+        if not library and ("embedded" not in deps["streaming-sdk"].get("features", [])
+                            or "streaming-abi" not in deps):
             raise ValueError(f"{path} must link the embedded C provider")
         for folder in ("src", "examples", "android"):
             for source in (path / folder).rglob("*.rs"):

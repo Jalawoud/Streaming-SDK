@@ -132,6 +132,17 @@ impl Transport {
         result
     }
 }
+
+// Raw payloads can carry a domain-level failure as ordinary data. Match
+// worker::validate_reply here. The typed caller must check its own effect.
+fn validate(reply: &worker::Reply, raw: bool) -> std::result::Result<(), &'static str> {
+    if raw && reply.result.is_ok() {
+        reply.decision.validate()
+    } else {
+        reply.decision.check_result(reply.result.is_ok())
+    }
+}
+
 impl Endpoint for Transport {
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         match method {
@@ -189,10 +200,7 @@ impl Endpoint for Transport {
                 let reply: Reply<worker::Reply> = callback(&peer, "worker.forward", &args)
                     .map_err(|_| InterfaceError::Unavailable)?;
                 let reply = reply?;
-                reply
-                    .decision
-                    .check_result(reply.result.is_ok())
-                    .map_err(|_| InterfaceError::ProviderFailed)?;
+                validate(&reply, raw).map_err(|_| InterfaceError::ProviderFailed)?;
                 if let Ok(value) = &reply.result {
                     if value.len() > host::interfaces::MAX_PAYLOAD {
                         return Err(InterfaceError::LimitExceeded);
@@ -208,9 +216,7 @@ impl Endpoint for Transport {
             Ok(worker::exchange_scoped(&mut self.pipe, request, id)?)
         };
         if let Ok(r) = &reply {
-            r.decision
-                .check_result(r.result.is_ok())
-                .map_err(Error::failed)?;
+            validate(r, raw).map_err(Error::failed)?;
             if !raw && let Ok(value) = &r.result {
                 serde_json::from_str::<Value>(value)
                     .map_err(|_| Error::failed("invalid worker result"))?;

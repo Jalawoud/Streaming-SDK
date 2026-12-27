@@ -466,20 +466,36 @@ Run `cargo test --offline --locked` in this repository to check the base SDK. Th
 
 ## Publish functions other plugins can call
 
-A plugin author ships two artifacts. The **provider executable** implements a versioned interface. The **client crate** defines the Rust methods, request types and return types that other developers import. Publish the interface ID, supported versions, operations and client crate location in the plugin documentation. Cargo builds the consumer using the client crate alone. At runtime the host resolves its approved provider.
+The [display client crate](examples/plugin-interfaces/display-client/src/lib.rs)
+publishes typed Rust methods for creating, resizing and releasing a display.
+The [consumer](examples/plugin-interfaces/consumer/src/main.rs) builds without
+the [provider executable](examples/plugin-interfaces/provider/src/main.rs).
+Both executables use `streaming_sdk::interfaces` and embed the base C ABI.
+The host selects the approved provider at runtime. This example keeps display
+handles in memory and needs no display driver.
 
-The [example client crate](examples/plugin-interfaces/display-client/src/lib.rs) defines `DisplayClient::create`, `resize` and `release`. The [consumer](examples/plugin-interfaces/consumer/src/main.rs) imports those methods through a Cargo dependency. The [provider](examples/plugin-interfaces/provider/src/main.rs) implements them using in-memory display handles. You can build just the consumer from this SDK checkout:
+From the SDK checkout's `host` directory, build either executable independently.
 
 ```sh
 cargo build --locked -p example-display-consumer
+cargo build --locked -p example-display-provider
 ```
 
-To expose your own API:
-
-1. Choose a stable interface ID such as `example.virtual-display`. In your client crate, enable the SDK's `interfaces` feature. Define ordinary public Rust methods around `interfaces::call` with your own serializable input and reply types. Set the provider descriptor’s `client_crate` field to the package name for runtime discovery. Each call specifies an interface ID, exact major version, minimum minor version and operation name.
-2. In your provider executable, enable `worker`. Call `interfaces::worker::publish` with the descriptor and handler. Decode the request using `Invocation::decode` and return a typed reply with `worker::encode`. Use the host-supplied `Invocation::caller` to check ownership of provider-created resources. A handler error becomes `ProviderFailed`. Encode domain-specific outcomes in your reply type when callers need to distinguish them.
-3. Consumers enable `worker`, add your client crate to Cargo, and pass `&Worker::stdio()` to your client constructor. `Services::resolve` reports the client crate name, installed minor version and operations visible to this caller. The host checks each call independently, including calls made without discovery.
-4. Add new operations under a new minor version and set the new method's minimum accordingly. Use a new major version for breaking changes. Installed providers, operator grants and Cargo dependencies have independent lifetimes.
+1. In the client crate, use the Rust binding's default `json` feature. Wrap
+   `interfaces::call` or `call_reported` around your serializable types. Specify
+   the interface ID, exact major, minimum minor and operation on every call.
+2. In the provider, call `interfaces::publish` with a descriptor and handler.
+   Set `client_crate` for discovery. Check the host-supplied `Invocation::caller`
+   before using a handle. Decode the request with `Invocation::decode` and
+   encode your reply with `interfaces::encode`. Supply a decision in the
+   `ProviderReply`. If a returned value reports a domain failure, set
+   `observed_success` to `Some(false)` and explain it in the decision.
+3. In the consumer, use `Worker::run` and pass the callback's worker to your
+   client constructor. `Worker::resolve` lists the caller's visible operations.
+   The host checks each call independently. Check the completion result before
+   choosing the process exit status.
+4. Introduce new methods under a new minor version and set their minimum
+   accordingly. Reserve new major versions for breaking changes.
 
 The host can return `Denied`, `MissingProvider`, `IncompatibleVersion` or `UnknownOperation` before dispatch. A concurrent call to an occupied provider can return `Busy`. An interrupted call can return `Unavailable` after a side effect has happened. Retry a modifying operation only when the plugin's own protocol makes that safe.
 
@@ -487,12 +503,31 @@ Typed client crates can use `interfaces::call_reported` when their consumers
 need the provider's disposition, cause, or audit ID. A reported call returns
 the decoded provider result with its decision. Incompatible payloads, dispatch
 failures, and missing host support return a local interface error. A worker can
-check `Worker::supports_reported_invocation` before selecting this route. The
-existing `call` and `invoke` methods continue to return the ordinary result.
-Check support before choosing the call method so a transport error does not
-cause a second invocation.
+check `Worker::supports_reported_invocation` before choosing the method.
+Never retry a modifying operation solely because the transport failed.
+Use `Decision::check_result` with the actual effect before accepting a
+reported result. A valid decision retains its explanation and audit ID.
 
-A one-shot consumer uses `Worker::stdio()` for interface calls and its private state store. A provider or layer reserves stdio for serving. On Linux and Windows, when explicitly granted outbound calls or ordinary state, use `state::worker::private()?` inside that worker. This second channel shares an exchange lock with worker settings. Each call carries up to 64 KiB of serialized application data in each direction. The host activates outbound routes after assembling the complete graph. Call dependencies from handlers after startup.
+To exercise the two binaries on Linux with a trusted test broker, run these
+commands in `host` after building both. The [fixture](../abi/tests/worker_examples/check.py)
+checks legacy and reported calls, grants, ownership and recovery using local
+pipes. It runs only trusted examples and supplies no sandbox.
+
+```sh
+cargo build --manifest-path ../abi/Cargo.toml --locked --no-default-features
+python3 -B ../abi/tests/worker_examples/check.py --library ../abi/target/debug/libstreaming_abi.so \
+  --provider target/debug/example-display-provider --consumer target/debug/example-display-consumer
+```
+
+### Access other services from a provider
+
+A provider or layer reserves stdio for serving. Open a separate
+[private interface endpoint](../abi/interfaces.md) for granted outbound calls
+on Linux or Windows. In the Rust implementation crate this corresponds to
+`state::worker::private()?`. The channel shares an exchange lock with worker
+settings. Each call carries up to 64 KiB of serialized application data in
+each direction. Call dependencies from handlers after the host has assembled
+and activated the graph.
 
 Hosts can opt into [scoped calls](security/README.md#carry-the-caller-through-nested-operations). On these connections the SDK automatically correlates private service calls made on the handler thread. A `ProviderContext::spawn_helper` queue carries the submitting call ID on each job. For other threads, capture `interfaces::worker::CallId::current()` inside the handler and wrap the helper's synchronous call in `id.run(|| ...)`. Join it before returning. A detached helper, expired call or missing ID cannot exercise the handler's service grants. The handler continues to receive the immediate caller for its own object ownership checks.
 

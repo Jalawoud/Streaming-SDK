@@ -2,6 +2,8 @@
 import json
 from struct import pack
 
+from worker_stdio_cases import raw_refusal
+
 
 def _text(value):
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
@@ -80,6 +82,16 @@ def run(Scenario):
     _send(s, response["Ok"]["result"])
     _receive(s, "Relay")
     s.call("worker.exchange_raw", raw, response)
+    s.run(subset=True)
+
+    # A negative domain result is valid raw data. The same channel remains
+    # available for the next operation and preserves both dispositions.
+    s = _connect(Scenario, descriptor)
+    for value, response in (("missing", raw_refusal()), ("found", _ok("true"))):
+        s.peer("worker.authorize", dict(route, input=value, raw=True), caller)
+        _send(s, dict(caller, operation="lookup", payload=value))
+        _receive(s, response)
+        s.call("worker.exchange_raw", dict(operation="lookup", input=value), {"Ok": response})
     s.run(subset=True)
 
     s = _connect(Scenario, descriptor)

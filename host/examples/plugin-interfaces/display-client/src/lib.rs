@@ -1,8 +1,8 @@
 //! Typed contract shared by the example plugins. This crate links into the
 //! consumer without the provider executable or any native display driver.
 use serde::{Deserialize, Serialize};
-use vibeshine_sdk::interfaces::{
-    InterfaceError, ReportedCall, Requirement, Services, call, call_reported,
+use streaming_sdk::interfaces::{
+    InterfaceError, ReportedCall, Requirement, Worker, call, call_reported,
 };
 
 pub const ID: &str = "example.virtual-display";
@@ -18,10 +18,10 @@ pub struct DisplayMode {
 #[derive(Debug, Copy, Clone, Serialize, Deserialize)]
 pub struct DisplayHandle(pub u64);
 
-pub struct DisplayClient<'a>(&'a dyn Services);
+pub struct DisplayClient<'a>(&'a Worker);
 
 impl<'a> DisplayClient<'a> {
-    pub fn connect(services: &'a dyn Services) -> Result<Self, InterfaceError> {
+    pub fn connect(services: &'a Worker) -> Result<Self, InterfaceError> {
         services.resolve(&Requirement::new(ID, MAJOR, 0))?;
         Ok(Self(services))
     }

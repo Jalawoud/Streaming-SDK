@@ -49,6 +49,12 @@ jobs:
           cargo test --locked --all-features
           cargo build --locked --all-features
           cargo test --locked --manifest-path examples/rust-embedded/Cargo.toml
+      - name: Exercise embedded Rust workers from a Python host using the C API
+        run: |
+          cargo build --locked --manifest-path ../host/Cargo.toml --target-dir target \
+            -p example-display-provider -p example-display-consumer
+          python3 -B tests/worker_examples/check.py --library target/debug/libstreaming_abi.so \
+            --provider target/debug/example-display-provider --consumer target/debug/example-display-consumer
       - name: Compare public Rust declarations with the linked C contracts
         run: |
           rustup toolchain install nightly-2026-08-20 --profile minimal

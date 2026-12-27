@@ -9,6 +9,46 @@ pub(super) fn payload(value: Value) -> Result<String> {
         _ => Err(Error::invalid("expected UTF-8 payload string")),
     }
 }
+
+/// Only a domain-aware callback knows whether a successfully encoded reply
+/// reports a refusal. The observation is local and never changes worker frames.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Callback {
+    result: Reply<Value>,
+    decision: Decision,
+    #[serde(default, deserialize_with = "observation")]
+    pub(super) observed_success: Option<bool>,
+}
+
+// An omitted observation keeps the existing contract. Explicit null is invalid.
+fn observation<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<Option<bool>, D::Error> {
+    bool::deserialize(input).map(Some)
+}
+
+impl Callback {
+    pub(super) fn report(self) -> Report {
+        Report {
+            result: self.result,
+            decision: self.decision,
+        }
+    }
+
+    pub(super) fn finish(self, logger: &Logger, decision: &mut Decision) -> Reply<String> {
+        let reply = match self.result {
+            Ok(value) => payload(value).map(Ok),
+            Err(error) => Ok(Err(error)),
+        };
+        let report = reply.map(|result| Completion {
+            result,
+            decision: self.decision,
+        });
+        settle_observed(logger, decision, report, self.observed_success)
+    }
+}
+
 pub(super) fn serve(d: Descriptor, peer: &Peer, lifecycle: bool) -> std::io::Result<()> {
     let operations = d.operations.clone();
     worker::publish_with_context(d, move |context| {
@@ -29,26 +69,22 @@ pub(super) fn invoke(
     request: worker::Invocation,
     decision: &mut Decision,
 ) -> Reply<String> {
-    let report = (|| -> Result<Report> {
+    let report = (|| -> Result<Callback> {
         if !operations.contains(&request.operation) || request.payload.len() > MAX_PAYLOAD {
             return Err(Error::invalid("invalid raw operation"));
         }
         let args = object!({"caller":request.caller,"operation":request.operation,"input":request.payload});
-        let report: Report = parse(&crate::state::context::run_named(
+        parse(&crate::state::context::run_named(
             peer,
             "provider.call_raw",
             &json(args)?,
             context,
-        )?)?;
-        if let Ok(value) = &report.result {
-            payload(value.clone())?;
-        }
-        Ok(report)
+        )?)
     })();
-    settle(context.logger(), decision, report)?
-        .as_str()
-        .map(str::to_owned)
-        .ok_or(InterfaceError::InvalidPayload)
+    match report {
+        Ok(callback) => callback.finish(context.logger(), decision),
+        Err(error) => settle_observed(context.logger(), decision, Err(error), None),
+    }
 }
 
 #[cfg(test)]
@@ -57,6 +93,131 @@ mod tests {
     use host::lifecycle::ProviderScope;
     use std::io::{Cursor, Read};
     use std::sync::{Arc, Mutex};
+
+    // The shared scenarios run through the actual callback, including a
+    // diagnostic sink which has already gone away.
+    #[test]
+    fn raw_domain_failure_keeps_its_reply_and_explanation() {
+        use host::outcome::contract::{self, Effect, Scenario::*};
+        let scope = ProviderScope::new(Logger::new(|_| Err(std::io::ErrorKind::BrokenPipe.into())));
+        contract::verify(|scenario| {
+            let peer = Peer::new(move |_, _| {
+                let warning = |action| {
+                    Decision::with_explanation(
+                        Warning::new(
+                            "Operation changed",
+                            "Item unavailable",
+                            "No item was released",
+                        )
+                        .for_operation("item.release", action)
+                        .with_audit_id(91),
+                    )
+                };
+                let (value, decision) = match scenario {
+                    Failed => ("false", warning(FailureAction::FailOperation)),
+                    Idle => ("", Decision::fulfilled()),
+                    Unanswered => ("true", Decision::default()),
+                    ExplainedFallback => ("fallback", warning(FailureAction::UseFallback)),
+                    UnexplainedFallback => ("fallback", Decision::default()),
+                    ContradictoryDisposition => ("true", warning(FailureAction::FailOperation)),
+                    Fulfilled | Recovery => ("true", Decision::fulfilled()),
+                };
+                json(
+                    object!({"result":{"Ok":value},"decision":decision,"observed_success":value != "false"}),
+                )
+            });
+            let mut decision = Decision::default();
+            let result = invoke(
+                &peer,
+                &scope.context(),
+                &["release".into()],
+                worker::Invocation {
+                    caller: "app".into(),
+                    operation: "release".into(),
+                    payload: "7".into(),
+                },
+                &mut decision,
+            );
+            let rejected = decision
+                .explanation()
+                .is_some_and(|w| w.operation == "interface.callback");
+            let effect = match result.as_deref() {
+                Ok("true") => Effect::Delivered,
+                Ok("") => Effect::Idle,
+                Ok("fallback") => Effect::Fallback,
+                Ok("false") => {
+                    decision.check_result(false).unwrap();
+                    assert_eq!(decision.explanation().unwrap().audit_id, Some(91));
+                    Effect::Failed
+                }
+                Err(InterfaceError::ProviderFailed) => Effect::Failed,
+                _ => panic!("unexpected raw result"),
+            };
+            (effect, rejected)
+        });
+    }
+
+    #[test]
+    fn raw_layers_require_consistent_explicit_domain_outcomes() {
+        let failure = Decision::with_explanation(
+            Warning::new(
+                "Release failed",
+                "Unknown handle",
+                "No display was released",
+            )
+            .for_operation("display.release", FailureAction::FailOperation),
+        );
+        let reply = object!({"observed_success":false, "result":{"Ok":"status=denied"}, "decision":failure});
+        let run = |reply: Value, raw: bool, after: bool| {
+            let peer = Peer::new(move |method, _| {
+                if after && method == "layer.before_raw" {
+                    return json("original");
+                }
+                json(object!({"return":reply}))
+            });
+            let mut decision = Decision::default();
+            let result = layer(
+                &ProviderScope::new(Logger::new(|_| Ok(()))).context(),
+                &peer,
+                (&["release".into()], raw),
+                worker::Invocation {
+                    caller: "app".into(),
+                    operation: "release".into(),
+                    payload: "7".into(),
+                },
+                |_| {
+                    assert!(after);
+                    Ok("unchanged".into())
+                },
+                &mut decision,
+            );
+            (result, decision)
+        };
+        for after in [false, true] {
+            let (result, decision) = run(reply.clone(), true, after);
+            assert_eq!(result.unwrap(), "status=denied");
+            assert_eq!(decision, failure);
+        }
+        assert_eq!(
+            run(reply.clone(), false, false).0,
+            Err(InterfaceError::ProviderFailed)
+        );
+        for invalid in [
+            object!({"result":{"Ok":"false"},"decision":failure}),
+            object!({"result":{"Ok":"false"},"decision":failure,"observed_success":true}),
+            object!({"result":{"Ok":"false"},"decision":{"disposition":"Fulfilled"},"observed_success":false}),
+            object!({"result":{"Ok":"false"},"decision":{"disposition":{"Changed":"FailOperation"}},"observed_success":false}),
+            object!({"result":{"Err":"Denied"},"decision":{"disposition":"Fulfilled"},"observed_success":true}),
+            object!({"result":{"Ok":"true"},"decision":{"disposition":"Fulfilled"},"observed_success":null}),
+        ] {
+            let (result, decision) = run(invalid, true, false);
+            assert_eq!(result, Err(InterfaceError::ProviderFailed));
+            assert_eq!(
+                decision.explanation().unwrap().operation,
+                "interface.callback"
+            );
+        }
+    }
 
     #[test]
     fn raw_provider_preserves_text_and_scopes_services() {

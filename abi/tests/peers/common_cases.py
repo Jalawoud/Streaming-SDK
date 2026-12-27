@@ -93,6 +93,9 @@ def portable(Scenario):
     s.call("prepare", request, dict(done, value=dict(
         plan, prefer_encoder=None, haptics_percent=None, stick_deadzone=None,
         invert_left_y=None, invert_right_y=None)))
+    event = dict(request, phase=3)
+    s.peer("portable.event", event, done)
+    s.call("event", event, done)
     s.peer("portable.close", reply=done)
     s.call("close", result=done)
     s.run(subset=True)

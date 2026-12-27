@@ -8,6 +8,8 @@ mod callback;
 /// Domain, method, prefix and capability names generated from the SDK contracts.
 pub mod catalog;
 #[cfg(feature = "json")]
+pub mod interfaces;
+#[cfg(feature = "json")]
 pub mod logs;
 #[cfg(feature = "json")]
 pub mod reporting;

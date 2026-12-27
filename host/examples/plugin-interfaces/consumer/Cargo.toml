@@ -6,4 +6,5 @@ publish = false
 
 [dependencies]
 example-display-client = { path = "../display-client" }
-vibeshine-sdk = { path = "../../..", features = ["worker"] }
+streaming-abi = { path = "../../../../abi", default-features = false }
+streaming-sdk = { path = "../../../../abi/bindings/rust", features = ["embedded"] }

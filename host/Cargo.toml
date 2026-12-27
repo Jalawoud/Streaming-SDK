@@ -11,6 +11,13 @@ exclude = ["portable"]
 default-members = ["."]
 resolver = "3"
 
+# Keep the embedded example executables within the signed worker package limit.
+[profile.dev.package.example-display-consumer]
+strip = "debuginfo"
+
+[profile.dev.package.example-display-provider]
+strip = "debuginfo"
+
 [lints.rust]
 unsafe_code = "deny"
 

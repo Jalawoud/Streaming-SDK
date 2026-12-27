@@ -312,8 +312,21 @@ fn callback<T: serde::de::DeserializeOwned>(peer: &Peer, method: &str, arg: &Val
 
 // Never turn a missing outcome into success or permit an invalid callback to log foreign text.
 fn settle(logger: &Logger, decision: &mut Decision, report: Result<Report>) -> Reply<Value> {
+    settle_observed(logger, decision, report, None)
+}
+
+fn settle_observed<T>(
+    logger: &Logger,
+    decision: &mut Decision,
+    report: Result<Completion<Reply<T>>>,
+    observed_success: Option<bool>,
+) -> Reply<T> {
     if let Ok(report) = report
-        && report.decision.check_result(report.result.is_ok()).is_ok()
+        && (report.result.is_ok() || observed_success != Some(true))
+        && report
+            .decision
+            .check_result(observed_success.unwrap_or(report.result.is_ok()))
+            .is_ok()
     {
         if let Some(warning) = report.decision.explanation() {
             let _ = logger.record_warning(warning.clone());
@@ -335,8 +348,8 @@ fn settle(logger: &Logger, decision: &mut Decision, report: Result<Report>) -> R
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Action {
-    Return(Report),
+enum Action<R = Report> {
+    Return(R),
     Original,
     Forward(Value),
     Relay,
@@ -365,7 +378,7 @@ fn layer(
     decision: &mut Decision,
 ) -> Reply<String> {
     let logger = context.logger();
-    let run = || -> Result<Action> {
+    let run = || -> Result<Action<raw::Callback>> {
         if !operations.contains(&request.operation)
             || request.payload.len() > host::interfaces::MAX_PAYLOAD
         {
@@ -398,8 +411,14 @@ fn layer(
             worker::encode(&v).map_err(Error::invalid)
         }
     };
-    let encode = |decision: &mut Decision, r: Report| {
-        let value = settle(logger, decision, Ok(r))?;
+    let encode = |decision: &mut Decision, r: raw::Callback| {
+        if raw {
+            return r.finish(logger, decision);
+        }
+        if r.observed_success.is_some() {
+            return fail(decision);
+        }
+        let value = settle(logger, decision, Ok(r.report()))?;
         pack(value).or_else(|_| fail(decision))
     };
     let payload = match run() {

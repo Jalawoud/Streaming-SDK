@@ -1,14 +1,15 @@
 //! In-memory example provider. One sandbox serves exactly one host session.
+extern crate streaming_abi as _;
+
 use example_display_client::{DisplayHandle, DisplayMode, ID, MAJOR};
 use std::collections::BTreeMap;
-use vibeshine_sdk::interfaces::{
-    Descriptor, InterfaceError,
-    worker::{Invocation, encode, publish},
+use streaming_sdk::Result;
+use streaming_sdk::interfaces::{
+    Decision, Descriptor, FailureAction, InterfaceError, Invocation, ProviderReply, Warning,
+    encode, publish,
 };
-use vibeshine_sdk::logging::{FailureAction, Logger, Warning, worker};
-use vibeshine_sdk::outcome::{Decision, Disposition};
 
-fn main() -> std::io::Result<()> {
+fn main() -> Result<()> {
     let interface = Descriptor {
         id: ID.into(),
         major: MAJOR,
@@ -16,26 +17,23 @@ fn main() -> std::io::Result<()> {
         client_crate: Some("example-display-client".into()),
         operations: ["create", "resize", "release"].map(String::from).into(),
     };
-    let logger = worker::logger();
-    publish(interface, display_handler(&logger)).inspect_err(|e| {
-        let reason = format!("The provider channel failed ({})", e.kind());
-        let _ = logger.record_warning(
-            Warning::new(
-                "Could not serve the virtual display interface",
-                &reason,
-                "This provider will no longer handle display requests.",
-            )
-            .for_operation("display.serve", FailureAction::FailOperation),
-        );
+    publish(interface, display_handler()).inspect_err(|error| {
+        let _ = Warning {
+            operation: "display.serve",
+            warning: "Could not serve the virtual display interface",
+            reason: &format!("The provider channel failed (SDK status {})", error.code),
+            outcome: "This provider will no longer handle display requests.",
+            action: FailureAction::FailOperation,
+            audit_id: None,
+        }
+        .record();
     })
 }
 
-fn display_handler(
-    logger: &Logger,
-) -> impl FnMut(Invocation, &mut Decision) -> Result<String, InterfaceError> + '_ {
+fn display_handler() -> impl FnMut(Invocation) -> Result<ProviderReply> {
     let mut displays = BTreeMap::<u64, (String, DisplayMode)>::new();
     let mut next_id = 0u64;
-    move |request, decision| {
+    move |request| {
         let (operation, warning, outcome) = match request.operation.as_str() {
             "create" => (
                 "display.create",
@@ -58,73 +56,103 @@ fn display_handler(
                 "The display configuration will stay the same.",
             ),
         };
-        let mut failure = |reason: &str| {
-            *decision = Decision::explained(
-                logger,
-                Warning::new(warning, reason, outcome)
-                    .for_operation(operation, FailureAction::FailOperation),
-            );
+        let failure = |reason: &str, result: streaming_sdk::interfaces::Reply<String>| {
+            let decision = Warning {
+                operation,
+                warning,
+                reason,
+                outcome,
+                action: FailureAction::FailOperation,
+                audit_id: None,
+            }
+            .decision()?;
+            Ok(ProviderReply {
+                observed_success: result.is_ok().then_some(false),
+                result,
+                decision,
+            })
         };
-        let invalid_payload =
-            |_: &InterfaceError| failure("request payload does not match the operation's contract");
-        let payload = match request.operation.as_str() {
+        let invalid_payload = || {
+            failure(
+                "request payload does not match the operation's contract",
+                Err(InterfaceError::InvalidPayload),
+            )
+        };
+        let not_owned = || {
+            failure(
+                "caller has no active display with that handle",
+                encode(&false),
+            )
+        };
+        let invalid_mode = "display width and height must both be positive";
+        let result = match request.operation.as_str() {
             "create" => {
-                let mode: DisplayMode = request.decode().inspect_err(invalid_payload)?;
+                let Ok(mode) = request.decode::<DisplayMode>() else {
+                    return invalid_payload();
+                };
                 if mode.width == 0 || mode.height == 0 {
-                    failure("display width and height must both be positive");
-                    return Err(InterfaceError::ProviderFailed);
+                    return failure(invalid_mode, Err(InterfaceError::ProviderFailed));
                 }
                 if displays.len() >= 64 {
-                    failure("session already has 64 active displays");
-                    return Err(InterfaceError::ProviderFailed);
+                    return failure(
+                        "session already has 64 active displays",
+                        Err(InterfaceError::ProviderFailed),
+                    );
                 }
-                next_id = next_id.checked_add(1).ok_or_else(|| {
-                    failure("session has exhausted its display handle IDs");
-                    InterfaceError::ProviderFailed
-                })?;
-                displays.insert(next_id, (request.caller, mode));
-                encode(&DisplayHandle(next_id))
+                let Some(id) = next_id.checked_add(1) else {
+                    return failure(
+                        "session has exhausted its display handle IDs",
+                        Err(InterfaceError::ProviderFailed),
+                    );
+                };
+                next_id = id;
+                displays.insert(id, (request.caller, mode));
+                encode(&DisplayHandle(id))
             }
             "release" => {
-                let handle: DisplayHandle = request.decode().inspect_err(invalid_payload)?;
-                let owned = displays
+                let Ok(handle) = request.decode::<DisplayHandle>() else {
+                    return invalid_payload();
+                };
+                if !displays
                     .get(&handle.0)
-                    .is_some_and(|(owner, _)| owner == &request.caller);
-                if owned {
-                    displays.remove(&handle.0);
-                } else {
-                    failure("caller has no active display with that handle");
+                    .is_some_and(|(owner, _)| owner == &request.caller)
+                {
+                    return not_owned();
                 }
-                encode(&owned)
+                displays.remove(&handle.0);
+                encode(&true)
             }
             "resize" => {
-                let (handle, mode): (DisplayHandle, DisplayMode) =
-                    request.decode().inspect_err(invalid_payload)?;
-                let owned = displays
-                    .get_mut(&handle.0)
-                    .filter(|(owner, _)| owner == &request.caller);
+                let Ok((handle, mode)) = request.decode::<(DisplayHandle, DisplayMode)>() else {
+                    return invalid_payload();
+                };
                 if mode.width == 0 || mode.height == 0 {
-                    failure("display width and height must both be positive");
-                    encode(&false)
-                } else if let Some((_, current)) = owned {
-                    *current = mode;
-                    encode(&true)
-                } else {
-                    failure("caller has no active display with that handle");
-                    encode(&false)
+                    return failure(invalid_mode, encode(&false));
                 }
+                let Some((_, current)) = displays
+                    .get_mut(&handle.0)
+                    .filter(|(owner, _)| owner == &request.caller)
+                else {
+                    return not_owned();
+                };
+                *current = mode;
+                encode(&true)
             }
             _ => {
-                failure("display provider does not implement the requested operation");
-                return Err(InterfaceError::UnknownOperation);
+                return failure(
+                    "display provider does not implement the requested operation",
+                    Err(InterfaceError::UnknownOperation),
+                );
             }
         };
-        if payload.is_err() {
-            failure("The provider could not encode its reply");
-        } else if decision.disposition() == Disposition::Pending {
-            *decision = Decision::fulfilled();
+        if result.is_err() {
+            return failure("The provider could not encode its reply", result);
         }
-        payload
+        Ok(ProviderReply {
+            result,
+            decision: Decision::fulfilled()?,
+            observed_success: None,
+        })
     }
 }
 
@@ -139,50 +167,28 @@ mod tests {
             operation: operation.into(),
             payload: payload.into(),
         };
-        let records = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let logger = Logger::with_diagnostics({
-            let records = records.clone();
-            move |event| {
-                records.lock().unwrap().push(event.clone());
-                Ok(())
-            }
-        });
-        let mut handler = display_handler(&logger);
-        let mut session = |request| handler(request, &mut Decision::default());
-        let handle = session(request("alice", "create", r#"{"width":1280,"height":720}"#)).unwrap();
-        assert_eq!(
-            session(request("bob", "release", &handle)).unwrap(),
-            "false"
-        );
-        assert_eq!(
-            display_handler(&logger)(
-                request("alice", "release", &handle),
-                &mut Decision::default()
-            )
-            .unwrap(),
-            "false"
-        );
-        assert_eq!(
-            session(request("alice", "release", &handle)).unwrap(),
-            "true"
-        );
-        assert_eq!(
-            session(request("alice", "release", &handle)).unwrap(),
-            "false"
-        );
-        assert_eq!(
-            *records.lock().unwrap(),
-            vec![
-                vibeshine_sdk::logging::Diagnostic::Warning(
-                    Warning::new(
-                        "Could not release the virtual display",
-                        "caller has no active display with that handle",
-                        "This request will not release a display."
-                    )
-                    .for_operation("display.release", FailureAction::FailOperation)
-                );
-                3
-            ]
-        );
+        let mut session = display_handler();
+        let handle = session(request("alice", "create", r#"{"width":1280,"height":720}"#))
+            .unwrap()
+            .result
+            .unwrap();
+        let refused = |reply: ProviderReply| {
+            assert_eq!(reply.result.unwrap(), "false");
+            assert_eq!(reply.observed_success, Some(false));
+            reply.decision.check_result(false).unwrap();
+            let warning = reply.decision.explanation().unwrap();
+            assert_eq!(warning["operation"], "display.release");
+            assert_eq!(
+                warning["reason"],
+                "caller has no active display with that handle"
+            );
+            assert_eq!(warning["action"], "FailOperation");
+        };
+        refused(session(request("bob", "release", &handle)).unwrap());
+        refused(display_handler()(request("alice", "release", &handle)).unwrap());
+        let released = session(request("alice", "release", &handle)).unwrap();
+        assert_eq!(released.result.unwrap(), "true");
+        released.decision.check_result(true).unwrap();
+        refused(session(request("alice", "release", &handle)).unwrap());
     }
 }

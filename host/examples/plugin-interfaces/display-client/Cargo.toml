@@ -6,4 +6,4 @@ publish = false
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-vibeshine-sdk = { path = "../../..", features = ["interfaces"] }
+streaming-sdk = { path = "../../../../abi/bindings/rust" }

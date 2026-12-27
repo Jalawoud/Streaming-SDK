@@ -32,6 +32,16 @@ def _done(value):
     return dict(result={"Ok": value}, decision={"disposition": "Fulfilled"})
 
 
+def raw_refusal():
+    # The provider replied successfully on the wire. Its typed answer was
+    # false, and the original explanation must survive the broker hop.
+    warning = dict(warning="Label unavailable", reason="Unknown label",
+                   outcome="No title was assigned", operation="labels.lookup",
+                   action="FailOperation", audit_id=121)
+    return dict(result={"Ok": "false"},
+                decision=dict(disposition={"Changed": "FailOperation"}, explanation=warning))
+
+
 def _requirement(name):
     return dict(id=name, major=1, min_minor=0)
 
@@ -171,6 +181,13 @@ def _serve(Scenario, method, *, multiple=False):
     else:
         s.peer("provider.call_raw" if raw else "provider.call", args, _done(TEXT))
         outgoing.append(_done(TEXT if raw else _text(TEXT)))
+        if raw:
+            for index, (value, response) in enumerate([("missing", raw_refusal()),
+                                                        ("found", _done("true"))], start=1):
+                incoming.append(dict(id=[index] * 16, request=dict(route, payload=value)))
+                s.peer("provider.call_raw", dict(route, input=value),
+                       dict(response, observed_success=value == "found"))
+                outgoing.append(response)
     s.peer("worker.cleanup", None)
     s.call(method, config, None)
     _exchange(s, incoming, outgoing)

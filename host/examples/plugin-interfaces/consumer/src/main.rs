@@ -1,32 +1,48 @@
-use example_display_client::{DisplayClient, DisplayMode};
-use vibeshine_sdk::interfaces::InterfaceError;
-use vibeshine_sdk::logging::{FailureAction, Warning, worker};
-use vibeshine_sdk::{Worker, outcome::Decision};
+extern crate streaming_abi as _;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    Worker::run_with_context(|services, _, decision| display(services, decision))
+use example_display_client::{DisplayClient, DisplayMode};
+use std::process::ExitCode;
+use streaming_sdk::Result;
+use streaming_sdk::interfaces::{Completion, Decision, FailureAction, Warning, Worker};
+
+fn main() -> Result<ExitCode> {
+    let completed = Worker::run(display)?;
+    Ok(if completed.result {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
-fn display(services: &Worker, decision: &mut Decision) -> Result<(), Box<dyn std::error::Error>> {
-    let logger = worker::logger();
-    let failure = |decision: &mut Decision, op, warning, why: &str, outcome| {
-        *decision = Decision::explained(
-            &logger,
-            Warning::new(warning, why, outcome).for_operation(op, FailureAction::FailOperation),
-        );
+fn display(services: &Worker) -> Result<Completion<bool>> {
+    let failure = |operation, warning, reason: &str, outcome| {
+        let decision = Warning {
+            operation,
+            warning,
+            reason,
+            outcome,
+            action: FailureAction::FailOperation,
+            audit_id: None,
+        }
+        .decision()?;
+        Ok(Completion {
+            result: false,
+            decision,
+        })
     };
-    let displays = DisplayClient::connect(services).inspect_err(|error| {
+    let displays = match DisplayClient::connect(services) {
+        Ok(client) => client,
+        Err(error) => {
+            return failure(
+                "display.resolve",
+                "Could not find a virtual display provider",
+                &error.reason(),
+                "This consumer will not request a virtual screen.",
+            );
+        }
+    };
+    let failed_create = |reason: &str| {
         failure(
-            decision,
-            "display.resolve",
-            "Could not find a virtual display provider",
-            error.reason(),
-            "This consumer will not request a virtual screen.",
-        )
-    })?;
-    let report_create_failure = |decision: &mut Decision, reason| {
-        failure(
-            decision,
             "display.create",
             "Could not start a virtual display",
             reason,
@@ -37,33 +53,48 @@ fn display(services: &Worker, decision: &mut Decision) -> Result<(), Box<dyn std
         width: 1920,
         height: 1080,
     };
-    let display = if services.supports_reported_invocation() {
-        let completed = displays
-            .create_reported(mode)
-            .inspect_err(|error| report_create_failure(decision, error.reason()))?;
-        if let Err(reason) = completed.decision.check_result(completed.result.is_ok()) {
-            report_create_failure(decision, reason);
-            return Err(InterfaceError::InvalidContract.into());
+    // Decide before dispatch. A failed exchange may already have created a display.
+    let (display, decision) = if services.supports_reported_invocation()? {
+        let completed = match displays.create_reported(mode) {
+            Ok(reply) => reply,
+            Err(error) => return failed_create(&error.reason()),
+        };
+        if let Err(error) = completed.decision.check_result(completed.result.is_ok()) {
+            return failed_create(&error.message);
         }
-        *decision = completed.decision;
-        completed.result?
+        match completed.result {
+            Ok(handle) => (handle, completed.decision),
+            Err(_) => {
+                return Ok(Completion {
+                    result: false,
+                    decision: completed.decision,
+                });
+            }
+        }
     } else {
-        let display = displays
-            .create(mode)
-            .inspect_err(|error| report_create_failure(decision, error.reason()))?;
-        decision.fulfill(display)
+        match displays.create(mode) {
+            Ok(handle) => (handle, Decision::fulfilled()?),
+            Err(error) => return failed_create(&error.reason()),
+        }
     };
     let cleanup = match displays.release(display) {
         Ok(true) => None,
-        Ok(false) => Some("The provider did not recognize the display handle"),
+        Ok(false) => Some("The provider did not recognize the display handle".into()),
         Err(error) => Some(error.reason()),
     };
     if let Some(reason) = cleanup {
-        vibeshine_sdk::lifecycle::CleanupFailure::new(reason).warn(
-            &logger,
-            "Could not release the virtual display",
-            "The consumer cannot confirm release. Session teardown continues.",
-        );
+        let _ = Warning {
+            operation: "provider.cleanup",
+            warning: "Could not release the virtual display",
+            reason: &reason,
+            outcome: "The consumer cannot confirm release. Session teardown continues.",
+            action: FailureAction::Degrade,
+            audit_id: None,
+        }
+        .record();
     }
-    Ok(())
+    Ok(Completion {
+        result: true,
+        decision,
+    })
 }
