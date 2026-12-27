@@ -24,8 +24,7 @@ def check(root, args):
                    "abi/bindings/rust", "examples/host-plugins"):
         shutil.copytree(ROOT / folder, root / folder,
                         ignore=shutil.ignore_patterns("target", "node_modules", "__pycache__", ".git"))
-    for source in ("launch.rs", "plugins.rs", "github.rs", "abi/Cargo.toml",
-                   "abi/build.rs", "client/Cargo.toml"):
+    for source in ("abi/Cargo.toml", "abi/build.rs", "client/Cargo.toml"):
         shutil.copy2(ROOT / source, root / source)
     shutil.copy2(ROOT / "modules/Cargo.toml", root / "modules/Cargo.toml")
     example = root / "examples/host-plugins"

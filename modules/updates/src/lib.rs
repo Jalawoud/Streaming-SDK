@@ -2,7 +2,7 @@
 //! contracts. Only a local operator can pin a repository and signing key.
 mod channels;
 pub mod components;
-#[path = "../../../github.rs"]
+#[path = "../../../host/shared/github.rs"]
 mod github;
 pub mod updater;
 use ed25519_dalek::{Signature, VerifyingKey};

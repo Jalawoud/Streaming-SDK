@@ -10,7 +10,8 @@ pub mod frame_limiter;
 #[cfg(all(feature = "worker", target_os = "linux"))]
 pub mod frame_processor;
 pub mod hooks;
-#[path = "../../launch.rs"]
+// Keep contracts shared with the viewer inside the standalone worker archive.
+#[path = "../shared/launch.rs"]
 pub mod launch;
 
 pub mod library;
@@ -42,5 +43,5 @@ pub use state::worker::WorkerState as Worker;
 
 /// GitHub dependencies and per-operation ownership.
 #[cfg(feature = "interfaces")]
-#[path = "../../plugins.rs"]
+#[path = "../shared/plugins.rs"]
 pub mod plugins;

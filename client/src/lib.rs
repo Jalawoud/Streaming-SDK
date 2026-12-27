@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod actions;
-#[path = "../../launch.rs"]
+#[path = "../../host/shared/launch.rs"]
 pub mod launch;
 
 /// Acceptance records a handoff. Display feedback belongs to the presenter.
@@ -74,5 +74,5 @@ mod tests {
 pub mod timing_feed;
 
 /// GitHub dependencies and per-operation ownership.
-#[path = "../../plugins.rs"]
+#[path = "../../host/shared/plugins.rs"]
 pub mod plugins;

@@ -39,6 +39,7 @@ jobs:
         run: |
           cargo fmt -- --check
           cargo fmt --manifest-path bindings/rust/Cargo.toml -- --check
+          cargo package --locked --manifest-path ../host/Cargo.toml -p vibeshine-sdk --features worker
           cargo check --locked --all-targets --no-default-features --features host-managers,host-modules
           cargo check --locked --all-targets --no-default-features --features viewer-managers,viewer-modules
           cargo test --locked --no-default-features

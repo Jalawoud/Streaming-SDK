@@ -84,7 +84,7 @@ before execution.
 
 ## Plugin metadata
 
-These operations use the [shared dependency resolver](../plugins.rs).
+These operations use the [shared dependency resolver](../host/shared/plugins.rs).
 They perform no network requests and grant no permissions.
 
 | Method | JSON input | JSON result |
