@@ -1,18 +1,5 @@
 use super::*;
 
-fn read(reader: &mut dyn Endpoint) -> Vec<Value> {
-    let mut records = Vec::new();
-    for _ in 0..4 {
-        let batch = call(reader, "trace.read", Value::Null).unwrap();
-        let events = batch["events"].as_array().unwrap();
-        records.extend_from_slice(events);
-        if events.len() < 256 {
-            break;
-        }
-    }
-    records
-}
-
 fn queued(events: &[Value], name: &str) -> Value {
     events
         .iter()
@@ -34,6 +21,7 @@ fn terminal(events: &[Value], id: &Value) -> Value {
 fn transfer_preserves_owner_parent_flow_and_excludes_simultaneous_access() {
     let _guard = TRACE_READER.lock().unwrap();
     let mut reader = open(br#"{"recorder_capacity":1024}"#, None).unwrap();
+    read_trace(&mut *reader);
     let mut producer = open(br#"{"owner":"trace-handoff","worker_logger":true}"#, None).unwrap();
     assert_eq!(
         producer.call("log.owner", b"").unwrap(),
@@ -119,7 +107,7 @@ fn transfer_preserves_owner_parent_flow_and_excludes_simultaneous_access() {
     resume.send(()).unwrap();
     worker.join().unwrap();
 
-    let events = read(&mut *reader);
+    let events = read_trace(&mut *reader);
     let frame = queued(&events, "handoff.frame");
     let child = queued(&events, "handoff.child");
     let abandoned = queued(&events, "handoff.abandoned");
@@ -144,6 +132,7 @@ fn transfer_preserves_owner_parent_flow_and_excludes_simultaneous_access() {
 fn failed_or_unwinding_callbacks_release_once_and_restore_the_outer_context() {
     let _guard = TRACE_READER.lock().unwrap();
     let mut reader = open(br#"{"recorder_capacity":1024}"#, None).unwrap();
+    read_trace(&mut *reader);
     let outer = Trace::bind("outer").action("escaping.outer", Duration::ZERO);
     let entered = outer.enter();
     host::trace::observe_outcome(host::trace::Outcome::Replaced);
@@ -182,7 +171,7 @@ fn failed_or_unwinding_callbacks_release_once_and_restore_the_outer_context() {
     assert!(e.call("activity.drop", b"2").is_err());
     drop(entered);
     drop(outer);
-    let events = read(&mut *reader);
+    let events = read_trace(&mut *reader);
     for (op, expected) in [
         ("escaping.error", "failed"),
         ("escaping.panic", "interrupted"),
@@ -198,6 +187,7 @@ fn failed_or_unwinding_callbacks_release_once_and_restore_the_outer_context() {
 fn bounded_pool_does_not_recycle_or_consume_invalid_handles() {
     let _guard = TRACE_READER.lock().unwrap();
     let mut reader = open(br#"{"recorder_capacity":1024}"#, None).unwrap();
+    read_trace(&mut *reader);
     let mut endpoint = open(b"{}", None).unwrap();
     let e = &mut *endpoint;
     let request = br#"{"operation":"bounded.queue","track":"input","budget_ns":0}"#;
@@ -216,5 +206,5 @@ fn bounded_pool_does_not_recycle_or_consume_invalid_handles() {
     assert_eq!(e.call("trace.queue", request).unwrap(), b"257");
     assert!(e.call("activity.drop", b"1").is_err());
     drop(endpoint);
-    read(&mut *reader);
+    read_trace(&mut *reader);
 }

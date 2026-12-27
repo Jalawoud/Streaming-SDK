@@ -10,6 +10,21 @@ fn call(e: &mut dyn Endpoint, m: &str, v: Value) -> Result<Value> {
     parse(&e.call(m, &json(v)?)?)
 }
 
+// The process recorder persists between readers. Drain up to its 1,024
+// events, one 256-event page at a time, even when other tests emit traces.
+fn read_trace(reader: &mut dyn Endpoint) -> Vec<Value> {
+    let mut records = Vec::new();
+    for _ in 0..4 {
+        let batch = call(reader, "trace.read", Value::Null).unwrap();
+        let events = batch["events"].as_array().unwrap();
+        records.extend_from_slice(events);
+        if events.len() < 256 {
+            break;
+        }
+    }
+    records
+}
+
 #[test]
 fn outcomes_retain_explanations_and_validate_observed_effects() {
     let events = Arc::new(Mutex::new(Vec::<Value>::new()));
@@ -191,6 +206,12 @@ fn trace_action_preserves_binary_result_and_records_timing() {
     .unwrap();
     assert!(open(config, None).is_err());
     let e = &mut *endpoint;
+    read_trace(e);
+    // Exercise a nonempty feed deterministically. The probe must be found
+    // even when its entire first page contains unrelated worker stages.
+    for _ in 0..256 {
+        e.call("trace.stage", br#""background""#).unwrap();
+    }
     assert_eq!(
         e.call(
             "trace.action",
@@ -199,8 +220,8 @@ fn trace_action_preserves_binary_result_and_records_timing() {
         .unwrap(),
         [1, 255, 0]
     );
-    let batch = call(e, "trace.read", Value::Null).unwrap();
-    let events = batch["events"].as_array().unwrap();
+    let events = read_trace(e);
+    assert!(events.len() > 256);
     let queue = events
         .iter()
         .find(|v| v["operation"] == "abi.trace.probe")

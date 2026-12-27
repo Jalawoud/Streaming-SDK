@@ -26,6 +26,9 @@ pub mod presentation;
 pub mod sys;
 use sys::*;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Error {
     pub code: i32,
