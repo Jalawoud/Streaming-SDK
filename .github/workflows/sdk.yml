@@ -9,11 +9,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Install Linux worker runtime and header test dependencies
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap libseccomp2 libvulkan-dev
       - run: cargo test --manifest-path host/Cargo.toml --workspace --all-features --locked
       - run: cargo test --manifest-path client/Cargo.toml --locked
       - run: cargo run --manifest-path host/examples/standalone/Cargo.toml --locked
       - run: cargo run --manifest-path host/examples/standalone/Cargo.toml --locked --example android
-      - run: sudo apt-get update && sudo apt-get install -y libvulkan-dev
       - run: sh client/test-headers.sh
   host-plugins:
     strategy:
@@ -29,6 +30,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y bubblewrap ffmpeg openssl
       - run: cargo fmt --manifest-path host-plugins/Cargo.toml --all -- --check
       - run: cargo clippy --manifest-path host-plugins/Cargo.toml --workspace --all-features --all-targets --locked -- -D warnings
+      - name: Check Linux worker namespace setup
+        if: runner.os == 'Linux'
+        run: |
+          bwrap --version
+          bwrap --unshare-all --unshare-user --disable-userns --die-with-parent --cap-drop ALL \
+            --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 -- /usr/bin/true
       - name: Run the host manager and signed Linux workers
         env:
           STREAMING_SDK_REQUIRE_BWRAP: "1"
