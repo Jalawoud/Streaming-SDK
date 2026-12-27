@@ -62,6 +62,7 @@ pub(super) fn deployment_scope(
 #[derive(Clone, Copy)]
 pub(super) enum Source<'a> {
     /// Fixed deployments have no signed release pointer.
+    #[cfg(any(test, target_os = "linux", windows))]
     Current,
     /// Managed updates must follow the actual selected artifact.
     Installed(Option<&'a str>),
@@ -88,6 +89,7 @@ impl Plan {
     }
 }
 
+#[cfg(any(test, target_os = "linux", windows))]
 fn current(tx: &Transaction<'_>, review: &Review) -> Result<Option<String>, Error> {
     // Do not search backwards for a more permissive or unrevoked receipt.
     let key = params![review.owner, review.platform, review.scope];
@@ -156,6 +158,7 @@ pub(super) fn evaluate(
     source: Source<'_>,
 ) -> Result<Outcome, Error> {
     let previous = match source {
+        #[cfg(any(test, target_os = "linux", windows))]
         Source::Current => current(tx, &next)?,
         Source::Installed(artifact) => artifact.map(str::to_owned),
     };

@@ -18,9 +18,11 @@ def check(root, args):
 
     # Leave application code, client runtime, platform codecs and the other
     # SDK modules out. An accidental relative include must fail this build.
-    for folder in ("host", "host-plugins", "modules/host/layers/src", "examples/host-plugins"):
+    for folder in ("host", "host-plugins", "modules/host/layers/src",
+                   "modules/host/display-engine", "examples/host-plugins"):
         shutil.copytree(ROOT / folder, root / folder,
                         ignore=shutil.ignore_patterns("target", "node_modules", "__pycache__", ".git"))
+    shutil.copy2(ROOT / "modules/Cargo.toml", root / "modules/Cargo.toml")
     example = root / "examples/host-plugins"
     manifest = example / "Cargo.toml"
     metadata = json.loads(subprocess.check_output(
@@ -32,7 +34,8 @@ def check(root, args):
         raise RuntimeError("the standalone host must depend only on the SDK manager")
     local = {p["name"] for p in packages.values() if p["source"] is None}
     expected = {binary["name"], "streaming-host-plugins", "streaming-host-services",
-                "vibeshine-sdk", "vibeshine-network-reporting"}
+                "vibeshine-sdk", "vibeshine-network-reporting", "vibeshine-display-engine",
+                "vibeshine-sdk-security", "vibeshine-sdk-sandbox", "vibeshine-worker-windows"}
     if local != expected:
         raise RuntimeError(f"unexpected host dependency graph {local}")
     print("Standalone host source packages", sorted(local), flush=True)

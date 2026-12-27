@@ -10,7 +10,7 @@ import resource
 import signal
 import socket
 
-parent, uid = map(int, sys.argv[1:])
+parent, uid = map(int, sys.argv[1:3])
 if os.getresuid() != (uid, uid, uid):
     sys.exit("native plugin identity mismatch")
 # The host's dedicated plugin reaper created this process. Arm the signal
@@ -43,4 +43,4 @@ with socket.socket(fileno=approval) as gate:
     gate.sendall(b"?")
     if gate.recv(1) != b"+":
         sys.exit("native plugin approval withdrawn")
-os.execve(image, ["amaterasu-native"], env)
+os.execve(image, [sys.argv[3]], env)

@@ -29,7 +29,7 @@ pub(super) fn spawn<A: Supervision>(
     let starting = trace.action("worker.spawn", Duration::from_secs(1));
     let _scope = starting.enter();
     let (host, diagnostics) = UnixStream::pair()?;
-    let (mut launch, gate) = bootstrap(module.artifact, uid, &host)?;
+    let (mut launch, gate) = bootstrap(module.artifact, uid, &host, "amaterasu-native")?;
     launch.env(
         NATIVE_APPROVAL_ENV,
         serde_json::to_string(&approval.snapshot())?,
@@ -78,6 +78,7 @@ fn bootstrap(
     bytes: &[u8],
     uid: rustix::process::Uid,
     host: &UnixStream,
+    program_name: &'static str,
 ) -> Result<(Command, UnixStream), Error> {
     if !bytes.starts_with(b"\x7fELF") {
         return Err("expected a native Linux ELF provider".into());
@@ -91,6 +92,7 @@ fn bootstrap(
         .args(["-I", "-S", "-c", include_str!("native_linux.py")])
         .arg(std::process::id().to_string())
         .arg(uid.as_raw().to_string())
+        .arg(program_name)
         .current_dir("/")
         .env_clear()
         .env("VIBESHINE_STRUCTURED_WARNINGS", "1")
@@ -116,10 +118,12 @@ mod tests {
 
     // Exercise the exact descriptor handoff with fixed, harmless programs at
     // the test runner's ordinary identity. No root permission record is issued.
-    fn fixture(path: &str) -> (Command, UnixStream) {
+    fn fixture(name: &'static str) -> (Command, UnixStream) {
         let (host, diagnostics) = UnixStream::pair().unwrap();
-        let bytes = std::fs::read(path).unwrap();
-        let (mut command, gate) = bootstrap(&bytes, rustix::process::getuid(), &host).unwrap();
+        // Multicall coreutils binaries select the test utility by argv[0].
+        let bytes = std::fs::read(format!("/usr/bin/{name}")).unwrap();
+        let (mut command, gate) =
+            bootstrap(&bytes, rustix::process::getuid(), &host, name).unwrap();
         command.stderr(OwnedFd::from(diagnostics));
         (command, gate)
     }
@@ -130,9 +134,9 @@ mod tests {
             return;
         }
         let (host, _) = UnixStream::pair().unwrap();
-        assert!(bootstrap(b"not an ELF", rustix::process::getuid(), &host).is_err());
+        assert!(bootstrap(b"not an ELF", rustix::process::getuid(), &host, "invalid").is_err());
         for approved in [false, true] {
-            let (mut command, gate) = fixture("/usr/bin/env");
+            let (mut command, gate) = fixture("env");
             let worker = command.stdout(Stdio::piped()).spawn().unwrap();
             let allowed = release(gate, || approved);
             assert_eq!(allowed.is_ok(), approved);
@@ -161,7 +165,7 @@ mod tests {
         if rustix::process::getuid().is_root() || rustix::process::geteuid().is_root() {
             return;
         }
-        let (mut command, gate) = fixture("/usr/bin/tee");
+        let (mut command, gate) = fixture("tee");
         let (mut read, write) = UnixStream::pair().unwrap();
         read.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         command.stdin(Stdio::piped()).stdout(OwnedFd::from(write));

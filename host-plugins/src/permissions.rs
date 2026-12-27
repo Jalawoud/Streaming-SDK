@@ -343,6 +343,7 @@ fn insert_review(tx: &Transaction<'_>, review: &Review) -> Result<(), Error> {
     Ok(())
 }
 
+#[cfg(any(test, target_os = "linux", windows))]
 fn register(
     tx: &Transaction<'_>,
     module: &VerifiedModule,
