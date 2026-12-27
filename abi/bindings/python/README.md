@@ -35,6 +35,15 @@ an error to the SDK, raise `SDKError` with a nonzero code and a safe message.
 Unexpected exceptions return a generic failure. Shut down callback producers
 and close endpoints before Python exits.
 
+Use `sdk.open(domain, peer=peer, on_peer_release=cleanup)` to learn when
+the SDK releases that registration. This also works with `services=`.
+The SDK calls `cleanup()` once for a retained peer, even if opening fails
+after retention. A failure before retention triggers no notification.
+Cleanup can run on any thread, during open, after close, or when a runtime
+retires the peer. The binding keeps the peer alive until cleanup returns
+and suppresses exceptions at the C boundary. Finish synchronously without
+waiting for retirement. A nested `runtime.retire` returns `Status.BUSY`.
+
 ## Interpreter shutdown
 
 Close each endpoint on the thread that opened it. Stop callback producers
@@ -87,6 +96,16 @@ The synchronous consumer receives a `ctypes.c_void_p` and length. Finish
 all native work inside the consumer. Never retain, transfer, close, or
 rebind a borrowed address.
 
+Pass `on_release=owner.close` to `bind_native_trusted` for a dedicated
+owner that needs explicit cleanup. The binding calls this zero-argument
+function once after the last native use of that registration, while
+`owner` is still alive. If validation fails before the SDK retains the
+resource, cleanup stays with the caller. The callback can run on any
+thread, including after endpoint close or during interpreter shutdown.
+Keep it synchronous and handle errors locally. The binding suppresses
+exceptions at the C boundary and waits for cleanup before retiring Python
+callbacks. Give each registration its own reference when sharing a resource.
+
 ## Shared capabilities
 
 ```python
@@ -126,7 +145,7 @@ the C function returns.
 ## Tests
 
 Run the conformance suite from this directory with a build containing
-`bridge`, `diagnostics`, and `state`.
+`bridge`, `desktop`, `diagnostics`, and `state`.
 
 ```sh
 STREAMING_ABI_LIBRARY=/absolute/path/libstreaming_abi.so python3 -B -m unittest -v test_streaming_sdk

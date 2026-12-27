@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"runtime"
+	"sync/atomic"
 	"testing"
 )
 
@@ -83,6 +84,99 @@ func TestBridge(t *testing.T) {
 	}
 	if _, err := Open("missing", nil, peer); !statusIs(err, Unsupported) {
 		t.Fatal(err)
+	}
+}
+
+func TestBridgePeerRelease(t *testing.T) {
+	root := openBridge(t, nil)
+	token, err := root.Share("runtime")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer token.Close()
+	var released atomic.Int32
+	peer := PeerRegistration{
+		Invoke: func(_ string, input []byte) ([]byte, error) { return input, nil },
+		Release: func() {
+			released.Add(1)
+			panic("contained cleanup failure")
+		},
+	}
+	// Service validation precedes retention. Domain lookup follows it.
+	if _, err := peer.Open("bridge", nil, token, token); !statusIs(err, Invalid) || released.Load() != 0 {
+		t.Fatalf("duplicate token: %v, releases %d", err, released.Load())
+	}
+	if _, err := peer.Open("missing-domain", nil); !statusIs(err, Unsupported) || released.Load() != 1 {
+		t.Fatalf("unknown domain: %v, releases %d", err, released.Load())
+	}
+	gated, err := peer.Open("bridge", nil, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gated.Close()
+	expectCall(t, gated, "invoke", []byte{42}, []byte{42})
+	expectCall(t, root, "runtime.retire", nil, nil)
+	if released.Load() != 2 {
+		t.Fatal("retirement did not release the active peer")
+	}
+	if err := gated.Close(); err != nil || released.Load() != 2 {
+		t.Fatalf("release after retirement: %v, releases %d", err, released.Load())
+	}
+	if _, err := peer.Open("bridge", nil, token); !statusIs(err, Failed) || released.Load() != 2 {
+		t.Fatalf("retired token: %v, releases %d", err, released.Load())
+	}
+	err = peer.WithCurrentThread("bridge", nil, func(e *Endpoint) error {
+		expectCall(t, e, "invoke", []byte{1}, []byte{1})
+		return nil
+	})
+	if err != nil || released.Load() != 3 {
+		t.Fatalf("scoped close: %v, releases %d", err, released.Load())
+	}
+}
+
+func TestSharedPeerOutlivesSource(t *testing.T) {
+	// Reserve the receiver thread before starting the source's dedicated one.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	var released atomic.Int32
+	var thread atomic.Uintptr
+	peer := PeerRegistration{
+		Invoke: func(_ string, input []byte) ([]byte, error) { return input, nil },
+		Release: func() {
+			thread.Store(currentThread())
+			released.Add(1)
+		},
+	}
+	source, err := peer.Open("desktop", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	slot, err := source.Share("desktop.slot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slot.Close()
+	if err := source.Close(); err != nil || released.Load() != 0 {
+		t.Fatalf("premature release: %v", err)
+	}
+	runtime.GC()
+	err = WithCurrentThread("desktop", nil, nil, func(receiver *Endpoint) error {
+		slot.Close()
+		expectCall(t, receiver, "service.slot", []byte{0, 255}, []byte{0, 255})
+		if released.Load() != 0 {
+			t.Fatal("peer released while receiver was live")
+		}
+		if err := receiver.Close(); err != nil {
+			return err
+		}
+		if thread.Load() != currentThread() {
+			t.Fatal("expected release on the last receiver's thread")
+		}
+		return nil
+	}, slot)
+	if err != nil || released.Load() != 1 {
+		t.Fatalf("last owner: %v, releases %d", err, released.Load())
 	}
 }
 

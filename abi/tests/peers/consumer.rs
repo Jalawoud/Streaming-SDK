@@ -50,6 +50,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let reply = fs::read(format!("reply{index}")).expect("missing peer reply");
         if method == "hooks.enter.wrap" {
             record("hooks.next", &service("hooks.next", data)?);
+        } else if method == "portable.prepare" {
+            let query = fs::read("portable-service").expect("missing portable request");
+            if !query.is_empty() {
+                record("portable.invoke", &service("portable.invoke", &query)?);
+            }
         }
         Ok(reply)
     };

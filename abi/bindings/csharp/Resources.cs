@@ -48,6 +48,20 @@ public sealed unsafe partial class Endpoint
     /// <summary>Trusted registrations only. The owner must keep address valid, correctly
     /// typed and synchronized until its last native reference is gone.</summary>
     public void BindNative(string name, string kind, void* address, nuint length, object owner)
+        => BindNativeCore(name, kind, address, length, owner, null);
+
+    /// <summary>Notify the owner once after the last native use, possibly on another
+    /// thread after disposal. A rejected registration does not invoke release.
+    /// The owner stays rooted during release. The callback must not throw.</summary>
+    public void BindNative(string name, string kind, void* address, nuint length, object owner,
+        Action release)
+    {
+        ArgumentNullException.ThrowIfNull(release);
+        BindNativeCore(name, kind, address, length, owner, release);
+    }
+
+    private void BindNativeCore(string name, string kind, void* address, nuint length, object owner,
+        Action? release)
     {
         ArgumentNullException.ThrowIfNull(owner);
         var kindBytes = Encoding.UTF8.GetBytes(kind);
@@ -56,7 +70,7 @@ public sealed unsafe partial class Endpoint
             var resource = new Resource {
                 Version = 1, Size = (uint)sizeof(Resource), Kind = new Bytes(type, kindBytes.Length),
                 Address = address, Length = length,
-                Context = GCHandle.ToIntPtr(GCHandle.Alloc(new Registration(owner))),
+                Context = GCHandle.ToIntPtr(GCHandle.Alloc(new Registration(owner, release))),
                 Retain = &Retain, Release = &Release
             };
             try { Bind(name, &resource); }

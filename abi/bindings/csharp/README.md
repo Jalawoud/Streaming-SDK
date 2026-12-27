@@ -21,6 +21,14 @@ nonzero status and a log-safe diagnostic to report a specific error. Other
 exceptions become generic failures. Calls on the same endpoint during a callback
 are rejected.
 
+Use `new Endpoint(domain, config, peer, peerReleased)` or
+`new Endpoint(services, domain, config, peer, peerReleased)` to receive one
+notification for each peer the SDK retains. The callback may run before the
+constructor returns, even if open fails, or on a different thread after
+disposal. A service such as `desktop.slot` retains its original provider.
+Validation failures before retention cause no notification. Keep the
+callback thread-safe. The binding contains cleanup exceptions.
+
 On Linux, from this directory with the SDK built in the default debug location,
 run `LD_LIBRARY_PATH=../../target/debug dotnet run --project tests/Conformance.csproj`.
 Append `-- --bridge-only` for a build without state.
@@ -42,6 +50,14 @@ request data. Native references can outlive the endpoint and release on
 another thread. The binding roots the owner through final release. It does
 not pin an arbitrary managed owner or prevent explicit disposal. Never
 store, transfer, release or rebind a borrowed pointer.
+
+To return a pooled frame or free native storage after the last use, call
+`BindNative(name, kind, address, length, owner, release)`. The SDK invokes
+`release` exactly once when it drops the last native reference, possibly on
+another thread after unbind or disposal. The owner stays rooted throughout
+the callback. Cleanup exceptions are contained. If the SDK rejects the
+registration, cleanup stays with the caller and the callback never runs.
+The five-argument overload only roots the owner.
 
 ## Sharing and presentation
 

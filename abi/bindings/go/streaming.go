@@ -39,10 +39,19 @@ func (e *Error) Error() string {
 // select a specific native status, or any other error for Failed.
 type Peer func(method string, input []byte) ([]byte, error)
 
+// PeerRegistration optionally reports the last native use of a peer. Each
+// retained registration calls Release once, even if Open then fails. It can
+// run before Open returns or on another thread after Close. A failure before
+// native retention does not call Release. Both functions must be thread-safe.
+type PeerRegistration struct {
+	Invoke  Peer
+	Release func()
+}
+
 type callback struct {
-	peer    Peer
-	release func()
-	refs    atomic.Int64
+	peer     PeerRegistration
+	resource func()
+	refs     atomic.Int64
 }
 
 //export goStreamingRetain
@@ -54,14 +63,26 @@ func goStreamingRetain(id C.uintptr_t) {
 func goStreamingRelease(id C.uintptr_t) {
 	h := cgo.Handle(id)
 	cb := h.Value().(*callback)
+	// Only the C release callback signals the end of a peer registration.
+	if cb.peer.Release != nil {
+		runCleanup(cb.peer.Release)
+	}
+	cb.drop(h)
+}
+
+func (cb *callback) drop(h cgo.Handle) {
 	if cb.refs.Add(-1) == 0 {
 		h.Delete()
-		if cb.release != nil {
-			// Never unwind a user cleanup panic across the ABI.
-			defer func() { _ = recover() }()
-			cb.release()
+		// UnsafeBindNative consumes the caller's resource even on failure.
+		if cb.resource != nil {
+			runCleanup(cb.resource)
 		}
 	}
+}
+
+func runCleanup(release func()) {
+	defer func() { _ = recover() }()
+	release()
 }
 
 func copied(span C.streaming_bytes) []byte {
@@ -94,7 +115,7 @@ func invoke(id C.uintptr_t, method, input C.streaming_bytes) (data []byte, code 
 			data, code = []byte("Go peer panicked"), Panic
 		}
 	}()
-	peer := cgo.Handle(id).Value().(*callback).peer
+	peer := cgo.Handle(id).Value().(*callback).peer.Invoke
 	result, err := peer(string(copied(method)), copied(input))
 	if err == nil {
 		return result, C.STREAMING_OK
@@ -139,6 +160,11 @@ func ABIVersion() uint32 { return uint32(C.streaming_abi_version()) }
 // OpenShared opens a new endpoint with only the specified capabilities.
 // The caller retains ownership of each Shared and can close it after OpenShared.
 func OpenShared(domain string, config []byte, peer Peer, services ...*Shared) (*Endpoint, error) {
+	return PeerRegistration{Invoke: peer}.Open(domain, config, services...)
+}
+
+// Open uses the same dedicated thread and optional services as OpenShared.
+func (peer PeerRegistration) Open(domain string, config []byte, services ...*Shared) (*Endpoint, error) {
 	return openEndpoint(domain, config, peer, services, false)
 }
 
@@ -149,7 +175,12 @@ func currentThread() uintptr { return uintptr(C.go_sdk_thread()) }
 // context. Select the correct thread before calling. All endpoint operations
 // must run in use on the calling goroutine. Services follow OpenShared rules.
 // On panic the endpoint is closed before the panic continues.
-func WithCurrentThread(domain string, config []byte, peer Peer, use func(*Endpoint) error, services ...*Shared) (err error) {
+func WithCurrentThread(domain string, config []byte, peer Peer, use func(*Endpoint) error, services ...*Shared) error {
+	return PeerRegistration{Invoke: peer}.WithCurrentThread(domain, config, use, services...)
+}
+
+// WithCurrentThread scopes this registration's endpoint to the caller's OS thread.
+func (peer PeerRegistration) WithCurrentThread(domain string, config []byte, use func(*Endpoint) error, services ...*Shared) (err error) {
 	if use == nil {
 		return &Error{Invalid, "missing endpoint consumer"}
 	}
@@ -171,7 +202,10 @@ func WithCurrentThread(domain string, config []byte, peer Peer, use func(*Endpoi
 	return use(endpoint)
 }
 
-func openEndpoint(domain string, config []byte, peer Peer, services []*Shared, current bool) (*Endpoint, error) {
+func openEndpoint(domain string, config []byte, peer PeerRegistration, services []*Shared, current bool) (*Endpoint, error) {
+	if peer.Release != nil && peer.Invoke == nil {
+		return nil, &Error{Invalid, "missing peer callback"}
+	}
 	if ABIVersion() != C.STREAMING_ABI_V1 {
 		return nil, &Error{Unsupported, "incompatible SDK ABI"}
 	}
@@ -202,13 +236,13 @@ func openEndpoint(domain string, config []byte, peer Peer, services []*Shared, c
 	return &Endpoint{w}, nil
 }
 
-func openNative(domain []byte, config []byte, peer Peer, services []*C.streaming_shared) (*C.streaming_endpoint, error) {
+func openNative(domain []byte, config []byte, peer PeerRegistration, services []*C.streaming_shared) (*C.streaming_endpoint, error) {
 	var id C.uintptr_t
-	if peer != nil {
+	if peer.Invoke != nil {
 		cb := &callback{peer: peer}
 		cb.refs.Store(1)
 		id = C.uintptr_t(cgo.NewHandle(cb))
-		defer goStreamingRelease(id)
+		defer cb.drop(cgo.Handle(id))
 	}
 	var endpoint *C.streaming_endpoint
 	var diagnostic []byte
@@ -232,7 +266,7 @@ func callNative(endpoint *C.streaming_endpoint, method []byte, data []byte) resp
 	return response{data: output}
 }
 
-func (w *owner) run(domain string, config []byte, peer Peer, services []*C.streaming_shared) {
+func (w *owner) run(domain string, config []byte, peer PeerRegistration, services []*C.streaming_shared) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	var err error
@@ -255,8 +289,10 @@ func (w *owner) handle(req request) response {
 	if status == Busy {
 		return response{err: &Error{Busy, "endpoint busy"}}
 	}
-	w.native = nil
-	w.closed.Store(true)
+	if status == C.STREAMING_OK || status == Panic {
+		w.native = nil
+		w.closed.Store(true)
+	}
 	if status != C.STREAMING_OK {
 		return response{err: &Error{int32(status), "close failed"}}
 	}

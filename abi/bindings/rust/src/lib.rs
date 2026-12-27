@@ -195,7 +195,7 @@ impl Endpoint {
         decode_json(&self.call(method, b"")?)
     }
 
-    /// Close once. A busy endpoint remains open so the caller can retry.
+    /// Close once. Only OK and PANIC consume the handle. Other errors allow a retry.
     pub fn close(&mut self) -> Result<()> {
         let Some(handle) = self.0.take() else {
             return Ok(());
@@ -205,7 +205,7 @@ impl Endpoint {
         if code == STREAMING_OK as i32 {
             return Ok(());
         }
-        if code == STREAMING_BUSY as i32 {
+        if code != STREAMING_PANIC as i32 {
             self.0 = Some(handle);
         }
         Err(Error::new(code, "SDK close failed"))

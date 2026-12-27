@@ -234,6 +234,7 @@ const METHOD_CODECS_PYROWAVE_SUPPORTS_DMABUF_SIZE = "pyrowave.supports_dmabuf_si
 const METHOD_CODECS_UPDATE_MODULE = "update_module"
 const METHOD_CODECS_WINDOWS_ADAPTER_RESOLVE = "windows_adapter.resolve"
 const DOMAIN_CONSOLE = "console"
+const SHARE_CONSOLE_ASSETS = "assets"
 const SHARE_CONSOLE_WEB = "web"
 const SHARE_CONSOLE_SEAT = "seat"
 const METHOD_CONSOLE_INVENTORY = "inventory"

@@ -114,6 +114,19 @@ Absent filter and pad are null. Signed filters carry the id and effective eight 
 For trusted applications, `streaming_share_v1` exports `manager` (live settings registry and database), `database` (database only) or `viewer` (client manager, identity, paths and callback registration pins). A source can close after export. Use `streaming_open_shared_v1` with exactly one matching capability and `{"kind":"host"}` or `{"kind":"client"}`. Do not supply a second identity or path. A database opens a separate settings registry. A manager shares its existing registrations. Neither grants local operator authority or transfers live operations, sessions or callbacks for the new endpoint. A shared viewer retains linked native code through its last owner and still requires explicit preflight approval.
 
 
+An embedded Rust host can publish its existing registry with
+`streaming_abi::export_host_manager(manager.clone())`. Adopt the single
+owned C grant on the same linked runtime with
+`unsafe { streaming_sdk::Shared::from_raw(grant.cast()) }`. Open a
+`managers` endpoint with `{"kind":"host"}` and this grant on each calling
+thread. Its built-ins include later registrations. For an authenticated
+console, export `database` from that endpoint and open `packages` with
+the database grant and `{}`. Keep both handles private to the host.
+
+Host manager requests other than `operation.call` have a 1 MiB input limit.
+Oversized edits return FAILED with the `limit_exceeded:` prefix before
+the manager checks the revision or looks up the plugin ID.
+
 To share a running update queue across threads, export `queue` from a host
 opened with an inventory. Supply only that capability when opening a new
 `managers` handle with `{"kind":"queue"}`. The recipient can use the six

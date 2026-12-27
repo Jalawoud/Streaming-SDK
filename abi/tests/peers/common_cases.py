@@ -1,5 +1,6 @@
 """Callback recovery, reporting and negotiated state across language bindings."""
 import json
+from pathlib import Path
 
 
 def bridge(Scenario):
@@ -56,6 +57,7 @@ def portable(Scenario):
                   width=640, height=480, fps=60, bitrate_bps=1000000, codec="H264",
                   bit_depth="Eight", chroma="Yuv420", hdr_requested=False, audio=True,
                   audio_duration_ms=5, controller=True, haptics_pcm=False)
+    Path("portable-service").write_bytes(b"")
     s = Scenario("portable", {"observe": ["opus"]})
     for name in ("attach_table", "create"):
         s.error(name, "unbound")
@@ -71,6 +73,26 @@ def portable(Scenario):
     media = dict(kind="opus", timestamp_ns=777, sequence=2**64 - 1)
     s.peer("portable.observe", dict(stream=stream, media=dict(media, view="plane0", size=3)), done)
     s.call("observe", json.dumps(dict(stream=stream, media=media)).encode() + b"\n\xf8\xff\xfe", done)
+    s.peer("portable.close", reply=done)
+    s.call("close", result=done)
+    s.run(subset=True)
+
+    # Reenter the host while prepare owns an explicit service. Check opaque
+    # request and reply bytes at both ends, including the embedded zero.
+    grant = dict(interface="settings", major=1, operation="get")
+    query = dict(grant, capacity=1)
+    Path("portable-service").write_bytes(json.dumps(query).encode() + b"\n\x00")
+    s = Scenario("portable", dict(services=[grant]))
+    s.call("attach", result={"result": dict(done, value=dict(flags, observe=False)), "rollback": None})
+    request = dict(stream=stream, services=True)
+    answer = dict(done, value=1)
+    plan = dict(rumble_percent=42)
+    s.peer("portable.prepare", request, dict(done, value=plan))
+    s.peer("portable.service", (query, b"\0"), json.dumps(answer).encode() + b"\n\x2a")
+    s.expected.append(("portable.invoke", (answer, b"\x2a")))
+    s.call("prepare", request, dict(done, value=dict(
+        plan, prefer_encoder=None, haptics_percent=None, stick_deadzone=None,
+        invert_left_y=None, invert_right_y=None)))
     s.peer("portable.close", reply=done)
     s.call("close", result=done)
     s.run(subset=True)

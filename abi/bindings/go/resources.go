@@ -35,10 +35,10 @@ func (e *Endpoint) UnsafeBindNative(name, kind string, address unsafe.Pointer, l
 	if release == nil {
 		return &Error{Invalid, "missing native resource owner"}
 	}
-	cb := &callback{release: release}
+	cb := &callback{resource: release}
 	cb.refs.Store(1)
 	id := C.uintptr_t(cgo.NewHandle(cb))
-	defer goStreamingRelease(id)
+	defer cb.drop(cgo.Handle(id))
 	if address == nil {
 		return &Error{Invalid, "missing native resource address"}
 	}

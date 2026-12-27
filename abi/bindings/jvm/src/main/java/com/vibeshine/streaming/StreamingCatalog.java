@@ -236,6 +236,7 @@ public final class StreamingCatalog {
     public static final String METHOD_CODECS_UPDATE_MODULE = "update_module";
     public static final String METHOD_CODECS_WINDOWS_ADAPTER_RESOLVE = "windows_adapter.resolve";
     public static final String DOMAIN_CONSOLE = "console";
+    public static final String SHARE_CONSOLE_ASSETS = "assets";
     public static final String SHARE_CONSOLE_WEB = "web";
     public static final String SHARE_CONSOLE_SEAT = "seat";
     public static final String METHOD_CONSOLE_INVENTORY = "inventory";

@@ -73,6 +73,13 @@ func TestCurrentThread(t *testing.T) {
 		if !<-done {
 			t.Fatal("foreign operation accepted")
 		}
+		// Exercise the native close result directly, bypassing send's thread
+		// check. INVALID must leave the idle endpoint usable on its owner.
+		rejected := make(chan error)
+		go func() { rejected <- e.worker.handle(nil).err }()
+		if err := <-rejected; !statusIs(err, Invalid) {
+			t.Fatalf("foreign native close: %v", err)
+		}
 		expectCall(t, e, "get", nil, []byte{0, 255})
 		return nil
 	}, store)

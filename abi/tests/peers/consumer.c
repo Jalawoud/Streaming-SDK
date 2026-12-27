@@ -87,6 +87,15 @@ static int32_t invoke(void *ctx, streaming_bytes method, streaming_bytes data,
     if (method.len == strlen("hooks.enter.wrap") &&
         !memcmp(method.data, "hooks.enter.wrap", method.len)) {
         assert(streaming_service_v1(text("hooks.next"), data, output, "hooks.next") == STREAMING_OK);
+    } else if (method.len == strlen("portable.prepare") &&
+               !memcmp(method.data, "portable.prepare", method.len)) {
+        uint8_t *request;
+        streaming_bytes query = read_file("portable-service", -1, &request);
+        if (query.len) {
+            assert(streaming_service_v1(text("portable.invoke"), query, output,
+                                        "portable.invoke") == STREAMING_OK);
+        }
+        free(request);
     }
     write(writer, reply);
     free(storage);

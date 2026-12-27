@@ -34,7 +34,7 @@ macro_rules! values {
 }
 
 mod host_values;
-#[cfg(any(feature = "host-modules", feature = "viewer-modules"))]
+#[cfg(any(feature = "host-console", feature = "viewer-modules"))]
 mod modules;
 mod portable;
 #[cfg(test)]
@@ -54,7 +54,7 @@ pub(crate) fn read(input: &[u8]) -> Result<Vec<u8>> {
     };
     host_values::add(&mut out)?;
     portable::add(&mut out)?;
-    #[cfg(any(feature = "host-modules", feature = "viewer-modules"))]
+    #[cfg(any(feature = "host-console", feature = "viewer-modules"))]
     modules::add(&mut out)?;
     #[cfg(any(feature = "viewer-managers", feature = "client"))]
     viewer(&mut out)?;

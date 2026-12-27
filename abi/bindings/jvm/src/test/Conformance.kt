@@ -1,5 +1,6 @@
 import com.vibeshine.streaming.*
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 private fun payload(field: String): ByteArray = when {
     field == "@empty" -> byteArrayOf()
@@ -59,6 +60,35 @@ private fun resources() {
         check(runCatching { Endpoint.service("echo", bytes) }.exceptionOrNull() is Endpoint.Failure)
         check(runCatching { Endpoint.viewBytes("payload") }.exceptionOrNull() is Endpoint.Failure)
     }
+}
+
+private fun releases() {
+    val released = AtomicInteger()
+    val direct = java.nio.ByteBuffer.allocateDirect(2)
+    withEndpoint("bridge") { endpoint ->
+        endpoint.bindTrustedBuffer("blob", "bytes", direct) { released.incrementAndGet() }
+        val rejected = runCatching {
+            endpoint.bindTrustedNative("blob", "bytes", 0L, 2L, direct) { released.incrementAndGet() }
+        }.exceptionOrNull()
+        check(rejected is Endpoint.Failure && rejected.status == Endpoint.INVALID)
+        check(released.get() == 0)
+        endpoint.bindBytes("blob", byteArrayOf(1))
+        check(released.get() == 1)
+        endpoint.bindTrustedBuffer("blob", "bytes", direct) { released.incrementAndGet() }
+    }
+    check(released.get() == 2)
+
+    val peer = object : Endpoint.Peer {
+        override fun invoke(method: String, input: ByteArray) = input
+        override fun released() { released.incrementAndGet() }
+    }
+    withEndpoint("bridge", peer = peer) { source ->
+        source.withService("store") { store ->
+            withSharedEndpoint("bridge", store, peer = peer) { check(released.get() == 2) }
+            check(released.get() == 3)
+        }
+    }
+    check(released.get() == 4)
 }
 
 private fun services() {
@@ -147,6 +177,7 @@ fun main(args: Array<String>) {
     }
     virtualThreads()
     resources()
+    releases()
     services()
     presentation()
     withEndpoint("bridge", peer = { method, bytes ->

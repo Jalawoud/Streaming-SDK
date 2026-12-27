@@ -254,6 +254,9 @@ fn signed_releases_remain_pinned_until_close() {
     let mut bundled = open(b"{}", None).unwrap();
     assert_eq!(bundled.call("web.selected", b"").unwrap(), b"false");
     assert!(bundled.call("web.get", br#""index.html""#).is_err());
+    assert!(bundled.share("assets").is_err());
+    assert!(failed.share("assets").is_err());
+    assert!(open(br#"{"assets":true}"#, None).is_err());
     assert_eq!(bundled.call("seat.selected", b"").unwrap(), b"null");
     assert_eq!(
         bundled.call("seat.updater_module", br#""tick""#).unwrap(),
@@ -320,6 +323,7 @@ fn signed_releases_remain_pinned_until_close() {
     assert_eq!(report["modules"][1]["selected"], "1.0.1");
     assert!(report["modules"][1]["error"].is_null());
     assert_eq!(host.call("web.selected", b"").unwrap(), b"true");
+    let assets = host.share("assets").unwrap();
     let icon = br#""assets/icon.png""#;
     assert_eq!(host.call("web.get", icon).unwrap(), [0, 255, 1]);
     for missing in [br#""../index.html""#.as_slice(), br#""missing.js""#] {
@@ -343,6 +347,36 @@ fn signed_releases_remain_pinned_until_close() {
         json(release).unwrap()
     );
     drop(host);
+    // Clones keep the same immutable release after rollback and source close.
+    // A recipient cannot acquire either update grant, even with a peer.
+    let jobs = (0..2)
+        .map(|_| {
+            let grant = assets.clone();
+            std::thread::spawn(move || {
+                let config = br#"{"assets":true}"#;
+                let mut reader = with_shared(&[grant], || {
+                    assert!(open(b"{}", None).is_err());
+                    let peer = Peer::new(|_, _| json(true));
+                    assert!(open(config, Some(peer)).is_err());
+                    open(config, None)
+                })
+                .unwrap();
+                assert_eq!(reader.call("web.selected", b"").unwrap(), b"true");
+                assert_eq!(reader.call("web.get", icon).unwrap(), [0, 255, 1]);
+                for name in ["web", "seat", "assets"] {
+                    assert!(reader.share(name).is_err());
+                }
+                for method in ["inventory", "seat.selected", "seat.execute", "web.validate"] {
+                    assert_eq!(reader.call(method, b"").unwrap_err().code, 3);
+                }
+                assert_eq!(reader.call("web.get", br#""absent""#).unwrap(), b"");
+            })
+        })
+        .collect::<Vec<_>>();
+    drop(assets);
+    for job in jobs {
+        job.join().unwrap();
+    }
     let mut next = open(b"{}", None).unwrap();
     assert_eq!(next.call("web.selected", b"").unwrap(), b"false");
     assert_eq!(next.call("seat.selected", b"").unwrap(), b"null");

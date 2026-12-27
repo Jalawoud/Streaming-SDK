@@ -1,6 +1,6 @@
 # Web console and managed seats
 
-With `host-modules`, open `console` using `{}` in the trusted host.
+With `host-console` or `host-modules`, open `console` using `{}` in the trusted host.
 `inventory` returns the built-in `host.ui` and `host.multiuser` descriptors
 with `id`, `contract`, `target`, `bundled` and `limit` in bytes. The
 `web.validate` and `seat.validate` methods take raw package bytes and return
@@ -20,6 +20,16 @@ Restart the listener to pick up a new selection. The host owns TLS,
 authentication, API routing and content types. Only trust a distribution
 publisher suitable for the management origin. See the
 [web console contract](../modules/web-console/README.md).
+
+For a listener serving on several threads, export the `assets` service
+after `web.selected` returns true. Pass that one grant to
+`streaming_open_shared_v1` on each worker with domain `console`,
+configuration `{"assets":true}` and no peer. The worker may call only
+`web.get` and `web.selected`. It cannot re-export services or run updates.
+Each worker sees the same immutable release after the source closes or
+the updater rolls back. Missing assets still return empty bytes. Without
+a selected release the export fails. The separate `web` grant below
+authorizes updates and must stay with the host scheduler.
 
 ## Managed helper lifetime
 

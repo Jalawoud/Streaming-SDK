@@ -96,7 +96,7 @@ pub(crate) struct ModuleGrant {
 }
 
 impl ModuleGrant {
-    #[cfg(any(test, feature = "host-modules", feature = "viewer-modules"))]
+    #[cfg(any(test, feature = "host-console", feature = "viewer-modules"))]
     pub(crate) fn share(
         name: &'static str,
         app: &'static str,

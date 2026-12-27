@@ -31,6 +31,11 @@ final class Replay: @unchecked Sendable {
         let reply = try read("reply\(next())")
         if method == "hooks.enter.wrap" {
             record("hooks.next", try StreamingEndpoint.service("hooks.next", data))
+        } else if method == "portable.prepare" {
+            let query = try read("portable-service")
+            if !query.isEmpty {
+                record("portable.invoke", try StreamingEndpoint.service("portable.invoke", query))
+            }
         }
         return reply
     }

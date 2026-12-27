@@ -233,6 +233,7 @@
 #define ST_METHOD_CODECS_UPDATE_MODULE @"update_module"
 #define ST_METHOD_CODECS_WINDOWS_ADAPTER_RESOLVE @"windows_adapter.resolve"
 #define ST_DOMAIN_CONSOLE @"console"
+#define ST_SHARE_CONSOLE_ASSETS @"assets"
 #define ST_SHARE_CONSOLE_WEB @"web"
 #define ST_SHARE_CONSOLE_SEAT @"seat"
 #define ST_METHOD_CONSOLE_INVENTORY @"inventory"

@@ -233,6 +233,7 @@ public enum StreamingCatalog {
     public static let METHOD_CODECS_UPDATE_MODULE = "update_module"
     public static let METHOD_CODECS_WINDOWS_ADAPTER_RESOLVE = "windows_adapter.resolve"
     public static let DOMAIN_CONSOLE = "console"
+    public static let SHARE_CONSOLE_ASSETS = "assets"
     public static let SHARE_CONSOLE_WEB = "web"
     public static let SHARE_CONSOLE_SEAT = "seat"
     public static let METHOD_CONSOLE_INVENTORY = "inventory"

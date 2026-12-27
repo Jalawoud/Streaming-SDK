@@ -19,6 +19,18 @@ use std::{
     ptr,
 };
 
+/// Publish the existing host registry and database as a `managers` service
+/// named `manager`. Only transfer this grant to trusted host administrators.
+/// Clones see live registrations, including those added after publication.
+///
+/// Transfer the unique result to a binding or release it exactly once with
+/// [streaming_release_shared_v1] from this same runtime.
+#[cfg(feature = "host-managers")]
+#[must_use = "transfer the owned C capability to a binding or release it"]
+pub fn export_host_manager(manager: streaming_host_plugins::Manager) -> std::ptr::NonNull<Shared> {
+    Box::into_non_null(Box::new(Shared::new(manager)))
+}
+
 /// Publish an existing operator-owned update queue from an embedded Rust host.
 /// This is the same opaque capability as `managers` service `queue`. It keeps
 /// the original permission database, policy scope and transport alive. No
@@ -263,7 +275,7 @@ endpoints!(
     display,
     #[cfg(feature = "host-modules")]
     libraries,
-    #[cfg(feature = "host-modules")]
+    #[cfg(feature = "host-console")]
     console,
     #[cfg(feature = "host-modules")]
     codecs,

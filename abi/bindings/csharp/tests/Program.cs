@@ -69,10 +69,13 @@ var released = TestBridge();
 GC.Collect();
 Check(!released.IsAlive);
 TestResources();
+TestNativeRelease();
+TestPeerRelease();
 TestShared();
 TestPresentation();
 Console.WriteLine("C# bridge passed");
 if (args.Contains("--bridge-only")) return;
+TestSharedPeerOutlivesSource();
 using var state = new Endpoint("state", "{}"u8);
 Check(state.Call("files.write", """{"area":"temporary","name":"x","data":[0,255,42]}"""u8)
     .AsSpan().SequenceEqual("null"u8));
@@ -141,6 +144,87 @@ static unsafe void TestResources()
         Fails(() => Endpoint.ViewBytes("payload"), Status.Unsupported);
         Fails(() => Endpoint.Service("echo"), Status.Unsupported);
     }
+}
+
+static unsafe void TestNativeRelease()
+{
+    using var endpoint = new Endpoint("bridge");
+    var owner = GC.AllocateArray<byte>(1, pinned: true);
+    int replaced = 0, rejected = 0, removed = 0, closed = 0;
+    fixed (byte* address = owner)
+    {
+        endpoint.BindNative("blob", "bytes", address, 1, owner, () => replaced++);
+        try
+        {
+            endpoint.BindNative("blob", "bad kind", address, 1, owner, () => rejected++);
+            throw new Exception("Expected invalid kind");
+        }
+        catch (StreamingException e) when (e.Status == Status.Invalid) { }
+        Check(rejected == 0 && replaced == 0);
+        endpoint.BindNative("blob", "bytes", address, 1, owner, () =>
+        {
+            removed++;
+            throw new Exception("Cleanup failure must stay inside the binding");
+        });
+        Check(replaced == 1 && removed == 0);
+        endpoint.Unbind("blob");
+        Check(removed == 1);
+        endpoint.BindNative("blob", "bytes", address, 1, owner, () => closed++);
+    }
+    Check(closed == 0);
+    endpoint.Dispose();
+    endpoint.Dispose();
+    Check(replaced == 1 && rejected == 0 && removed == 1 && closed == 1);
+}
+
+static void TestPeerRelease()
+{
+    using var root = new Endpoint("bridge");
+    using var token = root.Share("runtime");
+    int released = 0;
+    InvokePeer echo = (_, input) => input.ToArray();
+    void OnRelease()
+    {
+        Interlocked.Increment(ref released);
+        throw new Exception("Cleanup failure must stay inside the binding");
+    }
+    // Service validation precedes retention. Domain lookup follows it.
+    Fails(() => new Endpoint([token, token], "bridge", default, echo, OnRelease), Status.Invalid);
+    Check(released == 0);
+    Fails(() => new Endpoint("missing-domain", default, echo, OnRelease), Status.Unsupported);
+    Check(released == 1);
+    using var gated = new Endpoint([token], "bridge", default, echo, OnRelease);
+    Check(gated.Call("invoke", "live"u8).AsSpan().SequenceEqual("live"u8));
+    root.Call("runtime.retire");
+    Check(released == 2);
+    gated.Dispose();
+    Fails(() => new Endpoint([token], "bridge", default, echo, OnRelease), Status.Failed);
+    Check(released == 2);
+}
+
+static void TestSharedPeerOutlivesSource()
+{
+    int released = 0;
+    Thread? releaseThread = null;
+    using var source = new Endpoint("desktop", default, (_, input) => input.ToArray(), () =>
+    {
+        releaseThread = Thread.CurrentThread;
+        Interlocked.Increment(ref released);
+    });
+    using var slot = source.Share("desktop.slot");
+    source.Dispose();
+    Check(released == 0);
+    GC.Collect();
+    Task.Run(() =>
+    {
+        using var receiver = new Endpoint([slot], "desktop");
+        slot.Dispose();
+        Check(receiver.Call("service.slot", "live"u8).AsSpan().SequenceEqual("live"u8));
+        Check(released == 0);
+        receiver.Dispose();
+        Check(releaseThread == Thread.CurrentThread);
+    }).GetAwaiter().GetResult();
+    Check(released == 1);
 }
 
 static void TestShared()

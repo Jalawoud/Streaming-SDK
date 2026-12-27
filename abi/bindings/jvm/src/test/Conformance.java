@@ -1,10 +1,13 @@
 import com.vibeshine.streaming.Endpoint;
 import com.vibeshine.streaming.StreamingCatalog;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.Arrays;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 public final class Conformance {
     static void expect(int status, Runnable operation) {
@@ -41,7 +44,7 @@ public final class Conformance {
             assert endpoint.callJson("resource", "blob").equals("3");
             endpoint.bindBytes("blob", new byte[0]);
             assert endpoint.callJson("resource", "blob").equals("0");
-            java.nio.ByteBuffer direct = java.nio.ByteBuffer.allocateDirect(8);
+            ByteBuffer direct = ByteBuffer.allocateDirect(8);
             direct.position(2);
             endpoint.bindTrustedBuffer("blob", "bytes", direct);
             expect(Endpoint.INVALID, () -> endpoint.bindTrustedBuffer("blob", "bad kind", direct));
@@ -55,6 +58,84 @@ public final class Conformance {
             expect(Endpoint.UNSUPPORTED, () -> Endpoint.viewBytes("payload"));
             expect(Endpoint.UNSUPPORTED, () -> Endpoint.service("echo", data));
         }
+    }
+
+    static void releases() {
+        AtomicInteger released = new AtomicInteger();
+        Runnable notify = released::incrementAndGet;
+        ByteBuffer direct = ByteBuffer.allocateDirect(4);
+        try (Endpoint endpoint = Endpoint.open("bridge")) {
+            endpoint.bindTrustedBuffer("first", "bytes", direct, () -> {
+                released.incrementAndGet();
+                throw new Error("contained by JNI");
+            });
+            expect(Endpoint.INVALID, () -> endpoint.bindTrustedBuffer("first", "bad kind", direct, notify));
+            expect(Endpoint.INVALID, () -> endpoint.bindTrustedNative("first", "bytes", 0, 1, direct, notify));
+            assert released.get() == 0;
+            assert endpoint.callJson("resource", "first").equals("4");
+            endpoint.bindTrustedBuffer("first", "bytes", direct, notify);
+            assert released.get() == 1;
+            endpoint.unbind("first");
+            endpoint.unbind("first");
+            assert released.get() == 2;
+            endpoint.bindTrustedBuffer("last", "bytes", direct, notify);
+            assert released.get() == 2;
+        }
+        assert released.get() == 3;
+
+        // A provider can outlive the slot. The callback follows the final native pin.
+        try (Endpoint endpoint = Endpoint.open("diagnostics")) {
+            direct.limit(0);
+            endpoint.bindTrustedBuffer("backend", "provider.owner", direct, notify);
+            endpoint.callJson("lifecycle.pin_owner", "\"backend\"");
+            endpoint.unbind("backend");
+            assert released.get() == 3;
+            endpoint.callJson("lifecycle.drop_owner", "\"backend\"");
+            assert released.get() == 4;
+        }
+        assert released.get() == 4;
+    }
+
+    static void peerReleases() throws Exception {
+        byte[] empty = new byte[0];
+        AtomicInteger releases = new AtomicInteger();
+        AtomicReference<Thread> lastThread = new AtomicReference<>();
+        Endpoint.Peer peer = new Endpoint.Peer() {
+            @Override public byte[] invoke(String method, byte[] input) { return input; }
+            @Override public void released() {
+                lastThread.set(Thread.currentThread());
+                releases.incrementAndGet();
+                throw new Error("contained by JNI");
+            }
+        };
+        try (Endpoint endpoint = Endpoint.open("bridge", empty, peer)) {
+            assert endpoint.call("invoke", empty).length == 0;
+            assert releases.get() == 0;
+        }
+        assert releases.get() == 1;
+        // Domain lookup fails after the SDK retained the peer.
+        expect(Endpoint.UNSUPPORTED, () -> Endpoint.open("unknown", empty, peer));
+        assert releases.get() == 2;
+        try (Endpoint source = Endpoint.open("bridge");
+                Endpoint.Shared gate = source.share("runtime");
+                Endpoint.Shared control = source.share("runtime_control");
+                Endpoint sink = Endpoint.openShared("bridge", empty, peer, gate)) {
+            // A duplicate runtime fails validation before retain.
+            expect(Endpoint.INVALID, () -> Endpoint.openShared("bridge", empty, peer, gate, gate));
+            assert releases.get() == 2;
+            FutureTask<Void> retire = new FutureTask<>(() -> {
+                try (Endpoint worker = Endpoint.openShared("bridge", empty, null, control)) {
+                    worker.call("runtime.retire", empty);
+                }
+                return null;
+            });
+            Thread thread = new Thread(retire);
+            thread.start();
+            retire.get();
+            assert releases.get() == 3 && lastThread.get() == thread;
+            expect(Endpoint.FAILED, () -> sink.call("invoke", empty));
+        }
+        assert releases.get() == 3;
     }
 
     static void services() throws Exception {
@@ -160,6 +241,8 @@ public final class Conformance {
     static void bridge() throws Exception {
         virtualThreads();
         resources();
+        releases();
+        peerReleases();
         services();
         presentation();
         byte[] empty = new byte[0];

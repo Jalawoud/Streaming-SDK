@@ -62,6 +62,10 @@ A local operator can explicitly share `protected_core` on Linux, macOS and Windo
 * For verification before database creation, open a local operator handle with no database path. Use only `file.read`, `permissions.validate`, `module.inspect_files`, `module.verify`, `module.verify_files` or `module.metadata` before calling `database.open` once with an absolute JSON path string. This retains the verified selection. Live state and graphs cannot be rebound.
 
 * `permissions.list` lists reviews. `permissions.decide` accepts the [SDK decision](../host-plugins/src/permissions.rs) for an authenticated console action, including owner, artifact, scope, revision, action and any selected optional operations and combination confirmations. Local-only `permissions.decide_local` uses the local decision path. Linux and Windows `permissions.approve_root` additionally requires the native elevated operator check. Keep the resulting launch pin private to the local startup configuration.
+* `permissions.decide` reports a stale or missing review as FAILED with
+  `module state: Conflict`. The state errors `module state: InvalidValue`
+  and `module state: InvalidKey` also use FAILED. Malformed decisions
+  return INVALID. Keep all other diagnostics private to the host.
 * `database.driver_dependencies` lists claims. `database.record_driver_dependencies` replaces the verified module's catalog entries with the supplied declaration array. Local-only `database.prepare_secret_migration` prepares the journal for migration. Local-only `database.remove_module_data` requires the exact verified artifact digest as a JSON string and permanently deletes that owner's state, settings and driver records. Use the [state API](state.md) for normal state operations.
 * `log_level` parses a level name or number. `log_directory` returns the path corresponding to the database, or null in memory.
 

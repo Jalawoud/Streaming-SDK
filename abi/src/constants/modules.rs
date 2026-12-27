@@ -8,6 +8,15 @@ fn descriptor(module: streaming_updates::Module<'_>) -> Value {
 }
 
 pub(super) fn add(out: &mut Values<'_>) -> Result<()> {
+    #[cfg(feature = "host-console")]
+    console(out)?;
+    #[cfg(any(feature = "host-modules", feature = "viewer-modules"))]
+    media(out)?;
+    Ok(())
+}
+
+#[cfg(any(feature = "host-modules", feature = "viewer-modules"))]
+fn media(out: &mut Values<'_>) -> Result<()> {
     values!(out, "streaming_usbip", streaming_usbip, MAX_TRANSFER);
     // Live selection is deliberately available only via keymap.keys. Loading
     // a constants table must never choose an update for the current process.
@@ -170,6 +179,11 @@ fn host_modules(out: &mut Values<'_>) -> Result<()> {
     if let Some(module) = vibeshine_encode::update_module() {
         out.put("vibeshine_encode::MODULE", descriptor(module))?;
     }
+    Ok(())
+}
+
+#[cfg(feature = "host-console")]
+fn console(out: &mut Values<'_>) -> Result<()> {
     out.put(
         "streaming_seat_helpers::MODULE",
         descriptor(streaming_seat_helpers::MODULE),

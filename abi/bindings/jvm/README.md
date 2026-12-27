@@ -60,6 +60,12 @@ byte array, or throw `Endpoint.Failure(status, message)` to preserve the
 diagnostic and status. Other thrown exceptions become a generic
 `Endpoint.FAILED`. The callback must finish synchronously.
 
+Override the optional `Peer.released()` method for final cleanup with either
+`open` or `openShared`. Each retained registration receives one notification,
+even if a later step of opening fails. A rejection before retain is silent.
+The callback can run on any thread, before open returns, during runtime
+retirement or after close. JNI discards exceptions from this notification.
+
 ## Resource ownership and callback scope
 
 `bindBytes(name, data)` makes a stable copy, replacing any existing binding.
@@ -95,6 +101,24 @@ and validity throughout that lifetime. A buffer whose external allocation can
 be freed independently needs its own lifetime management. Borrowed views
 must finish all work inside the visitor. Never save or transfer a borrowed
 address, bind it elsewhere or free it.
+
+For deterministic cleanup, pass a final `Runnable` to either trusted bind
+method. The SDK calls it once per retained registration when the last native
+pin drops, with the owner still reachable. A validation failure before retain
+does not call it. Unbinding, replacing or closing can trigger the callback
+immediately, or a worker may release the resource later. Keep the callback
+thread-safe and short. Avoid reentering the endpoint. JNI discards exceptions
+from the callback. If several registrations share an allocation, wait for all
+of them before freeing it.
+
+```kotlin
+val released = java.util.concurrent.CountDownLatch(1)
+val buffer = java.nio.ByteBuffer.allocateDirect(4096)
+withEndpoint("bridge") { endpoint ->
+    endpoint.bindTrustedBuffer("blob", "bytes", buffer) { released.countDown() }
+}
+released.await() // The buffer can now be reused.
+```
 
 ## Shared services and presentation
 

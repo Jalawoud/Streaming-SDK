@@ -32,6 +32,10 @@ def peer(method, data):
     reply = Path(f"reply{next(sequence)}").read_bytes()
     if method == "hooks.enter.wrap":
         record("hooks.next", sdk.service("hooks.next", data))
+    elif method == "portable.prepare":
+        query = Path("portable-service").read_bytes()
+        if query:
+            record("portable.invoke", sdk.service("portable.invoke", query))
     return reply
 
 

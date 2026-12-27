@@ -9,11 +9,25 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 import unittest
 import weakref
+from unittest.mock import patch
 
 import streaming_catalog as catalog
 from streaming_sdk import Present, SDK, SDKError, Status
+
+
+class SpanTests(unittest.TestCase):
+    def test_copy_beyond_string_at_limit(self):
+        from streaming_sdk import _Bytes
+
+        # Exercise the large-span path without allocating multiple GiB.
+        data = b"a\x00b\xff"
+        span = _Bytes.wrap(data)
+        with patch("streaming_sdk._STRING_AT_MAX", 3), patch.object(c, "string_at") as narrow:
+            self.assertEqual(span.copy(), data)
+            narrow.assert_not_called()
 
 
 class SDKTests(unittest.TestCase):
@@ -52,22 +66,46 @@ class BridgeTests(SDKTests):
         def callback(method, data):
             return method.encode() + b"\x00" + data[::-1]
 
+        released = []
         reference = weakref.ref(callback)
-        with self.sdk.open("bridge", peer=callback) as endpoint:
+        with self.sdk.open("bridge", peer=callback,
+                           on_peer_release=lambda: released.append(reference() is not None)) as endpoint:
             del callback
             gc.collect()
             self.assertIsNotNone(reference())
             self.assertEqual(endpoint.call("invoke", b"\xff\x00"), b"invoke\x00\x00\xff")
+            self.assertEqual(released, [])
         gc.collect()
         self.assertIsNone(reference())
+        self.assertEqual(released, [True])
 
     def test_open_failure_releases_registration(self):
         def callback(name, data):
             return data
 
+        released = []
+
+        def release():
+            released.append("retained")
+            raise RuntimeError("cleanup must not replace the open error")
+
         reference = weakref.ref(callback)
-        with self.assertRaises(SDKError):
-            self.sdk.open("missing", peer=callback)
+        with self.assertRaises(ValueError):
+            self.sdk.open("bridge", on_peer_release=release)
+        with self.assertRaises(TypeError):
+            self.sdk.open("bridge", peer=callback, on_peer_release=1)
+        with self.sdk.open("bridge") as source, source.share("store") as store:
+            # A duplicate service fails validation before C retains the peer.
+            with self.assertRaises(SDKError):
+                self.sdk.open("bridge", peer=callback, services=[store, store], on_peer_release=release)
+            self.assertEqual(released, [])
+        # A missing domain fails after retention and still owes a release.
+        with patch.object(sys, "unraisablehook") as unraisable:
+            with self.assertRaises(SDKError) as failure:
+                self.sdk.open("missing", peer=callback, on_peer_release=release)
+            self.assertEqual(failure.exception.code, Status.UNSUPPORTED)
+            unraisable.assert_not_called()
+        self.assertEqual(released, ["retained"])
         del callback
         gc.collect()
         self.assertIsNone(reference())
@@ -143,20 +181,86 @@ class ResourceTests(SDKTests):
             self.assertEqual(endpoint.call("resource", b"blob"), b"0")
 
     def test_provider_owns_opaque_resource_after_unbind(self):
+        releases = []
         with self.sdk.open("diagnostics") as endpoint:
             owner = c.create_string_buffer(1)
             ref = weakref.ref(owner)
             endpoint.bind_native_trusted(
-                "backend", "provider.owner", c.c_void_p(c.addressof(owner)), 0, owner=owner
+                "backend", "provider.owner", c.c_void_p(c.addressof(owner)), 0, owner=owner,
+                on_release=lambda: releases.append(ref() is not None),
             )
             del owner
             endpoint.call_json("lifecycle.pin_owner", "backend")
             endpoint.unbind("backend")
             gc.collect()
             self.assertIsNotNone(ref())
+            self.assertEqual(releases, [])
             endpoint.call_json("lifecycle.drop_owner", "backend")
             gc.collect()
             self.assertIsNone(ref())
+        self.assertEqual(releases, [True])
+
+    def test_native_release_only_after_retention(self):
+        releases = []
+        owner = c.create_string_buffer(1)
+        address = c.c_void_p(c.addressof(owner))
+
+        def release():
+            releases.append("first")
+            raise KeyboardInterrupt("must not cross a C release callback")
+
+        with patch.object(sys, "unraisablehook") as unraisable:
+            with self.sdk.open("bridge") as endpoint:
+                endpoint.bind_native_trusted("blob", "bytes", address, 1, owner=owner, on_release=release)
+                with self.assertRaises(TypeError):
+                    endpoint.bind_native_trusted("blob", "bytes", address, 1, owner=owner, on_release=1)
+                with self.assertRaises(SDKError):
+                    endpoint.bind_native_trusted(
+                        "blob", "bad kind", address, 1, owner=owner,
+                        on_release=lambda: releases.append("rejected"),
+                    )
+                self.assertEqual(releases, [])
+                endpoint.bind_native_trusted(
+                    "blob", "bytes", address, 1, owner=owner,
+                    on_release=lambda: releases.append("second"),
+                )
+                self.assertEqual(releases, ["first"])
+                self.assertEqual(endpoint.call("resource", b"blob"), b"1")
+            endpoint.close()
+            self.assertEqual(releases, ["first", "second"])
+            unraisable.assert_not_called()
+
+    def test_worker_releases_pin_after_close(self):
+        finish = threading.Event()
+        released = threading.Event()
+        threads = []
+
+        def peer(method, payload):
+            if method == "desktop.capture.cleanup":
+                finish.wait(5)
+            return b""
+
+        def release():
+            threads.append(threading.get_ident())
+            released.set()
+
+        # The worker retains the opaque sentinel. No frame or GPU call uses it.
+        owner = c.create_string_buffer(1)
+        try:
+            with self.sdk.open("desktop", {"cleanup": True}, peer) as endpoint:
+                endpoint.bind_native_trusted(
+                    "surface", "d3d11.texture", c.c_void_p(c.addressof(owner)), 0,
+                    owner=owner, on_release=release,
+                )
+                endpoint.call_json("capture.start", {"resources": {"surface": "d3d11.texture"}})
+                endpoint.unbind("surface")
+                endpoint.call("capture.retire_async")
+            self.assertFalse(released.is_set())
+        finally:
+            finish.set()
+        self.assertTrue(released.wait(5))
+        self.assertEqual(len(threads), 1)
+        self.assertNotEqual(threads[0], threading.get_ident())
 
     def test_borrowed_view_and_service(self):
         def peer(method, data):
@@ -193,6 +297,42 @@ class ResourceTests(SDKTests):
 
 
 class SharedTests(SDKTests):
+    def test_reentrant_retirement_during_peer_release(self):
+        if self.sdk._runtime is None:
+            self.skipTest("legacy library without runtime retirement")
+
+        releases = []
+        with self.sdk.open("bridge") as root, root.share("runtime") as grant, \
+                root.share("runtime_control") as authority:
+            def retire():
+                with self.sdk.open("bridge", services=[authority]) as control:
+                    control.call("runtime.retire")
+                return threading.get_ident()
+
+            def release():
+                try:
+                    retire()
+                except SDKError as error:
+                    releases.append((threading.get_ident(), error.code))
+
+            def open_peer(domain):
+                return self.sdk.open(domain, peer=lambda _, data: data, services=[grant],
+                                     on_peer_release=release)
+
+            # Even cleanup before open returns must run under C's retirement guard.
+            with self.assertRaises(SDKError) as failure:
+                open_peer("missing")
+            self.assertEqual(failure.exception.code, Status.UNSUPPORTED)
+            self.assertEqual(releases, [(threading.get_ident(), Status.BUSY)])
+            with open_peer("bridge") as child, ThreadPoolExecutor(1) as pool:
+                worker = pool.submit(retire).result(timeout=5)
+                self.assertNotEqual(worker, threading.get_ident())
+                self.assertEqual(releases[-1], (worker, Status.BUSY))
+                with self.assertRaises(SDKError):
+                    child.call("invoke", b"retired")
+            retire()
+            self.assertEqual(len(releases), 2)
+
     def test_retirement_drains_peer_after_resource_release(self):
         if self.sdk._runtime is None:
             self.skipTest("legacy library without runtime retirement")
@@ -202,18 +342,37 @@ class SharedTests(SDKTests):
 
         owner = weakref.ref(callback)
         with self.sdk.open("bridge") as root, root.share("runtime") as grant:
+            results = []
+
+            def release():
+                try:
+                    root.call("runtime.retire")
+                except SDKError as error:
+                    results.append(error.code)
+
+            storage = c.create_string_buffer(b"held")
+            address = c.c_void_p(c.addressof(storage))
             with self.sdk.open("bridge", services=[grant], peer=callback) as endpoint:
                 del callback
-                endpoint.bind_bytes("blob", b"held")
+                endpoint.bind_native_trusted(
+                    "blob", "bytes", address, 4, owner=storage, on_release=release,
+                )
                 with self.assertRaises(SDKError) as busy:
                     root.call("runtime.retire")
                 self.assertEqual(busy.exception.code, Status.BUSY)
                 self.assertEqual(endpoint.call("invoke", b"works"), b"works")
                 endpoint.unbind("blob")
+                self.assertEqual(results, [Status.BUSY])
                 self.assertIsNotNone(owner())
                 self.assertEqual(root.call("runtime.retire"), b"")
                 gc.collect()
                 self.assertIsNone(owner())
+                with self.assertRaises(SDKError):
+                    endpoint.bind_native_trusted(
+                        "blob", "bytes", address, 4, owner=storage,
+                        on_release=lambda: results.append("rejected"),
+                    )
+                self.assertEqual(results, [Status.BUSY])
                 with self.assertRaises(SDKError):
                     endpoint.call("invoke", b"expired")
 

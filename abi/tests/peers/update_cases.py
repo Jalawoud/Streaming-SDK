@@ -59,6 +59,7 @@ def console(Scenario):
         s.error(method, data[:-1])
         s.call(method, data, None)
     s.call("web.selected", result=False)
+    s.error("@share.assets", code=2, diagnostic=b"no updated web console selected")
     s.error("web.get", "index.html", code=2, diagnostic=b"no updated web console selected")
     s.call("seat.selected", result=None)
     s.call("seat.worker_for_helper",
@@ -125,6 +126,7 @@ def releases(Scenario, root):
     (web / "state.json").write_text(json.dumps(dict(current=signed(WEB, data), highest="1.1.0")))
     s = Scenario("console")
     s.call("web.selected", result=True)
+    s.call("@share.assets")
     s.call("web.get", "icon.bin", b"\0\xff\x80")
     s.call("web.get", "absent", b"")
     s.call("web.get", "app.js", b"start()")

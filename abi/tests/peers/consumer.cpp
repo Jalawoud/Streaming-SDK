@@ -32,6 +32,9 @@ int main(int argc, char **argv) {
         auto reply = read_file("reply" + std::to_string(sequence++));
         if (method == "hooks.enter.wrap") {
             record("hooks.next", streaming::service("hooks.next", data));
+        } else if (method == "portable.prepare") {
+            auto query = read_file("portable-service");
+            if (!query.empty()) record("portable.invoke", streaming::service("portable.invoke", query));
         }
         return reply;
     };

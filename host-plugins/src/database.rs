@@ -22,6 +22,7 @@ const EXTERNAL_SETTINGS: &str = "settings:publisher:*";
 const DRIVER_OWNERS: &str = "drivers:publisher:*";
 const MAX_DRIVER_CLAIMS: usize = 2048;
 
+#[derive(serde::Deserialize)]
 pub struct DriverClaim {
     pub module: String,
     pub publisher: String,

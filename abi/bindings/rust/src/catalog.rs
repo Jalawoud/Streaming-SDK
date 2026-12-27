@@ -232,6 +232,7 @@ pub const METHOD_CODECS_PYROWAVE_SUPPORTS_DMABUF_SIZE: &str = "pyrowave.supports
 pub const METHOD_CODECS_UPDATE_MODULE: &str = "update_module";
 pub const METHOD_CODECS_WINDOWS_ADAPTER_RESOLVE: &str = "windows_adapter.resolve";
 pub const DOMAIN_CONSOLE: &str = "console";
+pub const SHARE_CONSOLE_ASSETS: &str = "assets";
 pub const SHARE_CONSOLE_WEB: &str = "web";
 pub const SHARE_CONSOLE_SEAT: &str = "seat";
 pub const METHOD_CONSOLE_INVENTORY: &str = "inventory";

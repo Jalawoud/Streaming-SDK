@@ -44,6 +44,10 @@ class SDKError(RuntimeError):
 Peer = Callable[[str, bytes], bytes]
 
 
+# ctypes.string_at accepts a signed C int even on 64-bit Python.
+_STRING_AT_MAX = (1 << (8 * c.sizeof(c.c_int) - 1)) - 1
+
+
 class _Bytes(c.Structure):
     _fields_ = [("data", c.c_void_p), ("len", c.c_size_t)]
 
@@ -55,7 +59,12 @@ class _Bytes(c.Structure):
         return cls(c.cast(c.c_char_p(data), c.c_void_p), bytes.__len__(data))
 
     def copy(self) -> bytes:
-        return c.string_at(self.data, self.len) if self.len else b""
+        if not self.len:
+            return b""
+        if self.len > _STRING_AT_MAX:
+            # Use the full buffer length. Narrowing to -1 would scan for NUL.
+            return (c.c_char * self.len).from_address(self.data).raw
+        return c.string_at(self.data, self.len)
 
 
 _Write = c.CFUNCTYPE(None, c.c_void_p, _Bytes)
@@ -92,9 +101,10 @@ _Hook = c.CFUNCTYPE(c.c_int32, c.c_void_p, _Next, c.c_void_p)
 
 
 class _Registration:
-    def __init__(self, owner, gated_peer):
+    def __init__(self, owner, gated_peer, on_release):
         self.owner = owner
         self.gated_peer = gated_peer
+        self.on_release = on_release
         self.refs = 1  # The caller holds one reference until open or bind returns.
 
 
@@ -121,8 +131,9 @@ def _release(key):
         registration.refs -= 1
         if registration.refs:
             return
-    # An owner destructor may run Python, release the GIL or close another
-    # endpoint. Include this work in the shutdown drain without holding a lock.
+    # Dropping a callback or owner may run Python or release the GIL.
+    # Include this work in the shutdown drain without holding a lock.
+    registration.on_release = None
     registration.owner = None
     with _lock:
         del _registrations[key]
@@ -130,12 +141,25 @@ def _release(key):
             _lock.notify_all()
 
 
-_release_cb = _Ref(_release)
+@_Ref
+def _release_cb(key):
+    # Each registration has one C retain/release pair. Dispatch here, even
+    # when C releases a peer before open returns, so the native protection
+    # against reentrant retirement remains active throughout cleanup.
+    with _lock:
+        registration = _registrations[key]
+    try:
+        if registration.on_release is not None:
+            registration.on_release()
+    except BaseException:
+        pass  # Lifetime callbacks cannot propagate exceptions through C.
+    finally:
+        _release(key)
 
 
 @contextmanager
-def _register(owner, *, gated_peer=False):
-    registration = _Registration(owner, gated_peer)
+def _register(owner, *, gated_peer=False, on_release=None):
+    registration = _Registration(owner, gated_peer, on_release)
     key = id(registration)
     with _lock:
         if _stopping:
@@ -312,10 +336,10 @@ class SDK:
 
     def open(
         self, domain: str, config: bytes | dict = b"", peer: Peer | None = None,
-        *, services: Iterable[Shared] = (),
+        *, services: Iterable[Shared] = (), on_peer_release: Callable[[], None] | None = None,
     ) -> Endpoint:
-        """Open a domain on this thread. Use the resulting endpoint in a with block."""
-        return Endpoint(self, domain, config, peer, services=services)
+        """Open on this thread. C calls on_peer_release() once for a retained peer."""
+        return Endpoint(self, domain, config, peer, services=services, on_peer_release=on_peer_release)
 
     def domains(self) -> list[str]:
         """Return the domains compiled into this SDK build."""
@@ -396,7 +420,7 @@ class SDK:
 class Endpoint:
     def __init__(
         self, sdk: SDK | _Runtime, domain: str, config: bytes | dict, peer: Peer | None,
-        *, services: Iterable[Shared] = (),
+        *, services: Iterable[Shared] = (), on_peer_release: Callable[[], None] | None = None,
     ):
         control = isinstance(sdk, _Runtime)
         if _stopping and not control:
@@ -409,10 +433,17 @@ class Endpoint:
         options = _Bytes.wrap(_encode(config) if isinstance(config, dict) else config)
         with ExitStack() as stack:
             table = None
+            if on_peer_release is not None:
+                if not callable(on_peer_release):
+                    raise TypeError("on_peer_release must be callable")
+                if peer is None:
+                    raise ValueError("on_peer_release requires a peer")
             if peer is not None:
                 if not callable(peer):
                     raise TypeError("peer must be callable")
-                key = stack.enter_context(_register(peer, gated_peer=runtime is not None))
+                key = stack.enter_context(_register(
+                    peer, gated_peer=runtime is not None, on_release=on_peer_release,
+                ))
                 table = _Peer(1, c.sizeof(_Peer), key, _invoke, _retain, _release_cb)
             handles = []
             for service in services:
@@ -468,15 +499,21 @@ class Endpoint:
 
     def bind_native_trusted(
         self, name: str, kind: str, address: c.c_void_p, length: int, *, owner: object,
+        on_release: Callable[[], None] | None = None,
     ):
-        """Trusted native code only. The owner must keep the entire resource valid."""
+        """Pin a trusted resource. Optional on_release() runs once on final native
+        release, on any thread, while owner is still alive. It must not raise.
+        Rejection before native retention does not trigger the callback.
+        """
         if not isinstance(address, c.c_void_p) or not address.value:
             raise TypeError("expected a live non-null ctypes.c_void_p")
         if not isinstance(length, int) or not 0 <= length <= sys.maxsize:
             raise ValueError("invalid resource length")
         if owner is None:
             raise TypeError("native resource requires an owner")
-        with _register((owner, address)) as key:
+        if on_release is not None and not callable(on_release):
+            raise TypeError("on_release must be callable")
+        with _register((owner, address), on_release=on_release) as key:
             resource = _Resource(
                 1, c.sizeof(_Resource), _Bytes.wrap(kind.encode()), address,
                 length, key, _retain, _release_cb,

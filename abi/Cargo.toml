@@ -25,7 +25,9 @@ viewer-modules = [
     "dep:streaming-redirection",
     "dep:streaming-hud",
 ]
+host-console = ["dep:streaming-seat-helpers", "dep:streaming-web-console"]
 host-modules = [
+    "host-console",
     "dep:windows",
     "dep:streaming-input",
     "dep:streaming-usbip",
@@ -46,8 +48,6 @@ host-modules = [
     "dep:vibeshine-remote-sessions",
     "dep:vibeshine-steam-library",
     "streaming-redirection/host",
-    "dep:streaming-seat-helpers",
-    "dep:streaming-web-console",
     "dep:streaming-redirection",
 ]
 

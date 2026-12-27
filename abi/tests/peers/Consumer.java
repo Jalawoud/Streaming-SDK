@@ -48,6 +48,9 @@ public final class Consumer {
             byte[] reply = read("reply" + sequence.getAndIncrement());
             if (method.equals("hooks.enter.wrap")) {
                 record("hooks.next", Endpoint.service("hooks.next", data));
+            } else if (method.equals("portable.prepare")) {
+                byte[] query = read("portable-service");
+                if (query.length > 0) record("portable.invoke", Endpoint.service("portable.invoke", query));
             }
             return reply;
         };

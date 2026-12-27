@@ -19,6 +19,9 @@ fun main(args: Array<String>) {
         val reply = File("reply${sequence.getAndIncrement()}").readBytes()
         if (method == "hooks.enter.wrap") {
             record("hooks.next", Endpoint.service("hooks.next", data))
+        } else if (method == "portable.prepare") {
+            val query = File("portable-service").readBytes()
+            if (query.isNotEmpty()) record("portable.invoke", Endpoint.service("portable.invoke", query))
         }
         reply
     }

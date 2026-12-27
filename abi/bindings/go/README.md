@@ -51,6 +51,16 @@ of the input, may run concurrently, and must return synchronously. Avoid
 code and message. Other errors return `sdk.Failed`. Panics return
 `sdk.Panic` without disclosing the panic value.
 
+For a notification when the SDK releases a peer, use
+`registration := sdk.PeerRegistration{Invoke: handler, Release: cleanup}`.
+Call `registration.Open(domain, config, services...)` or
+`registration.WithCurrentThread(domain, config, use, services...)` with or
+without shared services. Each native retention causes one cleanup, possibly
+before open returns or on another thread after close. A rejected open can
+still have retained and released the peer. Validation errors before retention
+cause no cleanup. Release must be thread-safe and return normally. The
+binding contains cleanup panics.
+
 Domain method names and byte payloads are the same as the C API. Read each
 domain's contract before using borrowed resources. Copying a message does
 not extend the lifetime of handles referenced inside it.
@@ -112,8 +122,8 @@ the C ABI both to perform operations and to register Go callbacks. Query
 - `source.Share("store")` returns an opaque capability. Pass it to
   `sdk.OpenShared("bridge", nil, nil, service)` on any goroutine. Close the
   service once all intended opens are complete. Each destination retains
-  the services it uses independently. Neither endpoint implicitly inherits
-  the other's peer or grants.
+  the services it uses independently. Some services, such as `desktop.slot`,
+  retain their original provider until the last service user releases it.
 - `sdk.Present(hook, downstream)` keeps the frame in Go closures. The hook
   may return `sdk.PresentSkipped` or invoke its `next` function once before
   returning, including inside a nested hook. Calls after expiry or on another thread return

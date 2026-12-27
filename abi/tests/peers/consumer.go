@@ -52,6 +52,12 @@ func main() {
 			result, err := sdk.Service("hooks.next", data)
 			check(err)
 			record("hooks.next", result)
+		} else if method == "portable.prepare" {
+			if query := read("portable-service"); len(query) != 0 {
+				result, err := sdk.Service("portable.invoke", query)
+				check(err)
+				record("portable.invoke", result)
+			}
 		}
 		return reply, nil
 	}

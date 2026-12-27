@@ -3,7 +3,7 @@
 use crate::common::*;
 use crate::updates::ModuleGrant;
 use serde_json::{Value, json};
-use std::cell::OnceCell;
+use std::{cell::OnceCell, sync::Arc};
 use streaming_seat_helpers::{self as seat, PacingPolicy};
 use streaming_updates::{self as updates, Module};
 use streaming_web_console as web;
@@ -13,12 +13,21 @@ mod tests;
 
 struct Console {
     peer: Option<Peer>,
-    web: OnceCell<updates::Result<Option<web::Console>>>,
+    web: OnceCell<updates::Result<Option<Assets>>>,
     seat: OnceCell<updates::Result<Option<seat::Selection>>>,
 }
 
 pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
-    if parse::<Value>(config)? != json!({}) {
+    let config: Value = parse(config)?;
+    let assets = shared::<Assets>();
+    if config == json!({"assets":true}) {
+        if peer.is_some() || crate::shared::shared_count() != 1 {
+            return Err(Error::invalid("supply one asset grant and no peer"));
+        }
+        let assets = assets.ok_or_else(|| Error::invalid("missing console asset grant"))?;
+        return Ok(Box::new((*assets).clone()));
+    }
+    if assets.is_some() || config != json!({}) {
         return Err(Error::invalid("expected empty console configuration"));
     }
     Ok(Box::new(Console {
@@ -53,15 +62,44 @@ fn empty(input: &[u8]) -> Result<()> {
     Ok(())
 }
 
+// This service owns only immutable verified bytes. It has no authorizer,
+// module grants, update methods, or way to select a different release.
+#[derive(Clone)]
+struct Assets(Arc<web::Console>);
+
+impl Assets {
+    fn get(&self, name: &str) -> Vec<u8> {
+        self.0.get(name).unwrap_or_default().to_vec()
+    }
+}
+
+impl Endpoint for Assets {
+    fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
+        match method {
+            "web.get" => Ok(self.get(&parse::<String>(input)?)),
+            "web.selected" => {
+                empty(input)?;
+                json(true)
+            }
+            _ => Err(Error::unsupported()),
+        }
+    }
+}
+
 impl Console {
     // Remember absence and failed verification too. Neither may cause a
     // running listener to adopt a different release between asset requests.
-    fn web(&self) -> Result<Option<&web::Console>> {
+    fn web(&self) -> Result<Option<&Assets>> {
         self.web
-            .get_or_init(web::Console::selected)
+            .get_or_init(|| web::Console::selected().map(|web| web.map(|ui| Assets(Arc::new(ui)))))
             .as_ref()
             .map(Option::as_ref)
             .map_err(|_| Error::failed("web console selection failed, use the bundled console"))
+    }
+
+    fn assets(&self) -> Result<&Assets> {
+        self.web()?
+            .ok_or_else(|| Error::failed("no updated web console selected"))
     }
 
     fn seat_selection(&self) -> Result<Vec<u8>> {
@@ -131,6 +169,7 @@ impl Endpoint for Console {
         // Authorization covers the lifetime of this module's updater grant.
         // The seat resolver rechecks machine eligibility for every action.
         match name {
+            "assets" => Ok(Shared::new(self.assets()?.clone())),
             "web" => {
                 self.authorize("@share.web", "grant_updater", &web::MODULE)?;
                 ModuleGrant::share(web::MODULE.id, "host", |_| Ok(web::MODULE))
@@ -164,10 +203,7 @@ impl Endpoint for Console {
             }
             "web.get" => {
                 let name: String = parse(input)?;
-                let ui = self
-                    .web()?
-                    .ok_or_else(|| Error::failed("no updated web console selected"))?;
-                Ok(ui.get(&name).unwrap_or_default().to_vec())
+                Ok(self.assets()?.get(&name))
             }
             "seat.selected" => {
                 empty(input)?;

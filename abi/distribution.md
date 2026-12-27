@@ -66,5 +66,7 @@ guides and public native provider headers at their original relative paths.
 Build scripts, embedded providers and full qualification suites referenced by
 the guides require the source checkout. Supply the platform dependencies of
 your selected library and any providers separately. Review their licenses
-before distribution. The included header and stream compatibility notices
-do not cover all possible dependencies.
+before distribution. Staging includes the project license files present
+in the checkout and bundled component notices at their original paths.
+Check the notices and source requirements of any additional dependencies
+before distributing a build.

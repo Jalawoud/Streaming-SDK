@@ -82,6 +82,15 @@ fn feature_gates_and_module_metadata_are_faithful() {
             group["vibeshine_apollo::permissions::VIEW"],
             vibeshine_apollo::VIEW
         );
+    }
+    let web = query(b"streaming_web_console::MODULE");
+    assert_eq!(web.is_empty(), !cfg!(feature = "host-console"));
+    #[cfg(feature = "host-console")]
+    {
+        assert_eq!(
+            web["streaming_web_console::MODULE"]["id"],
+            streaming_web_console::MODULE.id
+        );
         let modules = query(b"streaming_seat_helpers::MODULE");
         let module = &modules["streaming_seat_helpers::MODULE"];
         assert_eq!(module["id"], streaming_seat_helpers::MODULE.id);

@@ -21,7 +21,9 @@ Each consumer opens the real endpoints through its public binding. The
 byte for byte, and the set of constant names. For each script it compares
 callback order, arguments, replies, C statuses and diagnostics. It checks
 binary data byte for byte and JSON objects by value. A scoped `hooks.next`
-continues through the host. Independent control handles cancel launches and
+continues through the host. During `portable.prepare` a granted
+`portable.invoke` calls the host's `portable.service` and returns its binary
+reply before the peer finishes preparation. Independent control handles cancel launches and
 playback. The CLI runs in a private child, including interrupt handler setup.
 The test sends no signals.
 

@@ -33,6 +33,10 @@ static void record(NSString *method, NSData *data) {
     NSData *reply = readFile([NSString stringWithFormat:@"reply%d", index]);
     if ([method isEqualToString:@"hooks.enter.wrap"]) {
         record(@"hooks.next", [STStreamingEndpoint service:@"hooks.next" input:input error:error]);
+    } else if ([method isEqualToString:@"portable.prepare"]) {
+        NSData *query = readFile(@"portable-service");
+        if (query.length)
+            record(@"portable.invoke", [STStreamingEndpoint service:@"portable.invoke" input:query error:error]);
     }
     return reply;
 }

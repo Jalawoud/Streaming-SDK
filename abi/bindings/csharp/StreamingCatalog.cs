@@ -236,6 +236,7 @@ public static class StreamingCatalog
     public const string METHOD_CODECS_UPDATE_MODULE = "update_module";
     public const string METHOD_CODECS_WINDOWS_ADAPTER_RESOLVE = "windows_adapter.resolve";
     public const string DOMAIN_CONSOLE = "console";
+    public const string SHARE_CONSOLE_ASSETS = "assets";
     public const string SHARE_CONSOLE_WEB = "web";
     public const string SHARE_CONSOLE_SEAT = "seat";
     public const string METHOD_CONSOLE_INVENTORY = "inventory";

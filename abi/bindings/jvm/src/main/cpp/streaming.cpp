@@ -87,8 +87,10 @@ struct Lifetime {
     JavaVM *vm = nullptr;
     jobject ref = nullptr;
     jmethodID dispatch = nullptr;
+    jmethodID released = nullptr;
     std::unique_ptr<jbyte[]> bytes;
     std::atomic<size_t> refs{1};
+    jobject on_release = nullptr;
 };
 
 void retain(void *ctx) {
@@ -100,10 +102,32 @@ void release(void *ctx) {
     if (peer->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
         if (peer->ref) {
             ThreadEnv thread(peer->vm);
-            if (thread.env) thread.env->DeleteGlobalRef(peer->ref);
+            if (thread.env) {
+                if (peer->on_release) thread.env->DeleteGlobalRef(peer->on_release);
+                thread.env->DeleteGlobalRef(peer->ref);
+            }
         }
         delete peer;
     }
+}
+
+// Only the SDK calls this after retaining a registration. Dropping the
+// caller's initial reference (including on validation failure) never notifies.
+void release_registration(void *ctx) {
+    auto pin = static_cast<Lifetime *>(ctx);
+    ThreadEnv thread(pin->vm);
+    if (JNIEnv *env = thread.env) {
+        // Preserve an outer JNI failure. A callback must never unwind through C.
+        jthrowable pending = env->ExceptionOccurred();
+        if (pending) env->ExceptionClear();
+        env->CallVoidMethod(pin->on_release ? pin->on_release : pin->ref, pin->released);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (pending) {
+            env->Throw(pending);
+            env->DeleteLocalRef(pending);
+        }
+    }
+    release(ctx);
 }
 
 int32_t callback_error(streaming_write write, void *writer) {
@@ -179,7 +203,7 @@ Java_com_vibeshine_streaming_Endpoint_openNative(JNIEnv *env, jclass, jbyteArray
     Input name(env, domain), payload(env, config);
     if (env->ExceptionCheck()) return STREAMING_FAILED;
     streaming_peer callbacks{STREAMING_ABI_V1, sizeof(streaming_peer), nullptr,
-                             invoke, retain, release};
+                             invoke, retain, release_registration};
     if (adapter) {
         JavaVM *vm = nullptr;
         if (env->GetJavaVM(&vm) != JNI_OK) return STREAMING_FAILED;
@@ -187,9 +211,11 @@ Java_com_vibeshine_streaming_Endpoint_openNative(JNIEnv *env, jclass, jbyteArray
         if (!type) return STREAMING_FAILED;
         jmethodID id = env->GetMethodID(type, "dispatch", "([B[B[I)[B");
         if (!id) return STREAMING_FAILED;
+        jmethodID released = env->GetMethodID(type, "released", "()V");
+        if (!released) return STREAMING_FAILED;
         jobject ref = env->NewGlobalRef(adapter);
         if (!ref) return STREAMING_FAILED;
-        callbacks.context = new (std::nothrow) Lifetime{vm, ref, id, {}};
+        callbacks.context = new (std::nothrow) Lifetime{vm, ref, id, released, {}};
         if (!callbacks.context) {
             env->DeleteGlobalRef(ref);
             return STREAMING_FAILED;
@@ -253,10 +279,9 @@ Java_com_vibeshine_streaming_Endpoint_bufferAddressNative(JNIEnv *env, jclass, j
     return reinterpret_cast<jlong>(env->GetDirectBufferAddress(buffer));
 }
 
-extern "C" JNIEXPORT jint JNICALL
-Java_com_vibeshine_streaming_Endpoint_bindNative(JNIEnv *env, jclass, jlong handle,
-        jbyteArray name, jbyteArray kind, jbyteArray copy, jlong address, jlong length,
-        jobject owner, jobjectArray error) {
+static jint bind_resource(JNIEnv *env, jlong handle, jbyteArray name, jbyteArray kind,
+        jbyteArray copy, jlong address, jlong length, jobject owner, jobject on_release,
+        jobjectArray error) {
     Input slot(env, name);
     if (env->ExceptionCheck()) return STREAMING_FAILED;
     Output out{env, error};
@@ -283,10 +308,33 @@ Java_com_vibeshine_streaming_Endpoint_bindNative(JNIEnv *env, jclass, jlong hand
         if (env->GetJavaVM(&pin->vm) != JNI_OK) return STREAMING_FAILED;
         pin->ref = env->NewGlobalRef(owner);
         if (!pin->ref) return STREAMING_FAILED;
+        if (on_release) {
+            jclass callback = env->GetObjectClass(on_release);
+            if (!callback) return STREAMING_FAILED;
+            pin->released = env->GetMethodID(callback, "run", "()V");
+            if (!pin->released) return STREAMING_FAILED;
+            pin->on_release = env->NewGlobalRef(on_release);
+            if (!pin->on_release) return STREAMING_FAILED;
+            resource.release = release_registration;
+        }
         resource.address = reinterpret_cast<const void *>(static_cast<uintptr_t>(address));
         resource.len = static_cast<size_t>(length);
     }
     return streaming_bind_v1(endpoint, slot.span(), &resource, write_result, &out);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_vibeshine_streaming_Endpoint_bindNative(JNIEnv *env, jclass, jlong handle,
+        jbyteArray name, jbyteArray kind, jbyteArray copy, jlong address, jlong length,
+        jobject owner, jobjectArray error) {
+    return bind_resource(env, handle, name, kind, copy, address, length, owner, nullptr, error);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_vibeshine_streaming_Endpoint_bindOwnedNative(JNIEnv *env, jclass, jlong handle,
+        jbyteArray name, jbyteArray kind, jlong address, jlong length,
+        jobject owner, jobject on_release, jobjectArray error) {
+    return bind_resource(env, handle, name, kind, nullptr, address, length, owner, on_release, error);
 }
 
 extern "C" JNIEXPORT jint JNICALL

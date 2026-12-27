@@ -52,8 +52,32 @@ def copy_sources(output):
         copy(ROOT / "bindings" / binding, "README.md", *patterns)
     for directory in INCLUDES:
         copy(ROOT.parent / directory, "**/*.h")
-    copy(ROOT.parent, "host/portable/include/vibeshine.hpp", "client/include/STREAM-COMPAT-LICENSE.txt",
-         "runtime/streaming/LICENSE.txt")
+    copy(ROOT.parent, "host/portable/include/vibeshine.hpp", "client/include/STREAM-COMPAT-LICENSE.txt")
+    # Keep notices next to their original paths. Avoid collecting files from
+    # local build directories or downloaded dependency trees.
+    for notice in ("COPYING", "LICENSE.md", "LICENSE-MIT"):
+        if (ROOT.parent / notice).exists():
+            copy(ROOT.parent, notice)
+    copy(ROOT.parent,
+         "client/qml/LICENSE",
+         "modules/client/qt-vrr/LICENSE",
+         "modules/host/display-engine/native/LICENSE.Vibeshine",
+         "modules/host/display-engine/native/vendor/libdisplaydevice/LICENSE",
+         "modules/host/display-engine/native/vendor/nlohmann/LICENSE.MIT",
+         "modules/host/input-devices/LICENSE.libvirtualgamepad",
+         "modules/host/input-devices/macos/LICENSE.inputtino",
+         "runtime/native/dualsense/qt/LICENSE",
+         "runtime/native/dualsense/qt/third-party/saxense/LICENSE",
+         "runtime/streaming/LICENSE.txt",
+         "runtime/vendor/common/LICENSE.txt",
+         "runtime/vendor/common/enet/LICENSE",
+         "runtime/vendor/common/nanors/LICENSE",
+         "runtime/vendor/pyro/LICENSE",
+         "runtime/vendor/pyro/pyrowave/pyrowave/Granite/LICENSE",
+         "runtime/vendor/pyro/pyrowave/pyrowave/Granite/third_party/khronos/vulkan-headers/LICENSE.md",
+         "runtime/vendor/pyro/pyrowave/pyrowave/Granite/third_party/volk/LICENSE.md",
+         "runtime/vendor/pyro/pyrowave/pyrowave/LICENSE",
+         "runtime/vendor/pyro/third-party/lz4/LICENSE")
 
 
 def exports(abi):

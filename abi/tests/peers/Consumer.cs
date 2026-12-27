@@ -25,6 +25,11 @@ byte[] Peer(string method, ReadOnlySpan<byte> data)
     byte[] reply = File.ReadAllBytes($"reply{Interlocked.Increment(ref sequence)}");
     if (method == "hooks.enter.wrap")
         Record("hooks.next", Endpoint.Service("hooks.next", data));
+    else if (method == "portable.prepare")
+    {
+        byte[] query = File.ReadAllBytes("portable-service");
+        if (query.Length > 0) Record("portable.invoke", Endpoint.Service("portable.invoke", query));
+    }
     return reply;
 }
 

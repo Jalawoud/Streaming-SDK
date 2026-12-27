@@ -52,9 +52,10 @@ public sealed unsafe partial class Endpoint : IDisposable
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern int streaming_close_v1(nint endpoint);
 
-    private sealed class Registration(object target)
+    private sealed class Registration(object target, Action? released = null)
     {
         internal readonly object Target = target;
+        internal readonly Action? Released = released;
         internal int References = 1;
     }
 
@@ -64,7 +65,14 @@ public sealed unsafe partial class Endpoint : IDisposable
     private static void Retain(nint context) => Interlocked.Increment(ref Lookup(context).References);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void Release(nint context) => Drop(context);
+    private static void Release(nint context)
+    {
+        // Native code releases a retained registration once. Dropping the temporary
+        // reference after a rejected bind must never notify the caller.
+        try { Lookup(context).Released?.Invoke(); }
+        catch { /* The C lifetime callback cannot unwind or report errors. */ }
+        finally { Drop(context); }
+    }
 
     private static void Drop(nint context)
     {
@@ -127,12 +135,23 @@ public sealed unsafe partial class Endpoint : IDisposable
     public static uint AbiVersion => streaming_abi_version();
 
     public Endpoint(string domain, ReadOnlySpan<byte> config = default, InvokePeer? peer = null)
+        : this(domain, config, peer, null) { }
+
+    /// <summary>Notify once when the SDK releases this peer, possibly during open
+    /// or after disposal. A failure before native retention sends no notification.</summary>
+    public Endpoint(string domain, ReadOnlySpan<byte> config, InvokePeer? peer, Action? peerReleased)
     {
-        Open(domain, config, peer, null, 0);
+        Open(domain, config, peer, peerReleased, null, 0);
     }
 
     public Endpoint(ReadOnlySpan<Shared> services, string domain, ReadOnlySpan<byte> config = default,
         InvokePeer? peer = null)
+        : this(services, domain, config, peer, null) { }
+
+    /// <summary>Open with shared services and an optional peer release notification.
+    /// The notification may run on any thread and must not throw.</summary>
+    public Endpoint(ReadOnlySpan<Shared> services, string domain, ReadOnlySpan<byte> config,
+        InvokePeer? peer, Action? peerReleased)
     {
         if (services.Length > 65) throw new ArgumentOutOfRangeException(nameof(services));
         // Snapshot references before pinning. A caller may mutate the underlying array.
@@ -146,7 +165,7 @@ public sealed unsafe partial class Endpoint : IDisposable
                 ArgumentNullException.ThrowIfNull(owners[acquired]);
                 pointers[acquired] = owners[acquired].Acquire();
             }
-            Open(domain, config, peer, pointers, (nuint)acquired);
+            Open(domain, config, peer, peerReleased, pointers, (nuint)acquired);
         }
         finally
         {
@@ -154,9 +173,10 @@ public sealed unsafe partial class Endpoint : IDisposable
         }
     }
 
-    private void Open(string domain, ReadOnlySpan<byte> config, InvokePeer? peer,
+    private void Open(string domain, ReadOnlySpan<byte> config, InvokePeer? peer, Action? peerReleased,
         nint* services, nuint count)
     {
+        if (peerReleased != null) ArgumentNullException.ThrowIfNull(peer);
         if (AbiVersion != 1) throw new NotSupportedException("Expected Streaming ABI 1");
         var name = Encoding.UTF8.GetBytes(domain);
         var reply = new Reply();
@@ -168,7 +188,7 @@ public sealed unsafe partial class Endpoint : IDisposable
             {
                 table = new Peer {
                     Version = 1, Size = (uint)sizeof(Peer),
-                    Context = GCHandle.ToIntPtr(GCHandle.Alloc(new Registration(peer))),
+                    Context = GCHandle.ToIntPtr(GCHandle.Alloc(new Registration(peer, peerReleased))),
                     Invoke = &Invoke, Retain = &Retain, Release = &Release
                 };
             }

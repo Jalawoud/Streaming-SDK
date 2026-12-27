@@ -76,6 +76,7 @@ and [public constants](constants.md).
 | --- | --- |
 | `--no-default-features` | Base operations, portable plugins, session and worker interfaces, transport and viewer primitives |
 | Default | Host and viewer plugin management |
+| `--no-default-features --features host-console` | Verified web assets and managed seat packages |
 | `--no-default-features --features host-managers,host-modules` | Host plugin services, packaged providers, device and encoder backends |
 | `--no-default-features --features client,viewer-managers,viewer-modules` | Playback runtime, viewer manager, player modules, input and USB/IP |
 | `--all-features` | Both sets, compositor support and all optional backends for the target |

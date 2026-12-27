@@ -2,7 +2,7 @@
 # Streaming SDK operation catalog
 
 The 44 domains define 1,330 fixed method names,
-15 dynamic method prefixes and 46 service exports.
+15 dynamic method prefixes and 47 service exports.
 
 Include [streaming_catalog.h](include/streaming_catalog.h) for C string constants.
 Each binding passes the same domain and local method names to the
@@ -345,6 +345,7 @@ Verify behavior with the binding and domain tests.
 | Operation | Request | Reply | Description | C constant |
 | --- | --- | --- | --- | --- |
 | `@open` | json | empty | Open a trusted host console with {}. Supply an authorizing host callback for updater grants and individual seat update actions. | `STREAMING_DOMAIN_CONSOLE` |
+| `@share.assets` | empty | empty | Share the pinned verified web release. Open console with {"assets":true} to read it without updater access. | `STREAMING_SHARE_CONSOLE_ASSETS` |
 | `@share.web` | empty | empty | Authorize a reusable host.ui grant for the host updates endpoint with the SDK web package validator. | `STREAMING_SHARE_CONSOLE_WEB` |
 | `@share.seat` | empty | empty | Authorize a reusable host.multiuser grant for host updates. The SDK rechecks the machine pin and chooses the validator for each action. | `STREAMING_SHARE_CONSOLE_SEAT` |
 | `inventory` | empty | json | Return the built-in web console and managed seat descriptors with id, contract, target, bundled version and byte limit. | `STREAMING_METHOD_CONSOLE_INVENTORY` |
