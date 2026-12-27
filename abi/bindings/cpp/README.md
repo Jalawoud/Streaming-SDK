@@ -4,7 +4,9 @@ The header-only binding calls [the v1 C API](../../include/streaming_sdk.h). Lin
 shared `streaming_abi` library and enable C++ exceptions. In an application
 using CMake, pass `-DSTREAMING_ABI_LIBRARY=/absolute/path/to/libstreaming_abi.so`
 at configuration time or let CMake search the system library paths. On Windows
-use the import library and put the DLL on the runtime search path.
+put the DLL on the runtime search path. For a Cargo MSVC build use the
+import library `streaming_abi.dll.lib`. The sibling `streaming_abi.lib` is
+the static library. CMake prefers the import library during discovery.
 
 ```cmake
 add_subdirectory(abi/bindings/cpp)

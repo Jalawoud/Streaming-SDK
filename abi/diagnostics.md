@@ -12,12 +12,14 @@ Use an empty span for no argument. Void methods return JSON `null`. A peer
 responds synchronously once per invocation, including for ignored results.
 The native interface reports invalid data as INVALID, a failed service as
 FAILED and unknown methods as UNSUPPORTED. Callback status propagates on
-`trace.action`. Warning and failure records describe local effects. The
+`trace.action`, `activity.enter` and `activity.context`. Warning and failure records describe local effects. The
 host retains stream decisions and independently checks operations.
 
 ## Diagnostics and decisions
 
-`log` validates one SDK diagnostic. The default `peer` sink sends canonical
+`log.owner` returns the identity bound at open, including when the asynchronous
+logger is enabled. Only the trusted host selects this label. `log` validates
+one SDK diagnostic. The default `peer` sink sends canonical
 JSON to `diagnostics.record`. The `failures` sink uses the same callback
 with the SDK's legacy failure schema. It flattens warnings and skips
 ordinary messages. Use `stderr` for host-formatted standard error or
@@ -28,6 +30,16 @@ ordinary messages. Use `stderr` for host-formatted standard error or
 `log.forward` takes a binary batch of complete newline-delimited
 worker records. The SDK skips malformed and incomplete lines and
 continues delivery even if the underlying sink fails.
+
+`log.forward_with_stages` accepts the same batches and also passes validated
+worker milestones to this instance's trace. For example, a complete line
+can carry `{"trace_stage":"encoder.ready","omitted":3}` followed by LF.
+The SDK decoder limits each line to 2048 bytes including LF and each
+reported omission count to 4096. It reports the first 32 valid stages per
+second within a batch, then counts additional stages as lost. Supply complete
+lines and use this decoder for worker bytes. For already attributed records,
+the [logs service](logs.md) can export `forwarded_logger` to avoid recording
+the same trace warning twice.
 
 The following are example inputs for `log`, one per call.
 
@@ -115,13 +127,76 @@ The SDK enters the action on the current thread, records callback entry and
 exit stages, calls `diagnostics.action` with the original input and returns
 the binary response unchanged. The budget annotates the trace. The host
 enforces timeouts. `trace.stage` takes a JSON label string of up to 64
-characters and emits a worker milestone. While `diagnostics.action` runs,
-its peer may use the scoped reverse service `trace.outcome` (empty input)
-to read the current outcome string. The scoped service `trace.mark` records
-a JSON label string of up to 64 characters against the current action.
-Both services expire on callback return. The `trace.mark` endpoint also
+characters and emits a worker milestone. A trusted host can instead use
+`trace.worker_stage` with `{"name":"capture.ready","omitted":3}` or
+`{"name":null,"omitted":3}` to account for lost stages without a milestone.
+The count is an unsigned 32-bit number. `trace.warning` records a validated
+warning, failure or Warn, Error or Fatal log directly in the trace under
+this logger's owner, without submitting it to the sink. A normal `log`
+already performs this attribution. The `trace.mark` endpoint also
 reports a stage within an existing thread-local SDK activity or through a
 configured worker trace channel when no activity is active.
+
+### Activities across callbacks and threads
+
+Use `trace.queue` to start tracking work that outlives one callback.
+`{"operation":"video.presentation","track":"video","budget_ns":8000000}`
+returns a nonzero integer handle. `trace.queue_at` requires one additional
+field, `age_ns`, the elapsed nanoseconds from the observed event to this call.
+The SDK subtracts that duration from a monotonic time sample. Timestamps
+before the recorder epoch appear as zero in `trace.read`. The `input` and
+`video` tracks each start a new flow. A `plugin` activity inherits its
+parent's flow if present. The SDK derives parent, instance and flow IDs.
+Activity handles are local to their pool and separate from recorder event IDs.
+
+| Method | Example input | Effect |
+| --- | --- | --- |
+| `activity.enter` | `1` | Emit Started and invoke `diagnostics.enter` in the activity |
+| `activity.context` | `1` | Invoke `diagnostics.context` in the same activity without emitting Started |
+| `activity.mark` | `[1,"encoder.submitted"]` | Record a stage without starting or consuming the activity |
+| `activity.finish` | `[1,"timed_out"]` | Finish with the selected outcome |
+| `activity.result` | `[1,true]` | Finish as completed on success or failed otherwise |
+| `activity.drop` | `1` | Release an unfinished activity as interrupted |
+
+The callback receives the handle as JSON and replies with arbitrary bytes.
+The SDK restores the previous thread context on return. Success leaves the
+activity available for later work. Callback failure reports failed, consumes
+the handle and propagates the callback error. Invalid arguments leave the
+handle available. A terminal method consumes the handle exactly once.
+Valid outcomes are `completed`, `failed`, `idle`, `interrupted`, `timed_out`,
+`discarded`, `replaced` and `busy`.
+
+During `diagnostics.enter`, `diagnostics.context` and `diagnostics.action`,
+call [scoped reverse services](include/streaming_resources.h) synchronously
+on the callback thread. They expire on return.
+
+- `trace.mark` accepts a stage label of up to 64 characters. `trace.warning`
+  accepts the same diagnostic as the endpoint and correlates it to the action.
+- `trace.observe_outcome` records an outcome string for the current scope.
+  `trace.outcome` with empty input returns that observation, initially
+  `"completed"`. The explicit terminal method or callback status determines
+  the final record.
+- `trace.queue` and `trace.queue_at` create children in the same pool.
+  Keep the returned handles to finish them after the callback.
+
+The pool holds up to 256 live activities, including active callbacks.
+Additional queues fail until a slot is free. Handles are never reused.
+The trace and activity requests above are limited to 8192 bytes each.
+When tracing is disabled, queues still return handles and callbacks run.
+Check `trace.enabled` first to skip optional tracking.
+
+For a thread handoff, [share](include/streaming_shared.h) `activities`
+from the idle source and open a second `diagnostics` endpoint with that
+service on the receiving thread. Give it its own peer and omit `owner` and
+`recorder_capacity`. The new endpoint inherits the same trace instance
+and owner. A conflicting owner is rejected. The service conveys access to
+every activity in this pool, so restrict it to trusted participants. It
+does not share the recorder reader, callback registrations or provider scope.
+Concurrent use of an activity during a callback returns BUSY. Other handles
+remain available. Closing an endpoint releases its pool reference.
+Releasing the last endpoint or service interrupts all unfinished activities.
+
+### Reading events
 
 Only a trusted host should set `recorder_capacity` (1–65536). This installs
 the SDK's single process-wide recorder or resumes the ABI's existing recorder

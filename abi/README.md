@@ -85,6 +85,8 @@ domain list depends on that selection and the target OS. A method may also
 require a specific provider, grant, native device or session phase. Include
 the relevant native runtime libraries and review their licenses when
 distributing a build. Ship the entire `include/` directory with the C library.
+Use [the packaging tool](distribution.md) to stage the library, C headers,
+binding sources, contracts and guides in a standalone application SDK.
 
 ## Operation guides
 
@@ -138,7 +140,9 @@ about a particular device or a host's permissions.
 
 ```sh
 cargo test --locked --all-features
-STREAMING_REPAIR_SCENARIO=1 tools/check-bindings.sh
+STREAMING_REPAIR_SCENARIO=1 STREAMING_WORKER_SCENARIO=1 \
+    STREAMING_LOOPBACK_SCENARIO=1 STREAMING_METHOD_REPORT="$PWD/target/methods.tsv" \
+    tools/check-bindings.sh
 tools/check-workers.sh
 ```
 
@@ -147,3 +151,8 @@ Use the full library built above. The launcher also accepts groups such as
 Rust, Go with cgo, a JDK and Kotlin compiler, .NET 8, Swift and Objective-C.
 See the [Linux workflow](../.github/workflows/abi.yml) for GNUstep and native
 dependencies. Worker tests launch local processes and use loopback connections.
+
+With all three scenarios enabled, the launcher compares the ordered results
+across bindings and checks every contracted method, dynamic prefix and
+shared service. `STREAMING_METHOD_REPORT` keeps the optional per-operation
+counts. See [what the counts mean](inventory.md#execution-evidence).

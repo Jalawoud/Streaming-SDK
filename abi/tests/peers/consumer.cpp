@@ -1,6 +1,10 @@
 #include <streaming.hpp>
+#include "fixture/slots.h"
 #include <atomic>
+#include <chrono>
+#include <thread>
 #include <cassert>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -28,9 +32,42 @@ int main(int argc, char **argv) {
         }
         return reply;
     };
-    streaming::Endpoint endpoint(argv[1], read_file("config"), peer);
+    streaming::Endpoint endpoint(argv[1], read_file("config"),
+        std::getenv("STREAMING_TEST_NO_PEER") ? streaming::Peer{} : peer);
+    for (std::size_t i = 0; const auto *slot = peer_slot(i); ++i) {
+        auto pin = std::shared_ptr<const void>(slot->address, [](const void *) {});
+        endpoint.bind_native(slot->name, slot->kind, std::move(pin), slot->length);
+    }
+    const auto *control = std::getenv("STREAMING_TEST_CONTROL_METHOD");
+    std::string ticket = R"({"cancellation":true})";
     for (int i = 2; i < argc; ++i) {
-        record(argv[i], endpoint.call(argv[i], read_file("request" + std::to_string(i - 2))));
+        try {
+            const auto *wait = std::getenv("STREAMING_TEST_WAIT_METHOD");
+            auto input = read_file("request" + std::to_string(i - 2));
+            constexpr std::string_view prefix = "@share.";
+            const std::string_view method(argv[i]);
+            if (method.substr(0, prefix.size()) == prefix) {
+                endpoint.share(method.substr(prefix.size()));
+                record(method, {});
+                continue;
+            }
+            if (control && method == control) {
+                streaming::Endpoint controller(argv[1], ticket);
+                record(argv[i], controller.call(argv[i], input));
+                controller.close();
+                continue;
+            }
+            auto result = endpoint.call(argv[i], input);
+            if (std::string_view(argv[i]) == "prepare_launch") ticket = result;
+            while (wait && std::string_view(argv[i]) == wait && result.empty()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                result = endpoint.call(argv[i], input);
+            }
+            record(argv[i], result);
+        } catch (const streaming::Error &failure) {
+            record(argv[i], failure.message());
+            record("!error", std::to_string(failure.status()));
+        }
     }
     endpoint.close();
 }

@@ -4,7 +4,9 @@ A launch target is a capability of one already running, paired host. The provide
 
 ## Add a review action
 
-The [host module](examples/render/host.rs) and [client module](examples/render/client.rs) compile in the two SDK test suites. They let a reviewer choose **Review the mix** for an application. The host observes audio packets through the existing stream filter. Each provider file needs only its own SDK as a direct dependency. The two modules use the same contract.
+Applications can use the [C API and language bindings](abi/README.md), including Rust. Open [`application`](abi/application.md#linked-targets) on the host and [`viewer`](abi/viewer.md#linked-actions) on the client with the same contract and a local callback on each side. Call `resolve` on the host to get the current key. On the client, pass the paired advertisement and local settings to `actions.describe` to build the **Review the mix** menu.
+
+The [host module](examples/render/host.rs) and [client module](examples/render/client.rs) show the underlying Rust provider contracts. The two SDK test suites compile these examples. The host observes audio packets through the existing stream filter. Both providers use the same contract.
 
 | Field | Example | Purpose |
 | --- | --- | --- |

@@ -1,50 +1,16 @@
-//! Exercise the public API and its CLI adapter with the same isolated local pin.
 //! A fresh process keeps the pin out of other tests and lets us inspect stdout.
 #![cfg(not(target_os = "android"))]
 
-use openssl::{pkey::PKey, sha::sha256, sign::Signer};
+#[path = "fixtures/signed_module.rs"]
+mod signed_module;
+
 use serde_json::json;
+use signed_module::{ID, fixture};
 use std::{env, fs, path::Path, process::Command};
 use streaming_plugins::{Descriptor, Manager, Paths, Result, core, packaged};
 use streaming_updates::TARGET;
 
-const ID: &str = "client.vrr";
 const FIXTURE: &str = "STREAMING_MODULE_TEST_ROOT";
-
-fn fixture(root: &Path) -> Result<()> {
-    let package = root.join("package");
-    let repo = root.join("repository");
-    fs::create_dir(&package)?;
-    fs::create_dir(&repo)?;
-    let binding = json!({
-        "id":"core.vrr", "name":"Pacing", "version":"1.0.0", "contract":"video-pacing/1"
-    });
-    fs::write(package.join("video-pacing.json"), binding.to_string())?;
-    fs::write(
-        package.join(format!("core.vrr.{}", env::consts::DLL_EXTENSION)),
-        [],
-    )?;
-    // Only metadata and a platform header are needed. Never load a library.
-    let bytes: &[u8] = match env::consts::OS {
-        "windows" => b"MZ",
-        "macos" => b"\xcf\xfa\xed\xfe",
-        _ => b"\x7fELF",
-    };
-    let digest = hex::encode(sha256(bytes));
-    let manifest = json!({
-        "id":ID, "contract":"video-pacing/1", "target":TARGET, "version":"2.0.0",
-        "sha256":digest, "size":bytes.len()
-    })
-    .to_string();
-    let key = PKey::generate_ed25519()?;
-    let signature = Signer::new_without_digest(&key)?.sign_oneshot_to_vec(manifest.as_bytes())?;
-    let offer = json!({"manifest":manifest, "signature":hex::encode(signature)});
-    let pins = json!({(ID): {"repository":repo, "key":hex::encode(key.raw_public_key()?)}});
-    fs::write(repo.join(digest), bytes)?;
-    fs::write(repo.join("latest.json"), offer.to_string())?;
-    fs::write(root.join("modules.json"), pins.to_string())?;
-    Ok(())
-}
 
 fn exercise(root: &Path) -> Result<()> {
     let manager = Manager::new(
@@ -168,58 +134,5 @@ fn signed_module_updates_share_cli_selection_without_stdout() -> Result<()> {
          {ID} 2.0.0\n{ID} 2.0.0 already installed\nCLI end\nAPI end\n"
     );
     assert!(stdout.contains(&expected), "{stdout}");
-    Ok(())
-}
-
-#[test]
-fn updater_cli_uses_the_packaged_release_and_returns_one_report() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    fixture(dir.path())?;
-    let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_streaming-plugin-manager"))
-            .args([
-                "--app-id",
-                "example.viewer",
-                "--app-version",
-                "1.0.0",
-                "--bundled-plugins",
-            ])
-            .arg(dir.path().join("package"))
-            .args(["modules", "updater"])
-            .args(args)
-            .env("STREAMING_MODULES", dir.path().join("modules.json"))
-            .env_remove("STREAMING_MODULAR_CLIENT")
-            .output()
-    };
-    for args in [
-        &[][..],
-        &["rollback"],
-        &["check", "core.vrr"],
-        &["update", ID, "extra"],
-    ] {
-        let reply = run(args)?;
-        assert!(
-            !reply.status.success() && reply.stdout.is_empty(),
-            "{reply:?}"
-        );
-    }
-    for (args, selected) in [
-        (&["check"][..], "1.0.0"),
-        (&["update", ID], "2.0.0"),
-        (&["status"], "2.0.0"),
-        (&["rollback", ID], "1.0.0"),
-    ] {
-        let reply = run(args)?;
-        assert!(reply.status.success(), "{reply:?}");
-        let report: serde_json::Value = serde_json::from_slice(&reply.stdout)?;
-        let entries = report["modules"].as_array().unwrap();
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0]["id"], ID);
-        assert_eq!(entries[0]["selected"], selected);
-        assert_eq!(entries[0]["can_rollback"], selected == "2.0.0");
-        if args == ["check"] {
-            assert_eq!(entries[0]["available"], "2.0.0");
-        }
-    }
     Ok(())
 }

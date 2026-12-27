@@ -180,6 +180,13 @@ static BOOL findView(NSString *name, NSString *kind, streaming_view *view, NSErr
                           peer:(id<STStreamingPeer>)peer error:(NSError **)error {
     self = [super init];
     if (!self) return nil;
+    if (streaming_abi_version() != STREAMING_ABI_V1) {
+        fail(error, STREAMING_UNSUPPORTED, @"incompatible SDK ABI");
+#if !__has_feature(objc_arc)
+        [self release];
+#endif
+        return nil;
+    }
     _owner = pthread_self();
     NSMutableData *diagnostic = [NSMutableData data];
     ST_LIVE NSData *name = utf8(domain);

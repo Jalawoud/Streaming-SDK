@@ -27,7 +27,9 @@ host	vibeshine_sdk::stream::android::Rgba8888::frame	adapter	capture.android.fra
 host	vibeshine_sdk::stream::android::capture_session	adapter	capture.android.open	capture_session binds sender and provider to a new ProviderScope
 host	vibeshine_sdk::stream::blank::BlackFrames::new	adapter	capture.black.open	BlackFrames.new initializes the raw black pixel source
 host	vibeshine_sdk::stream::dmabuf::GammaLut::entries	data	capture.gamma.read	GammaLut.entries returns full validated RGB16 table on Linux and FreeBSD
+host	vibeshine_sdk::stream::dmabuf::GammaLut::from_le_bytes	direct	capture.gamma.read	Decode and validate the little-endian DRM gamma sidecar before returning its source and RGB16 entries.
 host	vibeshine_sdk::stream::dmabuf::GammaLut::new	adapter	capture.gamma.pack	GammaLut.new verifies source and length before sidecar export on Linux and FreeBSD
 host	vibeshine_sdk::stream::dmabuf::GammaLut::sample	adapter	capture.gamma.sample	GammaLut.sample performs RGB16 interpolation on Linux and FreeBSD
 host	vibeshine_sdk::stream::dmabuf::GammaLut::source	data	capture.gamma.read	GammaLut.source exports card, CRTC and blob identity on Linux and FreeBSD
+host	vibeshine_sdk::stream::dmabuf::GammaLut::to_le_bytes	direct	capture.gamma.pack	Serialize the validated DRM source identity and RGB16 entries into the encoder sidecar format.
 host	vibeshine_sdk::stream::frame_observation	adapter	capture.capture.frame	Hook dispatch uses frame_observation to reject unconfirmed idle changes

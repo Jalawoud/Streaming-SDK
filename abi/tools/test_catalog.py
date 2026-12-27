@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 
 import catalog
+import check_outcomes
 
 
 class CatalogTests(TestCase):
@@ -25,6 +26,30 @@ class CatalogTests(TestCase):
             table.write("a-b\tbytes\tbytes\tFirst.\na.b\tbytes\tbytes\tSecond.\n")
         with self.assertRaisesRegex(ValueError, "colliding STREAMING_METHOD_BRIDGE_A_B"):
             catalog.read_contracts(self.root)
+
+    def test_conformance_requires_every_service_and_method(self):
+        with self.path.open("a") as table:
+            table.write("@share.store\tempty\tempty\tShare.\n")
+        contracts = catalog.read_contracts(self.root)
+        calls = [("bridge", "constants", "ok"), ("bridge", "send.42", "error")]
+        with self.assertRaisesRegex(ValueError, "missing calls.*@share.store"):
+            check_outcomes.classify(contracts, calls)
+        calls.extend([("bridge", "@share.store", "ok"), ("bridge", "send.7", "ok")])
+        counts = check_outcomes.classify(contracts, calls)
+        self.assertEqual(counts["bridge", "send.*"], {"ok": 1, "error": 1})
+        for extra in [("bridge", "send.", "ok"), ("bridge", "missing", "ok"),
+                      ("bridge", "constants", "skipped")]:
+            with self.subTest(record=extra), self.assertRaises(ValueError):
+                check_outcomes.classify(contracts, [*calls, extra])
+
+    def test_conformance_rejects_language_drift(self):
+        for name in ("C", "Rust"):
+            for suite in ("peers", "portable", "repair"):
+                (self.root / f"{name}.{suite}.tsv").write_text("bridge\tconstants\tok\n")
+        self.assertEqual(len(list(check_outcomes.read_reports(self.root, ["C", "Rust"]))), 3)
+        (self.root / "Rust.repair.tsv").write_text("bridge\tconstants\terror\n")
+        with self.assertRaisesRegex(ValueError, "different transcripts"):
+            list(check_outcomes.read_reports(self.root, ["C", "Rust"]))
 
     def test_mapping_checks_literal_and_dynamic_names(self):
         path = self.root / "bridge.tsv"
@@ -72,6 +97,41 @@ class CatalogTests(TestCase):
         data["values"] = [{}]
         with self.assertRaisesRegex(ValueError, r"invalid values\[0\]"):
             check()
+
+    def test_shared_vectors_obey_their_wire_contracts(self):
+        contracts = catalog.read_contracts()
+
+        def check(format, value):
+            if value == "@empty":
+                payload = b""
+            elif value.startswith("@hex:"):
+                payload = bytes.fromhex(value[5:])
+            else:
+                payload = value.encode("utf-8")
+            if format == "empty":
+                self.assertEqual(payload, b"")
+            elif format == "text":
+                payload.decode("utf-8")
+            elif format == "json":
+                json.loads(payload.decode("utf-8"))
+            else:
+                # Mixed framing is specific to each domain, as are raw bytes.
+                self.assertIn(format, ("bytes", "mixed"))
+
+        for location, fields in catalog.rows(catalog.ROOT / "tests/vectors.tsv", 5):
+            domain, config, method, request, reply = fields
+            with self.subTest(location=location, domain=domain, method=method):
+                group = contracts[domain]
+                candidates = [row for row in group if row.method == method]
+                if not candidates:
+                    candidates = [row for row in group if row.method.endswith("*")
+                                  and method.startswith(row.method[:-1])
+                                  and len(method) >= len(row.method)]
+                self.assertEqual(len(candidates), 1)
+                self.assertFalse(method.startswith("@"))
+                check(group[0].request, config)
+                check(candidates[0].request, request)
+                check(candidates[0].reply, reply)
 
     def test_delegated_methods_preserve_request_and_reply_formats(self):
         tables = catalog.read_contracts()

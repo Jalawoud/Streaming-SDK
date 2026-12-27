@@ -38,6 +38,8 @@ calling thread. This mode never initializes the player or resets clock state.
   a boolean. Exit the subprocess with that status before opening UI.
 * `main` dispatches the complete SDK CLI using process arguments. It consumes
   the player and returns success as a boolean. Close the handle afterwards.
+  CLI playback installs its own Ctrl+C handler. Leave `interrupt_flag` for
+  applications running `stream`, `stream_app` or the fixture methods directly.
 * A second thread can open another `client` with `{"cancellation":true}`,
   call `stop` to request local disconnection and close its own handle.
   This never quits the game on the host. The main thread can install the

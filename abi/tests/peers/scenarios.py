@@ -1,6 +1,8 @@
 """Independent, in-memory peer expectations shared by all language bindings."""
+import importlib
 import io
 import json
+import os
 from pathlib import Path
 from struct import pack
 import subprocess
@@ -8,12 +10,6 @@ import sys
 
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
-OMITTED = {
-    "sound": {"desktop.inspect"},  # Windows only
-    "scheduling": {"adopt", "handoff", "raise", "device"},  # privileged host workflow
-    "usbip": {"macos.available", "macos.attach", "macos.finished", "macos.close",
-               "macos.forward"},  # macOS signed receiver
-}
 
 
 def encode(value):
@@ -23,6 +19,19 @@ def encode(value):
 def matches_json(data, expected):
     # Python equality alone considers e.g. the JSON number 1 and true equal.
     return json.dumps(json.loads(data), sort_keys=True) == json.dumps(expected, sort_keys=True)
+
+
+def check_wire(where, kind, payload):
+    """Mixed and binary frames are validated by the specific scenario."""
+    try:
+        if kind == "empty" and payload:
+            raise ValueError("expected zero bytes")
+        if kind == "json":
+            json.loads(payload.decode("utf-8"))
+        elif kind == "text":
+            payload.decode("utf-8")
+    except ValueError as err:
+        raise AssertionError(f"{where} violates {kind} contract, got {len(payload)} bytes") from err
 
 
 class Scenario:
@@ -38,9 +47,12 @@ class Scenario:
     predicate receives the raw bytes for compound samples with timestamps.
     """
 
-    def __init__(self, domain, config=None):
+    def __init__(self, domain, config=None, *, peer=True):
         self.domain = domain
+        self.peer_enabled = peer
         self.calls = []
+        self.failures = set()
+        self.call_events = {}
         self.responses = []
         self.expected = []
         Path("config").write_bytes(encode(config or {}))
@@ -51,14 +63,30 @@ class Scenario:
 
     def call(self, method, data=b"", result=b""):
         Path(f"request{len(self.calls)}").write_bytes(encode(data))
+        self.call_events[len(self.expected) + 1] = len(self.calls)
         self.calls.append(method)
         self.expected.append((method, result))
 
-    def run(self, prefix=None, *, omitted=()):
+    def error(self, method, data=b"", code=1, diagnostic=lambda message: len(message) > 0):
+        """Expect a failed call, including its diagnostic and exact C status."""
+        self.failures.add(len(self.calls))
+        self.call(method, data, diagnostic)
+        self.expected.append(("!error", str(code).encode()))
+
+    def run(self, prefix=None, *, omitted=(), subset=False, stdin=b"", stdout=None,
+            stderr=None, wait_for_data=False, pass_fds=(), control=None, resources=False):
         contract = (CONTRACTS / f"{self.domain}.tsv").read_text(encoding="utf-8")
-        declared = {row.split("\t", 1)[0] for row in contract.splitlines()}
-        tested = {"@open", *self.calls}
-        required = declared
+        formats = {name: (request, reply) for name, request, reply, _ in
+                   (row.split("\t", 3) for row in contract.splitlines())}
+        declared = set(formats)
+        def contract_name(method):
+            if method in declared:
+                return method
+            return next((p for p in declared if p.endswith("*") and
+                         method.startswith(p[:-1]) and len(method) >= len(p)), method)
+
+        tested = {"@open", *map(contract_name, self.calls)}
+        required = tested if subset else declared
         if prefix is not None:
             required = {"@open"}
             prefixes = (prefix,) if isinstance(prefix, str) else prefix
@@ -70,14 +98,37 @@ class Scenario:
                     raise AssertionError(f"unknown {self.domain} method prefix {start}")
                 required.update(methods)
         missing = required - tested
-        if missing != OMITTED.get(self.domain, set()).union(omitted) or tested - declared:
+        if missing != set(omitted) or tested - declared:
             raise AssertionError(f"{self.domain} coverage changed, skipped {missing}, "
                                  f"unlisted {tested - declared}")
         for i, reply in enumerate(self.responses):
             Path(f"reply{i}").write_bytes(reply)
         command = [*sys.argv[1:], self.domain, *self.calls]
-        result = subprocess.run(command, stdout=subprocess.PIPE, timeout=30)
-        trace = io.BytesIO(result.stdout)
+        env = os.environ.copy()
+        env.pop("STREAMING_TEST_RESOURCES", None)
+        if resources:
+            env["STREAMING_TEST_RESOURCES"] = self.domain
+        env.pop("STREAMING_TEST_NO_PEER", None)
+        env.pop("STREAMING_TEST_WAIT_METHOD", None)
+        env.pop("STREAMING_TEST_CONTROL_METHOD", None)
+        if control is not None:
+            # Send this method via a short-lived, peerless controller. Application
+            # controllers use the exact one-shot reply from prepare_launch.
+            assert control in self.calls and self.domain in ("client", "application")
+            env["STREAMING_TEST_CONTROL_METHOD"] = control
+        if wait_for_data:
+            # One script timeout bounds startup and all polls together. An
+            # empty successful worker read signals idle, never completion.
+            env["STREAMING_TEST_WAIT_METHOD"] = {
+                "security": "worker.read", "sandbox": "read"
+            }[self.domain]
+        if not self.peer_enabled:
+            if self.responses:
+                raise AssertionError("scripted callback without a peer")
+            env["STREAMING_TEST_NO_PEER"] = "1"
+        result = subprocess.run(command, input=stdin, stdout=subprocess.PIPE, stderr=stderr,
+                                timeout=30, env=env, pass_fds=pass_fds)
+        trace = io.BytesIO(result.stdout if stdout is None else stdout(result.stdout))
         for number, (name, expected) in enumerate(self.expected, start=1):
             line = trace.readline().split()
             where = f"{self.domain} event {number}, expected {name}"
@@ -87,25 +138,38 @@ class Scenario:
             data = trace.read(size)
             if len(data) != size:
                 raise AssertionError(f"{where}, truncated body")
-            if expected is bool:
-                matches = data in (b"true", b"false")
-            elif expected is int:
-                value = json.loads(data)
-                matches = type(value) is int and 0 < value < 2**64
-            elif callable(expected):
-                matches = expected(data)
-            elif isinstance(expected, tuple):
-                header, separator, body = data.partition(b"\n")
-                matches = separator and body == expected[1] and matches_json(header, expected[0])
-            elif isinstance(expected, bytes):
-                matches = data == expected
-            else:
-                matches = matches_json(data, expected)
+            index = self.call_events.get(number)
+            if index is not None and index not in self.failures:
+                request, reply = formats[contract_name(name)]
+                check_wire(f"{where} request", request, Path(f"request{index}").read_bytes())
+                check_wire(f"{where} reply", reply, data)
+            try:
+                if expected is bool:
+                    matches = data in (b"true", b"false")
+                elif expected is int:
+                    value = json.loads(data)
+                    matches = type(value) is int and 0 < value < 2**64
+                elif callable(expected):
+                    matches = expected(data)
+                elif isinstance(expected, tuple):
+                    header, separator, body = data.partition(b"\n")
+                    matches = separator and body == expected[1] and matches_json(header, expected[0])
+                elif isinstance(expected, bytes):
+                    matches = data == expected
+                else:
+                    matches = matches_json(data, expected)
+            except (ValueError, TypeError, KeyError, IndexError) as err:
+                raise AssertionError(f"{where}, failed to parse {data[:256]!r}") from err
             if not matches:
                 raise AssertionError(f"{where}, expected {expected!r}, got {data!r}")
         if extra := trace.read():
             raise AssertionError(f"unexpected {self.domain} events {extra!r}")
         result.check_returncode()
+        if report := os.environ.get("STREAMING_PEER_REPORT"):
+            with Path(report).open("a", encoding="utf-8") as stream:
+                for i, method in enumerate(self.calls):
+                    outcome = "error" if i in self.failures else "ok"
+                    print(self.domain, contract_name(method), outcome, file=stream, sep="\t")
 
 
 WAIT = pack("<Q", 500)
@@ -119,6 +183,7 @@ def discovery():
     s = Scenario("bridge")
     tables = sorted(CONTRACTS.glob("*.tsv"))
     s.call("domains", result=lambda data: sorted(json.loads(data)) == [p.stem for p in tables])
+    s.error("catalog", b"missing", 3, b"unsupported operation")
     for path in tables:
         s.call("catalog", path.stem.encode(), path.read_bytes())
     keys = (CONTRACTS.parent / "parity/constants/public.tsv").read_text().splitlines()
@@ -174,6 +239,9 @@ def usbip():
     # Use the USB/IP 1.1.1 wire format for a synthetic import and a short
     # interrupt IN transfer. No physical device, local daemon or socket.
     s = Scenario("usbip")
+    for name in ("available", "attach", "finished", "close"):
+        s.error("macos." + name, code=3, diagnostic=b"unsupported operation")
+    s.error("macos.forward", dict(vendor=4617, product=1), 3, b"unsupported operation")
     info = {
         "path": "/usb/2-7", "bus_id": "2-7", "bus": 2, "number": 7, "speed": 2,
         "vendor": 4617, "product": 1, "revision": 3, "class": [0, 0, 0],
@@ -281,6 +349,7 @@ def usbip():
 
 def sound():
     s = Scenario("sound")
+    s.error("desktop.inspect", code=3, diagnostic=b"unsupported operation")
     # Exercise the permission decision without starting any desktop capture.
     warning = {"warning": "Desktop audio denied", "reason": "No session grant",
                "outcome": "The host did not start capture", "operation": "audio.open",
@@ -330,10 +399,17 @@ def clipboard():
 
 
 def scheduling():
-    # The host's answer varies. Never request a priority or privilege change.
     s = Scenario("scheduling")
     s.call("available", result=bool)
-    s.run()
+    # An ordinary host pin cannot be used for installed launcher handoff.
+    s.error("handoff", diagnostic=b"missing resource or wrong kind")
+    for operation in ("adopt", "raise"):
+        s.peer("scheduling.authorize", operation.encode(), False)
+        s.error(operation, code=2, diagnostic=b"host declined scheduling operation")
+    s.peer("scheduling.authorize", b"device", True)
+    s.peer("scheduling.create_device", reply=b"receipt\0\xff")
+    s.call("device", result=b"receipt\0\xff")
+    s.run(resources=True)
 
 
 def native_hooks():
@@ -382,6 +458,8 @@ def native_hooks():
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Run with Python assertions enabled")
     if len(sys.argv) < 2:
         raise SystemExit("Run tests/peers/check.sh in the ABI checkout")
     from native_factories import native_factories
@@ -390,10 +468,25 @@ if __name__ == "__main__":
     from native_outputs import native_outputs
     from native_pacing import native_pacing
     from native_pads import native_pads
+    from native_resources import native_resources
     from native_stream import native_stream
 
     for scenario in (discovery, audio, hooks, usbip, sound, clipboard, scheduling, native_hooks):
         scenario()
+    # Keep the suite explicit. A removed fixture must fail conformance.
+    for name in (
+        "admission", "application", "broker", "client", "client_share", "common", "control", "desktop",
+        "device", "diagnostic", "display", "encoder", "extension", "hdr", "host_share", "interface",
+        "isolated_media", "isolated_worker", "keymap", "manager", "package", "platform",
+        "processor", "publication", "repository",
+        "security", "session", "signed_encoder", "signed_player", "state", "update", "worker_stdio",
+    ):
+        importlib.import_module(f"{name}_cases").run(Scenario)
+    if os.environ.get("STREAMING_LOOPBACK_SCENARIO") == "1":
+        import linux_client
+        import linux_network
+        linux_network.run(Scenario)
+        linux_client.run(Scenario)
     for scenario in (native_factories, native_frames, native_layers, native_outputs, native_pacing,
-                     native_pads, native_stream):
+                     native_pads, native_resources, native_stream):
         scenario(Scenario)

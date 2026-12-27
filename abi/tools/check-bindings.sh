@@ -9,6 +9,15 @@ test -r "$STREAMING_ABI_LIBRARY"
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 if (($# == 0)); then set -- c cpp rust jvm python go csharp apple; fi
+# The complete suite must exercise every catalog operation in each language.
+# Only aggregate reports written by this invocation.
+unset STREAMING_METHOD_REPORT_DIR
+if [[ ${STREAMING_WORKER_SCENARIO:-0} == 1 && ${STREAMING_LOOPBACK_SCENARIO:-0} == 1 &&
+      ${STREAMING_REPAIR_SCENARIO:-0} == 1 ]]; then
+    mkdir "$scratch/reports"
+    STREAMING_METHOD_REPORT_DIR=$(cd "$scratch/reports" && pwd -P)
+    export STREAMING_METHOD_REPORT_DIR
+fi
 for binding in "$@"; do
     echo "Checking $binding"
     if [[ -n ${STREAMING_PROFILE_DIR:-} && $binding != jvm && $binding != apple ]]; then
@@ -52,6 +61,13 @@ done
 tests/portable/check.sh "$@"
 tests/peers/check.sh "$@"
 tests/hdr/run.sh "$@"
+if [[ -n ${STREAMING_METHOD_REPORT_DIR:-} ]]; then
+    summary=()
+    if [[ -n ${STREAMING_METHOD_REPORT:-} ]]; then
+        summary=(--output "$STREAMING_METHOD_REPORT")
+    fi
+    python3 -B tools/check_outcomes.py "$STREAMING_METHOD_REPORT_DIR" "$STREAMING_VECTORS" "$@" "${summary[@]}"
+fi
 # Cross-language calls in a single process, including on foreign threads.
 groups=" $* "
 if [[ $groups == *" cpp "* && $groups == *" rust "* && $groups == *" python "* ]]; then

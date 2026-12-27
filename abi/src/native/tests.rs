@@ -637,6 +637,12 @@ fn empty_compositor_works_without_renderer() {
     let mut n = endpoint(package.path(), data.path(), true);
     let config =
         br#"{"video":{"contract":"video-draw/1","width":128,"height":64,"format":1,"fps":60}}"#;
+    let unavailable = if cfg!(windows) {
+        "draw.sdl"
+    } else {
+        "draw.d3d11"
+    };
+    assert_eq!(n.call(unavailable, b"[]").unwrap_err().code, 3);
     n.call("draw.open", config).unwrap();
     assert_eq!(n.call("draw.count", &[]).unwrap(), b"0");
     assert!(n.call("draw.open", config).is_err());

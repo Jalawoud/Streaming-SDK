@@ -21,6 +21,15 @@ fn bridge_reads_protocol_identifiers_and_public_values() {
         host::client::PAGE.method.operation
     );
     assert_eq!(
+        values["vibeshine_sdk::client::routes::SEGMENT"]["operation"],
+        host::client::SEGMENT.operation
+    );
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    assert_eq!(
+        values["vibeshine_sdk::stream::dmabuf::GammaLut::MAX_WIRE_BYTES"],
+        host::stream::dmabuf::GammaLut::MAX_WIRE_BYTES
+    );
+    assert_eq!(
         values["vibeshine_sdk::client::hooks::BEFORE_AUTH"],
         host::client::hooks::BEFORE_AUTH.name()
     );

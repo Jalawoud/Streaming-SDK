@@ -53,6 +53,7 @@ host	vibeshine_sdk::client::routes::MAX_CATALOG_FIELDS	direct	bridge.constants	S
 host	vibeshine_sdk::client::routes::MAX_INLINE	direct	bridge.constants	SDK numeric value.
 host	vibeshine_sdk::client::routes::MAX_PACKET	direct	bridge.constants	SDK numeric value.
 host	vibeshine_sdk::client::routes::MAX_ROUTES	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::client::routes::SEGMENT	adapter	bridge.constants	Method identity and minimum version only. Dispatch uses the actual registered provider.
 host	vibeshine_sdk::drivers::LINUX_VIBESHINE_DRM	direct	bridge.constants	SDK string identifier.
 host	vibeshine_sdk::encoder::worker::CONTROL_OUTCOME_MINOR	direct	bridge.constants	SDK numeric value.
 host	vibeshine_sdk::encoder::worker::GAMMA_LUT_MINOR	direct	bridge.constants	SDK numeric value.
@@ -117,6 +118,7 @@ host	vibeshine_sdk::state::worker::PRIVATE_RPC_ENV	direct	bridge.constants	Publi
 host	vibeshine_sdk::state::worker::STDIO_SETTINGS_ENV	direct	bridge.constants	Public protocol key name only. No environment data or authority is read or transferred.
 host	vibeshine_sdk::stream::GAMEPAD_HAPTICS_BYTES	direct	bridge.constants	SDK numeric value.
 host	vibeshine_sdk::stream::KeyboardText::MAX_BYTES	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::stream::dmabuf::GammaLut::MAX_WIRE_BYTES	direct	bridge.constants	Maximum serialized gamma lookup table size in bytes.
 host	vibeshine_sdk::stream::dmabuf::MAX_GAMMA_LUT_ENTRIES	direct	bridge.constants	SDK numeric value.
 host-plugins	streaming_host_plugins::module::manifest::MAX_MANIFEST_BYTES	direct	bridge.constants	SDK numeric value.
 host-plugins	streaming_host_plugins::observers::MAX_CONFIG	direct	bridge.constants	SDK numeric value.

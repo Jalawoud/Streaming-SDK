@@ -46,7 +46,8 @@ def check():
         if name not in {"serde", "serde_json"} or not dep.get("optional") or dep.get("path"):
             raise ValueError(f"unexpected Rust wrapper dependency {name}")
     for path in (ROOT / "examples/rust-embedded", ROOT.parent / "host/examples/standalone",
-                 ROOT.parent / "examples/host-plugins", ROOT.parent / "examples/client"):
+                 ROOT.parent / "examples/host-plugins", ROOT.parent / "examples/client",
+                 ROOT.parent / "plugins/companion"):
         deps = manifest(path)
         if set(deps) - {"streaming-sdk", "streaming-abi", "serde", "serde_json"}:
             raise ValueError(f"{path} uses backend dependencies")

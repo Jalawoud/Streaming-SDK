@@ -38,6 +38,7 @@ host/portable	vibeshine_portable::bindings::plugin::Plugin::event	callback	porta
 host/portable	vibeshine_portable::bindings::plugin::Plugin::invoke	callback	portable.invoke	Forwards the versioned method with output capacity and validates the declared byte count.
 host/portable	vibeshine_portable::bindings::plugin::Plugin::observe	callback	portable.observe	Invokes portable.observe with media metadata and scoped read-only views.
 host/portable	vibeshine_portable::bindings::plugin::Plugin::prepare	callback	portable.prepare	Invokes portable.prepare with stream and service availability and validates the proposed plan.
+host/portable	vibeshine_portable::bindings::plugin::export	callback	portable.create	The trusted plugin factory supplies the negotiated v1 callback table. A Rust factory can use export_plugin! to fill it through this helper.
 host/portable	vibeshine_portable::bindings::service::Request::new	data	portable.invoke	Builds a request over the interface, nonzero major, operation and borrowed binary body.
 host/portable	vibeshine_portable::bindings::service::Service::invoke	callback	portable.prepare	Checks the method grant before forwarding a native host service request to portable.service.
 host/portable	vibeshine_portable::bindings::service::Services::available	data	portable.event	Reports whether the runtime lent a service for the active peer callback.

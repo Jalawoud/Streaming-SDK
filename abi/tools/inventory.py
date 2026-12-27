@@ -75,7 +75,10 @@ def read_doc(args, crate):
             command.append("--offline")
         if features_for(crate):
             command.extend(["--features", features_for(crate)])
-        subprocess.run(command + ["--", "-Z", "unstable-options", "--output-format", "json"],
+        # Hosts also call public #[doc(hidden)] APIs such as queued activities.
+        # Keep private items and test-only features out of the public profile.
+        subprocess.run(command + ["--", "-Z", "unstable-options",
+                                  "--document-hidden-items", "--output-format", "json"],
                        check=True, cwd=args.root, stdout=sys.stderr)
     directory = args.target_dir / args.target if args.target else args.target_dir
     doc = json.loads((directory / "doc" / (name + ".json")).read_bytes())

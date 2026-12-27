@@ -47,6 +47,9 @@ python3 -B abi/tools/catalog.py --strict --check \
     --inventory macos.json --inventory android.json
 ```
 
+- Rustdoc includes public `#[doc(hidden)]` items that hosts and providers
+  can call, including the trace activity and wire-format helpers. Private
+  items and test-only features stay outside the production builds.
 - `operations` contains public free functions, inherent methods and trait
   method declarations, including those without bodies. Paths follow rustdoc
   and can name a defining module behind a public re-export. Several generic
@@ -80,7 +83,23 @@ wrapper free of dependencies on the Rust implementation.
 Build and run the [Linux conformance suite](README.md#run-conformance-checks-on-linux).
 Every binding must pass the same binary and JSON cases and the
 [callback scenarios](tests/peers/README.md). The suite also loads one
-portable plugin through each language. Use the [instrumentation guide](tools/coverage/README.md)
+portable plugin through each language.
+
+With the worker, loopback and repair scenarios enabled, the
+[outcome check](tools/check_outcomes.py) requires each binding to exercise
+every contracted method, prefix and `@share.NAME` service. It compares the
+ordered results of each suite across the selected languages. The optional
+`STREAMING_METHOD_REPORT` TSV counts successful C statuses and asserted
+errors for one binding. It combines shared vectors, portable plugin calls,
+scripted peer calls and repair cases. It excludes endpoint creation, other
+binding-specific tests and standalone HDR checks. A dynamic prefix needs
+at least one concrete suffix. The check rejects missing, unknown and
+ambiguous operations.
+
+A successful C status can carry a refusal from the host. Some operations
+can only return errors on Linux or without a privileged host. For these,
+the tests check the refusal and preserve the authority of the host.
+Use the [instrumentation guide](tools/coverage/README.md)
 to correlate executions with source declarations. The verifier separates
 language profiles, checks the library build ID and reports per-export,
 domain and function counts.

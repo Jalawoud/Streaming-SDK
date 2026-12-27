@@ -146,7 +146,7 @@ fn rejected_call_does_not_capture_or_replay() -> Result<(), Error> {
             host.call(catalog::METHOD_MANAGERS_OPERATION_CALL, &[])
                 .is_err()
         );
-        let last: Value = host.call_json(catalog::METHOD_MANAGERS_OPERATION_LAST, &())?;
+        let last: Value = host.call_json_empty(catalog::METHOD_MANAGERS_OPERATION_LAST)?;
         assert_eq!(last["id"], OWNER);
         assert_eq!(last["delivered"], false);
         assert!(last["decision"]["explanation"].is_object());

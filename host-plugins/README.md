@@ -10,7 +10,8 @@ Plugins implement [provider interfaces](../host/README.md) or scoped callbacks.
 
 The [standalone host](../examples/host-plugins/README.md) uses the
 [Rust binding](../abi/bindings/rust/README.md) and embeds the library that
-provides the C symbols. With an SDK checkout at `sdk`, use these dependencies.
+provides the C symbols. The dependencies below assume a checkout at `sdk/`.
+If your app uses a Cargo workspace, add the checkout to its `exclude` list.
 
 ```toml
 [dependencies]

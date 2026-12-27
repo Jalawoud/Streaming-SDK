@@ -33,6 +33,7 @@ host	vibeshine_sdk::client::launch::GamepadMode::family	direct	protocol.gamepad.
 host	vibeshine_sdk::client::projection::Discovery::ordinary	direct	protocol.discovery.ordinary	Construct the ordinary discovery response from discovery facts.
 host	vibeshine_sdk::client::routes::ActionRequest::json	direct	protocol.action.json	Decode an ActionRequest body as JSON or return null.
 host	vibeshine_sdk::client::routes::Adjustment::kind	direct	protocol.adjustment.kind	Read the adjustment kind from an Adjustment.
+host	vibeshine_sdk::client::routes::FrameSent::encode_datagrams	direct	protocol.frame.encode_datagrams	Encode ordered datagrams for the supplied frame range. Invalid or incomplete observations return null.
 host	vibeshine_sdk::client::routes::Service::available	callback	protocol.available	Invokes Service::available after validating the interface and grant. Dynamic registrations query the peer.
 host	vibeshine_sdk::client::routes::Service::descriptor	direct	protocol.descriptor	Returns the validated service descriptor through the registered Service implementation.
 host	vibeshine_sdk::client::routes::Service::invoke	callback	protocol.invoke	Passes the granted Invocation to the peer and checks the text result against its decision.

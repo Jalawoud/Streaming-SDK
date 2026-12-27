@@ -2,6 +2,10 @@ cmake_minimum_required(VERSION 3.18)
 project(StreamingCpp LANGUAGES CXX)
 
 find_package(Threads REQUIRED)
+if(MSVC)
+    # In a Cargo build directory streaming_abi.lib is the static runtime.
+    find_library(STREAMING_ABI_LIBRARY NAMES streaming_abi.dll)
+endif()
 find_library(STREAMING_ABI_LIBRARY NAMES streaming_abi REQUIRED)
 
 add_library(streaming_cpp INTERFACE)

@@ -208,6 +208,8 @@ impl Endpoint for Security {
             }
             #[cfg(any(target_os = "linux", windows))]
             "worker.resources" => return self.worker.resources(),
+            #[cfg(not(any(target_os = "linux", windows)))]
+            m if m.starts_with("worker.") => return Err(Error::unsupported()),
             _ => {}
         }
         let live = self
@@ -303,6 +305,15 @@ mod tests {
     pub(super) fn activation() -> Value {
         json!({"scope":"seat2","owner":"example.reader","revision":1,
         "request":{"required":[read()],"optional":[write()]},"approved":[read()]})
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    #[test]
+    fn unavailable_workers_do_not_require_an_activation() {
+        let mut endpoint = configured(None);
+        for method in ["worker.resources", "worker.spawn"] {
+            let err = endpoint.call(method, b"").unwrap_err();
+            assert_eq!(err.code, Error::unsupported().code);
+        }
     }
     pub(super) fn configured(peer: Option<Peer>) -> Box<dyn Endpoint> {
         open(

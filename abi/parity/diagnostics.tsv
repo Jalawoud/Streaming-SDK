@@ -28,10 +28,12 @@ host	vibeshine_sdk::logging::LogRecord::new	data	diagnostics.log	LogRecord field
 host	vibeshine_sdk::logging::Logger::debug	direct	diagnostics.log.message	Select Logger::debug for the Debug severity.
 host	vibeshine_sdk::logging::Logger::error	direct	diagnostics.log.message	Select Logger::error for the Error severity.
 host	vibeshine_sdk::logging::Logger::fatal	direct	diagnostics.log.message	Select Logger::fatal for the Fatal severity without changing admission policy.
+host	vibeshine_sdk::logging::Logger::forwarded	lifecycle	logs.@share.forwarded_logger	Retain the sink without a second trace attribution for already observed records. The diagnostics worker_logger option also uses this internally.
 host	vibeshine_sdk::logging::Logger::info	direct	diagnostics.log.message	Select Logger::info for the Info severity.
 host	vibeshine_sdk::logging::Logger::log	adapter	diagnostics.log.message	Each SDK severity method passes its level and supplied message to Logger::log.
 host	vibeshine_sdk::logging::Logger::log_warning	direct	diagnostics.log.warning	Report a feature warning, reason and observable effect with SDK defaults.
 host	vibeshine_sdk::logging::Logger::new	callback	diagnostics.@open	The failures sink uses the SDK legacy callback to flatten warnings into failures.
+host	vibeshine_sdk::logging::Logger::owner	direct	diagnostics.log.owner	Return the original bound identity, including through worker_logger and shared activity opens.
 host	vibeshine_sdk::logging::Logger::record	direct	diagnostics.log	Dispatch a structured Failure after decoding the untagged SDK diagnostic.
 host	vibeshine_sdk::logging::Logger::record_log	direct	diagnostics.log	Submit a LogRecord through SDK message validation and delivery.
 host	vibeshine_sdk::logging::Logger::record_warning	direct	diagnostics.log	Submit a structured Warning with the original action, explanation and optional audit ID.
@@ -39,10 +41,12 @@ host	vibeshine_sdk::logging::Logger::stderr	lifecycle	diagnostics.@open	The stde
 host	vibeshine_sdk::logging::Logger::trace	direct	diagnostics.log.message	Select Logger::trace for the Trace severity.
 host	vibeshine_sdk::logging::Logger::warn	direct	diagnostics.log.message	Select Logger::warn for the Warn severity.
 host	vibeshine_sdk::logging::Logger::with_diagnostics	callback	diagnostics.@open	The peer sink forwards structured diagnostics to diagnostics.record.
+host	vibeshine_sdk::logging::Logger::with_owner	lifecycle	diagnostics.@open	Apply the verified host label once when constructing the selected logger. Worker records cannot supply an identity.
 host	vibeshine_sdk::logging::Warning::for_operation	data	diagnostics.log	The supplied Warning.operation and action choose the operation-specific disposition.
 host	vibeshine_sdk::logging::Warning::new	data	diagnostics.log.warning	The SDK constructs a default warning from the supplied title, reason and effect.
 host	vibeshine_sdk::logging::Warning::with_audit_id	data	diagnostics.log	Warning.audit_id carries the original receipt through structured logging.
 host	vibeshine_sdk::logging::worker::forward	direct	diagnostics.log.forward	Forward whole worker stderr records through the SDK's bounded, validating stream decoder.
+host	vibeshine_sdk::logging::worker::forward_with_stages	direct	diagnostics.log.forward_with_stages	Decode complete worker lines through the SDK and route rate-limited milestones and loss counts to the bound trace.
 host	vibeshine_sdk::logging::worker::logger	lifecycle	diagnostics.@open	The worker sink negotiates structured warnings and ordinary levels via the SDK worker logger.
 host	vibeshine_sdk::logging::worker_logger	lifecycle	diagnostics.@open	The worker_logger option queues diagnostic delivery through the SDK's bounded forwarder.
 host	vibeshine_sdk::outcome::Completion::run	adapter	diagnostics.outcome.fulfill	Run an SDK completion with the supplied JSON result and collect its decision.
@@ -83,8 +87,20 @@ host	vibeshine_sdk::privileges::native::NativeApproval::new	adapter	diagnostics.
 host	vibeshine_sdk::privileges::native::NativeApproval::operations	data	diagnostics.privileges.native	Return the normalized operation list of the native startup declaration.
 host	vibeshine_sdk::privileges::native::NativeApproval::owner	data	diagnostics.privileges.native	Return the validated publisher and module identity field.
 host	vibeshine_sdk::privileges::native::NativeApproval::revision	data	diagnostics.privileges.native	Return the validated nonzero approval revision.
-host	vibeshine_sdk::trace::Entered::outcome	callback	diagnostics.trace.action	The action callback can query trace.outcome synchronously using the scoped service.
+host	vibeshine_sdk::trace::Activity::context	callback	diagnostics.activity.context	Install the selected activity on the callback thread without a Started event and restore the previous scope on return.
+host	vibeshine_sdk::trace::Activity::enter	callback	diagnostics.activity.enter	Send Started and scope the peer callback to the selected activity on its current thread.
+host	vibeshine_sdk::trace::Activity::finish	direct	diagnostics.activity.finish	Consume the handle once using the chosen SDK terminal outcome.
+host	vibeshine_sdk::trace::Activity::mark	adapter	diagnostics.activity.mark	Scope stage_owned to this handle for runtime names. The trace.action exit milestone calls Activity::mark directly for its static label.
+host	vibeshine_sdk::trace::Activity::result	direct	diagnostics.activity.result	Consume the handle using the supplied success flag as a Rust Result. Callback errors also invoke this method.
+host	vibeshine_sdk::trace::Entered::outcome	callback	diagnostics.trace.action	The action, enter and context callbacks can query trace.outcome synchronously using the scoped service.
 host	vibeshine_sdk::trace::Trace::action	callback	diagnostics.trace.action	Enter an SDK activity for the named operation and budget, then return the callback's binary result.
 host	vibeshine_sdk::trace::Trace::bind	lifecycle	diagnostics.@open	Bind a trace identity for the host-selected owner and currently installed recorder.
-host	vibeshine_sdk::trace::stage	direct	diagnostics.trace.action	Emit static entry and exit milestones through stage. The scoped trace.mark service attaches dynamic labels to the same action.
+host	vibeshine_sdk::trace::Trace::enabled	direct	diagnostics.trace.enabled	Query whether the trace instance bound at open has a recorder.
+host	vibeshine_sdk::trace::Trace::queue	direct	diagnostics.trace.queue	Queue a plugin, video or input activity and retain it in the owner-bound pool.
+host	vibeshine_sdk::trace::Trace::queue_at	direct	diagnostics.trace.queue_at	Subtract the elapsed age from a checked monotonic time sample and queue with the SDK's parent and flow rules.
+host	vibeshine_sdk::trace::Trace::worker_stage	direct	diagnostics.trace.worker_stage	Submit an optional validated stage and omitted count against this instance. The worker decoder applies separate untrusted input limits.
+host	vibeshine_sdk::trace::install	lifecycle	diagnostics.@open	The trusted recorder_capacity option installs the process recorder once and retains its bounded feed between readers.
+host	vibeshine_sdk::trace::observe_outcome	callback	diagnostics.activity.enter	The scoped trace.observe_outcome reverse service updates only the current callback's observation. Also available in activity.context and trace.action.
+host	vibeshine_sdk::trace::stage	direct	diagnostics.trace.action	Emit the static entry milestone through stage. The scoped trace.mark service attaches dynamic labels to the same action.
 host	vibeshine_sdk::trace::stage_owned	direct	diagnostics.trace.mark	Submit a runtime-selected stage name using SDK validation and owned storage. Tests correlate a scoped marker to its activity ID.
+host	vibeshine_sdk::trace::warning	adapter	diagnostics.trace.warning	The SDK logger validates a diagnostic and builds its trace Notice under the bound owner without resending the record to the sink.

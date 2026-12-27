@@ -109,7 +109,7 @@ fn layout_distinguishes_default_from_empty_document() {
 fn timing_snapshot_round_trips_through_the_sdk() {
     use timing_feed::{CONTRACT, CaptureEndpoint, StreamStats, TimingSnapshot};
     let mut viewer = crate::Endpoint::open("viewer", b"{}").unwrap();
-    let contract = viewer.call_json::<String>("timing.contract", &()).unwrap();
+    let contract = viewer.call_json_empty::<String>("timing.contract").unwrap();
     assert_eq!(contract, CONTRACT);
     let snapshot = serde_json::json!({
         "contract": contract, "observed_us": u64::MAX, "epoch": 7, "presenter": "dxgi",

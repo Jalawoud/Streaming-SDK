@@ -177,7 +177,7 @@ fn main() -> std::result::Result<ExitCode, Box<dyn std::error::Error>> {
             ))
         },
     )?;
-    if let Some(success) = client.call_json::<Option<bool>>(catalog::METHOD_CLIENT_WORKER, &())? {
+    if let Some(success) = client.call_json_empty::<Option<bool>>(catalog::METHOD_CLIENT_WORKER)? {
         client.close()?;
         return Ok(if success {
             ExitCode::SUCCESS

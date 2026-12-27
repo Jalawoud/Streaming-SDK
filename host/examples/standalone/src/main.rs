@@ -30,7 +30,7 @@ fn main() -> Result<()> {
         },
         |capture| {
             for sequence in 1..=3 {
-                assert!(capture.call_json::<bool>(catalog::METHOD_CAPTURE_NATIVE_CAPTURE, &())?);
+                assert!(capture.call_json_empty::<bool>(catalog::METHOD_CAPTURE_NATIVE_CAPTURE)?);
                 assert_eq!(observed.get(), sequence);
             }
             Ok(())
@@ -39,7 +39,7 @@ fn main() -> Result<()> {
     source.call(catalog::METHOD_CAPTURE_CLEANUP, &[])?;
     source.close()?;
     assert_eq!(
-        scope.call_json::<String>(catalog::METHOD_DIAGNOSTICS_LIFECYCLE_FINISH, &())?,
+        scope.call_json_empty::<String>(catalog::METHOD_DIAGNOSTICS_LIFECYCLE_FINISH)?,
         "finished"
     );
     scope.close()?;

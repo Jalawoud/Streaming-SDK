@@ -39,17 +39,19 @@ Use the resulting config object in a route of the form `{"candidate":"software",
 | `retain_cv_pixel_buffer` | Ready Core Video packet | Endpoint-local ID for independent reads on macOS |
 | `submit_retained` | Core Video image ID | Same completion as `submit` |
 | `release` | Lease ID from either retain operation | null |
-| `enumerate` | null | Result containing EncoderCandidate array |
+| `enumerate` | Empty | Result containing EncoderCandidate array |
 | `resource_reuse` | Route | Reuse declaration |
 | `probe`, `open` | Route | Result containing null |
 | `submit` | Input packet | Completion containing a boolean result |
-| `output_due` | null | Result containing a readiness hint |
-| `readiness` | null | Boolean SDK readiness hint, disabled after a failed query |
+| `output_due` | Empty | Result containing a readiness hint |
+| `readiness` | Empty | Boolean SDK readiness hint, disabled after a failed query |
 | `control` | EncoderControl, e.g. `"RequestKeyframe"` | Completion containing result of `"Applied"`, `"Unsupported"` or `"Reopen"` |
-| `poll`, `drain` | null | Output packet |
-| `cleanup` | null | null |
+| `poll`, `drain` | Empty | Output packet |
+| `cleanup` | Empty | null |
 
-The peer implements `encoder.enumerate`, `encoder.probe`, `encoder.open`, `encoder.submit`, `encoder.output_due`, `encoder.control`, `encoder.poll`, `encoder.drain` using the corresponding request and reply above. The peer also receives `encoder.cleanup` with null and returns a **result** containing null. Cleanup runs once per probe or open attempt that reached the provider, including partial initialization. The endpoint runs cleanup on close if the host has not already called it. Cleanup failure is warning-only and prevents further acquisition of a fenced resource in this process.
+Empty means zero input bytes. The peer implements `encoder.enumerate`, `encoder.probe`, `encoder.open`, `encoder.submit`, `encoder.output_due`, `encoder.control`, `encoder.poll`, `encoder.drain` and `encoder.cleanup`. Provider callbacks receive JSON `null` for an empty request. [The worker example](src/encoder/worker_roundtrip.py) converts that value back to zero bytes when forwarding to another endpoint. The remaining payloads use the formats in the table. The cleanup callback returns a **result** containing null.
+
+Cleanup runs once per probe or open attempt that reached the provider, including partial initialization. The endpoint runs cleanup on close if the host has not already called it. Cleanup failure is warning-only and prevents further acquisition of a fenced resource in this process.
 
 For `submit` and `control`, report a [Completion](../host/src/outcome.rs) such as `{"result":{"Ok":true},"decision":{"disposition":"Fulfilled"}}`. Use a changed decision with an explanation when falling back, degrading, or failing. For example,
 

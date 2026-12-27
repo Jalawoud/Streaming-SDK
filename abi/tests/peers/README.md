@@ -1,45 +1,91 @@
-# Callback conformance
+# Cross-language calls and callbacks
 
-Run from the ABI checkout on Linux against a prebuilt all-feature SDK.
+Build the all-feature SDK and run the suite from the `abi` directory on Linux.
 
 ```sh
-STREAMING_ABI_LIB_DIR="$PWD/target/debug" tests/peers/check.sh
+cargo build --locked --all-features
+export STREAMING_ABI_LIB_DIR="$PWD/target/debug"
+tests/peers/check.sh
 ```
 
-Pass any subset of `c cpp rust jvm python go csharp apple` to select bindings.
-The JVM group includes Java and Kotlin. The Apple group uses Swift and
-GNUstep Objective-C. The toolchain setup matches
-[`tools/check-bindings.sh`](../../tools/check-bindings.sh).
+Select a subset by appending any of `c cpp rust jvm python go csharp apple`.
+The JVM group runs Java and Kotlin. The Apple group runs Swift and GNUstep
+Objective-C. See the [toolchains](../../README.md#run-conformance-checks-on-linux).
+The base suite needs OpenSSL with Ed25519 support for its signed player fixtures.
+Use an ordinary user account and a temporary directory that permits execution.
 
-Each consumer opens the real endpoints and implements the peer using its
-language binding. The discovery test compares the full Linux domain list,
-every linked contract byte for byte and the complete constant key set. [The shared scenarios](scenarios.py) compare the order,
-arguments and results of host calls, callbacks and a synchronous `hooks.next`
-continuation. They check binary frames byte for byte and JSON objects by value.
-The harness checks the exercised method names against the domain contracts.
-It compiles nine [native media providers](../../src/native/) and one
-[pacing policy](../../src/native/graph.c) once. After each consumer, it checks
-their hashes, their manifests and the SDK hash. Every language tests provider
-selection, single and stacked factories, focused input, controller feedback,
-decoder packet maps, video filter scheduling, a renderer-free compositor,
-audio and data output, host negotiation and stream callbacks. The host C
-compiler supplies the expected table sizes. All bindings
-deliver the same [session observations](../../native-observations.md), approve
-one coded picture, and complete both binary and JSON proposals. The final
-binary message counts events received on the opening thread.
+## What the suite checks
 
-The [pacing test](native_pacing.py) checks the fixed delay, graph points,
-clock offsets, statistics and HUD. It draws the graph with peer label and line
-callbacks. The separate native table test in [Rust](../../src/native/tests.rs)
-exercises direct registration of a canvas pointer.
+Each consumer opens the real endpoints through its public binding. The
+[driver](scenarios.py) checks the Linux domain list, every linked contract
+byte for byte, and the set of constant names. For each script it compares
+callback order, arguments, replies, C statuses and diagnostics. It checks
+binary data byte for byte and JSON objects by value. A scoped `hooks.next`
+continues through the host. Independent control handles cancel launches and
+playback. The CLI runs in a private child, including interrupt handler setup.
+The test sends no signals.
 
-The fixtures use synthetic packets, PCM samples, text and USB/IP streams.
-They check permission denial before desktop audio capture and use the peer
-clipboard provider. No desktop clipboard, USB device, daemon or socket is
-required. The scheduling probe accepts either availability result. It does
-not adopt, hand off or raise priority or create a device. The Windows
-desktop audio inspector, Direct3D compositor and macOS receiver are outside
-this Linux suite.
+The [client](client_share_cases.py) and [host](host_share_cases.py) service
+cases exercise the public share and release methods. They check capability
+names, access decisions and transfer of a negotiated session. The seat
+updater and protected stores deliberately run without operator authority.
+The desktop device registry and VHF service are unavailable on Linux.
 
-Set `STREAMING_REPAIR_SCENARIO=1` to include the optional native repair
-comparison. It requires CMake and development files for SDL2 and OpenGL.
+The [worker cases](worker_stdio_cases.py) exercise actual framed worker I/O
+with synthetic input. Other scripts cover admission and host policy,
+permission denial, cleanup and recovery, file and database operations,
+plugin discovery, updates, and handoff to caller-supplied providers. Temporary
+signing keys are generated for the [player modules](signed_player_cases.py)
+and removed before the consumers run. No installed plugin profile is needed.
+
+Each binding also registers [linked tables and resources](fixture/slots.c).
+The host fixture supplies stable C storage without linking an SDK itself.
+It covers renderer geometry, a strided source image, repair decisions,
+a graph canvas, encoder leases and scheduling callbacks. A [private CPU
+fixture](hdr_cases.py) checks both image layouts, completion and retirement.
+The test passes synthetic native handles only to fixture owners.
+
+The [native providers](../../src/native/) and the SDK are hashed and checked
+after each consumer. The host C compiler supplies reference layout sizes.
+Scenarios cover single and stacked factories, focused input, controller
+feedback, decoder packet maps, filter scheduling, a renderer-free compositor,
+audio and data output, negotiation and stream callbacks. Every consumer
+delivers [session observations](../../native-observations.md) and completes
+binary and JSON proposals. [Pacing](native_pacing.py) checks fixed delay,
+graph points, clock offsets, statistics, HUD and drawing callbacks.
+
+## Extended checks
+
+```sh
+STREAMING_WORKER_SCENARIO=1 STREAMING_LOOPBACK_SCENARIO=1 \
+STREAMING_REPAIR_SCENARIO=1 STREAMING_PEER_REPORT_DIR="$PWD/target/peer-reports" \
+tests/peers/check.sh
+```
+
+* `STREAMING_WORKER_SCENARIO` requires unprivileged Linux user namespaces,
+  bubblewrap and seccomp. It builds the private worker binaries once. Tests
+  compare raw and scoped worker traffic, media handoffs, direct attachment,
+  approval and revocation, caller identity and failed processor retirement.
+  [Signed workers](signed_encoder_cases.py) use temporary keys, manifests
+  and decision databases. CPU media fixtures verify exact synthetic bytes.
+* `STREAMING_LOOPBACK_SCENARIO` uses ephemeral IPv4 loopback listeners and
+  local peers for TCP, UDP, RTSP and [client tests](linux_client.py).
+  Temporary pairing state and mutual TLS exercise a denied PIN attempt and
+  recovery, browsing and cancellation. A headless stream uses fixture providers.
+* `STREAMING_REPAIR_SCENARIO` builds the native repair module and compares
+  plans to the [C reference](../repair/reference.c). It needs CMake, SDL2,
+  OpenGL development files and the module's build dependencies.
+
+The harness compares the ordered domain, method or dynamic prefix and
+`ok` or `error` status across consumers. Set `STREAMING_PEER_REPORT_DIR` to
+keep each TSV. An `error` row is an asserted failure. A successful C status
+can carry a host denial or an idle outcome. The separate repair comparison,
+[shared vectors](../vectors.tsv), [portable plugin](../portable/) and
+[HDR checks](../hdr/) are outside these TSVs. Run
+[check-bindings.sh](../../tools/check-bindings.sh) to include them all.
+Enable all three scenarios there to enforce [operation coverage](../../inventory.md#execution-evidence).
+Set `STREAMING_METHOD_REPORT` to a file in an existing writable directory
+to keep the summary across methods, dynamic prefixes and service exports.
+
+The fixtures do not demonstrate live capture, physical devices, production
+sessions, driver installation or behavior on other operating systems.

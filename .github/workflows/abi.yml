@@ -57,6 +57,51 @@ jobs:
         run: |
           export GNUSTEP_OBJC_INCLUDE=/usr/include/GNUstep
           export C_INCLUDE_PATH="$(gcc -print-file-name=include)"
-          STREAMING_REPAIR_SCENARIO=1 tools/check-bindings.sh
+          export STREAMING_LOOPBACK_SCENARIO=1 STREAMING_WORKER_SCENARIO=1 STREAMING_REPAIR_SCENARIO=1
+          tools/check-bindings.sh
+          python3 -B tools/package_sdk.py --library target/debug/libstreaming_abi.so \
+            --output "$RUNNER_TEMP/streaming-sdk"
+          python3 -B tools/check_package.py --full-linux "$RUNNER_TEMP/streaming-sdk"
       - name: Exercise worker protocols and decode both encoder paths
         run: tools/check-workers.sh
+
+  desktop-packages:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: abi
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: cargo build --locked --lib --no-default-features
+      - name: Package the Windows DLL and import library
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:STREAMING_ABI_LIB_DIR = (Resolve-Path target/debug).Path
+          $env:PATH = "$env:STREAMING_ABI_LIB_DIR;$env:PATH"
+          cargo test --manifest-path bindings/rust/Cargo.toml --locked --test bridge
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B tools/package_sdk.py --library target/debug/streaming_abi.dll --import-library target/debug/streaming_abi.dll.lib --output "$env:RUNNER_TEMP/streaming-sdk"
+      - name: Package the macOS library
+        if: runner.os == 'macOS'
+        run: |
+          python3 -B tools/package_sdk.py --library target/debug/libstreaming_abi.dylib \
+            --output "$RUNNER_TEMP/streaming-sdk"
+      - name: Run consumers outside the SDK checkout
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            python -B tools/check_package.py "$RUNNER_TEMP/streaming-sdk"
+          else
+            python3 -B tools/check_package.py "$RUNNER_TEMP/streaming-sdk"
+          fi

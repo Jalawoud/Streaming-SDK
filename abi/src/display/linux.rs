@@ -14,6 +14,41 @@ use std::{
 };
 use vibeshine_virtual_screen::{CaptureDenial, VirtualFrame, VirtualScreenCapture};
 
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Process {
+    CaptureBroker,
+}
+
+// This role runs only inside the dedicated service. Neither a request body
+// nor an ordinary capture endpoint can nominate process file descriptors.
+fn broker_descriptor(name: &str, kind: &str) -> Result<i32> {
+    let pin = resource(name, kind)?;
+    if pin.len() != 0 {
+        return Err(Error::invalid(
+            "expected an opaque capture broker descriptor",
+        ));
+    }
+    i32::try_from(pin.address().get() - 1)
+        .map_err(|_| Error::invalid("invalid capture broker descriptor"))
+}
+
+fn serve_capture_broker() -> Result<Vec<u8>> {
+    let socket = broker_descriptor("capture.socket", "virtual-screen.socket")?;
+    let stop = broker_descriptor("capture.stop", "virtual-screen.stop")?;
+    if socket == stop {
+        return Err(Error::invalid(
+            "capture broker requires separate descriptors",
+        ));
+    }
+    let copy = |fd| {
+        crate::encoder::media::duplicate(fd)
+            .map_err(|_| Error::invalid("cannot duplicate capture broker descriptor"))
+    };
+    vibeshine_virtual_screen::serve_capture_broker(copy(socket)?, copy(stop)?)?;
+    Ok(Vec::new())
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Prepare {
@@ -280,6 +315,14 @@ impl Display {
     }
 
     pub(super) fn platform(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
+        if let Some(Process::CaptureBroker) = self.process {
+            if method != "capture.serve" {
+                return Err(Error::unsupported());
+            }
+            empty(input)?;
+            self.runtime.gate.authorize(method, "service_manager", ())?;
+            return serve_capture_broker();
+        }
         match method {
             "prepare" | "prepare_hdr" | "prepare_monitor" => return self.prepare(method, input),
             "placement.begin" | "placement.begin_before" => self.begin(method, input)?,

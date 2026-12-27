@@ -89,6 +89,11 @@ fn check(code: i32, output: &mut Option<Vec<u8>>) -> Result<()> {
     Err(Error::new(code, String::from_utf8_lossy(&diagnostic)))
 }
 
+#[cfg(feature = "json")]
+fn decode_json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    serde_json::from_slice(bytes).map_err(|e| Error::new(STREAMING_FAILED as i32, e.to_string()))
+}
+
 /// A thread-affine SDK endpoint. Drop closes it automatically. Use [Self::close]
 /// when cleanup errors must be observed. Peer callbacks may run on other threads.
 ///
@@ -172,7 +177,8 @@ impl Endpoint {
         output.ok_or_else(|| Error::new(STREAMING_FAILED as i32, "missing SDK reply"))
     }
 
-    /// Encode and decode a JSON control operation. Binary operations use [Self::call].
+    /// Encode and decode a JSON control operation. A unit value encodes as JSON
+    /// `null`. Use [Self::call_json_empty] for an empty request.
     #[cfg(feature = "json")]
     pub fn call_json<T: serde::de::DeserializeOwned>(
         &mut self,
@@ -180,9 +186,13 @@ impl Endpoint {
         input: &impl serde::Serialize,
     ) -> Result<T> {
         let data = serde_json::to_vec(input).map_err(|e| Error::invalid(e.to_string()))?;
-        let reply = self.call(method, &data)?;
-        serde_json::from_slice(&reply)
-            .map_err(|e| Error::new(STREAMING_FAILED as i32, e.to_string()))
+        decode_json(&self.call(method, &data)?)
+    }
+
+    /// Send zero bytes and decode the JSON reply. Use [Self::call] for binary replies.
+    #[cfg(feature = "json")]
+    pub fn call_json_empty<T: serde::de::DeserializeOwned>(&mut self, method: &str) -> Result<T> {
+        decode_json(&self.call(method, b"")?)
     }
 
     /// Close once. A busy endpoint remains open so the caller can retry.

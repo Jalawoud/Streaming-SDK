@@ -15,6 +15,7 @@ placement.arm	empty	empty	Arm the Linux watcher immediately before launching the
 placement.group_identity	json	json	Group leader PID to verified Linux process group and start ticks
 placement.watch	json	empty	Bind the armed watcher to an authorized launch PID and optional Steam and group identities
 placement.stop	empty	empty	Retire the Linux window watcher without changing the display
+capture.serve	empty	empty	Linux service only. Serve the registered Virtual Screen socket and stop descriptors after host and SDK authorization.
 capture.open	empty	empty	Open the Linux capture broker for the pinned source after separate host authorization
 capture.next	empty	json	Poll once, lend any authorized frame to display.frame and return ready plus the SDK decision
 capture.close	empty	empty	Release the active capture provider independently

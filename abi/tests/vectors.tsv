@@ -4,34 +4,34 @@ application	{}	identifier	"stream.test"	true
 application	{}	identifier	"../"	false
 capture	{}	input.slot	{"GamepadArrival":{"pad":3}}	3
 capture	{}	input.adjust	{"Key":{"usage":4,"pressed":true}}	{"Key":{"usage":4,"pressed":true}}
-diagnostics	{}	outcome.fulfilled	null	{"disposition":"Fulfilled"}
+diagnostics	{}	outcome.fulfilled	@empty	{"disposition":"Fulfilled"}
 encoder	{}	valid_backend_id	"libx264"	true
 encoder	{}	valid_preference	"foo/bar"	true
 interfaces	{}	descriptor.validate	{"id":"acme.math","major":1,"minor":2,"operations":["inc"]}	{"id":"acme.math","major":1,"minor":2,"operations":["inc"]}
-network	{}	audit	null	[]
+network	{}	audit	@empty	[]
 protocol	{}	source.parameters	[{"get":"/art/{id}"},{"get":"/art/10"}]	{"id":"10"}
 reporting	{}	reason.get	"HDR_UNAVAILABLE"	{"reason":"HDR_UNAVAILABLE","classification":"warning","summary":"HDR is unavailable"}
-security	{"rules":[]}	audit	null	{"dropped":0,"entries":[]}
+security	{"rules":[]}	audit	@empty	{"dropped":0,"entries":[]}
 session	{}	merge	[{"rumble_percent":101},{"rumble_percent":0}]	{"plan":{"haptics_percent":null,"invert_left_y":null,"invert_right_y":null,"prefer_encoder":null,"rumble_percent":0,"stick_deadzone":null},"rejected":[[0,"The rumble amplitude exceeds 100 percent"]]}
 transport	{}	controller.slot	1	1
 transport	{}	controller.slot	99	null
-viewer	{}	timing.contract	null	"presentation-timing/1"
+viewer	{}	timing.contract	@empty	"presentation-timing/1"
 state	{}	files.write	{"area":"temporary","name":"v","data":[1,255]}	null
 admission	{}	driver.linux_module	"linux.module.example"	"example"
-broker	{}	audit	null	[]
-desktop	{}	stopped	null	false
-extensions	{}	is_empty	null	true
+broker	{}	audit	@empty	[]
+desktop	{}	stopped	@empty	false
+extensions	{}	is_empty	@empty	true
 negotiation	{}	mode_rate	60	"60"
-packages	{}	permissions.list	null	[]
-registry	{}	audit	null	[]
+packages	{}	permissions.list	@empty	[]
+registry	{}	audit	@empty	[]
 repository	{}	manifest.valid_id	"example.filter"	true
-updates	{}	inventory	null	[]
+updates	{}	inventory	@empty	[]
 logs	{}	parse_log_level	"warning"	3
-admission	{}	audit	null	[]
-admission	{}	delivery_failures	null	0
+admission	{}	audit	@empty	[]
+admission	{}	delivery_failures	@empty	0
 admission	{}	driver.name	"linux.vibeshine-drm"	"Vibeshine VKMS"
-admission	{}	enforcement	null	null
-admission	{"session":true}	settle	null	null
+admission	{}	enforcement	@empty	null
+admission	{"session":true}	settle	@empty	null
 application	{"contract":{"provider":"studio","feature":"review","client":"core.review","namespace":"review","version":2}}	matches	{"provider":"studio","id":"review","client":"core.review","version":2,"capability":"mix","key":"mix"}	true
 application	{"contract":{"provider":"studio","feature":"review","client":"core.review","namespace":"review","version":2}}	matches	{"provider":"studio","id":"review","client":"core.review","version":1,"capability":"mix","key":"mix"}	false
 application	{"contract":{"provider":"studio","feature":"review","client":"core.review","namespace":"review","version":2}}	path	{"key":"mix","resume":true}	"review-v2/mix/resume"
@@ -72,7 +72,7 @@ codecs	{}	pyrowave.supports_dmabuf_size	{"capture":[1920,1080],"output":[1280,80
 console	{}	seat.pacing.bundled	@empty	{"contention_floor":0.85,"contention_samples":3,"overload_floor":0.65,"overload_samples":2,"recovery_multiplier":1.025,"recovery_samples":3}
 console	{}	seat.pacing.decode	@hex:040506505d0f	{"contention_floor":0.93,"contention_samples":5,"overload_floor":0.8,"overload_samples":4,"recovery_multiplier":1.015,"recovery_samples":6}
 console	{}	web.validate	@hex:57454230310a0a0027000000696e6465782e68746d6c3c736372697074207372633d222f6173736574732f6d61696e2e6a73223e3c2f7363726970743e0e00070000006173736574732f6d61696e2e6a7373746172742829	null
-desktop	{}	audit	null	[]
+desktop	{}	audit	@empty	[]
 devices	{}	decode	{"kind":7,"data":[255,255,0,8]}	{"event":{"PointerMove":{"dx":-1,"dy":8}},"packet":"event"}
 devices	{}	profile.from_family	"PlayStation"	"DualSense"
 devices	{}	profile.from_sdl	"dualsense"	"DualSense"
@@ -81,13 +81,13 @@ devices	{}	report.open	{"pad":1,"address":[1,2,3,4,5,6]}	@empty
 devices	{}	snapshot.buttons	@empty	[[4096,304],[8192,305],[16384,307],[32768,308],[256,310],[512,311],[32,314],[16,315],[1024,316],[64,317],[128,318]]
 devices	{}	snapshot.hat	{"buttons":4105}	[1,-1]
 devices	{}	snapshot.updated	{"snapshot":{"buttons":9},"event":{"GamepadButton":{"pad":0,"usage":1,"pressed":true}}}	{"buttons":4105,"lt":0,"rt":0,"x":0,"y":0,"rx":0,"ry":0}
-diagnostics	{}	lifecycle.cancel	null	"retiring"
-diagnostics	{}	lifecycle.cancelled	null	false
+diagnostics	{}	lifecycle.cancel	@empty	"retiring"
+diagnostics	{}	lifecycle.cancelled	@empty	false
 diagnostics	{}	lifecycle.claim	["claim","independent"]	null
-diagnostics	{}	lifecycle.finish	null	"finished"
+diagnostics	{}	lifecycle.finish	@empty	"finished"
 diagnostics	{}	lifecycle.reserve	"independent"	null
-diagnostics	{}	lifecycle.started	null	"running"
-diagnostics	{}	lifecycle.state	null	"preparing"
+diagnostics	{}	lifecycle.started	@empty	"running"
+diagnostics	{}	lifecycle.state	@empty	"preparing"
 diagnostics	{}	outcome.carry	{"warning":"Camera unavailable","reason":"Busy","outcome":"Using the alternate input","operation":"camera","action":"UseFallback","audit_id":92}	{"disposition":{"Changed":"UseFallback"},"explanation":{"warning":"Camera unavailable","reason":"Busy","outcome":"Using the alternate input","operation":"camera","action":"UseFallback","audit_id":92}}
 diagnostics	{}	outcome.check	{"decision":{"disposition":"Fulfilled"},"success":true}	{"disposition":"Fulfilled"}
 diagnostics	{}	outcome.forward	{"wrapper":{},"downstream":{"disposition":"Fulfilled"},"same_result":true}	{"decision":{"disposition":"Fulfilled"},"inherited":true}
@@ -101,7 +101,7 @@ diagnostics	{}	privileges.method	["user",{"interface":"test.service","major":2,"
 diagnostics	{}	privileges.network	["tcp","camera"]	{"interface":"vibeshine.worker","major":1,"operation":"network.tcp.camera"}
 diagnostics	{}	privileges.parse_file	"file.write.clip"	["write","clip"]
 diagnostics	{}	privileges.parse_network	"network.udp.stream"	["udp","stream"]
-diagnostics	{}	privileges.private_storage	null	[{"interface":"vibeshine.worker","major":1,"operation":"settings"},{"interface":"vibeshine.worker","major":1,"operation":"state"}]
+diagnostics	{}	privileges.private_storage	@empty	[{"interface":"vibeshine.worker","major":1,"operation":"settings"},{"interface":"vibeshine.worker","major":1,"operation":"state"}]
 diagnostics	{}	privileges.publish	"sample"	{"interface":"vibeshine.events","major":1,"operation":"publish.sample"}
 diagnostics	{}	privileges.read	"sample"	{"interface":"vibeshine.events","major":1,"operation":"read.sample"}
 diagnostics	{}	privileges.snapshot	{"level":"user","revision":9,"operations":[{"interface":"test.service","major":2,"operation":"start"}]}	{"level":"user","revision":9,"operations":[{"interface":"test.service","major":2,"operation":"start"}]}
@@ -133,7 +133,7 @@ interfaces	{}	hook.method	{"name":"sample","interface":{"id":"acme.math","major"
 interfaces	{}	hook.value	{"interface":"example.api","major":1,"operation":"run","reply":{"Ok":{"result":{"Ok":null},"decision":{"disposition":"Fulfilled"}}}}	{"present":true,"value":null}
 interfaces	{}	method.validate	{"interface":{"id":"acme.math","major":1,"min_minor":2},"operation":"inc","input":9}	{"id":"acme.math","major":1,"min_minor":2}
 interfaces	{}	requirement.validate	{"id":"acme.math","major":1,"min_minor":2}	{"id":"acme.math","major":1,"min_minor":2}
-interfaces	{}	scope.current	null	null
+interfaces	{}	scope.current	@empty	null
 interfaces	{}	worker.decode	{"caller":"host","operation":"echo","payload":"[1,2]"}	[1,2]
 interfaces	{}	worker.encode	{"hello":"world"}	"{\"hello\":\"world\"}"
 keymap	{}	policy.motors	{"kind":0,"low":0,"high":0,"duration_ms":100}	{"duration_ms":0,"high":0,"low":0}
@@ -160,7 +160,7 @@ libraries	{}	remote.legacy_session_uuids	@empty	["9a1c5a25-58fe-40e0-b9aa-7d3f00
 libraries	{}	remote.reserved_title	"  Remote Monitor"	true
 libraries	{}	steam.launch_command	"042"	null
 logs	{}	log_directory	"stream.db"	"stream.db.logs"
-managers	{"kind":"client","id":"org.example.abi","version":"1.0.0"}	identity	null	{"bundled_plugins":null,"id":"org.example.abi","private_data":null,"version":"1.0.0"}
+managers	{"kind":"client","id":"org.example.abi","version":"1.0.0"}	identity	@empty	{"bundled_plugins":null,"id":"org.example.abi","private_data":null,"version":"1.0.0"}
 native	{"id":"org.example.abi","version":"1.0.0"}	add_severity	[[500,10000],[250,5000]]	[750.0,15000]
 native	{"id":"org.example.abi","version":"1.0.0"}	capture_correlate	[1000,950,1010,-7,5,1]	[48,12,1]
 native	{"id":"org.example.abi","version":"1.0.0"}	generated	{}	true
@@ -173,31 +173,31 @@ native	{"id":"org.example.abi","version":"1.0.0"}	remove_severity	[[500,10000],[
 native	{"id":"org.example.abi","version":"1.0.0"}	severity	[12500,10000,500]	[2500.0,12500]
 native	{"id":"org.example.abi","version":"1.0.0"}	severity_met	[[50,10000],995000]	true
 native	{"id":"org.example.abi","version":"1.0.0"}	severity_met	[[51,10000],995000]	false
-negotiation	{}	announce	null	[]
+negotiation	{}	announce	@empty	[]
 negotiation	{"declaration":{"extensions":{"app_uuid":"UUID"}}}	app_identity	"<App><UUID>u7</UUID></App>"	"u7"
 negotiation	{"declaration":{"extensions":{"refresh_millihz":true}}}	bind	{"refresh_millihz":59940}	null
 negotiation	{"declaration":{"cancel":{"advertisement":"CanQuit","field":"expectedApp"}}}	cancel_query	["<root><CanQuit>1</CanQuit></root>",12]	"expectedApp=12"
 negotiation	{"declaration":{"extensions":{"instance":{"source":"Instance","field":"runId","echo":"Confirmed"}}}}	check_current_run	"<root><Instance>r1</Instance></root>"	null
-negotiation	{}	check_prepare	null	false
+negotiation	{}	check_prepare	@empty	false
 negotiation	{}	checked_start	["<root/>",false]	""
 negotiation	{"declaration":{"extensions":{"start_fields":["Warning"]}}}	completed	["<root><Warning>fallback</Warning><sessionUrl0>private</sessionUrl0></root>",true]	{"fields":{"Warning":["fallback"]}}
 negotiation	{"declaration":{"app_fields":["Platform"],"artwork_revision":"ArtVersion"}}	details	"<App><Platform>Linux</Platform><ArtVersion>7</ArtVersion><Private>hidden</Private></App>"	{"fields":{"Platform":["Linux"]},"artworkRevision":"7"}
-negotiation	{}	invocation	null	{}
+negotiation	{}	invocation	@empty	{}
 negotiation	{}	list_query	"<root/>"	""
 negotiation	{"declaration":{"extensions":{"transport":{"poll_us":125,"channels":[{"offer":"x-test","value":1,"flags":64,"messages":[{"id":21776,"max":72,"send":true,"reliable":false}]}]}}}}	negotiate	{"sdp":"a=x-test:1"}	{"fields":[],"flags":64,"messages":[{"group":0,"id":21776,"key":21776,"receive":false,"recheck":null,"reliable":false,"send":true,"unsequenced":false}]}
-negotiation	{}	prepare	null	null
+negotiation	{}	prepare	@empty	null
 negotiation	{"declaration":{"extensions":{"server_fields":["Status"],"repeated":["Status"]}}}	public_values	["<root><Status>OK</Status><Status>IDLE</Status><Private>hidden</Private></root>","Status"]	["OK","IDLE"]
 negotiation	{"declaration":{"extensions":{"server_fields":["Status"],"repeated":["Status"]}}}	public_values	["<root><Status>OK</Status><Status>IDLE</Status><Private>hidden</Private></root>","Private"]	null
-negotiation	{}	release	null	null
+negotiation	{}	release	@empty	null
 negotiation	{"declaration":{"extensions":{"routes":[{"operation":"preset","path":"controls/{id}","method":"PUT","scope":"paired","write":true,"query":["label"],"max_body":16,"max_reply":32,"content_type":"application/json","requires":"PresetService"}]}}}	request	["paired",{"operation":"preset","write":true,"path":{"id":"dpad"},"query":{"label":"A + B"},"body":"7b7d"}]	{"body":[123,125],"conditional":false,"headers":"Content-Length: 2\r\nContent-Type: application/json\r\n","http_port_offset":null,"length":2,"max_reply":32,"method":"PUT","operation":"preset","path":"controls/dpad","query":"label=A%20%2B%20B","requires":"PresetService","response_headers":[],"stream":false,"timeout_secs":null}
-negotiation	{"declaration":{"extensions":{"routes":[{"operation":"preset","path":"controls/{id}","method":"PUT","scope":"paired","write":true,"query":["label"],"max_body":16,"max_reply":32,"content_type":"application/json","requires":"PresetService"}]}}}	routes	null	[["preset","paired"]]
+negotiation	{"declaration":{"extensions":{"routes":[{"operation":"preset","path":"controls/{id}","method":"PUT","scope":"paired","write":true,"query":["label"],"max_body":16,"max_reply":32,"content_type":"application/json","requires":"PresetService"}]}}}	routes	@empty	[["preset","paired"]]
 negotiation	{"declaration":{"extensions":{"instance":{"source":"Instance","field":"runId","echo":"Confirmed"}}}}	run_selection	["<root><Instance>r1</Instance></root>","pc",42]	"c9bcdca796bfdd28f5a5e65d30e8a381408020817256b736200fd3543c6a82f8"
 negotiation	{"declaration":{"extensions":{"app_uuid":"UUID"}}}	select_app	"<App><UUID>u7</UUID></App>"	null
 negotiation	{"declaration":{"extensions":{"instance":{"source":"Instance","field":"runId","echo":"Confirmed"}}}}	select_run	["<root><Instance>r1</Instance></root>","pc",42]	null
 negotiation	{"declaration":{"extensions":{"server_fields":["Status"],"repeated":["Status"]}}}	server_fields	"<root><Status>OK</Status><Status>IDLE</Status><Private>hidden</Private></root>"	{"fields":{"Status":["OK","IDLE"]}}
 negotiation	{"declaration":{"extensions":{"transport":{"poll_us":125,"channels":[{"offer":"x-test","value":1,"flags":64,"messages":[{"id":21776,"max":72,"send":true,"reliable":false}]}]}}}}	share	"core.session-hooks"	{"owners":1,"plan":{"max_h264_level":null,"needs_worker":true,"poll_us":125,"requires_transport":true,"samples":false,"units":false},"reviews":false}
 negotiation	{}	start_query	["<root/>",false]	""
-negotiation	{"declaration":{"extensions":{"transport":{"poll_us":125,"channels":[{"offer":"x-test","value":1,"flags":64,"messages":[{"id":21776,"max":72,"send":true,"reliable":false}]}]}}}}	transport	null	{"max_h264_level":null,"needs_worker":true,"poll_us":125,"requires_transport":true,"samples":false,"units":false}
+negotiation	{"declaration":{"extensions":{"transport":{"poll_us":125,"channels":[{"offer":"x-test","value":1,"flags":64,"messages":[{"id":21776,"max":72,"send":true,"reliable":false}]}]}}}}	transport	@empty	{"max_h264_level":null,"needs_worker":true,"poll_us":125,"requires_transport":true,"samples":false,"units":false}
 negotiation	{}	verify_selection	[false,true]	null
 network	{}	rtsp.header	["X-Example","sample"]	["X-Example","sample"]
 network	{}	rtsp.is_token	"SETUP"	true
@@ -221,7 +221,7 @@ protocol	{}	agreement.key	{"unsigned":{"key":"color","min":1,"max":8}}	"color"
 protocol	{}	agreement.matches	[{"unsigned":{"key":"color","min":1,"max":8}},"8"]	true
 protocol	{}	agreement.matches	[{"unsigned":{"key":"color","min":1,"max":8}},"9"]	false
 protocol	{}	control.lane	{"reliable":2}	2
-protocol	{}	descriptor	null	{"id":"vibeshine.client-protocol","major":2,"minor":0,"operations":["describe","validate","interpret","event","segment","action","discovery","page","menu","plan","stream","artwork"]}
+protocol	{}	descriptor	@empty	{"id":"vibeshine.client-protocol","major":2,"minor":0,"operations":["describe","validate","interpret","event","segment","action","discovery","page","menu","plan","stream","artwork"]}
 protocol	{}	device.permits	[{"rules":[{"operation":"view","field":"mode","require":{"equals":"play"}}]},"view",{"mode":"play"}]	true
 protocol	{}	device.permits	[{"rules":[{"operation":"view","field":"mode","require":{"equals":"play"}}]},"view",{}]	false
 protocol	{}	discovery.ordinary	{"current":{"id":4,"uuid":"demo","name":"Example"},"available":[],"attributes":{},"paired":true,"virtual_ready":true,"shortcuts":[],"context":{}}	{"game":4,"state":"VIBESHINE_SERVER_BUSY","fields":[]}
@@ -250,8 +250,8 @@ protocol	{}	source.overlaps	[{"get":"/art/{id}"},{"get":"/icon/10"}]	false
 protocol	{}	source.path	{"get":"/art/{id}"}	"/art/{id}"
 protocol	{}	source.valid_template	"/art/{id}"	true
 protocol	{}	stages	@empty	[["before_auth","client.before_auth.v1",true],["after_auth","client.after_auth.v1",true],["before_dispatch","client.before_dispatch.v1",true],["after_dispatch","client.after_dispatch.v1",false],["before_discovery","client.before_discovery.v1",true],["after_discovery","client.after_discovery.v1",false],["before_catalog","client.before_catalog.v1",true],["after_catalog","client.after_catalog.v1",false],["before_cancel","client.before_cancel.v1",true],["after_cancel","client.after_cancel.v1",false],["before_pair","client.before_pair.v1",true],["after_pair","client.after_pair.v1",false],["before_launch","client.before_launch.v1",true],["after_launch","client.after_launch.v1",false],["before_action","client.before_action.v1",true],["after_action","client.after_action.v1",false]]
-registry	{}	enforcement	null	null
-registry	{}	failure	null	null
+registry	{}	enforcement	@empty	null
+registry	{}	failure	@empty	null
 registry	{}	qualifies_offer	{"config":{"width":128,"height":96,"frame_rate":{"numerator":60000,"denominator":1001},"bitrate_bps":2000000,"codec":"H264","bit_depth":"Eight","chroma":"Yuv420","color":{"space":"Bt709","range":"Limited","hdr":null},"slices_per_frame":1,"max_reference_frames":0,"intra_refresh":false,"low_latency":true,"adapter":null,"input":{"Cpu":"Rgba8"},"pyrowave":null,"tuning":{}}}	false
 reporting	{}	driver.linux_vibeshine_drm	@empty	"linux.vibeshine-drm"
 reporting	{}	driver.new	{"id":"linux.module.example","requirement":"optional"}	{"id":"linux.module.example","requirement":"optional"}
@@ -337,10 +337,10 @@ transport	{}	offer.scm	{}	8388608
 transport	{}	offer.select	{"codecs":8388608,"sdp":"a=rtpmap:99 PYROWAVE/90000\r\n"}	{"body":null,"compression":false,"format":3,"framing":1,"full_range":false}
 transport	{}	video.copy	@hex:3c0000007b2273657175656e6365223a34352c22666c616773223a312c22726563656976655f7573223a3130302c227061636b657473223a5b5b332c305d5d7d070809	@hex:a80000005b7b22636170747572655f686f73745f7573223a302c22637269746963616c223a302c22696e646570656e64656e74223a747275652c226c656e677468223a332c226f6666736574223a302c227061636b657473223a5b5b332c305d5d2c2270726f63657373696e67223a302c227265617373656d626c65645f7573223a302c22726563656976655f7573223a3130302c22727470223a302c2273657175656e6365223a34357d5d070809
 transport	{}	video.expire	@hex:dc05000000000000	@hex:020000005b5d
-transport	{}	video.first	null	null
+transport	{}	video.first	@empty	null
 transport	{"framing":4}	video.push	@hex:6400000000000000650000000000000090000000000000000000000000000000000000000000000000000000000000005059524602011100004000050000000700015f90000000070000000800010100000200010004000000000003000002010000000400000000000000000000000000010203	@hex:190000005b7b22727470223a39303030302c227374617274223a377d5d
-transport	{}	video.reports	null	[]
-transport	{}	video.stats	null	{"dropped":0,"duplicates":0,"invalid":0,"late":0,"reordered":0}
+transport	{}	video.reports	@empty	[]
+transport	{}	video.stats	@empty	{"dropped":0,"duplicates":0,"invalid":0,"late":0,"reordered":0}
 transport	{}	video.valid_map	[6,1,[[3,0],[3,0]]]	true
 transport	{}	video.valid_map	[5,1,[[3,0],[3,0]]]	false
 viewer	{}	actions.valid	{"contract":{"provider":"studio","feature":"review","client":"core.review","namespace":"review","version":2},"source":"mix","actions":[{"id":"try","label":"Review the mix","primary":true,"target":"mix","focused":false}],"message":"","configure":false}	true

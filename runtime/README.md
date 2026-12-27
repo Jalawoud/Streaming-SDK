@@ -22,7 +22,7 @@ The SDK includes [pinned transport and codec sources](vendor/README.md). Set `M7
 
 ## Embed the player
 
-Pin this repository as `sdk` next to your Cargo.toml. Keep its packages outside your own workspace globs. The `embedded` feature lets the application link the C symbols from `streaming-abi` with player support enabled.
+Pin this repository as `sdk/` next to your `Cargo.toml`. If your app uses a Cargo workspace, add the checkout to its [`exclude` list](../abi/bindings/rust/README.md). The `embedded` feature lets the application link the C symbols from `streaming-abi` with player support enabled.
 
 ```toml
 [dependencies]
@@ -46,7 +46,7 @@ fn main() -> Result<ExitCode> {
         "version": env!("CARGO_PKG_VERSION"),
     });
     let mut player = Endpoint::open(catalog::DOMAIN_CLIENT, config.to_string().as_bytes())?;
-    let success: bool = player.call_json(catalog::METHOD_CLIENT_MAIN, &())?;
+    let success: bool = player.call_json_empty(catalog::METHOD_CLIENT_MAIN)?;
     player.close()?;
     Ok(if success { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }

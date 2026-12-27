@@ -437,6 +437,8 @@ impl Endpoint for Session {
                     Mode::Worker => Err(Error::unsupported()),
                 };
             }
+            #[cfg(not(any(target_os = "linux", windows)))]
+            "worker.serve" => return Err(Error::unsupported()),
             "connect_tcp"
             | "connect_udp"
             | "listen_tcp"
@@ -492,8 +494,14 @@ impl Endpoint for Session {
                 PluginNetwork::upgrade_tcp(c.as_mut()).map_err(transfer_error)?;
                 json(())
             }
-            ("flush", Handle::Tcp(c)) => {
-                c.flush().map_err(transfer_error)?;
+            ("flush", connection) => {
+                match connection {
+                    Handle::Tcp(c) => c.flush(),
+                    #[cfg(any(target_os = "linux", windows))]
+                    Handle::Worker(c) => c.flush(),
+                    _ => return Err(Error::unsupported()),
+                }
+                .map_err(transfer_error)?;
                 json(())
             }
             ("recv" | "try_recv", handle) => {

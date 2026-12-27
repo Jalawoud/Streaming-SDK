@@ -21,6 +21,11 @@ def worker(sdk, callback):
         def handle(method, data):
             operation = method.removeprefix("encoder.")
             methods.append(operation)
+            # The provider callback uses a JSON unit for no arguments. A
+            # direct call to the encoder endpoint takes a zero-byte request.
+            if operation in {"enumerate", "poll", "output_due", "drain", "cleanup"}:
+                assert data == b"null", (operation, data)
+                data = b""
             answer = backend.call(operation, data)
             if operation == "cleanup":
                 return b'{"Ok":null}'
@@ -46,13 +51,13 @@ def stream(sdk, channels, diagnostics):
 
     options = {"provider": "worker", "channels": channels, "diagnostics": diagnostics}
     with sdk.open("encoder", options, receive if diagnostics else None) as encoder:
-        descriptor = encoder.call_json("descriptor", None)
+        descriptor = json.loads(encoder.call("descriptor"))
         assert descriptor["id"] == "vibeshine.encoder"
-        candidates = encoder.call_json("enumerate", None)["Ok"]
+        candidates = json.loads(encoder.call("enumerate"))["Ok"]
         assert any(c["id"] == "software" and "H264" in c["codecs"] for c in candidates)
         route = {"candidate": "software", "config": config}
-        for op, body in (("probe", route), ("handoff", None), ("open", route)):
-            reply = encoder.call_json(op, body)
+        for op in ("probe", "handoff", "open"):
+            reply = json.loads(encoder.call(op)) if op == "handoff" else encoder.call_json(op, route)
             assert reply == {"Ok": None}, reply
         control = encoder.call_json("control", "RequestKeyframe")
         assert control["result"] == {"Ok": "Applied"}, control
@@ -69,7 +74,7 @@ def stream(sdk, channels, diagnostics):
         assert data
         idle = encoder.call("poll")
         assert idle == b'"Pending"\n', idle
-        ready = encoder.call_json("output_due", None)
+        ready = json.loads(encoder.call("output_due"))
         assert ready == {"Ok": False}, ready
         completion = encoder.call("drain")
         assert completion == b'"Complete"\n', completion

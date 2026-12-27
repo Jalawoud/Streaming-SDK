@@ -51,7 +51,7 @@ The SDK applies the subnet checks on every accept.
 On Linux and Windows, open with `{"worker":true}` and no peer to use
 `StreamingSender` over the inherited SDK worker channel. The host holds
 the sockets and authorizes each destination. This mode supports
-`connect_tcp`, `connect_udp`, `send`, `recv`, `try_recv` and `close`.
+`connect_tcp`, `connect_udp`, `send`, `flush`, `recv`, `try_recv` and `close`.
 Receive requires broker support. Use on the active SDK call thread when
 the host requires scoped opens.
 
@@ -72,7 +72,7 @@ Operations are synchronous.
 | `into_polling.N` | Empty | Converts a TCP listener in place, returns null. Failure consumes the listener |
 | `try_accept.N` | Empty | Polling TCP or RTSP listener returns a handle result or `{"status":"idle"}` |
 | `send.N` | Raw bytes | JSON byte count. Handle partial TCP writes |
-| `flush.N` | Empty | Host TCP flush returns null |
+| `flush.N` | Empty | Flush host TCP or a worker sender, returning null. Worker sends already wait for a host acknowledgement |
 | `recv.N`, `try_recv.N` | JSON integer from 1 to 65535 | Raw bytes. Zero length means TCP EOF or one empty UDP datagram. Only workers support `try_recv` |
 | `serve_next.N` | Empty | One RTSP exchange, described below |
 | `close.N` | Empty | Releases one handle, returns null |

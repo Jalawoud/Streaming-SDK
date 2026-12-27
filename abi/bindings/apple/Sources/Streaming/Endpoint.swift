@@ -85,6 +85,9 @@ public final class StreamingEndpoint {
 
     public init(_ domain: String, config: Data = Data(), services: [StreamingShared] = [],
                 peer: StreamingPeer? = nil) throws {
+        guard Self.abiVersion == UInt32(STREAMING_ABI_V1) else {
+            throw StreamingError(code: Int32(STREAMING_UNSUPPORTED), message: "incompatible SDK ABI")
+        }
         guard services.count <= 65 else {
             throw StreamingError(code: Int32(STREAMING_INVALID), message: "Too many services")
         }

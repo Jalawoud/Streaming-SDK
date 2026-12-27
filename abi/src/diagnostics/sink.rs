@@ -44,6 +44,18 @@ fn event(log: &Logger, diagnostic: Diagnostic) -> io::Result<()> {
     }
 }
 
+pub(super) fn warning(owner: &str, input: &[u8]) -> Result<Vec<u8>> {
+    let diagnostic: Diagnostic = parse(input)?;
+    if matches!(&diagnostic, Diagnostic::Log(record) if record.level < Level::Warn) {
+        return Err(Error::invalid("expected a warning or failure diagnostic"));
+    }
+    // Let the SDK validate the record and generate an owner-bound Notice
+    // while avoiding a second submission to the downstream sink.
+    let observer = Logger::with_diagnostics(|_| Ok(())).with_owner(owner);
+    event(&observer, diagnostic).map_err(Error::invalid)?;
+    json(())
+}
+
 impl Diagnostics {
     pub(super) fn emit(&self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         if self.needs_sink && self.peer.is_none() {
@@ -68,6 +80,11 @@ impl Diagnostics {
                 }
             }
             "log.forward" => logging::worker::forward(input, logger),
+            "log.forward_with_stages" => {
+                logging::worker::forward_with_stages(input, logger, |name, omitted| {
+                    self.activities.worker_stage(name, omitted);
+                })
+            }
             "lifecycle.log" => event(self.scope()?.context().logger(), parse(input)?),
             _ => return Err(Error::unsupported()),
         };

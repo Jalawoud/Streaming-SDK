@@ -99,10 +99,18 @@ jobs:
         run: |
           cargo test --workspace --locked --manifest-path plugins/Cargo.toml
           cargo build --workspace --locked --manifest-path plugins/Cargo.toml
-          cargo tree --locked --manifest-path plugins/Cargo.toml --workspace -e normal --prefix none \
+          cargo tree --locked --manifest-path plugins/Cargo.toml -p streaming-plugins -p streaming-plugins-c -e normal --prefix none \
             | cut -d' ' -f1 > "$RUNNER_TEMP/plugin-deps"
           if grep -Ex '(streaming-(client|input|decode|redirection)|stream-compat|tsuki-sdk|sdl2(-sys)?|ffmpeg.*|cpal)' "$RUNNER_TEMP/plugin-deps"; then
             echo 'The standalone plugin manager pulled in player dependencies'
+            exit 1
+          fi
+          # The CLI links the common C ABI's base types and packet library.
+          # Neither the player nor the playback backends belong in the companion.
+          cargo tree --locked --manifest-path plugins/Cargo.toml -p streaming-plugin-manager -e normal --prefix none \
+            | cut -d' ' -f1 > "$RUNNER_TEMP/companion-deps"
+          if grep -Ex '(streaming-(client|input|decode|redirection)|sdl2(-sys)?|ffmpeg.*|cpal)' "$RUNNER_TEMP/companion-deps"; then
+            echo 'The desktop companion pulled in playback dependencies'
             exit 1
           fi
           lib="$PWD/plugins/target/debug/libstreaming_plugins.so"

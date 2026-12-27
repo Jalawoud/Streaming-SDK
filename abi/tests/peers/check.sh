@@ -8,6 +8,10 @@ lib=$(cd "$abi" && cd "${STREAMING_ABI_LIB_DIR:-target/debug}" && pwd -P)
 export STREAMING_ABI_LIB_DIR="$lib" STREAMING_ABI_LIBRARY="$lib/libstreaming_abi.so"
 export LD_LIBRARY_PATH="$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 test -r "$STREAMING_ABI_LIBRARY"
+if [[ -n ${STREAMING_PEER_REPORT_DIR:-} ]]; then
+    mkdir -p "$STREAMING_PEER_REPORT_DIR"
+    STREAMING_PEER_REPORT_DIR=$(cd "$STREAMING_PEER_REPORT_DIR" && pwd -P)
+fi
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/streaming-peers.XXXXXXXX")
 scratch=$(cd "$scratch" && pwd -P)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -53,6 +57,40 @@ int main(void) {
 }
 C
 ./sizes > table-sizes
+# Keep private installer calls out of every consumer's coverage report.
+LLVM_PROFILE_FILE="$scratch/player-setup-%p-%m.profraw" \
+    python3 -B "$suite/signed_player_cases.py" "$abi"
+providers+=(player-modules/pins.json player-modules/pins.installed/*/*/{*.so,state.json})
+if [[ ${STREAMING_LOOPBACK_SCENARIO:-0} == 1 ]]; then
+    fixture=../../../runtime/native/tests
+    build_media_fixture client-stream host-provider core.host-provider.test Host \
+        "$fixture/stream_provider.c" '-DSLOT="host-provider"'
+    build_media_fixture client-stream session-provider core.session-provider.test Session \
+        "$fixture/stream_provider.c" '-DSLOT="session-provider"'
+    build_media_fixture client-stream data-output core.data-output.test Data \
+        "$fixture/data_output.c" '-DSLOT="data-output"' '-DSUFFIX="test"'
+fi
+if [[ ${STREAMING_WORKER_SCENARIO:-0} == 1 ]]; then
+    cc -std=c11 -Wall -Wextra -Werror -pedantic "$suite/worker_echo.c" -o worker-echo
+    # The private provider links only the worker SDK. Every application
+    # consuming this fixture must still use the shared C library under test.
+    CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked --manifest-path "$abi/../host/Cargo.toml" \
+        -p vibeshine-sdk --lib --features worker --target-dir "$scratch/worker-build" \
+        --message-format=json > "$scratch/artifacts.jsonl"
+    python3 -B "$suite/build_workers.py" "$scratch/artifacts.jsonl"
+    LLVM_PROFILE_FILE="$scratch/app-setup-%p-%m.profraw" \
+        python3 -B "$suite/signed_encoder_cases.py" "$abi"
+    providers+=(worker-echo worker-encoder worker-application signed-workers/*)
+fi
+# The headless test host supplies linked C tables rather than an SDK. Keep its
+# sample entry symbols private so they cannot satisfy dynamic plugin lookups.
+printf '{ global: peer_slot; local: *; };\n' > slots.map
+cc -std=c11 -Wall -Wextra -Werror -pedantic -fPIC -shared -DREPLACEMENT \
+    -I"$abi/../client/include" "$suite/fixture/slots.c" "$abi/src/native/"{graph,renderer}.c \
+    -Wl,--version-script=slots.map -o libpeer_fixture.so
+source "$abi/tests/hdr/prepare.sh"
+providers+=(libpeer_fixture.so fixture.so)
+export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:$scratch"
 sha256sum "$STREAMING_ABI_LIBRARY" "${providers[@]}" | tee hashes
 if [[ ${STREAMING_REPAIR_SCENARIO:-0} == 1 ]]; then
     bash "$abi/tests/repair/prepare.sh"
@@ -64,12 +102,26 @@ check_consumer() {
     if [[ -n ${STREAMING_PROFILE_DIR:-} ]]; then
         source "$abi/tools/coverage/profile.sh" "$name" peers
     fi
-    python3 -B "$suite/scenarios.py" "$@"
+    local report="$scratch/$name.tsv"
+    STREAMING_PEER_REPORT="$report" python3 -B "$suite/scenarios.py" "$@"
+    if [[ -e "$scratch/reference.tsv" ]]; then
+        cmp "$scratch/reference.tsv" "$report"
+    else
+        cp "$report" "$scratch/reference.tsv"
+    fi
+    if [[ -n ${STREAMING_PEER_REPORT_DIR:-} ]]; then
+        cp "$report" "$STREAMING_PEER_REPORT_DIR/$name.tsv"
+    fi
     if [[ ${STREAMING_REPAIR_SCENARIO:-0} == 1 ]]; then
-        python3 -B "$abi/tests/repair/scenario.py" "$@"
+        local repair_report=
+        if [[ -n ${STREAMING_METHOD_REPORT_DIR:-} ]]; then
+            cp "$report" "$STREAMING_METHOD_REPORT_DIR/$name.peers.tsv"
+            repair_report="$STREAMING_METHOD_REPORT_DIR/$name.repair.tsv"
+        fi
+        STREAMING_REPAIR_REPORT="$repair_report" python3 -B "$abi/tests/repair/scenario.py" "$@"
     fi
     sha256sum --check --quiet hashes
-    echo "$name passed audio, hooks, usbip, sound, clipboard, scheduling and native media"
+    echo "$name passed $(wc -l < "$report") scripted calls, including peer callbacks and native media"
 }
 
 if (($# == 0)); then set -- c cpp rust jvm python go csharp apple; fi
@@ -77,12 +129,12 @@ for binding in "$@"; do
     case "$binding" in
         c)
             cc -std=c11 -Wall -Wextra -Werror -pedantic -I"$abi/include" \
-                "$suite/consumer.c" -L"$lib" -lstreaming_abi -o consumer-c
+                "$suite/consumer.c" -L"$lib" -lstreaming_abi -L"$scratch" -lpeer_fixture -o consumer-c
             check_consumer C ./consumer-c
             ;;
         cpp)
             c++ -std=c++17 -Wall -Wextra -Werror -pedantic -I"$abi/include" \
-                -I"$bindings/cpp" "$suite/consumer.cpp" -L"$lib" -lstreaming_abi -o consumer-cpp
+                -I"$bindings/cpp" "$suite/consumer.cpp" -L"$lib" -lstreaming_abi -L"$scratch" -lpeer_fixture -o consumer-cpp
             check_consumer C++ ./consumer-cpp
             ;;
         rust)
@@ -92,7 +144,7 @@ for binding in "$@"; do
                 --target-dir "$scratch/rust"
             rustc --edition 2024 "$suite/consumer.rs" \
                 --extern "streaming_sdk=$scratch/rust/debug/libstreaming_sdk.rlib" \
-                -L "native=$lib" -o consumer-rust
+                -L "native=$lib" -L "native=$scratch" -o consumer-rust
             check_consumer Rust ./consumer-rust
             ;;
         jvm)
@@ -101,17 +153,21 @@ for binding in "$@"; do
                 -DSTREAMING_ABI_LIBRARY="$STREAMING_ABI_LIBRARY" -DKOTLINC_EXECUTABLE="$kotlinc"
             cmake --build jvm --parallel 2
             jars=jvm/streaming.jar:jvm/streaming-kt.jar
+            jdk=${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}
+            cc -std=c11 -Wall -Wextra -Werror -pedantic -fPIC -shared \
+                -I"$jdk/include" -I"$jdk/include/linux" "$suite/fixture/jni.c" \
+                -L"$scratch" -lpeer_fixture -o libpeer_jni.so
             javac -cp "$jars" -d . "$suite/Consumer.java"
             check_consumer Java java -XX:-UsePerfData -Xcheck:jni -Djava.library.path="$scratch/jvm" -cp "$jars:." Consumer
-            "$kotlinc" -cp "$jars" -Werror -include-runtime -d consumer.jar "$suite/Consumer.kt"
+            "$kotlinc" -cp "$jars:." -Werror -include-runtime -d consumer.jar "$suite/Consumer.kt"
             check_consumer Kotlin java -XX:-UsePerfData -Xcheck:jni -Djava.library.path="$scratch/jvm" \
-                -cp "$jars:consumer.jar" ConsumerKt
+                -cp "$jars:consumer.jar:." ConsumerKt
             ;;
         python)
             check_consumer Python env PYTHONPATH="$bindings/python" python3 -B "$suite/consumer.py"
             ;;
         go)
-            (cd "$bindings/go" && CGO_ENABLED=1 CGO_LDFLAGS="-L$lib" GOWORK=off \
+            (cd "$bindings/go" && CGO_ENABLED=1 CGO_LDFLAGS="-L$lib -L$scratch" GOWORK=off \
                 go build -mod=readonly -o "$scratch/consumer-go" "$suite/consumer.go")
             check_consumer Go ./consumer-go
             ;;
@@ -122,14 +178,14 @@ for binding in "$@"; do
             ;;
         apple)
             swift build --package-path "$suite" --scratch-path "$scratch/swift" \
-                -j 2 -Xlinker "-L$lib"
+                -j 2 -Xlinker "-L$lib" -Xlinker "-L$scratch"
             check_consumer Swift "$scratch/swift/debug/PeersSwift"
             "${OBJC:-clang}" -Wall -Wextra -Werror -O2 \
                 -I"$bindings/apple/Sources/StreamingObjC/include" \
                 -I"${GNUSTEP_OBJC_INCLUDE:?Supply the directory containing GNUstep objc/ headers}" \
                 "$bindings/apple/Sources/StreamingObjC/Endpoint.m" "$suite/Consumer.m" \
                 -fexceptions -fobjc-exceptions -fconstant-string-class=NSConstantString \
-                -lobjc -lgnustep-base -L"$lib" -lstreaming_abi -o consumer-objc
+                -lobjc -lgnustep-base -L"$lib" -lstreaming_abi -L"$scratch" -lpeer_fixture -o consumer-objc
             check_consumer Objective-C ./consumer-objc
             ;;
         *) echo "Unknown binding $binding" >&2; exit 2 ;;

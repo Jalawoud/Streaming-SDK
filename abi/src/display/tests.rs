@@ -20,6 +20,10 @@ fn source_is_schema_validated_and_frozen() {
         parse::<Value>(&e.call("capture.source", &[]).unwrap()).unwrap(),
         object!({"card":null,"connector":1})
     );
+    #[cfg(not(windows))]
+    assert_eq!(e.call("windows.prepare", b"{}").unwrap_err().code, 3);
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(e.call("macos.select", b"5").unwrap_err().code, 3);
     assert!(e.call("capture.source", br#"{"connector":4}"#).is_err());
     for values in [
         object!({"connector":0}),
@@ -88,6 +92,56 @@ mod linux_tests {
 
     const EXISTING: &[u8] =
         br#"{"manage":false,"exclusive":false,"width":1600,"height":900,"refresh_millihz":59940}"#;
+
+    #[test]
+    fn broker_requires_a_dedicated_process_and_owned_handles() {
+        use crate::resources::with_test_resource;
+        use std::{num::NonZeroUsize, os::fd::AsRawFd};
+
+        let method = "capture.serve";
+        let authorize = Peer::new(|name, input| {
+            assert_eq!(name, "display.authorize");
+            assert_eq!(
+                parse::<Value>(input)?,
+                object!({"method":"capture.serve","source":"service_manager","request":null})
+            );
+            json(true)
+        });
+        let mut app = open(b"{}", Some(authorize.clone())).unwrap();
+        assert_eq!(app.call(method, b"").unwrap_err().code, 3);
+        let config = br#"{"process":"capture_broker"}"#;
+        let mut service = open(config, Some(authorize)).unwrap();
+        assert_eq!(service.call("capture.open", b"").unwrap_err().code, 3);
+        assert_eq!(service.call(method, b"").unwrap_err().code, 1);
+
+        // Non-socket test files cannot reach a grant, output or device. The
+        // underlying service still enforces its process and transport checks.
+        let socket = std::fs::File::open("/dev/null").unwrap();
+        let stop = std::fs::File::open("/dev/null").unwrap();
+        let addr = |f: &std::fs::File| NonZeroUsize::new(f.as_raw_fd() as usize + 1).unwrap();
+        with_test_resource(
+            "capture.socket",
+            "virtual-screen.socket",
+            addr(&socket),
+            0,
+            (),
+            || {
+                for (kind, fd, len, status) in [
+                    ("bytes", addr(&stop), 0, 1),
+                    ("virtual-screen.stop", addr(&socket), 0, 1),
+                    ("virtual-screen.stop", addr(&stop), 1, 1),
+                    ("virtual-screen.stop", addr(&stop), 0, 2),
+                ] {
+                    with_test_resource("capture.stop", kind, fd, len, (), || {
+                        assert_eq!(service.call(method, b"").unwrap_err().code, status);
+                    });
+                }
+            },
+        );
+        drop(service);
+        socket.metadata().unwrap();
+        stop.metadata().unwrap();
+    }
 
     #[test]
     fn denied_requests_never_reach_display_helpers() {
@@ -363,6 +417,7 @@ done
 
     fn fixture(peer: Peer) -> Display {
         Display {
+            process: None,
             source: VirtualScreenSource {
                 card: Some(3),
                 connector: 9,

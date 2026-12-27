@@ -6,7 +6,8 @@ description = "Plugin discovery, settings, updates and native sessions for exist
 publish = false
 
 [workspace]
-members = ["capi"]
+members = ["capi", "companion"]
+default-members = [".", "companion"]
 resolver = "3"
 
 [features]

@@ -15,6 +15,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::{collections::HashMap, io, num::NonZeroUsize, time::Duration};
 
+mod activity;
 mod declarations;
 mod lifetime;
 mod recorder;
@@ -45,8 +46,23 @@ fn label(s: &str) -> Result<()> {
 
 pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
     let config: Config = parse(config)?;
-    let owner = config.owner.as_deref().unwrap_or("native");
+    let shared = shared::<activity::Activities>();
+    let owner = config
+        .owner
+        .as_deref()
+        .or_else(|| shared.as_ref().map(|activities| activities.owner()))
+        .unwrap_or("native");
     label(owner)?;
+    if let Some(activities) = &shared {
+        if owner != activities.owner() {
+            return Err(Error::invalid("cannot change the activity owner"));
+        }
+        if config.recorder_capacity.is_some() {
+            return Err(Error::invalid(
+                "open the trace reader separately from a shared activity pool",
+            ));
+        }
+    }
     let recorder = config
         .recorder_capacity
         .map(recorder::Reader::acquire)
@@ -64,7 +80,10 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
         helpers: HashMap::new(),
         logger,
         peer,
-        trace: Trace::bind(owner),
+        activities: shared
+            .as_deref()
+            .cloned()
+            .unwrap_or_else(|| activity::Activities::bind(owner)),
         recorder,
     }))
 }
@@ -77,7 +96,7 @@ struct Diagnostics {
     helpers: HashMap<String, Helper<Vec<u8>>>,
     logger: Logger,
     peer: Option<Peer>,
-    trace: Trace,
+    activities: activity::Activities,
     recorder: Option<recorder::Reader>,
 }
 
@@ -123,16 +142,16 @@ enum Reuse {
 
 fn stage_name(input: &[u8]) -> Result<String> {
     let name: String = parse(input)?;
-    label(&name)?;
-    if name.len() > 64 {
-        return Err(Error::invalid("stage too long"));
-    }
+    check_stage(&name)?;
     Ok(name)
 }
 
-fn mark(input: &[u8]) -> Result<Vec<u8>> {
-    host::trace::stage_owned(&stage_name(input)?);
-    json(())
+fn check_stage(name: &str) -> Result<()> {
+    label(name)?;
+    if name.len() > 64 {
+        return Err(Error::invalid("stage too long"));
+    }
+    Ok(())
 }
 
 impl Diagnostics {
@@ -212,38 +231,25 @@ impl Diagnostics {
         self.helpers.insert(spec.name, helper);
         Ok(())
     }
-
-    fn trace_action(&self, input: &[u8]) -> Result<Vec<u8>> {
-        let Action {
-            operation,
-            budget_ns,
-        } = parse(input)?;
-        label(&operation)?;
-        let peer = self.peer()?;
-        let activity = self
-            .trace
-            .action(&operation, Duration::from_nanos(budget_ns));
-        let result = {
-            let entered = activity.enter();
-            host::trace::stage("callback.enter");
-            let value =
-                peer.invoke_scoped("diagnostics.action", input, |method, args| match method {
-                    "trace.mark" => mark(args),
-                    "trace.outcome" => json(recorder::outcome_name(entered.outcome())),
-                    _ => Err(Error::unsupported()),
-                });
-            host::trace::stage("callback.exit");
-            value
-        };
-        activity.result(&result);
-        result
-    }
 }
 
 impl Endpoint for Diagnostics {
+    fn share(&self, name: &str) -> Result<Shared> {
+        match name {
+            "activities" => Ok(Shared::new(self.activities.clone())),
+            _ => Err(Error::unsupported()),
+        }
+    }
+
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         match method {
-            "log" | "log.forward" | "log.warning" | "log.message" | "lifecycle.log" => {
+            "log.owner" => return json(self.logger.owner()),
+            "log"
+            | "log.forward"
+            | "log.forward_with_stages"
+            | "log.warning"
+            | "log.message"
+            | "lifecycle.log" => {
                 return self.emit(method, input);
             }
             "outcome.fulfill" => {
@@ -324,16 +330,15 @@ impl Endpoint for Diagnostics {
                     .ok_or_else(|| Error::invalid("unknown helper"))?;
                 helper.try_send(input.to_vec()).map_err(Error::failed)?;
             }
-            "trace.enabled" => return json(self.trace.enabled()),
-            "trace.action" => return self.trace_action(input),
-            "trace.mark" => return mark(input),
-            "trace.stage" => self.trace.worker_stage(Some(stage_name(input)?), 0),
             "trace.read" => {
                 return self
                     .recorder
                     .as_ref()
                     .ok_or_else(|| Error::failed("no trace reader"))?
                     .read();
+            }
+            m if m.starts_with("trace.") || m.starts_with("activity.") => {
+                return self.activities.call(m, input, self.peer.as_ref());
             }
             m if m.starts_with("privileges.") => {
                 return privileges(&m["privileges.".len()..], input);

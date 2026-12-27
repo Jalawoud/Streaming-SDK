@@ -21,6 +21,7 @@ client	tsuki_sdk::plugins::github::repository	direct	viewer.plugins.repository	E
 client	tsuki_sdk::plugins::matches	direct	viewer.plugins.matches	Check the supplied range against the optional release version.
 client	tsuki_sdk::plugins::unique	direct	viewer.plugins.unique	Deserialize a map of JSON values with the SDK duplicate-key visitor. The resolver also uses it for plugin entries.
 client	tsuki_sdk::timing_feed::StatsLayout::parse	direct	viewer.timing.layout.parse	Pass the full layout byte slice through the strict SDK parser, including its size bound, and return the packed renderer bytes.
+client	tsuki_sdk::timing_feed::StatsLayout::renderer_bytes	direct	viewer.timing.layout	Return the six packed renderer bytes for the default layout or a validated stats-layout/1 document.
 client	tsuki_sdk::with_present_hook	callback	viewer.present	Compose each configured hook around the next presenter in order, preserving the downstream outcome. streaming_present_v1 accepts caller-owned frame contexts.
 host	vibeshine_sdk::plugins::Links::all	adapter	viewer.plugins.inspect	Shared plugins.rs via the viewer. Collect every link in SDK order with its version requirement and optional flag.
 host	vibeshine_sdk::plugins::Links::identifies	adapter	viewer.plugins.inspect	Shared plugins.rs via the viewer. Compare the declared source against the supplied URL under SDK identity rules.

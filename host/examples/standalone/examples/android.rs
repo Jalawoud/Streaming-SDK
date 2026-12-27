@@ -41,8 +41,8 @@ fn main() -> Result<()> {
             observed += 1;
         },
         |capture| {
-            assert!(capture.call_json::<bool>(catalog::METHOD_CAPTURE_NATIVE_CAPTURE, &())?);
-            assert!(!capture.call_json::<bool>(catalog::METHOD_CAPTURE_NATIVE_CAPTURE, &())?);
+            assert!(capture.call_json_empty::<bool>(catalog::METHOD_CAPTURE_NATIVE_CAPTURE)?);
+            assert!(!capture.call_json_empty::<bool>(catalog::METHOD_CAPTURE_NATIVE_CAPTURE)?);
             Ok(())
         },
     );

@@ -4,6 +4,10 @@ A host loads a trusted library or attaches a plugin already linked into the appl
 
 **Build a plugin once per target OS, architecture and ABI.** The original C++ Vibeshine and Vibeshine 2 can use the same library on a matching target. The plugin's runtime dependencies must also be installed. For example, a Linux JVM plugin needs its JDK, JNI adapter and managed classes. Android applications normally bundle their native code or attach a managed plugin.
 
+For the complete application SDK, use the [common C API and bindings](../../abi/README.md).
+Its [portable domain](../../abi/portable.md) can load or attach these plugins.
+The bindings below provide the dedicated v1 plugin factory and host interface.
+
 ## Choose a binding
 
 | Binding | Host entry | Plugin entry | Package or example |
@@ -22,7 +26,7 @@ A host loads a trusted library or attaches a plugin already linked into the appl
 - **Services** carry a versioned interface ID, method name and up to 1 MiB of bytes each way. A host can invoke a plugin method or lend a service to a prepare or event callback. Check identity, major version and the operation grant before dispatch. The library supplies no ambient broker, network, device or file capabilities.
 - **Media** uses synchronous, read-only views of host-owned memory and native handles. [The media adapter](session/media.md) covers raw encoder input, coded video and Opus. A session registration gives no media callbacks. Coded and raw data have distinct permissions. Complete all reads and device synchronization during the callback. Never retain a pointer, close a handle, or launch asynchronous work using a borrowed surface.
 
-The ports share these contracts. Other SDK 0.7 providers, such as encoder backends, desktop management and client protocol replacements, still use their existing interfaces. A native library, an isolated worker executable and a Rust trait object have different loading requirements. Use the [Rust adapter](session/export.md) to expose existing session hooks. Use the signed worker broker for a package that needs process isolation, permission review or live revocation.
+The dedicated v1 factory covers these contracts. Use the common C API for [encoders](../../abi/encoder.md), [desktop management](../../abi/desktop.md) and [client providers](../../abi/native.md). A native library, an isolated worker executable and a Rust trait object have different loading requirements. Use the [Rust adapter](session/export.md) to expose existing session hooks. Use the signed worker broker for a package that needs process isolation, permission review or live revocation.
 
 ## Lifetime and failure rules
 

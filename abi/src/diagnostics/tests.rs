@@ -3,6 +3,9 @@ use host::outcome::contract::{self, Effect, Scenario};
 use serde_json::Value;
 use std::sync::{Arc, Mutex, mpsc};
 
+mod activities;
+static TRACE_READER: Mutex<()> = Mutex::new(());
+
 fn call(e: &mut dyn Endpoint, m: &str, v: Value) -> Result<Value> {
     parse(&e.call(m, &json(v)?)?)
 }
@@ -173,6 +176,7 @@ fn declaration_and_snapshot_use_host_validation() {
 
 #[test]
 fn trace_action_preserves_binary_result_and_records_timing() {
+    let _guard = TRACE_READER.lock().unwrap();
     let config = br#"{"owner":"test-trace","recorder_capacity":1024}"#;
     let mut endpoint = open(
         config,

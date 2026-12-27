@@ -137,12 +137,20 @@ pub(super) fn add(out: &mut Values<'_>) -> Result<()> {
         MAX_BYTES
     );
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    values!(
-        out,
-        "vibeshine_sdk::stream::dmabuf",
-        host::stream::dmabuf,
-        MAX_GAMMA_LUT_ENTRIES
-    );
+    {
+        values!(
+            out,
+            "vibeshine_sdk::stream::dmabuf",
+            host::stream::dmabuf,
+            MAX_GAMMA_LUT_ENTRIES
+        );
+        values!(
+            out,
+            "vibeshine_sdk::stream::dmabuf::GammaLut",
+            host::stream::dmabuf::GammaLut,
+            MAX_WIRE_BYTES
+        );
+    }
     values!(
         out,
         "vibeshine_sdk::lifecycle",
@@ -323,6 +331,10 @@ fn protocol(out: &mut Values<'_>) -> Result<()> {
         MAX_PACKET,
         MAX_ROUTES
     );
+    out.put(
+        "vibeshine_sdk::client::routes::SEGMENT",
+        method(client::SEGMENT),
+    )?;
     macro_rules! operations {
         ($($operation:ident),+) => {
             $(out.put(concat!("vibeshine_sdk::client::", stringify!($operation)),

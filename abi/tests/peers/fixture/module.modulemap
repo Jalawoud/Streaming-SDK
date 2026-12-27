@@ -1,0 +1,5 @@
+module PeerFixture {
+    header "slots.h"
+    link "peer_fixture"
+    export *
+}

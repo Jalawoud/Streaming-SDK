@@ -46,7 +46,7 @@ fn show_hosts(hosts: Vec<Candidate>) {
 }
 
 fn run(client: &mut Endpoint) -> Result<bool> {
-    if let Some(success) = client.call_json::<Option<bool>>(catalog::METHOD_CLIENT_WORKER, &())? {
+    if let Some(success) = client.call_json_empty::<Option<bool>>(catalog::METHOD_CLIENT_WORKER)? {
         return Ok(success);
     }
     let args = env::args().skip(1).collect::<Vec<_>>();
@@ -63,7 +63,7 @@ fn run(client: &mut Endpoint) -> Result<bool> {
         ["browse", "--resolve"] => {
             show_hosts(client.call_json(catalog::METHOD_CLIENT_BROWSE, &5000)?)
         }
-        ["browse"] => match client.call_json(catalog::METHOD_CLIENT_DISCOVER, &())? {
+        ["browse"] => match client.call_json_empty(catalog::METHOD_CLIENT_DISCOVER)? {
             Discovery::Service(service) => println!("Browse {service} via mDNS"),
             Discovery::Hosts(hosts) => show_hosts(hosts),
         },
@@ -93,7 +93,7 @@ fn run(client: &mut Endpoint) -> Result<bool> {
                 }),
             )?;
         }
-        _ => return client.call_json(catalog::METHOD_CLIENT_MAIN, &()),
+        _ => return client.call_json_empty(catalog::METHOD_CLIENT_MAIN),
     }
     Ok(true)
 }

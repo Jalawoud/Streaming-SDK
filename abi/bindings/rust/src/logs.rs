@@ -3,8 +3,8 @@
 //! These operations require an SDK built with `host-managers`. The store
 //! retains a shared C service, so its clones use the same threshold, writer
 //! queue and health counters on all threads. Keep store access in the host.
-use crate::{Endpoint, Error, Result, Shared, catalog as api, sys::STREAMING_FAILED};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use crate::{Endpoint, Error, Result, Shared, catalog as api, decode_json, sys::STREAMING_FAILED};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     io,
@@ -30,14 +30,6 @@ pub struct Status {
     pub is_writer: bool,
     pub healthy: bool,
     pub dropped: u64,
-}
-
-fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
-    serde_json::from_slice(bytes).map_err(|e| Error::new(STREAMING_FAILED as i32, e.to_string()))
-}
-
-fn query<T: DeserializeOwned>(mut endpoint: Endpoint, method: &str) -> Result<T> {
-    decode(&endpoint.call(method, b"")?)
 }
 
 fn open(config: &Value) -> Result<Endpoint> {
@@ -70,7 +62,7 @@ pub fn start_diagnostics(directory: &Path) -> Result<Value> {
 
 /// Return the latest process-wide snapshot, or None before startup.
 pub fn diagnostics() -> Result<Option<Value>> {
-    diagnostics_json()?.as_deref().map(decode).transpose()
+    Endpoint::open(api::DOMAIN_LOGS, b"")?.call_json_empty(api::METHOD_LOGS_DIAGNOSTICS_CURRENT)
 }
 
 /// Return the SDK's serialized snapshot for forwarding to a console.
@@ -104,15 +96,15 @@ impl LogStore {
     }
 
     pub fn directory(&self) -> Result<PathBuf> {
-        query(self.endpoint()?, api::METHOD_LOGS_DIRECTORY)
+        self.endpoint()?.call_json_empty(api::METHOD_LOGS_DIRECTORY)
     }
 
     pub fn status(&self) -> Result<Status> {
-        query(self.endpoint()?, api::METHOD_LOGS_STATUS)
+        self.endpoint()?.call_json_empty(api::METHOD_LOGS_STATUS)
     }
 
     pub fn flush(&self) -> Result<()> {
-        query(self.endpoint()?, api::METHOD_LOGS_FLUSH)
+        self.endpoint()?.call_json_empty(api::METHOD_LOGS_FLUSH)
     }
 
     /// A stale revision leaves the current policy intact.
@@ -126,7 +118,7 @@ impl LogStore {
     }
 
     pub fn snapshot(&self) -> Result<Vec<StoredLog>> {
-        query(self.endpoint()?, api::METHOD_LOGS_SNAPSHOT)
+        self.endpoint()?.call_json_empty(api::METHOD_LOGS_SNAPSHOT)
     }
 
     /// Deliver records in chronological order. Errors stop the visit.
@@ -154,12 +146,14 @@ impl LogStore {
 
     /// Permanently route process-wide diagnostic loggers to this store.
     pub fn install_factory(&self) -> Result<()> {
-        query(self.endpoint()?, api::METHOD_LOGS_FACTORY_STORE)
+        self.endpoint()?
+            .call_json_empty(api::METHOD_LOGS_FACTORY_STORE)
     }
 
     /// Start the process-wide collector in this store's directory.
     pub fn start_diagnostics(&self) -> Result<Value> {
-        query(self.endpoint()?, api::METHOD_LOGS_DIAGNOSTICS_START)
+        self.endpoint()?
+            .call_json_empty(api::METHOD_LOGS_DIAGNOSTICS_START)
     }
 }
 
@@ -245,11 +239,11 @@ pub fn set_diagnostic_factory(
         if name != "logs.record" {
             return Err(Error::invalid("unexpected diagnostic callback"));
         }
-        let event: Event = decode(input)?;
+        let event: Event = decode_json(input)?;
         sink(&event.owner, &event.diagnostic)?;
         Ok(Vec::new())
     })?;
-    endpoint.call(api::METHOD_LOGS_FACTORY_PEER, b"")?;
+    endpoint.call_json_empty::<()>(api::METHOD_LOGS_FACTORY_PEER)?;
     Ok(DiagnosticFactory(endpoint))
 }
 
@@ -265,7 +259,7 @@ impl LogStore {
                 if name != "logs.visit" {
                     return Err(Error::invalid("unexpected log visitor callback"));
                 }
-                match visitor(decode(input)?) {
+                match visitor(decode_json(input)?) {
                     Ok(true) => Ok(b"true".to_vec()),
                     Ok(false) => Ok(b"false".to_vec()),
                     Err(error) => {
@@ -275,8 +269,8 @@ impl LogStore {
                 }
             },
             |peer| {
-                let endpoint = Endpoint::open_shared_with(api::DOMAIN_LOGS, b"", &[&self.0], peer)?;
-                query::<u64>(endpoint, method)
+                Endpoint::open_shared_with(api::DOMAIN_LOGS, b"", &[&self.0], peer)?
+                    .call_json_empty::<u64>(method)
             },
         );
         if let Some(error) = failed {

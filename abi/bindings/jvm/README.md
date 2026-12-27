@@ -17,8 +17,10 @@ ctest --test-dir build --output-on-failure
 Ship `streaming.jar`, the JNI library and its SDK dependency. Kotlin extensions
 also need `streaming-kt.jar` and the Kotlin standard library. Make the JNI
 library available on `java.library.path` and the SDK on the platform's native
-loader search path. On Windows pass the import library to CMake and put
-the SDK DLL on PATH. The build checks JNI declarations against javac.
+loader search path. On Windows put the SDK DLL on PATH. For a Cargo MSVC
+build, pass `streaming_abi.dll.lib` to CMake or use automatic discovery,
+which prefers this import library over Cargo's static `streaming_abi.lib`.
+The build checks JNI declarations against javac.
 CTest exercises both languages with JNI checks enabled when kotlinc is present.
 Set `STREAMING_VECTORS` to an absolute path to the SDK conformance TSV before
 running CTest to exercise the same byte-for-byte fixtures in both state tests.

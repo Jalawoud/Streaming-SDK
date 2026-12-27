@@ -5,9 +5,10 @@ let package = Package(
     name: "PeersSwift",
     dependencies: [.package(path: "../../bindings/apple")],
     targets: [
+        .systemLibrary(name: "PeerFixture", path: "fixture"),
         .executableTarget(
             name: "PeersSwift",
-            dependencies: [.product(name: "Streaming", package: "apple")],
+            dependencies: ["PeerFixture", .product(name: "Streaming", package: "apple")],
             path: "swift"
         )
     ]

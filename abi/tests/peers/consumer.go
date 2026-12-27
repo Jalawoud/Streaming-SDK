@@ -1,9 +1,16 @@
 package main
 
+// #cgo linux,!android LDFLAGS: -lpeer_fixture
+// #include "fixture/slots.h"
+import "C"
+
 import (
 	"fmt"
 	"os"
+	"runtime"
+	"strings"
 	"sync/atomic"
+	"time"
 
 	sdk "github.com/Nonary/Streaming-SDK/abi/bindings/go"
 )
@@ -27,6 +34,9 @@ func record(method string, data []byte) {
 	check(err)
 }
 
+// The client owns the process main thread, including when running headless.
+func init() { runtime.LockOSThread() }
+
 func main() {
 	var sequence atomic.Uint32
 	peer := func(method string, data []byte) ([]byte, error) {
@@ -39,12 +49,66 @@ func main() {
 		}
 		return reply, nil
 	}
+	if os.Getenv("STREAMING_TEST_NO_PEER") != "" {
+		peer = nil
+	}
+	if os.Args[1] == sdk.DOMAIN_CLIENT {
+		check(sdk.WithCurrentThread(os.Args[1], read("config"), peer, run))
+		return
+	}
 	endpoint, err := sdk.Open(os.Args[1], read("config"), peer)
 	check(err)
 	defer func() { check(endpoint.Close()) }()
-	for i, method := range os.Args[2:] {
-		result, err := endpoint.Call(method, read(fmt.Sprintf("request%d", i)))
-		check(err)
-		record(method, result)
+	check(run(endpoint))
+}
+
+func run(endpoint *sdk.Endpoint) error {
+	for i := C.size_t(0); ; i++ {
+		slot := C.peer_slot(i)
+		if slot == nil {
+			break
+		}
+		check(endpoint.UnsafeBindNative(C.GoString(slot.name), C.GoString(slot.kind),
+			slot.address, uintptr(slot.length), func() {}))
 	}
+	control := os.Getenv("STREAMING_TEST_CONTROL_METHOD")
+	ticket := []byte(`{"cancellation":true}`)
+	for i, method := range os.Args[2:] {
+		data := read(fmt.Sprintf("request%d", i))
+		target := endpoint
+		if method == control {
+			var err error
+			target, err = sdk.Open(os.Args[1], ticket, nil)
+			check(err)
+		}
+		var result []byte
+		var err error
+		if name, share := strings.CutPrefix(method, "@share."); share {
+			var service *sdk.Shared
+			service, err = target.Share(name)
+			if err == nil {
+				check(service.Close())
+			}
+		} else {
+			result, err = target.Call(method, data)
+		}
+		if target != endpoint {
+			check(target.Close())
+		}
+		if method == "prepare_launch" && err == nil {
+			ticket = result
+		}
+		for err == nil && len(result) == 0 && method == os.Getenv("STREAMING_TEST_WAIT_METHOD") {
+			time.Sleep(time.Millisecond)
+			result, err = endpoint.Call(method, data)
+		}
+		if failure, ok := err.(*sdk.Error); ok {
+			record(method, []byte(failure.Message))
+			record("!error", []byte(fmt.Sprint(failure.Code)))
+		} else {
+			check(err)
+			record(method, result)
+		}
+	}
+	return nil
 }

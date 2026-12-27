@@ -45,8 +45,12 @@ check_consumer() {
     if [[ -n ${STREAMING_PROFILE_DIR:-} ]]; then
         source "$abi/tools/coverage/profile.sh" "$name" portable
     fi
-    "$@" "$plugin" load invoke event invoke close > "$name.reply"
+    local -a methods=(load invoke event invoke close)
+    "$@" "$plugin" "${methods[@]}" > "$name.reply"
     cmp expected "$name.reply"
+    if [[ -n ${STREAMING_METHOD_REPORT_DIR:-} ]]; then
+        printf 'portable\t%s\tok\n' "${methods[@]}" > "$STREAMING_METHOD_REPORT_DIR/$name.portable.tsv"
+    fi
     sha256sum --check --quiet hashes
     echo "$name passed with phase 0 at startup and 3 after VS_CONNECTED"
 }

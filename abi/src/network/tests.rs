@@ -8,6 +8,14 @@ fn invoke(session: &mut dyn Endpoint, op: &str, input: Value) -> Value {
     parse(&output).unwrap()
 }
 
+#[cfg(not(any(target_os = "linux", windows)))]
+#[test]
+fn unavailable_worker_method_is_not_a_socket_handle() {
+    let mut session = open(b"{}", None).unwrap();
+    let err = session.call("worker.serve", b"").unwrap_err();
+    assert_eq!(err.code, Error::unsupported().code);
+}
+
 #[test]
 fn identities_and_grants_cannot_be_supplied_by_requests() {
     assert!(open(br#"{"plugin":"self","udp":["127.0.0.1:1"]}"#, None).is_err());
@@ -217,6 +225,8 @@ fn worker_broker_keeps_the_host_decision() {
             "WouldBlock"
         );
         assert_eq!(session.call("send.1", &[0, 255]).unwrap(), b"2");
+        // Each worker send has already been acknowledged by the host.
+        assert_eq!(session.call("flush.1", b"").unwrap(), b"null");
         assert_eq!(session.call("recv.1", b"32").unwrap(), b"reply");
         session.call("close.1", b"").unwrap();
         return;

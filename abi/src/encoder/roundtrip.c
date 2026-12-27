@@ -55,7 +55,7 @@ int main(void) {
     for (size_t i = 0; i < 128 * 96 * 4; ++i) picture[header+i] = (uint8_t)i;
     call(ep, "submit", (streaming_bytes){picture, header + 128 * 96 * 4}, &out);
     assert(strstr((char *)out.data, "\"Ok\":true"));
-    call(ep, "poll", text("null"), &out);
+    call(ep, "poll", text(""), &out);
     uint8_t *newline = memchr(out.data, '\n', out.length);
     assert(newline);
     *newline = 0;
@@ -66,7 +66,7 @@ int main(void) {
     assert(length > 0);
     size_t written = fwrite(newline + 1, 1, length, stdout);
     assert(written == length);
-    call(ep, "cleanup", text("null"), &out);
+    call(ep, "cleanup", text(""), &out);
     status = streaming_close_v1(ep);
     assert(!status);
     return 0;

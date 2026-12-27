@@ -1,7 +1,9 @@
+import ctypes as c
 import os
 from pathlib import Path
 import sys
-from streaming_sdk import SDK
+import time
+from streaming_sdk import SDK, SDKError
 
 
 def record(method, data):
@@ -16,8 +18,48 @@ def peer(method, data):
     return reply
 
 
+class Slot(c.Structure):
+    _fields_ = [("name", c.c_char_p), ("kind", c.c_char_p), ("address", c.c_void_p),
+                ("length", c.c_size_t)]
+
+
+def bind_resources(endpoint):
+    host = c.CDLL("./libpeer_fixture.so")
+    host.peer_slot.argtypes = [c.c_size_t]
+    host.peer_slot.restype = c.POINTER(Slot)
+    i = 0
+    while slot := host.peer_slot(i):
+        item = slot.contents
+        endpoint.bind_native_trusted(item.name.decode(), item.kind.decode(),
+                                     c.c_void_p(item.address), item.length, owner=host)
+        i += 1
+
+
 sdk = SDK(os.environ["STREAMING_ABI_LIBRARY"])
 sequence = iter(range(sys.maxsize))
-with sdk.open(sys.argv[1], Path("config").read_bytes(), peer=peer) as endpoint:
+control = os.getenv("STREAMING_TEST_CONTROL_METHOD")
+ticket = b'{"cancellation":true}'
+callback = None if "STREAMING_TEST_NO_PEER" in os.environ else peer
+with sdk.open(sys.argv[1], Path("config").read_bytes(), peer=callback) as endpoint:
+    if os.getenv("STREAMING_TEST_RESOURCES"):
+        bind_resources(endpoint)
     for i, method in enumerate(sys.argv[2:]):
-        record(method, endpoint.call(method, Path(f"request{i}").read_bytes()))
+        try:
+            data = Path(f"request{i}").read_bytes()
+            if method.startswith("@share."):
+                with endpoint.share(method.removeprefix("@share.")):
+                    result = b""
+            elif method == control:
+                with sdk.open(sys.argv[1], ticket) as controller:
+                    result = controller.call(method, data)
+            else:
+                result = endpoint.call(method, data)
+            if method == "prepare_launch":
+                ticket = result
+            while not result and method == os.getenv("STREAMING_TEST_WAIT_METHOD"):
+                time.sleep(0.001)
+                result = endpoint.call(method, data)
+            record(method, result)
+        except SDKError as failure:
+            record(method, str(failure).encode())
+            record("!error", str(failure.code).encode())

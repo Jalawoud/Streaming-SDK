@@ -1,8 +1,11 @@
 @open	json	empty	Bind a provider scope, owner and optional sink, worker_logger and recorder_capacity.
+@share.activities	empty	empty	Share this owner's trace instance and bounded activity pool with another trusted diagnostics endpoint.
+log.owner	empty	json	Return the host-selected logger owner.
 log	json	json	Validate and deliver an SDK Diagnostic to the bound sink. Return null.
 log.message	json	json	Log [level,message] through the named SDK severity. Return null.
 log.warning	json	json	Submit [warning,reason,outcome] as a feature warning. Return null.
 log.forward	bytes	json	Forward complete newline-delimited worker diagnostics, skipping malformed lines. Return null.
+log.forward_with_stages	bytes	json	Forward worker diagnostics and record validated trace stages and omissions for this instance. Return null.
 outcome.fulfilled	empty	json	Return a fulfilled Decision.
 outcome.fulfill	json	json	Return a Completion with this JSON result and a fulfilled Decision.
 outcome.explain	json	json	Report a Warning and carry its full explanation in a changed Decision.
@@ -29,8 +32,18 @@ lifecycle.send.*	bytes	json	Queue a binary job on the helper named by the suffix
 lifecycle.log	json	json	Submit an SDK Diagnostic through the active provider context logger. Return null.
 trace.enabled	empty	json	Check whether the SDK recorder was bound at open.
 trace.action	json	bytes	Run diagnostics.action with operation and budget_ns under a timed scope. Return callback bytes.
+trace.queue	json	json	Queue operation, track and budget_ns. Return a nonzero activity handle local to the pool.
+trace.queue_at	json	json	Queue operation, track and budget_ns with age_ns elapsed before the call. Return an activity handle.
+activity.enter	json	bytes	Emit Started and enter this handle during diagnostics.enter. Return callback bytes. A callback failure finishes the activity as failed.
+activity.context	json	bytes	Restore this handle's context during diagnostics.context without emitting Started. Return callback bytes. Callback failure finishes as failed.
+activity.mark	json	json	Record [handle,stage] without starting or consuming the activity. Return null.
+activity.finish	json	json	Consume [handle,outcome] with an explicit terminal outcome. Return null.
+activity.result	json	json	Consume [handle,success] as completed or failed. Return null.
+activity.drop	json	json	Release this handle and report interruption through SDK drop. Return null.
 trace.mark	json	json	Record a bounded label in the current thread activity or configured worker trace channel. Return null.
 trace.stage	json	json	Publish a worker milestone with a log-safe stage name. Return null.
+trace.worker_stage	json	json	Record an optional stage name and the omitted count from a trusted host. Return null.
+trace.warning	json	json	Record a warning, failure or Warn, Error or Fatal diagnostic under the bound owner without sending to the sink. Return null.
 trace.read	empty	json	Read up to 256 trace events and the cumulative dropped count.
 privileges.validate	json	json	Validate and return a privilege Request.
 privileges.with_private_storage	json	json	Validate the Request and require private settings and state access.

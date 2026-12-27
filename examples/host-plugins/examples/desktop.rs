@@ -154,7 +154,7 @@ fn stream(database: &Path) -> Result<(), Error> {
             catalog::METHOD_DESKTOP_CAPTURE_START,
             &json!({"init": true}),
         )?;
-        let meta: Value = session.call_json(catalog::METHOD_DESKTOP_FIRST, &())?;
+        let meta: Value = session.call_json_empty(catalog::METHOD_DESKTOP_FIRST)?;
         let sequence = meta["sequence"].as_u64().ok_or("missing sequence")?;
         let timestamp = meta["timestamp_ns"].as_u64().ok_or("missing timestamp")?;
         assert!(sequence > last.0 && timestamp > last.1);

@@ -9,11 +9,11 @@ use vibeshine_virtual_screen::{VirtualScreenSource, settings};
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-use linux::Runtime;
+use linux::{Process, Runtime};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-use windows::Runtime;
+use windows::{Process, Runtime};
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
@@ -30,8 +30,8 @@ mod tests;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
-    #[cfg(windows)]
-    process: Option<windows::Process>,
+    #[cfg(any(target_os = "linux", windows))]
+    process: Option<Process>,
     source: Option<Snapshot>,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     #[serde(default)]
@@ -42,8 +42,8 @@ struct Config {
 }
 
 struct Display {
-    #[cfg(windows)]
-    process: Option<windows::Process>,
+    #[cfg(any(target_os = "linux", windows))]
+    process: Option<Process>,
     source: VirtualScreenSource,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     runtime: Runtime,
@@ -66,7 +66,7 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     let _ = peer;
     Ok(Box::new(Display {
-        #[cfg(windows)]
+        #[cfg(any(target_os = "linux", windows))]
         process: config.process,
         source,
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -99,6 +99,11 @@ impl Endpoint for Display {
                     _ => json(self.selection()),
                 }
             }
+            // Resolve platform availability before parsing the active platform's input.
+            #[cfg(not(windows))]
+            m if m.starts_with("windows.") => Err(Error::unsupported()),
+            #[cfg(not(target_os = "macos"))]
+            m if m.starts_with("macos.") => Err(Error::unsupported()),
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             _ => self.platform(method, input),
             #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]

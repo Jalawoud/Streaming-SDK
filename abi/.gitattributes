@@ -1,0 +1,2 @@
+# The runtime embeds raw contract bytes and generators compare exact output.
+* text=auto eol=lf

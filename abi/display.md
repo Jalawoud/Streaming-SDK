@@ -31,6 +31,22 @@ For KWin placement, call `placement.begin` before launch. It uses the retained s
 2. Call `placement.arm` immediately before spawning. After spawning call `placement.watch` once with e.g. `{"pid":4201,"track_descendants":true,"group":[4200,712035],"steam_id":null}`. A Steam ID must be a catalog-owned numeric string. The SDK checks process generations and observes new windows. A successful submission does not confirm movement.
 3. Call `placement.stop` to discard the watcher. A denied or failed arm or watcher handoff retires it. Begin again to retry.
 
+### Linux service entry point
+
+The dedicated [Virtual Screen service](../modules/host/virtual-screen/src/bin/vibeshine-virtual-screen-capture.rs)
+can open `{"process":"capture_broker"}` in its own process. Only metadata and
+`capture.serve` are available on this handle. Bind the connected service socket
+as `capture.socket` of kind `virtual-screen.socket` and the stop signal descriptor
+as `capture.stop` of kind `virtual-screen.stop`. Use `streaming_bind_v1` with
+address equal to the descriptor plus one and length zero. Keep both open
+until the SDK releases the registrations.
+
+Call `capture.serve` with zero input bytes. The host checks `display.authorize`
+with source `"service_manager"` and a null request. The call uses duplicates
+of both descriptors and blocks until the broker exits. The existing broker
+still checks the process privileges, socket and peer credentials, grants
+and output lease. Applications connecting to the broker use `capture.open`.
+
 ## Capture delivery
 
 Linux `capture.open` opens the separately authorized Virtual Screen broker for the pinned source. If using this handle to prepare the display, prepare it first. macOS uses `macos.open`. On either platform `capture.next` requests authorization before polling and checks `capture.deliver` again before exposing a frame. It returns `{"ready":false,"decision":{"disposition":"Fulfilled"}}` on a normal idle poll. Inspect changed decisions even when idle.

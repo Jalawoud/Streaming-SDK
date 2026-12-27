@@ -23,9 +23,10 @@ cargo build --locked --manifest-path abi/Cargo.toml --no-default-features --feat
 Add `viewer-modules` for built-in component updates or `compositor` for the
 SDK drawing adapter. C and C++ callers can include
 [`streaming_sdk.h`](../abi/include/streaming_sdk.h) and link `streaming_abi`.
-Use [`streaming-sdk`](../abi/bindings/rust/README.md) in Rust. With a checkout
-at `sdk` and the [shared library](../abi/bindings/rust/README.md#link-a-shared-library)
-on your build and runtime search paths, add these dependencies.
+Use [`streaming-sdk`](../abi/bindings/rust/README.md) in Rust. The dependencies
+below assume a checkout at `sdk/`. If your app uses a Cargo workspace, add
+the checkout to its `exclude` list. Put the [shared library](../abi/bindings/rust/README.md#link-a-shared-library)
+on your build and runtime search paths.
 
 ```toml
 [dependencies]
@@ -40,10 +41,13 @@ configurations use the same C entry points.
 
 ## Build and try the manager
 
-For the standalone C manager, use a current Rust toolchain, a C compiler and
-OpenSSL development files. The default `plugins` workspace build has no player,
-transport, SDL or FFmpeg dependency. Only the example uses FFmpeg for decoding. The optional
-`player-modules` feature adds the SDK player's linked module update commands.
+Use a current Rust toolchain, a C compiler and OpenSSL development files.
+The standalone C library has no player or transport dependency. The optional
+[desktop companion](companion/src/main.rs) calls the Rust binding and embeds
+the common C API with `viewer-managers`. This includes the base SDK's timing
+and packet libraries. Neither build requires the player, SDL or FFmpeg. The
+example uses FFmpeg to decode video. Enable `player-modules` for the player's
+linked module update commands.
 
 ```sh
 cargo build --manifest-path plugins/Cargo.toml --workspace --locked

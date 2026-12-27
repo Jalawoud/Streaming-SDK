@@ -133,7 +133,7 @@ fn stream(
         catalog::METHOD_MANAGERS_OPERATION_OPEN,
         &json!({"id": OWNER, "session": null}),
     )?;
-    let status: Value = host.call_json(catalog::METHOD_MANAGERS_OPERATION_STATUS, &())?;
+    let status: Value = host.call_json_empty(catalog::METHOD_MANAGERS_OPERATION_STATUS)?;
     for id in status["skipped"]
         .as_array()
         .ok_or("missing startup status")?

@@ -4,6 +4,17 @@ Use the `streaming-sdk` crate with the [Streaming C ABI](../../include/streaming
 The public `sys` module contains raw declarations. The safe `Endpoint` wrapper
 calls these symbols for all operations, including peer registration and release.
 
+For shared and embedded builds, keep the SDK's own Cargo workspaces separate.
+If your app uses a workspace, add the SDK checkout path to its `exclude` list.
+Use the path relative to the workspace root, shown here for `sdk/`.
+
+```toml
+[workspace]
+exclude = ["sdk"]
+```
+
+To try a callback, send bytes to the bridge and return them unchanged.
+
 ```rust
 use streaming_sdk::{Endpoint, Result, catalog};
 
@@ -23,6 +34,9 @@ capability names. Availability depends on the loaded SDK features.
 Use `Endpoint::open` when no callback is required. An empty configuration
 selects `{}`. Call `bridge` method `domains` to discover compiled domains.
 Use `call` for byte payloads and `call_json` for typed Serde control messages.
+For an operation with empty input and a JSON reply, use
+`let domains: Vec<String> = bridge.call_json_empty("domains")?;`.
+Passing `&()` to `call_json` sends the four bytes of JSON `null`.
 With the default `json` feature, `reporting::reason(code)` returns the SDK's
 registered reason, log-safe summary and default classification through
 [reporting](../../reporting.md). An unknown code yields `Ok(None)`.
@@ -152,6 +166,14 @@ export LD_LIBRARY_PATH="$STREAMING_ABI_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PA
 cargo test --locked
 cargo test --locked --no-default-features
 ```
+
+On Windows MSVC, set `STREAMING_ABI_LIB_DIR` to the directory containing
+Cargo's `streaming_abi.dll.lib`. The binding prefers this DLL import library
+when Cargo's static archive `streaming_abi.lib` is alongside it. An SDK
+package can also supply the import library as `streaming_abi.lib` alone.
+Without the variable, MSVC searches its usual library paths for
+`streaming_abi.lib`. Put `streaming_abi.dll` beside the executable or on
+`PATH` at runtime.
 
 On other targets supply the appropriate platform loader path and import
 library. The native layout test uses a C11 compiler on non-MSVC targets.

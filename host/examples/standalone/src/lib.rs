@@ -67,8 +67,8 @@ fn rejected_and_idle_polls_never_reach_the_frame_hook() -> Result<()> {
                     .call(catalog::METHOD_CAPTURE_NATIVE_CAPTURE, &[])
                     .is_err()
             );
-            assert!(!capture.call_json::<bool>(catalog::METHOD_CAPTURE_NATIVE_CAPTURE, &())?);
-            assert!(capture.call_json::<bool>(catalog::METHOD_CAPTURE_NATIVE_CAPTURE, &())?);
+            assert!(!capture.call_json_empty::<bool>(catalog::METHOD_CAPTURE_NATIVE_CAPTURE)?);
+            assert!(capture.call_json_empty::<bool>(catalog::METHOD_CAPTURE_NATIVE_CAPTURE)?);
             Ok(())
         },
     )?;

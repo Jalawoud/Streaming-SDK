@@ -1,0 +1,100 @@
+"""Callback recovery, reporting and negotiated state across language bindings."""
+import json
+
+
+def bridge(Scenario):
+    s = Scenario("bridge")
+    payload = b"\0\xff\xfe\t\0"
+    s.peer("borrow", payload, payload[::-1])
+    s.call("borrow", payload, payload[::-1])
+    s.error("runtime.retire", b"premature", 1, b"expected empty input")
+    s.call("runtime.retire")
+    s.call("runtime.retire")
+    s.run(subset=True)
+
+    absent = Scenario("bridge", peer=False)
+    absent.error("invoke", payload, 3, b"unsupported operation")
+    absent.call("echo", payload, payload)
+    absent.run(subset=True)
+
+
+def reporting(Scenario):
+    s = Scenario("reporting")
+    expected = dict(reason="HDR_UNAVAILABLE", classification="warning", summary="HDR is unavailable")
+
+    def registered(data):
+        entries = json.loads(data)
+        return expected in entries and len({r["reason"] for r in entries}) == len(entries)
+
+    s.call("reason.all", result=registered)
+    # A peer can report registered evidence but must not choose host policy.
+    report = dict(reason=expected["reason"], error="display offline")
+    s.error("report", dict(report, decision="Terminate"))
+    s.peer("reporting.condition", dict(expected, error=report["error"]))
+    s.call("report", report, None)
+    s.run(subset=True)
+
+
+def negotiate(Scenario):
+    channel = dict(offer="x-test", value=1, flags=64,
+                   messages=[dict(id=21776, max=72, send=True, reliable=False)])
+    options = dict(extensions=dict(transport=dict(poll_us=125, channels=[channel])))
+    s = Scenario("negotiation", dict(declaration=options))
+    offer = {"sdp": "a=x-test:1"}
+    s.call("negotiate", offer, lambda b: json.loads(b)["messages"][0]["key"] == 21776)
+    s.call("message.belongs", [21776, 1], True)
+    s.call("message.accepts", [21776, 72], True)
+    s.call("message.accepts", [21776, 73], False)
+    s.error("negotiate", {})
+    s.error("message.accepts", [21776, 72], 1, b"unknown negotiated message")
+    s.call("negotiate", dict(offer, reserved=[21776]), lambda b: json.loads(b)["messages"] == [])
+    s.run(subset=True)
+
+
+def portable(Scenario):
+    stream = dict(session_id=1, generation=4, resuming=False, app_id=3,
+                  width=640, height=480, fps=60, bitrate_bps=1000000, codec="H264",
+                  bit_depth="Eight", chroma="Yuv420", hdr_requested=False, audio=True,
+                  audio_duration_ms=5, controller=True, haptics_pcm=False)
+    s = Scenario("portable", {"observe": ["opus"]})
+    for name in ("attach_table", "create"):
+        s.error(name, "unbound")
+    flags = dict(prepare=True, event=True, invoke=True, observe=True)
+    done = {"action": "fulfilled", "value": None}
+    s.call("attach", result={"result": dict(done, value=flags), "rollback": None})
+    s.call("capabilities", result=flags)
+    request = dict(stream=stream, services=False)
+    plan = dict(rumble_percent=0, invert_right_y=False)
+    s.peer("portable.prepare", request, dict(done, value=plan))
+    s.call("prepare", request, dict(done, value=dict(
+        plan, prefer_encoder=None, haptics_percent=None, stick_deadzone=None, invert_left_y=None)))
+    media = dict(kind="opus", timestamp_ns=777, sequence=2**64 - 1)
+    s.peer("portable.observe", dict(stream=stream, media=dict(media, view="plane0", size=3)), done)
+    s.call("observe", json.dumps(dict(stream=stream, media=media)).encode() + b"\n\xf8\xff\xfe", done)
+    s.peer("portable.close", reply=done)
+    s.call("close", result=done)
+    s.run(subset=True)
+
+
+def codecs(Scenario):
+    def manifest(data):
+        module = json.loads(data)
+        return (module["id"] == "host.encode" and module["contract"] == "vibe-ffmpeg/1"
+                and module["limit"] > 0 and module["validate"] == "library"
+                and "linux" in module["target"])
+
+    def installed(data):
+        # Check discovery only. Never load a machine's optional driver.
+        result = json.loads(data)
+        return (set(result) in ({"Ok"}, {"Err"}) and
+                isinstance(next(iter(result.values())), str) and any(result.values()))
+
+    s = Scenario("codecs", peer=False)
+    s.call("update_module", result=manifest)
+    s.call("pyrowave.installed_library", result=installed)
+    s.run(subset=True)
+
+
+def run(Scenario):
+    for scenario in (bridge, reporting, negotiate, portable, codecs):
+        scenario(Scenario)

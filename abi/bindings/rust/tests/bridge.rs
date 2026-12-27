@@ -70,8 +70,29 @@ fn failed_open_drops_peer() {
 #[test]
 fn domain_discovery() {
     let mut endpoint = Endpoint::open("bridge", b"{}").unwrap();
-    let domains: Vec<String> = endpoint.call_json("domains", &()).unwrap();
+    let domains: Vec<String> = endpoint.call_json_empty("domains").unwrap();
     assert!(domains.iter().any(|s| s == "bridge"));
+}
+
+#[cfg(feature = "json")]
+#[test]
+fn empty_request_and_json_null_are_distinct() {
+    let mut endpoint = Endpoint::open_with("bridge", b"", |_, input| {
+        Ok(serde_json::to_vec(input).unwrap())
+    })
+    .unwrap();
+    let empty: Vec<u8> = endpoint.call_json_empty("invoke").unwrap();
+    let null: Vec<u8> = endpoint.call_json("invoke", &()).unwrap();
+    assert!(empty.is_empty());
+    assert_eq!(null, b"null");
+    assert_eq!(
+        endpoint.call_json_empty::<()>("echo").unwrap_err().code,
+        STREAMING_FAILED as i32
+    );
+    assert_eq!(
+        endpoint.call_json_empty::<()>("unknown").unwrap_err().code,
+        STREAMING_UNSUPPORTED as i32
+    );
 }
 
 #[test]

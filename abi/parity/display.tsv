@@ -16,6 +16,7 @@ modules/host/display-engine	vibeshine_display_engine::linux::prepare	lifecycle	d
 modules/host/display-engine	vibeshine_display_engine::linux::prepare_hdr	lifecycle	display.prepare_hdr	Pass the nullable HDR preference to the cancellable display worker.
 modules/host/display-engine	vibeshine_display_engine::linux::prepare_monitor	lifecycle	display.prepare_monitor	Require the SDK private extension route under a specific host grant.
 modules/host/display-engine	vibeshine_display_engine::schema	direct	display.schema	Return the SDK management schema and layout unchanged.
+modules/host/virtual-screen	vibeshine_virtual_screen::broker::serve_capture_broker	adapter	display.capture.serve	Serve a service manager connection with pinned socket and stop handles in the dedicated capture_broker role. Preserve all OS, grant and lease checks.
 modules/host/virtual-screen	vibeshine_virtual_screen::provider::VirtualScreenCapture::open	lifecycle	display.capture.open	Open a broker-verified source, deliver scoped frames and clean up before releasing the session.
 modules/host/virtual-screen	vibeshine_virtual_screen::settings::driver_dependency	direct	display.capture.driver	Return the required driver ID and requirement from the SDK.
 modules/host/virtual-screen	vibeshine_virtual_screen::settings::schema	direct	display.capture.schema	Return the SDK card and Virtual connector fields and layout.

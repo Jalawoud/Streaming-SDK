@@ -59,6 +59,10 @@ struct Request {
 impl Native {
     pub(super) fn compositor_call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         match method {
+            #[cfg(not(windows))]
+            "draw.d3d11" => return Err(Error::unsupported()),
+            #[cfg(windows)]
+            "draw.sdl" => return Err(Error::unsupported()),
             "draw.open" => {
                 if self.compositor.is_some() {
                     return Err(Error::invalid("close the previous compositor first"));

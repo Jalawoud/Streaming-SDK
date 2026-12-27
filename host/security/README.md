@@ -1,19 +1,25 @@
 # Optional host security
 
-Use either Rust crate independently or combine them. A host chooses its dependencies. Plugins cannot turn off checks on their connection. The base SDK and portable ABI need neither crate.
+Applications use the [C API](../../abi/README.md) or a language binding. The base build includes [`security`](../../abi/security.md) for authorization and, on Linux and Windows, [`sandbox`](../../abi/sandbox.md) for worker supervision. In Rust, use [`streaming-sdk`](../../abi/bindings/rust/README.md) and open these domains with `Endpoint::open_with` when you need callbacks.
+
+Keep both handles in the trusted host. For one verified deployment, open `security` with host rules, call `available` to review a request and `activate` with the operator's approvals. Use `dispatch` to check the operation and scope before the host callback runs. Call `revoke` to withdraw access. For an isolated worker, follow the [sandbox launch sequence](../../abi/sandbox.md#isolated-launch), including the resource review before activation.
+
+## Rust implementation crates
+
+The following examples show how the host implements these operations. The two crates can also be built independently. Plugins cannot turn off checks on their connection.
 
 | Host needs | Add from the same SDK checkout |
 | --- | --- |
-| Authorization for existing dispatch code | `vibeshine-sdk-security` in `security/` |
-| Isolated executable workers | `vibeshine-sdk-sandbox` in `sandbox/` |
+| Authorization for existing dispatch code | `vibeshine-sdk-security` in `host/security/` |
+| Isolated executable workers | `vibeshine-sdk-sandbox` in `host/sandbox/` |
 | Supervision with live authorization | Both crates, with the sandbox's `security` feature |
 
-For a host with the SDK checked out at `vibeshine_sdk/`, the combined dependencies are
+With the SDK checked out at `sdk/`, use these paths for the implementation crates. If your project uses a Cargo workspace, add the checkout to its `exclude` list.
 
 ```toml
 [dependencies]
-vibeshine-sdk-security = { path = "vibeshine_sdk/security" }
-vibeshine-sdk-sandbox = { path = "vibeshine_sdk/sandbox", features = ["security"] }
+vibeshine-sdk-security = { path = "sdk/host/security" }
+vibeshine-sdk-sandbox = { path = "sdk/host/sandbox", features = ["security"] }
 ```
 
 ## Authorize a call
@@ -83,7 +89,7 @@ For [peer settings](../src/settings/peer.rs), reserve `vibeshine.settings.set.<k
 - A grant does not create a device or peer. The host supplies a scoped broker or the exact approved device. Direct render-node access exposes the driver's API to that worker. Keep capture ownership in the host and share only authorized frames when the worker needs no device.
 - The default launcher has no full-trust fallback. The `native` feature exposes a separate full-trust entry point. The `legacy` feature supports older Linux packages with host-configured endpoints. Neither is needed for new integrations. Code loaded in the host process shares its privileges.
 
-Run the [independent host example](../sandbox/tests/independent_host.rs) from the SDK root with `cargo test -p vibeshine-sdk-sandbox --features security --test independent_host`. It checks discovery, private file grants, denied access, a successful call and retirement of a running worker.
+Run the [independent host example](../sandbox/tests/independent_host.rs) from the SDK root with `cargo test --locked --manifest-path host/Cargo.toml -p vibeshine-sdk-sandbox --features security --test independent_host`. It checks discovery, private file grants, denied access, a successful call and retirement of a running worker.
 
 ## Grant access to named files
 

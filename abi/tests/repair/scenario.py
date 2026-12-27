@@ -1,6 +1,7 @@
 """Replay the C reference plans with one language's real tests/peers consumer."""
 import io
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -90,6 +91,10 @@ def main():
                                  f"received {method!r} {value}")
     if trace.read():
         raise AssertionError("unexpected trailing repair data")
+    if report := os.environ.get("STREAMING_REPAIR_REPORT"):
+        with Path(report).open("w", encoding="utf-8") as out:
+            for method in methods:
+                print("native", method, "ok", file=out, sep="\t")
     print("310 Vulkan repair decisions matched the same provider called directly from C")
 
 

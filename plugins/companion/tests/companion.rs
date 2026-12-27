@@ -95,3 +95,34 @@ fn cli_reuses_library_and_requires_an_explicit_identity() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn native_preflight_requires_an_explicit_check() -> Result<()> {
+    let data = tempfile::tempdir()?;
+    let package = tempfile::tempdir()?;
+    let run = |args: &[&str]| {
+        Command::new(TOOL)
+            .args(["--app-id", ID, "--app-version", VERSION, "--private-data"])
+            .arg(data.path())
+            .arg("--bundled-plugins")
+            .arg(package.path().join(""))
+            .args(args)
+            .output()
+    };
+    let output = run(&["plugins", "check-media"])?;
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(
+        String::from_utf8(output.stdout)?.trim(),
+        "checked 0 package media providers"
+    );
+    for args in [
+        ["plugins", "check-media", "--require-timing-proposals"],
+        ["plugins", "check-pacing", "extra"],
+    ] {
+        let output = run(&args)?;
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8(output.stderr)?.contains("Usage: streaming-plugin-manager"));
+    }
+    Ok(())
+}

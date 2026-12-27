@@ -2,9 +2,27 @@
 
 The SDK can turn controller input into a USB device on the streaming host. A client can keep its existing controller transport. Only the host needs a USB receiver. The same USB/IP protocol library can also be used directly in either application.
 
+Applications use the [C API](../../abi/README.md) or a language binding. Enable `viewer-modules` or `host-modules` on `streaming-abi` for [`keymap`](../../abi/keymap.md#sdl-snapshots) and [`usbip`](../../abi/usbip.md). The [`devices`](../../abi/devices.md) endpoint requires `host-modules`. Rust applications use [`streaming-sdk`](../../abi/bindings/rust/README.md) with the same domains and methods.
+
 ## Client with its own SDL loop
 
-Depend on `streaming-input` from `sdk/modules/input`. Read the logical gamepad buttons and axes in one SDL poll. A pressed button sets the bit at its SDL button index. SDL2 GameController and SDL3 Gamepad use this order, which can differ from raw joystick indices.
+Read the logical gamepad buttons and axes in one SDL poll. A pressed button sets the bit at its SDL button index. SDL2 GameController and SDL3 Gamepad use this order, which can differ from raw joystick indices.
+
+Open `keymap` once on the input thread. Call `sdl.moonlight` for fields to pass to an existing sender or `sdl.moonlight_body` for a binary packet body. This Rust example encodes one sample for slot zero.
+
+```rust
+use streaming_sdk::{Endpoint, Result, catalog};
+
+fn main() -> Result<()> {
+    let mut keys = Endpoint::open(catalog::DOMAIN_KEYMAP, b"")?;
+    let sample = br#"{"sample":{"buttons":1,"axes":[16384,-16384,0,0,32767,0]},"pad":0,"active_mask":1}"#;
+    let body = keys.call(catalog::METHOD_KEYMAP_SDL_MOONLIGHT_BODY, sample)?;
+    assert_eq!(body.len(), 26);
+    keys.close()
+}
+```
+
+The Rust provider implementation in `sdk/modules/input` uses the following types.
 
 ```rust
 use streaming_input::sdl::SdlGamepad;
@@ -21,7 +39,7 @@ Use one of those outputs. The 26-byte body excludes the packet header and encryp
 
 ## Choose the virtual controller
 
-Use `SdlModel::from_sdl2(type_id, vendor, product)` or `SdlModel::from_sdl3(type_id, vendor, product)` with the mapped controller's type and USB IDs. Both functions take an integer type and two 16-bit IDs. Pass zero for unknown values. The SDK also uses this mapping in its desktop SDL client. The client can keep sending ordinary GameStream packets.
+Call `sdl.model` on `keymap` with the SDL version, mapped controller type and optional USB IDs, for example `{"sdl":3,"kind":6}`. The provider uses `SdlModel::from_sdl2(type_id, vendor, product)` or `SdlModel::from_sdl3(type_id, vendor, product)`. Pass zero for unknown IDs. The SDK also uses this mapping in its desktop SDL client. The client can keep sending ordinary GameStream packets.
 
 | Client source | Direct SDL translation | Automatic GameStream selection |
 | --- | --- | --- |
@@ -47,7 +65,9 @@ DualShock 4, DualSense, Switch Pro and Steam Controller expose native motion. Th
 
 ## Host with its own streaming code
 
-Depend on `vibeshine-input-devices` from `sdk/modules/host/input-devices`. For Moonlight, decode with `decode(0x0c, &body)`. An existing input loop can also construct SDK `InputEvent` values directly. Confirm the current controller grant after any input transforms.
+Open [`devices`](../../abi/devices.md#session-provider) with a trusted peer per session. For Moonlight, call `decode` with kind `12` and the body as a JSON byte array in `data`. Use `provider.open`, `provider.apply` and `provider.feedback` for the authorized session. Check each apply and feedback decision, route feedback to its originating slot and call `provider.close` on revocation or disconnect.
+
+The Rust provider examples below use `vibeshine-input-devices` from `sdk/modules/host/input-devices`. For Moonlight, the implementation calls `decode(0x0c, &body)`. An existing input loop can also construct SDK `InputEvent` values directly. Confirm the current controller grant after any input transforms.
 
 On macOS, wrap the existing desktop input provider with `usbip::with_macusbip(desktop, logger)`. Create one provider per connection. Apply authorized events, poll feedback and call `InputProvider::cleanup` on revocation or disconnect. Forward feedback only to its originating session and slot. A new attachment is pending until the receiver polls its interrupt endpoint. A missing receiver degrades controller input independently of desktop input.
 
@@ -91,6 +111,8 @@ cargo run --manifest-path modules/Cargo.toml -p vibeshine-input-devices \
 
 ## Use USB/IP separately
 
+Open [`usbip`](../../abi/usbip.md) with a trusted peer for the application's stream callbacks. Use `serve` for an export. To import, call `list` and `import` on separate connections, transfer data with `submit` or `submit_iso`, then call `disconnect`.
+
 The portable USB/IP implementation uses the Rust standard library. The macOS receiver also uses `rustix` for child process signals and nonblocking status reads. The exporter implements `Device` and passes a connected stream to `serve`. The importer calls `list` over one connection and `Client::import` over another. Use `submit` for control, bulk or interrupt transfers and `submit_iso` for isochronous transfers. Each isochronous packet gets an individual length and completion status. Short IN packets are packed together. See the [two-peer integration test](../host/input-devices/tests/usbip.rs). The importer returns transfer completions to the application. OS attachment is a separate operation.
 
 The library implements synchronous USB/IP 1.1.1 with one device per export, transfers up to 64 KiB and up to 4,096 packets per isochronous transfer. Device callbacks must complete promptly. The server responds to an unlink after the current transfer has completed. Applications supply timeouts and cancellation and discard the connection on protocol errors. These local device limits apply to the synchronous implementation. The forwarding bridge carries outstanding requests, cancellations and replies between the native endpoints.
@@ -99,9 +121,13 @@ USB/IP has no built-in peer authentication or encryption. For remote use, provid
 
 ## Forward an existing USB/IP export
 
-An application can keep its media pipeline and depend only on `streaming-usbip`. Provide a separate, authenticated, encrypted byte stream with bounded I/O timeouts for each selected device. Set TCP_NODELAY on the underlying socket. Run these blocking calls on a worker and make `live` check the current session, user consent and controller grant. Close the underlying transport on cancellation to wake any blocked I/O.
+An application can keep its media pipeline. Call [`forward.export`](../../abi/usbip.md#forward-an-existing-export) on the client's `usbip` endpoint. On the host, use `forward.accept` and `forward.serve` with your own receiver or `macos.forward` in [macOS receiver mode](../../abi/usbip.md#macos-receiver).
+
+Provide a separate, authenticated, encrypted byte stream with bounded I/O timeouts for each selected device. Set TCP_NODELAY on the underlying socket. Run these blocking calls on a worker and make `wire.live` check the current session, user consent and controller grant. Close the underlying transport on cancellation to wake any blocked I/O.
 
 On the client, start with a device the operator already shared using a local USB/IP daemon. Check its actual bus ID and vendor/product IDs before opting in. Binding a physical device can interrupt local access. Only expose the daemon to trusted local processes.
+
+The Rust provider implements the two sides with `streaming-usbip`.
 
 ```rust
 // Client. The bus ID and port come from local configuration.
