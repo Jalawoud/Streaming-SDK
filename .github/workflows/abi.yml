@@ -28,6 +28,7 @@ jobs:
         run: |
           python3 -B tools/catalog.py --strict --check
           python3 -B tools/test_catalog.py
+          python3 -B tests/peers/test_interactive.py
           python3 -B tools/binding_catalog.py --check
           python3 -B tools/check_bindings.py
           python3 -B tools/native_inventory.py --check

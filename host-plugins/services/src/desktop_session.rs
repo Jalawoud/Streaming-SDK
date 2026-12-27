@@ -19,6 +19,8 @@ use vibeshine_sdk::{
     stream::{CaptureProvider, ProviderResult, VideoProvider},
 };
 
+type RetainImage = dyn FnMut(&EncoderFrame) -> Option<EncoderFrame> + Send + Sync;
+
 /// An event-driven desktop can stay still while the encoder needs more input
 /// to emit its first picture, or a decoder asks for a new keyframe. Install
 /// this adapter **inside** the owner factory so decorators see every sample
@@ -30,8 +32,8 @@ use vibeshine_sdk::{
 pub struct CadencedCapture<P> {
     source: P,
     interval_ns: u64,
-    now_ns: fn() -> u64,
-    retain: fn(&EncoderFrame) -> Option<EncoderFrame>,
+    now_ns: Box<dyn FnMut() -> Option<u64> + Send + Sync>,
+    retain: Box<RetainImage>,
     image: Option<EncoderFrame>,
     last_sample_ns: u64,
 }
@@ -40,17 +42,19 @@ impl<P: CaptureProvider<Frame = EncoderFrame>> CadencedCapture<P> {
     /// `now_ns` is the source's monotonic clock. `retain` grants one extra
     /// immutable read, or returns `None` if that resource cannot be shared.
     /// For ScreenCaptureKit use [`EncoderFrame::retain_cv_pixel_buffer`].
-    pub fn new(
+    /// A fallible clock can return `None` to discard any previously retained
+    /// image without dropping the current picture or substituting a new epoch.
+    pub fn new<Time: Into<Option<u64>>>(
         source: P,
         interval: Duration,
-        now_ns: fn() -> u64,
-        retain: fn(&EncoderFrame) -> Option<EncoderFrame>,
+        mut now_ns: impl FnMut() -> Time + Send + Sync + 'static,
+        retain: impl FnMut(&EncoderFrame) -> Option<EncoderFrame> + Send + Sync + 'static,
     ) -> Self {
         Self {
             source,
             interval_ns: interval.as_nanos().clamp(1, u64::MAX as u128) as u64,
-            now_ns,
-            retain,
+            now_ns: Box::new(move || now_ns().into()),
+            retain: Box::new(retain),
             image: None,
             last_sample_ns: 0,
         }
@@ -69,7 +73,10 @@ impl<P: CaptureProvider<Frame = EncoderFrame>> CaptureProvider for CadencedCaptu
             self.image = None;
             return result;
         }
-        let now = (self.now_ns)();
+        let Some(now) = (self.now_ns)() else {
+            self.image = None;
+            return result;
+        };
         if let Some(mut frame) = result? {
             // A source counts only new images. Keep the sequence and
             // presentation time increasing for decorators after a repeat.

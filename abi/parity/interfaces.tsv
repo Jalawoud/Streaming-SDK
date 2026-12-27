@@ -52,7 +52,7 @@ host	vibeshine_sdk::interfaces::worker::layer::typed::Forward::original	adapter	
 host	vibeshine_sdk::interfaces::worker::layer::typed::Response::into_value	direct	interfaces.layer.serve_method	Consume replacement Response for SDK encoding.
 host	vibeshine_sdk::interfaces::worker::layer::typed::Response::new	direct	interfaces.layer.serve_method	Construct typed response for inspection or replacement.
 host	vibeshine_sdk::interfaces::worker::layer::typed::Response::value	direct	interfaces.layer.serve_method	Borrow the typed value for a scoped inspection without rewriting the raw downstream reply.
-host	vibeshine_sdk::interfaces::worker::layer::typed::handle_method	adapter	interfaces.layer.serve_method	Runtime-named typed adapter validates operation, decodes input, preserves raw replies and consumes one continuation.
+host	vibeshine_sdk::interfaces::worker::layer::typed::handle_method	adapter	interfaces.layer.serve_method	Each operation in the layer descriptor supports typed forwarding with an independent continuation and byte-preserving relay.
 host	vibeshine_sdk::interfaces::worker::layer::typed::wrap_method	adapter	interfaces.layer.serve_method	Single-operation wrapper uses wrap_with_context and a borrowed descriptor instead of static names.
 host	vibeshine_sdk::interfaces::worker::layer::wrap	adapter	interfaces.layer.serve	Publish a multi-operation layer with the contextual worker entry point.
 host	vibeshine_sdk::interfaces::worker::layer::wrap_with_context	direct	interfaces.layer.serve_method	Initialize a typed layer with its provider context.

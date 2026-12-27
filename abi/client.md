@@ -5,10 +5,10 @@ The trusted application opens domain `client` on its main thread with
 `{"name":"Example Viewer","id":"org.example.viewer"}`. Optional strings are
 `version`, `windows_launcher`, `usbip_env`, `haptics_probe_env`, `private_data`
 and `bundled_plugins`. Supply existing absolute directories for the last two.
-The first syntactically valid application configuration reserves this process's
-static identity, even if runtime initialization fails. Retry with the same
-identity after correcting paths or provider registration. Restart to change
-the identity, including application version, environment keys and launcher.
+Only successful initialization reserves this process's application identity.
+If initialization fails, correct the configuration and open again or retry
+`initialize` on the same deferred handle. Once registration succeeds,
+changing identity or starting a second player requires a new process.
 Keep the library loaded for the life of the process.
 
 On Android, call from SDLActivity's SDL_main with `"android":true` alongside

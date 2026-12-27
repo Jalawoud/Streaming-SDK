@@ -2,6 +2,8 @@
    No GPU objects are created or imported. */
 #define _POSIX_C_SOURCE 200809L
 #include "slots.h"
+#include "vibeshine.h"
+#include <limits.h>
 #include "draw_provider.h"
 #include "plugin_api.h"
 #include "repair_provider.h"
@@ -135,6 +137,10 @@ static const M7MediaV1 *repair_entry(void) {
     return &table.base;
 }
 
+extern vs_status vibeshine_plugin_v1(uint32_t, size_t, vs_plugin *);
+static vs_plugin *transfer;
+static void check_claim(void) { assert(!transfer); }
+
 static int descriptors[2] = {-1, -1};
 static void close_descriptors(void) {
     for (unsigned i = 0; i < 2; ++i) {
@@ -171,6 +177,10 @@ const PeerSlot *peer_slot(size_t index) {
     };
     const char *mode = getenv("STREAMING_TEST_RESOURCES");
     if (!mode) return NULL;
+    if (!strcmp(mode, "managers")) {
+        static const PeerSlot item = {"frame", "operation.item", &owner, 0};
+        return index == 0 ? &item : NULL;
+    }
     if (!strcmp(mode, "bridge")) {
         static const PeerSlot payload = {"blob", "bytes", "a\0b", 3};
         return index == 0 ? &payload : NULL;
@@ -216,7 +226,31 @@ const PeerSlot *peer_slot(size_t index) {
         };
         return index < 2 ? &owners[index] : NULL;
     }
-    if (!strcmp(mode, "portable")) {
+    if (!strcmp(mode, "portable.factory")) {
+        static const vs_entry_fn factory = vibeshine_plugin_v1;
+        static const PeerSlot slot = {"linked", "portable.factory", &factory, sizeof factory};
+        return index ? NULL : &slot;
+    }
+    if (!strcmp(mode, "portable.table")) {
+        static vs_plugin table;
+        static const PeerSlot slot = {"linked", "portable.table", &transfer, sizeof transfer};
+        if (index) return NULL;
+        assert(vibeshine_plugin_v1(VS_ABI_VERSION, sizeof table, &table) == VS_OK);
+        transfer = &table;
+        assert(atexit(check_claim) == 0);
+        return &slot;
+    }
+    if (!strcmp(mode, "portable") || !strcmp(mode, "session")) {
+        if (!strcmp(mode, "session") && index == 2) {
+            /* Only the test listener compiled in this private directory. */
+            static char path[PATH_MAX];
+            static PeerSlot library = {"approved", "portable.library", path, 0};
+            assert(getcwd(path, sizeof path));
+            assert(strlen(path) + sizeof "/session.so" <= sizeof path);
+            strcat(path, "/session.so");
+            library.length = strlen(path);
+            return &library;
+        }
         /* The observer only reads metadata. Check private descriptor duplication
            and fence naming without DMA-BUF import or access to any device. */
         static PeerSlot buffers[] = {{"plane", "dmabuf.fd", NULL, 0}, {"ready", "sync.fd", NULL, 0}};

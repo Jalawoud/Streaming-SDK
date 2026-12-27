@@ -2,12 +2,29 @@ import ctypes as c
 import os
 from pathlib import Path
 import sys
+import threading
 import time
 from streaming_sdk import SDK, SDKError
 
 
+writer = threading.Lock()
+
+
 def record(method, data):
-    sys.stdout.buffer.write(f"{method} {len(data)}\n".encode() + data)
+    with writer:
+        sys.stdout.buffer.write(f"{method} {len(data)}\n".encode() + data)
+        sys.stdout.buffer.flush()
+
+
+def steps(methods):
+    if not os.getenv("STREAMING_TEST_INTERACTIVE"):
+        yield from enumerate(methods)
+        return
+    while True:
+        record("@ready", b"")
+        if not (index := sys.stdin.buffer.read(1)):
+            return
+        yield index[0], methods[index[0]]
 
 
 def peer(method, data):
@@ -43,7 +60,7 @@ callback = None if "STREAMING_TEST_NO_PEER" in os.environ else peer
 with sdk.open(sys.argv[1], Path("config").read_bytes(), peer=callback) as endpoint:
     if os.getenv("STREAMING_TEST_RESOURCES"):
         bind_resources(endpoint)
-    for i, method in enumerate(sys.argv[2:]):
+    for i, method in steps(sys.argv[2:]):
         try:
             data = Path(f"request{i}").read_bytes()
             if method.startswith("@share."):

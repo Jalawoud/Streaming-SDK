@@ -24,7 +24,7 @@ topic.next	json	json	Read a named topic after a cursor and return advanced curso
 provider.dispatch	json	json	Authorize a local descriptor, operation and input before callback dispatch.
 provider.serve	json	json	Publish a descriptor and serve provider callbacks until EOF.
 layer.serve	json	json	Serve a descriptor through before and after callbacks until EOF.
-layer.serve_method	json	json	Serve one operation with a synchronous typed forwarding service.
+layer.serve_method	json	json	Serve the advertised operations with a synchronous typed forwarding service.
 worker.descriptor	empty	json	Return the validated transport handshake descriptor.
 worker.exchange	json	json	Authorize and exchange operation and input with the connected provider or layer.
 observer.serve	empty	json	Serve metadata-only capture notifications until EOF.

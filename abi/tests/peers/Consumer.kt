@@ -5,9 +5,11 @@ import com.vibeshine.streaming.withService
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
+@Synchronized
 private fun record(method: String, data: ByteArray) {
     System.out.print("$method ${data.size}\n")
     System.out.write(data)
+    System.out.flush()
 }
 
 fun main(args: Array<String>) {
@@ -25,7 +27,15 @@ fun main(args: Array<String>) {
         Consumer.bind(endpoint)
         val control = System.getenv("STREAMING_TEST_CONTROL_METHOD")
         var ticket = """{"cancellation":true}""".toByteArray()
-        args.drop(1).forEachIndexed { i, method ->
+        val interactive = System.getenv("STREAMING_TEST_INTERACTIVE") != null
+        var next = 0
+        while (interactive || next < args.size - 1) {
+            val i = if (interactive) {
+                record("@ready", byteArrayOf())
+                System.`in`.read()
+            } else next++
+            if (i == -1) break
+            val method = args[i + 1]
             try {
                 val input = File("request$i").readBytes()
                 var result = if (method.startsWith("@share.")) {

@@ -35,6 +35,14 @@ enum Source {
         #[serde(default)]
         audio: usb::Audio,
     },
+    #[cfg(target_os = "macos")]
+    MacusbipCallback {
+        profile: Option<portable::Profile>,
+        #[serde(default)]
+        xbox_route: portable::XboxRoute,
+        #[serde(default)]
+        audio: usb::Audio,
+    },
 }
 
 // Optional downstream desktop provider for the SDK's controller wrapper.
@@ -246,40 +254,65 @@ impl Devices {
             ),
             #[cfg(target_os = "macos")]
             Source::Macusbip {
-                member,
+                profile,
+                xbox_route,
+                audio,
+                ..
+            }
+            | Source::MacusbipCallback {
                 profile,
                 xbox_route,
                 audio,
             } => {
-                use sdk::usbip::{MacGamepadOptions, with_macusbip_options};
+                use sdk::usbip::{MacGamepadOptions, SessionPcm, with_macusbip_options};
                 use std::sync::Mutex;
                 if matches!(audio, usb::Audio::Composite) {
                     return Err(Error::invalid(
                         "MacUSBIP requires application or native audio",
                     ));
                 }
-                let desktop = self
-                    .desktop
-                    .attach(member, host.logger.clone())
-                    .map_err(Error::failed)?;
                 let wave = Mutex::new(None);
                 let receive = |handle| *wave.lock().unwrap() = Some(handle);
-                let provider = with_macusbip_options(
-                    desktop,
-                    host.logger.clone(),
-                    !matches!(audio, usb::Audio::Off),
+                let on_pcm: Option<&(dyn Fn(SessionPcm) + Send + Sync)> =
                     if matches!(audio, usb::Audio::Application) {
                         Some(&receive)
                     } else {
                         None
-                    },
-                    MacGamepadOptions {
-                        profile: profile.map(|p| p.0),
-                        xbox_route: (*xbox_route).into(),
-                    },
-                );
+                    };
+                let negotiated = !matches!(audio, usb::Audio::Off);
+                let options = MacGamepadOptions {
+                    profile: profile.map(|p| p.0),
+                    xbox_route: (*xbox_route).into(),
+                };
+                // Only a named member may attach to the native desktop.
+                let provider: Box<dyn InputProvider> =
+                    if let Source::Macusbip { member, .. } = &source {
+                        let desktop = self
+                            .desktop
+                            .attach(member, host.logger.clone())
+                            .map_err(Error::failed)?;
+                        Box::new(with_macusbip_options(
+                            desktop,
+                            host.logger.clone(),
+                            negotiated,
+                            on_pcm,
+                            options,
+                        ))
+                    } else {
+                        let desktop = Desktop {
+                            host: host.clone(),
+                            enabled: true,
+                        };
+                        Box::new(with_macusbip_options(
+                            desktop,
+                            host.logger.clone(),
+                            negotiated,
+                            on_pcm,
+                            options,
+                        ))
+                    };
                 usb.pcm = wave.into_inner().unwrap();
-                Box::new(provider)
+                provider
             }
         };
         Ok(Session {

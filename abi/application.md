@@ -149,6 +149,16 @@ If the peer fails to acknowledge, the endpoint refuses replay and limiting.
 The host calls `windows.connected` with a JSON boolean on connection changes.
 It and `windows.generation` (input `{}`) report the SDK activity generation
 or `null` while disconnected. Reconnecting advances the generation.
+
+A background observer can use the owner’s `windows_activity` [shared
+service](include/streaming_shared.h) after a successful launch. Open an
+`application` endpoint on each observer thread with that service, `{}` and
+no peer. Only `windows.generation` and `is_cancelled` are available. Both
+take `{}`. During a pause the generation is `null`, and a quick pause and
+resume still advances it. After cancellation, cleanup or owner close,
+`is_cancelled` stays true and the generation stays `null`, even if the same
+owner launches another application. A reader holds no job or process handles.
+
 While connected after handoff, pass a frame rate in millihertz (1–1000000)
 to `windows.limit`. The SDK job limiter lends a temporary `job` view to
 `application.windows.limit` and supplies `generation` and `millihertz` in

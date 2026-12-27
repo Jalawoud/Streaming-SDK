@@ -16,6 +16,7 @@ ROOT = Path("signed-workers")
 DOUBLE = dict(interface="example.math", major=1, operation="double")
 ENCODER = dict(interface="vibeshine.worker", major=1, operation="encoder")
 OBSERVE = dict(ENCODER, operation="observe")
+PROCESS = dict(ENCODER, operation="process")
 BLOCKED = b"worker is pending operator approval"
 ISOLATION = dict(backend="bubblewrap", active=0)
 PAIR = [DOUBLE["interface"], 1]
@@ -32,7 +33,8 @@ def signed(name):
 
 
 def privileges(name):
-    return dict(level="user", required={"encoder": [ENCODER], "observer": [OBSERVE]}.get(name, []),
+    required = {"encoder": [ENCODER], "observer": [OBSERVE], "processor": [PROCESS]}
+    return dict(level="user", required=required.get(name, []),
                 optional=[DOUBLE] if name == "consumer" else [])
 
 
@@ -48,9 +50,12 @@ def prepare(abi):
         subprocess.run(["openssl", "genpkey", "-algorithm", "Ed25519", "-out", key], check=True)
         subprocess.run(["openssl", "pkey", "-in", key, "-pubout", "-out", ROOT / "publisher.pem"],
                        check=True)
-        for name in ("encoder", "provider", "layer", "consumer", "observer"):
+        names = ["encoder", "provider", "layer", "consumer", "observer"]
+        if os.environ.get("STREAMING_TEST_I915_NODE"):
+            names.append("processor")
+        for name in names:
             files = package(name)
-            image = (Path("worker-encoder").read_bytes() if name == "encoder" else
+            image = (Path("worker-" + name).read_bytes() if name in ("encoder", "processor") else
                      Path("worker-application").read_bytes() + name[0].encode())
             manifest = dict(version=2, drivers=[], privileges=privileges(name))
             with sdk.open("packages", dict(files=files)) as endpoint:

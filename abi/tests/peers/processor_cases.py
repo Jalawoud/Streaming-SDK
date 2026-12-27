@@ -24,10 +24,28 @@ def run(Scenario):
                                       outcome="No further frames will be published by this worker.",
                                       operation="frame.process", action="FailOperation", audit_id=None)
 
-    # Exchange the negotiated shape. Ordinary files must be rejected before
-    # either surface is sent, even if their dimensions and lengths fit.
+    # A user-level worker accepts the host-selected shape and retires on
+    # EOF. Both ends are private sockets. No surface or device is supplied.
     shape = dict(width=16, height=16)
     hello = _media(dict(protocol="vibeshine.frame-processor/1", format=shape))
+    grant = dict(level="user", revision=3, operations=[
+        dict(interface="vibeshine.worker", major=1, operation="process")])
+    host, worker = socket.socketpair()
+    with host, worker, patch.dict(os.environ, VIBESHINE_EFFECTIVE_GRANTS=json.dumps(grant)):
+        host.settimeout(2)
+        host.sendall(hello)
+        host.shutdown(socket.SHUT_WR)
+        s = Scenario("capture")
+        s.peer("processor.start", shape)
+        s.peer("processor.cleanup")
+        s.call("processor.serve")
+        s.run(subset=True, stdin=worker)
+        worker.close()
+        with host.makefile("rb") as wire:
+            assert wire.read(len(hello) + 1) == hello
+
+    # Exchange the negotiated shape. Ordinary files must be rejected before
+    # either surface is sent, even if their dimensions and lengths fit.
     host, worker = socket.socketpair()
     with host, worker, TemporaryFile(dir=".") as source, TemporaryFile(dir=".") as target:
         source.truncate(1024)

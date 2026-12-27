@@ -28,6 +28,13 @@ struct Rule {
     operation: Operation,
     access: String,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Review {
+    grants: Vec<Operation>,
+    #[serde(default)]
+    confirmed: Vec<String>,
+}
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Config {
@@ -78,6 +85,7 @@ struct Audit {
 
 pub(crate) struct Security {
     policy: Policy,
+    combinations: Vec<Combination>,
     audit: Arc<Mutex<Audit>>,
     pub(crate) live: Option<Mediator>,
     chain: chain::Stack,
@@ -142,6 +150,7 @@ pub(crate) fn configured(config: &[u8], peer: Option<Peer>) -> Result<Security> 
     });
     Ok(Security {
         policy,
+        combinations: config.combinations,
         audit,
         live: None,
         chain: chain::Stack::default(),
@@ -171,6 +180,23 @@ impl Endpoint for Security {
                         .available(&parse(input)?)
                         .map_err(Error::invalid)?,
                 );
+            }
+            "combinations.review" => {
+                // Expose the same rule set validated at open. This preview
+                // neither issues a grant nor remembers a confirmation.
+                let Review { grants, confirmed } = parse(input)?;
+                let matches: Vec<_> = self
+                    .combinations
+                    .iter()
+                    .filter(|rule| rule.matches(&grants))
+                    .map(|rule| json!({"id":rule.id, "action":rule.action}))
+                    .collect();
+                let satisfied = match Combination::check(&self.combinations, &grants, &confirmed) {
+                    Ok(()) => true,
+                    Err(security_sdk::InterfaceError::Denied) => false,
+                    Err(err) => return Err(Error::failed(err)),
+                };
+                return json(json!({"matches":matches, "satisfied":satisfied}));
             }
             "activate" | "activate_native" => {
                 if self.live.is_some() {
@@ -377,6 +403,49 @@ mod tests {
         );
         #[cfg(any(target_os = "linux", windows))]
         assert!(e.call("worker.spawn", b"untrusted").is_err());
+    }
+    #[test]
+    fn combination_review_has_no_authority() {
+        let archive = json!({"interface":"example.document","major":1,"operation":"archive"});
+        let mut endpoint = open(
+            &json(json!({"rules":[{"operation":read(),"access":"ordinary"},
+                {"operation":write(),"access":"ordinary"}],"combinations":[
+                {"id":"both","action":"confirm","left":[read()],"right":[write()]},
+                {"id":"pair","action":"deny","left":[write()],"right":[archive]}]}))
+            .unwrap(),
+            None,
+        )
+        .unwrap();
+        let e = endpoint.as_mut();
+        let review = "combinations.review";
+        let pair = json!({"grants":[read(),write()],"confirmed":["both"]});
+        assert_eq!(
+            request(e, review, pair.clone()).unwrap(),
+            json!({"matches":[{"id":"both","action":"confirm"}],"satisfied":true})
+        );
+        let every = json!({"grants":[read(),write(),archive],"confirmed":["both","pair"]});
+        assert_eq!(
+            request(e, review, every).unwrap(),
+            json!({"matches":[{"id":"both","action":"confirm"},{"id":"pair","action":"deny"}],
+                "satisfied":false})
+        );
+        for stale in [json!(["both", "both"]), json!(["extra"]), json!([])] {
+            let input = json!({"grants":[read(),write()],"confirmed":stale});
+            assert_eq!(request(e, review, input).unwrap()["satisfied"], false);
+        }
+        assert!(e.call("status", b"").is_err());
+        let mut a = activation();
+        a["approved"] = pair["grants"].clone();
+        assert!(request(e, "activate", a.clone()).is_err());
+        a["confirmed"] = pair["confirmed"].clone();
+        request(e, "activate", a).unwrap();
+        let before = e.call("status", b"").unwrap();
+        request(e, review, pair).unwrap();
+        assert_eq!(e.call("status", b"").unwrap(), before);
+        assert_eq!(
+            request(e, "audit", Value::Null).unwrap()["entries"],
+            json!([])
+        );
     }
     #[test]
     fn requires_operator_confirmation() {

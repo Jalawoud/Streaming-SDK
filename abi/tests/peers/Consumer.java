@@ -35,12 +35,13 @@ public final class Consumer {
         }
     }
 
-    private static void record(String method, byte[] data) {
+    private static synchronized void record(String method, byte[] data) {
         System.out.print(method + " " + data.length + "\n");
         System.out.write(data, 0, data.length);
+        System.out.flush();
     }
 
-    public static void main(String[] args) throws InterruptedException {
+    public static void main(String[] args) throws InterruptedException, IOException {
         var sequence = new AtomicInteger();
         Endpoint.Peer peer = (method, data) -> {
             record(method, data);
@@ -55,7 +56,14 @@ public final class Consumer {
             bind(endpoint);
             String control = System.getenv("STREAMING_TEST_CONTROL_METHOD");
             byte[] ticket = "{\"cancellation\":true}".getBytes(StandardCharsets.US_ASCII);
-            for (int i = 1; i < args.length; ++i) {
+            boolean interactive = System.getenv("STREAMING_TEST_INTERACTIVE") != null;
+            for (int i = 1; interactive || i < args.length; ++i) {
+                if (interactive) {
+                    record("@ready", new byte[0]);
+                    int index = System.in.read();
+                    if (index == -1) break;
+                    i = index + 1;
+                }
                 try {
                     byte[] input = read("request" + (i - 1));
                     if (args[i].startsWith("@share.")) {

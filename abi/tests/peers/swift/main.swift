@@ -6,7 +6,11 @@ func read(_ name: String) throws -> Data {
     try Data(contentsOf: URL(fileURLWithPath: name))
 }
 
+let writer = NSLock()
+
 func record(_ method: String, _ data: Data) {
+    writer.lock()
+    defer { writer.unlock() }
     FileHandle.standardOutput.write(Data("\(method) \(data.count)\n".utf8) + data)
 }
 
@@ -46,7 +50,19 @@ try StreamingEndpoint.withEndpoint(CommandLine.arguments[1], config: read("confi
     }
     let control = ProcessInfo.processInfo.environment["STREAMING_TEST_CONTROL_METHOD"]
     var ticket = Data(#"{"cancellation":true}"#.utf8)
-    for (index, method) in CommandLine.arguments.dropFirst(2).enumerated() {
+    let interactive = ProcessInfo.processInfo.environment["STREAMING_TEST_INTERACTIVE"] != nil
+    var next = 0
+    while interactive || next < CommandLine.arguments.count - 2 {
+        let index: Int
+        if interactive {
+            record("@ready", Data())
+            guard let byte = FileHandle.standardInput.readData(ofLength: 1).first else { break }
+            index = Int(byte)
+        } else {
+            index = next
+            next += 1
+        }
+        let method = CommandLine.arguments[index + 2]
         do {
             let input = try read("request\(index)")
             if method.hasPrefix("@share.") {

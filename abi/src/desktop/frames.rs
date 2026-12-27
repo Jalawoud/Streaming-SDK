@@ -6,6 +6,8 @@ use host::{lifecycle::ProviderContext, stream::VideoProvider};
 use services::stream_layers::{VideoLayer, capture_frame};
 use std::{cell::Cell, collections::BTreeMap, thread};
 
+mod cadence;
+
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct Capture {
@@ -15,6 +17,8 @@ struct Capture {
     reported: bool,
     sequence_offset: Option<u64>,
     map: bool,
+    peer_clock: bool,
+    peer_retain: bool,
 }
 struct Capturer {
     source: Source,
@@ -205,6 +209,9 @@ impl Desktop {
         } else {
             parse(input)?
         };
+        if self.repeat.is_none() && (options.peer_clock || options.peer_retain) {
+            return Err(Error::invalid("cadence callbacks require repeat_ns"));
+        }
         let source = Capturer::bind(self.source()?, &options)?;
         let mapper = options.map.then(|| Mapper {
             source: source.source.clone(),
@@ -212,14 +219,21 @@ impl Desktop {
         });
         let video = self.input.input();
         self.capture = Some(match self.repeat {
-            Some(interval) => start(video, &options, mapper, move |ctx| {
-                Ok(CadencedCapture::new(
-                    source.start(ctx)?,
-                    interval,
-                    clock,
-                    retain,
-                ))
-            })?,
+            Some(interval) => {
+                let now = cadence::clock_for(options.peer_clock.then(|| source.source.0.clone()));
+                let keep = cadence::retainer(options.peer_retain.then(|| Mapper {
+                    source: source.source.clone(),
+                    resources: source.resources.clone(),
+                }));
+                start(video, &options, mapper, move |ctx| {
+                    Ok(CadencedCapture::new(
+                        source.start(ctx)?,
+                        interval,
+                        now,
+                        keep,
+                    ))
+                })?
+            }
             None => start(video, &options, mapper, move |ctx| source.start(ctx))?,
         });
         json(())
@@ -233,7 +247,12 @@ impl Desktop {
         } else {
             parse(input)?
         };
-        if options.map || options.startup_ms.is_some() || options.sequence_offset.is_some() {
+        if options.map
+            || options.peer_clock
+            || options.peer_retain
+            || options.startup_ms.is_some()
+            || options.sequence_offset.is_some()
+        {
             return Err(Error::invalid("worker options on synchronous sample"));
         }
         let mut capture = Capturer::bind(self.source()?, &options)?

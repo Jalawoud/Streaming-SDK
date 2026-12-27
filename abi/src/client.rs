@@ -48,16 +48,6 @@ enum Provider {
 // The runtime keeps the successful manager, including native callbacks, in a
 // process-wide OnceLock. Give native code owners exactly that same lifetime.
 static PINS: OnceLock<Vec<Resource>> = OnceLock::new();
-static IDENTITY: OnceLock<Identity> = OnceLock::new();
-#[derive(PartialEq)]
-struct Identity {
-    name: String,
-    id: String,
-    version: Option<String>,
-    windows_launcher: Option<String>,
-    usbip_env: Option<String>,
-    haptics_probe_env: Option<String>,
-}
 struct Setup {
     peer: Option<Peer>,
     player: Option<Box<dyn Endpoint>>,
@@ -144,34 +134,17 @@ fn initialize(config: Config, peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
             ));
         }
     }
-    // Application and its native process-wide registries require static strings.
-    let identity = Identity {
-        name,
-        id,
-        version,
-        windows_launcher,
-        usbip_env,
-        haptics_probe_env,
-    };
-    if let Err(retry) = IDENTITY.set(identity)
-        && IDENTITY.get() != Some(&retry)
-    {
-        return Err(Error::failed(
-            "another application identity owns this process",
-        ));
-    }
-    let c = IDENTITY.get().unwrap();
-    let mut app = Application::new(&c.name, &c.id);
-    if let Some(v) = &c.version {
+    let mut app = Application::new(&name, &id);
+    if let Some(v) = &version {
         app = app.version(v)
     }
-    if let Some(v) = &c.windows_launcher {
+    if let Some(v) = &windows_launcher {
         app = app.windows_launcher(v)
     }
-    if let Some(v) = &c.usbip_env {
+    if let Some(v) = &usbip_env {
         app = app.usbip_from_env(v)
     }
-    if let Some(v) = &c.haptics_probe_env {
+    if let Some(v) = &haptics_probe_env {
         app = app.haptics_probe_from_env(v)
     }
     let mut pins = Vec::new();
@@ -533,6 +506,15 @@ mod tests {
         assert!(player.call("version", b"").is_err());
         assert!(player.share("viewer").is_err());
         let mut attempt: Value = parse(&config).unwrap();
+        // Reject invalid metadata and a later provider failure without
+        // reserving either attempted identity. Retrying must use the new ID.
+        attempt["usbip_env"] = object!("INVALID=KEY");
+        let failure = player
+            .call("initialize", &json(&attempt).unwrap())
+            .unwrap_err();
+        assert!(failure.message.contains("invalid USB/IP environment"));
+        attempt.as_object_mut().unwrap().remove("usbip_env");
+        attempt["id"] = object!("org.example.failed");
         attempt["providers"] = object!([{"media":{"binding":{},"entry":"missing"}}]);
         assert!(
             player

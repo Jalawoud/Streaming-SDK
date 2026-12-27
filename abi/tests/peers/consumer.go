@@ -6,9 +6,11 @@ import "C"
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -27,7 +29,11 @@ func read(name string) []byte {
 	return data
 }
 
+var writer sync.Mutex
+
 func record(method string, data []byte) {
+	writer.Lock()
+	defer writer.Unlock()
 	_, err := fmt.Printf("%s %d\n", method, len(data))
 	check(err)
 	_, err = os.Stdout.Write(data)
@@ -73,7 +79,19 @@ func run(endpoint *sdk.Endpoint) error {
 	}
 	control := os.Getenv("STREAMING_TEST_CONTROL_METHOD")
 	ticket := []byte(`{"cancellation":true}`)
-	for i, method := range os.Args[2:] {
+	interactive := os.Getenv("STREAMING_TEST_INTERACTIVE") != ""
+	for i := 0; interactive || i < len(os.Args)-2; i++ {
+		if interactive {
+			record("@ready", nil)
+			var index [1]byte
+			_, err := os.Stdin.Read(index[:])
+			if err == io.EOF {
+				break
+			}
+			check(err)
+			i = int(index[0])
+		}
+		method := os.Args[2+i]
 		data := read(fmt.Sprintf("request%d", i))
 		target := endpoint
 		if method == control {

@@ -506,8 +506,18 @@ impl Endpoint for Session {
             }
             ("recv" | "try_recv", handle) => {
                 let limit: usize = parse(input)?;
-                if !(1..=65535).contains(&limit) {
-                    return Err(Error::invalid("read size must be 1..65535"));
+                // StreamingSender preserves zero-capacity TCP reads as
+                // no-ops and checks the entire UDP datagram at the broker.
+                // A host transport could silently truncate with this size.
+                let minimum = match handle {
+                    #[cfg(any(target_os = "linux", windows))]
+                    Handle::Worker(_) => 0,
+                    _ => 1,
+                };
+                if !(minimum..=65535).contains(&limit) {
+                    return Err(Error::invalid(format!(
+                        "read size must be {minimum}..65535"
+                    )));
                 }
                 let mut bytes = vec![0; limit];
                 let n = match handle {

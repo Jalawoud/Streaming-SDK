@@ -99,6 +99,10 @@ mod tests {
     fn layer_can_forward_non_json_and_relay_unchanged() {
         let peer = Peer::new(|event, input| {
             let args: Value = parse(input)?;
+            assert_eq!(
+                crate::resources::service("worker.cancelled", b"")?,
+                b"false"
+            );
             match event {
                 "layer.before_raw" => {
                     assert_eq!(args["input"], "  plain");
@@ -113,7 +117,7 @@ mod tests {
         });
         let mut decision = Decision::default();
         let result = layer(
-            &Logger::new(|_| Ok(())),
+            &ProviderScope::new(Logger::new(|_| Ok(()))).context(),
             &peer,
             (&["inc".into()], true),
             worker::Invocation {

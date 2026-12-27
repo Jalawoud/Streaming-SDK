@@ -1,6 +1,6 @@
 use std::{
     env, fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     sync::atomic::{AtomicUsize, Ordering},
 };
 use streaming_sdk::{Endpoint, service};
@@ -9,6 +9,7 @@ fn record(method: &str, data: &[u8]) {
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "{method} {}", data.len()).unwrap();
     stdout.write_all(data).unwrap();
+    stdout.flush().unwrap();
 }
 
 #[cfg(target_os = "linux")]
@@ -62,33 +63,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     bind_resources(&mut endpoint)?;
     let control = env::var("STREAMING_TEST_CONTROL_METHOD").ok();
     let mut ticket = br#"{"cancellation":true}"#.to_vec();
-    for (index, method) in args.enumerate() {
+    let methods: Vec<_> = args.collect();
+    let interactive = env::var_os("STREAMING_TEST_INTERACTIVE").is_some();
+    let mut next = 0..methods.len();
+    loop {
+        let index = if interactive {
+            record("@ready", &[]);
+            let mut byte = [0];
+            if io::stdin().read(&mut byte)? == 0 {
+                break;
+            }
+            usize::from(byte[0])
+        } else if let Some(index) = next.next() {
+            index
+        } else {
+            break;
+        };
+        let method = &methods[index];
         let input = fs::read(format!("request{index}"))?;
         let mut result = if let Some(name) = method.strip_prefix("@share.") {
             endpoint.share(name).map(|_| Vec::new())
-        } else if control.as_ref() == Some(&method) {
+        } else if control.as_ref() == Some(method) {
             let mut controller = Endpoint::open(&domain, &ticket)?;
-            let reply = controller.call(&method, &input);
+            let reply = controller.call(method, &input);
             controller.close()?;
             reply
         } else {
-            endpoint.call(&method, &input)
+            endpoint.call(method, &input)
         };
-        if env::var("STREAMING_TEST_WAIT_METHOD").as_deref() == Ok(&method) {
+        if env::var("STREAMING_TEST_WAIT_METHOD").as_deref() == Ok(method.as_str()) {
             while result.as_ref().is_ok_and(|data| data.is_empty()) {
                 std::thread::sleep(std::time::Duration::from_millis(1));
-                result = endpoint.call(&method, &input);
+                result = endpoint.call(method, &input);
             }
         }
         match result {
             Ok(output) => {
-                record(&method, &output);
+                record(method, &output);
                 if method == "prepare_launch" {
                     ticket = output;
                 }
             }
             Err(failure) => {
-                record(&method, failure.message.as_bytes());
+                record(method, failure.message.as_bytes());
                 record("!error", failure.code.to_string().as_bytes());
             }
         }

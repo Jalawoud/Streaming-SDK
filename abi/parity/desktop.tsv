@@ -1,4 +1,4 @@
-host-plugins/services	vibeshine::desktop_session::CadencedCapture::new	adapter	desktop.capture.start	repeat_ns installs CadencedCapture with monotonic clock and independently retained CPU or Core Video samples.
+host-plugins/services	vibeshine::desktop_session::CadencedCapture::new	adapter	desktop.capture.start	repeat_ns installs CadencedCapture. peer_clock and peer_retain expose the source clock and immutable sample grants on the same worker.
 host-plugins/services	vibeshine::desktop_session::DesktopSession::first_frame	callback	desktop.first.accept	Per-picture peer validation and a cooperative stop signal gate the initial image under one deadline.
 host-plugins/services	vibeshine::desktop_session::DesktopSession::input	adapter	desktop.stage	The running desktop input layer applies the timeline to caller supplied pictures.
 host-plugins/services	vibeshine::desktop_session::DesktopSession::start	lifecycle	desktop.@open	Each endpoint creates an independent desktop timeline worker.

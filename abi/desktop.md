@@ -16,7 +16,7 @@ Peer methods can run concurrently on worker threads. Keep their registration ali
 
 ### Native ownership and mapping
 
-Register opaque resources before calling `capture.start`. Grant exactly the slots the source may name, for example `{"resources":{"pixel":"d3d11.texture","sync":"d3d11.fence"},"init":true,"startup_ms":500,"sequence_offset":3}`. Core Video uses `cv.pixel_buffer` on macOS. A source that omits the resources object has no native slots. A worker pins its approved objects at creation, including during a blocked callback after asynchronous retirement. Rebinding the same name cannot change a running worker's grants. Each staged native picture retains its own owner through submission or discard. Only CPU and independently retained immutable Core Video pictures support cadence repetition.
+Register opaque resources before calling `capture.start`. Grant exactly the slots the source may name, for example `{"resources":{"pixel":"d3d11.texture","sync":"d3d11.fence"},"init":true,"startup_ms":500,"sequence_offset":3}`. Core Video uses `cv.pixel_buffer` on macOS. A source that omits the resources object has no native slots. A worker pins its approved objects at creation, including during a blocked callback after asynchronous retirement. Rebinding the same name cannot change a running worker's grants. Each staged native picture retains its own owner through submission or discard. By default only CPU and independently retained immutable Core Video pictures support cadence repetition.
 
 The optional `init` flag calls `desktop.capture.init` before the first acquisition. Optional `startup_ms` (1–60000) bounds this startup. An unsigned `sequence_offset` shifts the incoming sequence before timeline normalization and wraps at 64 bits. For synchronous one-shot acquisition on the endpoint thread, `capture.sample` supports the same grants and initialization without worker options. Keep DMA-BUF and synchronization descriptors valid until the handoff has completed. They are duplicated during decoding. No pointers are accepted in metadata.
 
@@ -31,6 +31,15 @@ For sources with explicit outcomes, pass `reported:true` in the capture options.
 - Set `watch_stop:true` at open to let the trusted peer supply `desktop.cancelled` at qualification checkpoints. Return one zero byte to continue. Any other result interrupts the operation. This cannot cancel an already executing foreign callback.
 - `first.accept` lends each picture to `desktop.accept`. Reply with byte 1 to accept it or 0 to skip it. Any other response fails the request.
 - `stage.try` initiates a nonblocking submission to the timeline. `request.wake` and `stage.wake` start receipt-based capture and staging with an unpark notification. Pair these with `wait.wake` to park the opening thread within the deadline. `wait.blocking` explicitly requests an unbounded wait on a submitted operation. Use it only where the provider is guaranteed to return. BUSY during initial submission leaves the input owned by the caller.
+
+### Source clock and immutable repeats
+
+With `repeat_ns` set on the endpoint, `capture.start` accepts two optional flags. These callbacks run on the capture worker before `desktop.capture.map` and timeline adjustment. Neither flag applies to `capture.sample`.
+
+- `peer_clock:true` calls `desktop.capture.clock` after each successful, fulfilled poll, including idle. Return exactly eight little-endian bytes containing the source’s monotonic nanoseconds, in the same epoch as the picture timestamps. Without the flag the SDK measures elapsed time on its own monotonic clock.
+- `peer_retain:true` calls `desktop.capture.retain` with the borrowed encoder picture for each new or repeated image. Return zero bytes to decline another read. Return byte 1 to request the default immutable CPU or Core Video copy, or byte 2 followed by a complete picture packet granting another independent immutable read. Keep the dimensions, format, color, sequence and timestamp unchanged. CPU planes and bytes must match. DMA-BUF images must preserve DRM fourcc, frame color and calibration. The capture owner guarantees matching pixels and correct synchronization on native and DMA-BUF copies.
+
+Use only native slots granted at startup. A keyed mutex requires a separate texture. Never save callback views or transfer a borrowed handle. Keep independently owned return descriptors live through handoff. The SDK duplicates DMA-BUF and fence descriptors and pins native owners. An invalid grant or clock, including a backwards timestamp from the clock callback, suspends repeats and logs a warning. The current picture still travels downstream. A later valid capture and grant can resume repetition.
 
 ## Encoder qualification
 

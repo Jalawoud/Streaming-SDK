@@ -46,9 +46,12 @@ static streaming_bytes read_file(const char *name, int index, uint8_t **storage)
 }
 
 static void record(streaming_bytes method, streaming_bytes data) {
+    flockfile(stdout);
     assert(fwrite(method.data, 1, method.len, stdout) == method.len);
     printf(" %zu\n", data.len);
     if (data.len) assert(fwrite(data.data, 1, data.len, stdout) == data.len);
+    fflush(stdout);
+    funlockfile(stdout);
 }
 
 /* {"controller":[...]} includes 32 decimal bytes at most. */
@@ -107,7 +110,15 @@ int main(int argc, char **argv) {
         assert(streaming_bind_v1(ep, text(slot->name), &resource, output, "bind") == STREAMING_OK);
     }
     const char *control = getenv("STREAMING_TEST_CONTROL_METHOD");
-    for (int i = 2; i < argc; ++i) {
+    const char *interactive = getenv("STREAMING_TEST_INTERACTIVE");
+    for (int i = 2; interactive || i < argc; ++i) {
+        if (interactive) {
+            record(text("@ready"), text(""));
+            int index = getchar();
+            if (index == EOF) break;
+            assert(index < argc - 2);
+            i = index + 2;
+        }
         streaming_bytes input = read_file("request", i - 2, &storage);
         const char *wait = getenv("STREAMING_TEST_WAIT_METHOD");
         int32_t status;
@@ -147,6 +158,10 @@ int main(int argc, char **argv) {
         }
     }
     assert(streaming_close_v1(ep) == STREAMING_OK);
+    /* An asynchronous cleanup logger can still hold the peer after close. */
+    for (int i = 0; i < 2000 && (refs || pins); ++i) {
+        nanosleep(&(struct timespec){0, 1000000}, NULL);
+    }
     assert(!refs && !pins);
     return 0;
 }

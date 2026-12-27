@@ -29,6 +29,8 @@ def client(Scenario, root):
                   private_data=str(data), bundled_plugins=str(bundled))
     s = Scenario("client", {"deferred": True})
     s.error("version", diagnostic=b"call initialize first")
+    s.error("initialize", dict(config, name="Retry", usbip_env="INVALID=KEY"), code=2,
+            diagnostic=b"invalid USB/IP environment variable name")
     s.call("initialize", dict(config, name="Peer test viewer"), None)
     s.call("worker", result=None)
     s.call("version", result="1.0.0")

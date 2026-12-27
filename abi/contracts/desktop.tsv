@@ -1,7 +1,7 @@
 @open	json	empty	Desktop timeline with optional timeout_ms, repeat_ns, cleanup and watch_stop.
 @share.desktop.slot	empty	empty	Share the synchronous service slot and its original provider registration.
 @share.desktop.service	empty	empty	Share a running service worker, its admission state, provider and authorizer.
-capture.start	json	json	Start a worker with optional resources, scoped init, startup_ms, map callback and sequence_offset.
+capture.start	json	json	Start a worker with optional resources, scoped init, startup_ms, map, sequence_offset and peer_clock or peer_retain cadence callbacks.
 capture.sample	json	json	Acquire once on this thread and stage the adjusted frame, optionally with resources and init.
 capture.retire	empty	json	Discard capture receipts and staged frames, then retire the source.
 capture.retire_async	empty	json	Drop capture intake and supervise cleanup asynchronously.

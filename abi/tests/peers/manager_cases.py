@@ -51,6 +51,8 @@ def administration(s, root):
                 and package["managed"] is False and package["checked"] is False)
 
     s.call("updates.status", result=inactive)
+    s.call("@share.queue")
+    s.call("updates.status", result=inactive)
     s.error("updates.set_mode", {"mode": "off", "revision": 1}, 2,
             lambda msg: msg.startswith(b"conflict:"))
     s.call("updates.set_mode", {"mode": "off", "revision": 0}, inactive)

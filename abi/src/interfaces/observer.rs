@@ -10,7 +10,7 @@ pub(super) fn serve(peer: &Peer, lifecycle: bool) -> Result<Vec<u8>> {
         Ok(
             move |observation: observer::Observation, decision: &mut Decision| {
                 let report: Result<Completion<Reply<()>>> =
-                    callback(peer, "observer.observe", &object!(observation));
+                    worker_callback(&context, peer, "observer.observe", &object!(observation));
                 let validated = report.and_then(|report| {
                     let ack = observer::Acknowledgement {
                         result: report.result,

@@ -23,7 +23,22 @@ EXPORT = re.compile(r"^\s*(?:void|u?int32_t)\s+(streaming_\w+)\s*\(", re.MULTILI
 
 
 def manifest(path):
-    return tomllib.loads((path / "Cargo.toml").read_text(encoding="utf-8"))["dependencies"]
+    return tomllib.loads((path / "Cargo.toml").read_text(encoding="utf-8"))
+
+
+def runtime_dependencies(package):
+    for section in (package, *package.get("target", {}).values()):
+        for kind in ("dependencies", "build-dependencies"):
+            for name, spec in section.get(kind, {}).items():
+                yield name, spec if isinstance(spec, dict) else {"version": spec}
+
+
+def check_wrapper(package):
+    for name, dep in runtime_dependencies(package):
+        if (name not in {"serde", "serde_json"} or dep.get("package", name) != name
+                or not dep.get("optional") or "version" not in dep
+                or any(source in dep for source in ("path", "git", "workspace"))):
+            raise ValueError(f"unexpected Rust wrapper dependency {name}")
 
 
 def check():
@@ -42,20 +57,23 @@ def check():
 
     # The public wrapper must also compile outside the SDK tree. Its embedded
     # mode resolves the very same externs in the final application's link.
-    for name, dep in manifest(SRC / "rust").items():
-        if name not in {"serde", "serde_json"} or not dep.get("optional") or dep.get("path"):
-            raise ValueError(f"unexpected Rust wrapper dependency {name}")
+    check_wrapper(manifest(SRC / "rust"))
     for path in (ROOT / "examples/rust-embedded", ROOT.parent / "host/examples/standalone",
                  ROOT.parent / "examples/host-plugins", ROOT.parent / "examples/client",
                  ROOT.parent / "plugins/companion"):
-        deps = manifest(path)
-        if set(deps) - {"streaming-sdk", "streaming-abi", "serde", "serde_json"}:
-            raise ValueError(f"{path} uses backend dependencies")
+        package = manifest(path)
+        for name, dep in runtime_dependencies(package):
+            if (name not in {"streaming-sdk", "streaming-abi", "serde", "serde_json"}
+                    or dep.get("package", name) != name):
+                raise ValueError(f"{path} uses backend dependency {name}")
+        deps = package["dependencies"]
         if "embedded" not in deps["streaming-sdk"]["features"] or "streaming-abi" not in deps:
             raise ValueError(f"{path} must link the embedded C provider")
-        for source in (path / "src").rglob("*.rs"):
-            if re.search(r"\bstreaming_abi\s*::", source.read_text(encoding="utf-8")):
-                raise ValueError(f"direct Rust implementation call in {source}")
+        for folder in ("src", "examples", "android"):
+            for source in (path / folder).rglob("*.rs"):
+                text = source.read_text(encoding="utf-8")
+                if re.search(r"\bstreaming_abi\b", text.replace("extern crate streaming_abi as _;", "")):
+                    raise ValueError(f"direct Rust implementation reference in {source}")
     print(f"Checked {len(exports)} C entry points and the embedded Rust examples.")
 
 

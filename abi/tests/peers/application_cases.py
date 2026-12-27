@@ -54,6 +54,7 @@ def _application(Scenario):
 
     s.peer("application.launch", dict(app_id=7, cancelled=False), _ok(None))
     s.call("launch", app, _ok(None))
+    s.error("@share.windows_activity", code=3, diagnostic=b"unsupported operation")
     explanation = dict(operation="application.running", warning="Application status unavailable",
                        reason="The query timed out", outcome="The host may retry",
                        action="FailOperation", audit_id=72)

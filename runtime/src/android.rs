@@ -19,7 +19,7 @@ pub(crate) fn has_jvm() -> bool {
     unsafe { !SDL_AndroidGetJNIEnv().is_null() }
 }
 
-impl Application {
+impl Application<&str> {
     /// Initialize from an SDLActivity's SDL_main on Android. Use the activity's
     /// private files directory for pairing and plugin data. An optional
     /// trusted package directory must contain the app's own native bindings.

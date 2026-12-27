@@ -362,6 +362,19 @@ impl Drop for Instance {
 }
 
 impl Endpoint for Instance {
+    #[cfg(windows)]
+    fn share(&self, name: &str) -> Result<Shared> {
+        if name != "windows_activity" {
+            return Err(Error::unsupported());
+        }
+        let (attempt, _) = self
+            .active
+            .as_ref()
+            .filter(|(attempt, _)| self.launched && !attempt.request().is_cancelled())
+            .ok_or_else(|| Error::invalid("no active application"))?;
+        Ok(self.desktop.observer(attempt.request()))
+    }
+
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         match method {
             "identifier" => return json(launch::identifier(&parse::<String>(input)?)),
@@ -557,6 +570,14 @@ impl Endpoint for Instance {
 }
 
 pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
+    #[cfg(windows)]
+    if let Some(observer) = shared::<windows::Observer>() {
+        parse::<Empty>(config)?;
+        if peer.is_some() {
+            return Err(Error::invalid("activity reader cannot own a provider"));
+        }
+        return Ok(Box::new(observer.as_ref().clone()));
+    }
     let config: Config = parse(config)?;
     if let Some(key) = config.controller {
         if peer.is_some() || config.contract.is_some() || config.diagnostics {

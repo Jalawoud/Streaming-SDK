@@ -104,7 +104,7 @@ def media(s):
     edited = b"\0\xff\0\xff"
     coded = {"Output": {"sequence": 2, "timestamp_ns": 123, "keyframe": True,
                         "after_reference_invalidation": False, "pyrowave": None}}
-    # The shared Linux fixture has no native surface registration. A CPU
+    # This session has no native surface registration. A CPU
     # image is valid for the encoder but cannot masquerade as a capture lease.
     s.error("stream.capture", packet(header, pixels), diagnostic=b"Linux capture requires DMA-BUF")
     s.error("native", {"width": 1, "height": 1, "sequence": 2, "timestamp_ns": 123,

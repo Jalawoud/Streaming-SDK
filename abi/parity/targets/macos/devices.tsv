@@ -8,4 +8,4 @@ modules/host/input-devices	vibeshine_input_devices::usbip::provider::with_macusb
 modules/host/input-devices	vibeshine_input_devices::usbip::provider::with_macusbip_pcm	adapter	devices.provider.open	Use the macusbip receiver with optional native PCM haptics.
 modules/host/input-devices	vibeshine_input_devices::usbip::provider::with_macusbip_source	adapter	devices.provider.open	Select application PCM and use the retained session writer, or select the native source.
 modules/host/input-devices	vibeshine_input_devices::usbip::provider::with_macusbip_profile	adapter	devices.provider.open	Select a specific macusbip model or follow the client family with the default Xbox route.
-modules/host/input-devices	vibeshine_input_devices::usbip::provider::with_macusbip_options	direct	devices.provider.open	Bind the selected macusbip profile, Xbox route and negotiated audio path under the same host approval.
+modules/host/input-devices	vibeshine_input_devices::usbip::provider::with_macusbip_options	direct	devices.provider.open	Bind the selected profile, Xbox route and negotiated audio path to an approved native or callback desktop.

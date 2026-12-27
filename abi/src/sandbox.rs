@@ -410,7 +410,9 @@ impl Endpoint for Deployment {
             "select_account" => select_account(input),
             #[cfg(windows)]
             "native_account" => json(::sandbox::windows::native_account()?),
-            "available" | "audit" | "check" => self.security.call(method, input),
+            "available" | "combinations.review" | "audit" | "check" => {
+                self.security.call(method, input)
+            }
             "resources" => self.resources(),
             "activate_local" => self.activate_local(input),
             "activate" | "activate_native" => self.activate(method, input),

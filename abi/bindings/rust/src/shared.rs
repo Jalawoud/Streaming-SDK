@@ -32,6 +32,16 @@ impl Drop for Handle {
 }
 
 impl Shared {
+    /// Take ownership of one C service handle. Clones share its final release.
+    ///
+    /// # Safety
+    /// `raw` must be a live, uniquely owned result of [streaming_share_v1]
+    /// or an equivalent embedded provider export from the same SDK instance.
+    /// Never pass a borrowed handle, release it separately or adopt it twice.
+    pub unsafe fn from_raw(raw: NonNull<streaming_shared>) -> Self {
+        Self(Arc::new(Handle { raw }))
+    }
+
     pub(super) fn as_ptr(&self) -> *const streaming_shared {
         self.0.raw.as_ptr()
     }
@@ -57,7 +67,8 @@ impl Endpoint {
         check(code, &mut diagnostic)?;
         let handle = NonNull::new(out)
             .ok_or_else(|| Error::new(STREAMING_FAILED as i32, "missing shared service"))?;
-        Ok(Shared(Arc::new(Handle { raw: handle })))
+        // SAFETY: The successful export just transferred one owned reference.
+        Ok(unsafe { Shared::from_raw(handle) })
     }
 
     /// Borrow up to 64 ordinary services and up to 65 handles including runtime tokens.

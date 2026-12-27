@@ -17,29 +17,44 @@ pub use control::{Activity, App, Result, Server, SessionAction};
 pub use stream_compat::controller::HapticsPcm;
 pub use video::{DecoderPolicy, Mode, Presentation, Ullm, WindowMode};
 
+/// Application identity. Builders borrow the caller's strings until setup
+/// succeeds. The registered client then owns the complete identity.
 #[derive(Clone, Copy)]
-pub struct Application {
-    pub(crate) version: &'static str,
-    pub(crate) name: &'static str,
-    pub(crate) id: &'static str,
-    pub(crate) usbip_env: Option<&'static str>,
-    pub(crate) haptics_probe_env: Option<&'static str>,
+pub struct Application<S = &'static str> {
+    pub(crate) version: S,
+    pub(crate) name: S,
+    pub(crate) id: S,
+    pub(crate) usbip_env: Option<S>,
+    pub(crate) haptics_probe_env: Option<S>,
     #[cfg_attr(not(windows), allow(dead_code))]
-    pub(crate) launcher: Option<&'static str>,
+    pub(crate) launcher: Option<S>,
+}
+
+impl<S> Application<S> {
+    fn map<'a, T>(&'a self, mut field: impl FnMut(&'a S) -> T) -> Application<T> {
+        Application {
+            version: field(&self.version),
+            name: field(&self.name),
+            id: field(&self.id),
+            usbip_env: self.usbip_env.as_ref().map(&mut field),
+            haptics_probe_env: self.haptics_probe_env.as_ref().map(&mut field),
+            launcher: self.launcher.as_ref().map(field),
+        }
+    }
 }
 
 pub use streaming_plugins::{Manager as PluginManager, Paths as ApplicationPaths};
 
-static APP: OnceLock<(Application, PluginManager)> = OnceLock::new();
+static APP: OnceLock<(Application<String>, PluginManager)> = OnceLock::new();
 
-fn registered() -> &'static (Application, PluginManager) {
+fn registered() -> &'static (Application<String>, PluginManager) {
     #[cfg(test)]
     if APP.get().is_none() {
-        static TEST: std::sync::LazyLock<(Application, PluginManager)> =
+        static TEST: std::sync::LazyLock<(Application<String>, PluginManager)> =
             std::sync::LazyLock::new(|| {
                 let app = Application::new("Test client", "moonlight-7");
                 (
-                    app,
+                    app.map(|s| String::from(*s)),
                     app.plugin_manager(ApplicationPaths::default()).unwrap(),
                 )
             });
@@ -49,7 +64,7 @@ fn registered() -> &'static (Application, PluginManager) {
 }
 
 pub(crate) fn application() -> Application {
-    registered().0
+    registered().0.map(String::as_str)
 }
 
 pub(crate) fn paths() -> &'static ApplicationPaths {
@@ -60,9 +75,9 @@ pub(crate) fn manager() -> &'static PluginManager {
     &registered().1
 }
 
-impl Application {
+impl<'a> Application<&'a str> {
     /// Use a stable, private directory name for pairing and plugin storage.
-    pub const fn new(name: &'static str, id: &'static str) -> Self {
+    pub const fn new(name: &'a str, id: &'a str) -> Self {
         Self {
             name,
             id,
@@ -75,14 +90,14 @@ impl Application {
 
     /// Version checked against plugin client requirements. Built-in provider
     /// versions track the SDK runtime that implements them.
-    pub const fn version(mut self, version: &'static str) -> Self {
+    pub const fn version(mut self, version: &'a str) -> Self {
         self.version = version;
         self
     }
 
     /// Optional Windows GUI for interactive pairing and start commands,
     /// relative to the executable. Never looked up on PATH.
-    pub const fn windows_launcher(mut self, relative: &'static str) -> Self {
+    pub const fn windows_launcher(mut self, relative: &'a str) -> Self {
         self.launcher = Some(relative);
         self
     }
@@ -92,7 +107,7 @@ impl Application {
     /// with four hexadecimal digits per ID. The first port is the GameStream
     /// HTTP port. The exporter must already be running on IPv4 loopback.
     /// Unset by default. No forwarding starts before a matching live session.
-    pub const fn usbip_from_env(mut self, name: &'static str) -> Self {
+    pub const fn usbip_from_env(mut self, name: &'a str) -> Self {
         self.usbip_env = Some(name);
         self
     }
@@ -100,7 +115,7 @@ impl Application {
     /// Enable a local, hardware-free waveform diagnostic when the named
     /// variable equals 1. Uses a synthetic controller and prints counts only.
     /// A stream's explicit haptics output always takes precedence.
-    pub const fn haptics_probe_from_env(mut self, name: &'static str) -> Self {
+    pub const fn haptics_probe_from_env(mut self, name: &'a str) -> Self {
         self.haptics_probe_env = Some(name);
         self
     }
@@ -179,7 +194,9 @@ impl Application {
         }
         let mut plugins = self.plugin_manager(paths)?;
         configure(&mut plugins)?;
-        APP.set((self, plugins))
+        // Publish only after validation and registration. A failed attempt
+        // or a caller losing the race leaves no strings in process storage.
+        APP.set((self.map(|s| String::from(*s)), plugins))
             .map_err(|_| "a streaming client already owns this process")?;
         #[cfg(target_os = "android")]
         #[allow(unsafe_code)]

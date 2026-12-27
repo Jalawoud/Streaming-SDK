@@ -6,6 +6,7 @@ from unittest import TestCase, main
 
 import catalog
 import check_outcomes
+import check_bindings
 
 
 class CatalogTests(TestCase):
@@ -20,6 +21,18 @@ class CatalogTests(TestCase):
                              "send.*\tbytes\tbytes\tSend.\n")
         self.contracts = catalog.read_contracts(self.root)
         self.route = catalog.Mapping("bridge.tsv:1", "direct", "bridge.constants", "Read.")
+
+    def test_rust_wrapper_has_no_implementation_dependencies(self):
+        dependency = dict(version="1", optional=True)
+        check_bindings.check_wrapper({"dependencies": {"serde": dependency}})
+        for package in [
+            {"dependencies": {"serde": dict(dependency, package="streaming-abi")}},
+            {"build-dependencies": {"host": "1"}},
+            {"target": {"cfg(windows)": {"dependencies": {"tsuki-sdk": {"path": "../client"}}}}},
+            {"dependencies": {"serde_json": dict(dependency, path="local")}},
+        ]:
+            with self.subTest(package=package), self.assertRaisesRegex(ValueError, "unexpected Rust"):
+                check_bindings.check_wrapper(package)
 
     def test_generated_identifiers_are_unique(self):
         with self.path.open("a") as table:

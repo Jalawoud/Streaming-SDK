@@ -676,3 +676,125 @@ fn failed_provider_open_retains_diagnostics_and_retires_context() -> Result<()> 
     }
     Ok(())
 }
+
+#[cfg(feature = "host-managers")]
+#[test]
+fn shared_queue_is_a_separate_capability() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let target = br#"{"kind":"queue"}"#;
+    let mut config = json!({"kind":"host","database":dir.path().join("db")});
+    assert!(open(target, None).is_err());
+    let mut plain = open(&json(&config)?, None)?;
+    assert!(plain.share("queue").is_err());
+    assert_eq!(plain.call("updates.unknown", b"").unwrap_err().code, 3);
+    drop(plain);
+    config["inventory"] = json!({"distribution":{"version":"3.2.1"}});
+    let source = open(&json(&config)?, None)?;
+    let owner = source.share("manager")?;
+    let grant = source.share("queue")?;
+    drop(source);
+    assert!(with_shared(std::slice::from_ref(&owner), || open(target, None)).is_err());
+    assert!(with_shared(&[grant.clone(), owner], || open(target, None)).is_err());
+    with_shared(&[grant], || {
+        assert!(open(&json(&config)?, None).is_err());
+        assert!(open(br#"{"kind":"queue","inventory":{}}"#, None).is_err());
+        assert!(open(br#"{"kind":"queue","https":true}"#, None).is_err());
+        let mut queue = open(target, None)?;
+        for name in ["database", "operations", "manager", "queue"] {
+            assert!(queue.share(name).is_err());
+        }
+        for op in [
+            "catalog",
+            "operation.status",
+            "database.driver_dependencies",
+        ] {
+            assert_eq!(queue.call(op, &[]).unwrap_err().code, 3);
+        }
+        let status: Value = parse(&queue.call("updates.tick_at", b"1")?)?;
+        assert_eq!(status["packages"][0]["installed"], "3.2.1");
+        Ok(())
+    })
+}
+
+#[cfg(feature = "host-managers")]
+#[test]
+fn shared_queue_keeps_one_active_job_and_respects_transport_retirement() -> Result<()> {
+    use std::{
+        fs,
+        sync::{Mutex, mpsc},
+        time::{Duration, Instant},
+    };
+    const TIMEOUT: Duration = Duration::from_secs(10);
+    const TARGET: &[u8] = br#"{"kind":"queue"}"#;
+    const CHECK: &[u8] = br#"{"action":"check"}"#;
+    let dir = tempfile::tempdir()?;
+    fs::write(
+        dir.path().join("publisher.pem"),
+        "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAGW9Hmv4TPLxc2/NdKkbLEzjilRmpkOPthrqX0Hpw3Uc=\n-----END PUBLIC KEY-----\n",
+    )?;
+    let path = dir.path().join("config.json");
+    fs::write(
+        &path,
+        json(json!({"pinned_key":"publisher.pem","updates":{
+            "version":"1.0.0","directory":"bundles","repository":"https://example.invalid"
+        }}))?,
+    )?;
+    let config = json(json!({"kind":"host","database":dir.path().join("db"),
+        "inventory":{"bundles":{"fixture":path}},"https":true}))?;
+    // No real network. Pause the original host transport so a second thread
+    // can inspect the same job and verify that overlapping work is refused.
+    let (entered, calls) = mpsc::channel();
+    let (done, resume) = mpsc::channel();
+    let resume = Mutex::new(resume);
+    let control = crate::retirement::Control::default();
+    let runtime = control.0.clone();
+    let peer = Peer::new(move |name, _| {
+        let _permit = runtime.enter()?;
+        entered.send(name.to_owned()).map_err(Error::failed)?;
+        resume
+            .lock()
+            .unwrap()
+            .recv_timeout(TIMEOUT)
+            .map_err(Error::failed)?;
+        Err(Error::failed("synthetic transport unavailable"))
+    });
+    let host = open(&config, Some(peer))?;
+    let grant = host.share("queue")?;
+    drop(host);
+    let mut timer = with_shared(std::slice::from_ref(&grant), || open(TARGET, None))?;
+    timer.call("updates.request", CHECK)?;
+    assert_eq!(calls.recv_timeout(TIMEOUT).unwrap(), "updates.https");
+    std::thread::spawn(move || {
+        let mut admin = with_shared(&[grant], || open(TARGET, None)).unwrap();
+        let status: Value = parse(&admin.call("updates.status", b"").unwrap()).unwrap();
+        assert_eq!(status["busy"], "check");
+        assert!(
+            admin
+                .call("updates.request", CHECK)
+                .unwrap_err()
+                .message
+                .starts_with("conflict:")
+        );
+    })
+    .join()
+    .unwrap();
+    done.send(()).unwrap();
+    let idle = |timer: &mut dyn Endpoint| -> Result<()> {
+        let start = Instant::now();
+        loop {
+            let status: Value = parse(&timer.call("updates.status", b"")?)?;
+            if status["busy"].is_null() {
+                assert_eq!(status["packages"][0]["error"], "repository");
+                return Ok(());
+            }
+            assert!(start.elapsed() < TIMEOUT);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    idle(&mut *timer)?;
+    control.retire()?;
+    timer.call("updates.request", CHECK)?;
+    idle(&mut *timer)?;
+    assert!(calls.try_recv().is_err());
+    Ok(())
+}

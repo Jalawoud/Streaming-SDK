@@ -123,7 +123,7 @@ impl Endpoint for Interfaces {
                                   next: host::hooks::Next<'_, String, Reply<String>>,
                                   decision: &mut Decision| {
                                 layer(
-                                    context.logger(),
+                                    &context,
                                     peer,
                                     (&operations, method == "layer.serve_raw"),
                                     request,
@@ -342,14 +342,29 @@ enum Action {
     Relay,
 }
 
+fn worker_callback<T: serde::de::DeserializeOwned>(
+    context: &host::lifecycle::ProviderContext,
+    peer: &Peer,
+    method: &str,
+    arg: &Value,
+) -> Result<T> {
+    parse(&crate::state::context::run_named(
+        peer,
+        method,
+        &json(arg)?,
+        context,
+    )?)
+}
+
 fn layer(
-    logger: &Logger,
+    context: &host::lifecycle::ProviderContext,
     peer: &Peer,
     (operations, raw): (&[String], bool),
     request: worker::Invocation,
     next: impl FnOnce(String) -> Reply<String>,
     decision: &mut Decision,
 ) -> Reply<String> {
+    let logger = context.logger();
     let run = || -> Result<Action> {
         if !operations.contains(&request.operation)
             || request.payload.len() > host::interfaces::MAX_PAYLOAD
@@ -361,7 +376,8 @@ fn layer(
         } else {
             request.decode().map_err(Error::invalid)?
         };
-        callback(
+        worker_callback(
+            context,
             peer,
             if raw {
                 "layer.before_raw"
@@ -397,7 +413,8 @@ fn layer(
     };
     let downstream = next(payload);
     let args = object!({"caller":request.caller,"operation":request.operation,"result":downstream});
-    match callback(
+    match worker_callback(
+        context,
         peer,
         if raw {
             "layer.after_raw"

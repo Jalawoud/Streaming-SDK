@@ -347,3 +347,69 @@ fn desktop_apply_returns_decision_and_discarded_text_stays_out_of_diagnostics() 
     assert_eq!(recovered["decision"]["disposition"], "Fulfilled");
     assert_eq!(recovered["ok"], true);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macusbip_can_delegate_desktop_input_without_a_quartz_member() {
+    let count = Arc::new(Mutex::new(0));
+    let cleanups = count.clone();
+    let peer = Peer::new(move |method, data| match method {
+        "devices.authorize" => {
+            let request: Value = parse(data)?;
+            let route = match request["operation"].as_str() {
+                Some("provider.open") => &request["request"],
+                Some("provider.apply" | "provider.feedback") => &request["target"],
+                _ => panic!("unexpected request {request}"),
+            };
+            assert_eq!(route["source"], "macusbip_callback");
+            assert!(route.get("member").is_none());
+            assert_eq!(route["xbox_route"], "GameController");
+            authorize(data)
+        }
+        "devices.desktop.apply" => {
+            assert_eq!(
+                parse::<Value>(data)?,
+                object!({"PointerMove":{"dx":3,"dy":7}})
+            );
+            json(object!({"ok":true,"decision":Decision::fulfilled()}))
+        }
+        "devices.desktop.feedback" => {
+            assert!(data.is_empty());
+            json(object!({"ok":true,"result":[],"decision":Decision::fulfilled()}))
+        }
+        "devices.desktop.cleanup" => {
+            *cleanups.lock().unwrap() += 1;
+            Ok(vec![])
+        }
+        _ => Err(Error::unsupported()),
+    });
+    let mut api = open(b"{}", Some(peer)).unwrap();
+    let d = &mut *api;
+    // A callback route can never ask for ownership of the native seat.
+    assert!(
+        d.call(
+            "provider.open",
+            br#"{"source":"macusbip_callback","member":"seat"}"#
+        )
+        .is_err()
+    );
+    call(
+        d,
+        "provider.open",
+        object!({"source":"macusbip_callback","xbox_route":"GameController"}),
+    );
+    let reply = call(
+        d,
+        "provider.apply",
+        object!({"PointerMove":{"dx":3,"dy":7}}),
+    );
+    assert_eq!(reply["ok"], true);
+    assert_eq!(get(d, "provider.feedback")["result"], object!([]));
+    assert!(
+        d.call("provider.position", br#"{"display_id":1,"x":0,"y":0}"#)
+            .is_err()
+    );
+    d.call("provider.close", &[]).unwrap();
+    drop(api);
+    assert_eq!(*count.lock().unwrap(), 1);
+}

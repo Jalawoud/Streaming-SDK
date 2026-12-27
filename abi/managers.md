@@ -114,4 +114,26 @@ Absent filter and pad are null. Signed filters carry the id and effective eight 
 For trusted applications, `streaming_share_v1` exports `manager` (live settings registry and database), `database` (database only) or `viewer` (client manager, identity, paths and callback registration pins). A source can close after export. Use `streaming_open_shared_v1` with exactly one matching capability and `{"kind":"host"}` or `{"kind":"client"}`. Do not supply a second identity or path. A database opens a separate settings registry. A manager shares its existing registrations. Neither grants local operator authority or transfers live operations, sessions or callbacks for the new endpoint. A shared viewer retains linked native code through its last owner and still requires explicit preflight approval.
 
 
+To share a running update queue across threads, export `queue` from a host
+opened with an inventory. Supply only that capability when opening a new
+`managers` handle with `{"kind":"queue"}`. The recipient can use the six
+`updates.*` methods, including policy changes, downloads and installs.
+Only issue it to trusted administrators. It retains the same pending job,
+progress, scheduler, permissions database and original HTTPS callback. It
+cannot replace the callback, export further services or access other host
+functions. A `manager` grant alone does not share the running queue.
+
+An embedded Rust host that already owns a configured `PackageUpdates` can
+publish it with `streaming_abi::export_update_queue`. The registration
+preserves its existing policy namespace, live approval store and audited
+transport. Pass the returned C grant to a consumer using the same linked
+runtime. A Rust consumer can take ownership once with
+`unsafe { streaming_sdk::Shared::from_raw(grant.cast()) }`. Every consumer
+opens a normal queue handle and uses the same C operations above.
+
+The source may close after export. Releasing the grant ends its use for
+new opens. Existing recipients and running jobs retain their references.
+The SDK still checks package permissions on install. Close all recipients
+before final callback runtime retirement.
+
 Share `operations` from the host to open multiple independent streams from one registration. Open each recipient with `{"kind":"operations"}` and a distinct application owner peer. Each receives a snapshot of registered definitions, with settings resolved at stream open. The original registration peer handles decorators and replacements, and must support concurrent use. The recipient peer handles the application owner. Registration code remains pinned after source close. Only operation.open, operation.call, operation.call_item, operation.last, operation.status and operation.close are available on the recipient. It cannot change the provider selection or export registry or database authority.

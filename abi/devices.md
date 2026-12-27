@@ -155,3 +155,9 @@ Use source `macusbip` with `member` for a bundled MacUSBIP desktop and
 controller receiver. Optional `profile` and `xbox_route` (`Sdl` or
 `GameController`) select the HID route. macOS supports `audio:"native"`
 or `"application"` after negotiation, with `"off"` as the default.
+
+Use `{"source":"macusbip_callback"}` for the same bundled controller
+receiver with application-owned desktop input. This source accepts the same
+profile, Xbox and audio options. It forwards desktop events, feedback and
+cleanup through the [desktop callbacks](#application-usbip-receiver). It
+does not accept `member`, attach to Quartz or permit `provider.position`.

@@ -49,6 +49,7 @@ public final class StreamingCatalog {
     public static final String METHOD_APPLICATION_DISCOVER = "discover";
     public static final String METHOD_APPLICATION_ARTWORK = "artwork";
     public static final String METHOD_APPLICATION_ARTWORK_WITH_PROVENANCE = "artwork_with_provenance";
+    public static final String SHARE_APPLICATION_WINDOWS_ACTIVITY = "windows_activity";
     public static final String METHOD_APPLICATION_WINDOWS_CONNECTED = "windows.connected";
     public static final String METHOD_APPLICATION_WINDOWS_GENERATION = "windows.generation";
     public static final String METHOD_APPLICATION_WINDOWS_HANDOFF = "windows.handoff";
@@ -701,6 +702,7 @@ public final class StreamingCatalog {
     public static final String SHARE_MANAGERS_MANAGER = "manager";
     public static final String SHARE_MANAGERS_VIEWER = "viewer";
     public static final String SHARE_MANAGERS_OPERATIONS = "operations";
+    public static final String SHARE_MANAGERS_QUEUE = "queue";
     public static final String DOMAIN_NATIVE = "native";
     public static final String SHARE_NATIVE_VIEWER = "viewer";
     public static final String METHOD_NATIVE_REGISTER_MEDIA = "register.media";
@@ -1181,6 +1183,7 @@ public final class StreamingCatalog {
     public static final String METHOD_SANDBOX_SELECT_ACCOUNT = "select_account";
     public static final String METHOD_SANDBOX_NATIVE_ACCOUNT = "native_account";
     public static final String METHOD_SANDBOX_AVAILABLE = "available";
+    public static final String METHOD_SANDBOX_COMBINATIONS_REVIEW = "combinations.review";
     public static final String METHOD_SANDBOX_ACTIVATE = "activate";
     public static final String METHOD_SANDBOX_ACTIVATE_LOCAL = "activate_local";
     public static final String METHOD_SANDBOX_ACTIVATE_NATIVE = "activate_native";
@@ -1224,6 +1227,7 @@ public final class StreamingCatalog {
     public static final String METHOD_SCHEDULING_DEVICE = "device";
     public static final String DOMAIN_SECURITY = "security";
     public static final String METHOD_SECURITY_AVAILABLE = "available";
+    public static final String METHOD_SECURITY_COMBINATIONS_REVIEW = "combinations.review";
     public static final String METHOD_SECURITY_ACTIVATE = "activate";
     public static final String METHOD_SECURITY_ACTIVATE_NATIVE = "activate_native";
     public static final String METHOD_SECURITY_AUDIT = "audit";

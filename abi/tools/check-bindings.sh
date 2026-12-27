@@ -48,7 +48,11 @@ for binding in "$@"; do
                 "${tests[@]}"
             fi
             ;;
-        rust) cargo test --locked --manifest-path bindings/rust/Cargo.toml ;;
+        rust)
+            # Cargo prepends its target/debug to the loader path during test.
+            # Never let a previous SDK build shadow the selected library.
+            cargo test --locked --manifest-path bindings/rust/Cargo.toml --target-dir "$scratch/rust"
+            ;;
         python) (cd bindings/python && python3 -B -m unittest -v test_streaming_sdk) ;;
         go) (cd bindings/go && CGO_ENABLED=1 CGO_LDFLAGS="-L$lib" go test -race -count=1 .) ;;
         csharp) dotnet run --project bindings/csharp/tests/Conformance.csproj ;;

@@ -3,6 +3,7 @@ resources	empty	json	Supply for host review the pinned scope, available resource
 select_account	json	json	Validate an isolated worker account object or null for the platform default and return the selected identity.
 native_account	empty	json	Windows only. Verify and return the currently elevated native worker identity.
 available	json	json	Return policy-approved operation candidates for a privilege request.
+combinations.review	json	json	Review proposed grants and confirmations against the configured combination rules without activating the worker.
 activate	json	json	Issue one isolated activation with owner, scope, revision, request, approved operations and optional confirmed combination IDs.
 activate_local	json	json	Bind owner and scope to an optional isolated grants snapshot. Omitted grants select User revision 1 with no capabilities.
 activate_native	json	json	Host managers only. Bind the reviewed scope, signed Root request, approval and optional combination confirmations.

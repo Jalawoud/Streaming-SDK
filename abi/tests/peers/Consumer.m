@@ -13,8 +13,11 @@ static NSData *readFile(NSString *path) {
 
 static void record(NSString *method, NSData *data) {
     assert(data);
+    flockfile(stdout);
     printf("%s %zu\n", method.UTF8String, (size_t)data.length);
     if (data.length) assert(fwrite(data.bytes, 1, data.length, stdout) == data.length);
+    fflush(stdout);
+    funlockfile(stdout);
 }
 
 @interface Replay : NSObject<STStreamingPeer> {
@@ -54,7 +57,15 @@ int main(int argc, char **argv) {
         }
         const char *control = getenv("STREAMING_TEST_CONTROL_METHOD");
         NSData *ticket = [@"{\"cancellation\":true}" dataUsingEncoding:NSASCIIStringEncoding];
-        for (int i = 2; i < argc; ++i) {
+        const char *interactive = getenv("STREAMING_TEST_INTERACTIVE");
+        for (int i = 2; interactive || i < argc; ++i) {
+            if (interactive) {
+                record(@"@ready", [NSData data]);
+                int index = getchar();
+                if (index == EOF) break;
+                assert(index < argc - 2);
+                i = index + 2;
+            }
             NSString *method = [NSString stringWithUTF8String:argv[i]];
             NSData *input = readFile([NSString stringWithFormat:@"request%d", i - 2]);
             STStreamingEndpoint *target = endpoint;

@@ -12,11 +12,12 @@ poll_exit	json	json	Pass {} for null, Success or Unsuccessful in a completion. O
 cancel_attempt	json	json	Pass {} to cancel this provider attempt on the owner or controller. Returns true on cancellation.
 cancel_session	json	json	Controller only. Pass {} to assert the session cancellation flag on the paired request.
 stop	json	json	Controller only. Pass {} to assert the stopping flag on the paired launch request.
-is_cancelled	json	json	Pass {} to read the combined launch request cancellation state on the owner or controller.
+is_cancelled	json	json	Pass {} to read the combined launch request cancellation state on the owner, controller or Windows activity reader.
 cleanup	json	json	Pass {} to retire a prepared or active attempt. Return null or a cleanup warning with an optional audit ID.
 discover	json	json	Pass {} for a checked library snapshot completion containing coverage and entries.
 artwork	json	json	Pass opaque id and max_bytes for optional provider artwork in a completion.
 artwork_with_provenance	json	json	Pass opaque id and max_bytes for optional provider artwork and its source in a completion.
+@share.windows_activity	empty	empty	Windows only. Export a read-only activity reader for this launch. Open application with {} and no peer.
 windows.connected	json	json	Windows only. Set the host connection boolean and read the current activity generation or null.
 windows.generation	json	json	Windows only. Pass {} to read the activity generation or null while disconnected.
 windows.handoff	json	json	Windows only. Pass {} to lend the verified process and job to the trusted peer once per application. Returns null.

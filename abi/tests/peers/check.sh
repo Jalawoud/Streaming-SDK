@@ -82,10 +82,21 @@ if [[ ${STREAMING_WORKER_SCENARIO:-0} == 1 ]]; then
         python3 -B "$suite/signed_encoder_cases.py" "$abi"
     providers+=(worker-echo worker-encoder worker-application signed-workers/*)
 fi
+portable=$abi/../host/portable
+cc -std=c11 -Wall -Wextra -Werror -pedantic -fPIC -shared -I"$portable/include" \
+    "$portable/tests/session_plugin.c" -o session.so
+providers+=(session.so)
+if [[ -n ${STREAMING_TEST_I915_NODE:-} ]]; then
+    cc -std=c11 -Wall -Wextra -Werror -fPIC -shared "$suite/fixture/processor_gpu.c" \
+        $(pkg-config --cflags --libs libdrm) -o libpeer_gpu.so
+    providers+=(libpeer_gpu.so)
+    if [[ ${STREAMING_WORKER_SCENARIO:-0} == 1 ]]; then providers+=(worker-processor); fi
+fi
 # The headless test host supplies linked C tables rather than an SDK. Keep its
 # sample entry symbols private so they cannot satisfy dynamic plugin lookups.
 printf '{ global: peer_slot; local: *; };\n' > slots.map
 cc -std=c11 -Wall -Wextra -Werror -pedantic -fPIC -shared -DREPLACEMENT \
+    -I"$portable/include" "$portable/tests/session_plugin.c" \
     -I"$abi/../client/include" "$suite/fixture/slots.c" "$abi/src/native/"{graph,renderer}.c \
     -Wl,--version-script=slots.map -o libpeer_fixture.so
 source "$abi/tests/hdr/prepare.sh"

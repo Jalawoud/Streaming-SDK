@@ -87,6 +87,25 @@ fn version(text: &str) -> Result<Version, Error> {
     Ok(v)
 }
 
+// The directory lock covers one transaction. On Unix a concurrent fork can
+// briefly keep the open file description alive, even with close-on-exec.
+// Release the lock before closing our descriptor so the next transaction
+// (such as installation immediately after staging) need not wait for exec.
+struct UpdateLock(File);
+
+impl UpdateLock {
+    fn acquire(file: File) -> Result<Self, Error> {
+        file.try_lock()?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for UpdateLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 impl Package {
     pub fn bundle(config: &Path) -> Result<Self, Error> {
         Self::bundle_named(BUNDLE_ID, config)
@@ -322,7 +341,7 @@ impl Package {
         Ok(Some(release))
     }
 
-    fn lock(&self) -> Result<File, Error> {
+    fn lock(&self) -> Result<UpdateLock, Error> {
         let mut builder = fs::DirBuilder::new();
         builder.recursive(true);
         #[cfg(unix)]
@@ -336,8 +355,7 @@ impl Package {
             .truncate(false)
             .write(true)
             .open(self.directory.join("update.lock"))?;
-        lock.try_lock()?;
-        Ok(lock)
+        UpdateLock::acquire(lock)
     }
 
     /// A crash before the final rename leaves the previous selection intact.
@@ -534,4 +552,29 @@ fn atomic_write(path: &Path, bytes: &[u8], executable: bool) -> io::Result<()> {
     file.sync_all()?;
     drop(file);
     fs::rename(temp, path)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn staging_lock_ends_even_if_a_concurrent_child_inherited_the_descriptor() {
+    let file = crate::settings::tests::TempDb::new();
+    let lock = || {
+        let f = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(file.path())
+            .unwrap();
+        UpdateLock::acquire(f)
+    };
+    let staging = lock().unwrap();
+    // A duplicate refers to the same open file description as after fork.
+    let inherited = staging.0.try_clone().unwrap();
+    assert!(lock().is_err());
+    drop(staging);
+    let install = lock().unwrap();
+    drop(inherited);
+    assert!(lock().is_err());
+    drop(install);
+    assert!(lock().is_ok());
 }

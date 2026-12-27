@@ -11,8 +11,12 @@ int sequence = -1;
 
 void Record(string method, ReadOnlySpan<byte> data)
 {
-    output.Write(Encoding.ASCII.GetBytes($"{method} {data.Length}\n"));
-    output.Write(data);
+    lock (output)
+    {
+        output.Write(Encoding.ASCII.GetBytes($"{method} {data.Length}\n"));
+        output.Write(data);
+        output.Flush();
+    }
 }
 
 byte[] Peer(string method, ReadOnlySpan<byte> data)
@@ -38,8 +42,17 @@ unsafe
 }
 string? control = Environment.GetEnvironmentVariable("STREAMING_TEST_CONTROL_METHOD");
 byte[] ticket = """{"cancellation":true}"""u8.ToArray();
-for (int i = 1; i < args.Length; ++i)
+using var steps = Environment.GetEnvironmentVariable("STREAMING_TEST_INTERACTIVE") != null
+    ? Console.OpenStandardInput() : null;
+for (int i = 1; steps != null || i < args.Length; ++i)
 {
+    if (steps != null)
+    {
+        Record("@ready", ReadOnlySpan<byte>.Empty);
+        int index = steps.ReadByte();
+        if (index < 0) break;
+        i = index + 1;
+    }
     try
     {
         byte[] input = File.ReadAllBytes($"request{i - 1}");

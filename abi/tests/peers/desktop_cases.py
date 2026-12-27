@@ -66,6 +66,60 @@ def _timeline(Scenario):
     s.run(subset=True)
 
 
+def _cadence(Scenario):
+    options = dict(peer_clock=True, peer_retain=True)
+    s = Scenario("desktop")
+    s.error("capture.start", options, diagnostic=b"cadence callbacks require repeat_ns")
+    s.run(subset=True)
+    s = Scenario("desktop", {"repeat_ns": 10})
+    s.error("capture.sample", options, diagnostic=b"worker options on synchronous sample")
+    s.call("capture.start", options, None)
+    raw = _packet(*_picture())
+
+    def sample(now, fresh=False):
+        s.peer("desktop.capture", reply=raw if fresh else b"")
+        s.peer("desktop.capture.clock", reply=pack("<Q", now))
+
+    sample(1000, True)
+    s.peer("desktop.capture.retain", _picture(), b"\1")
+    s.call("capture", result=_metadata())
+    s.call("discard", result=None)
+    sample(1009)
+    s.call("capture", result=None)
+    sample(1010)
+    s.peer("desktop.capture.retain", _picture(8, 1010), b"")
+    s.call("capture", result=_metadata(8, 1010))
+    s.call("take", result=_picture(8, 1010))
+    sample(1020)
+    s.call("capture", result=None)
+    # An invalid grant cannot replace the current picture or enable replay.
+    sample(1030, True)
+    s.peer("desktop.capture.retain", _picture(), b"\2" + _packet(*_picture(seq=9)))
+    s.call("capture", result=_metadata(9, 1011))
+    s.call("discard", result=None)
+    sample(1040)
+    s.call("capture", result=None)
+    # A backwards clock disarms a pending repeat. A fresh sample can recover.
+    sample(1050, True)
+    s.peer("desktop.capture.retain", _picture(), b"\1")
+    s.call("capture", result=_metadata(10, 1012))
+    s.call("discard", result=None)
+    sample(1000)
+    s.call("capture", result=None)
+    sample(1060)
+    s.call("capture", result=None)
+    sample(1070, True)
+    s.peer("desktop.capture.retain", _picture(), b"\2" + raw)
+    s.call("capture", result=_metadata(11, 1013))
+    s.call("discard", result=None)
+    sample(1080)
+    s.peer("desktop.capture.retain", _picture(8, 1080))
+    s.call("capture", result=_metadata(12, 1080))
+    s.call("take", result=_picture(12, 1080))
+    s.call("capture.retire", result=None)
+    s.run(subset=True)
+
+
 def _workers(Scenario):
     s = Scenario("desktop")
     for layer in ("session", "input", "audio", "video", "service"):
@@ -198,5 +252,6 @@ def _encoder(Scenario):
 
 def run(Scenario):
     _timeline(Scenario)
+    _cadence(Scenario)
     _workers(Scenario)
     _encoder(Scenario)

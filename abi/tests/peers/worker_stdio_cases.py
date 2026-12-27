@@ -126,7 +126,7 @@ def _caller(Scenario):
     _exchange(s, incoming, outgoing)
 
 
-def _serve(Scenario, method):
+def _serve(Scenario, method, *, multiple=False):
     s = Scenario("interfaces", {"lifecycle": True})
     layer = method.startswith("layer.")
     raw = method.endswith("_raw")
@@ -136,6 +136,8 @@ def _serve(Scenario, method):
     args = dict(route, input=TEXT if raw else [1, 2])
     descriptor = DESC
     config = DESC
+    if multiple:
+        descriptor = config = dict(DESC, operations=["label", "count"])
     if method == "observer.serve":
         descriptor = dict(id="vibeshine.virtual-screen.capture-observer", major=1, minor=0,
                           client_crate="vibeshine-sdk", operations=["observe"])
@@ -152,6 +154,11 @@ def _serve(Scenario, method):
     elif method == "layer.serve_method":
         s.peer("layer.handle", args, {"return": _done(3)})
         outgoing.append({"Return": _done("3")})
+        if multiple:
+            second = dict(route, operation="count")
+            incoming.append(dict(id=list(range(16, 32)), request=dict(second, payload="4")))
+            s.peer("layer.handle", dict(second, input=4), {"return": _done(5)})
+            outgoing.append({"Return": _done("5")})
     elif layer:
         suffix = "_raw" if raw else ""
         forwarded = "modified:" + TEXT if raw else payload
@@ -181,6 +188,7 @@ def run(Scenario):
         for method in ("provider.serve", "provider.serve_raw", "layer.serve", "layer.serve_raw",
                        "layer.serve_method", "observer.serve"):
             _serve(Scenario, method)
+        _serve(Scenario, "layer.serve_method", multiple=True)
     finally:
         for key in keys:
             os.environ.pop(key, None)

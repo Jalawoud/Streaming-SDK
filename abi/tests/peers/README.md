@@ -31,6 +31,13 @@ names, access decisions and transfer of a negotiated session. The seat
 updater and protected stores deliberately run without operator authority.
 The desktop device registry and VHF service are unavailable on Linux.
 
+For asynchronous services, the [interactive driver](interactive.py) waits
+for the consumer to finish each call. It feeds identifiers and receipts from
+previous replies back to that endpoint. Only an exact, declared pending
+response can trigger a retry. A background callback can arrive on either side
+of the acknowledgement. The driver checks callback order and contents
+before proceeding. The report counts each terminal result once.
+
 The [worker cases](worker_stdio_cases.py) exercise actual framed worker I/O
 with synthetic input. Other scripts cover admission and host policy,
 permission denial, cleanup and recovery, file and database operations,
@@ -44,6 +51,11 @@ It covers renderer geometry, a strided source image, repair decisions,
 a graph canvas, encoder leases and scheduling callbacks. A [private CPU
 fixture](hdr_cases.py) checks both image layouts, completion and retirement.
 The test passes synthetic native handles only to fixture owners.
+
+The [portable playback cases](portable_playback_cases.py) cover a linked
+factory and transferred table. They also submit in-memory and file-backed
+H.264 clips to a software decoder. The filter checks the decoded frames,
+and a peer renderer checks the replacement pixels.
 
 The [native providers](../../src/native/) and the SDK are hashed and checked
 after each consumer. The host C compiler supplies reference layout sizes.
@@ -72,9 +84,22 @@ tests/peers/check.sh
   local peers for TCP, UDP, RTSP and [client tests](linux_client.py).
   Temporary pairing state and mutual TLS exercise a denied PIN attempt and
   recovery, browsing and cancellation. A headless stream uses fixture providers.
+  A [private HTTPS repository](plugin_repository_cases.py) checks signed
+  data-only plugin releases from trust through update and removal.
 * `STREAMING_REPAIR_SCENARIO` builds the native repair module and compares
   plans to the [C reference](../repair/reference.c). It needs CMake, SDL2,
   OpenGL development files and the module's build dependencies.
+
+* To test [DMA-BUF processor transfers](processor_gpu_cases.py), set
+  `STREAMING_TEST_I915_NODE` to the full path of a writable Intel i915
+  render node. This opt-in check needs pkg-config, libdrm development
+  files and Linux support for exporting sync files. Each consumer sends
+  two new 64×64 XRGB buffers to a Python worker through the SDK. The
+  worker checks the two borrowed views and inverts the synthetic bytes
+  on the CPU. The test verifies the returned fence, the entire output,
+  the unchanged input and retirement. No existing image is imported.
+  Combine with `STREAMING_WORKER_SCENARIO=1` for the
+  [isolated worker and signed broker](signed_processor_cases.py).
 
 The harness compares the ordered domain, method or dynamic prefix and
 `ok` or `error` status across consumers. Set `STREAMING_PEER_REPORT_DIR` to

@@ -66,7 +66,7 @@ host/security	vibeshine_sdk_security::chain::deferred::DeferredQueue::new	lifecy
 host/security	vibeshine_sdk_security::chain::deferred::DeferredQueue::push	adapter	security.chain.defer	Generate a fresh receipt and enqueue one authorized operation.
 host/security	vibeshine_sdk_security::chain::deferred::DeferredQueue::take	adapter	security.chain.run_deferred	Consume the receipt before execution and preserve pending work on early requests.
 host/security	vibeshine_sdk_security::client::permits_action	direct	security.client.permits_action	Check the original host-selected route against the returned client action and observer status.
-host/security	vibeshine_sdk_security::combinations::Combination::check	adapter	security.activate	Apply the selected grants and confirmation set to every installed constraint during issue.
-host/security	vibeshine_sdk_security::combinations::Combination::matches	adapter	security.activate	Evaluate both sides of each combination rule during the real issuance check.
+host/security	vibeshine_sdk_security::combinations::Combination::check	direct	security.combinations.review	Preflight proposed grants and confirmations. Activation independently enforces all constraints.
+host/security	vibeshine_sdk_security::combinations::Combination::matches	direct	security.combinations.review	Return the IDs and actions of every matching combination rule in configuration order.
 host/security	vibeshine_sdk_security::combinations::Combination::validate	adapter	security.@open	Reject invalid restrictions before registering the policy.
 host/security	vibeshine_sdk_security::session::Scope::narrow	direct	security.session.narrow	Intersect the slot mask with the host-bound session and identity scope.

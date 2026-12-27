@@ -73,7 +73,7 @@ Operations are synchronous.
 | `try_accept.N` | Empty | Polling TCP or RTSP listener returns a handle result or `{"status":"idle"}` |
 | `send.N` | Raw bytes | JSON byte count. Handle partial TCP writes |
 | `flush.N` | Empty | Flush host TCP or a worker sender, returning null. Worker sends already wait for a host acknowledgement |
-| `recv.N`, `try_recv.N` | JSON integer from 1 to 65535 | Raw bytes. Zero length means TCP EOF or one empty UDP datagram. Only workers support `try_recv` |
+| `recv.N`, `try_recv.N` | JSON integer from 1 to 65535, or 0 for workers | Raw bytes. With a positive limit, zero length means TCP EOF or one empty UDP datagram. Only workers support `try_recv` |
 | `serve_next.N` | Empty | One RTSP exchange, described below |
 | `close.N` | Empty | Releases one handle, returns null |
 | `audit` | Empty | Recent authority records (default capacity 256) with audit_id, plugin, reason and purpose |
@@ -81,6 +81,11 @@ Operations are synchronous.
 | `rtsp.is_token` | JSON string | Boolean |
 | `rtsp.response` | Structured reply | Validated headers and byte array body |
 | `worker.serve` | Empty | Serve a private worker channel until EOF, returning null |
+
+A zero-capacity worker TCP read returns empty bytes without reading the
+connection. It gives no EOF information. A zero-capacity worker UDP read
+consumes one datagram. An empty datagram succeeds and a larger one is
+discarded with `InvalidData`. An idle `try_recv` still reports `WouldBlock`.
 
 A handle result contains `status` equal to `ok`, an integer `id`, and
 `local` and `peer` socket addresses (null if unavailable). Only literal

@@ -89,6 +89,10 @@ fn layer_forwards_exact_bytes_and_relays_once() {
     let peer = Peer::new(|method, arg| {
         let v: Value = parse(arg)?;
         assert_eq!(v["caller"], "app");
+        assert_eq!(
+            crate::resources::service("worker.cancelled", b"")?,
+            b"false"
+        );
         match method {
             "layer.before" => json("original"),
             "layer.after" => {
@@ -100,7 +104,7 @@ fn layer_forwards_exact_bytes_and_relays_once() {
     });
     let mut decision = Decision::default();
     let out = layer(
-        &logger(),
+        &ProviderScope::new(logger()).context(),
         &peer,
         (&["read".into()], false),
         request,

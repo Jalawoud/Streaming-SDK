@@ -19,6 +19,22 @@ CHECK = {"scope": SEAT["scope"], "operation": READ}
 
 
 def _access(Scenario):
+    rule = {"id": "both", "action": "confirm", "left": [READ], "right": [WRITE]}
+    policy = {**POLICY, "combinations": [rule]}
+    pair = {"grants": [READ, WRITE]}
+    match = {"matches": [{"id": "both", "action": "confirm"}]}
+    for domain, config in (("security", policy), ("sandbox", {"policy": policy})):
+        s = Scenario(domain, config)
+        s.call("combinations.review", {"grants": [READ]}, {"matches": [], "satisfied": True})
+        s.call("combinations.review", pair, {**match, "satisfied": False})
+        s.call("combinations.review", {**pair, "confirmed": ["both"]}, {**match, "satisfied": True})
+        s.error("status", diagnostic=b"activation required")
+        # Rule review cannot confer admin access on a User request.
+        s.error("activate", {**REVIEW, "approved": [READ, WRITE], "confirmed": ["both"]},
+                code=2, diagnostic=b"plugin interface: Denied")
+        s.call("activate", REVIEW, True)
+        s.run(subset=True)
+
     s = Scenario("security", POLICY)
     s.call("available", REVIEW["request"], [READ])
     # Even well-formed native metadata cannot supply an unregistered operation.
@@ -115,18 +131,77 @@ def _delegation(Scenario):
     s.call("chain.enter", enter, 1)
     s.call("chain.delegated", WRITE, False)
     job = {**effect, "payload": {"page": 42}, "timeout_ms": 60000}
-    s.peer("security.defer_approve", {**job, "entry": READ, "origin": SEAT["owner"],
-                                     "origin_revision": 3, "origin_scope": "seat-a",
-                                     "receiver": receiver["owner"], "revision": 3}, True)
+    approved = dict(job, entry=READ, origin=SEAT["owner"], origin_revision=3, origin_scope="seat-a",
+                    receiver=receiver["owner"], revision=3)
+    s.peer("security.defer_approve", approved, True)
+
     def receipt(data):
         key = json.loads(data)
         return len(key) == 16 and all(type(n) is int and 0 <= n < 256 for n in key)
+
     s.call("chain.defer", job, receipt)
     s.call("chain.revoke", result=True)
     s.call("chain.check", check, "revoked")
     s.call("chain.cancel", result=0)
-    # The static transcript cannot replay the random receipt. Reject a foreign one.
+    # A foreign receipt is rejected before dispatch.
     s.error("chain.run_deferred", [0] * 16, code=2, diagnostic=b"plugin interface: Denied")
+
+    # Complete a separate call, then pass its opaque receipt back on the
+    # issuing connection. Verify that neither receipt can run twice.
+    def latest(replies):
+        return replies["chain.defer"]
+
+    s.error("chain.run_deferred", latest, code=2, diagnostic=b"plugin interface: Denied")
+    s.call("chain.enter", enter, 1)
+    s.peer("security.defer_approve", approved, True)
+    s.call("chain.defer", job, receipt)
+    s.error("chain.run_deferred", latest, code=2, diagnostic=b"call in progress")
+    s.call("chain.complete", result=0)
+    s.peer("security.defer_recheck", approved, True)
+    s.peer("security.defer_dispatch", approved, b"payload\0\xff")
+    s.call("chain.run_deferred", latest, b"payload\0\xff")
+    s.error("chain.run_deferred", latest, code=2, diagnostic=b"plugin interface: Denied")
+    s.run(subset=True)
+
+
+def _native_metadata(Scenario):
+    # These private, in-memory reviews select no operations. No worker image,
+    # native startup consent, account or process is requested.
+    owner = "publisher:" + "1" * 64 + ":fixture"
+    approval = dict(level="root", owner=owner, revision=3, artifact="2" * 64, operations=[])
+    review = dict(request=dict(level="root"), approval=approval)
+    s = Scenario("security")
+    s.call("activate_native", dict(review, scope="preview"), True)
+    s.call("status", result=dict(owner=owner, level="root", scope="preview", revision=3,
+                                 operations=[], active=True, granted=0, denied=0))
+    s.call("revoke", result=True)
+    s.run(subset=True)
+
+    # Pin the exact role returned by resources. Malformed package material
+    # cannot be verified by a launcher and this script never starts one.
+    policy = dict(sandbox=dict(services=True, scoped=DOC))
+    s = Scenario("sandbox", dict(policy=policy, native=dict(publisher_pem="fixture", signature=[0] * 64)))
+    scope = None
+
+    def pinned(data):
+        nonlocal scope
+        resources = json.loads(data)
+        scope = resources["scope"]
+        settings = json.loads(scope)["sandbox"]
+        return (settings["scoped"] == DOC and settings["native"] is True
+                and resources["paths"] is None and resources["operations"] == [])
+
+    s.call("resources", result=pinned)
+    s.error("activate_native", dict(review, scope="other"),
+            diagnostic=b"native approval does not cover this role")
+
+    def selected(replies):
+        return dict(review, scope=json.loads(replies["resources"])["scope"])
+
+    s.call("activate_native", selected, True)
+    s.call("status", result=lambda data: json.loads(data) == dict(
+        owner=owner, level="root", scope=scope, revision=3, snapshot=approval, active=True, confirmed=False))
+    s.call("revoke", result=True)
     s.run(subset=True)
 
 
@@ -208,6 +283,7 @@ def _worker_policy(Scenario):
 def run(Scenario):
     _access(Scenario)
     _sessions(Scenario)
+    _native_metadata(Scenario)
     _delegation(Scenario)
     _sandbox(Scenario)
     _worker_policy(Scenario)

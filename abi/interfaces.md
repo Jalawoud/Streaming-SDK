@@ -99,11 +99,13 @@ The host owns the process, pipe lifetime, timeout and approval policy.
   without a scoped ID. The router invokes `provider.call` and returns the same
   reported shape as `worker.exchange`.
 
-## Single-operation layer
+## Typed layer
 
-Call `layer.serve_method` with a descriptor containing exactly one operation.
-The `layer.handle` callback receives the same fields as `layer.before`. During
-that callback, use the scoped C service `original` with empty input or
+Call `layer.serve_method` with a descriptor naming one or more operations.
+The `layer.handle` callback receives the same fields as `layer.before`.
+Use its `operation` field to select the handler. The SDK rejects unlisted
+operations before invoking the callback. Each invocation has an independent
+continuation. During the callback, use the scoped C service `original` with empty input or
 `forward` with replacement JSON. The single-use service returns an SDK result
 containing a decoded JSON value. Return `"relay"` to preserve the exact
 downstream wire payload and decision, or `{"return":completion}` to supply
@@ -168,7 +170,8 @@ have the SDK's 64 KiB UTF-8 limit.
   error (e.g. Busy), without an outer result or worker-error conversion.
   Descriptor, operation, size and authorization checks still run first.
 
-Within `provider.call` and `provider.call_raw` use the same scoped
+Within `provider.call`, `provider.call_raw`, `observer.observe`, `layer.handle`,
+and the layer before and after callbacks (including raw), use the same scoped
 `worker.cancelled`, `worker.log`, `worker.reserve`, `worker.defer_cleanup`,
 `worker.spawn_helper` and `worker.send.<name>` services as a
 [state worker](state.md). Helper lookup is local to the active callback.

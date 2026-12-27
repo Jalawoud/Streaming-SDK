@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <mutex>
 #include <string>
 #include <string_view>
 
@@ -18,7 +19,9 @@ static std::string read_file(const std::string &name) {
 }
 
 static void record(std::string_view method, std::string_view data) {
-    std::cout << method << ' ' << data.size() << '\n' << data;
+    static std::mutex writer;
+    std::lock_guard<std::mutex> lock(writer);
+    std::cout << method << ' ' << data.size() << '\n' << data << std::flush;
 }
 
 int main(int argc, char **argv) {
@@ -40,7 +43,15 @@ int main(int argc, char **argv) {
     }
     const auto *control = std::getenv("STREAMING_TEST_CONTROL_METHOD");
     std::string ticket = R"({"cancellation":true})";
-    for (int i = 2; i < argc; ++i) {
+    const auto *interactive = std::getenv("STREAMING_TEST_INTERACTIVE");
+    for (int i = 2; interactive || i < argc; ++i) {
+        if (interactive) {
+            record("@ready", {});
+            int index = std::cin.get();
+            if (index == std::char_traits<char>::eof()) break;
+            assert(index < argc - 2);
+            i = index + 2;
+        }
         try {
             const auto *wait = std::getenv("STREAMING_TEST_WAIT_METHOD");
             auto input = read_file("request" + std::to_string(i - 2));

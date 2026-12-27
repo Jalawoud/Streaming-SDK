@@ -3,7 +3,7 @@
 use super::*;
 mod owner;
 use host::{
-    application::windows::{Activity, JobLimiter},
+    application::windows::{Activity, ActivityReader, JobLimiter},
     frame_limiter::FrameRate,
 };
 use std::{
@@ -68,7 +68,41 @@ fn limit(peer: Peer) -> JobLimiter {
     })
 }
 
+// Observe one launch from other threads without keeping a job, controller,
+// peer, or provider scope alive. Dropping the attempt cancels its request.
+#[derive(Clone)]
+pub(super) struct Observer {
+    activity: ActivityReader,
+    request: LaunchRequest,
+}
+
+impl Endpoint for Observer {
+    fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
+        match method {
+            "windows.generation" => {
+                parse::<Empty>(input)?;
+                // The owner may already be starting a different application.
+                // Check this attempt after reading the shared generation.
+                let generation = self.activity.generation();
+                json(generation.filter(|_| !self.request.is_cancelled()))
+            }
+            "is_cancelled" => {
+                parse::<Empty>(input)?;
+                json(self.request.is_cancelled())
+            }
+            _ => Err(Error::unsupported()),
+        }
+    }
+}
+
 impl Desktop {
+    pub(super) fn observer(&self, request: &LaunchRequest) -> Shared {
+        Shared::new(Observer {
+            activity: self.activity.reader(),
+            request: request.clone(),
+        })
+    }
+
     pub(super) fn launch(
         &mut self,
         attempt: &control::Attempt,

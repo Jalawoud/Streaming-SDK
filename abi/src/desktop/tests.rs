@@ -638,3 +638,92 @@ fn shared_slot_and_worker_preserve_identity_and_isolate_late_replies() -> Result
     }
     Ok(())
 }
+
+#[test]
+fn peer_cadence_releases_a_separate_native_grant_after_the_last_repeat() -> Result<()> {
+    use std::sync::atomic::AtomicUsize;
+
+    let live = Arc::new(());
+    let saved = Arc::new(());
+    let live_address = NonZeroUsize::new(17).unwrap();
+    let saved_address = NonZeroUsize::new(23).unwrap();
+    let samples = AtomicUsize::new(0);
+    let retains = AtomicUsize::new(0);
+    let mut desktop = open(
+        br#"{"repeat_ns":20}"#,
+        Some(Peer::new(move |method, _| match method {
+            "desktop.capture" => Ok(if samples.fetch_add(1, Ordering::Relaxed) == 0 {
+                NATIVE.to_vec()
+            } else {
+                Vec::new()
+            }),
+            "desktop.capture.clock" => {
+                let now = samples.load(Ordering::Relaxed) as u64 * 20 + 100;
+                Ok(now.to_le_bytes().to_vec())
+            }
+            "desktop.capture.retain" => {
+                let texture = view("texture", "d3d11.texture")?.0;
+                if retains.fetch_add(1, Ordering::Relaxed) == 0 {
+                    assert_eq!(texture, live_address);
+                    let mut copy = vec![2];
+                    copy.extend(
+                        std::str::from_utf8(NATIVE)
+                            .unwrap()
+                            .replace("pixel", "saved")
+                            .as_bytes(),
+                    );
+                    Ok(copy)
+                } else {
+                    assert_eq!(texture, saved_address);
+                    Ok(Vec::new())
+                }
+            }
+            "desktop.inspect" => json(view("texture", "d3d11.texture")?.0.get()),
+            _ => Err(Error::unsupported()),
+        })),
+    )?;
+    let d = desktop.as_mut();
+    let grant = br#"{"peer_clock":true,"peer_retain":true,"resources":{"pixel":"d3d11.texture","saved":"d3d11.texture","sync":"d3d11.fence"}}"#;
+    with_test_resource(
+        "pixel",
+        "d3d11.texture",
+        live_address,
+        0,
+        live.clone(),
+        || {
+            with_test_resource(
+                "saved",
+                "d3d11.texture",
+                saved_address,
+                0,
+                saved.clone(),
+                || {
+                    with_test_resource(
+                        "sync",
+                        "d3d11.fence",
+                        NonZeroUsize::new(29).unwrap(),
+                        0,
+                        (),
+                        || {
+                            call(d, "capture.start", grant);
+                        },
+                    )
+                },
+            )
+        },
+    );
+    assert_eq!(call(d, "capture", b"")["timestamp_ns"], 125);
+    assert_eq!(call(d, "inspect", b""), 17);
+    call(d, "discard", b"");
+    let second = call(d, "capture", b"");
+    assert_eq!(second["sequence"], 8);
+    assert_eq!(second["timestamp_ns"], 140);
+    assert_eq!(call(d, "inspect", b""), 23);
+    assert!(view("texture", "d3d11.texture").is_err());
+    call(d, "discard", b"");
+    assert!(call(d, "capture", b"").is_null());
+    call(d, "capture.retire", b"");
+    assert_eq!(Arc::strong_count(&live), 1);
+    assert_eq!(Arc::strong_count(&saved), 1);
+    Ok(())
+}

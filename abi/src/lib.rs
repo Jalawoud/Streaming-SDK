@@ -19,6 +19,21 @@ use std::{
     ptr,
 };
 
+/// Publish an existing operator-owned update queue from an embedded Rust host.
+/// This is the same opaque capability as `managers` service `queue`. It keeps
+/// the original permission database, policy scope and transport alive. No
+/// database path, Rust object layout or second authority crosses the C ABI.
+///
+/// Transfer the unique result to a binding or release it exactly once with
+/// [streaming_release_shared_v1] from this same runtime.
+#[cfg(feature = "host-managers")]
+#[must_use = "transfer the owned C capability to a binding or release it"]
+pub fn export_update_queue(
+    queue: streaming_host_plugins::queue::PackageUpdates,
+) -> std::ptr::NonNull<Shared> {
+    Box::into_non_null(Box::new(Shared::new(queue)))
+}
+
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Bytes {

@@ -1,5 +1,6 @@
 @open	json	empty	Trusted host rules, combination policy and optional sandbox resource selectors.
 available	json	json	List the intersection of a privilege request and registered host operations.
+combinations.review	json	json	Show matching combination rules and whether the proposed grants and confirmations satisfy them without issuing an activation.
 activate	json	json	Issue a single reviewed deployment from owner, scope, revision, request, approved operations and optional confirmations.
 activate_native	json	json	Review an independently verified NativeApproval with scope, request and optional confirmations.
 audit	empty	json	Drain recent decisions and dropped count.

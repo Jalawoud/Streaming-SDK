@@ -49,6 +49,7 @@ public static class StreamingCatalog
     public const string METHOD_APPLICATION_DISCOVER = "discover";
     public const string METHOD_APPLICATION_ARTWORK = "artwork";
     public const string METHOD_APPLICATION_ARTWORK_WITH_PROVENANCE = "artwork_with_provenance";
+    public const string SHARE_APPLICATION_WINDOWS_ACTIVITY = "windows_activity";
     public const string METHOD_APPLICATION_WINDOWS_CONNECTED = "windows.connected";
     public const string METHOD_APPLICATION_WINDOWS_GENERATION = "windows.generation";
     public const string METHOD_APPLICATION_WINDOWS_HANDOFF = "windows.handoff";
@@ -701,6 +702,7 @@ public static class StreamingCatalog
     public const string SHARE_MANAGERS_MANAGER = "manager";
     public const string SHARE_MANAGERS_VIEWER = "viewer";
     public const string SHARE_MANAGERS_OPERATIONS = "operations";
+    public const string SHARE_MANAGERS_QUEUE = "queue";
     public const string DOMAIN_NATIVE = "native";
     public const string SHARE_NATIVE_VIEWER = "viewer";
     public const string METHOD_NATIVE_REGISTER_MEDIA = "register.media";
@@ -1181,6 +1183,7 @@ public static class StreamingCatalog
     public const string METHOD_SANDBOX_SELECT_ACCOUNT = "select_account";
     public const string METHOD_SANDBOX_NATIVE_ACCOUNT = "native_account";
     public const string METHOD_SANDBOX_AVAILABLE = "available";
+    public const string METHOD_SANDBOX_COMBINATIONS_REVIEW = "combinations.review";
     public const string METHOD_SANDBOX_ACTIVATE = "activate";
     public const string METHOD_SANDBOX_ACTIVATE_LOCAL = "activate_local";
     public const string METHOD_SANDBOX_ACTIVATE_NATIVE = "activate_native";
@@ -1224,6 +1227,7 @@ public static class StreamingCatalog
     public const string METHOD_SCHEDULING_DEVICE = "device";
     public const string DOMAIN_SECURITY = "security";
     public const string METHOD_SECURITY_AVAILABLE = "available";
+    public const string METHOD_SECURITY_COMBINATIONS_REVIEW = "combinations.review";
     public const string METHOD_SECURITY_ACTIVATE = "activate";
     public const string METHOD_SECURITY_ACTIVATE_NATIVE = "activate_native";
     public const string METHOD_SECURITY_AUDIT = "audit";

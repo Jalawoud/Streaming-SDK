@@ -33,6 +33,8 @@ enum Config {
     #[cfg(feature = "host-managers")]
     Operations,
     #[cfg(feature = "host-managers")]
+    Queue {},
+    #[cfg(feature = "host-managers")]
     Host {
         database: Option<PathBuf>,
         inventory: Option<update::Source>,
@@ -51,7 +53,14 @@ enum Config {
 }
 
 pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
-    match parse(config)? {
+    let config = parse(config)?;
+    #[cfg(feature = "host-managers")]
+    if !matches!(config, Config::Queue {}) && shared::<PackageUpdates>().is_some() {
+        return Err(Error::invalid("expected a queue endpoint"));
+    }
+    match config {
+        #[cfg(feature = "host-managers")]
+        Config::Queue {} => administration::open_queue(),
         #[cfg(feature = "host-managers")]
         Config::Operations => operations::Operations::import(peer),
         #[cfg(feature = "host-managers")]

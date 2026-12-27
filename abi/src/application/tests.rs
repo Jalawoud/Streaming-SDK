@@ -290,6 +290,66 @@ fn a_degraded_status_cannot_confirm_an_application_exit() {
 
 #[cfg(windows)]
 #[test]
+fn activity_readers_are_independent_and_scoped_to_a_single_launch() {
+    let peer = Peer::new(|op, _| match op {
+        "application.launch" => ok(()),
+        "application.cancel_attempt" | "application.cleanup" => json(()),
+        _ => panic!("unexpected callback {op}"),
+    });
+    let mut owner = open(b"{}", Some(peer.clone())).unwrap();
+    let reader = |grant| with_shared(&[grant], || open(b"{}", None)).unwrap();
+    assert!(owner.share("windows_activity").is_err());
+    owner.call("launch", br#"{"app_id":7}"#).unwrap();
+    let grants = [owner.share("windows_activity").unwrap()];
+    assert!(with_shared(&grants, || open(b"{}", Some(peer))).is_err());
+    assert!(with_shared(&grants, || open(br#"{"diagnostics":true}"#, None)).is_err());
+    let mut first = reader(grants[0].clone());
+    assert_eq!(first.call("windows.generation", b"{}").unwrap(), b"null");
+    assert_eq!(first.call("is_cancelled", b"{}").unwrap(), b"false");
+    for operation in [
+        "windows.connected",
+        "windows.limit",
+        "cancel_attempt",
+        "stop",
+        "cleanup",
+    ] {
+        assert_eq!(first.call(operation, b"{}").unwrap_err().code, 3);
+    }
+    assert!(first.share("windows_activity").is_err());
+    owner.call("windows.connected", b"true").unwrap();
+    let second = owner.share("windows_activity").unwrap();
+    std::thread::spawn(move || {
+        let mut observer = reader(second);
+        assert_eq!(observer.call("windows.generation", b"{}").unwrap(), b"1");
+    })
+    .join()
+    .unwrap();
+    owner.call("windows.connected", b"false").unwrap();
+    owner.call("windows.connected", b"true").unwrap();
+    assert_eq!(first.call("windows.generation", b"{}").unwrap(), b"3");
+
+    owner.call("cleanup", b"{}").unwrap();
+    owner.call("launch", br#"{"app_id":8}"#).unwrap();
+    owner.call("windows.connected", b"true").unwrap();
+    let mut current = reader(owner.share("windows_activity").unwrap());
+    assert_eq!(first.call("windows.generation", b"{}").unwrap(), b"null");
+    assert_eq!(first.call("is_cancelled", b"{}").unwrap(), b"true");
+    assert_eq!(
+        reader(grants[0].clone())
+            .call("windows.generation", b"{}")
+            .unwrap(),
+        b"null"
+    );
+    assert_ne!(current.call("windows.generation", b"{}").unwrap(), b"null");
+    owner.call("cancel_attempt", b"{}").unwrap();
+    assert!(owner.share("windows_activity").is_err());
+    assert_eq!(current.call("windows.generation", b"{}").unwrap(), b"null");
+    drop(owner);
+    assert_eq!(current.call("is_cancelled", b"{}").unwrap(), b"true");
+}
+
+#[cfg(windows)]
+#[test]
 fn connected_generation_advances_and_handles_require_host_registration() {
     let mut owner = open(
         b"{}",

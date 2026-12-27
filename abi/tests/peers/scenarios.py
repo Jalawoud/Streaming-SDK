@@ -51,6 +51,8 @@ class Scenario:
         self.domain = domain
         self.peer_enabled = peer
         self.calls = []
+        self.inputs = {}
+        self.retries = {}
         self.failures = set()
         self.call_events = {}
         self.responses = []
@@ -61,20 +63,28 @@ class Scenario:
         self.expected.append((method, data))
         self.responses.append(encode(reply))
 
-    def call(self, method, data=b"", result=b""):
-        Path(f"request{len(self.calls)}").write_bytes(encode(data))
+    def call(self, method, data=b"", result=b"", *, retry=None):
+        """Callable data computes a request from prior successful replies by name."""
+        if callable(data):
+            self.inputs[len(self.calls)] = data
+        else:
+            Path(f"request{len(self.calls)}").write_bytes(encode(data))
+        if retry is not None:
+            self.retries[len(self.calls)] = retry
         self.call_events[len(self.expected) + 1] = len(self.calls)
         self.calls.append(method)
         self.expected.append((method, result))
 
-    def error(self, method, data=b"", code=1, diagnostic=lambda message: len(message) > 0):
+    def error(self, method, data=b"", code=1, diagnostic=lambda message: len(message) > 0,
+              *, retry=None):
         """Expect a failed call, including its diagnostic and exact C status."""
         self.failures.add(len(self.calls))
-        self.call(method, data, diagnostic)
+        self.call(method, data, diagnostic, retry=retry)
         self.expected.append(("!error", str(code).encode()))
 
     def run(self, prefix=None, *, omitted=(), subset=False, stdin=b"", stdout=None,
-            stderr=None, wait_for_data=False, pass_fds=(), control=None, resources=False):
+            stderr=None, wait_for_data=False, pass_fds=(), control=None, resources=False,
+            unordered=False):
         contract = (CONTRACTS / f"{self.domain}.tsv").read_text(encoding="utf-8")
         formats = {name: (request, reply) for name, request, reply, _ in
                    (row.split("\t", 3) for row in contract.splitlines())}
@@ -107,7 +117,7 @@ class Scenario:
         env = os.environ.copy()
         env.pop("STREAMING_TEST_RESOURCES", None)
         if resources:
-            env["STREAMING_TEST_RESOURCES"] = self.domain
+            env["STREAMING_TEST_RESOURCES"] = self.domain if resources is True else resources
         env.pop("STREAMING_TEST_NO_PEER", None)
         env.pop("STREAMING_TEST_WAIT_METHOD", None)
         env.pop("STREAMING_TEST_CONTROL_METHOD", None)
@@ -126,8 +136,15 @@ class Scenario:
             if self.responses:
                 raise AssertionError("scripted callback without a peer")
             env["STREAMING_TEST_NO_PEER"] = "1"
-        result = subprocess.run(command, input=stdin, stdout=subprocess.PIPE, stderr=stderr,
-                                timeout=30, env=env, pass_fds=pass_fds)
+        env.pop("STREAMING_TEST_INTERACTIVE", None)
+        if unordered or self.inputs or self.retries:
+            import interactive
+            assert stdin == b"" and stdout is None
+            result = interactive.run(self, command, env, stderr, pass_fds, encode, unordered)
+        else:
+            source = {"input": stdin} if isinstance(stdin, bytes) else {"stdin": stdin}
+            result = subprocess.run(command, **source, stdout=subprocess.PIPE, stderr=stderr,
+                                    timeout=30, env=env, pass_fds=pass_fds)
         trace = io.BytesIO(result.stdout if stdout is None else stdout(result.stdout))
         for number, (name, expected) in enumerate(self.expected, start=1):
             line = trace.readline().split()
@@ -476,17 +493,26 @@ if __name__ == "__main__":
     # Keep the suite explicit. A removed fixture must fail conformance.
     for name in (
         "admission", "application", "broker", "client", "client_share", "common", "control", "desktop",
-        "device", "diagnostic", "display", "encoder", "extension", "hdr", "host_share", "interface",
-        "isolated_media", "isolated_worker", "keymap", "manager", "package", "platform",
-        "processor", "publication", "repository",
-        "security", "session", "signed_encoder", "signed_player", "state", "update", "worker_stdio",
+        "desktop_worker", "device", "diagnostic", "display", "encoder", "extension", "hdr",
+        "host_share", "interface", "isolated_media", "isolated_worker", "keymap", "manager",
+        "manager_updates", "package", "platform", "portable_playback", "processor", "publication",
+        "repository", "security", "session", "session_worker", "signed_encoder", "signed_player",
+        "state", "update", "worker_stdio",
     ):
         importlib.import_module(f"{name}_cases").run(Scenario)
     if os.environ.get("STREAMING_LOOPBACK_SCENARIO") == "1":
         import linux_client
         import linux_network
+        import plugin_repository_cases
         linux_network.run(Scenario)
         linux_client.run(Scenario)
+        plugin_repository_cases.run(Scenario)
+    if os.environ.get("STREAMING_TEST_I915_NODE"):
+        import processor_gpu_cases
+        processor_gpu_cases.run(Scenario)
+        if os.environ.get("STREAMING_WORKER_SCENARIO") == "1":
+            import signed_processor_cases
+            signed_processor_cases.run(Scenario)
     for scenario in (native_factories, native_frames, native_layers, native_outputs, native_pacing,
                      native_pads, native_resources, native_stream):
         scenario(Scenario)

@@ -81,6 +81,10 @@ def run(Scenario):
         s.error("source.confirm", [OFFICIAL, "0" * 64], 2, problem("key_changed"))
         s.call("source.confirm", [OFFICIAL, fingerprint], source)
         s.call("source.refresh", source, source)
+        # A valid receipt from a different address is outside this trust lineage.
+        alias = dict(source, address="https://example.invalid/fixture/")
+        s.call("source.admits", [source, source], True)
+        s.call("source.admits", [source, alias], False)
         # Removing entries from the receipt must invalidate it even with the original signature.
         incomplete = dict(source, catalog=dict(source["catalog"], plugins=[]))
         s.error("source.admits", [source, incomplete], 2, problem("bad_catalog"))

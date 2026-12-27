@@ -143,6 +143,20 @@ pub(crate) fn run_named(
     run_with_views(peer, method, input, context, &[])
 }
 
+/// Compose worker services with a synchronous continuation on the same
+/// provider. Each callback receives its own bounded helper namespace.
+pub(crate) fn services<'a>(
+    peer: &'a Peer,
+    context: &'a ProviderContext,
+) -> impl FnMut(&str, &[u8]) -> Result<Vec<u8>> + 'a {
+    let mut scope = Services {
+        context,
+        peer,
+        helpers: BTreeMap::new(),
+    };
+    move |service, data| scope.serve(service, data)
+}
+
 pub(crate) fn run_with_views(
     peer: &Peer,
     method: &str,
@@ -150,11 +164,7 @@ pub(crate) fn run_with_views(
     context: &ProviderContext,
     views: &[View<'_>],
 ) -> Result<Vec<u8>> {
-    let mut scope = Services {
-        context,
-        peer,
-        helpers: BTreeMap::new(),
-    };
+    let mut serve = services(peer, context);
     peer.invoke_with(method, input, views, |service, data| {
         let service = match service {
             "cancelled" if method == "worker.initialize" => "worker.cancelled",
@@ -163,6 +173,6 @@ pub(crate) fn run_with_views(
             }
             _ => service,
         };
-        scope.serve(service, data)
+        serve(service, data)
     })
 }

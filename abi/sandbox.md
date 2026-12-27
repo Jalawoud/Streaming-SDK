@@ -16,7 +16,8 @@ worker, network request or web console. A worker sees only its selected channels
    string in the approval. It includes the selection of private service,
    state and settings channels. Otherwise choose a nonempty deployment scope.
    The host registers allowed operations in `policy.rules` and can inspect the
-   requested intersection with `available`.
+   requested intersection with `available`. Call [`combinations.review`](security.md#review-and-activate)
+   to preview the applicable restrictions before asking for approval.
 3. Call `activate` with the same owner, scope, revision, request, approved
    operations and optional confirmed combination IDs used by `security`.
    For local supervision use `activate_local` with owner, scope and an optional

@@ -167,6 +167,12 @@ cargo test --locked
 cargo test --locked --no-default-features
 ```
 
+When testing a release library, give the Rust binding its own build directory
+with `cargo test --target-dir ./target`. Cargo prepends its debug output to
+the loader path. A shared target directory can select an older debug SDK.
+The full [conformance suite](../../README.md#run-conformance-checks-on-linux)
+isolates the binding tests automatically.
+
 On Windows MSVC, set `STREAMING_ABI_LIB_DIR` to the directory containing
 Cargo's `streaming_abi.dll.lib`. The binding prefers this DLL import library
 when Cargo's static archive `streaming_abi.lib` is alongside it. An SDK

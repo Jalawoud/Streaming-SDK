@@ -1,5 +1,8 @@
 """Host display grants, provider callbacks and synthetic CPU capture."""
 import json
+from pathlib import Path
+import subprocess
+import sys
 
 
 def run(Scenario):
@@ -68,6 +71,21 @@ def _display(Scenario):
     s.call("retire")
     s.error("status", diagnostic=b"prepare a display first")
     s.run(subset=True)
+
+    # Read the generation of this test's own child. The connector stays
+    # unmanaged and no window watcher, output or capture device is opened.
+    with subprocess.Popen([sys.executable, "-B", "-c", "import sys; sys.stdin.read()"],
+                          stdin=subprocess.PIPE, start_new_session=True) as child:
+        fields = Path(f"/proc/{child.pid}/stat").read_text().rsplit(")", 1)[1].split()
+        assert int(fields[2]) == child.pid
+        s = Scenario("display", dict(source=snapshot))
+        grant("prepare_hdr", dict(existing, hdr=True), allowed=True)
+        s.call("prepare_hdr", dict(existing, hdr=True), status)
+        grant("placement.group_identity", child.pid, allowed=True)
+        s.call("placement.group_identity", child.pid, [child.pid, int(fields[19])])
+        s.call("retire")
+        s.run(subset=True)
+    assert child.returncode == 0
 
     # Cancel at the synchronous preflight gate, before the SDK starts a worker.
     s = Scenario("display", dict(source=snapshot, watch_cancel=True))

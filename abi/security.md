@@ -10,7 +10,19 @@ The default configuration grants nothing. Example configuration for a read opera
 {"rules":[{"access":"ordinary","operation":{"interface":"example.document","major":1,"operation":"read"}}]}
 ```
 
-Each rule requires an operation triple and one of `ordinary`, `admin`, `root_only` or `user_only`. Optional `combinations` contains SDK Combination records with id, action (`deny` or `confirm`), left and right operation arrays. Pass `available` a Request with level (`user` by default), required and optional operation arrays. The result is the reviewable intersection. Call `activate` once with independently approved operations.
+Each rule requires an operation triple and one of `ordinary`, `admin`, `root_only` or `user_only`. Optional `combinations` contains SDK Combination records with id, action (`deny` or `confirm`), left and right operation arrays. Pass `available` a Request with level (`user` by default), required and optional operation arrays. The result is the reviewable intersection.
+
+To preview combination rules, call `combinations.review` with a `grants`
+array of proposed operations and an optional `confirmed` array of rule IDs.
+The reply lists `matches` in configuration order, each with `id` and `action`.
+A rule matches when at least one operation on each side is selected.
+`satisfied` is true only when no deny rule matches and each matching confirm
+rule is confirmed exactly once with no other confirmations. This preview
+checks combination rules alone. It grants no authority and stores no
+confirmations. Obtain actual confirmations from the operator.
+
+Call `activate` once with independently approved operations. Activation
+checks the request, access levels and combination rules again.
 
 ```json
 {

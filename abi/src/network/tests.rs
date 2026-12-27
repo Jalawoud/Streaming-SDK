@@ -141,6 +141,8 @@ fn approved_udp_preserves_empty_datagrams_and_handles() {
     let (n, peer) = receiver.recv_from(&mut [0; 1]).unwrap();
     assert_eq!(n, 0);
     receiver.send_to(&[0, 255], peer).unwrap();
+    // A zero-capacity host receive must not discard the pending datagram.
+    assert!(session.call("recv.1", b"0").is_err());
     assert_eq!(session.call("recv.1", b"8").unwrap(), [0, 255]);
     session.call("close.1", b"").unwrap();
     assert!(session.call("send.1", b"x").is_err());
