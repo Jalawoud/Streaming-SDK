@@ -403,6 +403,9 @@ static const void *hud_capture(void *ctx,uint64_t now) {
   Presenter *p = ctx;
   return p->pace->capture_graph(p->policy, now);
 }
+void ml_dxgi_bind_hud(Presenter *p, M7HudFormatV1 format) {
+  p->hud.format = format;
+}
 Presenter *ml_dxgi_open(SDL_Window *win, int fmt, int hdr, const M7PacingV1 *pace, const int32_t *settings,unsigned W,unsigned H,int fps,int vsync,int pacing,int ultra_low_latency,const uint8_t layout[6],const void *font,unsigned font_len) {
   SDL_SysWMinfo wm;
   SDL_VERSION(&wm.version);

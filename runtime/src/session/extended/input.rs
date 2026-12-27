@@ -221,8 +221,17 @@ pub(super) fn feedback(kind: u16, p: &[u8]) {
         #[cfg(sdl_controllers)]
         if let Some(packet) = pad::HapticsPcm::decode(p)
             && packet.controller == 0
-            && !crate::input::haptics::deliver(packet)
         {
+            // Apply the policy once, before choosing the app, package or native
+            // endpoint. No device lock is held while the provider runs.
+            let mut scratch = [0; pad::HapticsPcm::MAX_FRAMES as usize * pad::HapticsPcm::FRAME_BYTES];
+            let packet = pad::HapticsPcm {
+                samples: streaming_input::policy::waveform(packet.sequence, packet.samples, &mut scratch),
+                ..packet
+            };
+            if crate::input::haptics::deliver(packet) {
+                return;
+            }
             // SAFETY: decode bounds the borrowed stereo samples to 240 frames.
             // The native endpoint copies them synchronously before returning.
             unsafe {

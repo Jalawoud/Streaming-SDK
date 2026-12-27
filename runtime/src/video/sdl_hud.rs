@@ -65,6 +65,7 @@ unsafe extern "C" {
         stride: *mut i32,
         revision: *mut u64,
     ) -> *const u32;
+    fn ml_sdl_hud_bind(hud: *mut c_void, format: streaming_hud::Format);
     fn ml_sdl_hud_close(hud: *mut c_void);
     fn ml_sdl_hud_draw(
         hud: *mut c_void,
@@ -83,6 +84,7 @@ pub(super) struct Hud {
     handle: Option<NonNull<c_void>>,
     timing: Option<NonNull<c_void>>,
     layout: StatsLayout,
+    presentation: Option<streaming_hud::Presentation>,
     feed: bool,
     enabled: bool,
     failed: bool,
@@ -126,6 +128,7 @@ impl Hud {
             handle: None,
             timing: None,
             layout: StatsLayout::default(),
+            presentation: None,
             feed: false,
             enabled: false,
             failed: false,
@@ -135,12 +138,22 @@ impl Hud {
     }
 
     pub fn configure(&mut self, layout: StatsLayout, feed: bool) -> Result<()> {
-        self.layout = layout;
+        // A new selection must not unload code still referenced by the rasterizer.
+        if let Some(handle) = self.handle.take() {
+            unsafe { ml_sdl_hud_close(handle.as_ptr()) };
+        }
+        self.presentation = streaming_hud::Presentation::for_layout(layout);
+        self.layout = self.presentation.as_ref().map_or(layout, |p| p.layout);
         self.feed = feed;
         if feed && !self.ensure_history() {
             return Err("cannot allocate SDL presentation timing history".into());
         }
         Ok(())
+    }
+
+    #[cfg(linux_pyrowave)]
+    pub fn scale_percent(&self) -> u8 {
+        self.layout.renderer_bytes()[0]
     }
 
     fn ensure_history(&mut self) -> bool {
@@ -322,6 +335,10 @@ impl Hud {
                     self.layout.renderer_bytes().as_ptr(),
                 )
             });
+            if let (Some(h), Some(presentation)) = (self.handle, &self.presentation) {
+                // The library stays resident until the native HUD is closed in Drop.
+                unsafe { ml_sdl_hud_bind(h.as_ptr(), presentation.formatter()) };
+            }
         }
         let bottom = self.handle.map_or(-1, |h| unsafe {
             ml_sdl_hud_draw(

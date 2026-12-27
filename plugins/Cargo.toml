@@ -12,9 +12,10 @@ resolver = "3"
 [features]
 test-support = []
 # Distribution commands for the player's additional linked components.
-player-modules = ["dep:streaming-input", "dep:streaming-redirection", "dep:streaming-decode"]
+player-modules = ["dep:streaming-input", "dep:streaming-redirection", "dep:streaming-decode", "dep:streaming-hud"]
 
 [dependencies]
+streaming-hud = { path = "../modules/hud", optional = true }
 streaming-updates = { path = "../modules/updates" }
 streaming-input = { path = "../modules/input", features = ["updates"], optional = true }
 streaming-redirection = { path = "../modules/redirection", features = ["client"], optional = true }

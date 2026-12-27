@@ -1,5 +1,6 @@
 #include <wchar.h>
 #include "presentation_timing.h"
+#include "hud_format.h"
 
 // Rasterize text at most four times a second. Draw the cached texture into
 // the SAME render target as video, never an overlay HWND or a second Present.
@@ -14,6 +15,7 @@ typedef struct {
   HANDLE font_resource;
   ID3D11BlendState *blend;
   void *source;
+  M7HudFormatV1 format;
   void (*read)(void *,uint64_t,M7StreamStats *,M7CaptureStats *,M7CompactText *,char *,size_t);
   const void *(*capture)(void *,uint64_t);
   int (*graph)(const void *,const M7GraphCanvas *);
@@ -110,13 +112,16 @@ static void graph_line(void *ctx,int x,int y,int xx,int yy,uint32_t color,int st
   TimingHud *h=ctx; SetDCPenColor(h->dc,color);
   for (int i=0;i<stroke;i++) { MoveToEx(h->dc,x,y+i,NULL); LineTo(h->dc,xx,yy+i); }
 }
-#include "stream_text.h"
-static void stream_text(TimingHud *h,int *y,COLORREF ink,const M7StreamStats *s,unsigned fps) {
+static M7StreamLines stream_text(TimingHud *h,const M7StreamStats *s,unsigned fps) {
   char codec[64];
   snprintf(codec,sizeof codec,"%s%s%s",h->codec,h->ten_bit ? (h->job.source_hdr ? " 10-bit HDR" : " 10-bit SDR") : "",h->full_chroma ? " 4:4:4" : "");
   M7StreamLines lines;
   m7_stream_layout(&lines,s,h->stream_w,h->stream_h,fps,codec,0);
-  for (unsigned i=0;i<lines.count;i++) hud_line(h,y,ink,lines.text[i]);
+  if (!m7_hud_present(h->format,s,h->stream_w,h->stream_h,fps,codec,&lines,&h->job.compact)) {
+    fprintf(stderr,"[stats] Invalid HUD output, using bundled text for this session\n");
+    h->format = NULL;
+  }
+  return lines;
 }
 static void hud_raster(TimingHud *h) {
     const M7TimingSnapshot sample=h->job.sample;
@@ -147,6 +152,9 @@ static void hud_raster(TimingHud *h) {
       panel.top=gh; SetDCBrushColor(h->dc,classic ? RGB(0,0,0) : RGB(15,19,27)); FillRect(h->dc,&panel,brush);
     }
     if (flags & 2) {
+      // Prepare compact and stream rows together so a provider can place
+      // latency before the stream block without using a stale sample.
+      M7StreamLines lines = stream_text(h,&sample.stream,fps);
       int fresh = sample.error.samples != 0;
       if (!classic) {
         snprintf(buf,sizeof buf,"%s   |   %u fps stream   /   %u Hz mode",mode,fps,hz);
@@ -161,7 +169,9 @@ static void hud_raster(TimingHud *h) {
           case 3: hud_numbers(buf,sizeof buf,"CPU submit interval",sample.submit); break;
           case 4: hud_numbers(buf,sizeof buf,"CPU render prep",sample.prep); break;
           case 5: if (!comp) continue; snprintf(buf,sizeof buf,"No free buffer: %u frames skipped",sample.busy); break;
-          case 6: stream_text(h,&y,ink,&sample.stream,fps); continue;
+          case 6:
+            for (unsigned j=0;j<lines.count;j++) hud_line(h,&y,ink,lines.text[j]);
+            continue;
           case 9: case 11: {
             // The compact fixed-sync number must include presentation in both
             // modes. Keep the submit-only fallback in the detailed layout.

@@ -1,0 +1,29 @@
+[package]
+name = "streaming-device-output"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+streaming-updates = { path = "../updates" }
+libloading = "0.8.9"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_Security", "Win32_UI_Input_KeyboardAndMouse"] }
+windows-sys = { version = "0.61", features = ["Win32_System_LibraryLoader", "Win32_UI_Controls", "Win32_UI_Input_Pointer", "Win32_UI_WindowsAndMessaging"] }
+
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[[example]]
+name = "pointer_output"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "vhf_port"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "desktop_input"
+crate-type = ["cdylib"]

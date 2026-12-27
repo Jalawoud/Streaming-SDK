@@ -48,12 +48,15 @@ def check(tmp, backend, launcher=None):
     assert len(ids) == len(set(ids))
     assert {"client.input", "client.render", "client.audio", "client.decode", "client.redirection"} <= set(ids)
     assert not {"core.sdl-desktop", "core.sdl-gamepad", "core.opus-sdl", "core.stereo-worker"} & set(ids)
+    policies = {"client.hud", "client.input-policy", "client.launcher-input"}
+    assert policies <= set(ids)
     sources = {n: dict(key=der[-32:].hex(), repository=str(tmp/n)) for n in ids}
     cfg.write_text(json.dumps(sources))
     for name, abi, target, _ in entries:
         slot = abi.split("/")[0]
-        if name == "client.decode":
-            continue  # Exercise the FFmpeg bridge with SDK smoke.py.
+        if name == "client.decode" or name in policies:
+            # These use dedicated ABIs with their own signed provider tests.
+            continue
         identity = {"client.render": "core.sdl-render", "client.audio": "core.opus-sdl"}.get(name, name)
         if name == "client.input":
             file = tmp/"input.bin"

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "launcher_input.h"
 #include <QCoreApplication>
 #include <QHash>
 #include <QKeyEvent>
@@ -11,7 +12,12 @@
 
 namespace StreamingQt::LauncherInput {
 // Positions, not the letters printed by a device or chosen by its driver.
-enum Button { South, East, West, North, Up, Down, Left, Right, L, R, Count };
+enum Button {
+  South = STREAMING_PAD_SOUTH, East = STREAMING_PAD_EAST, West = STREAMING_PAD_WEST,
+  North = STREAMING_PAD_NORTH, Up = STREAMING_PAD_UP, Down = STREAMING_PAD_DOWN,
+  Left = STREAMING_PAD_LEFT, Right = STREAMING_PAD_RIGHT, L = STREAMING_PAD_L,
+  R = STREAMING_PAD_R, Count = STREAMING_PAD_COUNT
+};
 constexpr unsigned bit(Button button) { return 1u << button; }
 struct Sample {
   unsigned id;
@@ -19,9 +25,21 @@ struct Sample {
   unsigned buttons;
 };
 
+inline uint32_t familyCode(const char *name) {
+  if (qstrcmp(name, "xbox") == 0) return STREAMING_PAD_XBOX;
+  if (qstrcmp(name, "playstation") == 0) return STREAMING_PAD_PLAYSTATION;
+  if (qstrcmp(name, "nintendo") == 0) return STREAMING_PAD_NINTENDO;
+  return STREAMING_PAD_STANDARD;
+}
+
+inline uint32_t defaultAction(uint32_t, uint32_t pressed) {
+  return pressed & (0u - pressed);
+}
+
 class PadRouter {
 public:
-  void update(QWindow *window, const QVector<Sample> &samples, bool enabled) {
+  void update(QWindow *window, const QVector<Sample> &samples, bool enabled,
+              StreamingPadAction action = defaultAction) {
     static const char *const names[] = {"south", "east", "west", "north", "up",
                                        "down", "left", "right", "l", "r"};
     unsigned pressed = 0;
@@ -39,10 +57,16 @@ public:
     if (!window || !pressed)
       return;
 
+    unsigned chosen = action(familyCode(family), pressed);
+    if (chosen >= bit(Count) || (chosen & (chosen - 1))) {
+      qWarning("Invalid launcher input action, using default mapping");
+      chosen = defaultAction(0, pressed);
+    }
+
     // One action per report. Never carry a physical release into a different
     // control (for example, the keyboard opened by a text field's Confirm).
     for (int i = 0; i < Count; ++i) {
-      if (!(pressed & (1u << i)))
+      if (!(chosen & (1u << i)))
         continue;
       QVariant key;
       QMetaObject::invokeMethod(window, "routePadButton", Q_RETURN_ARG(QVariant, key),

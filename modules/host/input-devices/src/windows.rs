@@ -11,12 +11,20 @@ use vibeshine_sdk::stream::{InputEvent, InputProvider, ProviderResult};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 use super::KEYS;
+use streaming_device_output::desktop::{Desktop, Event};
 
 // SendInput targets one desktop. The host owns its single SDK claim.
 // Within that claim we track independent device presses. The last device
 // to release a control emits the up event, including on provider cleanup.
 #[derive(Clone, Default)]
-pub struct DesktopInput(Arc<Mutex<Weak<Mutex<Seat>>>>);
+pub struct DesktopInput(Arc<Mutex<Weak<Route>>>);
+
+// All viewers of one desktop keep a single provider until the last control
+// is released. A selected update can only take effect on the next route.
+struct Route {
+    output: Desktop,
+    state: Mutex<Seat>,
+}
 
 struct Seat {
     claim: Option<ResourceClaim>,
@@ -39,7 +47,7 @@ impl Drop for Seat {
 
 pub struct WindowsInput {
     held: BTreeSet<HeldInput>,
-    seat: Option<Arc<Mutex<Seat>>>,
+    seat: Option<Arc<Route>>,
     member: String,
     logger: Logger,
 }
@@ -58,18 +66,29 @@ impl DesktopInput {
         } else {
             let claim = ResourceReuse::AfterRelease("Windows Moonlight desktop input".into())
                 .claim(&logger)?;
-            let seat = Arc::new(Mutex::new(Seat {
-                claim: Some(claim),
-                members: BTreeSet::new(),
-                presses: BTreeMap::new(),
-                fenced: false,
-            }));
+            let output = Desktop::selected().unwrap_or_else(|_| {
+                let _ = logger.log_warning(
+                    "Desktop input update unavailable",
+                    "The selected Windows input module could not be verified or loaded",
+                    "This desktop uses the bundled keyboard and mouse provider",
+                );
+                Desktop::default()
+            });
+            let seat = Arc::new(Route {
+                output,
+                state: Mutex::new(Seat {
+                    claim: Some(claim),
+                    members: BTreeSet::new(),
+                    presses: BTreeMap::new(),
+                    fenced: false,
+                }),
+            });
             *route = Arc::downgrade(&seat);
             seat
         };
         drop(route);
         {
-            let mut state = seat.lock().unwrap_or_else(|e| e.into_inner());
+            let mut state = seat.state.lock().unwrap_or_else(|e| e.into_inner());
             if state.fenced || !state.members.insert(member.to_owned()) {
                 let _ = logger.log_warning(
                     "Windows desktop input is still reserved",
@@ -111,23 +130,14 @@ impl WindowsInput {
                 self.set_held(HeldInput::Button(usage), pressed)
             }
             InputEvent::PointerMove { dx, dy } => {
-                send(&[mouse(MOUSEEVENTF_MOVE, dx, dy, 0)])?;
+                self.output()?.send(Event::motion(dx, dy))?;
                 Ok(None)
             }
             InputEvent::Scroll {
                 horizontal,
                 vertical,
             } => {
-                let scroll = [
-                    (MOUSEEVENTF_WHEEL, vertical),
-                    (MOUSEEVENTF_HWHEEL, horizontal),
-                ];
-                let inputs = scroll
-                    .into_iter()
-                    .filter(|&(_, amount)| amount != 0)
-                    .map(|(flag, amount)| mouse(flag, 0, 0, amount as u32))
-                    .collect::<Vec<_>>();
-                send(&inputs)?;
+                self.output()?.send(Event::wheel(horizontal, vertical))?;
                 Ok(None)
             }
             InputEvent::GamepadArrival { .. }
@@ -144,12 +154,20 @@ impl WindowsInput {
         }
     }
 
+    fn output(&self) -> io::Result<&Desktop> {
+        Ok(&self
+            .seat
+            .as_ref()
+            .ok_or(io::ErrorKind::NotConnected)?
+            .output)
+    }
+
     fn set_held(&mut self, control: HeldInput, pressed: bool) -> io::Result<Option<&'static str>> {
         if self.held.contains(&control) == pressed {
             return Ok(None);
         }
         let route = self.seat.as_ref().ok_or(io::ErrorKind::NotConnected)?;
-        let mut seat = route.lock().unwrap_or_else(|e| e.into_inner());
+        let mut seat = route.state.lock().unwrap_or_else(|e| e.into_inner());
         if pressed {
             if let Some(owners) = seat.presses.get_mut(&control) {
                 *owners += 1;
@@ -158,7 +176,7 @@ impl WindowsInput {
                 if unsafe { GetAsyncKeyState(i32::from(control.virtual_key().0)) } < 0 {
                     return Ok(Some("That key or button is already held on the desktop"));
                 }
-                send(&[control.event(true)])?;
+                route.output.send(control.event(true))?;
                 seat.presses.insert(control, 1);
             }
             self.held.insert(control);
@@ -168,7 +186,7 @@ impl WindowsInput {
                 .get_mut(&control)
                 .ok_or(io::ErrorKind::InvalidData)?;
             if *owners == 1 {
-                send(&[control.event(false)])?;
+                route.output.send(control.event(false))?;
                 seat.presses.remove(&control);
             } else {
                 *owners -= 1;
@@ -224,7 +242,7 @@ impl InputProvider for WindowsInput {
             }
         }
         self.seat.take();
-        let mut state = seat.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = seat.state.lock().unwrap_or_else(|e| e.into_inner());
         state.members.remove(&self.member);
         if failed != 0 {
             state.fenced = true;
@@ -240,17 +258,14 @@ impl HeldInput {
     fn virtual_key(self) -> VIRTUAL_KEY {
         match self {
             Self::Key(vk) => VIRTUAL_KEY(vk),
-            Self::Button(usage) => button(usage).unwrap().0,
+            Self::Button(usage) => button(usage).unwrap(),
         }
     }
 
-    fn event(self, pressed: bool) -> INPUT {
+    fn event(self, pressed: bool) -> Event {
         match self {
-            Self::Key(vk) => keyboard(vk, pressed),
-            Self::Button(usage) => {
-                let (_, down, up, data) = button(usage).unwrap();
-                mouse(if pressed { down } else { up }, 0, 0, data)
-            }
+            Self::Key(vk) => Event::key(vk, pressed),
+            Self::Button(usage) => Event::button(usage, pressed),
         }
     }
 }
@@ -264,68 +279,15 @@ fn virtual_key(usage: u16) -> Option<u16> {
     })
 }
 
-fn button(usage: u16) -> Option<(VIRTUAL_KEY, MOUSE_EVENT_FLAGS, MOUSE_EVENT_FLAGS, u32)> {
+fn button(usage: u16) -> Option<VIRTUAL_KEY> {
     Some(match usage {
-        1 => (VK_LBUTTON, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 0),
-        2 => (VK_MBUTTON, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, 0),
-        3 => (VK_RBUTTON, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 0),
-        4 => (VK_XBUTTON1, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, 1),
-        5 => (VK_XBUTTON2, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, 2),
+        1 => VK_LBUTTON,
+        2 => VK_MBUTTON,
+        3 => VK_RBUTTON,
+        4 => VK_XBUTTON1,
+        5 => VK_XBUTTON2,
         _ => return None,
     })
-}
-
-fn keyboard(vk: u16, pressed: bool) -> INPUT {
-    let mut flags = KEYBD_EVENT_FLAGS::default();
-    if !pressed {
-        flags |= KEYEVENTF_KEYUP;
-    }
-    // Use virtual keys so Windows applies the destination keyboard layout.
-    // Navigation keys, right Ctrl/Alt, and the other E0 keys use extended form.
-    if matches!(vk, 0x21..=0x28 | 0x2c..=0x2e | 0x5b..=0x5c | 0x6f | 0x90 | 0xa3 | 0xa5) {
-        flags |= KEYEVENTF_EXTENDEDKEY;
-    }
-    INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: VIRTUAL_KEY(vk),
-                dwFlags: flags,
-                ..Default::default()
-            },
-        },
-    }
-}
-
-fn mouse(flags: MOUSE_EVENT_FLAGS, dx: i32, dy: i32, data: u32) -> INPUT {
-    INPUT {
-        r#type: INPUT_MOUSE,
-        Anonymous: INPUT_0 {
-            mi: MOUSEINPUT {
-                dx,
-                dy,
-                mouseData: data,
-                dwFlags: flags,
-                ..Default::default()
-            },
-        },
-    }
-}
-
-fn send(inputs: &[INPUT]) -> io::Result<()> {
-    if inputs.is_empty() {
-        return Ok(());
-    }
-    let count = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
-    if count as usize == inputs.len() {
-        Ok(())
-    } else {
-        // SendInput can reject input without reporting a specific cause.
-        Err(io::Error::other(format!(
-            "SendInput accepted {count} of {} events on the interactive desktop",
-            inputs.len()
-        )))
-    }
 }
 
 #[cfg(test)]
@@ -352,6 +314,7 @@ mod tests {
                 .seat
                 .as_ref()
                 .unwrap()
+                .state
                 .lock()
                 .unwrap()
                 .presses

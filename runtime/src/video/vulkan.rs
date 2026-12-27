@@ -1003,7 +1003,7 @@ impl Renderer for Presenter {
     }
     fn configure_stats(&mut self, layout: tsuki_sdk::timing_feed::StatsLayout, feed: bool) -> Result<()> {
         self.hud.configure(layout, feed)?;
-        unsafe { m7_display_hud_scale(self.display.ptr.as_ptr(), layout.renderer_bytes()[0].into()) };
+        unsafe { m7_display_hud_scale(self.display.ptr.as_ptr(), self.hud.scale_percent().into()) };
         if feed {
             sdl_hud::Hud::open_tracker(&self.display.window, &mut self.feedback, &mut self.auto_feedback);
         }

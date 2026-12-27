@@ -5,7 +5,7 @@
 #include <string.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
-#include "stream_text.h"
+#include "../../modules/client/hud_format.h"
 #include "pacing_text.h"
 #include "sdl_snapshot.h"
 
@@ -27,6 +27,7 @@ typedef struct {
     SdlTiming *timing; // Borrowed from the session, including when stats are hidden.
     uint8_t layout[6];
     int custom;
+    M7HudFormatV1 format;
     M7CompactText compact;
     uint64_t swaps, presented;
     uint64_t matched_swaps, matched, accepted, worst_us;
@@ -37,6 +38,10 @@ typedef struct {
     uint8_t advance[128];
     uint32_t pixels[HEIGHT][WIDTH];
 } SdlHud;
+
+void ml_sdl_hud_bind(SdlHud *h, M7HudFormatV1 format) {
+    h->format = format;
+}
 
 void ml_sdl_hud_close(SdlHud *h) {
     if (!h) return;
@@ -320,6 +325,10 @@ int ml_sdl_hud_draw(SdlHud *h, SDL_Renderer *renderer, uint64_t now,
             if (replay && !fixed && policy.active && policy.goal_ppm && score.window_us)
                 append_replay_score(&lines, &score);
             h->compact = compact;
+            if (!m7_hud_present(h->format,&stats,width,height,fps,codec,&lines,&compact)) {
+                fprintf(stderr,"[stats] Invalid HUD output, using bundled text for this session\n");
+                h->format = NULL;
+            }
             M7TimingSnapshot snapshot = {0};
             if (h->custom)
                 ml_sdl_snapshot(h->timing,now,tracker,fps,0,&snapshot,sizeof snapshot);

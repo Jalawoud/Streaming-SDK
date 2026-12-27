@@ -737,9 +737,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "streaming-hud"
+version = "0.1.0"
+dependencies = [
+ "libloading",
+ "streaming-updates",
+ "tsuki-sdk",
+]
+
+[[package]]
 name = "streaming-input"
 version = "0.1.0"
 dependencies = [
+ "libloading",
  "serde_json",
  "streaming-updates",
 ]
@@ -758,6 +768,7 @@ dependencies = [
  "serde",
  "serde_json",
  "streaming-decode",
+ "streaming-hud",
  "streaming-input",
  "streaming-redirection",
  "streaming-updates",
@@ -857,6 +868,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "tsuki-sdk"
+version = "0.1.0"
+dependencies = [
+ "semver",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

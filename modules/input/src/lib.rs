@@ -4,6 +4,8 @@ mod client;
 mod host;
 #[cfg(feature = "updates")]
 pub mod package;
+#[cfg(feature = "updates")]
+pub mod policy;
 pub mod sdl;
 pub use host::KEYS as BUNDLED_KEYS;
 

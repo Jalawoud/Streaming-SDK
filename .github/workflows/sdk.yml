@@ -75,6 +75,8 @@ jobs:
       - run: cargo test --workspace --all-features --locked
       - run: cargo build --locked -p streaming-input --features updates --example input-map
       - run: python3 -B test-input.py target/debug/examples/input-map
+      - run: cargo build --locked -p streaming-input --features updates --example input-policy
+      - run: python3 -B input/test-policy.py target/debug/examples/input-policy
       - run: bash build-codecs.sh host.encode "$RUNNER_TEMP"
       - run: bash build-codecs.sh client.decode "$RUNNER_TEMP"
       - run: |
@@ -145,6 +147,7 @@ jobs:
           python3 -B runtime/tests/test-client-protocol.py
           python3 -B runtime/tests/test-media-providers.py
           python3 -B runtime/tests/test-module-updates.py "$player"
+          python3 -B runtime/tests/test-hud-update.py "$player"
           xvfb-run -a python3 -B runtime/tests/test-sdk-cases.py
           xvfb-run -a python3 -B runtime/tests/test-planar-providers.py "$player" --vulkan
       - name: Exercise native adapters and pacing from the SDK alone

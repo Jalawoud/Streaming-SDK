@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 use stream_compat::controller::HapticsPcm;
+use streaming_input::policy;
 
 #[derive(Default)]
 struct Mailbox {
@@ -94,6 +95,14 @@ pub(super) fn retire(provider: &mut Instance<Controllers>) {
     provider.feedback(&Effect::new(0))
 }
 
+// Map both the linked and package motor paths before mailbox selection.
+// A scalar result keeps mutable device state and pointers out of the ABI.
+#[unsafe(no_mangle)]
+extern "C" fn m7_input_motors(kind: u32, low: u16, high: u16) -> u32 {
+    let motors = policy::motors(kind, low, high, 0);
+    u32::from(motors.low) | (u32::from(motors.high) << 16)
+}
+
 // Returns 1 when the package owns the primary output, including while
 // unfocused. No callback can fall through to a retired linked device.
 #[unsafe(no_mangle)]
@@ -162,7 +171,9 @@ pub(super) fn local(
     high: u16,
     duration: u16,
 ) {
-    let left = Duration::from_millis(duration.min(250).into())
+    let mapped = policy::motors(5, low, high, duration);
+    let (low, high) = (mapped.low, mapped.high);
+    let left = Duration::from_millis(mapped.duration_ms.into())
         .saturating_sub(received.elapsed())
         .as_millis() as u16;
     if left == 0 {

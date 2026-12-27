@@ -22,6 +22,7 @@ HOST = {
     "host.steam": "vibeshine_steam_library",
     "host.encode": "vibeshine_encode",
 }
+SEAT = "host.multiuser"
 
 
 def output(*args, **kwargs):
@@ -53,35 +54,73 @@ def client_target(source, package, binary):
     return candidates[0]
 
 
-def stage_host(src, build, profile, cargo):
+def prepare_host(src, staging):
     # Never modify a checkout's Cargo workspaces, toolchain or ordinary build.
-    staging = build / "source"
-    staging.mkdir(parents=True, exist_ok=True)
+    staging.mkdir(parents=True)
+    local = (src/"vibeshine_sdk/Cargo.toml").is_file()
+    sdk_root = Path("streaming-sdk" if local else "sdk")
     for path in ("Cargo.toml", "Cargo.lock"):
         shutil.copy2(src/path, staging/path)
-    for name in ("crates", "src", "sdk/host", "sdk/modules", "tools/invariant-lints"):
-        if (staging/name).exists():
-            # Only the private staging tree created by this command is disposable.
-            raise ValueError("use a fresh staging directory")
-        shutil.copytree(src/name, staging/name, ignore=shutil.ignore_patterns(
+    trees = ["crates", "src", "tools/invariant-lints", sdk_root/"modules"]
+    if local:
+        trees.append("vibeshine_sdk")
+    for name in ("host", "host-plugins", "client"):
+        if (src/sdk_root/name).is_dir():
+            trees.append(sdk_root/name)
+    for name in trees:
+        # A reused target directory may have been built after these sources
+        # were modified, e.g. when producing a fix against an older baseline.
+        # Fresh staging mtimes keep native build.rs inputs in sync with Rust.
+        shutil.copytree(src/name, staging/name, copy_function=shutil.copy, ignore=shutil.ignore_patterns(
             "target", ".git", "node_modules", "__pycache__"))
-    sdk = staging / "sdk"
+    # Several SDK workspaces share the same root-level source files.
+    for file in (src/sdk_root).glob("*.rs"):
+        shutil.copy2(file, staging/sdk_root/file.name)
+    sdk = staging/"vibeshine_sdk" if local else staging/sdk_root/"host"
+    modules = staging/sdk_root/"modules"
+    providers = staging/"crates" if local else modules/"host"
+    redirect = providers/"desktop-clipboard" if local else modules/"redirection"
+    libraries = dict(HOST)
+    if local:
+        libraries["host.redirection"] = "vibeshine_desktop_clipboard"
+        # In this layout the host imports these implementation crates directly.
+        # Link each into its owning dylib, as in the SDK's combined providers.
+        for owner, child in (("display-engine", "virtual-screen"), ("encode", "encode-pyrowave")):
+            with (providers/owner/"Cargo.toml").open("a") as f:
+                f.write(f'\n[dependencies.vibeshine-{child}]\npath = "../{child}"\n')
+            with (providers/owner/"src/lib.rs").open("a") as f:
+                f.write(f'\npub use vibeshine_{child.replace("-", "_")};\n')
+
     # One shared SDK owns common dependency instances. Cargo rejects duplicate
     # copies of a dependency across Rust dylibs.
-    for manifest in [sdk/"host/Cargo.toml", sdk/"modules/redirection/Cargo.toml", *(sdk/"modules/host").glob("*/Cargo.toml")]:
-        if manifest.parent.name in {"layers", "desktop-clipboard", "encode-pyrowave", "encode-truehdr", "virtual-screen"}:
-            continue
-        with manifest.open("a") as f:
+    names = ("apollo-compat", "remote-sessions", "input-devices", "audio",
+             "display-engine", "steam-library", "encode")
+    roots = [sdk, redirect, *(providers/name for name in names)]
+    seat = staging/"crates/linux-seat"
+    if (seat/"Cargo.toml").is_file() and "amaterasu-linux-seat" in (
+        staging/"crates/vibeshine-host/Cargo.toml"
+    ).read_text():
+        libraries[SEAT] = "amaterasu_linux_seat"
+        roots.append(seat)
+    for root in roots:
+        with (root/"Cargo.toml").open("a") as f:
             f.write('\n[lib]\ncrate-type = ["dylib"]\n')
-    manifest = sdk/"host/Cargo.toml"
-    manifest.write_text(manifest.read_text().replace("[dependencies]", """[dependencies]
-streaming-updates = { path = "../modules/updates" }
+    manifest = sdk/"Cargo.toml"
+    updates = os.path.relpath(modules/"updates", sdk)
+    manifest.write_text(manifest.read_text().replace("[dependencies]", f"""[dependencies]
+streaming-updates = {{ path = "{updates}" }}
 libloading = "0.8.9"
 libc = "0.2"
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }""", 1))
-    with (sdk/"host/src/lib.rs").open("a") as f:
+image = {{ version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }}""", 1))
+    with (sdk/"src/lib.rs").open("a") as f:
         for dep in ("streaming_updates", "libloading", "libc", "image"):
             f.write(f"\nextern crate {dep};\n")
+    return libraries
+
+
+def stage_host(src, build, profile, cargo):
+    staging = build / "source"
+    libraries = prepare_host(src, staging)
     env = dict(os.environ, CARGO_TARGET_DIR=str(build.parent/"cargo"), RUSTFLAGS="-C prefer-dynamic",
                CARGO_PROFILE_RELEASE_LTO="false")
     flags = ["--release"] if profile == "release" else []
@@ -96,7 +135,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
                    cwd=staging, env=env, check=True)
     target = build.parent/"cargo"/profile
     return target/"vibeshine-core", {
-        key: target/f"lib{stem}.so" for key, stem in HOST.items()
+        key: target/f"lib{stem}.so" for key, stem in libraries.items()
     }, [target/"libvibeshine_sdk.so", *Path(output("rustc", "--print", "target-libdir")).glob("libstd-*.so")]
 
 
@@ -141,7 +180,7 @@ def release(args):
     original = root/"bundled"/entry["file"]
     if args.artifact.name != original.name or digest(original) != entry["digest"]:
         raise ValueError("wrong component filename or damaged baseline")
-    if args.module in HOST:
+    if args.module in HOST or args.module == SEAT:
         def compiler(lib):
             comments = output("readelf", "-p", ".comment", lib, env=dict(os.environ, LC_ALL="C"))
             versions = set(re.findall(r"rustc version .+", comments))
@@ -181,7 +220,7 @@ def main():
     sign = actions.add_parser("publish")
     for field in ("package", "directory", "key", "artifact"):
         sign.add_argument(field, type=Path)
-    sign.add_argument("module", choices=[*HOST, "client.transport", "client.decode", "client.render"])
+    sign.add_argument("module", choices=[*HOST, SEAT, "client.transport", "client.decode", "client.render"])
     sign.add_argument("version")
     args = parser.parse_args()
     if args.action == "publish":

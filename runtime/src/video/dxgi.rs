@@ -34,6 +34,7 @@ unsafe extern "C" {
     fn ml_dxgi_composition_active(p: *mut c_void) -> i32;
     fn ml_dxgi_vrr_active(p: *mut c_void) -> i32;
     fn ml_dxgi_ullm_rate_limit_hz(p: *mut c_void) -> i32;
+    fn ml_dxgi_bind_hud(p: *mut c_void, format: streaming_hud::Format);
     fn ml_dxgi_close(p: *mut c_void);
     fn ml_dxgi_device(p: *mut c_void) -> *mut c_void;
     fn ml_dxgi_receive_pyro(
@@ -86,6 +87,7 @@ fn embedded_window_preserves_host_dpi_policy() {
 pub(super) struct Dxgi {
     p: NonNull<c_void>,
     _pacing: Option<PacingPlugin>,
+    _hud: Option<streaming_hud::Presentation>,
     repair: Option<Instance<VideoRepair>>,
     drawing: Option<Drawing>,
     overlay: bool,
@@ -113,6 +115,8 @@ impl Dxgi {
         sources: Factories<VideoSource>,
     ) -> Result<Self> {
         static FONT: &[u8] = include_bytes!("../../assets/ModeSeven.ttf");
+        let hud = streaming_hud::Presentation::for_layout(layout);
+        let layout = hud.as_ref().map_or(layout, |p| p.layout);
         let p = NonNull::new(unsafe {
             ml_dxgi_open(
                 w.raw().cast(),
@@ -132,11 +136,17 @@ impl Dxgi {
             )
         })
         .ok_or("D3D11 presentation unavailable; an interactive Windows graphics session is required")?;
+        if let Some(provider) = &hud {
+            // Bind before the first draw. Drop joins the DXGI raster thread
+            // via ml_dxgi_close before the library is unloaded.
+            unsafe { ml_dxgi_bind_hud(p.as_ptr(), provider.formatter()) };
+        }
         // Opening the session is where a pacing plugin can still bow out.
         if let Some(pacing) = &mut pacing { pacing.check(""); }
         let mut renderer = Self {
             p,
             _pacing: pacing,
+            _hud: hud,
             repair: None,
             drawing: None,
             overlay: false,

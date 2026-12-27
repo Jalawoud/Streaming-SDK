@@ -1,12 +1,14 @@
 //! Session-scoped desktop capture. Only an active connection accepts reports;
 //! the connection owner releases its held state before stopping the provider.
 pub(crate) mod provider;
+use streaming_input::policy;
 use crate::plugins::{native::{Desktop, Plugins}, packaged::{KEYS, MOUSE, TOUCH, key_claim}};
 use crate::plugins::native::extra::LocalFeedback;
+#[cfg(test)]
+use sdl2::mouse::MouseButton;
 use sdl2::{
     event::{Event, WindowEvent},
     keyboard::{Keycode, Mod, Scancode},
-    mouse::MouseButton,
     video::{FullscreenType, Window},
 };
 use std::{
@@ -569,32 +571,21 @@ impl Capture {
                 repeat,
                 ..
             } if self.link.live() && self.input_focused() && mods(keymod) & 7 == 7 => {
-                if !matches!(
-                    k,
-                    Keycode::Q
-                        | Keycode::E
-                        | Keycode::F
-                        | Keycode::S
-                        | Keycode::Z
-                        | Keycode::X
-                        | Keycode::M
-                        | Keycode::C
-                        | Keycode::D
-                        | Keycode::V
-                        | Keycode::L
-                        | Keycode::K
-                ) {
+                let session = matches!(k, Keycode::Q | Keycode::E | Keycode::F | Keycode::S);
+                let action = if session {
+                    None
+                } else if let Some(action) = policy::shortcut(k.into_i32()).and_then(|v| Keycode::from_i32(v.into())) {
+                    Some(action)
+                } else {
                     return false;
-                }
+                };
                 self.ignore.insert(s as i32);
                 if repeat {
                     return true;
                 }
                 self.link.use_active(Held::release);
-                if matches!(k, Keycode::Q | Keycode::E | Keycode::F | Keycode::S) {
-                    return false;
-                }
-                self.shortcut(k);
+                let Some(action) = action else { return false };
+                self.shortcut(action);
                 self.sync();
                 return true;
             }
@@ -661,32 +652,14 @@ impl Capture {
             | MouseButtonUp {
                 which, mouse_btn, ..
             } if which != u32::MAX => {
-                let n = match mouse_btn {
-                    MouseButton::Left => {
-                        if self.p.swap {
-                            3
-                        } else {
-                            1
-                        }
-                    }
-                    MouseButton::Right => {
-                        if self.p.swap {
-                            1
-                        } else {
-                            3
-                        }
-                    }
-                    MouseButton::Middle => 2,
-                    MouseButton::X1 => 4,
-                    MouseButton::X2 => 5,
-                    _ => return false,
+                let Some(n) = policy::button(mouse_btn as u8, self.p.swap) else {
+                    return false;
                 };
                 self.click(n, matches!(e, MouseButtonDown { .. }));
                 true
             }
             MouseWheel { x, y, .. } => {
-                let sign = if self.p.reverse { -1 } else { 1 };
-                self.scroll(sign * x.clamp(-127, 127), sign * y.clamp(-127, 127));
+                self.scroll(policy::wheel(x, self.p.reverse), policy::wheel(y, self.p.reverse));
                 true
             }
             FingerDown {

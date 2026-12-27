@@ -121,8 +121,24 @@ fn exercise(root: &Path) -> Result<()> {
             .any(|m| m["id"] == id)
     };
     assert!(includes("core.video-filter.builtin"));
-    for id in ["client.input", "client.redirection"] {
+    for id in [
+        "client.input",
+        "client.redirection",
+        "client.input-policy",
+        "client.hud",
+        "client.launcher-input",
+    ] {
         assert_eq!(includes(id), cfg!(feature = "player-modules"));
+    }
+    #[cfg(feature = "player-modules")]
+    {
+        assert_eq!(
+            with_builtin.module("launcher-path", "client.launcher-input")?,
+            json!({"id":"client.launcher-input", "path":null})
+        );
+        for id in ["client.hud", "client.input-policy"] {
+            assert!(with_builtin.module("launcher-path", id).is_err());
+        }
     }
     println!("API end");
     Ok(())

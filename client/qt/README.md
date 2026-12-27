@@ -75,3 +75,36 @@ Use `StreamingQt::loadLauncherUi(package, backendPath)` from `<qt/launcherscene.
 Include `client/qt/gamepad.pri` to add Qt gamepad navigation without the companion. `<qt/paddevices.h>` provides `StreamingQt::LauncherInput::PadDevices` and `PadRouter`. SDL3 is selected through pkg-config or the Windows `SDL3_DIR` kit. Windows can also use XInput. A launcher with its own input source can supply `Sample` values directly.
 
 Poll while the launcher is active and pass the samples to `router.update(window, devices.samples(), true)`. The window's `routePadButton(family, button)` handles positional presses and may return a Qt key code or zero. When handing off to a viewer, call `router.update(window, {}, false)` and `devices.releaseForPlayback()`. The next poll reacquires devices. One poller owns SDL gamepad event delivery while active.
+
+### Signed launcher input
+
+Pass the absolute companion path to `PadDevices devices(backend)` and use
+`router.update(window, samples, enabled, devices.action())`. Read the samples
+first so a failed poll can switch back to the bundled provider. Use the
+default constructor for recovery tools that must start without a companion.
+
+The companion resolves `client.launcher-input` through the
+[SDK module store](../../modules/README.md). A native publisher controls
+gamepad enumeration, family detection, stick thresholds and action mapping
+through [launcher-input/1](launcher_input.h). The GUI owns focus, button edge
+suppression, playback handoff, and key delivery. Never load a library path
+from QML. Pin only a trusted native publisher in `STREAMING_MODULES`.
+Missing, unverifiable, incompatible and failed providers fall back to built-in
+controls. Restart the launcher to apply an update or rollback.
+
+Build the standalone library with the target launcher's Qt and SDL3 toolchain.
+For Windows pass the same `SDL3_DIR` used for the launcher. For Linux, from
+the SDK root, run the following with a fresh output directory.
+
+```sh
+project="$PWD/client/qt/launcher_input.pro"
+mkdir launcher-input-build
+(cd launcher-input-build && qmake6 "$project" && make)
+python3 -B client/qt/tests/test-launcher-input.py /absolute/path/to/moonlight-7
+```
+
+Use `modules/publish.py` with the resulting `libstreaming_launcher_input.so`,
+module ID `client.launcher-input`, contract `launcher-input/1`, the exact target
+reported by `modules list` and a version newer than the bundled version and
+all previous releases. The test builds its own private feed and exercises
+remapping, rollback, handoff, corruption and failed provider recovery.

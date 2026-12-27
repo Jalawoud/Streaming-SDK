@@ -1,5 +1,5 @@
 [workspace]
-members = ["host/*", "decode", "input", "updates", "redirection", "usbip"]
+members = ["host/*", "decode", "input", "updates", "redirection", "usbip", "device-output", "hud", "seat-helpers", "web-console"]
 default-members = ["input", "updates"]
 resolver = "3"
 

@@ -27,6 +27,41 @@ Emulation keeps USB traffic local to the host. Forwarding carries the selected d
 
 ## Release units
 
+### Independently selected providers and resources
+
+Use the application's `modules list` for the exact version, target and contract.
+These updates use the signed store in ordinary builds as well as in modular
+distributions. Each ID gets a separate publisher pin, feed and rollback history.
+Only enable native code and UI publishers trusted to run with the application's
+privileges. Keep the configuration and installation directory private to the
+account running the application.
+
+| ID | Changes independently | When it takes effect |
+| --- | --- | --- |
+| [`client.input-policy`](input/README.md) | Playback shortcuts, mouse emulation and feedback policy | Next player process |
+| [`client.launcher-input`](../client/qt/README.md) | Qt navigation, controller mapping and polling | Next launcher start |
+| `core.launcher-ui` | Versioned Qt resource, including the application's UI defaults | Next launcher start |
+| [`client.hud`](hud/README.md) | Statistics layout and live text on built-in renderers | Next renderer open |
+| [`host.ui`](web-console/README.md) | Complete web console | Next management listener start |
+| [`host.pointer`](device-output/POINTER.md) | Touch, pen and absolute pointer conversion on Linux and Windows | Next pointer helper |
+| [`host.desktop-input`](device-output/DESKTOP.md) | Windows keyboard and mouse device output | Next shared desktop route |
+| `host.vhf` | Windows virtual gamepad device interface | Next host process |
+| `host.capture` | Windows x64 capture backend built in the Amaterasu workspace | Next host process |
+| [`host.multiuser`](seat-helpers/README.md) | Windows managed seat helpers | Next host process |
+
+Build the device providers from this directory with
+`cargo build --locked --release -p streaming-device-output --example pointer_output`.
+On Windows use `--example desktop_input` and `--example vhf_port` for the two
+other providers. Use the actual target reported by the host when signing.
+For the Windows seat package, follow its machine configuration rules.
+
+The host retains device ownership, grants, session cleanup and recovery.
+A selected release can still fail its runtime interface checks. Check the
+provider's observable behavior on the next start and use `modules rollback ID`
+to revert the selection. Changing one provider does not migrate the others.
+
+### Modular Linux distribution
+
 The table describes the modular Linux distribution. Each ID has one signing pin, version and rollback history. Providers can remain separate source crates. Run `modules list` on the installed executable for its exact ID, signing contract, target and bundled version.
 
 | Release | Contents |
@@ -131,7 +166,7 @@ Status shows the selected version for the next launch. Restart the host or start
 
 ## Publish one module
 
-Run from this directory. For private distribution libraries use `distribution.py publish` above. The **Build a module** workflow builds unsigned input, VRR, repair and standalone bridge artifacts. For the shared audio output use a native `core.opus-sdl` provider with the `audio-output/1` table. The client sends decoded PCM to the output selected by either worker.
+Run from this directory. For private distribution libraries use `distribution.py publish` above. The **Build a module** workflow builds unsigned input, HUD, pointer, VRR, repair and standalone bridge artifacts. For the shared audio output use a native `core.opus-sdl` provider with the `audio-output/1` table. The client sends decoded PCM to the output selected by either worker.
 
 For input, use `pack-input.py` with any combination of `--keys`, `--desktop` (`core.sdl-desktop`), `--controller` (`core.sdl-gamepad`) and Windows `--xinput` (`core.xinput`). Each release is a complete selection. Missing parts use the built-in implementation. Sign the result as `client.input` with the `client-input/1` contract and the target triple. For a data-only client redirection policy use `{"clipboard_max_bytes":65535}`, contract `redirection/1` and target `any`. Zero disables paste.
 

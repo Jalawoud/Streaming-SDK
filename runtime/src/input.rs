@@ -1,5 +1,8 @@
 //! Controller capture and report delivery are separate session-local providers.
-use std::time::{Duration, Instant};
+use std::time::Instant;
+#[cfg(test)]
+use std::time::Duration;
+use streaming_input::policy;
 #[cfg(sdl_controllers)]
 mod feedback;
 #[cfg(sdl_controllers)]
@@ -179,10 +182,9 @@ impl Sample {
         }
     }
     fn add(&mut self, pad: Pad, family: Family, prefer: bool) {
-        const DISCONNECT: u32 = 0x0010 | 0x0020 | 0x0100 | 0x0200; // Start+Back+LB+RB
         // Check each pad before focus suppression or remapping. Never combine
         // a chord across two devices or restrict it to the player-one pad.
-        self.disconnect |= pad.buttons & DISCONNECT == DISCONNECT;
+        self.disconnect |= policy::disconnect(pad.buttons);
         if self.primary.is_none() || prefer {
             self.primary = Some(pad);
             self.family = family;
@@ -325,51 +327,57 @@ impl<S: Source, T: Sink> Route<S, T> {
         if family == Family::Steam && touchpad.is_some() && sample.second.is_some() {
             feedback.caps |= DUAL_TOUCHPAD;
         }
-        const STATS: u32 = 0x0020 | 0x0100 | 0x0200 | 0x4000; // Back+LB+RB+X
-        if state.is_some_and(|p| p.buttons & STATS == STATS) {
-            self.start = None;
-            self.stats_toggle |= !self.stats_held;
-            self.stats_held = true;
-            self.release_contacts();
-            self.sink.slots(&sample.additional, false);
-            self.last_motion = [None; 2];
-            self.update(Some(Pad::default()), family, touchpad.is_some(), feedback);
-            return false;
-        }
-        self.stats_held = false;
         let mut state = state;
         if let Some(p) = &mut state {
-            if let Some(map) = self.intent.face_map {
-                p.buttons = map.apply(p.buttons);
-            }
-            // Match stock Moonlight: forward Start as a normal button,
-            // and switch modes only on release after a long hold.
-            if !sample.forward {
-                self.start = None;
-            } else if self.intent.mouse {
-                if p.buttons & 0x10 != 0 {
-                    self.start.get_or_insert(now);
-                } else if self.start.take().is_some_and(|at| now - at > Duration::from_millis(750)) {
-                    self.mouse_mode = !self.mouse_mode;
+            if sample.forward {
+                let buttons = p.buttons;
+                if let Some(map) = self.intent.face_map {
+                    p.buttons = map.apply(buttons);
+                }
+                let motion = policy::controller(policy::Frame {
+                    held_ns: self.start.map_or(u64::MAX, |at| {
+                        now.saturating_duration_since(at).as_nanos().min(u128::from(u64::MAX - 1)) as u64
+                    }),
+                    buttons,
+                    mapped: p.buttons,
+                    lx: p.lx,
+                    ly: p.ly,
+                    enabled: self.intent.mouse.into(),
+                    mouse: self.mouse_mode.into(),
+                });
+                if motion.stats != 0 {
+                    self.start = None;
+                    self.stats_toggle |= !self.stats_held;
+                    self.stats_held = true;
+                    self.release_contacts();
+                    self.sink.slots(&sample.additional, false);
+                    self.last_motion = [None; 2];
+                    self.update(Some(Pad::default()), family, touchpad.is_some(), feedback);
+                    return false;
+                }
+                self.start = (motion.hold != 0).then_some(self.start.unwrap_or(now));
+                if (motion.mouse != 0) != self.mouse_mode {
+                    self.mouse_mode = motion.mouse != 0;
                     if !self.mouse_mode {
                         self.sink.mouse(0, 0, false, false);
                     }
                     println!("[input] controller mouse emulation {}", if self.mouse_mode { "enabled" } else { "disabled" });
                 }
-            }
-            if self.mouse_mode {
-                let delta = |v: i16| if v.unsigned_abs() > 6000 { v / 3500 } else { 0 };
-                self.sink.mouse(
-                    delta(p.lx),
-                    -delta(p.ly),
-                    p.buttons & 0x1000 != 0,
-                    p.buttons & 0x2000 != 0,
-                );
-                *p = Pad::default();
+                if self.mouse_mode {
+                    self.sink.mouse(motion.x, motion.y, motion.left != 0, motion.right != 0);
+                    *p = Pad::default();
+                }
+            } else {
+                // Never forward a new action or count a hold release on focus loss.
+                self.start = None;
+                if self.mouse_mode {
+                    self.sink.mouse(0, 0, false, false);
+                }
             }
         } else {
             self.release_mouse();
         }
+        self.stats_held = false;
         // Once a game has seen player one, keep the same virtual device for
         // this stream. A physical reconnect should resume input, not make the
         // host remove and recreate the controller the game was using.
@@ -920,6 +928,7 @@ mod session_pads {
             attributes: Option<AttributeSize>,
             output: Option<haptics::HapticsOutput>,
         ) -> Result<(Self, PadFeed, Intent, LaunchPads)> {
+            policy::prepare();
             let synthetic = output.as_ref().is_some_and(haptics::HapticsOutput::synthetic);
             let mut pads = LocalPads::new(intent.background, factory, attributes, synthetic)?;
             pads.focused = focused;

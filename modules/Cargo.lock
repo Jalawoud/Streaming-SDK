@@ -660,9 +660,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "streaming-device-output"
+version = "0.1.0"
+dependencies = [
+ "libloading",
+ "streaming-updates",
+ "windows",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "streaming-hud"
+version = "0.1.0"
+dependencies = [
+ "libloading",
+ "streaming-updates",
+ "tsuki-sdk",
+]
+
+[[package]]
 name = "streaming-input"
 version = "0.1.0"
 dependencies = [
+ "libloading",
  "serde_json",
  "streaming-updates",
 ]
@@ -685,6 +705,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "streaming-seat-helpers"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "hex",
+ "serde_json",
+ "sha2",
+ "streaming-updates",
+ "tempfile",
+]
+
+[[package]]
 name = "streaming-updates"
 version = "0.1.0"
 dependencies = [
@@ -703,6 +735,13 @@ name = "streaming-usbip"
 version = "0.1.0"
 dependencies = [
  "rustix",
+]
+
+[[package]]
+name = "streaming-web-console"
+version = "0.1.0"
+dependencies = [
+ "streaming-updates",
 ]
 
 [[package]]
@@ -744,6 +783,15 @@ dependencies = [
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tsuki-sdk"
+version = "0.1.0"
+dependencies = [
+ "semver",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -894,6 +942,7 @@ dependencies = [
  "getrandom 0.4.3",
  "libc",
  "rustix",
+ "streaming-device-output",
  "streaming-input",
  "streaming-layers",
  "streaming-usbip",

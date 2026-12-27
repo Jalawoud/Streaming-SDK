@@ -8,6 +8,9 @@ on:
         type: choice
         options:
           - client.input
+          - client.input-policy
+          - client.hud
+          - host.pointer
           - host.input
           - client.decode
           - host.encode
@@ -37,6 +40,13 @@ jobs:
               if [[ "$MODULE" == client.input ]]; then
                 python3 pack-input.py dist/client.input.bin --keys dist/client.input.json
               fi ;;
+            client.input-policy)
+              rustc --edition=2024 --crate-type=cdylib -O input/provider.rs -o dist/client.input-policy.so ;;
+            client.hud)
+              cc -std=c11 -O2 -fPIC -shared hud/compact.c -o dist/client.hud.so ;;
+            host.pointer)
+              cargo build --locked --release -p streaming-device-output --example pointer_output
+              cp target/release/examples/libpointer_output.so dist/host.pointer.so ;;
             client.decode|host.encode)
               bash build-codecs.sh "$MODULE" dist ;;
             client.vrr|client.frame-repair)

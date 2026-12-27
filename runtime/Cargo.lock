@@ -997,6 +997,7 @@ dependencies = [
  "socket2",
  "stream-compat",
  "streaming-decode",
+ "streaming-hud",
  "streaming-input",
  "streaming-plugins",
  "streaming-redirection",
@@ -1017,9 +1018,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "streaming-hud"
+version = "0.1.0"
+dependencies = [
+ "libloading",
+ "streaming-updates",
+ "tsuki-sdk",
+]
+
+[[package]]
 name = "streaming-input"
 version = "0.1.0"
 dependencies = [
+ "libloading",
  "serde_json",
  "streaming-updates",
 ]
@@ -1038,6 +1049,7 @@ dependencies = [
  "serde",
  "serde_json",
  "streaming-decode",
+ "streaming-hud",
  "streaming-input",
  "streaming-redirection",
  "streaming-updates",

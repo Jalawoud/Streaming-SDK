@@ -1,6 +1,15 @@
 #include "../sdl_hud.c"
+#include "../../../modules/hud/compact.c"
 #include <assert.h>
 #include "../capture_clock.h"
+
+static int32_t reject_rows(const void *sample, void *content) {
+    (void)sample;
+    M7HudContentV1 *edit = content;
+    edit->count = 17;
+    edit->latency[0] = 0;
+    return 1;
+}
 
 static uint64_t generation = 1;
 static M7DisplayHud displayHud = {.recent=300,.severity={0.,3000000},.missed=0,.timed=1,.smooth=1,.packet_median_us=6600,.submit_median_us=4000};
@@ -162,6 +171,25 @@ int main(int argc, char **argv) {
     assert(!memcmp(pixels,custom->pixels,sizeof custom->pixels));
     ml_sdl_hud_close(vulkan);
     ml_sdl_hud_close(custom);
+    // Both paths see the signed module ABI, including completed video samples.
+    // Exercise the reference formatter on actual metrics and check that a
+    // malformed update cannot partially replace compact rows.
+    const uint8_t stream_only[6] = {100,6,0,0,0,0};
+    SdlHud *edited = ml_sdl_hud_create(renderer,font,(int)size,timing,stream_only);
+    assert(edited);
+    ml_sdl_hud_bind(edited,ml_hud_format_v1);
+    assert(ml_sdl_hud_draw(edited,renderer,2000000,2560,1440,116,"PyroWave",NULL)==8+2*STEP+4);
+    SdlHud *offscreen = ml_sdl_hud_create(NULL,font,(int)size,timing,stream_only);
+    assert(offscreen);
+    ml_sdl_hud_bind(offscreen,ml_hud_format_v1);
+    assert(!ml_sdl_hud_draw(offscreen,NULL,2000000,2560,1440,116,"PyroWave",NULL));
+    assert(!memcmp(offscreen->pixels,edited->pixels,sizeof edited->pixels));
+    assert(edited->previous.rendered==116 && edited->previous.received_mbps==464);
+    M7CompactText expected = hud->compact;
+    assert(!m7_hud_present(reject_rows,&hud->previous,2560,1440,116,"PyroWave",&lines,&expected));
+    assert(!strcmp(expected.latency,hud->compact.latency) && lines.count==12);
+    ml_sdl_hud_close(edited);
+    ml_sdl_hud_close(offscreen);
     // Enabling swap stats must leave the entire capture row intact.
     uint32_t last_row[STEP][WIDTH];
     memcpy(last_row,&hud->pixels[15*STEP],sizeof last_row);

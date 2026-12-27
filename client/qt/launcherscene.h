@@ -1,6 +1,5 @@
 #pragma once
-#include <QProcess>
-#include <QJsonArray>
+#include "launchermodule.h"
 #include <QDebug>
 #include <QDir>
 #include <QFile>
@@ -42,22 +41,9 @@ inline LauncherUi loadLauncherUi(const QDir &directory, const QString &backend =
     QResource::unregisterResource(path);
     return false;
   };
-  bool updated = false;
-  if (QDir::isAbsolutePath(backend) && qEnvironmentVariableIsSet("STREAMING_MODULES") &&
-      QFileInfo(bundled).isFile()) {
-    // The backend verifies the pinned signature, identity and digest. QML
-    // never supplies the path or signing authority.
-    QProcess verifier;
-    verifier.start(backend, {"modules", "launcher-path", id});
-    if (verifier.waitForFinished(5000) && verifier.exitStatus() == QProcess::NormalExit &&
-        verifier.exitCode() == 0) {
-      const auto reply = verifier.readAllStandardOutput().trimmed();
-      const auto files = QJsonDocument::fromJson("[" + reply + "]").array();
-      if (files.size() == 1 && QDir::isAbsolutePath(files.first().toString()))
-        updated = load(files.first().toString());
-    }
-  }
-  if (!updated && !load(bundled)) return {};
+  if (!QFileInfo(bundled).isFile()) return {};
+  const auto selected = selectedLauncherModule(backend, id);
+  if ((selected.isEmpty() || !load(selected)) && !load(bundled)) return {};
   qInfo().noquote() << "[launcher] loaded" << id << "(launcher-ui/1)";
   return {QUrl(QStringLiteral("qrc:/Main.qml")), id};
 }

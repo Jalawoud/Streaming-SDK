@@ -46,8 +46,13 @@ def test(source, tmp, binary=None):
     assert len(listed) == len(set(listed)), listed
     assert {e["id"] for e in entries} <= set(listed)
     if host:
-        assert set(listed) == {"host.encode", "host.display", "host.audio", "host.input",
-                               "host.redirection", "host.apollo", "host.remote-sessions", "host.steam"}
+        # The runtime also advertises independently selected data and C
+        # providers. These eight libraries must be owned by the bootstrap.
+        required = {
+            "host.encode", "host.display", "host.audio", "host.input",
+            "host.redirection", "host.apollo", "host.remote-sessions", "host.steam",
+        }
+        assert required <= {e["id"] for e in entries} <= required | {"host.multiuser"}
     else:
         assert {"client.vrr", "client.audio", "client.render", "client.decode", "client.input",
                 "client.transport", "client.redirection", "client.frame-repair"} <= set(listed)

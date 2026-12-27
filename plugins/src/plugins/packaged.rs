@@ -242,9 +242,30 @@ fn module_operation(
     #[cfg(feature = "player-modules")]
     if !manager.builtins.is_empty() {
         let input = &streaming_input::package::PACKAGE;
-        let redirect = &streaming_redirection::client::MODULE;
-        if id == redirect.id {
-            return run(redirect);
+        let launcher_input = streaming_updates::Module {
+            id: "client.launcher-input",
+            contract: "launcher-input/1",
+            bundled: "1.0.0",
+            target: streaming_updates::TARGET,
+            limit: 8 << 20,
+            validate: streaming_updates::library_format,
+        };
+        for module in [
+            &streaming_redirection::client::MODULE,
+            &streaming_input::policy::MODULE,
+            &streaming_hud::MODULE,
+            &launcher_input,
+        ] {
+            if list {
+                describe(module);
+            } else if id == module.id {
+                // Only the Qt launcher needs a path across the process boundary.
+                if action == "launcher-path" && id == launcher_input.id {
+                    let path = streaming_updates::selected(module)?.map(|update| update.path);
+                    return Ok(ModuleResult::LauncherPath(path));
+                }
+                return run(module);
+            }
         }
         if id == input.id {
             let m = if streaming_updates::configured(&streaming_input::CLIENT)? {
@@ -264,7 +285,6 @@ fn module_operation(
             } else {
                 describe(input);
             }
-            describe(redirect);
             #[cfg(target_os = "linux")]
             if !modular() {
                 describe(&streaming_decode::MODULE);

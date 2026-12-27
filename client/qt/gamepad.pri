@@ -2,7 +2,8 @@
 QT += gui
 CONFIG += c++17
 INCLUDEPATH += $$quote($$PWD/..)
-HEADERS += $$PWD/padrouter.h $$PWD/paddevices.h
+HEADERS += $$PWD/padrouter.h $$PWD/paddevices.h $$PWD/padbackend.h \
+           $$PWD/launcher_input.h $$PWD/launchermodule.h
 win32 {
     LIBS += -lxinput9_1_0
     isEmpty(SDL3_DIR):SDL3_DIR = $$(SDL3_DIR)

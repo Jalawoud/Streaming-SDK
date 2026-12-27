@@ -160,11 +160,19 @@ int ml_copy_unit(const void *opaque, uint8_t *out, size_t len,
 
 #if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
 extern int m7_pad_effect(uint32_t, uint16_t, uint16_t, uint32_t, const uint8_t*, uint16_t);
+extern uint32_t m7_input_motors(uint32_t kind, uint16_t low, uint16_t high);
+static void route_motors(uint32_t kind, uint16_t low, uint16_t high,
+                         void (*linked)(uint16_t, uint16_t, uint16_t)) {
+  const uint32_t mapped = m7_input_motors(kind, low, high);
+  low = (uint16_t)mapped;
+  high = (uint16_t)(mapped >> 16);
+  if (!m7_pad_effect(kind, low, high, 0, NULL, 0)) linked(0, low, high);
+}
 void ml_motors(uint16_t pad, uint16_t low, uint16_t high) {
-  if (!pad && !m7_pad_effect(1, low, high, 0, NULL, 0)) ml_pad_rumble(pad, low, high);
+  if (!pad) route_motors(1, low, high, ml_pad_rumble);
 }
 void ml_triggers(uint16_t pad, uint16_t low, uint16_t high) {
-  if (!pad && !m7_pad_effect(2, low, high, 0, NULL, 0)) ml_pad_trigger_rumble(pad, low, high);
+  if (!pad) route_motors(2, low, high, ml_pad_trigger_rumble);
 }
 void ml_waveform(uint16_t pad, uint32_t seq, const uint8_t* pcm, uint16_t frames) {
   if (!pad && frames <= ML_HAPTICS_MAX_FRAMES &&

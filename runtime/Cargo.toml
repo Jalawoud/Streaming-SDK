@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+streaming-hud = { path = "../modules/hud" }
 streaming-plugins = { path = "../plugins", features = ["player-modules"] }
 streaming-redirection = { path = "../modules/redirection", features = ["client"] }
 streaming-usbip = { path = "../modules/usbip" }
