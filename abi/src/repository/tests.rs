@@ -82,3 +82,148 @@ fn typed_helpers() -> Result<()> {
     assert!(call(e, "paths.ensure", Value::Null).is_err());
     Ok(())
 }
+
+fn config(root: &std::path::Path) -> Result<Vec<u8>> {
+    json(
+        object!({"id":"test.repository","version":"1.0.0","private_data":root,"bundled_plugins":root}),
+    )
+}
+
+#[test]
+fn selections_validate_before_activation() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut ep = open(&config(dir.path())?, None)?;
+    let e = &mut *ep;
+    assert_eq!(
+        call(e, "selection.accept", object!(["--grayscale", "--other"]))?,
+        object!([true, false])
+    );
+    let selected = call(e, "selection.resolve", object!({"filter":"grayscale"}))?;
+    assert_eq!(selected["filter"]["kind"], "grayscale");
+    assert_eq!(
+        call(e, "selection.resolve", object!({"flags":["--grayscale"]}))?,
+        selected
+    );
+    assert!(
+        call(
+            e,
+            "selection.resolve",
+            object!({"filter":"grayscale","flags":["--grayscale"]})
+        )
+        .is_err()
+    );
+    assert!(call(e, "selection.resolve", object!({"flags":["--bad-option"]})).is_err());
+    assert!(call(e, "slot.select", object!("video-draw/1")).is_err());
+    assert_eq!(
+        call(e, "selection.resolve", object!({}))?["filter"],
+        Value::Null
+    );
+    Ok(())
+}
+
+#[test]
+fn verify_current_signature_without_activation() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut ep = open(&config(dir.path())?, None)?;
+    let e = &mut *ep;
+    let source = call(e, "source.official", Value::Null)?;
+    assert_eq!(e.call("source.public_key", &json(source)?)?.len(), 32);
+    let id = "moonlight.shadow-lift";
+    let raw = call(
+        e,
+        "artifact.bytes",
+        object!([repository::OFFICIAL, id, null]),
+    )?;
+    let mut signature = raw["signature"].clone();
+    let first = signature[0].as_u64().unwrap();
+    signature[0] = object!(first ^ 1);
+    assert!(
+        call(
+            e,
+            "verify.bytes",
+            object!([repository::OFFICIAL, raw["bytes"], signature])
+        )
+        .is_err()
+    );
+    let verified = call(
+        e,
+        "verify.bytes",
+        object!([repository::OFFICIAL, raw["bytes"], raw["signature"]]),
+    )?;
+    assert_eq!(verified["id"], id);
+    assert!(e.call("luma8", &[0]).is_err());
+    Ok(())
+}
+
+#[test]
+fn failed_callback_transaction_is_atomic_and_retriable() -> Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = tempfile::tempdir()?;
+    let count = AtomicUsize::new(0);
+    let id = "moonlight.shadow-lift";
+    let peer = Peer::new(move |method, input| {
+        assert_eq!(method, "repository.change");
+        let state: Value = parse(input)?;
+        assert_eq!(state["installed"][id]["enabled"], false);
+        match count.fetch_add(1, Ordering::SeqCst) {
+            0 => Err(Error::failed("decision unavailable")),
+            1 => json(
+                object!([{"action":"enable","id":id,"enabled":true},{"action":"uninstall","id":"missing"}]),
+            ),
+            _ => json(
+                object!([{"action":"configure","id":id,"config":{}},{"action":"enable","id":id,"enabled":true}]),
+            ),
+        }
+    });
+    let mut ep = open(&config(dir.path())?, Some(peer))?;
+    let e = &mut *ep;
+    call(e, "install", object!([repository::OFFICIAL, id]))?;
+    assert_eq!(
+        e.call("store.change", b"").unwrap_err().message,
+        "decision unavailable"
+    );
+    assert!(e.call("store.change", b"").is_err());
+    call(e, "store.change", Value::Null)?;
+    let active = call(e, "selection.resolve", object!({"managed":true}))?;
+    assert_eq!(active["filter"]["id"], id);
+    assert_eq!(active["active"][0]["id"], id);
+    assert!(active["active"][0]["revision"].is_string());
+    Ok(())
+}
+
+#[test]
+fn atomic_install_and_enable() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let id = "moonlight.shadow-lift";
+    let peer = Peer::new(move |_, _| {
+        json(object!([
+            {"action":"install","address":repository::OFFICIAL,"id":id},
+            {"action":"enable","id":id,"enabled":true}
+        ]))
+    });
+    let mut ep = open(&config(dir.path())?, Some(peer))?;
+    let e = &mut *ep;
+    e.call("store.change", b"")?;
+    assert_eq!(
+        call(e, "store.read", Value::Null)?["installed"][id]["enabled"],
+        true
+    );
+    assert!(e.call("store.change", b"").is_err());
+    call(e, "store.verify", object!(id))?;
+    Ok(())
+}
+
+#[test]
+fn linked_configuration_uses_validated_settings() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut ep = open(&config(dir.path())?, None)?;
+    let e = &mut *ep;
+    let descriptor = object!({"id":"core.example","name":"Example","contract":"video-filter/1","version":"1.0.0"});
+    let field = object!({"key":"enabled","label":"Enabled","kind":"boolean","default":true});
+    call(e, "slot.begin", Value::Null)?;
+    assert!(call(e, "slot.linked", object!([descriptor, [field, field]])).is_err());
+    let reply = call(e, "slot.linked", object!([descriptor, [field]]))?;
+    assert_eq!(reply, object!({"enabled":true}));
+    call(e, "slot.end", Value::Null)?;
+    Ok(())
+}

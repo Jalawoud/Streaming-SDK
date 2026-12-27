@@ -55,7 +55,12 @@ impl Stages {
                 let close = peer.clone();
                 let finish = format!("extensions.close/{name}");
                 let method = format!("extensions.process/{name}");
-                peer.invoke(&format!("extensions.open/{name}"), &json(settings)?)?;
+                run_named(
+                    &peer,
+                    &format!("extensions.open/{name}"),
+                    &json(settings)?,
+                    context,
+                )?;
                 context.defer_cleanup(move || {
                     close.invoke(&finish, &[]).map(|_| ()).map_err(|_| {
                         CleanupFailure::new("stage callback could not release its resources")

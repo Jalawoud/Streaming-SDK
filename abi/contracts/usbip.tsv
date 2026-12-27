@@ -1,0 +1,16 @@
+@open	json	empty	Use {} and a trusted peer for application streams. On macOS, {macos_receiver:true} selects the signed local receiver instead.
+list	empty	json	Query a fresh stream for device descriptors including interface triples, then close it.
+import	json	json	Import {bus_id} on a fresh stream and return the descriptor. Keep the stream for transfers.
+device	empty	json	Read the imported descriptor without issuing a transfer.
+submit	json	json	Submit {endpoint,input,length,setup?,interval?,data?}. Receive {status,actual,data}.
+submit_iso	json	json	Submit {transfer,start_frame,lengths}. Receive a completion with packed IN bytes and packets as [actual,status] pairs.
+serve	json	json	Serve the peer device on one fresh stream with {advertise?}, default false. Return "list" or "import".
+forward.export	json	empty	Forward a local export selected by {bus_id,vendor,product} using two local streams and an authenticated wire.
+forward.accept	json	empty	Validate the forwarded descriptor with {bus_id,vendor,product}. Use a fresh private host bus_id.
+forward.serve	empty	json	Serve one local receiver on the accepted wire. Return "list" and keep the wire, or "import" and retire it.
+disconnect	empty	empty	Release an imported device or an accepted forwarding wire. Safe while idle.
+macos.available	empty	json	In macOS receiver mode, check the locally approved bundle with the SDK signing requirement.
+macos.attach	empty	empty	Start a private local export of the approved device. The worker starts before OS enumeration completes.
+macos.finished	empty	json	Check whether the retained receiver worker has exited. A worker callback error drains the attachment and returns its diagnostic.
+macos.close	empty	empty	Detach the owned receiver, join its worker and report worker or detach errors.
+macos.forward	json	empty	Relay the approved {vendor,product} from an authenticated wire to the signed local receiver until cancellation or disconnect.

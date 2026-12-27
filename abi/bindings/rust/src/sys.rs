@@ -66,3 +66,115 @@ unsafe extern "C" {
 unsafe extern "C" {
     pub fn streaming_close_v1(endpoint: *mut streaming_endpoint) -> i32;
 }
+pub const STREAMING_PRESENT_ACCEPTED: _bindgen_ty_2 = 1;
+pub const STREAMING_PRESENT_SKIPPED: _bindgen_ty_2 = 0;
+pub const STREAMING_PRESENT_FAILED: _bindgen_ty_2 = -1;
+pub const STREAMING_PRESENT_INVALID: _bindgen_ty_2 = -2;
+pub const STREAMING_PRESENT_USED: _bindgen_ty_2 = -3;
+pub const STREAMING_PRESENT_PANIC: _bindgen_ty_2 = -4;
+pub type _bindgen_ty_2 = ::std::os::raw::c_int;
+pub type streaming_present_next =
+    ::std::option::Option<unsafe extern "C" fn(token: *mut ::std::os::raw::c_void) -> i32>;
+pub type streaming_present_hook = ::std::option::Option<
+    unsafe extern "C" fn(
+        context: *mut ::std::os::raw::c_void,
+        next: streaming_present_next,
+        token: *mut ::std::os::raw::c_void,
+    ) -> i32,
+>;
+unsafe extern "C" {
+    pub fn streaming_present_v1(
+        hook: streaming_present_hook,
+        hook_context: *mut ::std::os::raw::c_void,
+        downstream: streaming_present_next,
+        downstream_context: *mut ::std::os::raw::c_void,
+    ) -> i32;
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct streaming_resource {
+    pub version: u32,
+    pub size: u32,
+    pub kind: streaming_bytes,
+    pub address: *const ::std::os::raw::c_void,
+    pub len: usize,
+    pub context: *mut ::std::os::raw::c_void,
+    pub retain: ::std::option::Option<unsafe extern "C" fn(context: *mut ::std::os::raw::c_void)>,
+    pub release: ::std::option::Option<unsafe extern "C" fn(context: *mut ::std::os::raw::c_void)>,
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct streaming_view {
+    pub address: *const ::std::os::raw::c_void,
+    pub len: usize,
+}
+unsafe extern "C" {
+    pub fn streaming_bind_v1(
+        endpoint: *mut streaming_endpoint,
+        name: streaming_bytes,
+        resource: *const streaming_resource,
+        write: streaming_write,
+        writer: *mut ::std::os::raw::c_void,
+    ) -> i32;
+}
+unsafe extern "C" {
+    pub fn streaming_view_v1(
+        name: streaming_bytes,
+        kind: streaming_bytes,
+        out: *mut streaming_view,
+    ) -> i32;
+}
+unsafe extern "C" {
+    pub fn streaming_service_v1(
+        method: streaming_bytes,
+        input: streaming_bytes,
+        write: streaming_write,
+        writer: *mut ::std::os::raw::c_void,
+    ) -> i32;
+}
+pub type streaming_application_create = ::std::option::Option<
+    unsafe extern "C" fn(
+        context: *mut ::std::os::raw::c_void,
+        app_id: u32,
+        rendezvous: streaming_bytes,
+        options: streaming_bytes,
+    ) -> *mut ::std::os::raw::c_void,
+>;
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct streaming_application_launch {
+    pub version: u32,
+    pub size: u32,
+    pub context: *mut ::std::os::raw::c_void,
+    pub policy: streaming_bytes,
+    pub create: streaming_application_create,
+}
+#[repr(C)]
+#[derive(Debug)]
+pub struct streaming_shared {
+    _unused: [u8; 0],
+}
+unsafe extern "C" {
+    pub fn streaming_share_v1(
+        source: *mut streaming_endpoint,
+        name: streaming_bytes,
+        out: *mut *mut streaming_shared,
+        write: streaming_write,
+        writer: *mut ::std::os::raw::c_void,
+    ) -> i32;
+}
+unsafe extern "C" {
+    pub fn streaming_open_shared_v1(
+        domain: streaming_bytes,
+        config: streaming_bytes,
+        peer: *const streaming_peer,
+        services: *const *const streaming_shared,
+        count: usize,
+        out: *mut *mut streaming_endpoint,
+        write: streaming_write,
+        writer: *mut ::std::os::raw::c_void,
+    ) -> i32;
+}
+unsafe extern "C" {
+    pub fn streaming_release_shared_v1(service: *mut streaming_shared);
+}

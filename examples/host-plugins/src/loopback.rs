@@ -121,3 +121,60 @@ pub fn verify() -> Result<(), Error> {
 fn independent_host_streams_through_settings_changes() {
     verify().unwrap();
 }
+
+#[test]
+fn rejected_call_does_not_capture_or_replay() -> Result<(), Error> {
+    use super::plugins;
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+    use streaming_sdk::catalog;
+
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let root = std::env::temp_dir().join(format!("bad-frame-{}-{nonce}", std::process::id()));
+    fs::create_dir(&root)?;
+    let db = root.join("plugins.db");
+    let result = (|| -> Result<(), Error> {
+        assert!(configure(&db, Some(33)).is_err());
+        assert!(select(&db, "example.unknown").is_err());
+        configure(&db, Some(9))?;
+        let (mut host, source) = plugins(&db)?;
+        host.call_json::<()>(
+            catalog::METHOD_MANAGERS_OPERATION_OPEN,
+            &json!({"id":OWNER, "session":null}),
+        )?;
+        assert!(
+            host.call(catalog::METHOD_MANAGERS_OPERATION_CALL, &[])
+                .is_err()
+        );
+        let last: Value = host.call_json(catalog::METHOD_MANAGERS_OPERATION_LAST, &())?;
+        assert_eq!(last["id"], OWNER);
+        assert_eq!(last["delivered"], false);
+        assert!(last["decision"]["explanation"].is_object());
+        let allocation = {
+            let frame = source.lock().unwrap();
+            assert_eq!(frame.calls, 0);
+            frame.pixels.as_ptr()
+        };
+
+        assert!(
+            host.call(catalog::METHOD_MANAGERS_OPERATION_CALL, &[1])?
+                .is_empty()
+        );
+        {
+            let frame = source.lock().unwrap();
+            assert_eq!(frame.pixels.as_ptr(), allocation);
+            assert_eq!(frame.pixels[0], 3 + 9);
+            assert_eq!(frame.calls, 1);
+        }
+        host.call(catalog::METHOD_MANAGERS_OPERATION_CLOSE, &[])?;
+        assert!(
+            host.call(catalog::METHOD_MANAGERS_OPERATION_CALL, &[2])
+                .is_err()
+        );
+        host.close()?;
+        assert_eq!(Arc::strong_count(&source), 1);
+        Ok(())
+    })();
+    fs::remove_dir_all(&root)?;
+    result
+}

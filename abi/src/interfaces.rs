@@ -13,7 +13,11 @@ use host::{
 use serde::Deserialize;
 use serde_json::{Value, json as object};
 
+mod control;
+mod observer;
+mod raw;
 mod transport;
+mod typed;
 type Reply<T> = std::result::Result<T, InterfaceError>;
 type Report = Completion<Reply<Value>>;
 
@@ -30,14 +34,21 @@ struct Config {
     #[serde(default)]
     channel: Channel,
     transport: Option<transport::Config>,
+    #[serde(default)]
+    lifecycle: bool,
 }
 struct Interfaces {
+    lifecycle: bool,
     channel: Channel,
     peer: Option<Peer>,
 }
 
 pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
-    let Config { channel, transport } = parse(config)?;
+    let Config {
+        channel,
+        transport,
+        lifecycle,
+    } = parse(config)?;
     if let Some(config) = transport {
         if matches!(channel, Channel::Stdio) {
             return Err(Error::invalid("conflicting transport and stdio"));
@@ -47,18 +58,34 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
             peer.ok_or_else(|| Error::invalid("missing trusted host callback"))?,
         );
     }
-    Ok(Box::new(Interfaces { channel, peer }))
+    Ok(Box::new(Interfaces {
+        channel,
+        peer,
+        lifecycle,
+    }))
 }
 
 impl Endpoint for Interfaces {
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         match method {
+            "worker.encode"
+            | "worker.decode"
+            | "scope.current"
+            | "scope.run"
+            | "provider.dispatch"
+            | "provider.dispatch_exact"
+            | "hook.method"
+            | "hook.value"
+            | "requirement.validate"
+            | "method.validate"
+            | "error.reason" => control::local(self.peer.as_ref(), method, input),
             "descriptor.validate" => {
                 let d: Descriptor = parse(input)?;
                 d.validate().map_err(Error::invalid)?;
                 json(d)
             }
-            "provider.serve" | "layer.serve" => {
+            "provider.serve_raw" | "layer.serve_raw" | "provider.serve" | "layer.serve"
+            | "layer.serve_method" | "observer.serve" => {
                 if matches!(self.channel, Channel::Stdio) {
                     return Err(Error::invalid(
                         "stdio cannot serve and invoke on the same channel",
@@ -68,21 +95,42 @@ impl Endpoint for Interfaces {
                     .peer
                     .as_ref()
                     .ok_or_else(|| Error::invalid("missing worker callback"))?;
+                if method == "observer.serve" {
+                    return observer::serve(peer, self.lifecycle);
+                }
                 let d: Descriptor = parse(input)?;
                 d.validate().map_err(Error::invalid)?;
-                if method == "provider.serve" {
-                    router(&d, peer)?.publish()?;
+                if method == "layer.serve_method" {
+                    typed::serve(d, peer, self.lifecycle)?;
+                } else if method == "provider.serve_raw" {
+                    raw::serve(d, peer, self.lifecycle)?;
+                } else if method == "provider.serve" {
+                    let routes = router(&d, peer)?;
+                    if self.lifecycle {
+                        routes.publish_with_context(|context| initialize(context, peer))?;
+                    } else {
+                        routes.publish()?;
+                    }
                 } else {
-                    let logger = host::logging::worker::logger();
                     let operations = d.operations.clone();
-                    worker::layer::wrap(d, |request, next, decision| {
-                        layer(
-                            &logger,
-                            peer,
-                            &operations,
-                            request,
-                            |payload| next.call(payload),
-                            decision,
+                    let lifecycle = self.lifecycle;
+                    worker::layer::wrap_with_context(d, move |context| {
+                        if lifecycle {
+                            initialize(&context, peer)?;
+                        }
+                        Ok(
+                            move |request: worker::Invocation,
+                                  next: host::hooks::Next<'_, String, Reply<String>>,
+                                  decision: &mut Decision| {
+                                layer(
+                                    context.logger(),
+                                    peer,
+                                    (&operations, method == "layer.serve_raw"),
+                                    request,
+                                    |payload| next.call(payload),
+                                    decision,
+                                )
+                            },
                         )
                     })?;
                 }
@@ -103,6 +151,22 @@ impl Endpoint for Interfaces {
             },
         }
     }
+}
+
+// Register before initialization so a partial setup also gets cleanup.
+fn initialize(context: &host::lifecycle::ProviderContext, peer: &Peer) -> std::io::Result<()> {
+    let owner = peer.clone();
+    context.defer_cleanup(move || {
+        owner
+            .invoke("worker.cleanup", b"null")
+            .map(|_| ())
+            .map_err(|_| {
+                host::lifecycle::CleanupFailure::new("Interface worker cleanup callback failed")
+            })
+    });
+    crate::state::context::run_named(peer, "worker.initialize", b"null", context)
+        .map(|_| ())
+        .map_err(|_| std::io::Error::other("interface worker initialization failed"))
 }
 
 #[derive(Deserialize)]
@@ -126,6 +190,47 @@ struct Named {
 
 pub(super) fn request(service: &dyn Services, method: &str, input: &[u8]) -> Result<Vec<u8>> {
     match method {
+        "invoke_raw" | "invoke_reported_raw" | "defer_raw" | "run_deferred_raw" => {
+            let call: Call = parse(input)?;
+            let r = &call.interface;
+            let op = &call.operation;
+            if method == "run_deferred_raw" {
+                r.validate_call(op, "").map_err(Error::invalid)?;
+                return json(
+                    service.run_deferred(
+                        r,
+                        op,
+                        call.id
+                            .ok_or_else(|| Error::invalid("missing deferred id"))?,
+                    ),
+                );
+            }
+            let payload = call
+                .input
+                .as_str()
+                .ok_or_else(|| Error::invalid("expected serialized payload string"))?;
+            r.validate_call(op, payload).map_err(Error::invalid)?;
+            match method {
+                "invoke_raw" => json(service.invoke(r, op, payload)),
+                "invoke_reported_raw" => json(service.invoke_reported(r, op, payload)),
+                _ => json(service.defer(r, op, payload)),
+            }
+        }
+        "catalog.discover" => {
+            let limit: usize = parse(input)?;
+            if limit == 0 {
+                return Err(Error::invalid("expected a positive discovery limit"));
+            }
+            let mut entries = Vec::new();
+            for entry in host::interfaces::catalog::discover(service).take(limit) {
+                let stop = entry.is_err();
+                entries.push(entry);
+                if stop {
+                    break;
+                }
+            }
+            json(entries)
+        }
         "catalog.list" => json(host::interfaces::catalog::LIST.call(service, &parse(input)?)),
         "resolve" => {
             let req: Requirement = parse(input)?;
@@ -155,6 +260,9 @@ pub(super) fn request(service: &dyn Services, method: &str, input: &[u8]) -> Res
             let arg: Named = parse(input)?;
             let hook = HookRef::<Value, Value>::new(&arg.name);
             let topic = TopicRef::<Value>::new(&arg.name);
+            if method.starts_with("topic.") && topic.name().is_empty() {
+                return Err(Error::invalid("empty topic"));
+            }
             match method {
                 "hook.available" => json(hook.available(service)),
                 "hook.broadcast" => json(hook.broadcast(service, &arg.input)),
@@ -186,7 +294,11 @@ pub(super) fn router(d: &Descriptor, peer: &Peer) -> Result<Router<'static>> {
         routes
             .add_with_context(method, move |caller, input, context, decision| {
                 let args = object!({"caller":caller,"operation":operation,"input":input});
-                let report = callback(&peer, "provider.call", &args);
+                let report = json(&args)
+                    .and_then(|input| {
+                        crate::state::context::run_named(&peer, "provider.call", &input, context)
+                    })
+                    .and_then(|bytes| parse(&bytes));
                 settle(context.logger(), decision, report)
             })
             .map_err(Error::invalid)?;
@@ -233,7 +345,7 @@ enum Action {
 fn layer(
     logger: &Logger,
     peer: &Peer,
-    operations: &[String],
+    (operations, raw): (&[String], bool),
     request: worker::Invocation,
     next: impl FnOnce(String) -> Reply<String>,
     decision: &mut Decision,
@@ -244,10 +356,18 @@ fn layer(
         {
             return Err(Error::invalid("invalid layer operation"));
         }
-        let input: Value = request.decode().map_err(Error::invalid)?;
+        let input: Value = if raw {
+            Value::String(request.payload.clone())
+        } else {
+            request.decode().map_err(Error::invalid)?
+        };
         callback(
             peer,
-            "layer.before",
+            if raw {
+                "layer.before_raw"
+            } else {
+                "layer.before"
+            },
             &object!({"caller":request.caller,"operation":request.operation,"input":input}),
         )
     };
@@ -255,13 +375,20 @@ fn layer(
     let fail = |decision: &mut Decision| {
         settle(logger, decision, Err(invalid())).and_then(|v| worker::encode(&v))
     };
+    let pack = |v: Value| -> Result<String> {
+        if raw {
+            raw::payload(v)
+        } else {
+            worker::encode(&v).map_err(Error::invalid)
+        }
+    };
     let encode = |decision: &mut Decision, r: Report| {
         let value = settle(logger, decision, Ok(r))?;
-        worker::encode(&value).or_else(|_| fail(decision))
+        pack(value).or_else(|_| fail(decision))
     };
     let payload = match run() {
         Ok(Action::Original) => request.payload,
-        Ok(Action::Forward(v)) => match worker::encode(&v) {
+        Ok(Action::Forward(v)) => match pack(v) {
             Ok(p) => p,
             Err(_) => return fail(decision),
         },
@@ -270,7 +397,15 @@ fn layer(
     };
     let downstream = next(payload);
     let args = object!({"caller":request.caller,"operation":request.operation,"result":downstream});
-    match callback(peer, "layer.after", &args) {
+    match callback(
+        peer,
+        if raw {
+            "layer.after_raw"
+        } else {
+            "layer.after"
+        },
+        &args,
+    ) {
         Ok(Action::Relay) => downstream, // pending + byte-identical output relays the original decision
         Ok(Action::Return(r)) => encode(decision, r),
         _ => fail(decision),

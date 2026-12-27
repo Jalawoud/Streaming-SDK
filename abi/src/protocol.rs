@@ -9,7 +9,7 @@ use host::{
         worker::{self as wire, Router},
     },
     lifecycle::ProviderScope,
-    logging::{FailureAction, Logger, Warning},
+    logging::{Diagnostic, FailureAction, Logger, Warning},
     outcome::{Completion, Decision, Disposition},
     session::StreamPlan,
     settings::Values,
@@ -19,6 +19,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod helpers;
+mod local;
 mod service;
 #[cfg(test)]
 mod tests;
@@ -39,9 +40,10 @@ struct ListenerConfig {
     stages: Vec<hooks::Stage>,
 }
 
+#[derive(Clone)]
 struct Foreign {
     manifest: client::Manifest,
-    artwork: BTreeMap<u32, Vec<u8>>,
+    artwork: std::sync::Arc<BTreeMap<u32, Vec<u8>>>,
     callbacks: BTreeSet<String>,
     peer: Option<Peer>,
 }
@@ -69,8 +71,21 @@ fn receive<T: DeserializeOwned>(
     peer: &Peer,
     method: &str,
     input: impl Serialize,
+    log: &Logger,
 ) -> Result<Completion<T>> {
-    let bytes = peer.invoke(method, &json(input)?)?;
+    // The peer may emit additional diagnostics only on this invocation's
+    // logger. Recording a diagnostic cannot replace returning a decision.
+    let bytes = peer.invoke_scoped(method, &json(input)?, |operation, payload| {
+        if operation != "diagnostic" {
+            return Err(Error::unsupported());
+        }
+        match parse(payload)? {
+            Diagnostic::Failure(f) => log.record(f),
+            Diagnostic::Warning(w) => log.record_warning(w),
+            Diagnostic::Log(l) => log.record_log(l),
+        }?;
+        json(())
+    })?;
     let reply: Completion<T> = parse(&bytes)?;
     reply.decision.validate().map_err(Error::invalid)?;
     Ok(reply)
@@ -95,7 +110,7 @@ impl Foreign {
             return ordinary(decision);
         }
         if let Some(peer) = &self.peer
-            && let Ok(reply) = receive(peer, method, input)
+            && let Ok(reply) = receive(peer, method, input, logger)
         {
             record(logger, &reply.decision);
             *decision = reply.decision;
@@ -166,6 +181,7 @@ impl hooks::Listener for Foreign {
 }
 
 struct Adapter {
+    local: Option<Foreign>,
     descriptor: Descriptor,
     router: Option<Router<'static>>,
     scope: ProviderScope,
@@ -210,10 +226,11 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
     }
     let foreign = Foreign {
         manifest: manifest.unwrap_or_default(),
-        artwork: artwork.unwrap_or_default(),
+        artwork: artwork.unwrap_or_default().into(),
         callbacks: selected,
         peer,
     };
+    let local = listener.is_none().then(|| foreign.clone());
     let (router, descriptor) = if let Some(listener) = listener {
         // Method requires a static interface string. The router checks it at
         // registration, then dispatches by operation. Advertise the validated
@@ -232,6 +249,7 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
     let scope = ProviderScope::new(Logger::stderr("protocol"));
     scope.started();
     Ok(Box::new(Adapter {
+        local,
         router: Some(router),
         descriptor,
         scope,
@@ -268,6 +286,11 @@ impl Endpoint for Adapter {
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         match method {
             "descriptor" => json(&self.descriptor),
+            "run" => {
+                let provider = self.local.as_ref().ok_or_else(Error::unsupported)?;
+                self.used = true;
+                local::run(provider, parse(input)?, self.scope.context().logger())
+            }
             "dispatch" => {
                 let Request {
                     caller,
@@ -302,6 +325,7 @@ impl Endpoint for Adapter {
                     .router
                     .take()
                     .ok_or_else(|| Error::failed("worker retired"))?;
+                self.local = None;
                 wire::publish_with_context(self.descriptor.clone(), move |ctx| {
                     Ok(move |request, d: &mut Decision| dispatch(&mut router, request, d, &ctx))
                 })?;

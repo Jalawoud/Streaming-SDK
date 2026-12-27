@@ -1,0 +1,18 @@
+host-plugins	streaming_host_plugins::diagnostic_logger	lifecycle	logs.@share.logger	Bind the current factory logger for the supplied owner. An imported sink accepts only logs.record.
+host-plugins	streaming_host_plugins::log_directory	direct	logs.log_directory	Return the SDK log path for any database path without opening a store.
+host-plugins	streaming_host_plugins::logging::LogStore::dropped	direct	logs.status	Report the writer's dropped record counter.
+host-plugins	streaming_host_plugins::logging::LogStore::flush	direct	logs.flush	Wait for the writer to acknowledge the flush and surface timeout or disk errors.
+host-plugins	streaming_host_plugins::logging::LogStore::healthy	direct	logs.status	Report the SDK writer's current health flag.
+host-plugins	streaming_host_plugins::logging::LogStore::is_writer	direct	logs.status	Report whether this process owns the persistent writer.
+host-plugins	streaming_host_plugins::logging::LogStore::logger	lifecycle	logs.@share.logger	Retain the store's owner-bound logger for repeated logs.record calls with host timestamps.
+host-plugins	streaming_host_plugins::logging::LogStore::new	lifecycle	logs.@open	Open an SDK LogStore for the selected directory or database.
+host-plugins	streaming_host_plugins::logging::LogStore::set_minimum_level	direct	logs.set_minimum_level	Apply the SDK revision check and parsed minimum severity to ordinary records.
+host-plugins	streaming_host_plugins::logging::LogStore::snapshot	direct	logs.snapshot	Serialize the SDK's oldest-first snapshot of stored records.
+host-plugins	streaming_host_plugins::logging::LogStore::submit	direct	logs.submit	Submit a host-prepared StoredLog with its timestamp after matching any bound owner.
+host-plugins	streaming_host_plugins::logging::LogStore::visit	callback	logs.visit	Deliver each stored record to the logs.visit callback in ascending order, propagating errors.
+host-plugins	streaming_host_plugins::logging::LogStore::visit_reverse	callback	logs.visit_reverse	Visit newest first until the callback returns false or fails.
+host-plugins	streaming_host_plugins::logging::diagnostics::Diagnostics::current	direct	logs.diagnostics.current	Return null if no process-wide collector exists, otherwise its current snapshot.
+host-plugins	streaming_host_plugins::logging::diagnostics::Diagnostics::snapshot	direct	logs.diagnostics.current	Serialize the collector's latest published snapshot including timing, incidents and drop counters.
+host-plugins	streaming_host_plugins::logging::diagnostics::Diagnostics::start	lifecycle	logs.diagnostics.start	Start the process-wide trace collector and journal in the supplied directory or the configured store directory.
+host-plugins	streaming_host_plugins::parse_log_level	direct	logs.parse_log_level	Decode numeric or named thresholds using the SDK's saved-level parser.
+host-plugins	streaming_host_plugins::set_diagnostic_factory	callback	logs.factory.peer	Install a process-wide owner-aware logs.record callback. The logs.factory.store variant routes to a retained LogStore.

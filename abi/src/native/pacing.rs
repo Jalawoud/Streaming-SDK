@@ -1,7 +1,46 @@
 use super::*;
+mod managed;
+#[cfg(all(test, target_os = "linux", target_pointer_width = "64"))]
+mod tests;
 use std::{ffi::c_void, ptr::NonNull};
 use streaming_plugins::pacing::PacingPlugin;
+use tsuki_sdk::timing_feed::GraphFrame;
 unsafe extern "C" {
+    fn streaming_policy_snapshot(
+        table: *const c_void,
+        policy: *mut c_void,
+        now: u64,
+        effective: i32,
+        text: *mut u8,
+        capacity: usize,
+        out: *mut u64,
+    );
+    fn streaming_policy_effective(
+        table: *const c_void,
+        policy: *mut c_void,
+        values: *mut u64,
+    ) -> i32;
+    fn streaming_policy_capabilities(table: *const c_void, out: *mut u8);
+    fn streaming_policy_clock(
+        table: *const c_void,
+        policy: *mut c_void,
+        reader: *const c_void,
+        len: usize,
+    ) -> i32;
+    fn streaming_policy_canvas(
+        table: *const c_void,
+        policy: *mut c_void,
+        now: u64,
+        canvas: *const c_void,
+        len: usize,
+    ) -> i32;
+    fn streaming_policy_points(
+        table: *const c_void,
+        policy: *mut c_void,
+        now: u64,
+        out: *mut GraphFrame,
+        limit: u32,
+    ) -> u32;
     fn streaming_policy_open(table: *const c_void, args: *const i32) -> *mut c_void;
     fn streaming_policy_call(
         table: *const c_void,
@@ -16,21 +55,50 @@ unsafe extern "C" {
 pub(super) struct Stack {
     plugin: PacingPlugin,
     policy: Option<NonNull<c_void>>,
+    clock: Option<Resource>,
+    managed_clock: bool,
 }
 impl Stack {
     pub(super) fn new(plugin: PacingPlugin) -> Self {
         Self {
             plugin,
             policy: None,
+            clock: None,
+            managed_clock: false,
         }
     }
     fn close(&mut self) {
         if let Some(policy) = self.policy.take() {
             // SAFETY: paired with successful open on the same thread, prior to unloading.
-            unsafe { streaming_policy_close(self.plugin.table(), policy.as_ptr()) }
+            // Remove the context-free reader before releasing its owning policy.
+            unsafe {
+                if self.managed_clock {
+                    streaming_policy_clock(
+                        self.plugin.table(),
+                        policy.as_ptr(),
+                        std::ptr::null(),
+                        0,
+                    );
+                }
+                streaming_policy_close(self.plugin.table(), policy.as_ptr());
+            }
+            self.clock = None;
+            self.managed_clock = false;
         }
     }
-    pub(super) fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
+    pub(super) fn call(
+        &mut self,
+        method: &str,
+        input: &[u8],
+        peer: Option<&Peer>,
+    ) -> Result<Vec<u8>> {
+        let clock = self.managed_clock || method == "pacing.clock_peer";
+        managed::run(clock, method == "pacing.graph_peer", peer, || {
+            self.dispatch(method, input, peer)
+        })
+    }
+
+    fn dispatch(&mut self, method: &str, input: &[u8], peer: Option<&Peer>) -> Result<Vec<u8>> {
         let (op, n, r) = match method {
             "pacing.open" => {
                 if self.policy.is_some() {
@@ -61,12 +129,137 @@ impl Stack {
                 self.close();
                 return json(());
             }
+            "pacing.capabilities" => {
+                let mut b = [0; 13];
+                // SAFETY: loaded table and thirteen writable capability bytes.
+                unsafe { streaming_policy_capabilities(self.plugin.table(), b.as_mut_ptr()) };
+                let [
+                    compatible,
+                    capture_window,
+                    recovery,
+                    proposal,
+                    repaint_stats,
+                    comparison,
+                    timed_ready,
+                    intended_interval,
+                    timed_slot,
+                    score,
+                    effective_plan,
+                    gpu_service,
+                    queue_horizon,
+                ] = b.map(|i| i != 0);
+                return json(
+                    obj!({"compatible":compatible,"capture_window":capture_window,"recovery":recovery,
+                        "proposal":proposal,"repaint_stats":repaint_stats,"comparison":comparison,
+                        "timed_ready":timed_ready,"intended_interval":intended_interval,"timed_slot":timed_slot,
+                        "score":score,"effective_plan":effective_plan,"gpu_service":gpu_service,"queue_horizon":queue_horizon}),
+                );
+            }
             "pacing.status" => {
                 self.plugin.check("");
                 return json(
                     obj!({"running":self.plugin.running(),"proposals":self.plugin.supports_proposals(),"open":self.policy.is_some()}),
                 );
             }
+            "pacing.borrow" => {
+                let mut views = vec![View::new(
+                    "table",
+                    "native.pacing.table",
+                    device::address(self.plugin.table())?,
+                    0,
+                )];
+                if let Some(p) = self.policy {
+                    views.push(View::new(
+                        "policy",
+                        "native.pacing.policy",
+                        device::address(p.as_ptr())?,
+                        0,
+                    ));
+                }
+                return device::peer(peer)?.invoke_borrowed("native.pacing", input, &views);
+            }
+            #[cfg(not(windows))]
+            "pacing.planner" => {
+                let p = self.plugin.planner();
+                if p.is_null() {
+                    return json(());
+                }
+                // SAFETY: plugin owns this NUL-terminated path until the stack drops.
+                let bytes = unsafe { std::ffi::CStr::from_ptr(p) }.to_bytes();
+                return json(bytes);
+            }
+            "pacing.clock_peer" => return managed::set_clock(self, parse(input)?),
+            "pacing.graph_peer" => return managed::graph(self, parse(input)?),
+            "pacing.clock" => {
+                let policy = self
+                    .policy
+                    .ok_or_else(|| Error::invalid("missing policy"))?;
+                let clock = parse::<Option<String>>(input)?
+                    .map(|name| resource(&name, "pacing.clock"))
+                    .transpose()?;
+                let (ptr, len) = clock
+                    .as_ref()
+                    .map_or((std::ptr::null_mut(), 0), |c| (device::pointer(c), c.len()));
+                // SAFETY: the host registers aligned M7CaptureClockReader storage and
+                // keeps the function and code valid while pinned, including close.
+                if unsafe { streaming_policy_clock(self.plugin.table(), policy.as_ptr(), ptr, len) }
+                    == 0
+                {
+                    return Err(Error::invalid("invalid clock registration"));
+                }
+                self.clock = clock;
+                self.managed_clock = false;
+                return json(());
+            }
+            "pacing.graph" => {
+                let policy = self
+                    .policy
+                    .ok_or_else(|| Error::invalid("missing policy"))?;
+                let (name, now): (String, u64) = parse(input)?;
+                let canvas = resource(&name, "pacing.canvas")?;
+                // SAFETY: the embedding code registers a complete aligned M7GraphCanvas.
+                // Capture and draw complete synchronously on the owner thread.
+                let code = unsafe {
+                    streaming_policy_canvas(
+                        self.plugin.table(),
+                        policy.as_ptr(),
+                        now,
+                        device::pointer(&canvas),
+                        canvas.len(),
+                    )
+                };
+                if code < 0 {
+                    return Err(Error::failed("graph drawing failed"));
+                }
+                return json(code);
+            }
+            "pacing.points" => {
+                let policy = self
+                    .policy
+                    .ok_or_else(|| Error::invalid("missing policy"))?;
+                let (now, limit): (u64, u32) = parse(input)?;
+                if !(1..=4096).contains(&limit) {
+                    return Err(Error::invalid("invalid graph point limit"));
+                }
+                let mut points = vec![GraphFrame::default(); limit as usize];
+                // SAFETY: the SDK's repr(C) GraphFrame mirrors M7GraphFrame. The
+                // presenter borrows the output array only for this call.
+                let used = unsafe {
+                    streaming_policy_points(
+                        self.plugin.table(),
+                        policy.as_ptr(),
+                        now,
+                        points.as_mut_ptr(),
+                        limit,
+                    )
+                };
+                return json(
+                    points
+                        .get(..used as usize)
+                        .ok_or_else(|| Error::failed("invalid graph point count"))?,
+                );
+            }
+            "pacing.repaint_stats" => (17, 0, 4),
             "pacing.reset" => (0, 0, 0),
             "pacing.plan" => (1, 2, 2),
             "pacing.prepared" => (2, 2, 0),
@@ -81,7 +274,63 @@ impl Stack {
             "pacing.intended_interval" => (11, 0, 1),
             "pacing.repair_needed" => (12, 0, 1),
             "pacing.score" => (13, 1, 9),
-            "pacing.snapshot" => (14, 2, 18),
+            "pacing.hud" | "pacing.snapshot" => {
+                let policy = self
+                    .policy
+                    .ok_or_else(|| Error::invalid("missing policy"))?;
+                let args: Vec<u64> = parse(input)?;
+                let (now, effective, capacity) = match args.as_slice() {
+                    [now, effective] => (*now, *effective, 1024),
+                    [now, effective, capacity @ 1..=65536] if method == "pacing.hud" => {
+                        (*now, *effective, *capacity as usize)
+                    }
+                    _ => return Err(Error::invalid("invalid snapshot parameters")),
+                };
+                let mut stats = [0u64; 18];
+                let mut text = vec![0u8; capacity];
+                // SAFETY: both writable buffers outlive this single snapshot.
+                unsafe {
+                    streaming_policy_snapshot(
+                        self.plugin.table(),
+                        policy.as_ptr(),
+                        now,
+                        (effective != 0).into(),
+                        text.as_mut_ptr(),
+                        text.len(),
+                        stats.as_mut_ptr(),
+                    )
+                };
+                if method == "pacing.snapshot" {
+                    return json(stats);
+                }
+                let text = std::ffi::CStr::from_bytes_until_nul(&text)
+                    .map_err(Error::failed)?
+                    .to_str()
+                    .map_err(Error::failed)?;
+                return json(obj!({"stats":stats,"text":text}));
+            }
+            "pacing.effective_plan" => {
+                let policy = self
+                    .policy
+                    .ok_or_else(|| Error::invalid("missing policy"))?;
+                let mut stats: [u64; 18] = parse(input)?;
+                u32::try_from(stats[16]).map_err(Error::invalid)?;
+                u32::try_from(stats[17]).map_err(Error::invalid)?;
+                // SAFETY: the header shim accepts exactly 18 stats fields.
+                if unsafe {
+                    streaming_policy_effective(
+                        self.plugin.table(),
+                        policy.as_ptr(),
+                        stats.as_mut_ptr(),
+                    )
+                } == 0
+                {
+                    return Err(Error::unsupported());
+                }
+                return json(stats);
+            }
+            "pacing.capture_base" => (18, 1, 7),
+            "pacing.capture_window" => (19, 1, 12),
             "pacing.capture_stats" => (15, 1, 12),
             "pacing.propose" => (16, 6, 2),
             _ => return Err(Error::unsupported()),
@@ -122,6 +371,9 @@ impl Stack {
         };
         if available == 0 {
             return Err(Error::unsupported());
+        }
+        if op == 17 {
+            return json((out[0], out[1], out[2] as i32, out[3]));
         }
         json(&out[..r])
     }

@@ -2,7 +2,16 @@
 //! See include/streaming.h for the caller's lifetime and thread obligations.
 #![deny(unsafe_op_in_unsafe_fn)]
 mod common;
+mod constants;
+#[cfg(any(feature = "viewer-managers", feature = "client"))]
+mod registration;
+mod resources;
+mod retirement;
+use retirement::{Control, Runtimes};
+mod shared;
 use common::*;
+pub use resources::{streaming_bind_v1, streaming_service_v1, streaming_view_v1};
+pub use shared::{streaming_open_shared_v1, streaming_release_shared_v1, streaming_share_v1};
 use std::{
     cell::{Cell, RefCell},
     ffi::c_void,
@@ -49,6 +58,8 @@ pub struct Table {
     release: Option<Lifetime>,
 }
 struct Registration {
+    runtimes: Runtimes,
+    tracked: Option<std::sync::Arc<retirement::Retained>>,
     context: *mut c_void,
     invoke: Callback,
     release: Lifetime,
@@ -58,7 +69,15 @@ unsafe impl Send for Registration {}
 unsafe impl Sync for Registration {}
 impl Drop for Registration {
     fn drop(&mut self) {
-        unsafe { (self.release)(self.context) }
+        let _scope = suspend();
+        let Ok(_permit) = self.runtimes.enter() else {
+            return;
+        };
+        if let Some(owner) = &self.tracked {
+            owner.finish();
+        } else {
+            unsafe { (self.release)(self.context) }
+        }
     }
 }
 #[derive(Default)]
@@ -80,6 +99,7 @@ unsafe extern "C" fn collect(ctx: *mut c_void, bytes: Bytes) {
 }
 impl Registration {
     fn call(&self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
+        let _permit = self.runtimes.enter()?;
         let mut reply = Reply::default();
         let status = unsafe {
             (self.invoke)(
@@ -104,7 +124,8 @@ impl Registration {
         }
     }
 }
-unsafe fn register(table: *const Table) -> Result<Option<Peer>> {
+unsafe fn register(table: *const Table, runtimes: &Runtimes) -> Result<Option<Peer>> {
+    let _permit = runtimes.enter()?;
     if table.is_null() {
         return Ok(None);
     }
@@ -118,6 +139,8 @@ unsafe fn register(table: *const Table) -> Result<Option<Peer>> {
     };
     unsafe { retain(t.context) };
     let registration = Registration {
+        runtimes: runtimes.clone(),
+        tracked: runtimes.track(t.context, release),
         context: t.context,
         invoke,
         release,
@@ -125,17 +148,61 @@ unsafe fn register(table: *const Table) -> Result<Option<Peer>> {
     Ok(Some(Peer::new(move |m, b| registration.call(m, b))))
 }
 
-struct Bridge(Option<Peer>);
+#[derive(Clone, Default)]
+struct Store(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+struct Bridge(Option<Peer>, Store, Control);
 impl Endpoint for Bridge {
+    fn share(&self, name: &str) -> Result<Shared> {
+        match name {
+            "store" => Ok(Shared::new(self.1.clone())),
+            "runtime" => Ok(Shared::new(self.2.0.clone())),
+            "runtime_control" => Ok(Shared::new(self.2.clone())),
+            _ => Err(Error::unsupported()),
+        }
+    }
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         match method {
+            "runtime.retire" => {
+                if !input.is_empty() {
+                    return Err(Error::invalid("expected empty input"));
+                }
+                self.2.retire()?;
+                Ok(Vec::new())
+            }
             "echo" => Ok(input.to_vec()),
+            "set" => {
+                *self.1.0.lock().map_err(Error::failed)? = input.to_vec();
+                Ok(Vec::new())
+            }
+            "get" => Ok(self.1.0.lock().map_err(Error::failed)?.clone()),
             "invoke" => self
                 .0
                 .as_ref()
                 .ok_or_else(Error::unsupported)?
                 .invoke(method, input),
             "domains" => json(DOMAINS),
+            "constants" => constants::read(input),
+            "catalog" => contract(std::str::from_utf8(input).map_err(Error::invalid)?)
+                .map(|s| s.as_bytes().to_vec())
+                .ok_or_else(Error::unsupported),
+            "resource" => {
+                let name = std::str::from_utf8(input).map_err(Error::invalid)?;
+                json(resource(name, "bytes")?.len())
+            }
+            "borrow" => self
+                .0
+                .as_ref()
+                .ok_or_else(Error::unsupported)?
+                .invoke_borrowed(method, input, &[View::bytes("payload", input)]),
+            "scoped" => self.0.as_ref().ok_or_else(Error::unsupported)?.invoke_with(
+                method,
+                input,
+                &[View::bytes("payload", input)],
+                |method, bytes| match method {
+                    "echo" => Ok(bytes.to_vec()),
+                    _ => Err(Error::unsupported()),
+                },
+            ),
             _ => Err(Error::unsupported()),
         }
     }
@@ -144,9 +211,22 @@ macro_rules! endpoints {
     ($($(#[$attr:meta])* $name:ident),* $(,)?) => {
         $($(#[$attr])* mod $name;)*
         const DOMAINS: &[&str] = &["bridge", $($(#[$attr])* stringify!($name),)*];
+        fn contract(name: &str) -> Option<&'static str> {
+            match name {
+                "bridge" => Some(include_str!("../contracts/bridge.tsv")),
+                $($(#[$attr])* stringify!($name) => Some(include_str!(
+                    concat!("../contracts/", stringify!($name), ".tsv")
+                )),)*
+                _ => None,
+            }
+        }
         fn open(name: &str, config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
             match name {
-                "bridge" => Ok(Box::new(Bridge(peer))),
+                "bridge" => Ok(Box::new(Bridge(
+                    peer,
+                    shared::<Store>().as_deref().cloned().unwrap_or_default(),
+                    shared::<Control>().as_deref().cloned().unwrap_or_default(),
+                ))),
                 $($(#[$attr])* stringify!($name) => $name::open(config, peer),)*
                 _ => Err(Error::unsupported()),
             }
@@ -154,6 +234,32 @@ macro_rules! endpoints {
     };
 }
 endpoints!(
+    #[cfg(any(feature = "viewer-modules", feature = "host-modules"))]
+    keymap,
+    #[cfg(any(feature = "viewer-modules", feature = "host-modules"))]
+    usbip,
+    #[cfg(feature = "host-modules")]
+    output,
+    #[cfg(feature = "host-modules")]
+    sound,
+    #[cfg(feature = "host-modules")]
+    clipboard,
+    #[cfg(feature = "host-modules")]
+    display,
+    #[cfg(feature = "host-modules")]
+    libraries,
+    #[cfg(feature = "host-modules")]
+    console,
+    #[cfg(feature = "host-modules")]
+    codecs,
+    #[cfg(feature = "viewer-modules")]
+    players,
+    #[cfg(feature = "host-modules")]
+    hdr,
+    #[cfg(feature = "host-modules")]
+    devices,
+    #[cfg(feature = "host-modules")]
+    scheduling,
     admission,
     desktop,
     registry,
@@ -161,6 +267,7 @@ endpoints!(
     transport,
     reporting,
     session,
+    portable,
     diagnostics,
     updates,
     viewer,
@@ -172,33 +279,53 @@ endpoints!(
     network,
     protocol,
     security,
+    #[cfg(any(target_os = "linux", windows))]
+    sandbox,
     state,
-    #[cfg(all(feature = "managers", any(target_os = "linux", windows)))]
+    #[cfg(all(feature = "host-managers", any(target_os = "linux", windows)))]
     broker,
-    #[cfg(feature = "managers")]
+    #[cfg(feature = "host-managers")]
     extensions,
-    #[cfg(feature = "managers")]
+    #[cfg(feature = "viewer-managers")]
     native,
-    #[cfg(feature = "managers")]
+    #[cfg(feature = "viewer-managers")]
     negotiation,
-    #[cfg(feature = "managers")]
+    #[cfg(feature = "host-managers")]
     packages,
-    #[cfg(feature = "managers")]
+    #[cfg(feature = "viewer-managers")]
     repository,
-    #[cfg(feature = "managers")]
+    #[cfg(any(feature = "host-managers", feature = "viewer-managers"))]
     managers,
-    #[cfg(feature = "managers")]
+    #[cfg(feature = "host-managers")]
     logs,
     #[cfg(feature = "client")]
     client
 );
 
 pub struct Handle {
+    owner: std::thread::ThreadId,
+    runtimes: Runtimes,
+    resources: Resources,
     poisoned: Cell<bool>,
     endpoint: RefCell<Option<Box<dyn Endpoint>>>,
 }
+
+impl Handle {
+    /// Check the immutable thread ID before borrowing the non-Sync endpoint.
+    /// The caller must keep the allocation live for the entire operation.
+    unsafe fn local<'a>(handle: *mut Self) -> Option<&'a Self> {
+        if handle.is_null() || unsafe { (*handle).owner } != std::thread::current().id() {
+            return None;
+        }
+        // SAFETY: only the opening thread can access the endpoint or its pins.
+        Some(unsafe { &*handle })
+    }
+}
+
 fn guarded(f: impl FnOnce() -> Result<()>) -> Result<()> {
-    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|payload| {
+        // Contain a second panic from a provider-defined panic payload.
+        std::mem::forget(payload);
         Err(Error {
             code: 5,
             message: "SDK panic".into(),
@@ -231,28 +358,7 @@ pub unsafe extern "C" fn streaming_open_v1(
     write: Option<Writer>,
     ctx: *mut c_void,
 ) -> i32 {
-    if out.is_null() {
-        return 1;
-    }
-    unsafe { out.write(ptr::null_mut()) };
-    let Some(write) = write else { return 1 };
-    finish(
-        guarded(|| {
-            let name = std::str::from_utf8(unsafe { domain.read() }?).map_err(Error::invalid)?;
-            let cfg = unsafe { config.read() }?;
-            let endpoint = open(name, if cfg.is_empty() { b"{}" } else { cfg }, unsafe {
-                register(peer)
-            }?)?;
-            let handle = Box::new(Handle {
-                poisoned: Cell::new(false),
-                endpoint: RefCell::new(Some(endpoint)),
-            });
-            unsafe { out.write(Box::into_raw(handle)) };
-            Ok(())
-        }),
-        write,
-        ctx,
-    )
+    unsafe { streaming_open_shared_v1(domain, config, peer, ptr::null(), 0, out, write, ctx) }
 }
 
 /// # Safety
@@ -266,8 +372,9 @@ pub unsafe extern "C" fn streaming_call_v1(
     write: Option<Writer>,
     ctx: *mut c_void,
 ) -> i32 {
+    let _scope = suspend();
     let Some(write) = write else { return 1 };
-    let Some(h) = (unsafe { handle.as_ref() }) else {
+    let Some(h) = (unsafe { Handle::local(handle) }) else {
         return 1;
     };
     let Ok(mut slot) = h.endpoint.try_borrow_mut() else {
@@ -292,7 +399,7 @@ pub unsafe extern "C" fn streaming_call_v1(
         // Only an unwind in the SDK leaves this flag set. A peer may report
         // a panic as an ordinary callback error after containing it itself.
         h.poisoned.set(true);
-        let output = endpoint.call(name, bytes);
+        let output = using_resources(&h.resources, || endpoint.call(name, bytes));
         h.poisoned.set(false);
         let output = output?;
         unsafe { write(ctx, output.as_slice().into()) };
@@ -305,7 +412,8 @@ pub unsafe extern "C" fn streaming_call_v1(
 /// Pass a live handle on its opening thread. OK and PANIC consume it.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn streaming_close_v1(handle: *mut Handle) -> i32 {
-    let Some(h) = (unsafe { handle.as_ref() }) else {
+    let _scope = suspend();
+    let Some(h) = (unsafe { Handle::local(handle) }) else {
         return 1;
     };
     let Ok(mut slot) = h.endpoint.try_borrow_mut() else {
@@ -315,6 +423,8 @@ pub unsafe extern "C" fn streaming_close_v1(handle: *mut Handle) -> i32 {
         drop(slot.take());
         Ok(())
     });
+    let pins = std::mem::take(&mut *h.resources.borrow_mut());
+    drop(pins);
     drop(slot);
     unsafe { drop(Box::from_raw(handle)) };
     result.err().map_or(0, |e| e.code)
@@ -336,6 +446,9 @@ mod tests {
     #[test]
     fn panicking_handles_only_allow_cleanup() {
         let handle = Box::into_raw(Box::new(Handle {
+            owner: std::thread::current().id(),
+            resources: Resources::default(),
+            runtimes: Runtimes::default(),
             poisoned: Cell::new(false),
             endpoint: RefCell::new(Some(Box::new(Failing))),
         }));

@@ -35,8 +35,98 @@ an error to the SDK, raise `SDKError` with a nonzero code and a safe message.
 Unexpected exceptions return a generic failure. Shut down callback producers
 and close endpoints before Python exits.
 
+## Interpreter shutdown
+
+Close each endpoint on the thread that opened it. Stop callback producers
+and join workers before interpreter shutdown. Close exported services and
+release native resource pins, including any held by other endpoints.
+The binding waits for outstanding native resource releases because a timeout
+could free memory still in use. An abandoned worker handle or a blocked
+callback can therefore prevent shutdown.
+
+The binding automatically adds a private callback runtime to every open on
+libraries supporting it. At Python exit it closes outstanding main-thread
+handles and shared services, then retires callbacks through a fresh bridge.
+The native side drains active calls and prevents late worker callbacks from
+entering a finalized interpreter. The runtime control capability stays
+private. No manual retirement is required. Older libraries lack this fence
+and must complete every pending callback and release before shutdown.
+
+## Resources and callbacks
+
+`bind_bytes` registers an immutable byte string using the resource kind
+`bytes`. Replace a registration by binding the same name again. Unbind
+or close the endpoint when done. Owners stay pinned until the SDK
+releases the last use, which may happen on a worker after close.
+
+```python
+def inspect_frame(method, data):
+    frame = sdk.view_bytes("payload")
+    return sdk.service("echo", frame)
+
+with sdk.open("bridge", peer=inspect_frame) as endpoint:
+    endpoint.bind_bytes("blob", b"\x00\xff")
+    assert endpoint.call("resource", b"blob") == b"2"
+    endpoint.unbind("blob")
+    assert endpoint.call("scoped", b"frame") == b"frame"
+```
+
+`view_bytes` copies a view granted to the synchronous callback. Only call
+`service` inside the callback receiving that grant, on the same thread.
+Available methods and views depend on the particular domain and event.
+
+**Trusted native integrations only.** Use
+`endpoint.bind_native_trusted(name, kind, address, length, owner=owner)`
+with a non-null `ctypes.c_void_p` and a byte count (zero for an opaque
+handle). Never construct a pointer, callback table or owner from request
+data. Keep the resource, associated code, and device state alive through
+the owner's last release. The application guarantees type, bounds,
+alignment, synchronization and safe release on any thread. To borrow
+a native resource, call `sdk.with_native_view_trusted(name, kind, consume)`.
+The synchronous consumer receives a `ctypes.c_void_p` and length. Finish
+all native work inside the consumer. Never retain, transfer, close, or
+rebind a borrowed address.
+
+## Shared capabilities
+
+```python
+with sdk.open("bridge") as source:
+    source.call("set", b"initial")
+    store = source.share("store")
+
+with store, sdk.open("bridge", services=[store]) as other:
+    assert other.call("get") == b"initial"
+```
+
+Share only with trusted callers. Pass the capability object directly to
+`open` on any thread. Each new endpoint belongs to its opening thread.
+The caller may close the capability after opening the consumers. Existing
+opens keep their own references. Neither peers nor permissions transfer
+implicitly. Each open accepts up to 64 ordinary services and at most 65
+handles including explicit callback runtime tokens. The binding appends a
+private shutdown token separately. Supply one service of each type unless the
+domain documents a collection. Runtime tokens must be distinct.
+
+## Presentation
+
+```python
+from streaming_sdk import Present
+
+result = sdk.present(lambda proceed: proceed(), lambda: Present.ACCEPTED)
+assert result == Present.ACCEPTED
+```
+
+Capture your frame in the callbacks. Both return a `Present` status or
+negative error code. Skip submission by returning `Present.SKIPPED`
+without calling `proceed`. The hook can inspect and override the result.
+A second call returns `Present.USED`. Calls outside the hook or from another
+thread return `Present.INVALID`. Python callback exceptions surface after
+the C function returns.
+
+## Tests
+
 Run the conformance suite from this directory with a build containing
-`bridge` and `state`.
+`bridge`, `diagnostics`, and `state`.
 
 ```sh
 STREAMING_ABI_LIBRARY=/absolute/path/libstreaming_abi.so python3 -B -m unittest -v test_streaming_sdk

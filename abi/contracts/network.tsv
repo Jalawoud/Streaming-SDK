@@ -1,0 +1,24 @@
+@open	json	empty	Select trusted host policy via network.grants or request the inherited worker broker with worker=true
+@share.network	empty	empty	Share the trusted decision authority and audit recorder without plugin grants or open sockets
+audit	empty	json	Read recent authority decisions with plugin, purpose, reason and audit_id
+connect_tcp	json	json	Open an approved TCP peer by address and purpose, returning handle metadata or a host outcome
+connect_udp	json	json	Open an approved UDP peer by address and purpose, returning handle metadata or a host outcome
+connect_tcp_with	json	json	Authorize address and purpose before invoking the host TCP connection factory
+connect_udp_with	json	json	Authorize address and purpose before invoking the host datagram factory
+listen_tcp	json	json	Bind a granted listener by address and purpose with request deadlines
+listen_persistent_tcp	json	json	Bind a granted listener by address and purpose with short per-read timeouts
+serve_rtsp	json	json	Bind a granted RTSP listener by address and purpose
+accept.*	empty	json	Wait for one authorized TCP peer on a blocking listener
+into_polling.*	empty	json	Consume the blocking listener and keep its handle on successful conversion
+try_accept.*	empty	json	Poll a TCP or RTSP listener for a peer, idle state or audit outcome
+upgrade_tcp.*	empty	json	Require host approval before promoting an accepted request to idle deadlines
+send.*	bytes	json	Write TCP bytes or a UDP datagram and return the count
+flush.*	empty	json	Flush a host TCP connection
+recv.*	json	bytes	Read up to the JSON integer byte limit from the selected connection
+try_recv.*	json	bytes	Request a nonblocking worker read up to the JSON integer limit
+close.*	empty	json	Release one endpoint-local network handle
+serve_next.*	empty	json	Process one structured RTSP request through network.rtsp_reply
+rtsp.is_token	json	json	Check a JSON string against the SDK RTSP token grammar
+rtsp.header	json	json	Validate one RTSP request header pair including host-reserved names
+rtsp.response	json	json	Validate successful RTSP headers and body and return canonical fields
+worker.serve	empty	json	Serve the worker protocol over host-owned callback channels until EOF

@@ -1,0 +1,20 @@
+@open	json	empty	Trusted host only. Supply an optional owner and at most one absolute directory or database path to open a store.
+@share.logs	empty	empty	Retain this writer, current policy and any bound owner for reuse across threads. A shared open must omit directory and database.
+@share.logger	empty	empty	Bind the owner to the configured store or current factory and retain a record-only sink. Open with empty configuration and no peer.
+@share.forwarded_logger	empty	empty	Retain the same sink for already attributed events, avoiding duplicate trace entries in host adapters.
+parse_log_level	json	json	Convert a named or numeric severity to a threshold from 0 to 6.
+log_directory	json	json	Return the associated log directory for a database path string without opening a store.
+directory	empty	json	Return this store's directory path.
+submit	json	json	Queue a StoredLog with its original timestamp and plugin. Return null on successful submission.
+record	json	json	Emit a Diagnostic or a feature warning with warning, reason and outcome through the owner-bound store logger. Return null on success.
+flush	empty	json	Wait up to five seconds for the log writer to acknowledge queued records. Return null on success.
+set_minimum_level	json	json	Apply [revision,level] to the store for ordinary diagnostics. Older revisions are ignored. Return null.
+status	empty	json	Return is_writer, healthy and dropped counters for this store.
+snapshot	empty	json	Return all stored records oldest first.
+visit	empty	json	Invoke logs.visit with each StoredLog oldest first and return the delivered count.
+visit_reverse	empty	json	Invoke logs.visit newest first while it returns true and count all delivered records including the last one.
+factory.store	empty	json	Install this store as the permanent process-wide diagnostic destination. Return null.
+factory.peer	empty	json	Install the peer's logs.record callback as the process-wide diagnostic destination. Return null.
+factory.record	json	json	Send a Diagnostic or a three-field feature warning to the process-wide factory for the bound owner. Return null on success.
+diagnostics.start	mixed	json	Start the process-wide collector in a JSON absolute directory or, with empty input, the current store directory. Return the initial snapshot.
+diagnostics.current	empty	json	Return the current collector's latest snapshot or null before startup.

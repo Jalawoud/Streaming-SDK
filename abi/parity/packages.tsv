@@ -1,0 +1,62 @@
+host-plugins	streaming_host_plugins::database::Database::driver_dependencies	adapter	packages.database.driver_dependencies	Serialize each SDK driver dependency claim
+host-plugins	streaming_host_plugins::database::Database::in_memory	lifecycle	packages.@open	Absent database selects an ephemeral catalog
+host-plugins	streaming_host_plugins::database::Database::initialize_builtin	callback	packages.database.initialize_builtin	Atomic named statements and scoped record get and put with retained store
+host-plugins	streaming_host_plugins::database::Database::open	lifecycle	packages.database.open	Delayed persistent open for local operator or absolute path in configuration
+host-plugins	streaming_host_plugins::database::Database::prepare_secret_migration	direct	packages.database.prepare_secret_migration	Local operator prepares the SDK migration journal
+host-plugins	streaming_host_plugins::database::Database::read_builtin	callback	packages.database.read_builtin	Execute host-pinned reads and optional scoped continuation in one snapshot
+host-plugins	streaming_host_plugins::database::Database::record_driver_dependencies	direct	packages.database.record_driver_dependencies	Record supplied declarations against the verified worker
+host-plugins	streaming_host_plugins::database::Database::remove_module_data	direct	packages.database.remove_module_data	Require local operator and selected digest before deleting records
+host-plugins	streaming_host_plugins::module::VerifiedModule::artifact_digest	data	packages.module.metadata	Return digest from retained verified module
+host-plugins	streaming_host_plugins::module::VerifiedModule::inspect_files	direct	packages.module.inspect_files	Inspect configured files without changing launch selection
+host-plugins	streaming_host_plugins::module::VerifiedModule::prepare_launch	adapter	packages.module.prepare_launch	Supply database and diagnostic logger and report whether launch is ready
+host-plugins	streaming_host_plugins::module::VerifiedModule::privilege_request	data	packages.module.metadata	Return privilege request from retained verified module
+host-plugins	streaming_host_plugins::module::VerifiedModule::read_artifact	direct	packages.module.read_artifact	Read configured executable through SDK file checks
+host-plugins	streaming_host_plugins::module::VerifiedModule::review_standalone	direct	packages.module.review	Query selected standalone worker with protected-state flag
+host-plugins	streaming_host_plugins::module::VerifiedModule::run	direct	packages.module.run	Supervise selected standalone worker using handle database
+host-plugins	streaming_host_plugins::module::VerifiedModule::run_with_protected_state	direct	packages.module.run_protected	Linux local operator supervised launch with module-scoped protected state
+host-plugins	streaming_host_plugins::module::VerifiedModule::verify	adapter	packages.module.verify	Split signature and package and validate with pinned identity
+host-plugins	streaming_host_plugins::module::VerifiedModule::verify_files	direct	packages.module.verify_files	Select verified worker using configured paths
+host-plugins	streaming_host_plugins::module::VerifiedModule::with_configured_drivers	adapter	packages.module.drivers	Consume and replace verified selection with merged declarations
+host-plugins	streaming_host_plugins::module::VerifiedModule::with_session_scope	adapter	packages.module.session_scope	Consume and replace verified selection with checked session scope
+host-plugins	streaming_host_plugins::module::configured::ConfiguredPackage::update_package	direct	packages.update.configured	Resolve managed package from configured directory and declaration
+host-plugins	streaming_host_plugins::module::configured::ConfiguredPackage::verify	direct	packages.module.configured	Delegate configured verification and fallback to SDK
+host-plugins	streaming_host_plugins::module::manifest::package_worker	adapter	packages.module.package	Split manifest and executable before SDK packaging
+host-plugins	streaming_host_plugins::module::read_regular_file	direct	packages.file.read	Local operator reads regular file with explicit bound
+host-plugins	streaming_host_plugins::module::signing_message	direct	packages.module.signing_message	Use pinned ID and exact input bytes for signing
+host-plugins	streaming_host_plugins::permissions::decide	direct	packages.permissions.decide	Parse typed console decision and delegate to SDK
+host-plugins	streaming_host_plugins::permissions::decide_local	direct	packages.permissions.decide_local	Require local operator for native decision path
+host-plugins	streaming_host_plugins::permissions::list	direct	packages.permissions.list	Return reviews from current database
+host-plugins	streaming_host_plugins::permissions::native::RootTrust::parse_prefix	adapter	packages.@open	Parse operator startup prefix before opening persistent database
+host-plugins	streaming_host_plugins::permissions::native::approve_root	direct	packages.permissions.approve_root	Require operator handle and native elevation checks
+host-plugins	streaming_host_plugins::protected::core_store	lifecycle	packages.@share.protected_core	Bind local operator Core store through the platform SDK and retain it as a protected state capability
+host-plugins	streaming_host_plugins::protected::linux::serve_core	direct	packages.protected.serve_core	Local operator Core service retains SDK root checks and peer UID authentication
+host-plugins	streaming_host_plugins::protected::linux::serve_module	adapter	packages.protected.serve_module	Read host-pinned key file and start SDK root service for the selected publisher namespace
+host-plugins	streaming_host_plugins::session_config::Builtins::new	lifecycle	packages.session.load	Build host registry for each new graph
+host-plugins	streaming_host_plugins::session_config::Builtins::register	callback	packages.session.load	Bind configured descriptors and callbacks to each registered provider and its granted services
+host-plugins	streaming_host_plugins::session_config::load	adapter	packages.session.load	Load with empty builtin registry and default trust when both omitted
+host-plugins	streaming_host_plugins::session_config::load_with_builtins	adapter	packages.session.load	Pass configured builtin registry and default startup trust when pins omitted
+host-plugins	streaming_host_plugins::session_config::load_with_policy	direct	packages.session.load	Supply registry, trust, network audit host and database manager
+host-plugins	streaming_host_plugins::session_config::load_with_trust	adapter	packages.session.load	Supply validated operator trust with empty registry when builtins omitted
+host-plugins	streaming_host_plugins::session_config::packages	adapter	packages.session.packages	Return identities, driver declarations and managed status
+host-plugins	streaming_host_plugins::session_config::release_lock	direct	packages.session.release_lock	Resolve pins from configured graph path
+host-plugins	streaming_host_plugins::session_config::review	direct	packages.session.review	Review graph against handle database
+host-plugins	streaming_host_plugins::session_config::run	adapter	packages.session.run	Use default trust for one-shot launch without startup pins
+host-plugins	streaming_host_plugins::session_config::run_with_trust	direct	packages.session.run	Run configured path with persistent database and parsed startup trust
+host-plugins	streaming_host_plugins::updates::Package::bundle	direct	packages.update.bundle	Select default distribution when no ID specified
+host-plugins	streaming_host_plugins::updates::Package::bundle_named	direct	packages.update.bundle	Select named distribution using host configuration
+host-plugins	streaming_host_plugins::updates::Package::downloaded	adapter	packages.update.downloaded	Retain verified staged release or clear selection
+host-plugins	streaming_host_plugins::updates::Package::id	data	packages.update.bundle	Include package identity in selection response
+host-plugins	streaming_host_plugins::updates::Package::install	adapter	packages.update.install	Use shared checked installation path with mandatory database policy even for legacy compatibility
+host-plugins	streaming_host_plugins::updates::Package::install_with_policy	direct	packages.update.install	Enforce review requirements and discard stale worker and release after install
+host-plugins	streaming_host_plugins::updates::Package::installed_bundle	direct	packages.update.installed_bundle	Locate verified installed bundle
+host-plugins	streaming_host_plugins::updates::Package::limit	data	packages.update.bundle	Report image limit also enforced during staging
+host-plugins	streaming_host_plugins::updates::Package::newer	direct	packages.update.newer	Compare selected release with installed package
+host-plugins	streaming_host_plugins::updates::Package::repository	data	packages.update.bundle	Report repository from selected package
+host-plugins	streaming_host_plugins::updates::Package::review_download	direct	packages.update.review_download	Review staged release against current database
+host-plugins	streaming_host_plugins::updates::Package::settings_id	direct	packages.update.stage	Stage validated image for selected release
+host-plugins	streaming_host_plugins::updates::Package::stage	data	packages.update.bundle	Report settings identity from selected package
+host-plugins	streaming_host_plugins::updates::Package::target	data	packages.update.bundle	Report platform target from selected package
+host-plugins	streaming_host_plugins::updates::Package::verified_version	direct	packages.update.verified_version	Verify and return installed version
+host-plugins	streaming_host_plugins::updates::Package::verify_release	direct	packages.update.verify_release	Validate signed document bytes before retaining release
+host-plugins	streaming_host_plugins::updates::Release::filename	data	packages.update.verify_release	Return filename from verified release
+host-plugins	streaming_host_plugins::updates::Release::version	data	packages.update.verify_release	Return version from verified release

@@ -1,0 +1,36 @@
+host-plugins	streaming_host_plugins::extensions::Bindings::application	direct	extensions.application	Keeps one owned notifier per application scope across batches and resume, with deferred cleanup of successfully acquired resources.
+host-plugins	streaming_host_plugins::extensions::Bindings::audio	callback	extensions.audio	Builds AudioHooks for each attempt and runs sequenced Opus data through the registered peer transformations.
+host-plugins	streaming_host_plugins::extensions::Bindings::capture	callback	extensions.capture	Builds CaptureHooks for the platform and holds native frames until the synchronous delivery callback returns.
+host-plugins	streaming_host_plugins::extensions::Bindings::encoder	callback	extensions.encoder	Runs EncoderHooks before and after host encoding with validated input frames and framed access units.
+host-plugins	streaming_host_plugins::extensions::Bindings::info	direct	extensions.info	Reads the frozen negotiated StreamInfo from current bindings.
+host-plugins	streaming_host_plugins::extensions::Bindings::input	callback	extensions.input	Installs both InputHooks and FeedbackHooks for this generation. The feedback route applies negotiated attenuation.
+host-plugins	streaming_host_plugins::extensions::Bindings::plan	direct	extensions.plan	Returns the SDK-validated plan frozen at begin.
+host-plugins	streaming_host_plugins::extensions::Bindings::prefer_encoder	direct	extensions.begin	Returns the first accepted backend preference with the merged plan.
+host-plugins	streaming_host_plugins::extensions::Extensions::add_session_hooks	callback	extensions.@open	Registers each listener on its own SDK mailbox with optional cleanup on final retirement.
+host-plugins	streaming_host_plugins::extensions::Extensions::add_stream_hooks	callback	extensions.@open	Installs scoped application, input and media factories using operator-supplied identifiers.
+host-plugins	streaming_host_plugins::extensions::Extensions::attach_graph	direct	extensions.@open	A graph path uses the default signed session loader then attaches its selected session subscriptions.
+host-plugins	streaming_host_plugins::extensions::Extensions::begin	lifecycle	extensions.begin	Starts a bounded preparation attempt with the host deadline and retains both bindings and watch.
+host-plugins	streaming_host_plugins::extensions::Extensions::disable_monitor	direct	extensions.begin	Setting secondary on a cloned registry omits the primary monitor before preparing that generation.
+host-plugins	streaming_host_plugins::extensions::Extensions::enable_monitor	direct	extensions.@open	Enabling monitor without a graph installs a shared local primary snapshot.
+host-plugins	streaming_host_plugins::extensions::Extensions::is_empty	direct	extensions.is_empty	Queries the actual registry including monitor-only subscriptions.
+host-plugins	streaming_host_plugins::extensions::Extensions::monitor	direct	extensions.monitor	Obtains the registered primary monitor and returns its snapshot.
+host-plugins	streaming_host_plugins::extensions::Extensions::register_monitor	direct	extensions.@open	A graph with monitor enabled registers the trusted session writer before graph attachment.
+host-plugins	streaming_host_plugins::extensions::events::Watch::activate	lifecycle	extensions.activate	Advances the live watch after the host confirms PLAY.
+host-plugins	streaming_host_plugins::extensions::events::Watch::connected	lifecycle	extensions.connected	Notifies the watch after transport setup and transfers ownership on resume.
+host-plugins	streaming_host_plugins::extensions::events::Watch::pause	lifecycle	extensions.pause	Reports retention before moving the watch out of the released provider generation.
+host-plugins	streaming_host_plugins::extensions::events::Watch::reattach	lifecycle	extensions.connected	Calls reattach on the previous paused watch only when the replacement generation connects.
+host-plugins	streaming_host_plugins::extensions::events::Watch::session_id	direct	extensions.begin	Returns the watched session ID and compares it when accepting a retained resume.
+host-plugins	streaming_host_plugins::extensions::graph::SessionPlugins::new	direct	extensions.@open	require_session_hooks selects SessionPlugins construction and rejects graphs with no recognized session grants.
+host-plugins	streaming_host_plugins::observers::CaptureObservers::append	direct	extensions.observers.append	Moves loaded observers into CaptureHooks and projects native frames to metadata without transmitting pixels.
+host-plugins	streaming_host_plugins::observers::CaptureObservers::is_empty	direct	extensions.observers.is_empty	Queries the live set independently of its original configured size.
+host-plugins	streaming_host_plugins::observers::CaptureObservers::len	direct	extensions.observers.len	Counts surviving registrations after failures or load.
+host-plugins	streaming_host_plugins::observers::CaptureObservers::load	direct	extensions.observers.load_plain	Opens signed capture metadata observers without a settings registration.
+host-plugins	streaming_host_plugins::observers::CaptureObservers::load_configured	direct	extensions.observers.load_configured	Uses the configured owner and buffered diagnostics with optional settings under the trusted registry.
+host-plugins	streaming_host_plugins::observers::CaptureObservers::load_with_settings	direct	extensions.observers.load	Supplies the endpoint manager to the capture observer loader.
+host-plugins	streaming_host_plugins::observers::CaptureObservers::observe	direct	extensions.observers.observe	Sends a host-provided metadata phase with the SDK ordering and retirement rules.
+host-plugins	streaming_host_plugins::observers::packages	adapter	extensions.observers.packages	Parses bounded operator configuration and projects package identifiers, driver requirements and update availability.
+host-plugins	streaming_host_plugins::stage::ActiveStage::active	direct	extensions.stage.status	Enumerates active ID and revision pairs for the frozen stage.
+host-plugins	streaming_host_plugins::stage::ActiveStage::process	callback	extensions.stage.process	Executes SDK ActiveStage on a byte buffer, discards failed items and exposes the failure through stage.status.
+host-plugins	streaming_host_plugins::stage::ActiveStage::skipped	direct	extensions.stage.status	Returns skipped factory IDs, decisions and violations from the actual opened stage.
+host-plugins	streaming_host_plugins::stage::Stage::open	lifecycle	extensions.stage.open	Retires the previous stack and opens enabled factories using current snapshots.
+host-plugins	streaming_host_plugins::stage::Stage::register	callback	extensions.stage.register	Registers a settings page and peer-backed factory together with context-owned cleanup.

@@ -2,6 +2,7 @@ package streaming
 
 import (
 	"bytes"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"testing"
@@ -29,6 +30,18 @@ func TestVectors(t *testing.T) {
 		for _, field := range fields {
 			if len(field) == 0 || bytes.IndexFunc(field, func(r rune) bool { return r > 127 }) >= 0 {
 				t.Fatalf("line %d: expected nonempty ASCII fields", i+1)
+			}
+		}
+		for _, column := range []int{3, 4} {
+			switch {
+			case string(fields[column]) == "@empty":
+				fields[column] = nil
+			case bytes.HasPrefix(fields[column], []byte("@hex:")):
+				raw, err := hex.DecodeString(string(fields[column][5:]))
+				if err != nil {
+					t.Fatalf("line %d: %v", i+1, err)
+				}
+				fields[column] = raw
 			}
 		}
 		rows++

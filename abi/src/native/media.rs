@@ -1,4 +1,13 @@
+use super::device::{self, Pins};
 use super::*;
+mod desktop;
+mod draw;
+mod layers;
+mod observations;
+mod outputs;
+mod pads;
+mod repair;
+pub(super) mod stream;
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Request {
@@ -7,26 +16,48 @@ pub(super) struct Request {
     height: u32,
     format: u32,
     fps: u32,
-    flags: u32,
+    pub(super) flags: u32,
     channels: u32,
     rate: u32,
+    pub(super) window: Option<String>,
+    pub(super) device: Option<String>,
+    pub(super) owner: Option<String>,
+    pub(super) detail: u32,
 }
 pub(super) struct Media {
+    pub(super) stream: stream::State,
     pub(super) session: Session,
     slot: Slot,
     meta: FrameMeta,
     channels: usize,
+    rate: u32,
+    pad_count: usize,
+    layers: layers::State,
     frame_size: usize,
+    backend: u32,
+    flags: u32,
+    _pins: Pins,
 }
-impl Media {
-    pub(super) fn open(owner: &Native, r: Request) -> Result<Self> {
+impl Request {
+    pub(super) fn prepare(&self) -> Result<(Slot, DeviceOpen, Pins, usize)> {
+        let r = self;
         let slot = slot(&r.contract)?;
         let mut frame_size = 0;
-        if r.flags & !7 != 0 {
+        let valid = match slot {
+            Slot::Renderer => 7 | 16,
+            Slot::VideoRepair => 7 | 8,
+            _ => 7,
+        };
+        if r.flags & !valid != 0 {
             return Err(Error::invalid("unsupported flags"));
         }
         match slot {
-            Slot::VideoFilter | Slot::Decoder => {
+            Slot::VideoFilter
+            | Slot::Decoder
+            | Slot::Renderer
+            | Slot::VideoDraw
+            | Slot::VideoSource
+            | Slot::VideoRepair => {
                 if !(1..=8192).contains(&r.width)
                     || !(1..=8192).contains(&r.height)
                     || !(1..=1000).contains(&r.fps)
@@ -42,13 +73,23 @@ impl Media {
                 };
                 frame_size = (w * h + 2 * chroma) * if r.format & 0xcaa00 != 0 { 2 } else { 1 };
             }
-            Slot::Audio if !(1..=8).contains(&r.channels) || !(8000..=384000).contains(&r.rate) => {
+            Slot::Audio
+                if r.channels == 0
+                    || r.rate == 0
+                    || (r.channels as usize).checked_mul(2).is_none() =>
+            {
                 return Err(Error::invalid("invalid audio layout"));
             }
-            Slot::Audio | Slot::Desktop | Slot::Controllers => {}
+            Slot::Audio
+            | Slot::Desktop
+            | Slot::Controllers
+            | Slot::Host
+            | Slot::Session
+            | Slot::SessionHooks
+            | Slot::Data => {}
             _ => return Err(Error::unsupported()),
         }
-        owner.authorize(&r.contract)?;
+        let pins = Pins::new(slot, r)?;
         let args = DeviceOpen {
             base: Open {
                 width: r.width,
@@ -58,23 +99,63 @@ impl Media {
                 channels: r.channels,
                 rate: r.rate,
                 flags: r.flags,
+                window: pins.window(),
                 ..Default::default()
             },
-            ..Default::default()
+            device: pins.device(),
+            detail: r.detail,
         };
-        // SAFETY: trusted host attests immutable package, no borrowed device or window.
-        let session = unsafe { owner.manager.open(slot, args) }.map_err(Error::failed)?;
+        Ok((slot, args, pins, frame_size))
+    }
+}
+impl Media {
+    pub(super) fn open(owner: &Native, r: Request) -> Result<Self> {
+        let (slot, args, pins, frame_size) = r.prepare()?;
+        owner.authorize(&r.contract)?;
+        // SAFETY: the application attests to the selected package. Pinned resources
+        // outlive the session and only linked callbacks can borrow the stream owner.
+        let session = unsafe {
+            if pins.owner().is_null() {
+                owner.manager.open(slot, args)
+            } else {
+                owner.manager.open_for(slot, args, pins.owner())
+            }
+        }
+        .map_err(Error::failed)?;
         Ok(Self {
+            stream: Default::default(),
             session,
             slot,
             meta: FrameMeta::default(),
             channels: r.channels as usize,
+            rate: r.rate,
+            pad_count: 0,
+            layers: Default::default(),
             frame_size,
+            backend: r.detail,
+            flags: r.flags,
+            _pins: pins,
         })
     }
-    pub(super) fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
+    pub(super) fn call(
+        &mut self,
+        method: &str,
+        input: &[u8],
+        peer: Option<&Peer>,
+    ) -> Result<Vec<u8>> {
         let s = &mut self.session;
         match method {
+            "media.len" => json(s.len()),
+            "media.empty" => json(s.is_empty()),
+            "media.borrow" => {
+                let (table, ctx) = s
+                    .get(parse(input)?)
+                    .ok_or_else(|| Error::invalid("disabled provider or invalid index"))?;
+                device::borrow(device::peer(peer)?, table, ctx, input)
+            }
+            "media.submit" if self.slot == Slot::Renderer => self.submit(input),
+            "media.layer" | "media.effect" | "media.viewport" | "media.redraw" | "media.source"
+            | "media.repair" => self.draw(method, input, peer),
             "media.active" => json(
                 (0..s.len())
                     .filter(|i| s.get(*i).is_some())
@@ -84,9 +165,16 @@ impl Media {
                 let (key, index): (String, usize) = parse(input)?;
                 json(s.claim(&key, index))
             }
-            "media.disable" => json(s.disable(parse(input)?).map_err(Error::failed)?),
+            "media.disable" => {
+                let active = s.disable(parse(input)?).map_err(Error::failed)?;
+                self.layers.clear();
+                self.pad_count = 0;
+                json(active)
+            }
             "media.reset" => {
                 s.reset();
+                self.layers.clear();
+                self.pad_count = 0;
                 self.meta = FrameMeta::default();
                 json(())
             }
@@ -105,59 +193,58 @@ impl Media {
             }
             "media.metadata" => {
                 self.meta = parse::<Meta>(input)?.into();
+                self.layers.clear();
                 json(())
             }
             "media.filter" if self.slot == Slot::VideoFilter => {
                 s.validate_frame_len(input.len()).map_err(Error::invalid)?;
                 let mut bytes = input.to_vec();
+                self.layers.clear();
                 s.filter(&mut bytes, &self.meta).map_err(Error::failed)?;
                 Ok(bytes)
             }
-            "media.audio" if self.slot == Slot::Audio => {
-                if input.is_empty()
-                    || !input.len().is_multiple_of(2 * self.channels)
-                    || input.len() > 16 * 1024 * 1024
-                {
-                    return Err(Error::invalid("invalid interleaved PCM"));
-                }
-                let samples: Vec<_> = input
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|b| i16::from_le_bytes([b[0], b[1]]))
-                    .collect();
-                let (api, ctx) = self.dispatch()?;
-                let audio = api.audio.ok_or_else(Error::unsupported)?;
-                // SAFETY: aligned, complete PCM frames, matching negotiated layout.
-                match unsafe {
-                    audio(
-                        ctx,
-                        samples.as_ptr(),
-                        (samples.len() / self.channels) as u32,
-                    )
-                } {
-                    0 => json(true),
-                    1 => json(false),
-                    _ => Err(Error::failed("audio provider failed")),
-                }
+            key if key == "media.audio"
+                || key.starts_with("media.audio.")
+                || key.starts_with("media.data.") =>
+            {
+                self.outputs(method, input, peer)
             }
-            "media.send" | "media.keyframe" if self.slot == Slot::Decoder => {
-                if input.is_empty() || input.len() > 64 * 1024 * 1024 {
+            key if key.starts_with("media.host.") || key.starts_with("media.stream.") => {
+                self.stream(method, input, peer)
+            }
+            key if key.starts_with("media.repair.") => self.repair(method, input, peer),
+            key if key.starts_with("media.hook.") => self.observations(method, input, peer),
+            key if key.starts_with("media.layer.") => self.layers(method, input, peer),
+            "media.send" | "media.keyframe" | "media.send_packets"
+                if self.slot == Slot::Decoder =>
+            {
+                let (bytes, idr, packets, critical) = if method == "media.send_packets" {
+                    packet_map(input)?
+                } else {
+                    (input, method == "media.keyframe", Vec::new(), 0)
+                };
+                if bytes.is_empty() || bytes.len() > 64 * 1024 * 1024 {
                     return Err(Error::invalid("invalid coded frame length"));
                 }
                 let (api, ctx) = self.dispatch()?;
                 let send = api.send.ok_or_else(Error::unsupported)?;
-                // SAFETY: coded access unit and metadata are borrowed for this synchronous call.
+                let map = if packets.is_empty() {
+                    std::ptr::null()
+                } else {
+                    packets.as_ptr().cast()
+                };
+                // SAFETY: packet ranges were checked against the access unit and
+                // the complete map and metadata live through this synchronous call.
                 if unsafe {
                     send(
                         ctx,
-                        input.as_ptr(),
-                        input.len(),
+                        bytes.as_ptr(),
+                        bytes.len(),
                         &self.meta,
-                        (method == "media.keyframe").into(),
-                        std::ptr::null(),
-                        0,
-                        0,
+                        idr.into(),
+                        map,
+                        packets.len(),
+                        critical,
                     )
                 } != 0
                 {
@@ -182,52 +269,11 @@ impl Media {
                     _ => Err(Error::failed("decoder receive failed")),
                 }
             }
-            "media.controllers" if self.slot == Slot::Controllers => {
-                let (api, ctx) = self.dispatch()?;
-                let poll = api.controllers.ok_or_else(Error::unsupported)?;
-                let mut controllers = [Controller::default(); 16];
-                // SAFETY: sixteen writable M7ControllerV1 records for one synchronous call.
-                let count = unsafe { poll(ctx, controllers.as_mut_ptr().cast(), 16) };
-                json(
-                    controllers
-                        .get(..count as usize)
-                        .ok_or_else(|| Error::failed("controller poll failed"))?,
-                )
+            key if key == "media.controllers" || key.starts_with("media.pad.") => {
+                self.pads(method, input, peer)
             }
-            "media.desktop" if self.slot == Slot::Desktop => {
-                let event: Event = parse(input)?;
-                if !(1..=9).contains(&event.kind)
-                    || event.flags > 15
-                    || event.width == 0
-                    || event.height == 0
-                {
-                    return Err(Error::invalid("invalid desktop event"));
-                }
-                let claim = match event.kind {
-                    1 | 2 => "input.keys",
-                    3..=6 => "input.mouse",
-                    _ => "input.touch",
-                };
-                let (api, ctx) = self.table(claim)?;
-                let mut reports = [Report::default(); 32];
-                let desktop = api.desktop.ok_or_else(Error::unsupported)?;
-                // SAFETY: repr(C) records match desktop_provider.h. No borrowed pointers escape.
-                let count = unsafe {
-                    desktop(
-                        ctx,
-                        std::ptr::from_ref(&event).cast(),
-                        reports.as_mut_ptr().cast(),
-                        32,
-                    )
-                };
-                if count == -2 {
-                    return json(());
-                }
-                json(
-                    reports
-                        .get(..count as usize)
-                        .ok_or_else(|| Error::failed("desktop event failed"))?,
-                )
+            "media.desktop" | "media.focused" if self.slot == Slot::Desktop => {
+                self.desktop(method, input)
             }
             _ => Err(Error::unsupported()),
         }
@@ -271,27 +317,51 @@ struct Controller {
     ry: i16,
     family: u32,
 }
-#[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+
 #[repr(C)]
-struct Event {
-    kind: u32,
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Packet {
+    size: u32,
     flags: u32,
-    modifiers: u32,
-    code: u32,
-    width: u32,
-    height: u32,
-    x: i32,
-    y: i32,
-    dx: i32,
-    dy: i32,
-    finger: i64,
 }
-#[derive(Clone, Copy, Default, Serialize)]
-#[repr(C)]
-struct Report {
-    kind: u32,
-    modifiers: u32,
-    x: i32,
-    y: i32,
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PacketMap {
+    idr: bool,
+    packets: Vec<Packet>,
+    critical_packets: u32,
+}
+fn packet_map(input: &[u8]) -> Result<(&[u8], bool, Vec<Packet>, u32)> {
+    let split = input
+        .iter()
+        .position(|b| *b == b'\n')
+        .ok_or_else(|| Error::invalid("missing packet map"))?;
+    if split > 256 * 1024 {
+        return Err(Error::invalid("oversized packet map"));
+    }
+    let PacketMap {
+        idr,
+        packets,
+        critical_packets,
+    } = parse(&input[..split])?;
+    let data = &input[split + 1..];
+    if packets.len() > 4096 || critical_packets as usize > packets.len() {
+        return Err(Error::invalid("invalid critical prefix or packet count"));
+    }
+    let mut remaining = data.len();
+    for (index, packet) in packets.iter().enumerate() {
+        if packet.size == 0
+            || packet.size as usize > remaining
+            || packet.flags > 2
+            || (packet.flags == 1 && (index == 0 || index < critical_packets as usize))
+        {
+            return Err(Error::invalid("invalid packet length or flags"));
+        }
+        remaining -= packet.size as usize;
+    }
+    if !packets.is_empty() && remaining != 0 {
+        return Err(Error::invalid("incomplete packet map"));
+    }
+    Ok((data, idr, packets, critical_packets))
 }

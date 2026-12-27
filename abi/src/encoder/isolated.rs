@@ -57,7 +57,7 @@ struct Remote {
     closed: bool,
 }
 
-pub(super) fn attach(c: Channels) -> Result<Box<dyn Endpoint>> {
+pub(super) fn attach(c: Channels, logger: Option<Logger>) -> Result<Box<dyn Endpoint>> {
     if c.control_fd == c.media_fd || c.timeout_ms == 0 {
         return Err(Error::invalid(
             "Expected two separate connected sockets and a positive timeout",
@@ -74,7 +74,10 @@ pub(super) fn attach(c: Channels) -> Result<Box<dyn Endpoint>> {
     };
     let descriptor = read_descriptor(&mut control)?;
     worker::validate_descriptor(&descriptor)?;
-    let client = worker::Client::new(media)?;
+    let client = match logger {
+        Some(logger) => worker::Client::with_logger(media, logger)?,
+        None => worker::Client::new(media)?,
+    };
     Ok(Box::new(Remote {
         client,
         control,

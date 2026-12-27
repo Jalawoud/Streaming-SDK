@@ -1,0 +1,5 @@
+@open	json	empty	Bind a desktop or peer text provider to a trusted host callback, device_handle and one grant with separate read and write operations.
+descriptor	empty	json	Return the SDK desktop text service descriptor without accessing a provider.
+available	text	json	Probe the granted read or write operation after host approval. Return a boolean.
+read	empty	json	Read after host approval. Return a completion with UTF-8 text or a service error and decision.
+write	text	json	Write up to 1 MiB of NUL-free UTF-8 after host approval. Return a completion with an empty acknowledgment or a service error and decision.

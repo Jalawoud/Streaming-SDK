@@ -1,0 +1,79 @@
+@open	json	empty	Trusted host configuration with optional database, files, configured worker, bundle, builtin and session
+@share.database	empty	empty	Share the database connection with a trusted host endpoint without transferring operator privileges
+@share.protected_core	empty	empty	Local operator Core protected state capability on Linux, macOS and Windows
+@share.protected_builtin	empty	empty	Windows local operator protected state capability scoped to pinned builtin.id
+file.read	json	bytes	Local operator bounded regular file read with path and limit
+module.package_files	json	bytes	Read configured executable and package with manifest path or null for default
+module.package	mixed	bytes	Compact manifest JSON then LF and raw executable to unsigned worker package
+module.signing_message	bytes	bytes	Build signing message from package and host-pinned module ID
+module.read_artifact	empty	bytes	Read executable from host-selected file
+module.inspect_files	empty	json	Inspect and verify files without selecting a worker
+module.verify	bytes	json	Verify 64-byte signature followed by package against pinned identity and return metadata
+module.verify_files	empty	json	Select verified file set and return metadata
+module.configured	empty	json	Verify configured deployment with managed fallback and return metadata
+module.metadata	empty	json	Read selected artifact digest and privilege request
+module.drivers	json	json	Merge approved driver declarations into verified selection
+module.prepare_launch	empty	json	Record declarations and report readiness for launch
+module.review	json	json	Read standalone review for boolean protected-state choice
+module.session_scope	json	json	Apply validated session scope to selected worker
+module.run	empty	json	Supervise standalone worker with private state
+module.run_protected	empty	json	Linux local operator supervised protected-state worker
+protected.serve_core	json	json	Linux local operator Core state service for numeric UID
+protected.serve_module	json	json	Linux local operator state service with uid, id and pinned_key file
+display.active_targets	empty	json	Windows active display targets
+encoder.review	json	json	Linux signed playback encoder review for configuration path
+permissions.validate	json	json	Parse SDK decision without mutating permissions
+permissions.list	empty	json	List current permission reviews
+permissions.decide	json	json	Submit authenticated console decision and return result
+permissions.decide_local	json	json	Submit local operator decision and return result
+permissions.approve_root	json	json	Submit elevated local decision and return startup pin
+database.open	json	json	Open absolute persistent path once on a fresh local operator handle after optional verification
+database.read_builtin	json	json	Run named read steps and optional scoped callback in one snapshot
+database.initialize_builtin	json	json	Atomically run declared SQL and record steps with optional scoped callback
+database.store.get	json	json	Read initialized built-in record by key as bytes or null
+database.store.list	json	json	List initialized built-in records by prefix
+database.store.apply	json	json	Atomically apply checks and changes to initialized built-in records
+database.prepare_secret_migration	empty	json	Local operator journal preparation
+database.record_driver_dependencies	json	json	Record declarations for verified module
+database.driver_dependencies	empty	json	List driver dependency claims
+database.remove_module_data	json	json	Local operator purge of selected module data with matching digest
+log_level	json	json	Parse level name or number
+log_directory	empty	json	Resolve database log directory or null
+update.bundle	empty	json	Select and describe pinned distribution source
+update.configured	empty	json	Select configured worker or Linux encoder update source or null
+update.installed_bundle	empty	json	Locate verified installed distribution
+update.verified_version	empty	json	Get verified installed version
+update.verify_release	json	json	Verify original signed release document and select release
+update.downloaded	empty	json	Select staged release and return verified release details or null
+update.newer	empty	json	Compare selected release with installed version
+update.stage	bytes	json	Validate and stage image for selected release
+update.review_download	empty	json	Record approval requirements for selected staged release
+update.install	empty	json	Install selected release under database policy
+session.audit	empty	json	Read bounded network decision history
+session.review	empty	json	Review approvals for configured graph
+session.packages	empty	json	Read configured package identities, drivers and update availability
+session.release_lock	empty	json	Resolve release lock without creating a deployment
+session.load	empty	json	Load live provider graph with host startup trust and built-ins
+session.provider_owner	json	json	Resolve owner by interface and major pair
+session.register	json	json	Register verified provider for interface and major pair
+session.run	empty	json	Run configured graph once against persistent database
+session.run_consumer	empty	json	Run selected worker with bound consumer grants
+session.close	empty	json	Drop live graph
+session.service.catalog.discover	json	json	Discover catalog entries up to a positive limit
+session.service.catalog.list	json	json	Query graph catalog under caller grants
+session.service.resolve	json	json	Resolve interface operation through live graph
+session.service.available	json	json	Check operation availability for bound caller
+session.service.call	json	json	Invoke operation with caller grants
+session.service.call_reported	json	json	Invoke operation and include decision report
+session.service.defer	json	json	Prepare deferred operation
+session.service.run_deferred	json	json	Execute deferred operation
+session.service.invoke_raw	json	json	Invoke a granted operation with the exact input string, retaining serialized response text.
+session.service.invoke_reported_raw	json	json	Invoke a granted operation with unchanged input text and keep the reported completion.
+session.service.defer_raw	json	json	Submit an exact input string and return the deferred receipt.
+session.service.run_deferred_raw	json	json	Execute a deferred receipt and retain the serialized result and decision.
+session.service.hook.available	json	json	Check graph hook availability
+session.service.hook.broadcast	json	json	Broadcast hook input
+session.service.hook.chain	json	json	Run hook chain
+session.service.topic.publish	json	json	Publish topic value
+session.service.topic.latest	json	json	Read latest topic value
+session.service.topic.next	json	json	Read next topic value

@@ -20,9 +20,9 @@ struct Request {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Grant {
-    caller: String,
-    id: Option<CallId>,
+pub(super) struct Grant {
+    pub(super) caller: String,
+    pub(super) id: Option<CallId>,
 }
 
 struct Pipe(Peer);
@@ -90,18 +90,68 @@ pub(super) fn open(config: Config, peer: Peer) -> Result<Box<dyn Endpoint>> {
     }))
 }
 
+impl Transport {
+    fn observe(&mut self, input: &[u8], reported: bool) -> Result<Vec<u8>> {
+        use host::interfaces::capture_observer as observer;
+        if self.failed
+            || self.config.layer
+            || self.config.scoped
+            || self.descriptor.id != observer::INTERFACE
+            || self.descriptor.major != observer::MAJOR
+            || !self
+                .descriptor
+                .operations
+                .iter()
+                .any(|op| op == observer::OPERATION)
+        {
+            return Err(Error::failed(
+                "expected a live unscoped capture observer channel",
+            ));
+        }
+        let observation: observer::Observation = parse(input)?;
+        if observation.source.connector == 0 {
+            return Err(Error::invalid("invalid connector"));
+        }
+        let grant: Option<Grant> = callback(
+            &self.pipe.0,
+            "worker.authorize",
+            &object!({"descriptor":self.descriptor,"operation":observer::OPERATION,"input":observation}),
+        )?;
+        if !grant.is_some_and(|g| g.caller == "vibeshine-core" && g.id.is_none()) {
+            return Err(Error::failed(InterfaceError::Denied));
+        }
+        self.failed = true;
+        let result = if reported {
+            let ack = observer::exchange_reported(&mut self.pipe, &observation)?;
+            let violation = ack.check().err().map(|e| e.to_string());
+            json(object!({"result":ack.result,"decision":ack.decision,"violation":violation}))
+        } else {
+            json(observer::exchange(&mut self.pipe, &observation)?)
+        };
+        self.failed = false;
+        result
+    }
+}
 impl Endpoint for Transport {
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         match method {
+            "observer.exchange" | "observer.exchange_reported" => {
+                return self.observe(input, method == "observer.exchange_reported");
+            }
             "worker.descriptor" => return json(&self.descriptor),
-            "worker.exchange" => (),
+            "worker.exchange" | "worker.exchange_raw" => (),
             _ => return Err(Error::unsupported()),
         }
         if self.failed {
             return Err(Error::failed("discard the failed worker channel"));
         }
         let Request { operation, input } = parse(input)?;
-        let payload = worker::encode(&input).map_err(Error::invalid)?;
+        let raw = method == "worker.exchange_raw";
+        let payload = if raw {
+            raw::payload(input.clone())?
+        } else {
+            worker::encode(&input).map_err(Error::invalid)?
+        };
         self.config
             .interface
             .validate_call(&operation, &payload)
@@ -111,6 +161,9 @@ impl Endpoint for Transport {
         }
         let peer = self.pipe.0.clone();
         let mut args = object!({"descriptor":self.descriptor,"operation":operation,"input":input});
+        if raw {
+            args["raw"] = Value::Bool(true);
+        }
         let grant: Option<Grant> = callback(&peer, "worker.authorize", &args)?;
         let Grant { caller, id } = grant.ok_or_else(|| Error::failed(InterfaceError::Denied))?;
         if caller.is_empty() || caller.len() > 128 || self.config.scoped != id.is_some() {
@@ -126,8 +179,12 @@ impl Endpoint for Transport {
         self.failed = true;
         let reply = if self.config.layer {
             worker::layer::exchange_scoped(&mut self.pipe, request, id, |payload| {
-                let value = serde_json::from_str::<Value>(&payload)
-                    .map_err(|_| InterfaceError::InvalidPayload)?;
+                let value = if raw {
+                    Value::String(payload)
+                } else {
+                    serde_json::from_str::<Value>(&payload)
+                        .map_err(|_| InterfaceError::InvalidPayload)?
+                };
                 args["input"] = value;
                 let reply: Reply<worker::Reply> = callback(&peer, "worker.forward", &args)
                     .map_err(|_| InterfaceError::Unavailable)?;
@@ -140,8 +197,10 @@ impl Endpoint for Transport {
                     if value.len() > host::interfaces::MAX_PAYLOAD {
                         return Err(InterfaceError::LimitExceeded);
                     }
-                    serde_json::from_str::<Value>(value)
-                        .map_err(|_| InterfaceError::InvalidPayload)?;
+                    if !raw {
+                        serde_json::from_str::<Value>(value)
+                            .map_err(|_| InterfaceError::InvalidPayload)?;
+                    }
                 }
                 Ok(reply)
             })?
@@ -152,7 +211,7 @@ impl Endpoint for Transport {
             r.decision
                 .check_result(r.result.is_ok())
                 .map_err(Error::failed)?;
-            if let Ok(value) = &r.result {
+            if !raw && let Ok(value) = &r.result {
                 serde_json::from_str::<Value>(value)
                     .map_err(|_| Error::failed("invalid worker result"))?;
             }

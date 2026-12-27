@@ -49,6 +49,7 @@ impl Linked {
 struct Instance {
     peer: Arc<Peer>,
     close: &'static str,
+    window: Option<std::num::NonZeroUsize>,
 }
 
 unsafe extern "C" fn start<const FILTER: bool>(options: *const Open) -> Context {
@@ -58,8 +59,10 @@ unsafe extern "C" fn start<const FILTER: bool>(options: *const Open) -> Context 
         let peer=PEER.get()?.upgrade()?;
         let args=json(object!({"width":request.width,"height":request.height,"fps":request.fps,"format":request.format,"flags":request.flags})).ok()?;
         let (open,close)=if FILTER {("client.filter.open","client.filter.close")}else{("client.renderer.open","client.renderer.close")};
-        peer.invoke(open,&args).ok()?;
-        Some(Box::into_raw(Box::new(Instance{peer,close})).cast())
+        let window=if FILTER{None}else{std::num::NonZeroUsize::new(request.window.expose_provenance())};
+        let views=window.map(|w|View::new("window","video.window",w,0));
+        peer.invoke_borrowed(open,&args,views.as_slice()).ok()?;
+        Some(Box::into_raw(Box::new(Instance{peer,close,window})).cast())
     })).ok().flatten().unwrap_or(std::ptr::null_mut())
 }
 
@@ -70,15 +73,32 @@ unsafe extern "C" fn close(context: Context) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: the player returns each successful start exactly once.
         let instance = unsafe { Box::from_raw(context.cast::<Instance>()) };
-        let _ = instance.peer.invoke(instance.close, &[]);
+        let views = instance
+            .window
+            .map(|w| View::new("window", "video.window", w, 0));
+        let _ = instance
+            .peer
+            .invoke_borrowed(instance.close, &[], views.as_slice());
     }));
 }
 
+fn frame_views<'a>(metadata: *const FrameMeta) -> Vec<View<'a>> {
+    let mut views = Vec::with_capacity(3);
+    if let Some(address) = std::num::NonZeroUsize::new(metadata.expose_provenance()) {
+        views.push(View::new(
+            "metadata",
+            "native.frame.meta",
+            address,
+            size_of::<FrameMeta>(),
+        ));
+    }
+    views
+}
 unsafe extern "C" fn filter(
     context: Context,
     data: *mut u8,
     len: usize,
-    _: *const FrameMeta,
+    metadata: *const FrameMeta,
 ) -> i32 {
     if context.is_null() || data.is_null() || len > isize::MAX as usize {
         return -1;
@@ -91,7 +111,11 @@ unsafe extern "C" fn filter(
                 std::slice::from_raw_parts_mut(data, len),
             )
         };
-        match instance.peer.invoke("client.filter.frame", frame) {
+        let views = frame_views(metadata);
+        match instance
+            .peer
+            .invoke_borrowed("client.filter.frame", frame, &views)
+        {
             Ok(reply) if reply.is_empty() => 0,
             Ok(reply) if reply.len() == len => {
                 frame.copy_from_slice(&reply);
@@ -107,9 +131,9 @@ unsafe extern "C" fn render(
     context: Context,
     data: *const u8,
     len: usize,
-    _: *const FrameMeta,
-    _: u64,
-    _: u32,
+    metadata: *const FrameMeta,
+    id: u64,
+    overlay: u32,
 ) -> i32 {
     if context.is_null() || data.is_null() || len > isize::MAX as usize {
         return -1;
@@ -122,10 +146,21 @@ unsafe extern "C" fn render(
                 std::slice::from_raw_parts(data, len),
             )
         };
-        if instance.peer.invoke("client.renderer.frame", frame).is_ok() {
-            0
-        } else {
-            -1
+        let mut views = frame_views(metadata);
+        let target = id.to_le_bytes();
+        let overlay = overlay.to_le_bytes();
+        if let Some(w) = instance.window {
+            views.push(View::new("window", "video.window", w, 0));
+        }
+        views.push(View::bytes("id", &target));
+        views.push(View::bytes("overlay", &overlay));
+        match instance
+            .peer
+            .invoke_borrowed("client.renderer.frame", frame, &views)
+        {
+            Ok(reply) if reply.as_slice() == [1] => 1,
+            Ok(_) => 0,
+            Err(_) => -1,
         }
     }))
     .unwrap_or(-1)
@@ -169,19 +204,21 @@ fn linked_frame_round_trip() {
     use std::sync::atomic::AtomicUsize;
     const WORKER: &str = "STREAMING_ABI_LINKED_FRAME_TEST";
     if std::env::var_os(WORKER).is_none() {
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "client::linked::linked_frame_round_trip",
-                "--nocapture",
-            ])
-            .env(WORKER, "1")
-            .env("SDL_VIDEODRIVER", "dummy")
-            .env_remove("STREAMING_MODULES")
-            .env_remove("STREAMING_MODULAR_CLIENT")
-            .status()
-            .unwrap();
-        assert!(result.success());
+        for kind in ["simple", "native"] {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "client::linked::linked_frame_round_trip",
+                    "--nocapture",
+                ])
+                .env(WORKER, kind)
+                .env("SDL_VIDEODRIVER", "dummy")
+                .env_remove("STREAMING_MODULES")
+                .env_remove("STREAMING_MODULAR_CLIENT")
+                .status()
+                .unwrap();
+            assert!(result.success(), "{kind} registration");
+        }
         return;
     }
     let root = std::env::temp_dir().join(format!(
@@ -200,11 +237,17 @@ fn linked_frame_round_trip() {
                 bump(0);
             }
             "client.filter.frame" if input.len() == 1280 * 720 * 3 / 2 => {
+                if view("metadata", "native.frame.meta")?.1 != size_of::<FrameMeta>() {
+                    return Err(Error::failed("invalid metadata"));
+                }
                 let mut frame = input.to_vec();
                 frame[0] = 128 + bump(1) as u8;
                 return Ok(frame);
             }
             "client.renderer.frame" if input.len() == 1280 * 720 * 3 / 2 => {
+                if view("id", "bytes")?.1 != 8 || view("overlay", "bytes")?.1 != 4 {
+                    return Err(Error::failed("missing submission fields"));
+                }
                 if input[0] != 128 + bump(2) as u8 {
                     return Err(Error::failed("missing filtered pixel"));
                 }
@@ -216,7 +259,28 @@ fn linked_frame_round_trip() {
         }
         Ok(Vec::new())
     });
-    let mut player = open(&config, Some(peer)).unwrap();
+    let mut player = if std::env::var(WORKER).unwrap() == "native" {
+        let mut player = open(br#"{"deferred":true}"#, Some(peer)).unwrap();
+        let mut request: Value = parse(&config).unwrap();
+        request["linked"]["filter"] = object!(false);
+        request["providers"] = object!([{"media":{"binding":parse::<Value>(FILTER.as_bytes()).unwrap(),"entry":"filter"}}]);
+        let entry = Arc::new(filter_entry as streaming_plugins::native::MediaEntry);
+        let address = std::num::NonZeroUsize::new(Arc::as_ptr(&entry).expose_provenance()).unwrap();
+        with_test_resource(
+            "filter",
+            "native.media.entry",
+            address,
+            size_of_val(entry.as_ref()),
+            entry.clone(),
+            || {
+                player.call("initialize", &json(request).unwrap()).unwrap();
+            },
+        );
+        assert_eq!(Arc::strong_count(&entry), 2);
+        player
+    } else {
+        open(&config, Some(peer)).unwrap()
+    };
     player
         .call(
             "fixture_options",

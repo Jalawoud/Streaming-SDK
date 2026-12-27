@@ -20,12 +20,16 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
 };
 
+mod control;
 #[cfg(test)]
 mod tests;
+#[cfg(windows)]
+mod windows;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
+    controller: Option<control::Key>,
     contract: Option<Registration>,
     #[serde(default)]
     diagnostics: bool,
@@ -112,10 +116,22 @@ impl Provider {
         decision: &mut Decision,
         valid: impl FnOnce(&T, &Decision) -> bool,
     ) -> ProviderResult<T> {
-        let bytes = self
-            .peer
-            .invoke(operation, &serde_json::to_vec(&request)?)
-            .map_err(|_| io::Error::other("provider callback failed"))?;
+        self.accept(
+            operation,
+            self.peer.invoke(operation, &serde_json::to_vec(&request)?),
+            decision,
+            valid,
+        )
+    }
+
+    fn accept<T: DeserializeOwned>(
+        &self,
+        operation: &'static str,
+        response: Result<Vec<u8>>,
+        decision: &mut Decision,
+        valid: impl FnOnce(&T, &Decision) -> bool,
+    ) -> ProviderResult<T> {
+        let bytes = response.map_err(|_| io::Error::other("provider callback failed"))?;
         let reply: Reply<T> = serde_json::from_slice(&bytes)
             .map_err(|_| io::Error::other("invalid provider completion"))?;
         reply
@@ -151,23 +167,38 @@ impl ApplicationProvider for Provider {
         context: &ProviderContext,
         decision: &mut Decision,
     ) -> ProviderResult<()> {
-        self.invoke(
-            "application.launch",
-            serde_json::json!({
-                "app_id": request.app_id,
-                "cancelled": request.is_cancelled() || context.cancellation().is_cancelled(),
-            }),
-            decision,
-            |_, _| true,
-        )
+        let cancelled = || request.is_cancelled() || context.cancellation().is_cancelled();
+        let input = serde_json::to_vec(&serde_json::json!({
+            "app_id": request.app_id,
+            "cancelled": cancelled(),
+        }))?;
+        let response = self
+            .peer
+            .invoke_scoped("application.launch", &input, |method, input| {
+                if method != "is_cancelled" {
+                    return Err(Error::unsupported());
+                }
+                parse::<Empty>(input)?;
+                json(cancelled())
+            });
+        self.accept("application.launch", response, decision, |_, _| true)
     }
 
     fn running(&mut self, decision: &mut Decision) -> ProviderResult<bool> {
-        self.invoke("application.running", (), decision, |_, _| true)
+        self.invoke("application.running", (), decision, |running: &bool, d| {
+            *running || d.disposition() == Disposition::Fulfilled
+        })
     }
 
     fn poll_exit(&mut self, decision: &mut Decision) -> ProviderResult<Option<ApplicationExit>> {
-        self.invoke("application.poll_exit", (), decision, |_, _| true)
+        self.invoke(
+            "application.poll_exit",
+            (),
+            decision,
+            |exit: &Option<ApplicationExit>, d| {
+                exit.is_none() || d.disposition() == Disposition::Fulfilled
+            },
+        )
     }
 
     fn cleanup(&mut self) -> CleanupResult {
@@ -287,14 +318,18 @@ fn complete<T: Serialize>(
 struct Instance {
     registration: Option<Registration>,
     provider: Option<Provider>,
-    active: Option<(LaunchRequest, ProviderScope)>,
+    prepared: Option<control::Attempt>,
+    active: Option<(control::Attempt, ProviderScope)>,
+    #[cfg(windows)]
+    desktop: windows::Desktop,
     launched: bool,
 }
 
 impl Instance {
     fn cleanup(&mut self) -> Option<CleanupWarning> {
-        let (request, mut scope) = self.active.take()?;
-        request.cancel_attempt();
+        self.prepared = None;
+        let (attempt, mut scope) = self.active.take()?;
+        drop(attempt);
         self.launched = false;
         let mut warning = None;
         scope.finish_with(|| {
@@ -307,6 +342,8 @@ impl Instance {
             }
             result
         });
+        #[cfg(windows)]
+        self.desktop.retire();
         warning
     }
 
@@ -368,22 +405,50 @@ impl Endpoint for Instance {
                 parse::<Empty>(input)?;
                 return json(self.cleanup());
             }
+            "prepare_launch" => {
+                let launch: Launch = parse(input)?;
+                if self.provider.is_none() || self.prepared.is_some() || self.active.is_some() {
+                    return Err(Error::invalid("a ready application provider is required"));
+                }
+                let mut attempt = control::Attempt::new(launch.app_id);
+                let config = attempt.publish()?;
+                self.prepared = Some(attempt);
+                return Ok(config);
+            }
+            #[cfg(windows)]
+            "windows.connected" | "windows.generation" | "windows.handoff" | "windows.limit"
+            | "windows.input" | "windows.feedback" => {
+                return self.desktop.call(
+                    method,
+                    input,
+                    self.active.as_ref(),
+                    self.launched,
+                    self.provider.as_ref(),
+                );
+            }
             "cancel_attempt" | "is_cancelled" => {
                 parse::<Empty>(input)?;
-                let (request, _) = self
+                let request = self
                     .active
                     .as_ref()
-                    .ok_or_else(|| Error::invalid("no launch attempt"))?;
+                    .map(|(attempt, _)| attempt)
+                    .or(self.prepared.as_ref())
+                    .ok_or_else(|| Error::invalid("no launch attempt"))?
+                    .request();
                 if method == "cancel_attempt" && !request.is_cancelled() {
                     request.cancel_attempt();
-                    self.provider
-                        .as_ref()
-                        .expect("active provider")
-                        .peer
-                        .invoke("application.cancel_attempt", b"null")?;
+                    if self.active.is_some() {
+                        self.provider
+                            .as_ref()
+                            .expect("active provider")
+                            .peer
+                            .invoke("application.cancel_attempt", b"null")?;
+                    }
                 }
                 return json(request.is_cancelled());
             }
+            #[cfg(windows)]
+            "windows.launch" => {}
             "launch"
             | "running"
             | "poll_exit"
@@ -399,17 +464,52 @@ impl Endpoint for Instance {
         let log = p.logger.clone();
         let mut d = Decision::default();
         match method {
-            "launch" => {
-                let launch: Launch = parse(input)?;
+            "launch" | "windows.launch" => {
+                let launch: Launch = if method == "launch" {
+                    parse(input)?
+                } else {
+                    parse::<Empty>(input)?;
+                    let attempt = self
+                        .prepared
+                        .as_ref()
+                        .ok_or_else(|| Error::invalid("desktop launch requires preparation"))?;
+                    Launch {
+                        app_id: attempt.request().app_id,
+                    }
+                };
                 if self.active.is_some() {
                     return Err(Error::invalid("clean up the previous launch attempt first"));
                 }
-                let request = LaunchRequest::new(launch.app_id, Arc::new(AtomicBool::new(false)));
-                let (request, scope) = self
+                if self
+                    .prepared
+                    .as_ref()
+                    .is_some_and(|a| a.request().app_id != launch.app_id)
+                {
+                    return Err(Error::invalid("application changed after preparation"));
+                }
+                let attempt = self
+                    .prepared
+                    .take()
+                    .unwrap_or_else(|| control::Attempt::new(launch.app_id));
+                if attempt.request().is_cancelled() {
+                    return Err(Error::failed(
+                        "application launch cancelled before provider entry",
+                    ));
+                }
+                let (attempt, scope) = self
                     .active
-                    .insert((request, ProviderScope::new(log.clone())));
-                let result = p.launch(request, &scope.context(), &mut d);
+                    .insert((attempt, ProviderScope::new(log.clone())));
+                let result = match method {
+                    #[cfg(windows)]
+                    "windows.launch" => self.desktop.launch(attempt, scope, p, &mut d)?,
+                    _ => p.launch(attempt.request(), &scope.context(), &mut d),
+                };
                 if result.is_ok() {
+                    if attempt.request().is_cancelled() {
+                        return Err(Error::failed(
+                            "application launch cancelled during provider entry",
+                        ));
+                    }
                     scope.started();
                     self.launched = true;
                 }
@@ -458,6 +558,12 @@ impl Endpoint for Instance {
 
 pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
     let config: Config = parse(config)?;
+    if let Some(key) = config.controller {
+        if peer.is_some() || config.contract.is_some() || config.diagnostics {
+            return Err(Error::invalid("controller cannot also own a provider"));
+        }
+        return control::attach(key);
+    }
     if config
         .contract
         .as_ref()
@@ -480,6 +586,9 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
         registration: config.contract,
         provider,
         active: None,
+        prepared: None,
+        #[cfg(windows)]
+        desktop: windows::Desktop::default(),
         launched: false,
     }))
 }

@@ -12,7 +12,7 @@ pub(super) struct ListenerPeers {
 #[derive(Clone)]
 pub(super) struct Lan {
     pub scope: Scope,
-    pub netmask: fn(Ipv4Addr) -> Option<Ipv4Addr>,
+    pub netmask: std::sync::Arc<dyn Fn(Ipv4Addr) -> Option<Ipv4Addr> + Send + Sync>,
 }
 
 #[derive(Clone)]

@@ -75,30 +75,33 @@ pub(super) fn call(method: &str, input: &[u8]) -> Result<Vec<u8>> {
                 .collect::<Vec<_>>(),
         ),
         "frame.encode_datagrams" => {
-            #[derive(Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct Datagram {
-                sequence: u16,
-                udp_bytes: u16,
-                repair: bool,
-                keyframe: bool,
-                begin_ns: u64,
-                end_ns: u64,
-            }
             let (frame, packets): (FrameSent, Vec<Datagram>) = parse(input)?;
-            let packets = packets
-                .into_iter()
-                .map(|p| SentDatagram {
-                    sequence: p.sequence,
-                    udp_bytes: p.udp_bytes,
-                    repair: p.repair,
-                    keyframe: p.keyframe,
-                    begin_ns: p.begin_ns,
-                    end_ns: p.end_ns,
-                })
-                .collect::<Vec<_>>();
+            let packets = packets.into_iter().map(Into::into).collect::<Vec<_>>();
             json(frame.encode_datagrams(&packets))
         }
         _ => Err(Error::unsupported()),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Datagram {
+    sequence: u16,
+    udp_bytes: u16,
+    repair: bool,
+    keyframe: bool,
+    begin_ns: u64,
+    end_ns: u64,
+}
+impl From<Datagram> for SentDatagram {
+    fn from(p: Datagram) -> Self {
+        Self {
+            sequence: p.sequence,
+            udp_bytes: p.udp_bytes,
+            repair: p.repair,
+            keyframe: p.keyframe,
+            begin_ns: p.begin_ns,
+            end_ns: p.end_ns,
+        }
     }
 }

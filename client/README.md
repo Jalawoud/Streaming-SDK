@@ -1,6 +1,14 @@
 # Streaming client SDK
 
-For an existing viewer, start with the [standalone plugin manager](../plugins/README.md) and its [external viewer example](../examples/plugin-only). For SDK-managed playback, use the [streaming client runtime](../runtime/README.md). This directory contains the plugin interfaces and [drawing examples](examples/draw/README.md).
+Start with the [common C API and language bindings](../abi/README.md). Choose the features you need when building `streaming-abi`. Call `domains` on a `bridge` endpoint to see which components the loaded library includes.
+
+| Application | Features with `--no-default-features` | Entry point |
+| --- | --- | --- |
+| Keep your own playback loop | `viewer-managers` | [Plugin management](../plugins/README.md), [client negotiation](../abi/negotiation.md) and [native providers](../abi/native.md) |
+| Let the SDK run playback | `client` | [Client API](../abi/client.md) and [standalone player](../examples/client/README.md) |
+| Wrap a presenter or read timing data | No optional features | [Viewer hooks and timing](../abi/viewer.md) and [presentation diagnostics](../runtime/presentation-timing.md) |
+
+Use the [transport operations](../abi/transport.md) to handle video packets and controller messages in your own streaming loop. See the [catalog](../abi/catalog.md) for method names and payload formats.
 
 The [native headers](include) describe the versioned C interfaces for trusted providers. Keep the ABI version, structure sizes, lifetime rules and operation IDs in the headers. The runtime loads native providers with the privileges of the viewer.
 
@@ -39,6 +47,6 @@ python3 client/examples/providers/settings.py plugins/target/debug/streaming-plu
 
 ## Rust and QML
 
-The [tsuki-sdk crate](Cargo.toml) exposes `PresentHook`, `Submission`, `with_present_hook` and the [presentation timing types](src/timing_feed.rs). Add a path dependency on `sdk/client` from a consumer with the SDK submodule at `sdk`.
+Use the [Rust binding](../abi/bindings/rust/README.md) with a shared library or [embed the C symbols](../runtime/README.md#embed-the-player) as the standalone player does. Import `PresentHook`, `Submission` and `with_present_hook` from `streaming_sdk::presentation`. The [presentation callback](../abi/include/streaming_present.h) runs on the calling thread and can forward a borrowed frame once. Find `StatsLayout` and `TimingSnapshot` in `streaming_sdk::presentation::timing_feed`.
 
 See the [Qt client adapters](qt/README.md) for discovery, libraries and backend processes. Import `Moonlight.Ui 1.0 as Ui` in Qt Quick. Set the QML import path to `client/qml` for source previews. Tsuki embeds [elements.qrc](qml/elements.qrc) in the launcher, so packaged scenes can use the same controls. See the [gallery](https://github.com/Nonary/Tsuki/tree/main/examples/providers/gallery).

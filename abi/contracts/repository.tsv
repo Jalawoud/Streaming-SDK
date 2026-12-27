@@ -1,0 +1,63 @@
+@open	json	empty	Optional client id, version, private_data and bundled_plugins. Empty object selects helpers only. Optional trusted transaction peer.
+manifest.valid_id	json	json	Check a managed package ID string.
+manifest.catalog	json	json	Validate an entire catalog and return null on success.
+manifest.validate	json	json	Validate a manifest and return null on success.
+manifest.preference	json	json	Resolve the built-in launcher preference conflicting with this manifest.
+manifest.platform	json	json	Check [manifest, client version] and return an issue or null.
+manifest.config	json	json	Validate [manifest, settings overrides] for binding. Return null.
+manifest.effective	json	json	Project [manifest, settings overrides] to effective settings for display.
+manifest.relationships	json	json	Check [manifest, enabled manifests] for dependencies and conflicts. Return an issue or null.
+source.official	empty	json	Return the SDK bundled signed repository source.
+source.preview	json	json	Fetch a source by address without persisting trust.
+source.confirm	json	json	Compare [address, approved fingerprint] against fresh source data. Return that source without persisting it.
+source.validate	json	json	Authenticate a current signed source and return null on success.
+source.receipt	json	json	Validate a stored receipt including historical official releases. Return null on success.
+source.admits	json	json	Authenticate [current source, receipt] and check the trust lineage.
+source.trusts_key	json	json	Validate [source, key] and check historical key membership for receipts.
+source.public_key	json	bytes	Validate the current source and return the raw public key bytes.
+source.refresh	json	json	Refresh an existing source under its signing lineage without persisting changes.
+paths.valid_id	json	json	Check a storage identity string.
+paths.system_launcher	json	json	Check an executable path for a system launcher.
+paths	empty	json	Return normalized private and bundled paths with application identity and version.
+paths.pairing	empty	json	Return the application pairing root.
+paths.bundled	empty	json	Revalidate and return the bundled package directory or null.
+paths.existing	empty	json	Return the current store directory or null without creating one.
+paths.ensure	empty	json	Ensure the private store directory and return its path.
+core	empty	json	List application provider descriptors.
+slot.key_claim	json	json	Build the input claim for a canonical key name.
+slot.layout	json	json	Look up a versioned contract and return layout, sharing, extra and support flags.
+slot.beside	json	json	Resolve a packaged provider by contract or return null.
+slot.begin	empty	json	Start or replace a lazily loaded preferences snapshot shared across slot lookups.
+slot.end	empty	json	Release the snapshot and switch back to fresh preferences per call.
+slot.linked	json	json	Resolve the linked provider configuration from [owned descriptor, setting declarations].
+slot.select	json	json	Resolve the active configuration for a single-provider contract or return null.
+slot.arrange	json	json	Arrange a contract's packaged providers with claims, choices and settings.
+face.supported	empty	json	Check face map support on this target.
+face.apply	json	json	Apply [four-element permutation, button mask] and return the transformed mask.
+selection.accept	json	json	Parse ordered flag strings and return one recognition boolean per flag.
+selection.resolve	json	json	Resolve managed, pad, filter, flags and allow_pad to a verified selection and active revision list.
+store.read	empty	json	Read the private library including signed receipts.
+store.verify	json	json	Verify an installed ID and its receipt. Return null.
+store.issue	json	json	Check candidate manifest against the local platform and enabled set. Return an issue or null.
+store.change	empty	json	Send one locked snapshot to repository.change and commit its validated atomic edit list. Return null.
+state	empty	json	Read the current client UI state.
+preview	json	json	Fetch a catalog preview by address.
+trust	json	json	Persist [address, user-approved fingerprint] and return client UI state.
+refresh	json	json	Refresh a trusted repository by address and return client UI state.
+remove	json	json	Remove a repository by address and return client UI state.
+install	json	json	Install [address, managed ID] after signature verification. Return client UI state.
+update	json	json	Update an installed ID and return client UI state.
+uninstall	json	json	Uninstall an installed ID and return client UI state.
+enable	json	json	Apply [installed ID, enabled] and return client UI state.
+save	json	json	Validate [owner, displayed revision, settings overrides] and return client UI state.
+choose	json	json	Apply [claim, chosen ID] and return client UI state.
+module_command	json	json	Run the CLI command [action, module ID] with its usual stdout, returning null.
+artifact	json	json	Load a verified operation from [address, package ID, strength or null]. Return ID and contract.
+artifact.bytes	json	json	Verify [address, package ID, null] and return bytes plus signature arrays without activating.
+verify	json	json	Load [absolute package directory, absolute trusted key path, strength or null]. Return ID and contract.
+verify.bytes	json	json	Check [trusted address, byte array, signature array] against the current stored signer without activating. Return ID and contract.
+map	json	json	Transform a button mask with the admitted face map.
+luma8	bytes	bytes	Apply the admitted table to eight-bit luma samples.
+luma10	bytes	bytes	Apply the admitted table to little-endian sixteen-bit words holding ten-bit luma samples.
+table	json	json	Return 1024 lookup entries for a boolean ten-bit mode.
+release	empty	json	Drop the active operation and return null.

@@ -1,4 +1,5 @@
 //! Optional diagnostics. Timing records carry labels and outcomes, never operation payloads.
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::sync::{
     Arc, OnceLock,
@@ -117,7 +118,7 @@ pub enum Event {
     },
     Stage {
         id: u64,
-        name: &'static str,
+        name: Cow<'static, str>,
         at: Instant,
     },
     WorkerStage {
@@ -262,7 +263,7 @@ impl Activity {
 
     pub fn mark(&self, name: &'static str) {
         if let Some((context, _)) = &self.0 {
-            mark(context, name);
+            mark(context, name.into());
         }
     }
 
@@ -331,7 +332,7 @@ impl Drop for Entered {
     }
 }
 
-fn mark(context: &Context, name: &'static str) {
+fn mark(context: &Context, name: Cow<'static, str>) {
     context.identity.recorder.send(Event::Stage {
         id: context.action,
         name,
@@ -352,20 +353,26 @@ pub fn stage(name: &'static str) {
     if !valid_stage(name) {
         return;
     }
-    let recorded = CURRENT.with_borrow(|current| {
+    record_stage(Cow::Borrowed(name));
+}
+
+/// Record a dynamically supplied milestone under the same label policy as
+/// [stage]. The queue owns a bounded copy, so callers can drop their string.
+pub fn stage_owned(name: &str) {
+    if valid_stage(name) {
+        record_stage(Cow::Owned(name.to_owned()));
+    }
+}
+
+fn record_stage(name: Cow<'static, str>) {
+    CURRENT.with_borrow(|current| {
         if let Some(context) = current {
             mark(context, name);
-            true
         } else {
-            false
+            #[cfg(all(any(target_os = "linux", windows), feature = "worker"))]
+            crate::logging::worker::stage(name);
         }
     });
-    #[cfg(all(any(target_os = "linux", windows), feature = "worker"))]
-    if !recorded {
-        crate::logging::worker::stage(name);
-    }
-    #[cfg(not(all(any(target_os = "linux", windows), feature = "worker")))]
-    let _ = recorded;
 }
 
 pub(crate) fn current_trace() -> Trace {

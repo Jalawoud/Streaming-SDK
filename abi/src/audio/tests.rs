@@ -227,3 +227,73 @@ fn rejects_malformed_frames_and_changed_sequence_or_size() {
         assert!(endpoint.call("next_packet", &1u64.to_le_bytes()).is_err());
     }
 }
+
+#[test]
+fn payload_edits_preserve_the_inner_fallback_and_receipt() {
+    let mut endpoint = endpoint(br#"{"hooks":["edit"]}"#, |method, input| {
+        Ok(match method {
+            "audio.open" => vec![IDLE],
+            "audio.next_packet" => {
+                explicit(DATA, changed(FailureAction::UseFallback), &packet()[1..])
+            }
+            "audio.edit.after" => {
+                let mut edited = input.to_vec();
+                edited[9] = 7;
+                edited
+            }
+            "audio.edit.before" | "audio.cleanup" => vec![],
+            _ => panic!("{method}"),
+        })
+    });
+    call(&mut *endpoint, "open", &[]);
+    let mut expected = packet();
+    expected[9] = 7;
+    assert_eq!(
+        call(&mut *endpoint, "next_packet", &0u64.to_le_bytes()),
+        explicit(DATA, changed(FailureAction::UseFallback), &expected[1..])
+    );
+}
+
+#[test]
+fn failed_open_never_creates_a_stream_and_replacement_can_skip_capture() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let log = calls.clone();
+    let mut endpoint = endpoint(br#"{"hooks":["source","inner"]}"#, move |method, _| {
+        let mut log = log.lock().unwrap();
+        log.push(method.to_owned());
+        Ok(match method {
+            "audio.open" if log.len() == 1 => {
+                explicit(FAILED, changed(FailureAction::FailOperation), &[])
+            }
+            "audio.open" => vec![IDLE],
+            "audio.source.before" => packet(),
+            "audio.cleanup" => br#"{"reason":"bad\nmessage","audit_id":11}"#.to_vec(),
+            _ => panic!("unexpected callback {method}"),
+        })
+    });
+    let audio = &mut *endpoint;
+    assert_eq!(
+        call(audio, "open", &[]),
+        explicit(FAILED, changed(FailureAction::FailOperation), &[])
+    );
+    assert!(audio.call("cleanup", &[]).is_err());
+    assert!(audio.call("next_packet", &1u64.to_le_bytes()).is_err());
+    call(audio, "open", &[]);
+    assert_eq!(call(audio, "next_packet", &1u64.to_le_bytes()), packet());
+    let report: serde_json::Value = parse(&call(audio, "cleanup", &[])).unwrap();
+    assert_eq!(
+        report["reason"],
+        CleanupFailure::new("bad\nmessage").reason()
+    );
+    assert_eq!(report["audit_id"], 11);
+    drop(endpoint);
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            "audio.open",
+            "audio.open",
+            "audio.source.before",
+            "audio.cleanup"
+        ]
+    );
+}

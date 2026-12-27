@@ -233,7 +233,7 @@ mod tests {
             });
             collector.record(Event::Stage {
                 id,
-                name: "encoder.output_observed",
+                name: "encoder.output_observed".into(),
                 at: now + Duration::from_micros(2050),
             });
             collector.record(Event::Finished {

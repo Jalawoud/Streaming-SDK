@@ -1,0 +1,72 @@
+@open	json	empty	Bind trusted caller, grants, optional PLAY, builtins, graph, private database, network and diagnostic sink.
+builtin	json	json	Register a built-in owner, interface descriptor and optional outbound grants on the supervised provider callback.
+provider	json	json	Register a signed module by interface and major, with optional media and worker access.
+layer	json	json	Register a mandatory signed layer by interface, major and operations, with optional media and access.
+layer.retryable	json	json	Register a signed layer without outbound access, leaving failed registration retryable.
+unavailable	json	json	Reserve a failed mandatory layer using [interface, major, operations].
+monitor	empty	json	Register the session monitor before activation.
+display	json	json	Bind [provider, resource] to the trusted prepare and restore callbacks.
+display.targets	empty	json	Enumerate active display targets on Windows.
+hook	json	json	Register a named hook with ordered participants and timeout_ms.
+topic	json	json	Register a bounded event topic by name and capacity.
+delegate	json	json	Approve an exact service delegation by origin, entry, provider and effect.
+delegate_deferred	json	json	Approve a deferred rule and its ttl_ms.
+activate	empty	json	Publish the service graph and seal configuration.
+record	json	json	Submit a trusted SessionEvent to the registered monitor.
+snapshot	empty	json	Read the current monitor snapshot.
+owner	json	json	Resolve a provider owner by [interface, major].
+hook_grants	json	json	List the grants required by a hook name.
+slots	json	json	Query processing slots for an app ID.
+lease	json	json	Read current activity and slots for [hook, interface, major, operation], or null.
+callback.permits	json	json	Check owner, entry grant, optional min_minor, target requirement and operation against current caller and layers.
+network.audit	empty	json	List shared network audit identifiers, plugins and reasons.
+audit	empty	json	Inspect recent service calls and authority decisions.
+consumer	json	json	Run a verified signed consumer with grants and optional worker media.
+observer.start	json	json	Launch a verified capture observer from the signed configuration.
+observer.observe	json	json	Submit trusted capture metadata with the configured timeout.
+observer.stop	empty	json	Retire the capture observer.
+observer.log	json	json	Submit [owner, diagnostic] through the configured capture logger.
+observer.flush	empty	json	Flush the capture diagnostic queue.
+observer.diagnostics	empty	json	Flush and read recent process-wide capture diagnostics.
+service.default	json	json	Invoke [method, input] with the SDK default deadline for a caller outside PLAY.
+service.invoke_raw	json	json	Invoke a granted operation with the exact input string, retaining serialized response text.
+service.invoke_reported_raw	json	json	Invoke a granted operation with unchanged input text and keep the reported completion.
+service.defer_raw	json	json	Submit an exact input string and return the deferred receipt.
+service.run_deferred_raw	json	json	Execute a deferred receipt and retain the serialized result and decision.
+service.catalog.discover	json	json	Discover filtered catalog entries through a positive limit, stopping at the first error.
+service.catalog.list	json	json	Query the filtered interface catalog with its list request.
+service.resolve	json	json	Resolve a versioned interface requirement.
+service.available	json	json	Check availability by interface requirement and operation.
+service.call	json	json	Invoke an interface operation with input and return its result.
+service.call_reported	json	json	Invoke an interface operation with input and preserve the reported outcome.
+service.defer	json	json	Request a deferred operation by interface, operation and input.
+service.run_deferred	json	json	Execute an authorized deferred operation by interface, operation and deferred id.
+service.hook.available	json	json	Check availability of a named hook.
+service.hook.broadcast	json	json	Broadcast input to a named hook.
+service.hook.chain	json	json	Run the named hook chain on input.
+service.topic.publish	json	json	Publish input to a named topic.
+service.topic.latest	json	json	Read the latest event on a named topic.
+service.topic.next	json	json	Read after a cursor, returning the updated cursor and any missed count.
+encoder.package	json	json	Inspect package ID and drivers from an absolute Linux encoder config path.
+encoder.from_config	json	json	Bind a verified Linux encoder using config and optional playback flag. Return provider ID.
+encoder.bind	json	json	Bind signed Linux encoder with optional worker_account, media and playback flag.
+encoder.review	empty	json	Review privileges of the pinned Linux encoder.
+encoder.attempt	empty	json	Start an attempt against the pinned Linux encoder.
+encoder.end	empty	json	Retire the Linux encoder attempt while keeping verified bytes pinned.
+encoder.close	empty	json	Retire the attempt and release the signed Linux encoder.
+processor.review	json	json	Review signed Linux processor, render node, resource, format and optional worker_account.
+processor.open	json	json	Open an approved signed Linux processor for the specified render node, resource and format.
+processor.process	json	json	Process input and output DMA-BUFs and return the decision and borrowed fence on Linux.
+processor.close	empty	json	Retire the signed Linux processor and release the retained output.
+encoder.enumerate	empty	json	Signed Linux encoder attempt. List the selected provider's encoder candidates as a result.
+encoder.resource_reuse	json	json	Signed Linux encoder attempt. Read a route's resource reuse declaration before probe or open.
+encoder.probe	json	json	Signed Linux encoder attempt. Probe a candidate and exact encoder configuration and report its result.
+encoder.open	json	json	Signed Linux encoder attempt. Start the selected candidate with the supplied configuration.
+encoder.submit	mixed	json	Signed Linux encoder attempt. Submit a frame packet and return a completion with acceptance or a local encoder error.
+encoder.output_due	empty	json	Signed Linux encoder attempt. Query the session readiness result or the last worker poll hint.
+encoder.readiness	empty	json	Signed Linux encoder attempt. Read a conservative readiness hint that disables itself after query failure.
+encoder.control	json	json	Signed Linux encoder attempt. Apply an encoder control and return its checked completion.
+encoder.poll	empty	mixed	Signed Linux encoder attempt. Receive one coded access unit, pending marker or error packet.
+encoder.drain	empty	mixed	Signed Linux encoder attempt. Close intake and retrieve remaining access units, pending, complete or error packets.
+encoder.cleanup	empty	json	Signed Linux encoder attempt. Retire the provider session or close both worker channels.
+@share.graph	empty	empty	Export the sealed graph to another trusted adapter, retaining caller, grants and PLAY for broker calls.

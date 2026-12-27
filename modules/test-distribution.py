@@ -41,11 +41,17 @@ def test(source, tmp, binary=None):
     def snapshot():
         return {p: digest(p) for p in [exe, package/"streaming-runtime", *(package/"active").iterdir()]}
 
-    run("list")
+    startup = run("list")
     listed = [row.split()[0] for row in run("list").stdout.splitlines()]
     assert len(listed) == len(set(listed)), listed
     assert {e["id"] for e in entries} <= set(listed)
     if host:
+        # The embedded C API must work without a separately installed SDK.
+        # Its updater sees both bootstrap libraries and linked host modules.
+        assert "libstreaming_abi.so" not in startup.stderr
+        inventory = json.loads(run("updater", "status").stdout)["modules"]
+        assert sorted(m["id"] for m in inventory) == sorted(listed), inventory
+        assert not any(m["changed"] for m in inventory), inventory
         # The runtime also advertises independently selected data and C
         # providers. These eight libraries must be owned by the bootstrap.
         required = {

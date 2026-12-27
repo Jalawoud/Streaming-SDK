@@ -1,7 +1,7 @@
 //! Host-owned graph, session watches and settings-backed, per-instance stages.
-use crate::common::*;
+use crate::{common::*, state::context::run_named};
 use host::{
-    lifecycle::{ProviderContext, ProviderScope},
+    lifecycle::{CleanupFailure, CleanupResult, ProviderContext, ProviderScope},
     logging::Logger,
     outcome::{Completion, Decision},
     session::{ApplicationPhase, SessionEvent, SessionHooks, StreamHooks, StreamInfo, StreamPlan},
@@ -17,6 +17,11 @@ use streaming_host_plugins::{
     Database, Manager,
     extensions::{Bindings, Extensions, Watch},
 };
+mod media;
+mod providers;
+use providers::{Application, ApplicationFactory, Bound, ProviderConfig, Providers};
+#[cfg(target_os = "linux")]
+mod observers;
 mod stage;
 #[cfg(test)]
 mod tests;
@@ -25,44 +30,70 @@ mod tests;
 #[serde(default, deny_unknown_fields)]
 struct Config {
     database: Option<PathBuf>,
+    diagnostics: bool,
     #[cfg(any(target_os = "linux", windows))]
     graph: Option<PathBuf>,
     #[cfg(any(target_os = "linux", windows))]
+    require_session_hooks: bool,
+    #[cfg(any(target_os = "linux", windows))]
     monitor: bool,
-    listeners: Vec<String>,
-    input_hooks: Vec<String>,
+    listeners: Vec<Listener>,
+    application_hooks: Vec<String>,
+    input_hooks: Vec<Hook>,
+    media_hooks: Vec<Hook>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Begin {
     stream: StreamInfo,
     remaining_ms: u32,
+    #[cfg(any(target_os = "linux", windows))]
+    #[serde(default)]
+    secondary: bool,
 }
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Listener {
+    Name(String),
+    Configured { name: String, cleanup: bool },
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Hook {
+    Name(String),
+    Configured { name: String, scoped: bool },
+}
+
+struct Registry {
+    registry: Extensions,
+    logger: Logger,
+    #[cfg(any(target_os = "linux", windows))]
+    graph: Option<std::sync::Arc<streaming_host_plugins::interfaces::SessionInterfaces>>,
+}
+
 struct Attempt {
-    bindings: Bindings,
-    input: InputHooks,
-    feedback: FeedbackHooks,
-    scope: ProviderScope,
+    providers: Providers,
     watch: Watch,
-}
-impl Drop for Attempt {
-    fn drop(&mut self) {
-        self.scope.finish();
-    }
 }
 
 struct Host {
+    application: Option<Application>,
     current: Option<Attempt>,
     paused: Option<Watch>,
     registry: Extensions,
+    logger: Logger,
+    peer: Option<Peer>,
     stages: stage::Stages,
     #[cfg(target_os = "linux")]
     observers: Option<streaming_host_plugins::observers::CaptureObservers>,
     #[cfg(any(target_os = "linux", windows))]
-    _graph: Option<std::sync::Arc<streaming_host_plugins::interfaces::SessionInterfaces>>,
+    graph: Option<std::sync::Arc<streaming_host_plugins::interfaces::SessionInterfaces>>,
 }
 
 struct Callback {
+    cleanup: bool,
+    scoped: bool,
     name: String,
     peer: Peer,
 }
@@ -71,43 +102,59 @@ impl Callback {
         &self,
         op: &str,
         data: impl serde::Serialize,
+        context: &ProviderContext,
         decision: &mut Decision,
     ) -> ProviderResult<T> {
-        let bytes = self
-            .peer
-            .invoke(&format!("extensions.{op}/{}", self.name), &json(data)?)?;
+        let bytes = run_named(
+            &self.peer,
+            &format!("extensions.{op}/{}", self.name),
+            &json(data)?,
+            context,
+        )?;
         let reply: Completion<std::result::Result<T, ()>> = parse(&bytes)?;
         *decision = reply.decision;
         reply.result.map_err(|_| "extension callback failed".into())
     }
 }
 impl SessionHooks for Callback {
+    fn cleanup(&mut self) -> CleanupResult {
+        if self.cleanup {
+            self.peer
+                .invoke(&format!("extensions.cleanup/{}", self.name), &[])
+                .map_err(|_| CleanupFailure::new("Session listener cleanup failed"))?;
+        }
+        Ok(())
+    }
+
     fn prepare(
         &mut self,
         info: &StreamInfo,
-        _: &ProviderContext,
+        context: &ProviderContext,
         d: &mut Decision,
     ) -> ProviderResult<StreamPlan> {
-        self.call("prepare", info, d)
+        self.call("prepare", info, context, d)
     }
     fn event(
         &mut self,
         event: &SessionEvent,
-        _: &ProviderContext,
+        context: &ProviderContext,
         d: &mut Decision,
     ) -> ProviderResult<()> {
-        self.call("event", event, d)
+        self.call("event", event, context, d)
     }
 }
 
 impl StreamHooks for Callback {
     fn input(
         &self,
-        _: &StreamInfo,
-        _: &ProviderContext,
+        stream: &StreamInfo,
+        context: &ProviderContext,
         input: &mut InputHooks,
         feedback: &mut FeedbackHooks,
     ) {
+        if !self.open_provider("input", stream, context) {
+            return;
+        }
         let peer = self.peer.clone();
         let method = format!("extensions.input/{}", self.name);
         input.push_named(&self.name, move |event, next, _| {
@@ -123,45 +170,147 @@ impl StreamHooks for Callback {
     }
 }
 
-fn logger() -> Logger {
-    Logger::stderr("streaming.extensions")
-}
-
 pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
+    let inherited = shared::<Registry>();
+    if let Some(bound) = shared::<Bound>() {
+        let config: ProviderConfig = parse(config)?;
+        if inherited.is_some() || shared::<Manager>().is_some() || shared::<Database>().is_some() {
+            return Err(Error::invalid("open a bound provider without other owners"));
+        }
+        #[cfg(any(target_os = "linux", windows))]
+        if shared::<crate::broker::Graph>().is_some() {
+            return Err(Error::invalid("a bound provider cannot replace its graph"));
+        }
+        return Ok(Box::new(Providers::new(
+            bound.bindings.clone(),
+            bound.logger.clone(),
+            peer,
+            Some(config.provider),
+        )));
+    }
     let c: Config = parse(config)?;
-    let manager = if let Some(path) = c.database {
-        if !path.is_absolute() {
+    if inherited.is_some()
+        && (c.diagnostics
+            || !c.listeners.is_empty()
+            || !c.input_hooks.is_empty()
+            || !c.application_hooks.is_empty()
+            || !c.media_hooks.is_empty())
+    {
+        return Err(Error::invalid(
+            "a shared registry retains its diagnostics, listeners and factories",
+        ));
+    }
+    #[cfg(any(target_os = "linux", windows))]
+    if inherited.is_some()
+        && (c.monitor
+            || c.graph.is_some()
+            || c.require_session_hooks
+            || shared::<crate::broker::Graph>().is_some())
+    {
+        return Err(Error::invalid(
+            "a shared registry retains its graph and monitor",
+        ));
+    }
+    let logger = if let Some(owner) = &inherited {
+        owner.logger.clone()
+    } else if c.diagnostics {
+        let sink = peer
+            .clone()
+            .ok_or_else(|| Error::invalid("diagnostics require a trusted peer"))?;
+        Logger::with_diagnostics(move |entry| {
+            sink.invoke("extensions.diagnostic", &serde_json::to_vec(entry)?)
+                .map(|_| ())
+                .map_err(|_| std::io::Error::other("extension diagnostic was dropped"))
+        })
+    } else {
+        Logger::stderr("streaming.extensions")
+    };
+    let manager = match (shared::<Manager>(), shared::<Database>(), c.database) {
+        (Some(manager), None, None) => (*manager).clone(),
+        (None, Some(db), None) => Manager::new((*db).clone()),
+        (None, None, Some(path)) if path.is_absolute() => {
+            Manager::open(&path).map_err(Error::failed)?
+        }
+        (None, None, None) => Manager::new(Database::in_memory().map_err(Error::failed)?),
+        (None, None, Some(_)) => {
             return Err(Error::invalid("trusted absolute database path required"));
         }
-        Manager::open(&path).map_err(Error::failed)?
-    } else {
-        Manager::new(Database::in_memory().map_err(Error::failed)?)
+        _ => {
+            return Err(Error::invalid(
+                "supply one database path, manager or database owner",
+            ));
+        }
     };
-    let mut registry = Extensions::default();
-    let callback = |name: String| -> Result<Callback> {
+    let mut registry = inherited
+        .as_ref()
+        .map(|owner| owner.registry.clone())
+        .unwrap_or_default();
+    let callback = |hook: Hook| -> Result<Callback> {
+        let (name, scoped) = match hook {
+            Hook::Name(name) => (name, false),
+            Hook::Configured { name, scoped } => (name, scoped),
+        };
         if !host::launch::identifier(&name) {
             return Err(Error::invalid("invalid extension name"));
         }
         Ok(Callback {
+            cleanup: false,
+            scoped,
             name,
             peer: peer
                 .clone()
                 .ok_or_else(|| Error::invalid("missing extension peer"))?,
         })
     };
-    if c.listeners.len() > 32 || c.input_hooks.len() > 32 {
+    if c.listeners.len() > 32
+        || c.input_hooks.len() > 32
+        || c.media_hooks.len() > 32
+        || c.application_hooks.len() > 32
+    {
         return Err(Error::invalid("too many extension groups"));
     }
-    for name in c.listeners {
-        if !registry.add_session_hooks(callback(name)?, &logger()) {
+    for listener in c.listeners {
+        let (name, cleanup) = match listener {
+            Listener::Name(name) => (name, false),
+            Listener::Configured { name, cleanup } => (name, cleanup),
+        };
+        let mut listener = callback(Hook::Name(name))?;
+        listener.cleanup = cleanup;
+        if !registry.add_session_hooks(listener, &logger) {
             return Err(Error::failed("listener could not start"));
         }
     }
-    for name in c.input_hooks {
-        registry.add_stream_hooks(callback(name)?);
+    for name in c.application_hooks {
+        registry.add_stream_hooks(ApplicationFactory(callback(Hook::Configured {
+            name,
+            scoped: true,
+        })?));
+    }
+    for hook in c.input_hooks {
+        registry.add_stream_hooks(callback(hook)?);
     }
     #[cfg(any(target_os = "linux", windows))]
-    let graph = if let Some(path) = c.graph {
+    if c.require_session_hooks && c.graph.is_none() {
+        return Err(Error::invalid("a session graph is required"));
+    }
+    for hook in c.media_hooks {
+        media::register(&mut registry, callback(hook)?)
+    }
+    #[cfg(any(target_os = "linux", windows))]
+    let graph = if let Some(owner) = &inherited {
+        owner.graph.clone()
+    } else if let Some(bound) = shared::<crate::broker::Graph>() {
+        if c.graph.is_some() || c.monitor || c.require_session_hooks {
+            return Err(Error::invalid(
+                "a sealed session graph cannot be replaced or reconfigured",
+            ));
+        }
+        let graph = bound.session_hooks()?;
+        registry
+            .attach_graph(graph.clone(), &logger)
+            .map_err(Error::failed)?;
+        Some(graph)
+    } else if let Some(path) = c.graph {
         use std::{num::NonZeroUsize, sync::Arc};
         use streaming_host_plugins::{
             services::{MemoryAuditRecorder, NetworkHost, StderrEmergencyLog},
@@ -181,11 +330,20 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
                 .register_monitor(&mut graph)
                 .map_err(Error::failed)?;
         }
-        let graph = Arc::new(graph);
-        registry
-            .attach_graph(graph.clone(), &logger())
-            .map_err(Error::failed)?;
-        Some(graph)
+        if c.require_session_hooks {
+            let listener = streaming_host_plugins::extensions::SessionPlugins::new(graph)
+                .map_err(Error::failed)?;
+            if !registry.add_session_hooks(listener, &logger) {
+                return Err(Error::failed("graph listener could not start"));
+            }
+            None
+        } else {
+            let graph = Arc::new(graph);
+            registry
+                .attach_graph(graph.clone(), &logger)
+                .map_err(Error::failed)?;
+            Some(graph)
+        }
     } else {
         if c.monitor {
             registry.enable_monitor();
@@ -193,14 +351,17 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
         None
     };
     Ok(Box::new(Host {
+        application: None,
         registry,
+        logger,
         current: None,
         paused: None,
+        peer: peer.clone(),
         stages: stage::Stages::new(manager, peer),
         #[cfg(target_os = "linux")]
         observers: None,
         #[cfg(any(target_os = "linux", windows))]
-        _graph: graph,
+        graph,
     }))
 }
 
@@ -224,33 +385,59 @@ impl Host {
                 "resume the retained session or release it first",
             ));
         }
-        let (bindings, watch) = self.registry.begin(
+        let registry = self.registry.clone();
+        #[cfg(any(target_os = "linux", windows))]
+        let registry = if request.secondary {
+            let mut secondary = registry;
+            secondary.disable_monitor();
+            secondary
+        } else {
+            registry
+        };
+        let (bindings, watch) = registry.begin(
             info,
             Instant::now() + Duration::from_millis(request.remaining_ms.into()),
         );
-        let scope = ProviderScope::new(logger());
-        let (input, feedback) = bindings.input(&scope.context());
-        scope.started();
         let result = json(
             object!({"session_id":watch.session_id(),"plan":bindings.plan(),"prefer_encoder":bindings.prefer_encoder()}),
         )?;
         self.current = Some(Attempt {
-            bindings,
+            providers: Providers::new(bindings, self.logger.clone(), self.peer.clone(), None),
             watch,
-            input,
-            feedback,
-            scope,
         });
         Ok(result)
     }
 }
 impl Endpoint for Host {
+    fn share(&self, name: &str) -> Result<Shared> {
+        match name {
+            "registry" => Ok(Shared::new(Registry {
+                registry: self.registry.clone(),
+                logger: self.logger.clone(),
+                #[cfg(any(target_os = "linux", windows))]
+                graph: self.graph.clone(),
+            })),
+            "bindings" => Ok(Shared::new(Bound {
+                bindings: self
+                    .current
+                    .as_ref()
+                    .ok_or_else(|| Error::invalid("no active generation"))?
+                    .providers
+                    .bindings
+                    .clone(),
+                logger: self.logger.clone(),
+            })),
+            _ => Err(Error::unsupported()),
+        }
+    }
+
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         match method {
             "is_empty" => return json(self.registry.is_empty()),
             "begin" => return self.begin(parse(input)?),
-            "info" => return json(self.current()?.bindings.info()),
-            "plan" => return json(self.current()?.bindings.plan()),
+            "info" | "plan" | "input" | "feedback" | "audio" | "encoder" | "capture" => {
+                return self.current()?.providers.call(method, input);
+            }
             "activate" => self.current()?.watch.activate(),
             "connected" => {
                 self.current()?.watch.connected();
@@ -266,86 +453,39 @@ impl Endpoint for Host {
                 let watch = std::mem::take(&mut self.current()?.watch);
                 if watch.session_id().is_some() {
                     self.paused = Some(watch)
+                } else {
+                    self.application = None;
                 }
                 self.current = None;
             }
-            "finish" => self.current = None,
+            "finish" => {
+                if self.paused.is_none() {
+                    self.application = None;
+                }
+                self.current = None;
+            }
             "release" => {
+                self.application = None;
                 self.current = None;
                 self.paused = None;
             }
             "application" => {
                 let phases: Vec<ApplicationPhase> = parse(input)?;
-                let a = self.current()?;
-                let mut notify = a.bindings.application(&a.scope.context());
-                for phase in phases {
-                    notify(phase)
+                if self.application.is_none() {
+                    let logger = self.logger.clone();
+                    self.application = Some(Application::new(
+                        &self.current()?.providers.bindings,
+                        logger,
+                    ));
                 }
-            }
-            "input" => {
-                let event: InputEvent = parse(input)?;
-                let mut out = None;
-                let mut decision = Decision::default();
-                self.current()?
-                    .input
-                    .run(
-                        event,
-                        &mut decision,
-                        |v| v.is_ok(),
-                        |event, d| {
-                            out = Some(event);
-                            d.fulfill(Ok(()))
-                        },
-                    )
-                    .map_err(Error::failed)?;
-                decision.check_result(true).map_err(Error::failed)?;
-                return json(out);
-            }
-            "feedback" => {
-                let mut data: Vec<GamepadFeedback> = parse(input)?;
-                let mut decision = Decision::default();
-                let out = self
-                    .current()?
-                    .feedback
-                    .run(
-                        (),
-                        &mut decision,
-                        |v| v.is_ok(),
-                        |(), d| d.fulfill(Ok(std::mem::take(&mut data))),
-                    )
-                    .map_err(Error::failed)?;
-                decision.check_result(true).map_err(Error::failed)?;
-                return json(out);
+                if let Some(application) = &mut self.application {
+                    application.report(phases);
+                }
             }
             #[cfg(any(target_os = "linux", windows))]
             "monitor" => return json(self.registry.monitor().map(|m| m.snapshot())),
             #[cfg(target_os = "linux")]
-            "observers.load" => {
-                let path: PathBuf = parse(input)?;
-                if !path.is_absolute() {
-                    return Err(Error::invalid("trusted absolute observer path required"));
-                }
-                let observers =
-                    streaming_host_plugins::observers::CaptureObservers::load_with_settings(
-                        &path,
-                        logger(),
-                        &self.stages.manager,
-                    );
-                let count = observers.len();
-                self.observers = Some(observers);
-                return json(count);
-            }
-            #[cfg(target_os = "linux")]
-            "observers.observe" => {
-                let observers = self
-                    .observers
-                    .as_mut()
-                    .ok_or_else(|| Error::invalid("load observers first"))?;
-                observers.observe(&parse(input)?);
-                return json(observers.len());
-            }
-            #[cfg(target_os = "linux")]
-            "observers.close" => self.observers = None,
+            method if method.starts_with("observers.") => return self.observe(method, input),
             _ => return self.stages.call(method, input),
         }
         json(())

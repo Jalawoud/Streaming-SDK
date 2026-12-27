@@ -29,7 +29,9 @@ enum { STREAMING_ABI_V1 = 1, STREAMING_OK = 0, STREAMING_INVALID = 1,
  * A peer may be NULL. Otherwise all callbacks are mandatory, thread-safe
  * and must not unwind. invoke writes once synchronously before returning,
  * including on error. Context is retained for each live registration.
- * Operate and close only on the opening thread. Reentry returns BUSY.
+ * Operate and close only on the opening OS thread. A live handle used
+ * on another thread returns INVALID without consuming it. Keep it alive
+ * across the call. Never race a call with close. Reentry returns BUSY.
  * Close consumes on OK or PANIC. BUSY leaves the handle open.
  * An internal unwind disables further calls until close. A peer
  * returning PANIC as a handled error leaves the endpoint usable.

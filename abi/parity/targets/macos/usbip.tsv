@@ -1,0 +1,6 @@
+modules/usbip	streaming_usbip::macos::MacUsbIp::new	adapter	usbip.macos.available	Construct the SDK receiver from the trusted macos.bundle reply for each approved operation. An empty reply selects the SDK default.
+modules/usbip	streaming_usbip::macos::MacUsbIp::available	direct	usbip.macos.available	Run the SDK signed-bundle check after local authorization and again before handing off attachment or forwarding.
+modules/usbip	streaming_usbip::macos::MacUsbIp::attach	lifecycle	usbip.macos.attach	Give the SDK worker an owned callback device with a fresh private bus ID. Retain the attachment and callback diagnostics until join.
+modules/usbip	streaming_usbip::macos::MacUsbIp::forward	direct	usbip.macos.forward	Hand off one authenticated wire, approved USB IDs and ongoing wire.live checks to the SDK receiver.
+modules/usbip	streaming_usbip::macos::Attachment::finished	direct	usbip.macos.finished	Poll the same authorized attachment for worker exit without claiming that the OS enumerated the device.
+modules/usbip	streaming_usbip::macos::Attachment::close	lifecycle	usbip.macos.close	Consume only this attachment, request receiver detach and join its worker before returning the diagnostic. Drop also cleans up.

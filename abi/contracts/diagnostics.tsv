@@ -1,0 +1,52 @@
+@open	json	empty	Bind a provider scope, owner and optional sink, worker_logger and recorder_capacity.
+log	json	json	Validate and deliver an SDK Diagnostic to the bound sink. Return null.
+log.message	json	json	Log [level,message] through the named SDK severity. Return null.
+log.warning	json	json	Submit [warning,reason,outcome] as a feature warning. Return null.
+log.forward	bytes	json	Forward complete newline-delimited worker diagnostics, skipping malformed lines. Return null.
+outcome.fulfilled	empty	json	Return a fulfilled Decision.
+outcome.fulfill	json	json	Return a Completion with this JSON result and a fulfilled Decision.
+outcome.explain	json	json	Report a Warning and carry its full explanation in a changed Decision.
+outcome.carry	json	json	Carry an already reported Warning in a changed Decision without logging again.
+outcome.check	json	json	Verify a decision with optional expected disposition and success flag. Return the decision on success.
+outcome.forward	json	json	Reconcile wrapper, downstream and same_result. Return inherited and decision.
+outcome.report_violation	json	json	Report [operation,cause,effect] as a best-effort outcome contract violation. Return null.
+lifecycle.state	empty	json	Read preparing, running, retiring or finished.
+lifecycle.started	empty	json	Signal successful startup and return state. Cancellation wins.
+lifecycle.cancel	empty	json	Request cooperative shutdown and return state.
+lifecycle.cancelled	empty	json	Check whether cancellation has been requested.
+lifecycle.finish	empty	json	Join helpers, finish cleanup and release confirmed scope claims. Return state.
+lifecycle.finish_with	json	json	Invoke diagnostics.cleanup with this label before deferred cleanup. Return final state.
+lifecycle.reserve	json	json	Reserve independent, shared or after_release reuse for this scope. Return null.
+lifecycle.claim	json	json	Reserve [name,reuse] until explicit confirmation, independent of scope cleanup. Return null.
+lifecycle.confirm_release	json	json	Confirm safe release of an independently held claim by name. Return null.
+lifecycle.pin_owner	json	json	Hold a named provider.owner resource until drop_owner or scope finish. Return null.
+lifecycle.drop_owner	json	json	Release the named scope pin while claims are still held. Return null.
+lifecycle.warn	json	json	Report cleanup reason and optional audit_id. Return sanitized reason and audit_id.
+lifecycle.warn_within	json	json	Report [reason,budget_ns] from a bounded-wait cleanup diagnostic thread. Return null.
+lifecycle.defer	json	json	Register a cleanup callback by label. Reverse-order callbacks run at finish. Return null.
+lifecycle.helper	json	json	Spawn a FIFO worker with a name and positive capacity. Return null.
+lifecycle.send.*	bytes	json	Queue a binary job on the helper named by the suffix. Return null.
+lifecycle.log	json	json	Submit an SDK Diagnostic through the active provider context logger. Return null.
+trace.enabled	empty	json	Check whether the SDK recorder was bound at open.
+trace.action	json	bytes	Run diagnostics.action with operation and budget_ns under a timed scope. Return callback bytes.
+trace.mark	json	json	Record a bounded label in the current thread activity or configured worker trace channel. Return null.
+trace.stage	json	json	Publish a worker milestone with a log-safe stage name. Return null.
+trace.read	empty	json	Read up to 256 trace events and the cumulative dropped count.
+privileges.validate	json	json	Validate and return a privilege Request.
+privileges.with_private_storage	json	json	Validate the Request and require private settings and state access.
+privileges.private_storage	empty	json	List the two worker private storage operations.
+privileges.is_private_storage	json	json	Test whether the operation denotes private storage.
+privileges.network	json	json	Construct the named worker operation for [transport,name].
+privileges.file	json	json	Construct the named worker operation for [action,name].
+privileges.parse_network	json	json	Decode a worker network operation string to [transport,name] or null.
+privileges.parse_file	json	json	Decode a worker file operation string to [action,name] or null.
+privileges.method	json	json	Validate [level,operation] and return its versioned method declaration.
+privileges.hook	json	json	Convert a hook name to a validated hook operation declaration.
+privileges.read	json	json	Convert a topic name to a validated event read declaration.
+privileges.publish	json	json	Convert a topic name to a validated event publish declaration.
+privileges.snapshot	json	json	Validate and normalize a sandbox grant snapshot.
+privileges.native	json	json	Validate and normalize a native approval snapshot.
+privileges.allows	json	json	Check [sandbox snapshot,operation] for exact membership without granting authority.
+privileges.native_allows	json	json	Check [native approval,operation] for exact membership without granting authority.
+privileges.worker_startup	empty	json	Return the launcher's sandbox snapshot or null if absent.
+privileges.native_startup	empty	json	Return the launcher's native approval metadata or null if absent.

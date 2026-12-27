@@ -21,7 +21,7 @@ route scope, capability checks, transport, host selection and cancellation.
 Use manager selection whenever installed plugins govern the session.
 Changing the configuration requires a new endpoint. No peer callback is
 required. The following operations use JSON for requests and results.
-Use `null` when there are no arguments. XML means a JSON string containing
+Pass an empty span for no-argument methods. JSON `null` is also accepted. XML means a JSON string containing
 one XML document rooted at the relevant element, such as the selected
 application row. Feed verified peer data to these methods.
 
@@ -48,7 +48,8 @@ application row. Feed verified peer data to these methods.
 | checked_start | [XML, resume] | Final extension query with selected app and run guards |
 | completed | [XML, resume] | Validated launch reply projection or null |
 
-Bind an invocation before selecting the app and run. Optional invocation keys
+Bind an invocation before selecting the app and run. Duplicate lifecycle
+fields are invalid. A rejected bind leaves the last valid invocation intact. Optional invocation keys
 include `values`, `run`, `refresh_millihz`, `announce` and the paired
 `prepare` and `release` calls. These are scoped to this attempt. Use
 `checked_start` to build the guarded launch. Stop that attempt on a failed

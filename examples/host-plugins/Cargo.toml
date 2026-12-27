@@ -7,7 +7,10 @@ publish = false
 [workspace]
 
 [features]
-macos-keychain = ["streaming-host-plugins/macos-keychain"]
+# The host manager already links the platform store. Opt in to the live check.
+macos-keychain = []
 
 [dependencies]
-streaming-host-plugins = { path = "../../host-plugins" }
+serde_json = "1"
+streaming-abi = { path = "../../abi", default-features = false, features = ["host-managers"] }
+streaming-sdk = { path = "../../abi/bindings/rust", features = ["embedded"] }

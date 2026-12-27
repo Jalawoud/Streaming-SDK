@@ -1,0 +1,21 @@
+@open	json	empty	Optional ordered hooks array and local launch contract. Provide a peer for presentation or action callbacks.
+present	bytes	bytes	Forward raw frame bytes to ordered hooks and presenter. One output byte indicates skipped (0) or accepted (1).
+runtime.version	empty	json	Read the client runtime version string when built with the client feature.
+timing.contract	empty	json	Read the presentation timing contract string.
+timing.snapshot	json	json	Parse one presentation-timing/1 snapshot and return the SDK's normalized record.
+timing.layout	mixed	bytes	Parse stats-layout/1 or select default on empty input. Returns scale and five packed row IDs.
+timing.layout.parse	json	bytes	Require a stats-layout/1 object and return six renderer bytes. Empty input is invalid.
+actions.valid	json	json	Check a local menu and return the SDK structural validation boolean.
+actions.describe	json	json	Pass an advertisement and local settings for a verified peer menu or null.
+plugins.resolve	json	json	Resolve a unique plugins map and optional consumer/provider query into a plan and depends flag.
+plugins.links	json	json	Validate a plugin declaration and extract its dependency links.
+plugins.dependencies	json	json	Extract links from a typed declaration without checking version or identity.
+plugins.validate	json	json	Validate plugin identity, dependencies, API and claims. Return null on success.
+plugins.unique	json	json	Reject duplicate keys in the supplied object and return sorted entries.
+plugins.status	json	json	Render a caller-supplied source, requirement, optional flag, status and optional id and version with a releases URL.
+plugins.inspect	json	json	Pass [links,id,managed,url] for validity, source identity and lists of required and all dependencies.
+plugins.matches	json	json	Test a [range,version] pair against SDK version requirements.
+plugins.pin	json	json	Normalize and validate a source, version, commit and sha256 receipt.
+plugins.canonical	json	json	Canonicalize a GitHub identity string or return null.
+plugins.repository	json	json	Return the repository part of a source URL.
+plugins.release_redirect	json	json	Check a [request,from,to] redirect against release policy without sending a request.

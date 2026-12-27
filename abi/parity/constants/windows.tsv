@@ -1,0 +1,6 @@
+host	vibeshine_sdk::network::streaming::STREAMING_READ_ENV	direct	bridge.constants	Public protocol key name only. No environment data or authority is read or transferred.
+host	vibeshine_sdk::network::streaming::STREAMING_WRITE_ENV	direct	bridge.constants	Public protocol key name only. No environment data or authority is read or transferred.
+host	vibeshine_sdk::state::worker::PRIVATE_READ_ENV	direct	bridge.constants	Public protocol key name only. No environment data or authority is read or transferred.
+host	vibeshine_sdk::state::worker::PRIVATE_WRITE_ENV	direct	bridge.constants	Public protocol key name only. No environment data or authority is read or transferred.
+modules/device-output	streaming_device_output::VHF	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
+modules/host/encode	vibeshine_encode::amf::ID	direct	bridge.constants	SDK string identifier.

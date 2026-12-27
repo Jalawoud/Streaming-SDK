@@ -1,0 +1,32 @@
+host-plugins/services	vibeshine::encoder::EncoderFailure::reason	direct	registry.failure	Selection errors downcast to EncoderFailure and expose the typed reason alongside the original audit ID.
+host-plugins/services	vibeshine::encoder::EncoderRegistry::add	callback	registry.@open	The providers list registers an independently scoped peer provider with its own admission catalog.
+host-plugins/services	vibeshine::encoder::EncoderRegistry::add_builtin	callback	registry.@open	Trusted builtins and the optional FFmpeg implementation use reserved SDK discovery capacity.
+host-plugins/services	vibeshine::encoder::EncoderRegistry::add_configured	callback	registry.@open	Configured IDs share the SDK discovery budget under the verified package identity.
+host-plugins/services	vibeshine::encoder::EncoderRegistry::qualifies_offer	direct	registry.qualifies_offer	Probe the real candidate profile without acquiring a managed request.
+host-plugins/services	vibeshine::encoder::EncoderRegistry::set_backend_order	direct	registry.@open	The validated order array sets the exact sequence of qualified backend IDs.
+host-plugins/services	vibeshine::encoder::EncoderRegistry::set_color_matrix_predicate	callback	registry.@open	The host evaluates registry.color only for a trusted builtin candidate with a color plan.
+host-plugins/services	vibeshine::encoder::EncoderRegistry::set_color_matrix_support	adapter	registry.@open	The function-pointer setter delegates to the retained predicate setter used by the registry.color callback.
+host-plugins/services	vibeshine::encoder::EncoderRegistry::start	adapter	registry.start	Default Auto selection uses the same SDK startup implementation and binds the admission immediately.
+host-plugins/services	vibeshine::encoder::EncoderRegistry::start_for_request	adapter	registry.start	An unresolved retry reuses the ManagedTarget and the same fallible SDK start path.
+host-plugins/services	vibeshine::encoder::EncoderRegistry::start_with_hooks	callback	registry.start	The hook_factory option creates named EncoderHooks on the video worker with scope-owned retirement.
+host-plugins/services	vibeshine::encoder::EncoderRegistry::start_with_logger_and_hooks	callback	registry.start	The optional host diagnostic sink and hook factory are both passed to the SDK startup path.
+host-plugins/services	vibeshine::encoder::EncoderRegistry::start_with_selection	adapter	registry.start	Require, Prefer, exclusion and missing adapter policies enter SDK selection on startup.
+host-plugins/services	vibeshine::encoder::EncoderRegistry::try_start_for_request	direct	registry.start	The SDK receives a private or transferred managed request, including a scoped ExchangeAttempt target, with a fallible hook factory.
+host-plugins/services	vibeshine::encoder::EncoderRegistry::with_bitrate_ceiling	direct	registry.@open	The default FFmpeg ceiling applies to startup and serialized live controls.
+host-plugins/services	vibeshine::encoder::EncoderRegistry::with_pending_input_alternative	direct	registry.@open	The pending_alternative flag preserves incomplete admission evidence when another input is under review.
+host-plugins/services	vibeshine::encoder::EncoderRegistry::with_provider_ceiling	direct	registry.@open	An explicit registered ceiling_provider is retained with its rate across recovery.
+host-plugins/services	vibeshine::encoder::EncoderVideo::activate	direct	registry.activate	Promote once to a private or same-host managed session, preserving withdrawal and settlement. Governed attempts require confirmed delivery.
+host-plugins/services	vibeshine::encoder::EncoderVideo::assess_target	direct	registry.assess_target	Host-verified evidence uses the bound request or session and the original deadline, audit and enforcement authority.
+host-plugins/services	vibeshine::encoder::EncoderVideo::bind_admission	lifecycle	registry.start	Bind the same managed request used for selection, retaining the original host journal and exchange retirement gate.
+host-plugins/services	vibeshine::encoder::EncoderVideo::control	direct	registry.control_status	Expose the status-only control result and surface failed controls as endpoint errors.
+host-plugins/services	vibeshine::encoder::EncoderVideo::control_reported	direct	registry.control	Return SDK Completion with action, reason and correlated audit data.
+host-plugins/services	vibeshine::encoder::EncoderVideo::drain	direct	registry.drain	Return one coded output or the SDK pending or complete signal.
+host-plugins/services	vibeshine::encoder::EncoderVideo::encode	direct	registry.encode	Resolve the submitted frame and encode through the SDK video worker.
+host-plugins/services	vibeshine::encoder::EncoderVideo::ensure_available	direct	registry.ensure_available	Reopen a pending route without supplying a new frame.
+host-plugins/services	vibeshine::encoder::EncoderVideo::poll	direct	registry.poll	Collect all ready coded units from the serialized encoder operation.
+host-plugins/services	vibeshine::encoder::EncoderVideo::request_bitrate	direct	registry.request_bitrate	Retain the exact pending effective-rate completion until finish.
+host-plugins/services	vibeshine::encoder::EncoderVideo::request_control	direct	registry.request_control	Retain the SDK control receipt until finish.
+host-plugins/services	vibeshine::encoder::EncoderVideo::request_drain	direct	registry.request_drain	Retain one drain-step receipt until finish.
+host-plugins/services	vibeshine::encoder::EncoderVideo::request_output	direct	registry.request_output	Retain one output receipt until finish.
+host-plugins/services	vibeshine::encoder::EncoderVideo::selected	direct	registry.selected	Read the name of the current active route from the video worker.
+host-plugins/services	vibeshine::encoder::EncoderVideo::video	adapter	registry.request_encode	Use the underlying VideoLayer to attempt a nonblocking submission and retain the result queue.

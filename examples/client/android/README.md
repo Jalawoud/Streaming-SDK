@@ -1,6 +1,6 @@
 # Standalone Android player
 
-This example builds the same [single-dependency crate](../Cargo.toml) as the desktop player. SDLActivity calls [`SDL_main`](main.rs), which initializes the SDK with the app's private files directory, plays 60 H.264 frames from memory and returns. The offline example requests no permissions and includes no host or pairing data.
+The Android and desktop players use the same [crate](../Cargo.toml). The [Rust binding](../../../abi/bindings/rust/README.md) calls the embedded C ABI in both builds. SDLActivity calls [`SDL_main`](main.rs), which initializes the SDK with the app's private files directory, plays 60 H.264 frames from memory and returns. The offline example requests no permissions and includes no host or pairing data.
 
 ## Build an unsigned APK
 
@@ -17,6 +17,8 @@ If you already built the dependencies, reuse their `env.sh`. `ANDROID_API` sets 
 
 ## Embed in an app
 
-Include the SDL Java sources and native libraries from the same build. Call `Application::initialize_android` from SDL's main thread. Pass `None` for the built-in providers, or the absolute path of an app-owned native plugin bundle. Choose a unique app ID and keep a single client alive for each process. Call `play_fixture_bytes` for an asset or use the [paired session API](../../../runtime/README.md#embed-the-player) for a real host. A networked player must declare its own network permissions. Keep an app-owned stop flag for session teardown.
+Include the SDL Java sources and native libraries from the same build. On SDL's main thread, [open the client](../src/lib.rs) with `"android":true` and a unique app ID. The SDK checks that an SDLActivity is present and uses the activity's private storage. Omit `bundled_plugins` for the built-in providers or provide the absolute path of an app-owned native bundle. Keep a single client alive for the process.
+
+Pass the asset bytes to `play_fixture_bytes`. For a networked player, declare the required permissions and follow the [client API](../../../abi/client.md) for pairing and authenticated selection. To disconnect while playback is blocking, open a separate client with `{"cancellation":true}` on the control thread and call `stop`.
 
 A native loader check cannot exercise Android's activity lifecycle. On a device, verify the moving pattern, app exit, restart and background transitions. Test audio and gamepads in a live session. For screen sharing from Android, use the separate [host integration](../../../host/android.md).

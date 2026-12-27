@@ -1,8 +1,22 @@
 # Host providers
 
-The [host SDK](../../host/README.md) defines the contracts. Select individual
-crates under `modules/host` for implementations. Each host decides which
-providers to register, which services to grant and how to recover from failure.
+Enable `host-modules` on `streaming-abi` for the built-in providers.
+Use the [C API or Rust binding](../README.md#use-in-a-fork) to open
+[display and capture](../../abi/display.md), [sound](../../abi/sound.md),
+[input devices](../../abi/devices.md), [clipboard](../../abi/clipboard.md)
+and [library](../../abi/libraries.md) endpoints. For [built-in codecs](../../abi/codecs.md),
+choose the provider when opening `encoder`, call `enumerate`, then `probe`
+the candidate with the intended stream configuration.
+
+Keep grants and session identity in the host. Supply a trusted callback
+for each endpoint that requires one. The host decides which providers to
+register, what to authorize and how to recover from failure.
+
+For an [existing host with its own streaming loop](../../examples/host-plugins/README.md),
+use `--no-default-features --features host-managers` on the ABI runtime.
+That example embeds the C entry points without the SDL player or the full
+provider set. Provider authors can still build individual implementation
+crates under `modules/host` against the [host contracts](../../host/README.md).
 
 | Capability | Linux | Windows | macOS | Android |
 | --- | --- | --- | --- | --- |
@@ -32,7 +46,7 @@ and bounded UTF-8 pipes in the user's desktop session.
 
 ## Android encoder example
 
-The [example](encode/examples/android-encoder.rs) converts a synthetic padded
+The [provider example](encode/examples/android-encoder.rs) converts a synthetic padded
 `RGBA_8888` plane, qualifies the encoder by independently decoding a generated
 keyframe, then drains all 16 pictures and verifies their sequences and timestamps.
 It needs no screen capture permission. For live frames, use the [ImageReader
@@ -61,6 +75,14 @@ interval. Immediate refresh requests return `ControlResult::Reopen` with
 an explanation. The host can reopen or wait for a periodic keyframe.
 
 ## macOS desktop capture
+
+From an application, open [`display`](../../abi/display.md#macos) on the
+capture worker. Check `macos.access`, list `macos.outputs`, then use
+`macos.select` and `macos.open`. The app obtains consent. Poll with
+`capture.next` and finish reading each [borrowed pixel buffer](../../abi/display.md#capture-delivery)
+inside `display.frame`. Call `retire` before closing the endpoint.
+
+### Provider implementation
 
 Enable the `capture` feature of `vibeshine-display-engine`. Build with Apple
 SDK headers for ScreenCaptureKit. Its runtime requirements are macOS 12.3

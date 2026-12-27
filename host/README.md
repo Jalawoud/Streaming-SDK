@@ -1,12 +1,23 @@
 # Amaterasu host SDK
 
-Embedding plugins in your own host? Start with the [host manager](../host-plugins/README.md) for [wrapping an existing operation](../host-plugins/README.md#wrap-or-replace-a-call) and the [standalone streaming example](../examples/host-plugins/README.md). Use the interfaces here to implement a provider or worker.
+For applications, start with the [shared C API and bindings](../abi/README.md).
+Rust hosts use [`streaming-sdk`](../abi/bindings/rust/README.md) over the same
+C entry points. To keep your existing stream loop, see the
+[host manager](../host-plugins/README.md#wrap-or-replace-a-call) and
+[standalone streaming example](../examples/host-plugins/README.md).
 
 See [plugin dependencies and authority](../plugins.md) for GitHub sources, public APIs, operation claims and release locks.
 
-Build a host or plugin with the [portable native SDK](portable/README.md) in C, C++, Rust, Swift, Objective-C, Java or Kotlin. A native library can run unchanged across compatible hosts on the same platform and architecture. The portable SDK supports session planning, notifications, versioned methods and optional read-only media observation.
+Use the [portable domain](../abi/portable.md) to load a plugin built with the
+[portable native SDK](portable/README.md). A native library can run unchanged
+across compatible hosts on the same platform and architecture. The portable
+SDK supports session planning, notifications, versioned methods and optional
+read-only media observation.
 
-The Rust SDK also provides the signed worker and built-in provider interfaces below. The host grants network operations to trusted in-process plugins and routes versioned service calls between trusted built-ins, isolated workers and explicitly approved native providers.
+The Rust implementation crate `vibeshine-sdk` defines the signed worker and
+built-in provider contracts below. The host grants network operations to
+trusted in-process plugins and routes versioned service calls between trusted
+built-ins, isolated workers and explicitly approved native providers.
 
 Vibeshine alone decides whether a failure is critical enough to reject or end a stream. In the plugin lifecycle design, a developer can warn and allow a safe default, or decline the fallback and request failure with a registered reason explaining which requirement it would violate. Vibeshine can still use another provider that meets the requirement.
 
@@ -14,17 +25,44 @@ The current network SDK accepts a purpose for an operation and returns the host'
 
 ## Native hosts
 
-Use the same Rust crate on Linux, Windows, macOS and Android. From the SDK
-root, run the [standalone host](examples/standalone/src/main.rs) with only
-Rust installed. The example captures three in-memory frames through a hook
-and verifies their format, sequence, timestamp and provider cleanup.
+The [standalone host](examples/standalone/README.md) embeds `streaming-abi`
+with default features disabled. Its [capture loop](examples/standalone/src/main.rs)
+asks the SDK for three in-memory frames and checks their format, sequence,
+timestamp and cleanup. The [hook](examples/standalone/src/lib.rs) reads the
+borrowed `pixels` view before returning. Run it from the SDK root with Rust
+and a C compiler.
 
 ```sh
-cargo run --manifest-path host/examples/standalone/Cargo.toml --locked --offline
+cargo run --manifest-path host/examples/standalone/Cargo.toml --locked
 ```
 
-Run the complete desktop suite with the optional Cargo dependencies.
-For Android, install the Rust target first and check both manifests.
+To link a shared library, build `streaming-abi` for your target and include
+[`streaming_sdk.h`](../abi/include/streaming_sdk.h) and the
+[operation names](../abi/include/streaming_catalog.h) in C. Other languages
+can load the same library. The following command builds the base profile.
+
+```sh
+cargo build --manifest-path abi/Cargo.toml --locked --no-default-features
+```
+
+| Host task | Endpoint | Additional features on `streaming-abi` |
+| --- | --- | --- |
+| Capture frames or apply input and media hooks | [capture](../abi/capture.md) | None |
+| Run supervised video workers | [desktop](../abi/desktop.md) | None for application-supplied providers |
+| Enforce grants or supervise approved workers | [security](../abi/security.md), [sandbox](../abi/sandbox.md) | None on supported platforms |
+| Register plugins and plan sessions | [managers](../abi/managers.md), [extensions](../abi/extensions.md) | `host-managers` |
+| Use the SDK's platform providers | [display](../abi/display.md), [devices](../abi/devices.md), [codecs](../abi/codecs.md) | `host-modules` and the selected platform's build dependencies |
+
+Open `bridge` and call `domains` to check the linked build. Call `catalog`
+with a domain name for its contract. Keep each endpoint on the thread that
+opened it. Worker callbacks can run concurrently and need an owned peer.
+Host approval, platform support and device availability still apply.
+
+### Implement a capture provider
+
+The commands below exercise the Rust provider contracts and check the
+Android host. For Android, configure the Rust target and NDK toolchain
+as described in the [frame guide](android.md#run-without-a-display).
 
 ```sh
 cargo test --manifest-path host/Cargo.toml --workspace --all-features --locked
@@ -49,9 +87,17 @@ worker's private channels and DMA-BUF transport require a Linux host.
 
 ## Embed the optional host runtime
 
-Rust hosts can use the [security mediator and worker sandbox](security/README.md) separately or together. The mediator enforces per-operation grants and revocation. The sandbox launches executable workers on Linux and Windows. Both live in this SDK checkout and work without Amaterasu.
+Applications can use the [security mediator](../abi/security.md) and
+[worker sandbox](../abi/sandbox.md) separately or together. The mediator
+enforces per-operation grants and revocation. The sandbox launches
+executable workers on Linux and Windows. Both work without Amaterasu.
+See the [worker guide](security/README.md) for the underlying contracts.
 
 ## Choose an extension point
+
+For application calls, look up the operation in the
+[C catalog](../abi/catalog.md). The feature names in this table belong to
+`vibeshine-sdk` when implementing Rust providers and workers.
 
 | I want to | Start with | SDK feature |
 | --- | --- | --- |

@@ -1,0 +1,39 @@
+client	tsuki_sdk::PresentHook::submit	callback	viewer.present	Invoke the configured foreign hook with one opportunity to forward or replace a frame. streaming_present_v1 also supports a synchronous continuation and post-processing.
+client	tsuki_sdk::actions::MenuRef::valid	direct	viewer.actions.valid	Borrow the supplied action and contract strings for the SDK menu checks and return the validity boolean.
+client	tsuki_sdk::launch::ContractRef::path	adapter	application.path	Shared launch.rs builds the launch or resume path from the registered contract, key and resume flag.
+client	tsuki_sdk::launch::ContractRef::prefix	adapter	application.prefix	Shared launch.rs produces the registered namespace and version prefix.
+client	tsuki_sdk::launch::ContractRef::valid	adapter	application.valid	Shared launch.rs validates registration fields. The viewer also rejects an invalid contract at open.
+client	tsuki_sdk::launch::Feature::matches	adapter	application.matches	Shared launch.rs checks advertisement fields and capability against local registration and key. Viewer also applies this before returning an action menu.
+client	tsuki_sdk::launch::identifier	adapter	application.identifier	Shared launch.rs checks a caller-supplied identifier. Viewer also checks every configured hook name.
+client	tsuki_sdk::plugins::Links::all	direct	viewer.plugins.inspect	Collect every link in SDK order with its version requirement and optional flag.
+client	tsuki_sdk::plugins::Links::identifies	direct	viewer.plugins.inspect	Compare the declared source against the supplied URL under SDK identity rules.
+client	tsuki_sdk::plugins::Links::required	direct	viewer.plugins.inspect	Collect required dependency and range pairs, including legacy references.
+client	tsuki_sdk::plugins::Links::valid	direct	viewer.plugins.inspect	Check links with caller-supplied plugin ID and managed mode.
+client	tsuki_sdk::plugins::Pin::new	direct	viewer.plugins.pin	Validate and normalize source, version, commit and artifact digest.
+client	tsuki_sdk::plugins::Plan::depends_on	direct	viewer.plugins.resolve	Supply the optional consumer and provider query to check direct visibility on the resolved plan.
+client	tsuki_sdk::plugins::Plan::resolve	direct	viewer.plugins.resolve	Resolve the manifest into load order, imports, claims, delegations and dependency reports.
+client	tsuki_sdk::plugins::Plugin::links	direct	viewer.plugins.dependencies	Extract the links of the supplied plugin declaration without additional validation.
+client	tsuki_sdk::plugins::Plugin::validate	direct	viewer.plugins.validate	Validate the declaration and return the SDK error on invalid identity, dependency, API or claim.
+client	tsuki_sdk::plugins::StatusRef::new	direct	viewer.plugins.status	Borrow the state label and render the dependency report with its derived release URL.
+client	tsuki_sdk::plugins::github::canonical	direct	viewer.plugins.canonical	Normalize the supplied GitHub source identity or return null.
+client	tsuki_sdk::plugins::github::release_redirect	direct	viewer.plugins.release_redirect	Check the original request and both redirect URLs against SDK release asset rules.
+client	tsuki_sdk::plugins::github::repository	direct	viewer.plugins.repository	Extract the repository URL from a source or manifest URL.
+client	tsuki_sdk::plugins::matches	direct	viewer.plugins.matches	Check the supplied range against the optional release version.
+client	tsuki_sdk::plugins::unique	direct	viewer.plugins.unique	Deserialize a map of JSON values with the SDK duplicate-key visitor. The resolver also uses it for plugin entries.
+client	tsuki_sdk::timing_feed::StatsLayout::parse	direct	viewer.timing.layout.parse	Pass the full layout byte slice through the strict SDK parser, including its size bound, and return the packed renderer bytes.
+client	tsuki_sdk::with_present_hook	callback	viewer.present	Compose each configured hook around the next presenter in order, preserving the downstream outcome. streaming_present_v1 accepts caller-owned frame contexts.
+host	vibeshine_sdk::plugins::Links::all	adapter	viewer.plugins.inspect	Shared plugins.rs via the viewer. Collect every link in SDK order with its version requirement and optional flag.
+host	vibeshine_sdk::plugins::Links::identifies	adapter	viewer.plugins.inspect	Shared plugins.rs via the viewer. Compare the declared source against the supplied URL under SDK identity rules.
+host	vibeshine_sdk::plugins::Links::required	adapter	viewer.plugins.inspect	Shared plugins.rs via the viewer. Collect required dependency and range pairs, including legacy references.
+host	vibeshine_sdk::plugins::Links::valid	adapter	viewer.plugins.inspect	Shared plugins.rs via the viewer. Check links with caller-supplied plugin ID and managed mode.
+host	vibeshine_sdk::plugins::Pin::new	adapter	viewer.plugins.pin	Shared plugins.rs via the viewer. Validate and normalize source, version, commit and artifact digest.
+host	vibeshine_sdk::plugins::Plan::depends_on	adapter	viewer.plugins.resolve	Shared plugins.rs via the viewer. Supply the optional consumer and provider query to check direct visibility on the resolved plan.
+host	vibeshine_sdk::plugins::Plan::resolve	adapter	viewer.plugins.resolve	Shared plugins.rs via the viewer. Resolve the manifest into load order, imports, claims, delegations and dependency reports.
+host	vibeshine_sdk::plugins::Plugin::links	adapter	viewer.plugins.dependencies	Shared plugins.rs via the viewer. Extract the links of the supplied plugin declaration without additional validation.
+host	vibeshine_sdk::plugins::Plugin::validate	adapter	viewer.plugins.validate	Shared plugins.rs via the viewer. Validate the declaration and return the SDK error on invalid identity, dependency, API or claim.
+host	vibeshine_sdk::plugins::StatusRef::new	adapter	viewer.plugins.status	Shared plugins.rs via the viewer. Borrow the state label and render the dependency report with its derived release URL.
+host	vibeshine_sdk::plugins::github::canonical	adapter	viewer.plugins.canonical	Shared plugins.rs via the viewer. Normalize the supplied GitHub source identity or return null.
+host	vibeshine_sdk::plugins::github::release_redirect	adapter	viewer.plugins.release_redirect	Shared plugins.rs via the viewer. Check the original request and both redirect URLs against SDK release asset rules.
+host	vibeshine_sdk::plugins::github::repository	adapter	viewer.plugins.repository	Shared plugins.rs via the viewer. Extract the repository URL from a source or manifest URL.
+host	vibeshine_sdk::plugins::matches	adapter	viewer.plugins.matches	Shared plugins.rs via the viewer. Check the supplied range against the optional release version.
+host	vibeshine_sdk::plugins::unique	adapter	viewer.plugins.unique	Shared plugins.rs via the viewer. Deserialize a map of JSON values with the SDK duplicate-key visitor. The resolver also uses it for plugin entries.

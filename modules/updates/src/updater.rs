@@ -169,6 +169,19 @@ pub fn run(
     action: &str,
     argument: Option<&str>,
 ) -> Result<Value> {
+    run_with(app, modules, action, argument, None)
+}
+
+/// Like [run], with a scoped application validator on each loaded payload.
+/// The application validator applies only to its own supplied descriptors.
+/// Private bootstrap components retain the distribution's validator.
+pub fn run_with(
+    app: &str,
+    modules: &[Module<'_>],
+    action: &str,
+    argument: Option<&str>,
+    validation: super::Validation<'_>,
+) -> Result<Value> {
     let flag = match app {
         "host" => "STREAMING_MODULAR_HOST",
         "client" => "STREAMING_MODULAR_CLIENT",
@@ -193,9 +206,26 @@ pub fn run(
         .map(PathBuf::from)
         .or_else(|| channels::registered().map(|(_, p)| p.to_owned()));
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    run_at(app, &inventory, action, argument, path.as_deref(), now)
+    let check = |module: &Module, data: &[u8]| {
+        if let Some(check) = validation
+            && modules.iter().any(|m| std::ptr::eq(m, module))
+        {
+            check(module, data)?;
+        }
+        Ok(())
+    };
+    run_at_with(
+        app,
+        &inventory,
+        action,
+        argument,
+        path.as_deref(),
+        now,
+        validation.map(|_| &check as _),
+    )
 }
 
+#[cfg(test)]
 fn run_at(
     app: &str,
     modules: &[&Module<'_>],
@@ -203,6 +233,18 @@ fn run_at(
     argument: Option<&str>,
     path: Option<&Path>,
     now: u64,
+) -> Result<Value> {
+    run_at_with(app, modules, action, argument, path, now, None)
+}
+
+fn run_at_with(
+    app: &str,
+    modules: &[&Module<'_>],
+    action: &str,
+    argument: Option<&str>,
+    path: Option<&Path>,
+    now: u64,
+    validation: super::Validation<'_>,
 ) -> Result<Value> {
     let embedded = channels::registered().map(|(pins, _)| pins);
     let interval = if embedded.is_some() {
@@ -276,7 +318,10 @@ fn run_at(
                     (Some(pins), Some(release)) => pins.pin(module, release),
                     _ => pins.remove(module.id),
                 };
-                Store::for_pin(module, path, source)?
+                Store::for_pin(module, path, source)?.map(|mut store| {
+                    store.validation = validation;
+                    store
+                })
             }
             None => None,
         };

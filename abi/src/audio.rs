@@ -37,6 +37,18 @@ fn invoke(callback: &Peer, method: &str, input: &[u8]) -> io::Result<Vec<u8>> {
 // Decoding failures leave the decision unset, so even an apparently successful
 // output cannot silently pass a malformed or contradictory explanation.
 fn decode(reply: &[u8], decision: &mut Decision) -> Packet {
+    let mut outcome = Decision::default();
+    let result = decode_observed(reply, &mut outcome);
+    outcome
+        .check_result(result.is_ok())
+        .map_err(|_| invalid())?;
+    *decision = outcome;
+    result
+}
+
+// CheckedAudioStream must see the actual result before it diagnoses a
+// contradictory decision. Malformed frames are never forwarded as packets.
+pub(crate) fn decode_observed(reply: &[u8], decision: &mut Decision) -> Packet {
     let (&tag, mut bytes) = reply.split_first().ok_or_else(invalid)?;
     let outcome = if tag & EXPLICIT != 0 {
         let (size, rest) = bytes.split_first_chunk::<4>().ok_or_else(invalid)?;
@@ -60,9 +72,6 @@ fn decode(reply: &[u8], decision: &mut Decision) -> Packet {
         FAILED if bytes.is_empty() => Err(io::Error::other("audio operation failed")),
         _ => return Err(invalid()),
     };
-    outcome
-        .check_result(result.is_ok())
-        .map_err(|_| invalid())?;
     *decision = outcome;
     result
 }
@@ -74,23 +83,27 @@ fn encode(packet: &Packet, decision: Option<&Decision>) -> Result<Vec<u8>> {
     {
         return Err(Error::failed("invalid audio callback reply"));
     }
+    if let Some(d) = decision {
+        d.check_result(packet.is_ok()).map_err(Error::failed)?;
+    }
+    encode_observed(packet, decision)
+}
+
+pub(crate) fn encode_observed(packet: &Packet, decision: Option<&Decision>) -> Result<Vec<u8>> {
     let mut bytes = vec![match packet {
         Ok(Some(_)) => DATA,
         Ok(None) => IDLE,
         Err(_) => FAILED,
     }];
-    if let Some(d) = decision {
-        d.check_result(packet.is_ok()).map_err(Error::failed)?;
-        if d.explanation().is_some() {
-            bytes[0] |= EXPLICIT;
-            let encoded = json(d)?;
-            bytes.extend_from_slice(
-                &u32::try_from(encoded.len())
-                    .map_err(Error::failed)?
-                    .to_le_bytes(),
-            );
-            bytes.extend_from_slice(&encoded);
-        }
+    if let Some(d) = decision.filter(|d| packet.is_err() || **d != Decision::fulfilled()) {
+        bytes[0] |= EXPLICIT;
+        let encoded = json(d)?;
+        bytes.extend_from_slice(
+            &u32::try_from(encoded.len())
+                .map_err(Error::failed)?
+                .to_le_bytes(),
+        );
+        bytes.extend_from_slice(&encoded);
     }
     if let Ok(Some(p)) = packet {
         bytes.extend_from_slice(&p.sequence.to_le_bytes());
@@ -103,22 +116,32 @@ struct Provider(Peer);
 
 impl AudioProvider for Provider {
     fn open(&self, decision: &mut Decision) -> io::Result<Box<dyn AudioStream>> {
-        let response = invoke(&self.0, "audio.open", &[])?;
-        if decode(&response, decision)?.is_some() {
-            *decision = Decision::default();
-            return Err(invalid());
-        }
-        Ok(Box::new(Stream(self.0.clone())))
+        open_stream(&self.0, decision, decode)
     }
 }
 
-struct Stream(Peer);
+type Decoder = fn(&[u8], &mut Decision) -> Packet;
+
+pub(crate) fn open_stream(
+    peer: &Peer,
+    decision: &mut Decision,
+    decoder: Decoder,
+) -> io::Result<Box<dyn AudioStream>> {
+    let response = invoke(peer, "audio.open", &[])?;
+    if decode(&response, decision)?.is_some() {
+        *decision = Decision::default();
+        return Err(invalid());
+    }
+    Ok(Box::new(Stream(peer.clone(), decoder)))
+}
+
+struct Stream(Peer, Decoder);
 
 impl AudioStream for Stream {
     fn next_packet(&mut self, timeout: Duration, decision: &mut Decision) -> Packet {
         let wait = u64::try_from(timeout.as_nanos()).map_err(|_| invalid())?;
         let response = invoke(&self.0, "audio.next_packet", &wait.to_le_bytes())?;
-        decode(&response, decision)
+        (self.1)(&response, decision)
     }
 
     fn cleanup(&mut self) -> CleanupResult {
@@ -177,6 +200,12 @@ impl Hook {
             {
                 *decision = Decision::default();
                 return Err(invalid());
+            }
+            // A bare in-place edit declares no new outcome. Let the SDK
+            // inherit the inner decision, including a degradation or fallback.
+            // A changed result (e.g. idle to packet) still needs an explanation.
+            if response[0] & EXPLICIT == 0 && replacement.is_ok() {
+                *decision = Decision::default();
             }
             replacement
         });

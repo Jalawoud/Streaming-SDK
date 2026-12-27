@@ -102,7 +102,7 @@ fn layer_forwards_exact_bytes_and_relays_once() {
     let out = layer(
         &logger(),
         &peer,
-        &["read".into()],
+        (&["read".into()], false),
         request,
         |payload| {
             assert_eq!(payload, "[ 0 ]");
@@ -214,4 +214,230 @@ fn trusted_host_rejects_before_writing_and_binds_identity_to_chosen_channel() {
     assert_eq!(invocation.caller, "authorized");
     assert_eq!(invocation.payload, "41");
     assert_eq!(parse::<Value>(&answer).unwrap()["Ok"]["result"]["Ok"], "42");
+}
+
+#[test]
+fn local_contracts_preserve_present_null_and_validate_routes() {
+    let mut endpoint = open(b"{}", None).unwrap();
+    let mut invoke =
+        |method, input: Value| -> Result<Value> { parse(&endpoint.call(method, &json(input)?)?) };
+    let interface = object!({"id":"example.api","major":1,"min_minor":2});
+    let method = invoke(
+        "hook.method",
+        object!({"name":"sample","interface":interface,"operation":"run"}),
+    )
+    .unwrap();
+    assert_eq!(invoke("method.validate", method).unwrap(), interface);
+    assert!(
+        invoke(
+            "method.validate",
+            object!({"interface":interface,"operation":"bad operation"})
+        )
+        .is_err()
+    );
+    assert_eq!(
+        invoke("error.reason", object!("Denied")).unwrap(),
+        InterfaceError::Denied.reason()
+    );
+    let mut answer = object!({"interface":"example.api","major":1,"operation":"run","reply":{"Ok":{"result":{"Ok":null},"decision":{"disposition":"Fulfilled"}}}});
+    assert_eq!(
+        invoke("hook.value", answer.clone()).unwrap(),
+        object!({"present":true,"value":null})
+    );
+    answer["reply"]["Ok"]["decision"] = object!({});
+    assert_eq!(
+        invoke("hook.value", answer).unwrap(),
+        object!({"present":false})
+    );
+}
+
+#[test]
+fn helper_scope_restored_after_callback_failure() {
+    let id = [3_u8; 16];
+    let peer = Peer::new(move |event, _| {
+        assert_eq!(event, "scope.run");
+        assert_eq!(json(worker::CallId::current())?, json(id)?);
+        Err(Error::failed("helper failed"))
+    });
+    let mut endpoint = open(b"{}", Some(peer)).unwrap();
+    assert!(endpoint.call("scope.run", &json(id).unwrap()).is_err());
+    assert_eq!(endpoint.call("scope.current", b"").unwrap(), b"null");
+}
+
+#[test]
+fn local_dispatch_requires_authorization_and_reuses_router_contract() {
+    let peer = Peer::new(move |event, bytes| {
+        let args: Value = parse(bytes)?;
+        match event {
+            "worker.authorize" if args["input"] == 41 => json(object!({"caller":"client"})),
+            "worker.authorize" => json(()),
+            "provider.call" => {
+                assert_eq!(args["caller"], "client");
+                assert_eq!(args["input"], 41);
+                json(object!({"result":{"Ok":42},"decision":{"disposition":"Fulfilled"}}))
+            }
+            _ => unreachable!(),
+        }
+    });
+    let mut endpoint = open(b"{}", Some(peer)).unwrap();
+    let mut arg = object!({"descriptor":{"id":"acme.math","major":1,"minor":0,"operations":["inc"]},"operation":"inc","input":0});
+    assert!(
+        endpoint
+            .call("provider.dispatch", &json(&arg).unwrap())
+            .is_err()
+    );
+    arg["input"] = object!(41);
+    let reply: Value = parse(
+        &endpoint
+            .call("provider.dispatch", &json(&arg).unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(reply["Ok"]["result"]["Ok"], "42");
+}
+
+#[test]
+fn observer_checks_typed_ack_and_preserves_bad_disposition_for_diagnosis() {
+    use host::interfaces::capture_observer::INTERFACE;
+    use std::io::{Cursor, Read};
+    use std::sync::Mutex;
+    let mut bytes = vec![];
+    for frame in [
+        object!({"protocol":"vibeshine.interfaces.v3","descriptor":{"id":INTERFACE,"major":1,"minor":0,"operations":["observe"]}}),
+        object!({"result":{"Ok":"\"Busy\""},"decision":{"disposition":"Fulfilled"}}),
+        object!({"result":{"Ok":"null"},"decision":{"disposition":"Fulfilled"}}),
+    ] {
+        let payload = json(frame).unwrap();
+        bytes.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        bytes.extend_from_slice(&payload);
+    }
+    let source = Mutex::new(Cursor::new(bytes));
+    let peer = Peer::new(move |op, input| match op {
+        "worker.read" => {
+            let mut buf = vec![0; parse(input)?];
+            let n = source.lock().unwrap().read(&mut buf)?;
+            buf.truncate(n);
+            Ok(buf)
+        }
+        "worker.write" | "worker.flush" => Ok(vec![]),
+        "worker.authorize" => json(object!({"caller":"vibeshine-core"})),
+        _ => unreachable!(),
+    });
+    let config = object!({"transport":{"interface":{"id":INTERFACE,"major":1,"min_minor":0},"layer":false,"scoped":false}});
+    let mut endpoint = open(&json(config).unwrap(), Some(peer)).unwrap();
+    let data =
+        json(object!({"attempt":1,"source":{"connector":1},"event":{"stage":"before"}})).unwrap();
+    let reply: Value = parse(&endpoint.call("observer.exchange_reported", &data).unwrap()).unwrap();
+    assert!(reply["violation"].is_string());
+    assert_eq!(reply["result"]["Err"], "Busy");
+    assert_eq!(
+        endpoint.call("observer.exchange", &data).unwrap(),
+        br#"{"Ok":null}"#
+    );
+}
+
+#[test]
+fn cleanup_runs_after_failed_worker_initialization() {
+    use std::sync::{Arc, Mutex};
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let recorded = events.clone();
+    let peer = Peer::new(move |event, _| {
+        recorded.lock().unwrap().push(event.to_string());
+        match event {
+            "worker.initialize" => {
+                assert_eq!(crate::resources::service("cancelled", b"")?, b"false");
+                Err(Error::failed("partial setup"))
+            }
+            "worker.cleanup" => Ok(vec![]),
+            _ => unreachable!(),
+        }
+    });
+    let mut scope = ProviderScope::new(logger());
+    assert!(initialize(&scope.context(), &peer).is_err());
+    scope.finish();
+    assert_eq!(
+        *events.lock().unwrap(),
+        ["worker.initialize", "worker.cleanup"]
+    );
+}
+
+#[test]
+fn raw_rpc_preserves_whitespace_and_rejects_oversized_payloads() {
+    struct Echo;
+    impl Services for Echo {
+        fn resolve(&self, _: &Requirement) -> Reply<Descriptor> {
+            unreachable!()
+        }
+        fn invoke(&self, r: &Requirement, op: &str, payload: &str) -> Reply<String> {
+            assert_eq!(r.id, "example.math");
+            assert_eq!(op, "echo");
+            assert_eq!(payload, "[ 1 , 2 ]");
+            Ok(payload.to_owned())
+        }
+    }
+    let mut call = object!({"interface":{"id":"example.math","major":1,"min_minor":0},"operation":"echo","input":"[ 1 , 2 ]"});
+    let reply = request(&Echo, "invoke_raw", &json(&call).unwrap()).unwrap();
+    assert_eq!(parse::<Value>(&reply).unwrap()["Ok"], call["input"]);
+    call["input"] = Value::String("x".repeat(host::interfaces::MAX_PAYLOAD + 1));
+    assert!(request(&Echo, "invoke_raw", &json(&call).unwrap()).is_err());
+    let mut endpoint = open(b"{}", None).unwrap();
+    let payload: Value = parse(&endpoint.call("worker.encode", b"[1,2]").unwrap()).unwrap();
+    let invocation = json(object!({"caller":"host","operation":"echo","payload":payload})).unwrap();
+    assert_eq!(
+        endpoint.call("worker.decode", &invocation).unwrap(),
+        b"[1,2]"
+    );
+}
+
+#[test]
+fn initialization_keeps_worker_claims_and_unwinds_named_cleanup_before_retirement() {
+    use crate::resources::service;
+    use host::lifecycle::ResourceReuse;
+    use std::sync::{Arc, Mutex};
+    const KEY: &str = "interfaces.initialization.claim";
+    let claim = || ResourceReuse::AfterRelease(KEY.into()).claim(&logger());
+    for fail in [true, false] {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let captured = events.clone();
+        let peer = Peer::new(move |method, input| match method {
+            "worker.initialize" => {
+                assert_eq!(service("cancelled", b"")?, b"false");
+                assert_eq!(service("worker.cancelled", b"")?, b"false");
+                service("worker.reserve", &json(object!({"after_release":KEY}))?)?;
+                service("worker.defer_cleanup", br#""interface.first""#)?;
+                service("worker.defer_cleanup", br#""interface.second""#)?;
+                if fail {
+                    Err(Error::failed("partial initialization"))
+                } else {
+                    json(())
+                }
+            }
+            "worker.cleanup" => {
+                captured
+                    .lock()
+                    .unwrap()
+                    .push(parse::<Option<String>>(input)?);
+                json(())
+            }
+            _ => unreachable!(),
+        });
+        let mut scope = ProviderScope::new(logger());
+        assert_eq!(initialize(&scope.context(), &peer).is_err(), fail);
+        if !fail {
+            scope.started();
+        }
+        assert!(claim().is_err());
+        assert!(service("worker.cancelled", b"").is_err());
+        scope.finish();
+        drop(scope);
+        assert_eq!(
+            *events.lock().unwrap(),
+            [
+                Some("interface.second".into()),
+                Some("interface.first".into()),
+                None
+            ]
+        );
+        claim().unwrap().confirm_release();
+    }
 }

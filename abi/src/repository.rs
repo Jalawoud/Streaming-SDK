@@ -11,8 +11,10 @@ use streaming_plugins::{
     storage, store,
 };
 
+mod selection;
 #[cfg(test)]
 mod tests;
+mod transaction;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,7 +26,9 @@ struct Client {
 }
 
 struct Library {
+    peer: Option<Peer>,
     manager: Option<Manager>,
+    preferences: Option<sdk::Preferences>,
     operation: Option<Operation>,
 }
 
@@ -35,7 +39,7 @@ fn backend<T>(r: sdk::Result<T>) -> Result<T> {
     })
 }
 
-pub fn open(config: &[u8], _: Option<Peer>) -> Result<Box<dyn Endpoint>> {
+pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
     let manager = if parse::<Value>(config)? == object!({}) {
         None
     } else {
@@ -55,7 +59,9 @@ pub fn open(config: &[u8], _: Option<Peer>) -> Result<Box<dyn Endpoint>> {
         ))?)
     };
     Ok(Box::new(Library {
+        peer,
         manager,
+        preferences: None,
         operation: None,
     }))
 }
@@ -70,7 +76,7 @@ fn slot(input: &[u8]) -> Result<Slot> {
 }
 
 fn provider(p: Provider) -> Value {
-    object!({"descriptor":p.descriptor,"settings":p.settings,"claims":p.claims(false),"path":p.path()})
+    object!({"id":p.id(),"descriptor":p.descriptor,"settings":p.settings,"claims":p.claims(false),"disabled_claims":p.claims(true),"path":p.path()})
 }
 fn selection(s: Selection) -> Value {
     object!({"provider":provider(s.provider),"config":s.config,"next":s.next})
@@ -116,6 +122,13 @@ fn manifest_call(method: &str, input: &[u8]) -> Result<Vec<u8>> {
 
 fn source_call(method: &str, input: &[u8]) -> Result<Vec<u8>> {
     match method {
+        "public_key" => {
+            let source: Source = parse(input)?;
+            backend(source.validate())?;
+            backend(source.public_key())?
+                .raw_public_key()
+                .map_err(|_| Error::failed("public key unavailable"))
+        }
         "official" => json(backend(repository::official())?),
         "preview" => json(backend(repository::preview(&parse::<String>(input)?))?),
         "confirm" => {
@@ -158,7 +171,7 @@ impl Library {
         self.operation = Some(op);
         Ok(response)
     }
-    fn prepare(&mut self, input: &[u8]) -> Result<Vec<u8>> {
+    fn prepare(&mut self, input: &[u8], export: bool) -> Result<Vec<u8>> {
         // A failed replacement must not leave a previous operation active.
         self.operation = None;
         let (address, id, strength): (String, String, Option<u8>) = parse(input)?;
@@ -185,7 +198,56 @@ impl Library {
         if verified.id != m.id || verified.operation.contract() != m.contract {
             return Err(Error::failed("artifact does not match manifest"));
         }
+        if export {
+            if strength.is_some() {
+                return Err(Error::invalid("raw artifacts have no strength override"));
+            }
+            return json(object!({"bytes":bytes,"signature":signature}));
+        }
         self.admit(verified, strength)
+    }
+    fn preferences(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
+        let manager = self
+            .manager
+            .as_ref()
+            .ok_or_else(|| Error::invalid("open with client identity and trusted paths"))?;
+        if method == "slot.begin" {
+            self.preferences = Some(manager.preferences());
+            return json(());
+        }
+        if method == "slot.end" {
+            self.preferences = None;
+            return json(());
+        }
+        let mut fresh;
+        let prefs = match &mut self.preferences {
+            Some(prefs) => prefs,
+            None => {
+                fresh = manager.preferences();
+                &mut fresh
+            }
+        };
+        match method {
+            "slot.linked" => {
+                let (descriptor, settings): (sdk::Descriptor<String>, Vec<manifest::Setting>) =
+                    parse(input)?;
+                json(backend(prefs.linked_owned(descriptor, settings))?)
+            }
+            "slot.select" => {
+                let target = slot(input)?;
+                if target.sharing() == Sharing::Shared || target.can_support() {
+                    return Err(Error::invalid("use slot.arrange for provider chains"));
+                }
+                json(backend(prefs.select(target))?.map(selection))
+            }
+            "slot.arrange" => {
+                let a = backend(prefs.arrange(slot(input)?))?;
+                json(
+                    object!({"plugins":a.plugins.into_iter().map(selection).collect::<Vec<_>>(),"chain":a.chain}),
+                )
+            }
+            _ => Err(Error::unsupported()),
+        }
     }
     fn administrative(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         let m = self.manager()?;
@@ -194,6 +256,12 @@ impl Library {
         let text = || parse::<String>(input);
         let pair = || parse::<(String, String)>(input);
         let reply = match method {
+            "selection.resolve" => return selection::resolve(m, input),
+            "store.change" => return transaction::change(m, self.peer.as_ref()),
+            "module_command" => {
+                let (action, module) = pair()?;
+                return json(backend(packaged::module_command(m, &action, &module))?);
+            }
             "paths" => {
                 return json(
                     object!({"private_data":p.private_data,"bundled_plugins":p.bundled_plugins,"id":id,"version":m.version()}),
@@ -205,15 +273,6 @@ impl Library {
             "paths.ensure" => return json(backend(storage::ensure_plugin_root(p, id))?),
             "core" => return json(sdk::core(m).collect::<Vec<_>>()),
             "slot.beside" => return json(backend(slot(input)?.beside_backend(m))?.map(provider)),
-            "slot.select" => {
-                return json(backend(m.preferences().select(slot(input)?))?.map(selection));
-            }
-            "slot.arrange" => {
-                let a = backend(m.preferences().arrange(slot(input)?))?;
-                return json(
-                    object!({"plugins":a.plugins.into_iter().map(selection).collect::<Vec<_>>(),"chain":a.chain}),
-                );
-            }
             "store.read" => return json(backend(store::read(m))?),
             "store.verify" => {
                 return json(backend(
@@ -268,6 +327,9 @@ impl Endpoint for Library {
         match method {
             "paths.valid_id" => json(storage::valid_id(&parse::<String>(input)?)),
             "paths.system_launcher" => json(storage::system_launcher(&parse::<PathBuf>(input)?)),
+            "slot.begin" | "slot.end" | "slot.linked" | "slot.select" | "slot.arrange" => {
+                self.preferences(method, input)
+            }
             "slot.key_claim" => json(packaged::key_claim(&parse::<String>(input)?)),
             "slot.layout" => {
                 let s = slot(input)?;
@@ -280,6 +342,7 @@ impl Endpoint for Library {
                     object!({"layout":s.layout(),"sharing":mode,"extra":s.is_extra(),"supports":s.can_support()}),
                 )
             }
+            "selection.accept" => selection::accept(input),
             "face.supported" => json(sdk::stream_supports_face_maps()),
             "face.apply" => {
                 let (map, buttons): ([u8; 4], u32) = parse(input)?;
@@ -289,7 +352,22 @@ impl Endpoint for Library {
                         .apply(buttons),
                 )
             }
-            "artifact" => self.prepare(input),
+            "artifact" | "artifact.bytes" => self.prepare(input, method == "artifact.bytes"),
+            "verify.bytes" => {
+                // A signature result does not grant installation or enablement.
+                let (address, bytes, signature): (String, Vec<u8>, Vec<u8>) = parse(input)?;
+                let state = backend(store::read(self.manager()?))?;
+                let source = state
+                    .repositories
+                    .get(&address)
+                    .ok_or_else(|| Error::invalid("unknown repository"))?;
+                let verified = backend(sdk::verify_bytes(
+                    &bytes,
+                    &signature,
+                    &backend(source.public_key())?,
+                ))?;
+                json(object!({"id":verified.id,"contract":verified.operation.contract()}))
+            }
             "verify" => {
                 self.operation = None;
                 let (dir, key, strength): (PathBuf, PathBuf, Option<u8>) = parse(input)?;

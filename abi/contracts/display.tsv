@@ -1,0 +1,39 @@
+@open	json	empty	Pin a Virtual Screen settings snapshot, optional diagnostics and cancellation callbacks
+schema	empty	json	Display engine settings schema
+capture.schema	empty	json	Virtual Screen capture source settings schema
+capture.driver	empty	json	Required Linux DRM driver declaration
+capture.source	empty	json	Validated card or null and connector selected at open
+prepare	json	json	Linux mode with manage and exclusive, requesting SDR, to status and decision
+prepare_hdr	json	json	Linux mode with manage, exclusive and optional HDR preference to status and decision
+prepare_monitor	json	json	Linux owned monitor extension with mode and optional HDR preference to status and decision
+status	empty	json	Prepared display properties and SDK decision when available
+monitor_ready	empty	json	Verify the Linux monitor extension without rearranging outputs
+request_sdr_repair	empty	empty	Request asynchronous SDR repair for an owned Linux SDR lease
+placement.begin	empty	empty	Start a Linux placement watcher for the prepared display or standalone connector
+placement.begin_before	json	empty	Start a watcher on the prepared display within the supplied millisecond budget
+placement.arm	empty	empty	Arm the Linux watcher immediately before launching the application
+placement.group_identity	json	json	Group leader PID to verified Linux process group and start ticks
+placement.watch	json	empty	Bind the armed watcher to an authorized launch PID and optional Steam and group identities
+placement.stop	empty	empty	Retire the Linux window watcher without changing the display
+capture.open	empty	empty	Open the Linux capture broker for the pinned source after separate host authorization
+capture.next	empty	json	Poll once, lend any authorized frame to display.frame and return ready plus the SDK decision
+capture.close	empty	empty	Release the active capture provider independently
+retire	empty	empty	Stop placement and capture before retiring the prepared display and releasing reservations
+windows.outputs	empty	json	Enumerate unambiguous attached Windows physical desktop outputs
+windows.bindings	empty	json	Pair each attached Windows output with the monitor interface for a pinned request
+windows.prepare	json	json	Prepare a Windows physical mode under host control with explicit temporary-mode policy
+windows.virtual.prepare	json	json	Prepare a created, isolated, borrowed or remote Windows output with optional identity and layout
+windows.driver.supports_owned_leases	empty	json	Check Windows owned lease support without acquiring a lease
+windows.driver.inspect	empty	empty	Inspect the installed Windows display driver and preserve any diagnostic
+windows.remote.active	empty	json	Check whether Windows identified a remote desktop session
+windows.remote.snapshot	empty	empty	Pin the SDK snapshot of the current WTS monitor and its state
+windows.remote.matches	empty	json	Compare the retained remote snapshot against a fresh SDK observation
+windows.remote.prepare_hdr	json	json	Request HDR at the supplied mode only on the retained remote monitor snapshot
+windows.service.run	empty	empty	Dedicated Windows display service process enters the Service Control Manager dispatcher
+windows.remote.activate_hdr	empty	empty	Dedicated Windows HDR helper verifies the remote binding inherited on standard input
+macos.clock_ns	empty	json	Read the ScreenCaptureKit host presentation clock in nanoseconds
+macos.access	empty	json	Check existing Screen Recording access without prompting
+macos.outputs	empty	json	Enumerate macOS active display IDs and pixel dimensions for selection
+macos.select	json	json	Pin an explicit macOS display ID or null for the current main display
+macos.input	empty	json	Return the macOS capture provider input frame kind for encoder negotiation
+macos.open	json	empty	Open the pinned macOS output at the requested scale and maximum fps under a provider scope

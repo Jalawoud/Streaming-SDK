@@ -1,0 +1,23 @@
+runtime/streaming	stream_compat::controller::HapticsPcm::decode	direct	transport.controller.haptics	HapticsPcm::decode checks the entire payload and returns the validated slot, sequence and PCM bytes.
+runtime/streaming	stream_compat::controller::attributes	direct	transport.controller.attributes	The native attributes encoder checks the descriptor and returns its wire representation.
+runtime/streaming	stream_compat::controller::binding	direct	transport.controller.binding	The native binding encoder validates the owner and controller ID before constructing the packet.
+runtime/streaming	stream_compat::controller::feedback	direct	transport.controller.feedback	The SDK validates the kind-specific feedback payload and returns a slot or null.
+runtime/streaming	stream_compat::controller::input	direct	transport.controller.input	The native input builder supplies the packet length and kind for the submitted bytes.
+runtime/streaming	stream_compat::controller::microphone	direct	transport.controller.microphone	The native microphone builder validates sample count, controller and Opus length before writing the packet.
+runtime/streaming	stream_compat::controller::slot	direct	transport.controller.slot	The SDK slot check preserves out-of-range IDs as JSON null.
+runtime/streaming	stream_compat::controller::status	direct	transport.controller.status	The native status builder rejects unsupported flag bits or controller IDs.
+runtime/streaming	stream_compat::fec::recover	adapter	transport.fec.recover	The row-major coefficient table implements the SDK coefficient callback over equal-width mutable shard copies.
+runtime/streaming	stream_compat::fec::repair	direct	transport.fec.repair	The SDK reconstructs marked shards using its built-in video parity coefficients.
+runtime/streaming	stream_compat::ffi::FrameView::copy	adapter	transport.video.copy	FrameView::copy receives a v1 descriptor backed by the call bytes and an aligned owned packet map, then returns the copied frame.
+runtime/streaming	stream_compat::ffi::Video::new	lifecycle	transport.@open	Video::new selects the default NV, Foundation or Helios receiver and validates packet size.
+runtime/streaming	stream_compat::ffi::Video::push	callback	transport.video.push_borrowed	Video::push emits ordered start and frame callbacks with a scoped data view. video.push returns copied events instead.
+runtime/streaming	stream_compat::foundation::Receiver::push	adapter	transport.video.push	Framing 4 dispatches through Video::Pyrf to Foundation receiver push. The Foundation test verifies reassembled bytes.
+runtime/streaming	stream_compat::offer::Request::announce	direct	transport.offer.announce	Request::announce emits the selected answer and actual SDP ANNOUNCE body.
+runtime/streaming	stream_compat::offer::Request::scm	direct	transport.offer.scm	Request::scm computes the advertised profile bit from ten and full.
+runtime/streaming	stream_compat::offer::Request::select	direct	transport.offer.select	Request::select rejects ambiguous SDP and returns the selected framing and codec format.
+runtime/streaming	stream_compat::offer::attribute	direct	transport.offer.attribute	The SDK extracts a unique named attribute and rejects duplicate matches.
+runtime/streaming	stream_compat::video::Frame::valid_map	direct	transport.video.valid_map	Frame::valid_map checks the submitted packet sizes, flags, critical prefix and total payload length.
+runtime/streaming	stream_compat::video::Receiver::expire	adapter	transport.video.expire	Video::Nv dispatches an empty datagram to Receiver::expire with the supplied timestamp. The expiry test checks the reorder deadline.
+runtime/streaming	stream_compat::video::Receiver::first	direct	transport.video.first	Receiver::first returns the pending sequence and RTP timestamp, clearing after delivery.
+runtime/streaming	stream_compat::video::Receiver::new	lifecycle	transport.@open	Receiver::new constructs the NV receiver with built-in, disabled or peer-backed synchronous repair.
+runtime/streaming	stream_compat::video::Receiver::push	adapter	transport.video.push	Video::Nv sends datagrams to Receiver::push. The reordered packet test verifies exact bytes, duplicate accounting and single delivery.

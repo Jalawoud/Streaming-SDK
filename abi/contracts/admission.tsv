@@ -1,0 +1,27 @@
+@open	json	empty	Create a trusted request or session with bound origin, optional deadline, journal capacity and audit callbacks.
+target	empty	json	Read the admission target serial and kind.
+policy	empty	json	Read the SDK admission policy version.
+report	json	json	Report a registered reason and optional error as an observation. Return null.
+assess	json	json	Evaluate a condition with verified host evidence. Return the audit ID and decision.
+settle	empty	json	Close the session enforcement gate. Return the original authorized action or null.
+withdraw	empty	json	Assess host-verified permission withdrawal on this session. Return the audit ID and decision.
+enforcement	empty	json	Read the issued action and delivery flag or null before enforcement.
+audit	empty	json	Read recent audit events in insertion order.
+delivery_failures	empty	json	Read the count of failed audit callback deliveries.
+driver.core	empty	json	List host driver dependencies.
+driver.name	json	json	Resolve a driver ID to its catalog display name or null.
+driver.linux_module	json	json	Resolve a permitted Linux driver ID to its module name or null.
+driver.inspect	json	json	Inspect a driver ID. Return state, detail and optional version.
+driver.available	json	json	Check the driver declaration array and return a plugin eligibility boolean.
+exchange.listen	empty	json	Request a host-approved bind and peer list. Return listener status and address or failure receipt.
+exchange.serve	empty	json	Poll one authenticated RTSP exchange with host callbacks for preparation, sealing and delivery.
+exchange.close	empty	json	Release a listener and return whether one existed.
+network.open	empty	json	Bind host-supplied scoped network grants to the configured plugin and share this audit journal. Return null.
+network.call	mixed	mixed	Send a network operation name, LF and its original payload. Return that network operation's reply.
+network.close	empty	json	Release the bound network and return whether a binding existed.
+@share.session	empty	empty	Export a trusted settlement and withdrawal capability for this session, retaining original target identity and callbacks.
+@share.network	empty	empty	Export a component-only network authority and shared journal for broker construction with independent per-plugin grants.
+@share.request	empty	empty	Transfer a trusted managed request to the encoder registry once at startup.
+@share.active_session	empty	empty	Transfer a same-host session once at activation, retaining withdrawal and settlement on the owner.
+@share.admission_host	empty	empty	Open a follow-on session from a request with the original host, peer, deadline and journal.
+@share.exchange	empty	empty	Reserve the first governed attempt of the next connection for a one-shot registry handoff.

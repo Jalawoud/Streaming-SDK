@@ -7,10 +7,16 @@ use streaming_plugins::{
     Manager, Paths, Slot,
     native::{DeviceOpen, FrameMeta, Open, Session},
 };
+#[cfg(feature = "compositor")]
+mod compositor;
+mod device;
+mod factory;
+mod lookup;
 mod media;
 mod pacing;
 #[cfg(test)]
 mod tests;
+mod timing;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -22,29 +28,50 @@ struct Config {
 }
 
 struct Native {
+    #[cfg(feature = "compositor")]
+    compositor: Option<compositor::Compositor>,
     media: Option<media::Media>,
     pacing: Option<pacing::Stack>,
+    factory: Option<factory::Stage>,
     manager: Manager,
+    registrations: Vec<Resource>,
     peer: Option<Peer>,
 }
 pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
-    let Config {
-        id,
-        version,
-        private_data,
-        bundled_plugins,
-    } = parse(config)?;
-    let manager = Manager::new(
-        &id,
-        &version,
-        Paths {
+    if parse::<serde_json::Value>(config)? == obj!({"stream":true}) {
+        return media::stream::receive(peer);
+    }
+    // Sharing is explicit. Never merge caller-supplied paths or identity with
+    // the manager's trust roots or separate native entries from their pins.
+    let (manager, registrations) = if parse::<serde_json::Value>(config)? == obj!({"shared":true}) {
+        shared::<(Manager, Vec<Resource>)>()
+            .ok_or_else(|| Error::invalid("missing shared viewer manager"))?
+            .as_ref()
+            .clone()
+    } else {
+        let Config {
+            id,
+            version,
             private_data,
             bundled_plugins,
-        },
-    )
-    .map_err(Error::failed)?;
+        } = parse(config)?;
+        let manager = Manager::new(
+            &id,
+            &version,
+            Paths {
+                private_data,
+                bundled_plugins,
+            },
+        )
+        .map_err(Error::failed)?;
+        (manager, Vec::new())
+    };
     Ok(Box::new(Native {
+        #[cfg(feature = "compositor")]
+        compositor: None,
         manager,
+        factory: None,
+        registrations,
         peer,
         media: None,
         pacing: None,
@@ -127,8 +154,39 @@ impl From<FrameMeta> for Meta {
     }
 }
 impl Endpoint for Native {
+    fn share(&self, name: &str) -> Result<Shared> {
+        match name {
+            "stream" => self
+                .media
+                .as_ref()
+                .ok_or_else(Error::unsupported)?
+                .stream
+                .transfer(),
+            "viewer" => Ok(Shared::new((
+                self.manager.clone(),
+                self.registrations.clone(),
+            ))),
+            _ => Err(Error::unsupported()),
+        }
+    }
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         match method {
+            #[cfg(feature = "compositor")]
+            _ if method.starts_with("draw.") => self.compositor_call(method, input),
+            "capture_correlate" | "interval_error" | "interval_miss" | "severity"
+            | "add_severity" | "remove_severity" | "loss_fraction" | "severity_met"
+            | "publish_score" => timing::call(method, input),
+            "setting" | "supported" | "find_api" | "image" | "find_image" => {
+                lookup::call(method, input, self.peer.as_ref())
+            }
+            "register.media" | "register.pacing" => self.register(method, input),
+            "settings.borrow" | "playback_selection" | "factory.prepare" | "factory.module"
+            | "factory.open" | "factory.close" | "factories.load" | "factories.empty"
+            | "factories.open" | "plugins.modules" | "plugins.running" | "plugins.chain"
+            | "plugins.answer" | "plugins.disable" | "plugins.reset" | "instance.module"
+            | "instance.reset" | "instance.check" | "instance.feedback" | "instance.borrow" => {
+                self.factory_call(method, input)
+            }
             "layout" => {
                 let s = slot(&parse::<String>(input)?)?;
                 json(obj!({"layout":s.layout(),"can_support":s.can_support(),"extra":s.is_extra()}))
@@ -141,7 +199,7 @@ impl Endpoint for Native {
             "arrange" => self.arrange(slot(&parse::<String>(input)?)?),
             "generated" => json(FrameMeta::from(parse::<Meta>(input)?).generated()),
             "check_media" => {
-                if self.media.is_some() {
+                if self.media.is_some() || self.factory.is_some() {
                     return Err(Error::invalid("close media first"));
                 }
                 self.authorize("check_media")?;
@@ -149,7 +207,7 @@ impl Endpoint for Native {
                 json(unsafe { self.manager.check_media() }.map_err(Error::failed)?)
             }
             "media.open" => {
-                if self.media.is_some() {
+                if self.media.is_some() || self.factory.is_some() {
                     return Err(Error::invalid("close media first"));
                 }
                 self.media = Some(media::Media::open(self, parse(input)?)?);
@@ -173,16 +231,17 @@ impl Endpoint for Native {
                 self.pacing = None;
                 json(())
             }
+            "media.host.authorize" => self.authorize_stream(input),
             _ if method.starts_with("media.") => self
                 .media
                 .as_mut()
                 .ok_or_else(|| Error::invalid("no media session"))?
-                .call(method, input),
+                .call(method, input, self.peer.as_ref()),
             _ if method.starts_with("pacing.") => self
                 .pacing
                 .as_mut()
                 .ok_or_else(|| Error::invalid("no pacing stack"))?
-                .call(method, input),
+                .call(method, input, self.peer.as_ref()),
             _ => Err(Error::unsupported()),
         }
     }

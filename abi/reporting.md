@@ -1,6 +1,7 @@
 # Reporting and driver declarations
 
-Open `reporting` with `{}`. All requests and results use UTF-8 JSON.
+Open `reporting` with `{}`. Use UTF-8 JSON for requests and results.
+Pass zero bytes for empty inputs.
 Only `report` requires a peer. Supply the trusted host's callback when
 opening that handle. Bind the origin and the target inside the callback
 and keep a separate handle for each scope.
@@ -26,6 +27,12 @@ error text as sensitive and untrusted. Use the code and summary in logs.
 Return status zero and write an empty response to acknowledge. The response
 body is discarded. Receipt confirms delivery only. No network operation,
 audit decision or stream enforcement follows from this endpoint alone.
+
+To receive the call site supplied by the SDK Reporter, open with
+`{"include_location":true}`. Each callback then includes a `location`
+object with `file`, `line` and `column`. This identifies the Rust bridge
+call site, which may include a build path. Keep this information inside
+the trusted host. Callers cannot set the location on individual reports.
 
 An unknown report code, malformed payload or injected policy field returns
 `STREAMING_INVALID`. A missing callback returns `STREAMING_UNSUPPORTED`.

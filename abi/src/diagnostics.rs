@@ -5,7 +5,7 @@ use host::{
         CleanupFailure, Helper, LifecycleState, ProviderScope, ProviderStop, ResourceReuse,
     },
     logging::{self, Diagnostic, Logger, Warning},
-    outcome::{self, Decision, Disposition},
+    outcome::{self, Completion, Decision, Disposition},
     privileges::{
         EffectiveGrants, FileAction, NativeApproval, NetworkTransport, Operation, Request,
     },
@@ -15,7 +15,10 @@ use serde::Deserialize;
 use serde_json::json;
 use std::{collections::HashMap, io, num::NonZeroUsize, time::Duration};
 
+mod declarations;
+mod lifetime;
 mod recorder;
+mod sink;
 #[cfg(test)]
 mod tests;
 
@@ -24,6 +27,7 @@ mod tests;
 struct Config {
     owner: Option<String>,
     worker_logger: bool,
+    sink: sink::Sink,
     recorder_capacity: Option<usize>,
 }
 
@@ -47,23 +51,15 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
         .recorder_capacity
         .map(recorder::Reader::acquire)
         .transpose()?;
-    let sink = peer.clone();
-    let mut logger = Logger::with_diagnostics(move |event| {
-        let target = sink
-            .as_ref()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "no diagnostic sink"))?;
-        target
-            .invoke("diagnostics.record", &serde_json::to_vec(event)?)
-            .map_err(|_| io::Error::other("diagnostic delivery failed"))?;
-        Ok(())
-    })
-    .with_owner(owner);
+    let mut logger = config.sink.logger(owner, peer.clone());
     if config.worker_logger {
         logger = logging::worker_logger(&logger);
     }
     let scope = ProviderScope::new(logger.clone());
     Ok(Box::new(Diagnostics {
         stop: scope.stop_handle(),
+        needs_sink: config.sink.requires_peer(),
+        pins: lifetime::Pins::default(),
         scope: Some(scope),
         helpers: HashMap::new(),
         logger,
@@ -74,6 +70,8 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
 }
 
 struct Diagnostics {
+    needs_sink: bool,
+    pins: lifetime::Pins,
     scope: Option<ProviderScope>,
     stop: ProviderStop,
     helpers: HashMap<String, Helper<Vec<u8>>>,
@@ -123,6 +121,20 @@ enum Reuse {
     Independent,
 }
 
+fn stage_name(input: &[u8]) -> Result<String> {
+    let name: String = parse(input)?;
+    label(&name)?;
+    if name.len() > 64 {
+        return Err(Error::invalid("stage too long"));
+    }
+    Ok(name)
+}
+
+fn mark(input: &[u8]) -> Result<Vec<u8>> {
+    host::trace::stage_owned(&stage_name(input)?);
+    json(())
+}
+
 impl Diagnostics {
     fn peer(&self) -> Result<Peer> {
         self.peer
@@ -165,29 +177,6 @@ impl Diagnostics {
         json(decision)
     }
 
-    fn defer(&self, input: &[u8]) -> Result<()> {
-        let peer = self.peer()?;
-        let name: String = parse(input)?;
-        label(&name)?;
-        let message = json(name)?;
-        self.scope()?.context().defer_cleanup(move || {
-            let reply = peer
-                .invoke("diagnostics.cleanup", &message)
-                .map_err(|_| CleanupFailure::new("Cleanup callback failed"))?;
-            let failure: Option<Release> = parse(&reply)
-                .map_err(|_| CleanupFailure::new("Cleanup callback returned a malformed result"))?;
-            if let Some(Release { reason, audit_id }) = failure {
-                let mut failure = CleanupFailure::new(reason);
-                if let Some(id) = audit_id {
-                    failure = failure.with_audit_id(id);
-                }
-                return Err(failure);
-            }
-            Ok(())
-        });
-        Ok(())
-    }
-
     fn spawn(&mut self, spec: Work) -> Result<()> {
         label(&spec.name)?;
         if spec.capacity.get() > 1024
@@ -205,7 +194,14 @@ impl Diagnostics {
             self.scope()?
                 .context()
                 .spawn_helper(spec.capacity, move |job: Vec<u8>, token| {
-                    if !token.is_cancelled() && peer.invoke(&method, &job).is_err() {
+                    if token.is_cancelled() {
+                        return;
+                    }
+                    let response = peer.invoke_scoped(&method, &job, |name, _| match name {
+                        "lifecycle.cancelled" => json(token.is_cancelled()),
+                        _ => Err(Error::unsupported()),
+                    });
+                    if response.is_err() {
                         let _ = logger.log_warning(
                             "Provider helper callback failed",
                             "The helper returned an error",
@@ -228,10 +224,15 @@ impl Diagnostics {
             .trace
             .action(&operation, Duration::from_nanos(budget_ns));
         let result = {
-            let _entered = activity.enter();
-            activity.mark("callback.enter");
-            let value = peer.invoke("diagnostics.action", input);
-            activity.mark("callback.exit");
+            let entered = activity.enter();
+            host::trace::stage("callback.enter");
+            let value =
+                peer.invoke_scoped("diagnostics.action", input, |method, args| match method {
+                    "trace.mark" => mark(args),
+                    "trace.outcome" => json(recorder::outcome_name(entered.outcome())),
+                    _ => Err(Error::unsupported()),
+                });
+            host::trace::stage("callback.exit");
             value
         };
         activity.result(&result);
@@ -242,20 +243,26 @@ impl Diagnostics {
 impl Endpoint for Diagnostics {
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         match method {
-            "log" => {
-                self.peer()?;
-                let result = match parse(input)? {
-                    Diagnostic::Log(record) => self.logger.record_log(record),
-                    Diagnostic::Failure(failure) => self.logger.record(failure),
-                    Diagnostic::Warning(warning) => self.logger.record_warning(warning),
-                };
-                result.map_err(|e| {
-                    if e.kind() == io::ErrorKind::InvalidInput {
-                        Error::invalid(e)
-                    } else {
-                        Error::failed(e)
-                    }
-                })?;
+            "log" | "log.forward" | "log.warning" | "log.message" | "lifecycle.log" => {
+                return self.emit(method, input);
+            }
+            "outcome.fulfill" => {
+                let value: serde_json::Value = parse(input)?;
+                return json(Completion::run(|decision| decision.fulfill(value)));
+            }
+            "outcome.report_violation" => {
+                let (operation, cause, effect): (String, String, String) = parse(input)?;
+                label(&operation)?;
+                let warning = Warning::new(
+                    "Plugin operation outcome violated its contract",
+                    &cause,
+                    &effect,
+                )
+                .for_operation(&operation, logging::FailureAction::Degrade);
+                Decision::with_explanation(warning)
+                    .validate()
+                    .map_err(Error::invalid)?;
+                outcome::report_violation(&self.logger, &operation, &cause, &effect);
             }
             "outcome.fulfilled" => return json(Decision::fulfilled()),
             "outcome.explain" | "outcome.carry" => {
@@ -294,29 +301,20 @@ impl Endpoint for Diagnostics {
                         .is_none_or(|s| s.context().cancellation().is_cancelled()),
                 );
             }
-            "lifecycle.finish" => {
-                drop(self.scope.take());
-                self.helpers.clear();
-                return self.state();
-            }
-            "lifecycle.reserve" => {
-                let reuse = match parse(input)? {
-                    Reuse::Independent => ResourceReuse::Independent,
-                    Reuse::Shared(key) => {
-                        label(&key)?;
-                        ResourceReuse::Shared(key)
-                    }
-                    Reuse::AfterRelease(key) => {
-                        label(&key)?;
-                        ResourceReuse::AfterRelease(key)
-                    }
-                };
-                self.scope()?
-                    .context()
-                    .reserve(reuse)
-                    .map_err(Error::failed)?;
-            }
-            "lifecycle.defer" => self.defer(input)?,
+            "lifecycle.finish" => return self.finish(None),
+            "lifecycle.finish_with" => return self.finish(Some(input)),
+            "lifecycle.reserve" => self
+                .scope()?
+                .context()
+                .reserve(parse::<Reuse>(input)?.checked()?)
+                .map_err(Error::failed)?,
+            "lifecycle.defer" => self.scope()?.context().defer_cleanup(self.cleanup(input)?),
+            "lifecycle.claim"
+            | "lifecycle.confirm_release"
+            | "lifecycle.pin_owner"
+            | "lifecycle.drop_owner"
+            | "lifecycle.warn"
+            | "lifecycle.warn_within" => return self.lifetime(method, input),
             "lifecycle.helper" => self.spawn(parse(input)?)?,
             m if m.starts_with("lifecycle.send.") => {
                 let name = &m["lifecycle.send.".len()..];
@@ -328,14 +326,8 @@ impl Endpoint for Diagnostics {
             }
             "trace.enabled" => return json(self.trace.enabled()),
             "trace.action" => return self.trace_action(input),
-            "trace.stage" => {
-                let name: String = parse(input)?;
-                label(&name)?;
-                if name.len() > 64 {
-                    return Err(Error::invalid("stage too long"));
-                }
-                self.trace.worker_stage(Some(name), 0);
-            }
+            "trace.mark" => return mark(input),
+            "trace.stage" => self.trace.worker_stage(Some(stage_name(input)?), 0),
             "trace.read" => {
                 return self
                     .recorder
@@ -388,6 +380,8 @@ fn privileges(method: &str, input: &[u8]) -> Result<Vec<u8>> {
             let (snapshot, op): (NativeApproval, Operation) = parse(input)?;
             json(snapshot.allows(&op.interface, op.major, &op.operation))
         }
+        "parse_file" | "parse_network" | "is_private_storage" | "method" | "hook" | "read"
+        | "publish" => declarations::declaration(method, input),
         "worker_startup" => json(EffectiveGrants::from_env().map_err(Error::failed)?),
         "native_startup" => json(NativeApproval::from_env().map_err(Error::failed)?),
         _ => Err(Error::unsupported()),

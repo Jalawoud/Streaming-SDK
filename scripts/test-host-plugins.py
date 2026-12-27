@@ -16,13 +16,16 @@ def check(root, args):
     def run(*command):
         subprocess.run(command, cwd=root, check=True)
 
-    # Leave application code, client runtime, platform codecs and the other
-    # SDK modules out. An accidental relative include must fail this build.
+    # Include the C provider and the standalone Rust binding. The SDL player,
+    # optional platform codecs and application trees must remain unnecessary.
     for folder in ("host", "host-plugins", "modules/host/layers/src",
-                   "modules/host/display-engine", "examples/host-plugins"):
+                   "modules/host/display-engine", "modules/updates", "client/src",
+                   "runtime/streaming", "abi/src", "abi/include", "abi/contracts",
+                   "abi/bindings/rust", "examples/host-plugins"):
         shutil.copytree(ROOT / folder, root / folder,
                         ignore=shutil.ignore_patterns("target", "node_modules", "__pycache__", ".git"))
-    for source in ("launch.rs", "plugins.rs", "github.rs"):
+    for source in ("launch.rs", "plugins.rs", "github.rs", "abi/Cargo.toml",
+                   "abi/build.rs", "client/Cargo.toml"):
         shutil.copy2(ROOT / source, root / source)
     shutil.copy2(ROOT / "modules/Cargo.toml", root / "modules/Cargo.toml")
     example = root / "examples/host-plugins"
@@ -32,12 +35,16 @@ def check(root, args):
     ))
     packages = {item["id"]: item for item in metadata["packages"]}
     binary = packages[metadata["resolve"]["root"]]
-    if [dep["name"] for dep in binary["dependencies"]] != ["streaming-host-plugins"]:
-        raise RuntimeError("the standalone host must depend only on the SDK manager")
+    if {dep["name"] for dep in binary["dependencies"]} != {
+        "serde_json", "streaming-abi", "streaming-sdk"
+    }:
+        raise RuntimeError("the standalone host may only use the binding and embedded C runtime")
     local = {p["name"] for p in packages.values() if p["source"] is None}
     expected = {binary["name"], "streaming-host-plugins", "streaming-host-services",
                 "vibeshine-sdk", "vibeshine-network-reporting", "vibeshine-display-engine",
-                "vibeshine-sdk-security", "vibeshine-sdk-sandbox", "vibeshine-worker-windows"}
+                "vibeshine-sdk-security", "vibeshine-sdk-sandbox", "vibeshine-worker-windows",
+                "streaming-abi", "streaming-sdk", "streaming-updates", "tsuki-sdk",
+                "vibeshine-portable", "vibeshine-portable-session", "stream-compat"}
     if local != expected:
         raise RuntimeError(f"unexpected host dependency graph {local}")
     print("Standalone host source packages", sorted(local), flush=True)

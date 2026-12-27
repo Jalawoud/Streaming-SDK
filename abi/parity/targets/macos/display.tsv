@@ -1,0 +1,6 @@
+modules/host/display-engine	vibeshine_display_engine::macos::capture_clock_ns	direct	display.macos.clock_ns	Read the same host clock domain used by captured frame timestamps.
+modules/host/display-engine	vibeshine_display_engine::macos::has_screen_capture_access	direct	display.macos.access	Check OS support and existing Screen Recording access without prompting.
+modules/host/display-engine	vibeshine_display_engine::macos::active_outputs	direct	display.macos.outputs	Enumerate active Core Graphics displays and return public ID and dimensions.
+modules/host/display-engine	vibeshine_display_engine::macos::CaptureOutput::select	lifecycle	display.macos.select	Retain the selected SDK output identity privately for startup verification.
+modules/host/display-engine	vibeshine_display_engine::macos::MacCapture::input	direct	display.macos.input	Return the SDK Core Video frame kind for negotiation.
+modules/host/display-engine	vibeshine_display_engine::macos::MacCapture::open_pinned	lifecycle	display.macos.open	Open the retained display with cancellation and cleanup under a provider scope.

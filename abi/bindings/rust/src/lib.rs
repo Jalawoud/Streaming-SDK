@@ -1,11 +1,25 @@
 //! Rust bindings to the Streaming SDK. See [`Endpoint`] for thread ownership
-//! and [`sys`] for raw declarations generated from streaming.h.
+//! and [`sys`] for raw declarations generated from streaming_sdk.h.
 
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
 
 mod callback;
-/// Raw ABI. Callers must obey the lifetime and threading rules in streaming.h.
+/// Domain, method, prefix and capability names generated from the SDK contracts.
+pub mod catalog;
+#[cfg(feature = "json")]
+pub mod logs;
+#[cfg(feature = "json")]
+pub mod reporting;
+mod resources;
+pub mod scoped;
+mod shared;
+#[cfg(windows)]
+mod windows;
+pub use resources::{service, view_bytes, with_native_view};
+pub use shared::Shared;
+pub mod presentation;
+/// Raw ABI. Callers must obey the lifetime and threading rules in streaming_sdk.h.
 #[allow(non_camel_case_types)]
 pub mod sys;
 use sys::*;
@@ -103,6 +117,23 @@ impl Endpoint {
     }
 
     fn start(domain: &str, config: &[u8], peer: Option<&streaming_peer>) -> Result<Self> {
+        // SAFETY: Inputs live through open. The SDK copies the peer table and
+        // retains the context before returning a live registration.
+        Self::open_result(|out, writer| unsafe {
+            streaming_open_v1(
+                bytes(domain.as_bytes()),
+                bytes(config),
+                peer.map_or(ptr::null(), ptr::from_ref),
+                out,
+                Some(collect),
+                writer,
+            )
+        })
+    }
+
+    fn open_result(
+        init: impl FnOnce(*mut *mut streaming_endpoint, *mut c_void) -> i32,
+    ) -> Result<Self> {
         if abi_version() != STREAMING_ABI_V1 {
             return Err(Error::new(
                 STREAMING_UNSUPPORTED as i32,
@@ -111,27 +142,20 @@ impl Endpoint {
         }
         let mut handle = ptr::null_mut();
         let mut diagnostic: Option<Vec<u8>> = None;
-        // SAFETY: Inputs and both output slots live through the call. The SDK
-        // copies the table and retains its context for every registration.
-        let code = unsafe {
-            streaming_open_v1(
-                bytes(domain.as_bytes()),
-                bytes(config),
-                peer.map_or(ptr::null(), ptr::from_ref),
-                &mut handle,
-                Some(collect),
-                ptr::from_mut(&mut diagnostic).cast(),
-            )
-        };
+        let code = init(&mut handle, ptr::from_mut(&mut diagnostic).cast());
         check(code, &mut diagnostic)?;
         let handle = NonNull::new(handle)
             .ok_or_else(|| Error::new(STREAMING_FAILED as i32, "missing SDK handle"))?;
         Ok(Self(Some(handle)))
     }
 
+    fn handle(&mut self) -> Result<NonNull<streaming_endpoint>> {
+        self.0.ok_or_else(|| Error::invalid("closed endpoint"))
+    }
+
     /// Call a domain operation without transforming its payload.
     pub fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
-        let handle = self.0.ok_or_else(|| Error::invalid("closed endpoint"))?;
+        let handle = self.handle()?;
         let mut output: Option<Vec<u8>> = None;
         // SAFETY: NonNull prevents Send and Sync, and exclusive access prevents
         // concurrent calls. All buffers and the output slot outlive this call.

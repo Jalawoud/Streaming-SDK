@@ -13,11 +13,17 @@ pub(crate) mod foreign;
 #[cfg(target_os = "linux")]
 mod isolated;
 pub(crate) mod media;
+mod native;
+mod report;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Options {
     provider: Option<String>,
+    #[cfg(feature = "host-modules")]
+    backends: Option<Vec<String>>,
+    #[serde(default)]
+    diagnostics: bool,
     reuse: Option<Reuse>,
     #[cfg(target_os = "linux")]
     channels: Option<isolated::Channels>,
@@ -57,17 +63,29 @@ fn bad_reply() -> EncoderError {
 
 pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
     let options: Options = parse(config)?;
+    #[cfg(feature = "host-modules")]
+    if options.backends.is_some() && options.provider.as_deref() != Some("ffmpeg") {
+        return Err(Error::invalid("Only FFmpeg accepts backend filters"));
+    }
+    let log = if options.diagnostics {
+        Some(report::logger(
+            peer.as_ref()
+                .ok_or_else(|| Error::invalid("Diagnostic peer required"))?,
+        ))
+    } else {
+        None
+    };
     #[cfg(target_os = "linux")]
     if let Some(channels) = options.channels {
         if options.provider.as_deref() != Some("worker")
-            || peer.is_some()
+            || (peer.is_some() && log.is_none())
             || options.reuse.is_some()
         {
             return Err(Error::invalid(
                 "Worker channels require a dedicated worker endpoint",
             ));
         }
-        return isolated::attach(channels);
+        return isolated::attach(channels, log);
     }
     let provider: Option<Box<dyn Installed>> =
         match (options.provider.as_deref(), peer, options.reuse) {
@@ -84,41 +102,82 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
                 };
                 Some(Box::new(foreign::Provider { peer, reuse }))
             }
-            #[cfg(feature = "vibeshine-encode")]
-            (Some("ffmpeg"), None, None) => {
+            #[cfg(feature = "host-modules")]
+            (Some(name), peer, None) => Some(crate::codecs::provider(
+                name,
+                options.backends.as_deref(),
+                peer.as_ref(),
+                log.is_some(),
+            )?),
+            #[cfg(all(feature = "vibeshine-encode", not(feature = "host-modules")))]
+            (Some("ffmpeg"), peer, None) if peer.is_none() || log.is_some() => {
                 Some(Box::new(vibeshine_encode::FfmpegProvider::default()))
             }
             #[cfg(not(feature = "vibeshine-encode"))]
-            (Some("ffmpeg"), None, None) => return Err(Error::unsupported()),
+            (Some("ffmpeg"), peer, None) if peer.is_none() || log.is_some() => {
+                return Err(Error::unsupported());
+            }
             (None, None, None) => None,
             _ => {
                 return Err(Error::invalid(
-                    "Select ffmpeg or supply a callback encoder peer",
+                    "Invalid encoder provider, peer or reuse configuration",
                 ));
             }
         };
     Ok(Box::new(Encoder {
         provider,
+        supplied: None,
         active: None,
-        logger: Logger::stderr("streaming-abi.encoder"),
+        pins: Default::default(),
+        logger: log.unwrap_or_else(|| Logger::stderr("streaming-abi.encoder")),
     }))
 }
 
-trait Installed: EncoderProvider {
+pub(crate) trait Publish {
     #[cfg(target_os = "linux")]
     fn publish(self: Box<Self>) -> std::io::Result<()>;
 }
 
-impl<T: EncoderProvider> Installed for T {
+impl<T: EncoderProvider> Publish for T {
     #[cfg(target_os = "linux")]
     fn publish(self: Box<Self>) -> std::io::Result<()> {
         worker::publish(*self)
     }
 }
 
+pub(crate) trait Installed: EncoderProvider + Publish {
+    /// Only an explicitly selected built-in converter may accept a different
+    /// capture size. The provider still validates its actual import and layout.
+    fn scales(&self, _config: &EncoderConfig, _capture: (u32, u32)) -> bool {
+        false
+    }
+}
+
+impl Installed for foreign::Provider {}
+#[cfg(all(feature = "vibeshine-encode", not(feature = "host-modules")))]
+impl Installed for vibeshine_encode::FfmpegProvider {}
+
+/// Share the scoped provider with the broker, without allowing a second
+/// independent worker publication of a host-authorized provider.
+#[cfg(all(feature = "host-managers", target_os = "linux"))]
+pub(crate) fn attach_provider(
+    provider: std::sync::Arc<dyn EncoderProvider>,
+    logger: Logger,
+) -> Box<dyn Endpoint> {
+    Box::new(Encoder {
+        provider: None,
+        supplied: Some(provider),
+        active: None,
+        pins: Default::default(),
+        logger,
+    })
+}
+
 struct Encoder {
     provider: Option<Box<dyn Installed>>,
+    supplied: Option<std::sync::Arc<dyn EncoderProvider>>,
     active: Option<Active>,
+    pins: native::Pins,
     logger: Logger,
 }
 
@@ -142,15 +201,20 @@ impl Drop for Active {
 }
 
 impl Active {
-    fn submit(&mut self, input: &[u8], logger: &Logger) -> Result<Vec<u8>> {
+    fn submit(
+        &mut self,
+        frame: EncoderFrame,
+        logger: &Logger,
+        provider: Option<&dyn Installed>,
+    ) -> Result<Vec<u8>> {
         if self.draining {
             return Err(Error::invalid("Encoder intake is closed"));
         }
-        let frame = media::decode_frame(input)?;
         let sequence = frame.sequence();
         let timestamp = frame.timestamp_ns();
         if frame.kind() != self.config.input
-            || frame.dimensions() != (self.config.width, self.config.height)
+            || (frame.dimensions() != (self.config.width, self.config.height)
+                && !provider.is_some_and(|p| p.scales(&self.config, frame.dimensions())))
         {
             return Err(Error::invalid("Frame differs from the opened input route"));
         }
@@ -234,12 +298,14 @@ impl Active {
 }
 
 impl Encoder {
-    fn provider(&self) -> Result<&dyn Installed> {
+    fn provider(&self) -> Result<&dyn EncoderProvider> {
         if self.active.is_some() {
             return Err(Error::invalid("Clean up the encoder first"));
         }
         self.provider
             .as_deref()
+            .map(|p| p as &dyn EncoderProvider)
+            .or(self.supplied.as_deref())
             .ok_or_else(|| Error::invalid("No encoder provider selected"))
     }
 
@@ -309,7 +375,9 @@ impl Endpoint for Encoder {
                 settings.write_tuning(&mut tuning).map_err(Error::invalid)?;
                 json(tuning)
             }
-            "validated_error" => json(parse::<EncoderError>(input)?.validated()),
+            "validated_error" => report::error(input),
+            "warning" => report::warning(input, None),
+            "warn" => report::warning(input, Some(&self.logger)),
             "check_control_reply" => {
                 let Completion {
                     result,
@@ -372,13 +440,18 @@ impl Endpoint for Encoder {
                     frame.color(),
                 ))
             }
+            "retain" | "retain_cv_pixel_buffer" => {
+                self.pins.retain(input, method == "retain_cv_pixel_buffer")
+            }
+            "release" => self.pins.release(parse(input)?),
             "enumerate" => json(self.provider()?.enumerate()),
             "resource_reuse" | "probe" | "open" => self.route(method, input),
             "cleanup" => {
                 drop(self.active.take());
                 json(())
             }
-            "submit" | "poll" | "control" | "output_due" | "readiness" | "drain" => {
+            "submit" | "submit_retained" | "poll" | "control" | "output_due" | "readiness"
+            | "drain" => {
                 let active = self
                     .active
                     .as_mut()
@@ -387,7 +460,14 @@ impl Endpoint for Encoder {
                     return Err(Error::invalid("Retire the failed encoder first"));
                 }
                 match method {
-                    "submit" => active.submit(input, &self.logger),
+                    "submit" | "submit_retained" => {
+                        let frame = if method == "submit" {
+                            media::decode_frame(input)?
+                        } else {
+                            self.pins.copy(parse(input)?)?
+                        };
+                        active.submit(frame, &self.logger, self.provider.as_deref())
+                    }
                     "readiness" => json(active.readiness.query(active.session.as_mut())),
                     "output_due" => json(active.session.output_due()),
                     "control" => {

@@ -1,0 +1,26 @@
+client/include/capture_clock.h	m7_capture_correlate	both	int (uint64_t, uint64_t, uint64_t, int64_t, uint64_t, uint64_t, M7CaptureClock *)	direct	native.capture_correlate	Return a bounded correlation or null for an invalid bracket.
+client/include/draw_provider.h	m7_find_image	both	const M7ImageV1 *(const M7DrawFrameV1 *, uint32_t, const char *)	resource	native.find_image	Find a registered draw image by kind and optional source name.
+client/include/draw_provider.h	m7_image	both	const M7ImageV1 *(const M7DrawFrameV1 *, uint32_t)	resource	native.image	Resolve an indexed image in a registered draw frame.
+client/include/frame_timing.h	m7_generated	both	int (const M7FrameMeta *)	direct	native.generated	Test metadata using the generated picture convention.
+client/include/pacing_metric.h	m7_add_severity	both	void (M7Severity *, M7Severity)	direct	native.add_severity	Combine two severity windows.
+client/include/pacing_metric.h	m7_interval_error	both	uint64_t (uint64_t, uint64_t)	direct	native.interval_error	Compute absolute interval error.
+client/include/pacing_metric.h	m7_interval_miss	both	int (uint64_t, uint64_t, uint64_t)	direct	native.interval_miss	Test the interval against tolerance, ignoring missing timing.
+client/include/pacing_metric.h	m7_loss_fraction	both	double (M7Severity)	direct	native.loss_fraction	Read duration-weighted loss.
+client/include/pacing_metric.h	m7_remove_severity	both	void (M7Severity *, M7Severity)	direct	native.remove_severity	Remove a sample from the aggregate.
+client/include/pacing_metric.h	m7_severity	both	M7Severity (uint64_t, uint64_t, uint64_t)	direct	native.severity	Compute the loss and duration pair.
+client/include/pacing_metric.h	m7_severity_met	both	int (M7Severity, uint64_t)	direct	native.severity_met	Check the duration-weighted goal.
+client/include/pacing_provider.h	m7_pacing_compatible	both	int (const M7PacingV1 *)	adapter	native.pacing.capabilities	Inspect compatible on the loaded stack. Recheck after opening a policy.
+client/include/pacing_provider.h	m7_pacing_effective_plan	both	void (const M7PacingV1 *, Policy *, M7PolicyStats *)	direct	native.pacing.effective_plan,native.pacing.snapshot	Apply the optional callback to supplied stats or a fresh effective snapshot.
+client/include/pacing_provider.h	m7_pacing_has_capture_window	both	int (const M7PacingV1 *)	adapter	native.pacing.capabilities	Inspect capture_window on the loaded stack. Recheck after opening a policy.
+client/include/pacing_provider.h	m7_pacing_has_comparison	both	int (const M7PacingV1 *)	adapter	native.pacing.capabilities	Inspect comparison on the loaded stack. Recheck after opening a policy.
+client/include/pacing_provider.h	m7_pacing_has_intended_interval	both	int (const M7PacingV1 *)	adapter	native.pacing.capabilities	Inspect intended_interval on the loaded stack. Recheck after opening a policy.
+client/include/pacing_provider.h	m7_pacing_has_proposal	both	int (const M7PacingV1 *)	adapter	native.pacing.capabilities	Inspect proposal on the loaded stack. Recheck after opening a policy.
+client/include/pacing_provider.h	m7_pacing_has_recovery	both	int (const M7PacingV1 *)	adapter	native.pacing.capabilities	Inspect recovery on the loaded stack. Recheck after opening a policy.
+client/include/pacing_provider.h	m7_pacing_has_repaint_stats	both	int (const M7PacingV1 *)	adapter	native.pacing.capabilities	Inspect repaint_stats on the loaded stack. Recheck after opening a policy.
+client/include/pacing_provider.h	m7_pacing_has_timed_ready	both	int (const M7PacingV1 *)	adapter	native.pacing.capabilities	Inspect timed_ready on the loaded stack. Recheck after opening a policy.
+client/include/pacing_provider.h	m7_pacing_has_timed_slot	both	int (const M7PacingV1 *)	adapter	native.pacing.capabilities	Inspect timed_slot on the loaded stack. Recheck after opening a policy.
+client/include/pacing_provider.h	m7_pacing_score	both	int (const M7PacingV1 *, Policy *, uint64_t, M7PacingScore *)	direct	native.pacing.score	Read the rolling score when available.
+client/include/plugin_api.h	m7_find_api	both	const M7ApiV1 *(const M7ImportV1 *, uint32_t, const char *, const char *, uint32_t, uint32_t)	resource	native.find_api	Look up a compatible table in existing imports and optionally borrow it.
+client/include/policy_stats.h	m7_publish_score	both	void (M7PolicyStats *, const M7PacingScore *, M7Severity)	direct	native.publish_score	Publish evaluated duration and quality using the header rounding rules.
+client/include/provider_settings.h	m7_setting	both	const char *(const M7SettingV1 *, const char *)	direct	native.setting	Look up a string in the converted settings.
+client/include/support_provider.h	m7_supported	both	const M7SupportedV1 *(const M7SupportedV1 *, uint32_t, uint32_t)	resource	native.supported	Look up a registered supported-provider entry and optionally borrow the item.

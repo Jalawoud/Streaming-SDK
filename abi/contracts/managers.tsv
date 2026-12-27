@@ -1,0 +1,41 @@
+@open	json	empty	Choose host, client or operations with shared registered definitions and a separate owner peer
+register_builtin	json	json	Register id and schema with optional peer_edits and return null
+register_verified	json	json	Verify id and executable against pinned_key and signature, register schema and optional peer_edits, return settings snapshot
+database.driver_dependencies	empty	json	Return driver claims recorded in the host manager database
+catalog	empty	json	List host settings entries
+entry	json	json	Read a settings entry by plugin ID string
+snapshot	json	json	Read resolved settings by plugin ID string
+save	json	json	Apply sparse values to id at revision and return the resulting settings entry
+set_enabled	json	json	Save boolean enabled at id and revision and return the settings entry
+updates.status	empty	json	Read current package queue status
+updates.notices	empty	json	Read available count, failure and restart flags
+updates.tick	empty	json	Advance the update queue at the current time and read status
+updates.tick_at	json	json	Advance the update queue at a supplied Unix second and read status
+updates.request	json	json	Queue action check, download or install with optional id and return status
+updates.set_mode	json	json	Save automatic mode with revision and return status
+installed_bundle	json	json	Read the verified path or null for an id and trusted config path
+operation.register	json	json	Register id, title and plugins, framing permits around callbacks with one operation.next
+operation.register_capture	json	json	Register capture with optional framing and around decorator
+operation.register_video	json	json	Register video with optional framing and around decorator
+operation.select	json	json	Save provider selection by id and revision and return selector entry
+operation.open	json	json	Freeze providers for id and session, optionally lending session_slot or enabling the owner_factory lifecycle and decisions
+operation.call	bytes	bytes	Submit payload, empty for capture. Framed and media replies start with 0 idle or 1 delivered
+operation.call_item	json	bytes	Borrow an operation.item resource by slot name in a framed byte operation, returning the delivery marker and optional data
+operation.last	empty	json	Read the last open failure or call result with decision, delivery status and optional id, violation and signed cause_code. Returns null before a result.
+operation.status	empty	json	Read provider, decorators, skipped IDs, skipped_details with decisions and violations, and closed state
+operation.close	empty	json	Close the active operation and return null
+identity	empty	json	Read viewer id, version and storage paths
+state	empty	json	Read viewer manager protocol state envelope
+request	json	json	Send one to four viewer manager command strings and return the protocol envelope
+run_command	json	json	Dispatch a launcher command array to stdout and return whether handled
+run_preflight	json	json	Dispatch trusted native checks with explicit host approval and return whether handled
+protocol.run	json	json	Run plugin management arguments with progress and result on stdout and return null
+incident	json	json	Emit a warn or error incident with operation, message, reason and outcome
+module	json	json	Send action and ID as a pair to the client distribution manager, with null ID allowed for list
+module_updater	json	json	Send action and optional argument as a pair to the signed core updater
+selected	json	json	Count selected native providers by contract string
+managed	json	json	Resolve signed operations with boolean controller permission and return revisions and transformations
+@share.database	empty	empty	Share the host database with trusted SDK services
+@share.manager	empty	empty	Share the live host registry and database without sharing running operations
+@share.viewer	empty	empty	Share the client manager with native registration lifetimes retained
+@share.operations	empty	empty	Share a snapshot of registered definitions for independent streams without granting administrative authority

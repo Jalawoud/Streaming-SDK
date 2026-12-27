@@ -59,7 +59,7 @@ impl SessionInterfaces {
     pub fn permits_callback_service<I, O>(
         &self,
         origin: &str,
-        method: vibeshine_sdk::interfaces::Method<I, O>,
+        method: vibeshine_sdk::interfaces::MethodRef<'_, I, O>,
         owner: &str,
         target: &Requirement,
         operation: &str,
@@ -95,7 +95,11 @@ impl SessionInterfaces {
         provider.permits_reply(
             &self.routes,
             origin,
-            &Grant::method(method),
+            &Grant {
+                interface: method.interface.into(),
+                major: method.major,
+                operation: method.operation.into(),
+            },
             &Grant {
                 interface: target.id.clone(),
                 major: target.major,

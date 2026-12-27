@@ -1,0 +1,36 @@
+@open	json	empty	Select a callback, FFmpeg or Linux worker encoder and optional diagnostic peer. The host-modules feature adds FFmpeg filters, NVENC, AMF and PyroWave. Omit the provider and peer for validation.
+valid_backend_id	json	json	Check a provider or backend identifier string.
+valid_preference	json	json	Check a backend or qualified provider/backend preference string.
+config	json	json	Build EncoderConfig from codec, dimensions, frame rate, bitrate and input kind.
+validate	json	json	Check EncoderConfig and return a null result or an encoder error.
+rtx_hdr	json	json	Read validated RTX HDR settings from a tuning map.
+write_tuning	json	json	Merge settings into a tuning map given an array of settings and tuning.
+mastering_metadata	json	json	Calculate mastering metadata from validated RTX HDR settings.
+validated_error	json	json	Build a bounded EncoderError preserving requirement and audit ID.
+warning	json	json	Build a validated warning from error, operation, warning, outcome and optional action.
+warn	json	json	Emit a validated encoder warning through the configured logger and return its record.
+check_control_reply	json	json	Check a control completion and return the reconciled decision and result.
+drm_pq	bytes	json	Read a 32-byte DRM HDR output metadata block on Linux or FreeBSD.
+worker_descriptor	json	json	Validate the Linux encoder descriptor and return whether startup handoff is supported.
+worker_validate_frame	mixed	json	Check a frame packet against Linux worker limits and formats.
+worker_publish	empty	json	Serve one encoder on host-supplied Linux worker channels until EOF.
+plane_bytes	mixed	bytes	Read a CPU plane by binary index byte followed by the frame packet.
+validate_frame	mixed	json	Validate a packet and return kind, dimensions, sequence, timestamp and color.
+retain	mixed	json	Retain a native packet's owner and synchronization lease and return its local ID.
+retain_cv_pixel_buffer	mixed	json	Retain a ready immutable Core Video packet on macOS for repeated submission.
+release	json	json	Drop a retained native lease or Core Video image by local ID.
+enumerate	empty	json	List the selected provider's encoder candidates as a result.
+resource_reuse	json	json	Read a route's resource reuse declaration before probe or open.
+probe	json	json	Probe a candidate and exact encoder configuration and report its result.
+open	json	json	Start the selected candidate with the supplied configuration.
+submit	mixed	json	Submit a frame packet and return a completion with acceptance or a local encoder error.
+submit_retained	json	json	Submit a retained Core Video image ID and return its acceptance completion.
+output_due	empty	json	Query the session readiness result or the last worker poll hint.
+readiness	empty	json	Read a conservative readiness hint that disables itself after query failure.
+control	json	json	Apply an encoder control and return its checked completion.
+poll	empty	mixed	Receive one coded access unit, pending marker or error packet.
+drain	empty	mixed	Close intake and retrieve remaining access units, pending, complete or error packets.
+cleanup	empty	json	Retire the provider session or close both worker channels.
+descriptor	empty	json	Read the verified Linux worker descriptor.
+handoff	empty	json	Wait for the Linux worker to acknowledge release after probe.
+shutdown	empty	json	Shut down both Linux worker channels.

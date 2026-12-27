@@ -18,9 +18,13 @@ For trusted local dispatch, supply the verified caller at the host boundary. Do 
 {"caller":"builtin:moonlight","operation":"validate","payload":{}}
 ```
 
+Use `run` with the same envelope for direct [Operation::run](../host/src/client.rs) dispatch on a trusted protocol endpoint. It supports `describe`, `artwork` and all nine callback operations below. The caller must be the host adapter. Supply a complete action body and matching size instead of worker transfer metadata. Local actions may exceed the worker frame size within the SDK body or control packet limit. For frame observations, supply decoded `datagrams` with an empty body and zero size. The adapter checks ordering, frame sequence and timing through the SDK datagram encoder. Use `dispatch` for segmented worker exchanges or standalone listener hooks.
+
 An ordinary successful reply is `{"result":{"Ok":true},"decision":{"disposition":"Fulfilled"}}`. A rejected invocation returns `result.Err` with the SDK decision. Inspect both the ABI return code and the operation outcome. Invalid envelopes, setup errors, unknown ABI methods and transport failures use ABI error codes. Local dispatch and publishing require separate endpoints so partial object transfers cannot cross the boundary.
 
 ## Implement callbacks
+
+During a protocol or listener callback and during `invoke` or `respond` on a service, the peer can call `streaming_service_v1` with method `diagnostic` and an SDK [Diagnostic](../host/src/logging.rs), such as `{"level":"Info","message":"Action observed"}`. It returns JSON null after submission to the invocation logger. This capability expires at callback return. A separate decision is still required.
 
 Each selected callback receives the typed SDK input as JSON and returns a [Completion](../host/src/outcome.rs). For instance, the `validate` callback may return `{"result":true,"decision":{"disposition":"Fulfilled"}}`. A missing or inconsistent disposition fails the operation. On changed outcomes include the SDK warning, reason, effect, operation and action. Keep diagnostics safe to log. A callback failure never decides the fate of a stream.
 
@@ -114,6 +118,6 @@ Protocol and listener endpoints provide these SDK helpers. Pass a single value d
 | discovery.ordinary, row | DiscoveryFacts, Entry respectively |
 | response.new, response.text, response.json | [Content, bytes], text string, JSON value respectively |
 | action.json | ActionRequest |
-| session.button, session.by_id, session.by_uuid, session.reserved_title | [SessionBindings, action, ID, UUID or title] using one selector |
+| session.button, session.by_id, session.by_uuid, session.reserved_title | [SessionBindings, selector] where selector is one action, ID, UUID or title |
 | session.launchers | SessionBindings |
 | frame.encode_datagrams | [FrameSent, datagrams] |

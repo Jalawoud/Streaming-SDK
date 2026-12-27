@@ -13,9 +13,13 @@ arguments. Keep protected payloads out of logs and traces.
 | `{}` or `{"channel":"local"}` | Temporary files, batch validation and schema operations only |
 | `{"channel":"private"}` | Serving worker on Linux or Windows with a host-supplied private channel |
 | `{"channel":"settings"}` | Linux or Windows worker with only the settings channel |
+| `{"channel":"reader"}` | A host-provisioned settings reader supplied by a peer |
+| `{"channel":"connection","diagnostics":true}` | A peer supplying a pre-authenticated worker RPC transport |
 | `{"channel":"worker"}` | One-shot callback with SDK completion reporting |
 | `{"channel":"stdio"}` | One-shot worker with stdin and stdout reserved for host RPC |
-| `{"channel":"builtin","id":"demo","database":"/private/state.sqlite"}` | Trusted host with the `managers` feature. Omit `database` for an in-memory store |
+| `{"channel":"builtin","id":"demo","database":"/private/state.sqlite"}` | Trusted host with the `host-managers` feature. Without a path or a shared service, use an in-memory store |
+| `{"channel":"keychain","id":"org.example.standalone-host"}` | Trusted macOS application using the `host-managers` feature |
+| `{"channel":"protected","local_operator":true}` | Trusted local host with an explicitly shared protected store |
 | `{"channel":"broker"}` | Trusted host with a peer and an authenticated worker connection |
 
 The **host** selects the database path and built-in ID. Never accept this open
@@ -23,6 +27,39 @@ configuration from a plugin or pass a host-owned endpoint to a worker.
 Built-in initialization accepts an optional `initialize` array of
 `{"key":"count","value":[49]}` entries. The SDK inserts absent records in one
 initialization transaction. It preserves existing records on reopen.
+
+To reuse the host's existing storage, call `streaming_open_shared_v1` in
+builtin mode with a `database` service from `packages` or `managers`, or a
+`manager` service from `managers`. Supply only one, with no path. A manager
+also preserves live settings registrations. The scoped endpoint cannot
+re-export a manager or database. For conditional migrations, use
+[packages](packages.md) method `database.initialize_builtin` with `get` and
+`put` steps or the scoped `database.step` callback before opening state.
+
+On macOS, keychain mode opens the host application's namespace on the
+current user's local Keychain. Use a stable application ID from trusted
+configuration. The ID scopes records and macOS enforces access to each
+item. Only share this handle with code approved for all of those records.
+Use `secret.get` and `secret.exchange` for protected values. Ordinary
+state operations are unavailable on a Keychain handle.
+
+For a local protected endpoint, pass a protected store capability exported
+by the authorized packages endpoint via `streaming_open_shared_v1`. The
+`local_operator` flag alone cannot open a store. No identity, filesystem
+path, or unprotected record namespace is accepted in this mode. The
+capability remains scoped to its host-selected namespace and cannot be
+re-exported.
+
+In connection mode the SDK passes one entire worker frame to
+`connection.exchange`. Return exactly one framed reply. The SDK serializes
+exchanges and retires the connection on a transport or framing error.
+Diagnostics go to stderr by default. With `diagnostics` enabled,
+`connection.diagnostic` receives an SDK diagnostic as JSON and returns empty.
+This channel provides state, protected state, aliases and peer edits. For
+read-only settings use reader mode. The `settings.read` callback receives
+null and returns a snapshot with `revision` and `values`, or the tagged SDK
+settings result `{"Ok":<snapshot>}` or `{"Err":"Unavailable"}`.
+
 Ordinary state, protected state, file aliases and settings have independent
 worker permissions. Worker modes use existing SDK transports and host checks.
 There is no fallback to a local database when a worker capability fails.
@@ -34,6 +71,7 @@ There is no fallback to a local database when a worker capability fails.
 | `get`, `delete` | `{"key":"x"}` | Bytes or null for get, null for delete |
 | `put` | `{"key":"x","value":[0,255]}` | null |
 | `list` | `{"prefix":""}` | Matching keys |
+| `validate_key` | `{"key":"x","prefix":false}` | null on success. Set prefix true to allow an empty prefix |
 | `validate_batch`, `apply` | `{"checks":[{"key":"x","expected":null}],"changes":[{"Put":{"key":"x","value":[65]}},{"Delete":{"key":"old"}}]}` | null |
 | `json.put` | `{"key":"x","value":{"count":2}}` | null |
 | `json.get` | `{"key":"x"}` | `{"present":true,"value":{"count":2}}` |
@@ -44,7 +82,10 @@ There is no fallback to a local database when a worker capability fails.
 to 256 bytes, one value to 1 MiB and a batch to 128 items and 2 MiB.
 `json.update` calls the peer's `json.transform` with the same envelope as
 `json.get`. Return the new value directly. Keep the transform pure. The SDK
-retries only a confirmed conflict, with zero extra attempts by default.
+retries only a confirmed write conflict, with zero extra attempts by default.
+To report typed errors, pass `"reported":true` on `json.update` or
+`config.edit`. Return `{"Ok":<replacement>}` or `{"Err":"InvalidValue"}`
+from the transform. A transform error aborts the update before any write.
 
 ## Configuration records
 
@@ -52,7 +93,11 @@ Call `config.bind` with `{"key":"prefs"}` to replace the current subscription.
 `config.snapshot` returns `revision`, `value` and a `check` usable with
 `apply`. Missing records start at revision 0 with value null.
 `config.update` takes `{"revision":0,"value":{"level":3},"checks":[]}` and
-returns the committed revision and value. Use the revision the editor
+returns the committed revision and value. For a read-modify-write callback
+use `config.edit` with the same arguments except `value`. The peer receives
+the current JSON value as `config.transform` and returns its replacement.
+Both calls perform revision and additional checks in the SDK.
+Use the revision the editor
 observed. Omitting it skips the editor revision check. Extra checks apply only
 on a change. `config.changed` consumes a coalesced local notification and
 returns a boolean. Read a fresh snapshot to observe another handle's writes.
@@ -77,6 +122,14 @@ require both `expected` and `value`. Use explicit null for absence or deletion.
 
 * `settings.from_fields` takes `{"title":"Sound","fields":[{"kind":"boolean","key":"enabled","label":"Enabled","default":true}]}`
   and returns a validated SDK schema with console components.
+* `settings.default` takes one field object and returns its validated default.
+  `settings.accepts` takes `{"field":…,"value":…}` and returns a boolean.
+* `settings.decode` takes a snapshot and returns just its values object.
+  `settings.get` takes `{"snapshot":…,"key":"enabled"}` and requires that key.
+* `settings.peer_grant` takes `{"interface":"example.audio","major":1,"key":"enabled"}`
+  and returns an operation descriptor. Only the host can approve a grant.
+  `settings.peer_field` takes an operation string and returns its validated
+  setting key or null. `settings.peer_default` tests a peer edit policy string.
 * `settings.validate` takes the schema itself. `settings.validate_edits` and
   `settings.effective` take `{"schema":…,"values":{}}`. Validation returns
   null. Effective values include defaults for missing fields.
@@ -100,6 +153,22 @@ local failure. The SDK reports the completion to a cooperating host.
 Check the returned completion's `result` before setting the process exit
 status. The call succeeding only means a completion is available.
 
+A stdio endpoint also offers `worker.supports_reported_invocation` to query
+the host's support for reported interface calls.
+
+During `worker.run` the peer may call `streaming_service_v1` on the invoking
+thread for these scoped services. The SDK owns the worker lifetime and
+releases resources on retirement. Worker names follow SDK launch identifiers.
+
+| Service | Input and output |
+| --- | --- |
+| `worker.cancelled` | Empty input, return the SDK cancellation boolean |
+| `worker.reserve` | `"independent"`, `{"shared":"name"}` or `{"after_release":"name"}`. Return null |
+| `worker.log` | SDK diagnostic for the host-bound worker logger. Return null |
+| `worker.defer_cleanup` | A JSON label string. At retirement `worker.cleanup` receives the label and returns null or `{"reason":"…","audit_id":7}` |
+| `worker.spawn_helper` | `{"name":"jobs","capacity":4}`. Return null. Each of up to 16 helpers has 1–1024 queued jobs |
+| `worker.send.jobs` | Substitute a live helper name. Submit raw job bytes without blocking. The peer receives `worker.work.jobs` on a helper thread and can query `worker.cancelled` |
+
 ## Host broker
 
 Create one broker handle per authenticated worker. Pass exactly one complete
@@ -107,8 +176,9 @@ SDK worker frame (four-byte big-endian length and payload) to
 `broker.dispatch`. Return its raw reply frame on that worker's private
 connection. For governed one-shot stdio set `"governed":true` at open. This
 selects v2 frames and returns JSON with the framed `reply` as bytes and
-`completion` as null or an SDK completion. Check the reported decision and
-result before accepting success. Close after completion, malformed traffic,
+`completion` as null or an SDK completion. On completion, pass that object
+to `broker.check_completion` to validate the decision and obtain the boolean
+worker result before accepting success. Close after completion, malformed traffic,
 revocation or disconnect. A lost acknowledgement never proves rollback.
 
 Bind the verified caller and connection lifetime to the host peer context.

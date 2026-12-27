@@ -8,7 +8,7 @@ use streaming_sdk::sys::*;
 
 #[test]
 fn header_matches_rust() {
-    let mut source = String::from("#include <streaming.h>\n");
+    let mut source = String::from("#include <streaming_sdk.h>\n");
     macro_rules! verify {
         ($expression:expr, $expected:expr) => {
             source.push_str(&format!(
@@ -34,6 +34,32 @@ fn header_matches_rust() {
         retain,
         release
     );
+    layout!(
+        streaming_resource,
+        version,
+        size,
+        kind,
+        address,
+        len,
+        context,
+        retain,
+        release
+    );
+    layout!(streaming_view, address, len);
+    layout!(
+        streaming_application_launch,
+        version,
+        size,
+        context,
+        policy,
+        create
+    );
+    verify!("STREAMING_PRESENT_ACCEPTED", STREAMING_PRESENT_ACCEPTED);
+    verify!("STREAMING_PRESENT_SKIPPED", STREAMING_PRESENT_SKIPPED);
+    verify!("STREAMING_PRESENT_USED", STREAMING_PRESENT_USED);
+    verify!("STREAMING_PRESENT_PANIC", STREAMING_PRESENT_PANIC);
+    verify!("STREAMING_PRESENT_INVALID", STREAMING_PRESENT_INVALID);
+    verify!("STREAMING_PRESENT_FAILED", STREAMING_PRESENT_FAILED);
     verify!("STREAMING_ABI_V1", STREAMING_ABI_V1);
     verify!("STREAMING_OK", STREAMING_OK);
     verify!("STREAMING_INVALID", STREAMING_INVALID);

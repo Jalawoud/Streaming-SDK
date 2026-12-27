@@ -159,15 +159,33 @@ fn module_for<'a>(
     module
 }
 
+#[cfg(feature = "owned-descriptors")]
+mod descriptors;
+
+// Unassigned descriptors describe the application only. Executable defaults
+// always have a concrete slot and are still resolved through Slot::owner.
+fn metadata(manager: &Manager) -> impl Iterator<Item = Provider> + '_ {
+    let defaults = manager.builtins.iter().copied().map(Provider::linked);
+    #[cfg(feature = "owned-descriptors")]
+    let defaults = defaults.chain(
+        manager
+            .linked_defaults
+            .iter()
+            .filter(|p| p.slot.is_none())
+            .cloned(),
+    );
+    defaults
+}
+
 // Map the compiled identity to the existing C provider contract. The linked
 // grayscale mapper predates the filter ABI. Common-C is a load-time library.
 fn defaults(manager: &Manager, slot: Slot) -> impl Iterator<Item = Provider> + '_ {
-    manager.builtins.iter().copied().filter_map(move |d| {
+    metadata(manager).filter_map(move |mut p| {
+        let d = &p.descriptor;
         let contract = format!("{}/1", slot.layout().0);
         if d.contract != contract && !(slot == Slot::VideoFilter && d.id == "core.grayscale") {
             return None;
         }
-        let mut p = Provider::linked(d);
         p.descriptor.contract = contract;
         p.slot = Some(slot);
         p.incumbent = true;
@@ -243,7 +261,7 @@ fn module_operation<T>(
     };
     let list = action == "list" && id.is_empty();
     #[cfg(feature = "player-modules")]
-    if !manager.builtins.is_empty() {
+    if !manager.builtins.is_empty() || manager.linked_defaults.iter().any(|p| p.slot.is_none()) {
         const LAUNCHER_INPUT: &str = "client.launcher-input";
         let launcher_input = streaming_updates::Module {
             id: LAUNCHER_INPUT,
@@ -1162,12 +1180,7 @@ pub(super) fn title(claim: &str) -> String {
 /// Inventory is metadata only. An unavailable optional module must not prevent
 /// repairing other plugins or launching a replacement UI.
 pub(super) fn inventory(manager: &Manager) -> Vec<Provider> {
-    let mut providers: Vec<_> = manager
-        .builtins
-        .iter()
-        .copied()
-        .map(Provider::linked)
-        .collect();
+    let mut providers: Vec<_> = metadata(manager).collect();
     for slot in Slot::HOST.iter().chain(Slot::MEDIA) {
         let found = slot
             .all_beside_backend(manager)

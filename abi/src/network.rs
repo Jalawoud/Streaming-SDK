@@ -1,5 +1,6 @@
 //! The host loader supplies one immutable grant set. Calls cannot supply an
 //! identity, add grants, pass a socket descriptor, or control RTSP framing.
+mod transport;
 use crate::common::*;
 #[cfg(any(target_os = "linux", windows))]
 use host::network::streaming::{OpenError, StreamingSender, Transport};
@@ -16,7 +17,7 @@ use services::{
 };
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
@@ -28,7 +29,19 @@ struct Config {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct TcpGrant {
+    bind: SocketAddr,
+    peers: Vec<IpAddr>,
+    #[serde(default)]
+    lan: bool,
+    clients: Option<Vec<IpAddr>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Listener {
+    #[serde(default)]
+    lan: bool,
     bind: SocketAddr,
     peers: Vec<IpAddr>,
 }
@@ -42,7 +55,7 @@ struct Grants {
     #[serde(default)]
     udp: Vec<SocketAddr>,
     #[serde(default)]
-    listeners: Vec<Listener>,
+    listeners: Vec<TcpGrant>,
     #[serde(default)]
     rtsp: Vec<Listener>,
 }
@@ -74,9 +87,18 @@ enum Handle {
     Worker(StreamingSender),
 }
 
+/// Trusted decision and audit infrastructure only. Each plugin must receive
+/// a separate, host-selected identity and grant set at endpoint creation.
+#[derive(Clone)]
+pub(crate) struct Authority {
+    pub host: NetworkHost,
+    pub audit: Arc<MemoryAuditRecorder>,
+}
+
 struct Broker {
+    host: NetworkHost,
     capability: PluginNetwork,
-    audit: Arc<MemoryAuditRecorder>,
+    audit: Option<Arc<MemoryAuditRecorder>>,
     peer: Option<Peer>,
 }
 
@@ -94,59 +116,112 @@ struct Session {
 
 pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
     let config: Config = parse(config)?;
-    let mode = if config.worker {
-        if peer.is_some() {
+    let authority = shared::<Authority>();
+    if config.worker {
+        if peer.is_some() || authority.is_some() {
             return Err(Error::invalid(
                 "worker authority comes only from the inherited broker",
             ));
         }
         #[cfg(any(target_os = "linux", windows))]
         {
-            Mode::Worker
+            return Ok(session(Mode::Worker));
         }
         #[cfg(not(any(target_os = "linux", windows)))]
         {
             return Err(Error::unsupported());
         }
-    } else {
-        let mut grants = PluginNetworkGrants::default();
-        let plugin = if let Some(loader) = &peer {
-            let policy: Grants = parse(&loader.invoke("network.grants", b"{}")?)?;
-            let id = Purpose::new(&policy.plugin).map_err(Error::invalid)?;
-            if id.as_str() != policy.plugin {
-                return Err(Error::invalid(
-                    "host plugin identity has surrounding whitespace",
-                ));
-            }
-            for address in policy.tcp {
-                grants.allow_tcp_connect(address);
-            }
-            for address in policy.udp {
-                grants.allow_udp_connect(address);
-            }
-            for grant in policy.listeners {
-                grants.allow_tcp_listen(grant.bind, grant.peers);
-            }
-            for grant in policy.rtsp {
-                grants.allow_rtsp(grant.bind, grant.peers);
-            }
-            policy.plugin
-        } else {
-            "unprovisioned".to_owned()
-        };
-        let audit = Arc::new(MemoryAuditRecorder::new(NonZeroUsize::new(256).unwrap()));
-        let host = NetworkHost::new(audit.clone(), Arc::new(StderrEmergencyLog));
-        Mode::Host(Box::new(Broker {
-            capability: host.plugin_network(plugin, grants),
-            audit,
+    }
+    if let Some(authority) = authority {
+        return open_host(
+            authority.host.clone(),
             peer,
-        }))
-    };
-    Ok(Box::new(Session {
+            Some(authority.audit.clone()),
+            None,
+        );
+    }
+    let audit = Arc::new(MemoryAuditRecorder::new(NonZeroUsize::new(256).unwrap()));
+    let host = NetworkHost::new(audit.clone(), Arc::new(StderrEmergencyLog));
+    open_host(host, peer, Some(audit), None)
+}
+
+fn session(mode: Mode) -> Box<dyn Endpoint> {
+    Box::new(Session {
         mode,
         next: 1,
         handles: BTreeMap::new(),
-    }))
+    })
+}
+
+// Consult the host for the live destination interface. Missing or malformed
+// information cannot widen a grant. The service enforces subnet membership.
+fn netmask(loader: &Peer) -> impl Fn(Ipv4Addr) -> Option<Ipv4Addr> + Send + Sync + 'static {
+    let loader = loader.clone();
+    move |address| {
+        let out = loader
+            .invoke("network.netmask", &json(address).ok()?)
+            .ok()?;
+        parse::<Option<Ipv4Addr>>(&out).ok().flatten()
+    }
+}
+
+pub(crate) fn augment_rtsp(grants: &mut PluginNetworkGrants, bind: SocketAddr, peer: &Peer) {
+    grants.allow_rtsp_lan(bind, netmask(peer));
+}
+
+pub(crate) fn open_host(
+    host: NetworkHost,
+    peer: Option<Peer>,
+    audit: Option<Arc<MemoryAuditRecorder>>,
+    expected_plugin: Option<&str>,
+) -> Result<Box<dyn Endpoint>> {
+    let mut grants = PluginNetworkGrants::default();
+    let plugin = if let Some(loader) = &peer {
+        let policy: Grants = parse(&loader.invoke("network.grants", b"{}")?)?;
+        let id = Purpose::new(&policy.plugin).map_err(Error::invalid)?;
+        if expected_plugin.is_some_and(|expected| expected != policy.plugin) {
+            return Err(Error::invalid(
+                "network grants differ from bound plugin identity",
+            ));
+        }
+        if id.as_str() != policy.plugin {
+            return Err(Error::invalid(
+                "host plugin identity has surrounding whitespace",
+            ));
+        }
+        for address in policy.tcp {
+            grants.allow_tcp_connect(address);
+        }
+        for address in policy.udp {
+            grants.allow_udp_connect(address);
+        }
+        for grant in policy.listeners {
+            grants.allow_tcp_listen(grant.bind, grant.peers);
+            if grant.lan {
+                grants.allow_tcp_lan(grant.bind, netmask(loader), grant.clients.as_deref());
+            } else if grant.clients.is_some() {
+                return Err(Error::invalid("clients requires LAN admission"));
+            }
+        }
+        for grant in policy.rtsp {
+            grants.allow_rtsp(grant.bind, grant.peers);
+            if grant.lan {
+                augment_rtsp(&mut grants, grant.bind, loader);
+            }
+        }
+        policy.plugin
+    } else {
+        if expected_plugin.is_some() {
+            return Err(Error::invalid("missing host network grants callback"));
+        }
+        "unprovisioned".to_owned()
+    };
+    Ok(session(Mode::Host(Box::new(Broker {
+        capability: host.plugin_network(plugin, grants),
+        host,
+        audit,
+        peer,
+    }))))
 }
 
 fn network_failure(error: NetworkError) -> Result<Vec<u8>> {
@@ -162,7 +237,12 @@ fn network_failure(error: NetworkError) -> Result<Vec<u8>> {
 
 impl Broker {
     fn audit(&self) -> Result<Vec<u8>> {
-        let events = self.audit.snapshot().map_err(Error::failed)?;
+        let events = self
+            .audit
+            .as_ref()
+            .ok_or_else(Error::unsupported)?
+            .snapshot()
+            .map_err(Error::failed)?;
         json(
             events
                 .into_iter()
@@ -191,7 +271,21 @@ fn rtsp_reply(peer: &Peer, id: u32, request: &RtspRequest) -> Result<RtspRespons
         object!({"id":id,"method":request.method,"target":request.target,
         "cseq":request.cseq,"headers":headers,"body":request.body}),
     )?;
-    let response: Response = parse(&peer.invoke("network.rtsp_reply", &bytes)?)?;
+    let response = peer.invoke_scoped("network.rtsp_reply", &bytes, |method, input| {
+        if method != "header" {
+            return Err(Error::unsupported());
+        }
+        let name: String = parse(input)?;
+        if !host::rtsp::is_token(&name) {
+            return Err(Error::invalid("invalid RTSP header name"));
+        }
+        json(request.header(&name))
+    })?;
+    parse_response(&response)
+}
+
+fn parse_response(input: &[u8]) -> Result<RtspResponse> {
+    let response: Response = parse(input)?;
     let mut reply = RtspResponse::ok();
     for (name, value) in response.headers {
         reply = reply.with_header(&name, &value).map_err(Error::invalid)?;
@@ -241,6 +335,14 @@ impl Session {
             Mode::Host(broker) => {
                 let network = &broker.capability;
                 let result = match method {
+                    "connect_tcp_with" => transport::tcp(broker, self.next, address, &purpose)
+                        .map(|c| (Handle::Tcp(c), None, Some(address))),
+                    "connect_udp_with" => {
+                        transport::udp(broker, self.next, address, &purpose).map(|c| {
+                            let local = c.local_addr();
+                            (Handle::Udp(c), Some(local), Some(address))
+                        })
+                    }
                     "connect_tcp" => network
                         .connect_tcp(address, &purpose)
                         .map(|c| (Handle::Tcp(c), None, Some(address))),
@@ -248,7 +350,12 @@ impl Session {
                         let local = c.local_addr();
                         (Handle::Udp(c), Some(local), Some(address))
                     }),
-                    "listen_tcp" => network.listen_tcp(address, &purpose).map(|s| {
+                    "listen_tcp" | "listen_persistent_tcp" => (if method == "listen_tcp" {
+                        network.listen_tcp(address, &purpose)
+                    } else {
+                        network.listen_persistent_tcp(address, &purpose)
+                    })
+                    .map(|s| {
                         let local = s.local_addr();
                         (Handle::Server(s), Some(local), None)
                     }),
@@ -296,9 +403,47 @@ fn transfer_error(error: std::io::Error) -> Error {
 }
 
 impl Endpoint for Session {
+    fn share(&self, name: &str) -> Result<Shared> {
+        match (&self.mode, name) {
+            (Mode::Host(broker), "network") => Ok(Shared::new(Authority {
+                host: broker.host.clone(),
+                audit: broker.audit.clone().ok_or_else(Error::unsupported)?,
+            })),
+            _ => Err(Error::unsupported()),
+        }
+    }
+
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         match method {
-            "connect_tcp" | "connect_udp" | "listen_tcp" | "serve_rtsp" => {
+            "rtsp.is_token" => return json(host::rtsp::is_token(&parse::<String>(input)?)),
+            "rtsp.header" => {
+                let (name, value): (String, String) = parse(input)?;
+                let header = host::rtsp::Header::new(&name, &value).map_err(Error::invalid)?;
+                return json((header.name(), header.value()));
+            }
+            "rtsp.response" => {
+                let reply = parse_response(input)?;
+                let headers: Vec<_> = reply
+                    .headers()
+                    .iter()
+                    .map(|h| (h.name(), h.value()))
+                    .collect();
+                return json(object!({"headers":headers,"body":reply.body()}));
+            }
+            #[cfg(any(target_os = "linux", windows))]
+            "worker.serve" => {
+                return match &self.mode {
+                    Mode::Host(broker) => transport::worker(broker),
+                    Mode::Worker => Err(Error::unsupported()),
+                };
+            }
+            "connect_tcp"
+            | "connect_udp"
+            | "listen_tcp"
+            | "serve_rtsp"
+            | "connect_tcp_with"
+            | "connect_udp_with"
+            | "listen_persistent_tcp" => {
                 return self.connect(method, input);
             }
             "audit" => {
@@ -333,6 +478,19 @@ impl Endpoint for Session {
                     _ => return Err(Error::unsupported()),
                 };
                 json(n)
+            }
+            ("upgrade_tcp", Handle::Tcp(c)) => {
+                let peer = match &self.mode {
+                    Mode::Host(broker) => broker.peer.as_ref().ok_or_else(Error::unsupported)?,
+                    #[cfg(any(target_os = "linux", windows))]
+                    Mode::Worker => return Err(Error::unsupported()),
+                };
+                let approved: bool = parse(&peer.invoke("network.authorize_upgrade", &json(id)?)?)?;
+                if !approved {
+                    return Err(Error::failed("host declined TCP protocol upgrade"));
+                }
+                PluginNetwork::upgrade_tcp(c.as_mut()).map_err(transfer_error)?;
+                json(())
             }
             ("flush", Handle::Tcp(c)) => {
                 c.flush().map_err(transfer_error)?;

@@ -1,0 +1,42 @@
+@open	json	empty	Open private or stdio service access, or a trusted transport with interface, layer and scoped flags.
+descriptor.validate	json	json	Validate and return an SDK interface descriptor.
+requirement.validate	json	json	Validate and return id, major and min_minor.
+method.validate	json	json	Validate interface, operation and input, returning the version requirement.
+error.reason	json	json	Return the SDK explanation of a named InterfaceError.
+scope.current	empty	json	Return the current 16-byte call ID or null.
+scope.run	json	bytes	Invoke the scope.run helper under the provided 16-byte ID and return its raw bytes.
+catalog.list	json	json	Fetch one catalog page after null or a previous id and major pair.
+catalog.discover	json	json	Read up to the positive integer limit of visible descriptor results, stopping on error.
+resolve	json	json	Resolve a granted descriptor from an interface requirement.
+available	json	json	Test a required operation for visibility and version compatibility.
+call	json	json	Invoke interface and operation with input and return a service result.
+call_reported	json	json	Invoke a method and retain its completion and decision.
+defer	json	json	Submit a method during a scoped invocation for an opaque deferred receipt.
+run_deferred	json	json	Submit interface, operation and id to execute a retained request.
+hook.method	json	json	Build validated participant interface and operation from a named hook.
+hook.value	json	json	Extract confirmed value and presence from one hook answer.
+hook.available	json	json	Check current grants for a named hook.
+hook.broadcast	json	json	Collect ordered contributions for name and input.
+hook.chain	json	json	Chain contributions for name and input in configured order.
+topic.publish	json	json	Publish input under name and return its sequence.
+topic.latest	json	json	Read the newest retained event by name.
+topic.next	json	json	Read a named topic after a cursor and return advanced cursor plus delivery.
+provider.dispatch	json	json	Authorize a local descriptor, operation and input before callback dispatch.
+provider.serve	json	json	Publish a descriptor and serve provider callbacks until EOF.
+layer.serve	json	json	Serve a descriptor through before and after callbacks until EOF.
+layer.serve_method	json	json	Serve one operation with a synchronous typed forwarding service.
+worker.descriptor	empty	json	Return the validated transport handshake descriptor.
+worker.exchange	json	json	Authorize and exchange operation and input with the connected provider or layer.
+observer.serve	empty	json	Serve metadata-only capture notifications until EOF.
+observer.exchange	json	json	Authorize a capture observation and return its checked acknowledgement result.
+observer.exchange_reported	json	json	Authorize a capture observation and return result, decision and optional violation.
+invoke_raw	json	json	Invoke a granted operation with the exact input string, retaining serialized response text.
+invoke_reported_raw	json	json	Invoke a granted operation with unchanged input text and keep the reported completion.
+defer_raw	json	json	Submit an exact input string and return the deferred receipt.
+run_deferred_raw	json	json	Execute a deferred receipt and retain the serialized result and decision.
+worker.encode	json	json	Serialize a JSON value into bounded worker payload text.
+worker.decode	json	json	Decode the bounded payload string from a worker invocation.
+provider.serve_raw	json	json	Serve bounded UTF-8 worker invocations without decoding their payloads as JSON.
+layer.serve_raw	json	json	Serve a layer with exact UTF-8 forwarding and unchanged relay decisions.
+worker.exchange_raw	json	json	Authorize and exchange an exact UTF-8 input string, preserving worker reply text.
+provider.dispatch_exact	json	json	Dispatch a serialized input on the local typed router, retaining its original SDK error and decision.

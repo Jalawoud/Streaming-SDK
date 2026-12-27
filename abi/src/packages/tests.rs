@@ -123,14 +123,27 @@ fn graph_binds_caller_and_checks_grants_before_callback() {
     }
     fs::write(&file, json(graph).unwrap()).unwrap();
     let config = json!({"session":{"path":file,"caller":"hostapp","grants":[{"interface":"example.math","major":1,"operation":"inc"}],
-        "builtins":[{"name":"demo","descriptor":{"id":"example.math","major":1,"minor":0,"operations":["inc","skip"]}}]}});
-    let mut ep=open(&json(config).unwrap(),Some(Peer::new(|method,input|{
-        assert_eq!(method,"demo.provider.call");
-        let v:Value=parse(input)?;
-        assert_eq!(v["caller"],"builtin:hostapp");
-        assert_eq!(v["operation"],"inc");
-        json(json!({"decision":{"disposition":"Fulfilled"},"result":{"Ok":v["input"].as_u64().unwrap()+1}}))
-    }))).unwrap();
+        "builtins":[{"name":"demo","init":true,"descriptor":{"id":"example.math","major":1,"minor":0,"operations":["inc","skip"]}}]}});
+    let peer = Peer::new(|method, input| {
+        let v: Value = parse(input)?;
+        if method == "demo.worker.run" {
+            assert_eq!(v["id"], "example.math");
+            assert_eq!(service("worker.cancelled", b"")?, b"false");
+            return json(());
+        }
+        assert_eq!(method, "demo.provider.call");
+        assert_eq!(v["caller"], "builtin:hostapp");
+        assert_eq!(v["operation"], "inc");
+        let nested =
+            br#"{"interface":{"id":"example.math","major":1,"min_minor":0},"operation":"inc"}"#;
+        let result: Value = parse(&service("call", nested)?)?;
+        assert!(result.get("Err").is_some());
+        json(json!({
+            "decision":{"disposition":"Fulfilled"},
+            "result":{"Ok":v["input"].as_u64().unwrap()+1}
+        }))
+    });
+    let mut ep = open(&json(config).unwrap(), Some(peer)).unwrap();
     assert_eq!(
         call(&mut ep, "session.release_lock", Value::Null),
         json!({})
@@ -151,4 +164,283 @@ fn graph_binds_caller_and_checks_grants_before_callback() {
         ep.call("session.provider_owner", br#"["example.math",1]"#)
             .is_err()
     );
+}
+
+#[test]
+fn operator_enables_delayed_database_creation_and_bounded_manifest_reads() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = temp.path().join("operator.db");
+    let worker = temp.path().join("worker");
+    let manifest = temp.path().join("manifest.json");
+    fs::write(&worker, b"fixture").unwrap();
+    let raw = b"{\r\n  \"version\": 3,\r\n  \"drivers\": []\r\n}";
+    fs::write(&manifest, raw).unwrap();
+    let files = json!({"executable":worker});
+    let mut admin = open(
+        &json(json!({"local_operator":true,"files":files})).unwrap(),
+        None,
+    )
+    .unwrap();
+    let mut regular = open(&json(json!({"files":files})).unwrap(), None).unwrap();
+    assert_eq!(
+        regular
+            .call("database.open", &json(&db).unwrap())
+            .unwrap_err()
+            .code,
+        3
+    );
+    assert!(regular.share("protected_core").is_err());
+    assert!(regular.share("protected_builtin").is_err());
+    assert!(admin.share("protected_builtin").is_err());
+    assert!(admin.call("module.verify_files", b"").is_err());
+    assert!(!db.exists());
+    call(&mut admin, "database.open", json!(db));
+    assert!(db.exists());
+    assert_eq!(
+        admin
+            .call("database.open", &json(db).unwrap())
+            .unwrap_err()
+            .code,
+        3
+    );
+    let read = json(json!({"path":manifest,"limit":raw.len()})).unwrap();
+    assert_eq!(regular.call("file.read", &read).unwrap_err().code, 3);
+    assert_eq!(admin.call("file.read", &read).unwrap(), raw);
+    assert!(
+        admin
+            .call(
+                "file.read",
+                &json(json!({"path":manifest,"limit":1})).unwrap()
+            )
+            .is_err()
+    );
+    let packed = regular
+        .call("module.package_files", &json(&manifest).unwrap())
+        .unwrap();
+    assert_eq!(
+        packed,
+        regular.call("module.package_files", b"null").unwrap()
+    );
+    assert_eq!(
+        packed,
+        sdk::package_worker(b"fixture".to_vec(), raw).unwrap()
+    );
+    assert_eq!(
+        regular.call("module.run_protected", b"").unwrap_err().code,
+        3
+    );
+    assert_eq!(
+        regular.call("protected.serve_core", b"0").unwrap_err().code,
+        3
+    );
+    assert_eq!(
+        regular
+            .call("protected.serve_module", b"{}")
+            .unwrap_err()
+            .code,
+        3
+    );
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn invalid_operator_pins_never_create_databases() {
+    let t = tempfile::tempdir().unwrap();
+    let db = t.path().join("none.db");
+    let mut config = json!({"local_operator":true,"database":db,"session":{"path":t.path().join("no.json"),"startup_args":["--trust-root-plugin","bad"]}});
+    assert!(open(&json(&config).unwrap(), None).is_err());
+    config["local_operator"] = json!(false);
+    config["session"]["startup_args"] = json!(["--trust-root-plugin", "a".repeat(64)]);
+    assert!(open(&json(config).unwrap(), None).is_err());
+    assert!(!db.exists());
+}
+
+#[test]
+fn trusted_statements_and_builtin_records_share_rollback() {
+    let config = json!({"builtin":{"id":"demo","tables":["metrics","worker_permissions","module_records"],"statements":{
+        "create":"CREATE TABLE metrics (id INTEGER PRIMARY KEY,value BLOB)",
+        "index":"CREATE INDEX metrics_value ON metrics(value)",
+        "insert":"INSERT INTO metrics(id,value) VALUES (?1,?2)",
+        "schema":"SELECT * FROM sqlite_master",
+        "reindex":"REINDEX metrics_value",
+        "rows":"SELECT id,value FROM metrics ORDER BY id",
+        "protected":"SELECT * FROM worker_permissions",
+        "private":"SELECT * FROM module_records",
+        "commit":"COMMIT",
+        "bad":"SELECT 1; SELECT 2;",
+        "pragma":"PRAGMA journal_mode",
+        "attach":"ATTACH ':memory:' AS other"
+    }}});
+    let mut ep = open(&json(config).unwrap(), None).unwrap();
+    let init = "database.initialize_builtin";
+    let read = "database.read_builtin";
+    let run = |name: &str| json!({"op":"sql","name":name});
+    let insert = |n| json!({"op":"sql","name":"insert","params":[n,[255,0]]});
+    let put = |n| json!({"op":"put","key":"version","value":[n]});
+    call(
+        &mut ep,
+        init,
+        json!({"steps":[run("create"),run("index"),insert(1),put(1)]}),
+    );
+    for name in [
+        "protected",
+        "private",
+        "schema",
+        "reindex",
+        "commit",
+        "pragma",
+        "attach",
+        "bad",
+        "missing",
+    ] {
+        let request = json(json!({"steps":[insert(2),put(2),run(name)]})).unwrap();
+        assert!(ep.call(init, &request).is_err(), "{name}");
+    }
+    assert!(
+        ep.call(read, &json(json!({"steps":[insert(2)]})).unwrap())
+            .is_err()
+    );
+    assert_eq!(
+        call(&mut ep, read, json!({"steps":[run("rows")]})),
+        json!([[[1, [255, 0]]]])
+    );
+    assert_eq!(
+        call(&mut ep, "database.store.get", json!("version")),
+        json!([1])
+    );
+    call(&mut ep, init, json!({"steps":[insert(2),put(2)]}));
+    assert_eq!(
+        call(&mut ep, "database.store.get", json!("version")),
+        json!([2])
+    );
+    assert_eq!(
+        call(&mut ep, "database.store.list", json!("v")),
+        json!(["version"])
+    );
+    call(
+        &mut ep,
+        "database.store.apply",
+        json!({"checks":[{"key":"version","expected":[2]}],"changes":[{"Delete":{"key":"version"}}]}),
+    );
+    assert_eq!(
+        call(&mut ep, "database.store.get", json!("version")),
+        Value::Null
+    );
+}
+
+#[test]
+fn callback_can_migrate_atomically_but_cannot_commit_after_failed_step() {
+    let peer = Peer::new(|method, input| {
+        assert_eq!(method, "database.initialize_builtin");
+        let pre: Vec<Value> = parse(input)?;
+        let key = br#"{"op":"get","key":"version"}"#;
+        assert_eq!(service("database.step", key)?, b"null");
+        service(
+            "database.step",
+            br#"{"op":"put","key":"version","value":[2]}"#,
+        )?;
+        if !pre.is_empty() {
+            assert!(service("database.step", br#"{"op":"sql","name":"undeclared"}"#).is_err());
+        }
+        Ok(b"42".to_vec())
+    });
+    let mut ep = open(br#"{"builtin":{"id":"demo"}}"#, Some(peer)).unwrap();
+    let attempted = br#"{"callback":true,"steps":[{"op":"get","key":"version"}]}"#;
+    assert!(ep.call("database.initialize_builtin", attempted).is_err());
+    assert!(service("database.step", b"{}").is_err());
+    assert_eq!(
+        call(
+            &mut ep,
+            "database.initialize_builtin",
+            json!({"callback":true})
+        ),
+        42
+    );
+    assert_eq!(
+        call(&mut ep, "database.store.get", json!("version")),
+        json!([2])
+    );
+}
+
+#[test]
+fn permission_validation_keeps_duplicate_fields_and_local_consent_distinct() {
+    let mut ep = open(b"{}", None).unwrap();
+    let valid = br#"{"owner":"a","artifact":"b","scope":"c","revision":1,"action":"approve"}"#;
+    let duplicate=br#"{"owner":"a","artifact":"b","scope":"c","revision":1,"action":"deny","action":"approve"}"#;
+    assert_eq!(ep.call("permissions.validate", valid).unwrap(), b"null");
+    assert!(ep.call("permissions.validate", duplicate).is_err());
+    assert_eq!(
+        ep.call("permissions.approve_root", valid).unwrap_err().code,
+        3
+    );
+    assert!(ep.call("permissions.decide", valid).is_err());
+    assert_eq!(call(&mut ep, "permissions.list", Value::Null), json!([]));
+}
+
+#[test]
+fn database_sharing_keeps_records_without_transferring_operator_access() {
+    let db = {
+        let mut source = open(br#"{"local_operator":true,"builtin":{"id":"demo"}}"#, None).unwrap();
+        call(
+            &mut source,
+            "database.initialize_builtin",
+            json!({"steps":[{"op":"put","key":"value","value":[7]}]}),
+        );
+        assert!(source.share("local_operator").is_err());
+        source.share("database").unwrap()
+    };
+    std::thread::spawn(move || {
+        let mut ep = with_shared(&[db], || {
+            assert!(open(br#"{"database":"elsewhere"}"#, None).is_err());
+            open(br#"{"builtin":{"id":"demo"}}"#, None).unwrap()
+        });
+        call(&mut ep, "database.initialize_builtin", json!({}));
+        assert_eq!(
+            call(&mut ep, "database.store.get", json!("value")),
+            json!([7])
+        );
+        assert_eq!(
+            ep.call("permissions.decide_local", b"{}").unwrap_err().code,
+            3
+        );
+    })
+    .join()
+    .unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn encoder_pin_only_selects_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("encoder.json");
+    let mut config = json!({"package":{"id":"example","pinned_key":"publisher.pem","signature":"worker.sig","executable":"worker"}});
+    fs::write(&path, json(&config).unwrap()).unwrap();
+    let mut ep = open(&json(json!({"encoder_config":path})).unwrap(), None).unwrap();
+    assert_eq!(call(&mut ep, "update.configured", Value::Null), Value::Null);
+    assert_eq!(ep.call("module.configured", b"").unwrap_err().code, 3);
+    config["package"]["id"] = json!("vibeshine.encode");
+    fs::write(path, json(config).unwrap()).unwrap();
+    assert!(ep.call("update.configured", b"").is_err());
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn live_graph_imports_the_host_network_audit_only_when_shared() {
+    let mut network = crate::network::open(b"{}", None).unwrap();
+    let config = br#"{"session":{"path":"session.json"}}"#;
+    let mut local = open(config, None).unwrap();
+    let mut linked = with_shared(&[network.share("network").unwrap()], || {
+        open(config, None).unwrap()
+    });
+    let denied = call(
+        &mut network,
+        "connect_tcp",
+        json!({"address":"127.0.0.1:9","purpose":"status"}),
+    );
+    assert_eq!(denied["status"], "denied");
+    drop(network);
+    let events = call(&mut linked, "session.audit", Value::Null);
+    assert_eq!(events[0]["audit_id"], denied["audit_id"]);
+    assert_eq!(events[0]["plugin"], "unprovisioned");
+    assert_eq!(call(&mut local, "session.audit", Value::Null), json!([]));
 }

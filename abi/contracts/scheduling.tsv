@@ -1,0 +1,6 @@
+@open	json	empty	Trusted host policy peer. Never delegate scheduling to a plugin.
+available	empty	json	Whether the SDK can request priority scheduling on this host.
+adopt	empty	json	Host startup pin only. Adopt existing scheduling authority before threads start.
+handoff	empty	empty	Linux installed launcher pin only. Perform the SDK handoff for the preselected host.
+raise	empty	json	Ask the host to approve the SDK scheduling policy for the calling thread.
+device	empty	bytes	With a device pin, invoke the trusted host device factory under the SDK scheduler.

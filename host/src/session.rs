@@ -362,10 +362,17 @@ pub struct LaunchTarget {
 
 impl LaunchTarget {
     pub fn current(self) -> Option<&'static str> {
-        std::panic::catch_unwind(self.resolve)
+        Self::resolve_key(self.resolve)
+    }
+
+    /// Run the same local probe with a call-scoped or owned identifier.
+    pub fn resolve_key<T: AsRef<str>>(
+        resolve: impl FnOnce() -> Option<T> + std::panic::UnwindSafe,
+    ) -> Option<T> {
+        std::panic::catch_unwind(resolve)
             .ok()
             .flatten()
-            .filter(|key| crate::launch::identifier(key))
+            .filter(|key| crate::launch::identifier(key.as_ref()))
     }
 }
 

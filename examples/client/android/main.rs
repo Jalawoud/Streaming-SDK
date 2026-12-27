@@ -1,22 +1,14 @@
 //! Native entry point for SDLActivity. No command shell or child process.
 #![cfg(target_os = "android")]
 
-use std::{
-    ffi::{c_char, c_int},
-    sync::{Arc, atomic::AtomicBool},
-};
-use streaming_client::{Application, FixtureOptions, Result};
+use standalone_client::{SAMPLE, open};
+use std::ffi::{c_char, c_int};
+use streaming_sdk::{Result, catalog};
 
 fn play() -> Result<()> {
-    let mut client = Application::new("Standalone Player", "standalone-client")
-        .version(env!("CARGO_PKG_VERSION"))
-        .initialize_android(None)?;
-    let stop = Arc::new(AtomicBool::new(false));
-    client.play_fixture_bytes(
-        include_bytes!("../../../runtime/assets/sweep-720p.h264au"),
-        FixtureOptions::default(),
-        &stop,
-    )
+    let mut client = open(true)?;
+    client.call(catalog::METHOD_CLIENT_PLAY_FIXTURE_BYTES, SAMPLE)?;
+    client.close()
 }
 
 /// SDLActivity invokes this function on its SDL main thread.

@@ -1,8 +1,9 @@
 # Host log storage and incident collection
 
-The `logs` domain requires the `managers` feature. Only a trusted host should
-open these handles. The host selects the owner, controls the store directory
-and can access records for every provider. Give plugins a scoped logger.
+The `logs` domain requires the `host-managers` feature (included in `managers`).
+Only a trusted host should open these handles. The host selects the owner,
+controls the store directory and can access records for every provider.
+Give plugins a scoped logger.
 
 Open with e.g. `{"database":"/absolute/path/host.db","owner":"camera"}`.
 The store uses the SDK's corresponding `host.db.logs` directory. Pass an
@@ -10,12 +11,35 @@ absolute `directory` instead of `database` to select a dedicated store.
 Use only an application-managed log directory. Opening it can create files,
 recover a partial record and rotate old log segments. With `{}` no store is
 opened. This supports standalone parsing and reading an existing collector.
-An optional `owner` labels records submitted through the logger.
+An optional `owner` labels records submitted through the logger. Owner names
+must be nonblank, single-line text without control characters, up to 512 UTF-8 bytes.
 
 All arguments and responses are JSON. Use empty bytes for no arguments.
 Void operations return `null`. Invalid inputs fail with INVALID. I/O errors,
 failed delivery or process registration conflicts return FAILED. Unknown
 methods return UNSUPPORTED.
+
+## Sharing a store
+
+Call `streaming_share_v1` with the service name `logs`. The resulting
+[shared owner](include/streaming_shared.h) retains the same writer queue,
+threshold, health and dropped count after the original endpoint closes.
+A trusted thread can pass it to `streaming_open_shared_v1` for the `logs`
+domain with `{}` and its own visitor peer. Omit both path fields. The new
+handle retains the store independently and can be used only on its opening
+thread. Release the shared owner once no more opens are needed.
+
+An unbound store allows `{"owner":"camera"}` on a shared open. A store
+already bound to an owner keeps that identity, including on later exports.
+Changing it fails. The owner labels submissions, while reading and controls
+still have host-wide access. Do not export this service to plugins.
+
+To hand off only a logger, bind an owner and export `logger`. This selects
+the store's logger if configured, otherwise the process factory at the time
+of export. Open the service with `{}` and no peer. Only `record` is available.
+A recipient cannot read records, configure a factory or change the owner.
+A host adapter that already traces events under the same owner can export
+`forwarded_logger` to avoid tracing them twice.
 
 ## Store operations
 
@@ -33,6 +57,11 @@ methods return UNSUPPORTED.
 | `visit` | none | Visit oldest first and return the count |
 | `visit_reverse` | none | Visit newest first and return the count, including the last delivered record |
 
+Both `record` and `factory.record` accept a complete Diagnostic. For a
+feature warning you can also supply exactly `warning`, `reason` and `outcome`.
+The SDK fills in its default operation and action. To include an audit ID,
+send a complete structured warning with the operation and action.
+
 Stored records have `timestamp_ms`, `level` (lowercase string), `plugin` and
 `message`, with optional `reason`, `outcome`, `audit_id`, `operation` and
 `action`. Keep them log-safe. A bound owner must match `plugin` on submit.
@@ -44,6 +73,12 @@ at the writer. Operational warnings and failures carry their audit IDs and
 remain eligible when ordinary messages are muted. A successful submission
 can still be filtered or lost. Call `flush` before taking a snapshot or
 changing policy when ordering matters. Check health and dropped counts.
+
+To restore a saved level, open a trusted [state](state.md) handle on the
+same database with the appropriate built-in ID. Read the host-owned record
+with `json.get`. For a record containing `[revision, settings]`, pass the
+revision and threshold field to `set_minimum_level`. The host chooses the
+fallback for a missing or malformed setting.
 
 Both visitor methods call the peer synchronously with method `logs.visit`
 and one stored record per invocation. Forward callbacks return any response,
@@ -65,10 +100,33 @@ life of the process. Registering a second factory fails.
 - `factory.record` sends one SDK diagnostic via the host's configured
   factory using the bound owner. The default destination is stderr.
 
-Call `diagnostics.start` on a store to start the SDK's process-wide timing
-collector and incident journal. It returns the initial snapshot. Choose
-either this collector or the raw recorder in [diagnostics](diagnostics.md).
+Call `diagnostics.start` to start the SDK's process-wide timing collector
+and incident journal. Pass an absolute directory as a JSON string to run
+without a store, or omit the argument to use the current store's directory.
+It returns the initial snapshot. Choose either this collector or the raw
+recorder in [diagnostics](diagnostics.md).
 Both require the same SDK trace stream. The collector stays active after
 the handle closes. `diagnostics.current` returns the latest snapshot or
 `null` if no collector exists. Snapshots include the run ID, timing windows,
 active operations, incidents, worker stages, history health and drop counts.
+
+## Rust host binding
+
+The [Rust logging module](bindings/rust/src/logs.rs) uses the same C service
+with the default `json` feature. Cloning `LogStore` shares the same writer
+across threads. Visitor closures can borrow the caller's state and always
+run on the calling thread.
+
+```rust
+use streaming_sdk::logs::LogStore;
+
+let logs = LogStore::for_database(database)?;
+let logger = logs.logger("camera")?;
+logger.info("Capture started")?;
+logs.flush()?;
+let mut newest = None;
+logs.visit_reverse(|entry| {
+    newest = Some(entry);
+    Ok(false)
+})?;
+```

@@ -1,0 +1,11 @@
+host-plugins/reporting	vibeshine_network_reporting::Condition::new	data	reporting.report	Resolve the permanent reason string before constructing an observation with no initial error.
+host-plugins/reporting	vibeshine_network_reporting::Condition::with_error	data	reporting.report	An optional error string is attached to the registered condition and delivered to the scoped sink.
+host-plugins/reporting	vibeshine_network_reporting::Reporter::new	callback	reporting.@open	Bind the peer to an SDK Reporter with an optional SDK caller location and an acknowledgement channel.
+host-plugins/reporting	vibeshine_network_reporting::Reporter::report	callback	reporting.report	Dispatch through the bound Reporter synchronously. A dropped diagnostic fails delivery without affecting the next report.
+host-plugins/reporting	vibeshine_network_reporting::registry::ReasonCode::as_str	direct	reporting.reason.all	Serialize each permanent SDK code in registry order as the reason field.
+host-plugins/reporting	vibeshine_network_reporting::registry::ReasonCode::classification	adapter	reporting.reason.get	Map the SDK classification to a stable snake-case label without authorizing enforcement.
+host-plugins/reporting	vibeshine_network_reporting::registry::ReasonCode::from_code	direct	reporting.reason.get	Look up the exact string with the registry and return null if absent.
+host-plugins/reporting	vibeshine_network_reporting::registry::ReasonCode::summary	direct	reporting.reason.get	Return the SDK log-safe description in the summary field.
+host	vibeshine_sdk::drivers::DriverDependency::new	direct	reporting.driver.new	Construct a declaration using the supplied identifier and deserialized SDK requirement.
+host	vibeshine_sdk::drivers::DriverDependency::valid_id	direct	reporting.driver.valid_id	Return the SDK identifier check on the deserialized declaration.
+host	vibeshine_sdk::drivers::DriverDependency::valid_list	direct	reporting.driver.valid_list	Apply the SDK list check to every supplied declaration including package hints and duplicate IDs.

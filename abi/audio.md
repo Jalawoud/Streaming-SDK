@@ -67,7 +67,10 @@ checks the decision against the result. A valid explained operation failure
 travels as a status frame with C return code `STREAMING_OK`. This allows the
 caller to receive the explanation and decide how to proceed. Invalid frames,
 callback transport errors and contradictory decisions fail the ABI call.
-An unsuccessful open leaves the endpoint closed.
+An unsuccessful open leaves the endpoint closed. The peer owns its partial
+resources until it returns a valid successful open and must release them on
+failure. The peer context owns the device for the entire open stream. Device
+handles never travel in packet bytes.
 
 ## Hooks
 
@@ -82,7 +85,9 @@ packet bytes without the decision. The SDK keeps the inner decision and
 forwards it automatically for an unchanged result. Return empty bytes to
 preserve the result or a complete status frame to replace it. A transformation
 must preserve sequence, payload size, codec and duration. The bridge checks
-sequence and size. The provider is responsible for valid encoded media.
+sequence and size. A packet edit without an explicit decision inherits the
+inner outcome, including any original fallback explanation and audit ID.
+The provider is responsible for valid encoded media.
 Recovery from an error or a change between idle and delivery requires an
 explained decision. A bare successful replacement cannot discard a failed
 decision.

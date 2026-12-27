@@ -11,6 +11,13 @@ cp "$binary" "$work/standalone-client"
 player="$work/standalone-client"
 "$player" --help | grep -F 'Usage: standalone-client'
 "$player" fixture
+"$player" browse | grep -F 'Browse _nvstream._tcp.local. via mDNS'
+"$player" sample > "$work/sample.log"
+grep -F 'access units 60, decoded 60, submitted 60' "$work/sample.log"
+if "$player" play "$work/missing.h264au" > "$work/missing.log" 2>&1; then
+    echo "Expected missing fixture playback to fail" >&2
+    exit 1
+fi
 "$player" play runtime/assets/sweep-720p.h264au > "$work/play.log"
 grep -F 'access units 60, decoded 60, submitted 60' "$work/play.log"
 python3 runtime/tests/test-planar-providers.py "$player"

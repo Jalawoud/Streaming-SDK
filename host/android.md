@@ -1,10 +1,12 @@
 # Android host frames
 
-Use [`stream::android::capture_session`](src/stream/android.rs) to pass
-the latest app-supplied `RGBA_8888` image to the host's capture hooks.
-The adapter reads a slice in the calling process and returns an owned
-`EncoderFrame::Cpu` (Android's `session::CaptureFrame`). It has no JNI,
-display, network, permission or service dependency.
+Use the [capture endpoint](../abi/capture.md#android-imagereader) to pass
+the latest app-supplied `RGBA_8888` image to a host. The
+[Rust example](examples/standalone/examples/android.rs) embeds the base
+`streaming-abi` profile and uses [`streaming-sdk`](../abi/bindings/rust/README.md).
+Java and Kotlin use the [JVM binding](../abi/bindings/jvm/README.md)
+with the same operation names. The application owns the display, projection
+and image lifetime.
 
 ## The app owns the projection
 
@@ -21,7 +23,8 @@ display, network, permission or service dependency.
    display. Route the approved content to the app's `ImageReader` surface.
    Respect the user's choice of window or screen. Resize the existing
    virtual display and update the surface when the shared area changes.
-4. Call `sender.close()` immediately on stop, failure and in `onStop()`.
+4. Stop accepting images immediately on stop, failure and in `onStop()`.
+   Revoke the handoff with `android.close` on the endpoint's owner thread.
    Offer a stop action that also calls `MediaProjection.stop()`. Stop
    downstream delivery and discard frames already handed to the host.
    Detach the listener and let in-flight callbacks finish before releasing
@@ -30,15 +33,55 @@ display, network, permission or service dependency.
 
 ## Connect the image callback to the host
 
-After each authorization, use a fresh pair with the host's provider scope
-and capture hooks.
+After each authorization, open a fresh `capture` endpoint and call
+`android.open` with empty input. Serialize submissions, polls and revocation
+on that endpoint's opening thread. Discard queued work from older projections.
+
+1. Call `android.submit` with one UTF-8 JSON line, a line feed byte and
+   the original plane bytes. The JSON result is `"Queued"` or
+   `"Replaced"`. A rejected submission leaves the last valid image pending.
+2. Call `android.capture` with empty input to take the newest accepted
+   [CPU frame](../abi/encoder.md#media-packets). An empty successful result means idle.
+   The [standalone hook](examples/standalone/src/lib.rs) passes that packet to
+   `native.frame` and copies the borrowed `pixels` view during its callback.
+3. Call `android.close` with empty input to discard any pending image.
+   Close the endpoint on its owner thread. Submitting or polling a revoked
+   handoff fails. Starting a new projection requires fresh consent.
+
+This Kotlin example exercises the whole handoff with one synthetic row.
+The eight visible bytes are enough because the last row needs no trailing
+padding. In a live application, keep the endpoint open for the projection
+and run all image submissions and polls on its owner thread.
+
+```kotlin
+import com.vibeshine.streaming.*
+
+fun sampleFrame(): ByteArray = withEndpoint("capture") { source ->
+    source("android.open")
+    try {
+        val header = """{"width":2,"height":1,"row_stride":12,"pixel_stride":4,"sequence":7,"timestamp_ns":42000}"""
+        val plane = byteArrayOf(-1, 0, 0, -1, 0, -1, 0, -1)
+        source("android.submit", (header + "\n").encodeToByteArray() + plane)
+        source("android.capture")
+    } finally {
+        source("android.close")
+    }
+}
+```
+
+### Rust provider contract
+
+The underlying [ImageReader adapter](src/stream/android.rs) implements the
+one-frame handoff. A provider working directly with a Rust scope and hooks
+creates its sender and provider together.
 
 ```rust
 let (sender, provider) = vibeshine_sdk::stream::android::capture_session(&scope.context());
 let mut capture = hooks.wrap(provider);
 ```
 
-Keep the sender in the image listener. Submit images in callback order with
+Keep the sender in the image listener and call `sender.close()` on revocation.
+Submit images in callback order with
 `sender.submit(layout, bytes, sequence, timestamp_ns)`. `Submission::Queued`
 fills an empty slot. `Submission::Replaced` supersedes an unread frame so
 a slow consumer never accumulates a backlog. Invalid input leaves a valid
@@ -58,20 +101,18 @@ Treat a missing image as idle. While the image remains open, check the format,
 crop and dimensions, then pass the first visible pixel and the valid bytes
 remaining in the [plane buffer](https://developer.android.com/reference/android/media/Image.Plane).
 Use the plane's **byte** strides and visible width and height. Check signed
-platform values before converting them to unsigned Rust fields. Map the
+platform values before converting them to unsigned fields. Map the
 [image timestamp](https://developer.android.com/reference/android/media/Image#getTimestamp())
-to the same monotonic nanosecond clock as the host. Pass `None` for color
-metadata if the source color space and range are unknown.
+to the same monotonic nanosecond clock as the host. Omit the optional
+`color` field if the source color space and range are unknown.
 
-For direct conversion without a provider, call
-`layout.frame(bytes, sequence, timestamp_ns)`. Both paths copy a borrowed slice
-once into tight RGBA rows. An owned, packed Rust `Vec<u8>` can move directly
-into the frame. Padding is discarded, including after the final visible
-pixel. The converter preserves channel order, alpha and color metadata.
-It returns `EncoderErrorKind::InvalidInput` for overlapping or incomplete
-rows and checked arithmetic overflow. Close each image in a `finally` block
-or equivalent guard on both success and failure. The returned frame owns
-all its pixels, so the encoder can consume it after the image closes.
+For direct conversion without a pending slot, call `android.frame` with the
+same input format as `android.submit`. Both paths pack the visible RGBA rows
+and preserve channel order, alpha and color metadata. Overlapping or
+incomplete rows and arithmetic overflow return `STREAMING_INVALID`.
+Keep the plane valid until the call returns. Close each image in a
+`finally` block or equivalent guard on both success and failure. After a
+successful submission the image can close before the next poll.
 
 When probing an encoder, use `FrameKind::Cpu(PixelFormat::Rgba8)` as the
 input kind. See the [MediaCodec and provider matrix](../modules/host/README.md)
@@ -82,16 +123,29 @@ for optional native encoding dependencies and device checks.
 The [standalone example](examples/standalone/examples/android.rs) uses two
 synthetic rows with padding omitted after the final pixel. It checks the
 owned frame through a capture hook, polls the idle slot and closes the session.
-From the SDK root
-these commands run locally without projection permission or an Android device.
+From the SDK root, run these commands locally without projection permission
+or an Android device.
 
 ```sh
-cargo run --manifest-path host/examples/standalone/Cargo.toml --example android --locked --offline
-cargo test --manifest-path host/Cargo.toml --test android_capture --test platform_capture --locked --offline
+cargo run --manifest-path host/examples/standalone/Cargo.toml --example android --locked
+cargo test --manifest-path host/Cargo.toml --test android_capture --test platform_capture --locked
 ```
 
-With an Android NDK linker, Rust target and test runner configured, add
-`--target aarch64-linux-android` to each command to exercise Android binaries.
+For an ARM64 build on Linux x86-64, set `ANDROID_NDK_HOME` to your Android
+NDK installation. Configure the C compiler, archiver and Rust linker in
+the same shell.
+
+```sh
+rustup target add aarch64-linux-android
+tools="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+export CC_aarch64_linux_android="$tools/aarch64-linux-android26-clang"
+export AR_aarch64_linux_android="$tools/llvm-ar"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+cargo build --target aarch64-linux-android --manifest-path host/examples/standalone/Cargo.toml --locked --bins --examples
+```
+
+With a test runner configured for this target, add `--target aarch64-linux-android`
+to the local run and test commands to exercise the Android binaries.
 
 For release builds, check [Android's 16 KiB page size guidance](https://developer.android.com/guide/practices/page-sizes).
 NDK r28 and later use compatible ELF alignment by default. With r27, pass

@@ -126,23 +126,27 @@ pub fn matches(range: &str, version: Option<&str>) -> bool {
         .is_some_and(|v| VersionReq::parse(range).is_ok_and(|r| r.matches(&v)))
 }
 
+/// Dependency reports from the resolver use static state names.
+pub type Status = StatusRef<'static>;
+
+/// Borrow the state label while rendering a caller-supplied report.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct Status {
+pub struct StatusRef<'a> {
     pub source: String,
     pub requirement: String,
     pub optional: bool,
-    pub status: &'static str,
+    pub status: &'a str,
     pub id: Option<String>,
     pub version: Option<String>,
     pub releases: String,
 }
-impl Status {
+impl<'a> StatusRef<'a> {
     pub fn new(
         source: &str,
         range: &str,
         optional: bool,
-        status: &'static str,
+        status: &'a str,
         id: Option<&str>,
         version: Option<&str>,
     ) -> Self {

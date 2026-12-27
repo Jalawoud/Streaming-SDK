@@ -4,7 +4,10 @@ Open `encoder` with one context per provider instance. This API is for trusted n
 
 - `{}` with no peer provides configuration and frame checks.
 - `{"provider":"ffmpeg"}` with no peer selects the SDK's built-in FFmpeg provider. Build with `--features vibeshine-encode`. Availability depends on the libraries and devices on the target.
+- With `--features host-modules`, use `{"provider":"ffmpeg","backends":["software"]}` to restrict FFmpeg to software encoding, including AV1 when available. The [codec guide](codecs.md) lists backend families, native `nvenc`, Windows `amf`, installed `pyrowave` and the startup authorization required by `pyrowave_custom`.
 - `{}` with a peer or `{"provider":"callback"}` with a peer installs a foreign `EncoderProvider`. The callback must remain usable through teardown. To fence a shared resource, set `reuse` to `{"AfterRelease":"device-0"}` or `{"Shared":"device-0"}`. The default is `"Independent"`. Use the same key for every route that uses the resource.
+
+Set `diagnostics` to true and supply a peer to receive SDK diagnostics on `encoder.diagnostic` instead of stderr, including for the FFmpeg and worker clients. Return an empty payload. Diagnostic delivery can run on a cleanup thread. Preserve the registration until its final release. A failed diagnostic cannot reverse an already reported operation.
 
 A nonzero C status indicates a bridge or request error. The payload on success can contain a provider-local error. In the table below, **result** means `{"Ok":value}` or `{"Err":{"kind":"Unavailable","reason":"Device busy","requirement":null,"audit_id":null}}`. See [EncoderError](../host/src/encoder/error.rs) for the remaining kinds. Keep diagnostic fields free of user content. The host decides how to respond to failures.
 
@@ -26,11 +29,16 @@ Use the resulting config object in a route of the form `{"candidate":"software",
 | `rtx_hdr` | Tuning object with tagged values such as `{"rtx_hdr":{"Bool":true}}` | Result containing RtxHdrSettings |
 | `write_tuning` | Pair of RtxHdrSettings and existing tuning object | Updated tuning object |
 | `validated_error` | EncoderError | Error with bounded single-line diagnostics |
+| `warning`, `warn` | Object with `error`, `operation`, `warning`, `outcome`, optional `action` | SDK warning record. Only `warn` emits it. The default action is `FailOperation` |
 | `check_control_reply` | Control completion | Checked control completion |
 | `drm_pq` | 32 raw DRM metadata bytes on Linux or FreeBSD | HdrMetadata or null |
 | `plane_bytes` | One binary plane index byte followed by an input packet | CPU plane span from first to last active byte including internal row padding |
 | `mastering_metadata` | RtxHdrSettings | HdrMetadata |
 | `validate_frame` | Input packet below | Array of kind, dimensions, sequence, timestamp_ns, color |
+| `retain` | Native frame packet | Endpoint-local lease ID for storage and synchronization only |
+| `retain_cv_pixel_buffer` | Ready Core Video packet | Endpoint-local ID for independent reads on macOS |
+| `submit_retained` | Core Video image ID | Same completion as `submit` |
+| `release` | Lease ID from either retain operation | null |
 | `enumerate` | null | Result containing EncoderCandidate array |
 | `resource_reuse` | Route | Reuse declaration |
 | `probe`, `open` | Route | Result containing null |
@@ -57,7 +65,23 @@ Each packet starts with a single UTF-8 JSON line of at most 8192 bytes, then LF,
 {"Cpu":{"width":128,"height":96,"format":"Rgba8","sequence":7,"timestamp_ns":125,"color":null,"planes":[{"offset":0,"stride":512}]}}
 ```
 
-Append the plane bytes after LF. CPU bytes are copied into the SDK-owned frame. Linux and FreeBSD also support `DmaBuf` with `width`, `height`, `sequence`, `timestamp_ns`, `fourcc`, `modifier`, `color` and one to four planes. Each plane has `fd`, optional `acquire_fence`, `pitch` and `offset`. Color is `"Unknown"`, `"Srgb"` or `{"Bt2020Pq":[...32 bytes...]}`. Append an optional [GammaLut](../host/src/stream/dmabuf.rs) in its little-endian byte format. The bridge duplicates file descriptors. A callback borrows those duplicates until return and must duplicate them again before retaining for asynchronous use. The importer must validate the actual resource, observe synchronization fences and pin storage through the last read. Native D3D11 and Core Video frame import are outside this packet format.
+Append the plane bytes after LF. CPU bytes are copied into the SDK-owned frame. Linux and FreeBSD also support `DmaBuf` with `width`, `height`, `sequence`, `timestamp_ns`, `fourcc`, `modifier`, `color` and one to four planes. Each plane has `fd`, optional `acquire_fence`, `pitch` and `offset`. Color is `"Unknown"`, `"Srgb"` or `{"Bt2020Pq":[...32 bytes...]}`. Append an optional [GammaLut](../host/src/stream/dmabuf.rs) in its little-endian byte format. The bridge duplicates file descriptors. A callback borrows those duplicates until return and must duplicate them again before retaining for asynchronous use. The importer must validate the actual resource, observe synchronization fences and pin storage through the last read. The [resource API](include/streaming_resources.h) also lends `pixels` of kind `bytes` for CPU callbacks. For DMA-BUF it lends `plane0` through `plane3` of kind `dmabuf.fd` and optional `fence0` through `fence3` of kind `sync.fd`. Their view addresses encode descriptor plus one so descriptor zero is representable. Never treat an FD view as a pointer.
+
+### Native images
+
+Bind live resources with `streaming_bind_v1` on the idle endpoint. Native packets refer to the caller's slot names. The image format is the SDK's tagged NativeFormat. For example, register a shared NT texture named `screen` of kind `d3d11.texture` and a shared NT fence named `ready` of kind `d3d11.fence`, each with length zero. A packet then has the following line followed by LF and **no** inline pixels.
+
+```json
+{"Native":{"width":128,"height":96,"format":{"D3d11Texture":"Rgba8"},"sequence":7,"timestamp_ns":125,"color":null,"subresource_index":0,"resource":"screen","synchronization":{"WindowsFence":{"resource":"ready","value":99}}}}
+```
+
+For D3D11, `synchronization` can also be `"Ready"` or `{"WindowsKeyedMutex":{"acquire_key":0,"release_key":1}}`. Use an OS-validated shared NT handle for the selected adapter. The resource owner must keep the texture, its generation and the fence valid until final release. Before reading, the importer must wait for the indicated fence value or acquire the keyed mutex. Release a keyed mutex with the specified key only after reads finish. Ready means all writes finished before handoff.
+
+On macOS, register `cv.pixel_buffer` with the address of a live, immutable, thread-transferable CVPixelBufferRef and length zero. Use `{"CvPixelBuffer":"Bgra8"}` with the actual pixel format, subresource zero and `"Ready"`. The owner must retain the reference and exclude writes and recycling through final release on any thread. The bridge cannot validate a raw platform object. Only trusted embedding code may populate slots.
+
+For `encoder.submit`, the callback's metadata names the image `texture` and optional fence `fence`. Use `streaming_view_v1` with those names and the exact kind. Read, synchronize and finish using them on that invocation before returning. They cannot be stored or used for a later operation. Slot replacement and unbinding leave already acquired SDK owners pinned. The separate `retain` operation pins ownership only. It never authorizes further use of a callback view. Only `retain_cv_pixel_buffer` supports independent reads via `submit_retained`. Release explicit pins by ID or close the endpoint. Reusing a sequence already in flight is rejected. Native handles cannot be sent over the Linux worker protocol.
+
+### Delivery
 
 A true submit result accepts the frame. False means busy and the caller can retry the original. Provide a unique sequence for each outstanding frame, up to 256 at once. Poll for coded output. A readiness hint failure does not prevent polling. Calling drain closes intake. Keep draining until completion or failure, with a host-defined deadline.
 
@@ -72,7 +96,7 @@ Retire a session on a failed output operation or an ambiguous submission. Check 
 
 ## Linux worker protocol
 
-For an isolated provider executable, use `worker_publish` on a callback or FFmpeg endpoint before starting an instance. This consumes the provider and serves the existing SDK worker protocol on the private stdio and media channels until EOF. Only run this in the dedicated worker launched by the trusted host. The SDK requires the host-supplied encoder channel. It does not create permissions or launch a worker here.
+For an isolated provider executable, use `worker_publish` on a callback or built-in provider endpoint before starting an instance. This consumes the provider and serves the existing SDK worker protocol on the private stdio and media channels until EOF. Only run this in the dedicated worker launched by the trusted host. The SDK requires the host-supplied encoder channel. It does not create permissions or launch a worker here.
 
 The trusted host opens a separate `encoder` endpoint with `{"provider":"worker","channels":{"control_fd":12,"media_fd":13,"timeout_ms":2000}}`. Supply two dedicated, connected Unix stream sockets for an already approved worker. The bridge duplicates descriptors, changes socket options, reads and validates the initial descriptor under the timeout and owns subsequent I/O. On handshake failure discard both channels. Do not pass descriptors supplied by an untrusted caller.
 
@@ -82,10 +106,12 @@ The trusted host opens a separate `encoder` endpoint with `{"provider":"worker",
 
 ## Linux qualification
 
-Run from the ABI crate with FFmpeg and libx264 available. The [C test](src/encoder/roundtrip.c) requests H.264, checks timing and keyframe status, then emits one access unit. Decoding should yield 49,152 bytes of RGBA.
+Run from the ABI crate with FFmpeg and libx264 available. The [lease fixture](src/encoder/lease_test.c) uses opaque sentinel values to verify D3D11 slot ownership, fence transport and callback boundaries without a GPU driver. When building that fixture on macOS, add `-framework CoreFoundation -framework CoreVideo` to exercise a real CVPixelBuffer. The Python test compares direct and callback-backed encoders in separate worker processes. The [C test](src/encoder/roundtrip.c) requests H.264, checks timing and keyframe status, then emits one access unit. Decoding should yield 49,152 bytes of RGBA.
 
 ```sh
 cargo build --features vibeshine-encode
+cc -std=c11 -Iinclude src/encoder/lease_test.c -Ltarget/debug -lstreaming_abi -Wl,-rpath,"$PWD/target/debug" -o target/encoder-leases
+target/encoder-leases
 cc -std=c11 -Iinclude src/encoder/roundtrip.c -Ltarget/debug -lstreaming_abi -Wl,-rpath,"$PWD/target/debug" -o target/encoder-test
 target/encoder-test | ffmpeg -v error -f h264 -i - -frames:v 1 -pix_fmt rgba -f rawvideo - | wc -c
 python3 src/encoder/worker_roundtrip.py target/debug/libstreaming_abi.so | ffmpeg -v error -f h264 -i - -frames:v 1 -pix_fmt rgba -f rawvideo - | wc -c

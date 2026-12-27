@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 pub(super) type Slot = Arc<CallSlot<CallId>>;
 pub(super) struct Connection {
     pub slot: Slot,
+    layer: bool,
+    peer: Peer,
     expected: Requirement,
     descriptor: Option<Descriptor>,
     buffered: Cursor<Vec<u8>>,
@@ -58,10 +60,12 @@ impl Write for Pipe<'_> {
     }
 }
 impl Connection {
-    pub fn new(live: &Mediator, expected: Requirement) -> Self {
+    pub fn new(live: &Mediator, expected: Requirement, layer: bool, peer: Peer) -> Self {
         Self {
             slot: Arc::new(CallSlot::new(Principal::reviewed(live))),
             expected,
+            layer,
+            peer,
             descriptor: None,
             buffered: Cursor::default(),
         }
@@ -107,8 +111,12 @@ impl Connection {
             deadline,
         };
         if self.descriptor.is_none() {
-            let descriptor =
-                worker::read_scoped_descriptor(&mut pipe).inspect_err(|_| live.revoke())?;
+            let descriptor = (if self.layer {
+                worker::read_scoped_layer_descriptor(&mut pipe)
+            } else {
+                worker::read_scoped_descriptor(&mut pipe)
+            })
+            .inspect_err(|_| live.revoke())?;
             if descriptor.id != self.expected.id
                 || descriptor.major != self.expected.major
                 || descriptor.minor < self.expected.min_minor
@@ -141,8 +149,14 @@ impl Connection {
             operation,
             payload,
         };
-        let reply = worker::exchange_scoped(&mut pipe, req, Some(bound.key()))
-            .inspect_err(|_| live.revoke())?;
+        let reply = if self.layer {
+            forward(&mut pipe, req, &bound, &self.expected, &self.peer)
+                .inspect_err(|_| live.revoke())?
+                .map_err(Error::failed)?
+        } else {
+            worker::exchange_scoped(&mut pipe, req, Some(bound.key()))
+                .inspect_err(|_| live.revoke())?
+        };
         if !bound.chain().active() {
             live.revoke();
             return Err(Error::failed("exchange expired or revoked"));
@@ -154,6 +168,34 @@ impl Connection {
         }
         json(reply)
     }
+}
+
+fn forward(
+    pipe: &mut (impl Read + Write),
+    req: Invocation,
+    bound: &security_sdk::Exchange<'_, CallId>,
+    expected: &Requirement,
+    peer: &Peer,
+) -> io::Result<host::interfaces::ReportedCall<String>> {
+    let chain = bound.chain();
+    let operation = req.operation.clone();
+    worker::layer::exchange_scoped(pipe, req, Some(bound.key()), |payload| {
+        if !chain.active() {
+            return Err(InterfaceError::Denied);
+        }
+        expected.validate_call(&operation, &payload)?;
+        serde_json::from_str::<Value>(&payload).map_err(|_| InterfaceError::InvalidPayload)?;
+        let args = json(
+            json!({"origin":chain.origin().binding().owner,"receiver":chain.actor().binding().owner,
+            "interface":expected,"operation":operation,"payload":payload}),
+        )
+        .map_err(|_| InterfaceError::InvalidPayload)?;
+        let reply = deferred::reported(peer, "security.forward", &args)?;
+        if !chain.active() {
+            return Err(InterfaceError::Denied);
+        }
+        Ok(reply)
+    })
 }
 
 pub(super) fn authorize(
@@ -195,4 +237,67 @@ fn broker_requires_a_live_matching_exchange() {
     assert!(id.run(access));
     bound.complete();
     assert!(!id.run(access));
+}
+
+#[test]
+fn layer_forward_preserves_identity_and_rejects_repeat() {
+    struct Frames(Cursor<Vec<u8>>);
+    impl Read for Frames {
+        fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+            self.0.read(b)
+        }
+    }
+    impl Write for Frames {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let r = Requirement::new("example.host", 1, 0);
+    let op = Operation {
+        interface: r.id.clone(),
+        major: r.major,
+        operation: "read".into(),
+    };
+    let actor = Mediator::callbacks("layer", [op.clone()]).unwrap();
+    let origin = Mediator::callbacks("caller", [op.clone()]).unwrap();
+    let slot = CallSlot::new(Principal::reviewed(&actor));
+    let chain = CallChain::start(Principal::reviewed(&origin));
+    let peer = Peer::new(|m, b| {
+        assert_eq!(m, "security.forward");
+        let args: Value = parse(b)?;
+        assert_eq!(args["origin"], "caller");
+        assert_eq!(args["receiver"], "layer");
+        assert_eq!(args["payload"], "42");
+        json(host::interfaces::ReportedCall::<String>::Ok(
+            host::outcome::Completion {
+                result: Ok("7".into()),
+                decision: host::outcome::Decision::fulfilled(),
+            },
+        ))
+    });
+    for retry in [false, true] {
+        let call = chain.enter(&op, slot.principal().clone(), None).unwrap();
+        let bound = slot.bind(CallId::new([u8::from(retry); 16]), call).unwrap();
+        let req = Invocation {
+            caller: "caller".into(),
+            operation: "read".into(),
+            payload: "4".into(),
+        };
+        let mut frames = Vec::new();
+        let first = json!({"Forward":"42"});
+        for value in [first.clone(), if retry { first } else { json!("Relay") }] {
+            let v = json(value).unwrap();
+            frames.extend((v.len() as u32).to_be_bytes());
+            frames.extend(v);
+        }
+        let result = forward(&mut Frames(Cursor::new(frames)), req, &bound, &r, &peer);
+        if retry {
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+        } else {
+            assert_eq!(result.unwrap().unwrap().result.unwrap(), "7");
+        }
+    }
 }

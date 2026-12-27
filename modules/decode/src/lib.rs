@@ -1,6 +1,11 @@
 //! FFmpeg decoder entry points. The caller supplies the matching frame metadata
 //! and packet types from the SDK headers. A table lives for the entire process.
-use std::ffi::{c_char, c_void};
+use libloading::Library;
+use std::{
+    ffi::{c_char, c_void},
+    path::PathBuf,
+    sync::OnceLock,
+};
 use streaming_updates::{Module, TARGET};
 pub const MODULE: Module = Module {
     id: "client.decode",
@@ -22,23 +27,18 @@ pub struct Api<M, P> {
     pub receive:
         unsafe extern "C" fn(*mut c_void, *mut u8, i32, *mut M, *const P, usize, u32) -> i32,
 }
-/// # Safety
-/// The distribution trusts the pinned publisher for native code. M and P must
-/// match M7FrameMeta and M7PyroPacket. Supply the app's monotonic clock and
-/// call once before any use of the returned functions.
-pub unsafe fn updated<M, P>(
-    clock: unsafe extern "C" fn() -> u64,
-) -> streaming_updates::Result<Option<Api<M, P>>> {
-    let Some(selection) = streaming_updates::selected(&MODULE)? else {
-        return Ok(None);
-    };
-    // SAFETY: the signed target and contract select this C ABI. Resolve the
-    // entire table before publishing it, with no cross-library handle sharing.
+
+type Clock = unsafe extern "C" fn() -> u64;
+struct Active {
+    path: PathBuf,
+    clock: Clock,
+    library: Library,
+}
+
+unsafe fn resolve<M, P>(lib: &Library) -> streaming_updates::Result<Api<M, P>> {
+    // SAFETY: the signed target and contract select this C ABI.
     unsafe {
-        let lib = libloading::Library::new(&selection.path)?;
-        let init =
-            lib.get::<unsafe extern "C" fn(unsafe extern "C" fn() -> u64)>(b"ml_decoder_init_v1")?;
-        let api = Api {
+        Ok(Api {
             open: *lib.get(b"ml_decoder_open")?,
             close: *lib.get(b"ml_decoder_close")?,
             reset: *lib.get(b"ml_decoder_reset")?,
@@ -46,10 +46,44 @@ pub unsafe fn updated<M, P>(
             failure: *lib.get(b"ml_decoder_last_failure")?,
             send: *lib.get(b"ml_decoder_send")?,
             receive: *lib.get(b"ml_decoder_receive")?,
+        })
+    }
+}
+
+/// # Safety
+/// The distribution trusts the pinned publisher for native code. M and P must
+/// match M7FrameMeta and M7PyroPacket. All consumers must supply the same
+/// process-lifetime monotonic clock. Restart to change a running selection.
+pub unsafe fn updated<M, P>(
+    clock: unsafe extern "C" fn() -> u64,
+) -> streaming_updates::Result<Option<Api<M, P>>> {
+    // The integrated player and standalone consumers can both select this
+    // module. ml_decoder_init_v1 writes a non-atomic, library-global clock.
+    static ACTIVE: OnceLock<Active> = OnceLock::new();
+    let Some(selection) = streaming_updates::selected(&MODULE)? else {
+        return Ok(None);
+    };
+    // SAFETY: verify all exports before initialization. The static owns the
+    // winning library until process exit. Always return that library's table.
+    unsafe {
+        let active = if let Some(active) = ACTIVE.get() {
+            active
+        } else {
+            let library = Library::new(&selection.path)?;
+            let init = *library.get::<unsafe extern "C" fn(Clock)>(b"ml_decoder_init_v1")?;
+            resolve::<M, P>(&library)?;
+            ACTIVE.get_or_init(|| {
+                init(clock);
+                Active {
+                    path: selection.path.clone(),
+                    clock,
+                    library,
+                }
+            })
         };
-        init(clock);
-        // Keep code mapped until process exit, including during shutdown.
-        std::mem::forget(lib);
-        Ok(Some(api))
+        if selection.path != active.path || !std::ptr::fn_addr_eq(clock, active.clock) {
+            return Err("decoder selection or process clock changed, restart required".into());
+        }
+        Ok(Some(resolve(&active.library)?))
     }
 }

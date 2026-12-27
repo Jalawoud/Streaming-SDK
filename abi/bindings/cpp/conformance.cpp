@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdlib>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <type_traits>
 
@@ -30,6 +31,7 @@ template <class F> Error rejects(F action, std::int32_t status = 0) {
 }
 
 void test_bridge() {
+    require(streaming::abi_version() == STREAMING_ABI_V1, "wrong C ABI version");
     streaming::detail::Output missing;
     const auto fallback = rejects([&] { missing.check(STREAMING_BUSY); }, STREAMING_BUSY);
     require(!fallback.message().empty(), "missing status fallback");
@@ -44,6 +46,8 @@ void test_bridge() {
     streaming::Peer peer = [token, &current](std::string_view method, std::string_view input) {
         require(method == "invoke", "wrong callback");
         if (input == "failure") throw Error(STREAMING_INVALID, "bad request");
+        if (input == "empty") throw Error(STREAMING_UNSUPPORTED, "");
+        if (input == "embedded") throw Error(STREAMING_FAILED, std::string("a\0b", 3));
         if (input == "exception") throw std::runtime_error("internal details");
         if (input == "again") return current->call("echo", "nested");
         if (input == "close") current->close();
@@ -52,7 +56,7 @@ void test_bridge() {
     token.reset();
     rejects([&] { Endpoint unknown("unknown", {}, peer); });
     {
-        Endpoint endpoint("bridge", "{}", std::move(peer));
+        Endpoint endpoint(STREAMING_DOMAIN_BRIDGE, "{}", std::move(peer));
         peer = {};
         current = &endpoint;
         require(!lifetime.expired(), "premature callback destruction");
@@ -63,6 +67,15 @@ void test_bridge() {
         rejects([&] { endpoint.call("missing"); }, STREAMING_UNSUPPORTED);
         const auto failure = rejects([&] { endpoint.call("invoke", "failure"); }, STREAMING_INVALID);
         require(failure.message() == "bad request", "lost peer diagnostic");
+        try {
+            endpoint.call("invoke", "empty");
+            throw std::runtime_error("missing failure for an empty diagnostic");
+        } catch (const Error& e) {
+            require(e.status() == STREAMING_UNSUPPORTED && e.message().empty(),
+                    "explicit empty diagnostic replaced");
+        }
+        const auto embedded = rejects([&] { endpoint.call("invoke", "embedded"); }, STREAMING_FAILED);
+        require(embedded.message() == std::string("a\0b", 3), "truncated peer diagnostic");
         const auto exception = rejects([&] { endpoint.call("invoke", "exception"); }, STREAMING_FAILED);
         require(exception.message().find("internal details") == std::string::npos, "exception leaked");
         rejects([&] { endpoint.call("invoke", "again"); }, STREAMING_BUSY);
@@ -86,6 +99,161 @@ void test_bridge() {
     endpoint.close();
     endpoint.close();
     rejects([&] { endpoint.call("echo"); }, STREAMING_INVALID);
+}
+
+void test_resources() {
+    using streaming::service;
+    using streaming::view_bytes;
+    using streaming::with_native_view;
+    const std::string data("\0\xff\x2a", 3);
+    Endpoint endpoint("bridge", {}, [&](std::string_view method, std::string_view input) {
+        require(view_bytes("payload") == input, "borrowed bytes");
+        with_native_view("payload", "bytes", [&](const void* ptr, std::size_t len) {
+            require(std::string_view(static_cast<const char*>(ptr), len) == input, "native view");
+        });
+        rejects([] { with_native_view("payload", "wrong", [](const void*, std::size_t) {}); },
+                STREAMING_UNSUPPORTED);
+        if (input == "fail") throw Error(STREAMING_FAILED, "peer rejected");
+        if (method == "borrow") {
+            rejects([] { service("echo"); }, STREAMING_UNSUPPORTED);
+            return view_bytes("payload");
+        }
+        require(method == "scoped", "unexpected method");
+        rejects([] { service("unknown"); }, STREAMING_UNSUPPORTED);
+        std::async(std::launch::async, [] {
+            rejects([] { view_bytes("payload"); }, STREAMING_UNSUPPORTED);
+            rejects([] { service("echo"); }, STREAMING_UNSUPPORTED);
+        }).get();
+        return service("echo", data + std::string(input));
+    });
+
+    endpoint.bind_bytes("blob", data);
+    require(endpoint.call("resource", "blob") == "3", "binary resource");
+    auto buffer = std::make_shared<const std::string>("changed");
+    std::weak_ptr<const std::string> lifetime = buffer;
+    rejects([&] { endpoint.bind_native("blob", "bad kind", buffer, 0); }, STREAMING_INVALID);
+    require(endpoint.call("resource", "blob") == "3", "failed replacement changed slot");
+    rejects([&] { endpoint.bind_native("blob", "bytes", nullptr, 1); }, STREAMING_INVALID);
+    endpoint.bind_native("blob", "bytes", std::shared_ptr<const void>(buffer, buffer->data()), buffer->size());
+    buffer.reset();
+    require(!lifetime.expired() && endpoint.call("resource", "blob") == "7", "replacement owner");
+    endpoint.unbind("blob");
+    require(lifetime.expired(), "unbind did not release owner");
+    rejects([&] { endpoint.call("resource", "blob"); }, STREAMING_INVALID);
+    endpoint.bind_bytes("blob", {});
+    require(endpoint.call("resource", "blob") == "0", "empty bytes");
+    require(endpoint.call("borrow", data) == data, "borrow method");
+    require(endpoint.call("borrow", {}).empty(), "empty borrow");
+    rejects([&] { endpoint.call("scoped", "fail"); }, STREAMING_FAILED);
+    rejects([] { service("echo"); }, STREAMING_UNSUPPORTED);
+    rejects([] { view_bytes("payload"); }, STREAMING_UNSUPPORTED);
+    require(endpoint.call("scoped", data) == data + data, "scoped service recovery");
+    rejects([] { service("echo"); }, STREAMING_UNSUPPORTED);
+    rejects([] { view_bytes("payload"); }, STREAMING_UNSUPPORTED);
+    buffer = std::make_shared<const std::string>("opaque");
+    lifetime = buffer;
+    endpoint.bind_native("blob", "test/opaque", std::move(buffer), 0);
+    require(!lifetime.expired(), "premature opaque owner release");
+    endpoint.close();
+    require(lifetime.expired(), "leaked opaque owner");
+    rejects([&] { endpoint.unbind("blob"); }, STREAMING_INVALID);
+
+    // Exercise the resource context's lifetime callbacks independently of
+    // bridge, which releases synchronous lookups immediately.
+    using Owner = streaming::detail::Pin<std::shared_ptr<const void>>;
+    buffer = std::make_shared<const std::string>("pin");
+    lifetime = buffer;
+    auto* context = new Owner(std::move(buffer));
+    Owner::retain(context);
+    Owner::release(context);
+    require(!lifetime.expired(), "in-flight owner was lost");
+    std::async(std::launch::async, Owner::release, context).get();
+    require(lifetime.expired(), "worker release leaked owner");
+}
+
+void test_shared() {
+    const std::string data("\0\xff\x2a", 3);
+    Endpoint source("bridge");
+    source.call("set", data);
+    rejects([&] { source.share("unknown"); }, STREAMING_UNSUPPORTED);
+    Endpoint other("bridge", {}, {}, {source.share("store")});
+    require(other.call("get") == data, "shared value");
+    require(Endpoint("bridge").call("get").empty(), "implicit sharing");
+    {
+        auto store = source.share("store");
+        rejects([&] { Endpoint duplicate("bridge", {}, {}, {store, store}); }, STREAMING_INVALID);
+        std::vector<streaming::Shared> services{store};
+        while (services.size() < 65) services.push_back(Endpoint("bridge").share("runtime"));
+        require(Endpoint("bridge", {}, {}, services).call("get") == data, "full service list");
+        services.push_back(Endpoint("bridge").share("runtime"));
+        rejects([&] { Endpoint overflow("bridge", {}, {}, services); }, STREAMING_INVALID);
+        std::async(std::launch::async, [store, data] {
+            Endpoint worker("bridge", {}, {}, {store});
+            require(worker.call("get") == data, "cross-thread open");
+            worker.call("set", "updated");
+        }).get();
+        require(source.call("get") == "updated", "worker write");
+    }
+    source.close();
+    rejects([&] { source.share("store"); }, STREAMING_INVALID);
+    require(other.call("get") == "updated", "shared owner released too soon");
+    std::async(std::launch::async, [store = other.share("store")] {
+        Endpoint worker("bridge", {}, {}, {store});
+        worker.call("set", "last");
+    }).get();
+    require(other.call("get") == "last", "shared state after original close");
+}
+
+void test_present() {
+    using streaming::PresentNext;
+    using streaming::present;
+    PresentNext saved;
+    int calls = 0;
+    const auto submit = [&] {
+        ++calls;
+        require(saved() == STREAMING_PRESENT_USED, "recursive submission");
+        return STREAMING_PRESENT_ACCEPTED;
+    };
+    const auto hook = [&](PresentNext next) {
+        saved = next;
+        require(std::async(std::launch::async, next).get() == STREAMING_PRESENT_INVALID,
+                "foreign thread continuation");
+        const auto status = next();
+        require(next() == STREAMING_PRESENT_USED, "duplicate submission");
+        return status;
+    };
+    require(present(hook, submit) == STREAMING_PRESENT_ACCEPTED && calls == 1, "present once");
+    require(saved() == STREAMING_PRESENT_INVALID, "expired continuation");
+    require(present([](PresentNext) { return STREAMING_PRESENT_SKIPPED; }, submit) ==
+                STREAMING_PRESENT_SKIPPED && calls == 1,
+            "skipped frame");
+    require(present(hook, [] { return -77; }) == -77, "downstream error lost");
+    require(present(hook, [] { return 2; }) == STREAMING_PRESENT_INVALID, "invalid status");
+    require(present(hook, []() -> int { throw std::runtime_error("downstream"); }) ==
+                STREAMING_PRESENT_FAILED,
+            "downstream exception");
+    require(present([&](PresentNext next) -> int {
+                saved = next;
+                throw std::runtime_error("hook");
+            }, submit) == STREAMING_PRESENT_FAILED,
+            "hook exception");
+    require(saved() == STREAMING_PRESENT_INVALID && calls == 1, "exception left token active");
+    require(present(hook, submit) == STREAMING_PRESENT_ACCEPTED && calls == 2, "present recovery");
+}
+
+std::string vector_bytes(std::string_view field) {
+    if (field == "@empty") return {};
+    if (field.substr(0, 5) != "@hex:") return std::string(field);
+    field.remove_prefix(5);
+    require(!field.empty() && field.size() % 2 == 0, "invalid hex length");
+    constexpr std::string_view digits = "0123456789abcdef";
+    std::string result;
+    for (std::size_t i = 0; i < field.size(); i += 2) {
+        auto hi = digits.find(field[i]), lo = digits.find(field[i+1]);
+        require(hi < 16 && lo < 16, "invalid hex digit");
+        result.push_back(static_cast<char>(hi*16 + lo));
+    }
+    return result;
 }
 
 void test_vectors(const char* path) {
@@ -112,7 +280,7 @@ void test_vectors(const char* path) {
             }
             const auto& [domain, config, method, input, expected] = fields;
             Endpoint endpoint(domain, config);
-            require(endpoint.call(method, input) == expected, "reply bytes differ");
+            require(endpoint.call(method, vector_bytes(input)) == vector_bytes(expected), "reply bytes differ");
             endpoint.close();
             ++count;
         } catch (const std::exception& e) {
@@ -140,7 +308,12 @@ int main(int argc, char** argv) {
     try {
         require(argc == 2, "expected bridge or state");
         const std::string_view test(argv[1]);
-        if (test == "bridge") test_bridge();
+        if (test == "bridge") {
+            test_bridge();
+            test_resources();
+            test_shared();
+            test_present();
+        }
         else if (test == "state") test_state();
         else throw std::runtime_error("unknown test");
     } catch (const std::exception& e) {

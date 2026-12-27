@@ -1,262 +1,135 @@
 //! Administrative endpoints for trusted application code. Never lend these handles to plugins.
+#[cfg(feature = "host-managers")]
+mod administration;
+#[cfg(feature = "host-managers")]
 mod operations;
+#[cfg(feature = "host-managers")]
+use administration::{Host, settings};
+#[cfg(feature = "host-managers")]
+mod update;
+#[cfg(feature = "viewer-managers")]
+mod viewer;
+#[cfg(feature = "viewer-managers")]
+use viewer::Client;
 
 use crate::common::*;
+#[cfg(feature = "host-managers")]
 use host::settings::{Error as SettingsError, PeerEdits, Schema, Values};
 use serde::Deserialize;
 use serde_json::json;
 use std::path::PathBuf;
+#[cfg(feature = "host-managers")]
 use streaming_host_plugins::{
     Manager,
     queue::{Action, Inventory, Mode, PackageUpdates},
     updates::Package,
 };
+#[cfg(feature = "viewer-managers")]
 use streaming_plugins::{Manager as Viewer, Paths, Problem};
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Config {
+    #[cfg(feature = "host-managers")]
+    Operations,
+    #[cfg(feature = "host-managers")]
     Host {
-        database: PathBuf,
-        inventory: Option<PathBuf>,
+        database: Option<PathBuf>,
+        inventory: Option<update::Source>,
+        #[serde(default)]
+        https: bool,
     },
+    #[cfg(feature = "viewer-managers")]
     Client {
-        id: String,
-        version: String,
+        id: Option<String>,
+        version: Option<String>,
         private_data: Option<PathBuf>,
         bundled_plugins: Option<PathBuf>,
+        #[serde(default)]
+        builtins: Vec<viewer::Builtin>,
     },
 }
 
 pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
     match parse(config)? {
+        #[cfg(feature = "host-managers")]
+        Config::Operations => operations::Operations::import(peer),
+        #[cfg(feature = "host-managers")]
         Config::Host {
             database,
             inventory,
+            https,
         } => {
-            if database.as_os_str().is_empty() {
-                return Err(Error::invalid("missing host database path"));
+            let manager = match (
+                database,
+                shared::<Manager>(),
+                shared::<streaming_host_plugins::Database>(),
+            ) {
+                (Some(path), None, None) if !path.as_os_str().is_empty() => {
+                    Manager::open(&path).map_err(Error::failed)?
+                }
+                (None, Some(manager), None) => (*manager).clone(),
+                (None, None, Some(db)) => Manager::new((*db).clone()),
+                _ => {
+                    return Err(Error::invalid(
+                        "supply a database path or one host manager or database capability",
+                    ));
+                }
+            };
+            if https && inventory.is_none() {
+                return Err(Error::invalid("missing HTTPS queue inventory"));
             }
-            let manager = Manager::open(&database).map_err(Error::failed)?;
             let queue = inventory
-                .as_ref()
-                .map(|path| manager.updates(Inventory::from_config(path)?))
-                .transpose()
-                .map_err(Error::failed)?;
+                .map(|source| update::queue(&manager, source, https, peer.clone()))
+                .transpose()?;
             Ok(Box::new(Host {
                 manager,
                 queue,
                 operations: operations::Operations::new(peer),
             }))
         }
+        #[cfg(feature = "viewer-managers")]
         Config::Client {
             id,
             version,
             private_data,
             bundled_plugins,
+            builtins,
         } => {
-            let viewer = Viewer::new(
-                &id,
-                &version,
-                Paths {
-                    private_data,
-                    bundled_plugins,
-                },
-            )
-            .map_err(Error::failed)?;
-            Ok(Box::new(viewer))
-        }
-    }
-}
-
-impl Endpoint for Viewer {
-    fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
-        let args: Vec<String> = match method {
-            "state" => vec!["state".into()],
-            "request" => parse(input)?,
-            "module" => {
-                let (action, id): (String, String) = parse(input)?;
-                return json(self.module(&action, &id).map_err(Error::failed)?);
-            }
-            "module_updater" => {
-                let (action, arg): (String, Option<String>) = parse(input)?;
-                return json(
-                    self.module_updater(&action, arg.as_deref())
-                        .map_err(Error::failed)?,
-                );
-            }
-            "selected" => {
-                let slot = streaming_plugins::Slot::from_contract(&parse::<String>(input)?)
-                    .ok_or_else(|| Error::invalid("unknown plugin contract"))?;
-                return json(self.selected(slot).map_err(Error::failed)?);
-            }
-            "managed" => {
-                use streaming_plugins::Filter;
-                let (selection, active) = self.managed(parse(input)?).map_err(Error::failed)?;
-                let filter = selection.filter.map(|filter| match filter {
-                    Filter::Grayscale => json!({"kind":"grayscale"}),
-                    Filter::Signed(id, lut) => json!({"kind":"signed","id":id,
-                        "eight": &lut.video_table(false)[..256], "ten":&lut.video_table(true)[..]}),
-                });
-                let pad = selection.pad.map(|(id, map)| {
-                    let destinations =
-                        [0, 1, 2, 3].map(|i| map.apply(1 << (12 + i)).trailing_zeros() - 12);
-                    json!({"id":id,"destinations":destinations})
-                });
-                return json(json!({"active":active,"filter":filter,"pad":pad}));
-            }
-            _ => return Err(Error::unsupported()),
-        };
-        if !(1..=4).contains(&args.len())
-            || args
-                .iter()
-                .any(|arg| arg.len() > 16 * 1024 || arg.contains('\0'))
-        {
-            return Err(Error::invalid("invalid plugin arguments"));
-        }
-        self.request(&args.iter().map(String::as_str).collect::<Vec<_>>())
-            .map_err(|error| {
-                let code = error
-                    .downcast_ref::<Problem>()
-                    .map_or("failed", |p| p.code());
-                Error::failed(format!("{code}: {error}"))
-            })
-    }
-}
-
-struct Host {
-    operations: operations::Operations,
-    queue: Option<PackageUpdates>,
-    manager: Manager,
-}
-
-fn settings(error: SettingsError) -> Error {
-    use SettingsError::*;
-    let code = match error {
-        InvalidSchema => "invalid_schema",
-        InvalidValue => "invalid_value",
-        AlreadyRegistered => "already_registered",
-        UnknownPlugin => "unknown_plugin",
-        Conflict => "conflict",
-        LimitExceeded => "limit_exceeded",
-        Unavailable => "unavailable",
-    };
-    Error::failed(format!("{code}: {error}"))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Register {
-    id: String,
-    schema: Schema,
-    #[serde(default)]
-    peer_edits: PeerEdits,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Save {
-    id: String,
-    revision: u64,
-    values: Values,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Enable {
-    id: String,
-    revision: u64,
-    enabled: bool,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Request {
-    action: Action,
-    id: Option<String>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Policy {
-    revision: u64,
-    mode: Mode,
-}
-
-impl Host {
-    fn queue(&self) -> Result<&PackageUpdates> {
-        self.queue
-            .as_ref()
-            .ok_or_else(|| Error::invalid("missing update inventory"))
-    }
-}
-
-impl Endpoint for Host {
-    fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
-        if method == "operation.call" {
-            return self.operations.call(&self.manager, method, input);
-        }
-        if input.len() > host::state::MAX_VALUE_BYTES {
-            return Err(settings(SettingsError::LimitExceeded));
-        }
-        let m = &self.manager;
-        match method {
-            "register_builtin" => {
-                let Register {
-                    id,
-                    schema,
-                    peer_edits,
-                } = parse(input)?;
-                m.register_builtin_with_peer_edits(&id, schema, peer_edits)
-                    .map_err(settings)?;
-                json(())
-            }
-            "catalog" => json(m.catalog().map_err(settings)?),
-            "entry" => json(m.entry(&parse::<String>(input)?).map_err(settings)?),
-            "snapshot" => json(m.snapshot(&parse::<String>(input)?).map_err(settings)?),
-            "save" => {
-                let Save {
-                    id,
-                    revision,
-                    values,
-                } = parse(input)?;
-                json(m.save(&id, revision, values).map_err(settings)?)
-            }
-            "set_enabled" => {
-                let Enable {
-                    id,
-                    revision,
-                    enabled,
-                } = parse(input)?;
-                json(m.set_enabled(&id, revision, enabled).map_err(settings)?)
-            }
-            "updates.status" => json(self.queue()?.status().map_err(Error::failed)?),
-            "updates.tick" => {
-                let q = self.queue()?;
-                q.tick();
-                json(q.status().map_err(Error::failed)?)
-            }
-            "updates.request" => {
-                let Request { action, id } = parse(input)?;
-                json(
-                    self.queue()?
-                        .request(action, id.as_deref())
-                        .map_err(Error::failed)?,
-                )
-            }
-            "updates.set_mode" => {
-                let Policy { revision, mode } = parse(input)?;
-                json(self.queue()?.save(revision, mode).map_err(Error::failed)?)
-            }
-            "installed_bundle" => {
-                #[derive(Deserialize)]
-                #[serde(deny_unknown_fields)]
-                struct Bundle {
-                    id: String,
-                    config: PathBuf,
+            let (manager, pins) = match (id, version, shared::<(Viewer, Vec<Resource>)>()) {
+                (None, None, Some(owner))
+                    if private_data.is_none()
+                        && bundled_plugins.is_none()
+                        && builtins.is_empty() =>
+                {
+                    (*owner).clone()
                 }
-                let Bundle { id, config } = parse(input)?;
-                let package = Package::bundle_named(&id, &config).map_err(Error::failed)?;
-                json(package.installed_bundle().map_err(Error::failed)?)
-            }
-            _ => self.operations.call(m, method, input),
+                (Some(id), Some(version), None) => {
+                    let viewer = Viewer::new(
+                        &id,
+                        &version,
+                        Paths {
+                            private_data,
+                            bundled_plugins,
+                        },
+                    )
+                    .map_err(Error::failed)?;
+                    let viewer = viewer
+                        .with_owned_builtins(builtins.into_iter().map(viewer::Builtin::owned))
+                        .map_err(Error::invalid)?;
+                    (viewer, vec![])
+                }
+                _ => {
+                    return Err(Error::invalid(
+                        "supply client identity and paths or one viewer capability",
+                    ));
+                }
+            };
+            Ok(Box::new(Client {
+                manager,
+                pins,
+                peer,
+            }))
         }
     }
 }
@@ -269,6 +142,7 @@ mod tests {
         parse(&m.call(method, &json(v)?)?)
     }
 
+    #[cfg(feature = "host-managers")]
     #[test]
     fn settings_survive_reopen_and_reject_stale_edits() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -298,6 +172,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(feature = "viewer-managers")]
     #[test]
     fn client_uses_manager_protocol() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -325,6 +200,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(feature = "host-managers")]
     #[test]
     fn dispatches_real_decorators_and_replacement() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -332,6 +208,9 @@ mod tests {
         let peer = Peer::new(|method, input| {
             let mut output = input.to_vec();
             output.push(match method {
+                "operation.capture.owner" if input.first() == Some(&9) => {
+                    return Err(Error::invalid("private implementation detail"));
+                }
                 "operation.capture.owner" => 1,
                 "operation.alternate.replace" => 2,
                 "operation.transform.before" => 3,
@@ -364,6 +243,11 @@ mod tests {
         let session = json!({"id":"capture","session":"test"});
         invoke(m, "operation.open", session.clone())?;
         assert_eq!(m.call("operation.call", &[0])?, vec![0, 3, 1, 4]);
+        let err = m.call("operation.call", &[9]).unwrap_err();
+        assert!(!err.message.contains("private implementation detail"));
+        let last = invoke(m, "operation.last", Value::Null)?;
+        assert_eq!(last["cause_code"], 1);
+        assert!(last["decision"]["explanation"].is_object());
         let settings = invoke(m, "snapshot", json!("capture"))?;
         invoke(
             m,
@@ -378,3 +262,7 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "managers/tests.rs"]
+mod additional_tests;

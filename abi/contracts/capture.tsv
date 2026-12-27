@@ -1,0 +1,30 @@
+@open	json	empty	Optional stick transforms, ordered hook arrays and additional authorized limiter_keys
+limiter.resolve	json	json	SDK automatic policy and verified rates in mHz to requested flag and optional rate
+limiter.prepare	json	json	Single rate in mHz to proposed child environment edits from provider
+input.adjust	json	json	InputEvent to event with deadzone and stick inversions applied
+input.slot	json	json	InputEvent to controller slot or null
+input.apply	json	empty	Apply one adjusted InputEvent through input hooks
+input.feedback	empty	json	Poll feedback hooks and provider for GamepadFeedback array
+input.attenuate	json	json	Scale events by rumble_percent and haptics_percent
+capture.frame	empty	bytes	Acquire provider bytes through capture hooks, empty when idle
+capture.encode	empty	bytes	Acquire and encode a frame through capture and video hooks, empty when idle or buffered
+video.encode	bytes	bytes	Encode nonempty frame through video hooks, empty while buffering
+native.encode	mixed	bytes	Encode validated encoder frame with scoped native resources via provider
+native.capture	empty	json	Acquire typed frame and lend to native.observe callback, returns availability
+native.pipeline	empty	bytes	Acquire typed frame and encode with scoped views, empty when idle or buffered
+android.frame	mixed	mixed	ImageReader plane metadata line and pixels to tightly packed encoder frame
+android.open	empty	empty	Start one application-authorized ImageReader handoff
+android.submit	mixed	json	Publish plane metadata line and pixels to active handoff, returns Queued or Replaced
+android.capture	empty	mixed	Consume pending encoder frame or return empty on idle
+android.close	empty	empty	Revoke handoff and discard pending pixels
+gamma.pack	json	bytes	Linux or FreeBSD DRM source metadata and RGB16 entries to gamma sidecar
+gamma.read	bytes	json	Linux or FreeBSD gamma sidecar to source metadata and RGB16 entries
+gamma.sample	bytes	json	Linux or FreeBSD RGB16 little-endian prefix and sidecar to interpolated triplet
+black.open	json	empty	Initialize opaque black source using width and height array
+black.frame	empty	bytes	Return tightly packed opaque black RGBA8 pixels
+black.packet	json	mixed	Host timestamp_ns as a u64 to black CPU encoder packet with source sequence and color
+processor.validate	json	json	Validate Linux v1 disposable processor width and height
+processor.open	json	empty	Open Linux broker channel with socket, format and timeout_ms
+processor.process	json	json	Process Linux disposable DMA-BUF pair under grant checks, returns decision and borrowed fence
+processor.serve	empty	empty	Run Linux worker under approved environment and stdin transport
+cleanup	empty	empty	Retire projection, frame sources and used provider stages, surfacing cleanup failures

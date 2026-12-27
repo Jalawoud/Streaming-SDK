@@ -1,0 +1,35 @@
+@open	json	empty	Register a client protocol, a listener or a trusted local service with its descriptor, grants and peer.
+descriptor	empty	json	Read the registered interface name, version and operations.
+run	json	json	Run a typed local protocol operation with caller, operation and payload. Return the result and decision.
+dispatch	json	json	Dispatch caller, operation and payload through the worker router, including segmented transfers and listener events.
+publish	empty	json	Serve a fresh protocol or listener on private worker stdio until EOF. Returns null.
+available	json	json	Check a granted local service operation for the given caller, interface requirement and device handle.
+invoke	json	json	Invoke a granted local service with request metadata and body. Return a text completion.
+respond	json	json	Request an HTTP response from a granted local service. Return a response completion.
+device.permits	json	json	Check a DevicePolicy against an operation and committed device values.
+session.button	json	json	Look up the session button for an action in the given bindings.
+session.by_id	json	json	Resolve a numeric session button ID or alias in the given bindings.
+session.by_uuid	json	json	Resolve a session button UUID in the given bindings.
+session.launchers	json	json	Collect each visibility key and launcher button from session bindings.
+session.reserved_title	json	json	Test whether session bindings reserve a given title.
+guard.applies	json	json	Check whether a Guard applies to an Event.
+range.resolve	json	json	Resolve a ByteRange against a length to a half-open range or null.
+response.json	json	json	Construct an HTTP response containing the supplied JSON value.
+response.new	json	json	Construct an HTTP response from a content type and body bytes.
+response.text	json	json	Construct an HTTP response from a JSON string.
+agreement.key	json	json	Read the attribute key for a channel agreement.
+agreement.matches	json	json	Match a channel agreement against a wire value.
+control.lane	json	json	Return the control delivery lane.
+display.fps	json	json	Round the display refresh rate to frames per second.
+display.scaled	json	json	Scale a display mode by an integer percentage or return null if invalid.
+gamepad.family	json	json	Map a gamepad mode to a family or null.
+discovery.ordinary	json	json	Construct the ordinary discovery response from discovery facts.
+action.json	json	json	Decode an ActionRequest body as JSON or return null.
+adjustment.kind	json	json	Read the adjustment kind from an Adjustment.
+source.overlaps	json	json	Test two route sources for overlapping matches.
+source.parameters	json	json	Match a route source against a concrete source and return path captures or null.
+source.path	json	json	Read the path of an HTTP route source or return null.
+source.valid_template	json	json	Validate a path template string using SDK capture rules.
+stages	empty	json	List each stage, hook name and whether the stage accepts checks.
+row	json	json	Construct a catalog row from a client entry.
+frame.encode_datagrams	json	json	Check and compact ordered datagrams for a FrameSent range or return null.

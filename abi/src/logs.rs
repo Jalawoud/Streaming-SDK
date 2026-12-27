@@ -25,10 +25,51 @@ struct Config {
     owner: Option<String>,
 }
 
+// The SDK's LogStore clone retains its queue, writer health and policy.
+// Preserve the originating host identity across every further handoff.
+struct SharedStore {
+    writer: (PathBuf, LogStore),
+    owner: Option<String>,
+}
+
+// A logger is a narrow sink. A recipient cannot inspect other owners' logs,
+// change policy, replace the sink or turn this service into a shared store.
+#[derive(Clone)]
+struct BoundLogger(Logger);
+
+impl Endpoint for BoundLogger {
+    fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
+        if method != "record" {
+            return Err(Error::unsupported());
+        }
+        record(self.0.clone(), parse(input)?)?;
+        json(())
+    }
+}
+
 struct Logs {
     writer: Option<(PathBuf, LogStore)>,
     owner: Option<String>,
     peer: Option<Arc<Peer>>,
+}
+
+fn validate_owner(id: &str) -> Result<()> {
+    if id.trim().is_empty()
+        || id.len() > 512
+        || id
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
+        return Err(Error::invalid("invalid diagnostic owner"));
+    }
+    Ok(())
+}
+
+fn absolute(path: &Path) -> Result<&Path> {
+    if !path.is_absolute() || path.as_os_str().as_encoded_bytes().contains(&0) {
+        return Err(Error::invalid("expected an absolute log path"));
+    }
+    Ok(path)
 }
 
 pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
@@ -37,15 +78,45 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
         database,
         owner,
     } = parse(config)?;
-    if let Some(id) = &owner
-        && (id.trim().is_empty() || id.len() > 512 || id.chars().any(char::is_control))
-    {
-        return Err(Error::invalid("invalid diagnostic owner"));
+    if let Some(id) = &owner {
+        validate_owner(id)?;
+    }
+    let source = shared::<SharedStore>();
+    if let Some(logger) = shared::<BoundLogger>() {
+        if directory.is_some()
+            || database.is_some()
+            || owner.is_some()
+            || source.is_some()
+            || peer.is_some()
+        {
+            return Err(Error::invalid(
+                "a bound logger requires empty configuration and no peer",
+            ));
+        }
+        return Ok(Box::new((*logger).clone()));
+    }
+    if let Some(source) = source {
+        if directory.is_some() || database.is_some() {
+            return Err(Error::invalid("a shared log store already has a directory"));
+        }
+        if let (Some(bound), Some(requested)) = (&source.owner, &owner)
+            && bound != requested
+        {
+            return Err(Error::invalid("cannot change a shared logger's owner"));
+        }
+        return Ok(Box::new(Logs {
+            writer: Some(source.writer.clone()),
+            owner: source.owner.clone().or(owner),
+            peer: peer.map(Arc::new),
+        }));
     }
     let directory = match (directory, database) {
         (None, None) => None,
-        (Some(path), None) if path.is_absolute() => Some(path),
-        (None, Some(path)) if path.is_absolute() => Some(log_directory(&path)),
+        (Some(path), None) => {
+            absolute(&path)?;
+            Some(path)
+        }
+        (None, Some(path)) => Some(log_directory(absolute(&path)?)),
         _ => {
             return Err(Error::invalid(
                 "supply only one absolute log directory or database path",
@@ -76,11 +147,27 @@ fn io_error(error: io::Error) -> Error {
     }
 }
 
-fn record(logger: Logger, diagnostic: Diagnostic) -> Result<()> {
-    match diagnostic {
-        Diagnostic::Log(event) => logger.record_log(event),
-        Diagnostic::Failure(event) => logger.record(event),
-        Diagnostic::Warning(event) => logger.record_warning(event),
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Entry {
+    Diagnostic(Diagnostic),
+    FeatureWarning {
+        warning: String,
+        reason: String,
+        outcome: String,
+    },
+}
+
+fn record(logger: Logger, entry: Entry) -> Result<()> {
+    match entry {
+        Entry::Diagnostic(Diagnostic::Log(event)) => logger.record_log(event),
+        Entry::Diagnostic(Diagnostic::Failure(event)) => logger.record(event),
+        Entry::Diagnostic(Diagnostic::Warning(event)) => logger.record_warning(event),
+        Entry::FeatureWarning {
+            warning,
+            reason,
+            outcome,
+        } => logger.log_warning(&warning, &reason, &outcome),
     }
     .map_err(io_error)
 }
@@ -167,6 +254,30 @@ impl Logs {
 }
 
 impl Endpoint for Logs {
+    fn share(&self, name: &str) -> Result<Shared> {
+        match name {
+            "logs" => Ok(Shared::new(SharedStore {
+                writer: self.writer()?.clone(),
+                owner: self.owner.clone(),
+            })),
+            "logger" | "forwarded_logger" => {
+                let owner = self.owner()?;
+                let logger = match &self.writer {
+                    Some((_, store)) => store.logger(owner),
+                    None => diagnostic_logger(owner),
+                };
+                // An already attributed event must not produce a second trace
+                // when a legacy provider forwards it through this sink.
+                Ok(Shared::new(BoundLogger(if name == "forwarded_logger" {
+                    logger.forwarded()
+                } else {
+                    logger
+                })))
+            }
+            _ => Err(Error::unsupported()),
+        }
+    }
+
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         match method {
             "parse_log_level" => return json(level(&parse(input)?)?),
@@ -174,6 +285,7 @@ impl Endpoint for Logs {
             "directory" => return json(&self.writer()?.0),
             "submit" => {
                 let event: StoredLog = parse(input)?;
+                validate_owner(&event.plugin)?;
                 if self
                     .owner
                     .as_ref()
@@ -207,7 +319,22 @@ impl Endpoint for Logs {
                 if Diagnostics::current().is_some() {
                     return Err(Error::failed("host diagnostics already started"));
                 }
-                let collector = Diagnostics::start(&self.writer()?.0)?;
+                // The collector can also run independently of a LogStore.
+                let supplied: Option<PathBuf> = if input.is_empty() {
+                    None
+                } else {
+                    parse(input)?
+                };
+                let path = match supplied.as_deref() {
+                    Some(path) => absolute(path)?,
+                    None => &self.writer()?.0,
+                };
+                let collector = Diagnostics::start(path).map_err(|error| {
+                    Error::failed(format!(
+                        "The diagnostics collector could not start ({})",
+                        error.kind()
+                    ))
+                })?;
                 return json(collector.snapshot().as_ref());
             }
             "diagnostics.current" => {

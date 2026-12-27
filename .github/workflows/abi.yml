@@ -11,6 +11,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
+      DOTNET_GENERATE_ASPNET_CERTIFICATE: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -22,19 +23,39 @@ jobs:
             libswscale-dev libavutil-dev libssl-dev libsdl2-dev libgl-dev libopus-dev libfreetype-dev \
             libasound2-dev libwayland-dev libva-dev libegl-dev libgbm-dev libdrm-dev ffmpeg openssl \
             libgles-dev libgl1-mesa-dri mesa-vulkan-drivers qt6-base-dev glslang-tools glslc \
-            libgnustep-base-dev
+            libgnustep-base-dev clang libclang-dev
+      - name: Check the C API and generated bindings
+        run: |
+          python3 -B tools/catalog.py --strict --check
+          python3 -B tools/test_catalog.py
+          python3 -B tools/binding_catalog.py --check
+          python3 -B tools/check_bindings.py
+          python3 -B tools/native_inventory.py --check
+          python3 -B tools/coverage/test_entries.py
+          python3 -B bindings/rust/tools/timing_types.py --check
+          cargo install --locked --version 0.73.2 bindgen-cli
+          sh bindings/rust/generate.sh --check
       - name: Validate host-only and combined SDK
         run: |
           cargo fmt -- --check
+          cargo fmt --manifest-path bindings/rust/Cargo.toml -- --check
+          cargo check --locked --all-targets --no-default-features --features host-managers,host-modules
+          cargo check --locked --all-targets --no-default-features --features viewer-managers,viewer-modules
           cargo test --locked --no-default-features
           cargo clippy --locked --all-features --all-targets -- -D warnings
           cargo test --locked --all-features
           cargo build --locked --all-features
           cargo test --locked --manifest-path examples/rust-embedded/Cargo.toml
+      - name: Compare public Rust declarations with the linked C contracts
+        run: |
+          rustup toolchain install nightly-2026-08-20 --profile minimal
+          python3 -B tools/inventory.py --target-dir "$RUNNER_TEMP/sdk-doc" --require-all \
+            --library target/debug/libstreaming_abi.so > "$RUNNER_TEMP/sdk-inventory.json"
+          python3 -B tools/catalog.py --strict --check --inventory "$RUNNER_TEMP/sdk-inventory.json"
       - name: Test bindings against the same library
         run: |
           export GNUSTEP_OBJC_INCLUDE=/usr/include/GNUstep
           export C_INCLUDE_PATH="$(gcc -print-file-name=include)"
-          tools/check-bindings.sh
+          STREAMING_REPAIR_SCENARIO=1 tools/check-bindings.sh
       - name: Exercise worker protocols and decode both encoder paths
         run: tools/check-workers.sh

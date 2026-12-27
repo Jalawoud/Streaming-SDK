@@ -31,7 +31,7 @@ static WeakReference TestBridge()
     };
     var weak = new WeakReference(peer);
     Fails(() => new Endpoint("missing-domain", peer: peer), Status.Unsupported);
-    using (endpoint = new Endpoint("bridge", peer: peer))
+    using (endpoint = new Endpoint(StreamingCatalog.DOMAIN_BRIDGE, peer: peer))
     {
         peer = null!;
         GC.Collect();
@@ -68,6 +68,9 @@ Check(Endpoint.AbiVersion == 1);
 var released = TestBridge();
 GC.Collect();
 Check(!released.IsAlive);
+TestResources();
+TestShared();
+TestPresentation();
 Console.WriteLine("C# bridge passed");
 if (args.Contains("--bridge-only")) return;
 using var state = new Endpoint("state", "{}"u8);
@@ -85,6 +88,9 @@ Console.WriteLine("C# state passed");
 
 if (Environment.GetEnvironmentVariable("STREAMING_VECTORS") is { Length: > 0 } path)
 {
+    static byte[] Payload(string field) => field == "@empty" ? [] :
+        field.StartsWith("@hex:", StringComparison.Ordinal) ? Convert.FromHexString(field[5..]) :
+        Encoding.UTF8.GetBytes(field);
     int rows = 0, line = 0;
     foreach (var text in File.ReadLines(path))
     {
@@ -94,11 +100,124 @@ if (Environment.GetEnvironmentVariable("STREAMING_VECTORS") is { Length: > 0 } p
         if (fields.Length != 5 || fields.Any(field => field.Length == 0 || !Ascii.IsValid(field)))
             throw new InvalidDataException($"Malformed vector on line {line}");
         using var endpoint = new Endpoint(fields[0], Encoding.UTF8.GetBytes(fields[1]));
-        var reply = endpoint.Call(fields[2], Encoding.UTF8.GetBytes(fields[3]));
-        if (!reply.AsSpan().SequenceEqual(Encoding.UTF8.GetBytes(fields[4])))
+        var reply = endpoint.Call(fields[2], Payload(fields[3]));
+        if (!reply.AsSpan().SequenceEqual(Payload(fields[4])))
             throw new InvalidDataException($"Reply mismatch on line {line} ({fields[0]}.{fields[2]})");
         rows++;
     }
     if (rows == 0) throw new InvalidDataException("No conformance vectors");
     Console.WriteLine($"C# passed {rows} shared vectors");
+}
+
+static unsafe void TestResources()
+{
+    byte[] payload = [0, 254, 0, 42];
+    using var endpoint = new Endpoint("bridge", peer: (method, input) =>
+    {
+        Check(method == "borrow" || method == "scoped");
+        Check(input.SequenceEqual(Endpoint.ViewBytes("payload")));
+        Fails(() => Endpoint.WithNativeView("payload", "missing", (_, _) => { }), Status.Unsupported);
+        if (input.IsEmpty) throw new StreamingException(Status.Invalid, "empty payload");
+        Endpoint.WithNativeView("payload", "bytes", (address, length) =>
+            Check(new ReadOnlySpan<byte>(address, checked((int)length)).SequenceEqual(payload)));
+        Fails(() => Endpoint.Service("missing"), Status.Unsupported);
+        return method == "scoped" ? Endpoint.Service("echo", input) : input.ToArray();
+    });
+    endpoint.BindBytes("blob", payload);
+    GC.Collect();
+    Check(endpoint.Call("resource", "blob"u8).AsSpan().SequenceEqual("4"u8));
+    var pinned = BindPinned(endpoint);
+    GC.Collect();
+    Check(pinned.IsAlive);
+    Check(endpoint.Call("resource", "blob"u8).AsSpan().SequenceEqual("2"u8));
+    endpoint.Unbind("blob");
+    GC.Collect();
+    Check(!pinned.IsAlive);
+    Fails(() => endpoint.Call("resource", "blob"u8), Status.Invalid);
+    Fails(() => endpoint.Call("borrow"), Status.Invalid);
+    foreach (var method in new[] { "borrow", "scoped" })
+    {
+        Check(endpoint.Call(method, payload).SequenceEqual(payload));
+        Fails(() => Endpoint.ViewBytes("payload"), Status.Unsupported);
+        Fails(() => Endpoint.Service("echo"), Status.Unsupported);
+    }
+}
+
+static void TestShared()
+{
+    var tokens = new Endpoint.Shared[66];
+    try
+    {
+        for (int i = 0; i < tokens.Length; ++i)
+        {
+            using var root = new Endpoint("bridge");
+            tokens[i] = root.Share("runtime");
+        }
+        try { using var extra = new Endpoint(tokens, "bridge"); throw new Exception("Too many services"); }
+        catch (ArgumentOutOfRangeException) { }
+        using var full = new Endpoint(tokens.AsSpan(0, 65), "bridge");
+        Check(full.Call("echo", "full"u8).AsSpan().SequenceEqual("full"u8));
+    }
+    finally
+    {
+        foreach (var token in tokens) token?.Dispose();
+    }
+    using var source = new Endpoint("bridge");
+    Fails(() => source.Share("missing"), Status.Unsupported);
+    source.Call("set", [255, 0]);
+    using var service = source.Share("store");
+    Fails(() => new Endpoint([service, service], "bridge"), Status.Invalid);
+    using var child = new Endpoint([service], "bridge");
+    Check(child.Call("get").AsSpan().SequenceEqual([ (byte)255, (byte)0 ]));
+    child.Call("set", "child"u8);
+    Check(source.Call("get").AsSpan().SequenceEqual("child"u8));
+    source.Dispose();
+    Task.Run(() =>
+    {
+        using var other = new Endpoint([service], "bridge");
+        service.Dispose();
+        Check(other.Call("get").AsSpan().SequenceEqual("child"u8));
+        other.Call("set", "other"u8);
+    }).GetAwaiter().GetResult();
+    Check(child.Call("get").AsSpan().SequenceEqual("other"u8));
+    using var isolated = new Endpoint([], "bridge");
+    Check(isolated.Call("get").Length == 0);
+    try { using var invalid = new Endpoint([service], "bridge"); throw new Exception("Closed service"); }
+    catch (ObjectDisposedException) { }
+}
+
+static void TestPresentation()
+{
+    int count = 0;
+    Func<Presentation>? expired = null;
+    Presentation Sink() { count++; return Presentation.Accepted; }
+    Check(Endpoint.Present(next =>
+    {
+        expired = next;
+        Check(Task.Run(next).GetAwaiter().GetResult() == Presentation.Invalid);
+        Check(next() == Presentation.Accepted);
+        Check(next() == Presentation.Used);
+        return Presentation.Accepted;
+    }, Sink) == Presentation.Accepted);
+    Check(expired!() == Presentation.Invalid);
+    Check(Endpoint.Present(_ => Presentation.Skipped, Sink) == Presentation.Skipped);
+    Check(Endpoint.Present(_ => throw new Exception(), Sink) == Presentation.Failed);
+    Check(Endpoint.Present(next => next(), () => throw new Exception()) == Presentation.Failed);
+    Check(Endpoint.Present(next => next(), () => (Presentation)(-47)) == (Presentation)(-47));
+    Check(Endpoint.Present(_ => (Presentation)2, Sink) == Presentation.Invalid);
+    Check(count == 1);
+}
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+static unsafe WeakReference BindPinned(Endpoint endpoint)
+{
+    var owner = GC.AllocateArray<byte>(2, pinned: true);
+    fixed (byte* address = owner)
+        endpoint.BindNative("blob", "bytes", address, 2, owner);
+    Fails(() =>
+    {
+        fixed (byte* address = owner)
+            endpoint.BindNative("blob", "wrong kind", address, 2, owner);
+    }, Status.Invalid);
+    return new WeakReference(owner);
 }

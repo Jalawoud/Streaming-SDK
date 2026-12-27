@@ -9,6 +9,7 @@ use tsuki_sdk::{
 
 mod actions;
 mod plugins;
+mod scoped;
 #[cfg(test)]
 mod tests;
 
@@ -94,6 +95,8 @@ impl Endpoint for Viewer {
                 let outcome = present(peer, &self.config.hooks, input.to_vec())?;
                 Ok(vec![u8::from(outcome == Submission::Accepted)])
             }
+            #[cfg(feature = "client")]
+            "runtime.version" => json(streaming_client::RUNTIME_VERSION),
             "timing.contract" => json(CONTRACT),
             "timing.snapshot" => {
                 let snapshot: TimingSnapshot = parse(input)?;
@@ -102,8 +105,8 @@ impl Endpoint for Viewer {
                 }
                 json(snapshot)
             }
-            "timing.layout" => {
-                let layout = if input.is_empty() {
+            "timing.layout" | "timing.layout.parse" => {
+                let layout = if input.is_empty() && method == "timing.layout" {
                     StatsLayout::default()
                 } else {
                     StatsLayout::parse(input).map_err(Error::invalid)?

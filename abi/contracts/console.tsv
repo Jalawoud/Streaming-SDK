@@ -1,0 +1,15 @@
+@open	json	empty	Open a trusted host console with {}. Supply an authorizing host callback for updater grants and individual seat update actions.
+@share.web	empty	empty	Authorize a reusable host.ui grant for the host updates endpoint with the SDK web package validator.
+@share.seat	empty	empty	Authorize a reusable host.multiuser grant for host updates. The SDK rechecks the machine pin and chooses the validator for each action.
+inventory	empty	json	Return the built-in web console and managed seat descriptors with id, contract, target, bundled version and byte limit.
+web.validate	bytes	json	Check the format and entry references of a web package. Return null without selecting or authenticating it.
+web.selected	empty	json	Pin one verified web release. True selects it for this listener and false means use the bundled tree.
+web.get	json	bytes	Look up an exact JSON asset name in the pinned release. Empty bytes mean absent. Fails if the listener uses its bundle.
+seat.validate	bytes	json	Check the format of all managed seat members without staging or authenticating them. Return null.
+seat.selected	empty	json	Pin a complete verified seat release. Return directory and pacing or null for the bundled set.
+seat.pacing.bundled	empty	json	Read the six built-in pacing settings for bundled helpers.
+seat.pacing.decode	bytes	json	Decode six SDK policy bytes into validated sample counts, fractional floors and recovery multiplier.
+seat.worker_for_helper	empty	json	Derive the worker path from the running helper executable, without launching a process.
+seat.updater_module	json	json	Check machine configuration for a JSON updater action and return the managed seat descriptor without executing it.
+seat.command	json	json	With host approval run the SDK seat status, check, update or rollback action given as a JSON string. Print the outcome and return null.
+seat.execute	json	json	With host approval run the same seat update action and return its id, version and status.

@@ -26,3 +26,36 @@ run `LD_LIBRARY_PATH=../../target/debug dotnet run --project tests/Conformance.c
 Append `-- --bridge-only` for a build without state.
 Set `STREAMING_VECTORS` to the shared TSV fixture to run the byte-exact
 cross-language checks in the full suite.
+
+## Native resources and callback scope
+
+`endpoint.BindBytes("blob", data)` installs an immutable, pinned copy. Rebind
+to replace it or call `endpoint.Unbind("blob")`. A peer can use
+`Endpoint.ViewBytes("payload")` to copy a granted byte view and
+`Endpoint.Service("echo", input)` to call a granted reverse service. Both
+operations require the current callback thread and scope.
+
+Use `BindNative` and `WithNativeView` only in trusted unsafe code. Supply a
+correctly typed, aligned, synchronized pointer and a non-null owner that
+keeps the resource alive at its fixed address. Never derive pointers from
+request data. Native references can outlive the endpoint and release on
+another thread. The binding roots the owner through final release. It does
+not pin an arbitrary managed owner or prevent explicit disposal. Never
+store, transfer, release or rebind a borrowed pointer.
+
+## Sharing and presentation
+
+```cs
+using var store = endpoint.Share("store");
+using var other = new Endpoint([store], "bridge");
+```
+
+Only the exported capability transfers. A service can cross threads and
+outlive its source. Dispose it once all opens finish. Each receiving endpoint
+stays on its own opening thread.
+
+`Endpoint.Present(next => next(), () => Presentation.Accepted)` invokes a
+synchronous hook. The hook can skip submission or forward it once. A second
+forward returns `Used`, and expired or wrong-thread forwards return `Invalid`.
+Managed callback exceptions return `Failed`. Domain-specific negative codes
+round-trip as `Presentation` values.

@@ -1,0 +1,14 @@
+[package]
+name = "rust-log-worker"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+path = "worker.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+streaming-sdk = { path = "../../bindings/rust" }

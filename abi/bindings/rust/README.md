@@ -1,27 +1,32 @@
 # Rust bindings
 
-Use the `streaming-sdk` crate with the [Streaming C ABI](../../include/streaming.h).
+Use the `streaming-sdk` crate with the [Streaming C ABI](../../include/streaming_sdk.h).
 The public `sys` module contains raw declarations. The safe `Endpoint` wrapper
 calls these symbols for all operations, including peer registration and release.
 
 ```rust
-use streaming_sdk::{Endpoint, Result};
+use streaming_sdk::{Endpoint, Result, catalog};
 
 fn roundtrip() -> Result<Vec<u8>> {
-    let mut endpoint = Endpoint::open_with("bridge", b"{}", |method, data| {
+    let mut endpoint = Endpoint::open_with(catalog::DOMAIN_BRIDGE, b"{}", |method, data| {
         assert_eq!(method, "invoke");
         Ok(data.to_vec())
     })?;
-    let bytes = endpoint.call("invoke", &[0, 255, 42])?;
+    let bytes = endpoint.call(catalog::METHOD_BRIDGE_INVOKE, &[0, 255, 42])?;
     endpoint.close()?;
     Ok(bytes)
 }
 ```
 
+The generated `catalog` module supplies domain, operation, prefix and shared
+capability names. Availability depends on the loaded SDK features.
 Use `Endpoint::open` when no callback is required. An empty configuration
 selects `{}`. Call `bridge` method `domains` to discover compiled domains.
 Use `call` for byte payloads and `call_json` for typed Serde control messages.
-Disable the default `json` feature to use the byte API without dependencies.
+With the default `json` feature, `reporting::reason(code)` returns the SDK's
+registered reason, log-safe summary and default classification through
+[reporting](../../reporting.md). An unknown code yields `Ok(None)`.
+Disable `json` to use the byte API without dependencies.
 
 Keep each endpoint on the opening thread. Dropping it closes it automatically.
 Call `close` explicitly to inspect cleanup failures. An error retains the C
@@ -30,6 +35,110 @@ It may be invoked concurrently and is released when its last registration
 ends. Return a nonzero `Error` for peer failures. With unwind enabled, peer
 panics become `STREAMING_PANIC`. Use only trusted native libraries and
 configurations, as the library runs inside the application process.
+
+For a synchronous operation on the opening thread, `scoped::with_peer`
+can lend an `FnMut` visitor that borrows locals. The retained proxy rejects
+worker-thread calls, reentry and calls after scope exit. A visitor panic
+revokes it immediately. Use `open_with` directly with an owned callback for
+providers that dispatch asynchronously.
+
+## Resources and callback services
+
+Use `bind_bytes` for an immutable copy and `unbind` to remove a slot. A
+successful replacement preserves the lifetime of existing users. A granted
+byte view can be copied with `view_bytes` on the active peer thread. Use
+`service` to call a reverse service during that same callback.
+
+```rust
+use streaming_sdk::{Endpoint, Result, service, view_bytes};
+
+fn scoped() -> Result<()> {
+    let mut bridge = Endpoint::open_with("bridge", b"", |_, input| {
+        assert_eq!(view_bytes("payload")?, input);
+        service("echo", input)
+    })?;
+    bridge.bind_bytes("blob", &[0, 255])?;
+    assert_eq!(bridge.call("resource", b"blob")?, b"2");
+    assert_eq!(bridge.call("scoped", &[0, 255])?, [0, 255]);
+    bridge.unbind("blob")?;
+    bridge.close()
+}
+```
+
+Only trusted native integrations should use unsafe `bind_native` and
+`with_native_view`. A native slot takes the resource kind, address, length in
+bytes and an `Arc` owner. Keep storage and any backing code valid across all
+uses, including final release on another thread after close. A borrowed view
+must stay within the inspecting callback. Never translate a serialized
+address into a native registration. See the
+[resource contract](../../include/streaming_resources.h).
+
+On Windows, the trusted embedding host can register a one-use
+`Endpoint::bind_windows_launch` callback. It receives the application ID,
+rendezvous and normalized options, then transfers an `OwnedHandle` on success.
+The host remains responsible for live authorization, job membership, identity,
+placement and cleanup under the [application contract](../../application.md).
+
+## Share a service across threads
+
+`Shared` is cloneable. Treat it as an explicit grant. The receiving thread
+opens its own endpoint with `open_shared` or `open_shared_with`. Pass up to
+64 ordinary services and at most 65 handles including callback runtime tokens.
+No peer callback is inherited.
+
+```rust
+use streaming_sdk::{Endpoint, Result};
+
+fn shared() -> Result<Vec<u8>> {
+    let mut source = Endpoint::open("bridge", b"")?;
+    source.call("set", b"message")?;
+    let store = source.share("store")?;
+    source.close()?;
+    std::thread::spawn(move || {
+        let mut reader = Endpoint::open_shared("bridge", b"", &[&store])?;
+        drop(store);
+        reader.call("get", b"")
+    }).join().unwrap()
+}
+```
+
+## Present a borrowed frame
+
+`presentation::with_present_hook` wraps a presenter with a `PresentHook`.
+The [scoped C callback](../../include/streaming_present.h) runs on the calling
+thread. The frame and error stay in Rust and can contain local borrows. Call
+`next(frame)` once to forward a frame and inspect the result, or return
+`Ok(Submission::Skipped)` to drop it. Hook and presenter panics resume on
+the Rust side when unwinding is enabled.
+
+```rust
+use streaming_sdk::presentation::{PresentHook, Submission, with_present_hook};
+
+struct SkipEmpty;
+impl<'a> PresentHook<&'a [u8], ()> for SkipEmpty {
+    fn submit(
+        &mut self,
+        frame: &'a [u8],
+        next: impl FnOnce(&'a [u8]) -> Result<Submission, ()>,
+    ) -> Result<Submission, ()> {
+        if frame.is_empty() {
+            return Ok(Submission::Skipped);
+        }
+        next(frame)
+    }
+}
+
+let pixels = vec![1, 2, 3];
+let mut submit = with_present_hook(|_| Ok(Submission::Accepted), SkipEmpty);
+assert_eq!(submit(&[]), Ok(Submission::Skipped));
+assert_eq!(submit(&pixels), Ok(Submission::Accepted));
+```
+
+`presentation::timing_feed::StatsLayout` delegates validation and defaults
+to the [viewer](../../viewer.md). Timing records are available with either
+feature configuration. The `json` feature adds Serde support. Maintainers
+can run `python3 tools/timing_types.py --check` to check the generated
+records against the SDK's wire contract.
 
 ## Link a shared library
 

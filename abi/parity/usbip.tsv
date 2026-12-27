@@ -1,0 +1,15 @@
+modules/usbip	streaming_usbip::Client::device	direct	usbip.device	Read the retained SDK client descriptor, including the bus ID checked on import.
+modules/usbip	streaming_usbip::Client::import	direct	usbip.import	Open a fresh approved stream and retain the SDK importer only after its handshake succeeds.
+modules/usbip	streaming_usbip::Client::submit	direct	usbip.submit	The SDK sends the transfer and checks the response. Preserve actual length, Linux status and IN bytes.
+modules/usbip	streaming_usbip::Client::submit_iso	direct	usbip.submit_iso	Forward start frame and packet lengths. Preserve packed short IN data and each packet length and status.
+modules/usbip	streaming_usbip::Device::begin_detach	callback	usbip.serve	After revocation ask device.begin_detach once. Only an explicitly isolated provider can complete pending transfers.
+modules/usbip	streaming_usbip::Device::info	callback	usbip.serve	Snapshot device.info from the trusted peer for the SDK management handshake.
+modules/usbip	streaming_usbip::Device::transfer	callback	usbip.serve	Pass each SDK request to device.transfer, check the count and copy only the completed IN bytes.
+modules/usbip	streaming_usbip::forward::Import::accept	direct	usbip.forward.accept	Check the SDK introduction and approved IDs, then retain the private host bus mapping.
+modules/usbip	streaming_usbip::forward::Import::serve	direct	usbip.forward.serve	The SDK serves a private receiver on an approved local stream and retires the wire on import or error.
+modules/usbip	streaming_usbip::forward::LocalStream::is_loopback	callback	usbip.forward.serve	Require a positive local.is_loopback result before the SDK exchanges receiver traffic.
+modules/usbip	streaming_usbip::forward::LocalStream::try_read	callback	usbip.forward.serve	The peer supplies a bounded nonblocking local.try_read with distinct pending, EOF and data results.
+modules/usbip	streaming_usbip::forward::export	adapter	usbip.forward.export	Use the same export_with_streams logic as the SDK port wrapper, with application-owned local connections in place of a port.
+modules/usbip	streaming_usbip::forward::export_with_streams	direct	usbip.forward.export	The SDK verifies the selected device on list and import, redacts the physical path and relays while wire.live permits.
+modules/usbip	streaming_usbip::list	direct	usbip.list	Return listed descriptors with their interface triples and release the management stream.
+modules/usbip	streaming_usbip::serve	direct	usbip.serve	The SDK serves one list or import using application stream and device callbacks, honoring private listing mode.

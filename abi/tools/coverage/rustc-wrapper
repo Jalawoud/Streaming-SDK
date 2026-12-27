@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Set RUSTC_WRAPPER only for the SDK library build, using an empty target.
+set -eu
+root=$(cd "$(dirname "$0")/../../.." && pwd -P)
+case "${CARGO_MANIFEST_DIR:-}" in
+    "$root"/*)
+        if [[ ${2:-} == --crate-name && ${3:-} != build_script_* ]]; then
+            exec "$@" -C instrument-coverage
+        fi
+        ;;
+esac
+exec "$@"

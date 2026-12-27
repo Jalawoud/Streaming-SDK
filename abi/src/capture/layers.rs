@@ -12,6 +12,8 @@ pub(super) struct Config {
     feedback: Vec<String>,
     capture: Vec<String>,
     video: Vec<String>,
+    typed_capture: Vec<String>,
+    typed_video: Vec<String>,
     guarded: bool,
 }
 
@@ -21,27 +23,31 @@ pub(super) struct Layers {
     pub feedback: FeedbackHooks,
     pub capture: CaptureHooks<Vec<u8>>,
     pub video: VideoHooks<Vec<u8>, Vec<u8>>,
+    pub typed: Option<native::Pipeline>,
 }
 
 impl Config {
     pub fn build(&self, peer: Option<&Peer>) -> Result<Layers> {
+        let capture = stack(peer, "typed_capture", &self.typed_capture, self.guarded)?;
+        let video = stack(peer, "typed_video", &self.typed_video, self.guarded)?;
         Ok(Layers {
             input: stack(peer, "input", &self.input, self.guarded)?,
             feedback: stack(peer, "feedback", &self.feedback, self.guarded)?,
             capture: stack(peer, "capture", &self.capture, self.guarded)?,
             video: stack(peer, "video", &self.video, self.guarded)?,
+            typed: peer.map(|p| native::Pipeline::new(p, capture, video)),
         })
     }
 }
 
 trait Wire: Sized {
-    fn encode(&self) -> Result<std::borrow::Cow<'_, [u8]>>;
+    fn send(&self, peer: &Peer, method: &str) -> Result<Vec<u8>>;
     fn decode(data: &[u8]) -> Result<Self>;
 }
-use std::borrow::Cow;
+
 impl Wire for () {
-    fn encode(&self) -> Result<Cow<'_, [u8]>> {
-        Ok(Cow::Borrowed(&[]))
+    fn send(&self, peer: &Peer, method: &str) -> Result<Vec<u8>> {
+        peer.invoke(method, &[])
     }
     fn decode(data: &[u8]) -> Result<Self> {
         if !data.is_empty() {
@@ -51,16 +57,16 @@ impl Wire for () {
     }
 }
 impl Wire for InputEvent {
-    fn encode(&self) -> Result<Cow<'_, [u8]>> {
-        Ok(Cow::Owned(json(self)?))
+    fn send(&self, peer: &Peer, method: &str) -> Result<Vec<u8>> {
+        peer.invoke(method, &json(self)?)
     }
     fn decode(data: &[u8]) -> Result<Self> {
         Stream::parse_event(data)
     }
 }
 impl Wire for Vec<GamepadFeedback> {
-    fn encode(&self) -> Result<Cow<'_, [u8]>> {
-        Ok(Cow::Owned(json(self)?))
+    fn send(&self, peer: &Peer, method: &str) -> Result<Vec<u8>> {
+        peer.invoke(method, &json(self)?)
     }
     fn decode(data: &[u8]) -> Result<Self> {
         let batch: Self = parse(data)?;
@@ -69,8 +75,8 @@ impl Wire for Vec<GamepadFeedback> {
     }
 }
 impl Wire for Vec<u8> {
-    fn encode(&self) -> Result<Cow<'_, [u8]>> {
-        Ok(Cow::Borrowed(self))
+    fn send(&self, peer: &Peer, method: &str) -> Result<Vec<u8>> {
+        peer.invoke(method, self)
     }
     fn decode(data: &[u8]) -> Result<Self> {
         if data.is_empty() {
@@ -80,14 +86,37 @@ impl Wire for Vec<u8> {
     }
 }
 impl Wire for Option<Vec<u8>> {
-    fn encode(&self) -> Result<Cow<'_, [u8]>> {
-        Ok(Cow::Borrowed(self.as_deref().unwrap_or_default()))
+    fn send(&self, peer: &Peer, method: &str) -> Result<Vec<u8>> {
+        peer.invoke(method, self.as_deref().unwrap_or_default())
     }
     fn decode(data: &[u8]) -> Result<Self> {
         Ok(packet(data.to_vec()))
     }
 }
 
+impl Wire for EncoderFrame {
+    fn send(&self, peer: &Peer, method: &str) -> Result<Vec<u8>> {
+        crate::encoder::media::invoke_frame(peer, method, self)
+    }
+    fn decode(data: &[u8]) -> Result<Self> {
+        crate::encoder::media::decode_frame(data)
+    }
+}
+impl Wire for Option<EncoderFrame> {
+    fn send(&self, peer: &Peer, method: &str) -> Result<Vec<u8>> {
+        match self {
+            Some(frame) => frame.send(peer, method),
+            None => peer.invoke(method, &[]),
+        }
+    }
+    fn decode(data: &[u8]) -> Result<Self> {
+        if data.is_empty() {
+            Ok(None)
+        } else {
+            EncoderFrame::decode(data).map(Some)
+        }
+    }
+}
 fn allowed(peer: &Peer, gate: &str) -> bool {
     peer.invoke(gate, &[]).is_ok_and(|reply| reply == b"true")
 }
@@ -147,7 +176,7 @@ fn install<I: Wire + 'static, O: Wire + 'static>(
             failure("stream.hook", decision);
             Err("stream hook failed or returned an invalid reply".into())
         };
-        let Ok(reply) = input.encode().and_then(|data| peer.invoke(&before, &data)) else {
+        let Ok(reply) = input.send(&peer, &before) else {
             return reject(d);
         };
         let request = match reply.as_slice() {
@@ -168,7 +197,7 @@ fn install<I: Wire + 'static, O: Wire + 'static>(
         if gate.as_ref().is_some_and(|key| !allowed(&peer, key)) {
             return Ok(output);
         }
-        let Ok(reply) = output.encode().and_then(|data| peer.invoke(&after, &data)) else {
+        let Ok(reply) = output.send(&peer, &after) else {
             return reject(d);
         };
         match reply.as_slice() {

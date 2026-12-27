@@ -1,0 +1,21 @@
+@open	json	empty	Create a trusted encoder registry. Set admission to shared to require a request or exchange grant and optional same-host active_session. With host-modules, codecs registers built-in providers with optional FFmpeg backend filters.
+audit	empty	json	List recent decision summaries in insertion order, with target, audit ID and policy version.
+enforcement	empty	json	Read the host action with audit ID and optional callback delivery status. A governed RTSP refusal belongs to its writer and returns null here.
+failure	empty	json	Read the last startup selection failure with its SDK reason, decision, audit ID and optional encoder cause.
+qualifies_offer	json	json	Probe compatible candidates for this configuration and selection without allocating admission authority.
+start	json	json	Select an encoder, take the supplied request or live exchange attempt once and return the bound request ID. Retries keep that target.
+activate	empty	json	Promote to the private or supplied same-host session once and return its ID. A governed exchange first requires a successful write.
+assess_target	json	json	Assess a registered condition and trusted evidence on the current target. Return a decision receipt.
+selected	empty	json	Read the active qualified provider/backend name.
+ensure_available	empty	json	Retry a pending recovery without consuming input. Return the recovery route.
+control_status	json	json	Apply an encoder control and return its status. An unsuccessful operation raises an endpoint error.
+control	json	json	Apply an encoder control and return the nested completion, including the decision and any warning.
+encode	mixed	bytes	Submit one frame packet and return zero or more length-prefixed coded units.
+poll	empty	bytes	Collect ready length-prefixed coded units independently of capture cadence.
+drain	empty	mixed	Run a drain step and return one output, pending or complete packet.
+request_encode	mixed	json	Try to queue one frame without blocking. Read the encoded result via finish.
+request_control	json	json	Queue one control. Read the completion via finish.
+request_bitrate	json	json	Queue a bitrate in bits per second. Read the effective bitrate completion via finish.
+request_output	empty	json	Queue a poll. Read the coded units via finish.
+request_drain	empty	json	Queue a drain step. Read the drain packet via finish.
+finish	empty	mixed	Collect the pending result in the format of the queued operation. Busy retains the outstanding receipt.

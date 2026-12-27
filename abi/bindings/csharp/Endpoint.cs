@@ -14,7 +14,7 @@ public sealed class StreamingException(Status status, string diagnostic) : Excep
 public delegate byte[] InvokePeer(string method, ReadOnlySpan<byte> input);
 
 /// <summary>Open, call and dispose synchronously on one thread.</summary>
-public sealed unsafe class Endpoint : IDisposable
+public sealed unsafe partial class Endpoint : IDisposable
 {
     private const string Library = "streaming_abi";
     private readonly Thread owner = Thread.CurrentThread;
@@ -52,9 +52,9 @@ public sealed unsafe class Endpoint : IDisposable
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern int streaming_close_v1(nint endpoint);
 
-    private sealed class Registration(InvokePeer invoke)
+    private sealed class Registration(object target)
     {
-        internal readonly InvokePeer Invoke = invoke;
+        internal readonly object Target = target;
         internal int References = 1;
     }
 
@@ -78,7 +78,7 @@ public sealed unsafe class Endpoint : IDisposable
     {
         try
         {
-            var result = Lookup(context).Invoke(Encoding.UTF8.GetString(method.Span), input.Span);
+            var result = ((InvokePeer)Lookup(context).Target)(Encoding.UTF8.GetString(method.Span), input.Span);
             fixed (byte* p = result)
                 write(writer, new Bytes(p, result.Length));
             return 0;
@@ -128,6 +128,35 @@ public sealed unsafe class Endpoint : IDisposable
 
     public Endpoint(string domain, ReadOnlySpan<byte> config = default, InvokePeer? peer = null)
     {
+        Open(domain, config, peer, null, 0);
+    }
+
+    public Endpoint(ReadOnlySpan<Shared> services, string domain, ReadOnlySpan<byte> config = default,
+        InvokePeer? peer = null)
+    {
+        if (services.Length > 65) throw new ArgumentOutOfRangeException(nameof(services));
+        // Snapshot references before pinning. A caller may mutate the underlying array.
+        var owners = services.ToArray();
+        nint* pointers = stackalloc nint[owners.Length];
+        int acquired = 0;
+        try
+        {
+            for (; acquired < owners.Length; acquired++)
+            {
+                ArgumentNullException.ThrowIfNull(owners[acquired]);
+                pointers[acquired] = owners[acquired].Acquire();
+            }
+            Open(domain, config, peer, pointers, (nuint)acquired);
+        }
+        finally
+        {
+            while (acquired > 0) owners[--acquired].Release();
+        }
+    }
+
+    private void Open(string domain, ReadOnlySpan<byte> config, InvokePeer? peer,
+        nint* services, nuint count)
+    {
         if (AbiVersion != 1) throw new NotSupportedException("Expected Streaming ABI 1");
         var name = Encoding.UTF8.GetBytes(domain);
         var reply = new Reply();
@@ -144,8 +173,16 @@ public sealed unsafe class Endpoint : IDisposable
                 };
             }
             fixed (byte* key = name, data = config)
-                reply.Check(streaming_open_v1(new Bytes(key, name.Length), new Bytes(data, config.Length),
-                    peer == null ? null : &table, out handle, &Write, GCHandle.ToIntPtr(writer)));
+            {
+                var domainBytes = new Bytes(key, name.Length);
+                var configBytes = new Bytes(data, config.Length);
+                Peer* callbacks = peer == null ? null : &table;
+                reply.Check(services == null
+                    ? streaming_open_v1(domainBytes, configBytes, callbacks, out handle,
+                        &Write, GCHandle.ToIntPtr(writer))
+                    : streaming_open_shared_v1(domainBytes, configBytes, callbacks, services, count,
+                        out handle, &Write, GCHandle.ToIntPtr(writer)));
+            }
             if (handle == 0) throw new InvalidOperationException("SDK returned a null handle");
         }
         finally

@@ -1,0 +1,16 @@
+host	vibeshine_sdk::application::ApplicationProvider::cleanup	lifecycle	application.cleanup	ProviderScope calls application.cleanup once per entered launch. Explicit cleanup returns any bounded reason and audit ID. Close retires remaining attempts.
+host	vibeshine_sdk::application::ApplicationProvider::launch	callback	application.launch	Pass the authorized ID and scoped cancellation query to application.launch on the owner and validate the returned decision before accepting startup.
+host	vibeshine_sdk::application::ApplicationProvider::poll_exit	callback	application.poll_exit	Decode optional ApplicationExit and reject an unconfirmed exit while preserving explained status failures.
+host	vibeshine_sdk::application::ApplicationProvider::running	callback	application.running	Validate the running decision and require confirmation before reporting completion.
+host	vibeshine_sdk::application::LaunchRequest::cancel_attempt	direct	application.cancel_attempt	The owner or paired controller sets the SDK per-attempt cancellation flag without cancelling another launch.
+host	vibeshine_sdk::application::LaunchRequest::is_cancelled	direct	application.is_cancelled	Check request, stopping and attempt flags. The launch peer can query the same state through a scoped service.
+host	vibeshine_sdk::application::LaunchRequest::new	lifecycle	application.prepare_launch	Allocate a request with an independently cancellable session flag for one authorized app ID. Immediate launch constructs the same request.
+host	vibeshine_sdk::application::LaunchRequest::with_stopping	direct	application.stop	The paired controller publishes a stop through the atomic installed by with_stopping at request creation.
+host	vibeshine_sdk::launch::ContractRef::path	direct	application.path	Use the registered contract and caller key to build the SDK launch or resume path.
+host	vibeshine_sdk::launch::ContractRef::prefix	direct	application.prefix	Read the registered contract's versioned prefix.
+host	vibeshine_sdk::launch::ContractRef::valid	direct	application.valid	Validate the borrowed registration with SDK contract rules also used during open.
+host	vibeshine_sdk::launch::Feature::matches	direct	application.matches	Check authenticated discovery fields and the local key against the linked registration.
+host	vibeshine_sdk::launch::identifier	direct	application.identifier	Validate an identifier using the same SDK predicate applied to the resolver reply.
+host	vibeshine_sdk::library::LibraryProvider::artwork	callback	application.artwork	Delegate to library.artwork and verify the decision, optional image signature and byte bound.
+host	vibeshine_sdk::library::LibraryProvider::artwork_with_provenance	callback	application.artwork_with_provenance	Validate optional artwork as well as its provider or user-override provenance.
+host	vibeshine_sdk::library::LibraryProvider::discover	callback	application.discover	Check a typed inventory, coverage decision, unique IDs and bounded names before returning the snapshot.

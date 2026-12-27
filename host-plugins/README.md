@@ -1,27 +1,72 @@
 # Add plugins to an existing host
 
-Use `streaming-host-plugins` in trusted host code. Keep your capture devices,
-frame types, encoder, input handling, session decisions and transport. A linked
-plugin uses the [provider interfaces](../host/README.md) or a scoped callback.
-Only the host receives the manager and database.
+Open [`managers`](../abi/managers.md#host) through the
+[shared C API](../abi/README.md) or a language binding. Keep your capture
+devices, frame types, encoder, input handling, session decisions and
+transport. Only trusted host code receives the manager and database.
+Plugins implement [provider interfaces](../host/README.md) or scoped callbacks.
 
-Add the SDK as a submodule at `sdk` and use one dependency.
+## Link the host manager
+
+The [standalone host](../examples/host-plugins/README.md) uses the
+[Rust binding](../abi/bindings/rust/README.md) and embeds the library that
+provides the C symbols. With an SDK checkout at `sdk`, use these dependencies.
 
 ```toml
 [dependencies]
-streaming-host-plugins = { path = "sdk/host-plugins" }
+streaming-sdk = { path = "sdk/abi/bindings/rust", features = ["embedded"] }
+streaming-abi = { path = "sdk/abi", default-features = false, features = ["host-managers"] }
 ```
 
-The [standalone host](../examples/host-plugins/README.md) streams its own
-frames over TCP. The [C header](capi/include/streaming_host_plugins.h) covers
-settings, live callbacks, provider choice and signed local updates.
+Use the `extern crate streaming_abi as _` import once to link the provider.
+Make calls with `streaming_sdk::Endpoint`, as in the
+[manager setup](../examples/host-plugins/src/lib.rs).
+
+For a **prebuilt shared library**, use only the `streaming-sdk` dependency
+with its default features. Omit the embedded provider import. Point
+`STREAMING_ABI_LIB_DIR` at the library directory for linking and add it
+to the platform loader's search path at runtime. To build this profile
+from the SDK root, run
+
+```sh
+cargo build --locked --manifest-path abi/Cargo.toml --no-default-features --features host-managers
+```
+
+The same build supports [C and C++](#c-and-c-hosts) and the other bindings.
+Add `host-modules` for the optional platform providers. The
+`streaming-host-plugins` crate implements the Rust contracts in the provider
+examples below.
 
 ## Wrap or replace a call
 
-Identify one call the application already makes. Register its request and
-result types, then route that call through the returned operation. The
-[standalone host](../examples/host-plugins/src/main.rs) does this for
-capture. This smaller example keeps an existing bitrate function.
+The [standalone host](../examples/host-plugins/src/main.rs) wraps capture
+while keeping its own buffers, encoders and TCP connection.
+
+1. Open `managers` with a peer and trusted configuration such as
+   `{"kind":"host","database":"/private/app/plugins.db"}`. Create the
+   private parent directory first.
+2. Call `operation.register` once per definition. Register the original
+   operation ID and its decorators and replacements. Use `set_enabled`
+   and `operation.select` with the revision the operator reviewed.
+3. Call `operation.open` for a stream and inspect `operation.status` for
+   the selected provider and any skipped decorators. For concurrent streams,
+   [share the definitions](../abi/managers.md#shared-owners) as `operations`
+   and open a separate endpoint with `{"kind":"operations"}` and its own
+   application peer on each worker. The registration peer must handle
+   concurrent plugin callbacks.
+4. Pass each request to `operation.call`. The example sends a frame index
+   and the selected callback writes into an application buffer. Discard
+   partial output on failure. Inspect `operation.last` for the decision.
+   Finish with `operation.close`, then close the endpoint on its owner thread.
+
+Use [framed replies](../abi/managers.md#framed-replies-and-opaque-application-items)
+to distinguish idle from delivery. An [around decorator](../abi/managers.md#around-decorators)
+can call the scoped `operation.next` service once and inspect its outcome.
+
+### Typed Rust provider implementation
+
+The underlying operation builder accepts application types. This example
+keeps an existing bitrate function.
 
 ```rust,no_run
 use streaming_host_plugins::{Error, Manager, operation::Next, sdk::outcome::Decision};
@@ -87,6 +132,13 @@ processes, Linux hosts can expose an existing service to
 
 ## Connect one hook
 
+For byte processors, open [`extensions`](../abi/extensions.md) with a peer.
+Use `stage.register`, `stage.save` and `stage.open` to configure and
+activate the stack. Process each item with `stage.process`, check
+`stage.status` for the outcome and retire the stack with `stage.close`.
+
+### Typed Rust stage
+
 Open a private SQLite file in an existing application data directory. Use a
 separate database per application profile. Register trusted linked plugins at
 startup, then open one stack per stream on the thread that owns the buffers.
@@ -133,14 +185,14 @@ item. Rust panic containment requires unwinding. Only run trusted code in proces
 
 ## Manage settings and updates
 
-| Task | SDK entry point |
-| --- | --- |
-| Register an existing plugin with its own schema | `register_builtin(id, schema)` returns a read-only `Reader` scoped to that ID |
-| Display controls | `catalog()` or `entry(id)` returns the schema, revision, values and any invalid fields |
-| Save selected fields | `save(id, revision, edits)` or `set_enabled(id, revision, enabled)` for a declared Boolean switch |
-| Read runtime values | `Reader::snapshot()` or the host's `snapshot(id)` refuses invalid stored overrides |
-| Open a signed update queue | `updates(inventory)` for local repositories, `updates_with_https(inventory, get)` for host-managed HTTPS |
-| Supply existing session or provider hooks | `extensions::Extensions` and the re-exported `sdk` provider contracts |
+| Task | [Manager methods](../abi/managers.md#host) | Rust implementation |
+| --- | --- | --- |
+| Register a linked plugin | `register_builtin` | `register_builtin(id, schema)` returns a read-only `Reader` scoped to that ID |
+| Display controls | `catalog`, `entry` | `catalog()` or `entry(id)` returns the schema, revision, values and any invalid fields |
+| Save selected fields | `save`, `set_enabled` | `save(id, revision, edits)` or `set_enabled(id, revision, enabled)` for a declared Boolean switch |
+| Read runtime values | `snapshot` | `Reader::snapshot()` or the host's `snapshot(id)` refuses invalid stored overrides |
+| Manage signed updates | Open with `inventory`, then call `updates.request`, `updates.tick` and `updates.status` | `updates(inventory)` for local repositories, `updates_with_https(inventory, get)` for host-managed HTTPS |
+| Supply session or provider hooks | Open [`extensions`](../abi/extensions.md) with the shared `manager` | `extensions::Extensions` and the re-exported `sdk` provider contracts |
 
 Use `Manager::new(database)` when the host already owns an SDK database.
 Clones share the catalog. The host authenticates its settings UI, validates
@@ -206,6 +258,10 @@ The package queue manages signed host bundles and signed workers.
 
 ### Review worker access
 
+On a trusted [`packages`](../abi/packages.md) endpoint, use `session.review`
+for the configured graph, then `permissions.list` and `permissions.decide`.
+Keep the operator's identity, approval and deployment policy in the host.
+
 On Linux and Windows, call `session_config::review` with the host database
 and operator configuration to preview access without launching workers.
 Show the operator the verified publisher, requested operations and scope.
@@ -245,6 +301,17 @@ AppContainer on Windows. Other platforms do not launch these workers in process.
 
 ## Desktop sessions
 
+Use one [`desktop` endpoint](../abi/desktop.md) per stream. The
+[desktop example](../examples/host-plugins/examples/desktop.rs) shares the
+database across capture workers and verifies that the timeline survives a
+source change. Run it from the SDK root.
+
+```sh
+cargo run --locked --manifest-path examples/host-plugins/Cargo.toml --example desktop
+```
+
+### Rust session implementation
+
 Applications that already supply capture, encoding and transport can
 keep using the operation builder alone. To use the SDK video workers,
 import `streaming_host_plugins::services::desktop_session`. The
@@ -269,7 +336,13 @@ the application and wire protocol.
 
 ## macOS host credentials
 
-Enable `macos-keychain` to keep your own host's credentials in the signed-in
+With `host-managers`, open [`state`](../abi/state.md#choose-the-connection-at-open)
+using `{"channel":"keychain","id":"com.example.host"}` and use `secret.get`
+and `secret.exchange`. Keep secret bytes out of logs. The
+[desktop example](../examples/host-plugins/examples/desktop.rs) opts into
+a live check with `--features macos-keychain` on an unlocked Mac.
+
+For the Rust implementation, enable `macos-keychain` to keep your own host's credentials in the signed-in
 user's local Keychain. Your application retains its identity format and
 streaming code. Amaterasu selects the same backend with its own built-in
 namespace through `amaterasu-protected-state`. Other applications can leave
@@ -313,6 +386,41 @@ cargo test --locked --manifest-path host-plugins/Cargo.toml -p streaming-host-pl
 ```
 
 ## C and C++ hosts
+
+Link `streaming_abi` and add `abi/include` to the compiler's include path.
+Open a manager with the [host configuration](#wrap-or-replace-a-call).
+Register the host's schemas on each startup before reading the catalog.
+The catalog reflects registrations on this manager, so opening a new
+connection to the same file alone gives an empty catalog.
+
+```c
+#include "streaming_sdk.h"
+#include "streaming_catalog.h"
+
+#define LITERAL(name) {(const uint8_t *)(name), sizeof(name) - 1}
+
+int32_t open_settings(streaming_bytes config, streaming_endpoint **host,
+                      streaming_write write, void *context) {
+    const streaming_bytes domain = LITERAL(STREAMING_DOMAIN_MANAGERS);
+    return streaming_open_v1(domain, config, NULL, host, write, context);
+}
+
+int32_t read_settings(streaming_endpoint *host, streaming_write write, void *context) {
+    const streaming_bytes method = LITERAL(STREAMING_METHOD_MANAGERS_CATALOG);
+    const streaming_bytes empty = {NULL, 0};
+    return streaming_call_v1(host, method, empty, write, context);
+}
+```
+
+Supply a synchronous writer for both calls. Copy the reply before the
+writer returns and check the status before using it. On failure the writer
+can receive a diagnostic. Call `streaming_close_v1` on the opening thread
+after the final use. To receive plugin callbacks, supply a
+[`streaming_peer`](../abi/include/streaming.h) at open.
+The [C++ binding](../abi/bindings/cpp/README.md) also manages endpoint
+lifetimes.
+
+### Existing host-only C library
 
 Build `cargo build --manifest-path host-plugins/Cargo.toml -p streaming-host-plugins-c --locked`
 from the SDK root. Link `streaming_host_plugins_c` and include

@@ -1,0 +1,7 @@
+@open	json	empty	Initial handler group, optional guard and thread_local stack selector. Requires a peer.
+append	json	json	Append a group of handlers and an optional guard atomically. Returns null.
+guard	json	json	Register a named predicate on all existing handlers. Returns null.
+run	bytes	mixed	Dispatch arbitrary bytes through the hooks and provider. Returns a Completion JSON line followed by binary data.
+len	empty	json	Number of registered handlers including guarded handlers.
+is_empty	empty	json	True when the stack has no registered handlers.
+lost	empty	json	Cumulative number of failed observer or guard callbacks.

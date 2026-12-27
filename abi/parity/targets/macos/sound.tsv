@@ -1,0 +1,1 @@
+modules/host/audio	vibeshine_audio::macos::MacDesktopAudioProvider::open_with_context	direct	sound.desktop.open	Open the approved macOS playback source using the host provider context and preserve the capture decision.

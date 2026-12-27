@@ -1,0 +1,35 @@
+plugins	streaming_plugins::negotiation::Message::accepts	direct	negotiation.message.accepts	The latest answer resolves the key and checks the exact or maximum byte length.
+plugins	streaming_plugins::negotiation::Message::belongs	direct	negotiation.message.belongs	The latest answer resolves the key and checks the caller's 16-bit hook owner mask.
+plugins	streaming_plugins::negotiation::Message::key	data	negotiation.negotiate	Every negotiated message returns the SDK key including its variant bits.
+plugins	streaming_plugins::negotiation::Plan::needs_worker	data	negotiation.transport	The plan summary includes needs_worker computed from polling, messages and media requirements.
+plugins	streaming_plugins::negotiation::Plan::negotiate	adapter	negotiation.negotiate	Validated plan arbitration receives SDP, reserved IDs, Pyro preference and SDK-projected public fields.
+plugins	streaming_plugins::negotiation::Plan::poll_interval	data	negotiation.transport	The SDK polling duration is returned in microseconds including sub-millisecond intervals.
+plugins	streaming_plugins::negotiation::Plan::requires_transport	data	negotiation.transport	The plan summary includes requires_transport even for declarations without worker requirements.
+plugins	streaming_plugins::plugins::client_protocol::Attribute::key	data	negotiation.announce	Each announcement carries its validated wire key from the SDK Attribute.
+plugins	streaming_plugins::plugins::client_protocol::Attribute::value	data	negotiation.announce	Each announcement carries the SDK Attribute numeric value beside its key.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::announce	adapter	negotiation.announce	Serialize the SDK announcement list including defaults and per-launch attributes.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::app_identity	direct	negotiation.app_identity	Extract the declared app token from a single verified app row or return null.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::bind	direct	negotiation.bind	Validate invocation arguments and both lifecycle calls before replacing the bound snapshot.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::cancel_query	direct	negotiation.cancel_query	Require advertised conditional quit support when declared and propagate a refusal.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::check_current_run	direct	negotiation.check_current_run	Verify the selected or issued run against fresh peer XML and preserve failures.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::check_prepare	direct	negotiation.check_prepare	Return whether the selected protocol requires review of the prepared operation.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::checked_start	direct	negotiation.checked_start	Generate the guarded query including selected identity and checked resume instance.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::completed	adapter	negotiation.completed	Verify peer confirmation and decode only the SDK-projected start metadata.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::details	adapter	negotiation.details	Return the SDK app metadata projection and optional artwork revision.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::from_declaration	lifecycle	negotiation.@open	A trusted embedded declaration and default setting schema construct the protocol after SDK validation.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::invocation	adapter	negotiation.prepare	Resolve prepare through the SDK's bound Invocation. Release uses the other bound call and invocation returns the accepted document.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::list_query	direct	negotiation.list_query	Build extension fields for listing apps using the current peer and bound values.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::mode_rate	direct	negotiation.mode_rate	Compute a compatible refresh string from integer FPS and the selected millihertz setting.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::public_values	direct	negotiation.public_values	Extract only approved values for a specified public field from the peer document.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::routes	adapter	negotiation.routes	Return every declared operation and scope. The request operation applies the remaining private route constraints.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::run_selection	direct	negotiation.run_selection	Produce the SDK selection stamp from host, app and verified instance metadata.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::select	lifecycle	negotiation.@open	Manager selection resolves installed protocol providers and saved choices from an application profile.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::select_app	adapter	negotiation.select_app	Select the identity extracted by the SDK from the app row and enforce required identity.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::select_run	direct	negotiation.select_run	Confirm the host and app binding before retaining a run for subsequent checks.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::server_fields	adapter	negotiation.server_fields	Return the SDK public field projection with repeated values and overflow metadata.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::share	adapter	negotiation.share	Resolve the named hook to its owner bits, preparation review requirement and transport plan.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::start_query	direct	negotiation.start_query	Build additional request parameters for the specified launch or resume phase.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::transport	adapter	negotiation.transport	Read aggregate plan requirements from the selected protocol. Negotiation consumes the same plan.
+plugins	streaming_plugins::plugins::client_protocol::Protocol::verify_selection	direct	negotiation.verify_selection	Enforce library resume requirements against the invocation before selecting a run.
+plugins	streaming_plugins::routes::Call::operation	data	negotiation.request	Return the SDK operation name on each successfully resolved scoped request.
+plugins	streaming_plugins::routes::Call::request	adapter	negotiation.request	Validate the effect, scope, paths and arguments before projecting all relative request fields.

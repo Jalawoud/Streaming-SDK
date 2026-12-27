@@ -75,3 +75,102 @@ The host owns the process, pipe lifetime, timeout and approval policy.
   same result shape as `worker.exchange`, e.g.
   `{"Ok":{"result":{"Ok":"42"},"decision":{"disposition":"Fulfilled"}}}`.
   Here the innermost payload is serialized JSON text as on the worker wire.
+
+## Local checks, discovery and helper calls
+
+* `requirement.validate` validates and returns a requirement. `method.validate`
+  accepts the same input as `call` and returns its requirement after checking
+  the operation and encoded payload size. `error.reason` maps a JSON error
+  name such as `"Denied"` to its SDK explanation.
+* `hook.method` takes `name`, `interface` and `operation`. It returns a
+  participant method suitable for `available` or `call`. `hook.value` takes
+  one complete hook answer. It returns `{"present":true,"value":null}` for
+  a confirmed null result and `{"present":false}` for an unconfirmed reply.
+* `catalog.discover` takes a positive integer descriptor limit. It reads
+  ordered pages and returns an array of SDK results through the first error.
+  For incremental reads use `catalog.list`.
+* `scope.current` (empty input) returns the current correlation ID or null.
+  To transfer a still-active call to a helper thread, open a separate endpoint
+  there and pass the ID to `scope.run`. It invokes the `scope.run` callback
+  with JSON null and returns its bytes, restoring the previous scope even on
+  failure. The host binds the ID to a live private channel and grants.
+* `provider.dispatch` is for trusted local adapters. Supply a `descriptor`,
+  `operation` and `input`. The `worker.authorize` callback must grant a caller
+  without a scoped ID. The router invokes `provider.call` and returns the same
+  reported shape as `worker.exchange`.
+
+## Single-operation layer
+
+Call `layer.serve_method` with a descriptor containing exactly one operation.
+The `layer.handle` callback receives the same fields as `layer.before`. During
+that callback, use the scoped C service `original` with empty input or
+`forward` with replacement JSON. The single-use service returns an SDK result
+containing a decoded JSON value. Return `"relay"` to preserve the exact
+downstream wire payload and decision, or `{"return":completion}` to supply
+a local decision and reply. A callback cannot forward twice or retain the
+continuation.
+
+## Virtual screen metadata
+
+`observer.serve` takes empty input and invokes `observer.observe` for capture
+metadata received on dedicated worker stdio. The callback returns a completion
+with `{"Ok":null}` and Fulfilled on receipt or a failed result with a matching
+failure explanation. Use an unscoped, non-layer transport for
+`vibeshine.virtual-screen.capture-observer` major 1. Authorize `observe` only
+for the verified `vibeshine-core` caller. `observer.exchange` accepts an
+observation such as
+`{"attempt":7,"source":{"connector":1},"event":{"stage":"before"}}`
+and checks the acknowledgement. `observer.exchange_reported` returns the
+result, decision and optional violation for diagnosis. Treat a non-null
+violation as unconfirmed. These operations carry no frame pixels.
+
+For a worker that needs initialization and teardown callbacks, open with
+`{"lifecycle":true}`. The SDK invokes `worker.initialize` before acknowledging
+registration and `worker.cleanup` at retirement, including after a partial
+initialization failure. Both callbacks receive JSON null and report failure
+via callback status. During initialization the same scoped `worker.*`
+services listed below are available on the actual provider, layer or observer
+context. The legacy `cancelled` name aliases `worker.cancelled` during this
+callback. A reservation lasts through retirement. Named cleanup callbacks
+run in reverse registration order before the final `worker.cleanup(null)`,
+including when initialization fails.
+
+## Serialized requests
+
+For adapters that need exact text, use `invoke_raw`, `invoke_reported_raw`,
+`defer_raw` or `run_deferred_raw` with the same route and receipt fields.
+The `input` field is a serialized string, e.g. `"[ 1 , 2 ]"`, and successful
+response payloads remain strings. `worker.encode` serializes a JSON value to
+bounded text. `worker.decode` takes an invocation with `caller`, `operation`
+and `payload` and decodes the payload locally. Decoding cannot supply identity
+or authorize a dispatch.
+
+## UTF-8 worker transport and local router errors
+
+Use `worker.exchange_raw` on a trusted transport for UTF-8 payloads that
+must retain their exact text, including whitespace, embedded NULs or non-JSON
+content. The envelope stays JSON. For example, send
+`{"operation":"read","input":"plain text\n"}`. Authorization and forwarding
+callbacks receive `raw:true` and the exact input string. They must enforce
+the same grants as typed exchanges. The payload and successful reply each
+have the SDK's 64 KiB UTF-8 limit.
+
+* `provider.serve_raw` uses the regular descriptor and lifecycle options.
+  Its `provider.call_raw` callback receives a string input and returns a
+  completion whose successful value is a string. The SDK worker protocol
+  still maps handler failures to ProviderFailed when crossing the pipe.
+* `layer.serve_raw` invokes `layer.before_raw` and `layer.after_raw`.
+  Forward replacements and successful replies must be strings. Original
+  forwarding and transparent relay preserve the text and existing decision.
+* `provider.dispatch_exact` is for trusted local **typed** routing. Supply
+  serialized JSON in the input string. The SDK router decodes it and invokes
+  `provider.call`. The returned completion retains the original interface
+  error (e.g. Busy), without an outer result or worker-error conversion.
+  Descriptor, operation, size and authorization checks still run first.
+
+Within `provider.call` and `provider.call_raw` use the same scoped
+`worker.cancelled`, `worker.log`, `worker.reserve`, `worker.defer_cleanup`,
+`worker.spawn_helper` and `worker.send.<name>` services as a
+[state worker](state.md). Helper lookup is local to the active callback.
+Registered cleanup runs on the owning SDK scope. A named cleanup receives
+its label, distinct from the optional lifecycle cleanup with a null input.

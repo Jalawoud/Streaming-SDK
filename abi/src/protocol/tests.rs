@@ -250,3 +250,112 @@ fn missing_explanation_is_rejected_and_recovery_preserves_the_audit() {
     second.decision.check_result(true).unwrap();
     assert_eq!(second.decision.explanation().unwrap().audit_id, Some(73));
 }
+
+#[test]
+fn local_and_worker_operations_agree_on_unsegmented_inputs() {
+    let launch = value!({
+        "app":client::Entry::default(),"preferences":client::AppPreferences::default(),
+        "attributes":{},"device":client::DevicePreferences::default(),
+        "requested":{"width":1920,"height":1080,"refresh_millihz":60000},
+        "hdr":false,"local_audio":true,"active":true,"fields":{},"context":{},
+    });
+    let update = value!({
+        "event":{"phase":"preparing","stream":{
+            "session_id":7,"generation":8,"resuming":false,"app_id":15,"width":1920,
+            "height":1080,"fps":60,"bitrate_bps":20000000,"codec":"H264","bit_depth":"Eight",
+            "chroma":"Yuv420","hdr_requested":false,"audio":true,"audio_duration_ms":5,
+            "controller":false,"haptics_pcm":false}},
+        "connection":"c","channels":[],"negotiated":{},"context":{},
+    });
+    let event = value!({"request_id":1,"stage":"before_launch","operation":"application.launch","encrypted":true,"connected":false});
+    let mut api = open(br#"{"artwork":{"7":[8,9]}}"#, None).unwrap();
+    for (name, payload) in [
+        ("describe", Value::Null),
+        ("artwork", value!({"id":7,"offset":0})),
+        ("event", event),
+        ("interpret", value!(client::Request::default())),
+        ("action", value!(client::ActionRequest::default())),
+        ("validate", value!({})),
+        ("discovery", value!(client::DiscoveryFacts::default())),
+        ("page", value!(client::Page::default())),
+        ("menu", value!(client::SessionFacts::default())),
+        ("plan", launch),
+        ("stream", update),
+    ] {
+        let input = value!({"caller":client::CALLER,"operation":name,"payload":payload});
+        let local = run(api.as_mut(), "run", input.clone());
+        assert_eq!(local["decision"]["disposition"], "Fulfilled", "{name}");
+        assert_eq!(local, run(api.as_mut(), "dispatch", input), "{name}");
+    }
+}
+
+#[test]
+fn local_large_action_preserves_callback_scope_and_rejects_bad_input_before_invoking() {
+    let calls = Arc::new(AtomicUsize::default());
+    let seen = calls.clone();
+    let peer = Peer::new(move |name, bytes| {
+        assert_eq!(name, "action");
+        seen.fetch_add(1, Ordering::SeqCst);
+        let request: client::ActionRequest = parse(bytes)?;
+        assert_eq!(request.body.len(), host::interfaces::MAX_PAYLOAD + 1);
+        assert_eq!(request.body[123], 0x65);
+        assert!(service("unexpected", b"").is_err());
+        assert!(service("diagnostic", br#"{"level":"Info","message":""}"#).is_err());
+        service(
+            "diagnostic",
+            br#"{"level":"Info","message":"Action observed"}"#,
+        )?;
+        json(Completion {
+            result: client::Action::Reply("large".into()),
+            decision: Decision::fulfilled(),
+        })
+    });
+    let mut api = open(br#"{"callbacks":["action"]}"#, Some(peer)).unwrap();
+    let size = host::interfaces::MAX_PAYLOAD + 1;
+    let req = client::ActionRequest {
+        body: vec![0x65; size],
+        size,
+        ..Default::default()
+    };
+    let mut input = value!({"caller":"other","operation":"action","payload":req});
+    assert!(api.call("run", &json(&input).unwrap()).is_err());
+    input["caller"] = value!(client::CALLER);
+    input["payload"]["size"] = value!(0);
+    assert!(api.call("run", &json(&input).unwrap()).is_err());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    input["payload"]["size"] = value!(size);
+    let reply = run(api.as_mut(), "run", input);
+    assert_eq!(
+        reply["result"]["Ok"],
+        value!(client::Action::Reply("large".into()))
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(service("diagnostic", br#"{"level":"Info","message":"late"}"#).is_err());
+}
+
+#[test]
+fn local_operation_never_exposes_failed_provider_placeholder() {
+    let calls = AtomicUsize::default();
+    let peer = Peer::new(move |name, _| {
+        assert_eq!(name, "validate");
+        if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Err(Error::failed("unavailable"));
+        }
+        json(Completion {
+            result: false,
+            decision: Decision::fulfilled(),
+        })
+    });
+    let mut api = open(br#"{"callbacks":["validate"]}"#, Some(peer)).unwrap();
+    let input = value!({"caller":client::CALLER,"operation":"validate","payload":{}});
+    let failure = run(api.as_mut(), "run", input.clone());
+    assert_eq!(failure["result"], value!({"Err":"ProviderFailed"}));
+    assert_eq!(
+        failure["decision"]["disposition"]["Changed"],
+        "FailOperation"
+    );
+    assert_eq!(
+        run(api.as_mut(), "run", input)["result"],
+        value!({"Ok":false})
+    );
+}

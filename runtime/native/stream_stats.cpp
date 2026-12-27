@@ -2,6 +2,7 @@
 #include "../../modules/client/qt-vrr/app/settings/vrrtimingoptions.h"
 #include "../../modules/client/qt-vrr/app/streaming/video/incomingframetiming.h"
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include "legacy_smoothness.h"

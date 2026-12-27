@@ -26,6 +26,17 @@ impl Resource {
         Self::JobLimiter,
     ];
 
+    /// Claims for a provider selected by its primary slot. A client desktop
+    /// is always part of the managed group. This query does not select one.
+    pub fn claims(self) -> &'static [Self] {
+        match self {
+            Self::DesktopLaunch => &[Self::DesktopLaunch],
+            Self::ClientDesktop => Self::MANAGED,
+            Self::Gamepads => &[Self::Gamepads],
+            Self::JobLimiter => &[Self::JobLimiter],
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::DesktopLaunch => "desktop-launch",
@@ -59,13 +70,13 @@ impl Provider {
     /// The host derives the claims from the actual callbacks being installed.
     pub fn resources(&self) -> &'static [Resource] {
         match self {
-            Self::Gamepads { .. } => &[Resource::Gamepads],
+            Self::Gamepads { .. } => Resource::Gamepads.claims(),
             #[cfg(windows)]
-            Self::DesktopLaunch(_) => &[Resource::DesktopLaunch],
+            Self::DesktopLaunch(_) => Resource::DesktopLaunch.claims(),
             #[cfg(windows)]
-            Self::JobLimiter(_) => &[Resource::JobLimiter],
+            Self::JobLimiter(_) => Resource::JobLimiter.claims(),
             #[cfg(windows)]
-            Self::Managed { .. } => Resource::MANAGED,
+            Self::Managed { .. } => Resource::ClientDesktop.claims(),
         }
     }
 }

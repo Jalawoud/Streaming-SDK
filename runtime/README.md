@@ -1,10 +1,10 @@
 # Build a streaming client
 
-The `streaming-client` crate owns pairing, session negotiation, transport, audio, input, decoding, presentation and plugin loading. It includes the backend commands Tsuki uses. Your app supplies its identity, UI and preferences. See the [standalone player](../examples/client/src/main.rs) for a complete consumer with [one direct dependency](../examples/client/Cargo.toml).
+Rust applications use the [`streaming-sdk` binding](../abi/bindings/rust/README.md) to call the [client API](../abi/client.md) through the C ABI. Your app supplies its identity, UI and preferences. The runtime handles pairing, session negotiation, transport, audio, input, decoding, presentation and plugin loading. It also provides the backend commands Tsuki uses. See the [standalone player](../examples/client/README.md) for a working application.
 
-If your app already handles playback, use the [standalone plugin manager](../plugins/README.md) for discovery, configuration and provider loading. The full runtime exposes this same manager through `Client::plugins()` and registers its built-in providers with it.
+If your app already handles playback, use the [standalone plugin manager](../abi/managers.md#client) for discovery, configuration and provider loading. The full player registers its built-in providers with the same manager and exposes [`plugins.*` methods](../abi/client.md#runtime-plugin-manager).
 
-To keep an application provider when adopting the player, call `Application::initialize_with_plugins(paths, |manager| { ... })`. Use the [same registration API](../plugins/README.md#let-plugins-call-or-replace-an-existing-implementation) in the callback and return `Ok(())`. Repeat the registration in each worker or launcher process. The player supplies ordinary open requests. Use the standalone manager when an adapter needs a borrowed stream pointer. The [desktop integration test](tests/linked_filter.rs) plays the sample through an application filter and checks the changed pixels in an application renderer.
+To keep an application filter or renderer, use `Endpoint::open_with` and set `"linked":{"filter":true,"renderer":true}` in the client configuration. Enable only the roles you implement. Handle the [media callbacks](../abi/client.md#linked-application-media) and set `managed_plugins` in the video options. For existing native tables, use [deferred registration](../abi/client.md#native-playback-providers). Repeat registration in each worker or launcher process.
 
 ## Run without an application checkout
 
@@ -22,33 +22,47 @@ The SDK includes [pinned transport and codec sources](vendor/README.md). Set `M7
 
 ## Embed the player
 
-Pin this repository as `sdk` next to your Cargo.toml. Add this dependency and exclude `sdk/runtime` from your workspace if you use workspace globs.
+Pin this repository as `sdk` next to your Cargo.toml. Keep its packages outside your own workspace globs. The `embedded` feature lets the application link the C symbols from `streaming-abi` with player support enabled.
 
 ```toml
 [dependencies]
-streaming-client = { path = "sdk/runtime" }
+serde_json = "1"
+streaming-sdk = { path = "sdk/abi/bindings/rust", features = ["embedded"] }
+streaming-abi = { path = "sdk/abi", default-features = false, features = ["client"] }
 ```
 
-For the full backend, the executable needs only this entry point.
+For the full command-line backend, pass the application identity at open and dispatch `main`. It handles private audio worker commands as well.
 
 ```rust
-fn main() -> std::process::ExitCode {
-    streaming_client::Application::new("Example Player", "org.example.player")
-        .version(env!("CARGO_PKG_VERSION"))
-        .main()
+extern crate streaming_abi as _;
+
+use std::process::ExitCode;
+use streaming_sdk::{Endpoint, Result, catalog};
+
+fn main() -> Result<ExitCode> {
+    let config = serde_json::json!({
+        "name": "Example Player",
+        "id": "org.example.player",
+        "version": env!("CARGO_PKG_VERSION"),
+    });
+    let mut player = Endpoint::open(catalog::DOMAIN_CLIENT, config.to_string().as_bytes())?;
+    let success: bool = player.call_json(catalog::METHOD_CLIENT_MAIN, &())?;
+    player.close()?;
+    Ok(if success { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 ```
 
-For a custom UI, call `Application::initialize` once on the main thread. On desktop, dispatch `Client::worker` before opening the UI so audio subprocesses can exit with the returned status. Android runs its audio sink on a worker thread. Native callbacks are process-wide. Keep one client for the process and run one blocking session at a time. Use a stable, app-specific storage ID for pairing and plugin data.
+For a custom UI, open one client on the main thread and run one blocking session at a time. On desktop, call `worker` before opening the UI. A Boolean result is an audio subprocess exit status. Only `null` continues to the UI. Android runs audio on a worker thread. Use a stable application ID for pairing and plugin data.
 
-Use `Application::initialize_with_paths(ApplicationPaths { private_data, bundled_plugins })` for explicit storage. Supply absolute, existing directories. The SDK appends the storage ID under `private_data`. Point `bundled_plugins` at the trusted package directory containing native libraries and bindings. Keep it separate from user-writable settings, and pass the same paths on worker startup. For SDLActivity use `initialize_android` from `SDL_main`.
+For explicit storage, set `private_data` and `bundled_plugins` to absolute, existing directories in the configuration. The SDK appends the storage ID under `private_data`. Point `bundled_plugins` at the trusted package directory containing native libraries and bindings. Keep it separate from user-writable settings and pass the same paths on worker startup. From [SDLActivity](../examples/client/android/README.md), open the client in `SDL_main` with `"android":true` and omit `private_data`.
 
 Playback needs exclusive use of the SDL event pump and may shut SDL down when the last context drops. If your UI already owns SDL, run the backend in a child process. Embedded Windows playback inherits the host UI's DPI settings. Use a per-monitor DPI-aware manifest for physical-pixel rendering.
 
-1. Use `Client::browse(timeout)` to get unverified host suggestions. A [host provider](stream-providers.md) can supply them directly or request an IPv4 mDNS lookup of up to five seconds. Use `discover()` for a service name or provider list when your UI owns the browser.
-2. Check `host_status` before pairing. Use `pair_host` for interactive authentication and display the PIN only during its callback flow. For GameStream, `probe` returns unverified information. If you have independently checked the host ID and fingerprint, pass them to `pair`.
-3. Read `catalog` after pairing. Keep that snapshot and the selected app's opaque ID for `cover` and `stream_app`. A shared stop flag disconnects locally. Only call `quit_app` to end a running app on the host after explicit confirmation.
-4. Choose the decoder, audio, desktop and controller settings, filters, [stats and timing](presentation-timing.md) and plugin selection on `Stream`. The typed API and CLI share option validation. A signed filter or face map must support your platform. Use `play_fixture` for a length-prefixed H.264 clip, `play_fixture_with_options` for a file with explicit settings or `play_fixture_bytes` for in-memory access units. [FixtureOptions](src/fixture_options.rs) selects a mode, profile, decoder, post-processing and overlay. Use the CLI's `Client::interrupt_flag()` once, or pass an app-owned `Arc<AtomicBool>`. Setting the flag ends playback locally.
+1. Call `browse` with a timeout in milliseconds for unverified host suggestions. A [host provider](stream-providers.md) can supply them directly or request an IPv4 mDNS lookup of up to five seconds. Call `discover` for a service name or provider list when your UI owns the browser.
+2. Check `host_status` before pairing. Register a peer with `Endpoint::open_with` for `pair_host` or `pair`. Display the `client.pin` callback's UTF-8 bytes only during pairing. For GameStream, `probe` returns unverified information. If you have independently checked the host ID and fingerprint, pass them to `pair`.
+3. Call `catalog` after pairing. The endpoint retains the authenticated snapshot. Use its generation and the app's opaque ID for `cover` and `stream_app`. A catalog refresh replaces the snapshot. Only call `quit_app` to end a running app on the host after explicit confirmation.
+4. Set decoder, audio, desktop, controller, filters, [stats and timing](presentation-timing.md) and plugin choices in the [playback options](../abi/client.md#playback). For offline playback pass a path to `play_fixture` or raw length-prefixed H.264 access units to `play_fixture_bytes`. Set `fixture_options` before the next clip to override the defaults.
+5. To disconnect locally, call `stop` from a control thread using a separate endpoint opened with `{"cancellation":true}`. A CLI can install `interrupt_flag` once for Ctrl+C. Call `reset_stop` before playing again after cancellation.
 
 The standalone client accepts `sample`, `play FILE`, `browse`, `browse --resolve`, `status ADDRESS`, `library ADDRESS`, `watch ADDRESS ID` and the backend commands. The [external consumer test](tests/fixtures/consumer.rs) covers a complete session and resume against a local provider. Qt apps can reuse the [launcher adapters](../client/qt/README.md).
 
@@ -58,27 +72,35 @@ For modular Linux packages, the [distribution builder](../modules/README.md) exp
 
 GameStream negotiates waveform feedback when the primary controller has a PCM output. For automatic USB playback, connect the controller before starting the stream. Windows uses WASAPI and Linux uses ALSA when available. The native renderer sends the left and right actuator samples to channels 3 and 4 of the selected controller's audio device. Ordinary controller feedback remains available when the PCM endpoint cannot open.
 
-To handle the samples in your app, set the stream's `haptics` field. The default callback mode requires a primary PlayStation-family controller. Use `.virtual_pad()` on the output to select a neutral synthetic controller instead. This also works without a native PCM backend. A virtual controller takes the place of physical controller capture for that stream.
+To handle samples in your app, set `"haptics":"physical"` in the stream options for a primary PlayStation-family controller. Set `"haptics":"virtual"` to replace physical controller capture with a neutral synthetic pad for that stream. This also works without a native PCM backend.
+
+For an already paired host, open the client with a callback that forwards packets to a bounded output queue. If the app also pairs hosts, handle `client.pin` in the same callback.
 
 ```rust
-use streaming_client::{HapticsOutput, Stream};
+extern crate streaming_abi as _;
 
-let request = Stream {
-    haptics: Some(HapticsOutput::new(|packet| {
-        // Copy the borrowed stereo S16LE samples to your output queue.
-        let _ = (packet.sequence, packet.samples);
-    }).virtual_pad()),
-    ..Stream::default()
-};
+use std::sync::mpsc::SyncSender;
+use streaming_sdk::{Endpoint, Error, Result, catalog, sys::STREAMING_UNSUPPORTED};
+
+fn open_player(config: &[u8], output: SyncSender<Vec<u8>>) -> Result<Endpoint> {
+    Endpoint::open_with(catalog::DOMAIN_CLIENT, config, move |method, packet| {
+        if method != "client.haptics" {
+            return Err(Error::new(STREAMING_UNSUPPORTED as i32, "unknown callback"));
+        }
+        // Copy before returning. Drop a late packet if the queue is full.
+        let _ = output.try_send(packet.to_vec());
+        Ok(Vec::new())
+    })
+}
 ```
 
-The viewer calls the output with up to 240 stereo frames at 48 kHz. Return promptly. Only the newest eight blocks are queued, and blocks older than 40 ms expire. Sequence numbers wrap at 32 bits. For a custom transport, `HapticsPcm::decode` validates a complete `0x5601` payload without the control header. Hosts require both session feature `0x04` and controller capability `0x8000`.
+Each packet starts with a little-endian 16-bit controller ID and 32-bit sequence number, followed by up to 240 stereo S16LE frames at 48 kHz. Sequence numbers wrap at 32 bits. Return promptly. The runtime queues only the newest eight blocks and expires blocks older than 40 ms. For a custom transport, [`controller.haptics`](../abi/transport.md) validates a complete `0x5601` payload without the control header. Hosts require both session feature `0x04` and controller capability `0x8000`.
 
-An application can opt into a local diagnostic with `Application::haptics_probe_from_env("MY_APP_HAPTICS_PROBE")`. Setting that variable to `1` selects the virtual pad and prints packet, nonzero packet and frame counts, including frames active on each side, overlap and the first active side. Explicit stream outputs take precedence. The diagnostic measures delivery to the viewer. It does not exercise physical actuators.
+Set `"haptics_probe_env":"MY_APP_HAPTICS_PROBE"` in the client configuration to enable a local diagnostic. Setting that environment variable to `1` selects the virtual pad and prints packet, nonzero packet and frame counts, including frames active on each side, overlap and the first active side. Explicit stream outputs take precedence. The diagnostic measures delivery to the viewer. It does not exercise physical actuators.
 
 ## Forward a selected USB device
 
-`Application::usbip_from_env("MY_APP_USBIP_DEVICE")` enables a local opt-in for the built-in GameStream session. Leave the variable unset to keep forwarding off. Set it only for the intended process. A value applies to every matching session in that process.
+Set `"usbip_env":"MY_APP_USBIP_DEVICE"` in the client configuration to enable a local opt-in for the built-in GameStream session. Leave the environment variable unset to keep forwarding off. Set it only for the intended process. A value applies to every matching session in that process.
 
 Use exactly `IPv4:port,local_port,bus_id,vid:pid`, for example `192.0.2.3:47989,3240,1-2.3,054c:0ce6`. The first address must match the paired host's GameStream **HTTP** endpoint including its port. Both ports are decimal numbers from 1 to 65535. The local exporter must already serve the selected device on IPv4 loopback. Use its exact bus ID (1–31 ASCII letters, digits, dots, underscores, colons or hyphens) and four hexadecimal digits per USB vendor and product ID. No spaces or wildcards.
 

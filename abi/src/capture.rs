@@ -14,14 +14,20 @@ use host::{
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
+mod android;
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+mod gamma;
 mod layers;
+mod limiter;
+mod native;
 #[cfg(target_os = "linux")]
-mod processor;
+pub(crate) mod processor;
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields, default)]
 struct Options {
     hooks: layers::Config,
+    limiter_keys: Vec<String>,
     deadzone: u16,
     invert_left_y: bool,
     invert_right_y: bool,
@@ -202,38 +208,6 @@ impl VideoProvider<Vec<u8>> for Provider {
         self.release("video.cleanup")
     }
 }
-impl FrameLimiter for Provider {
-    fn prepare(&self, rate: FrameRate, d: &mut Decision) -> ProviderResult<LaunchPlan> {
-        invoke("frame_limiter.prepare", d, || {
-            let edits: BTreeMap<String, Option<String>> = parse(
-                &self
-                    .peer
-                    .invoke("limiter.prepare", &json(rate.millihertz())?)?,
-            )?;
-            let mut plan = LaunchPlan::default();
-            for (key, value) in edits {
-                let name = [
-                    "DXVK_FRAME_RATE",
-                    "VKD3D_FRAME_RATE",
-                    "DXVK_CONFIG",
-                    "MANGOHUD",
-                    "MANGOHUD_CONFIG",
-                    "MANGOHUD_FPS_LIMIT",
-                    "LD_PRELOAD",
-                ]
-                .into_iter()
-                .find(|&k| k == key)
-                .ok_or_else(|| Error::invalid("unknown limiter variable"))?;
-                if value.as_ref().is_some_and(|v| v.contains('\0')) {
-                    return Err(Error::invalid("invalid environment value"));
-                }
-                plan.environment.insert(name, value.map(Into::into));
-            }
-            Ok(plan)
-        })
-    }
-}
-
 fn checked<T>(operation: &str, call: impl FnOnce(&mut Decision) -> ProviderResult<T>) -> Result<T> {
     let mut d = Decision::default();
     let output = call(&mut d);
@@ -245,6 +219,7 @@ struct Stream {
     options: Options,
     provider: Option<Provider>,
     black: Option<BlackFrames>,
+    projection: Option<android::Projection>,
     #[cfg(target_os = "linux")]
     processor: Option<processor::Channel>,
 }
@@ -285,14 +260,8 @@ impl Endpoint for Stream {
             "limiter.resolve" => resolve(input),
             "limiter.prepare" => {
                 let rate = rate(parse(input)?)?;
-                let peer = self.provider()?;
-                let plan = checked("limiter.prepare", |d| peer.prepare(rate, d))?;
-                json(
-                    plan.environment
-                        .into_iter()
-                        .map(|(k, v)| (k, v.map(|s| s.into_string().expect("validated UTF-8"))))
-                        .collect::<BTreeMap<_, _>>(),
-                )
+                let peer = self.provider()?.peer.clone();
+                limiter::prepare(&peer, &self.options.limiter_keys, rate)
             }
             "input.adjust" => json(self.event(input)?),
             "input.slot" => json(self.event(input)?.controller_slot()),
@@ -334,22 +303,70 @@ impl Endpoint for Stream {
                         .unwrap_or_default(),
                 )
             }
+            "native.encode" => native::encode(self.provider()?, input),
+            "native.pipeline" => native::capture(self.provider()?, true),
+            "native.capture" => native::capture(self.provider()?, false),
+            "android.frame" => android::convert(input),
+            "android.open" => {
+                if self.projection.is_some() {
+                    return Err(Error::invalid("close previous projection before reopening"));
+                }
+                self.projection = Some(android::Projection::open());
+                Ok(Vec::new())
+            }
+            "android.submit" => self
+                .projection
+                .as_ref()
+                .ok_or_else(|| Error::invalid("projection is closed"))?
+                .submit(input),
+            "android.capture" => self
+                .projection
+                .as_mut()
+                .ok_or_else(|| Error::invalid("projection is closed"))?
+                .take(),
+            "android.close" => {
+                self.projection = None;
+                Ok(Vec::new())
+            }
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            "gamma.pack" => gamma::pack(input),
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            "gamma.read" => gamma::read(input),
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            "gamma.sample" => gamma::sample(input),
+            #[cfg(target_os = "linux")]
+            "processor.validate" => {
+                let format: host::frame_processor::Format = parse(input)?;
+                format.validate().map_err(Error::invalid)?;
+                json(format)
+            }
             "black.open" => {
                 let [width, height]: [u32; 2] = parse(input)?;
                 if !(1..=8192).contains(&width) || !(1..=8192).contains(&height) {
                     return Err(Error::invalid("invalid black frame shape"));
                 }
-                // Raw pixels only. The caller supplies timestamps when it packetizes the frame.
+                // The host supplies its clock sample on each packet request.
                 self.black = Some(BlackFrames::new(width, height, || 0));
                 Ok(vec![])
             }
-            "black.frame" => {
+            "black.frame" | "black.packet" => {
+                // Validate first so rejected timestamps never advance the source sequence.
+                let timestamp = (method == "black.packet")
+                    .then(|| parse::<u64>(input))
+                    .transpose()?;
                 let source = self
                     .black
                     .as_mut()
                     .ok_or_else(|| Error::invalid("black source is not open"))?;
-                match checked("black.frame", |d| source.capture(d))? {
-                    Some(EncoderFrame::Cpu(f)) => Ok(f.bytes),
+                match checked(method, |d| source.capture(d))? {
+                    Some(EncoderFrame::Cpu(mut f)) => {
+                        if let Some(timestamp_ns) = timestamp {
+                            f.timestamp_ns = timestamp_ns;
+                            crate::encoder::media::encode_frame(&EncoderFrame::Cpu(f))
+                        } else {
+                            Ok(f.bytes)
+                        }
+                    }
                     _ => Err(Error::failed("missing CPU frame")),
                 }
             }
@@ -370,6 +387,7 @@ impl Endpoint for Stream {
             #[cfg(target_os = "linux")]
             "processor.serve" => processor::serve(self.provider()?.peer.clone()),
             "cleanup" => {
+                self.projection = None;
                 self.black = None;
                 #[cfg(target_os = "linux")]
                 {
@@ -385,6 +403,13 @@ impl Endpoint for Stream {
 }
 pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
     let options: Options = parse(config)?;
+    if options
+        .limiter_keys
+        .iter()
+        .any(|key| key.is_empty() || key.contains(['=', '\0']))
+    {
+        return Err(Error::invalid("invalid child environment key"));
+    }
     let layers = options.hooks.build(peer.as_ref())?;
     Ok(Box::new(Stream {
         options,
@@ -396,6 +421,7 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
             video: false,
         }),
         black: None,
+        projection: None,
         #[cfg(target_os = "linux")]
         processor: None,
     }))

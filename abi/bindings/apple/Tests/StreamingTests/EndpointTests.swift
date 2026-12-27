@@ -12,7 +12,7 @@ final class EndpointTests: XCTestCase {
         func open() throws -> StreamingEndpoint {
             let token = Token()
             observed = token
-            return try StreamingEndpoint("bridge") { method, data in
+            return try StreamingEndpoint(StreamingCatalog.DOMAIN_BRIDGE) { method, data in
                 withExtendedLifetime(token) {}
                 XCTAssertEqual(method, "invoke")
                 if data.isEmpty { throw StreamingError(code: 2, message: "empty") }
@@ -55,6 +55,19 @@ final class EndpointTests: XCTestCase {
         try endpoint.close()
     }
 
+    private func payload(_ field: Substring) throws -> Data {
+        if field == "@empty" { return Data() }
+        if !field.hasPrefix("@hex:") { return Data(field.utf8) }
+        var digits = field.dropFirst(5)
+        var result = Data()
+        while !digits.isEmpty {
+            XCTAssertGreaterThanOrEqual(digits.count, 2)
+            result.append(try XCTUnwrap(UInt8(digits.prefix(2), radix: 16)))
+            digits = digits.dropFirst(2)
+        }
+        return result
+    }
+
     func testSharedVectors() throws {
         guard let path = ProcessInfo.processInfo.environment["STREAMING_VECTORS"] else { return }
         let vectors = try String(contentsOfFile: path, encoding: .utf8)
@@ -66,9 +79,9 @@ final class EndpointTests: XCTestCase {
                 return XCTFail("Malformed vector \(index + 1)")
             }
             let result = try StreamingEndpoint.withEndpoint(String(fields[0]), config: Data(fields[1].utf8)) {
-                try $0.call(String(fields[2]), Data(fields[3].utf8))
+                try $0.call(String(fields[2]), payload(fields[3]))
             }
-            XCTAssertEqual(result, Data(fields[4].utf8), "Vector \(index + 1) \(fields[0]).\(fields[2])")
+            XCTAssertEqual(result, try payload(fields[4]), "Vector \(index + 1) \(fields[0]).\(fields[2])")
         }
         print("Swift passed \(rows.count) shared vectors")
     }

@@ -1,0 +1,8 @@
+host/sandbox/windows	vibeshine_worker_windows::identity::account	direct	sandbox.select_account	Windows uses the SDK token identity after rejecting a host-selected worker account.
+host/sandbox/windows	vibeshine_worker_windows::identity::native_account	direct	sandbox.native_account	Queries the SDK's elevated identity including token, integrity and session checks.
+host/sandbox/windows	vibeshine_worker_windows::image::open_data_file	adapter	sandbox.@open	FileSet pins private data files using Windows checks on handles and identities before activation.
+host/sandbox/windows	vibeshine_worker_windows::spawn_checked	adapter	sandbox.spawn	The SDK Windows backend launches the approved isolated image with only its dedicated private pipes and revalidates approval before release.
+host/sandbox/windows	vibeshine_worker_windows::spawn_native_checked	adapter	sandbox.spawn_native	Privileged native launch checks host and child identity before releasing the signed and approved provider.
+host/sandbox/windows	vibeshine_worker_windows::Child::try_wait	lifecycle	sandbox.active	The SDK supervisor polls for child exit independently and withdraws the approval when it observes termination.
+host/sandbox/windows	vibeshine_worker_windows::Child::wait	lifecycle	sandbox.retire	The worker reaper waits for the exact owned child before confirming release of its SDK claim.
+host/sandbox/windows	vibeshine_worker_windows::Child::kill	lifecycle	sandbox.revoke	Revocation triggers bounded SDK retirement that terminates a remaining owned worker.

@@ -1,0 +1,72 @@
+host/security	vibeshine_sdk_security::Caller::permits_edit	direct	security.permits_edit	Pass the verified owner, reviewed grants, routes and concrete field target to the SDK check.
+host/security	vibeshine_sdk_security::Caller::permits_service	direct	security.permits_service	Review exact service calls or discovery on a matching host-selected route.
+host/security	vibeshine_sdk_security::Grants::level	data	security.status	Return the approved privilege level with the snapshot.
+host/security	vibeshine_sdk_security::Grants::operations	data	security.status	Serialize the effective operation triples, distinct from requested operations.
+host/security	vibeshine_sdk_security::Lease::active	direct	security.lease.active	Check the stored lease without repeating authorization.
+host/security	vibeshine_sdk_security::Mediator::active	direct	security.status	Return live activation state independently of the snapshot.
+host/security	vibeshine_sdk_security::Mediator::allows	adapter	security.worker.exchange	Authenticate the reviewed origin for the exact provider operation before sending.
+host/security	vibeshine_sdk_security::Mediator::allows_worker	adapter	security.worker.spawn	Recheck the private state or settings grant on every service callback.
+host/security	vibeshine_sdk_security::Mediator::binding	data	security.status	Read owner, resource scope and activation revision from the live binding.
+host/security	vibeshine_sdk_security::Mediator::callbacks	adapter	security.callbacks.permits	Construct narrowed ordinary callback grants through Callbacks::new from the reviewed callback subset.
+host/security	vibeshine_sdk_security::Mediator::check	direct	security.check	Return the exact checked decision including wrong scope and revocation.
+host/security	vibeshine_sdk_security::Mediator::counts	direct	security.status	Return the per-activation grant and denial counts.
+host/security	vibeshine_sdk_security::Mediator::dispatch	callback	security.dispatch	Run the host peer only under the checked binding and nonreserved operation.
+host/security	vibeshine_sdk_security::Mediator::grants	data	security.status	Expose the approved snapshot without exporting the live mediator.
+host/security	vibeshine_sdk_security::Mediator::lease	direct	security.lease	Keep the issued revocable lease on this endpoint and return a local index.
+host/security	vibeshine_sdk_security::Mediator::revoke	direct	security.revoke	Revoke the shared activation and close callback intake.
+host/security	vibeshine_sdk_security::Policy::activate	adapter	security.activate	An omitted confirmation list requests the same empty confirmation path.
+host/security	vibeshine_sdk_security::Policy::activate_confirmed	direct	security.activate	Issue the selected isolated approval with operator confirmations.
+host/security	vibeshine_sdk_security::Policy::activate_native	adapter	security.activate_native	Omitted confirmations select the empty native confirmation path.
+host/security	vibeshine_sdk_security::Policy::activate_native_confirmed	direct	security.activate_native	Verify policy against the supplied full-trust approval and confirmations.
+host/security	vibeshine_sdk_security::Policy::audit	callback	security.audit	Collect policy events in a bounded loss-counted host queue.
+host/security	vibeshine_sdk_security::Policy::available	direct	security.available	Compute the reviewable intersection before activation.
+host/security	vibeshine_sdk_security::Policy::register	adapter	security.@open	Register each operation and its explicit access classification.
+host/security	vibeshine_sdk_security::Policy::restrict_combinations	adapter	security.@open	Install all validated host combination restrictions before issuing approvals.
+host/security	vibeshine_sdk_security::SettingsTarget::access	direct	security.settings.access	Return the effective field floor or no permitted access.
+host/security	vibeshine_sdk_security::callbacks::Callbacks::append	callback	security.callbacks.append	Bind one foreign hook group to its callback lease on the selected point.
+host/security	vibeshine_sdk_security::callbacks::Callbacks::new	adapter	security.callbacks.permits	Build the selected callback registration from independently granted entry points.
+host/security	vibeshine_sdk_security::callbacks::Callbacks::permits	direct	security.callbacks.permits	Query the registered callback at use time.
+host/security	vibeshine_sdk_security::callbacks::Callbacks::revoke	direct	security.callbacks.revoke	Stop intake for existing guarded groups and future callback requests.
+host/security	vibeshine_sdk_security::callbacks::Callbacks::session	callback	security.callbacks.prepare	Wrap the peer session listener so prepare and event recheck the entry permission.
+host/security	vibeshine_sdk_security::chain::Call::chain	adapter	security.chain.check	Resolve the active invocation before checking its effect.
+host/security	vibeshine_sdk_security::chain::Call::complete	lifecycle	security.chain.complete	Pop the current call and mark completion only while active.
+host/security	vibeshine_sdk_security::chain::Call::delegate	direct	security.chain.delegate	Restrict the host-selected exception to the direct receiver.
+host/security	vibeshine_sdk_security::chain::CallChain::active	direct	security.chain.status	Report the path validity including every deadline and revocation.
+host/security	vibeshine_sdk_security::chain::CallChain::actor	adapter	security.chain.enter	Resolve the current actor scope before authorizing the next nested entry.
+host/security	vibeshine_sdk_security::chain::CallChain::check	direct	security.chain.check	Apply the supplied floor and target scope to the exact effect.
+host/security	vibeshine_sdk_security::chain::CallChain::contributed	direct	security.chain.contributed	Add each authenticated contributor before checking the combined effect.
+host/security	vibeshine_sdk_security::chain::CallChain::deadline	data	security.chain.status	Report remaining milliseconds from the earliest live deadline.
+host/security	vibeshine_sdk_security::chain::CallChain::defer	direct	security.chain.defer	Create an expiring operation after explicit host approval.
+host/security	vibeshine_sdk_security::chain::CallChain::delegated	direct	security.chain.delegated	Query the current invocation exception for the specified operation.
+host/security	vibeshine_sdk_security::chain::CallChain::enter	direct	security.chain.enter	Append the reviewed receiver to the authenticated origin path.
+host/security	vibeshine_sdk_security::chain::CallChain::hops	data	security.chain.status	List all participants and their entry operations.
+host/security	vibeshine_sdk_security::chain::CallChain::is_deferred	data	security.chain.status	Return whether the path is a deferred dispatch. Private job execution also verifies this before dispatch.
+host/security	vibeshine_sdk_security::chain::CallChain::origin	data	security.chain.defer	Bind the original reviewed caller to the host approval request.
+host/security	vibeshine_sdk_security::chain::CallChain::refresh	direct	security.chain.refresh	Reconfirm each configured durable review and current activation.
+host/security	vibeshine_sdk_security::chain::CallChain::start	adapter	security.chain.enter	Construct the root only from the live host-bound deployment.
+host/security	vibeshine_sdk_security::chain::CallSlot::bind	lifecycle	security.worker.exchange	Bind an unpredictable exchange key and reviewed call for the duration of the wire operation.
+host/security	vibeshine_sdk_security::chain::CallSlot::idle	adapter	security.worker.exchange	Private deferred execution requires the serving slot to be idle.
+host/security	vibeshine_sdk_security::chain::CallSlot::new	lifecycle	security.worker.spawn	Allocate an independent slot for this scoped worker activation.
+host/security	vibeshine_sdk_security::chain::CallSlot::principal	adapter	security.worker.exchange	Enter the exact receiver identity held by the slot.
+host/security	vibeshine_sdk_security::chain::CallSlot::resolve	adapter	security.worker.exchange	Match the current worker call ID against its own connection before broker dispatch.
+host/security	vibeshine_sdk_security::chain::Exchange::chain	adapter	security.worker.exchange	Recheck the exchange path and deadline before accepting the response.
+host/security	vibeshine_sdk_security::chain::Exchange::complete	lifecycle	security.worker.exchange	Only a validated fulfilled reply releases dependent jobs.
+host/security	vibeshine_sdk_security::chain::Exchange::key	adapter	security.worker.exchange	Encode the freshly generated bound key in the scoped wire request.
+host/security	vibeshine_sdk_security::chain::Principal::binding	data	security.chain.status	Describe the verified owner of each participant.
+host/security	vibeshine_sdk_security::chain::Principal::configured	adapter	security.chain.contributed	Construct an ordinary configured contributor from trusted owner and explicit routes.
+host/security	vibeshine_sdk_security::chain::Principal::is_reviewed	data	security.chain.status	Distinguish reviewed identities from configured participants.
+host/security	vibeshine_sdk_security::chain::Principal::level	data	security.chain.status	Expose each participant's approval level.
+host/security	vibeshine_sdk_security::chain::Principal::reviewed	adapter	security.chain.enter	Construct a reviewed principal directly from the new activation.
+host/security	vibeshine_sdk_security::chain::Principal::reviewed_with_refresh	callback	security.chain.refresh	Optionally bind each durable review to a host refresh callback for its exact original deployment.
+host/security	vibeshine_sdk_security::chain::deferred::Deferred::effect	adapter	security.worker.exchange	Reject a deferred receipt presented for a different versioned operation.
+host/security	vibeshine_sdk_security::chain::deferred::Deferred::run	callback	security.chain.run_deferred	Check the saved receiver, current authorization and expiry before dispatch of the pinned payload.
+host/security	vibeshine_sdk_security::chain::deferred::Deferred::source	adapter	security.chain.run_deferred	Resolve the original receiver identity from the saved call path.
+host/security	vibeshine_sdk_security::chain::deferred::Deferred::state	adapter	security.worker.exchange	Require a ready job before private dispatch and deny cancelled or expired work.
+host/security	vibeshine_sdk_security::chain::deferred::DeferredQueue::new	lifecycle	security.chain.defer	Keep a bounded queue per authenticated endpoint.
+host/security	vibeshine_sdk_security::chain::deferred::DeferredQueue::push	adapter	security.chain.defer	Generate a fresh receipt and enqueue one authorized operation.
+host/security	vibeshine_sdk_security::chain::deferred::DeferredQueue::take	adapter	security.chain.run_deferred	Consume the receipt before execution and preserve pending work on early requests.
+host/security	vibeshine_sdk_security::client::permits_action	direct	security.client.permits_action	Check the original host-selected route against the returned client action and observer status.
+host/security	vibeshine_sdk_security::combinations::Combination::check	adapter	security.activate	Apply the selected grants and confirmation set to every installed constraint during issue.
+host/security	vibeshine_sdk_security::combinations::Combination::matches	adapter	security.activate	Evaluate both sides of each combination rule during the real issuance check.
+host/security	vibeshine_sdk_security::combinations::Combination::validate	adapter	security.@open	Reject invalid restrictions before registering the policy.
+host/security	vibeshine_sdk_security::session::Scope::narrow	direct	security.session.narrow	Intersect the slot mask with the host-bound session and identity scope.

@@ -33,7 +33,7 @@ private func releasePeer(_ context: UnsafeMutableRawPointer?) {
     Unmanaged<Registration>.fromOpaque(context!).release()
 }
 
-private extension Data {
+extension Data {
     init(copying bytes: streaming_bytes) {
         if bytes.len == 0 { self.init() }
         else { self.init(bytes: bytes.data!, count: bytes.len) }
@@ -64,11 +64,11 @@ private func invokePeer(_ context: UnsafeMutableRawPointer?, _ method: streaming
     }
 }
 
-private func receive(_ context: UnsafeMutableRawPointer?, _ value: streaming_bytes) {
+func receive(_ context: UnsafeMutableRawPointer?, _ value: streaming_bytes) {
     context!.assumingMemoryBound(to: Data.self).pointee = Data(copying: value)
 }
 
-private func response(_ operation: (UnsafeMutableRawPointer) -> Int32) throws -> Data {
+func response(_ operation: (UnsafeMutableRawPointer) -> Int32) throws -> Data {
     var output = Data()
     let code = withUnsafeMutablePointer(to: &output) { operation(UnsafeMutableRawPointer($0)) }
     guard code == 0 else {
@@ -83,22 +83,35 @@ public final class StreamingEndpoint {
     private var handle: OpaquePointer?
     private let owner = pthread_self()
 
-    public init(_ domain: String, config: Data = Data(), peer: StreamingPeer? = nil) throws {
+    public init(_ domain: String, config: Data = Data(), services: [StreamingShared] = [],
+                peer: StreamingPeer? = nil) throws {
+        guard services.count <= 65 else {
+            throw StreamingError(code: Int32(STREAMING_INVALID), message: "Too many services")
+        }
         var opened: OpaquePointer?
         let registration = peer.map(Registration.init)
         _ = try response { writer in
             Data(domain.utf8).borrowed { name in
                 config.borrowed { bytes in
-                    guard let registration else {
-                        return streaming_open_v1(name, bytes, nil, &opened, receive, writer)
+                    func open(_ peer: UnsafePointer<streaming_peer>?) -> Int32 {
+                        if services.isEmpty {
+                            return streaming_open_v1(name, bytes, peer, &opened, receive, writer)
+                        }
+                        return withExtendedLifetime(services) {
+                            services.map { Optional($0.handle) }.withUnsafeBufferPointer { handles in
+                                streaming_open_shared_v1(name, bytes, peer, handles.baseAddress,
+                                                         handles.count, &opened, receive, writer)
+                            }
+                        }
                     }
+                    guard let registration else { return open(nil) }
                     return withExtendedLifetime(registration) {
                         var table = streaming_peer(
                             version: UInt32(STREAMING_ABI_V1),
                             size: UInt32(MemoryLayout<streaming_peer>.size),
                             context: Unmanaged.passUnretained(registration).toOpaque(),
                             invoke: invokePeer, retain: retainPeer, release: releasePeer)
-                        return streaming_open_v1(name, bytes, &table, &opened, receive, writer)
+                        return open(&table)
                     }
                 }
             }
@@ -107,9 +120,9 @@ public final class StreamingEndpoint {
     }
 
     public static func withEndpoint<T>(_ domain: String, config: Data = Data(),
-                                       peer: StreamingPeer? = nil,
+                                       services: [StreamingShared] = [], peer: StreamingPeer? = nil,
                                        _ body: (StreamingEndpoint) throws -> T) throws -> T {
-        let endpoint = try StreamingEndpoint(domain, config: config, peer: peer)
+        let endpoint = try StreamingEndpoint(domain, config: config, services: services, peer: peer)
         let result: T
         do { result = try body(endpoint) }
         catch {
@@ -126,11 +139,16 @@ public final class StreamingEndpoint {
         }
     }
 
-    public func call(_ method: String, _ input: Data = Data()) throws -> Data {
+    func checkedHandle() throws -> OpaquePointer {
         try checkOwner()
         guard let handle else {
             throw StreamingError(code: Int32(STREAMING_INVALID), message: "Endpoint is closed")
         }
+        return handle
+    }
+
+    public func call(_ method: String, _ input: Data = Data()) throws -> Data {
+        let handle = try checkedHandle()
         return try response { writer in
             Data(method.utf8).borrowed { name in
                 input.borrowed { streaming_call_v1(handle, name, $0, receive, writer) }

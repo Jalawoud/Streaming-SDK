@@ -189,6 +189,13 @@ impl Session {
         (!entry.off).then_some((entry.module.extensions.table, entry.raw().as_ptr()))
     }
 
+    /// Validated role extensions of one enabled provider. Like the pointers
+    /// returned by `get`, these borrow the session and belong to its thread.
+    pub fn extensions(&self, index: usize) -> Option<&Extensions> {
+        let entry = self.providers.list.get(index)?;
+        (!entry.off).then_some(&entry.module.extensions)
+    }
+
     /// Poll one enabled desktop-input or audio-output provider. An absent
     /// callback, idle result or out-of-range pulse yields `None`.
     pub fn poll_local_feedback(

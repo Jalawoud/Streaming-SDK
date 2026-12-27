@@ -166,3 +166,67 @@ fn plugin_metadata_checks_preserve_canonicalization_and_constraints() {
         true
     );
 }
+
+#[test]
+fn metadata_construction_is_separate_from_validation() {
+    let mut viewer = open(b"{}", None).unwrap();
+    let invalid = br#"{"source":"https://github.com/SDK/renderer","version":"malformed"}"#;
+    assert_eq!(
+        viewer.call("plugins.validate", invalid).unwrap_err().code,
+        1
+    );
+    let links = viewer.call("plugins.dependencies", invalid).unwrap();
+    let links: Value = parse(&links).unwrap();
+    assert_eq!(links["source"], "https://github.com/SDK/renderer");
+    assert_eq!(
+        viewer
+            .call(
+                "plugins.validate",
+                br#"{"source":"https://github.com/SDK/renderer","version":"1.0.0"}"#
+            )
+            .unwrap(),
+        b"null"
+    );
+
+    let report = br#"{"source":"https://github.com/SDK/renderer/blob/main/index.json","requirement":"^2","optional":true,"status":"pending review"}"#;
+    let status: Value = parse(&viewer.call("plugins.status", report).unwrap()).unwrap();
+    assert_eq!(
+        status["releases"],
+        "https://github.com/SDK/renderer/releases"
+    );
+    assert_eq!(status["status"], "pending review");
+    assert!(status["version"].is_null());
+    assert_eq!(
+        viewer
+            .call("plugins.unique", br#"{"a":1,"a":2}"#)
+            .unwrap_err()
+            .code,
+        1
+    );
+    assert_eq!(
+        viewer
+            .call("plugins.unique", br#"{"b":0,"a":[2]}"#)
+            .unwrap(),
+        br#"{"a":[2],"b":0}"#
+    );
+}
+
+#[test]
+fn strict_layout_rejects_empty_input_and_recovers() {
+    let mut viewer = open(b"{}", None).unwrap();
+    assert_eq!(viewer.call("timing.layout.parse", b"").unwrap_err().code, 1);
+    let layout = br#"{"contract":"stats-layout/1","scale_percent":125,"rows":["compact_vrr"]}"#;
+    assert_eq!(
+        viewer.call("timing.layout.parse", layout).unwrap(),
+        [125, 10, 0, 0, 0, 0]
+    );
+    assert_eq!(
+        viewer.call("timing.contract", b"").unwrap(),
+        json(CONTRACT).unwrap()
+    );
+    #[cfg(feature = "client")]
+    assert_eq!(
+        viewer.call("runtime.version", b"").unwrap(),
+        json(streaming_client::RUNTIME_VERSION).unwrap()
+    );
+}

@@ -1,6 +1,6 @@
 # Java and Kotlin
 
-Both languages call the same JNI library. It links to `streaming.h` and
+Both languages call the same JNI library. It uses `streaming_sdk.h` and links to
 `libstreaming_abi`. Domain availability follows the loaded runtime's features.
 Use `bridge` with method `domains` to list them.
 
@@ -42,15 +42,85 @@ val reply = withEndpoint("bridge", peer = { _, input -> input.reversedArray() })
 Use `Endpoint.open(domain, configBytes, peer)` for any configured provider.
 Call `call(method, inputBytes)` for binary data, including empty arrays. JNI
 copies the bytes across the boundary, preserving embedded NUL. Use
-`callJson` only for methods with JSON input and output. The endpoint belongs
-to the opening thread. Use try-with-resources or `withEndpoint` and keep
-coroutines on that thread. Reentry fails with `Endpoint.BUSY`.
+`callJson` only for methods with JSON input and output. Reentry fails with
+`Endpoint.BUSY`.
+
+Open, use and close each endpoint on the same **platform thread**. A Java
+virtual thread can resume on a different native thread, so both `open` and
+`openShared` reject it with `IllegalStateException` before creating a native
+handle. When using virtual threads or Kotlin coroutines, run the entire
+endpoint lifetime on a dedicated platform thread, including the close in
+try-with-resources or `withEndpoint`.
 
 A registered peer stays reachable until the SDK releases its last reference.
 Its method can run on native worker threads concurrently. Return a non-null
 byte array, or throw `Endpoint.Failure(status, message)` to preserve the
 diagnostic and status. Other thrown exceptions become a generic
 `Endpoint.FAILED`. The callback must finish synchronously.
+
+## Resource ownership and callback scope
+
+`bindBytes(name, data)` makes a stable copy, replacing any existing binding.
+`unbind(name)` removes it. A peer can copy a granted view with
+`Endpoint.viewBytes(name)` and call a granted reverse service with
+`Endpoint.service(method, input)`. Each lookup requires the current callback
+thread. Returning from that callback ends its grants.
+
+```kotlin
+withEndpoint("bridge", peer = { _, input ->
+    val payload = Endpoint.viewBytes("payload")
+    check(payload.contentEquals(input))
+    Endpoint.service("echo", payload)
+}) { endpoint ->
+    val bytes = byteArrayOf(0, -1)
+    endpoint.bindBytes("blob", bytes)
+    check(endpoint.callJson("resource", "blob") == "2")
+    check(endpoint("scoped", bytes).contentEquals(bytes))
+    endpoint.unbind("blob")
+}
+```
+
+Only trusted host integrations should call `bindTrustedBuffer`,
+`bindTrustedNative` or `withTrustedNativeView`. Choose the exact documented
+kind and object layout. Never obtain an address, owner or capability from
+request data. Length is in bytes, with zero for opaque handles.
+`bindTrustedBuffer` lends the remaining range of a direct buffer.
+`bindTrustedNative` takes an address and a Java owner that keeps the entire
+object and its code alive. JNI retains a global reference until the SDK
+releases the last registration, possibly on a worker after replacement or
+endpoint close. The owner must guarantee bounds, alignment, synchronization
+and validity throughout that lifetime. A buffer whose external allocation can
+be freed independently needs its own lifetime management. Borrowed views
+must finish all work inside the visitor. Never save or transfer a borrowed
+address, bind it elsewhere or free it.
+
+## Shared services and presentation
+
+Use `share(name)` on the source thread. A shared capability can outlive its
+source. Close it on any thread when finished opening endpoints. An open in
+progress retains it independently. Only services supplied explicitly to
+`openShared` are available to that endpoint. The Kotlin equivalents are
+`withService` and `withSharedEndpoint`.
+
+```java
+try (Endpoint source = Endpoint.open("bridge");
+     Endpoint.Shared store = source.share("store");
+     Endpoint sink = Endpoint.openShared("bridge", new byte[0], null, store)) {
+    source.call("set", new byte[]{7});
+    byte[] value = sink.call("get", new byte[0]);
+}
+```
+
+`Endpoint.present(hook, downstream)` and Kotlin's `presentFrame` execute
+synchronously with the frame held by the application. The hook can skip,
+call downstream once, inspect its status or override it. Further calls return
+`PRESENT_USED`. An expired continuation or a call on another thread returns
+`PRESENT_INVALID`. JNI translates thrown exceptions to `PRESENT_FAILED`.
+Application-specific negative codes pass through unchanged.
+
+```kotlin
+val status = presentFrame({ next -> next() }) { Endpoint.PRESENT_ACCEPTED }
+```
 
 ## Android
 

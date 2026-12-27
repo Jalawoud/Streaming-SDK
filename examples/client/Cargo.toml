@@ -7,9 +7,11 @@ publish = false
 [workspace]
 
 [dependencies]
-streaming-client = { path = "../../runtime" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+streaming-abi = { path = "../../abi", default-features = false, features = ["client"] }
+streaming-sdk = { path = "../../abi/bindings/rust", features = ["embedded"] }
 
-# The Android activity shares the same one-dependency manifest and lockfile.
 [[example]]
 name = "main"
 path = "android/main.rs"

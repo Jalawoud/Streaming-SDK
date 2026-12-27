@@ -25,13 +25,23 @@ means handoff only. The frame format is agreed locally by the caller and
 peer. This path copies owned bytes and never accepts a native address.
 Use the native drawing interface for borrowed GPU resources.
 
+For an application-owned frame, call [streaming_present_v1](include/streaming_present.h)
+directly. The hook may call the supplied continuation once on the calling thread
+and inspect or override its result before returning. A second call returns
+`STREAMING_PRESENT_USED`. Keep the frame, errors and callback contexts alive
+in the host language until the function returns. Both callbacks return 0
+for skipped, 1 for accepted or a negative error. The Rust wrapper is
+`streaming_sdk::presentation::with_present_hook`.
+
 ## Timing
 
 | Method | Input | Output |
 | --- | --- | --- |
+| `runtime.version` | empty, requires the `client` feature | Client runtime version as a JSON string |
 | `timing.contract` | empty | JSON string `"presentation-timing/1"` |
 | `timing.snapshot` | One [TimingSnapshot](../client/src/timing_feed.rs) JSON record | Normalized snapshot using the SDK contract |
 | `timing.layout` | Empty for default or one `stats-layout/1` JSON object | Six raw bytes, scale followed by five row IDs, zero padded |
+| `timing.layout.parse` | One required `stats-layout/1` JSON object | Same six bytes, with empty input rejected |
 
 For example, a layout of
 `{"contract":"stats-layout/1","scale_percent":130,"rows":["flip_minus_target","cpu_prepare"]}`
@@ -80,6 +90,10 @@ They perform no network requests and grant no permissions.
 | Method | JSON input | JSON result |
 | --- | --- | --- |
 | `plugins.resolve` | `{"plugins":{"id":Plugin},"query":["consumer","provider"]}` with optional query | `plan` plus direct `depends` boolean or null for no query |
+| `plugins.status` | Object with `source`, `requirement`, `optional`, `status` and optional `id`, `version` | Caller-supplied report with the SDK's releases URL |
+| `plugins.unique` | JSON object | Keys in sorted order, rejecting duplicate top-level keys |
+| `plugins.validate` | Plugin declaration | JSON null on success, invalid status on failure |
+| `plugins.dependencies` | Plugin declaration | Extracted links without identity or version validation |
 | `plugins.links` | Plugin declaration | Validated dependency links |
 | `plugins.inspect` | `[links,id,managed,url]` | `valid`, `identifies`, `required` pairs and `all` triples including optional flag |
 | `plugins.matches` | `[range,version]` | Version match boolean |

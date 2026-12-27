@@ -132,7 +132,17 @@ impl Selection {
             .as_ref()
             .map_or_else(|| protocol.transport(), |s| &s.plan);
         let a = plan.negotiate(&offer.sdp, &offer.reserved, offer.pyro, &server);
-        let messages:Vec<_>=a.messages.iter().map(|m|object!({"key":m.key(),"id":m.id,"send":m.send,"receive":m.receive,"reliable":m.reliable,"unsequenced":m.unsequenced,"group":m.group,"recheck":m.recheck})).collect();
+        let messages: Vec<_> = a
+            .messages
+            .iter()
+            .map(|m| {
+                object!({
+                    "key": m.key(), "id": m.id, "send": m.send, "receive": m.receive,
+                    "reliable": m.reliable, "unsequenced": m.unsequenced,
+                    "group": m.group, "recheck": m.recheck
+                })
+            })
+            .collect();
         let result = json(object!({"flags":a.flags,"fields":a.fields,"messages":messages}))?;
         self.answer = a;
         Ok(result)
@@ -144,8 +154,10 @@ impl Endpoint for Selection {
         let p = &mut self.protocol;
         match method {
             "bind" => {
+                // Validate the original document first. Decoding via Value can
+                // collapse duplicate lifecycle operations before SDK validation.
+                let invocation: Invocation = parse(input)?;
                 let value: Value = parse(input)?;
-                let invocation: Invocation = serde_json::from_value(value.clone())?;
                 p.bind(invocation).map_err(Error::invalid)?;
                 self.invocation = value;
                 self.answer = Answer::default();

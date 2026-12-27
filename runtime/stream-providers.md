@@ -27,7 +27,7 @@ Export `m7_get_media_v1` from each library, for example `core.host-provider.test
 
 ## Host provider
 
-`call` receives a NUL-terminated operation name, length-delimited UTF-8 JSON and a synchronous reply writer. Return zero on success. Check every write. For commands, the JSON is an array of trailing command-line strings. The CLI streams output to stdout. The [embedded client](src/hosts.rs) collects bounded replies separately. Each backend command can run in a fresh process. The provider owns durable state.
+`call` receives a NUL-terminated operation name, length-delimited UTF-8 JSON and a synchronous reply writer. Return zero on success. Check every write. For commands, the JSON is an array of trailing command-line strings. The CLI streams output to stdout. The [embedded client](../abi/client.md#browsing-and-pairing) collects bounded replies separately. Each backend command can run in a fresh process. The provider owns durable state.
 
 | Operation | Arguments and response |
 | --- | --- |
@@ -77,4 +77,12 @@ A stream request includes `address`, `app`, `host` (the selected library identit
 
 ## Verify a replacement
 
-Build the [standalone client](README.md#run-without-an-application-checkout) and run `xvfb-run -a python3 runtime/tests/test-stream-providers.py --external` from the SDK root on Linux. The [loopback test](tests/test-stream-providers.py) compiles native providers using public headers, creates a separate Rust application with one dependency, and exercises discovery through shutdown. The simulated protocol supports an opaque app ID, custom audio and data, local input, refresh, cancellation and session resumption. Its ticket is a correlation marker for the test peer.
+Build the [standalone client](README.md#run-without-an-application-checkout) first to cache its Cargo dependencies. From the SDK root on Linux, run the [loopback test](tests/test-stream-providers.py) with Xvfb or a focused X11 desktop.
+
+```sh
+xvfb-run -a python3 -B runtime/tests/test-stream-providers.py --external
+```
+
+On a Wayland desktop with presentation feedback, omit `xvfb-run -a` and append `--wayland`. The test compiles providers against the public C headers. With `--external` it also builds an [independent Rust viewer](tests/fixtures/consumer.rs) offline. That viewer uses the [Rust binding](../abi/bindings/rust/README.md) and links the C runtime into its own executable.
+
+The viewer pairs, selects an opaque app ID, loads artwork, plays and resumes in one process. The peer checks the selected identity on every request. Refreshing the catalog invalidates the previous generation locally. If the host changes at the same address, the peer rejects artwork, quit and resume requests for the old identity. The test checks both sessions' audio and data byte for byte, along with local input, refresh and cancellation. The simulated protocol's ticket is a correlation marker for the test peer.

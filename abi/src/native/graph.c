@@ -1,0 +1,93 @@
+// Exercise real callbacks on the example policy without an installed plugin.
+#define m7_get_pacing_v1 example_get_pacing
+#include "../../../examples/plugin-only/owner_pacing.c"
+#undef m7_get_pacing_v1
+
+static unsigned sample(Policy *p, uint64_t now, M7GraphFrame *out, unsigned count) {
+    if (!count) return 0;
+    *out = (M7GraphFrame){.frame=p->last, .submitted_us=now, .producer_offset_us=-13};
+    return 1;
+}
+static const void *picture(Policy *p, uint64_t now) {
+    return now ? &p->last : NULL;
+}
+static int draw_picture(const void *image, const M7GraphCanvas *canvas) {
+    canvas->label(canvas->ctx, "sample", (int)*(const uint64_t *)image, 12, 0);
+    canvas->line(canvas->ctx, -1, 2, 3, 4, 0x123456, 2);
+    return 1;
+}
+static M7CaptureClockReader active_reader;
+static void set_reader(Policy *p, M7CaptureClockReader r) {
+    (void)p;
+    active_reader = r;
+}
+static void capture(Policy *p, uint64_t now, M7CaptureStats *out) {
+    (void)p;
+    M7CaptureClock clock;
+    *out = (M7CaptureStats){0};
+    if (active_reader && active_reader(now, &clock)) {
+        out->median_us = now + clock.offset_us;
+        out->uncertainty_us = clock.uncertainty_us;
+        out->eligible = clock.generation;
+    }
+}
+static int window_stats(Policy *p, uint64_t now, M7CaptureStats *out, M7CaptureWindow *w) {
+    capture(p, now, out);
+    *w = (M7CaptureWindow){1,2,3,4};
+    return 1;
+}
+static void hud(Policy *p, uint64_t now, M7PolicyStats *out, char *text, size_t size) {
+    *out = (M7PolicyStats){.applied_us=p->last, .samples=now};
+    if (now == 13) memset(text, '!', size); // invalid, no terminator
+    else snprintf(text, size, "Sample %" PRIu64, now);
+}
+static void effective(Policy *p, M7PolicyStats *out) {
+    (void)p;
+    out->extra_us = 50;
+}
+static int pacing_score(Policy *p, uint64_t now, M7PacingScore *out) {
+    (void)p;
+    *out = (M7PacingScore){.eligible=2,.failed=1,.history_us=now};
+    return now != 0;
+}
+static void repaint(Policy *p, M7RepaintStats *out) {
+    (void)p;
+    *out = (M7RepaintStats){3,1,-6,2};
+}
+static uint64_t proposal(Policy *p, const M7FrameMeta *f, uint64_t d, uint64_t n,
+                         int *latched, const M7TimingProposalV1 *offer) {
+    (void)f; (void)d; (void)n;
+    *latched = 1;
+    return p->last = offer->target_us;
+}
+static void gpu(Policy *p, uint64_t d, uint64_t draw, uint64_t observed) {
+    (void)observed;
+    p->last = d + draw;
+}
+static uint64_t horizon(Policy *p, uint64_t now) { return p->last + now; }
+static int repair(Policy *p) { return p->last != 0; }
+static void ready(Policy *p, uint64_t id, uint64_t d, uint64_t r, uint64_t lead, uint64_t observed) {
+    (void)id; (void)lead; (void)observed;
+    p->last = r - d;
+}
+M7_MEDIA_EXPORT const M7PacingV1 *m7_get_pacing_v1(void) {
+    static M7PacingV1 extended;
+    extended = *example_get_pacing();
+    extended.points = sample;
+    extended.capture_graph = picture;
+    extended.draw_graph = draw_picture;
+    extended.capture_reader = set_reader;
+    extended.capture_stats = capture;
+    extended.capture_stats_with_window = window_stats;
+    extended.snapshot = hud;
+    extended.effective_plan = effective;
+    extended.score = pacing_score;
+    extended.repaint_stats = repaint;
+    extended.plan_with_proposal = proposal;
+    extended.gpu_service = gpu;
+    extended.queue_horizon = horizon;
+    extended.repair_needed = repair;
+    extended.timed_ready = ready;
+    extended.intended_interval = slot;
+    return &extended;
+}

@@ -40,9 +40,8 @@ impl Endpoint for Worker {
             .take()
             .ok_or_else(|| Error::failed("worker callback already consumed"))?;
         let mut observed = Decision::default();
-        let result = WorkerState::run_with_context(|_, _, decision| {
-            let logger = host::logging::worker::logger();
-            let reply = settle(peer.invoke("worker.run", input), &logger);
+        let result = WorkerState::run_with_context(|_, context, decision| {
+            let reply = settle(context::run(&peer, input, &context), context.logger());
             *decision = reply.decision.clone();
             observed = reply.decision;
             if reply.result { Ok(()) } else { Err(()) }

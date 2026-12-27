@@ -1,0 +1,33 @@
+host	vibeshine_sdk::frame_limiter::AutomaticPolicy::requested	adapter	capture.limiter.resolve	AutomaticPolicy.requested evaluates verified launch flags
+host	vibeshine_sdk::frame_limiter::AutomaticPolicy::resolve_rate	adapter	capture.limiter.resolve	AutomaticPolicy.resolve_rate selects configured or inferred mHz
+host	vibeshine_sdk::frame_limiter::FrameLimiter::prepare	callback	capture.limiter.prepare	FrameLimiter.prepare obtains peer edits for a single authorized child
+host	vibeshine_sdk::frame_limiter::FrameRate::from_millihertz	adapter	capture.limiter.prepare	FrameRate.from_millihertz rejects invalid rates before dispatch
+host	vibeshine_sdk::frame_limiter::FrameRate::millihertz	adapter	capture.limiter.resolve	FrameRate.millihertz encodes the selected policy rate
+host	vibeshine_sdk::frame_processor::Client::open	adapter	capture.processor.open	Linux Client.open negotiates format over a duplicate of the supplied socket
+host	vibeshine_sdk::frame_processor::Client::process	adapter	capture.processor.process	Linux Client.process waits for acquire and output fences with gate rechecks
+host	vibeshine_sdk::frame_processor::Format::validate	direct	capture.processor.validate	Linux Format.validate checks bounds on width and height
+host	vibeshine_sdk::frame_processor::Processor::cleanup	lifecycle	capture.processor.serve	Worker invokes processor.cleanup via SDK retirement on worker thread
+host	vibeshine_sdk::frame_processor::Processor::process	callback	capture.processor.serve	SDK calls Worker.process with borrowed frames and checks completion fence
+host	vibeshine_sdk::frame_processor::serve	adapter	capture.processor.serve	Linux SDK worker checks grants and negotiates transport before processor.start
+host	vibeshine_sdk::stream::CaptureProvider::capture	callback	capture.capture.frame	Ordered CaptureHooks invoke CaptureProvider.capture and distinguish idle
+host	vibeshine_sdk::stream::CaptureProvider::cleanup	lifecycle	capture.cleanup	Used capture stage invokes capture.cleanup once on retirement
+host	vibeshine_sdk::stream::GamepadEffect::attenuate	adapter	capture.input.attenuate	Applies GamepadEffect.attenuate to each feedback record
+host	vibeshine_sdk::stream::InputEvent::adjust_sticks	adapter	capture.input.adjust	Calls adjust_sticks with opening deadzone and inversion settings
+host	vibeshine_sdk::stream::InputEvent::controller_slot	adapter	capture.input.slot	Returns SDK controller_slot including null for non-controller input
+host	vibeshine_sdk::stream::InputProvider::apply	callback	capture.input.apply	Applies adjusted and validated event through SDK InputHooks
+host	vibeshine_sdk::stream::InputProvider::cleanup	lifecycle	capture.cleanup	Used input stage invokes input.cleanup once on retirement
+host	vibeshine_sdk::stream::InputProvider::poll_feedback	callback	capture.input.feedback	SDK FeedbackHooks return validated gamepad batches including idle
+host	vibeshine_sdk::stream::KeyboardText::as_str	data	capture.input.adjust	Serializing Text calls KeyboardText.as_str for the validated packet
+host	vibeshine_sdk::stream::KeyboardText::new	data	capture.input.adjust	Deserializing Text calls KeyboardText.new and rejects invalid lengths
+host	vibeshine_sdk::stream::VideoProvider::cleanup	lifecycle	capture.cleanup	Used video stage invokes video.cleanup once on retirement
+host	vibeshine_sdk::stream::VideoProvider::encode	callback	capture.video.encode	VideoProvider.encode passes the frame through VideoHooks to the provider
+host	vibeshine_sdk::stream::android::FrameSender::close	lifecycle	capture.android.close	FrameSender.close discards pending projection data before scope retirement
+host	vibeshine_sdk::stream::android::FrameSender::submit	adapter	capture.android.submit	FrameSender.submit publishes newest valid plane and reports replacement
+host	vibeshine_sdk::stream::android::Rgba8888::frame	adapter	capture.android.frame	Rgba8888.frame removes padding while preserving sequence, clock and color
+host	vibeshine_sdk::stream::android::capture_session	adapter	capture.android.open	capture_session binds sender and provider to a new ProviderScope
+host	vibeshine_sdk::stream::blank::BlackFrames::new	adapter	capture.black.open	BlackFrames.new initializes the raw black pixel source
+host	vibeshine_sdk::stream::dmabuf::GammaLut::entries	data	capture.gamma.read	GammaLut.entries returns full validated RGB16 table on Linux and FreeBSD
+host	vibeshine_sdk::stream::dmabuf::GammaLut::new	adapter	capture.gamma.pack	GammaLut.new verifies source and length before sidecar export on Linux and FreeBSD
+host	vibeshine_sdk::stream::dmabuf::GammaLut::sample	adapter	capture.gamma.sample	GammaLut.sample performs RGB16 interpolation on Linux and FreeBSD
+host	vibeshine_sdk::stream::dmabuf::GammaLut::source	data	capture.gamma.read	GammaLut.source exports card, CRTC and blob identity on Linux and FreeBSD
+host	vibeshine_sdk::stream::frame_observation	adapter	capture.capture.frame	Hook dispatch uses frame_observation to reject unconfirmed idle changes

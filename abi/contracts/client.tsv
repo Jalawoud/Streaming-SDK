@@ -1,0 +1,44 @@
+@open	json	empty	Application identity and paths, clock-only or cancellation-only handle, or deferred initialization.
+initialize	json	json	Initialize a deferred player with application config and optional native providers.
+version	empty	json	Return the runtime version string.
+worker	empty	json	Dispatch an audio worker and return success or null for regular startup.
+main	empty	json	Consume the client for CLI dispatch and return success.
+interrupt_flag	empty	json	Install Ctrl+C cancellation once.
+reset_stop	empty	json	Clear cancellation before another session.
+stopped	empty	json	Return the current cancellation flag.
+stop	empty	json	Request local disconnection from the separate cancellation handle.
+mode	json	json	Parse a mode string and return dimensions, frame rate and pixel count.
+presentation	json	json	Parse presentation settings and optional latency flag, validate VRR and return effective window mode.
+browse	json	json	Browse for unverified hosts for a timeout in milliseconds.
+discover	empty	json	Return discovery service name or candidate hosts.
+host_status	json	json	Address string to provider-reported pairing status.
+probe	json	json	Address string to an unverified server advertisement.
+library	json	json	Address string to authenticated server and app list.
+session_action	json	json	App number and resume preference array to action and resume flag.
+require_idle	empty	json	Check last probe or library server for idle state.
+pair_host	json	json	Address string for interactive provider pairing.
+pair	json	json	Address, host_id and fingerprint object for GameStream pairing.
+catalog	json	json	Address string to authenticated snapshot and generation.
+cover	json	bytes	Generation and app id object to encoded image bytes.
+quit_app	json	json	Quit a running app by generation and id after confirmation.
+stream_app	json	json	Stream a selection object with optional playback options.
+stream	json	json	Stream an address and app with optional playback options.
+fixture_options	json	json	Set the next clip video options.
+play_fixture	json	json	Play the clip at a filesystem path.
+play_fixture_bytes	bytes	json	Play a length-prefixed video asset.
+plugins.identity	empty	json	Runtime plugin manager identity and paths.
+plugins.request	json	json	Pass a string array to the plugin management protocol.
+plugins.state	empty	json	Read plugin state and settings.
+plugins.preview_repository	json	json	Preview a repository address.
+plugins.trust_repository	json	json	Trust an address and approved fingerprint pair.
+plugins.refresh_repository	json	json	Refresh a trusted repository address.
+plugins.remove_repository	json	json	Remove a repository by address.
+plugins.install	json	json	Install by repository and plugin id pair.
+plugins.update	json	json	Update a plugin by id.
+plugins.uninstall	json	json	Uninstall a plugin by id.
+plugins.set_enabled	json	json	Set enabled state by id and boolean pair.
+plugins.save_settings	json	json	Save settings by owner, displayed revision and fields array.
+plugins.choose	json	json	Choose a provider by claim and provider pair.
+@share.viewer	empty	empty	Export the initialized runtime plugin manager with retained native registrations.
+frame_clock	empty	json	Read the runtime monotonic frame clock in microseconds.
+capture_clock	json	json	Host capture timestamp in microseconds to clock estimate or null until available.

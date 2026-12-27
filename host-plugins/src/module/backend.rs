@@ -12,7 +12,6 @@ mod media;
 use std::{sync::Arc, time::Duration};
 use vibeshine_sdk::{
     interfaces::Services,
-    lifecycle::ResourceReuse,
     outcome::{Violation, report_violation},
     state::{ProtectedStateStore, worker},
     trace::Outcome,
@@ -60,11 +59,7 @@ fn configured<'a>(
     } else {
         crate::diagnostic_logger(module.owner())
     };
-    let key = format!("worker:{}", module.owner());
-    launch.reuse = match module.reuse {
-        super::manifest::WorkerReuse::Independent => ResourceReuse::Shared(key),
-        super::manifest::WorkerReuse::AfterProcessExit => ResourceReuse::AfterRelease(key),
-    };
+    launch.reuse = module.worker_reuse();
     if !module.files.operations().is_empty() {
         let mut files = module.files.clone();
         if let Some(services) = resources.services.clone() {

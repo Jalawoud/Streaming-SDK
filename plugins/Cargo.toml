@@ -10,6 +10,8 @@ members = ["capi"]
 resolver = "3"
 
 [features]
+# Allow ABI applications to supply owned, metadata-only descriptors.
+owned-descriptors = []
 test-support = []
 # Distribution commands for the player's additional linked components.
 player-modules = ["dep:streaming-input", "dep:streaming-redirection", "dep:streaming-decode", "dep:streaming-hud"]

@@ -1,7 +1,7 @@
 # Go binding
 
 Use Go 1.21 or newer, cgo, a C compiler and an SDK checkout with the public
-`abi/include/streaming.h` header. Build the native library with the features
+`abi/include/streaming_sdk.h` header. Build the native library with the features
 your application needs. The Go binding calls the C ABI for every operation
 and has no third-party Go dependencies.
 
@@ -38,7 +38,7 @@ func domains() ([]byte, error) {
 }
 ```
 
-Each endpoint uses a dedicated goroutine pinned to its opening OS thread.
+`Open` and `OpenShared` use a dedicated goroutine pinned to its opening OS thread.
 Always call `Close` to release the handle and thread. Calls can originate on
 any goroutine. An overlapping call or close, including callback reentry,
 returns `*sdk.Error` with code `sdk.Busy`. Retry closing after pending work
@@ -58,3 +58,68 @@ not extend the lifetime of handles referenced inside it.
 Set `STREAMING_VECTORS` to an absolute path to the shared TSV conformance
 suite before running `go test -race -count=1 .`. Each row uses a fresh
 endpoint and compares the response byte for byte.
+
+## Main thread and renderer contexts
+
+Use `WithCurrentThread` for the [client](../../client.md), a
+[launcher](../../players.md) with GUI input or an existing graphics context.
+It pins the calling goroutine to its current OS thread, opens the endpoint,
+runs the supplied function and closes the endpoint before unpinning. Select
+the required OS thread first. For a Go program that needs the process's
+startup thread, call `runtime.LockOSThread` from `init` in the main package.
+
+```go
+import (
+    "runtime"
+    sdk "github.com/Nonary/Streaming-SDK/abi/bindings/go"
+)
+
+func init() { runtime.LockOSThread() }
+
+func runViewer(loop func(*sdk.Endpoint) error, grants ...*sdk.Shared) error {
+    config := []byte(`{"name":"Example Viewer","id":"org.example.viewer"}`)
+    return sdk.WithCurrentThread(sdk.DOMAIN_CLIENT, config, nil, loop, grants...)
+}
+```
+
+Keep the event loop and endpoint operations on this goroutine. Pass a peer
+as the third argument when needed. A call, bind, share or close from another
+thread returns `sdk.Invalid`. Recursive operations return `sdk.Busy`. Calling
+`Close` early is safe. After the function returns, operations on a saved
+endpoint fail with `sdk.ErrClosed`. If the loop panics, cleanup runs and
+the panic continues. Native callbacks still follow the peer rules above.
+
+## Native ownership, callbacks and sharing
+
+Use a library exporting all functions in `streaming_sdk.h`. The package uses
+the C ABI both to perform operations and to register Go callbacks. Query
+`sdk.ABIVersion()` for the linked version.
+
+- `endpoint.BindBytes("blob", data)` installs an independent copy. Replace
+  the slot by binding again or remove it with `endpoint.Unbind("blob")`.
+  Native uses already in progress keep their own references.
+- Inside a peer callback, `sdk.ViewBytes("payload")` copies a view of kind
+  `bytes`. Use `sdk.Service(method, input)` to call an explicitly granted
+  reverse service. Both must run in the callback's goroutine before it returns.
+- Only trusted native code should call `endpoint.UnsafeBindNative` or
+  `sdk.UnsafeWithView`. Supply a real allocation of the documented type
+  and size. Never obtain an address from a request. The release closure
+  owns a reference even on registration failure. It must retain the backing
+  object, native code and synchronization resources until called, potentially
+  on another thread after endpoint close. Keep eligible Go memory pinned
+  with `runtime.Pinner` until release. Opaque handles have length zero.
+  Borrowed views must never escape the synchronous consumer.
+- `source.Share("store")` returns an opaque capability. Pass it to
+  `sdk.OpenShared("bridge", nil, nil, service)` on any goroutine. Close the
+  service once all intended opens are complete. Each destination retains
+  the services it uses independently. Neither endpoint implicitly inherits
+  the other's peer or grants.
+- `sdk.Present(hook, downstream)` keeps the frame in Go closures. The hook
+  may return `sdk.PresentSkipped` or invoke its `next` function once before
+  returning, including inside a nested hook. Calls after expiry or on another thread return
+  `sdk.PresentInvalid`. Negative status codes survive the round trip.
+
+Peer, cleanup and presentation callbacks must return normally. Never call
+`runtime.Goexit` or testing helpers that do so in a callback. Panics from
+presentation hooks and downstream functions map to `sdk.PresentPanic`.
+Release panics are contained because native cleanup has no error channel.

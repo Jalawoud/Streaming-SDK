@@ -1,0 +1,46 @@
+host	vibeshine_sdk::client::Operation::run	direct	protocol.run	Decodes the selected typed input, calls Operation::run with the registered provider and scoped logger, and preserves the completion.
+host	vibeshine_sdk::client::Protocol::action	callback	protocol.run	Receives a complete ActionRequest including decoded datagrams, then returns an Action with its disposition.
+host	vibeshine_sdk::client::Protocol::artwork	adapter	protocol.run	The artwork operation requests the registered image by ID and returns the SDK chunk beginning at the requested offset.
+host	vibeshine_sdk::client::Protocol::discovery	callback	protocol.run	Receives DiscoveryFacts and returns a Discovery projection or the ordinary SDK response.
+host	vibeshine_sdk::client::Protocol::event	callback	protocol.run	Receives a client hook Event and returns Advice through the protocol event operation.
+host	vibeshine_sdk::client::Protocol::interpret	callback	protocol.run	Receives a Request and returns the proposed Profile for that request.
+host	vibeshine_sdk::client::Protocol::manifest	data	protocol.run	The describe operation returns the typed Manifest pinned to this provider at open.
+host	vibeshine_sdk::client::Protocol::menu	callback	protocol.run	Receives a SessionFacts snapshot and returns the proposed SessionMenu.
+host	vibeshine_sdk::client::Protocol::page	callback	protocol.run	Receives a visible Page and returns ordered Row projections.
+host	vibeshine_sdk::client::Protocol::plan	callback	protocol.run	Receives a resolved Launch and returns a Plan for host validation.
+host	vibeshine_sdk::client::Protocol::stream	callback	protocol.run	Receives a StreamUpdate and returns a StreamPlan proposal.
+host	vibeshine_sdk::client::Protocol::validate	callback	protocol.run	Receives an edits map and returns a boolean independently of the callback disposition.
+host	vibeshine_sdk::client::access::DevicePolicy::permits	direct	protocol.device.permits	Check a DevicePolicy against an operation and committed device values.
+host	vibeshine_sdk::client::controls::SessionBindings::button	direct	protocol.session.button	Look up the session button for an action in the given bindings.
+host	vibeshine_sdk::client::controls::SessionBindings::by_id	direct	protocol.session.by_id	Resolve a numeric session button ID or alias in the given bindings.
+host	vibeshine_sdk::client::controls::SessionBindings::by_uuid	direct	protocol.session.by_uuid	Resolve a session button UUID in the given bindings.
+host	vibeshine_sdk::client::controls::SessionBindings::launchers	direct	protocol.session.launchers	Collect each visibility key and launcher button from session bindings.
+host	vibeshine_sdk::client::controls::SessionBindings::reserved_title	direct	protocol.session.reserved_title	Test whether session bindings reserve a given title.
+host	vibeshine_sdk::client::hooks::Guard::applies	direct	protocol.guard.applies	Check whether a Guard applies to an Event.
+host	vibeshine_sdk::client::hooks::Listener::event	callback	protocol.dispatch	The listener router checks the host caller and subscribed stage before invoking the event peer for Advice.
+host	vibeshine_sdk::client::hooks::Stage::accepts_checks	direct	protocol.stages	The third field of each stage row reports eligibility for additional checks.
+host	vibeshine_sdk::client::hooks::Stage::hook	direct	protocol.stages	The second field of each stage row is the hook name from Stage::hook.
+host	vibeshine_sdk::client::http::ByteRange::resolve	direct	protocol.range.resolve	Resolve a ByteRange against a length to a half-open range or null.
+host	vibeshine_sdk::client::http::Response::json	direct	protocol.response.json	Construct an HTTP response containing the supplied JSON value.
+host	vibeshine_sdk::client::http::Response::new	direct	protocol.response.new	Construct an HTTP response from a content type and body bytes.
+host	vibeshine_sdk::client::http::Response::text	direct	protocol.response.text	Construct an HTTP response from a JSON string.
+host	vibeshine_sdk::client::launch::Agreement::key	direct	protocol.agreement.key	Read the attribute key for a channel agreement.
+host	vibeshine_sdk::client::launch::Agreement::matches	direct	protocol.agreement.matches	Match a channel agreement against a wire value.
+host	vibeshine_sdk::client::launch::ControlDelivery::lane	direct	protocol.control.lane	Return the control delivery lane.
+host	vibeshine_sdk::client::launch::DisplayMode::fps	direct	protocol.display.fps	Round the display refresh rate to frames per second.
+host	vibeshine_sdk::client::launch::DisplayMode::scaled	direct	protocol.display.scaled	Scale a display mode by an integer percentage or return null if invalid.
+host	vibeshine_sdk::client::launch::GamepadMode::family	direct	protocol.gamepad.family	Map a gamepad mode to a family or null.
+host	vibeshine_sdk::client::projection::Discovery::ordinary	direct	protocol.discovery.ordinary	Construct the ordinary discovery response from discovery facts.
+host	vibeshine_sdk::client::routes::ActionRequest::json	direct	protocol.action.json	Decode an ActionRequest body as JSON or return null.
+host	vibeshine_sdk::client::routes::Adjustment::kind	direct	protocol.adjustment.kind	Read the adjustment kind from an Adjustment.
+host	vibeshine_sdk::client::routes::Service::available	callback	protocol.available	Invokes Service::available after validating the interface and grant. Dynamic registrations query the peer.
+host	vibeshine_sdk::client::routes::Service::descriptor	direct	protocol.descriptor	Returns the validated service descriptor through the registered Service implementation.
+host	vibeshine_sdk::client::routes::Service::invoke	callback	protocol.invoke	Passes the granted Invocation to the peer and checks the text result against its decision.
+host	vibeshine_sdk::client::routes::Service::respond	callback	protocol.respond	Supports binary Response completions and SDK text response conversion for text-only services.
+host	vibeshine_sdk::client::routes::ServiceGrant::new	data	protocol.@open	The grants array deserializes ServiceGrant owner and operation fields and checks each against the local descriptor before accepting calls.
+host	vibeshine_sdk::client::routes::Source::overlaps	direct	protocol.source.overlaps	Test two route sources for overlapping matches.
+host	vibeshine_sdk::client::routes::Source::parameters	direct	protocol.source.parameters	Match a route source against a concrete source and return path captures or null.
+host	vibeshine_sdk::client::routes::Source::path	direct	protocol.source.path	Read the path of an HTTP route source or return null.
+host	vibeshine_sdk::client::routes::Source::valid_template	direct	protocol.source.valid_template	Validate a path template string using SDK capture rules.
+host	vibeshine_sdk::client::worker::listener	adapter	protocol.@open	Builds the standalone SDK listener router for the chosen stages and publishes a validated owned interface ID.
+host	vibeshine_sdk::client::worker::router	direct	protocol.@open	Constructs the SDK protocol router, sharing its object staging across action and segment calls.

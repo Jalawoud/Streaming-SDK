@@ -922,7 +922,7 @@ mod tests {
             let done = at + Duration::from_millis(ms);
             collector.record(Event::Stage {
                 id: frame + 1,
-                name: "fixture.readback",
+                name: "fixture.readback".into(),
                 at: done,
             });
             for id in [frame + 1, frame] {

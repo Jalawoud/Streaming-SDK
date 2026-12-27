@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 use std::sync::{Arc, mpsc::Receiver};
 
 mod broker;
+mod connection;
+pub(crate) mod context;
 mod worker;
 
 #[derive(Deserialize)]
@@ -21,6 +23,19 @@ mod worker;
 enum Channel {
     Local {},
     Worker {},
+    Reader {},
+    #[cfg(all(target_os = "macos", feature = "host-managers"))]
+    Keychain {
+        id: String,
+    },
+    #[cfg(feature = "host-managers")]
+    Protected {
+        local_operator: bool,
+    },
+    Connection {
+        #[serde(default)]
+        diagnostics: bool,
+    },
     Stdio {},
     Broker {
         #[serde(default)]
@@ -30,7 +45,7 @@ enum Channel {
     Private {},
     #[cfg(any(target_os = "linux", windows))]
     Settings {},
-    #[cfg(feature = "managers")]
+    #[cfg(feature = "host-managers")]
     Builtin {
         id: String,
         database: Option<String>,
@@ -41,12 +56,16 @@ enum Channel {
 
 enum Backend {
     Local,
+    Reader(settings::Reader),
+    #[cfg(feature = "host-managers")]
+    Protected(Arc<dyn ProtectedStateStore>),
+    Connection(state::worker::StateConnection<connection::Transport>),
     Stdio(WorkerState),
     #[cfg(any(target_os = "linux", windows))]
     Private(&'static state::worker::StateConnection<state::worker::PrivateChannel>),
     #[cfg(any(target_os = "linux", windows))]
     Settings,
-    #[cfg(feature = "managers")]
+    #[cfg(feature = "host-managers")]
     Builtin {
         id: String,
         store: Arc<dyn StateStore>,
@@ -58,9 +77,10 @@ impl Backend {
     fn store(&self) -> StateResult<&dyn StateStore> {
         match self {
             Self::Stdio(worker) => Ok(worker),
+            Self::Connection(connection) => Ok(connection),
             #[cfg(any(target_os = "linux", windows))]
             Self::Private(connection) => Ok(*connection),
-            #[cfg(feature = "managers")]
+            #[cfg(feature = "host-managers")]
             Self::Builtin { store, .. } => Ok(store.as_ref()),
             _ => Err(StateError::Unavailable),
         }
@@ -68,7 +88,10 @@ impl Backend {
 
     fn secrets(&self) -> Result<&dyn ProtectedStateStore> {
         match self {
+            #[cfg(feature = "host-managers")]
+            Self::Protected(store) => Ok(store.as_ref()),
             Self::Stdio(worker) => Ok(worker),
+            Self::Connection(connection) => Ok(connection),
             #[cfg(any(target_os = "linux", windows))]
             Self::Private(connection) => Ok(*connection),
             _ => Err(Error::failed(StateError::Unavailable)),
@@ -78,6 +101,7 @@ impl Backend {
     fn services(&self) -> Result<&dyn Services> {
         match self {
             Self::Stdio(worker) => Ok(worker),
+            Self::Connection(connection) => Ok(connection),
             #[cfg(any(target_os = "linux", windows))]
             Self::Private(connection) => Ok(*connection),
             _ => Err(Error::failed(interfaces::InterfaceError::Unavailable)),
@@ -92,11 +116,15 @@ impl Backend {
             Self::Private(_) | Self::Settings => {
                 settings::worker::register_with_peer_edits(schema, edits)
             }
-            #[cfg(feature = "managers")]
+            #[cfg(feature = "host-managers")]
             Self::Builtin { id, manager, .. } => manager
                 .register_builtin_with_peer_edits(id, schema, edits)
                 .map(drop),
-            Self::Local => Err(settings::Error::Unavailable),
+            #[cfg(feature = "host-managers")]
+            Self::Protected(_) => Err(settings::Error::Unavailable),
+            Self::Local | Self::Reader(_) | Self::Connection(_) => {
+                Err(settings::Error::Unavailable)
+            }
         }
         .map_err(Error::failed)
     }
@@ -106,9 +134,12 @@ impl Backend {
             Self::Stdio(worker) => worker.settings_reader().snapshot(),
             #[cfg(any(target_os = "linux", windows))]
             Self::Private(_) | Self::Settings => settings::worker::reader().snapshot(),
-            #[cfg(feature = "managers")]
+            #[cfg(feature = "host-managers")]
             Self::Builtin { id, manager, .. } => manager.snapshot(id),
-            Self::Local => Err(settings::Error::Unavailable),
+            Self::Reader(reader) => reader.snapshot(),
+            #[cfg(feature = "host-managers")]
+            Self::Protected(_) => Err(settings::Error::Unavailable),
+            Self::Local | Self::Connection(_) => Err(settings::Error::Unavailable),
         }
         .map_err(Error::failed)
     }
@@ -128,14 +159,25 @@ impl StateStore for Backend {
     }
 }
 
-#[cfg(feature = "managers")]
+#[cfg(feature = "host-managers")]
 fn builtin(id: String, database: Option<String>, initialize: Vec<Put>) -> Result<Backend> {
     use streaming_host_plugins::{Database, Manager};
-    let db = match database {
-        Some(path) => Database::open(std::path::Path::new(&path)),
-        None => Database::in_memory(),
-    }
-    .map_err(|_| Error::failed("could not open private state database"))?;
+    // Only the trusted host chooses the capability. A shared manager
+    // carries both the in-memory registration table and its database.
+    let manager = match (shared::<Manager>(), shared::<Database>(), database) {
+        (Some(manager), None, None) => (*manager).clone(),
+        (None, Some(db), None) => Manager::new((*db).clone()),
+        (None, None, path) => {
+            let db = match path {
+                Some(path) => Database::open(std::path::Path::new(&path)),
+                None => Database::in_memory(),
+            }
+            .map_err(|_| Error::failed("could not open private state database"))?;
+            Manager::new(db)
+        }
+        _ => return Err(Error::invalid("select only one state database or manager")),
+    };
+    let db = manager.database();
     let (_, store) = db
         .initialize_builtin(&id, |_, tx| {
             for record in initialize {
@@ -146,11 +188,7 @@ fn builtin(id: String, database: Option<String>, initialize: Vec<Put>) -> Result
             Ok(())
         })
         .map_err(|_| Error::failed("builtin initialization failed"))?;
-    Ok(Backend::Builtin {
-        id,
-        store,
-        manager: Manager::new(db),
-    })
+    Ok(Backend::Builtin { id, store, manager })
 }
 
 struct Record {
@@ -185,12 +223,40 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
             return Ok(Box::new(worker::Worker(peer)));
         }
         Channel::Local {} => Backend::Local,
+        #[cfg(all(target_os = "macos", feature = "host-managers"))]
+        Channel::Keychain { id } => {
+            if shared::<Arc<dyn ProtectedStateStore>>().is_some() {
+                return Err(Error::invalid("select only one protected store"));
+            }
+            Backend::Protected(
+                streaming_host_plugins::keychain::open(&id)
+                    .map_err(|_| Error::failed("application Keychain unavailable"))?,
+            )
+        }
+        #[cfg(feature = "host-managers")]
+        Channel::Protected { local_operator } => {
+            if !local_operator {
+                return Err(Error::failed(StateError::Unavailable));
+            }
+            let scoped = shared::<Arc<dyn ProtectedStateStore>>()
+                .ok_or_else(|| Error::failed(StateError::Unavailable))?;
+            Backend::Protected((*scoped).clone())
+        }
         Channel::Stdio {} => Backend::Stdio(WorkerState::stdio()),
+        Channel::Reader {} => Backend::Reader(connection::reader(
+            peer.clone()
+                .ok_or_else(|| Error::invalid("missing settings reader"))?,
+        )),
+        Channel::Connection { diagnostics } => Backend::Connection(connection::open(
+            peer.clone()
+                .ok_or_else(|| Error::invalid("missing state transport"))?,
+            diagnostics,
+        )),
         #[cfg(any(target_os = "linux", windows))]
         Channel::Private {} => Backend::Private(state::worker::private().map_err(Error::failed)?),
         #[cfg(any(target_os = "linux", windows))]
         Channel::Settings {} => Backend::Settings,
-        #[cfg(feature = "managers")]
+        #[cfg(feature = "host-managers")]
         Channel::Builtin {
             id,
             database,
@@ -269,6 +335,21 @@ struct Edit {
     change: peer::Change<Value>,
 }
 
+// Setting<T> requires compile-time static names. Accept runtime strings
+// without leaking them and apply the same reserved field and contract checks.
+fn grant(interface: String, major: u16, key: String) -> Result<host::privileges::Operation> {
+    let operation = format!("{}{key}", peer::PREFIX);
+    peer::field(&operation).ok_or_else(|| Error::invalid("invalid setting key"))?;
+    Requirement::new(&interface, major, 0)
+        .validate_call(&operation, "")
+        .map_err(Error::invalid)?;
+    Ok(host::privileges::Operation {
+        interface,
+        major,
+        operation,
+    })
+}
+
 fn checked<T>(result: StateResult<T>) -> Result<T> {
     result.map_err(|e| match e {
         StateError::InvalidKey | StateError::InvalidValue | StateError::LimitExceeded => {
@@ -280,6 +361,20 @@ fn checked<T>(result: StateResult<T>) -> Result<T> {
 
 fn optional(value: Option<Value>) -> Value {
     json!({"present":value.is_some(), "value":value})
+}
+
+// Opt-in tagging keeps every JSON value (including {"Err":...}) valid
+// as an ordinary payload, while allowing a foreign editor to report StateError.
+fn transform(peer: &Peer, method: &str, input: &Value, reported: bool) -> StateResult<Value> {
+    let payload = serde_json::to_vec(input).map_err(|_| StateError::InvalidValue)?;
+    let reply = peer
+        .invoke(method, &payload)
+        .map_err(|_| StateError::Unavailable)?;
+    if reported {
+        serde_json::from_slice(&reply).map_err(|_| StateError::InvalidValue)?
+    } else {
+        serde_json::from_slice(&reply).map_err(|_| StateError::InvalidValue)
+    }
 }
 
 impl State {
@@ -324,6 +419,34 @@ impl State {
             "config.snapshot" => {
                 let (snapshot, check) = checked(record.value.snapshot_with_check())?;
                 json(json!({"revision":snapshot.revision, "value":snapshot.value, "check":check}))
+            }
+            "config.edit" => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct EditConfig {
+                    revision: Option<u64>,
+                    #[serde(default)]
+                    checks: Vec<Check>,
+                    #[serde(default)]
+                    reported: bool,
+                }
+                let EditConfig {
+                    revision,
+                    checks,
+                    reported,
+                } = parse(input)?;
+                let peer = self
+                    .peer
+                    .as_ref()
+                    .ok_or_else(|| Error::invalid("config.edit requires a callback"))?;
+                checked(state::validate_batch(&checks, &[]))?;
+                let edit = |value: &Value| transform(peer, "config.transform", value, reported);
+                let snapshot = checked(if checks.is_empty() {
+                    record.value.update(revision, edit)
+                } else {
+                    record.value.update_with_checks(revision, &checks, edit)
+                })?;
+                json(json!({"revision":snapshot.revision,"value":snapshot.value}))
             }
             "config.update" => {
                 #[derive(Deserialize)]
@@ -370,6 +493,23 @@ impl Endpoint for State {
                 }
                 json(checked(backend.list(&parse::<List>(input)?.prefix))?)
             }
+            "validate_key" => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Validate {
+                    key: String,
+                    #[serde(default)]
+                    prefix: bool,
+                }
+                let Validate { key, prefix } = parse(input)?;
+                json(checked(state::validate_key(&key, prefix))?)
+            }
+            "worker.supports_reported_invocation" => {
+                let Backend::Stdio(worker) = backend else {
+                    return Err(Error::failed(StateError::Unavailable));
+                };
+                json(worker.supports_reported_invocation())
+            }
             "validate_batch" | "apply" => {
                 let Batch { checks, changes } = parse(input)?;
                 checked(state::validate_batch(&checks, &changes))?;
@@ -392,19 +532,20 @@ impl Endpoint for State {
                     key: String,
                     #[serde(default)]
                     retries: u8,
+                    #[serde(default)]
+                    reported: bool,
                 }
-                let Update { key, retries } = parse(input)?;
+                let Update {
+                    key,
+                    retries,
+                    reported,
+                } = parse(input)?;
                 let peer = self
                     .peer
                     .as_ref()
                     .ok_or_else(|| Error::invalid("json.update requires a transform callback"))?;
                 let result = backend.update_json(&key, retries, |previous| {
-                    let request = serde_json::to_vec(&optional(previous))
-                        .map_err(|_| StateError::InvalidValue)?;
-                    let reply = peer
-                        .invoke("json.transform", &request)
-                        .map_err(|_| StateError::Unavailable)?;
-                    serde_json::from_slice(&reply).map_err(|_| StateError::InvalidValue)
+                    transform(peer, "json.transform", &optional(previous), reported)
                 });
                 json(checked(result)?)
             }
@@ -428,29 +569,14 @@ impl Endpoint for State {
             "files.read" | "files.write" | "files.list" | "files.remove" => {
                 self.file(method, parse(input)?)
             }
-            #[cfg(any(target_os = "linux", windows))]
-            "alias.read" | "alias.write" => {
-                #[derive(Deserialize)]
-                #[serde(deny_unknown_fields)]
-                struct Alias {
-                    name: String,
-                    data: Option<Vec<u8>>,
-                }
-                let Alias { name, data } = parse(input)?;
-                let Backend::Private(connection) = backend else {
-                    return Err(Error::failed(StateError::Unavailable));
-                };
-                match (method, data) {
-                    ("alias.read", None) => json(checked(connection.read_file(&name))?),
-                    ("alias.write", Some(data)) => {
-                        json(checked(connection.write_file(&name, &data))?)
-                    }
-                    _ => Err(Error::invalid("invalid alias arguments")),
-                }
-            }
-            "config.bind" | "config.changed" | "config.snapshot" | "config.update" => {
-                self.config(method, input)
-            }
+            "alias.read" | "alias.write" => match backend {
+                #[cfg(any(target_os = "linux", windows))]
+                Backend::Private(conn) => connection::alias(*conn, method, input),
+                Backend::Connection(conn) => connection::alias(conn, method, input),
+                _ => Err(Error::failed(StateError::Unavailable)),
+            },
+            "config.bind" | "config.changed" | "config.snapshot" | "config.update"
+            | "config.edit" => self.config(method, input),
             "settings.from_fields" => {
                 #[derive(Deserialize)]
                 #[serde(deny_unknown_fields)]
@@ -460,6 +586,22 @@ impl Endpoint for State {
                 }
                 let Fields { title, fields } = parse(input)?;
                 json(Schema::from_fields(title, fields).map_err(Error::invalid)?)
+            }
+            "settings.accepts" => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Candidate {
+                    field: settings::Field,
+                    value: Value,
+                }
+                let Candidate { field, value } = parse(input)?;
+                let schema = Schema::from_fields("Settings", [field]).map_err(Error::invalid)?;
+                json(schema.fields[0].kind.accepts_value(&value))
+            }
+            "settings.default" => {
+                let field: settings::Field = parse(input)?;
+                let schema = Schema::from_fields("Settings", [field]).map_err(Error::invalid)?;
+                json(schema.fields[0].kind.default_value())
             }
             "settings.validate" => {
                 json(parse::<Schema>(input)?.validate().map_err(Error::invalid)?)
@@ -484,6 +626,38 @@ impl Endpoint for State {
                 json(backend.register(schema, peer_edits)?)
             }
             "settings.snapshot" => json(backend.snapshot()?),
+            "settings.get" => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Get {
+                    snapshot: settings::Snapshot,
+                    key: String,
+                }
+                let Get { snapshot, key } = parse(input)?;
+                json(snapshot.get::<Value>(&key).map_err(Error::invalid)?)
+            }
+            "settings.decode" => json(
+                parse::<settings::Snapshot>(input)?
+                    .decode::<Values>()
+                    .map_err(Error::invalid)?,
+            ),
+            "settings.peer_grant" => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Grant {
+                    interface: String,
+                    major: u16,
+                    key: String,
+                }
+                let Grant {
+                    interface,
+                    major,
+                    key,
+                } = parse(input)?;
+                json(grant(interface, major, key)?)
+            }
+            "settings.peer_field" => json(peer::field(&parse::<String>(input)?)),
+            "settings.peer_default" => json(parse::<PeerEdits>(input)?.is_default()),
             "settings.peer" => {
                 let Edit {
                     interface,
@@ -491,11 +665,17 @@ impl Endpoint for State {
                     key,
                     change,
                 } = parse(input)?;
-                let op = format!("{}{key}", peer::PREFIX);
-                peer::field(&op).ok_or_else(|| Error::invalid("invalid setting key"))?;
-                let req = Requirement::new(&interface, major, 0);
+                let grant = grant(interface, major, key)?;
+                let op = grant.operation;
+                let req = Requirement::new(&grant.interface, major, 0);
                 let reply: peer::Reply = interfaces::call(backend.services()?, &req, &op, &change)
                     .map_err(Error::failed)?;
+                if matches!(
+                    (&change, reply),
+                    (peer::Change::Revision, peer::Reply::Conflict)
+                ) {
+                    return Err(Error::failed(interfaces::InterfaceError::InvalidPayload));
+                }
                 json(reply)
             }
             _ => Err(Error::unsupported()),

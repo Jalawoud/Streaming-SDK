@@ -227,15 +227,26 @@ impl<'a, A: Supervision> Sandbox<'a, A> {
     }
 
     pub fn spawn_piped(self) -> Result<WorkerProcess<A>, Error> {
+        self.launch_piped(false)
+    }
+
+    /// Full machine trust, with the same private pipe ownership as
+    /// `spawn_piped`. Requires independent privileged startup authorization.
+    #[cfg(feature = "native")]
+    pub fn spawn_native_piped(self) -> Result<WorkerProcess<A>, Error> {
+        self.launch_piped(true)
+    }
+
+    fn launch_piped(self, native: bool) -> Result<WorkerProcess<A>, Error> {
         #[cfg(target_os = "linux")]
         {
-            self.spawn(Input::piped(), Output::piped())
+            self.launch(Input::piped(), Output::piped(), native)
         }
         #[cfg(windows)]
         {
             let (requests, input) = std::io::pipe()?;
             let (output, replies) = std::io::pipe()?;
-            let mut process = self.spawn(requests, replies)?;
+            let mut process = self.launch(requests, replies, native)?;
             process.stdin = Some(input);
             process.stdout = Some(output);
             Ok(process)
@@ -547,6 +558,19 @@ mod tests {
             .unwrap();
         let error = Sandbox::supervised(&owner, b"unused", grant)
             .spawn_piped()
+            .err()
+            .unwrap();
+        assert_eq!(
+            error.to_string(),
+            "worker approval does not match the selected execution mode"
+        );
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn private_native_pipes_require_a_native_approval() {
+        let error = Sandbox::new("example", b"unused")
+            .spawn_native_piped()
             .err()
             .unwrap();
         assert_eq!(

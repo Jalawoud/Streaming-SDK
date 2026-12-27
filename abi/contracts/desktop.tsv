@@ -1,0 +1,58 @@
+@open	json	empty	Desktop timeline with optional timeout_ms, repeat_ns, cleanup and watch_stop.
+@share.desktop.slot	empty	empty	Share the synchronous service slot and its original provider registration.
+@share.desktop.service	empty	empty	Share a running service worker, its admission state, provider and authorizer.
+capture.start	json	json	Start a worker with optional resources, scoped init, startup_ms, map callback and sequence_offset.
+capture.sample	json	json	Acquire once on this thread and stage the adjusted frame, optionally with resources and init.
+capture.retire	empty	json	Discard capture receipts and staged frames, then retire the source.
+capture.retire_async	empty	json	Drop capture intake and supervise cleanup asynchronously.
+request	empty	json	Start capture and keep one pending receipt.
+request.wake	empty	json	Request capture with an unpark notification for the owner thread.
+first	empty	json	Wait for the first frame, stage it and return metadata.
+first.accept	empty	json	Use desktop.accept to filter pictures before staging the first compatible frame.
+capture	empty	json	Poll once and stage a frame if available.
+stage	mixed	json	Submit an encoder picture to the timeline and return its metadata.
+stage.try	mixed	json	Try a nonblocking picture handoff and retain its receipt.
+stage.wake	mixed	json	Submit asynchronously and signal the opening thread on completion.
+wait	empty	json	Stage pending output within the endpoint timeout.
+wait.blocking	empty	json	Wait without timeout for pending output.
+wait.wake	empty	json	Park the owner until the pending receipt is ready or the deadline expires.
+try_wait	empty	json	Poll pending output and keep the receipt on BUSY.
+take	empty	mixed	Consume a staged CPU frame and return its metadata line and pixels.
+inspect	empty	bytes	Lend the staged picture during desktop.inspect and return the callback reply.
+discard	empty	json	Release a staged frame without submission.
+encoder.start	json	json	Start a callback or built-in encoder with a negotiated config and optional required candidate. The host-modules feature also accepts FFmpeg backend filters, NVENC, AMF and PyroWave.
+encoder.close	empty	json	Close the current encoder.
+encoder.control	json	json	Apply one encoder control.
+encoder.selected	empty	json	Read the selected backend name.
+qualify	empty	bytes	Qualify the staged picture against the live encoder and return coded units.
+qualify.with	empty	bytes	Use desktop.enqueue to submit, skip or replace each qualification candidate.
+submit	empty	bytes	Consume and encode the staged frame.
+poll	empty	bytes	Collect currently available coded output.
+drain	empty	bytes	After capture retirement, collect delayed coded output.
+audit	empty	json	Read the recent host decision records for encoder startup.
+stopped	empty	json	Check for host rejection of the current admission request.
+cleanup.warn	json	json	Forward a log-safe cleanup reason with bounded delivery time.
+cleanup.enqueue	json	json	Queue a structured SDK warning on a background logger.
+service.init	empty	json	Start a service worker synchronously with a scoped desktop.service.init callback.
+service.slot	bytes	bytes	Synchronously invoke a handler under a dedicated SDK slot lease.
+service.invoke	bytes	bytes	Invoke the service worker without waiting for a slot.
+service.ready	bytes	bytes	Wait for a slot then invoke the service worker.
+service.reserve	bytes	bytes	Wait for a permit then require one explicit authorization before forwarding.
+video.start	empty	json	Start a supervised video provider.
+video.init	empty	json	Start a video provider with a scoped worker-side initialization callback.
+video.encode	mixed	bytes	Borrow a picture during a video provider call and return encoded bytes or idle.
+video.close	empty	json	Retire the standalone video worker.
+session.init	empty	json	Start a session worker synchronously with a scoped desktop.session.init callback.
+session.prepare	json	json	Submit negotiated stream information and return the session plan.
+session.event	json	json	Deliver an SDK session event through the session worker.
+input.init	empty	json	Start an input worker synchronously with a scoped desktop.input.init callback.
+input.start	empty	json	Start an input worker explicitly.
+input.apply	json	json	Send one SDK input event.
+input.feedback	empty	json	Poll available gamepad feedback.
+audio.init	empty	json	Start an audio worker synchronously with a scoped desktop.audio.init callback.
+audio.start	empty	json	Start the audio provider on a background thread with a scoped initialization callback.
+audio.cancel	empty	json	Cancel an outstanding background startup.
+audio.ready	empty	json	Poll startup and claim the live audio provider if ready.
+audio.packet	json	bytes	Request one audio packet with nanosecond timeout. Reply is empty or sequence and Opus bytes.
+audio.retire_async	empty	json	Cancel startup or retire the running audio provider asynchronously.
+layers.close	empty	json	Retire auxiliary session, video, input, audio and service layers.

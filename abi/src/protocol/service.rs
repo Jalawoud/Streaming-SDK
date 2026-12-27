@@ -81,7 +81,8 @@ impl Resource {
             "parameters":request.parameters, "fields":request.fields,
             "device_handle":request.device_handle, "body":request.body,
         });
-        if let Ok(reply) = receive::<std::result::Result<T, Failure>>(&self.peer, method, input)
+        if let Ok(reply) =
+            receive::<std::result::Result<T, Failure>>(&self.peer, method, input, log)
             && reply.decision.check_result(reply.result.is_ok()).is_ok()
         {
             record(log, &reply.decision);

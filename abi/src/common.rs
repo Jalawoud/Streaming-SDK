@@ -47,7 +47,13 @@ pub fn json(value: impl serde::Serialize) -> Result<Vec<u8>> {
 pub fn parse<'a, T: serde::Deserialize<'a>>(input: &'a [u8]) -> Result<T> {
     Ok(serde_json::from_slice(input)?)
 }
+#[cfg(test)]
+pub(crate) use crate::shared::with_shared;
+pub(crate) use crate::shared::{Shared, shared, shared_many};
 pub trait Endpoint {
+    fn share(&self, _name: &str) -> Result<Shared> {
+        Err(Error::unsupported())
+    }
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>>;
 }
 type Invoke = dyn Fn(&str, &[u8]) -> Result<Vec<u8>> + Send + Sync;
@@ -58,6 +64,54 @@ impl Peer {
         Self(Arc::new(f))
     }
     pub fn invoke(&self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
-        (self.0)(method, input)
+        self.invoke_borrowed(method, input, &[])
+    }
+}
+
+pub(crate) use crate::resources::*;
+
+impl Peer {
+    pub fn prefixed(&self, prefix: &str) -> Self {
+        let inner = self.0.clone();
+        let prefix = prefix.to_owned();
+        Self::new(move |method, input| inner(&format!("{prefix}{method}"), input))
+    }
+
+    pub fn invoke_borrowed(
+        &self,
+        method: &str,
+        input: &[u8],
+        views: &[View<'_>],
+    ) -> Result<Vec<u8>> {
+        scoped(views, None, || (self.0)(method, input))
+    }
+
+    pub fn invoke_scoped(
+        &self,
+        method: &str,
+        input: &[u8],
+        mut service: impl FnMut(&str, &[u8]) -> Result<Vec<u8>>,
+    ) -> Result<Vec<u8>> {
+        scoped(&[], Some(&mut service), || (self.0)(method, input))
+    }
+
+    #[cfg(all(feature = "host-managers", any(target_os = "linux", windows)))]
+    pub fn invoke_bound(
+        &self,
+        method: &str,
+        input: &[u8],
+        service: impl FnMut(&str, &[u8]) -> Result<Vec<u8>>,
+    ) -> Result<Vec<u8>> {
+        bound(service, || (self.0)(method, input))
+    }
+
+    pub fn invoke_with(
+        &self,
+        method: &str,
+        input: &[u8],
+        views: &[View<'_>],
+        mut service: impl FnMut(&str, &[u8]) -> Result<Vec<u8>>,
+    ) -> Result<Vec<u8>> {
+        scoped(views, Some(&mut service), || (self.0)(method, input))
     }
 }

@@ -55,19 +55,23 @@ impl PluginNetworkGrants {
     pub fn allow_tcp_lan(
         &mut self,
         bind: SocketAddr,
-        netmask: fn(Ipv4Addr) -> Option<Ipv4Addr>,
+        netmask: impl Fn(Ipv4Addr) -> Option<Ipv4Addr> + Send + Sync + 'static,
         clients: Option<&[IpAddr]>,
     ) {
         self.tcp_listeners.entry(bind).or_default().lan = Some(lan::Lan {
-            netmask,
+            netmask: Arc::new(netmask),
             scope: lan::Scope::new(clients),
         });
     }
 
     /// Independently opt a specific RTSP listener into local subnet admission.
-    pub fn allow_rtsp_lan(&mut self, bind: SocketAddr, netmask: fn(Ipv4Addr) -> Option<Ipv4Addr>) {
+    pub fn allow_rtsp_lan(
+        &mut self,
+        bind: SocketAddr,
+        netmask: impl Fn(Ipv4Addr) -> Option<Ipv4Addr> + Send + Sync + 'static,
+    ) {
         self.rtsp.entry(bind).or_default().lan = Some(lan::Lan {
-            netmask,
+            netmask: Arc::new(netmask),
             scope: lan::Scope::Any,
         });
     }
@@ -173,7 +177,9 @@ impl Network for PluginNetwork {
         peer: SocketAddr,
         purpose: &Purpose,
     ) -> NetworkResult<Box<dyn UdpConnection>> {
-        self.connect_udp_with(peer, purpose, || Ok(Box::new(ConnectedUdp::open(peer)?)))
+        self.connect_udp_with(peer, purpose, || {
+            Ok(Box::new(ConnectedUdp::open(peer, false)?))
+        })
     }
 
     fn serve_rtsp(
@@ -185,7 +191,70 @@ impl Network for PluginNetwork {
     }
 }
 
+// A single worker channel multiplexes all senders. An idle receive must
+// return WouldBlock without holding up another sender on that channel.
+// Each socket belongs to one serialized worker loop. Restore blocking mode
+// for writes, which still use the host's ordinary write timeout.
+struct WorkerTransport<'a>(&'a PluginNetwork);
+struct WorkerStream(TcpStream);
+
+impl io::Read for WorkerStream {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.0.set_nonblocking(true)?;
+        let result = self.0.read(buffer);
+        self.0.set_nonblocking(false)?;
+        result
+    }
+}
+
+impl io::Write for WorkerStream {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        self.0.write(buffer)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl Network for WorkerTransport<'_> {
+    fn connect_tcp(
+        &self,
+        peer: SocketAddr,
+        purpose: &Purpose,
+    ) -> NetworkResult<Box<dyn TcpConnection>> {
+        self.0.connect_tcp_with(peer, purpose, || {
+            let stream = TcpStream::connect_timeout(&peer, IO_TIMEOUT)?;
+            stream.set_write_timeout(Some(IO_TIMEOUT))?;
+            Ok(Box::new(WorkerStream(stream)))
+        })
+    }
+
+    fn connect_udp(
+        &self,
+        peer: SocketAddr,
+        purpose: &Purpose,
+    ) -> NetworkResult<Box<dyn UdpConnection>> {
+        self.0.connect_udp_with(peer, purpose, || {
+            Ok(Box::new(ConnectedUdp::open(peer, true)?))
+        })
+    }
+
+    fn serve_rtsp(
+        &self,
+        bind: SocketAddr,
+        purpose: &Purpose,
+    ) -> NetworkResult<Box<dyn RtspServer>> {
+        self.0.serve_rtsp(bind, purpose)
+    }
+}
+
 impl PluginNetwork {
+    /// Use these same grants and audit authority with a worker streaming
+    /// channel. Reads poll once, leaving retry policy to StreamingSender.
+    pub fn worker_transport(&self) -> impl Network + '_ {
+        WorkerTransport(self)
+    }
+
     /// The trusted integration may supply an authenticated envelope and verify
     /// application-level admission. Cooperative plugins use the SDK trait.
     pub fn serve_governed_rtsp(
@@ -241,12 +310,13 @@ impl PluginNetwork {
 }
 
 struct ConnectedUdp {
+    poll_reads: bool,
     socket: UdpSocket,
     local: SocketAddr,
 }
 
 impl ConnectedUdp {
-    fn open(peer: SocketAddr) -> io::Result<Self> {
+    fn open(peer: SocketAddr, poll_reads: bool) -> io::Result<Self> {
         let local = match peer {
             SocketAddr::V4(_) => SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)),
             SocketAddr::V6(_) => SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0)),
@@ -256,7 +326,11 @@ impl ConnectedUdp {
         socket.set_read_timeout(Some(IO_TIMEOUT))?;
         socket.set_write_timeout(Some(IO_TIMEOUT))?;
         let local = socket.local_addr()?;
-        Ok(Self { socket, local })
+        Ok(Self {
+            socket,
+            local,
+            poll_reads,
+        })
     }
 }
 
@@ -270,7 +344,13 @@ impl UdpConnection for ConnectedUdp {
     }
 
     fn recv(&self, buffer: &mut [u8]) -> io::Result<usize> {
-        self.socket.recv(buffer)
+        if !self.poll_reads {
+            return self.socket.recv(buffer);
+        }
+        self.socket.set_nonblocking(true)?;
+        let result = self.socket.recv(buffer);
+        self.socket.set_nonblocking(false)?;
+        result
     }
 }
 

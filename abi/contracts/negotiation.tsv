@@ -1,0 +1,29 @@
+@open	json	empty	Choose manager profile or trusted declaration with optional settings. An empty object selects the default protocol.
+bind	json	json	Validate this launch Invocation including any paired prepare and release calls. Success returns null.
+invocation	empty	json	Last successfully validated Invocation document or an empty object before binding.
+check_prepare	empty	json	Whether a session hook must review the bound preparation reply.
+mode_rate	json	json	Positive integer FPS to a compatible requested refresh rate string.
+list_query	json	json	Verified peer XML to app list extension query string.
+start_query	json	json	[peer XML, resume] to launch or resume extension fields before app and run guards.
+cancel_query	json	json	[peer XML, app number] to conditional quit query or null when no guard is configured.
+announce	empty	json	Validated video announcement [field, value] pairs.
+server_fields	json	json	Verified peer XML to declared public server metadata or null.
+details	json	json	App row XML to declared app metadata and artwork revision or null.
+public_values	json	json	[peer XML, key] to declared public values or null.
+run_selection	json	json	[peer XML, host ID, app number] to an opaque selection stamp or null.
+verify_selection	json	json	Check [resume, from library] against the bound invocation. Success returns null.
+select_run	json	json	Verify and bind the current run from [peer XML, host ID, app number]. Success returns null.
+app_identity	json	json	App row XML to the declared identity token or null.
+select_app	json	json	Select the identity extracted from app row XML. Success returns null.
+check_current_run	json	json	Check peer XML against the selected or issued run. Success returns null.
+checked_start	json	json	[peer XML, resume] to the guarded launch query.
+completed	json	json	[reply XML, resume] to verified start metadata or null.
+routes	empty	json	Declared [operation, scope] pairs.
+request	json	json	[scope, call] to validated relative request metadata, headers and body bytes.
+prepare	empty	json	Resolve the bound preparation request in its declared scope or return null.
+release	empty	json	Resolve the bound release request in its declared scope or return null.
+transport	empty	json	Plan flags, H.264 limit, polling interval in microseconds and worker and transport requirements.
+share	json	json	Hook ID string to owner mask, review flag and plan summary.
+negotiate	json	json	Match sdp with optional reserved IDs, pyro flag, server_xml and hook. Return flags, fields and messages.
+message.accepts	json	json	Check [negotiated key, byte length] against the latest negotiated message.
+message.belongs	json	json	Check [negotiated key, owners mask] against the latest negotiated message.

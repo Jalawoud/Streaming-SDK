@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import atexit
 import ctypes as c
 import json
 import os
+import sys
 import threading
+import time
+import weakref
+from contextlib import ExitStack, contextmanager
 from enum import IntEnum
-from typing import Callable
+from typing import Callable, Iterable
 
 
 class Status(IntEnum):
@@ -17,6 +22,15 @@ class Status(IntEnum):
     UNSUPPORTED = 3
     BUSY = 4
     PANIC = 5
+
+
+class Present(IntEnum):
+    ACCEPTED = 1
+    SKIPPED = 0
+    FAILED = -1
+    INVALID = -2
+    USED = -3
+    PANIC = -4
 
 
 class SDKError(RuntimeError):
@@ -60,41 +74,84 @@ class _Peer(c.Structure):
     ]
 
 
+class _Resource(c.Structure):
+    _fields_ = [
+        ("version", c.c_uint32),
+        ("size", c.c_uint32),
+        ("kind", _Bytes),
+        ("address", c.c_void_p),
+        ("len", c.c_size_t),
+        ("context", c.c_void_p),
+        ("retain", _Ref),
+        ("release", _Ref),
+    ]
+
+
+_Next = c.CFUNCTYPE(c.c_int32, c.c_void_p)
+_Hook = c.CFUNCTYPE(c.c_int32, c.c_void_p, _Next, c.c_void_p)
+
+
 class _Registration:
-    def __init__(self, callback: Peer):
-        self.callback = callback
-        self.refs = 1  # The caller holds one reference until open returns.
+    def __init__(self, owner, gated_peer):
+        self.owner = owner
+        self.gated_peer = gated_peer
+        self.refs = 1  # The caller holds one reference until open or bind returns.
 
 
 # Native registrations can outlive the Python endpoint and run on worker threads.
 # Pin the callbacks for exactly as long as C owns references. Never hold this
 # lock when invoking or dropping user code.
-_peers: dict[int, _Registration] = {}
-_lock = threading.Lock()
+_registrations: dict[int, _Registration] = {}
+_lock = threading.Condition()
+_stopping = False
+_main_handles = {}
+_services = weakref.WeakSet()
+_runtimes = {}
 
 
 @_Ref
 def _retain(key):
     with _lock:
-        _peers[key].refs += 1
+        _registrations[key].refs += 1
 
 
 def _release(key):
     with _lock:
-        registration = _peers[key]
+        registration = _registrations[key]
         registration.refs -= 1
-        if registration.refs == 0:
-            del _peers[key]
+        if registration.refs:
+            return
+    # An owner destructor may run Python, release the GIL or close another
+    # endpoint. Include this work in the shutdown drain without holding a lock.
+    registration.owner = None
+    with _lock:
+        del _registrations[key]
+        if _stopping:
+            _lock.notify_all()
 
 
 _release_cb = _Ref(_release)
+
+
+@contextmanager
+def _register(owner, *, gated_peer=False):
+    registration = _Registration(owner, gated_peer)
+    key = id(registration)
+    with _lock:
+        if _stopping:
+            raise RuntimeError("SDK is shutting down")
+        _registrations[key] = registration
+    try:
+        yield key
+    finally:
+        _release(key)
 
 
 @_Invoke
 def _invoke(key, method, payload, write, writer):
     try:
         with _lock:
-            callback = _peers[key].callback
+            callback = _registrations[key].owner
         data = _Bytes.wrap(callback(method.copy().decode(), payload.copy()))
         code = Status.OK
     except BaseException as error:
@@ -139,6 +196,100 @@ def _encode(value) -> bytes:
     return json.dumps(value, allow_nan=False, separators=(",", ":")).encode()
 
 
+def _extension(lib, name):
+    function = getattr(lib, name, None)
+    if function is None:
+        raise SDKError(Status.UNSUPPORTED, f"library does not provide {name}")
+    return function
+
+
+def _configure_extensions(lib):
+    pointer = c.c_void_p
+    handles = c.POINTER(pointer)
+    signatures = {
+        "streaming_bind_v1": [pointer, _Bytes, c.POINTER(_Resource), _Write, pointer],
+        "streaming_view_v1": [_Bytes, _Bytes, c.POINTER(_Bytes)],
+        "streaming_service_v1": [_Bytes, _Bytes, _Write, pointer],
+        "streaming_share_v1": [pointer, _Bytes, handles, _Write, pointer],
+        "streaming_open_shared_v1": [
+            _Bytes, _Bytes, c.POINTER(_Peer), handles, c.c_size_t, handles, _Write, pointer
+        ],
+        "streaming_release_shared_v1": [pointer],
+        "streaming_present_v1": [_Hook, pointer, _Next, pointer],
+    }
+    for name, args in signatures.items():
+        function = getattr(lib, name, None)
+        if function is not None:
+            function.argtypes = args
+            function.restype = None if name == "streaming_release_shared_v1" else c.c_int32
+
+
+class Shared:
+    """An opaque service exported by an endpoint. May be used across threads."""
+
+    def __init__(self, source: Endpoint, name: str, *, _private=False):
+        if _stopping:
+            raise RuntimeError("SDK is shutting down")
+        self._lib = source._lib
+        self._release = _extension(self._lib, "streaming_release_shared_v1")
+        share = _extension(self._lib, "streaming_share_v1")
+        self._lock = threading.Lock()
+        self._handle = c.c_void_p()
+        self._users = 0
+        self._closed = True
+        label = _Bytes.wrap(name.encode())
+        source._check()
+        _run(share, source._handle, label, c.byref(self._handle), reply_required=False)
+        if not self._handle:
+            raise RuntimeError("SDK returned a null shared capability")
+        self._closed = False
+        if not _private:
+            _services.add(self)
+
+    def __reduce__(self):
+        raise TypeError("capabilities cannot be copied or serialized")
+
+    @contextmanager
+    def _use(self, lib):
+        # Do not hold a lock across native open. A peer may itself close or
+        # reuse the service. Defer release until the last open returns.
+        if lib._handle != self._lib._handle:
+            raise ValueError("capability belongs to a different SDK library")
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("capability is closed")
+            self._users += 1
+        try:
+            yield self._handle
+        finally:
+            with self._lock:
+                self._users -= 1
+                release = self._closed and not self._users
+            if release:
+                self._release(self._handle)
+
+    def close(self):
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            release = not self._users
+        if release:
+            self._release(self._handle)
+
+    def __del__(self):
+        if not getattr(self, "_closed", True):
+            self.close()
+
+    def __enter__(self):
+        if self._closed:
+            raise RuntimeError("capability is closed")
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+
 class SDK:
     """Bind to an explicitly selected shared library."""
 
@@ -156,43 +307,140 @@ class SDK:
         lib.streaming_call_v1.restype = c.c_int32
         lib.streaming_close_v1.argtypes = [c.c_void_p]
         lib.streaming_close_v1.restype = c.c_int32
+        _configure_extensions(lib)
+        self._runtime = _runtime_for(self)
 
-    def open(self, domain: str, config: bytes | dict = b"", peer: Peer | None = None) -> Endpoint:
+    def open(
+        self, domain: str, config: bytes | dict = b"", peer: Peer | None = None,
+        *, services: Iterable[Shared] = (),
+    ) -> Endpoint:
         """Open a domain on this thread. Use the resulting endpoint in a with block."""
-        return Endpoint(self, domain, config, peer)
+        return Endpoint(self, domain, config, peer, services=services)
 
     def domains(self) -> list[str]:
         """Return the domains compiled into this SDK build."""
         with self.open("bridge") as endpoint:
             return json.loads(endpoint.call("domains"))
 
+    def _view(self, name: str, kind: str) -> _Bytes:
+        view = _Bytes()
+        code = _extension(self._lib, "streaming_view_v1")(
+            _Bytes.wrap(name.encode()), _Bytes.wrap(kind.encode()), c.byref(view)
+        )
+        if code:
+            raise SDKError(code, "borrowed view unavailable")
+        return view
+
+    def view_bytes(self, name: str) -> bytes:
+        """Copy a bytes view granted to the current synchronous peer callback."""
+        return self._view(name, "bytes").copy()
+
+    def with_native_view_trusted(
+        self, name: str, kind: str, consume: Callable[[c.c_void_p, int], None],
+    ) -> None:
+        """Trusted native code only. Finish all access before consume returns."""
+        view = self._view(name, kind)
+        address = c.c_void_p(view.data)
+        try:
+            consume(address, view.len)
+        finally:
+            address.value = None
+
+    def service(self, method: str, payload: bytes = b"") -> bytes:
+        """Invoke a service granted only to the current peer callback."""
+        return _run(
+            _extension(self._lib, "streaming_service_v1"),
+            _Bytes.wrap(method.encode()), _Bytes.wrap(payload),
+        )
+
+    def present(
+        self, hook: Callable[[Callable[[], int]], int], downstream: Callable[[], int],
+    ) -> int:
+        """Present synchronously. Reraise callback exceptions after C returns."""
+        errors = []
+        owner = threading.current_thread()
+
+        def guarded(callback, *args):
+            try:
+                result = callback(*args)
+                if not isinstance(result, int) or not -(2**31) <= result < 2**31:
+                    return Present.INVALID
+                return int(result)
+            except BaseException as error:
+                errors.append(error)
+                return Present.FAILED
+
+        @_Next
+        def submit(_):
+            return guarded(downstream)
+
+        @_Hook
+        def intercept(_, advance, token):
+            def proceed():
+                if threading.current_thread() is not owner or advance is None:
+                    return Present.INVALID
+                return advance(token)
+
+            try:
+                return guarded(hook, proceed)
+            finally:
+                # Expire even if the hook saved proceed or raised an exception.
+                advance = token = None
+
+        result = _extension(self._lib, "streaming_present_v1")(intercept, None, submit, None)
+        if errors:
+            raise errors[0]
+        return result
+
 
 class Endpoint:
-    def __init__(self, sdk: SDK, domain: str, config: bytes | dict, peer: Peer | None):
+    def __init__(
+        self, sdk: SDK | _Runtime, domain: str, config: bytes | dict, peer: Peer | None,
+        *, services: Iterable[Shared] = (),
+    ):
+        control = isinstance(sdk, _Runtime)
+        if _stopping and not control:
+            raise RuntimeError("SDK is shutting down")
+        runtime = None if control else sdk._runtime
         self._lib = sdk._lib
         self._owner = threading.current_thread()
         self._handle = c.c_void_p()
         name = _Bytes.wrap(domain.encode())
         options = _Bytes.wrap(_encode(config) if isinstance(config, dict) else config)
-        table = None
-        if peer is not None:
-            if not callable(peer):
-                raise TypeError("peer must be callable")
-            registration = _Registration(peer)
-            key = id(registration)
-            table = _Peer(1, c.sizeof(_Peer), key, _invoke, _retain, _release_cb)
-            with _lock:
-                _peers[key] = registration
-        try:
-            _run(
-                self._lib.streaming_open_v1, name, options, table,
-                c.byref(self._handle), reply_required=False,
-            )
-        finally:
-            if table is not None:
-                _release(key)
+        with ExitStack() as stack:
+            table = None
+            if peer is not None:
+                if not callable(peer):
+                    raise TypeError("peer must be callable")
+                key = stack.enter_context(_register(peer, gated_peer=runtime is not None))
+                table = _Peer(1, c.sizeof(_Peer), key, _invoke, _retain, _release_cb)
+            handles = []
+            for service in services:
+                if not isinstance(service, Shared):
+                    raise TypeError("expected a shared capability")
+                if len(handles) == 65:
+                    raise ValueError("at most 65 handles including runtime tokens")
+                handles.append(stack.enter_context(service._use(self._lib)))
+            if runtime is not None:
+                # Apply the gate to every open. A peer-free endpoint can
+                # acquire resources with lifetime callbacks at a later time.
+                handles.append(stack.enter_context(runtime.grant._use(self._lib)))
+            if handles:
+                array = (c.c_void_p * len(handles))(*handles)
+                _run(
+                    _extension(self._lib, "streaming_open_shared_v1"),
+                    name, options, table, array, len(handles), c.byref(self._handle),
+                    reply_required=False,
+                )
+            else:
+                _run(
+                    self._lib.streaming_open_v1, name, options, table,
+                    c.byref(self._handle), reply_required=False,
+                )
         if not self._handle:
             raise RuntimeError("SDK returned a null endpoint")
+        if not control and self._owner is threading.main_thread():
+            _main_handles[id(self._handle)] = self._lib, self._handle
 
     def __reduce__(self):
         raise TypeError("endpoints cannot be copied or serialized")
@@ -202,6 +450,41 @@ class Endpoint:
             raise RuntimeError("use the endpoint on its opening thread")
         if not self._handle:
             raise RuntimeError("endpoint is closed")
+
+    def share(self, name: str) -> Shared:
+        """Export a trusted capability without transferring the endpoint."""
+        return Shared(self, name)
+
+    def _bind(self, name: str, resource: _Resource | None):
+        bind = _extension(self._lib, "streaming_bind_v1")
+        slot = _Bytes.wrap(name.encode())
+        self._check()
+        _run(bind, self._handle, slot, resource, reply_required=False)
+
+    def bind_bytes(self, name: str, data: bytes):
+        """Bind immutable bytes. The SDK retains the data until its final use."""
+        span = _Bytes.wrap(data)
+        self.bind_native_trusted(name, "bytes", c.c_void_p(span.data), span.len, owner=span)
+
+    def bind_native_trusted(
+        self, name: str, kind: str, address: c.c_void_p, length: int, *, owner: object,
+    ):
+        """Trusted native code only. The owner must keep the entire resource valid."""
+        if not isinstance(address, c.c_void_p) or not address.value:
+            raise TypeError("expected a live non-null ctypes.c_void_p")
+        if not isinstance(length, int) or not 0 <= length <= sys.maxsize:
+            raise ValueError("invalid resource length")
+        if owner is None:
+            raise TypeError("native resource requires an owner")
+        with _register((owner, address)) as key:
+            resource = _Resource(
+                1, c.sizeof(_Resource), _Bytes.wrap(kind.encode()), address,
+                length, key, _retain, _release_cb,
+            )
+            self._bind(name, resource)
+
+    def unbind(self, name: str):
+        self._bind(name, None)
 
     def call(self, method: str, payload: bytes = b"") -> bytes:
         name = _Bytes.wrap(method.encode())
@@ -216,9 +499,7 @@ class Endpoint:
     def close(self):
         if self._handle:
             self._check()
-            code = self._lib.streaming_close_v1(self._handle)
-            if code in (Status.OK, Status.PANIC):
-                self._handle = None
+            code = _close_handle(self._lib, self._handle)
             if code:
                 raise SDKError(code, "could not close endpoint")
 
@@ -228,3 +509,89 @@ class Endpoint:
 
     def __exit__(self, *_):
         self.close()
+
+
+def _close_handle(lib, handle):
+    code = lib.streaming_close_v1(handle)
+    if code in (Status.OK, Status.PANIC):
+        _main_handles.pop(id(handle), None)
+        handle.value = None
+    return code
+
+
+class _Runtime:
+    """One native callback gate per loaded library in this interpreter."""
+
+    def __init__(self, sdk):
+        self._lib = sdk._lib
+        # The control path must never be subject to its own callback gate.
+        # Both capabilities outlive this thread-affine bootstrap endpoint.
+        with Endpoint(self, "bridge", b"", None) as root:
+            self.grant = Shared(root, "runtime", _private=True)
+            self.control = Shared(root, "runtime_control", _private=True)
+
+    def retire(self):
+        with Endpoint(self, "bridge", b"", None, services=[self.control]) as bridge:
+            # ctypes releases the GIL during this call so in-flight Python
+            # callbacks can complete. Later calls stop on the native side.
+            while True:
+                try:
+                    bridge.call("runtime.retire")
+                    break
+                except SDKError as error:
+                    if error.code != Status.BUSY:
+                        raise
+                    # The native resource pin outlives the return through
+                    # ctypes, just after the Python owner drain wakes up.
+                    time.sleep(0.001)
+        self.grant.close()
+        self.control.close()
+
+
+def _runtime_for(sdk):
+    key = sdk._lib._handle
+    with _lock:
+        if _stopping:
+            raise RuntimeError("SDK is shutting down")
+        if key in _runtimes:
+            return _runtimes[key]
+    try:
+        runtime = _Runtime(sdk)
+    except SDKError as error:
+        if error.code != Status.UNSUPPORTED:
+            raise
+        # Older v1 libraries have no gate. Their releases must be drained.
+        runtime = None
+    with _lock:
+        if _stopping:
+            raise RuntimeError("SDK is shutting down")
+        return _runtimes.setdefault(key, runtime)
+
+
+@atexit.register
+def _shutdown():
+    global _stopping
+    with _lock:
+        if _stopping:
+            return
+        _stopping = True
+    # Close main-thread handles and cross-thread capabilities before waiting
+    # for outstanding workers. Worker-owned handles must close on their thread.
+    if threading.current_thread() is threading.main_thread():
+        for lib, handle in reversed(tuple(_main_handles.values())):
+            if handle:
+                _close_handle(lib, handle)
+    for service in list(_services):
+        service.close()
+    with _lock:
+        # Native resource memory may still be in use. Never unpin it merely
+        # because a timeout elapsed. Older libraries also need a full drain.
+        _lock.wait_for(lambda: all(r.gated_peer for r in _registrations.values()))
+    for runtime in _runtimes.values():
+        if runtime is not None:
+            runtime.retire()
+    # Native retirement performs the outstanding peer releases. An open
+    # already in progress can still own its temporary Python reference.
+    with _lock:
+        _lock.wait_for(lambda: not _registrations)
+    _runtimes.clear()

@@ -1,0 +1,88 @@
+host-plugins	streaming_host_plugins::operation::Builder::decorate	callback	managers.operation.register	SDK decorate_for registers before and after callbacks or an around callback against a frozen snapshot. Use a null session for the session-independent variant.
+host-plugins	streaming_host_plugins::operation::Builder::decorate_for	callback	managers.operation.register	SDK decorate_for registers before and after callbacks or an around callback against a frozen snapshot. Use a null session for the session-independent variant.
+host-plugins	streaming_host_plugins::operation::Builder::delivered_when	callback	managers.operation.register_video	Capture and video set Option::is_some as the delivery predicate. The status byte lets the provider distinguish idle from an empty delivered packet.
+host-plugins	streaming_host_plugins::operation::Builder::register	direct	managers.operation.register	Publish settings and selector with builder.register. The operations capability retains registered definitions for independent opens.
+host-plugins	streaming_host_plugins::operation::Builder::replace	callback	managers.operation.register	SDK replace_for opens only the selected replacement. Pass null for the session-independent form.
+host-plugins	streaming_host_plugins::operation::Builder::replace_for	callback	managers.operation.register	SDK replace_for opens only the selected replacement. Pass null for the session-independent form.
+host-plugins	streaming_host_plugins::operation::Failure::into_cause	adapter	managers.operation.last	Extract the original peer error code from the cause of a failed operation. Provider text remains private.
+host-plugins	streaming_host_plugins::operation::Operation::bind	callback	managers.operation.open	Linked byte owner is installed with bind_for. A null session carries no caller data.
+host-plugins	streaming_host_plugins::operation::Operation::bind_for	callback	managers.operation.open	Linked byte owner is installed with bind_for. A null session carries no caller data.
+host-plugins	streaming_host_plugins::operation::Operation::open	callback	managers.operation.open	owner_factory selects open_for with a checked owner decision, scoped cancellation and deferred release. Pass null for no session.
+host-plugins	streaming_host_plugins::operation::Operation::open_capture	callback	managers.operation.open	For registered capture operations call open_capture_for. The selected terminal receives session data or null and runs SDK cleanup on close.
+host-plugins	streaming_host_plugins::operation::Operation::open_capture_for	callback	managers.operation.open	For registered capture operations call open_capture_for. The selected terminal receives session data or null and runs SDK cleanup on close.
+host-plugins	streaming_host_plugins::operation::Operation::open_for	callback	managers.operation.open	owner_factory selects open_for with a checked owner decision, scoped cancellation and deferred release. Pass null for no session.
+host-plugins	streaming_host_plugins::operation::Operation::open_video	callback	managers.operation.open	For registered video operations call open_video_for. The selected terminal receives session data or null and runs SDK cleanup on close.
+host-plugins	streaming_host_plugins::operation::Operation::open_video_for	callback	managers.operation.open	For registered video operations call open_video_for. The selected terminal receives session data or null and runs SDK cleanup on close.
+host-plugins	streaming_host_plugins::operation::Operation::select	direct	managers.operation.select	Save the selected provider with optimistic revision checking on the SDK operation.
+host-plugins	streaming_host_plugins::operation::dispatch::Active::call	direct	managers.operation.call	Run the registered byte operation exactly once and retain the decision for operation.last.
+host-plugins	streaming_host_plugins::operation::dispatch::Active::call_reported	adapter	managers.operation.call	Active::call forwards the decision on idle, delivery and failure and retains provider ID and violation on error.
+host-plugins	streaming_host_plugins::operation::dispatch::Active::close	lifecycle	managers.operation.close	Close decorators outside in, then release the provider. Active drop closes typed streams.
+host-plugins	streaming_host_plugins::operation::dispatch::Active::decorators	direct	managers.operation.status	Read the live SDK decorator IDs and revisions.
+host-plugins	streaming_host_plugins::operation::dispatch::Active::is_closed	direct	managers.operation.status	Read the live SDK retired flag.
+host-plugins	streaming_host_plugins::operation::dispatch::Active::selected	direct	managers.operation.status	Read the live SDK provider and revision.
+host-plugins	streaming_host_plugins::operation::dispatch::Active::skipped	direct	managers.operation.status	Read skipped decorator IDs, full decisions and optional violations from skipped_details.
+host-plugins	streaming_host_plugins::operation::dispatch::Next::call	callback	managers.operation.call	Around decorators may call the scoped operation.next once, return a new item or recover with an explained decision.
+host-plugins	streaming_host_plugins::operation::providers::capture	callback	managers.operation.register_capture	Use the SDK capture adapter for the peer-backed replacement, with release owned by the provider scope.
+host-plugins	streaming_host_plugins::operation::providers::video	callback	managers.operation.register_video	Use the SDK video adapter for the peer-backed replacement, with release owned by the provider scope.
+host-plugins	streaming_host_plugins::queue::Inventory::add	adapter	managers.@open	Add each verified bundle configuration.
+host-plugins	streaming_host_plugins::queue::Inventory::add_encoder	adapter	managers.@open	Linux encoders paths use the signed encoder discoverer.
+host-plugins	streaming_host_plugins::queue::Inventory::add_observers	adapter	managers.@open	Linux observers paths use the capture observer discoverer.
+host-plugins	streaming_host_plugins::queue::Inventory::add_session	adapter	managers.@open	Linux and Windows sessions paths use session package discovery.
+host-plugins	streaming_host_plugins::queue::Inventory::distribution	adapter	managers.@open	Read distribution config or an unmanaged installed version.
+host-plugins	streaming_host_plugins::queue::Inventory::from_config	adapter	managers.@open	Read the host-selected inventory file.
+host-plugins	streaming_host_plugins::queue::Inventory::new	adapter	managers.@open	Start an empty inventory with {}.
+host-plugins	streaming_host_plugins::queue::PackageUpdates::new	adapter	managers.@open	Manager.updates constructs the queue with the manager records and permissions.
+host-plugins	streaming_host_plugins::queue::PackageUpdates::notices	direct	managers.updates.notices	Read availability, failure and restart flags.
+host-plugins	streaming_host_plugins::queue::PackageUpdates::request	direct	managers.updates.request	Submit a manual package action and optional ID.
+host-plugins	streaming_host_plugins::queue::PackageUpdates::save	direct	managers.updates.set_mode	Save policy and revision through SDK validation.
+host-plugins	streaming_host_plugins::queue::PackageUpdates::status	direct	managers.updates.status	Snapshot queue mode, packages and progress.
+host-plugins	streaming_host_plugins::queue::PackageUpdates::tick	direct	managers.updates.tick	Schedule updates against the current clock.
+host-plugins	streaming_host_plugins::queue::PackageUpdates::tick_at	direct	managers.updates.tick_at	Schedule at a supplied Unix second.
+host-plugins	streaming_host_plugins::queue::PackageUpdates::with_https	callback	managers.@open	Opt-in HTTPS transports through updates.https. The SDK verifies releases and applies policy.
+host-plugins	streaming_host_plugins::queue::PackageUpdates::with_permissions	adapter	managers.@open	Both queue constructors bind manager database permissions before use.
+host-plugins	streaming_host_plugins::settings::Manager::catalog	direct	managers.catalog	List builtin and verified settings.
+host-plugins	streaming_host_plugins::settings::Manager::database	direct	managers.@share.database	Export a clone of the manager database as a typed shared capability without exposing Rust pointers.
+host-plugins	streaming_host_plugins::settings::Manager::entry	direct	managers.entry	Read one settings page.
+host-plugins	streaming_host_plugins::settings::Manager::new	lifecycle	managers.@open	Open the private host database and initialize the settings manager, or initialize a client with app identity and prepared paths.
+host-plugins	streaming_host_plugins::settings::Manager::open	lifecycle	managers.@open	Open the private host database and initialize the settings manager, or initialize a client with app identity and prepared paths.
+host-plugins	streaming_host_plugins::settings::Manager::operation	adapter	managers.operation.register	The SDK operation_for builder accepts per-session JSON. Use null where no session is required.
+host-plugins	streaming_host_plugins::settings::Manager::operation_for	adapter	managers.operation.register	The SDK operation_for builder accepts per-session JSON. Use null where no session is required.
+host-plugins	streaming_host_plugins::settings::Manager::register_builtin	adapter	managers.register_builtin	Pass optional peer_edits to SDK builtin registration, defaulting to the ordinary declaration.
+host-plugins	streaming_host_plugins::settings::Manager::register_builtin_with_peer_edits	adapter	managers.register_builtin	Pass optional peer_edits to SDK builtin registration, defaulting to the ordinary declaration.
+host-plugins	streaming_host_plugins::settings::Manager::register_verified	adapter	managers.register_verified	Verify executable and signature against the pinned key, register schema and optional peer edits, then read its snapshot.
+host-plugins	streaming_host_plugins::settings::Manager::register_verified_with_peer_edits	adapter	managers.register_verified	Verify executable and signature against the pinned key, register schema and optional peer edits, then read its snapshot.
+host-plugins	streaming_host_plugins::settings::Manager::save	direct	managers.save	Save sparse values with a revision.
+host-plugins	streaming_host_plugins::settings::Manager::set_enabled	direct	managers.set_enabled	Save enabled with revision on the host manager.
+host-plugins	streaming_host_plugins::settings::Manager::snapshot	direct	managers.snapshot	Resolve the plugin values under the current schema.
+host-plugins	streaming_host_plugins::settings::Manager::stage	adapter	extensions.@open	The extensions endpoint creates a byte stage with manager.stage() for its stage.register and stage.open routes.
+host-plugins	streaming_host_plugins::settings::Manager::updates	adapter	managers.@open	Manager.updates constructs the queue with the manager records and permissions.
+host-plugins	streaming_host_plugins::settings::Manager::updates_with_https	callback	managers.@open	Opt-in HTTPS transports through updates.https. The SDK verifies releases and applies policy.
+plugins	streaming_plugins::Manager::choose	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, choose. Return the complete protocol envelope.
+plugins	streaming_plugins::Manager::id	direct	managers.identity	Report the resolved application identity, semantic version and prepared paths.
+plugins	streaming_plugins::Manager::install	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, install. Return the complete protocol envelope.
+plugins	streaming_plugins::Manager::managed	adapter	managers.managed	Resolve the admitted managed selection and expose active revisions, effective luma tables and face destinations.
+plugins	streaming_plugins::Manager::new	lifecycle	managers.@open	Open the private host database and initialize the settings manager, or initialize a client with app identity and prepared paths.
+plugins	streaming_plugins::Manager::paths	direct	managers.identity	Report the resolved application identity, semantic version and prepared paths.
+plugins	streaming_plugins::Manager::preferences	adapter	native.arrange	The native manager arranges the requested contract using Manager::preferences().
+plugins	streaming_plugins::Manager::preview_repository	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, preview. Return the complete protocol envelope.
+plugins	streaming_plugins::Manager::refresh_repository	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, refresh. Return the complete protocol envelope.
+plugins	streaming_plugins::Manager::remove_repository	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, remove-repo. Return the complete protocol envelope.
+plugins	streaming_plugins::Manager::request	direct	managers.request	Execute the viewer manager argument array with no CLI progress printing.
+plugins	streaming_plugins::Manager::run_command	direct	managers.run_command	Dispatch companion CLI arguments with stdout and boolean handled result.
+plugins	streaming_plugins::Manager::run_preflight	callback	managers.run_preflight	Require a trusted peer attestation of native package safety before executing SDK preflight.
+plugins	streaming_plugins::Manager::save_settings	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, save-settings. Return the complete protocol envelope.
+plugins	streaming_plugins::Manager::set_enabled	adapter	managers.request	Use enable or disable with the viewer plugin ID, returning the manager envelope.
+plugins	streaming_plugins::Manager::state	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, state. Return the complete protocol envelope.
+plugins	streaming_plugins::Manager::trust_repository	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, trust. Return the complete protocol envelope.
+plugins	streaming_plugins::Manager::uninstall	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, uninstall. Return the complete protocol envelope.
+plugins	streaming_plugins::Manager::update	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, update. Return the complete protocol envelope.
+plugins	streaming_plugins::Manager::version	direct	managers.identity	Report the resolved application identity, semantic version and prepared paths.
+plugins	streaming_plugins::Manager::with_builtins	adapter	managers.@open	Client builtins carry owned metadata and settings corresponding to the static descriptor and field factory.
+plugins	streaming_plugins::incident::emit	direct	managers.incident	Route validated warn or error events to the SDK incident sink.
+plugins	streaming_plugins::incident::warn	direct	managers.incident	Route validated warn or error events to the SDK incident sink.
+plugins	streaming_plugins::plugins::protocol::Problem::code	direct	managers.request	Include stable SDK problem code and message on a failed management command.
+plugins	streaming_plugins::plugins::protocol::Problem::message	direct	managers.request	Include stable SDK problem code and message on a failed management command.
+plugins	streaming_plugins::plugins::protocol::progress	adapter	managers.protocol.run	Launcher dispatch enables the SDK progress reporter with its event limit. In-process request suppresses stdout.
+plugins	streaming_plugins::plugins::protocol::request	direct	managers.request	Execute the viewer manager argument array with no CLI progress printing.
+plugins	streaming_plugins::plugins::protocol::run	direct	managers.protocol.run	Dispatch the management command with SDK JSON Lines progress and final result on stdout.
+plugins	streaming_plugins::Manager::with_owned_builtins	adapter	managers.@open	Client builtins carry owned metadata and settings corresponding to the static descriptor and field factory.

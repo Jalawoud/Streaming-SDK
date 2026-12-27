@@ -1,0 +1,25 @@
+@open	json	empty	Start one authenticated launch receiver with framing, packet_size, timing, repair and optional peer_repair.
+constants	empty	json	Read PyroWave negotiation bits, packet limits and controller PCM constants.
+controller.attributes	bytes	bytes	Encode i32 controller ID and 76-byte descriptor into a wire packet.
+controller.binding	json	bytes	Encode [id,owner] into a controller binding packet.
+controller.feedback	bytes	json	Read a u16 kind and payload. Return the receiving controller ID or null.
+controller.haptics	bytes	bytes	Decode a PCM payload to u16 controller, u32 sequence and stereo signed little-endian i16 samples.
+controller.input	bytes	bytes	Wrap a u32 input kind and binary body in a GameStream input packet.
+controller.microphone	bytes	bytes	Encode i32 ID, u32 sequence, u16 sample count and Opus bytes into a microphone packet.
+controller.slot	json	json	Validate a numeric controller ID and return its slot or null.
+controller.status	json	bytes	Encode [id,flags] into a controller status packet.
+fec.recover	bytes	bytes	Recover marked shards using data and total counts, marks, row-major coefficient matrix and equal-width shards.
+fec.repair	bytes	bytes	Repair marked video data using data and total counts, marks and equal-width shards.
+offer.announce	json	json	Return selected framing, format, compression, range and ANNOUNCE body for an authenticated SDP offer and profile.
+offer.attribute	json	json	Read one attribute from [sdp,key]. Reject duplicate values.
+offer.scm	json	json	Get the profile mask from the requested depth and chroma settings.
+offer.select	json	json	Select framing, format, range and compression from the requested profile and SDP.
+video.copy	mixed	mixed	Validate a length-prefixed JSON frame descriptor and trailing data, then return one owned event and its bytes.
+video.expire	bytes	mixed	Flush an expired frame at the supplied u64 microsecond timestamp. Return length-prefixed JSON events then binary frame data.
+video.expire_borrowed	bytes	empty	Flush at a u64 timestamp and deliver an expired frame through a synchronous peer view.
+video.first	empty	json	Read pending NV [sequence,rtp] or null.
+video.push	bytes	mixed	Push a u64 timestamp and deadline followed by an authenticated datagram. Return length-prefixed JSON events then frame data.
+video.push_borrowed	bytes	empty	Push the same packet as video.push and dispatch synchronous start and borrowed frame callbacks.
+video.reports	empty	json	Drain accumulated NV block reception reports.
+video.stats	empty	json	Read cumulative NV receiver counters.
+video.valid_map	json	json	Check [length,critical,packets] against the SDK packet map rules.

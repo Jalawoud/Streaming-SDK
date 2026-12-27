@@ -27,10 +27,11 @@ set(java "${build}/streaming.jar")
 set(kotlin "${build}/streaming-kt.jar")
 set(javac "${Java_JAVAC_EXECUTABLE}" --release 8 -encoding UTF-8 -Xlint:all,-options -Werror)
 set(endpoint "${src}/main/java/com/vibeshine/streaming/Endpoint.java")
+set(catalog "${src}/main/java/com/vibeshine/streaming/StreamingCatalog.java")
 add_custom_command(OUTPUT "${java}" "${build}/jni/com_vibeshine_streaming_Endpoint.h"
-    COMMAND ${javac} -d "${build}/classes" -h "${build}/jni" "${endpoint}"
+    COMMAND ${javac} -d "${build}/classes" -h "${build}/jni" "${endpoint}" "${catalog}"
     COMMAND "${Java_JAR_EXECUTABLE}" --create --file "${java}" -C "${build}/classes" .
-    DEPENDS "${endpoint}" VERBATIM)
+    DEPENDS "${endpoint}" "${catalog}" VERBATIM)
 add_custom_target(streaming_java ALL DEPENDS "${java}" "${build}/jni/com_vibeshine_streaming_Endpoint.h")
 add_dependencies(streaming_jni streaming_java)
 target_compile_definitions(streaming_jni PRIVATE STREAMING_CHECK_SIGNATURES)

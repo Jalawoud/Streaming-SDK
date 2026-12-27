@@ -1,0 +1,5 @@
+modules/host/priority	vibeshine_priority::linux::adopt	lifecycle	scheduling.adopt	Only a registered host startup owner can adopt inherited scheduling privileges.
+modules/host/priority	vibeshine_priority::linux::available	direct	scheduling.available	Query the current SDK scheduler.
+modules/host/priority	vibeshine_priority::linux::hand_to_exec	lifecycle	scheduling.handoff	One-shot Linux launcher startup hook with a separate pin and no executable argument.
+modules/host/priority	vibeshine_priority::linux::raise_current_thread	direct	scheduling.raise	Host-approved current-thread scheduling request.
+modules/host/priority	vibeshine_priority::linux::run	callback	scheduling.device	Submit a pinned device factory, propagating its full reply or diagnostic.

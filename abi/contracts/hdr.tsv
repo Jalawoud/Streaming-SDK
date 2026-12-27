@@ -1,0 +1,16 @@
+@open	json	empty	Open one host HDR endpoint with {} and a trusted peer for native GPU operations.
+use_auto_hdr	json	json	Select Auto HDR from nvidia and request_auto booleans without enabling an effect.
+windows_tuning	json	json	Derive Windows native parameters and luminance factors from validated RtxHdrSettings.
+runtime_root	empty	json	Read the Linux SDK runtime directory selected by the host environment.
+open_in_current_context	json	json	Open a Linux effect with context slot, width, height and settings using private GPU images.
+open_with_packed_buffers	json	json	Open a Linux effect with additional input and output CUDA slots and report any staging fallback.
+uses_packed_buffers	empty	json	Check whether the Linux effect uses the registered images directly.
+process	json	json	Pass frame slot and settings to the Linux effect and read settled output via hdr.output.
+process_with_output	json	json	Queue a Linux frame and output copy on the effect stream before waiting for completion.
+enqueue_with_release	json	json	Queue a Linux frame and a downstream completion signal, pinning its owner through is_idle or retire.
+is_idle	empty	json	Wait for the Linux effect stream and release the pending frame only on confirmed completion.
+retire	empty	json	Consume the Linux effect and report whether CUDA retirement succeeded.
+windows_open	json	empty	Bind an approved D3D11 device to an Adapter or TrueHdr provider on Windows.
+windows_prepare	json	json	Process a Windows source slot and settings, delivering scRGB by callback or returning a fallback reason.
+windows_wait	empty	empty	Confirm source reads and scRGB consumption through the Windows host fence callback.
+windows_retire	empty	empty	Confirm any pending Windows conversion and release the D3D11 effect.

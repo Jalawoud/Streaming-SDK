@@ -1,0 +1,3 @@
+host	vibeshine_sdk::application::windows::Activity::set_connected	direct	application.windows.connected	Only the owner updates the desktop activity epoch for a launched application. Retirement disconnects it.
+host	vibeshine_sdk::application::windows::Activity::reader	direct	application.windows.generation	Obtain a scoped SDK reader for the active desktop. The limiter also receives a reader.
+host	vibeshine_sdk::application::windows::ActivityReader::generation	direct	application.windows.generation	Return the connection generation or null when disconnected, preserving quick pause and resume transitions.

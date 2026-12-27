@@ -1,0 +1,55 @@
+host-plugins	streaming_host_plugins::interfaces::CaptureDiagnostics::flush	direct	broker.observer.flush	Flushes the selected diagnostics queue.
+host-plugins	streaming_host_plugins::interfaces::CaptureDiagnostics::logger	adapter	broker.observer.log	Binds the owner logger to submit a trusted diagnostic.
+host-plugins	streaming_host_plugins::interfaces::CaptureDiagnostics::stderr	lifecycle	broker.observer.log	Selects the default stderr logger when no peer sink is configured.
+host-plugins	streaming_host_plugins::interfaces::CaptureDiagnostics::with_sink	callback	broker.@open	observer_sink delivers queued diagnostics through observer.diagnostic.
+host-plugins	streaming_host_plugins::interfaces::CaptureObserver::observe	direct	broker.observer.observe	Forwards an Observation with a bounded deadline.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::activate	direct	broker.activate	Publishes the graph and seals registration.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::builtin	adapter	broker.service.default	Uses the fixed caller with the SDK default deadline.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::builtin_for_play	adapter	broker.service.call	Uses authenticated PLAY subject and stream from open.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::builtin_until	adapter	broker.service.call	Uses the fixed caller with a per-request deadline outside PLAY.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::delegate_deferred	direct	broker.delegate_deferred	Applies the deferred rule and TTL to the graph.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::delegate_service	direct	broker.delegate	Applies the exact service delegation.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::hook_grants	direct	broker.hook_grants	Lists the grants required by the hook.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::launch_capture_observer	lifecycle	broker.observer.start	Starts a verified worker with default diagnostics.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::launch_capture_observer_with_diagnostics	lifecycle	broker.observer.start	Starts the worker with the configured peer sink.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::mark_layer_unavailable	direct	broker.unavailable	Reserves operations blocked by a failed layer.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::new	lifecycle	broker.@open	Creates a configurable graph without shared networking.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::permits_callback_service	direct	broker.callback.permits	Checks an entry authorized for the caller against the actual provider and its layers.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::plan_lease	adapter	broker.lease	Queries the current lease outside PLAY.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::plan_lease_for_play	adapter	broker.lease	Queries the lease bound to the authenticated PLAY subject.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::processing_slots	direct	broker.slots	Returns the app processing slots.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::provider_owner	direct	broker.owner	Returns the provider identity for the selected major version.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::recent_calls	adapter	broker.audit	Projects recent authority decisions without service payloads.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::register	direct	broker.provider	Registers the verified provider when media and access are omitted.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::register_builtin	callback	broker.builtin	Registers the supervised peer router and grants scoped to live calls.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::register_configured_layer	direct	broker.layer	Registers a required layer when access is omitted.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::register_display_adapter	callback	broker.display	Binds the trusted prepare and restore callbacks to a reserved resource.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::register_hook	direct	broker.hook	Installs the validated ordered hook.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::register_layer	direct	broker.layer.retryable	Reserves the required layer and lets the host retry a failed launch.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::register_layer_with_access	direct	broker.layer	Uses the supplied access when configuring a layer.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::register_session_monitor	lifecycle	broker.monitor	Publishes the shared session monitor.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::register_topic	direct	broker.topic	Configures a bounded topic.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::register_with_access	direct	broker.provider	Passes explicit outbound and private-state permissions.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::register_with_media	direct	broker.provider	Uses media grants when access is omitted.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::run_consumer	lifecycle	broker.consumer	Runs a verified consumer without media.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::run_consumer_with_media	lifecycle	broker.consumer	Runs a verified consumer with the specified media.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::with_network	lifecycle	broker.@open	share_network selects a graph backed by a shared audited network host.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::with_settings	lifecycle	broker.@open	Attaches the configured private database to the graph.
+host-plugins	streaming_host_plugins::interfaces::encoder::SignedEncoderProvider::configured_package	adapter	broker.encoder.package	Reads the package identity and drivers from operator configuration.
+host-plugins	streaming_host_plugins::interfaces::encoder::SignedEncoderProvider::for_playback	lifecycle	broker.encoder.bind	The playback flag restricts the verified provider for PLAY.
+host-plugins	streaming_host_plugins::interfaces::encoder::SignedEncoderProvider::from_config	lifecycle	broker.encoder.from_config	Reads operator configuration and pins verified encoder bytes.
+host-plugins	streaming_host_plugins::interfaces::encoder::SignedEncoderProvider::logger	adapter	broker.encoder.attempt	Attaches the provider logger to the attempt adapter.
+host-plugins	streaming_host_plugins::interfaces::encoder::SignedEncoderProvider::new	lifecycle	broker.encoder.bind	Constructs a verified provider without a shared network.
+host-plugins	streaming_host_plugins::interfaces::encoder::SignedEncoderProvider::playback_attempt	lifecycle	broker.encoder.attempt	Starts a fresh playback attempt using the pinned revision.
+host-plugins	streaming_host_plugins::interfaces::encoder::SignedEncoderProvider::review	direct	broker.encoder.review	Returns the pinned provider privilege review.
+host-plugins	streaming_host_plugins::interfaces::encoder::SignedEncoderProvider::with_network	lifecycle	broker.encoder.bind	Attaches the broker network when shared networking is selected.
+host-plugins	streaming_host_plugins::interfaces::encoder::SignedEncoderProvider::with_settings	lifecycle	broker.encoder.bind	Applies the private settings database before binding the provider.
+host-plugins	streaming_host_plugins::interfaces::extensions::Participant::method	data	broker.hook	The participant record supplies interface, major, min_minor and operation directly.
+host-plugins	streaming_host_plugins::interfaces::extensions::plans::PlanLease::active	direct	broker.lease	Returns the current lease active flag.
+host-plugins	streaming_host_plugins::interfaces::extensions::plans::PlanLease::slots	direct	broker.lease	Returns the current lease processing slot mask.
+host-plugins	streaming_host_plugins::interfaces::monitor::SessionMonitor::record	direct	broker.record	Updates the registered monitor with a trusted session event.
+host-plugins	streaming_host_plugins::interfaces::monitor::SessionMonitor::snapshot	direct	broker.snapshot	Reads the registered monitor state.
+host-plugins	streaming_host_plugins::interfaces::processor::ProcessorConfig::open	lifecycle	broker.processor.open	Opens the verified processor under the selected device and resource.
+host-plugins	streaming_host_plugins::interfaces::processor::ProcessorConfig::review	direct	broker.processor.review	Returns the requested processor privileges without launching.
+host-plugins	streaming_host_plugins::interfaces::processor::SignedProcessor::process	adapter	broker.processor.process	Processes the DMA-BUF pair and retains the result through the next call.
+host-plugins	streaming_host_plugins::interfaces::recent_capture_observer_diagnostics	adapter	broker.observer.diagnostics	Returns recent owner-tagged capture diagnostics.

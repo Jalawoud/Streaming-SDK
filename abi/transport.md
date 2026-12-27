@@ -41,14 +41,21 @@ the 16-byte RTP header. Timing defaults to false. The NV family
 
 - `video.push` accepts a binary 64-bit timestamp in microseconds, a
   64-bit deadline (all bits set means no deadline), then the datagram.
+  When migrating from `vs_receiver_push`, translate its unknown deadline
+  of zero to `UINT64_MAX`. Here zero is an explicit deadline.
   `video.expire` accepts just the timestamp to flush expired NV frames.
 - Both return a 32-bit byte count, exactly that many bytes of UTF-8 JSON
   event array, and the concatenated binary frame payloads. Start events
   contain `start` (sequence number) and `rtp`. Frame events contain
-  `sequence`, `rtp`, `receive_us`, `reassembled_us`, `capture_host_us`,
+  `sequence`, `rtp`, `source_us`, `receive_us`, `reassembled_us`, `capture_host_us`,
   `processing`, `independent`, `critical`, `packets`, `offset` and `length`.
   Offsets are relative to the end of the JSON metadata. Every packet is
   a pair `[size,flags]`. An empty array means no new events.
+- `source_us` starts at zero for the first emitted frame. Each subsequent
+  frame advances the receiver clock by the wrapping 32-bit RTP difference.
+  Accumulated 90 kHz ticks are converted to microseconds with integer
+  truncation. Copied and borrowed delivery share this timeline, including
+  frames emitted on expiry. Start events and discarded packets do not advance it.
 - `video.first`, `video.stats` and `video.reports` take no input and return
   JSON for NV receivers. They respectively return the pending
   `[sequence,rtp]` or null, cumulative counters, and the drained per-block
@@ -56,9 +63,29 @@ the 16-byte RTP header. Timing defaults to false. The NV family
 - `video.valid_map` accepts JSON `[length,critical,packets]` and returns
   a boolean. The map check needs the payload length only.
 
-Frame bytes are copied into the response. Use the existing native
-[frame view interface](../client/include/stream_compat.h) for borrowed
-frames. Custom native repair pointers are not accepted.
+### Copy or borrow a frame
+
+`video.copy` accepts a little-endian u32 JSON byte count, that many bytes
+of a UTF-8 descriptor object, and the frame data. Fields are `sequence`,
+`rtp`, `flags`, `critical`, `source_us`, `receive_us`, `reassembled_us`,
+`capture_host_us` and `packets`. Omitted fields default to zero or an empty
+map. The SDK builds a version 1 frame view from the supplied bytes and
+returns one event in the `video.push` format. Bit 0 of flags marks an
+independent frame. The native copy drops source timing and sets processing
+to zero. An invalid packet map, unsupported flags or empty frame is rejected.
+No descriptor accepts memory addresses.
+
+To avoid copying frame data into the result, open with a peer and use
+`video.push_borrowed` or `video.expire_borrowed` with the same inputs as
+their copying equivalents. They return empty bytes and deliver individual
+JSON events in receiver order through `transport.start` and
+`transport.frame`. The frame event has offset zero. During that callback
+only, request `streaming_view_v1` with name `frame` and kind `bytes` on the
+calling thread. The view is read-only and expires on return. Finish all
+reads before returning an empty success acknowledgement. The first peer
+failure or invalid acknowledgement fails the call and suppresses remaining
+deliveries for this input. Receiver state has already advanced. Continue
+with the next packet rather than retrying consumed data.
 
 ## Recover individual blocks
 

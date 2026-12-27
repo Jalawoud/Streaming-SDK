@@ -1,0 +1,283 @@
+client	tsuki_sdk::timing_feed::CONTRACT	direct	bridge.constants	SDK string identifier.
+host	vibeshine_sdk::client::ACTION	adapter	bridge.constants	Method identity and minimum version only. Dispatch uses the actual registered provider.
+host	vibeshine_sdk::client::ARTWORK	adapter	bridge.constants	Method identity and minimum version only. Dispatch uses the actual registered provider.
+host	vibeshine_sdk::client::CALLER	direct	bridge.constants	SDK string identifier.
+host	vibeshine_sdk::client::CHUNK	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::client::DESCRIBE	adapter	bridge.constants	Method identity and minimum version only. Dispatch uses the actual registered provider.
+host	vibeshine_sdk::client::DISCOVERY	adapter	bridge.constants	Method identity and minimum version only. Dispatch uses the actual registered provider.
+host	vibeshine_sdk::client::EVENT	adapter	bridge.constants	Method identity and minimum version only. Dispatch uses the actual registered provider.
+host	vibeshine_sdk::client::INTERFACE	direct	bridge.constants	SDK string identifier.
+host	vibeshine_sdk::client::INTERPRET	adapter	bridge.constants	Method identity and minimum version only. Dispatch uses the actual registered provider.
+host	vibeshine_sdk::client::MAJOR	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::client::MENU	adapter	bridge.constants	Method identity and minimum version only. Dispatch uses the actual registered provider.
+host	vibeshine_sdk::client::PAGE	adapter	bridge.constants	Method identity and minimum version only. Dispatch uses the actual registered provider.
+host	vibeshine_sdk::client::PLAN	adapter	bridge.constants	Method identity and minimum version only. Dispatch uses the actual registered provider.
+host	vibeshine_sdk::client::STREAM	adapter	bridge.constants	Method identity and minimum version only. Dispatch uses the actual registered provider.
+host	vibeshine_sdk::client::VALIDATE	adapter	bridge.constants	Method identity and minimum version only. Dispatch uses the actual registered provider.
+host	vibeshine_sdk::client::access::operations::ASSET	direct	bridge.constants	Operation name for the host device policy.
+host	vibeshine_sdk::client::access::operations::CANCEL	direct	bridge.constants	Operation name for the host device policy.
+host	vibeshine_sdk::client::access::operations::CATALOG	direct	bridge.constants	Operation name for the host device policy.
+host	vibeshine_sdk::client::access::operations::CONTROLLER	direct	bridge.constants	Operation name for the host device policy.
+host	vibeshine_sdk::client::access::operations::DISCOVER	direct	bridge.constants	Operation name for the host device policy.
+host	vibeshine_sdk::client::access::operations::FORGET	direct	bridge.constants	Operation name for the host device policy.
+host	vibeshine_sdk::client::access::operations::INPUT	direct	bridge.constants	Operation name for the host device policy.
+host	vibeshine_sdk::client::access::operations::KEYBOARD	direct	bridge.constants	Operation name for the host device policy.
+host	vibeshine_sdk::client::access::operations::LAUNCH	direct	bridge.constants	Operation name for the host device policy.
+host	vibeshine_sdk::client::access::operations::MOUSE	direct	bridge.constants	Operation name for the host device policy.
+host	vibeshine_sdk::client::access::operations::PAIR	direct	bridge.constants	Operation name for the host device policy.
+host	vibeshine_sdk::client::access::operations::PEN	direct	bridge.constants	Operation name for the host device policy.
+host	vibeshine_sdk::client::access::operations::PROBE	direct	bridge.constants	Operation name for the host device policy.
+host	vibeshine_sdk::client::access::operations::RESUME	direct	bridge.constants	Operation name for the host device policy.
+host	vibeshine_sdk::client::access::operations::TOUCH	direct	bridge.constants	Operation name for the host device policy.
+host	vibeshine_sdk::client::access::operations::VIDEO_PLAN	direct	bridge.constants	Operation name for the host device policy.
+host	vibeshine_sdk::client::access::operations::VIEW	direct	bridge.constants	Operation name for the host device policy.
+host	vibeshine_sdk::client::hooks::AFTER_ACTION	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::client::hooks::AFTER_AUTH	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::client::hooks::AFTER_CANCEL	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::client::hooks::AFTER_CATALOG	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::client::hooks::AFTER_DISCOVERY	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::client::hooks::AFTER_DISPATCH	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::client::hooks::AFTER_LAUNCH	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::client::hooks::AFTER_PAIR	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::client::hooks::BEFORE_ACTION	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::client::hooks::BEFORE_AUTH	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::client::hooks::BEFORE_CANCEL	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::client::hooks::BEFORE_CATALOG	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::client::hooks::BEFORE_DISCOVERY	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::client::hooks::BEFORE_DISPATCH	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::client::hooks::BEFORE_LAUNCH	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::client::hooks::BEFORE_PAIR	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::client::hooks::Stage::ALL	data	bridge.constants	JSON serialization of the SDK value.
+host	vibeshine_sdk::client::routes::MAX_BODY	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::client::routes::MAX_CATALOG_FIELDS	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::client::routes::MAX_INLINE	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::client::routes::MAX_PACKET	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::client::routes::MAX_ROUTES	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::drivers::LINUX_VIBESHINE_DRM	direct	bridge.constants	SDK string identifier.
+host	vibeshine_sdk::encoder::worker::CONTROL_OUTCOME_MINOR	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::encoder::worker::GAMMA_LUT_MINOR	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::encoder::worker::INTERFACE	direct	bridge.constants	SDK string identifier.
+host	vibeshine_sdk::encoder::worker::MAJOR	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::encoder::worker::OUTPUT_DUE_MINOR	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::encoder::worker::RTX_HDR_CONTROL_MINOR	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::encoder::worker::STARTUP_HANDOFF_MINOR	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::frame_processor::OPERATION	direct	bridge.constants	SDK string identifier.
+host	vibeshine_sdk::interfaces::MAX_PAYLOAD	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::interfaces::capture_observer::ERROR_REPLIES_ENV	direct	bridge.constants	Public protocol key name only. No environment data or authority is read or transferred.
+host	vibeshine_sdk::interfaces::capture_observer::INTERFACE	direct	bridge.constants	SDK string identifier.
+host	vibeshine_sdk::interfaces::capture_observer::MAJOR	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::interfaces::capture_observer::OPERATION	direct	bridge.constants	SDK string identifier.
+host	vibeshine_sdk::interfaces::catalog::LIST	adapter	bridge.constants	Method identity and minimum version only. Dispatch uses the actual registered provider.
+host	vibeshine_sdk::interfaces::catalog::PAGE_SIZE	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::interfaces::display::ID	direct	bridge.constants	SDK string identifier.
+host	vibeshine_sdk::interfaces::display::PREPARE	adapter	bridge.constants	Method identity and minimum version only. Dispatch uses the actual registered provider.
+host	vibeshine_sdk::interfaces::display::RELEASE	adapter	bridge.constants	Method identity and minimum version only. Dispatch uses the actual registered provider.
+host	vibeshine_sdk::interfaces::extensions::EVENTS	direct	bridge.constants	SDK string identifier.
+host	vibeshine_sdk::interfaces::extensions::HOOKS	direct	bridge.constants	SDK string identifier.
+host	vibeshine_sdk::interfaces::extensions::MAJOR	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::interfaces::extensions::MAX_CONTRIBUTION	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::interfaces::extensions::MAX_EVENT	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::interfaces::extensions::MAX_PARTICIPANTS	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::interfaces::worker::context::SCOPED_CALLS_ENV	direct	bridge.constants	Public protocol key name only. No environment data or authority is read or transferred.
+host	vibeshine_sdk::lifecycle::CLEANUP_GRACE	data	bridge.constants	Duration as whole seconds and remaining nanoseconds.
+host	vibeshine_sdk::network::streaming::RECEIVE_ENV	direct	bridge.constants	Public protocol key name only. No environment data or authority is read or transferred.
+host	vibeshine_sdk::network::streaming::SCOPED_NETWORK_ENV	direct	bridge.constants	Public protocol key name only. No environment data or authority is read or transferred.
+host	vibeshine_sdk::network::streaming::STREAMING_ENV	direct	bridge.constants	Public protocol key name only. No environment data or authority is read or transferred.
+host	vibeshine_sdk::privileges::EFFECTIVE_GRANTS_ENV	direct	bridge.constants	Public protocol key name only. No environment data or authority is read or transferred.
+host	vibeshine_sdk::privileges::WORKER_INTERFACE	direct	bridge.constants	SDK string identifier.
+host	vibeshine_sdk::privileges::WORKER_MAJOR	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::privileges::native::NATIVE_APPROVAL_ENV	direct	bridge.constants	Public protocol key name only. No environment data or authority is read or transferred.
+host	vibeshine_sdk::rtsp::MAX_BODY_BYTES	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::rtsp::MAX_HEADER_BYTES	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::session::CURRENT	adapter	bridge.constants	Method identity and minimum version only. Dispatch uses the actual registered provider.
+host	vibeshine_sdk::session::EVENT	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::session::FRAME_PLAN	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::session::PREPARE	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::session::color::ColorMatrix::IDENTITY	data	bridge.constants	JSON serialization of the SDK value.
+host	vibeshine_sdk::session::desktop::Resource::MANAGED	adapter	bridge.constants	Names of the managed desktop slots.
+host	vibeshine_sdk::session::processing::AUDIO_PLAN	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::session::processing::GAMEPAD_PLAN	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::session::processing::INPUT_PLAN	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::session::processing::LAUNCH_PLAN	adapter	bridge.constants	Registered hook name.
+host	vibeshine_sdk::session::processing::audio::AudioPlan::IDENTITY	data	bridge.constants	JSON serialization of the SDK value.
+host	vibeshine_sdk::session::processing::gamepad::GamepadPlan::IDENTITY	data	bridge.constants	JSON serialization of the SDK value.
+host	vibeshine_sdk::session::processing::input::InputPlan::IDENTITY	data	bridge.constants	JSON serialization of the SDK value.
+host	vibeshine_sdk::session::screens::MAX_SCREENS	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::session::worker::MOONLIGHT	direct	bridge.constants	SDK string identifier.
+host	vibeshine_sdk::settings::MAX_SAFE_INTEGER	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::settings::peer::PREFIX	direct	bridge.constants	SDK string identifier.
+host	vibeshine_sdk::state::MAX_BATCH_BYTES	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::state::MAX_BATCH_ITEMS	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::state::MAX_KEY_BYTES	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::state::MAX_VALUE_BYTES	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::state::worker::COMPLETION_ENV	direct	bridge.constants	Public protocol key name only. No environment data or authority is read or transferred.
+host	vibeshine_sdk::state::worker::DEFERRED_RPC_ENV	direct	bridge.constants	Public protocol key name only. No environment data or authority is read or transferred.
+host	vibeshine_sdk::state::worker::INTERFACE_OUTCOMES_ENV	direct	bridge.constants	Public protocol key name only. No environment data or authority is read or transferred.
+host	vibeshine_sdk::state::worker::PRIVATE_RPC_ENV	direct	bridge.constants	Public protocol key name only. No environment data or authority is read or transferred.
+host	vibeshine_sdk::state::worker::STDIO_SETTINGS_ENV	direct	bridge.constants	Public protocol key name only. No environment data or authority is read or transferred.
+host	vibeshine_sdk::stream::GAMEPAD_HAPTICS_BYTES	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::stream::KeyboardText::MAX_BYTES	direct	bridge.constants	SDK numeric value.
+host	vibeshine_sdk::stream::dmabuf::MAX_GAMMA_LUT_ENTRIES	direct	bridge.constants	SDK numeric value.
+host-plugins	streaming_host_plugins::module::manifest::MAX_MANIFEST_BYTES	direct	bridge.constants	SDK numeric value.
+host-plugins	streaming_host_plugins::observers::MAX_CONFIG	direct	bridge.constants	SDK numeric value.
+host-plugins	streaming_host_plugins::updates::BUNDLE_ID	direct	bridge.constants	SDK string identifier.
+host-plugins	streaming_host_plugins::updates::MAX_RELEASE	direct	bridge.constants	SDK numeric value.
+host-plugins/reporting	vibeshine_network_reporting::registry::ReasonCode::ALL	adapter	bridge.constants	Stable reason codes. See reporting.reason.all for summaries and classifications.
+host-plugins/services	vibeshine::plugin_cleanup::CLEANUP_GRACE	data	bridge.constants	Duration as whole seconds and remaining nanoseconds.
+host-plugins/services	vibeshine::policy::POLICY_VERSION	direct	bridge.constants	SDK numeric value.
+host/portable	vibeshine_portable::bindings::plugin::Plugin::OBSERVE_MEDIA	callback	portable.capabilities	Read the registered instance's actual observation support. The trait's default can be overridden per implementation.
+host/portable	vibeshine_portable::ffi::VS_ABI_VERSION	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_ABORTED	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_ACTIVATED	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_AFTER_INVALIDATION	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_AHARDWAREBUFFER	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_APP_EXITED	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_APP_LAUNCH_FAILED	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_APP_RETIRING	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_APP_RUNNING	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_APP_STARTING	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_APP_STATUS_UNAVAILABLE	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_APP_UNSUCCESSFUL_EXIT	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_AUDIO	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_AV1	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_BGR10A2	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_BGRA8	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_BUSY	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_CAP_EVENT	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_CAP_INVOKE	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_CAP_OBSERVE	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_CAP_PREPARE	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_CODED_VIDEO	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_CONNECTED	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_CONTRACT	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_CONTROLLER	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_CPU	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_CV_PIXEL_BUFFER	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_D3D11	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_DEGRADED	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_DENIED	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_DMABUF	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_ENDED	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_FAILED	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_FAILURE	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_FALLBACK	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_FULFILLED	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_H264	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_HAPTICS_PCM	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_HAPTICS_PERCENT	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_HDR_REQUESTED	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_HEVC	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_I420	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_I420P10	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_I444	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_I444P10	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_INCOMPATIBLE	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_INVALID	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_INVERT_LEFT_Y	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_INVERT_RIGHT_Y	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_KEYFRAME	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_LIMIT	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_MAX_BYTES	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_MAX_PLANES	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_NV12	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_OK	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_OPUS	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_P010	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_PAUSED	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_PENDING	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_PREFER_ENCODER	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_PREPARING	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_PYROWAVE	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_RAW_VIDEO	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_RESUMING	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_RGB10A2	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_RGBA16_FLOAT	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_RGBA8	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_RUMBLE_PERCENT	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_STICK_DEADZONE	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_UNAVAILABLE	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/portable	vibeshine_portable::ffi::VS_UNSUPPORTED	direct	bridge.constants	Portable C ABI value from the SDK's canonical bindings.
+host/security	vibeshine_sdk_security::callbacks::Callback::SESSION	adapter	bridge.constants	Grant names accepted by the callback broker.
+host/security	vibeshine_sdk_security::callbacks::Callback::STREAM	adapter	bridge.constants	Grant names accepted by the callback broker.
+modules/decode	streaming_decode::MODULE	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
+modules/device-output	streaming_device_output::POINTER	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
+modules/device-output	streaming_device_output::desktop::DESKTOP	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
+modules/host/apollo-compat	vibeshine_apollo::CLIPBOARD	direct	bridge.constants	SDK numeric value.
+modules/host/apollo-compat	vibeshine_apollo::CLIPBOARD_PATH	direct	bridge.constants	SDK string identifier.
+modules/host/apollo-compat	vibeshine_apollo::COMMAND	direct	bridge.constants	SDK numeric value.
+modules/host/apollo-compat	vibeshine_apollo::FILE_NONCE	direct	bridge.constants	SDK numeric value.
+modules/host/apollo-compat	vibeshine_apollo::MODULE_ID	direct	bridge.constants	SDK string identifier.
+modules/host/apollo-compat	vibeshine_apollo::catalog::DESKTOP	direct	bridge.constants	SDK numeric value.
+modules/host/apollo-compat	vibeshine_apollo::catalog::DESKTOP_UUID	direct	bridge.constants	SDK string identifier.
+modules/host/apollo-compat	vibeshine_apollo::catalog::INPUT	direct	bridge.constants	SDK numeric value.
+modules/host/apollo-compat	vibeshine_apollo::catalog::INPUT_UUID	direct	bridge.constants	SDK string identifier.
+modules/host/apollo-compat	vibeshine_apollo::catalog::TERMINATE	direct	bridge.constants	SDK numeric value.
+modules/host/apollo-compat	vibeshine_apollo::catalog::TERMINATE_UUID	direct	bridge.constants	SDK string identifier.
+modules/host/apollo-compat	vibeshine_apollo::catalog::VIRTUAL	direct	bridge.constants	SDK numeric value.
+modules/host/apollo-compat	vibeshine_apollo::catalog::VIRTUAL_UUID	direct	bridge.constants	SDK string identifier.
+modules/host/apollo-compat	vibeshine_apollo::permissions::CONTROLLER	direct	bridge.constants	Apollo permission mask.
+modules/host/apollo-compat	vibeshine_apollo::permissions::KEYBOARD	direct	bridge.constants	Apollo permission mask.
+modules/host/apollo-compat	vibeshine_apollo::permissions::LAUNCH	direct	bridge.constants	Apollo permission mask.
+modules/host/apollo-compat	vibeshine_apollo::permissions::LIST	direct	bridge.constants	Apollo permission mask.
+modules/host/apollo-compat	vibeshine_apollo::permissions::MOUSE	direct	bridge.constants	Apollo permission mask.
+modules/host/apollo-compat	vibeshine_apollo::permissions::NATIVE	direct	bridge.constants	Apollo permission mask.
+modules/host/apollo-compat	vibeshine_apollo::permissions::PEN	direct	bridge.constants	Apollo permission mask.
+modules/host/apollo-compat	vibeshine_apollo::permissions::READ_TEXT	direct	bridge.constants	Apollo permission mask.
+modules/host/apollo-compat	vibeshine_apollo::permissions::SERVER_COMMAND	direct	bridge.constants	Apollo permission mask.
+modules/host/apollo-compat	vibeshine_apollo::permissions::SUPPORTED	direct	bridge.constants	Apollo permission mask.
+modules/host/apollo-compat	vibeshine_apollo::permissions::TOUCH	direct	bridge.constants	Apollo permission mask.
+modules/host/apollo-compat	vibeshine_apollo::permissions::VIEW	direct	bridge.constants	Apollo permission mask.
+modules/host/apollo-compat	vibeshine_apollo::permissions::WRITE_TEXT	direct	bridge.constants	Apollo permission mask.
+modules/host/desktop-clipboard	vibeshine_desktop_clipboard::ID	direct	bridge.constants	SDK string identifier.
+modules/host/desktop-clipboard	vibeshine_desktop_clipboard::READ	direct	bridge.constants	SDK string identifier.
+modules/host/desktop-clipboard	vibeshine_desktop_clipboard::TEXT_LIMIT	direct	bridge.constants	SDK numeric value.
+modules/host/desktop-clipboard	vibeshine_desktop_clipboard::WRITE	direct	bridge.constants	SDK string identifier.
+modules/host/display-engine	vibeshine_display_engine::MODULE_ID	direct	bridge.constants	SDK string identifier.
+modules/host/encode	vibeshine_encode::MODULE	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
+modules/host/encode-pyrowave	vibeshine_encode_pyrowave::PyroWaveProvider::CANDIDATE	direct	bridge.constants	SDK string identifier.
+modules/host/encode-pyrowave	vibeshine_encode_pyrowave::PyroWaveProvider::PREPARE_RTX_HDR	direct	bridge.constants	SDK string identifier.
+modules/host/input-devices	vibeshine_input_devices::SECOND_TOUCHPAD	direct	bridge.constants	SDK numeric value.
+modules/host/input-devices	vibeshine_input_devices::dualsense_usb::DESCRIPTOR	data	bridge.constants	Compiled array in declared order.
+modules/host/input-devices	vibeshine_input_devices::snapshot::BUTTONS	data	bridge.constants	Compiled array in declared order.
+modules/host/layers	streaming_layers::plugin_cleanup::CLEANUP_GRACE	data	bridge.constants	Duration as whole seconds and remaining nanoseconds.
+modules/host/remote-sessions	vibeshine_remote_sessions::Control::SYSTEM_APPS	adapter	bridge.constants	System keys and associated canonical remote-control IDs.
+modules/host/remote-sessions	vibeshine_remote_sessions::MODULE_ID	direct	bridge.constants	SDK string identifier.
+modules/host/virtual-screen	vibeshine_virtual_screen::settings::MODULE_ID	direct	bridge.constants	SDK string identifier.
+modules/hud	streaming_hud::MODULE	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
+modules/input	streaming_input::host::KEYS	data	bridge.constants	Compiled array in declared order.
+modules/input	streaming_input::managed::CLIENT	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
+modules/input	streaming_input::managed::HOST	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
+modules/input	streaming_input::managed::KEYS	data	keymap.keys	Resolve the selected signed keyboard map only on demand. Constant discovery must not pin an update.
+modules/input	streaming_input::package::PACKAGE	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
+modules/input	streaming_input::policy::MODULE	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
+modules/redirection	streaming_redirection::client::MODULE	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
+modules/seat-helpers	streaming_seat_helpers::MODULE	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
+modules/seat-helpers	streaming_seat_helpers::policy::PacingPolicy::BUNDLED	adapter	bridge.constants	Bundled seat pacing thresholds and multipliers.
+modules/updates	streaming_updates::TARGET	direct	bridge.constants	SDK string identifier.
+modules/usbip	streaming_usbip::MAX_TRANSFER	direct	bridge.constants	SDK numeric value.
+modules/web-console	streaming_web_console::MODULE	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
+plugins	streaming_plugins::native::RENDER_DECODE_OUTPUT	direct	bridge.constants	SDK numeric value.
+plugins	streaming_plugins::plugins::FaceMap::SWAP	adapter	bridge.constants	Destination indices from applying the built-in permutation to each source button.
+plugins	streaming_plugins::plugins::GRAYSCALE_ID	direct	bridge.constants	SDK string identifier.
+plugins	streaming_plugins::plugins::packaged::EFFECT	direct	bridge.constants	SDK string identifier.
+plugins	streaming_plugins::plugins::packaged::KEYS	direct	bridge.constants	SDK string identifier.
+plugins	streaming_plugins::plugins::packaged::MOUSE	direct	bridge.constants	SDK string identifier.
+plugins	streaming_plugins::plugins::packaged::PLACE	direct	bridge.constants	SDK string identifier.
+plugins	streaming_plugins::plugins::packaged::Slot::MEDIA	adapter	bridge.constants	Ordered native media contract stems.
+plugins	streaming_plugins::plugins::packaged::TOUCH	direct	bridge.constants	SDK string identifier.
+plugins	streaming_plugins::plugins::packaged::VIEW	direct	bridge.constants	SDK string identifier.
+plugins	streaming_plugins::plugins::repository::OFFICIAL	direct	bridge.constants	SDK string identifier.
+plugins	streaming_plugins::routes::MAX_HTTP	direct	bridge.constants	SDK numeric value.
+runtime	streaming_client::RUNTIME_VERSION	direct	bridge.constants	SDK string identifier.
+runtime/streaming	stream_compat::controller::HapticsPcm::CAPABILITY	direct	bridge.constants	SDK numeric value.
+runtime/streaming	stream_compat::controller::HapticsPcm::FRAME_BYTES	direct	bridge.constants	SDK numeric value.
+runtime/streaming	stream_compat::controller::HapticsPcm::MAX_FRAMES	direct	bridge.constants	SDK numeric value.
+runtime/streaming	stream_compat::controller::HapticsPcm::PACKET	direct	bridge.constants	SDK numeric value.
+runtime/streaming	stream_compat::controller::HapticsPcm::RATE	direct	bridge.constants	SDK numeric value.
+runtime/streaming	stream_compat::offer::HERMES	direct	bridge.constants	SDK numeric value.
+runtime/streaming	stream_compat::offer::PYRO_MASK	direct	bridge.constants	SDK numeric value.
+runtime/streaming	stream_compat::offer::REVISION	direct	bridge.constants	SDK string identifier.
+runtime/streaming	stream_compat::video::LOST	direct	bridge.constants	SDK numeric value.
+runtime/streaming	stream_compat::video::MAX_BYTES	direct	bridge.constants	SDK numeric value.
+runtime/streaming	stream_compat::video::MAX_PACKETS	direct	bridge.constants	SDK numeric value.
+runtime/streaming	stream_compat::video::RECORD_START	direct	bridge.constants	SDK numeric value.

@@ -11,6 +11,7 @@ struct Transform {
     peer: Peer,
     input: bool,
     feedback: bool,
+    gamepad_only: bool,
 }
 fn transform<T: DeserializeOwned>(peer: &Peer, method: &str, value: impl Serialize) -> Result<T> {
     let reply = peer
@@ -28,7 +29,11 @@ impl StreamHooks for Transform {
     ) {
         if self.input {
             let peer = self.peer.clone();
+            let gamepad_only = self.gamepad_only;
             input.push(move |event, next, _| {
+                if gamepad_only && event.controller_slot().is_none() {
+                    return next.call(event);
+                }
                 let changed: InputEvent = transform(&peer, "session.input", event)?;
                 if std::mem::discriminant(&changed) != std::mem::discriminant(&event)
                     || changed.controller_slot() != event.controller_slot()
@@ -79,45 +84,54 @@ impl Filters {
                 peer: peer.clone(),
                 input: cfg.input,
                 feedback: cfg.feedback,
+                gamepad_only: false,
             }
             .input(stream, ctx, &mut self.input, &mut self.feedback)
         }
     }
     pub(super) fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
-        let mut decision = Decision::default();
-        match method {
-            "input" if !self.input.is_empty() => {
-                let mut output = None;
-                self.input
-                    .run(
-                        parse(input)?,
-                        &mut decision,
-                        std::result::Result::is_ok,
-                        |event, d| {
-                            output = Some(event);
-                            d.fulfill(Ok(()))
-                        },
-                    )
-                    .map_err(Error::failed)?;
-                decision.check_result(true).map_err(Error::failed)?;
-                json(output)
-            }
-            "feedback" if !self.feedback.is_empty() => {
-                let mut events = Some(parse::<Vec<GamepadFeedback>>(input)?);
-                let out = self
-                    .feedback
-                    .run(
-                        (),
-                        &mut decision,
-                        |r| r.as_ref().ok().map(Vec::len),
-                        |(), d| d.fulfill(Ok(events.take().unwrap_or_default())),
-                    )
-                    .map_err(Error::failed)?;
-                decision.check_result(true).map_err(Error::failed)?;
-                json(out)
-            }
-            _ => Err(Error::unsupported()),
+        gamepad_call(&mut self.input, &mut self.feedback, method, input)
+    }
+}
+
+pub(crate) fn gamepad_call(
+    input_hooks: &mut InputHooks,
+    feedback_hooks: &mut FeedbackHooks,
+    method: &str,
+    input: &[u8],
+) -> Result<Vec<u8>> {
+    let mut decision = Decision::default();
+    match method {
+        "input" if !input_hooks.is_empty() => {
+            let mut output = None;
+            input_hooks
+                .run(
+                    parse(input)?,
+                    &mut decision,
+                    std::result::Result::is_ok,
+                    |event, d| {
+                        output = Some(event);
+                        d.fulfill(Ok(()))
+                    },
+                )
+                .map_err(Error::failed)?;
+            decision.check_result(true).map_err(Error::failed)?;
+            json(output)
         }
+        "feedback" if !feedback_hooks.is_empty() => {
+            let mut events = Some(parse::<Vec<GamepadFeedback>>(input)?);
+            let out = feedback_hooks
+                .run(
+                    (),
+                    &mut decision,
+                    |r| r.as_ref().ok().map(Vec::len),
+                    |(), d| d.fulfill(Ok(events.take().unwrap_or_default())),
+                )
+                .map_err(Error::failed)?;
+            decision.check_result(true).map_err(Error::failed)?;
+            json(out)
+        }
+        _ => Err(Error::unsupported()),
     }
 }
 
@@ -162,8 +176,25 @@ impl StreamHooks for Application {
             }
         });
         let installed = json(stream)
-            .and_then(|b| self.peer.invoke("session.application", &b))
+            .and_then(|b| {
+                crate::state::context::run_named(&self.peer, "session.application", &b, context)
+            })
             .is_ok_and(|v| v.is_empty());
         self.failed.store(!installed, Ordering::Release);
     }
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn gamepad_hooks(peer: Peer) -> impl StreamHooks {
+    Transform {
+        peer,
+        input: true,
+        feedback: true,
+        gamepad_only: true,
+    }
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn preparation_hooks(peer: Peer) -> impl StreamHooks {
+    Application::new(peer)
 }

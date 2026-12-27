@@ -1,0 +1,8 @@
+@open	json	empty	Open with an empty object or include_location enabled. Bind a trusted peer to receive reports for one origin and target.
+reason.all	empty	json	List registered condition codes, summaries and registry classifications.
+reason.get	json	json	Look up a permanent reason code string. Return its description or null for an unknown code.
+report	json	json	Deliver a registered reason and optional error to the bound sink. Return null on acknowledgement.
+driver.linux_vibeshine_drm	empty	json	Return the SDK identifier for the Linux Vibeshine virtual display driver.
+driver.new	json	json	Build a declaration from an ID and a required or optional requirement without an installation package.
+driver.valid_id	json	json	Check only the identifier of a driver declaration. Return a boolean.
+driver.valid_list	json	json	Check a declaration array for count, valid unique IDs and valid optional package hints. Return a boolean.

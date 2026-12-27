@@ -1,13 +1,19 @@
 """Conformance checks against a real shared library selected by the runner."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from copy import copy
+import ctypes as c
 import gc
 import os
+from pathlib import Path
+import subprocess
+import sys
 import unittest
 import weakref
 
-from streaming_sdk import SDK, SDKError, Status
+import streaming_catalog as catalog
+from streaming_sdk import Present, SDK, SDKError, Status
 
 
 class SDKTests(unittest.TestCase):
@@ -16,10 +22,20 @@ class SDKTests(unittest.TestCase):
         cls.sdk = SDK(os.environ["STREAMING_ABI_LIBRARY"])
 
 
+class ShutdownTests(unittest.TestCase):
+    def test_worker_owned_handle_during_interpreter_shutdown(self):
+        result = subprocess.run(
+            [sys.executable, "-B", "-X", "faulthandler", Path(__file__).with_name("shutdown_probe.py")],
+            capture_output=True, timeout=15, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("worker closed safely after retirement", result.stdout, result.stderr)
+
+
 class BridgeTests(SDKTests):
     def test_binary_and_errors(self):
         self.assertIn("bridge", self.sdk.domains())
-        with self.sdk.open("bridge") as endpoint:
+        with self.sdk.open(catalog.DOMAIN_BRIDGE) as endpoint:
             with self.assertRaises(SDKError) as error:
                 endpoint.call("missing")
             self.assertEqual(error.exception.code, Status.UNSUPPORTED)
@@ -97,6 +113,214 @@ class BridgeTests(SDKTests):
             list(pool.map(run, range(32)))
 
 
+class ResourceTests(SDKTests):
+    def test_binding_lifetime(self):
+        with self.sdk.open("bridge") as endpoint:
+            endpoint.bind_bytes("blob", b"\xff\x00x")
+            self.assertEqual(endpoint.call("resource", b"blob"), b"3")
+            buffer = c.create_string_buffer(17)
+            address = c.c_void_p(c.addressof(buffer))
+            with self.assertRaises(SDKError) as error:
+                endpoint.bind_native_trusted("blob", "bad kind", address, 17, owner=buffer)
+            self.assertEqual(error.exception.code, Status.INVALID)
+            self.assertEqual(endpoint.call("resource", b"blob"), b"3")
+            with self.assertRaises(TypeError):
+                endpoint.bind_native_trusted("blob", "bytes", address.value, 17, owner=buffer)
+            with self.assertRaises(ValueError):
+                endpoint.bind_native_trusted("blob", "bytes", address, -1, owner=buffer)
+            endpoint.bind_native_trusted("blob", "bytes", address, 17, owner=buffer)
+            ref = weakref.ref(buffer)
+            del buffer
+            gc.collect()
+            self.assertIsNotNone(ref())
+            self.assertEqual(endpoint.call("resource", b"blob"), b"17")
+            endpoint.unbind("blob")
+            gc.collect()
+            self.assertIsNone(ref())
+            with self.assertRaises(SDKError):
+                endpoint.call("resource", b"blob")
+            endpoint.bind_bytes("blob", b"")
+            self.assertEqual(endpoint.call("resource", b"blob"), b"0")
+
+    def test_provider_owns_opaque_resource_after_unbind(self):
+        with self.sdk.open("diagnostics") as endpoint:
+            owner = c.create_string_buffer(1)
+            ref = weakref.ref(owner)
+            endpoint.bind_native_trusted(
+                "backend", "provider.owner", c.c_void_p(c.addressof(owner)), 0, owner=owner
+            )
+            del owner
+            endpoint.call_json("lifecycle.pin_owner", "backend")
+            endpoint.unbind("backend")
+            gc.collect()
+            self.assertIsNotNone(ref())
+            endpoint.call_json("lifecycle.drop_owner", "backend")
+            gc.collect()
+            self.assertIsNone(ref())
+
+    def test_borrowed_view_and_service(self):
+        def peer(method, data):
+            self.assertEqual(self.sdk.view_bytes("payload"), data)
+
+            def consume(address, length):
+                self.assertEqual(c.string_at(address, length), data)
+
+            self.sdk.with_native_view_trusted("payload", "bytes", consume)
+            with self.assertRaises(SDKError):
+                self.sdk.with_native_view_trusted("payload", "unknown", consume)
+            with self.assertRaises(SDKError):
+                self.sdk.service("unknown", data)
+            if method == "borrow":
+                with self.assertRaises(SDKError):
+                    self.sdk.service("echo", data)
+            if data == b"fail":
+                raise SDKError(Status.INVALID, "bad frame")
+            if method == "scoped":
+                return self.sdk.service("echo", data[::-1])
+            return data
+
+        payload = b"\x00\xff\x01"
+        with self.sdk.open("bridge", peer=peer) as endpoint:
+            for method in ("borrow", "scoped"):
+                with self.assertRaisesRegex(SDKError, "bad frame"):
+                    endpoint.call(method, b"fail")
+                expected = payload if method == "borrow" else payload[::-1]
+                self.assertEqual(endpoint.call(method, payload), expected)
+                with self.assertRaises(SDKError):
+                    self.sdk.view_bytes("payload")
+                with self.assertRaises(SDKError):
+                    self.sdk.service("echo", payload)
+
+
+class SharedTests(SDKTests):
+    def test_retirement_drains_peer_after_resource_release(self):
+        if self.sdk._runtime is None:
+            self.skipTest("legacy library without runtime retirement")
+
+        def callback(method, data):
+            return data
+
+        owner = weakref.ref(callback)
+        with self.sdk.open("bridge") as root, root.share("runtime") as grant:
+            with self.sdk.open("bridge", services=[grant], peer=callback) as endpoint:
+                del callback
+                endpoint.bind_bytes("blob", b"held")
+                with self.assertRaises(SDKError) as busy:
+                    root.call("runtime.retire")
+                self.assertEqual(busy.exception.code, Status.BUSY)
+                self.assertEqual(endpoint.call("invoke", b"works"), b"works")
+                endpoint.unbind("blob")
+                self.assertIsNotNone(owner())
+                self.assertEqual(root.call("runtime.retire"), b"")
+                gc.collect()
+                self.assertIsNone(owner())
+                with self.assertRaises(SDKError):
+                    endpoint.call("invoke", b"expired")
+
+    def test_full_service_array_keeps_both_runtime_gates(self):
+        with ExitStack() as stack:
+            roots = [stack.enter_context(self.sdk.open("bridge")) for _ in range(65)]
+            grants = [stack.enter_context(root.share("runtime")) for root in roots]
+            store = stack.enter_context(roots[0].share("store"))
+            roots[0].call("set", b"at capacity")
+            with self.assertRaises(ValueError):
+                self.sdk.open("bridge", services=[store, *grants])
+            with self.sdk.open("bridge", services=[store, *grants[:64]],
+                               peer=lambda method, payload: payload) as child:
+                self.assertEqual(child.call("get"), b"at capacity")
+                self.assertEqual(child.call("invoke", b"alive"), b"alive")
+                roots[63].call("runtime.retire")
+                with self.assertRaises(SDKError):
+                    child.call("invoke", b"expired")
+
+    def test_close_while_opening(self):
+        with self.sdk.open("bridge") as source:
+            source.call("set", b"kept")
+            store = source.share("store")
+
+        with store, ThreadPoolExecutor(1) as pool:
+            def services():
+                yield store
+                # The open has already borrowed store. Its caller can now
+                # release it without invalidating that pending open.
+                pool.submit(store.close).result()
+
+            with self.sdk.open("bridge", services=services()) as other:
+                self.assertEqual(other.call("get"), b"kept")
+
+    def test_service_lifetime(self):
+        with self.sdk.open("bridge") as source:
+            with self.assertRaises(SDKError) as error:
+                source.share("unknown")
+            self.assertEqual(error.exception.code, Status.UNSUPPORTED)
+            source.call("set", b"\xff\x00")
+            store = source.share("store")
+            with self.assertRaises(TypeError):
+                copy(store)
+            with self.assertRaises(SDKError):
+                self.sdk.open("bridge", services=[store, store])
+            with self.assertRaises(TypeError):
+                self.sdk.open("bridge", services=[123])
+            with self.sdk.open("bridge", services=[store]) as other:
+                self.assertEqual(other.call("get"), b"\xff\x00")
+                other.call("set", b"updated")
+                self.assertEqual(source.call("get"), b"updated")
+            with self.sdk.open("bridge") as independent:
+                self.assertEqual(independent.call("get"), b"")
+
+        def open_on_worker():
+            with self.sdk.open("bridge", services=[store]) as other:
+                store.close()
+                self.assertEqual(other.call("get"), b"updated")
+                other.call("set", b"again")
+                return other.call("get")
+
+        with store, ThreadPoolExecutor(1) as pool:
+            self.assertEqual(pool.submit(open_on_worker).result(), b"again")
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            self.sdk.open("bridge", services=[store])
+
+
+class PresentTests(SDKTests):
+    def test_one_shot(self):
+        calls = []
+        saved = []
+
+        def submit():
+            calls.append("present")
+            return Present.ACCEPTED
+
+        def hook(proceed):
+            saved.append(proceed)
+            with ThreadPoolExecutor(1) as pool:
+                self.assertEqual(pool.submit(proceed).result(), Present.INVALID)
+            self.assertEqual(proceed(), Present.ACCEPTED)
+            self.assertEqual(proceed(), Present.USED)
+            return -77
+
+        self.assertEqual(self.sdk.present(hook, submit), -77)
+        self.assertEqual(saved[0](), Present.INVALID)
+        self.assertEqual(self.sdk.present(lambda _: Present.SKIPPED, submit), Present.SKIPPED)
+        self.assertEqual(calls, ["present"])
+        self.assertEqual(self.sdk.present(lambda proceed: proceed(), lambda: -123), -123)
+        self.assertEqual(self.sdk.present(lambda _: 2, submit), Present.INVALID)
+
+    def test_exceptions(self):
+        saved = []
+
+        def fail(*args):
+            saved.extend(args)
+            raise ValueError("local error")
+
+        with self.assertRaisesRegex(ValueError, "local error"):
+            self.sdk.present(fail, lambda: Present.ACCEPTED)
+        self.assertEqual(saved[0](), Present.INVALID)
+        with self.assertRaisesRegex(ValueError, "local error"):
+            self.sdk.present(lambda proceed: proceed(), fail)
+        result = self.sdk.present(lambda proceed: proceed(), lambda: Present.ACCEPTED)
+        self.assertEqual(result, Present.ACCEPTED)
+
+
 class StateTests(SDKTests):
     def test_temporary_files(self):
         with self.sdk.open("state", {}) as state:
@@ -106,6 +330,14 @@ class StateTests(SDKTests):
             self.assertEqual(state.call_json("files.read", path), data)
             with self.assertRaises(SDKError):
                 state.call_json("files.read", dict(path, name="../x"))
+
+
+def payload(field: str) -> bytes:
+    if field == "@empty":
+        return b""
+    if field.startswith("@hex:"):
+        return bytes.fromhex(field[5:])
+    return field.encode()
 
 
 class VectorTests(SDKTests):
@@ -124,7 +356,7 @@ class VectorTests(SDKTests):
                     self.assertTrue(all(fields), "empty field")
                     domain, config, method, data, expected = fields
                     with self.sdk.open(domain, config.encode()) as endpoint:
-                        self.assertEqual(endpoint.call(method, data.encode()), expected.encode())
+                        self.assertEqual(endpoint.call(method, payload(data)), payload(expected))
         self.assertGreater(rows, 0, "empty vector file")
 
 

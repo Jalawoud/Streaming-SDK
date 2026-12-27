@@ -1,78 +1,94 @@
 # Auditing the public API
 
-Run from the SDK root with Python 3.11+, the toolchain specified in
-[tools/inventory.py](tools/inventory.py), the native build dependencies of
-the crates in scope and a trusted SDK build.
+Use three checks together. The Rust inventory matches public declarations to
+routes, the [native inventory](native-inventory.md) covers the SDK headers,
+and the binding suites exercise observable behavior against one library.
+The tables use the exact domain and local operation names in the
+[generated catalog](catalog.md).
+
+## Check a build
+
+Run from the SDK root with Python 3.11+, Clang, the native dependencies for
+the selected features, and the Rust toolchains in the [workflow](../.github/workflows/abi.yml).
+Only load a trusted library. These commands assume Cargo's default target directory.
 
 ```sh
+cargo build --locked --all-features --manifest-path abi/Cargo.toml
 python3 -B abi/tools/inventory.py --target-dir target/inventory \
-    --library /absolute/path/to/libstreaming_abi.so > inventory.json
+    --library abi/target/debug/libstreaming_abi.so --require-all > linux.json
+python3 -B abi/tools/catalog.py --strict --check --inventory linux.json
+python3 -B abi/tools/test_catalog.py
+python3 -B abi/tools/binding_catalog.py --check
+python3 -B abi/tools/check_bindings.py
+python3 -B abi/tools/native_inventory.py --check
 ```
 
-Omit `--library` for a source-only inventory. Add `--offline` with a
-populated Cargo cache. For a smaller check use e.g. `--crate host --crate
-client`. Use `--reuse` only with unchanged sources, toolchain, target and
-features. It skips compilation and trusts the existing rustdoc JSON.
+`--require-all` checks every domain and the set of public values reported by
+[bridge.constants](constants.md). It also compares each linked contract to
+its source TSV byte for byte. For a smaller library use `--verify-library`
+to check only the linked contracts. Omit `--library` for a source inventory.
+Use `--offline` with a populated Cargo cache. `--reuse` trusts the existing
+rustdoc JSON, so only use it for unchanged sources, toolchain, platform and
+features. Use `--crate host --crate client` or `--no-modules` for a local
+investigation. Use the complete profile for the strict comparison.
 
-The tool gets public functions, inherent methods and trait methods from
-rustdoc. It counts declarations, including distinct generic implementations
-at different source locations, and records their defining paths. Paths can
-contain private module names even when the item has a public re-export.
-Signatures without bodies require separate evidence from implementations.
-Review the selected feature flags and platform in `crates`.
+## Source and target coverage
 
-`review` groups declarations by likely owner. With a library, the Python
-binding calls the C API to list domains. `missing_review_domains` flags
-queues whose names are absent from the loaded build. A domain can expose a
-subset, combine several Rust methods or route through another domain. Check
-the operation, request, response, grants, lifetime and failure paths against
-the original API. No domain list establishes parity.
-
-## Linux baseline
-
-With nightly-2026-08-20 and this script's 12 crate configurations, the initial
-Linux x86-64 scan counted 1,308 declarations (1,029 inherent methods, 164
-free functions and 115 trait methods). Four groups worth checking separately
-when auditing domain coverage are listed below.
-
-| Review area | Declarations | Examples |
-| --- | ---: | --- |
-| Streaming compatibility (`transport`) | 23 | Controller reports, FEC, stream offers, video receivers |
-| Network reporting (`reporting`) | 8 | Reason classification and audit reporting |
-| Host drivers (`reporting`) | 3 | Dependency validation |
-| Host hooks (`hooks`) | 17 | Stack ordering, continuations and guards |
-
-These counts are an initial review list. Some behavior may already be reached
-indirectly. The inventory excludes constants, fields, macros, trait impl
-overrides, standalone module crates and C-only headers. Other targets and
-feature combinations require separate builds. Check the original portable,
-host manager and client headers for native-only operations.
-
-## Execution evidence by binding
-
-To compare individual consumers, build the ABI with Rust coverage
-instrumentation (`RUSTFLAGS="-C instrument-coverage"`) and matching
-`llvm-tools`. Run each binding's conformance suite against that same library,
-with a distinct empty profile directory for each language. For example, set
-`LLVM_PROFILE_FILE="$PWD/profiles/rust/%p-%m.profraw"` for the Rust process.
-Use the Rust toolchain's matching LLVM binaries to convert each set.
+[Inventory configuration](tools/inventory.py) lists the crates, feature
+selections and rustdoc version. The Linux configuration includes host, client,
+portable, manager, runtime, transport and module crates. Windows adds the
+platform worker. For a cross target supply `--target TRIPLE` and set up its
+native headers, SDKs, toolchain and build dependencies. Pass the resulting
+files together to check target-specific additions.
 
 ```sh
-llvm-profdata merge -sparse profiles/rust/*.profraw -o rust.profdata
-llvm-cov export -instr-profile=rust.profdata /absolute/path/to/libstreaming_abi.so > rust.json
-python3 -B abi/tools/inventory.py --target-dir target/inventory --reuse \
-    --coverage rust=rust.json > evidence.json
+python3 -B abi/tools/catalog.py --strict --check \
+    --inventory linux.json --inventory windows.json \
+    --inventory macos.json --inventory android.json
 ```
 
-Repeat `--coverage NAME=FILE` in the same invocation for C, C++, Swift,
-Objective-C, Java, Kotlin, Python, Go and C# as applicable. Keep their
-profiles separate, including JVM languages. A missing report means there
-is no execution evidence for that language in this run. Import rejects
-reports with no executed code in `abi/src`. Use the same checkout and source
-revision for profiling and inventory.
+- `operations` contains public free functions, inherent methods and trait
+  method declarations, including those without bodies. Paths follow rustdoc
+  and can name a defining module behind a public re-export. Several generic
+  implementations can share one path. The key is the crate directory plus
+  the fully qualified path. Keep the source spans when comparing counts.
+- `values` contains public constants, associated constants and statics.
+  [Value mappings](parity/constants/) distinguish static values from active
+  runtime tables and negotiated capabilities.
+- [Base mappings](parity/) describe a direct call, adapter, callback, data
+  representation or lifecycle step. [Platform additions](parity/targets/)
+  account for different target APIs. [Platform types](parity/types/) document
+  additional representations separately from callable counts.
+- A route may name a domain's `@open`, `@close` or `@share.NAME`, a fixed
+  method or an operation with a dynamic suffix. Multiple source declarations
+  may use one route. Inspect each mapping's notes and the linked guide for
+  its configuration, grants, callback protocol and failure behavior.
+- Struct fields, enum variants, macros and trait implementation overrides
+  do not add standalone function names. Verify them through the relevant
+  serialized types, callbacks, native layouts and tests. Provider-supplied
+  exports and one retired C field have [explicit classifications](native-inventory.md#boundaries).
 
-`span_hits` identifies language reports with an executed code region starting
-inside the declaration's source lines. A hit can result from an internal call,
-shared line or nested closure. A missing hit can reflect inlining, conditional
-compilation, an untested branch or a missing adapter. Validate actual
-observable results through each binding before marking an operation complete.
+The catalog check rejects gaps, colliding identifiers, unknown routes,
+missing target or value metadata and stale generated files. After updating
+[contracts](contracts/), run `python3 -B abi/tools/catalog.py` and
+`python3 -B abi/tools/binding_catalog.py`. Check the Rust raw declarations
+with `sh abi/bindings/rust/generate.sh --check`. Keep the application
+wrapper free of dependencies on the Rust implementation.
+
+## Execution evidence
+
+Build and run the [Linux conformance suite](README.md#run-conformance-checks-on-linux).
+Every binding must pass the same binary and JSON cases and the
+[callback scenarios](tests/peers/README.md). The suite also loads one
+portable plugin through each language. Use the [instrumentation guide](tools/coverage/README.md)
+to correlate executions with source declarations. The verifier separates
+language profiles, checks the library build ID and reports per-export,
+domain and function counts.
+
+`entry_counts` measures matched LLVM function entries. `span_hits` records
+executed regions beginning inside a declaration's lines and may include a
+closure. An entry can come from an internal call. A missing hit may reflect
+a trait signature, inlining, a platform condition or an unexercised path.
+Inspect the actual behavior and error assertions before claiming equivalence
+for a specific operation. Cross-compilation and emulation cannot establish
+behavior on physical devices.

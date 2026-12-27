@@ -31,7 +31,17 @@ impl Processor for Worker {
             let request = json(
                 serde_json::json!({"input":f.input.as_raw_fd(),"output":f.output.as_raw_fd(),"sequence":f.sequence,"timestamp_ns":f.timestamp_ns}),
             )?;
-            let fd = parse(&self.0.invoke("processor.frame", &request)?)?;
+            let view = |name, fd: std::os::fd::BorrowedFd<'_>| {
+                let address = std::num::NonZeroUsize::new(fd.as_raw_fd() as usize + 1)
+                    .expect("nonnegative descriptor");
+                View::new(name, "dmabuf.fd", address, 0)
+            };
+            let views = [view("input", f.input), view("output", f.output)];
+            let fd = parse(
+                &self
+                    .0
+                    .invoke_borrowed("processor.frame", &request, &views)?,
+            )?;
             Ok(duplicate(fd)?)
         };
         match exchange() {
@@ -149,14 +159,46 @@ impl Channel {
             },
             &Logger::stderr("capture.processor"),
         )?;
-        self.output = result.result;
-        let fence = self
-            .output
-            .as_ref()
-            .and_then(|f| f.planes.first()?.acquire_fence.as_ref())
-            .map(AsRawFd::as_raw_fd);
-        json(serde_json::json!({"decision":result.decision,"fence":fence}))
+        finish(&mut self.output, result)
     }
+}
+
+#[cfg(feature = "host-managers")]
+pub(crate) fn process_signed(
+    processor: &mut streaming_host_plugins::interfaces::processor::SignedProcessor,
+    format: Format,
+    retained: &mut Option<DmaBufFrame>,
+    input: &[u8],
+) -> Result<Vec<u8>> {
+    *retained = None;
+    format.validate()?;
+    let Process {
+        input,
+        output,
+        sequence,
+        timestamp_ns,
+        timeout_ms,
+    } = parse(input)?;
+    let result = processor
+        .process(
+            input.frame(format, sequence, timestamp_ns)?,
+            output.frame(format, 0, 0)?,
+            Instant::now() + Duration::from_millis(timeout_ms.into()),
+        )
+        .map_err(Error::failed)?;
+    finish(retained, result)
+}
+
+fn finish(
+    retained: &mut Option<DmaBufFrame>,
+    result: host::outcome::Completion<Option<DmaBufFrame>>,
+) -> Result<Vec<u8>> {
+    *retained = result.result;
+    let fence = retained
+        .as_ref()
+        .and_then(|f| f.planes.first()?.acquire_fence.as_ref())
+        .map(AsRawFd::as_raw_fd);
+    json(serde_json::json!({"decision":result.decision,"fence":fence}))
 }
 
 #[cfg(test)]
@@ -173,5 +215,53 @@ mod tests {
         let mut out = [0];
         b.read_exact(&mut out).unwrap();
         assert_eq!(&out, b"x");
+    }
+
+    #[test]
+    fn validate_shape_and_borrow_worker_descriptors() {
+        use std::os::fd::AsFd;
+        let mut stream = open(b"{}", None).unwrap();
+        assert!(
+            stream
+                .call("processor.validate", br#"{"width":8193,"height":1}"#)
+                .is_err()
+        );
+        stream
+            .call("processor.validate", br#"{"width":8192,"height":1}"#)
+            .unwrap();
+        let (r, w) = std::io::pipe().unwrap();
+        let (fence, _) = std::io::pipe().unwrap();
+        let fd = fence.as_raw_fd();
+        let mut worker = Worker(Peer::new(move |m, p| match m {
+            "processor.frame" => {
+                let request: serde_json::Value = parse(p)?;
+                assert_eq!(request["timestamp_ns"], 12);
+                assert_ne!(request["input"], request["output"]);
+                for name in ["input", "output"] {
+                    assert_eq!(
+                        view(name, "dmabuf.fd")?.0.get() - 1,
+                        request[name].as_u64().unwrap() as usize
+                    );
+                }
+                json(fd)
+            }
+            "processor.cleanup" => Ok(vec![]),
+            _ => panic!(),
+        }));
+        let mut decision = Decision::default();
+        let out = worker
+            .process(
+                Frame {
+                    input: r.as_fd(),
+                    output: w.as_fd(),
+                    sequence: 5,
+                    timestamp_ns: 12,
+                },
+                &mut decision,
+            )
+            .unwrap();
+        decision.check_result(true).unwrap();
+        assert_ne!(out.as_raw_fd(), fence.as_raw_fd());
+        worker.cleanup().unwrap();
     }
 }

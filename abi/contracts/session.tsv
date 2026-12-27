@@ -1,0 +1,39 @@
+@open	json	empty	Configure listener, service and method grants, media channels, worker and pipeline.
+outcome	empty	json	Read the last invoke or media observation diagnostic without changing binary replies.
+prepare	json	json	Negotiated StreamInfo to a checked session plan completion. Lends authorized services during dispatch.
+event	json	json	Notify listener with stream and phase. Returns checked completion and retires matching terminal generation.
+publish	json	empty	Run dedicated stdio worker until EOF for listener, frame or processing interfaces.
+application	json	empty	Attach authorized fresh launch resources with deferred cleanup.
+input	json	json	Forward a transformed input event with the same type and controller slot.
+feedback	json	json	Transform a batch while preserving slot, effect kind and count.
+invoke/*	bytes	bytes	Call interface/major/operation on the session plugin under an exact grant.
+raw/*	bytes	empty	Observe CPU image bytes. Suffix carries sequence, timestamp, dimensions, pixel format and plane layouts.
+video/*	bytes	empty	Observe coded bytes with sequence, timestamp and keyframe and invalidation flags.
+opus/*	bytes	empty	Observe Opus bytes with sequence and timestamp.
+cleanup	empty	empty	Retire streams, listener, supervisor and application resources once.
+merge	json	json	Combine plans in priority order and report rejected fields.
+rgb	json	json	Apply a bounded color matrix to one RGB sample.
+compose	json	json	Compose a bounded plan with a floating point conversion.
+matrix.rows	json	json	Validate normalized matrix rows and return integer coefficients.
+matrix.write	json	json	Pack a color matrix into encoder tuning and preserve unrelated entries.
+matrix.clear	json	json	Remove only color-plan values from encoder tuning.
+matrix.read	json	json	Decode tuning into a matrix, or null for invalid or absent plans.
+audio_plan	json	json	Validate stereo attenuation and return channel percentages.
+input_plan	json	json	Validate and return relative mouse sensitivity percentage.
+launch_plan	json	json	Check a plan against the current application and generation.
+launch.new	json	json	Create a launch policy from app, generation, visibility and vsync flags, or null.
+launch.for_stream	json	json	Create a launch policy from a fresh stream and two flags, or null.
+gamepad.plan	json	json	Validate a slot mask, stick threshold and feedback limits.
+gamepad.input	json	json	Apply selected-slot deadzone to a controller event.
+gamepad.feedback	json	json	Apply selected-slot amplitude limits to a feedback event.
+screens	json	json	Model screen sharing, usage and slot selection without reserving a display.
+launch.current	empty	json	Probe the linked target key and return an SDK-validated identifier or null.
+workload.generation	empty	json	Read the authorized application's active generation or null.
+workload.owns	json	json	Check process identity with before and after generation checks.
+desktop.resources	json	json	Resolve a primary desktop slot name to the provider resource group without granting access.
+desktop.managed	empty	json	Return names of the full managed desktop resource group.
+load	json	empty	Load a trusted native listener by registered library name with optional rollback diagnostics.
+native	json	json	Observe a registered native surface for the prepared generation and return any changed outcome.
+stream.audio	bytes	bytes	Transform one Opus packet prefixed by a little-endian sequence and return payload bytes.
+stream.encoder	bytes	bytes	Run encoder input and output transforms around a granted provider, returning coded output or pending.
+stream.capture	bytes	bytes	Transform an authorized capture surface then pass to a synchronous consumer and return its reply.

@@ -1,0 +1,14 @@
+@open	json	empty	Configure one portable v1 host with optional peer, independent invoke and services grants, and permitted observation kinds.
+abi_version	empty	json	Read the portable plugin runtime ABI version.
+status_message	json	text	Convert a signed 32-bit portable status to its runtime message.
+attach	empty	json	Install the peer as a v1 plugin and return startup capabilities or an initialization failure.
+attach_table	json	json	Claim an initialized v1 plugin from a portable.table pointer slot. Transfer ownership only on successful attachment.
+create	json	json	Start the linked factory in a trusted portable.factory resource by slot name and report any rollback warning separately.
+load	json	json	Load the approved native image in a trusted portable.library resource by slot name and report any rollback warning separately.
+capabilities	empty	json	Read installed prepare, event, invoke and observe callback flags for this instance.
+prepare	json	json	Pass a stream and optional services flag for a validated plan decision.
+event	json	json	Pass a stream, portable phase number and optional services flag for a notification decision.
+invoke	mixed	mixed	Send a JSON line with interface, major, operation and capacity followed by bytes. Receive a decision line and confirmed reply bytes.
+observe	mixed	json	Send a stream and Opus, coded video or CPU frame descriptor as a JSON line followed by ordered bytes. Receive the observer decision.
+observe_native	json	json	Dispatch a stream and raw frame using named surface and optional fence registrations. Borrowed access ends on callback return.
+close	empty	json	Consume the plugin once, return its cleanup decision and release any retained native owner.

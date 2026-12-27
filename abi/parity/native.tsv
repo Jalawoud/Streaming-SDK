@@ -1,0 +1,42 @@
+plugins	streaming_plugins::Manager::check_media	direct	native.check_media	Authorize and run the manager's media package preflight.
+plugins	streaming_plugins::Manager::open	direct	native.media.open	Open a managed session without a private owner.
+plugins	streaming_plugins::Manager::open_for	direct	native.media.open	Pin the named owner and pass it to the manager for linked implementations.
+plugins	streaming_plugins::Manager::pacing	direct	native.pacing.load	Resolve and load the active video pacing stack.
+plugins	streaming_plugins::Manager::selected	direct	native.selected	Ask the manager for the selected provider count by contract.
+plugins	streaming_plugins::native::Factories::is_empty	direct	native.factories.empty	Inspect the loaded provider stack before opening it.
+plugins	streaming_plugins::native::Factories::load	adapter	native.factories.load	Load SDK-arranged providers and claims for an authorized contract.
+plugins	streaming_plugins::native::Factories::open	lifecycle	native.factories.open	Consume prepared factories and retain the open plugins with their device pins.
+plugins	streaming_plugins::native::Factory::module	direct	native.factory.module	Serialize the prepared module identity, claims and ABI.
+plugins	streaming_plugins::native::Factory::open_with_device	lifecycle	native.factory.open	Consume a prepared factory using the pinned device and session parameters.
+plugins	streaming_plugins::native::Factory::prepare	adapter	native.factory.prepare	Load the authorized playback selection for this contract.
+plugins	streaming_plugins::native::FrameMeta::generated	direct	native.generated	Ask whether the supplied frame metadata indicates a generated frame.
+plugins	streaming_plugins::native::Instance::check	direct	native.instance.check	Check a supplied status against the provider identity.
+plugins	streaming_plugins::native::Instance::module	direct	native.instance.module	Read module metadata at a live index.
+plugins	streaming_plugins::native::Instance::poll_local_feedback	direct	native.instance.feedback	Poll an individual instance for local feedback at the supplied timestamp.
+plugins	streaming_plugins::native::Instance::raw	callback	native.instance.borrow	Lend the provider table and context to native.media during a synchronous callback.
+plugins	streaming_plugins::native::Instance::reset	adapter	native.instance.reset	Reset an individual live instance by index.
+plugins	streaming_plugins::native::Plugins::answer	callback	native.plugins.answer	Use native.answer as the predicate when resolving a claim.
+plugins	streaming_plugins::native::Plugins::chain	direct	native.plugins.chain	Return the ordered list of indices serving a claim.
+plugins	streaming_plugins::native::Plugins::item_mut	adapter	native.instance.reset	Borrow a live instance mutably by index for reset and other instance methods.
+plugins	streaming_plugins::native::Plugins::iter	adapter	native.plugins.modules	Serialize module metadata in iteration order.
+plugins	streaming_plugins::native::Plugins::reset	direct	native.plugins.reset	Reset enabled instances as a group.
+plugins	streaming_plugins::native::Plugins::running	direct	native.plugins.running	Collect the running provider indices.
+plugins	streaming_plugins::native::Plugins::turn_off	direct	native.plugins.disable	Disable the selected provider and report remaining coverage.
+plugins	streaming_plugins::native::playback_selection	adapter	native.playback_selection	Resolve a single provider with its settings and successor.
+plugins	streaming_plugins::native::session::Session::claim	direct	native.media.claim	Query an index by claim name and position.
+plugins	streaming_plugins::native::session::Session::disable	direct	native.media.disable	Retire a provider and report remaining coverage.
+plugins	streaming_plugins::native::session::Session::filter	direct	native.media.filter	Apply the managed filter to an owned copy of the planar frame.
+plugins	streaming_plugins::native::session::Session::extensions	callback	native.media.borrow	Use the validated role callbacks through media operations or borrow the indexed provider table.
+plugins	streaming_plugins::native::session::Session::get	callback	native.media.borrow	Lend the live table and context at a session index to native.media.
+plugins	streaming_plugins::native::session::Session::is_empty	direct	native.media.empty	Query whether there are no slots.
+plugins	streaming_plugins::native::session::Session::len	direct	native.media.len	Return the number of session slots.
+plugins	streaming_plugins::native::session::Session::poll_local_feedback	direct	native.media.feedback	Poll a session index for a local feedback pulse.
+plugins	streaming_plugins::native::session::Session::reset	direct	native.media.reset	Reset the managed session and pending metadata.
+plugins	streaming_plugins::native::session::Session::validate_frame_len	direct	native.media.validate	Verify a proposed frame byte count before submission.
+plugins	streaming_plugins::native::with_settings	callback	native.settings.borrow	Lend a terminated SDK settings array to native.settings during conversion.
+plugins	streaming_plugins::pacing::loader::PacingPlugin::check	adapter	native.pacing.status	Check the loaded stack before reading its status.
+plugins	streaming_plugins::pacing::loader::PacingPlugin::load	adapter	native.pacing.load	Manager pacing calls the loader with the current SDK arrangement.
+plugins	streaming_plugins::pacing::loader::PacingPlugin::planner	adapter	native.pacing.planner	Copy the non-Windows planner path as bytes or return null for linked code.
+plugins	streaming_plugins::pacing::loader::PacingPlugin::running	direct	native.pacing.status	Return the running provider IDs.
+plugins	streaming_plugins::pacing::loader::PacingPlugin::supports_proposals	direct	native.pacing.status	Include the proposal capability in the status object.
+plugins	streaming_plugins::pacing::loader::PacingPlugin::table	callback	native.pacing.borrow	Lend the active table and optional policy to native.pacing synchronously.

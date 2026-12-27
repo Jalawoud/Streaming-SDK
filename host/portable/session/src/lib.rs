@@ -181,10 +181,12 @@ fn settle<T>(
     }
 }
 
-impl SessionHooks for Listener {
-    fn prepare(
+impl Listener {
+    /// Prepare while lending a host-selected service for this callback only.
+    pub fn prepare_with(
         &mut self,
         info: &StreamInfo,
+        service: Option<&dyn bindings::Service>,
         context: &ProviderContext,
         decision: &mut Decision,
     ) -> ProviderResult<StreamPlan> {
@@ -195,7 +197,10 @@ impl SessionHooks for Listener {
         {
             return decision.fulfill(Ok(StreamPlan::default()));
         }
-        let result = self.active().and_then(|host| host.prepare(&stream(info)));
+        let result = self.active().and_then(|host| match service {
+            Some(service) => host.prepare_with(&stream(info), service),
+            None => host.prepare(&stream(info)),
+        });
         let plan = settle("session.prepare", context, decision, result)?;
         Ok(StreamPlan {
             prefer_encoder: plan.prefer_encoder,
@@ -207,9 +212,11 @@ impl SessionHooks for Listener {
         })
     }
 
-    fn event(
+    /// Notify while lending a host-selected service for this callback only.
+    pub fn event_with(
         &mut self,
         event: &SessionEvent,
+        service: Option<&dyn bindings::Service>,
         context: &ProviderContext,
         decision: &mut Decision,
     ) -> ProviderResult<()> {
@@ -220,10 +227,35 @@ impl SessionHooks for Listener {
         {
             return decision.fulfill(Ok(()));
         }
-        let result = self
-            .active()
-            .and_then(|host| host.event(&stream(&event.stream), phase(event.phase)?));
+        let result = self.active().and_then(|host| {
+            let descriptor = stream(&event.stream);
+            let phase = phase(event.phase)?;
+            match service {
+                Some(service) => host.event_with(&descriptor, phase, service),
+                None => host.event(&descriptor, phase),
+            }
+        });
         settle("session.event", context, decision, result)
+    }
+}
+
+impl SessionHooks for Listener {
+    fn prepare(
+        &mut self,
+        info: &StreamInfo,
+        context: &ProviderContext,
+        decision: &mut Decision,
+    ) -> ProviderResult<StreamPlan> {
+        self.prepare_with(info, None, context, decision)
+    }
+
+    fn event(
+        &mut self,
+        event: &SessionEvent,
+        context: &ProviderContext,
+        decision: &mut Decision,
+    ) -> ProviderResult<()> {
+        self.event_with(event, None, context, decision)
     }
 
     fn cleanup(&mut self) -> CleanupResult {

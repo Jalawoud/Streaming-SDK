@@ -26,11 +26,17 @@ case $(uname -s) in
         ;;
     *) echo "Use a macOS or Linux toolchain." >&2; exit 2 ;;
 esac
+if [[ -n ${STREAMING_PROFILE_DIR:-} ]]; then
+    source ../../tools/coverage/profile.sh swift suite
+fi
 swift test -j 2 --scratch-path "$scratch/swift" -Xlinker "-L$lib" -Xlinker -rpath -Xlinker "$lib"
 if [[ -n "${objc[0]:-}" ]]; then
     "${OBJC:-clang}" -Wall -Wextra -Werror -O2 -ISources/StreamingObjC/include \
-        Sources/StreamingObjC/Endpoint.m Tests/ObjC/main.m "${objc[@]}" \
+        Sources/StreamingObjC/Endpoint.m Tests/ObjC/*.m "${objc[@]}" \
         -L"$lib" -lstreaming_abi -Wl,-rpath,"$lib" -o "$scratch/objc"
+    if [[ -n ${STREAMING_PROFILE_DIR:-} ]]; then
+        source ../../tools/coverage/profile.sh objc suite
+    fi
     "$scratch/objc"
     echo "Objective-C conformance passed"
 fi

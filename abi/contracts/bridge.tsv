@@ -1,0 +1,15 @@
+@open	json	empty	Optional peer and optional shared store. Otherwise creates an empty byte store.
+@share.store	empty	empty	Export this store as an opaque service for opening other bridge endpoints.
+echo	bytes	bytes	Return the input unchanged.
+invoke	bytes	bytes	Ask the peer to handle invoke, forwarding its status and output.
+borrow	bytes	bytes	Invoke borrow with a callback-scoped bytes view named payload.
+scoped	bytes	bytes	Invoke scoped with the payload view and grant the reverse echo service.
+resource	text	json	Return the length of a named bytes registration, without reading its address.
+set	bytes	empty	Replace the bytes held by the endpoint's store.
+get	empty	bytes	Read a snapshot of the store.
+domains	empty	json	List the domains included in the linked build.
+catalog	text	text	Return the tab-separated contract for a linked domain, including optional methods that depend on platform and providers.
+@share.runtime	empty	empty	Gate callbacks registered on endpoints opened with this service until language runtime shutdown.
+@share.runtime_control	empty	empty	Allow a bridge on another thread to retire this callback runtime.
+runtime.retire	empty	empty	Stop callback entry and wait for active calls. Release native pins before shutdown. See streaming_shared.h.
+constants	text	json	Read public SDK values by Rust path prefix. Empty input selects every available constant in this build.

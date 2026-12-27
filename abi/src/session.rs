@@ -1,6 +1,7 @@
 //! Session listeners use the portable dispatch table even for attached peers.
-//! The caller supplies the grant set. No device or native pointer is accepted.
+//! The host selects grants. Native objects require host registrations.
 use crate::common::*;
+use crate::portable::{Grant, Kind, plan};
 use host::{
     lifecycle::ProviderScope,
     logging::{FailureAction, Logger},
@@ -14,7 +15,15 @@ use portable_session::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 mod filters;
+#[cfg(windows)]
+pub(crate) use filters::gamepad_call;
+#[cfg(any(windows, test))]
+pub(crate) use filters::{gamepad_hooks, preparation_hooks};
+mod native;
+mod pipeline;
 mod plans;
+mod probes;
+mod services;
 #[cfg(test)]
 mod tests;
 mod worker;
@@ -23,28 +32,18 @@ mod worker;
 #[serde(deny_unknown_fields, default)]
 struct Config {
     invoke: Vec<Grant>,
+    services: Vec<Grant>,
+    owner_thread: bool,
+    library: bool,
+    pipeline: pipeline::Options,
     observe: Vec<Kind>,
     worker: bool,
     application: bool,
+    stream_context: bool,
     input: bool,
     feedback: bool,
     cleanup: bool,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Grant {
-    interface: String,
-    major: u32,
-    operation: String,
-}
-#[derive(Copy, Clone, Deserialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
-enum Kind {
-    Opus,
-    Video,
-    Raw,
-}
-
 struct Attached {
     peer: Peer,
     cleanup: bool,
@@ -57,11 +56,19 @@ fn invalid(_: impl std::fmt::Display) -> vs::Error {
     )
 }
 impl Attached {
-    fn send<T: DeserializeOwned>(&self, method: &str, request: impl Serialize) -> vs::Reply<T> {
-        let raw = self
-            .peer
-            .invoke(method, &json(request).map_err(invalid)?)
-            .map_err(invalid)?;
+    fn send<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        request: impl Serialize,
+        service: vs::Services<'_>,
+    ) -> vs::Reply<T> {
+        let raw = services::request(
+            &self.peer,
+            method,
+            &json(request).map_err(invalid)?,
+            service,
+        )
+        .map_err(invalid)?;
         let reply: Completion<std::result::Result<T, ()>> = parse(&raw).map_err(invalid)?;
         reply
             .decision
@@ -100,26 +107,23 @@ impl Attached {
 }
 impl vs::Plugin for Attached {
     const OBSERVE_MEDIA: bool = true;
-    fn prepare(&mut self, s: &vs::Stream, _: vs::Services<'_>) -> vs::Reply<vs::Plan> {
-        self.send::<StreamPlan>("session.prepare", stream_info(s))
-            .map(|r| {
-                r.map(|p| vs::Plan {
-                    prefer_encoder: p.prefer_encoder,
-                    rumble_percent: p.rumble_percent,
-                    haptics_percent: p.haptics_percent,
-                    stick_deadzone: p.stick_deadzone,
-                    invert_left_y: p.invert_left_y,
-                    invert_right_y: p.invert_right_y,
-                })
-            })
+    fn prepare(&mut self, s: &vs::Stream, service: vs::Services<'_>) -> vs::Reply<vs::Plan> {
+        self.send::<StreamPlan>("session.prepare", stream_info(s), service)
+            .map(|r| r.map(plan))
     }
-    fn event(&mut self, s: &vs::Stream, phase: vs::Phase, _: vs::Services<'_>) -> vs::Reply<()> {
+    fn event(
+        &mut self,
+        s: &vs::Stream,
+        phase: vs::Phase,
+        service: vs::Services<'_>,
+    ) -> vs::Reply<()> {
         self.send(
             "session.event",
             SessionEvent {
                 stream: stream_info(s),
                 phase: session_phase(phase),
             },
+            service,
         )
     }
     fn invoke(&mut self, r: vs::Request<'_>, out: &mut [u8]) -> vs::Reply<usize> {
@@ -138,7 +142,7 @@ impl vs::Plugin for Attached {
         dst.copy_from_slice(&bytes);
         Ok(vs::Completion::fulfilled(bytes.len()))
     }
-    fn observe(&mut self, _: &vs::Stream, media: vs::Media<'_>) -> vs::Reply<()> {
+    fn observe(&mut self, stream: &vs::Stream, media: vs::Media<'_>) -> vs::Reply<()> {
         match media {
             vs::Media::Opus {
                 sequence,
@@ -187,7 +191,15 @@ impl vs::Plugin for Attached {
                     )
                 }
             }
-            _ => Err(invalid("unsupported storage")),
+            native @ vs::Media::RawVideo { .. } => {
+                let response =
+                    crate::portable::media_callback(&self.peer, "session.native", stream, native)
+                        .map_err(invalid)?;
+                if !response.is_empty() {
+                    return Err(invalid("unexpected native media reply"));
+                }
+                Ok(vs::Completion::fulfilled(()))
+            }
         }
     }
     fn close(&mut self) -> vs::Reply<()> {
@@ -201,18 +213,38 @@ impl vs::Plugin for Attached {
 
 struct Session {
     listener: Option<Listener>,
-    scope: ProviderScope,
+    scope: Option<ProviderScope>,
     config: Config,
     filters: filters::Filters,
     prepared: Option<StreamInfo>,
-    retired: bool,
     app: Option<filters::Application>,
+    pipe: pipeline::Pipeline,
+    library: Option<Resource>,
+    last_outcome: serde_json::Value,
 }
 pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
     let config: Config = parse(config)?;
     let scope = ProviderScope::new(Logger::stderr("streaming.session"));
-    let listener = peer
+    if (!config.services.is_empty() && (peer.is_none() || config.worker || config.owner_thread))
+        || config.owner_thread
+            && (peer.is_none() || !config.observe.is_empty() || !config.invoke.is_empty())
+    {
+        return Err(Error::invalid(
+            "service grants need a synchronous peer and exported hooks only accept session calls",
+        ));
+    }
+    if config.library && (config.owner_thread || config.worker || config.cleanup) {
+        return Err(Error::invalid(
+            "native listeners own their cleanup and run on the host thread",
+        ));
+    }
+    if config.stream_context && peer.is_none() {
+        return Err(Error::invalid("stream install requires a trusted peer"));
+    }
+    config.pipeline.validate(peer.as_ref())?;
+    let mut listener = peer
         .as_ref()
+        .filter(|_| !config.library)
         .map(|p| {
             vs::Host::attach(Attached {
                 peer: p.clone(),
@@ -222,15 +254,28 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
         })
         .transpose()
         .map_err(Error::failed)?;
+    if config.owner_thread {
+        let inner = listener.take().ok_or_else(Error::unsupported)?;
+        let exported = portable_session::export::Hooks::start(
+            Logger::stderr("streaming.session.owner"),
+            move |_| Ok(inner),
+        )
+        .map_err(Error::failed)?;
+        listener = Some(Listener::new(
+            vs::Host::attach(exported).map_err(Error::failed)?,
+        ));
+    }
     scope.started();
     Ok(Box::new(Session {
         listener,
-        scope,
+        scope: Some(scope),
         config,
         filters: filters::Filters::new(peer),
         prepared: None,
-        retired: false,
         app: None,
+        pipe: Default::default(),
+        library: None,
+        last_outcome: serde_json::Value::Null,
     }))
 }
 fn finish<T: Serialize>(reply: Completion<host::stream::ProviderResult<T>>) -> Result<Vec<u8>> {
@@ -244,6 +289,12 @@ fn finish<T: Serialize>(reply: Completion<host::stream::ProviderResult<T>>) -> R
     })
 }
 impl Session {
+    fn context(&self) -> Result<host::lifecycle::ProviderContext> {
+        self.scope
+            .as_ref()
+            .map(ProviderScope::context)
+            .ok_or_else(|| Error::invalid("session retired"))
+    }
     fn listener(&mut self) -> Result<&mut Listener> {
         self.listener.as_mut().ok_or_else(Error::unsupported)
     }
@@ -251,13 +302,17 @@ impl Session {
         self.listener()?.host_mut().ok_or_else(Error::unsupported)
     }
     fn retire(&mut self) -> Result<()> {
-        self.retired = true;
+        let scope = self.scope.take();
+        self.pipe = Default::default();
         let result = self.listener.take().map(|mut l| l.cleanup()).transpose();
-        self.scope.finish();
+        drop(scope);
+        self.library = None;
         if self.app.as_ref().is_some_and(|app| app.failed()) {
             return Err(Error::failed("Application hook cleanup failed"));
         }
-        result.map_err(|e| Error::failed(e.reason()))?;
+        result.map_err(|e| {
+            Error::failed(serde_json::json!({"reason":e.reason(),"audit_id":e.audit_id()}))
+        })?;
         Ok(())
     }
     fn invoke(&mut self, method: &str, data: &[u8]) -> Result<Vec<u8>> {
@@ -274,8 +329,8 @@ impl Session {
             .and_then(Listener::host_mut)
             .ok_or_else(Error::unsupported)?;
         let mut out = vec![0; 1 << 20];
-        let reply = host.invoke(request, &mut out).map_err(Error::failed)?;
-        out.truncate(reply.value);
+        let reply = host.invoke(request, &mut out);
+        out.truncate(self.record("session.invoke", reply)?);
         Ok(out)
     }
     fn observe(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
@@ -357,24 +412,35 @@ impl Session {
         if parts.next().is_some() {
             return Err(Error::invalid("trailing media header"));
         }
-        let _reply = self.host()?.observe(&s, media).map_err(Error::failed)?;
+        let reply = self.host()?.observe(&s, media);
+        self.record("session.observe", reply)?;
         Ok(Vec::new())
     }
 }
 impl Drop for Session {
     fn drop(&mut self) {
-        if !self.retired {
+        if self.scope.is_some() {
             let _ = self.retire();
         }
     }
 }
 impl Endpoint for Session {
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
-        if self.retired {
-            return Err(Error::invalid("session retired"));
+        let ctx = self.context()?;
+        if method == "outcome" {
+            return json(&self.last_outcome);
         }
-        let ctx = self.scope.context();
+        self.last_outcome = serde_json::Value::Null;
         match method {
+            "launch.current" | "workload.generation" | "workload.owns" | "desktop.resources" => {
+                self.probe(method, input)
+            }
+            "desktop.managed" => json(
+                host::session::desktop::Resource::MANAGED
+                    .iter()
+                    .map(|resource| resource.name())
+                    .collect::<Vec<_>>(),
+            ),
             "publish" if self.config.worker && self.app.is_none() => self.publish(input),
             "application" if self.config.application => {
                 let info: StreamInfo = parse(input)?;
@@ -391,21 +457,41 @@ impl Endpoint for Session {
                 }
                 Ok(Vec::new())
             }
+            "load" if self.config.library => self.load(input),
+            "native" if self.config.observe.contains(&Kind::Raw) => self.native(input),
+            "stream.audio" | "stream.encoder" | "stream.capture" => {
+                let info = self
+                    .prepared
+                    .as_ref()
+                    .ok_or_else(|| Error::invalid("prepare before using media hooks"))?;
+                self.pipe.call(
+                    self.filters.peer.as_ref().ok_or_else(Error::unsupported)?,
+                    info,
+                    method,
+                    input,
+                )
+            }
             "prepare" => {
+                self.pipe = Default::default();
                 self.prepared = None;
                 let stream: StreamInfo = parse(input)?;
-                let listener = self.listener()?;
-                let reply = Completion::run(|d| listener.prepare(&stream, &ctx, d));
+                let reply = self.dispatch(|listener, service, d| match service {
+                    None => listener.prepare(&stream, &ctx, d),
+                    Some(_) => listener.prepare_with(&stream, service, &ctx, d),
+                })?;
                 if reply.result.is_ok() {
-                    self.filters.install(&stream, &ctx, &self.config);
+                    self.pipe
+                        .install(&stream, &self.config, &mut self.filters)?;
                     self.prepared = Some(stream);
                 }
                 finish(reply)
             }
             "event" => {
                 let event: SessionEvent = parse(input)?;
-                let listener = self.listener()?;
-                let reply = Completion::run(|d| listener.event(&event, &ctx, d));
+                let reply = self.dispatch(|listener, service, d| match service {
+                    None => listener.event(&event, &ctx, d),
+                    Some(_) => listener.event_with(&event, service, &ctx, d),
+                })?;
                 if matches!(
                     event.phase,
                     host::session::Phase::Ended
@@ -416,6 +502,7 @@ impl Endpoint for Session {
                         == (event.stream.session_id, event.stream.generation)
                 }) {
                     self.prepared = None;
+                    self.pipe = Default::default();
                 }
                 finish(reply)
             }

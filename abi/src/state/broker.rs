@@ -33,10 +33,15 @@ impl Host {
     fn allows(&self, access: Access<'_>) -> bool {
         let requirement = match access {
             Access::Worker(operation) => json!({"worker":operation}),
-            Access::Resolve(interface) => json!({"resolve":interface}),
-            Access::Invoke(interface, operation) => {
+            Access::Resolve(interface) if interface.validate().is_ok() => {
+                json!({"resolve":interface})
+            }
+            Access::Invoke(interface, operation)
+                if interface.validate_call(operation, "").is_ok() =>
+            {
                 json!({"invoke":interface,"operation":operation})
             }
+            _ => return false,
         };
         self.query("broker.allows", requirement).unwrap_or(false)
     }
@@ -61,6 +66,14 @@ impl Host {
 
 impl Endpoint for Host {
     fn call(&mut self, method: &str, frame: &[u8]) -> Result<Vec<u8>> {
+        if method == "broker.check_completion" {
+            let completion: host::outcome::Completion<bool> = parse(frame)?;
+            completion
+                .decision
+                .check_result(completion.result)
+                .map_err(Error::invalid)?;
+            return json(completion.result);
+        }
         if method != "broker.dispatch" {
             return Err(Error::unsupported());
         }

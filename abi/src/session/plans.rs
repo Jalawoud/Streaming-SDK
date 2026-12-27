@@ -1,4 +1,7 @@
 use super::*;
+use host::encoder::TuningValue;
+use std::collections::BTreeMap;
+type Tuning = BTreeMap<String, TuningValue>;
 use host::session::{
     ColorMatrix,
     processing::{AudioPlan, GamepadPlan, InputPlan, LaunchPlan},
@@ -18,6 +21,44 @@ fn slot(name: &str) -> Result<Slot> {
 }
 pub(super) fn call(method: &str, input: &[u8]) -> Result<Vec<u8>> {
     match method {
+        "matrix.rows" => {
+            let matrix = ColorMatrix::new(parse(input)?)
+                .ok_or_else(|| Error::invalid("invalid color matrix"))?;
+            json(matrix.rows())
+        }
+        "matrix.write" => {
+            let (m, mut tuning): (ColorMatrix, Tuning) = parse(input)?;
+            m.write_tuning(&mut tuning);
+            json(tuning)
+        }
+        "matrix.clear" => {
+            let mut tuning: Tuning = parse(input)?;
+            ColorMatrix::clear_tuning(&mut tuning);
+            json(tuning)
+        }
+        "matrix.read" => json(ColorMatrix::from_tuning(&parse(input)?)),
+        "gamepad.plan" => {
+            let (slots, deadzone, rumble, haptics) = parse(input)?;
+            let p = GamepadPlan::new(slots, deadzone, rumble, haptics)
+                .ok_or_else(|| Error::invalid("invalid gamepad plan"))?;
+            json(serde_json::json!({
+                "slots":p.slots(),"stick_deadzone":p.stick_deadzone(),
+                "rumble_percent":p.rumble_percent(),"haptics_percent":p.haptics_percent()
+            }))
+        }
+        "launch.new" | "launch.for_stream" => {
+            let plan = if method == "launch.new" {
+                let (app, generation, visible, vsync) = parse(input)?;
+                LaunchPlan::new(app, generation, visible, vsync)
+            } else {
+                let (info, visible, vsync) = parse(input)?;
+                LaunchPlan::for_stream(&info, visible, vsync)
+            };
+            json(plan.map(|p|serde_json::json!({
+                "app_id":p.app_id(),"generation":p.generation(),
+                "keep_visible":p.keep_visible(),"disable_renderer_vsync":p.disable_renderer_vsync()
+            })))
+        }
         "merge" => {
             let mut plan = StreamPlan::default();
             let mut rejected = Vec::new();

@@ -5,7 +5,11 @@ use crate::{
     interfaces::{request, router},
 };
 use host::{
-    interfaces::{Descriptor, capture_observer::Observation},
+    interfaces::{
+        Descriptor, MethodRef, Requirement, Services, capture_observer::Observation, worker::Router,
+    },
+    lifecycle::ProviderContext,
+    logging::{Diagnostic, Logger},
     session::StreamInfo,
 };
 use security_sdk::session::Subject;
@@ -18,7 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 use streaming_host_plugins::{
-    ConfiguredPackage, Manager,
+    ConfiguredPackage, Database, Manager,
     interfaces::{
         CaptureDiagnostics, CaptureObserver, Grant, SessionInterfaces, SessionMonitor,
         SessionScope, WorkerAccess, WorkerAccount, WorkerMedia,
@@ -28,6 +32,8 @@ use streaming_host_plugins::{
     session_config::{self, Builtins},
 };
 mod display;
+#[cfg(target_os = "linux")]
+mod media;
 #[cfg(test)]
 mod tests;
 
@@ -36,6 +42,10 @@ mod tests;
 struct Builtin {
     owner: String,
     descriptor: Descriptor,
+    #[serde(default)]
+    init: bool,
+    #[serde(default)]
+    grants: Vec<Grant>,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +57,10 @@ struct Config {
     #[serde(default)]
     builtins: Vec<Builtin>,
     timeout_ms: Option<u32>,
+    #[serde(default)]
+    observer_sink: bool,
+    #[serde(default)]
+    share_network: bool,
     worker_account: Option<WorkerAccount>,
     database: Option<PathBuf>,
     graph: Option<PathBuf>,
@@ -59,8 +73,37 @@ struct TrustedPlay {
     client: Option<String>,
     seat: Option<String>,
 }
+/// Shares a sealed registry with trusted adapters, never the issuer's
+/// settings manager or authority to select additional worker packages.
+pub(crate) struct Graph {
+    graph: Arc<SessionInterfaces>,
+    caller: String,
+    grants: Vec<Grant>,
+    timeout: Duration,
+    play: Option<(StreamInfo, Subject)>,
+}
+
+impl Graph {
+    // SessionPlugins supplies the moonlight caller and derives every
+    // participant grant. A shared registry cannot authorize either by itself.
+    pub(crate) fn session_hooks(&self) -> Result<Arc<SessionInterfaces>> {
+        let mut required = [host::session::PREPARE.name(), host::session::EVENT.name()]
+            .into_iter()
+            .filter_map(|name| self.graph.hook_grants(name))
+            .flatten();
+        if self.caller != "moonlight"
+            || self.play.is_some()
+            || required.any(|grant| !self.grants.contains(&grant))
+        {
+            return Err(Error::invalid("shared caller cannot provide session hooks"));
+        }
+        Ok(self.graph.clone())
+    }
+}
+
 struct Broker {
-    graph: SessionInterfaces,
+    graph: Arc<SessionInterfaces>,
+    imported: bool,
     settings: Option<Manager>,
     caller: String,
     grants: Vec<Grant>,
@@ -70,51 +113,158 @@ struct Broker {
     peer: Option<Peer>,
     monitor: Option<SessionMonitor>,
     observer: Option<CaptureObserver>,
+    diagnostics: Option<CaptureDiagnostics>,
+    #[cfg(target_os = "linux")]
+    network: Option<NetworkHost>,
+    audit: Option<Arc<MemoryAuditRecorder>>,
+    #[cfg(target_os = "linux")]
+    media: media::Media,
 }
 
-fn provider(b: &Builtin, peer: Option<&Peer>) -> Result<Peer> {
+/// Build on the SDK-owned thread so the reverse service inherits only the
+/// registered provider's live CallId, grants, and active upstream call chain.
+fn provider(
+    b: &Builtin,
+    peer: Option<&Peer>,
+) -> Result<
+    impl FnOnce(&ProviderContext, Arc<dyn Services>) -> host::stream::ProviderResult<Router<'static>>
+    + Send
+    + use<>,
+> {
     b.descriptor.validate().map_err(Error::invalid)?;
     let peer = peer
         .ok_or_else(|| Error::invalid("missing trusted provider callback"))?
         .clone();
     let owner = b.owner.clone();
-    let id = b.descriptor.id.clone();
-    let major = b.descriptor.major;
-    Ok(Peer::new(move |method, bytes| {
-        let mut request: Value = parse(bytes)?;
-        request["owner"] = object!(owner);
-        request["interface"] = object!(id);
-        request["major"] = object!(major);
-        peer.invoke(method, &json(request)?)
-    }))
+    let descriptor = b.descriptor.clone();
+    let init = b.init;
+    Ok(
+        move |context: &ProviderContext, services: Arc<dyn Services>| {
+            let lifecycle = peer.prefixed(&format!("{owner}."));
+            if init {
+                let result = crate::state::context::run(&lifecycle, &json(&descriptor)?, context)?;
+                parse::<()>(&result)?;
+            }
+            let id = descriptor.id.clone();
+            let major = descriptor.major;
+            let target = Peer::new(move |method, bytes| {
+                if method.starts_with("worker.") {
+                    // Helper jobs are opaque bytes. Forward only the SDK's worker
+                    // context, never the provider's outbound grants.
+                    return lifecycle.invoke_bound(method, bytes, |_, _| Err(Error::unsupported()));
+                }
+                let mut args: Value = parse(bytes)?;
+                args["owner"] = object!(owner);
+                args["interface"] = object!(id);
+                args["major"] = object!(major);
+                peer.invoke_bound(method, &json(args)?, |operation, input| {
+                    request(services.as_ref(), operation, input)
+                })
+            });
+            Ok(router(&descriptor, &target)?)
+        },
+    )
 }
 
 fn install(graph: &mut SessionInterfaces, builtin: Builtin, peer: Option<&Peer>) -> Result<()> {
-    let target = provider(&builtin, peer)?;
-    let d = builtin.descriptor;
+    let factory = provider(&builtin, peer)?;
     graph
-        .register_builtin(&builtin.owner, &d.id.clone(), d.major, &[], move |_, _| {
-            Ok(router(&d, &target)?)
-        })
+        .register_builtin(
+            &builtin.owner,
+            &builtin.descriptor.id,
+            builtin.descriptor.major,
+            &builtin.grants,
+            factory,
+        )
         .map_err(Error::failed)
 }
 
 pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
+    let db = shared::<Database>();
+    let manager = shared::<Manager>();
+    let authority = shared::<crate::network::Authority>();
+    if let Some(bound) = shared::<Graph>() {
+        if !parse::<serde_json::Map<String, Value>>(config)?.is_empty()
+            || db.is_some()
+            || manager.is_some()
+            || authority.is_some()
+            || peer.is_some()
+        {
+            return Err(Error::invalid(
+                "a sealed graph has a fixed identity and configuration",
+            ));
+        }
+        return Ok(Box::new(Broker {
+            graph: bound.graph.clone(),
+            imported: true,
+            caller: bound.caller.clone(),
+            grants: bound.grants.clone(),
+            timeout: bound.timeout,
+            play: bound.play.clone(),
+            sealed: true,
+            peer: None,
+            settings: None,
+            monitor: None,
+            observer: None,
+            diagnostics: None,
+            audit: None,
+            #[cfg(target_os = "linux")]
+            network: None,
+            #[cfg(target_os = "linux")]
+            media: media::Media::default(),
+        }));
+    }
     let c: Config = parse(config)?;
     let timeout = c.timeout_ms.unwrap_or(5000);
     if !(1..=5000).contains(&timeout) {
         return Err(Error::invalid("expected 1..5000 milliseconds"));
     }
     let caller = c.caller.unwrap_or_else(|| "moonlight".into());
+    Requirement::new(&caller, 1, 0)
+        .validate()
+        .map_err(Error::invalid)?;
+    for grant in &c.grants {
+        Requirement::new(&grant.interface, grant.major, 0)
+            .validate_call(&grant.operation, "")
+            .map_err(Error::invalid)?;
+    }
     if c.play.is_some() && caller != "moonlight" {
         return Err(Error::invalid("PLAY requires the moonlight caller"));
     }
-    let settings = c
-        .database
-        .as_deref()
-        .map(Manager::open)
-        .transpose()
-        .map_err(Error::failed)?;
+    let diagnostics = if c.observer_sink {
+        let sink = peer
+            .as_ref()
+            .ok_or_else(|| Error::invalid("observer sink requires a peer"))?
+            .clone();
+        Some(CaptureDiagnostics::with_sink(Logger::with_diagnostics(
+            move |record| {
+                sink.invoke("observer.diagnostic", &serde_json::to_vec(record)?)
+                    .map(|_| ())
+                    .map_err(|_| std::io::Error::other("capture diagnostic delivery failed"))
+            },
+        )))
+    } else {
+        None
+    };
+    let (audit, network) = if let Some(owner) = authority {
+        (Some(owner.audit.clone()), Some(owner.host.clone()))
+    } else if c.share_network || c.graph.is_some() {
+        let audit = Arc::new(MemoryAuditRecorder::new(NonZeroUsize::new(1024).unwrap()));
+        let network = NetworkHost::new(audit.clone(), Arc::new(StderrEmergencyLog));
+        (Some(audit), Some(network))
+    } else {
+        (None, None)
+    };
+    let settings = match (manager, db, c.database.as_deref()) {
+        (Some(manager), None, None) => Some((*manager).clone()),
+        (None, Some(db), None) => Some(Manager::new((*db).clone())),
+        (None, None, path) => path.map(Manager::open).transpose().map_err(Error::failed)?,
+        _ => {
+            return Err(Error::invalid(
+                "choose one manager, database or private path",
+            ));
+        }
+    };
     let sealed = c.graph.is_some();
     let graph = if let Some(path) = c.graph {
         let settings = settings
@@ -127,20 +277,28 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
         }
         let mut factories = Builtins::new();
         for builtin in c.builtins {
-            let target = provider(&builtin, peer.as_ref())?;
-            let d = builtin.descriptor;
+            let factory = provider(&builtin, peer.as_ref())?;
             factories
-                .register(&builtin.owner, &d.id.clone(), d.major, &[], move |_, _| {
-                    Ok(router(&d, &target)?)
-                })
+                .register(
+                    &builtin.owner,
+                    &builtin.descriptor.id,
+                    builtin.descriptor.major,
+                    &builtin.grants,
+                    factory,
+                )
                 .map_err(Error::failed)?;
         }
-        let audit = Arc::new(MemoryAuditRecorder::new(NonZeroUsize::new(1024).unwrap()));
-        let network = NetworkHost::new(audit, Arc::new(StderrEmergencyLog));
-        session_config::load_with_builtins(&path, settings, network, factories)
+        let host = network
+            .clone()
+            .ok_or_else(|| Error::failed("missing session network"))?;
+        session_config::load_with_builtins(&path, settings, host, factories)
             .map_err(Error::failed)?
     } else {
-        let mut graph = SessionInterfaces::new(c.worker_account).map_err(Error::failed)?;
+        let mut graph = match &network {
+            Some(net) => SessionInterfaces::with_network(c.worker_account, net.clone()),
+            None => SessionInterfaces::new(c.worker_account),
+        }
+        .map_err(Error::failed)?;
         if let Some(settings) = settings.clone() {
             graph = graph.with_settings(settings)
         }
@@ -150,7 +308,8 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
         graph
     };
     Ok(Box::new(Broker {
-        graph,
+        graph: Arc::new(graph),
+        imported: false,
         settings,
         caller,
         grants: c.grants,
@@ -168,6 +327,12 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
         peer,
         monitor: None,
         observer: None,
+        diagnostics,
+        audit,
+        #[cfg(target_os = "linux")]
+        network,
+        #[cfg(target_os = "linux")]
+        media: media::Media::default(),
     }))
 }
 
@@ -202,18 +367,35 @@ struct Register {
     interface: String,
     major: u16,
     operations: Option<Vec<String>>,
-    #[serde(default)]
-    access: WorkerAccess,
-    #[serde(default)]
-    media: WorkerMedia,
+    access: Option<WorkerAccess>,
+    media: Option<WorkerMedia>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Consumer {
     signed: Signed,
     grants: Vec<Grant>,
+    media: Option<WorkerMedia>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Callback {
+    owner: String,
+    entry: Grant,
     #[serde(default)]
-    media: WorkerMedia,
+    min_minor: u16,
+    target: Requirement,
+    operation: String,
+}
+
+fn record(logger: Logger, value: Diagnostic) -> Result<Vec<u8>> {
+    match value {
+        Diagnostic::Failure(f) => logger.record(f),
+        Diagnostic::Warning(w) => logger.record_warning(w),
+        Diagnostic::Log(l) => logger.record_log(l),
+    }?;
+    json(())
 }
 
 impl Broker {
@@ -221,59 +403,73 @@ impl Broker {
         if self.sealed {
             return Err(Error::invalid("session graph is sealed"));
         }
+        let graph =
+            Arc::get_mut(&mut self.graph).ok_or_else(|| Error::invalid("graph already shared"))?;
         match method {
-            "display" => display::install(&mut self.graph, self.peer.as_ref(), input)?,
-            "builtin" => install(&mut self.graph, parse(input)?, self.peer.as_ref())?,
-            "provider" | "layer" => {
+            "display" => display::install(graph, self.peer.as_ref(), input)?,
+            "builtin" => install(graph, parse(input)?, self.peer.as_ref())?,
+            "provider" | "layer" | "layer.retryable" => {
                 let r: Register = parse(input)?;
                 let module = r.signed.verify()?;
-                match (method, r.operations) {
-                    ("provider", None) => self.graph.register_with_access(
+                let id = &r.interface;
+                let major = r.major;
+                let registered = match (method, r.operations, r.media, r.access) {
+                    ("provider", None, None, None) => graph.register(&module, id, major),
+                    ("provider", None, Some(media), None) => {
+                        graph.register_with_media(&module, id, major, &media)
+                    }
+                    ("provider", None, media, Some(access)) => graph.register_with_access(
                         &module,
-                        &r.interface,
-                        r.major,
-                        &r.media,
-                        &r.access,
+                        id,
+                        major,
+                        &media.unwrap_or_default(),
+                        &access,
                     ),
-                    ("layer", Some(ops)) => self.graph.register_layer_with_access(
-                        &module,
-                        &r.interface,
-                        r.major,
+                    ("layer", Some(ops), media, None) => graph.register_configured_layer(
+                        (&module).into(),
+                        id,
+                        major,
                         &ops,
-                        &r.media,
-                        &r.access,
+                        &media.unwrap_or_default(),
                     ),
-                    _ => return Err(Error::invalid("only a layer must supply operations")),
-                }
-                .map_err(Error::failed)?;
+                    ("layer", Some(ops), media, Some(access)) => graph.register_layer_with_access(
+                        &module,
+                        id,
+                        major,
+                        &ops,
+                        &media.unwrap_or_default(),
+                        &access,
+                    ),
+                    ("layer.retryable", Some(ops), media, None) => {
+                        graph.register_layer(&module, id, major, &ops, &media.unwrap_or_default())
+                    }
+                    _ => {
+                        return Err(Error::invalid(
+                            "layers require operations, retryable layers cannot request outbound access",
+                        ));
+                    }
+                };
+                registered.map_err(Error::failed)?;
             }
             "unavailable" => {
                 let (id, major, ops): (String, u16, Vec<String>) = parse(input)?;
-                self.graph
+                graph
                     .mark_layer_unavailable(&id, major, &ops)
                     .map_err(Error::failed)?;
             }
             "monitor" => {
                 let monitor = SessionMonitor::default();
-                self.graph
+                graph
                     .register_session_monitor(monitor.clone())
                     .map_err(Error::failed)?;
                 self.monitor = Some(monitor);
             }
-            "hook" => self
-                .graph
-                .register_hook(parse(input)?)
-                .map_err(Error::failed)?,
-            "topic" => self
-                .graph
-                .register_topic(parse(input)?)
-                .map_err(Error::failed)?,
-            "delegate" => self
-                .graph
+            "hook" => graph.register_hook(parse(input)?).map_err(Error::failed)?,
+            "topic" => graph.register_topic(parse(input)?).map_err(Error::failed)?,
+            "delegate" => graph
                 .delegate_service(parse(input)?)
                 .map_err(Error::failed)?,
-            "delegate_deferred" => self
-                .graph
+            "delegate_deferred" => graph
                 .delegate_deferred(parse(input)?)
                 .map_err(Error::failed)?,
             _ => return Err(Error::unsupported()),
@@ -291,7 +487,29 @@ impl Broker {
     }
 }
 impl Endpoint for Broker {
+    fn share(&self, name: &str) -> Result<Shared> {
+        match name {
+            "graph" if self.sealed => Ok(Shared::new(Graph {
+                graph: self.graph.clone(),
+                caller: self.caller.clone(),
+                grants: self.grants.clone(),
+                timeout: self.timeout,
+                play: self.play.clone(),
+            })),
+            "graph" => Err(Error::invalid("activate the graph before sharing")),
+            _ => Err(Error::unsupported()),
+        }
+    }
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
+        if self.imported
+            && !method.starts_with("service.")
+            && !matches!(
+                method,
+                "owner" | "hook_grants" | "slots" | "lease" | "callback.permits" | "audit"
+            )
+        {
+            return Err(Error::unsupported());
+        }
         match method {
             "activate" => self.seal(),
             "record" => self.monitor()?.record(parse(input)?),
@@ -311,6 +529,49 @@ impl Endpoint for Broker {
                     None => self.graph.plan_lease(&hook, &id, major, &op),
                 };
                 return json(lease.map(|l| object!({"active":l.active(),"slots":l.slots()})));
+            }
+            "callback.permits" => {
+                let c: Callback = parse(input)?;
+                let entry = MethodRef::<Value, Value>::new(
+                    &c.entry.interface,
+                    c.entry.major,
+                    c.min_minor,
+                    &c.entry.operation,
+                );
+                entry
+                    .requirement()
+                    .validate_call(entry.operation, "")
+                    .map_err(Error::invalid)?;
+                c.target
+                    .validate_call(&c.operation, "")
+                    .map_err(Error::invalid)?;
+                return json(
+                    self.grants.contains(&c.entry)
+                        && self.graph.permits_callback_service(
+                            &format!("builtin:{}", self.caller),
+                            entry,
+                            &c.owner,
+                            &c.target,
+                            &c.operation,
+                        ),
+                );
+            }
+            "network.audit" => {
+                let events = self
+                    .audit
+                    .as_ref()
+                    .ok_or_else(|| Error::invalid("network sharing disabled"))?
+                    .snapshot()
+                    .map_err(Error::failed)?;
+                return json(events.into_iter().map(|e|object!({
+                    "audit_id":e.id.get(),"plugin":e.origin.plugin,"reason":e.condition.reason.as_str()
+                })).collect::<Vec<_>>());
+            }
+            #[cfg(target_os = "linux")]
+            m if m.starts_with("encoder.") || m.starts_with("processor.") => {
+                return self
+                    .media
+                    .call(m, input, self.settings.as_ref(), self.network.as_ref());
             }
             "audit" => {
                 return json(
@@ -337,9 +598,13 @@ impl Endpoint for Broker {
                     .as_ref()
                     .ok_or_else(|| Error::invalid("consumer requires database"))?
                     .database();
-                self.graph
-                    .run_consumer_with_media(db, &module, &c.grants, &c.media)
-                    .map_err(Error::failed)?;
+                match c.media {
+                    Some(media) => self
+                        .graph
+                        .run_consumer_with_media(db, &module, &c.grants, &media),
+                    None => self.graph.run_consumer(db, &module, &c.grants),
+                }
+                .map_err(Error::failed)?;
             }
             "observer.start" => {
                 if self.observer.is_some() {
@@ -347,9 +612,13 @@ impl Endpoint for Broker {
                 }
                 let module = parse::<Signed>(input)?.verify()?;
                 self.observer = Some(
-                    self.graph
-                        .launch_capture_observer(&module)
-                        .map_err(Error::failed)?,
+                    match &self.diagnostics {
+                        Some(d) => self
+                            .graph
+                            .launch_capture_observer_with_diagnostics(&module, d),
+                        None => self.graph.launch_capture_observer(&module),
+                    }
+                    .map_err(Error::failed)?,
                 );
             }
             "observer.observe" => {
@@ -362,8 +631,25 @@ impl Endpoint for Broker {
             "observer.stop" => {
                 self.observer.take();
             }
-            "observer.diagnostics" => {
-                CaptureDiagnostics::stderr().flush();
+            "observer.log" => {
+                let (owner, diagnostic): (String, Diagnostic) = parse(input)?;
+                Requirement::new(&owner, 1, 0)
+                    .validate()
+                    .map_err(Error::invalid)?;
+                let diagnostics = self
+                    .diagnostics
+                    .clone()
+                    .unwrap_or_else(CaptureDiagnostics::stderr);
+                return record(diagnostics.logger(owner), diagnostic);
+            }
+            "observer.flush" | "observer.diagnostics" => {
+                self.diagnostics
+                    .clone()
+                    .unwrap_or_else(CaptureDiagnostics::stderr)
+                    .flush();
+                if method == "observer.flush" {
+                    return json(());
+                }
                 let recent = recent_capture_observer_diagnostics();
                 let diagnostics = recent
                     .into_iter()
@@ -375,6 +661,21 @@ impl Endpoint for Broker {
                     })
                     .collect::<Vec<_>>();
                 return json(diagnostics);
+            }
+            "service.default" => {
+                if self.play.is_some() {
+                    return Err(Error::invalid("a PLAY caller requires its bound context"));
+                }
+                let (method, arg): (String, Value) = parse(input)?;
+                self.seal();
+                return request(
+                    &self
+                        .graph
+                        .builtin(&self.caller, &self.grants)
+                        .map_err(Error::failed)?,
+                    &method,
+                    &json(arg)?,
+                );
             }
             m if m.starts_with("service.") => {
                 self.seal();

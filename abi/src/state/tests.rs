@@ -79,7 +79,7 @@ fn settings_validate_before_publication() -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "managers")]
+#[cfg(feature = "host-managers")]
 #[test]
 fn durable_store_honors_transactions_isolation_and_snapshot_revision() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -226,4 +226,370 @@ fn governed_connection_accepts_one_completion_only() -> Result<()> {
     assert_eq!(parse::<Value>(&reply[4..])?, json!({"Ok":"Done"}));
     assert!(handle.call("broker.dispatch", &frame).is_err());
     Ok(())
+}
+
+#[test]
+fn peer_reader_queries_existing_snapshots_and_compiles_only_valid_grants() -> Result<()> {
+    let reader = Peer::new(|method, input| {
+        assert_eq!(method, "settings.read");
+        assert_eq!(input, b"null");
+        json(json!({"revision":19,"values":{"volume":12,"enabled":true}}))
+    });
+    let mut sdk = open(br#"{"channel":"reader"}"#, Some(reader))?;
+    let s = &mut *sdk;
+    let snapshot = run(s, "settings.snapshot", json!({}))?;
+    assert_eq!(
+        run(
+            s,
+            "settings.get",
+            json!({"snapshot":snapshot,"key":"enabled"})
+        )?,
+        true
+    );
+    assert!(
+        run(
+            s,
+            "settings.get",
+            json!({"snapshot":snapshot,"key":"unknown"})
+        )
+        .is_err()
+    );
+    assert_eq!(
+        run(s, "settings.decode", snapshot.clone())?,
+        snapshot["values"]
+    );
+    let level = peer::Setting::<i64>::new("example.audio", 1, "volume").grant();
+    let grant = run(
+        s,
+        "settings.peer_grant",
+        json!({"interface":"example.audio","major":1,"key":"volume"}),
+    )?;
+    assert_eq!(grant, json!(level));
+    assert_eq!(
+        run(s, "settings.peer_field", grant["operation"].clone())?,
+        "volume"
+    );
+    assert_eq!(
+        run(s, "settings.peer_field", json!("other.namespace"))?,
+        Value::Null
+    );
+    assert_eq!(run(s, "settings.peer_default", json!("allow"))?, true);
+    assert_eq!(run(s, "settings.peer_default", json!("admin_only"))?, false);
+    for invalid in [
+        json!({"interface":"example.audio","major":1,"key":"constructor"}),
+        json!({"interface":"example.audio","major":0,"key":"volume"}),
+    ] {
+        assert!(run(s, "settings.peer_grant", invalid).is_err());
+    }
+    assert!(run(s, "validate_key", json!({"key":""})).is_err());
+    assert_eq!(
+        run(s, "validate_key", json!({"key":"","prefix":true}))?,
+        Value::Null
+    );
+    let mut worker = open(br#"{"channel":"stdio"}"#, None)?;
+    assert_eq!(
+        run(
+            &mut *worker,
+            "worker.supports_reported_invocation",
+            json!({})
+        )?,
+        WorkerState::stdio().supports_reported_invocation()
+    );
+    Ok(())
+}
+
+#[test]
+fn custom_transport_roundtrips_sdk_frames_through_broker() -> Result<()> {
+    let peer = Peer::new(|method, frame| {
+        assert_eq!(method, "connection.exchange");
+        let broker = Peer::new(|event, data| {
+            let req: Value = parse(data)?;
+            match event {
+                "broker.active" => json(true),
+                "broker.allows" => json(
+                    req.get("worker")
+                        .is_some_and(|op| op == "file.read.audio" || op == "file.write.audio")
+                        || (req["invoke"]["id"] == "example.audio"
+                            && req["operation"] == "vibeshine.settings.set.volume"),
+                ),
+                "broker.alias.read" => json(json!({"Ok":[0,255,123]})),
+                "broker.alias.write" => {
+                    assert_eq!(req["name"], "audio");
+                    assert_eq!(req["data"], json!([1, 2, 3]));
+                    json(json!({"Ok":null}))
+                }
+                "broker.invoke" => {
+                    let change: Value = serde_json::from_str(req["input"].as_str().unwrap())?;
+                    let answer = if change == "revision" {
+                        json!({"revision":7})
+                    } else {
+                        assert_eq!(change, json!({"set":{"revision":7,"value":12}}));
+                        json!("conflict")
+                    };
+                    json(json!({"Ok":answer.to_string()}))
+                }
+                _ => panic!("unexpected {event}"),
+            }
+        });
+        open(br#"{"channel":"broker"}"#, Some(broker))?.call("broker.dispatch", frame)
+    });
+    let mut sdk = open(br#"{"channel":"connection"}"#, Some(peer))?;
+    let s = &mut *sdk;
+    assert!(run(s, "alias.read", json!({"name":"video"})).is_err());
+    assert_eq!(
+        run(s, "alias.read", json!({"name":"audio"}))?,
+        json!([0, 255, 123])
+    );
+    assert_eq!(
+        run(s, "alias.write", json!({"name":"audio","data":[1,2,3]}))?,
+        Value::Null
+    );
+    assert!(run(s, "secret.get", json!({"key":"forbidden"})).is_err());
+    let mut edit =
+        json!({"interface":"example.audio","major":1,"key":"volume","change":"revision"});
+    assert_eq!(
+        run(s, "settings.peer", edit.clone())?,
+        json!({"revision":7})
+    );
+    edit["change"] = json!({"set":{"revision":7,"value":12}});
+    assert_eq!(run(s, "settings.peer", edit)?, json!("conflict"));
+    Ok(())
+}
+
+#[test]
+fn invalid_transport_frame_retires_channel_even_when_diagnostic_drops() -> Result<()> {
+    use std::sync::Mutex;
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let seen = events.clone();
+    let peer = Peer::new(move |method, _| {
+        seen.lock().unwrap().push(method.to_owned());
+        match method {
+            "connection.exchange" => Ok(vec![0, 0, 0, 1, 1, 2]),
+            "connection.diagnostic" => Err(Error::failed("diagnostic dropped")),
+            _ => panic!("unexpected {method}"),
+        }
+    });
+    let mut sdk = open(
+        br#"{"channel":"connection","diagnostics":true}"#,
+        Some(peer),
+    )?;
+    for _ in 0..2 {
+        assert!(
+            run(&mut *sdk, "get", json!({"key":"level"}))
+                .unwrap_err()
+                .message
+                .contains("Unavailable")
+        );
+    }
+    assert_eq!(
+        *events.lock().unwrap(),
+        ["connection.exchange", "connection.diagnostic"]
+    );
+    Ok(())
+}
+
+#[cfg(feature = "host-managers")]
+#[test]
+fn config_callback_observes_current_value_and_preserves_conflicting_edits() -> Result<()> {
+    let peer = Peer::new(|method, input| {
+        assert_eq!(method, "config.transform");
+        let previous: Value = parse(input)?;
+        json(previous.as_u64().unwrap_or_default() + 1)
+    });
+    let mut sdk = open(br#"{"channel":"builtin","id":"prefs"}"#, Some(peer))?;
+    let s = &mut *sdk;
+    run(s, "config.bind", json!({"key":"x"}))?;
+    assert_eq!(
+        run(s, "config.edit", json!({"revision":0}))?,
+        json!({"revision":1,"value":1})
+    );
+    assert!(run(s, "config.edit", json!({"revision":0})).is_err());
+    let checks = json!([{"key":"y","expected":null}]);
+    run(s, "put", json!({"key":"y","value":[1]}))?;
+    assert!(run(s, "config.edit", json!({"revision":1,"checks":checks})).is_err());
+    assert_eq!(run(s, "config.snapshot", json!({}))?["value"], 1);
+    run(s, "delete", json!({"key":"y"}))?;
+    assert_eq!(
+        run(s, "config.edit", json!({"revision":1,"checks":checks}))?,
+        json!({"revision":2,"value":2})
+    );
+    Ok(())
+}
+
+#[test]
+fn worker_exposes_only_live_scope_and_defers_cleanup() -> Result<()> {
+    use host::{lifecycle::ProviderScope, logging::Logger};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let done = Arc::new(AtomicBool::new(false));
+    let cleanup = done.clone();
+    let peer = Peer::new(move |method, input| match method {
+        "worker.run" => {
+            assert_eq!(service("worker.cancelled", b"")?, b"false");
+            service("worker.reserve", br#"{"after_release":"state.test.one"}"#)?;
+            service("worker.defer_cleanup", br#""state.test.one""#)?;
+            assert!(service("worker.defer_cleanup", br#""../bad""#).is_err());
+            assert!(service("worker.send.unknown", b"msg").is_err());
+            service("worker.spawn_helper", br#"{"name":"jobs","capacity":1}"#)?;
+            assert!(service("worker.spawn_helper", br#"{"name":"jobs","capacity":1}"#).is_err());
+            assert_eq!(input, b"begin");
+            json(json!({"result":true,"decision":{"disposition":"Fulfilled"}}))
+        }
+        "worker.cleanup" => {
+            assert_eq!(input, br#""state.test.one""#);
+            assert!(service("worker.cancelled", b"").is_err());
+            cleanup.store(true, Ordering::SeqCst);
+            json(())
+        }
+        _ => panic!("unexpected event {method}"),
+    });
+    let scope = ProviderScope::new(Logger::new(|_| Ok(())));
+    scope.started();
+    let response = context::run(&peer, b"begin", &scope.context())?;
+    assert!(service("worker.cancelled", b"").is_err());
+    assert!(!done.load(Ordering::SeqCst));
+    drop(scope);
+    assert!(done.load(Ordering::SeqCst));
+    let mut broker = open(br#"{"channel":"broker","governed":true}"#, Some(peer))?;
+    assert_eq!(broker.call("broker.check_completion", &response)?, b"true");
+    assert!(
+        broker
+            .call(
+                "broker.check_completion",
+                br#"{"result":false,"decision":{"disposition":"Fulfilled"}}"#
+            )
+            .is_err()
+    );
+    Ok(())
+}
+
+#[cfg(feature = "host-managers")]
+#[test]
+fn host_supplies_one_scoped_database_or_manager_without_reexport() -> Result<()> {
+    use streaming_host_plugins::{Database, Manager};
+    let db = Database::in_memory().map_err(Error::failed)?;
+    let manager = Manager::new(db.clone());
+    let database = Shared::new(db);
+    let config = br#"{"channel":"builtin","id":"audio"}"#;
+    let mut records = with_shared(std::slice::from_ref(&database), || open(config, None))?;
+    assert!(records.share("database").is_err());
+    run(&mut *records, "put", json!({"key":"saved","value":[10]}))?;
+    let registered = Shared::new(manager.clone());
+    let mut linked = with_shared(std::slice::from_ref(&registered), || open(config, None))?;
+    assert_eq!(
+        run(&mut *linked, "get", json!({"key":"saved"}))?,
+        json!([10])
+    );
+    let schema = run(&mut *linked, "settings.from_fields", form())?;
+    let field = schema["fields"][0].clone();
+    assert_eq!(run(&mut *linked, "settings.default", field.clone())?, 1);
+    assert_eq!(
+        run(
+            &mut *linked,
+            "settings.accepts",
+            json!({"field":field,"value":4})
+        )?,
+        false
+    );
+    run(&mut *linked, "settings.register", json!({"schema":schema}))?;
+    let settings = manager.snapshot("audio").map_err(Error::failed)?;
+    assert_eq!(settings.values["level"], 1);
+    assert!(
+        with_shared(std::slice::from_ref(&database), || open(
+            br#"{"channel":"builtin","id":"audio","database":"/not-opened"}"#,
+            None
+        ))
+        .is_err()
+    );
+    assert!(with_shared(&[database, registered], || open(config, None)).is_err());
+    Ok(())
+}
+
+#[test]
+fn callback_error_tags_preserve_failures_without_reserving_json_keys() -> Result<()> {
+    let callback = Peer::new(|method, _| match method {
+        "settings.read" => json(json!({"Err":"UnknownPlugin"})),
+        "config.transform" => json(json!({"Ok":null})),
+        "json.transform" => json(json!({"Err":"Conflict"})),
+        _ => panic!("unexpected callback"),
+    });
+    let mut sdk = open(br#"{"channel":"reader"}"#, Some(callback.clone()))?;
+    assert!(
+        sdk.call("settings.snapshot", b"")
+            .unwrap_err()
+            .message
+            .contains("UnknownPlugin")
+    );
+    assert_eq!(
+        transform(&callback, "json.transform", &Value::Null, false),
+        Ok(json!({"Err":"Conflict"}))
+    );
+    assert_eq!(
+        transform(&callback, "json.transform", &Value::Null, true),
+        Err(StateError::Conflict)
+    );
+    assert_eq!(
+        transform(&callback, "config.transform", &Value::Null, true),
+        Ok(Value::Null)
+    );
+    Ok(())
+}
+
+#[cfg(feature = "host-managers")]
+#[test]
+fn protected_store_requires_live_capability_and_explicit_host_opt_in() -> Result<()> {
+    let config = br#"{"channel":"protected","local_operator":true}"#;
+    assert!(open(config, None).is_err());
+    let peer = Peer::new(|method, frame| {
+        assert_eq!(method, "connection.exchange");
+        let broker = Peer::new(|event, data| {
+            let req: Value = parse(data)?;
+            match event {
+                "broker.active" => json(true),
+                "broker.allows" => json(req == json!({"worker":"protected"})),
+                "broker.secret.get" => json(json!({"Ok":[1,2,3]})),
+                "broker.secret.exchange" => {
+                    assert_eq!(req, json!({"key":"test","expected":[1,2,3],"value":null}));
+                    json(json!({"Ok":null}))
+                }
+                _ => panic!("unexpected {event}"),
+            }
+        });
+        open(br#"{"channel":"broker"}"#, Some(broker))?.call("broker.dispatch", frame)
+    });
+    let scoped: Arc<dyn ProtectedStateStore> = Arc::new(connection::open(peer, false));
+    let owner = Shared::new(scoped);
+    assert!(
+        with_shared(std::slice::from_ref(&owner), || open(
+            br#"{"channel":"protected","local_operator":false}"#,
+            None
+        ))
+        .is_err()
+    );
+    let mut endpoint = with_shared(&[owner], || open(config, None))?;
+    let key = json!({"key":"test"});
+    assert!(run(&mut *endpoint, "get", key.clone()).is_err());
+    assert!(endpoint.share("protected_core").is_err());
+    assert_eq!(run(&mut *endpoint, "secret.get", key)?, json!([1, 2, 3]));
+    assert_eq!(
+        run(
+            &mut *endpoint,
+            "secret.exchange",
+            json!({"key":"test","expected":[1,2,3],"value":null})
+        )?,
+        Value::Null
+    );
+    Ok(())
+}
+
+#[test]
+fn invalid_keychain_application_is_rejected_before_storage_access() {
+    assert!(open(br#"{"channel":"keychain","id":"../invalid"}"#, None).is_err());
+    #[cfg(not(all(target_os = "macos", feature = "host-managers")))]
+    assert!(
+        open(
+            br#"{"channel":"keychain","id":"org.example.standalone-host"}"#,
+            None
+        )
+        .is_err()
+    );
 }

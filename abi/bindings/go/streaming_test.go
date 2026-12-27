@@ -37,7 +37,7 @@ func TestBridge(t *testing.T) {
 		return append(input, 42), nil
 	}
 	var err error
-	endpoint, err = Open("bridge", nil, peer)
+	endpoint, err = Open(DOMAIN_BRIDGE, nil, peer)
 	if err != nil {
 		t.Fatal(err)
 	}

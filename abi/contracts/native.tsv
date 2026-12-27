@@ -1,0 +1,159 @@
+@open	json	empty	Open the viewer manager with id, version and optional private_data and bundled_plugins directories or shared=true and the viewer service.
+@share.viewer	empty	empty	Export the selected viewer manager and lifetime pins for another endpoint.
+register.media	json	json	Register a trusted linked binding, entry resource and optional feedback resource. Return null.
+register.pacing	json	json	Register a trusted linked binding, entry resource and optional configure resource. Return null.
+layout	json	json	Resolve a contract to native layout, wrapping and extra-provider behavior.
+selected	json	json	Count SDK-selected providers of a contract without loading them.
+arrange	json	json	Return ordered providers and claim chains for a contract.
+generated	json	json	Check whether frame metadata describes a generated picture.
+check_media	empty	json	Authorize and preflight all native media packages. Return checked providers.
+settings.borrow	json	bytes	Convert a settings object to borrowed M7SettingV1 entries during native.settings. Return the peer reply.
+playback_selection	json	json	Get the active single-provider contract selection with settings, or null.
+factory.prepare	json	json	Load the active single-provider contract and hold its validated factory.
+factory.module	empty	json	Return the prepared module identity, claims, capabilities and ABI.
+factory.open	json	json	Consume the prepared factory using a media request with optional named device and window.
+factory.close	empty	json	Release prepared factories or opened instances and their device pins.
+factories.load	json	json	Load an ordered provider stack for one media contract.
+factories.empty	empty	json	Test whether the prepared stack contains no providers.
+factories.open	json	json	Consume the prepared stack using a media request. Retain opened providers in dependency order.
+plugins.modules	empty	json	Return opened modules in provider order, including disabled instances still retained.
+plugins.running	empty	json	Return indices of enabled provider instances.
+plugins.chain	json	json	Resolve a claim string to its dispatch order.
+plugins.answer	json	json	Select the first capable instance for a claim using native.answer callbacks. Return its index or null.
+plugins.disable	json	json	Disable an index. Return whether remaining providers still cover its claims.
+plugins.reset	empty	json	Reset all enabled instances.
+instance.module	json	json	Pass [index,null] to read one instance's module metadata.
+instance.reset	json	json	Pass [index,null] to reset one instance in place.
+instance.check	json	json	Pass [index,code] to validate a provider return code. Zero returns null.
+instance.feedback	json	json	Pass [index,now_us] to poll a pulse. Return [low,high,duration_ms] or null.
+instance.borrow	json	bytes	Pass [index,argument] to lend the provider table and context to native.media. Return its reply.
+media.open	json	json	Open a managed session for contract and parameters, optionally pinning named owner, window or device resources. Return provider count.
+media.close	empty	json	Release the session before dropping borrowed resources.
+media.len	empty	json	Return session slot count including disabled entries.
+media.empty	empty	json	Test whether this session has zero slots.
+media.borrow	json	bytes	Lend the live table and context at the supplied index to native.media. Return the callback reply.
+media.active	empty	json	List enabled session indices.
+media.claim	json	json	Resolve [key,position] to a provider index or null.
+media.disable	json	json	Disable an index without renumbering slots. Return whether claims are still covered.
+media.reset	empty	json	Reset the session and clear current frame metadata.
+media.feedback	json	json	Poll [index,now_us] for desktop or audio feedback. Return [low,high,duration_ms] or null.
+media.validate	json	json	Validate exact planar frame byte count against the current filter.
+media.metadata	json	json	Set M7FrameMeta fields for subsequent media submissions.
+media.filter	bytes	bytes	Apply signed and selected native filters to an exact planar frame.
+media.submit	mixed	json	Submit JSON id, overlay and decoder_output_us, LF and planar pixels. Return true for accepted or false for skipped.
+media.audio	bytes	json	Queue interleaved little-endian signed 16-bit samples. Return false for dropped audio.
+media.send	bytes	json	Submit one coded frame with current metadata.
+media.keyframe	bytes	json	Submit one coded keyframe with current metadata.
+media.receive	empty	mixed	Drain one decoded picture as JSON metadata, LF and raw pixels. Empty means drained.
+media.controllers	empty	json	Poll up to sixteen controller records.
+media.desktop	json	json	Route a desktop event by focus and claims. Return mapped reports or null for default.
+media.focused	json	json	Route an extended focused event, including polls, across watcher, layer and claim routes.
+media.viewport	json	json	Offer [index,rectangle_pair] and return the updated normalized source and destination.
+media.redraw	json	json	Poll [index,now_us] for an idle redraw request.
+media.effect	json	json	Apply a claimed GPU effect with [index,frame_resource,flags,area]. Return whether the picture changed.
+media.layer	json	json	Draw a layer with [index,frame_resource,flags,area]. Return drawn, flags and area.
+media.source	json	mixed	Read [index,now_us]. Return null, JSON image metadata plus LF and packed pixels, or metadata with native.source GPU view.
+media.repair	json	json	Offer a named repair-frame resource. Return reconstructed and rtp with schedule outputs in the lent frame.
+pacing.load	empty	json	Authorize and load the selected native pacing stack.
+pacing.unload	empty	json	Close any active policy and release the pacing stack.
+pacing.open	json	json	Open a policy using six presentation parameters and six settings in one integer array.
+pacing.close	empty	json	Close the active policy and release its capture clock.
+pacing.status	empty	json	Check provider liveness and report running IDs, proposal support and open state.
+pacing.borrow	bytes	bytes	Lend the policy table and optional policy to native.pacing for a synchronous operation.
+pacing.planner	empty	json	On non-Windows platforms return the active planner path as bytes in an array, or null for linked code.
+pacing.clock	json	json	Set a named capture reader resource or null to detach.
+pacing.graph	json	json	Pass [canvas_resource,now_us] to capture and immediately draw a provider graph. Return the drawing status.
+pacing.points	json	json	Read [now_us,limit] as M7GraphFrame records.
+pacing.repaint_stats	empty	json	Return submitted, reconstructed, signed gain ppm and score-valid in header order.
+pacing.reset	empty	json	Reset policy history.
+pacing.plan	json	json	Pass [metadata,[decoded_us,now_us]] to obtain [deadline_us,latched].
+pacing.prepared	json	json	Notify preparation using two policy timestamps.
+pacing.commit	json	json	Report five commit parameters in M7PacingV1 order.
+pacing.feedback	json	json	Report five feedback parameters in M7PacingV1 order.
+pacing.displayed	json	json	Report three display parameters in M7PacingV1 order.
+pacing.disjoint	empty	json	Mark a timing discontinuity.
+pacing.gpu_service	json	json	Report [decode_us,draw_us,observed_us].
+pacing.queue_horizon	json	json	Query [now_us] for the queue horizon.
+pacing.timed_ready	json	json	Report [id,decode_end_us,ready_us,display_lead_us,observed_us].
+pacing.timed_slot	empty	json	Return the planned source slot.
+pacing.intended_interval	empty	json	Return the intended interval after commit.
+pacing.repair_needed	empty	json	Return the scheduled comparison decision.
+pacing.score	json	json	Obtain the rolling pacing score at [now_us].
+pacing.snapshot	json	json	Obtain policy values for [now_us,effective] in M7PolicyStats order.
+pacing.capture_stats	json	json	Obtain capture stats and optional window at [now_us].
+pacing.propose	json	json	Pass [metadata,[decoded_us,now_us,flags,target_us,source_period_us,intended_rtp]] to request a proposed plan.
+media.send_packets	mixed	json	Submit idr, packets and critical_packets as JSON, LF and one coded frame. Each packet has size and flags.
+capture_correlate	json	json	Correlate [before,relative,after,offset,uncertainty,generation]. Return [offset_us,uncertainty_us,generation] or null.
+interval_error	json	json	Get the absolute difference of [actual,intended] in microseconds.
+interval_miss	json	json	Check [actual,intended,tolerance] for a nonzero interval exceeding the tolerance.
+severity	json	json	Return [loss_us,duration_us] for [actual,intended,tolerance].
+add_severity	json	json	Combine [total,sample] severity pairs. Return the updated pair.
+remove_severity	json	json	Subtract [total,sample] severity pairs. Return the updated pair.
+loss_fraction	json	json	Return the loss fraction from one [loss_us,duration_us] pair.
+severity_met	json	json	Check [severity,goal_ppm] against the timing goal.
+publish_score	json	json	Pass [goal_ppm,score,severity]. Return [evaluated_us,quality_ppm] using header rounding rules.
+pacing.capabilities	empty	json	Inspect table compatibility and all optional pacing feature groups. Query again after policy open.
+draw.open	json	json	With compositor enabled open video-draw and video-source stages using video parameters and optional renderer name.
+draw.close	empty	json	Release compositor providers and GPU resources on the presentation thread.
+draw.count	empty	json	Count the compositor's active draw providers, excluding image sources.
+draw.viewport	empty	json	Read the compositor's last source and destination rectangles.
+draw.reset	empty	json	Reset compositor timing and picture history after a discontinuity.
+draw.redraw	json	json	Pass now_us to ask whether a provider needs a redraw.
+draw.sdl	json	json	On SDL platforms composite [metadata,id,now_us,target_us] before the HUD and presentation.
+draw.d3d11	json	json	On Windows composite [back_texture_name,frame_name] on the supplied D3D11 target.
+setting	json	json	Look up [settings,key] in converted native settings. Return the SDK string or null.
+supported	json	json	Look up [query,index] in a registered M7SupportedV1 array. Return identity or null.
+find_api	json	json	Search [query,source,name,major,minimum_size] in existing registered imports. Return major and size or null.
+image	json	json	Look up [query,backend,index] in a borrowed draw frame. Return image metadata or null.
+find_image	json	json	Search [query,backend,kind,name_or_null] in a borrowed draw frame. Return image metadata or null.
+media.layer.capabilities	json	json	Check the active video-filter index for viewport, schedule, extra, submitted and redraw callbacks.
+media.layer.viewport	json	json	Read the source and destination rectangles for a video-filter index as eight normalized floats or null.
+media.layer.redraw	json	json	Poll [index,now_us] for an idle video-filter redraw request.
+media.layer.submitted	json	json	Report [index,generated,accepted] and allow one schedule after a real acceptance.
+media.layer.schedule	mixed	json	Offer index, accepted_us, interval_us and optional capacity as JSON, LF and the accepted planar frame. Return ordered offsets in microseconds.
+media.layer.extra	json	bytes	Generate [index,slot,now_us] from the accepted frame. Empty means expired or skipped.
+media.layer.discard	empty	json	Drop a pending layer schedule and its saved source picture.
+media.hook.capabilities	json	json	Return callback availability and extended-facts support for one enabled session hook index.
+media.hook.connected	mixed	json	Pass the provider index, LF and connection context JSON. Return null.
+media.hook.prepare	mixed	json	Pass the provider index, LF and preparation reply JSON. Return the signed review decision.
+media.hook.block	json	json	Deliver [index,block] with the eight M7BlockV1 fields in header order.
+media.hook.arrival	mixed	json	Pass [index,arrival], LF and optionally one authorized coded unit of exactly the declared size.
+media.hook.decoded	json	json	Deliver [index,decoded] with frame, RTP timestamp and local decode times.
+media.hook.presentation	json	json	Deliver [index,presentation]. Present-call and disjoint records require extended facts.
+media.hook.clock	json	json	Deliver [index,clock] with played position, time_us, rate and discontinuity counter.
+media.hook.message	mixed	json	Pass [index,message], LF and a negotiated binary payload up to 65500 bytes.
+media.hook.poll	json	mixed	Poll [index,now_us,capacity]. Return null when idle or JSON kind, tag, message and length, LF and proposal bytes.
+media.hook.result	mixed	json	Pass [index,tag,accepted], LF and optional JSON reply to complete a proposal.
+media.hook.gap	json	json	Report [index,dropped] for missed observations. Zero skips delivery.
+media.hook.counters	json	json	Deliver [index,counters] with session totals, ordered outcome counts and current queue depth.
+media.audio.capabilities	empty	json	Inspect the selected audio provider index and its clock, audio, submission and feedback callbacks.
+media.data.capabilities	empty	json	Inspect the selected data provider index and its submission callback.
+media.audio.clock	json	json	Read the optional audio position at a supplied monotonic time in microseconds. Return null when unavailable.
+media.audio.submit	mixed	json	Submit an audio begin, chunk or end with a JSON header, LF and payload. Return whether accepted.
+media.data.submit	mixed	json	Submit a data begin, chunk or end with a JSON header, LF and payload. Return whether accepted.
+pacing.hud	json	json	Read [now_us,effective,optional_capacity] as HUD text and 18 policy stats fields from the same snapshot.
+pacing.clock_peer	json	json	Install or detach the native.pacing.clock peer reader with true or false. A reader returns [offset_us,uncertainty_us,generation] or null.
+pacing.graph_peer	json	json	Draw the graph at now_us through native.pacing.label and native.pacing.line. Return drawing status.
+pacing.effective_plan	json	json	Apply the optional effective plan callback to an 18-field M7PolicyStats array and return the updated array.
+pacing.capture_base	json	json	Read [now_us] using the base capture callback. Return seven M7CaptureStats fields.
+pacing.capture_window	json	json	Read [now_us] using the optional capture window callback. Return capture stats, validity and four window values.
+media.pad.capabilities	empty	json	List the primary and indexed battery, details, surface, attachment, attribute and feedback callbacks supported by the selected controller source.
+media.pad.count	empty	json	Return the number of controller records from the last successful poll, cleared on reset, disable or a failed poll.
+media.pad.attached	json	json	Check whether a controller index from 0 through 15 routes input from the current poll.
+media.pad.battery	json	json	Read [state,percent] for the given attached controller index or null if unavailable.
+media.pad.details	empty	json	Read primary controller device, button, capability, contact and sensor data or null.
+media.pad.surface	json	json	Read an additional touch surface by positive index on the primary controller, or null.
+media.pad.attributes	json	bytes	Read exactly the requested number of primary device attribute bytes from 1 through 256.
+media.pad.feedback	json	json	Deliver a scalar controller effect with kind, sequence, low, high and duration_ms.
+media.pad.payload	mixed	json	Deliver waveform or device report using JSON kind and sequence, LF and raw bytes. Oversized legacy records fail without truncation.
+media.repair.capabilities	empty	json	Read active repair backend, Vulkan FSR support and whole-frame deadline-swap capability.
+media.repair.plan	json	json	Offer current real frame metadata with timing and platform observations. Return reconstruction, RTP, cadence, fraction, earliest display time and optional stall plan.
+@share.stream	empty	empty	Transfer one negotiated, unstarted session to a native worker endpoint opened with {"stream":true}.
+media.host.call	json	bytes	Call an ordinary host command with [operation,[arguments...]] and receive its bounded reply.
+media.host.authorize	json	json	Authorize and negotiate once with the paired provider, returning only the validated playback description.
+media.stream.now_us	empty	json	Read microseconds in the session provider's local monotonic clock domain.
+media.stream.start	empty	json	Start the negotiated provider on this endpoint's thread and lend synchronous stream I/O callbacks.
+media.stream.pump	json	json	Pass a bounded-work budget in microseconds and receive idle (0), remote end (1) or ready (2).
+media.stream.event	json	json	Dispatch one viewer report with kind to the active session provider.
+media.stream.stop	empty	json	Stop and close the running provider once, including on failure or endpoint teardown.
+media.host.write	json	empty	Call a public host command and forward each nonempty output span to native.host.write until declined.

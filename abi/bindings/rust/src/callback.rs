@@ -28,12 +28,12 @@ impl Drop for Registration {
     }
 }
 
-unsafe extern "C" fn retain<F>(context: *mut c_void) {
+pub(super) unsafe extern "C" fn retain<F>(context: *mut c_void) {
     // SAFETY: The registration or a previous retain keeps the original Arc live.
     unsafe { Arc::increment_strong_count(context.cast::<F>()) }
 }
 
-unsafe extern "C" fn release<F>(context: *mut c_void) {
+pub(super) unsafe extern "C" fn release<F>(context: *mut c_void) {
     // SAFETY: Each release balances one registration or retain. A user-defined
     // Drop may panic, including while dropping the panic payload itself.
     if let Err(payload) =
@@ -81,7 +81,7 @@ where
 
 // Avoid leaking an ordinary panic payload. A second panic must never unwind
 // through a C frame, even if a malicious destructor keeps panicking.
-fn dispose(payload: Box<dyn std::any::Any + Send>) {
+pub(super) fn dispose(payload: Box<dyn std::any::Any + Send>) {
     if let Err(second) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
         std::mem::forget(second);
     }

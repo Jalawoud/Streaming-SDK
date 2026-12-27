@@ -1,0 +1,17 @@
+modules/updates	streaming_updates::Installed::member	callback	updates.member	Revalidate selection before trusted extraction and pass returned library bytes to Installed::member. The signed fixture checks the installed file and rejected callbacks.
+modules/updates	streaming_updates::Module::check_descriptor	direct	updates.@open	Open validates all module coordinates, version, contract and size before accepting the inventory.
+modules/updates	streaming_updates::channels::register_channels	direct	updates.register_channels	Bind the application document and absolute state path once while honoring the operator override.
+modules/updates	streaming_updates::command	direct	updates.command	Print a module result with the SDK command for built-in validators. Custom modules print the same Display result after execute_with.
+modules/updates	streaming_updates::components::Component::module	adapter	updates.inventory	Map each distribution entry to its native descriptor and preserve its target, contract and limit.
+modules/updates	streaming_updates::components::Component::prepare	direct	updates.prepare	Lock the inventory and prepare the requested component. The fixture verifies rejection and recovery from damaged bundled bytes.
+modules/updates	streaming_updates::components::inventory	direct	updates.@open	Load components.json from a trusted absolute package root through the bounded SDK reader.
+modules/updates	streaming_updates::configured	direct	updates.configured	Resolve the supplied descriptor against operator pins or the registered release without fetching.
+modules/updates	streaming_updates::describe	direct	updates.describe	Print the SDK's tab-separated coordinates for one approved module.
+modules/updates	streaming_updates::execute	direct	updates.execute	Dispatch one named action against a pinned component or native module and serialize the SDK Outcome.
+modules/updates	streaming_updates::execute_with	callback	updates.execute	For peer-validated modules the scoped validator can reject installation after signature and digest checks. The signed fixture verifies retry.
+modules/updates	streaming_updates::library_format	direct	updates.library_format	Pass raw bytes to the current platform's library format check.
+modules/updates	streaming_updates::selected	direct	updates.selected	Recheck the active selection for built-in validators. Return metadata or null, with payload available through selected_bytes.
+modules/updates	streaming_updates::selected_with	callback	updates.selected	Recheck a peer-validated package on each read. The fixture verifies that a changed validator can refuse access after installation.
+modules/updates	streaming_updates::sources_enabled	direct	updates.sources_enabled	Read the SDK's process-wide operator or application source status.
+modules/updates	streaming_updates::updater::run	direct	updates.run	Pass the application inventory, operation and argument to the scheduler. Return the full per-module report.
+modules/updates	streaming_updates::updater::run_with	callback	updates.run	Run the scheduler with per-module peer checks for application descriptors. The signed fixture verifies a rejected update remains unselected.

@@ -1,7 +1,7 @@
 //! The shared SDK resolver validates metadata without opening network connections.
 use crate::common::*;
 use serde::Deserialize;
-use tsuki_sdk::plugins::{self, Links, Pin, Plan, Plugin};
+use tsuki_sdk::plugins::{self, Links, Pin, Plan, Plugin, StatusRef};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -11,8 +11,37 @@ struct Manifest {
     query: Option<(String, String)>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Report {
+    source: String,
+    requirement: String,
+    optional: bool,
+    status: String,
+    id: Option<String>,
+    version: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct UniqueMap(
+    #[serde(deserialize_with = "plugins::unique")]
+    std::collections::BTreeMap<String, serde_json::Value>,
+);
+
 pub(super) fn call(method: &str, input: &[u8]) -> Result<Vec<u8>> {
     match method {
+        "plugins.unique" => json(parse::<UniqueMap>(input)?.0),
+        "plugins.status" => {
+            let report: Report = parse(input)?;
+            json(StatusRef::new(
+                &report.source,
+                &report.requirement,
+                report.optional,
+                &report.status,
+                report.id.as_deref(),
+                report.version.as_deref(),
+            ))
+        }
         "plugins.resolve" => {
             let manifest: Manifest = parse(input)?;
             let plan = Plan::resolve(&manifest.plugins).map_err(Error::invalid)?;
@@ -21,6 +50,11 @@ pub(super) fn call(method: &str, input: &[u8]) -> Result<Vec<u8>> {
                 .map(|(consumer, provider)| plan.depends_on(&consumer, &provider));
             json(serde_json::json!({"plan":plan,"depends":depends}))
         }
+        "plugins.validate" => {
+            parse::<Plugin>(input)?.validate().map_err(Error::invalid)?;
+            json(())
+        }
+        "plugins.dependencies" => json(parse::<Plugin>(input)?.links()),
         "plugins.links" => {
             let plugin: Plugin = parse(input)?;
             plugin.validate().map_err(Error::invalid)?;

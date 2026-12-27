@@ -1,0 +1,11 @@
+modules/host/input-devices	vibeshine_input_devices::macos::DesktopInput::attach	lifecycle	devices.provider.open	Attach an approved desktop member and logger to the local ownership registry.
+modules/host/input-devices	vibeshine_input_devices::macos::quartz::desktop_input_available	direct	devices.provider.desktop_available	The approved Accessibility preflight reports existing access without prompting.
+modules/host/input-devices	vibeshine_input_devices::macos::quartz::position_on_display	direct	devices.provider.position	Move the pointer for the approved desktop and display using normalized coordinates.
+modules/host/input-devices	vibeshine_input_devices::usbip::GamepadDevice::with_mac_xbox_route	adapter	devices.pad.open	Select the Xbox input API for a new standalone gamepad using xbox_route.
+modules/host/input-devices	vibeshine_input_devices::usbip::provider::UsbIpGamepads::with_native_pcm	adapter	devices.provider.open	Select native desktop audio for the negotiated gamepad session.
+modules/host/input-devices	vibeshine_input_devices::usbip::provider::macusbip_available	direct	devices.provider.macusbip_available	Check the signed MacUSBIP receiver using the host capability.
+modules/host/input-devices	vibeshine_input_devices::usbip::provider::with_macusbip	adapter	devices.provider.open	Use the default macusbip gamepad route and turn off negotiated audio.
+modules/host/input-devices	vibeshine_input_devices::usbip::provider::with_macusbip_pcm	adapter	devices.provider.open	Use the macusbip receiver with optional native PCM haptics.
+modules/host/input-devices	vibeshine_input_devices::usbip::provider::with_macusbip_source	adapter	devices.provider.open	Select application PCM and use the retained session writer, or select the native source.
+modules/host/input-devices	vibeshine_input_devices::usbip::provider::with_macusbip_profile	adapter	devices.provider.open	Select a specific macusbip model or follow the client family with the default Xbox route.
+modules/host/input-devices	vibeshine_input_devices::usbip::provider::with_macusbip_options	direct	devices.provider.open	Bind the selected macusbip profile, Xbox route and negotiated audio path under the same host approval.

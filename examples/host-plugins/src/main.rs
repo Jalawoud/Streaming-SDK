@@ -2,19 +2,18 @@
 //! The SDK wraps one existing operation. The app owns both encoders and transport.
 mod loopback;
 
+use serde_json::{Value, json};
+use standalone_plugin_host::{Error, manager, revision, select_provider, set_enabled};
 use std::{
     env,
     io::Write,
     path::Path,
     process::{Command, Stdio},
+    sync::{Arc, Mutex},
 };
-use streaming_host_plugins::{
-    Error, Manager,
-    operation::{Next, Operation},
-    sdk::{
-        outcome::Decision,
-        settings::{Field, Values},
-    },
+use streaming_sdk::{
+    Endpoint, Error as SdkError, catalog,
+    sys::{STREAMING_FAILED, STREAMING_INVALID},
 };
 
 const WIDTH: usize = 160;
@@ -25,60 +24,93 @@ const ID: &str = "example.brightness";
 const OWNER: &str = "example.capture";
 const PATTERN: &str = "example.pattern";
 
-struct Frame {
-    index: u8,
+struct Capture {
     pixels: Vec<u8>,
+    calls: u8,
+    gain: u8,
 }
 
-fn plugins(path: &Path) -> Result<(Manager, Operation<Frame, ()>), Error> {
-    let manager = Manager::open(path)?;
-    let mut capture = manager.operation(OWNER, "Capture source");
-    capture.replace(PATTERN, "Test pattern", [], |_, _| {
-        Ok(|frame: &mut Frame, outcome: &mut Decision| {
-            frame.pixels.fill(80 + frame.index * 2);
-            outcome.fulfill(Ok(()))
-        })
+impl Capture {
+    fn invoke(&mut self, method: &str, input: &[u8]) -> streaming_sdk::Result<Vec<u8>> {
+        let invalid = |message| SdkError::new(STREAMING_INVALID as i32, message);
+        match (method, input) {
+            ("operation.example.capture.owner", [index]) if *index < FRAMES => {
+                self.calls += 1;
+                capture(*index, &mut self.pixels);
+            }
+            ("operation.example.pattern.replace", [index]) if *index < FRAMES => {
+                self.pixels.fill(80 + index * 2);
+            }
+            ("operation.example.brightness.open", _) => {
+                // This snapshot belongs to this open operation. A concurrent
+                // settings edit changes the next stream only.
+                let open: Value =
+                    serde_json::from_slice(input).map_err(|_| invalid("invalid settings"))?;
+                let gain = open["snapshot"]["values"]["gain"]
+                    .as_u64()
+                    .filter(|n| (1..=32).contains(n))
+                    .ok_or_else(|| invalid("invalid gain"))?;
+                self.gain = gain as u8;
+            }
+            ("operation.example.brightness.after", []) => {
+                for byte in &mut self.pixels {
+                    *byte = byte.saturating_add(self.gain);
+                }
+            }
+            (
+                "operation.example.brightness.close"
+                | "operation.example.pattern.open"
+                | "operation.example.pattern.close",
+                _,
+            ) => {}
+            _ => return Err(invalid("unexpected capture callback or payload")),
+        }
+        Ok(vec![])
+    }
+}
+
+fn plugins(path: &Path) -> Result<(Endpoint, Arc<Mutex<Capture>>), Error> {
+    let source = Arc::new(Mutex::new(Capture {
+        pixels: vec![0; WIDTH * HEIGHT],
+        calls: 0,
+        gain: 0,
+    }));
+    let callback = source.clone();
+    let mut host = manager(path, move |method, input| {
+        callback
+            .lock()
+            .map_err(|_| SdkError::new(STREAMING_FAILED as i32, "capture unavailable"))?
+            .invoke(method, input)
     })?;
-    capture.decorate(
-        ID,
-        "Brightness",
-        [Field::integer("gain", "Gain", 8, 1..=32)],
-        |settings, _| {
-            let gain = settings.get::<u8>("gain")?;
-            Ok(
-                move |frame: &mut Frame, next: Next<'_, Frame, ()>, _: &mut Decision| {
-                    next.call(frame)?;
-                    for byte in &mut frame.pixels {
-                        *byte = byte.saturating_add(gain);
-                    }
-                    Ok(())
-                },
-            )
-        },
-    )?;
-    Ok((manager, capture.register()?))
+    host.call_json::<()>(catalog::METHOD_MANAGERS_OPERATION_REGISTER, &json!({
+        "id": OWNER, "title": "Capture source",
+        "plugins": [
+            {"id": PATTERN, "title": "Test pattern", "replace": true},
+            {"id": ID, "title": "Brightness", "after": true, "fields": [
+                {"key": "gain", "label": "Gain", "kind": "integer", "default": 8, "min": 1, "max": 32}
+            ]}
+        ]
+    }))?;
+    Ok((host, source))
 }
 
 fn select(path: &Path, id: &str) -> Result<(), Error> {
-    let (manager, operation) = plugins(path)?;
-    operation.select(manager.snapshot(OWNER)?.revision, id)?;
-    Ok(())
+    let (mut host, _) = plugins(path)?;
+    select_provider(&mut host, OWNER, id)
 }
 
 fn configure(path: &Path, gain: Option<u8>) -> Result<(), Error> {
-    let (manager, _) = plugins(path)?;
-    let revision = manager.entry(ID)?.snapshot.revision;
+    let (mut host, _) = plugins(path)?;
     if let Some(gain) = gain {
-        manager.save(
-            ID,
-            revision,
-            Values::from([
-                ("enabled".into(), true.into()),
-                ("gain".into(), gain.into()),
-            ]),
+        let revision = revision(&mut host, ID)?;
+        host.call_json::<Value>(
+            catalog::METHOD_MANAGERS_SAVE,
+            &json!({
+                "id": ID, "revision": revision, "values": {"enabled": true, "gain": gain}
+            }),
         )?;
     } else {
-        manager.set_enabled(ID, revision, false)?;
+        set_enabled(&mut host, ID, false)?;
     }
     Ok(())
 }
@@ -96,32 +128,36 @@ fn stream(
     path: &Path,
     mut encode_and_send: impl FnMut(u8, &[u8]) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let (_, operation) = plugins(path)?;
-    let mut calls = 0;
-    let mut source = operation.bind(|frame| {
-        calls += 1;
-        capture(frame.index, &mut frame.pixels);
-        Ok(())
-    })?;
-    for failure in source.skipped() {
-        eprintln!("{failure}");
+    let (mut host, source) = plugins(path)?;
+    host.call_json::<()>(
+        catalog::METHOD_MANAGERS_OPERATION_OPEN,
+        &json!({"id": OWNER, "session": null}),
+    )?;
+    let status: Value = host.call_json(catalog::METHOD_MANAGERS_OPERATION_STATUS, &())?;
+    for id in status["skipped"]
+        .as_array()
+        .ok_or("missing startup status")?
+    {
+        eprintln!("Skipped capture plugin {id}");
     }
-    let mut frame = Frame {
-        index: 0,
-        pixels: vec![0; WIDTH * HEIGHT],
+    let expected = match status["provider"].as_str() {
+        Some(OWNER) => FRAMES,
+        Some(PATTERN) => 0,
+        _ => return Err("unexpected capture provider".into()),
     };
     for index in 0..FRAMES {
-        frame.index = index;
-        source.call(&mut frame)?; // Don't replay capture on a failed frame.
+        // Only the index crosses the ABI. The selected callbacks write into
+        // one application buffer. Never send or replay a failed capture.
+        host.call(catalog::METHOD_MANAGERS_OPERATION_CALL, &[index])?;
+        let frame = source.lock().map_err(|_| "capture unavailable")?;
         encode_and_send(index, &frame.pixels)?;
     }
-    let expected = if source.selected().0 == OWNER {
-        FRAMES
-    } else {
-        0
-    };
-    drop(source);
-    assert_eq!(calls, expected);
+    host.call(catalog::METHOD_MANAGERS_OPERATION_CLOSE, &[])?;
+    host.close()?;
+    assert_eq!(
+        source.lock().map_err(|_| "capture unavailable")?.calls,
+        expected
+    );
     Ok(())
 }
 

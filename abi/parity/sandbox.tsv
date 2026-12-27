@@ -1,0 +1,32 @@
+host/sandbox	vibeshine_sdk_sandbox::Local::new	direct	sandbox.activate_local	Constructs the SDK Local approval from a validated isolated snapshot. The live broker still enforces registered host rules and revocation.
+host/sandbox	vibeshine_sdk_sandbox::Sandbox::new	adapter	sandbox.activate_local	Omitting grants selects the same empty User revision 1 approval. Spawn delegates to Sandbox::supervised with a host-verified image and private pipes.
+host/sandbox	vibeshine_sdk_sandbox::Sandbox::spawn	adapter	sandbox.spawn	Dedicated Linux media workers receive both private ends of the SDK control socket. The guest cannot choose descriptors or sandbox arguments.
+host/sandbox	vibeshine_sdk_sandbox::Sandbox::spawn_native	adapter	sandbox.spawn_native	Uses the same privileged launch path with SDK-owned private pipes after exact package verification and independent local operator confirmation.
+host/sandbox	vibeshine_sdk_sandbox::Sandbox::spawn_native_piped	direct	sandbox.spawn_native	Calls the private native pipe constructor for an approved scoped provider or layer. A failed isolated launch never routes here.
+host/sandbox	vibeshine_sdk_sandbox::Sandbox::spawn_piped	direct	sandbox.spawn	Launches an isolated process with private stdio, broker bindings and the selected non-root account or AppContainer.
+host/sandbox	vibeshine_sdk_sandbox::Sandbox::supervised	direct	sandbox.spawn	The shared worker manager binds the exact deployment owner and host image to a clone of the handle's live supervisor.
+host/sandbox	vibeshine_sdk_sandbox::Supervision::active	direct	sandbox.status	The supervisor checks the mediator and any local approval before reporting liveness.
+host/sandbox	vibeshine_sdk_sandbox::Supervision::allows	direct	sandbox.allows	Validates the exact versioned operation and checks the live SDK grant.
+host/sandbox	vibeshine_sdk_sandbox::Supervision::allows_worker	direct	sandbox.permits	Worker access uses the reserved worker interface and major version. Device provisioning also checks this gate.
+host/sandbox	vibeshine_sdk_sandbox::Supervision::confirm	lifecycle	sandbox.confirm	Marks the activation confirmed only while live. The refreshed host view includes this flag.
+host/sandbox	vibeshine_sdk_sandbox::Supervision::level	direct	sandbox.status	Derives the effective level from the isolated or native SDK snapshot.
+host/sandbox	vibeshine_sdk_sandbox::Supervision::owner	direct	sandbox.status	Reads the owner from the reviewed live binding used for launch.
+host/sandbox	vibeshine_sdk_sandbox::Supervision::permits	direct	sandbox.permits	Constructs the SDK's private worker, resolve or invoke access and rejects attempts to use the reserved channel as a service.
+host/sandbox	vibeshine_sdk_sandbox::Supervision::refresh	callback	sandbox.refresh	Checks the optional host approval callback from the same supervisor used by the SDK permission monitor. Native workers require refresh.
+host/sandbox	vibeshine_sdk_sandbox::Supervision::snapshot	direct	sandbox.status	Returns the immutable effective grants or native approval shared with the launched worker.
+host/sandbox	vibeshine_sdk_sandbox::Supervision::stop	lifecycle	sandbox.revoke	Revokes the mediator and local snapshot gate shared with all broker and monitor clones.
+host/sandbox	vibeshine_sdk_sandbox::WorkerAccount::select	direct	sandbox.select_account	Uses the SDK's platform selector for an optional account. Launch independently verifies the selected OS identity.
+host/sandbox	vibeshine_sdk_sandbox::files::FileSet::open	direct	sandbox.@open	The shared security manager pins named files and rejects non-regular, unsafe or duplicate bindings before review.
+host/sandbox	vibeshine_sdk_sandbox::files::FileSet::operations	direct	sandbox.resources	Includes the pinned table's exact read and write operations in the host review.
+host/sandbox	vibeshine_sdk_sandbox::files::FileSet::paths	direct	sandbox.resources	Returns the SDK name-to-path table only to the trusted host. The worker receives logical names only.
+host/sandbox	vibeshine_sdk_sandbox::files::FileSet::scope	adapter	sandbox.resources	Preserves file names, identities, paths and modes in the review scope with peer and device bindings. Activation checks equality.
+host/sandbox	vibeshine_sdk_sandbox::files::FileSet::with_authorizer	callback	sandbox.spawn	Applies a per-operation host authorizer to direct file channels. Scoped workers use the authenticated caller slot instead.
+host/sandbox	vibeshine_sdk_sandbox::peers::PeerGrant::operations	direct	sandbox.resources	Validates typed peers and lists exact named network operations. The launcher provisions only the approved pin set.
+host/sandbox	vibeshine_sdk_sandbox::process::WorkerProcess::activation	direct	sandbox.activation	Returns the process supervisor's current state and startup snapshot without exporting revocation authority.
+host/sandbox	vibeshine_sdk_sandbox::process::WorkerProcess::active	direct	sandbox.active	Checks the live process gate including independent withdrawals detected by the SDK monitor.
+host/sandbox	vibeshine_sdk_sandbox::process::WorkerProcess::confirm	lifecycle	sandbox.confirm	Confirms direct workers explicitly and scoped or media workers after successful protocol validation.
+host/sandbox	vibeshine_sdk_sandbox::process::WorkerProcess::retire	lifecycle	sandbox.retire	Closes the owned communication channels before default SDK retirement and returns only an observed exit status.
+host/sandbox	vibeshine_sdk_sandbox::process::WorkerProcess::retire_by	lifecycle	sandbox.retire	Converts timeout_ms into one monotonic SDK retirement deadline and honors report_exit.
+host/sandbox	vibeshine_sdk_sandbox::process::WorkerProcess::take_pipes	adapter	sandbox.read	Worker manager takes both dedicated pipes once and supplies bounded queued writes, input close and nonblocking output polling.
+host-plugins	streaming_host_plugins::module::VerifiedModule::approved_native_image	direct	sandbox.spawn_native	Checks the complete signed artifact digest, publisher identity, exact Root request and approved operation subset before borrowing the executable.
+host/sandbox	vibeshine_sdk_sandbox::Sandbox::legacy	adapter	packages.module.run	The approved legacy compatibility worker is selected by the verified package backend. The caller cannot supply a launcher.

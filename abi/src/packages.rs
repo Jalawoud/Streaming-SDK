@@ -2,7 +2,7 @@
 use crate::common::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use streaming_host_plugins::{
     self as sdk, Database, VerifiedModule, permissions,
     updates::{MAX_RELEASE, Package, PermissionRequired, Release},
@@ -12,14 +12,49 @@ use streaming_host_plugins::{
 mod sessions;
 #[cfg(test)]
 mod tests;
+mod transactions;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Files {
+    id: Option<String>,
+    pinned_key: Option<PathBuf>,
+    executable: PathBuf,
+    signature: Option<PathBuf>,
+}
+
+impl Files {
+    fn id(&self) -> Result<&str> {
+        self.id
+            .as_deref()
+            .ok_or_else(|| Error::invalid("missing host module id"))
+    }
+    fn key(&self) -> Result<&Path> {
+        self.pinned_key
+            .as_deref()
+            .ok_or_else(|| Error::invalid("missing pinned key"))
+    }
+    fn signature(&self) -> Result<&Path> {
+        self.signature
+            .as_deref()
+            .ok_or_else(|| Error::invalid("missing signature path"))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadFile {
+    path: PathBuf,
+    limit: usize,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProtectedModule {
+    uid: u32,
     id: String,
     pinned_key: PathBuf,
-    executable: PathBuf,
-    signature: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -33,18 +68,23 @@ struct Bundle {
 #[serde(deny_unknown_fields)]
 struct Config {
     database: Option<PathBuf>,
+    builtin: Option<transactions::Builtin>,
     files: Option<Files>,
     bundle: Option<Bundle>,
     #[cfg(any(target_os = "linux", windows))]
     session: Option<sessions::Config>,
     #[cfg(any(target_os = "linux", windows))]
     configured: Option<sessions::Configured>,
+    #[cfg(target_os = "linux")]
+    encoder_config: Option<PathBuf>,
     #[serde(default)]
     local_operator: bool,
 }
 
 struct Packages {
     db: Database,
+    builtin: transactions::BuiltinStore,
+    may_open_database: bool,
     config: Config,
     verified: Option<VerifiedModule>,
     package: Option<Package>,
@@ -62,17 +102,33 @@ fn sdk<T>(result: std::result::Result<T, sdk::Error>) -> Result<T> {
         }
     })
 }
-pub fn open(config: &[u8], _peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
+pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
     let config: Config = parse(config)?;
-    let db = match &config.database {
-        None => sdk(Database::in_memory())?,
-        Some(path) if path.is_absolute() => sdk(Database::open(path))?,
+    #[cfg(any(target_os = "linux", windows))]
+    let sessions =
+        sessions::Host::new(config.session.as_ref(), peer.clone(), config.local_operator)?;
+    #[cfg(target_os = "linux")]
+    if config.encoder_config.is_some() && config.configured.is_some() {
+        return Err(Error::invalid("choose one configured update source"));
+    }
+    let shared_db = shared::<Database>();
+    let may_open_database =
+        shared_db.is_none() && config.database.is_none() && config.local_operator;
+    let db = match (&config.database, shared_db) {
+        (Some(_), Some(_)) => {
+            return Err(Error::invalid(
+                "cannot combine database capability and path",
+            ));
+        }
+        (None, Some(db)) => (*db).clone(),
+        (None, None) => sdk(Database::in_memory())?,
+        (Some(path), None) if path.is_absolute() => sdk(Database::open(path))?,
         _ => return Err(Error::invalid("expected absolute host database path")),
     };
-    #[cfg(any(target_os = "linux", windows))]
-    let sessions = sessions::Host::new(config.session.as_ref(), _peer, config.local_operator)?;
     Ok(Box::new(Packages {
         db,
+        builtin: transactions::BuiltinStore::new(peer),
+        may_open_database,
         config,
         verified: None,
         package: None,
@@ -124,13 +180,13 @@ impl Packages {
             "verify" => {
                 // Pin identity and public key separately from the signed payload.
                 let f = self.files()?;
-                let key = String::from_utf8(sdk::read_regular_file(&f.pinned_key, 4096)?)
+                let key = String::from_utf8(sdk::read_regular_file(f.key()?, 4096)?)
                     .map_err(Error::invalid)?;
                 let (signature, artifact) = input
                     .split_at_checked(64)
                     .ok_or_else(|| Error::invalid("missing signature"))?;
                 sdk(VerifiedModule::verify(
-                    &f.id,
+                    f.id()?,
                     &key,
                     artifact.to_vec(),
                     signature,
@@ -139,10 +195,10 @@ impl Packages {
             "verify_files" => {
                 let f = self.files()?;
                 sdk(VerifiedModule::verify_files(
-                    &f.id,
-                    &f.pinned_key,
+                    f.id()?,
+                    f.key()?,
                     &f.executable,
-                    &f.signature,
+                    f.signature()?,
                 ))?
             }
             _ => return Err(Error::unsupported()),
@@ -150,18 +206,31 @@ impl Packages {
         self.verified = Some(image);
         self.metadata()
     }
+    #[cfg(any(target_os = "linux", windows))]
+    fn configured_update(&self) -> Result<Option<Package>> {
+        #[cfg(target_os = "linux")]
+        if let Some(path) = &self.config.encoder_config {
+            // This pin is for update discovery only. Playback reviews and
+            // launches also require the encoder-specific deployment policy.
+            let pkg = sdk(sdk::interfaces::SignedEncoderProvider::configured_package(
+                path,
+            ))?;
+            return sdk(pkg.update_package(path.parent().unwrap_or_else(|| Path::new("."))));
+        }
+        let c = self
+            .config
+            .configured
+            .as_ref()
+            .ok_or_else(Error::unsupported)?;
+        sdk(c.package.update_package(&c.directory))
+    }
     fn select(&mut self, method: &str) -> Result<Vec<u8>> {
         self.release = None;
         self.package = None;
         let p = match method {
             #[cfg(any(target_os = "linux", windows))]
             "configured" => {
-                let c = self
-                    .config
-                    .configured
-                    .as_ref()
-                    .ok_or_else(Error::unsupported)?;
-                let Some(p) = sdk(c.package.update_package(&c.directory))? else {
+                let Some(p) = self.configured_update()? else {
                     return json(());
                 };
                 p
@@ -231,8 +300,67 @@ impl Packages {
 }
 
 impl Endpoint for Packages {
+    fn share(&self, name: &str) -> Result<Shared> {
+        match name {
+            "database" => Ok(Shared::new(self.db.clone())),
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            "protected_core" if self.config.local_operator => {
+                Ok(Shared::new(sdk(sdk::protected::core_store())?))
+            }
+            #[cfg(windows)]
+            "protected_builtin" if self.config.local_operator => {
+                let builtin = self
+                    .config
+                    .builtin
+                    .as_ref()
+                    .ok_or_else(Error::unsupported)?;
+                Ok(Shared::new(sdk(sdk::protected::builtin_store(
+                    &builtin.id,
+                ))?))
+            }
+            _ => Err(Error::unsupported()),
+        }
+    }
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
+        // An operator can authenticate a package without creating a persistent
+        // database. A live graph or existing state can never be rebound.
+        if method == "database.open" && self.may_open_database {
+            let path: PathBuf = parse(input)?;
+            if !path.is_absolute() {
+                return Err(Error::invalid("expected absolute host database path"));
+            }
+            self.db = sdk(Database::open(&path))?;
+            self.config.database = Some(path);
+            self.may_open_database = false;
+            return json(());
+        }
+        if !matches!(
+            method,
+            "module.verify"
+                | "module.verify_files"
+                | "module.metadata"
+                | "module.inspect_files"
+                | "file.read"
+                | "permissions.validate"
+        ) {
+            self.may_open_database = false;
+        }
         match method {
+            "file.read" if self.config.local_operator => {
+                let ReadFile { path, limit } = parse(input)?;
+                if limit == 0 || limit > 128 * 1024 * 1024 {
+                    return Err(Error::invalid("invalid file limit"));
+                }
+                return Ok(sdk::read_regular_file(&path, limit)?);
+            }
+            "module.package_files" => {
+                let manifest = match parse::<Option<PathBuf>>(input)? {
+                    Some(path) => sdk::read_regular_file(&path, sdk::MAX_MANIFEST_BYTES)?,
+                    None => br#"{"version":3,"drivers":[]}"#.to_vec(),
+                };
+                let bytes = sdk(VerifiedModule::read_artifact(&self.files()?.executable))?;
+                return sdk(sdk::package_worker(bytes, &manifest));
+            }
             "module.package" => {
                 let at = input
                     .iter()
@@ -240,17 +368,19 @@ impl Endpoint for Packages {
                     .ok_or_else(|| Error::invalid("expected manifest line and executable"))?;
                 return sdk(sdk::package_worker(input[at + 1..].to_vec(), &input[..at]));
             }
-            "module.signing_message" => return sdk(sdk::signing_message(&self.files()?.id, input)),
+            "module.signing_message" => {
+                return sdk(sdk::signing_message(self.files()?.id()?, input));
+            }
             "module.read_artifact" => {
                 return sdk(VerifiedModule::read_artifact(&self.files()?.executable));
             }
             "module.inspect_files" => {
                 let f = self.files()?;
                 return json(sdk(VerifiedModule::inspect_files(
-                    &f.id,
-                    &f.pinned_key,
+                    f.id()?,
+                    f.key()?,
                     &f.executable,
-                    &f.signature,
+                    f.signature()?,
                 ))?);
             }
             "module.verify" | "module.verify_files" | "module.configured" => {
@@ -279,7 +409,51 @@ impl Endpoint for Packages {
                     .module()?
                     .review_standalone(&self.db, parse(input)?))?);
             }
+            #[cfg(any(target_os = "linux", windows))]
+            "module.session_scope" => {
+                let module = self
+                    .verified
+                    .take()
+                    .ok_or_else(|| Error::invalid("verify a module first"))?;
+                self.verified = Some(sdk(module.with_session_scope(parse(input)?))?);
+            }
             "module.run" => sdk(self.module()?.run(&self.db))?,
+            #[cfg(target_os = "linux")]
+            "module.run_protected" if self.config.local_operator => {
+                sdk(self.module()?.run_with_protected_state(&self.db))?;
+            }
+            #[cfg(target_os = "linux")]
+            "protected.serve_core" if self.config.local_operator => {
+                sdk(sdk::protected::linux::serve_core(parse(input)?))?;
+            }
+            #[cfg(target_os = "linux")]
+            "protected.serve_module" if self.config.local_operator => {
+                let ProtectedModule {
+                    uid,
+                    id,
+                    pinned_key,
+                } = parse(input)?;
+                let key = String::from_utf8(sdk::read_regular_file(&pinned_key, 4096)?)
+                    .map_err(Error::invalid)?;
+                sdk(sdk::protected::linux::serve_module(uid, &id, &key))?;
+            }
+            #[cfg(windows)]
+            "display.active_targets" => {
+                return json(sdk(sdk::interfaces::display::active_targets())?);
+            }
+            #[cfg(target_os = "linux")]
+            "encoder.review" => {
+                let settings = sdk::Manager::new(self.db.clone());
+                let (_, provider) = sdk(sdk::interfaces::SignedEncoderProvider::from_config(
+                    settings,
+                    None,
+                    &parse::<PathBuf>(input)?,
+                ))?;
+                return json(sdk(sdk(provider.for_playback())?.review())?);
+            }
+            "permissions.validate" => {
+                let _: permissions::Decision = parse(input)?;
+            }
             "permissions.list" => return json(sdk(permissions::list(&self.db))?),
             "permissions.decide" => {
                 return json(sdk(permissions::decide(&self.db, parse(input)?))?);
@@ -290,6 +464,15 @@ impl Endpoint for Packages {
             #[cfg(any(target_os = "linux", windows))]
             "permissions.approve_root" if self.config.local_operator => {
                 return json(sdk(permissions::approve_root(&self.db, parse(input)?))?);
+            }
+            "database.read_builtin"
+            | "database.initialize_builtin"
+            | "database.store.get"
+            | "database.store.list"
+            | "database.store.apply" => {
+                return self
+                    .builtin
+                    .call(&self.db, self.config.builtin.as_ref(), method, input);
             }
             "database.prepare_secret_migration" if self.config.local_operator => {
                 sdk(self.db.prepare_secret_migration())?

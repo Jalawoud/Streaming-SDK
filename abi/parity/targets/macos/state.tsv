@@ -1,0 +1,1 @@
+host-plugins	streaming_host_plugins::keychain::open	direct	state.@open	On macOS with host-managers, keychain mode opens the SDK application namespace and routes secret.get and secret.exchange to its protected store.

@@ -130,6 +130,7 @@ fn private_state_is_bound_to_approved_owner() {
         }),
         grant.clone(),
         None,
+        deferred::Queue::default(),
     );
     assert_eq!(broker.get("x"), Ok(Some(vec![1, 2, 3])));
     assert_eq!(broker.put("x", &[42]), Err(StateError::Conflict));

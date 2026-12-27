@@ -6,13 +6,30 @@ The trusted application opens domain `client` on its main thread with
 `version`, `windows_launcher`, `usbip_env`, `haptics_probe_env`, `private_data`
 and `bundled_plugins`. Supply existing absolute directories for the last two.
 The first syntactically valid application configuration reserves this process's
-static identity, even if runtime initialization fails. Restart to reconfigure.
+static identity, even if runtime initialization fails. Retry with the same
+identity after correcting paths or provider registration. Restart to change
+the identity, including application version, environment keys and launcher.
 Keep the library loaded for the life of the process.
+
+On Android, call from SDLActivity's SDL_main with `"android":true` alongside
+the application name and id. The SDK checks for a JVM and obtains the
+activity's private storage directory from SDL. You may set `bundled_plugins`
+to an app-owned native binding directory. This initialization path rejects
+explicit private_data and linked providers. Other platforms return UNSUPPORTED
+for the Android option without reserving an identity.
 
 Calls are synchronous. Inputs and results are JSON unless identified as raw
 bytes. No-argument calls accept empty input. Successful commands return null
 unless otherwise specified. Malformed requests fail with INVALID and runtime
 errors with FAILED. Avoid logging pairing callbacks or host data.
+
+## Runtime clocks
+
+Read `frame_clock` without arguments for the native monotonic frame clock in
+microseconds. Pass a host capture timestamp in microseconds to `capture_clock`
+for offset_us, uncertainty_us and generation or null if unavailable. Both
+queries also work on a separate handle opened with `{"clock":true}` on the
+calling thread. This mode never initializes the player or resets clock state.
 
 ## Startup and control
 
@@ -29,6 +46,8 @@ errors with FAILED. Avoid logging pairing callbacks or host data.
 
 ## Browsing and pairing
 
+* `browse` accepts a timeout in milliseconds and returns unverified name and
+  address candidates. Zero skips multicast. The runtime limits browsing to five seconds.
 * `discover` returns a service name in `service` or an array of address/name
   candidates in `hosts`. `host_status` takes an address string and returns
   `status` (candidate, unverified, unsupported with reason, or paired with identity).
@@ -49,6 +68,13 @@ errors with FAILED. Avoid logging pairing callbacks or host data.
   Successful quit invalidates the snapshot.
 
 ## Playback
+
+Use `mode` with a string like `"1920x1080x60"` to validate dimensions and
+retrieve width, height, fps and pixels. Use `presentation` with
+`{"presentation":"fullscreen,1,1","vrr":true,"latency":"--ultra-low-latency"}`
+to parse settings and get window, effective_window, vsync, pacing and the
+numeric latency policy. Omit latency for off. The other accepted flag is
+`--fixed-composition-control`, requiring vsync enabled and VRR disabled.
 
 `stream_app` takes an object with selection and optional options. `stream` takes
 address and app strings and optional options. The former binds the selected
@@ -110,10 +136,50 @@ for each selected provider (`filter` or `renderer`).
 * `client.filter.frame` receives the raw planar frame. Return empty bytes
   for passthrough or a replacement frame of exactly the same size.
 * `client.renderer.frame` receives the resulting raw frame. Reply with empty
-  bytes on successful submission.
+  bytes on successful submission or a single byte of value one for a skipped frame.
 * `client.<provider>.close` receives empty input and closes the instance.
   Return empty bytes. Do not retain frame pointers after callbacks.
 
-This bridge covers CPU frames and copies replacements. Native timing metadata,
-GPU handles, pacing and other linked device tables are outside this adapter.
-For standalone presentation hooks and timing snapshots see the viewer domain.
+Both frame callbacks can borrow the read-only `metadata` view of kind
+`native.frame.meta` ([M7FrameMeta](../client/include/frame_timing.h)) when supplied.
+Render submissions also lend `id` and `overlay` byte views (little-endian u64
+and u32). Renderer callbacks can borrow `window` of kind `video.window` when
+SDL supplied a window. All views expire when the callback returns. This simple
+bridge copies CPU frame replacements. Use native tables below for direct access.
+
+## Native playback providers
+
+Open `{"deferred":true}`, bind trusted native resources to that handle and
+call `initialize` with the ordinary application configuration plus `providers`.
+Each array item uses one of the [native](native.md) registration payloads
+under the key `media` or `pacing`. For example
+
+```json
+{"name":"Example Viewer","id":"org.example.viewer","providers":[
+  {"media":{"binding":{"id":"core.video-filter.example","name":"Example","contract":"video-filter/1","version":"1.0.0"},"entry":"filter"}}
+]}
+```
+
+Here `filter` names a retained, correctly aligned function pointer variable
+of kind `native.media.entry`. Supply a matching `native.media.feedback`
+variable using `feedback` for audio or desktop feedback. Pacing uses
+`native.pacing.entry` and optional `configure` of kind `native.pacing.configure`.
+See the [media](../client/include/media_provider.h) and
+[pacing](../client/include/pacing_provider.h) C contracts.
+The static runtime manager owns successful registrations for **process lifetime**,
+even after player close. Keep all callback code, data, dependency libraries and
+runtime instances available until exit. Failed registrations release temporary
+pins and leave the deferred handle ready for another attempt. Registration uses
+the SDK binding parser and default-provider collision checks before playback.
+Use the viewer domain for standalone presentation hooks and timing snapshots.
+
+## Sharing playback providers
+
+Use `streaming_share_v1` with the service name `viewer` after initialization and
+before consuming the player with `main`. Open a `native` endpoint with this
+service and `{"shared":true}` to use the runtime manager's registered providers,
+paths, and application identity. The manager snapshot and native registrations
+stay pinned independently. Keep the player open for the lifetime of peer-backed
+providers. New peer-backed sessions fail if the player has closed. Supply the
+required native authorization callback separately. Share only with trusted
+application code that may access the player's settings and registrations.

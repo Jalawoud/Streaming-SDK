@@ -1,28 +1,65 @@
 # Optional streaming modules
 
-Each implementation is a separate dependency or native build. The host and plugin interface crates keep these dependencies optional. The [client runtime](../runtime/README.md) includes its input, decode, redirection and update libraries. Applications pin the SDK for reproducible builds. An installed application can also select a newer, operator-approved artifact on its next launch. The submodule pointer stays fixed.
+Applications pin the SDK for reproducible builds. An installed application can select a newer, operator-approved artifact on its next launch while keeping the submodule pointer fixed.
 
 ## Use in a fork
 
-Select just the crates you use. This example assumes an SDK checkout at `sdk/` beside your Cargo manifest.
+Choose features on the [C API runtime](../abi/Cargo.toml). With the SDK
+checked out at `sdk/`, add `"sdk"` to your app's Cargo workspace `exclude`
+list so the SDK keeps its own workspaces. This command builds the viewer
+modules without the SDL player.
+
+```sh
+cargo build --locked --manifest-path sdk/abi/Cargo.toml --no-default-features --features viewer-modules
+```
+
+- `viewer-modules` provides the [decoder, HUD and launcher input](../abi/players.md).
+- `host-modules` provides the [built-in host providers](host/README.md).
+- Either enables [keyboard maps and SDL conversions](../abi/keymap.md) and [USB/IP](../abi/usbip.md).
+- For the [complete player](../examples/client/README.md), enable `client`. Add `viewer-managers` or `host-managers` for the corresponding [plugin manager](../abi/managers.md).
+
+In C, include [streaming_sdk.h](../abi/include/streaming_sdk.h) and
+[streaming_catalog.h](../abi/include/streaming_catalog.h), then link
+`streaming_abi`. Open `STREAMING_DOMAIN_KEYMAP` with `streaming_open_v1`,
+call `STREAMING_METHOD_KEYMAP_VK` with the JSON number `4` using
+`streaming_call_v1`, and close with `streaming_close_v1` on the same thread.
+Copy the writer's result before returning. The active map returns a virtual
+key or JSON `null` for an unmapped scancode.
+
+The [Rust binding](../abi/bindings/rust/README.md) calls the same C symbols.
+Set `STREAMING_ABI_LIB_DIR` to the directory containing the shared library
+when building your app and make that library available to the runtime loader.
 
 ```toml
 [dependencies]
-streaming-input = { path = "sdk/modules/input", features = ["updates"] }
-streaming-updates = { path = "sdk/modules/updates" }
-streaming-decode = { path = "sdk/modules/decode" }
-vibeshine-encode = { path = "sdk/modules/host/encode", features = ["pyrowave"] }
-vibeshine-display-engine = { path = "sdk/modules/host/display-engine", features = ["capture"] }
-streaming-redirection = { path = "sdk/modules/redirection", features = ["client"] }
+streaming-sdk = { path = "sdk/abi/bindings/rust" }
 ```
 
-For a client, call `streaming_input::vk(scancode)`. For a host, iterate `streaming_input::KEYS`. Leave off the input crate's `updates` feature for a dependency-free built-in map. The [input-map example](input/examples/input-map.rs) is a standalone consumer including its update commands. Call `streaming_updates::command` only with an app-approved module descriptor. A custom module specifies its own ID, contract, target, bundled version, size limit and validator. Read the verified bytes or file path with `streaming_updates::selected` when creating the provider. Keep that provider alive for the entire session.
+```rust
+use streaming_sdk::{Endpoint, Result, catalog};
+
+fn main() -> Result<()> {
+    let mut map = Endpoint::open(catalog::DOMAIN_KEYMAP, b"{}")?;
+    let key: Option<u8> = map.call_json(catalog::METHOD_KEYMAP_VK, &4u32)?;
+    println!("{key:?}");
+    map.close()
+}
+```
+
+Use `keys` with empty input for the active host map. Configure
+[trusted update sources](../abi/updates.md) before the first lookup.
+Give the updater only application-approved descriptors or grants. Keep
+the selected provider alive for the session.
+
+Provider developers can still build individual crates. For example,
+the input crate has a dependency-free built-in map with `updates` disabled.
+The [input-map tool](input/examples/input-map.rs) enables update commands.
 
 ### Gamepad and USB/IP integration
 
 The [USB/IP guide](usbip/README.md) covers SDL conversion, gamepad emulation,
 the signed MacUSBIP receiver and independent import and export over app-owned
-streams. Both hosts and clients can depend on `streaming-usbip` separately.
+streams. Open [`usbip`](../abi/usbip.md) with a trusted peer per session.
 Emulation keeps USB traffic local to the host. Forwarding carries the selected device over an authenticated stream.
 
 ## Release units
@@ -107,7 +144,17 @@ python3 -B sdk/modules/distribution.py build client . out/client --target-dir ta
 out/client/moonlight-7 modules list
 ```
 
-For your own client, use the [runtime](../runtime/README.md) as the only SDK dependency. The distribution builder exports callbacks on the final executable and installs the SDK's VRR and frame repair modules. It selects the default Cargo workspace binary and keeps its name. Use `--package media-shell --bin example-viewer` to select a particular target. For a manual modular build outside the builder, include [link.rs](../runtime/link.rs) from your executable's build script.
+For Amaterasu the builder stages the Rust binding, ABI sources, contracts
+and stream compatibility library in a temporary workspace. It builds the
+ABI as an `rlib` there so the host embeds the C entry points and shares
+the replaceable providers. The SDK checkout keeps its normal library outputs.
+Run `python3 -B sdk/modules/test-distribution.py out/host` to verify the
+inventory, signed replacements and rollback in a disposable copy.
+
+For your own Rust client, follow the [standalone player manifest](../examples/client/Cargo.toml).
+Enable `embedded` on `streaming-sdk` and link `streaming-abi` with `client`
+as the [player library](../examples/client/src/lib.rs) does.
+The distribution builder exports callbacks on the final executable and installs the SDK's VRR and frame repair modules. It selects the default Cargo workspace binary and keeps its name. Use `--package media-shell --bin example-viewer` to select a particular target. For a manual modular build outside the builder, include [link.rs](../runtime/link.rs) from your executable's build script.
 
 Try the standalone player from the SDK root on Linux. These commands build and test its own distribution, including signed replacement and rollback of transport, decoding and rendering.
 
@@ -119,7 +166,7 @@ out/player/standalone-client modules list
 python3 -B modules/test-distribution.py out/player
 ```
 
-The tests exercise the SDK backend CLI. An embedded player can forward CLI commands to `Client::main` as in the example. If you package extra executables alongside the launcher, pass `--bin` with its filename to `test-distribution.py`.
+The tests exercise the SDK backend CLI. The [example](../examples/client/src/main.rs) forwards CLI commands to `main` on the [client endpoint](../abi/client.md). If you package extra executables alongside the launcher, pass `--bin` with its filename to `test-distribution.py`.
 
 Use one trusted private installation per service account and update configuration. Start the named executable, which verifies local selections, restores bundled libraries if needed and replaces changed files in `active/` by atomic rename before starting `streaming-runtime`. The account needs write access to `active/` when switching. Keep the bootstrap, runtime, bundled files and `components.json` together. Rollback commands for these libraries work even when the runtime cannot start.
 
@@ -135,7 +182,7 @@ Use a distinct feed per module, target and baseline contract. Only pass trusted 
 
 ## Core module self-updater
 
-Tsuki and Amaterasu share the scheduler in `streaming_updates::updater`.
+The [updates endpoint](../abi/updates.md) exposes the scheduler shared by Tsuki and Amaterasu through its `run` method.
 Open **Settings → About → Core module updates** in Tsuki or
 **Plugins → Core module updates** in the Amaterasu management console.
 Only the local operator or distributor can provision a source. A browser

@@ -1,0 +1,40 @@
+@open	json	empty	Configure trusted deployment policy, pinned resources, reuse policy and optional native publisher and signature on Linux or Windows.
+resources	empty	json	Supply for host review the pinned scope, available resource operations and named file paths.
+select_account	json	json	Validate an isolated worker account object or null for the platform default and return the selected identity.
+native_account	empty	json	Windows only. Verify and return the currently elevated native worker identity.
+available	json	json	Return policy-approved operation candidates for a privilege request.
+activate	json	json	Issue one isolated activation with owner, scope, revision, request, approved operations and optional confirmed combination IDs.
+activate_local	json	json	Bind owner and scope to an optional isolated grants snapshot. Omitted grants select User revision 1 with no capabilities.
+activate_native	json	json	Host managers only. Bind the reviewed scope, signed Root request, approval and optional combination confirmations.
+status	empty	json	Read owner, scope, revision, level, snapshot and live and confirmed flags.
+allows	json	json	Check an exact interface, major version and operation against the live approval.
+permits	json	json	Check a tagged worker, resolve or invoke request against the authorized private connection.
+check	json	json	Check scope and operation and return the audited decision.
+refresh	empty	json	Refresh the live approval with the configured host monitor. Failure permanently revokes it.
+revoke	empty	json	Permanently stop the activation and its broker gates.
+spawn	empty	json	Ask the trusted host for the verified isolated worker image and launch with the approved private channels.
+spawn_native	empty	json	Host managers only. Verify the signed package and a separate startup decision before launching a native provider or layer.
+active	empty	json	Read liveness of the supervised process approval.
+activation	empty	json	Get the activation from the running process with its current confirmation and approval flags.
+confirm	empty	json	Confirm a direct worker after independently checking its protocol. Scoped and dedicated media channels confirm automatically.
+write	bytes	json	Queue up to 65536 bytes to direct worker stdin.
+read	empty	bytes	Poll a direct worker stdout chunk. Empty means idle and closed output returns an error.
+close_input	empty	json	Close direct worker stdin after its queued writes.
+exchange	json	json	Invoke a scoped provider or layer using origin, operation, payload and timeout_ms.
+retire	mixed	json	Retire with SDK defaults or supply report_exit and optional timeout_ms. Return observed success and code or null.
+audit	empty	json	Drain bounded authorization decisions with a dropped count.
+network_audit	empty	json	Read bounded named-network events including audit IDs and reasons.
+diagnostics	empty	json	Drain validated worker diagnostics with audit IDs when present and a dropped count.
+encoder.descriptor	empty	json	Linux only. Read the descriptor validated on the dedicated encoder control channel.
+encoder.enumerate	empty	json	Linux only. Query encoder candidates through the isolated worker.
+encoder.probe	json	json	Linux only. Probe a candidate and encoder config on this connection.
+encoder.handoff	empty	json	Linux only. Request startup handoff when the worker advertises it.
+encoder.open	json	json	Linux only. Open the negotiated candidate and encoder config.
+encoder.submit	mixed	json	Linux only. Submit an encoder frame with a JSON header, newline and optional pixel bytes. Return a completion with decision.
+encoder.control	json	json	Linux only. Send an encoder control request and return the reported completion.
+encoder.poll	empty	mixed	Linux only. Return the encoder output header, newline and optional encoded data.
+encoder.output_due	empty	json	Linux only. Query whether another encoder output is due.
+encoder.drain	empty	mixed	Linux only. Drain encoder output or return the completion header.
+encoder.shutdown	empty	json	Linux only. Close the dedicated encoder channels and retire the supervised worker.
+encoder.cleanup	empty	json	Linux only. Clean up the isolated encoder connection and its worker.
+processor.process	json	json	Linux only. Exchange paired input and output DMA-BUF surfaces with sequence, timestamp_ns and timeout_ms. Receive the decision and fence.

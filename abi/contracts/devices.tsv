@@ -1,0 +1,46 @@
+@open	json	empty	Empty object with optional trusted device host callback
+@share.desktop	empty	empty	Share the Windows or macOS desktop ownership registry across members
+decode	json	json	Decode Moonlight kind and data to packet status and optional InputEvent
+snapshot.hat	json	json	Snapshot to horizontal and vertical D-pad axes
+snapshot.updated	json	json	Apply event to snapshot and return changed snapshot or null for unrelated events
+snapshot.buttons	empty	json	Moonlight button mask and evdev key pairs indexed by one-based HID usage
+report.descriptor	empty	bytes	DualSense USB HID report descriptor
+report.accepts_sensor_command	bytes	json	Check a complete HID sensor SET_REPORT including report ID
+report.open	json	empty	Create a DualSense report from pad, address and optional capabilities
+report.apply	json	empty	Update this report from an InputEvent for its active slot
+report.input	empty	bytes	Advance clock and sequence and return the complete 64-byte report
+report.feature	json	json	Feature ID to complete report byte array or null
+report.output	bytes	json	Translate a USB output report to an array of GamepadEffect
+report.close	empty	empty	Discard the report and its contact and sequence state
+profile.from_family	json	json	GamepadFamily to automatic GamepadProfile
+profile.from_sdl	json	json	SDL model name to GamepadProfile
+pad.open	json	empty	Create a host-approved standalone USB gamepad with pad, bus_id, address and optional profile and capabilities
+pad.info	empty	json	USB/IP descriptor for this pad
+pad.profile	empty	json	Current virtual controller profile
+pad.apply	json	empty	Apply one authorized SDK gamepad event for the active slot
+pad.apply_sdl	json	empty	Map and apply an SDL sample containing buttons and six axes
+pad.transfer	json	json	Submit a USB/IP transfer to the local gamepad model
+pad.reads	empty	json	Interrupt reads served since opening this pad
+pad.feedback	empty	json	Drain pending GamepadEffect values
+pad.close	empty	empty	Retire standalone device and handle
+provider.open	json	empty	Open one approved USB/IP or platform input provider and configure gamepad and audio routing
+provider.apply	json	json	Deliver an approved InputEvent and return ok, result and SDK decision
+provider.feedback	empty	json	Poll approved feedback and return ok, result and SDK decision
+provider.transfer	json	json	Submit a transfer to an active application USB/IP receiver by bus_id
+provider.close	empty	empty	Revoke provider and writers, release held input and close attached exports
+provider.desktop_available	empty	json	macOS Accessibility preflight without prompting
+provider.macusbip_available	empty	json	Check MacUSBIP receiver availability on macOS
+provider.position	json	empty	macOS approved display_id and normalized x and y to desktop position
+pcm.open	json	json	Reserve exclusive PCM writer for pad with optional usb mode and return its USB/IP descriptor
+pcm.write	mixed	empty	Writer bus ID, LF and interleaved four-channel 48 kHz S16LE frames
+pcm.transfer	json	json	Submit USB/IP playback transfer to an exclusive USB writer by bus_id
+pcm.close	json	empty	Release PCM writer by bus ID
+player.park	empty	json	Linux neutralize and retain player one, returning false on an already retired route
+player.release	empty	empty	Linux discard only the parked controller
+uinput.open	json	empty	Linux approved name, keys and basic, gamepad or digitizer layout
+uinput.key	json	empty	Linux emit declared key code and pressed flag
+uinput.relative	json	empty	Linux emit relative code and signed value
+uinput.absolute	json	empty	Linux emit absolute code and signed value
+uinput.sync	empty	empty	Linux send SYN_REPORT to this device
+uinput.release	json	empty	Linux release an array of held codes or null for all and synchronize
+uinput.destroy	empty	empty	Linux release held controls, destroy the virtual device and close the descriptor

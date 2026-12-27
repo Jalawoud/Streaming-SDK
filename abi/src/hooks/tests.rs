@@ -5,6 +5,97 @@ use host::{
 };
 use std::sync::Mutex;
 
+#[test]
+fn nested_scoped_calls_are_single_use_and_cannot_escape() {
+    for local in [false, true] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed_calls = calls.clone();
+        let peer = Peer::new(move |method, input| match method {
+            "hooks.guard.live" => Ok(vec![1]),
+            "hooks.before.input" | "hooks.after.result" => {
+                assert!(service("hooks.next", &[]).is_err());
+                Ok(vec![])
+            }
+            "hooks.enter.outer" | "hooks.enter.inner" => {
+                assert!(service("unknown", &[]).is_err());
+                let mut request = input.to_vec();
+                request.push(255);
+                assert_eq!(service("hooks.next", &request)?, [0, 7, 255, 255]);
+                assert!(service("hooks.next", &[]).is_err());
+                Ok(vec![])
+            }
+            "hooks.provider" => {
+                assert!(service("hooks.next", &[]).is_err());
+                observed_calls.fetch_add(1, Ordering::Relaxed);
+                Ok(data(input))
+            }
+            _ => panic!("unexpected callback {method}"),
+        });
+        let config = json(serde_json::json!({"thread_local":local})).unwrap();
+        let mut ep = open(&config, Some(peer)).unwrap();
+        assert_eq!(ep.call("is_empty", &[]).unwrap(), b"true");
+        ep.call(
+            "append",
+            br#"{"handlers":[
+            {"kind":"before","name":"input"},
+            {"kind":"push_named","name":"outer","plugin":"graphics"},
+            {"kind":"push","name":"inner"},
+            {"kind":"after","name":"result"}]}"#,
+        )
+        .unwrap();
+        ep.call("guard", br#""live""#).unwrap();
+        let mismatch = json(serde_json::json!({"thread_local":!local})).unwrap();
+        assert!(ep.call("append", &mismatch).is_err());
+        assert_eq!(ep.call("len", &[]).unwrap(), b"4");
+        assert_eq!(ep.call("run", &[7]).unwrap(), data(&[7, 255, 255]));
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert!(service("hooks.next", &[]).is_err());
+    }
+}
+
+#[test]
+fn failed_scoped_dispatch_does_not_allow_replay_or_mask_a_bridge_error() {
+    let count = Arc::new(AtomicUsize::new(0));
+    let calls = count.clone();
+    let peer = Peer::new(move |method, input| match method {
+        "hooks.provider" => {
+            calls.fetch_add(1, Ordering::Relaxed);
+            if input == b"bad" {
+                Err(Error::failed("provider unavailable"))
+            } else {
+                Ok(data(input))
+            }
+        }
+        "hooks.enter.outer" => {
+            let result = service("hooks.next", input);
+            assert!(service("hooks.next", input).is_err());
+            if input == b"bad" {
+                assert!(result.is_err());
+            } else {
+                result?;
+            }
+            if input == b"retry" {
+                Ok(vec![0])
+            } else {
+                Ok([vec![1], data(b"processed")].concat())
+            }
+        }
+        _ => panic!("unexpected callback {method}"),
+    });
+    let mut ep = open(
+        br#"{"handlers":[{"kind":"push","name":"outer"}]}"#,
+        Some(peer),
+    )
+    .unwrap();
+    assert_eq!(
+        ep.call("run", b"bad").unwrap_err().message,
+        "provider unavailable"
+    );
+    assert!(ep.call("run", b"retry").is_err());
+    assert_eq!(ep.call("run", b"good").unwrap(), data(b"processed"));
+    assert_eq!(count.load(Ordering::Relaxed), 3);
+}
+
 fn reply(result: Effect, decision: Decision, data: &[u8]) -> Vec<u8> {
     let mut encoded = json(Completion { result, decision }).unwrap();
     encoded.push(b'\n');

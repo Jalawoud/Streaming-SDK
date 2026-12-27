@@ -70,6 +70,21 @@ def prepare_host(src, staging):
     for name in ("host", "host-plugins", "client"):
         if (src/sdk_root/name).is_dir():
             trees.append(sdk_root/name)
+    # The embedded C API links stream-compat, but needs neither the SDL
+    # player nor the other languages' toolchains and build directories.
+    abi = sdk_root/"abi"
+    if (src/abi/"Cargo.toml").is_file():
+        trees.extend([sdk_root/"runtime/streaming", abi/"src", abi/"include",
+                      abi/"contracts", abi/"bindings/rust"])
+        (staging/abi).mkdir(parents=True)
+        shutil.copy2(src/abi/"build.rs", staging/abi/"build.rs")
+        # The host embeds the C symbols. Building the additional staticlib
+        # would require static copies of the providers shipped as dylibs.
+        manifest, count = re.subn(r"(?m)^crate-type\s*=\s*\[[^]]+\]",
+                                  'crate-type = ["rlib"]', (src/abi/"Cargo.toml").read_text())
+        if count != 1:
+            raise ValueError("expected one embedded ABI library target")
+        (staging/abi/"Cargo.toml").write_text(manifest)
     for name in trees:
         # A reused target directory may have been built after these sources
         # were modified, e.g. when producing a fix against an older baseline.

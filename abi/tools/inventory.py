@@ -2,52 +2,64 @@
 """Inventory SDK operations and correlate per-binding LLVM execution evidence."""
 import argparse
 from collections import Counter, defaultdict
+import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tomllib
 
+if __package__:
+    from . import catalog
+else:
+    import catalog
+
 CRATES = {
     "host": "worker",
     "host/portable": "",
     "host/portable/session": "",
     "host/security": "",
-    "host/sandbox": "security",
-    "host-plugins": "",
+    "host/sandbox": "security,native,legacy",
+    "host-plugins": "amaterasu-protected-state",
     "host-plugins/services": "",
     "host-plugins/reporting": "",
     "client": "",
-    "plugins": "player-modules",
+    "plugins": "player-modules,owned-descriptors",
+    "modules/updates": "",
     "runtime": "",
     "runtime/streaming": "",
 }
 
-# Review queues only. A matching domain does not establish availability.
-REVIEW = {
-    "application": "application", "library": "application", "launch": "application",
-    "state": "state", "settings": "state", "network": "network", "rtsp": "network",
-    "interfaces": "interfaces", "audio": "audio", "stream": "capture",
-    "frame_limiter": "capture", "frame_processor": "capture", "encoder": "encoder",
-    "client": "protocol", "session": "session", "privileges": "diagnostics",
-    "lifecycle": "diagnostics", "logging": "diagnostics", "outcome": "diagnostics",
-    "trace": "diagnostics", "plugins": "viewer", "drivers": "reporting",
-    "hooks": "hooks",
+# Additional product modules have their own Cargo feature sets.
+MODULES = {
+    "modules/decode": "",
+    "modules/device-output": "",
+    "modules/host/apollo-compat": "worker",
+    "modules/host/audio": "",
+    "modules/host/desktop-clipboard": "",
+    "modules/host/display-engine": "capture",
+    "modules/host/encode": "ffmpeg,native-nvenc,pyrowave,software-av1,updates",
+    "modules/host/encode-pyrowave": "",
+    "modules/host/encode-truehdr": "",
+    "modules/host/input-devices": "",
+    "modules/host/layers": "",
+    "modules/host/priority": "",
+    "modules/host/remote-sessions": "worker",
+    "modules/host/steam-library": "",
+    "modules/host/virtual-screen": "",
+    "modules/hud": "",
+    "modules/input": "updates",
+    "modules/redirection": "client,host",
+    "modules/seat-helpers": "",
+    "modules/usbip": "",
+    "modules/web-console": "",
 }
 
+TARGET_CRATES = {"host/sandbox/windows": ""}
 
-def queue(crate, path):
-    if crate == "host-plugins" and path[1] == "updates":
-        return "updates"
-    if crate == "host":
-        return REVIEW.get(path[1], "unassigned")
-    return {
-        "host/security": "security", "host/sandbox": "security",
-        "host-plugins": "managers", "plugins": "managers",
-        "runtime": "client", "host-plugins/services": "network",
-        "host/portable": "session", "host/portable/session": "session",
-        "client": "viewer", "runtime/streaming": "transport", "host-plugins/reporting": "reporting",
-    }.get(crate, "unassigned")
+
+def features_for(crate):
+    return (CRATES | MODULES | TARGET_CRATES)[crate]
 
 
 def read_doc(args, crate):
@@ -57,20 +69,25 @@ def read_doc(args, crate):
     if not args.reuse:
         command = ["cargo", "+" + args.toolchain, "rustdoc", "--locked", "--lib",
                    "--manifest-path", str(manifest), "--target-dir", str(args.target_dir)]
+        if args.target:
+            command.extend(["--target", args.target])
         if args.offline:
             command.append("--offline")
-        if CRATES[crate]:
-            command.extend(["--features", CRATES[crate]])
+        if features_for(crate):
+            command.extend(["--features", features_for(crate)])
         subprocess.run(command + ["--", "-Z", "unstable-options", "--output-format", "json"],
                        check=True, cwd=args.root, stdout=sys.stderr)
-    doc = json.loads((args.target_dir / "doc" / (name + ".json")).read_bytes())
+    directory = args.target_dir / args.target if args.target else args.target_dir
+    doc = json.loads((directory / "doc" / (name + ".json")).read_bytes())
+    if args.target and doc["target"]["triple"] != args.target:
+        raise ValueError(f"Unexpected Rust target in {name} docs")
     if doc["includes_private"] or doc["index"][str(doc["root"])]["name"] != name:
         raise ValueError(f"Unexpected rustdoc input for {name}")
     return doc
 
 
-def operations(root, crate, doc):
-    """Include local free functions, inherent methods and trait declarations once."""
+def declarations(root, crate, doc):
+    """Report public operations and values of local types, including trait declarations."""
     index, paths = doc["index"], doc["paths"]
     # Cargo records spans relative to the owning workspace, including #[path].
     # host/portable/session belongs to host even though portable is a workspace.
@@ -90,7 +107,7 @@ def operations(root, crate, doc):
             impl = body["impl"]
             owner = str(impl["for"].get("resolved_path", {}).get("id"))
             kind, items = "inherent", impl["items"]
-        elif "function" in body and key in paths and key not in associated:
+        elif {"function", "constant", "static"}.intersection(body) and key in paths and key not in associated:
             kind, owner, items = "free", key, [key]
         else:
             continue
@@ -99,7 +116,10 @@ def operations(root, crate, doc):
         for mid in items:
             method = index[str(mid)]
             fn = method["inner"].get("function")
-            if not fn or (kind != "trait" and method["visibility"] != "public"):
+            value = next((v for v in ("static", "constant", "assoc_const") if v in method["inner"]), None)
+            if not fn and not value:
+                continue
+            if kind != "trait" and method["visibility"] != "public":
                 continue
             path = list(paths[owner]["path"])
             if kind != "free":
@@ -111,9 +131,16 @@ def operations(root, crate, doc):
                 if location.is_relative_to(root):
                     file = str(location.relative_to(root))
                     begin, end = span["begin"][0], span["end"][0]
-            yield dict(crate=crate, kind=kind, operation="::".join(path),
-                       review=queue(crate, path), file=file, begin=begin, end=end,
-                       has_body=fn["has_body"])
+            row = dict(crate=crate, kind=value or kind, file=file, begin=begin, end=end)
+            if value:
+                yield dict(row, symbol="::".join(path))
+            else:
+                yield dict(row, operation="::".join(path), has_body=fn["has_body"])
+
+
+def operations(root, crate, doc):
+    """Return only callable declarations for independent target audits."""
+    return (row for row in declarations(root, crate, doc) if "operation" in row)
 
 
 def executed(root, filename):
@@ -143,44 +170,103 @@ def main():
     parser.add_argument("--target-dir", type=Path, required=True)
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--reuse", action="store_true", help="read existing rustdoc JSON")
-    parser.add_argument("--crate", choices=CRATES, action="append", help="repeat to limit scope")
+    parser.add_argument("--target", help="explicit Rust target triple for rustdoc")
+    parser.add_argument("--modules", action=argparse.BooleanOptionalAction, default=True,
+                        help="include first-party modules (default enabled)")
+    parser.add_argument("--verify-library", action="store_true",
+                        help="compare every linked domain contract against its source TSV")
+    parser.add_argument("--require-all", action="store_true",
+                        help="require all catalog domains and constants for this target in the linked build")
+    parser.add_argument("--crate", choices=sorted(CRATES.keys() | MODULES.keys() | TARGET_CRATES.keys()), action="append", help="repeat to limit scope")
     parser.add_argument("--coverage", action="append", default=[], metavar="LANGUAGE=LLVM_JSON")
     parser.add_argument("--library", type=Path, help="probe a trusted SDK library through Python")
     args = parser.parse_args()
     args.root = args.root.resolve()
     args.target_dir = args.target_dir.resolve()
+    root = args.root / "abi"
+    contracts = catalog.read_contracts(root)
+    base, _ = catalog.read_parity(contracts, False, root)
+    supplements = catalog.target_mappings(contracts, False, root)
+    value_routes = catalog.value_mappings(contracts, False, root)
     domains = None
+    library_sha256 = None
+    linked_values = None
+    if args.require_all:
+        args.verify_library = True
+    if args.verify_library and not args.library:
+        parser.error("--verify-library requires --library")
     if args.library:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bindings/python"))
         from streaming_sdk import SDK
-        domains = sorted(SDK(args.library.resolve()).domains())
+        target = args.library.resolve()
+        with target.open("rb") as stream:
+            library_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+        library = SDK(target)
+        domains = sorted(library.domains())
+        if args.require_all and set(domains) != set(contracts):
+            parser.error(f"library domain mismatch: {sorted(set(contracts) ^ set(domains))}")
+        if args.verify_library:
+            with library.open("bridge") as bridge:
+                linked_values = set(json.loads(bridge.call("constants")))
+                for domain in domains:
+                    if domain not in contracts:
+                        parser.error(f"unknown domain in library: {domain}")
+                    table = bridge.call("catalog", domain.encode())
+                    if table != (root / "contracts" / (domain + ".tsv")).read_bytes():
+                        parser.error(f"stale operation catalog in library for {domain}")
     reports = {}
     for item in args.coverage:
         name, sep, file = item.partition("=")
         if not name or not sep or name in reports:
             parser.error("Specify each --coverage as a unique LANGUAGE=LLVM_JSON")
         reports[name] = executed(args.root, Path(file))
-    rows, metadata = [], {}
-    for crate in args.crate or CRATES:
+    rows, values, metadata = [], [], {}
+    crates = args.crate or list(CRATES) + (list(MODULES) if args.modules else [])
+    if not args.crate and (catalog.platform(args.target or "") == "windows"
+                           or (not args.target and sys.platform == "win32")):
+        crates += list(TARGET_CRATES)
+    for crate in crates:
         if crate in metadata:
             parser.error(f"Duplicate crate {crate}")
         doc = read_doc(args, crate)
         metadata[crate] = dict(target=doc["target"]["triple"], version=doc["crate_version"],
-                               features=CRATES[crate], format=doc["format_version"])
-        rows.extend(operations(args.root, crate, doc))
+                               features=features_for(crate), format=doc["format_version"])
+        for row in declarations(args.root, crate, doc):
+            (values if "symbol" in row else rows).append(row)
+    values.sort(key=lambda r: (r["crate"], r["symbol"]))
     rows.sort(key=lambda r: (r["operation"], r["file"] or "", r["begin"] or 0))
-    for row in rows:
+    matched_values = set()
+    for row in rows + values:
+        platform = catalog.platform(metadata[row["crate"]]["target"])
+        if "operation" in row:
+            key = (row["crate"], row["operation"])
+            mapping = supplements.get(platform, {}).get(key, base.get(key))
+        else:
+            key = (row["crate"], row["symbol"])
+            mapping = value_routes.get(platform, {}).get(key, value_routes["public"].get(key))
+            if mapping and mapping.route == "bridge.constants":
+                matched_values.add(row["symbol"])
+        row["strategy"] = mapping.strategy if mapping else "gap"
+        row["route"] = mapping.route if mapping else "-"
+        row["notes"] = mapping.notes if mapping else ""
+        row["review"] = row["route"].split(".")[0] if row["strategy"] != "gap" else "unassigned"
+        if "symbol" in row:
+            continue
         row["span_hits"] = sorted(name for name, files in reports.items()
                                   if row["has_body"] and row["file"] and
                                   any(row["begin"] <= line <= row["end"]
                                       for line in files.get(row["file"], ())))
+    if args.require_all and matched_values != linked_values:
+        parser.error(f"library constant mismatch: {sorted(matched_values ^ linked_values)}")
     queues = Counter(r["review"] for r in rows)
     missing = None if domains is None else sorted(set(queues) - set(domains) - {"unassigned"})
     json.dump(dict(crates=metadata, reports=sorted(reports), domains=domains,
-                   missing_review_domains=missing,
+                   library_sha256=library_sha256, contracts_verified=args.verify_library,
+                   missing_review_domains=missing, strategies=Counter(r["strategy"] for r in rows),
                    counts=Counter(r["kind"] for r in rows),
+                   linked_constants=sorted(linked_values) if linked_values is not None else None,
                    review_queues=queues,
-                   operations=rows), sys.stdout, indent=2)
+                   operations=rows, values=values), sys.stdout, indent=2)
     print()
 
 

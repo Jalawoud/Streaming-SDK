@@ -30,15 +30,45 @@ A consumer uses the same URL as the key in `dependencies` or `optionalDependenci
 - `yieldTo` releases only the named claim when that direct dependency is active and compatible. The dependency must make its own claim. Declaring a dependency alone never overrides another plugin. The runtime derives incompatibilities from the active claims.
 - Core services remain available under their existing contracts. A plugin exports its own versioned API through `provides`. Only a direct dependency makes that API available to another plugin. Each process resolves its own plugins. Cross-machine calls continue to use the paired protocol.
 
+## Resolve the graph
+
+Open `viewer` and call [`plugins.resolve`](abi/viewer.md#plugin-metadata) through the [C API](abi/include/streaming_sdk.h) or a [language binding](abi/README.md#bindings). The [Rust binding](abi/bindings/rust/README.md) uses `Endpoint::call_json`. Pass each enabled plugin's ID as a map key. Its value contains only dependency metadata. Omit the binding's `id`, `contract` and `name` fields from that value.
+
+This request checks the optional dependency above.
+
+```json
+{
+  "plugins": {
+    "core.video-draw.assist": {
+      "source": "https://github.com/Example/ViewingAid",
+      "version": "1.0.0",
+      "optionalDependencies": {"https://github.com/Example/Tools/blob/main/zoom/plugin.json": "^2"},
+      "claims": {"picture.view": "exclusive"},
+      "yieldTo": {"picture.view": "https://github.com/Example/Tools/blob/main/zoom/plugin.json"}
+    },
+    "zoom": {
+      "source": "https://github.com/Example/Tools/blob/main/zoom/plugin.json",
+      "version": "2.1.0",
+      "claims": {"picture.view": "exclusive"}
+    }
+  },
+  "query": ["core.video-draw.assist", "zoom"]
+}
+```
+
+The result has `depends` set to true. The plan puts `zoom` first and assigns it `picture.view`. With only the assist plugin enabled, it keeps the claim. The resolver performs no network requests and grants no permissions.
+
 ## Tsuki
 
 Graph-aware clients use these fields at the top level. The graph examples are separate from the SDK player’s version 1 bindings, which use claim lists and explicit `supports` entries. See the [stackable effects](client/examples/graph/video-draw.vignette.json), [VRR policy](client/examples/graph/video-pacing.json) and [frame repair](client/examples/graph/video-repair.json). The stock policy owns only `video-pacing`. A wrapper such as [Cushion](client/examples/graph/video-pacing.cushion.json) needs a build where the policy also explicitly opts into stacking. The default installation keeps the VRR deadline exclusive.
 
-For a public API, add a field such as `"provides": {"timing": "2.1.0"}` and export `m7_get_api_v1`. A media or pacing consumer exports `m7_bind_apis_v1` to receive Core and its direct imports before open. Use [plugin_api.h](client/include/plugin_api.h) to check the table's major version and size. API functions must work independently of session startup. Copy borrowed strings or callback pointers during binding. A shared library can serve several contracts. Keep state per contract and account for concurrent calls.
+For a loader that implements [plugin_api.h](client/include/plugin_api.h), a provider can declare `"provides": {"timing": "2.1.0"}` and export `m7_get_api_v1`. A consumer can export `m7_bind_apis_v1` to receive Core and its direct imports before open. Check the table's major version and size. API functions must work independently of session startup. Copy borrowed strings or callback pointers during binding. A shared library can serve several contracts. Keep state per contract and account for concurrent calls.
+
+The stock SDK player does not look up these two exports. A graph-aware application must perform binding itself. The common API's [`native.find_api`](abi/native.md#lookup-helpers) checks an import array the application already supplied. For the stock viewer, use [linked providers and decorators](plugins/README.md#let-plugins-call-or-replace-an-existing-implementation) with `supports`.
 
 The generic continuation in [support_provider.h](client/include/support_provider.h) belongs to the operation being stacked. Check the next provider's ID before relying on a specific implementation. Input mappers can return `M7_DESKTOP_DEFAULT` to continue. Native plugins are trusted in-process code. These checks govern the SDK's dispatch and imports.
 
-Use `plugins lock [COMMIT]` to print the release pins of URL-addressable bindings. The optional commit covers unstamped bindings built from one repository. Review the result and install it as `core-plugins/plugins.lock.json` beside the backend. The loader checks the set of IDs, sources, versions, declared revisions and artifact hashes. An externally supplied revision is an operator assertion. Regenerate the lock when updating a pinned build.
+Graph-aware loaders can pin releases by source, version, commit and artifact hash. Call `plugins.pin` on the [`viewer` endpoint](abi/viewer.md#plugin-metadata) to validate the metadata for one pin. The application must independently verify the artifact and enforce its release set. An externally supplied revision is an operator assertion. The stock SDK player has no `plugins lock` command.
 
 The signed data library also accepts dependency URLs. It keeps its fixed operation contracts and cannot load native code. For GitHub releases, publish the signed index as `index.json`, with `<sha256>.m7` and `<sha256>.sig` alongside it. The plugin manager can preview the release source for a missing requirement. Users still review the signing key and choose what to install.
 
@@ -68,4 +98,4 @@ Run `vibeshine-module-state lock-interfaces SESSION.json` to print pins for vers
 
 ## Distribution
 
-The Rust modules are `tsuki_sdk::plugins` and `vibeshine_sdk::plugins` (feature `interfaces`). Use `Plan::resolve` on enabled declarations to validate the graph and inspect direct imports, claimants and effective order. No network access occurs during dependency resolution. A source URL alone gives no publisher trust or installation permission. For built-in module updates, a GitHub repository or binding URL in the operator's module configuration selects the repository's latest release assets (`latest.json` and the signed manifest's digest filename). Existing publisher pins and rollback checks still apply.
+For built-in module updates, a GitHub repository or binding URL in the operator's module configuration selects the repository's latest release assets (`latest.json` and the signed manifest's digest filename). Existing publisher pins and rollback checks still apply.

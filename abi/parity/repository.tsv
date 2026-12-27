@@ -1,0 +1,67 @@
+plugins	streaming_plugins::Manager::module	direct	managers.module	The client manager receives the action and module ID and returns its structured distribution result.
+plugins	streaming_plugins::Manager::module_updater	direct	managers.module_updater	The client manager runs the updater action with an optional argument and returns the scheduler result.
+plugins	streaming_plugins::Manager::register_media	callback	native.register.media	The native client registers the pinned entry resource when no feedback table is supplied.
+plugins	streaming_plugins::Manager::register_media_with_feedback	callback	native.register.media	The optional feedback resource binds the provider's local feedback poll function.
+plugins	streaming_plugins::Manager::register_pacing	callback	native.register.pacing	The native client registers pinned pacing and optional configure entry points.
+plugins	streaming_plugins::plugins::FaceMap::apply	direct	repository.face.apply	The SDK maps only the face bits and preserves other button bits.
+plugins	streaming_plugins::plugins::FaceMap::parse	direct	repository.face.apply	Four destinations must form a permutation before applying the mapping.
+plugins	streaming_plugins::plugins::LumaLut::map_luma	direct	repository.luma8	Eight-bit planes use the verified table. The luma10 counterpart accepts complete words.
+plugins	streaming_plugins::plugins::LumaLut::set_strength	adapter	repository.artifact	The optional percent is applied once to a newly verified luma table. The signed fixture tests the zero percent identity.
+plugins	streaming_plugins::plugins::LumaLut::video_table	direct	repository.table	The boolean selects eight-bit or ten-bit lookup values for all 1024 entries.
+plugins	streaming_plugins::plugins::Operation::contract	data	repository.verify	The activation reply includes the verified operation's contract and ID.
+plugins	streaming_plugins::plugins::Selection::accept	direct	repository.selection.accept	The parser processes flags in order and reports each recognition result. Duplicate flags fail.
+plugins	streaming_plugins::plugins::Selection::for_request	adapter	repository.selection.resolve	Manual filter and controller descriptors initialize one SDK selection before additional flags are accepted.
+plugins	streaming_plugins::plugins::Selection::resolve	direct	repository.selection.resolve	The SDK resolves manual and managed choices together and reports the active revision and immutable tables.
+plugins	streaming_plugins::plugins::core	direct	repository.core	Collect application and bundled descriptors from the selected viewer manager.
+plugins	streaming_plugins::plugins::manifest::Catalog::validate	direct	repository.manifest.catalog	The SDK enforces schema, unique IDs and validation of every entry.
+plugins	streaming_plugins::plugins::manifest::Manifest::conflicting_preference	direct	repository.manifest.preference	Return the launcher preference occupying the validated manifest's operation slot.
+plugins	streaming_plugins::plugins::manifest::Manifest::platform_detail	direct	repository.manifest.platform	Map the SDK compatibility issue to code and message or null for compatible packages.
+plugins	streaming_plugins::plugins::manifest::Manifest::validate	direct	repository.manifest.validate	Validate package metadata without changing the installed library.
+plugins	streaming_plugins::plugins::manifest::Manifest::validate_config	direct	repository.manifest.config	Validate the settings dictionary against the signed manifest schema.
+plugins	streaming_plugins::plugins::manifest::effective_config	direct	repository.manifest.effective	Project defaults and overrides for display after structural validation.
+plugins	streaming_plugins::plugins::manifest::relationship_detail	direct	repository.manifest.relationships	Validate the candidate and each enabled manifest before dependency and conflict evaluation.
+plugins	streaming_plugins::plugins::manifest::valid_id	direct	repository.manifest.valid_id	SDK rejects reserved provider prefixes and invalid platform file names.
+plugins	streaming_plugins::plugins::packaged::Preferences::arrange	direct	repository.slot.arrange	Return resolved configurations, provider order and claim chains from the SDK arrangement.
+plugins	streaming_plugins::plugins::packaged::Preferences::linked	adapter	repository.slot.linked	The owned equivalent of the linked descriptor uses the same settings page and configuration lookup without borrowing static strings.
+plugins	streaming_plugins::plugins::packaged::Preferences::linked_owned	direct	repository.slot.linked	Validate the owned descriptor and declared settings, then resolve its saved configuration.
+plugins	streaming_plugins::plugins::packaged::Preferences::select	direct	repository.slot.select	Validate single-provider slot constraints before asking the SDK for the selected provider.
+plugins	streaming_plugins::plugins::packaged::Provider::claims	data	repository.slot.beside	Returned provider data includes claims when enabled and disabled.
+plugins	streaming_plugins::plugins::packaged::Provider::id	data	repository.slot.beside	The provider result includes the ID from the SDK binding.
+plugins	streaming_plugins::plugins::packaged::Provider::path	data	repository.slot.beside	The provider result includes the resolved path rather than a guessed package layout.
+plugins	streaming_plugins::plugins::packaged::Slot::beside_backend	direct	repository.slot.beside	Look up the packaged provider adjacent to the backend or return null.
+plugins	streaming_plugins::plugins::packaged::Slot::can_support	data	repository.slot.layout	Return the slot's provider composition support flag.
+plugins	streaming_plugins::plugins::packaged::Slot::from_contract	direct	repository.slot.layout	Parse a versioned contract before returning layout metadata.
+plugins	streaming_plugins::plugins::packaged::Slot::is_extra	data	repository.slot.layout	Report whether this contract can be provided as an extra.
+plugins	streaming_plugins::plugins::packaged::Slot::layout	data	repository.slot.layout	Return the contract stem, default ID and platform file extension.
+plugins	streaming_plugins::plugins::packaged::Slot::sharing	data	repository.slot.layout	Return single, shared or exclusive according to SDK rules.
+plugins	streaming_plugins::plugins::packaged::key_claim	direct	repository.slot.key_claim	Construct the SDK input claim from a canonical key name.
+plugins	streaming_plugins::plugins::packaged::module_command	direct	repository.module_command	Invoke the distribution command with standard CLI output and a null success result.
+plugins	streaming_plugins::plugins::repository::Source::admits_receipt	direct	repository.source.admits	Validate the current and historical sources before checking the signing lineage.
+plugins	streaming_plugins::plugins::repository::Source::public_key	adapter	repository.source.public_key	Extract raw public key bytes only after validating the current signed source.
+plugins	streaming_plugins::plugins::repository::Source::trusts_key	direct	repository.source.trusts_key	Check historical receipt membership after source authentication.
+plugins	streaming_plugins::plugins::repository::Source::validate	direct	repository.source.validate	Verify catalog, fingerprint and key continuity. Altered catalog tests exercise rejection.
+plugins	streaming_plugins::plugins::repository::Source::validate_receipt	direct	repository.source.receipt	Validate historical releases using the SDK receipt rules.
+plugins	streaming_plugins::plugins::repository::artifact	adapter	repository.artifact.bytes	Fetch catalog-listed bytes and signature from a stored source, verify both and return them without activating.
+plugins	streaming_plugins::plugins::repository::official	direct	repository.source.official	Load the signed collection bundled with the SDK.
+plugins	streaming_plugins::plugins::repository::preview	direct	repository.source.preview	Return a fresh source with no persistence or automatic trust.
+plugins	streaming_plugins::plugins::repository::refresh	direct	repository.source.refresh	Use existing repository trust lineage to check the refreshed signed catalog.
+plugins	streaming_plugins::plugins::repository::trust	direct	repository.source.confirm	Compare the fetched source to the independently approved fingerprint without writing the store.
+plugins	streaming_plugins::plugins::store::State::configure	callback	repository.store.change	Apply validated configuration edits to the locked snapshot. The save route additionally enforces a UI revision.
+plugins	streaming_plugins::plugins::store::State::enable	direct	repository.enable	The manager protocol toggles the installed package after checking its dependencies.
+plugins	streaming_plugins::plugins::store::State::install	direct	repository.install	Manager installation runs the signed artifact and receipt checks before committing the disabled package.
+plugins	streaming_plugins::plugins::store::State::issue_detail	direct	repository.store.issue	Compare validated manifest metadata to installed packages and the current client version.
+plugins	streaming_plugins::plugins::store::State::selected	adapter	repository.selection.resolve	Managed requests merge the verified enabled set into the snapshot and report actual selected revisions.
+plugins	streaming_plugins::plugins::store::State::uninstall	direct	repository.uninstall	Manager removal checks for dependents and prunes unused receipts.
+plugins	streaming_plugins::plugins::store::State::verify_installed	direct	repository.store.verify	Validate one installed ID against its saved receipt after reopening the library.
+plugins	streaming_plugins::plugins::store::change	callback	repository.store.change	A synchronous peer reads the locked snapshot and returns SDK-checked edits. Callback or edit failures roll back the whole transaction.
+plugins	streaming_plugins::plugins::store::read	direct	repository.store.read	Read the hydrated private snapshot without accepting replacement store bytes.
+plugins	streaming_plugins::plugins::stream_supports_face_maps	direct	repository.face.supported	Report current platform face-map support.
+plugins	streaming_plugins::plugins::verify	direct	repository.verify	Verify a directory with an independently trusted publisher key before retaining any operation.
+plugins	streaming_plugins::plugins::verify_bytes	direct	repository.verify.bytes	Verify exact supplied bytes and detached signature against a stored source key without activating them.
+plugins	streaming_plugins::storage::bundled_plugins	direct	repository.paths.bundled	Recheck and return the trusted package directory if configured.
+plugins	streaming_plugins::storage::ensure_plugin_root	direct	repository.paths.ensure	Create or resolve the private plugin library directory.
+plugins	streaming_plugins::storage::existing_plugin_root	direct	repository.paths.existing	Query the library directory without creating it.
+plugins	streaming_plugins::storage::pairing_root	direct	repository.paths.pairing	Resolve the pairing profile using SDK identity and portable storage rules.
+plugins	streaming_plugins::storage::prepare_paths	lifecycle	repository.@open	Manager construction normalizes and validates the application directories before retaining them.
+plugins	streaming_plugins::storage::system_launcher	direct	repository.paths.system_launcher	Determine whether an executable is a platform launcher using the platform-specific SDK rule.
+plugins	streaming_plugins::storage::valid_id	direct	repository.paths.valid_id	Validate the stable application directory name independently of package ID rules.

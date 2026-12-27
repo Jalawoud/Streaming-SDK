@@ -1,0 +1,22 @@
+client/include/capture_clock.h	M7CaptureClockReader	both	int (*)(uint64_t, M7CaptureClock *)	callback	native.pacing.clock_peer,native.pacing.clock	Use a peer or registered reader for the host clock.
+client/include/draw_provider.h	M7EffectFn	both	int32_t (*)(void *, const M7DrawFrameV1 *)	callback	native.media.effect	Dispatch the claimed picture effect.
+client/include/draw_provider.h	M7LayerFn	both	int32_t (*)(void *, const M7DrawFrameV1 *, M7LayerV1 *)	callback	native.media.layer	Draw a layer with its area and flags.
+client/include/draw_provider.h	M7SourceFn	both	int32_t (*)(void *, uint64_t, M7SourceImageV1 *)	callback	native.media.source	Read a CPU or GPU image.
+client/include/media_provider.h	M7GetProviderV1	both	const M7MediaV1 *(*)(const char *)	callback	native.check_media,native.media.open	The SDK resolves the trusted multi-contract provider getter during load.
+client/include/pacing_provider.h	M7GetPacingV1	both	const M7PacingV1 *(*)(void)	callback	native.register.pacing,native.pacing.load	Register the getter or load it from a trusted package.
+client/include/plugin_manager.h	M7MediaEntryV1	both	const M7MediaV1 *(*)(void)	callback	native.register.media	Pin a linked getter through manager and session teardown.
+client/include/provider_extensions.h	M7PollLocalFeedbackV1	both	int32_t (*)(void *, uint64_t, M7LocalFeedbackV1 *)	callback	native.register.media,native.media.feedback	Register or load the optional local feedback source and poll it.
+client/include/provider_settings.h	M7ConfigurePacingV1	both	int (*)(const M7SettingV1 *)	callback	native.register.pacing,native.pacing.load	Supply the optional linked configurator before loading the stack.
+client/include/repair_provider.h	M7RepairFn	both	int32_t (*)(void *, const M7RepairFrameV1 *, uint32_t *)	callback	native.media.repair,native.media.repair.plan	Request repair using the negotiated backend.
+client/include/stream_compat.h	VsFrameCallback	both	void (*)(void *, const VsFrameV1 *)	callback	transport.video.push_borrowed,transport.video.expire_borrowed	Copy metadata and consume the frame bytes within the callback.
+client/include/stream_provider.h	M7WriteV1	both	int32_t (*)(void *, const uint8_t *, size_t)	callback	native.media.host.call,native.media.host.authorize	Bounded native collector for public replies and private handoffs.
+client/include/support_provider.h	M7SupportV1	both	int32_t (*)(const char *, const M7SupportedV1 *, uint32_t)	callback	native.media.open,native.factories.open,native.supported	The provider receives its ordered support links during open. Inspect existing links with supported.
+host-plugins/capi/include/streaming_host_plugins.h	StreamingHostCall	both	int32_t (*)(void *, void *)	callback	managers.operation.call,managers.operation.call_item	Use framed responses for idle and signed error propagation.
+host-plugins/capi/include/streaming_host_plugins.h	StreamingHostClose	both	void (*)(void *)	callback	managers.operation.close	Dispose of the selected provider's state during close or retirement.
+host-plugins/capi/include/streaming_host_plugins.h	StreamingHostOpen	both	void *(*)(const char *, const void *)	callback	managers.operation.open	Initialize private state from the settings snapshot and borrowed session.
+host/portable/include/vibeshine.h	vs_destroy_fn	both	vs_status (*)(void *, vs_outcome *)	callback	portable.close	Report cleanup through the portable decision.
+host/portable/include/vibeshine.h	vs_entry_fn	both	vs_status (*)(uint32_t, size_t, vs_plugin *)	callback	portable.create,portable.load	Use a registered factory or an approved library resource.
+host/portable/include/vibeshine.h	vs_event_fn	both	vs_status (*)(void *, const vs_services *, const vs_stream *, uint32_t, vs_outcome *)	callback	portable.event	Handle a portable lifecycle notification.
+host/portable/include/vibeshine.h	vs_invoke_fn	both	vs_status (*)(void *, const vs_request *, uint8_t *, size_t, size_t *, vs_outcome *)	callback	portable.invoke,streaming_service_v1	Handle a portable operation or call back into an explicitly granted service.
+host/portable/include/vibeshine.h	vs_observe_fn	both	vs_status (*)(void *, const vs_stream *, const vs_media *, vs_outcome *)	callback	portable.observe,portable.observe_native	Receive authorized media observations.
+host/portable/include/vibeshine.h	vs_prepare_fn	both	vs_status (*)(void *, const vs_services *, const vs_stream *, vs_plan *, vs_outcome *)	callback	portable.prepare	Handle the portable stream plan.

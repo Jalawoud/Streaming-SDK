@@ -25,6 +25,7 @@ fn packet(header: impl Serialize, body: &[u8]) -> Result<Vec<u8>> {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 enum Picture {
+    Native(native::Picture),
     Cpu {
         width: u32,
         height: u32,
@@ -80,8 +81,23 @@ pub(crate) fn duplicate(fd: i32) -> Result<OwnedFd> {
 }
 
 pub(crate) fn decode_frame(input: &[u8]) -> Result<EncoderFrame> {
+    decode_frame_with(input, resource)
+}
+
+/// Worker callers supply a capability lookup closed over pre-resolved owners.
+/// Never consult thread-local registrations from a background thread.
+pub(crate) fn decode_frame_with(
+    input: &[u8],
+    lookup: impl FnMut(&str, &str) -> Result<Resource>,
+) -> Result<EncoderFrame> {
     let (header, bytes) = split(input)?;
     let frame = match parse(header)? {
+        Picture::Native(metadata) => {
+            if !bytes.is_empty() {
+                return Err(Error::invalid("Native frames cannot carry inline pixels"));
+            }
+            metadata.resolve(lookup)?
+        }
         Picture::Cpu {
             width,
             height,
@@ -201,6 +217,38 @@ pub(crate) fn encode_frame(frame: &EncoderFrame) -> Result<Vec<u8>> {
         ),
         EncoderFrame::Native(_) => Err(Error::unsupported()),
     }
+}
+
+/// Lend handles only while this frame and all its resource owners are live.
+pub(crate) fn invoke_frame(peer: &Peer, method: &str, frame: &EncoderFrame) -> Result<Vec<u8>> {
+    frame.validate().map_err(Error::invalid)?;
+    let mut views = Vec::new();
+    let packet = match frame {
+        EncoderFrame::Native(f) => {
+            packet(Picture::Native(native::Picture::borrow(f, &mut views)), &[])?
+        }
+        EncoderFrame::Cpu(f) => {
+            views.push(View::bytes("pixels", &f.bytes));
+            encode_frame(frame)?
+        }
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        EncoderFrame::DmaBuf(f) => {
+            const PLANES: [&str; 4] = ["plane0", "plane1", "plane2", "plane3"];
+            const FENCES: [&str; 4] = ["fence0", "fence1", "fence2", "fence3"];
+            // fd zero is valid. Views reserve zero for missing resources.
+            let address = |fd: &OwnedFd| {
+                std::num::NonZeroUsize::new(fd.as_raw_fd() as usize + 1).expect("nonnegative fd")
+            };
+            for (i, p) in f.planes.iter().enumerate() {
+                views.push(View::new(PLANES[i], "dmabuf.fd", address(&p.dma_buf), 0));
+                if let Some(fence) = &p.acquire_fence {
+                    views.push(View::new(FENCES[i], "sync.fd", address(fence), 0));
+                }
+            }
+            encode_frame(frame)?
+        }
+    };
+    peer.invoke_borrowed(method, &packet, &views)
 }
 
 #[derive(Serialize, Deserialize)]

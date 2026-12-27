@@ -3,6 +3,7 @@
 use crate::{
     common::*,
     encoder::{foreign, media},
+    state::context,
 };
 use host::{
     encoder::{AccessUnit, CpuFrame, DrainResult, EncoderConfig, EncoderFrame, EncoderProvider},
@@ -27,7 +28,10 @@ use std::{
     },
     time::{Duration, Instant},
 };
+mod frames;
 mod layers;
+mod service;
+mod startup;
 #[cfg(test)]
 mod tests;
 
@@ -37,12 +41,16 @@ struct Config {
     timeout_ms: Option<u64>,
     repeat_ns: Option<u64>,
     #[serde(default)]
+    watch_stop: bool,
+    #[serde(default)]
     cleanup: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Start {
     provider: String,
+    #[cfg(feature = "host-modules")]
+    backends: Option<Vec<String>>,
     config: EncoderConfig,
     require: Option<String>,
 }
@@ -52,9 +60,12 @@ struct Desktop {
     encoder: Option<EncoderVideo>,
     frame: Option<EncoderFrame>,
     pending: Option<Pending<Option<EncoderFrame>>>,
+    wake: bool,
     audit: Arc<MemoryAuditRecorder>,
     stopped: Arc<AtomicBool>,
+    watch_stop: bool,
     layers: layers::Layers,
+    services: service::Services,
     peer: Option<Peer>,
     timeout: Duration,
     repeat: Option<Duration>,
@@ -77,7 +88,7 @@ fn clock() -> u64 {
 }
 fn retain(frame: &EncoderFrame) -> Option<EncoderFrame> {
     let EncoderFrame::Cpu(cpu) = frame else {
-        return None;
+        return frame.retain_cv_pixel_buffer();
     };
     Some(EncoderFrame::Cpu(CpuFrame {
         bytes: cpu.bytes.clone(),
@@ -117,42 +128,27 @@ impl Source {
         Ok(())
     }
 }
-impl CaptureProvider for Source {
-    type Frame = EncoderFrame;
-    fn capture(&mut self, d: &mut Decision) -> ProviderResult<Option<EncoderFrame>> {
-        let result = self.0.invoke("desktop.capture", &[]).and_then(|bytes| {
-            if bytes.is_empty() {
-                return Ok(None);
-            }
-            let f = media::decode_frame(&bytes)?;
-            // Worker dispatch outlives the callback, so never rely on a peer's
-            // descriptor loan after the release of its reply buffer.
-            if !matches!(f, EncoderFrame::Cpu(_)) {
-                return Err(Error::unsupported());
-            }
-            Ok(Some(f))
-        });
-        self.complete("capture.frame", d, result)
-    }
-    fn cleanup(&mut self) -> host::lifecycle::CleanupResult {
-        self.cleanup_for("desktop.capture.cleanup")
-    }
-}
 pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
     let config: Config = parse(config)?;
     let ms = config.timeout_ms.unwrap_or(1000);
     if !(1..=60000).contains(&ms) || config.repeat_ns == Some(0) {
         return Err(Error::invalid("invalid desktop budget"));
     }
+    if config.watch_stop && peer.is_none() {
+        return Err(Error::invalid("watch_stop requires a trusted peer"));
+    }
     Ok(Box::new(Desktop {
+        watch_stop: config.watch_stop,
         capture: None,
         input: DesktopSession::start(logger()).map_err(layer)?,
         encoder: None,
         frame: None,
         pending: None,
+        wake: false,
         audit: Arc::new(MemoryAuditRecorder::new(NonZeroUsize::new(128).unwrap())),
         stopped: Arc::new(AtomicBool::new(false)),
         layers: Default::default(),
+        services: service::Services::import(),
         peer,
         timeout: Duration::from_millis(ms),
         repeat: config.repeat_ns.map(Duration::from_nanos),
@@ -199,12 +195,19 @@ impl Desktop {
         }
         start.config.validate().map_err(Error::invalid)?;
         let provider: Arc<dyn EncoderProvider> = match start.provider.as_str() {
+            #[cfg(feature = "host-modules")]
+            "callback" if start.backends.is_some() => {
+                return Err(Error::invalid("Only FFmpeg accepts backend filters"));
+            }
             "callback" => Arc::new(foreign::Provider {
                 peer: self.source()?.0,
                 reuse: ResourceReuse::Independent,
             }),
-            #[cfg(feature = "vibeshine-encode")]
+            #[cfg(feature = "host-modules")]
+            name => crate::codecs::builtin(name, start.backends.as_deref(), self.peer.as_ref())?,
+            #[cfg(all(feature = "vibeshine-encode", not(feature = "host-modules")))]
             "ffmpeg" => Arc::new(vibeshine_encode::FfmpegProvider::default()),
+            #[cfg(not(feature = "host-modules"))]
             _ => return Err(Error::unsupported()),
         };
         let mut registry = EncoderRegistry::default();
@@ -238,32 +241,16 @@ impl Desktop {
     }
 }
 impl Endpoint for Desktop {
+    fn share(&self, name: &str) -> Result<Shared> {
+        self.services.share(name, &self.peer)
+    }
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         let deadline = Instant::now() + self.timeout;
         let remaining = || deadline.saturating_duration_since(Instant::now());
         let stopped = || self.stopped.load(Ordering::Acquire);
         match method {
-            "capture.start" => {
-                if self.capture.is_some() {
-                    return Err(Error::invalid("capture already running"));
-                }
-                let source = self.source()?;
-                let video = self.input.input();
-                self.capture = Some(
-                    match self.repeat {
-                        Some(interval) => CaptureLayer::start_with_context(
-                            logger(),
-                            move |_| Ok(CadencedCapture::new(source, interval, clock, retain)),
-                            video,
-                        ),
-                        None => {
-                            CaptureLayer::start_with_context(logger(), move |_| Ok(source), video)
-                        }
-                    }
-                    .map_err(layer)?,
-                );
-                json(())
-            }
+            "capture.start" => self.start_capture(input),
+            "capture.sample" => self.sample(input),
             "capture.retire" | "capture.retire_async" => {
                 self.pending = None;
                 self.frame = None;
@@ -274,20 +261,31 @@ impl Endpoint for Desktop {
                 }
                 json(())
             }
-            "request" | "first" | "capture" | "stage" => {
+            "request" | "request.wake" | "first" | "first.accept" | "capture" | "stage"
+            | "stage.try" | "stage.wake" => {
                 if self.frame.is_some() || self.pending.is_some() {
                     return Err(Error::invalid("previous frame or request still staged"));
                 }
                 let frame = match method {
+                    "request.wake" => {
+                        self.pending = Some(
+                            self.capture()?
+                                .request_frame_and_wake(&std::thread::current())
+                                .map_err(layer)?,
+                        );
+                        self.wake = true;
+                        return json(());
+                    }
+                    "stage.try" | "stage.wake" => {
+                        return self.stage_async(input, method == "stage.wake");
+                    }
                     "request" => {
                         self.pending = Some(self.capture()?.request_frame().map_err(layer)?);
+                        self.wake = false;
                         return json(());
                     }
                     "stage" => {
                         let f = media::decode_frame(input)?;
-                        if !matches!(f, EncoderFrame::Cpu(_)) {
-                            return Err(Error::unsupported());
-                        }
                         self.input
                             .input()
                             .encode(f)
@@ -295,10 +293,9 @@ impl Endpoint for Desktop {
                             .wait_timeout(remaining())
                             .map_err(layer)?
                     }
-                    "first" => Some(
-                        DesktopSession::first_frame(self.capture()?, deadline, stopped, |_| true)
-                            .map_err(layer)?,
-                    ),
+                    "first" | "first.accept" => {
+                        Some(self.first(deadline, method == "first.accept")?)
+                    }
                     _ => self
                         .capture()?
                         .request_frame()
@@ -308,12 +305,20 @@ impl Endpoint for Desktop {
                 };
                 self.stage(frame)
             }
-            "wait" | "try_wait" => {
+            "wait" | "wait.wake" | "wait.blocking" | "try_wait" => {
+                if method == "wait.wake" && !self.wake {
+                    return Err(Error::invalid("wake notification not requested"));
+                }
                 let request = self
                     .pending
                     .take()
                     .ok_or_else(|| Error::invalid("no pending request"))?;
-                let result = if method == "wait" {
+                if method == "wait.wake" {
+                    return self.stage(frames::pending_wait(request, deadline)?);
+                }
+                let result = if method == "wait.blocking" {
+                    request.wait()
+                } else if method == "wait" {
                     request.wait_timeout(remaining())
                 } else if let Some(r) = request.try_wait() {
                     r
@@ -323,7 +328,22 @@ impl Endpoint for Desktop {
                 };
                 self.stage(result.map_err(layer)?)
             }
-            "take" => media::encode_frame(&self.frame()?),
+            "take" => {
+                if !matches!(&self.frame, Some(EncoderFrame::Cpu(_))) {
+                    return Err(Error::invalid(
+                        "take requires a CPU frame; use inspect for native frames",
+                    ));
+                }
+                media::encode_frame(&self.frame()?)
+            }
+            "inspect" => media::invoke_frame(
+                &self.source()?.0,
+                "desktop.inspect",
+                self.frame
+                    .as_ref()
+                    .ok_or_else(|| Error::invalid("no staged frame"))?,
+            ),
+            "qualify.with" => self.qualify_custom(deadline),
             "discard" => {
                 self.frame = None;
                 json(())
@@ -336,7 +356,7 @@ impl Endpoint for Desktop {
             "encoder.control" => json(self.encoder()?.control(parse(input)?).map_err(layer)?),
             "encoder.selected" => json(self.encoder()?.selected().map_err(layer)?),
             "qualify" | "submit" => {
-                if stopped() {
+                if self.cancelled() {
                     return Err(Error::failed("desktop request rejected"));
                 }
                 self.encoder()?;
@@ -347,7 +367,7 @@ impl Endpoint for Desktop {
                 let enc = self.encoder()?;
                 if method == "qualify" {
                     let units = desktop_session::qualify(self.capture()?, enc, f, deadline, || {
-                        self.stopped.load(Ordering::Acquire)
+                        self.cancelled()
                     })
                     .map_err(Error::failed)?;
                     batch(units)
@@ -387,11 +407,19 @@ impl Endpoint for Desktop {
                 }).collect::<Vec<_>>())
             }
             "stopped" => json(stopped()),
+            "layers.close" => {
+                self.layers = Default::default();
+                self.services = Default::default();
+                json(())
+            }
+            _ if method.starts_with("service.") => {
+                self.services.call(&self.peer, method, input, deadline)
+            }
             _ if method.starts_with("audio.")
                 || method.starts_with("input.")
                 || method.starts_with("session.")
-                || method.starts_with("service.")
-                || method == "layers.close" =>
+                || method.starts_with("video.")
+                || method.starts_with("cleanup.") =>
             {
                 self.layers.call(self.source()?, method, input, deadline)
             }

@@ -40,8 +40,9 @@ func (e *Error) Error() string {
 type Peer func(method string, input []byte) ([]byte, error)
 
 type callback struct {
-	peer Peer
-	refs atomic.Int64
+	peer    Peer
+	release func()
+	refs    atomic.Int64
 }
 
 //export goStreamingRetain
@@ -52,8 +53,14 @@ func goStreamingRetain(id C.uintptr_t) {
 //export goStreamingRelease
 func goStreamingRelease(id C.uintptr_t) {
 	h := cgo.Handle(id)
-	if h.Value().(*callback).refs.Add(-1) == 0 {
+	cb := h.Value().(*callback)
+	if cb.refs.Add(-1) == 0 {
 		h.Delete()
+		if cb.release != nil {
+			// Never unwind a user cleanup panic across the ABI.
+			defer func() { _ = recover() }()
+			cb.release()
+		}
 	}
 }
 
@@ -104,38 +111,98 @@ type response struct {
 	err  error
 }
 
-type request struct {
-	method string
-	data   []byte
-	close  bool
-}
+// A nil request closes the endpoint.
+type request func(*C.streaming_endpoint) response
 
 type owner struct {
 	busy     atomic.Bool
 	closed   atomic.Bool
+	native   *C.streaming_endpoint
+	thread   uintptr // Nonzero only for a scoped caller-thread endpoint.
 	requests chan request
 	replies  chan response
 }
 
-// Endpoint owns one native endpoint. Always call Close after a successful Open.
-// Concurrent or recursive operations fail with Busy instead of blocking.
+// Endpoint owns one native endpoint. Always call Close after Open or OpenShared.
+// WithCurrentThread manages closing automatically. Recursive calls fail with Busy.
 type Endpoint struct{ worker *owner }
 
 // Open creates an endpoint on a dedicated OS thread. An empty config is {}.
 // The peer may be nil. Native references keep the peer alive as needed.
 func Open(domain string, config []byte, peer Peer) (*Endpoint, error) {
-	if C.streaming_abi_version() != C.STREAMING_ABI_V1 {
+	return OpenShared(domain, config, peer)
+}
+
+// ABIVersion returns the linked runtime's public ABI version.
+func ABIVersion() uint32 { return uint32(C.streaming_abi_version()) }
+
+// OpenShared opens a new endpoint with only the specified capabilities.
+// The caller retains ownership of each Shared and can close it after OpenShared.
+func OpenShared(domain string, config []byte, peer Peer, services ...*Shared) (*Endpoint, error) {
+	return openEndpoint(domain, config, peer, services, false)
+}
+
+func currentThread() uintptr { return uintptr(C.go_sdk_thread()) }
+
+// WithCurrentThread opens, uses and closes an endpoint on the caller's current
+// OS thread. Use this for a main loop or an existing thread-bound graphics
+// context. Select the correct thread before calling. All endpoint operations
+// must run in use on the calling goroutine. Services follow OpenShared rules.
+// On panic the endpoint is closed before the panic continues.
+func WithCurrentThread(domain string, config []byte, peer Peer, use func(*Endpoint) error, services ...*Shared) (err error) {
+	if use == nil {
+		return &Error{Invalid, "missing endpoint consumer"}
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	endpoint, err := openEndpoint(domain, config, peer, services, true)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := endpoint.Close(); closeErr != nil {
+			if err == nil {
+				err = closeErr
+			} else {
+				err = errors.Join(err, closeErr)
+			}
+		}
+	}()
+	return use(endpoint)
+}
+
+func openEndpoint(domain string, config []byte, peer Peer, services []*Shared, current bool) (*Endpoint, error) {
+	if ABIVersion() != C.STREAMING_ABI_V1 {
 		return nil, &Error{Unsupported, "incompatible SDK ABI"}
 	}
+	if len(services) > 65 {
+		return nil, &Error{Invalid, "too many shared services"}
+	}
+	refs := make([]*C.streaming_shared, 0, len(services))
+	for _, service := range services {
+		ref := service.pin()
+		if ref == nil {
+			return nil, ErrClosed
+		}
+		defer service.state.unpin()
+		refs = append(refs, ref)
+	}
+	if current {
+		native, err := openNative([]byte(domain), config, peer, refs)
+		if err != nil {
+			return nil, err
+		}
+		return &Endpoint{&owner{native: native, thread: currentThread()}}, nil
+	}
 	w := &owner{requests: make(chan request), replies: make(chan response)}
-	go w.run(domain, config, peer)
+	go w.run(domain, config, peer, refs)
 	if reply := <-w.replies; reply.err != nil {
 		return nil, reply.err
 	}
 	return &Endpoint{w}, nil
 }
 
-func openNative(domain []byte, config []byte, peer Peer) (*C.streaming_endpoint, error) {
+func openNative(domain []byte, config []byte, peer Peer, services []*C.streaming_shared) (*C.streaming_endpoint, error) {
 	var id C.uintptr_t
 	if peer != nil {
 		cb := &callback{peer: peer}
@@ -147,7 +214,7 @@ func openNative(domain []byte, config []byte, peer Peer) (*C.streaming_endpoint,
 	var diagnostic []byte
 	h := cgo.NewHandle(&diagnostic)
 	defer h.Delete()
-	status := C.go_sdk_open(bytesPtr(domain), C.size_t(len(domain)), bytesPtr(config), C.size_t(len(config)), id, &endpoint, C.uintptr_t(h))
+	status := C.go_sdk_open(bytesPtr(domain), C.size_t(len(domain)), bytesPtr(config), C.size_t(len(config)), id, unsafe.SliceData(services), C.size_t(len(services)), &endpoint, C.uintptr_t(h))
 	if status != C.STREAMING_OK {
 		return nil, &Error{int32(status), string(diagnostic)}
 	}
@@ -165,32 +232,35 @@ func callNative(endpoint *C.streaming_endpoint, method []byte, data []byte) resp
 	return response{data: output}
 }
 
-func (w *owner) run(domain string, config []byte, peer Peer) {
+func (w *owner) run(domain string, config []byte, peer Peer, services []*C.streaming_shared) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	endpoint, err := openNative([]byte(domain), config, peer)
+	var err error
+	w.native, err = openNative([]byte(domain), config, peer, services)
 	w.replies <- response{err: err}
 	if err != nil {
 		return
 	}
-	for {
-		req := <-w.requests
-		if req.close {
-			status := C.streaming_close_v1(endpoint)
-			if status == Busy {
-				w.replies <- response{err: &Error{Busy, "endpoint busy"}}
-				continue
-			}
-			w.closed.Store(true)
-			if status == C.STREAMING_OK {
-				w.replies <- response{}
-			} else {
-				w.replies <- response{err: &Error{int32(status), "close failed"}}
-			}
-			return
-		}
-		w.replies <- callNative(endpoint, []byte(req.method), req.data)
+	for !w.closed.Load() {
+		w.replies <- w.handle(<-w.requests)
 	}
+}
+
+// Both paths dispatch only on the OS thread that called openNative.
+func (w *owner) handle(req request) response {
+	if req != nil {
+		return req(w.native)
+	}
+	status := C.streaming_close_v1(w.native)
+	if status == Busy {
+		return response{err: &Error{Busy, "endpoint busy"}}
+	}
+	w.native = nil
+	w.closed.Store(true)
+	if status != C.STREAMING_OK {
+		return response{err: &Error{int32(status), "close failed"}}
+	}
+	return response{}
 }
 
 var ErrClosed = errors.New("streaming SDK endpoint closed")
@@ -200,12 +270,21 @@ func (e *Endpoint) send(req request) ([]byte, error) {
 		return nil, ErrClosed
 	}
 	w := e.worker
+	// Reject foreign calls before taking the busy flag. They must never
+	// prevent deferred cleanup on the opening thread.
+	if w.thread != 0 && !w.closed.Load() && currentThread() != w.thread {
+		return nil, &Error{Invalid, "use the endpoint on its opening thread"}
+	}
 	if !w.busy.CompareAndSwap(false, true) {
 		return nil, &Error{Busy, "endpoint busy"}
 	}
 	defer w.busy.Store(false)
 	if w.closed.Load() {
 		return nil, ErrClosed
+	}
+	if w.thread != 0 {
+		reply := w.handle(req)
+		return reply.data, reply.err
 	}
 	w.requests <- req
 	reply := <-w.replies
@@ -215,12 +294,12 @@ func (e *Endpoint) send(req request) ([]byte, error) {
 // Call invokes any domain method. Input is borrowed until return. The caller
 // owns the returned bytes.
 func (e *Endpoint) Call(method string, input []byte) ([]byte, error) {
-	return e.send(request{method: method, data: input})
+	return e.send(func(endpoint *C.streaming_endpoint) response { return callNative(endpoint, []byte(method), input) })
 }
 
-// Close releases the endpoint and its owner thread. Retry after Busy.
+// Close releases the endpoint and any dedicated owner thread. Retry after Busy.
 func (e *Endpoint) Close() error {
-	_, err := e.send(request{close: true})
+	_, err := e.send(nil)
 	if err == ErrClosed {
 		return nil
 	}

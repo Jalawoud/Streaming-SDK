@@ -118,10 +118,9 @@ impl Host {
     /// dynamically loaded instance.
     pub fn attach(instance: impl Plugin) -> Result<Self, Error> {
         let plugin = plugin::table(instance);
-        let mut raw = ptr::null_mut();
         // SAFETY: table() creates a valid owned context and callback table.
-        let status = unsafe { vs_attach(&plugin, &mut raw) };
-        if status != VS_OK {
+        let result = unsafe { Self::attach_table(&plugin) };
+        if result.is_err() {
             // Ownership never transferred. Roll back without replacing the
             // original attachment error with a cleanup diagnostic.
             if let Some(destroy) = plugin.destroy {
@@ -129,6 +128,22 @@ impl Host {
                 unsafe { destroy(plugin.context, &mut vs_outcome::default()) };
             }
         }
+        result
+    }
+
+    /// Attach an initialized native v1 table, preserving absent callbacks.
+    /// On success the host owns the context and calls destroy, if supplied.
+    /// On failure the caller retains ownership.
+    ///
+    /// # Safety
+    /// The pointer must refer to a readable v1 table or its negotiated
+    /// session prefix for this call. Its callbacks and context must obey
+    /// the v1 ABI and stay live through destruction on any calling thread.
+    /// Transfer the context to only one host and never unwind across C.
+    pub unsafe fn attach_table(plugin: *const vs_plugin) -> Result<Self, Error> {
+        let mut raw = ptr::null_mut();
+        // SAFETY: the caller supplies the table and its ownership contract.
+        let status = unsafe { vs_attach(plugin, &mut raw) };
         Self::opened(status, raw)
     }
 

@@ -307,3 +307,36 @@ fn hooks_reject_unconfirmed_idle_changes_and_invalid_names() {
             .contains("unconfirmed outcome")
     );
 }
+
+#[test]
+fn black_packet_preserves_color_and_sequence_with_host_timestamp() {
+    use host::encoder::{ColorInfo, ColorRange, ColorSpace, PixelFormat};
+    let mut s = open(b"{}", None).unwrap();
+    assert!(s.call("black.packet", b"0").is_err());
+    s.call("black.open", b"[2,1]").unwrap();
+    let raw = s.call("black.frame", &[]).unwrap();
+    assert!(s.call("black.packet", b"-1").is_err());
+    let packet = s.call("black.packet", b"18446744073709551615").unwrap();
+    let EncoderFrame::Cpu(frame) = crate::encoder::media::decode_frame(&packet).unwrap() else {
+        panic!("expected CPU frame")
+    };
+    assert_eq!(
+        (
+            frame.width,
+            frame.height,
+            frame.sequence,
+            frame.timestamp_ns
+        ),
+        (2, 1, 2, u64::MAX)
+    );
+    assert_eq!(frame.bytes, raw);
+    assert_eq!(frame.format, PixelFormat::Rgba8);
+    assert_eq!(
+        frame.color,
+        Some(ColorInfo {
+            space: ColorSpace::Srgb,
+            range: ColorRange::Full,
+            hdr: None
+        })
+    );
+}

@@ -156,6 +156,8 @@ fn control_contract_preserves_audit_when_diagnostic_sink_fails() {
     let reported = violation.clone();
     use std::sync::atomic::Ordering;
     let mut endpoint = Encoder {
+        supplied: None,
+        pins: Default::default(),
         provider: Some(Box::new(foreign::Provider {
             peer,
             reuse: ResourceReuse::Independent,
@@ -241,7 +243,7 @@ fn descriptors_are_duplicated_and_malformed_planes_rejected() {
     let source = std::fs::File::open("/dev/null").unwrap();
     let packet = |fd| {
         format!(
-            "{{\"DmaBuf\":{{\"width\":1,\"height\":1,\"fourcc\":0,\"modifier\":0,\"sequence\":1,\"timestamp_ns\":2,\"color\":\"Unknown\",\"planes\":[{{\"fd\":{fd},\"offset\":0,\"pitch\":4}}]}}}}\n"
+            "{{\"DmaBuf\":{{\"width\":1,\"height\":1,\"fourcc\":0,\"modifier\":0,\"sequence\":1,\"timestamp_ns\":2,\"color\":\"Unknown\",\"planes\":[{{\"fd\":{fd},\"acquire_fence\":{fd},\"offset\":0,\"pitch\":4}}]}}}}\n"
         )
     };
     assert!(media::decode_frame(packet(-1).as_bytes()).is_err());
@@ -249,7 +251,21 @@ fn descriptors_are_duplicated_and_malformed_planes_rejected() {
     let EncoderFrame::DmaBuf(ref dma) = frame else {
         panic!()
     };
-    assert_ne!(dma.planes[0].dma_buf.as_raw_fd(), source.as_raw_fd());
+    let descriptor = dma.planes[0].dma_buf.as_raw_fd();
+    let fence = dma.planes[0].acquire_fence.as_ref().unwrap().as_raw_fd();
+    assert_ne!(descriptor, source.as_raw_fd());
+    assert_ne!(descriptor, fence);
+    let sink = Peer::new(move |_, _| {
+        assert_eq!(
+            view("plane0", "dmabuf.fd")?.0.get(),
+            descriptor as usize + 1
+        );
+        assert_eq!(view("fence0", "sync.fd")?.0.get(), fence as usize + 1);
+        assert!(view("plane1", "dmabuf.fd").is_err());
+        Ok(vec![])
+    });
+    media::invoke_frame(&sink, "encoder.submit", &frame).unwrap();
+    assert!(view("plane0", "dmabuf.fd").is_err());
     assert!(media::decode_frame(&media::encode_frame(&frame).unwrap()).is_ok());
     drop(frame);
     source.metadata().unwrap();
@@ -358,4 +374,128 @@ fn worker_contract_is_checked_before_using_handoff() {
         endpoint.call("worker_validate_frame", &picture()).unwrap(),
         br#"{"Ok":null}"#
     );
+}
+
+#[test]
+fn diagnostic_builder_emits_only_valid_records_and_preserves_failure_policy() {
+    let records = Arc::new(Mutex::new(Vec::new()));
+    let saved = records.clone();
+    let peer = Peer::new(move |method, payload| {
+        assert_eq!(method, "encoder.diagnostic");
+        let record: Warning = parse(payload)?;
+        saved.lock().unwrap().push(record);
+        Err(Error::failed("diagnostic transport dropped"))
+    });
+    let mut e = open(br#"{"diagnostics":true}"#, Some(peer)).unwrap();
+    let mut value = serde_json::json!({
+        "error":{"kind":"Unavailable","reason":"No device","requirement":"HDR","audit_id":27},
+        "operation":"encoder.probe","warning":"Missing hardware","outcome":"Other devices remain eligible."
+    });
+    let built = e.call("warning", &json(&value).unwrap()).unwrap();
+    assert!(records.lock().unwrap().is_empty());
+    let emitted = e.call("warn", &json(&value).unwrap()).unwrap();
+    assert_eq!(emitted, built);
+    let record: Warning = parse(&built).unwrap();
+    assert_eq!(record.audit_id, Some(27));
+    assert!(record.reason.contains("HDR"));
+    assert_eq!(record.action, FailureAction::FailOperation);
+    value["action"] = "UseFallback".into();
+    e.call("warn", &json(&value).unwrap()).unwrap();
+    value["warning"] = "multiline\nmessage".into();
+    assert!(e.call("warn", &json(&value).unwrap()).is_err());
+    let records = records.lock().unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0], record);
+    assert_eq!(records[1].action, FailureAction::UseFallback);
+}
+
+#[test]
+fn native_owners_survive_slot_retirement_but_views_only_live_during_dispatch() {
+    use std::num::NonZeroUsize;
+    let texture = Arc::new(());
+    let fence = Arc::new(());
+    let handle = NonZeroUsize::new(101).unwrap();
+    let sync = NonZeroUsize::new(202).unwrap();
+    let mut packet=br#"{"Native":{"width":128,"height":96,"sequence":7,"timestamp_ns":125,"format":{"D3d11Texture":"Rgba8"},"subresource_index":0,"resource":"screen","synchronization":{"WindowsFence":{"resource":"ready","value":99}}}}"#.to_vec();
+    packet.push(b'\n');
+    let mut e = open(b"{}", None).unwrap();
+    assert!(media::decode_frame(&packet).is_err());
+    let (frame, id) = with_test_resource(
+        "screen",
+        "d3d11.texture",
+        handle,
+        0,
+        texture.clone(),
+        || {
+            assert!(media::decode_frame(&packet).is_err());
+            with_test_resource("ready", "d3d11.fence", sync, 0, fence.clone(), || {
+                assert!(e.call("retain_cv_pixel_buffer", &packet).is_err());
+                #[cfg(target_os = "linux")]
+                {
+                    let error = parse::<EncoderResult<()>>(
+                        &e.call("worker_validate_frame", &packet).unwrap(),
+                    )
+                    .unwrap()
+                    .unwrap_err();
+                    assert_eq!(error.kind(), EncoderErrorKind::Unsupported);
+                }
+                (
+                    media::decode_frame(&packet).unwrap(),
+                    e.call("retain", &packet).unwrap(),
+                )
+            })
+        },
+    );
+    assert!(resource("screen", "d3d11.texture").is_err());
+    let callback = Peer::new(move |event, payload| {
+        assert_eq!(event, "registry.test.encoder.submit");
+        assert_eq!(view("texture", "d3d11.texture").unwrap(), (handle, 0));
+        assert_eq!(view("fence", "d3d11.fence").unwrap(), (sync, 0));
+        assert!(view("texture", "d3d11.fence").is_err());
+        let header: serde_json::Value = parse(payload)?;
+        assert_eq!(header["Native"]["resource"], "texture");
+        assert_eq!(
+            header["Native"]["synchronization"]["WindowsFence"]["value"],
+            99
+        );
+        assert_eq!(
+            header["Native"]["synchronization"]["WindowsFence"]["resource"],
+            "fence"
+        );
+        Ok(vec![])
+    })
+    .prefixed("registry.test.");
+    std::thread::spawn(move || {
+        media::invoke_frame(&callback, "encoder.submit", &frame).unwrap();
+        assert!(view("texture", "d3d11.texture").is_err());
+    })
+    .join()
+    .unwrap();
+    assert_eq!(
+        (Arc::strong_count(&texture), Arc::strong_count(&fence)),
+        (2, 2)
+    );
+    e.call("release", &id).unwrap();
+    assert!(e.call("release", &id).is_err());
+    assert_eq!(
+        (Arc::strong_count(&texture), Arc::strong_count(&fence)),
+        (1, 1)
+    );
+}
+
+#[test]
+fn cpu_view_exposes_validated_storage_only_during_callback() {
+    let frame = media::decode_frame(&picture()).unwrap();
+    let EncoderFrame::Cpu(cpu) = &frame else {
+        panic!()
+    };
+    let address = cpu.bytes.as_ptr().expose_provenance();
+    let callback = Peer::new(move |_, _| {
+        let (p, len) = view("pixels", "bytes")?;
+        assert_eq!((p.get(), len), (address, 128 * 96 * 4));
+        assert!(view("texture", "d3d11.texture").is_err());
+        Err(Error::failed("callback dropped"))
+    });
+    assert!(media::invoke_frame(&callback, "encoder.submit", &frame).is_err());
+    assert!(view("pixels", "bytes").is_err());
 }

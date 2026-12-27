@@ -1,0 +1,44 @@
+@open	json	empty	Trusted host rules, combination policy and optional sandbox resource selectors.
+available	json	json	List the intersection of a privilege request and registered host operations.
+activate	json	json	Issue a single reviewed deployment from owner, scope, revision, request, approved operations and optional confirmations.
+activate_native	json	json	Review an independently verified NativeApproval with scope, request and optional confirmations.
+audit	empty	json	Drain recent decisions and dropped count.
+status	empty	json	Read the deployment, active flag, approval snapshot and counts.
+check	json	json	Check scope and operation immediately before use.
+dispatch	json	bytes	Dispatch an approved operation and JSON payload to the trusted host callback.
+revoke	empty	json	Withdraw the activation and all its callback leases permanently.
+settings.access	json	json	Classify target owner, minimum level and edits policy into an access floor or null.
+client.permits_action	json	json	Evaluate a client action against the original target and frame_observer flag.
+session.narrow	json	json	Narrow a slots mask against authenticated stream, client, seat and registration scope.
+permits_service	json	json	Check a reviewed caller against owner, routes, interface and optional operation.
+permits_edit	json	json	Apply service route and live settings target restrictions to a field operation.
+lease	json	json	Bind a host-local lease index for a granted scope and operation, or return null on denial.
+lease.active	json	json	Check liveness of the zero-based lease index.
+callbacks.permits	json	json	Check an SDK callback point string against registered grants.
+callbacks.append	json	json	Append the host callback for one point to its guarded hook stack.
+callbacks.run	json	json	Process a point and byte array data through the guarded hook stack.
+callbacks.prepare	json	json	Run a guarded StreamInfo preparation callback and return a validated Completion.
+callbacks.event	json	json	Run a guarded SessionEvent callback and return a validated Completion.
+callbacks.revoke	empty	json	Revoke the callback group independently of other host grants.
+chain.enter	json	json	Enter a reviewed synchronous receiver with entry, timeout_ms and optional refresh.
+chain.check	json	json	Check the actor and necessary upstream grants for an effect with scope, operation and floor.
+chain.contributed	json	json	Append trusted sources to a temporary path and check the resulting effect.
+chain.status	empty	json	Read the active path, reviewed identities and remaining deadline.
+chain.refresh	empty	json	Recheck live identities including any durable approval callbacks.
+chain.delegate	json	json	Bind one direct host-selected effect to the current invocation.
+chain.delegated	json	json	Check whether an operation triple is delegated on the current call.
+chain.revoke	empty	json	Withdraw the current receiver activation.
+chain.complete	empty	json	Mark the current live call successful and pop it.
+chain.cancel	empty	json	Cancel and pop the current invocation.
+chain.defer	json	json	Approve and pin one scoped operation, payload and deadline, returning a one-use receipt.
+chain.run_deferred	json	bytes	Consume the exact receipt on the original connection after successful completion.
+worker.resources	empty	json	Read the pinned deployment scope and allowed resource operation candidates.
+worker.spawn	bytes	json	Start the verified worker image in the supervised sandbox.
+worker.exchange	json	json	Run a scoped provider or layer with reviewed origin, operation, string payload and timeout_ms.
+worker.network_audit	empty	json	Read the bounded network event log.
+worker.active	empty	json	Query worker approval liveness.
+worker.confirm	empty	json	Confirm an independently verified direct worker handshake.
+worker.close_input	empty	json	Close direct worker stdin after queued writes.
+worker.write	bytes	json	Queue at most 65536 bytes to direct worker stdin.
+worker.read	empty	bytes	Poll direct worker stdout for a chunk, returning no bytes while idle.
+worker.retire	empty	json	Stop the process and return the observed status or null.

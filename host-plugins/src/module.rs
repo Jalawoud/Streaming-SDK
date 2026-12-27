@@ -298,6 +298,44 @@ impl VerifiedModule {
     pub fn privilege_request(&self) -> Option<&vibeshine_sdk::privileges::Request> {
         self.request.as_ref()
     }
+
+    /// Return the executable and its signed resource reuse policy for the
+    /// host's native supervisor. Approval covers the complete signed artifact,
+    /// including the manifest. The host must still independently verify the
+    /// local operator's current startup authorization for the deployment.
+    #[cfg(any(target_os = "linux", windows))]
+    pub fn approved_native_image(
+        &self,
+        request: &vibeshine_sdk::privileges::Request,
+        approval: &vibeshine_sdk::privileges::NativeApproval,
+    ) -> Result<(&[u8], vibeshine_sdk::lifecycle::ResourceReuse), Error> {
+        if request.level != vibeshine_sdk::privileges::Level::Root
+            || self.privilege_request() != Some(request)
+            || self.owner() != approval.owner()
+            || self.artifact_digest() != approval.artifact()
+            || request
+                .required
+                .iter()
+                .any(|op| !approval.operations().contains(op))
+            || approval
+                .operations()
+                .iter()
+                .any(|op| !request.required.contains(op) && !request.optional.contains(op))
+        {
+            return Err("native approval does not match the signed package".into());
+        }
+        Ok((&self.artifact, self.worker_reuse()))
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    fn worker_reuse(&self) -> vibeshine_sdk::lifecycle::ResourceReuse {
+        use vibeshine_sdk::lifecycle::ResourceReuse;
+        let key = format!("worker:{}", self.owner());
+        match self.reuse {
+            manifest::WorkerReuse::Independent => ResourceReuse::Shared(key),
+            manifest::WorkerReuse::AfterProcessExit => ResourceReuse::AfterRelease(key),
+        }
+    }
     #[cfg(any(target_os = "linux", windows))]
     pub(crate) fn track_updates(mut self, mode: UpdateMode) -> Self {
         self.updates = mode;
@@ -506,6 +544,46 @@ mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey, pkcs8::EncodePublicKey};
     use vibeshine_sdk::drivers::Requirement;
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn native_image_checks_signed_request_owner_digest_and_operations() -> Result<(), Error> {
+        use vibeshine_sdk::privileges::{NativeApproval, Operation};
+        let key = SigningKey::from_bytes(&[17; 32]);
+        let pem = key.verifying_key().to_public_key_pem(Default::default())?;
+        let manifest = br#"{"version":2,"drivers":[],"reuse":"after_process_exit","privileges":{"level":"root",
+            "required":[{"interface":"example.service","major":1,"operation":"read"}]}}"#;
+        let package = package_worker(b"verified bytes".to_vec(), manifest)?;
+        let signature = key.sign(&signing_message("example", &package)?).to_bytes();
+        let module = VerifiedModule::verify("example", &pem, package, &signature)?;
+        let request = module.privilege_request().unwrap();
+        let check = |owner: &str, digest: &str, operations: Vec<Operation>| {
+            let approval = NativeApproval::new(owner.into(), digest.into(), 1, operations).unwrap();
+            module.approved_native_image(request, &approval)
+        };
+        let owner = module.owner();
+        let digest = module.artifact_digest();
+        let required = &request.required;
+        let (image, reuse) = check(owner, digest, required.clone())?;
+        assert_eq!(image, b"verified bytes");
+        assert_eq!(
+            reuse,
+            vibeshine_sdk::lifecycle::ResourceReuse::AfterRelease(format!("worker:{owner}"))
+        );
+        assert!(check(owner, digest, vec![]).is_err());
+        let mut extra = required.clone();
+        extra.push(Operation::private_storage()[0].clone());
+        assert!(check(owner, digest, extra).is_err());
+        assert!(check(&format!("{owner}.other"), digest, required.clone()).is_err());
+        assert!(check(owner, &"9".repeat(64), required.clone()).is_err());
+        let approval = NativeApproval::new(owner.into(), digest.into(), 1, required.clone())?;
+        let mut changed = request.clone();
+        changed
+            .optional
+            .push(Operation::private_storage()[0].clone());
+        assert!(module.approved_native_image(&changed, &approval).is_err());
+        Ok(())
+    }
     #[test]
     fn signature_binds_bytes_id_and_approved_publisher() {
         let a = SigningKey::from_bytes(&[21; 32]);

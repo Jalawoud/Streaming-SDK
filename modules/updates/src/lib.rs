@@ -19,6 +19,10 @@ use std::{
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub type Validator = fn(&[u8]) -> Result<()>;
+/// Optional application check, borrowed only for the current operation.
+/// Runs after signature, digest, and built-in format validation and before
+/// installing, selecting, or returning bytes. Failure rejects the candidate.
+pub type Validation<'a> = Option<&'a dyn Fn(&Module<'_>, &[u8]) -> Result<()>>;
 
 pub struct Module<'a> {
     pub id: &'a str,
@@ -28,6 +32,31 @@ pub struct Module<'a> {
     pub target: &'a str,
     pub limit: usize,
     pub validate: Validator,
+}
+
+fn coordinate(value: &str) -> bool {
+    value.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
+}
+
+impl Module<'_> {
+    /// Validate dynamically supplied application metadata before accepting it
+    /// into an inventory. This grants no permissions and performs no I/O.
+    pub fn check_descriptor(&self) -> Result<()> {
+        if !coordinate(self.id)
+            || !coordinate(self.target)
+            || self.contract.trim().is_empty()
+            || self.contract.chars().any(char::is_control)
+            || self.limit == 0
+            || self.limit > isize::MAX as usize
+        {
+            return Err("invalid application module descriptor".into());
+        }
+        Version::parse(self.bundled)?;
+        Ok(())
+    }
 }
 /// The result of an operator-pinned module command. `Selected` takes effect
 /// on the next launch, leaving the running session alone.
@@ -106,7 +135,8 @@ impl std::fmt::Display for Replay {
 }
 impl std::error::Error for Replay {}
 
-struct Store {
+struct Store<'a> {
+    validation: Validation<'a>,
     root: PathBuf,
     source: Source,
 }
@@ -146,7 +176,7 @@ fn sources(path: &Path) -> Result<BTreeMap<String, Source>> {
     }
     Ok(serde_json::from_slice(&read(File::open(path)?, 65536)?)?)
 }
-impl Store {
+impl<'a> Store<'a> {
     fn open(m: &Module) -> Result<Option<Self>> {
         if let Some((pins, path)) = channels::registered() {
             let release = pins.release(&updater::channel(path)?)?;
@@ -159,18 +189,7 @@ impl Store {
         Self::for_pin(m, &path, sources.remove(m.id))
     }
     fn for_pin(m: &Module, path: &Path, source: Option<Source>) -> Result<Option<Self>> {
-        if !path.is_absolute()
-            || !m.target.starts_with(|c: char| c.is_ascii_alphanumeric())
-            || !m
-                .target
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
-            || !m.id.starts_with(|c: char| c.is_ascii_alphanumeric())
-            || !m
-                .id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
-        {
+        if !path.is_absolute() || !coordinate(m.target) || !coordinate(m.id) {
             return Err("expected absolute module configuration and safe module ID".into());
         }
         if m.id == "client.decode"
@@ -200,7 +219,11 @@ impl Store {
         if m.contract.starts_with("distribution/2/") {
             root.push(hex::encode(Sha256::digest(m.contract.as_bytes())));
         }
-        Ok(Some(Self { root, source }))
+        Ok(Some(Self {
+            root,
+            source,
+            validation: None,
+        }))
     }
     fn fetch(&self, name: &str, limit: usize) -> Result<Vec<u8>> {
         let base = &self.source.repository;
@@ -306,6 +329,9 @@ impl Store {
             return Err("module digest mismatch".into());
         }
         (m.validate)(&bytes)?;
+        if let Some(check) = self.validation {
+            check(m, &bytes)?;
+        }
         if download
             && !File::open(&path)
                 .ok()
@@ -413,9 +439,15 @@ impl Store {
 }
 /// Recheck the signature, target and bytes before each new selection.
 pub fn selected(m: &Module) -> Result<Option<Installed>> {
-    let Some(store) = Store::open(m)? else {
+    selected_with(m, None)
+}
+
+/// Like [selected], with an additional scoped application validator.
+pub fn selected_with(m: &Module, validation: Validation<'_>) -> Result<Option<Installed>> {
+    let Some(mut store) = Store::open(m)? else {
         return Ok(None);
     };
+    store.validation = validation;
     store
         .state()?
         .current
@@ -430,7 +462,14 @@ pub fn describe(m: &Module) {
 /// Perform status, check, update or rollback without writing to stdout.
 /// Use only a descriptor supplied by the application or its trusted package.
 pub fn execute(m: &Module, action: &str) -> Result<Outcome> {
-    let store = Store::open(m)?.ok_or("no pinned source for this module in STREAMING_MODULES")?;
+    execute_with(m, action, None)
+}
+
+/// Like [execute], with an additional scoped application validator.
+pub fn execute_with(m: &Module, action: &str, validation: Validation<'_>) -> Result<Outcome> {
+    let mut store =
+        Store::open(m)?.ok_or("no pinned source for this module in STREAMING_MODULES")?;
+    store.validation = validation;
     store.action(m, action)
 }
 

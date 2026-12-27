@@ -14,6 +14,7 @@ use std::{
 use streaming_client::{
     Application, ApplicationPaths, Catalog, Client, Discovery, HostStatus, Server,
 };
+mod clock;
 mod linked;
 mod options;
 use options::{Options, Video};
@@ -22,7 +23,11 @@ use options::{Options, Video};
 #[serde(deny_unknown_fields)]
 struct Config {
     #[serde(default)]
+    android: bool,
+    #[serde(default)]
     linked: linked::Linked,
+    #[serde(default)]
+    providers: Vec<Provider>,
     name: String,
     id: String,
     version: Option<String>,
@@ -33,7 +38,50 @@ struct Config {
     bundled_plugins: Option<PathBuf>,
 }
 
-static IDENTITY: OnceLock<Config> = OnceLock::new();
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Provider {
+    Media(Value),
+    Pacing(Value),
+}
+
+// The runtime keeps the successful manager, including native callbacks, in a
+// process-wide OnceLock. Give native code owners exactly that same lifetime.
+static PINS: OnceLock<Vec<Resource>> = OnceLock::new();
+static IDENTITY: OnceLock<Identity> = OnceLock::new();
+#[derive(PartialEq)]
+struct Identity {
+    name: String,
+    id: String,
+    version: Option<String>,
+    windows_launcher: Option<String>,
+    usbip_env: Option<String>,
+    haptics_probe_env: Option<String>,
+}
+struct Setup {
+    peer: Option<Peer>,
+    player: Option<Box<dyn Endpoint>>,
+}
+impl Endpoint for Setup {
+    fn share(&self, name: &str) -> Result<Shared> {
+        self.player
+            .as_ref()
+            .ok_or_else(|| Error::invalid("call initialize first"))?
+            .share(name)
+    }
+    fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
+        if let Some(player) = &mut self.player {
+            return player.call(method, input);
+        }
+        if method != "initialize" {
+            return Err(Error::invalid("call initialize first"));
+        }
+        self.player = Some(initialize(parse(input)?, self.peer.clone())?);
+        self.peer = None;
+        json(())
+    }
+}
+
 static STOP: Mutex<Weak<AtomicBool>> = Mutex::new(Weak::new());
 struct Cancellation;
 impl Endpoint for Cancellation {
@@ -52,15 +100,66 @@ impl Endpoint for Cancellation {
 }
 
 pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
-    if parse::<Value>(config)? == object!({"cancellation":true}) {
+    let selector: Value = parse(config)?;
+    if selector == object!({"clock":true}) {
+        return Ok(Box::new(clock::Clock));
+    }
+    if selector == object!({"cancellation":true}) {
         return Ok(Box::new(Cancellation));
     }
+    if selector == object!({"deferred":true}) {
+        return Ok(Box::new(Setup { peer, player: None }));
+    }
     let config: Config = parse(config)?;
-    let lifetime = config.linked.prepare(peer.as_ref())?;
+    if !config.providers.is_empty() {
+        return Err(Error::invalid(
+            "native providers require deferred initialization",
+        ));
+    }
+    initialize(config, peer)
+}
+
+fn initialize(config: Config, peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
+    let Config {
+        android,
+        linked,
+        providers,
+        name,
+        id,
+        version,
+        windows_launcher,
+        usbip_env,
+        haptics_probe_env,
+        private_data,
+        bundled_plugins,
+    } = config;
+    let lifetime = linked.prepare(peer.as_ref())?;
+    if android {
+        if !cfg!(target_os = "android") {
+            return Err(Error::unsupported());
+        }
+        if private_data.is_some() || !providers.is_empty() || lifetime.is_some() {
+            return Err(Error::invalid(
+                "SDLActivity supplies private storage and accepts only bundled providers",
+            ));
+        }
+    }
     // Application and its native process-wide registries require static strings.
-    IDENTITY
-        .set(config)
-        .map_err(|_| Error::failed("the process client was already initialized or attempted"))?;
+    let identity = Identity {
+        name,
+        id,
+        version,
+        windows_launcher,
+        usbip_env,
+        haptics_probe_env,
+    };
+    if let Err(retry) = IDENTITY.set(identity)
+        && IDENTITY.get() != Some(&retry)
+    {
+        return Err(Error::failed(
+            "another application identity owns this process",
+        ));
+    }
     let c = IDENTITY.get().unwrap();
     let mut app = Application::new(&c.name, &c.id);
     if let Some(v) = &c.version {
@@ -75,15 +174,37 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
     if let Some(v) = &c.haptics_probe_env {
         app = app.haptics_probe_from_env(v)
     }
-    let client = app
-        .initialize_with_plugins(
+    let mut pins = Vec::new();
+    let client = if android {
+        #[cfg(target_os = "android")]
+        {
+            app.initialize_android(bundled_plugins)
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            return Err(Error::unsupported());
+        }
+    } else {
+        app.initialize_with_plugins(
             ApplicationPaths {
-                private_data: c.private_data.clone(),
-                bundled_plugins: c.bundled_plugins.clone(),
+                private_data,
+                bundled_plugins,
             },
-            |manager| c.linked.register(manager, lifetime.as_ref()),
+            |manager| {
+                for provider in providers {
+                    let (method, req) = match provider {
+                        Provider::Media(v) => ("register.media", v),
+                        Provider::Pacing(v) => ("register.pacing", v),
+                    };
+                    crate::registration::register(manager, &mut pins, method, &json(req)?)?;
+                }
+                linked.register(manager, lifetime.as_ref())
+            },
         )
-        .map_err(Error::failed)?;
+    }
+    .map_err(Error::failed)?;
+    // Only a successful process singleton installation reaches here.
+    PINS.get_or_init(|| pins);
     let stop = Arc::new(AtomicBool::new(false));
     *STOP.lock().map_err(|_| Error::failed("stop unavailable"))? = Arc::downgrade(&stop);
     Ok(Box::new(Player {
@@ -151,12 +272,26 @@ fn server(s: &Server) -> Value {
 }
 
 impl Endpoint for Player {
+    fn share(&self, name: &str) -> Result<Shared> {
+        if name != "viewer" {
+            return Err(Error::unsupported());
+        }
+        let client = self
+            .client
+            .as_ref()
+            .ok_or_else(|| Error::invalid("client already consumed"))?;
+        let pins = PINS
+            .get()
+            .ok_or_else(|| Error::failed("runtime registrations unavailable"))?;
+        Ok(Shared::new((client.plugins().clone(), pins.clone())))
+    }
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         let c = self
             .client
             .as_mut()
             .ok_or_else(|| Error::invalid("client already consumed"))?;
         match method {
+            "frame_clock" | "capture_clock" => return clock::Clock.call(method, input),
             "version" => return json(streaming_client::RUNTIME_VERSION),
             "worker" => return json(c.worker().map(|code| code == ExitCode::SUCCESS)),
             "main" => return json(self.client.take().unwrap().main() == ExitCode::SUCCESS),
@@ -167,6 +302,25 @@ impl Endpoint for Player {
             }
             "reset_stop" => self.stop.store(false, Ordering::Release),
             "stopped" => return json(self.stop.load(Ordering::Acquire)),
+            "mode" => {
+                let mode = streaming_client::Mode::parse(&parse::<String>(input)?)
+                    .map_err(Error::invalid)?;
+                return json(
+                    object!({"width":mode.width,"height":mode.height,"fps":mode.fps,"pixels":mode.pixels()}),
+                );
+            }
+            "presentation" => return options::presentation(input),
+            "browse" => {
+                let candidates = c
+                    .browse(std::time::Duration::from_millis(parse(input)?))
+                    .map_err(Error::failed)?;
+                return json(
+                    candidates
+                        .into_iter()
+                        .map(|h| object!({"address":h.address,"name":h.name}))
+                        .collect::<Vec<_>>(),
+                );
+            }
             "discover" => {
                 return json(match c.discover().map_err(Error::failed)? {
                     Discovery::Service(s) => object!({"service":s}),
@@ -360,19 +514,58 @@ fn plugins(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn android_initialization_requires_android() {
+        let config = br#"{"android":true,"name":"Android test","id":"org.example.android"}"#;
+        assert_eq!(
+            open(config, None).err().unwrap().code,
+            Error::unsupported().code
+        );
+    }
     #[test]
     fn player_uses_real_runtime_and_distinct_cancellation_handle() {
         let root =
             std::env::temp_dir().join(format!("streaming-client-abi-{}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
         let config=json(object!({"name":"ABI viewer","id":"org.example.abi","private_data":root,"bundled_plugins":root})).unwrap();
-        let mut player = open(&config, None).unwrap();
+        let mut player = open(br#"{"deferred":true}"#, None).unwrap();
+        assert!(player.call("version", b"").is_err());
+        assert!(player.share("viewer").is_err());
+        let mut attempt: Value = parse(&config).unwrap();
+        attempt["providers"] = object!([{"media":{"binding":{},"entry":"missing"}}]);
+        assert!(
+            player
+                .call("initialize", &json(attempt).unwrap())
+                .unwrap_err()
+                .message
+                .contains("missing resource")
+        );
+        player.call("initialize", &config).unwrap();
+        assert!(player.call("initialize", &config).is_err());
         assert!(open(&config, None).is_err());
+        assert!(player.share("other").is_err());
+        with_shared(&[player.share("viewer").unwrap()], || {
+            let manager = shared::<(streaming_client::PluginManager, Vec<Resource>)>().unwrap();
+            assert_eq!(manager.0.id(), "org.example.abi");
+            assert_eq!(
+                manager.0.paths().private_data.as_ref(),
+                Some(&root.canonicalize().unwrap())
+            );
+        });
         let identity: Value = parse(&player.call("plugins.identity", b"").unwrap()).unwrap();
         assert_eq!(identity["id"], "org.example.abi");
         let state: Value = parse(&player.call("plugins.state", b"").unwrap()).unwrap();
         assert!(state.is_object());
         assert!(player.call("discover", b"").is_ok());
+        assert_eq!(player.call("browse", b"0").unwrap(), b"[]");
+        assert!(player.call("mode", br#""256x10x60""#).is_err());
+        let mode: Value = parse(&player.call("mode", br#""1920x1080x120""#).unwrap()).unwrap();
+        assert_eq!(mode["pixels"], 1920 * 1080);
+        assert!(player.call("presentation",br#"{"presentation":"windowed,1,1","vrr":true,"latency":"--fixed-composition-control"}"#).is_err());
+        let policy:Value=parse(&player.call("presentation",br#"{"presentation":"windowed,1,1","vrr":true,"latency":"--ultra-low-latency"}"#).unwrap()).unwrap();
+        assert_eq!(policy["effective_window"], "borderless");
+        assert_eq!(policy["latency"], 1);
         assert_eq!(
             player.call("version", b"").unwrap(),
             json(streaming_client::RUNTIME_VERSION).unwrap()

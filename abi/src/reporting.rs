@@ -8,7 +8,10 @@ use std::sync::mpsc;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Config {}
+struct Config {
+    #[serde(default)]
+    include_location: bool,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,7 +48,16 @@ fn describe(reason: ReasonCode) -> Description {
 }
 
 #[derive(Serialize)]
+struct Site {
+    file: &'static str,
+    line: u32,
+    column: u32,
+}
+
+#[derive(Serialize)]
 struct Notice {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    location: Option<Site>,
     #[serde(flatten)]
     description: Description,
     error: Option<String>,
@@ -57,12 +69,17 @@ struct Sink {
 }
 
 impl Sink {
-    fn new(peer: Peer) -> Self {
+    fn new(peer: Peer, config: Config) -> Self {
         // SDK reporting is synchronous but its sink returns (). Carry delivery
         // status back to this endpoint without granting any policy authority.
         let (tx, delivered) = mpsc::sync_channel(1);
-        let reporter = Reporter::new(move |observation, _| {
+        let reporter = Reporter::new(move |observation, location| {
             let payload = Notice {
+                location: config.include_location.then(|| Site {
+                    file: location.file(),
+                    line: location.line(),
+                    column: location.column(),
+                }),
                 description: describe(observation.reason),
                 error: observation.error,
             };
@@ -95,12 +112,15 @@ impl Sink {
 struct Reporting(Option<Sink>);
 
 pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
-    parse::<Config>(config)?;
-    Ok(Box::new(Reporting(peer.map(Sink::new))))
+    let config: Config = parse(config)?;
+    Ok(Box::new(Reporting(peer.map(|p| Sink::new(p, config)))))
 }
 
 impl Endpoint for Reporting {
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
+        if matches!(method, "reason.all" | "driver.linux_vibeshine_drm") && !input.is_empty() {
+            return Err(Error::invalid("expected empty input"));
+        }
         match method {
             "reason.all" => json(
                 ReasonCode::ALL
@@ -209,6 +229,52 @@ mod tests {
         assert_eq!(received["classification"], "informational");
         assert!(received["error"].is_null());
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn location_comes_from_the_sdk_report_call_only() {
+        let (tx, rx) = mpsc::channel();
+        let peer = Peer::new(move |_, bytes| {
+            tx.send(parse::<Value>(bytes)?).unwrap();
+            Ok(vec![])
+        });
+        let mut reporter = open(br#"{"include_location":true}"#, Some(peer)).unwrap();
+        assert!(
+            reporter
+                .call(
+                    "report",
+                    br#"{"reason":"HDR_UNAVAILABLE","location":{"line":10}}"#
+                )
+                .is_err()
+        );
+        assert!(rx.try_recv().is_err());
+        reporter
+            .call("report", br#"{"reason":"HDR_UNAVAILABLE"}"#)
+            .unwrap();
+        let event = rx.try_recv().unwrap();
+        let site = &event["location"];
+        assert_eq!(site["file"], file!());
+        assert!(site["line"].as_u64().unwrap() > 0);
+        assert!(site["column"].as_u64().unwrap() > 0);
+    }
+
+    #[test]
+    fn invalid_parameters_do_not_poison_lookup() {
+        assert!(open(br#"{"origin":"plugin"}"#, None).is_err());
+        let mut endpoint = open(b"{}", None).unwrap();
+        for method in ["reason.all", "driver.linux_vibeshine_drm"] {
+            assert_eq!(endpoint.call(method, b"extra").unwrap_err().code, 1);
+            assert!(endpoint.call(method, b"").is_ok());
+        }
+        let invalid = br#"{"id":"../file","requirement":"required"}"#;
+        assert_eq!(endpoint.call("driver.valid_id", invalid).unwrap(), b"false");
+        assert_eq!(
+            endpoint
+                .call("driver.new", br#"{"id":"x","requirement":"unknown"}"#)
+                .unwrap_err()
+                .code,
+            1
+        );
     }
 
     #[test]

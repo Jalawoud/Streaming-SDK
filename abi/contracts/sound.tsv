@@ -1,0 +1,8 @@
+@open	json	empty	Attach the trusted host callback with {}. Opening the handle starts no capture.
+checked.open	empty	bytes	Open the peer's audio.open source as a checked stream. Return an audio status frame.
+desktop.open	json	bytes	Start host-approved output capture for duration_ms 5 or 10 and optional plan. Return an audio status frame.
+desktop.inspect	empty	json	Windows only. Return whether the approved default desktop endpoint belongs to a remote session.
+next_packet	bytes	bytes	Wait up to a little-endian u64 nanosecond timeout. Return the observed audio status, decision and optional sequenced Opus packet.
+processing.open	json	empty	Create a standalone stereo effect for left_percent and right_percent from 0 to 100.
+processing.apply	bytes	bytes	Apply the active plan to interleaved little-endian signed 16-bit stereo PCM. Return the complete block.
+cleanup	empty	mixed	Retire the active stream or effect. Return empty or a JSON reason and optional audit_id.

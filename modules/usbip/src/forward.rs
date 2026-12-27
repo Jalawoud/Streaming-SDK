@@ -29,6 +29,29 @@ fn local(port: u16) -> io::Result<TcpStream> {
     Ok(stream)
 }
 
+/// A connection to a local USB/IP daemon or receiver. The application must
+/// restrict these streams to trusted local peers and set bounded I/O timeouts.
+pub trait LocalStream: Read + Write {
+    /// Verify the actual peer before any descriptors or transfers are exchanged.
+    fn is_loopback(&self) -> io::Result<bool>;
+    /// Poll once, returning WouldBlock for no data and zero only for EOF.
+    /// Ordinary writes must remain blocking, with a timeout.
+    fn try_read(&mut self, buf: &mut [u8]) -> io::Result<usize>;
+}
+
+impl LocalStream for TcpStream {
+    fn is_loopback(&self) -> io::Result<bool> {
+        Ok(self.peer_addr()?.ip().is_loopback())
+    }
+
+    fn try_read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.set_nonblocking(true)?;
+        let result = self.read(buf);
+        self.set_nonblocking(false)?;
+        result
+    }
+}
+
 /// Client side. Select exactly one already shared device on the local daemon.
 /// Check before claiming it and again on import in case of a hotplug. No
 /// bind/unbind, driver installation or administrator operations are performed.
@@ -40,11 +63,32 @@ pub fn export(
     product: u16,
     live: impl Fn() -> bool,
 ) -> io::Result<()> {
+    export_with_streams(wire, |_| local(port), bus_id, vendor, product, live)
+}
+
+/// Like [`export`], with application-owned local streams. Open a fresh
+/// connection to the same local daemon for each request, first for listing,
+/// then for import, only if the selected device passes the identity checks.
+pub fn export_with_streams<S: LocalStream>(
+    wire: &mut (impl Read + Write),
+    mut open: impl FnMut(Request) -> io::Result<S>,
+    bus_id: &str,
+    vendor: u16,
+    product: u16,
+    live: impl Fn() -> bool,
+) -> io::Result<()> {
     super::field::<32>(bus_id)?;
+    let mut connect = |request| {
+        let stream = open(request)?;
+        if !stream.is_loopback()? {
+            return Err(io::Error::from(ErrorKind::PermissionDenied));
+        }
+        Ok(stream)
+    };
     if !live() {
         return Err(ErrorKind::PermissionDenied.into());
     }
-    let mut selected = list(local(port)?)?
+    let mut selected = list(connect(Request::List)?)?
         .into_iter()
         .filter(|d| d.bus_id == bus_id);
     let device = selected.next().ok_or(ErrorKind::NotFound)?;
@@ -56,7 +100,7 @@ pub fn export(
         mut stream,
         device: mut imported,
         ..
-    } = Client::import(local(port)?, bus_id)?;
+    } = Client::import(connect(Request::Import)?, bus_id)?;
     verify(&imported, vendor, product)?;
     if !live() {
         return Err(ErrorKind::PermissionDenied.into());
@@ -97,10 +141,10 @@ impl<W: Read + Write> Import<W> {
     /// a successful import or any transport error. Device listing stays private.
     pub fn serve(
         &mut self,
-        receiver: &mut TcpStream,
+        receiver: &mut impl LocalStream,
         live: impl Fn() -> bool,
     ) -> io::Result<Request> {
-        if !receiver.peer_addr()?.ip().is_loopback() || !live() {
+        if !receiver.is_loopback()? || !live() {
             return Err(ErrorKind::PermissionDenied.into());
         }
         let request = handshake(receiver, &self.device, false)?;
@@ -116,7 +160,7 @@ impl<W: Read + Write> Import<W> {
 // frame polls the other direction. One owner drives the TLS stream throughout.
 fn relay(
     wire: &mut (impl Read + Write),
-    local: &mut TcpStream,
+    local: &mut impl LocalStream,
     host: bool,
     live: impl Fn() -> bool,
 ) -> io::Result<()> {
@@ -131,15 +175,13 @@ fn relay(
         if sending {
             // Nonblocking reads only. Writes retain the caller's timeout and
             // apply backpressure instead of growing an unbounded URB queue.
-            local.set_nonblocking(true)?;
-            let result = local.read(&mut buf[4..]);
-            local.set_nonblocking(false)?;
-            let n = match result {
+            let n = match local.try_read(&mut buf[4..]) {
                 Ok(0) => {
                     wire.write_all(&CLOSE.to_be_bytes())?;
                     return wire.flush();
                 }
-                Ok(n) => n,
+                Ok(n) if n <= CHUNK => n,
+                Ok(_) => return Err(InvalidData.into()),
                 Err(e) if e.kind() == ErrorKind::WouldBlock => 0,
                 Err(e) if e.kind() == ErrorKind::Interrupted => continue,
                 Err(e) => return Err(e),
@@ -161,8 +203,9 @@ fn relay(
             idle = n == 0;
             let data = &mut buf[..n as usize];
             wire.read_exact(data)?;
-            if live() {
+            if live() && !data.is_empty() {
                 local.write_all(data)?;
+                local.flush()?;
             }
         }
         sending = !sending;

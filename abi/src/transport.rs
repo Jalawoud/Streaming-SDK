@@ -12,6 +12,7 @@ use stream_compat::{
     video::{self, Frame, Packet, Receiver},
 };
 
+mod frame;
 #[cfg(test)]
 mod tests;
 
@@ -39,11 +40,14 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
         _ => return Err(Error::invalid("unknown stream framing")),
     };
     let size = c.packet_size.unwrap_or(1392);
-    let peer = if c.peer_repair {
+    let repair = if c.peer_repair {
         if c.repair == Some(false) {
             return Err(Error::invalid("conflicting repair options"));
         }
-        Some(peer.ok_or_else(|| Error::invalid("missing repair callback"))?)
+        Some(
+            peer.clone()
+                .ok_or_else(|| Error::invalid("missing repair callback"))?,
+        )
     } else {
         None
     };
@@ -55,7 +59,12 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
         Video::new(framing, size, c.timing)
     }
     .ok_or_else(|| Error::invalid("unsupported receiver configuration"))?;
-    Ok(Box::new(Transport(receiver, peer)))
+    Ok(Box::new(Transport {
+        timeline: frame::Timeline::default(),
+        receiver,
+        repair,
+        peer,
+    }))
 }
 
 #[derive(Default, Deserialize)]
@@ -243,16 +252,21 @@ fn custom_repair(shards: &mut [Vec<u8>], marks: &[u8], data: usize) -> bool {
     true
 }
 
-struct Transport(Video, Option<Peer>);
+struct Transport {
+    timeline: frame::Timeline,
+    receiver: Video,
+    repair: Option<Peer>,
+    peer: Option<Peer>,
+}
 impl Transport {
     fn nv(&mut self) -> Result<&mut Receiver> {
-        match &mut self.0 {
+        match &mut self.receiver {
             Video::Nv(rx) => Ok(rx),
             _ => Err(Error::unsupported()),
         }
     }
 
-    fn push(&mut self, input: &[u8], expire: bool) -> Result<Vec<u8>> {
+    fn push(&mut self, input: &[u8], expire: bool, borrowed: bool) -> Result<Vec<u8>> {
         let (now, rest) = prefix(input)?;
         let (deadline, datagram) = if expire {
             if !rest.is_empty() {
@@ -264,31 +278,52 @@ impl Transport {
             let t = u64::from_le_bytes(*deadline);
             ((t != u64::MAX).then_some(t), p)
         };
+        let _guard = Restore(ACTIVE.replace(self.repair.clone()));
+        let now = u64::from_le_bytes(*now);
+        if borrowed {
+            let peer = self
+                .peer
+                .as_ref()
+                .ok_or_else(|| Error::invalid("missing video peer"))?;
+            // The SDK callbacks return unit, so latch the first failed delivery.
+            // Never invoke another callback after failure in this push.
+            let status = RefCell::new(Ok(()));
+            let event = |method: &str, meta: serde_json::Value, data: Option<&[u8]>| {
+                if status.borrow().is_ok() {
+                    *status.borrow_mut() = frame::deliver(peer, method, meta, data);
+                }
+            };
+            self.receiver.push(
+                datagram,
+                now,
+                deadline,
+                |id, rtp| event("transport.start", object!({"start":id,"rtp":rtp}), None),
+                |f| {
+                    event(
+                        "transport.frame",
+                        self.timeline.emitted(&f, 0),
+                        Some(&f.data),
+                    )
+                },
+            );
+            status.into_inner()?;
+            return Ok(Vec::new());
+        }
         let events = RefCell::new(Vec::new());
         let mut bytes = Vec::new();
-        let _guard = Restore(ACTIVE.replace(self.1.clone()));
-        self.0.push(
+        self.receiver.push(
             datagram,
-            u64::from_le_bytes(*now),
+            now,
             deadline,
             |id, rtp| events.borrow_mut().push(object!({"start":id,"rtp":rtp})),
             |f| {
-                let packets: Vec<_> = f.packets.iter().map(|p| [p.size, p.flags]).collect();
-                events.borrow_mut().push(object!({
-                    "sequence":f.sequence,"rtp":f.rtp,"receive_us":f.receive_us,
-                    "reassembled_us":f.reassembled_us,"capture_host_us":f.capture_host_us,
-                    "processing":f.processing,"independent":f.independent,"critical":f.critical,
-                    "packets":packets,"offset":bytes.len(),"length":f.data.len()
-                }));
+                events
+                    .borrow_mut()
+                    .push(self.timeline.emitted(&f, bytes.len()));
                 bytes.extend(f.data);
             },
         );
-        let metadata = json(events.into_inner())?;
-        let mut out = Vec::with_capacity(4 + metadata.len() + bytes.len());
-        out.extend((metadata.len() as u32).to_le_bytes());
-        out.extend(metadata);
-        out.extend(bytes);
-        Ok(out)
+        frame::pack(events.into_inner(), bytes)
     }
 }
 impl Endpoint for Transport {
@@ -299,7 +334,11 @@ impl Endpoint for Transport {
                 json(offer::attribute(&sdp, &key).map_err(Error::invalid)?)
             }
             "offer.scm" | "offer.select" | "offer.announce" => negotiate(method, input),
-            "video.push" | "video.expire" => self.push(input, method == "video.expire"),
+            "video.push" | "video.expire" => self.push(input, method == "video.expire", false),
+            "video.push_borrowed" | "video.expire_borrowed" => {
+                self.push(input, method == "video.expire_borrowed", true)
+            }
+            "video.copy" => frame::copy(input),
             "video.first" => json(self.nv()?.first()),
             "video.stats" => {
                 let s = &self.nv()?.stats;

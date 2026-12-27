@@ -140,20 +140,23 @@ impl Bindings {
 
     /// Attach resources to the application's own scope. Report state changes
     /// with the returned callback. Consecutive duplicate phases are ignored.
-    pub fn application(&self, context: &ProviderContext) -> impl FnMut(ApplicationPhase) + '_ {
+    /// The notifier retains the original listeners and launch metadata even
+    /// if its bindings are dropped while the application remains paused.
+    pub fn application(&self, context: &ProviderContext) -> impl FnMut(ApplicationPhase) + 'static {
         self.install(
             context,
             |factory, info, context, _: &mut ()| factory.application(info, context),
             |()| {},
         );
+        let subscription = self.bound.as_ref().map(|b| (b.listeners.clone(), b.info));
         let mut last = None;
         move |phase| {
-            if let Some(bound) = &self.bound
+            if let Some((listeners, stream)) = &subscription
                 && last != Some(phase)
             {
                 last = Some(phase);
-                bound.listeners.send(SessionEvent {
-                    stream: bound.info,
+                listeners.send(SessionEvent {
+                    stream: *stream,
                     phase: Phase::Application(phase),
                 });
             }

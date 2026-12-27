@@ -492,6 +492,7 @@ dependencies = [
  "streaming-updates",
  "tsuki-sdk",
  "vibeshine-network-reporting",
+ "vibeshine-portable",
  "vibeshine-portable-session",
  "vibeshine-sdk",
  "vibeshine-sdk-sandbox",

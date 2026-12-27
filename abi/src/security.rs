@@ -10,8 +10,17 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 mod chain;
+mod guards;
 #[cfg(any(target_os = "linux", windows))]
 mod worker;
+
+/// Return the same wire name used to check a trusted callback grant.
+pub(crate) fn callback_name(point: security_sdk::callbacks::Callback) -> Result<&'static str> {
+    guards::POINTS
+        .iter()
+        .find_map(|&(name, candidate)| (point == candidate).then_some(name))
+        .ok_or_else(Error::unsupported)
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,14 +76,15 @@ struct Audit {
     dropped: u64,
 }
 
-struct Security {
+pub(crate) struct Security {
     policy: Policy,
     audit: Arc<Mutex<Audit>>,
-    live: Option<Mediator>,
+    pub(crate) live: Option<Mediator>,
     chain: chain::Stack,
+    guards: guards::Guards,
     peer: Option<Peer>,
     #[cfg(any(target_os = "linux", windows))]
-    worker: worker::Manager,
+    pub(crate) worker: worker::Manager,
 }
 
 fn decision(d: Decision) -> &'static str {
@@ -97,6 +107,9 @@ fn access(name: &str) -> Result<Access> {
 }
 
 pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
+    Ok(Box::new(configured(config, peer)?))
+}
+pub(crate) fn configured(config: &[u8], peer: Option<Peer>) -> Result<Security> {
     let config: Config = parse(config)?;
     let mut policy = Policy::default();
     for rule in config.rules {
@@ -127,15 +140,16 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
             "major": e.major,"decision":decision(e.decision),"delegated":e.delegated,
         }));
     });
-    Ok(Box::new(Security {
+    Ok(Security {
         policy,
         audit,
         live: None,
         chain: chain::Stack::default(),
+        guards: guards::Guards::default(),
         peer,
         #[cfg(any(target_os = "linux", windows))]
         worker: worker::Manager::new(config.sandbox)?,
-    }))
+    })
 }
 
 impl Drop for Security {
@@ -148,6 +162,9 @@ impl Drop for Security {
 impl Endpoint for Security {
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         match method {
+            "settings.access" | "client.permits_action" | "session.narrow" => {
+                return guards::stateless(method, input);
+            }
             "available" => {
                 return json(
                     self.policy
@@ -205,6 +222,17 @@ impl Endpoint for Security {
             "check" | "dispatch" if !self.chain.idle() => {
                 Err(Error::invalid("use chain.check inside a nested call"))
             }
+            m if m.starts_with("callbacks.")
+                || matches!(
+                    m,
+                    "permits_service" | "permits_edit" | "lease" | "lease.active"
+                ) =>
+            {
+                if !self.chain.idle() {
+                    return Err(Error::invalid("use chain.check inside a nested call"));
+                }
+                self.guards.call(method, input, live, self.peer.as_ref())
+            }
             "status" => {
                 let b = live.binding();
                 let c = live.counts();
@@ -249,6 +277,7 @@ impl Endpoint for Security {
                 .map_err(Error::failed)?
             }
             "revoke" => {
+                self.guards.revoke();
                 live.revoke();
                 json(true)
             }

@@ -1,0 +1,35 @@
+@open	json	empty	Create a trusted registry with optional graph, monitor, listeners, application_hooks, input_hooks and media_hooks. With bindings, select one provider.
+@share.registry	empty	empty	Share the registry, listener mailboxes, diagnostics, factories and monitor for independent sessions.
+@share.bindings	empty	empty	Share current immutable bindings to open one provider per handle without another plan or watch.
+is_empty	empty	json	Boolean indicating whether session hooks and monitoring are inactive.
+begin	json	json	Freeze stream metadata with remaining_ms and optional secondary flag. Return session_id, plan and prefer_encoder.
+info	empty	json	Frozen StreamInfo for the current generation, or null for inert bindings.
+plan	empty	json	Merged validated StreamPlan, or null for inert bindings.
+activate	empty	json	Record the successful PLAY reply. Return null.
+connected	empty	json	Report transport connection and disarm any successfully resumed watch. Return null.
+pause	empty	json	Retain the watch and release the generation's local provider stacks. Return null.
+finish	empty	json	End or abort the current attempt without releasing an earlier paused generation. Return null.
+release	empty	json	Release both current and retained watches. Return null.
+application	json	json	Install hooks on first use. Notify application phases, filtering consecutive duplicates across batches and resumes. Return null.
+input	json	json	Transform one InputEvent through negotiated settings and input callbacks.
+feedback	json	json	Transform a GamepadFeedback array through callbacks and negotiated limits.
+monitor	empty	json	Read the primary session snapshot or null when disabled on Linux and Windows.
+audio	bytes	bytes	Transform a little-endian u64 sequence plus Opus payload. Empty means idle.
+encoder	mixed	mixed	Submit an encoder frame through the negotiated hooks to the host callback. Return length-prefixed access units.
+capture	bytes	json	Pass acquisition parameters to the host callback inside the capture stack. Return whether a frame was delivered.
+observers.packages	json	json	Read a trusted Linux observer configuration path and list package IDs, drivers and update availability.
+observers.load	json	json	Load the signed Linux observers at an absolute path with registry settings. Return live count.
+observers.load_plain	json	json	Load signed Linux observers at an absolute path without settings. Return live count.
+observers.load_configured	json	json	Select Linux observer path, diagnostic owner and settings flag. Return live count.
+observers.is_empty	empty	json	Test whether the loaded observer set has any surviving observers.
+observers.len	empty	json	Count surviving observers in the loaded set.
+observers.append	json	json	Move loaded Linux observers into the running capture stack for a Source. Return null.
+observers.observe	json	json	Send one Observation to a loaded Linux set. Return live count after callback retirement.
+observers.close	empty	json	Drop the standalone Linux set. Attached observers belong to their generation. Return null.
+stage.register	json	json	Register id, title and optional fields with a disabled-by-default byte processor. Return snapshot.
+stage.save	json	json	Save id, revision and sparse values. Return updated snapshot.
+stage.snapshot	json	json	Read the current snapshot by JSON plugin ID.
+stage.open	empty	json	Freeze enabled processors and return active ID/revision pairs, skipped diagnostics and last outcome.
+stage.status	empty	json	Read active ID/revision pairs, skipped diagnostics and last outcome.
+stage.process	bytes	bytes	Transform an arbitrary byte item through active processors and preserve the operation outcome in stage.status.
+stage.close	empty	json	Drop all active processors and run deferred cleanup. Return null.

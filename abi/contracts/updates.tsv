@@ -1,0 +1,17 @@
+@open	json	empty	Open trusted package_root, modules and optional first-party update grants. Peer required for application callbacks.
+register_client	json	json	Register embedded channels beside the validated client profile using id, optional private_data and channels. False means operator override. Requires viewer-managers.
+register_channels	json	json	Register the embedded channels object and absolute state path once. False means operator override.
+target	empty	json	Read the current build target triple.
+sources_enabled	empty	json	Check whether the operator or application configured a core module source.
+library_format	bytes	json	Validate a native library header for this platform. Return null on success.
+inventory	empty	json	List accepted component and application descriptors with id, contract, target, bundled version and size limit.
+describe	json	json	Print the named module's tab-separated coordinates to stdout and return null.
+configured	json	json	Check whether the supplied module ID has a matching pin.
+selected	json	json	Read verified selection metadata by module ID or null for bundled.
+selected_bytes	json	bytes	Read the verified module payload by ID or empty bytes for bundled.
+member	json	json	Extract a library from a selected application package via the trusted peer. Return installed metadata or null for bundled.
+member_bytes	json	bytes	Extract a library from a selected application package via the trusted peer. Return its bytes or empty bytes for bundled.
+prepare	json	json	Stage a private component by ID under the inventory lock, using a verified selection or digest-checked bundled bytes. Return null.
+execute	json	json	Perform status, check, update or rollback for id and action. Return the signed updater outcome.
+command	json	json	Perform the same id and action as execute, print the outcome to stdout and return null.
+run	json	json	Run the updater for app, action and optional argument. Return channel, schedule and per-module results.

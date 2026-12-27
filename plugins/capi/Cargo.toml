@@ -6,7 +6,7 @@ publish = false
 
 [lib]
 name = "streaming_plugins"
-crate-type = ["cdylib", "staticlib"]
+crate-type = ["cdylib", "staticlib", "rlib"]
 # Same library name as the Rust crate. The C API is documented in plugin_manager.h.
 doc = false
 

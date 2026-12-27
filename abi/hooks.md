@@ -1,7 +1,10 @@
 # Ordered hooks
 
 Open domain `hooks` with a peer. Each handle owns one host SDK `SendHooks`
-stack. The host selects trusted plugins and callback names. A name never
+stack by default. Set `"thread_local":true` when opening to select the
+SDK's thread-affine `Hooks` stack. Appended groups inherit the stack type
+and cannot change it. Both types follow the C ABI's thread and callback
+lifetime rules. The host selects trusted plugins and callback names. A name never
 confers access to another provider. All callbacks run synchronously on the
 calling thread. Keep handlers and guard checks bounded.
 
@@ -56,6 +59,17 @@ frame immediately and skips that handler's leave callback. Only the host
 owns the continuation. Each forward consumes it exactly once.
 Inner handlers receive the request last and observe the reply first.
 
+For synchronous wrapping, an enter callback may instead call
+`streaming_service_v1` with method `hooks.next` and the exact bytes to
+forward. The service returns the observed result. It is available once on
+the calling thread, only during that enter callback. An inner hook gets its
+own continuation. Observers, guards and the provider cannot invoke one.
+Once the service has run, return empty to keep the result or byte 1 plus a
+completion frame to replace it. The host skips the separate leave callback.
+The host rejects a second forward and propagates a bridge failure even if
+the handler tries to replace it. An explained provider failure in an observed
+result can still be recovered with an explained fallback.
+
 An observed result is byte 0 followed by delivered bytes, byte 1 for idle,
 or byte 2 for failed. A completion frame starts with a compact JSON header,
 then one LF byte, then any binary payload. A successful reply delivering
@@ -79,7 +93,10 @@ except that a guard error skips the handler and a read-only observer error
 leaves the operation intact. Check `lost` for these two cases.
 
 The generic stack carries owned byte buffers. Use the provider-specific
-interfaces for typed frames, media descriptors and device handles.
+interfaces for typed frames, media descriptors and device handles. The
+[audio adapter](audio.md) wraps each opened audio stream with `AudioHooks`.
+The [capture adapter](capture.md) wraps the typed capture and video providers
+used by `native.pipeline`.
 
 ## Example
 

@@ -12,6 +12,20 @@ fn private_files() {
     endpoint.close().unwrap();
 }
 
+fn payload(text: &str) -> Vec<u8> {
+    if text == "@empty" {
+        return vec![];
+    }
+    let Some(hex) = text.strip_prefix("@hex:") else {
+        return text.as_bytes().to_vec();
+    };
+    assert!(!hex.is_empty() && hex.len() % 2 == 0);
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect()
+}
+
 #[test]
 fn shared_vectors() {
     let Some(path) = std::env::var_os("STREAMING_VECTORS") else {
@@ -35,12 +49,12 @@ fn shared_vectors() {
         let mut endpoint = Endpoint::open(domain, config.as_bytes())
             .unwrap_or_else(|e| panic!("vector {number} opening {domain} failed ({e})"));
         let output = endpoint
-            .call(method, input.as_bytes())
+            .call(method, &payload(input))
             .unwrap_or_else(|e| panic!("vector {number} calling {domain}.{method} failed ({e})"));
         endpoint.close().unwrap();
         assert_eq!(
             output,
-            expected.as_bytes(),
+            payload(expected),
             "vector {number} {domain}.{method}"
         );
         rows += 1;

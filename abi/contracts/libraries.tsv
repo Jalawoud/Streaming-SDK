@@ -1,0 +1,23 @@
+@open	json	empty	Open first-party catalog helpers with optional protocol_caller, steam root policy and diagnostics peer. Requires host-modules.
+remote.descriptor	empty	json	Read the remote session provider's versioned worker descriptor.
+remote.dispatch	json	json	Dispatch operation and payload on the remote session router with the host-bound caller. Returns a checked completion.
+remote.control	json	json	Resolve by action, numeric id or uuid with optional hidden actions and reconnect. Return the canonical entry and availability or null.
+remote.catalog	json	json	Build a session menu from facts and optional occupied numeric IDs. Return ordered entries and leading count.
+remote.leading_controls	json	json	Count leading controls in a supplied entries array using the supplied session facts.
+remote.legacy_session_uuids	empty	json	Read all previous session UUIDs in SDK migration order.
+remote.reserved_title	json	json	Check a JSON title string for an SDK-reserved session name.
+apollo.descriptor	empty	json	Read the Apollo provider's versioned worker descriptor.
+apollo.dispatch	json	json	Dispatch operation and payload on the Apollo router with the host-bound caller. Returns a checked completion.
+apollo.schema	empty	json	Read the built-in Apollo settings schema.
+apollo.detect	json	json	Classify a path and optional public string fields as ordinary, discovery or exclusive.
+apollo.is_uuid	json	json	Check a JSON string against the Apollo UUID syntax.
+apollo.special	json	json	Test whether a numeric ID is an Apollo synthetic control.
+apollo.tile_png	json	bytes	Read the PNG for a host-resolved built-in numeric ID. Unknown IDs return zero bytes.
+apollo.parse_mode	json	json	Parse a display mode string into dimensions and refresh_millihz or null.
+apollo.rules	json	json	Compute ordered rate rules from launch_millihz, active and limit_framerate.
+apollo.grants	json	json	Evaluate numeric grants and mask. Return any-bit allows, catalog and view predicates.
+steam.default_roots	empty	json	Read current-user Steam roots only when the host selected the default Steam policy.
+steam.scan	empty	json	Scan the selected roots. Return games, complete and the first SDK warning if present.
+steam.discover	empty	json	Read the retained Steam provider's checked snapshot completion with coverage and installed entries.
+steam.artwork	json	json	Pass id and max_bytes for an optional verified local cover with provenance and a checked decision.
+steam.launch_command	json	json	Project a canonical decimal app ID string to host launcher text or null. Executes nothing.

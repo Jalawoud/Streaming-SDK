@@ -178,6 +178,9 @@ fn trace_action_preserves_binary_result_and_records_timing() {
         config,
         Some(Peer::new(|m, _| {
             assert_eq!(m, "diagnostics.action");
+            assert_eq!(service("trace.outcome", b"")?, br#""completed""#);
+            assert!(service("trace.mark", br#""invalid label""#).is_err());
+            service("trace.mark", br#""frame.ready""#)?;
             Ok(vec![1, 255, 0])
         })),
     )
@@ -199,6 +202,11 @@ fn trace_action_preserves_binary_result_and_records_timing() {
         .find(|v| v["operation"] == "abi.trace.probe")
         .unwrap();
     assert_eq!(queue["budget_ns"], 9000);
+    assert!(
+        events
+            .iter()
+            .any(|v| v["kind"] == "stage" && v["name"] == "frame.ready" && v["id"] == queue["id"])
+    );
     let terminal = events
         .iter()
         .find(|v| v["id"] == queue["id"] && v["kind"] == "finished")
@@ -206,4 +214,195 @@ fn trace_action_preserves_binary_result_and_records_timing() {
     assert_eq!(terminal["outcome"], "completed");
     drop(endpoint);
     open(config, None).unwrap();
+}
+
+#[test]
+fn declarations_match_typed_operation_builders() {
+    use host::interfaces::{
+        Method,
+        extensions::{Hook, Topic},
+    };
+    let mut endpoint = open(b"{}", None).unwrap();
+    let e = &mut *endpoint;
+    let method = Method::<(), ()>::new("test.service", 2, 1, "start");
+    let op = Operation::method(method);
+    assert_eq!(
+        call(e, "privileges.method", json!(["user", op])).unwrap(),
+        json!(op)
+    );
+    let topic = Topic::<()>::new("sample");
+    for (name, want) in [
+        ("hook", Operation::hook(&Hook::<(), ()>::new("sample"))),
+        ("publish", Operation::publish(&topic)),
+        ("read", Operation::read(&topic)),
+    ] {
+        let method = format!("privileges.{name}");
+        assert_eq!(call(e, &method, json!("sample")).unwrap(), json!(want));
+        assert!(call(e, &method, json!("../invalid")).is_err());
+    }
+    assert_eq!(
+        call(e, "privileges.parse_network", json!("network.udp.stream")).unwrap(),
+        json!(["udp", "stream"])
+    );
+    assert_eq!(
+        call(e, "privileges.parse_file", json!("file.write.clip")).unwrap(),
+        json!(["write", "clip"])
+    );
+    assert_eq!(
+        call(e, "privileges.parse_file", json!("file.read../x")).unwrap(),
+        Value::Null
+    );
+    assert_eq!(
+        call(
+            e,
+            "privileges.is_private_storage",
+            json!(Operation::private_storage()[0])
+        )
+        .unwrap(),
+        true
+    );
+    let grants = EffectiveGrants::new(host::privileges::Level::User, 9, vec![op.clone()]).unwrap();
+    let snapshot = call(e, "privileges.snapshot", json!(grants)).unwrap();
+    assert_eq!(
+        snapshot,
+        json!({"level":grants.level(),"operations":grants.operations(),"revision":grants.revision()})
+    );
+    let native = NativeApproval::new(
+        format!("publisher:{}:camera", "e".repeat(64)),
+        "a".repeat(64),
+        11,
+        vec![op.clone()],
+    )
+    .unwrap();
+    let snapshot = call(e, "privileges.native", json!(native)).unwrap();
+    assert_eq!(
+        snapshot,
+        json!({"owner":native.owner(),"artifact":native.artifact(),"level":"root","revision":native.revision(),"operations":native.operations()})
+    );
+    assert_eq!(
+        call(e, "privileges.native_allows", json!([snapshot, op])).unwrap(),
+        true
+    );
+}
+
+#[test]
+fn scoped_resources_and_shutdown_order() {
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let capture = order.clone();
+    let mut endpoint = open(
+        b"{}",
+        Some(Peer::new(move |m, data| {
+            if m == "diagnostics.cleanup" {
+                capture.lock().unwrap().push(parse::<String>(data)?);
+            }
+            json(())
+        })),
+    )
+    .unwrap();
+    let mut other = open(b"{}", None).unwrap();
+    let e = &mut *endpoint;
+    let reuse = json!({"after_release":"test.diagnostics.fence"});
+    call(e, "lifecycle.claim", json!(["first", reuse])).unwrap();
+    assert!(call(&mut *other, "lifecycle.reserve", reuse.clone()).is_err());
+    call(e, "lifecycle.confirm_release", json!("first")).unwrap();
+    assert!(call(e, "lifecycle.confirm_release", json!("first")).is_err());
+    call(&mut *other, "lifecycle.reserve", reuse).unwrap();
+    let owner = Arc::new(());
+    assert!(call(e, "lifecycle.pin_owner", json!("backend")).is_err());
+    with_test_resource(
+        "backend",
+        "provider.owner",
+        NonZeroUsize::MIN,
+        0,
+        owner.clone(),
+        || {
+            call(e, "lifecycle.pin_owner", json!("backend")).unwrap();
+        },
+    );
+    assert_eq!(Arc::strong_count(&owner), 2);
+    call(e, "lifecycle.drop_owner", json!("backend")).unwrap();
+    assert_eq!(Arc::strong_count(&owner), 1);
+    call(e, "lifecycle.defer", json!("last")).unwrap();
+    call(e, "lifecycle.finish_with", json!("first")).unwrap();
+    assert_eq!(*order.lock().unwrap(), ["first", "last"]);
+    assert!(call(e, "lifecycle.finish_with", json!("again")).is_err());
+}
+
+#[test]
+fn worker_forwarding_cleanup_and_legacy_diagnostics() {
+    let (tx, rx) = mpsc::channel();
+    let peer = Peer::new(move |method, data| {
+        assert_eq!(method, "diagnostics.record");
+        tx.send(parse::<Value>(data)?).unwrap();
+        json(())
+    });
+    let mut endpoint = open(b"{}", Some(peer.clone())).unwrap();
+    let e = &mut *endpoint;
+    let read = || rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    e.call(
+        "log.forward",
+        b"junk\n{\"level\":\"Debug\",\"message\":\"worker started\"}\n",
+    )
+    .unwrap();
+    assert_eq!(read()["message"], "worker started");
+    for level in ["Trace", "Debug", "Info", "Warn", "Error", "Fatal"] {
+        call(e, "log.message", json!([level, "hello"])).unwrap();
+        assert_eq!(read()["level"], level);
+    }
+    let warning = json!(["Not available", "Busy", "Skipped"]);
+    call(e, "log.warning", warning.clone()).unwrap();
+    assert_eq!(read()["outcome"], "Skipped");
+    call(
+        e,
+        "lifecycle.warn",
+        json!({"reason":"cleanup timed out","audit_id":92}),
+    )
+    .unwrap();
+    assert_eq!(read()["audit_id"], 92);
+    call(e, "lifecycle.warn_within", json!(["busy", 1_000_000])).unwrap();
+    assert_eq!(read()["reason"], "busy");
+    let mut legacy = open(br#"{"sink":"failures"}"#, Some(peer)).unwrap();
+    call(&mut *legacy, "log.warning", warning).unwrap();
+    let event = read();
+    assert!(event["reason"].as_str().unwrap().contains("Busy"));
+    assert!(event.get("warning").is_none());
+    assert_eq!(
+        call(e, "outcome.fulfill", json!({"frames":42})).unwrap(),
+        json!({"result":{"frames":42},"decision":{"disposition":"Fulfilled"}})
+    );
+}
+
+#[test]
+fn running_helper_observes_cooperative_stop_without_reentering_owner() {
+    let (tx, rx) = mpsc::channel();
+    let mut endpoint = open(
+        b"{}",
+        Some(Peer::new(move |method, _| {
+            if method == "diagnostics.work.poll" {
+                tx.send(service("lifecycle.cancelled", b"")?).unwrap();
+                let deadline = std::time::Instant::now() + Duration::from_secs(3);
+                while std::time::Instant::now() < deadline {
+                    if service("lifecycle.cancelled", b"")? == b"true" {
+                        tx.send(b"true".to_vec()).unwrap();
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }
+            json(())
+        })),
+    )
+    .unwrap();
+    call(
+        &mut *endpoint,
+        "lifecycle.helper",
+        json!({"name":"poll","capacity":1}),
+    )
+    .unwrap();
+    endpoint.call("lifecycle.send.poll", b"").unwrap();
+    assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), b"false");
+    endpoint.call("lifecycle.cancel", b"").unwrap();
+    assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), b"true");
+    endpoint.call("lifecycle.finish", b"").unwrap();
+    assert!(service("lifecycle.cancelled", b"").is_err());
 }

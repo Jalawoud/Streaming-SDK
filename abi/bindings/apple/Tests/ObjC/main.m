@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 static BOOL released;
+void testCapabilities(void);
 
 @interface TestPeer : NSObject <STStreamingPeer>
 @end
@@ -28,6 +29,23 @@ static NSData *json(NSString *value) {
     return [value dataUsingEncoding:NSUTF8StringEncoding];
 }
 
+static NSData *payload(NSString *field) {
+    if ([field isEqualToString:@"@empty"]) return [NSData data];
+    if (![field hasPrefix:@"@hex:"]) return json(field);
+    NSUInteger length = field.length - 5;
+    assert(length && length % 2 == 0);
+    NSMutableData *data = [NSMutableData dataWithLength:length / 2];
+    unsigned char *dest = [data mutableBytes];
+    const char *hex = [field UTF8String] + 5;
+    for (NSUInteger i = 0; i < length; i += 2) {
+        unsigned value;
+        int count = sscanf(hex + i, "%2x", &value);
+        assert(count == 1);
+        dest[i/2] = (unsigned char)value;
+    }
+    return data;
+}
+
 static void testSharedVectors(void) {
     NSString *path = [[[NSProcessInfo processInfo] environment] objectForKey:@"STREAMING_VECTORS"];
     if (!path) return;
@@ -46,9 +64,9 @@ static void testSharedVectors(void) {
             initWithDomain:[fields objectAtIndex:0] config:json([fields objectAtIndex:1]) peer:nil error:&error];
         assert(endpoint);
         NSData *result = [endpoint callMethod:[fields objectAtIndex:2]
-                                       input:json([fields objectAtIndex:3]) error:&error];
+                                       input:payload([fields objectAtIndex:3]) error:&error];
         assert([endpoint closeWithError:&error]);
-        assert([result isEqual:json([fields objectAtIndex:4])]);
+        assert([result isEqual:payload([fields objectAtIndex:4])]);
 #if !__has_feature(objc_arc)
         [endpoint release];
 #endif
@@ -69,7 +87,7 @@ int main(int argc, char **argv) {
         STStreamingEndpoint *bridge;
         @autoreleasepool {
             TestPeer *peer = [[TestPeer alloc] init];
-            bridge = [[STStreamingEndpoint alloc] initWithDomain:@"bridge" config:empty
+            bridge = [[STStreamingEndpoint alloc] initWithDomain:ST_DOMAIN_BRIDGE config:empty
                                                             peer:peer error:&error];
 #if !__has_feature(objc_arc)
             [peer release];
@@ -92,6 +110,7 @@ int main(int argc, char **argv) {
 #endif
         if (argc == 2 && strcmp(argv[1], "--bridge-only") == 0) return 0;
         testSharedVectors();
+        testCapabilities();
         STStreamingEndpoint *state = [[STStreamingEndpoint alloc]
             initWithDomain:@"state" config:json(@"{}") peer:nil error:&error];
         assert(state);

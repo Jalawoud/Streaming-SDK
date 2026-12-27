@@ -4,17 +4,20 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 lib=$(cd "${STREAMING_ABI_LIB_DIR:-target/debug}" && pwd -P)
 export STREAMING_ABI_LIB_DIR=$lib STREAMING_ABI_LIBRARY="$lib/libstreaming_abi.so"
-export STREAMING_VECTORS="$PWD/tests/vectors.tsv" LD_LIBRARY_PATH="$lib:${LD_LIBRARY_PATH:-}"
+export STREAMING_VECTORS="${STREAMING_VECTORS:-$PWD/tests/vectors.tsv}" LD_LIBRARY_PATH="$lib:${LD_LIBRARY_PATH:-}"
 test -r "$STREAMING_ABI_LIBRARY"
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 if (($# == 0)); then set -- c cpp rust jvm python go csharp apple; fi
 for binding in "$@"; do
     echo "Checking $binding"
+    if [[ -n ${STREAMING_PROFILE_DIR:-} && $binding != jvm && $binding != apple ]]; then
+        source tools/coverage/profile.sh "$binding" suite
+    fi
     case "$binding" in
         c)
-            for test in tests/abi src/audio/conformance src/reporting/conformance; do
-                cc -std=c11 -pedantic -Wall -Wextra -Werror -Iinclude "$test.c" -L"$lib" -lstreaming_abi -o "$scratch/test"
+            for test in tests/abi tests/resources tests/retirement tests/present tests/application src/{audio,reporting,hooks,portable,sound}/conformance src/{desktop,encoder}/lease_test; do
+                cc -std=c11 -pthread -pedantic -Wall -Wextra -Werror -Iinclude "$test.c" -L"$lib" -lstreaming_abi -o "$scratch/test"
                 "$scratch/test"
             done
             ;;
@@ -26,7 +29,15 @@ for binding in "$@"; do
             fi
             cmake -S "bindings/$binding" -B "$scratch/$binding" -DSTREAMING_ABI_LIBRARY="$STREAMING_ABI_LIBRARY" -DBUILD_TESTING=ON "${flags[@]}"
             cmake --build "$scratch/$binding"
-            ctest --test-dir "$scratch/$binding" --output-on-failure --no-tests=error
+            tests=(ctest --test-dir "$scratch/$binding" --output-on-failure --no-tests=error)
+            if [[ -n ${STREAMING_PROFILE_DIR:-} && $binding == jvm ]]; then
+                for language in java kotlin; do
+                    source tools/coverage/profile.sh "$language" suite
+                    "${tests[@]}" -R "^${language}_"
+                done
+            else
+                "${tests[@]}"
+            fi
             ;;
         rust) cargo test --locked --manifest-path bindings/rust/Cargo.toml ;;
         python) (cd bindings/python && python3 -B -m unittest -v test_streaming_sdk) ;;
@@ -36,3 +47,16 @@ for binding in "$@"; do
         *) echo "Unknown binding $binding" >&2; exit 2 ;;
     esac
 done
+
+# All consumers use the very same standalone plugin and SDK binary.
+tests/portable/check.sh "$@"
+tests/peers/check.sh "$@"
+tests/hdr/run.sh "$@"
+# Cross-language calls in a single process, including on foreign threads.
+groups=" $* "
+if [[ $groups == *" cpp "* && $groups == *" rust "* && $groups == *" python "* ]]; then
+    if [[ -n ${STREAMING_PROFILE_DIR:-} ]]; then
+        source tools/coverage/profile.sh mixed logs
+    fi
+    tests/logs/check.sh
+fi

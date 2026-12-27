@@ -1,0 +1,5 @@
+@open	json	empty	Attach a required audio source peer and optional ordered hooks array of names.
+open	empty	bytes	Open a single source stream and return the status frame from audio.open.
+next_packet	bytes	bytes	Pass an unsigned little-endian 64-bit wait in nanoseconds. Return a status frame with optional decision, sequence and Opus packet.
+set_enabled	json	empty	Set a named hook gate with name and enabled. Gates persist across reopen.
+cleanup	empty	mixed	Retire the open stream. Return empty on success or a JSON reason and optional audit_id.

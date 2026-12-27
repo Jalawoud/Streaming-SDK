@@ -1,0 +1,42 @@
+@open	json	empty	Select local, builtin, private, settings, reader, connection, stdio, worker, macOS keychain, protected or broker channel and bind callbacks. Builtins can consume a shared database or manager. Protected mode requires a scoped service.
+get	json	json	Read key as bytes or null when absent.
+put	json	json	Store key and value bytes. Return null.
+delete	json	json	Remove key and return null.
+list	json	json	List keys matching a literal prefix.
+validate_key	json	json	Validate key with optional prefix boolean. Empty prefix is permitted.
+validate_batch	json	json	Check keys, lengths and counts of checks and changes without accessing a store.
+apply	json	json	Check expected values and commit ordered changes atomically. Conflicts fail the call.
+json.get	json	json	Decode a key and return present and value, preserving stored null.
+json.put	json	json	Encode the value as JSON and store under key.
+json.update	json	json	Transform key through json.transform with optional conflict retries. Return the committed value.
+secret.get	json	json	Read key through the protected channel. Return bytes or null when absent.
+secret.exchange	json	json	Compare and exchange protected key with explicit expected and value bytes or null.
+files.read	json	json	Read area and relative name. Return bytes or null.
+files.write	json	json	Save data bytes under relative name in temporary, data or cache area.
+files.list	json	json	List relative names in the selected area.
+files.remove	json	json	Remove the relative name from the selected area.
+alias.read	json	json	Request bytes for a separately granted host file alias by name.
+alias.write	json	json	Submit data bytes to a separately granted host file alias by name.
+config.bind	json	json	Bind key and subscribe to changes on this config record.
+config.snapshot	empty	json	Return revision, value and a check for the bound record.
+config.changed	empty	json	Consume a coalesced local change notification and return a boolean.
+config.update	json	json	Commit value with optional revision and extra checks. Return revision and value.
+config.edit	json	json	Edit the current value through config.transform with optional revision and checks.
+settings.from_fields	json	json	Create a validated console schema from title and fields.
+settings.default	json	json	Return the declared default of one validated field.
+settings.accepts	json	json	Check whether field accepts value and return a boolean.
+settings.validate	json	json	Validate an SDK settings schema including layout bindings.
+settings.validate_edits	json	json	Validate sparse values against schema.
+settings.effective	json	json	Fill missing values with defaults from schema and validate.
+settings.register	json	json	Publish schema with optional peer_edits policy for this identity.
+settings.snapshot	empty	json	Fetch the latest settings revision and values.
+settings.get	json	json	Extract key from the supplied snapshot. A missing field is invalid.
+settings.decode	json	json	Decode a snapshot into its values object.
+settings.peer_grant	json	json	Build the grant descriptor for a versioned interface major and settings key without granting access.
+settings.peer_field	json	json	Parse a reserved operation string and return its field or null.
+settings.peer_default	json	json	Check whether a peer edits policy string is the SDK default.
+settings.peer	json	json	Request a versioned settings field revision or one checked edit via the broker.
+worker.supports_reported_invocation	empty	json	Query the host invocation reporting flag on a stdio endpoint.
+worker.run	bytes	json	Run the one-shot worker callback with scoped provider services and return the checked completion.
+broker.dispatch	bytes	mixed	Dispatch one framed worker request. Private mode returns a reply frame. Governed mode returns reply bytes and completion in JSON.
+broker.check_completion	json	json	Validate an SDK completion against its decision and return the boolean result.

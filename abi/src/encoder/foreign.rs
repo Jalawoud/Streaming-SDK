@@ -22,13 +22,12 @@ fn request<T: DeserializeOwned>(peer: &Peer, method: &str, input: &[u8]) -> Enco
 }
 
 fn reported<T: DeserializeOwned>(
-    peer: &Peer,
     method: &str,
-    input: &[u8],
+    reply: EncoderResult<Vec<u8>>,
     decision: &mut Decision,
     logger: &Logger,
 ) -> EncoderResult<T> {
-    let reply: Completion<EncoderResult<T>> = invoke(peer, method, input)
+    let reply: Completion<EncoderResult<T>> = reply
         .and_then(|bytes| parse(&bytes).map_err(|_| bad_reply()))
         .inspect_err(|error| {
             *decision = Decision::explained(
@@ -128,9 +127,13 @@ impl EncoderSession for Session {
         frame: EncoderFrame,
         decision: &mut Decision,
     ) -> EncoderResult<SubmitResult> {
-        let bytes = media::encode_frame(&frame).map_err(|_| bad_reply())?;
-        let accepted: bool =
-            reported(&self.peer, "encoder.submit", &bytes, decision, &self.logger)?;
+        let reply = media::invoke_frame(&self.peer, "encoder.submit", &frame).map_err(|_| {
+            EncoderError::new(
+                EncoderErrorKind::Interrupted,
+                "Encoder submission callback failed",
+            )
+        });
+        let accepted: bool = reported("encoder.submit", reply, decision, &self.logger)?;
         Ok(if accepted {
             SubmitResult::Accepted
         } else {
@@ -147,6 +150,12 @@ impl EncoderSession for Session {
             DrainResult::Complete => Err(bad_reply()),
         }
     }
+    fn control(&mut self, control: EncoderControl) -> EncoderResult<ControlResult> {
+        let logger = self.logger.clone();
+        let mut decision = Decision::default();
+        let result = self.control_reported(control, &logger, &mut decision);
+        check_control_reply(result, &mut decision, &logger)
+    }
     fn control_reported(
         &mut self,
         control: EncoderControl,
@@ -154,9 +163,12 @@ impl EncoderSession for Session {
         decision: &mut Decision,
     ) -> EncoderResult<ControlResult> {
         reported(
-            &self.peer,
             "encoder.control",
-            &json(control).map_err(|_| bad_reply())?,
+            invoke(
+                &self.peer,
+                "encoder.control",
+                &json(control).map_err(|_| bad_reply())?,
+            ),
             decision,
             logger,
         )

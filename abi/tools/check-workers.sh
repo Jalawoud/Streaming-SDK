@@ -15,3 +15,4 @@ for mode in worker native; do
     test "$(wc -c < "$scratch/$mode.rgba")" = 49152
 done
 cmp "$scratch/native.rgba" "$scratch/worker.rgba"
+python3 src/registry/managed.py "$STREAMING_ABI_LIBRARY" --loopback

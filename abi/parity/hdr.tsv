@@ -1,0 +1,11 @@
+modules/host/encode-truehdr	vibeshine_encode_truehdr::linux::GpuProcessor::enqueue_with_release	callback	hdr.enqueue_with_release	Submits a frame with a host completion signal on the effect stream and pins the owner until confirmed completion.
+modules/host/encode-truehdr	vibeshine_encode_truehdr::linux::GpuProcessor::is_idle	direct	hdr.is_idle	Confirms the original context, waits on the effect stream and clears the pending frame only when idle.
+modules/host/encode-truehdr	vibeshine_encode_truehdr::linux::GpuProcessor::open_in_current_context	lifecycle	hdr.open_in_current_context	Opens private images on the host-approved CUDA context and retains its registration through retirement.
+modules/host/encode-truehdr	vibeshine_encode_truehdr::linux::GpuProcessor::open_with_packed_buffers	lifecycle	hdr.open_with_packed_buffers	Validates typed non-overlapping RGBA8 and RGB10A2 allocations and preserves SDK staging diagnostics.
+modules/host/encode-truehdr	vibeshine_encode_truehdr::linux::GpuProcessor::process	callback	hdr.process	Produces input on the effect stream and lends the settled output image to the host for synchronous consumption.
+modules/host/encode-truehdr	vibeshine_encode_truehdr::linux::GpuProcessor::process_with_output	callback	hdr.process_with_output	Lends both images and the effect stream for host work before the SDK synchronizes.
+modules/host/encode-truehdr	vibeshine_encode_truehdr::linux::GpuProcessor::retire	lifecycle	hdr.retire	Consumes the effect on the owning context and keeps GPU pins if retirement fails.
+modules/host/encode-truehdr	vibeshine_encode_truehdr::linux::GpuProcessor::uses_packed_buffers	direct	hdr.uses_packed_buffers	Reads the active processor's actual shared image mode after possible fallback.
+modules/host/encode-truehdr	vibeshine_encode_truehdr::linux::OpenFailure::reason	data	hdr.open_in_current_context	Returns the SDK reason alongside the retired flag on both private and packed setup failures.
+modules/host/encode-truehdr	vibeshine_encode_truehdr::linux::runtime_root	direct	hdr.runtime_root	Returns the host-selected runtime directory used by both Linux open paths.
+modules/host/encode-truehdr	vibeshine_encode_truehdr::use_auto_hdr	direct	hdr.use_auto_hdr	Returns the SDK selection for the adapter and explicit Auto HDR request.

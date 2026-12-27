@@ -112,16 +112,7 @@ fn encode(epoch: Instant, event: Event) -> Value {
             json!({"kind":"worker_stage","instance":instance,"plugin":&*plugin,"name":name,"at_ns":time(at)})
         }
         Event::Finished { id, at, outcome } => {
-            let outcome = match outcome {
-                Outcome::Completed => "completed",
-                Outcome::Failed => "failed",
-                Outcome::Idle => "idle",
-                Outcome::Interrupted => "interrupted",
-                Outcome::TimedOut => "timed_out",
-                Outcome::Discarded => "discarded",
-                Outcome::Replaced => "replaced",
-                Outcome::Busy => "busy",
-            };
+            let outcome = outcome_name(outcome);
             json!({"kind":"finished","id":id,"outcome":outcome,"at_ns":time(at)})
         }
         Event::Warning { action, notice, at } => {
@@ -129,5 +120,18 @@ fn encode(epoch: Instant, event: Event) -> Value {
             "message":notice.message,"operation":notice.operation,"reason":notice.reason,"outcome":notice.outcome,
             "audit_id":notice.audit_id,"at_ns":time(at)})
         }
+    }
+}
+
+pub(super) fn outcome_name(outcome: Outcome) -> &'static str {
+    match outcome {
+        Outcome::Completed => "completed",
+        Outcome::Failed => "failed",
+        Outcome::Idle => "idle",
+        Outcome::Interrupted => "interrupted",
+        Outcome::TimedOut => "timed_out",
+        Outcome::Discarded => "discarded",
+        Outcome::Replaced => "replaced",
+        Outcome::Busy => "busy",
     }
 }

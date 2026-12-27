@@ -1,0 +1,8 @@
+modules/host/audio	vibeshine_audio::CheckedAudioStream::new	adapter	sound.checked.open	Capture wraps the callback source with CheckedAudioStream and retains its cleanup hook and host logger.
+modules/host/audio	vibeshine_audio::CheckedAudioStream::next_packet	direct	sound.next_packet	The SDK diagnoses invalid dispositions while preserving observed idle, failure and packet results even if the host drops diagnostics.
+modules/host/audio	vibeshine_audio::linux::LinuxDesktopAudio::next_packet	adapter	sound.next_packet	The checked stream calls the Linux AudioStream implementation, which delegates to the native timed packet receiver.
+modules/host/audio	vibeshine_audio::linux::LinuxDesktopAudio::start	direct	sound.desktop.open	An approved Linux default monitor without an effect uses start. A named environment override requires separate sink approval.
+modules/host/audio	vibeshine_audio::linux::LinuxDesktopAudio::start_with_sink	direct	sound.desktop.open	The trusted peer selects a named playback sink for the unprocessed Linux monitor. SDK sink validation precedes capture.
+modules/host/audio	vibeshine_audio::linux::LinuxDesktopAudioProvider::open_with_processing	direct	sound.desktop.open	An approved Linux plan is attached to the output provider before Opus encoding. The opening reply carries the provider decision.
+modules/host/audio	vibeshine_audio::processing::AudioProcessing::apply	direct	sound.processing.apply	The active effect processes each signed stereo sample pair and restores original levels permanently upon withdrawal.
+modules/host/audio	vibeshine_audio::processing::AudioProcessing::new	callback	sound.processing.open	Bind the validated per-channel AudioPlan to the host's sound.plan_active callback and diagnostic sink.

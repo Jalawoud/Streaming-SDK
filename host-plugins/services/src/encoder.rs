@@ -222,19 +222,21 @@ impl EncoderSelection {
     }
 }
 
+type ColorSupport = dyn Fn(&str, &EncoderConfig) -> bool + Send + Sync;
+
 #[derive(Clone, Default)]
 pub struct EncoderRegistry {
     providers: Vec<Provider>,
     backend_order: Vec<String>,
     bitrate_ceiling: Option<BitrateCeiling>,
-    color_matrix_support: Option<fn(&str, &EncoderConfig) -> bool>,
+    color_matrix_support: Option<Arc<ColorSupport>>,
     pending_input_alternative: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct BitrateCeiling {
     bps: NonZeroU64,
-    startup_provider: &'static str,
+    startup_provider: Arc<str>,
 }
 
 impl EncoderRegistry {
@@ -302,7 +304,16 @@ impl EncoderRegistry {
     /// host color plan. Configured workers never inherit this capability by
     /// returning the same backend name as a built-in.
     pub fn set_color_matrix_support(&mut self, supported: fn(&str, &EncoderConfig) -> bool) {
-        self.color_matrix_support = Some(supported);
+        self.set_color_matrix_predicate(supported);
+    }
+
+    /// Retain a host-specific conversion predicate through fallback and retirement.
+    /// The builtin-only check still precedes every invocation.
+    pub fn set_color_matrix_predicate(
+        &mut self,
+        supported: impl Fn(&str, &EncoderConfig) -> bool + Send + Sync + 'static,
+    ) {
+        self.color_matrix_support = Some(Arc::new(supported));
     }
 
     /// Keep admission evidence incomplete while the caller is assessing a
@@ -318,10 +329,15 @@ impl EncoderRegistry {
     /// provider's startup configuration. Other providers start at the rate
     /// already negotiated by the caller.
     pub fn with_bitrate_ceiling(&self, bps: NonZeroU64, startup_provider: &'static str) -> Self {
+        self.with_provider_ceiling(bps, startup_provider)
+    }
+
+    /// Own a dynamic provider identity without requiring a leaked static name.
+    pub fn with_provider_ceiling(&self, bps: NonZeroU64, startup_provider: &str) -> Self {
         let mut registry = self.clone();
         registry.bitrate_ceiling = Some(BitrateCeiling {
             bps,
-            startup_provider,
+            startup_provider: Arc::from(startup_provider),
         });
         registry
     }
@@ -332,8 +348,8 @@ impl EncoderRegistry {
         config: &'a EncoderConfig,
     ) -> (Cow<'a, EncoderConfig>, bool) {
         let mut effective = Cow::Borrowed(config);
-        if let Some(ceiling) = self.bitrate_ceiling
-            && route.provider.id == ceiling.startup_provider
+        if let Some(ceiling) = &self.bitrate_ceiling
+            && route.provider.id == ceiling.startup_provider.as_ref()
             && config.codec != Codec::PyroWave
             && config.bitrate_bps > ceiling.bps.get()
         {
@@ -345,6 +361,7 @@ impl EncoderRegistry {
             && !(route.provider.builtin
                 && self
                     .color_matrix_support
+                    .as_ref()
                     .is_some_and(|supports| supports(&route.name, config)));
         if bypass {
             ColorMatrix::clear_tuning(&mut effective.to_mut().tuning);
@@ -1552,7 +1569,7 @@ impl SessionState {
         decision: &mut OperationDecision,
     ) -> ProviderResult<ControlResult> {
         let requested = control;
-        let control = match (control, self.registry.bitrate_ceiling) {
+        let control = match (control, &self.registry.bitrate_ceiling) {
             (EncoderControl::SetBitrate(rate), Some(ceiling)) => {
                 EncoderControl::SetBitrate(rate.min(ceiling.bps.get()))
             }

@@ -195,10 +195,14 @@ class Peer(socketserver.StreamRequestHandler):
 
 
 def build_consumer(work):
-    # Keep the dependency boundary observable. No Tsuki, build.rs or SDK workspace.
+    # Build outside every SDK workspace. The runtime provides the C symbols
+    # and the viewer calls them exclusively through the public Rust binding.
     source = work / "viewer"
     source.mkdir()
     shutil.copyfile(ROOT / "runtime/tests/fixtures/consumer.rs", source / "main.rs")
+    # Reuse the exact dependencies cached by the standalone client build.
+    # Cargo updates the root package name only in this disposable copy.
+    shutil.copyfile(ROOT / "examples/client/Cargo.lock", source / "Cargo.lock")
     (source / "Cargo.toml").write_text(f'''[workspace]
 [package]
 name = "example-viewer"
@@ -208,7 +212,10 @@ edition = "2024"
 name = "player"
 path = "main.rs"
 [dependencies]
-streaming-client = {{ path = {json.dumps(str(ROOT / "runtime"))} }}
+serde = {{ version = "1", features = ["derive"] }}
+serde_json = "1"
+streaming-sdk = {{ path = {json.dumps(str(ROOT / "abi/bindings/rust"))}, features = ["embedded"] }}
+streaming-abi = {{ path = {json.dumps(str(ROOT / "abi"))}, default-features = false, features = ["client"] }}
 ''')
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "examples/client/target")).resolve()
     subprocess.run(["cargo", "build", "--offline", "--target-dir", target],
@@ -436,7 +443,7 @@ def test(root, peer, backend, standalone, consumer, *, wayland=False):
         assert peer.done.wait(2) and not peer.errors, peer.errors
         assert out.count("video totals: access units 2, decoded 2, submitted 2") == 2, out
         assert "Embedded viewer completed." in out, out
-        assert audio.read_bytes() and payload.read_bytes()
+        assert audio.read_bytes() == AUDIO * 2 and payload.read_bytes() == OTHER * 2
         assert peer.ops.count("ui-pair-v1") == 1
         assert peer.selections == [
             ("ui-cover-v2", IDENTITY, True),
@@ -504,7 +511,7 @@ def main():
     parser.add_argument("--wayland", action="store_true",
                         help="use a Wayland compositor with wp_presentation and check feedback logging")
     parser.add_argument("--external", action="store_true",
-                        help="also build and run a temporary one-dependency Rust consumer offline")
+                        help="also build and run an independent Rust viewer through the C ABI offline")
     args = parser.parse_args()
     selected = args.backend
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "examples/client/target"))

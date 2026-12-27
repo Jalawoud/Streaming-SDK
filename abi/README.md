@@ -1,97 +1,149 @@
 # Streaming SDK C API
 
-Use [streaming.h](include/streaming.h) to open an SDK component, call operations
-and close the component. Every binding in this directory calls the same C
-symbols. The runtime is written in Rust. The public Rust wrapper can link a
-prebuilt shared library or use the [embedded example](examples/rust-embedded)
-to resolve the C symbols inside a Rust binary.
+Start with [streaming_sdk.h](include/streaming_sdk.h) or a language binding.
+The same Rust runtime implements the versioned C API in both shared and
+embedded builds. The public Rust package, `streaming-sdk`, calls those C
+symbols too. Its optional Serde support converts JSON at the boundary.
 
-## Build and test
+[C](include/streaming_sdk.h) · [C++17](bindings/cpp/README.md) · [Rust](bindings/rust/README.md) ·
+[Python](bindings/python/README.md) · [Go](bindings/go/README.md) · [C#](bindings/csharp/README.md) ·
+[Java and Kotlin](bindings/jvm/README.md) · [Swift and Objective-C](bindings/apple/README.md)
 
-Use the [runtime dependencies](../runtime/README.md) for the full build.
-Run these commands in this directory.
+## Try the same request in C and Rust
+
+Build from this directory with the [native dependencies](../runtime/README.md)
+for the selected features. A base build with `--no-default-features` also
+supports this example.
 
 ```sh
 cargo build --locked --all-features
-cargo test --locked --all-features
-tools/check-bindings.sh c cpp rust python
-tools/check-workers.sh
+export STREAMING_ABI_LIB_DIR="$(cd target/debug && pwd)"
+export LD_LIBRARY_PATH="$STREAMING_ABI_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ```
 
-The default build includes plugin management. Use `--no-default-features`
-for a smaller host build. The `client` feature links the player and
-`vibeshine-encode` enables the FFmpeg backend. The full build also links
-the [stream compatibility library](../runtime/streaming/Cargo.toml).
-Review the licenses of linked components when distributing a build.
+Both examples print the JSON array of domains in the linked build. Save the
+C version as `domains.c` and compile on Linux with
+`cc -std=c11 -Iinclude domains.c -L"$STREAMING_ABI_LIB_DIR" -lstreaming_abi -o domains`.
 
-Run `tools/check-bindings.sh` without arguments for all bindings on Linux.
-It needs the language toolchains, CMake, a JDK and Kotlin compiler, .NET 8,
-Go with cgo, Python and Swift. For Objective-C on Linux supply
-`GNUSTEP_OBJC_INCLUDE` as described in the Apple tests. Set
-`STREAMING_ABI_LIB_DIR` when using a nondefault Cargo target directory.
-Shared tests read [the same requests and expected bytes](tests/vectors.tsv).
-The worker check starts local processes and decodes the same frame through a
-C host and a separate Python worker. For declaration-level review see the
-[API inventory](inventory.md).
+```c
+#include <stdio.h>
+#include "streaming_sdk.h"
 
-## Bindings
+#define TEXT(s) ((streaming_bytes){(const uint8_t *)(s), sizeof(s) - 1})
+static void print_bytes(void *ctx, streaming_bytes data) {
+    if (data.len) fwrite(data.data, 1, data.len, ctx);
+    fputc('\n', ctx);
+}
 
-[C](tests/abi.c) · [C++17](bindings/cpp/README.md) · [Rust](bindings/rust/README.md) ·
-[Java and Kotlin](bindings/jvm/README.md) · [Swift and Objective-C](bindings/apple/README.md) ·
-[C#](bindings/csharp/README.md) · [Python](bindings/python/README.md) · [Go](bindings/go/README.md)
-
-```rust
-use streaming_sdk::{Endpoint, Result};
-
-fn available() -> Result<Vec<String>> {
-    let mut sdk = Endpoint::open("bridge", b"{}")?;
-    sdk.call_json("domains", &())
+int main(void) {
+    streaming_endpoint *bridge = NULL;
+    int status = streaming_open_v1(TEXT(STREAMING_DOMAIN_BRIDGE), TEXT(""),
+                                   NULL, &bridge, print_bytes, stderr);
+    if (status != STREAMING_OK) return status;
+    status = streaming_call_v1(bridge, TEXT(STREAMING_METHOD_BRIDGE_DOMAINS),
+                               TEXT(""), print_bytes, stdout);
+    int closed = streaming_close_v1(bridge);
+    return status == STREAMING_OK ? closed : status;
 }
 ```
 
-Each domain defines its configuration, methods and callback protocol. Call
-`bridge.domains` by opening `bridge` and passing `domains` as the method.
-It returns the domains compiled into the library. It grants no permissions.
-The bridge also supports binary `echo` and `invoke` for testing callbacks.
+Add [bindings/rust](bindings/rust) as a Cargo path dependency named
+`streaming-sdk`. Use the same environment for `cargo run`. For an application
+that ships its own provider, see the [embedded example](examples/rust-embedded).
 
-## Operation reference
+```rust
+use streaming_sdk::{Endpoint, Result, catalog};
 
-| Area | Contracts |
+fn main() -> Result<()> {
+    let mut bridge = Endpoint::open(catalog::DOMAIN_BRIDGE, b"")?;
+    let output = bridge.call(catalog::METHOD_BRIDGE_DOMAINS, b"")?;
+    println!("{}", String::from_utf8_lossy(&output));
+    bridge.close()
+}
+```
+
+A request such as `bridge.catalog` means open `bridge` and call the local
+method `catalog`. Pass a domain name as unquoted UTF-8 to get its exact
+[contract table](catalog.md). The bindings generate domain, method,
+dynamic prefix and service names from those tables. Use the byte API for
+arbitrary data, including embedded zeroes. The contract identifies UTF-8 text,
+JSON, binary and mixed formats. See [discovery and callbacks](bridge.md)
+and [public constants](constants.md).
+
+## Choose a build
+
+| Cargo selection | What it adds to the base host and stream operations |
 | --- | --- |
-| Host startup and permissions | [Admission](admission.md), [application and library](application.md), [security and sandbox](security.md), [updates](updates.md) |
-| Stream pipeline | [Sessions](session.md), [desktop](desktop.md), [input and capture](capture.md), [audio](audio.md), [encoders](encoder.md), [encoder selection](registry.md) |
-| Extensions | [Hooks](hooks.md), [services](interfaces.md), [protocols](protocol.md), [network](network.md), [state and settings](state.md) |
-| Diagnostics | [Outcomes and traces](diagnostics.md), [reporting](reporting.md) |
-| Viewer | [Client runtime](client.md), [timing and presentation](viewer.md), [packet handling and controllers](transport.md) |
-| Plugin management | [Managers](managers.md), [host graph](extensions.md), [broker](broker.md), [packages](packages.md), [repositories](repository.md), [negotiation](negotiation.md), [native providers](native.md), [logs](logs.md) |
+| `--no-default-features` | Base operations, portable plugins, session and worker interfaces, transport and viewer primitives |
+| Default | Host and viewer plugin management |
+| `--no-default-features --features host-managers,host-modules` | Host plugin services, packaged providers, device and encoder backends |
+| `--no-default-features --features client,viewer-managers,viewer-modules` | Playback runtime, viewer manager, player modules, input and USB/IP |
+| `--all-features` | Both sets, compositor support and all optional backends for the target |
+
+The [manifest](Cargo.toml) lists independent feature switches. The linked
+domain list depends on that selection and the target OS. A method may also
+require a specific provider, grant, native device or session phase. Include
+the relevant native runtime libraries and review their licenses when
+distributing a build. Ship the entire `include/` directory with the C library.
+
+## Operation guides
+
+| Area | Guides |
+| --- | --- |
+| Discovery and authority | [Bridge](bridge.md), [admission](admission.md), [security](security.md), [sandbox](sandbox.md), [updates](updates.md) |
+| Applications | [Launch](application.md), [libraries](libraries.md), [console](console.md), [desktop](desktop.md), [display](display.md), [clipboard](clipboard.md) |
+| Streaming | [Session](session.md), [capture](capture.md), [audio](audio.md), [sound providers](sound.md), [encoder](encoder.md), [registry](registry.md), [codecs](codecs.md), [HDR](hdr.md), [scheduling](scheduling.md) |
+| Input and devices | [Keymaps](keymap.md), [devices](devices.md), [output](output.md), [USB/IP](usbip.md) |
+| Extension services | [Hooks](hooks.md), [interfaces](interfaces.md), [protocol](protocol.md), [network](network.md), [state](state.md), [portable plugins](portable.md) |
+| Viewer | [Client](client.md), [players](players.md), [timing and presentation](viewer.md), [transport](transport.md), [native providers](native.md), [negotiation](negotiation.md) |
+| Management | [Managers](managers.md), [extensions](extensions.md), [broker](broker.md), [packages](packages.md), [repository](repository.md) |
+| Observability | [Diagnostics](diagnostics.md), [reporting](reporting.md), [logs](logs.md) |
 
 ## Ownership and authority
 
-An endpoint belongs to its opening thread. Keep application and SDL operations
-on the main thread. A callback may run on another SDK thread. Return one reply
-before leaving the callback. Keep the callback context alive until its final
-release, even if the original endpoint has closed. Close explicitly to observe
-errors. Follow each component's cleanup protocol before closing. A failed
-operation can carry a diagnostic in a successful transport reply. Inspect the
-domain result and forward audit identifiers without changing the decision.
-
-The C interface is for trusted application code. A caller able to load native
-code already runs inside the application. Never route arbitrary guest domain
-names, method names, paths, grant documents or channel descriptors to it.
-Use the existing signed worker, broker and sandbox for isolated plugins.
-Host policy determines the outcome of launch and recovery.
-
-Version 1 uses UTF-8 identifiers and length-delimited bytes. Control payloads
-generally use JSON and media methods can carry raw binary data. Treat all
-spans as borrowed for the duration of the callback. The wrappers copy results.
-Use the [portable ABI](../host/portable/README.md) and [native client headers](../client/include)
-for existing borrowed GPU views and native device interfaces.
+- Operate and close on the opening OS thread. Keep GUI and SDL work on their
+  required threads. Export explicit [shared services](include/streaming_shared.h)
+  to open another endpoint on a different thread.
+- Implement peer callbacks for concurrent calls. Reply once synchronously.
+  Keep each context alive until final release. Finish using each
+  [borrowed view](include/streaming_resources.h) before the callback returns.
+  Only the trusted owner can pin a native object or a provider table. Pass
+  its registered name through the wire protocol.
+- Check both the transport status and the operation's documented outcome.
+  Preserve decisions, explanations and audit identifiers. Follow each
+  endpoint's cleanup protocol and close explicitly to inspect errors.
+- The C interface runs in the application process with its authority.
+  Isolate guests through the existing signed worker, broker and sandbox.
+  Never let a guest choose arbitrary dispatch names, paths, grants or
+  native objects. The host determines launch, enforcement and recovery.
 
 ## Migration status
 
-This is an additive interface. Existing Rust crates and the earlier native
-provider ABIs remain available. The bindings expose generic operations and
-callbacks. The language tests cover selected control calls and lifecycle
-behavior. They do not establish equivalence for every Rust declaration or
-every platform. Consult the individual contracts before porting a provider
-that relies on hardware handles, custom Rust closures or worker-specific grants.
+New application code can use the common binding in each language. The
+[standalone host](../host/examples/standalone), [plugin host](../examples/host-plugins)
+and [client](../examples/client) use the embedded C interface from Rust.
+Existing Rust implementation crates, native provider contracts and the
+[portable plugin ABI](../host/portable/README.md) remain available to existing
+hosts and plugin authors. Application calls are generally dispatched by name.
+A Rust trait, generic method or closure can map to a configuration, scoped
+service or callback, with several declarations sharing one operation.
+
+For declaration mappings, target coverage and reproducible checks, see the
+[API inventory](inventory.md) and [native header inventory](native-inventory.md).
+The [shared cases](tests/vectors.tsv), [peer scenarios](tests/peers/README.md)
+and domain tests exercise real calls. A mapped name alone gives no assurance
+about a particular device or a host's permissions.
+
+## Run conformance checks on Linux
+
+```sh
+cargo test --locked --all-features
+STREAMING_REPAIR_SCENARIO=1 tools/check-bindings.sh
+tools/check-workers.sh
+```
+
+Use the full library built above. The launcher also accepts groups such as
+`tools/check-bindings.sh c cpp rust python`. The full suite needs CMake, Python,
+Rust, Go with cgo, a JDK and Kotlin compiler, .NET 8, Swift and Objective-C.
+See the [Linux workflow](../.github/workflows/abi.yml) for GNUstep and native
+dependencies. Worker tests launch local processes and use loopback connections.

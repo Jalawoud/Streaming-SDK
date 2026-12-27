@@ -1,6 +1,6 @@
 # Streaming SDK
 
-The [shared C API and language bindings](abi/README.md) cover host and client operations, callbacks, workers and plugin management. See the [migration status](abi/README.md#migration-status) for current limits.
+The [C API](abi/README.md) is the common application interface for the host, client, workers and plugin managers. The runtime is written in Rust. C++, Rust, Python, Go, C#, Java, Kotlin, Swift and Objective-C call its versioned C symbols. Start with the [same request in C and Rust](abi/README.md#try-the-same-request-in-c-and-rust) or browse the [operation catalog](abi/catalog.md).
 
 Build a [standalone client](runtime/README.md), a [host](host/README.md) or an extension with this repository. [Tsuki](https://github.com/Nonary/Tsuki) and [Amaterasu](https://github.com/Nonary/Amaterasu) pin a revision as their `sdk` submodule. For a plugin, start with the revision used by its target application.
 
@@ -34,7 +34,7 @@ runs independent implementations at both ends of a TCP stream.
 | macOS | SDL, OpenGL drawing and VideoToolbox | [ScreenCaptureKit, VideoToolbox, system audio and Quartz](modules/host/README.md#macos-desktop-capture), [Keychain](host-plugins/README.md#macos-host-credentials), optional [USB/IP gamepads](modules/usbip/README.md) |
 | Android ARM64 | [SDLActivity example](examples/client/android/README.md), OpenGL ES, MediaCodec | [App-authorized frame handoff](host/android.md) and MediaCodec |
 
-Each role has a small consumer with one direct Rust dependency. The [host example](host/examples/standalone) runs a capture loop with synthetic frames and a hook. The [player](examples/client) runs offline or connects to a paired host. Both work without an application checkout. Hardware acceleration depends on the device and codec. The [client guide](runtime/README.md#presentation-and-providers) lists display and decoder limits. See the [host provider matrix](modules/host/README.md) for features the embedding host must supply, including platform permissions and display capture.
+The standalone Rust examples call the `streaming-sdk` binding and link `streaming-abi` as the embedded C provider. The [host example](host/examples/standalone) runs a capture loop with synthetic frames and a hook. The [player](examples/client) runs offline or connects to a paired host. Both work without an application checkout. Hardware acceleration depends on the device and codec. The [client guide](runtime/README.md#presentation-and-providers) lists display and decoder limits. See the [host provider matrix](modules/host/README.md) for features the embedding host must supply, including platform permissions and display capture.
 
 See [linked launch targets](launch-targets.md) for a paired provider, local actions and optional resource claims.
 
@@ -45,6 +45,7 @@ Choose individual built-ins and publish signed updates for a single module with 
 Run each suite from this repository root.
 
 ```sh
+cargo test --manifest-path abi/Cargo.toml --all-features --locked
 cargo test --manifest-path host/Cargo.toml --workspace --all-features --locked
 cargo test --manifest-path host-plugins/Cargo.toml --workspace --all-features --locked
 python3 scripts/test-host-plugins.py --c --ffmpeg

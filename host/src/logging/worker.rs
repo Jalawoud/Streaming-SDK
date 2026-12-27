@@ -108,14 +108,15 @@ struct StageRecord {
 }
 
 #[cfg(any(target_os = "linux", windows))]
-pub(crate) fn stage(name: &'static str) {
-    static QUEUE: OnceLock<Option<mpsc::SyncSender<&'static str>>> = OnceLock::new();
+pub(crate) fn stage(name: std::borrow::Cow<'static, str>) {
+    static QUEUE: OnceLock<Option<mpsc::SyncSender<std::borrow::Cow<'static, str>>>> =
+        OnceLock::new();
     static DROPPED: AtomicU64 = AtomicU64::new(0);
     let queue = QUEUE.get_or_init(|| {
         if std::env::var_os("VIBESHINE_TRACE_STAGES").as_deref() != Some("1".as_ref()) {
             return None;
         }
-        let (send, receive) = mpsc::sync_channel::<&'static str>(32);
+        let (send, receive) = mpsc::sync_channel::<std::borrow::Cow<'static, str>>(32);
         thread::Builder::new()
             .name("worker-trace".into())
             .spawn(move || {
