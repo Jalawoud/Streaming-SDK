@@ -22,6 +22,8 @@ def check(root, args):
                    "modules/host/display-engine", "examples/host-plugins"):
         shutil.copytree(ROOT / folder, root / folder,
                         ignore=shutil.ignore_patterns("target", "node_modules", "__pycache__", ".git"))
+    for source in ("launch.rs", "plugins.rs", "github.rs"):
+        shutil.copy2(ROOT / source, root / source)
     shutil.copy2(ROOT / "modules/Cargo.toml", root / "modules/Cargo.toml")
     example = root / "examples/host-plugins"
     manifest = example / "Cargo.toml"

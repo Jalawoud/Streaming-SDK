@@ -1,6 +1,5 @@
 // The version 1 binding explicitly wraps core.vrr. Graph-aware clients also
 // require the policy to opt into stacking. The host checks the final deadline.
-#include <string.h>
 #include <stdlib.h>
 #include "pacing_provider.h"
 #include "provider_settings.h"
@@ -19,7 +18,7 @@ static uint64_t cushion_us = 1000;
 EXPORT int32_t m7_support_v1(const char *contract, const M7SupportedV1 *next, uint32_t count) {
   (void)contract;
   const M7SupportedV1 *behind = m7_supported(next, count, 0);
-  if (!behind || strcmp(behind->id, "core.vrr")) return -1;
+  if (count != 1 || !behind || !behind->table) return -1;
   vrr = (const M7PacingV1 *)behind->table;
   policy = (Policy *)behind->context;
   return 0;
