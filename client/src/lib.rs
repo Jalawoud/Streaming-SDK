@@ -1,6 +1,10 @@
 //! In-process hooks for submitting an owned frame to the next presenter.
 #![forbid(unsafe_code)]
 
+pub mod actions;
+#[path = "../../launch.rs"]
+pub mod launch;
+
 /// Acceptance records a handoff. Display feedback belongs to the presenter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Submission {
@@ -68,3 +72,7 @@ mod tests {
 }
 
 pub mod timing_feed;
+
+/// GitHub dependencies and per-operation ownership.
+#[path = "../../plugins.rs"]
+pub mod plugins;

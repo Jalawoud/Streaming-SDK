@@ -33,6 +33,9 @@ unsafe extern "system" {
     fn PlaySoundW(name: *const u16, module: usize, flags: u32) -> i32;
 }
 
+// PlaySoundW can replace another fixture's playback in the same process.
+static LOOPBACK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 struct Playback;
 
 impl Playback {
@@ -67,6 +70,7 @@ impl Drop for Playback {
 #[test]
 #[ignore = "requires libopus-0.dll and VIBESHINE_TEST_WASAPI_WAVE on an isolated render endpoint"]
 fn windows_loopback_decodes_left_and_right_tones_at_both_durations() {
+    let _endpoint = LOOPBACK.lock().unwrap();
     // Use a 48 kHz stereo WAV at least 3 seconds long, with a 440 Hz left
     // tone and an 880 Hz right tone.
     let wav = std::env::var_os("VIBESHINE_TEST_WASAPI_WAVE").expect("stereo test WAV filename");
@@ -92,7 +96,55 @@ fn windows_loopback_decodes_left_and_right_tones_at_both_durations() {
     }
 }
 
+#[test]
+#[ignore = "requires libopus-0.dll and VIBESHINE_TEST_WASAPI_WAVE on an isolated render endpoint"]
+fn windows_loopback_withdraws_plan_during_playback() {
+    let _endpoint = LOOPBACK.lock().unwrap();
+    let wav = std::env::var_os("VIBESHINE_TEST_WASAPI_WAVE").expect("stereo test WAV filename");
+    for duration_ms in [5, 10] {
+        let active = Arc::new(AtomicBool::new(true));
+        let lease = active.clone();
+        let logger = Logger::stderr("wasapi-test");
+        let effect = AudioProcessing::new(
+            vibeshine_sdk::session::processing::AudioPlan::new(25, 100).unwrap(),
+            move || lease.load(Ordering::Acquire),
+            logger.clone(),
+        );
+        let mut decision = Decision::default();
+        let mut stream = WindowsDesktopAudioProvider {
+            duration_ms,
+            sink: None,
+        }
+        .open_with_processing(&logger, &mut decision, false, Some(effect))
+        .unwrap();
+        decision.check_result(true).unwrap();
+        let _playback = Playback::start(&wav);
+        let before = decode_loopback(&mut *stream, duration_ms);
+        active.store(false, Ordering::Release);
+        let restored = decode_loopback(&mut *stream, duration_ms);
+        stream.cleanup().unwrap();
+
+        // Use the last 250 ms of each half-second window, after the source
+        // queue and decoder history have settled.
+        for (channel, hz, expected) in [(0, 440., 0.25), (1, 880., 1.)] {
+            let full = tone_magnitude(&restored[24_000..], channel, hz);
+            let reduced = tone_magnitude(&before[24_000..], channel, hz);
+            assert!(full > 500.);
+            assert!(
+                (reduced / full - expected).abs() < 0.08,
+                "{duration_ms} ms channel {channel}: reduced {reduced}, restored {full}"
+            );
+        }
+    }
+}
+
 fn decode_loopback(stream: &mut dyn AudioStream, duration_ms: u32) -> Vec<i16> {
+    let samples = decode_window(stream, duration_ms, Duration::from_secs(5));
+    assert_eq!(samples.len(), 48_000);
+    samples
+}
+
+fn decode_window(stream: &mut dyn AudioStream, duration_ms: u32, timeout: Duration) -> Vec<i16> {
     let mut decision = Decision::default();
     let mut samples = Vec::with_capacity(48_000);
     let mut previous_sequence = None;
@@ -115,7 +167,7 @@ fn decode_loopback(stream: &mut dyn AudioStream, duration_ms: u32) -> Vec<i16> {
         let mut error = 0;
         let decoder = create(48_000, 2, &mut error);
         assert_eq!(error, 0);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + timeout;
         while samples.len() < 48_000 && Instant::now() < deadline {
             let packet = stream
                 .next_packet(Duration::from_millis(50), &mut decision)
@@ -144,7 +196,6 @@ fn decode_loopback(stream: &mut dyn AudioStream, duration_ms: u32) -> Vec<i16> {
         }
         destroy(decoder);
     }
-    assert_eq!(samples.len(), 48_000);
     samples
 }
 
@@ -152,10 +203,56 @@ fn tone_magnitude(samples: &[i16], channel: usize, frequency: f32) -> f32 {
     let angular_step = std::f32::consts::TAU * frequency / SAMPLE_RATE as f32;
     let mut sine = 0.0;
     let mut cosine = 0.0;
-    for (i, frame) in samples.chunks_exact(CHANNELS).enumerate() {
+    for (i, frame) in samples.as_chunks::<CHANNELS>().0.iter().enumerate() {
         let (phase_sine, phase_cosine) = (i as f32 * angular_step).sin_cos();
         sine += f32::from(frame[channel]) * phase_sine;
         cosine += f32::from(frame[channel]) * phase_cosine;
     }
     sine.hypot(cosine) / (samples.len() / CHANNELS) as f32
+}
+
+// Start a copy on each otherwise quiet desktop with the same future UTC
+// start time. The wave file is local to the test and may differ by seat.
+// Report only levels, never retain a recording. Reopen after every leg.
+#[test]
+#[ignore = "requires two reserved Windows desktops, libopus and a short local notification WAV"]
+fn paired_session_loopback() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let wav = std::env::var_os("VIBESHINE_TEST_WASAPI_WAVE").expect("notification WAV");
+    let start = std::env::var("VIBESHINE_TEST_START_MS")
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    let remote = WindowsDesktopAudioProvider::inspect_desktop_endpoint().unwrap();
+    let mut failed = false;
+    for (i, play) in [!remote, remote, true, false].into_iter().enumerate() {
+        let t = UNIX_EPOCH + Duration::from_millis(start + 4000 * i as u64);
+        let wait = t.duration_since(SystemTime::now()).unwrap();
+        assert!(wait < Duration::from_secs(60));
+        thread::sleep(wait);
+        let mut stream = WindowsDesktopAudioProvider {
+            duration_ms: 10,
+            sink: None,
+        }
+        .open_for_desktop(
+            &Logger::stderr("session-test"),
+            &mut Decision::default(),
+            true,
+        )
+        .unwrap();
+        let _sound = play.then(|| Playback::start(&wav));
+        let samples = decode_window(&mut *stream, 10, Duration::from_millis(1800));
+        stream.cleanup().unwrap();
+        let peak = samples.iter().map(|x| x.unsigned_abs()).max().unwrap_or(0);
+        eprintln!(
+            "leg={i} remote={remote} play={play} decoded={} peak={peak}",
+            samples.len()
+        );
+        failed |= if play {
+            peak <= 256 || samples.len() != 48_000
+        } else {
+            peak > 256
+        };
+    }
+    assert!(!failed, "missing audio or sound on a quiet seat");
 }

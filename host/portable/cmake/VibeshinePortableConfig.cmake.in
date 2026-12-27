@@ -1,0 +1,17 @@
+@PACKAGE_INIT@
+
+if(NOT TARGET Vibeshine::Portable)
+    include("${CMAKE_CURRENT_LIST_DIR}/VibeshinePortableTargets.cmake")
+    # A Windows DLL package can carry import libraries for both toolchains.
+    set(_vibeshine_implib "@_import@")
+    if(_vibeshine_implib AND MSVC AND EXISTS "@PACKAGE_CMAKE_INSTALL_LIBDIR@/vibeshine_portable.dll.lib")
+        set(_vibeshine_implib vibeshine_portable.dll.lib)
+    elseif(_vibeshine_implib AND MINGW AND EXISTS "@PACKAGE_CMAKE_INSTALL_LIBDIR@/libvibeshine_portable.dll.a")
+        set(_vibeshine_implib libvibeshine_portable.dll.a)
+    endif()
+    _vibeshine_portable_targets("@PACKAGE_CMAKE_INSTALL_INCLUDEDIR@" "@PACKAGE__dest@"
+                                "@PACKAGE_CMAKE_INSTALL_LIBDIR@" "@_file@" "${_vibeshine_implib}"
+                                "@VIBESHINE_PORTABLE_SHARED@")
+    unset(_vibeshine_implib)
+endif()
+check_required_components(VibeshinePortable)

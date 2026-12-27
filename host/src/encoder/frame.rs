@@ -159,6 +159,25 @@ impl fmt::Debug for CpuFrame {
 }
 
 impl CpuFrame {
+    /// Borrow one plane from its first byte through its last active byte.
+    /// Row padding inside the span is included. The leading offset and
+    /// padding after the final row are excluded. Validate the complete frame
+    /// separately when consuming multiple planes.
+    pub fn plane_bytes(&self, index: usize) -> Option<&[u8]> {
+        let plane = self.planes.get(index)?;
+        let &(x_subsample, y_subsample, sample_bytes) = self.format.planes().get(index)?;
+        let row_bytes = (self.width as usize)
+            .div_ceil(x_subsample)
+            .checked_mul(sample_bytes)?;
+        if row_bytes == 0 || plane.stride < row_bytes {
+            return None;
+        }
+        let rows = (self.height as usize).div_ceil(y_subsample);
+        let last = plane.stride.checked_mul(rows.checked_sub(1)?)?;
+        let end = plane.offset.checked_add(last)?.checked_add(row_bytes)?;
+        self.bytes.get(plane.offset..end)
+    }
+
     /// Check every plane's active rows, including the last partial chroma row
     /// of odd-sized input, without requiring padding after its last active byte.
     pub fn validate(&self) -> EncoderResult<()> {
@@ -171,21 +190,8 @@ impl CpuFrame {
                 "Input plane count does not match the pixel format",
             ));
         }
-        for (plane, &(x_subsample, y_subsample, sample_bytes)) in
-            self.planes.iter().zip(sample_layout)
-        {
-            let samples_per_row = (self.width as usize).div_ceil(x_subsample);
-            let rows = (self.height as usize).div_ceil(y_subsample);
-            let end = samples_per_row
-                .checked_mul(sample_bytes)
-                .and_then(|row_bytes| {
-                    if plane.stride < row_bytes {
-                        return None;
-                    }
-                    let last_row = plane.stride.checked_mul(rows - 1)?;
-                    plane.offset.checked_add(last_row)?.checked_add(row_bytes)
-                });
-            if end.is_none_or(|end| end > self.bytes.len()) {
+        for index in 0..self.planes.len() {
+            if self.plane_bytes(index).is_none() {
                 return Err(invalid_frame(
                     "An input plane has an invalid stride or extends past the supplied bytes",
                 ));
@@ -450,4 +456,67 @@ impl EncoderFrame {
 
 fn invalid_frame(reason: &str) -> EncoderError {
     EncoderError::new(EncoderErrorKind::InvalidInput, reason)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plane_bytes_preserve_odd_chroma_without_exposing_trailing_padding() {
+        let mut frame = CpuFrame {
+            width: 3,
+            height: 3,
+            format: PixelFormat::Nv12,
+            color: None,
+            sequence: 1,
+            timestamp_ns: 10,
+            bytes: (0..32).collect(),
+            planes: vec![
+                CpuPlane {
+                    offset: 2,
+                    stride: 5,
+                },
+                CpuPlane {
+                    offset: 20,
+                    stride: 6,
+                },
+            ],
+        };
+        assert!(frame.validate().is_ok());
+        assert_eq!(frame.plane_bytes(0), Some(&frame.bytes[2..15]));
+        assert_eq!(frame.plane_bytes(1), Some(&frame.bytes[20..30]));
+        assert_eq!(frame.plane_bytes(2), None);
+        frame.bytes.truncate(30);
+        assert!(frame.validate().is_ok());
+        frame.bytes.truncate(29);
+        assert_eq!(frame.plane_bytes(1), None);
+        assert!(frame.validate().is_err());
+        for bad in [
+            CpuPlane {
+                offset: 0,
+                stride: 2,
+            },
+            CpuPlane {
+                offset: usize::MAX,
+                stride: 5,
+            },
+            CpuPlane {
+                offset: 1,
+                stride: usize::MAX,
+            },
+        ] {
+            frame.planes[0] = bad;
+            assert_eq!(frame.plane_bytes(0), None);
+        }
+        frame.planes[0] = CpuPlane {
+            offset: 0,
+            stride: 5,
+        };
+        frame.height = 0;
+        assert_eq!(frame.plane_bytes(0), None);
+        frame.height = 1;
+        frame.width = 0;
+        assert_eq!(frame.plane_bytes(0), None);
+    }
 }

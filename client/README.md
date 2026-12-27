@@ -4,6 +4,8 @@ For an existing viewer, start with the [standalone plugin manager](../plugins/RE
 
 The [native headers](include) describe the versioned C interfaces for trusted providers. Keep the ABI version, structure sizes, lifetime rules and operation IDs in the headers. The runtime loads native providers with the privileges of the viewer.
 
+See [plugin dependencies and authority](../plugins.md) for GitHub sources, public APIs, operation claims and release locks.
+
 ## Build a filter
 
 From the Streaming SDK root on Linux, build the [levels filter](examples/levels.c) and copy its [binding](examples/video-filter.json) alongside it.

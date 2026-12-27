@@ -1,0 +1,20 @@
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositories {
+        exclusiveContent {
+            forRepository {
+                maven { url = file(providers.gradleProperty('sdkRepo').getOrElse('../build/repo')) }
+            }
+            filter { includeGroup 'com.vibeshine' }
+        }
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = 'check'

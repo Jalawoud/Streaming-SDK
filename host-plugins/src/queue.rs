@@ -453,6 +453,16 @@ impl Inventory {
         self.discover(path, crate::session_config::packages(path));
     }
 
+    /// Include the pinned worker used for signed playback encoding.
+    #[cfg(target_os = "linux")]
+    pub fn add_encoder(&mut self, path: &Path) {
+        self.discover(
+            path,
+            crate::interfaces::SignedEncoderProvider::configured_package(path)
+                .map(|package| vec![package]),
+        );
+    }
+
     /// Discover worker packages from a capture observer configuration.
     #[cfg(target_os = "linux")]
     pub fn add_observers(&mut self, path: &Path) {

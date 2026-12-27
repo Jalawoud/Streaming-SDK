@@ -1,0 +1,18 @@
+// swift-tools-version: 5.9
+import PackageDescription
+
+let package = Package(
+    name: "Vibeshine",
+    platforms: [.macOS(.v12)],
+    products: [
+        .library(name: "CVibeshine", targets: ["CVibeshine"]),
+        .library(name: "Vibeshine", targets: ["Vibeshine", "CVibeshine"]),
+        .library(name: "SwiftController", type: .dynamic, targets: ["SwiftController"]),
+    ],
+    targets: [
+        .binaryTarget(name: "CVibeshine", path: "CVibeshine.xcframework"),
+        .binaryTarget(name: "Vibeshine", path: "Vibeshine.xcframework"),
+        .target(name: "SwiftController", dependencies: ["Vibeshine", "CVibeshine"], path: "Examples/SwiftController"),
+        .testTarget(name: "VibeshineTests", dependencies: ["Vibeshine", "CVibeshine"]),
+    ]
+)

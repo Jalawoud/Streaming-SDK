@@ -1,5 +1,6 @@
 //! Bounded operator diagnostics. The collector never makes policy decisions.
 mod journal;
+mod video_trace;
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -37,6 +38,10 @@ struct ProviderCall {
     operation: String,
     queued_us: u64,
     running_us: u64,
+    // Relative to this call's queue time. The provider can finish within
+    // its own timeout while missing the enclosing frame's much shorter budget.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    stages: Vec<Stage>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -232,7 +237,8 @@ impl Diagnostics {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
         let run = format!("{}-{}", wall.as_nanos(), std::process::id());
-        let collector = Collector::new(start, millis(wall), run);
+        let mut collector = Collector::new(start, millis(wall), run);
+        collector.video_trace = video_trace::VideoTrace::configured(log_directory, &collector.run);
         let diagnostics = Self(Arc::new(Mutex::new(Arc::new(collector.snapshot(0, false)))));
         let publish = diagnostics.clone();
         std::thread::Builder::new()
@@ -258,6 +264,7 @@ struct Collector {
     stages: VecDeque<WorkerStage>,
     windows: VecDeque<Window>,
     window: Window,
+    video_trace: Option<video_trace::VideoTrace>,
     omitted: u64,
     changed: bool,
 }
@@ -276,6 +283,7 @@ impl Collector {
                 at_ms: wall_ms,
                 ..Window::default()
             },
+            video_trace: None,
             omitted: 0,
             changed: false,
         }
@@ -316,6 +324,13 @@ impl Collector {
                 checkpoint = now + Duration::from_secs(1);
             }
             let snapshot = self.snapshot(dropped.load(Ordering::Relaxed), history.healthy());
+            if self
+                .video_trace
+                .as_ref()
+                .is_some_and(|trace| trace.checkpoint(now, snapshot.dropped))
+            {
+                self.video_trace = None;
+            }
             *output.0.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(snapshot);
             next = now + REPORT_INTERVAL;
         }
@@ -452,6 +467,13 @@ impl Collector {
         };
         live.observe(now);
         live.action.outcome = Some(state);
+        if live.action.track == Kind::Video
+            && let Some(trace) = &mut self.video_trace
+        {
+            // Cut the window on the collector's clock, including delayed SDK
+            // events consistently. Action and stage timings use the event clock.
+            trace.record(&live.action, state, Instant::now());
+        }
         let timing = match live.action.track {
             Kind::Input => &mut self.window.input,
             Kind::Video => &mut self.window.video,
@@ -512,6 +534,7 @@ impl Collector {
                     operation: action.operation.clone(),
                     queued_us: action.queued_us,
                     running_us,
+                    stages: action.stages.clone(),
                 },
             );
             calls.truncate(MAX_FLOW_CALLS);
@@ -708,6 +731,21 @@ mod tests {
 
     #[test]
     fn a_live_worker_reports_its_queue_hook_warning_and_recovery() {
+        // The SDK recorder is process-wide and intentionally lossy. Keep
+        // concurrent log saturation tests out of this worker's event queue.
+        const CHILD: &str = "VIBESHINE_DIAGNOSTICS_WORKER_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("--exact")
+                .arg("logging::diagnostics::tests::a_live_worker_reports_its_queue_hook_warning_and_recovery")
+                .env(CHILD, "1")
+                .env_remove("VIBESHINE_VIDEO_TRACE_SECONDS")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+
         struct Device {
             entered: mpsc::Sender<()>,
             release: Option<mpsc::Receiver<()>>,
@@ -839,7 +877,8 @@ mod tests {
             snapshot.incidents.iter().any(|row| {
                 matches!(row, Incident::Slow { action, .. } if action.track == Kind::Input
                 && action.calls.iter().any(|call| call.plugin == "fixture.input"
-                    && call.operation == "provider.call"))
+                    && call.operation == "provider.call"
+                    && call.stages.iter().any(|stage| stage.name == "device.wait")))
             })
         });
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -853,6 +892,69 @@ mod tests {
         }
         drop(layer);
         let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn long_submit_survives_a_shorter_frame_in_the_same_incident() {
+        let start = Instant::now();
+        let mut collector = Collector::new(start, 1, "stream".into());
+        for (frame, ms) in [(1, 170), (3, 9)] {
+            let at = start + Duration::from_millis(frame * 200);
+            let flow = Some(frame);
+            for (id, track, operation, budget) in [
+                (frame, Track::Video, "video.presentation", 6),
+                (frame + 1, Track::Plugin, "encoder.submit", 500),
+            ] {
+                collector.record(Event::Queued {
+                    id,
+                    parent: (id != frame).then_some(frame),
+                    flow,
+                    instance: 1,
+                    plugin: Arc::from("fixture"),
+                    operation: Arc::from(operation),
+                    track,
+                    budget: Duration::from_millis(budget),
+                    at,
+                    terminal_lost: Arc::new(AtomicBool::new(false)),
+                });
+                collector.record(Event::Started { id, at });
+            }
+            let done = at + Duration::from_millis(ms);
+            collector.record(Event::Stage {
+                id: frame + 1,
+                name: "fixture.readback",
+                at: done,
+            });
+            for id in [frame + 1, frame] {
+                collector.record(Event::Finished {
+                    id,
+                    outcome: Outcome::Completed,
+                    at: done,
+                });
+            }
+        }
+        let bytes = serde_json::to_vec(&collector.incidents).unwrap();
+        let saved: Vec<Incident> = serde_json::from_slice(&bytes).unwrap();
+        let [
+            Incident::Slow {
+                action, count: 2, ..
+            },
+        ] = saved.as_slice()
+        else {
+            panic!("expected a single grouped frame incident")
+        };
+        let call = &action.calls[0];
+        assert_eq!(call.running_us, 170_000);
+        assert_eq!(call.stages[0].name, "fixture.readback");
+        assert_eq!(call.stages[0].elapsed_us, 170_000);
+        let mut legacy = serde_json::to_value(call).unwrap();
+        legacy.as_object_mut().unwrap().remove("stages");
+        assert!(
+            serde_json::from_value::<ProviderCall>(legacy)
+                .unwrap()
+                .stages
+                .is_empty()
+        );
     }
 
     #[test]

@@ -2,7 +2,11 @@
 
 Embedding plugins in your own host? Start with the [host manager](../host-plugins/README.md) for [wrapping an existing operation](../host-plugins/README.md#wrap-or-replace-a-call) and the [standalone streaming example](../examples/host-plugins/README.md). Use the interfaces here to implement a provider or worker.
 
-Rust interfaces for Amaterasu plugins. The host grants network operations to trusted in-process plugins and routes versioned service calls between trusted built-ins, isolated workers and explicitly approved native providers.
+See [plugin dependencies and authority](../plugins.md) for GitHub sources, public APIs, operation claims and release locks.
+
+Build a host or plugin with the [portable native SDK](portable/README.md) in C, C++, Rust, Swift, Objective-C, Java or Kotlin. A native library can run unchanged across compatible hosts on the same platform and architecture. The portable SDK supports session planning, notifications, versioned methods and optional read-only media observation.
+
+The Rust SDK also provides the signed worker and built-in provider interfaces below. The host grants network operations to trusted in-process plugins and routes versioned service calls between trusted built-ins, isolated workers and explicitly approved native providers.
 
 Vibeshine alone decides whether a failure is critical enough to reject or end a stream. In the plugin lifecycle design, a developer can warn and allow a safe default, or decline the fallback and request failure with a registered reason explaining which requirement it would violate. Vibeshine can still use another provider that meets the requirement.
 
@@ -656,7 +660,6 @@ decision and applies the plan to the child command. Providers report a failed or
 degraded contribution through the Logging SDK. An unavailable contribution
 leaves application admission with the host. Child-only effects follow the
 application process lifetime, including across a transport pause.
-
 
 ## Report plugin stages
 

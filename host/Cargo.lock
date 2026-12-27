@@ -98,6 +98,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "semver"
+version = "1.0.28"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+
+[[package]]
 name = "serde"
 version = "1.0.229"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -158,10 +164,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
+name = "vibeshine-portable"
+version = "1.0.0"
+
+[[package]]
+name = "vibeshine-portable-session"
+version = "1.0.0"
+dependencies = [
+ "vibeshine-portable",
+ "vibeshine-sdk",
+]
+
+[[package]]
 name = "vibeshine-sdk"
 version = "0.7.0"
 dependencies = [
  "rustix",
+ "semver",
  "serde",
  "serde_json",
  "windows-sys",

@@ -5,7 +5,7 @@
 #![allow(unsafe_code)]
 
 use crate::gbm_device::GbmDevice;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::ffi::{CStr, CString, OsStr, c_char, c_void};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
 use std::os::unix::ffi::OsStrExt;
@@ -15,11 +15,12 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use vibeshine_sdk::encoder::{
     BitDepth, Chroma, ColorRange, ColorSpace, CpuFrame, EncoderConfig, EncoderError,
-    EncoderErrorKind, EncoderResult,
+    EncoderErrorKind, EncoderResult, RtxHdrSettings,
 };
 use vibeshine_sdk::lifecycle::CleanupFailure;
 use vibeshine_sdk::logging::{FailureAction, Logger};
 use vibeshine_sdk::outcome::Decision;
+use vibeshine_sdk::session::ColorMatrix;
 use vibeshine_sdk::stream::dmabuf::{DmaBufFrame, FrameColor, GammaLut};
 
 #[path = "linux_frame/gamma_shader.rs"]
@@ -33,6 +34,8 @@ const EGL_PLATFORM_GBM: u32 = 0x31d7;
 const EGL_OPENGL_API: u32 = 0x30a2;
 const EGL_OPENGL_ES_API: u32 = 0x30a0;
 const EGL_CONTEXT_CLIENT_VERSION: i32 = 0x3098;
+const EGL_CONTEXT_PRIORITY_LEVEL_IMG: i32 = 0x3100;
+const EGL_CONTEXT_PRIORITY_HIGH_IMG: i32 = 0x3101;
 const EGL_LINUX_DMA_BUF_EXT: u32 = 0x3270;
 #[cfg(any(
     vibeshine_ffmpeg,
@@ -124,6 +127,56 @@ functions!(Egl {
     create_image: "eglCreateImageKHR"(Handle, Handle, u32, Handle, *const i32) -> Handle,
     destroy_image: "eglDestroyImageKHR"(Handle, Handle) -> u32,
 });
+
+/// An EGL handle that is not current on any thread.
+struct IdleHandle(Handle);
+
+// SAFETY: EGL allows any thread to use a display or a context that is not current.
+unsafe impl Send for IdleHandle {}
+
+impl Egl {
+    /// Create a context for `api`, which the calling thread has already bound.
+    /// With `high_priority`, ask not to wait behind the captured game's GPU work.
+    /// EGL can lower that request without saying so.
+    ///
+    /// # Safety
+    /// `display` must be initialized and support contexts without a config.
+    unsafe fn context(
+        &'static self,
+        display: Handle,
+        api: u32,
+        attributes: &[i32],
+        high_priority: bool,
+    ) -> Handle {
+        if high_priority {
+            let display = IdleHandle(display);
+            let priority = [
+                EGL_CONTEXT_PRIORITY_LEVEL_IMG,
+                EGL_CONTEXT_PRIORITY_HIGH_IMG,
+                EGL_NONE,
+            ];
+            let attributes = [attributes, &priority].concat();
+            let context = vibeshine_priority::run(move || {
+                let IdleHandle(display) = { display };
+                // SAFETY: The caller supplies the display. The bound API belongs
+                // to each thread, so select it before creating the context.
+                IdleHandle(unsafe {
+                    if (self.bind_api)(api) == 0 {
+                        null_mut()
+                    } else {
+                        (self.create_context)(display, null_mut(), null_mut(), attributes.as_ptr())
+                    }
+                })
+            });
+            if !context.0.is_null() {
+                return context.0;
+            }
+        }
+        let attributes = [attributes, &[EGL_NONE]].concat();
+        // SAFETY: The caller supplies the display and has bound the API.
+        unsafe { (self.create_context)(display, null_mut(), null_mut(), attributes.as_ptr()) }
+    }
+}
 
 struct EglLoader {
     _library: libloading::Library,
@@ -378,7 +431,21 @@ pub(crate) fn render_node(adapter: Option<&str>) -> EncoderResult<PathBuf> {
         .ok_or_else(|| unavailable("The selected adapter has no accessible DRM render node"))
 }
 
+/// Frame plans grade calibrated SDR samples for one encoder session.
+pub(crate) fn sdr_plan(config: &EncoderConfig) -> Option<ColorMatrix> {
+    let plan = ColorMatrix::from_tuning(&config.tuning)?;
+    (plan != ColorMatrix::IDENTITY
+        && !matches!(
+            config.color.space,
+            ColorSpace::Bt2020Pq | ColorSpace::Bt2020
+        )
+        && config.color.hdr.is_none()
+        && RtxHdrSettings::from_tuning(&config.tuning).is_ok_and(|rtx| !rtx.enabled))
+    .then_some(plan)
+}
+
 pub(crate) struct FrameReader {
+    readback_plan: OnceCell<Option<ColorMatrix>>,
     egl: &'static Egl,
     display: Handle,
     context: Handle,
@@ -398,6 +465,7 @@ pub(crate) struct FrameReader {
     nvenc_p010: Option<nvenc::Renderer>,
     get_proc: GetProcAddress,
     modifiers: bool,
+    high_priority: bool,
     gl: Option<Gl>,
     logger: Logger,
     #[cfg(any(
@@ -438,6 +506,7 @@ impl FrameReader {
             }
             acquire_display(egl, display)?;
             let mut reader = Self {
+                readback_plan: OnceCell::new(),
                 egl,
                 display,
                 context: null_mut(),
@@ -457,6 +526,7 @@ impl FrameReader {
                 nvenc_p010: None,
                 get_proc: *get_proc,
                 modifiers: false,
+                high_priority: false,
                 gl: None,
                 logger: logger.clone(),
                 #[cfg(any(
@@ -485,13 +555,15 @@ impl FrameReader {
                 ));
             }
             reader.modifiers = has(b"EGL_EXT_image_dma_buf_import_modifiers");
+            reader.high_priority = has(b"EGL_IMG_context_priority");
             if (reader.egl.bind_api)(EGL_OPENGL_API) == 0 {
                 return Err(unavailable(
                     "The selected EGL device cannot bind the OpenGL readback API",
                 ));
             }
-            reader.context =
-                (reader.egl.create_context)(display, null_mut(), null_mut(), [EGL_NONE].as_ptr());
+            reader.context = reader
+                .egl
+                .context(display, EGL_OPENGL_API, &[], reader.high_priority);
             if reader.context.is_null() || !reader.make_current() {
                 return Err(unavailable(
                     "The selected EGL device could not create a DMA-BUF readback context",
@@ -677,11 +749,11 @@ impl FrameReader {
                 return Err(unsupported("EGL cannot bind the external-image GLES API"));
             }
             if self.external_context.is_null() {
-                self.external_context = (self.egl.create_context)(
+                self.external_context = self.egl.context(
                     self.display,
-                    null_mut(),
-                    null_mut(),
-                    [EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE].as_ptr(),
+                    EGL_OPENGL_ES_API,
+                    &[EGL_CONTEXT_CLIENT_VERSION, 3],
+                    self.high_priority,
                 );
             }
             if self.external_context.is_null()
@@ -1492,7 +1564,15 @@ impl FrameReader {
             ));
         }
         let pixels = self.read_rgb(frame)?;
-        convert(&pixels, frame, config, None, gamma_lut, false)
+        convert(
+            &pixels,
+            frame,
+            config,
+            None,
+            gamma_lut,
+            false,
+            *self.readback_plan.get_or_init(|| sdr_plan(config)),
+        )
     }
 
     #[cfg(any(
@@ -1530,6 +1610,7 @@ impl FrameReader {
             neutral_white_nits,
             frame.gamma_lut.as_ref(),
             true,
+            *self.readback_plan.get_or_init(|| sdr_plan(config)),
         )
     }
 }
@@ -1541,6 +1622,7 @@ fn convert(
     neutral_white_nits: Option<f32>,
     gamma_lut: Option<&GammaLut>,
     native_nvenc_geometry: bool,
+    plan: Option<ColorMatrix>,
 ) -> EncoderResult<CpuFrame> {
     use vibeshine_sdk::encoder::{CpuPlane, PixelFormat};
 
@@ -1553,8 +1635,10 @@ fn convert(
         return Err(invalid("4:2:0 readback output requires even dimensions"));
     }
     let ten_bit = config.bit_depth == BitDepth::Ten;
-    let p010_matrix = (native_nvenc_geometry && subsampled && ten_bit)
-        .then(|| canary_p010_matrix(config.color.space, config.color.range));
+    let p010_matrix = (native_nvenc_geometry && subsampled && ten_bit).then(|| {
+        let matrix = canary_p010_matrix(config.color.space, config.color.range);
+        plan.map_or(matrix, |p| p.compose(matrix))
+    });
     let sample_bytes = if ten_bit { 2 } else { 1 };
     let (format, cbcr_count) = match (subsampled, ten_bit) {
         (true, false) => (PixelFormat::Nv12, count / 2),
@@ -1617,7 +1701,22 @@ fn convert(
                 .map(|component| f32::from(component) / 65535.0)
         })
     };
+    // Fuse into the existing conversion after display gamma. Never write
+    // to the leased source or apply a color bias to viewport padding.
+    let effect = plan.filter(|_| p010_matrix.is_none()).map(|p| {
+        let cb = 0.5 / (1.0 - blue_weight);
+        let cr = 0.5 / (1.0 - red_weight);
+        p.compose([
+            [red_weight, green_weight, blue_weight, 0.0],
+            [-red_weight * cb, -green_weight * cb, 0.5, 0.0],
+            [0.5, -green_weight * cr, -blue_weight * cr, 0.0],
+        ])
+    });
     let matrix = |[red, green, blue]: [f32; 3]| {
+        if let Some(rows) = effect {
+            let [y, u, v] = rows.map(|[r, g, b, bias]| red * r + green * g + blue * b + bias);
+            return (y, u, v);
+        }
         let luma = red_weight * red + green_weight * green + blue_weight * blue;
         (
             luma,
@@ -1971,16 +2070,42 @@ mod tests {
         let mut config = config();
         config.color.range = ColorRange::Limited;
         let pixels = [0, 0x3fff_ffff, 0, 0x3fff_ffff];
-        let output = convert(&pixels, &frame, &config, None, None, false).unwrap();
+        let output = convert(&pixels, &frame, &config, None, None, false, None).unwrap();
         assert_eq!(output.format, PixelFormat::Nv12);
         assert_eq!(output.bytes, [16, 235, 16, 235, 128, 128]);
         assert_eq!(output.sequence, frame.sequence);
         assert_eq!(output.timestamp_ns, frame.timestamp_ns);
         assert_eq!(output.planes[1].offset, 4);
         config.bit_depth = BitDepth::Ten;
-        let output = convert(&pixels, &frame, &config, None, None, false).unwrap();
+        let output = convert(&pixels, &frame, &config, None, None, false, None).unwrap();
         assert_eq!(output.format, PixelFormat::P010);
         assert_eq!(output.bytes, [0, 16, 0, 235, 0, 16, 0, 235, 0, 128, 0, 128]);
+    }
+
+    #[test]
+    fn color_plan_skips_identity_and_hdr_routes() {
+        use vibeshine_sdk::encoder::TuningValue;
+        let mut config = config();
+        ColorMatrix::IDENTITY.write_tuning(&mut config.tuning);
+        assert!(sdr_plan(&config).is_none());
+        let effect = ColorMatrix::new([[500, 0, 0, 500], [0, 500, 0, 0], [0, 0, 500, 0]]).unwrap();
+        effect.write_tuning(&mut config.tuning);
+        for space in [ColorSpace::Srgb, ColorSpace::Bt601, ColorSpace::Bt709] {
+            config.color.space = space;
+            assert_eq!(sdr_plan(&config), Some(effect));
+        }
+        config.color.hdr = Some(RtxHdrSettings::default().mastering_metadata());
+        assert!(sdr_plan(&config).is_none());
+        config.color.hdr = None;
+        config
+            .tuning
+            .insert("rtx_hdr_active".into(), TuningValue::Bool(true));
+        assert!(sdr_plan(&config).is_none());
+        config.tuning.remove("rtx_hdr_active");
+        for space in [ColorSpace::Bt2020, ColorSpace::Bt2020Pq] {
+            config.color.space = space;
+            assert!(sdr_plan(&config).is_none());
+        }
     }
 
     #[test]
@@ -1992,7 +2117,7 @@ mod tests {
         config.bit_depth = BitDepth::Ten;
         let pixels = [0, 0x3fff_ffff, 0, 0x3fff_ffff];
         let sample = |nits| {
-            let planes = convert(&pixels, &frame, &config, Some(nits), None, false).unwrap();
+            let planes = convert(&pixels, &frame, &config, Some(nits), None, false, None).unwrap();
             let code = |offset| {
                 u16::from_le_bytes(planes.bytes[offset..offset + 2].try_into().unwrap()) >> 6
             };
@@ -2024,11 +2149,34 @@ mod tests {
             None,
             frame.gamma_lut.as_ref(),
             false,
+            None,
         )
         .unwrap();
         assert_eq!(&sdr.bytes[..4], &[16, 63, 16, 63]);
+        // The display LUT leaves only red. Routing red to green before
+        // applying that LUT would give black instead of green.
+        let plan = ColorMatrix::new([[0; 4], [1000, 0, 0, 0], [0; 4]]).unwrap();
+        plan.write_tuning(&mut config.tuning);
+        for native in [true, false] {
+            let output = convert(
+                &[0x3fff_ffff; 4],
+                &frame,
+                &config,
+                None,
+                frame.gamma_lut.as_ref(),
+                native,
+                sdr_plan(&config),
+            )
+            .unwrap();
+            assert_eq!(output.bytes, [173, 173, 173, 173, 42, 26]);
+            assert_eq!(
+                (output.sequence, output.timestamp_ns),
+                (frame.sequence, frame.timestamp_ns)
+            );
+        }
         config.color.space = ColorSpace::Bt2020Pq;
         config.bit_depth = BitDepth::Ten;
+        assert!(sdr_plan(&config).is_none());
         let hdr = convert(
             &pixels,
             &frame,
@@ -2036,6 +2184,7 @@ mod tests {
             Some(100.0),
             frame.gamma_lut.as_ref(),
             false,
+            None,
         )
         .unwrap();
         assert_eq!(&hdr.bytes[..8], &[0, 16, 64, 85, 0, 16, 64, 85]);
@@ -2064,6 +2213,7 @@ mod tests {
             None,
             frame.gamma_lut.as_ref(),
             true,
+            None,
         )
         .unwrap();
         assert_eq!(&scaled.bytes[..10], &[0, 0, 16, 16, 16, 89, 235, 235, 0, 0]);
@@ -2071,7 +2221,7 @@ mod tests {
         config.width = 2;
         config.height = 2;
         let pixels = [1023, 1023 << 20, 1023, 1023 << 20];
-        let chroma = convert(&pixels, &frame, &config, None, None, true).unwrap();
+        let chroma = convert(&pixels, &frame, &config, None, None, true, None).unwrap();
         assert_eq!(&chroma.bytes[4..], &[137, 209]);
 
         let odd = nvenc_viewport([5, 3], [8, 6]);
@@ -2086,7 +2236,7 @@ mod tests {
         config.bit_depth = BitDepth::Ten;
         config.width = 4;
         let encode = |config: &EncoderConfig, pixel, nits| {
-            let converted = convert(&[pixel; 4], &frame, config, nits, None, true).unwrap();
+            let converted = convert(&[pixel; 4], &frame, config, nits, None, true, None).unwrap();
             assert_eq!(converted.format, PixelFormat::P010);
             std::array::from_fn::<_, 12, _>(|i| {
                 let word = u16::from_le_bytes(converted.bytes.as_chunks::<2>().0[i]);

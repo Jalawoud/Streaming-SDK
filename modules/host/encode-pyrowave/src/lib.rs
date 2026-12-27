@@ -36,6 +36,22 @@ pub struct PyroWaveProvider {
 impl PyroWaveProvider {
     pub const CANDIDATE: &str = "pyrowave";
 
+    /// The imported RGB view spans the capture. The Vulkan scaler writes
+    /// directly into encoder-sized planes, with no crop or extra CPU copy.
+    #[cfg(target_os = "linux")]
+    pub fn supports_dmabuf_size((w, h): (u32, u32), (ow, oh): (u32, u32)) -> bool {
+        ow != 0
+            && oh != 0
+            && w >= ow
+            && h >= oh
+            && u64::from(w) * u64::from(oh) == u64::from(h) * u64::from(ow)
+    }
+
+    /// Linux SDR game sessions can prepare the effect at open without applying
+    /// it to desktop frames. This is not an activation or a global preference.
+    #[cfg(target_os = "linux")]
+    pub const PREPARE_RTX_HDR: &str = "pyrowave_prepare_rtx_hdr";
+
     /// Supply a library from trusted local startup configuration.
     pub fn new(path: PathBuf) -> Self {
         #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -135,12 +151,19 @@ impl PyroWaveProvider {
                 .path
                 .as_ref()
                 .map_err(|&(kind, cause)| EncoderError::new(kind, cause))?;
+            if operation == "pyrowave.open" {
+                vibeshine_priority::raise_current_thread();
+            }
             let mut session = session::Session::open(path, config, context)?;
             if operation == "pyrowave.probe"
                 && let Err(error) = session.verify()
             {
                 context.defer_cleanup(move || session.cleanup());
                 return Err(error);
+            }
+            #[cfg(target_os = "linux")]
+            if operation == "pyrowave.open" {
+                session.prepare_rtx_hdr();
             }
             Ok(Box::new(session) as Box<dyn EncoderSession>)
         });

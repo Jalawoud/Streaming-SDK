@@ -60,6 +60,22 @@ static bool has_extension(const char *extensions, const char *name) {
     return false;
 }
 
+/* A copy should not wait behind the GPU work of the game that it captures.
+ * A driver can lower or refuse this request without CAP_SYS_NICE. */
+static EGLContext create_context(EGLDisplay display, EGLConfig config, const char *extensions) {
+    const EGLint high[] = {
+        EGL_CONTEXT_CLIENT_VERSION, 2,
+        EGL_CONTEXT_PRIORITY_LEVEL_IMG, EGL_CONTEXT_PRIORITY_HIGH_IMG, EGL_NONE,
+    };
+    const EGLint ordinary[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
+    EGLContext context = EGL_NO_CONTEXT;
+    if (has_extension(extensions, "EGL_IMG_context_priority"))
+        context = eglCreateContext(display, config, EGL_NO_CONTEXT, high);
+    if (context == EGL_NO_CONTEXT)
+        context = eglCreateContext(display, config, EGL_NO_CONTEXT, ordinary);
+    return context;
+}
+
 static GLuint compile_shader(GLenum kind, const char *text) {
     GLuint shader = glCreateShader(kind);
     if (!shader) return 0;
@@ -152,8 +168,7 @@ static bool initialize(struct vibe_snapshot *snapshot) {
         snapshot->surface = eglCreatePbufferSurface(snapshot->display, config, surface);
         if (snapshot->surface == EGL_NO_SURFACE) return false;
     }
-    const EGLint context[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
-    snapshot->context = eglCreateContext(snapshot->display, config, EGL_NO_CONTEXT, context);
+    snapshot->context = create_context(snapshot->display, config, extensions);
     if (snapshot->context == EGL_NO_CONTEXT || !make_current(snapshot)) return false;
     const char *gl_extensions = (const char *)glGetString(GL_EXTENSIONS);
     return has_extension(gl_extensions, "GL_OES_EGL_image") &&
@@ -246,6 +261,14 @@ static void drop_job(struct vibe_snapshot *snapshot, bool current) {
     *job = (struct copy_job){0};
 }
 
+/* After a successful poll the broker can drop its scanout lease immediately.
+ * Driver teardown can block, so do it only after returning to the owner.
+ * A prepared destination has no completion sync and must stay intact. */
+static void collect_completed(struct vibe_snapshot *snapshot, bool current) {
+    if (!snapshot->job.submitted && snapshot->job.completion != EGL_NO_SYNC_KHR)
+        drop_job(snapshot, current);
+}
+
 static void bind_texture(const struct vibe_snapshot *snapshot, struct image_texture *image,
                          GLenum target) {
     glGenTextures(1, &image->texture);
@@ -330,6 +353,7 @@ void vibe_snapshot_prepare_next(struct vibe_snapshot *snapshot) {
     // storage that a consumer may still hold, or keep a producer descriptor.
     if (!snapshot || !snapshot->fourcc || snapshot->job.submitted ||
         snapshot->prepared.fd >= 0 || !make_current(snapshot)) return;
+    collect_completed(snapshot, true);
     const struct vibe_snapshot_input mode = {
         .width = snapshot->width, .height = snapshot->height, .fourcc = snapshot->fourcc,
     };
@@ -364,6 +388,7 @@ int vibe_snapshot_copy(struct vibe_snapshot *snapshot, const struct vibe_snapsho
         return VIBE_SNAPSHOT_CONTEXT_FAILED;
 
     struct copy_job *job = &snapshot->job;
+    collect_completed(snapshot, true);
     int error = VIBE_SNAPSHOT_IMPORT_FAILED;
     job->source.image = import_plane(snapshot, input->width, input->height, input->fourcc,
                                      input->fds[0], input->pitches[0], input->offsets[0], input->modifier);
@@ -444,7 +469,7 @@ int vibe_snapshot_poll(struct vibe_snapshot *snapshot, uint64_t timeout_ns) {
                                                    0, timeout_ns);
     if (completion == EGL_TIMEOUT_EXPIRED_KHR) return 0;
     if (completion != EGL_CONDITION_SATISFIED_KHR) return -1;
-    drop_job(snapshot, make_current(snapshot));
+    snapshot->job.submitted = false;
     return 1;
 }
 
@@ -452,6 +477,7 @@ void vibe_snapshot_destroy(struct vibe_snapshot *snapshot) {
     if (!snapshot || snapshot->job.submitted) return;
     if (snapshot->context != EGL_NO_CONTEXT) {
         bool current = make_current(snapshot);
+        collect_completed(snapshot, current);
         discard_prepared(snapshot, current);
         if (current) {
             if (snapshot->program) glDeleteProgram(snapshot->program);

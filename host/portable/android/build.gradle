@@ -1,0 +1,72 @@
+plugins {
+    id 'com.android.library' version '8.9.3'
+    id 'org.jetbrains.kotlin.android' version '2.1.21'
+    id 'maven-publish'
+}
+
+group = 'com.vibeshine'
+version = '1.0.0'
+
+def publicHeaders = layout.buildDirectory.dir('prefab-headers')
+def stageHeaders = tasks.register('stageHeaders', Sync) {
+    from '../include', '../jvm/include'
+    into publicHeaders
+}
+
+android {
+    namespace = 'com.vibeshine.sdk'
+    compileSdk = 35
+    ndkVersion = providers.gradleProperty('ndkVersion').getOrElse('27.0.12077973')
+
+    defaultConfig {
+        minSdk = 26
+        consumerProguardFiles 'consumer-rules.pro'
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'
+        }
+        externalNativeBuild.cmake {
+            arguments '-DANDROID_STL=none', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+        }
+    }
+    externalNativeBuild.cmake {
+        path = file('CMakeLists.txt')
+        version = '3.22.1'
+    }
+    sourceSets.main.java.srcDirs = ['../jvm/src/main/java', '../jvm/src/main/kotlin']
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
+    }
+    buildFeatures.prefabPublishing = true
+    prefab {
+        vibeshine_jni {
+            headers = publicHeaders.get().asFile.absolutePath
+        }
+    }
+    publishing {
+        singleVariant('release') { withSourcesJar() }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8)
+    }
+}
+
+tasks.named('preBuild').configure { dependsOn stageHeaders }
+
+// The local repository carries Kotlin runtime dependency metadata alongside the AAR.
+publishing {
+    repositories {
+        maven {
+            name = 'sdk'
+            url = layout.buildDirectory.dir('repo')
+        }
+    }
+    publications {
+        release(MavenPublication) {
+            afterEvaluate { from components.release }
+        }
+    }
+}

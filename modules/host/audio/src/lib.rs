@@ -9,6 +9,10 @@ mod macos;
 mod opus;
 #[cfg(target_os = "macos")]
 pub use macos::MacDesktopAudioProvider;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+mod processing;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub use processing::AudioProcessing;
 #[cfg(windows)]
 mod wasapi;
 #[cfg(windows)]

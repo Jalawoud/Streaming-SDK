@@ -161,6 +161,44 @@ pub mod windows {
         pub launch: fn(&Logger, u32, &str, CreateProcess<'_>) -> io::Result<OwnedHandle>,
     }
 
+    /// Optional policy accompanying a trusted desktop launch registration.
+    /// This grants no process, account or window handles to the provider.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct DesktopLaunchOptions {
+        pub profile: DesktopProfile,
+        pub placement: WindowPlacement,
+    }
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub enum DesktopProfile {
+        /// Use the verified interactive shell or the per-client worker.
+        #[default]
+        Interactive,
+        /// Run in the verified, non-elevated process's own profile. Only
+        /// these additional environment defaults may pass to children.
+        CurrentProcess { defaults: &'static [&'static str] },
+    }
+
+    /// Apply only to owned windows on a host-verified capture route.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct WindowPlacement {
+        pub watch: std::time::Duration,
+        pub attempts: std::num::NonZeroU8,
+        pub retry_interval: std::time::Duration,
+        pub fit_fullscreen: bool,
+    }
+
+    impl Default for WindowPlacement {
+        fn default() -> Self {
+            Self {
+                watch: std::time::Duration::from_secs(8),
+                attempts: std::num::NonZeroU8::MIN,
+                retry_interval: std::time::Duration::ZERO,
+                fit_fullscreen: false,
+            }
+        }
+    }
+
     /// Trusted native launcher for the host's fixed, standard-user worker.
     /// The host supplies a fresh local rendezvous ID. No command, password
     /// or client-supplied argument is part of this call. The returned handle

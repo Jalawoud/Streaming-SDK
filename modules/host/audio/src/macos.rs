@@ -198,7 +198,7 @@ impl MacDesktopAudioProvider {
                 .map_err(|_| error(CANCELLED))?;
         }
         // Check the codec before touching the desktop.
-        let encoder = Encoder::new()?;
+        let encoder = Encoder::new(None)?;
         let startup = Startup {
             cancellation: context
                 .map(ProviderContext::cancellation)

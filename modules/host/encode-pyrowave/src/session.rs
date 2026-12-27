@@ -217,7 +217,7 @@ impl Session {
                     crate::linux::DmaBufInput::load(
                         &encoder.api.library,
                         encoder.device,
-                        config.adapter.as_deref(),
+                        config,
                         context.logger().clone(),
                     )
                 }
@@ -266,6 +266,46 @@ impl Session {
             #[cfg(target_os = "linux")]
             acquire: crate::linux::AcquireReadiness::default(),
         })
+    }
+
+    /// Only an actual, opted-in SDR game session needs the model. Loading it
+    /// on the first foreground submit would block the live frame queue.
+    #[cfg(target_os = "linux")]
+    pub(super) fn prepare_rtx_hdr(&mut self) {
+        let config = &self.config;
+        if config.tuning.get(PyroWaveProvider::PREPARE_RTX_HDR) != Some(&TuningValue::Bool(true))
+            || config.color.space != ColorSpace::Bt2020Pq
+            || config.bit_depth != BitDepth::Ten
+            || self.cancellation.is_cancelled()
+        {
+            return;
+        }
+        let Input::DmaBuf(input) = &mut self.input else {
+            return;
+        };
+        let settings = RtxHdrSettings::from_tuning(&config.tuning).expect("validated at open");
+        let prepared = input.prepare_hdr(
+            &self.encoder,
+            (config.width, config.height),
+            RtxHdrSettings {
+                enabled: true,
+                ..settings
+            },
+        );
+        // There may never be a submit (e.g. cancelled PLAY). Retain the
+        // device immediately if CUDA could not retire a failed setup.
+        if input.must_retain_device() {
+            self.encoder.abandon();
+        }
+        if let Err(reason) = prepared {
+            unavailable(reason).warn_action(
+                &self.logger,
+                "pyrowave.open",
+                FailureAction::Degrade,
+                "Could not prepare NVIDIA RTX HDR before playback",
+                "Desktop frames retain neutral PQ. Game frames can still use neutral conversion if the effect is unavailable.",
+            );
+        }
     }
 
     fn submission_time(&self) -> Instant {
@@ -363,6 +403,11 @@ impl Session {
                     && (1..=16384).contains(&height)
                     && u64::from(width) * u64::from(height) <= 8192 * 4320
             }
+            #[cfg(target_os = "linux")]
+            (Input::DmaBuf(_), size) => PyroWaveProvider::supports_dmabuf_size(
+                size,
+                (self.config.width, self.config.height),
+            ),
             (_, size) => size == (self.config.width, self.config.height),
         };
         if frame.kind() != self.config.input || !valid_dimensions {
@@ -438,7 +483,7 @@ impl Session {
                         decision,
                     )
                 };
-                if input.is_lost() {
+                if input.must_retain_device() {
                     self.encoder.abandon();
                 }
                 result.map(Some).map_err(failed)
@@ -459,6 +504,7 @@ impl Session {
         let readback_size =
             result.inspect_err(|_| self.budget.restore_frame_budget(prior_budget))?;
         let (bytes, critical_bytes) = self.frame(readback_size)?;
+        vibeshine_sdk::trace::stage("pyrowave.packetized");
         if bytes.len() > self.budget.frame_capacity() {
             return Err(failed(
                 "The encoded PyroWave frame exceeds the negotiated transport capacity",
@@ -500,12 +546,57 @@ impl Session {
     }
 
     #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn uses_packed_buffers_for_test(&self) -> bool {
+        matches!(&self.input, Input::DmaBuf(input) if input.uses_packed_buffers_for_test())
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn uses_truehdr_timeline_for_test(&self) -> bool {
         matches!(&self.input, Input::DmaBuf(input) if input.uses_truehdr_timeline_for_test())
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn gpu_stats_for_test(&self, report: bool) {
+        use std::ffi::{CStr, c_char, c_void};
+        type Callback = extern "C" fn(*mut c_void, *const c_char);
+        type Stats = unsafe extern "C" fn(*mut c_void, Callback, *mut c_void, bool);
+        extern "C" fn message(enabled: *mut c_void, msg: *const c_char) {
+            if !enabled.is_null() && !msg.is_null() {
+                // SAFETY: the synchronous report callback supplies a C string.
+                let text = unsafe { CStr::from_ptr(msg) }.to_string_lossy();
+                if text.contains("ms per frame") {
+                    eprintln!("GPU {text}");
+                }
+            }
+        }
+        // SAFETY: this PyroWave 1.0 device and library outlive the report call.
+        unsafe {
+            let stats = self
+                .encoder
+                .api
+                .library
+                .get::<Stats>(b"pyrowave_device_report_performance_stats\0")
+                .unwrap();
+            stats(
+                self.encoder.device,
+                message,
+                if report {
+                    self.encoder.device
+                } else {
+                    std::ptr::null_mut()
+                },
+                true,
+            );
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn decode_luma_for_test(&self, unit: &AccessUnit) -> Vec<u8> {
+        self.decode_picture_for_test(unit).luma_for_test().to_vec()
+    }
+
+    #[cfg(test)]
+    pub(super) fn decode_picture_for_test(&self, unit: &AccessUnit) -> CpuInput {
         let read_u32 = |bytes: &mut &[u8]| {
             let (prefix, rest) = bytes.split_first_chunk().unwrap();
             *bytes = rest;
@@ -525,7 +616,7 @@ impl Session {
         assert!(bytes.is_empty());
         let mut image = CpuInput::allocate(&self.config);
         self.encoder.decode_for_test(&packets, &mut image).unwrap();
-        image.luma_for_test().to_vec()
+        image
     }
 }
 

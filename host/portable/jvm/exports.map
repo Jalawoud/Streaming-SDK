@@ -1,0 +1,7 @@
+{
+    global:
+        Java_com_vibeshine_sdk_Bridge_*;
+        vs_*;
+    local:
+        *;
+};

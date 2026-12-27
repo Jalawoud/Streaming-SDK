@@ -1,0 +1,33 @@
+name: Portable SDK
+on: [push, pull_request]
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: host
+jobs:
+  hosts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup default stable
+      - run: cargo fmt --manifest-path portable/Cargo.toml -- --check
+      - run: cargo clippy --manifest-path portable/Cargo.toml --all-targets --locked -- -D warnings
+      - run: cargo test --manifest-path portable/Cargo.toml --locked
+      - run: cmake -S portable -B build -DCMAKE_BUILD_TYPE=Release -DVIBESHINE_PORTABLE_SHARED=ON
+      - run: cmake --build build --config Release
+      - run: ctest --test-dir build --build-config Release --output-on-failure
+      - if: runner.os == 'Linux'
+        run: |
+          cargo fetch --locked
+          VIBESHINE_BUILD_JVM=ON portable/tools/verify-linux.sh "$RUNNER_TEMP/native"
+      - if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          portable/apple/test.sh

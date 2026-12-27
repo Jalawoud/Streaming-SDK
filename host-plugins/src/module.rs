@@ -165,14 +165,15 @@ impl SignedImage {
 
     fn into_module(self) -> VerifiedModule {
         let private_defaults = self.manifest.as_ref().is_some_and(|m| m.version == 3);
-        let (drivers, _reuse, request) = self
+        let (drivers, _reuse, request, plugin) = self
             .manifest
-            .map(|m| (m.drivers, m.reuse, m.privileges))
+            .map(|m| (m.drivers, m.reuse, m.privileges, m.plugin))
             .unwrap_or_default();
         VerifiedModule {
             owner: self.owner,
             artifact: self.artifact,
             digest: self.digest,
+            plugin,
             private_defaults,
             request,
             #[cfg(any(target_os = "linux", windows))]
@@ -208,6 +209,7 @@ pub(crate) enum UpdateMode {
 /// Authenticated image. Every launch independently checks the deployment's
 /// current permission decision before issuing any worker capabilities.
 pub struct VerifiedModule {
+    pub(crate) plugin: Option<vibeshine_sdk::plugins::Plugin>,
     digest: String,
     pub(crate) private_defaults: bool,
     request: Option<vibeshine_sdk::privileges::Request>,
@@ -472,6 +474,33 @@ pub(crate) mod backend;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn signed_release_includes_the_declaration_in_its_pin() -> Result<(), Error> {
+        let key = SigningKey::from_bytes(&[34; 32]);
+        let public_key = key.verifying_key().to_public_key_pem(Default::default())?;
+        let declaration = serde_json::json!({
+            "version":1, "drivers":[],
+            "plugin":{"source":"https://github.com/example/display","version":"1.0.0",
+                "commit":"1".repeat(40), "provides":{"display":"1.0.0"},
+                "claims":{"display.resize":"stackable","display.destroy":"exclusive"}}
+        });
+        let package = package_worker(b"worker".to_vec(), &serde_json::to_vec(&declaration)?)?;
+        let signature = key.sign(&signing_message("display", &package)?).to_bytes();
+        let module = VerifiedModule::verify("display", &public_key, package.clone(), &signature)?;
+        assert_eq!(module.digest, HEXLOWER.encode(&Sha256::digest(&package)));
+        assert_eq!(module.artifact, b"worker");
+        let metadata = module.plugin.unwrap();
+        assert_eq!(
+            metadata.claims["display.destroy"],
+            vibeshine_sdk::plugins::Mode::Exclusive
+        );
+        let mut changed = declaration;
+        changed["plugin"]["claims"]["display.destroy"] = "stackable".into();
+        let replacement = package_worker(b"worker".to_vec(), &serde_json::to_vec(&changed)?)?;
+        assert!(VerifiedModule::verify("display", &public_key, replacement, &signature).is_err());
+        Ok(())
+    }
+
     use super::*;
     use ed25519_dalek::{Signer, SigningKey, pkcs8::EncodePublicKey};
     use vibeshine_sdk::drivers::Requirement;

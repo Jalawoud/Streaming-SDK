@@ -2,6 +2,8 @@
 
 Build a [standalone client](runtime/README.md), a [host](host/README.md) or an extension with this repository. [Tsuki](https://github.com/Nonary/Tsuki) and [Amaterasu](https://github.com/Nonary/Amaterasu) pin a revision as their `sdk` submodule. For a plugin, start with the revision used by its target application.
 
+See [plugin dependencies and authority](plugins.md) for GitHub sources, public APIs, operation claims and release locks.
+
 | Extension | Where to start |
 | --- | --- |
 | Add plugin management to an existing host | [Host plugin manager](host-plugins/README.md) and [host with its own streaming loop](examples/host-plugins) |
@@ -31,6 +33,8 @@ runs independent implementations at both ends of a TCP stream.
 | Android ARM64 | [SDLActivity example](examples/client/android/README.md), OpenGL ES, MediaCodec | [App-authorized frame handoff](host/android.md) and MediaCodec |
 
 Each role has a small consumer with one direct Rust dependency. The [host example](host/examples/standalone) runs a capture loop with synthetic frames and a hook. The [player](examples/client) runs offline or connects to a paired host. Both work without an application checkout. Hardware acceleration depends on the device and codec. The [client guide](runtime/README.md#presentation-and-providers) lists display and decoder limits. See the [host provider matrix](modules/host/README.md) for features the embedding host must supply, including platform permissions and display capture.
+
+See [linked launch targets](launch-targets.md) for a paired provider, local actions and optional resource claims.
 
 Choose individual built-ins and publish signed updates for a single module with the [module guide](modules/README.md).
 

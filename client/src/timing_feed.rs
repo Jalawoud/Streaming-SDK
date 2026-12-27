@@ -58,15 +58,24 @@ pub struct StreamStats {
     pub host_min: u64,
     pub host_max: u64,
     pub host_sum: u64,
-    #[serde(default)] pub received_bytes: u64,
-    #[serde(default)] pub reassembly_us: u64,
-    #[serde(default)] pub reassembly_samples: u64,
-    #[serde(default)] pub received_mbps: f64,
-    #[serde(default)] pub host_pacing_percent: f64,
-    #[serde(default)] pub host_pacing_valid: u32,
-    #[serde(skip)] pub gpu_draw_us: u32, // Vulkan HUD only; not part of presentation-timing/1.
-    #[serde(default)] pub output_to_submit_us: u64,
-    #[serde(default)] pub submit_samples: u64,
+    #[serde(default)]
+    pub received_bytes: u64,
+    #[serde(default)]
+    pub reassembly_us: u64,
+    #[serde(default)]
+    pub reassembly_samples: u64,
+    #[serde(default)]
+    pub received_mbps: f64,
+    #[serde(default)]
+    pub host_pacing_percent: f64,
+    #[serde(default)]
+    pub host_pacing_valid: u32,
+    #[serde(skip)]
+    pub gpu_draw_us: u32, // Vulkan HUD only; not part of presentation-timing/1.
+    #[serde(default)]
+    pub output_to_submit_us: u64,
+    #[serde(default)]
+    pub submit_samples: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
@@ -218,16 +227,29 @@ mod tests {
         let mut json = serde_json::json!({ "contract": CONTRACT, "observed_us": 42,
             "epoch": 1, "presenter": "dxgi-standard", "stream_fps": 60, "output_mode_hz": 120,
             "buffer_busy_skips": 0 });
-        assert!(serde_json::from_value::<TimingSnapshot>(json.clone()).unwrap().capture_latency.is_none());
-        for (name, endpoint) in [("submit_estimate", CaptureEndpoint::SubmitEstimate),
-                                 ("display_event", CaptureEndpoint::DisplayEvent),
-                                 ("dxgi_refresh_estimate", CaptureEndpoint::DxgiRefreshEstimate),
-                                 ("dxgi_present_window", CaptureEndpoint::DxgiPresentWindow)] {
+        assert!(
+            serde_json::from_value::<TimingSnapshot>(json.clone())
+                .unwrap()
+                .capture_latency
+                .is_none()
+        );
+        for (name, endpoint) in [
+            ("submit_estimate", CaptureEndpoint::SubmitEstimate),
+            ("display_event", CaptureEndpoint::DisplayEvent),
+            (
+                "dxgi_refresh_estimate",
+                CaptureEndpoint::DxgiRefreshEstimate,
+            ),
+            ("dxgi_present_window", CaptureEndpoint::DxgiPresentWindow),
+        ] {
             json["capture_latency"] = serde_json::json!({ "endpoint": name, "median_us": 2000,
                 "p95_us": 3000, "uncertainty_us": 97, "eligible": 40, "displayed": 20 });
             let s: TimingSnapshot = serde_json::from_value(json.clone()).unwrap();
             assert_eq!(s.capture_latency.as_ref().unwrap().endpoint, endpoint);
-            assert_eq!(serde_json::to_value(s).unwrap()["capture_latency"], json["capture_latency"]);
+            assert_eq!(
+                serde_json::to_value(s).unwrap()["capture_latency"],
+                json["capture_latency"]
+            );
         }
     }
     #[test]
@@ -242,8 +264,14 @@ mod tests {
             &[100, 6, 10, 11, 0, 0]
         );
         for row in ["capture_latency_estimate", "glass_estimate"] {
-            let layout = serde_json::json!({"contract":"stats-layout/1", "scale_percent":100, "rows":[row]});
-            assert_eq!(StatsLayout::parse(layout.to_string().as_bytes()).unwrap().renderer_bytes(), &[100, 11, 0, 0, 0, 0]);
+            let layout =
+                serde_json::json!({"contract":"stats-layout/1", "scale_percent":100, "rows":[row]});
+            assert_eq!(
+                StatsLayout::parse(layout.to_string().as_bytes())
+                    .unwrap()
+                    .renderer_bytes(),
+                &[100, 11, 0, 0, 0, 0]
+            );
         }
         let classic = br#"{"contract":"stats-layout/1","scale_percent":100,"rows":["frametime_graph","stream_stats","capture_latency","vrr_policy"]}"#;
         assert_eq!(

@@ -6,7 +6,8 @@ description = "Host-provided APIs for Amaterasu plugins"
 publish = false
 
 [workspace]
-members = ["examples/plugin-interfaces/*", "security", "sandbox", "sandbox/windows"]
+members = ["examples/plugin-interfaces/*", "portable/session", "security", "sandbox", "sandbox/windows"]
+exclude = ["portable"]
 default-members = ["."]
 resolver = "3"
 
@@ -16,10 +17,11 @@ unsafe_code = "deny"
 [features]
 lifecycle-tests = []
 json = ["dep:serde", "serde/derive", "dep:serde_json"]
-interfaces = ["json", "serde/rc"]
+interfaces = ["json", "serde/rc", "dep:semver"]
 worker = ["interfaces", "dep:rustix", "dep:windows-sys"]
 
 [dependencies]
+semver = { version = "1", optional = true }
 serde = { version = "1", optional = true }
 serde_json = { version = "1", optional = true }
 

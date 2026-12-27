@@ -14,6 +14,8 @@ pub const MAX_MANIFEST_BYTES: usize = 16 * 1024;
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Manifest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) plugin: Option<vibeshine_sdk::plugins::Plugin>,
     pub(super) version: u8,
     pub(super) drivers: Vec<DriverDependency>,
     #[serde(default)]
@@ -57,6 +59,9 @@ fn parse(data: &[u8]) -> Result<Manifest, Error> {
     }
     if !DriverDependency::valid_list(&manifest.drivers) {
         return Err("invalid or duplicate signed driver declaration".into());
+    }
+    if let Some(plugin) = &manifest.plugin {
+        plugin.validate()?;
     }
     Ok(manifest)
 }

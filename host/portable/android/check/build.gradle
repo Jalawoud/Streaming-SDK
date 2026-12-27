@@ -1,0 +1,43 @@
+plugins {
+    id 'com.android.application' version '8.9.3'
+    id 'org.jetbrains.kotlin.android' version '2.1.21'
+}
+
+android {
+    namespace = 'com.vibeshine.check'
+    compileSdk = 35
+    ndkVersion = providers.gradleProperty('ndkVersion').getOrElse('27.0.12077973')
+    defaultConfig {
+        minSdk = 26
+        targetSdk = 35
+        externalNativeBuild.cmake {
+            arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+        }
+    }
+    externalNativeBuild.cmake {
+        path = file('CMakeLists.txt')
+        version = '3.22.1'
+    }
+    buildFeatures.prefab = true
+    // AGP 8.9 sees both the linked Prefab library and the AAR's JNI entry.
+    // The check compares the packaged bytes with the original AAR.
+    packaging.jniLibs.pickFirsts += ['**/libvibeshine_jni.so']
+    buildTypes.release {
+        minifyEnabled = true
+        proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'check.pro'
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8)
+    }
+}
+
+dependencies {
+    implementation 'com.vibeshine:vibeshine:1.0.0'
+}

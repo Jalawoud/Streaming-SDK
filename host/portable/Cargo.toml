@@ -1,0 +1,30 @@
+[package]
+name = "vibeshine-portable"
+version = "1.0.0"
+edition = "2024"
+publish = false
+description = "Vibeshine native host and plugin runtime"
+readme = "rust.md"
+include = [
+    "/src/**/*.rs",
+    "/include/vibeshine.h",
+    "/examples/*.rs",
+    "/tests/rust*.rs",
+    "/tests/session_plugin.c",
+    "/rust.md",
+    "/Cargo.lock",
+]
+
+[lib]
+name = "vibeshine_portable"
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[workspace]
+exclude = ["session"]
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[[example]]
+name = "rust_session_plugin"
+crate-type = ["cdylib"]

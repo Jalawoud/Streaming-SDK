@@ -663,6 +663,24 @@ impl SessionInterfaces {
         )?;
         let settings = resources.settings.clone().map(PeerSettings::worker);
         let (descriptor, endpoint) = Self::launch(module, self.account, resources, Role::Provider)?;
+        if let Some(plugin) = &module.plugin {
+            let api = plugin
+                .provides
+                .get(id)
+                .ok_or("provider did not declare its interface")?;
+            let version = semver::Version::parse(api)?;
+            if version.major != u64::from(descriptor.major)
+                || version.minor != u64::from(descriptor.minor)
+                || descriptor
+                    .operations
+                    .iter()
+                    .any(|op| !plugin.claims.contains_key(&format!("{id}.{op}")))
+            {
+                return Err(
+                    "worker announcement exceeds its signed operations or API version".into(),
+                );
+            }
+        }
         self.insert_provider(
             id,
             major,

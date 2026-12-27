@@ -1,0 +1,20 @@
+[package]
+name = "vibeshine-portable-session"
+version = "1.0.0"
+edition = "2024"
+publish = false
+description = "Vibeshine SDK session listener for portable native plugins"
+
+[dependencies]
+vibeshine-sdk = { path = "../..", version = "=0.7.0" }
+vibeshine-portable = { path = "..", version = "=1.0.0" }
+
+[dev-dependencies]
+vibeshine-sdk = { path = "../..", version = "=0.7.0", features = ["lifecycle-tests"] }
+
+[lints.rust]
+unsafe_code = "deny"
+
+[[example]]
+name = "portable_hooks"
+crate-type = ["cdylib"]

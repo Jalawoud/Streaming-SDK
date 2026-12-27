@@ -1,0 +1,8 @@
+{
+    global:
+        Java_com_vibeshine_sdk_*;
+        JNI_On*;
+        vs_*;
+    local:
+        *;
+};
