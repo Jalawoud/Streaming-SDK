@@ -34,13 +34,13 @@ def test(root, exe):
     assert contract == "hud-presentation/1"
     provider = root / "hud.so"
     source = r"""
-#define ml_hud_format_v1 reference
+#define ml_hud_format_v1 streaming_test_compact_hud_format
 #include "compact.c"
 #undef ml_hud_format_v1
 int32_t ml_hud_format_v1(const void *sample, void *content) {
     const M7HudSampleV1 *s = sample;
     M7HudContentV1 *out = content;
-    if (!reference(sample,content) || !s->stats->rendered) return 1;
+    if (!streaming_test_compact_hud_format(sample,content) || !s->stats->rendered) return 1;
     out->count = 1;
     snprintf(out->text[0], sizeof out->text[0], "HUD callback %ux%u",s->width,s->height);
     fprintf(stderr,"%s\n",out->text[0]);
