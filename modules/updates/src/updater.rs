@@ -1,6 +1,7 @@
 //! A shared scheduler for the application's trusted inventory. The cache is
 //! display-only. Every installation independently fetches and verifies its offer.
-use super::{Module, Result, Status, Store, atomic, components, read, sources};
+pub use super::channels::register_channels;
+use super::{Module, Result, Status, Store, atomic, channels, components, read, sources};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -8,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     env,
-    fs::{self, File},
+    fs::File,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -26,6 +27,8 @@ enum Mode {
 
 #[derive(Default, Deserialize, Serialize)]
 struct Schedule {
+    #[serde(default)]
+    channel: Option<String>,
     mode: Mode,
     last_check: Option<u64>,
     next_check: Option<u64>,
@@ -74,11 +77,11 @@ impl Schedule {
         }
     }
 
-    fn due(&self, now: u64) -> bool {
+    fn due(&self, now: u64, interval: u64) -> bool {
         self.mode != Mode::Off
             && self
                 .next_check
-                .is_none_or(|t| t <= now || t > now.saturating_add(INTERVAL))
+                .is_none_or(|t| t <= now || t > now.saturating_add(interval))
     }
 
     fn set_mode(&mut self, mode: Mode, now: u64) {
@@ -87,6 +90,15 @@ impl Schedule {
             self.next_check = (mode != Mode::Off).then_some(now);
         }
     }
+}
+
+pub(crate) fn channel(path: &Path) -> Result<String> {
+    let file = path
+        .with_extension("installed")
+        .join("channels/schedule.json");
+    Ok(Schedule::read(&file)?
+        .channel
+        .unwrap_or_else(|| "stable".into()))
 }
 
 fn cache_key(module: &Module, store: &Store) -> String {
@@ -177,7 +189,9 @@ pub fn run(
                 .filter(|m| !private.iter().any(|p| p.id == m.id)),
         )
         .collect();
-    let path = env::var_os("STREAMING_MODULES").map(PathBuf::from);
+    let path = env::var_os("STREAMING_MODULES")
+        .map(PathBuf::from)
+        .or_else(|| channels::registered().map(|(_, p)| p.to_owned()));
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     run_at(app, &inventory, action, argument, path.as_deref(), now)
 }
@@ -190,7 +204,14 @@ fn run_at(
     path: Option<&Path>,
     now: u64,
 ) -> Result<Value> {
+    let embedded = channels::registered().map(|(pins, _)| pins);
+    let interval = if embedded.is_some() {
+        4 * 60 * 60
+    } else {
+        INTERVAL
+    };
     let (requested, target) = match (action, argument) {
+        ("channel", Some(name)) if embedded.is_some() && channels::NAMES.contains(&name) => (None,None),
         ("policy", Some("off")) => (Some(Mode::Off), None),
         ("policy", Some("check")) => (Some(Mode::Check), None),
         ("policy", Some("install")) => (Some(Mode::Install), None),
@@ -198,7 +219,51 @@ fn run_at(
         ("check" | "update" | "rollback", Some(id)) if !id.is_empty() => (None, Some(id)),
         _ => return Err("expected status, tick, check [ID], update [ID], rollback ID or policy off|check|install".into()),
     };
-    let mut pins = path.map(sources).transpose()?.unwrap_or_default();
+    let mut schedule = Schedule::default();
+    let mut writer = None;
+    if let Some(path) = path {
+        let root = path
+            .with_extension("installed")
+            .join(if embedded.is_some() {
+                "channels".to_owned()
+            } else {
+                format!("updater-{app}")
+            });
+        let file = root.join("schedule.json");
+        schedule = Schedule::read(&file)?;
+        if action != "status" && (action != "tick" || schedule.due(now, interval)) {
+            super::private_dir(&root)?;
+            let lock = File::options()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(root.join("lock"))?;
+            lock.try_lock()?;
+            // A different launcher may have completed the same scheduled tick.
+            schedule = Schedule::read(&file)?;
+            writer = Some((file, lock));
+        }
+    }
+    let release = if let Some(pins) = embedded {
+        let selected = schedule.channel.get_or_insert_with(|| "stable".into());
+        if action == "channel"
+            && let Some(channel) = argument
+            && selected != channel
+        {
+            *selected = channel.to_owned();
+            schedule.last_check = None;
+            schedule.next_check = (schedule.mode != Mode::Off).then_some(now);
+            schedule.results.clear();
+        }
+        Some(pins.release(selected)?)
+    } else {
+        None
+    };
+    let mut pins = path
+        .filter(|_| embedded.is_none())
+        .map(sources)
+        .transpose()?
+        .unwrap_or_default();
     let mut ids = BTreeSet::new();
     let mut inventory = Vec::new();
     for &module in modules {
@@ -206,7 +271,13 @@ fn run_at(
             return Err("duplicate module in application inventory".into());
         }
         let store = match path {
-            Some(path) => Store::for_pin(module, path, pins.remove(module.id))?,
+            Some(path) => {
+                let source = match (embedded, &release) {
+                    (Some(pins), Some(release)) => pins.pin(module, release),
+                    _ => pins.remove(module.id),
+                };
+                Store::for_pin(module, path, source)?
+            }
             None => None,
         };
         inventory.push((module, store));
@@ -219,30 +290,6 @@ fn run_at(
         return Err("unknown module or missing publisher pin".into());
     }
     let configured = inventory.iter().any(|(_, store)| store.is_some());
-    let mut schedule = Schedule::default();
-    let mut writer = None;
-    if let Some(path) = path {
-        let root = path
-            .with_extension("installed")
-            .join(format!("updater-{app}"));
-        let file = root.join("schedule.json");
-        schedule = Schedule::read(&file)?;
-        if action != "status"
-            && (action != "tick" || schedule.due(now))
-            && (configured || requested == Some(Mode::Off))
-        {
-            fs::create_dir_all(&root)?;
-            let lock = File::options()
-                .create(true)
-                .truncate(false)
-                .write(true)
-                .open(root.join("lock"))?;
-            lock.try_lock()?;
-            // A different launcher may have completed the same scheduled tick.
-            schedule = Schedule::read(&file)?;
-            writer = Some((file, lock));
-        }
-    }
     if let Some(mode) = requested {
         if mode != Mode::Off && !configured {
             return Err(
@@ -253,7 +300,7 @@ fn run_at(
     }
 
     let job = match action {
-        "tick" if writer.is_some() && schedule.due(now) => {
+        "tick" if writer.is_some() && schedule.due(now, interval) => {
             Some(if schedule.mode == Mode::Install {
                 "update"
             } else {
@@ -308,7 +355,7 @@ fn run_at(
     if matches!(job, Some("check" | "update")) {
         schedule.last_check = Some(now);
         if schedule.mode != Mode::Off && target.is_none() {
-            schedule.next_check = Some(now.saturating_add(INTERVAL));
+            schedule.next_check = Some(now.saturating_add(interval));
         }
     }
     if let Some((file, _lock)) = writer {
@@ -316,10 +363,12 @@ fn run_at(
         atomic(&file, &serde_json::to_vec(&schedule)?)?;
     }
     Ok(
-        json!({"mode":schedule.mode, "last_check":schedule.last_check,
+        json!({"channel":release.as_ref().map(|r| &r.channel),"mode":schedule.mode, "last_check":schedule.last_check,
               "next_check":schedule.next_check, "modules":entries}),
     )
 }
 
+#[cfg(test)]
+use std::fs;
 #[cfg(test)]
 mod tests;

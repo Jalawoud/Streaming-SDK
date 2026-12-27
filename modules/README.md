@@ -141,7 +141,14 @@ Open **Settings → About → Core module updates** in Tsuki or
 Only the local operator or distributor can provision a source. A browser
 request, community plugin or release manifest cannot add a module or pin.
 
-### Provision trusted sources
+GitHub builds use **Stable** by default. Change the channel in the UI or
+with `moonlight-7 modules updater channel pre-release` (on the host use
+`vibeshine-core`). Choices are `stable`, `pre-release` and `canary`.
+Each channel keeps separate selections and rollback history. Components
+switch when next opened. A custom `STREAMING_MODULES` file overrides
+the built-in sources. See [publishing and promotion](release/README.md).
+
+### Provision custom sources
 
 Use an independently trusted Ed25519 **public** key and the exact packaged
 application. From the SDK root, create a new configuration in an existing
@@ -190,7 +197,7 @@ pins, the updater makes no release requests.
 Changing to an automatic mode makes the next timer tick due immediately.
 The launcher and host check the schedule on startup and at one-minute
 intervals while enabled. A full check or update schedules the next attempt
-six hours later. Missed checks run on the next eligible tick. No standalone
+four hours later for GitHub channels or six hours later for custom feeds. Missed checks run on the next eligible tick. No standalone
 daemon is required. The host keeps checking with the browser closed.
 
 Both application CLIs expose the same JSON interface. Substitute

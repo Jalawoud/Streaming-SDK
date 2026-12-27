@@ -62,6 +62,9 @@ def prepare_host(src, staging):
     for path in ("Cargo.toml", "Cargo.lock"):
         shutil.copy2(src/path, staging/path)
     trees = ["crates", "src", "tools/invariant-lints", sdk_root/"modules"]
+    if (src/"updates/channels.json").is_file():
+        (staging/"updates").mkdir()
+        shutil.copy2(src/"updates/channels.json", staging/"updates/channels.json")
     if local:
         trees.append("vibeshine_sdk")
     for name in ("host", "host-plugins", "client"):

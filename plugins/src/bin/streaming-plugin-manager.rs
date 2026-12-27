@@ -7,6 +7,7 @@ const USAGE: &str = "Usage: streaming-plugin-manager --app-id ID --app-version V
     plugins manage COMMAND [ARGS] | plugins list | plugins verify DIR TRUSTED-PUBLIC.pem
     | modules list | modules ACTION ID
     | modules updater status|tick|check|update|rollback|policy [ID_OR_MODE]
+    | modules updater channel stable|pre-release|canary
     | plugins check-media | plugins check-pacing [--require-timing-proposals]";
 
 fn main() -> Result<()> {

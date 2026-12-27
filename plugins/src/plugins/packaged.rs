@@ -661,7 +661,7 @@ impl Slot {
             let Some(root) = self.directory(manager)? else {
                 return Ok(None);
             };
-            if std::env::var_os("STREAMING_MODULES").is_none() {
+            if !streaming_updates::sources_enabled() {
                 return self.resolve(&root);
             }
             if self.resolve(&root)?.is_none() && self.sharing() != Sharing::Single {
@@ -709,7 +709,7 @@ impl Slot {
             return Ok(Vec::new());
         };
         let mut entries = self.resolve_all(&root)?;
-        if std::env::var_os("STREAMING_MODULES").is_none() {
+        if !streaming_updates::sources_enabled() {
             return Ok(entries);
         }
         let linked = entries.is_empty();

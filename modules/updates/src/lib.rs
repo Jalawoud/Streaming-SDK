@@ -1,5 +1,6 @@
 //! Opt-in, per-module updates. The distribution supplies the allowed module
 //! contracts. Only a local operator can pin a repository and signing key.
+mod channels;
 pub mod components;
 #[path = "../../../github.rs"]
 mod github;
@@ -61,6 +62,8 @@ impl std::fmt::Display for Outcome {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Source {
+    #[serde(skip)]
+    release: Option<std::sync::Arc<channels::Release>>,
     // A legacy map-only pin must never gain permission to supply executable code.
     #[serde(default)]
     native: bool,
@@ -122,6 +125,21 @@ fn atomic(file: &Path, bytes: &[u8]) -> Result<()> {
     temp.persist(file)?;
     Ok(())
 }
+pub fn sources_enabled() -> bool {
+    channels::registered().is_some() || std::env::var_os("STREAMING_MODULES").is_some()
+}
+
+fn private_dir(path: &Path) -> Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.recursive(true).create(path)?;
+    Ok(())
+}
+
 fn sources(path: &Path) -> Result<BTreeMap<String, Source>> {
     if !path.is_absolute() {
         return Err("expected an absolute module configuration path".into());
@@ -130,6 +148,10 @@ fn sources(path: &Path) -> Result<BTreeMap<String, Source>> {
 }
 impl Store {
     fn open(m: &Module) -> Result<Option<Self>> {
+        if let Some((pins, path)) = channels::registered() {
+            let release = pins.release(&updater::channel(path)?)?;
+            return Self::for_pin(m, path, pins.pin(m, &release));
+        }
         let Some(path) = std::env::var_os("STREAMING_MODULES").map(PathBuf::from) else {
             return Ok(None);
         };
@@ -170,6 +192,9 @@ impl Store {
             return Ok(None);
         }
         let mut root = path.with_extension("installed").join(m.id).join(m.target);
+        if let Some(release) = &source.release {
+            root.push(&release.channel);
+        }
         // Private ABI builds may reuse a logical ID previously used for a
         // portable bridge. Keep rollback and replay protection per baseline.
         if m.contract.starts_with("distribution/2/") {
@@ -227,7 +252,7 @@ impl Store {
             Err(e) => Err(e.into()),
         }
     }
-    fn verified_manifest(&self, m: &Module, s: &Signed) -> Result<Manifest> {
+    fn authenticate(&self, s: &Signed) -> Result<()> {
         let mut raw = [0; 32];
         hex::decode_to_slice(&self.source.key, &mut raw)?;
         let key = VerifyingKey::from_bytes(&raw)?;
@@ -235,6 +260,10 @@ impl Store {
             s.manifest.as_bytes(),
             &Signature::from_slice(&hex::decode(&s.signature)?)?,
         )?;
+        Ok(())
+    }
+    fn verified_manifest(&self, m: &Module, s: &Signed) -> Result<Manifest> {
+        self.authenticate(s)?;
         let meta: Manifest = serde_json::from_str(&s.manifest)?;
         if meta.id != m.id
             || meta.contract != m.contract
@@ -299,7 +328,7 @@ impl Store {
                 status,
             })
         };
-        fs::create_dir_all(&self.root)?;
+        private_dir(&self.root)?;
         let lock = File::options()
             .create(true)
             .truncate(false)
@@ -328,7 +357,21 @@ impl Store {
                     .filter(|prev| self.load(m, prev, false).is_ok());
             }
             "check" | "update" => {
-                let offer: Signed = serde_json::from_slice(&self.fetch("latest.json", 8192)?)?;
+                let offer: Signed = if let Some(release) = &self.source.release {
+                    let Some(offer) = release.offer(self, m)? else {
+                        let version = match &state.current {
+                            Some(s) => self.load(m, s, false)?.version.to_string(),
+                            None => m.bundled.into(),
+                        };
+                        return outcome(version, Status::Current);
+                    };
+                    if offer.manifest.len() > 8192 {
+                        return Err("oversized release manifest".into());
+                    }
+                    offer
+                } else {
+                    serde_json::from_slice(&self.fetch("latest.json", 8192)?)?
+                };
                 let meta = self.verified_manifest(m, &offer)?;
                 let baseline = Version::parse(m.bundled)?;
                 if meta.version == baseline && state.highest.is_none() && state.current.is_none() {

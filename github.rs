@@ -49,7 +49,24 @@ pub fn repository(url: &str) -> &str {
 /// Only the two hops of an explicit GitHub release asset request are allowed.
 /// An ordinary HTTPS index never opts in to redirects.
 pub fn release_redirect(request: &str, from: &str, to: &str) -> bool {
-    let Some((repo, asset)) = request.split_once("/releases/latest/download/") else {
+    // A channel is a fixed tag, never a user-selected redirect target.
+    let fixed = request
+        .split_once("/releases/download/")
+        .and_then(|(repo, tail)| {
+            let (tag, asset) = tail.split_once('/')?;
+            matches!(
+                tag,
+                "modules-canary" | "modules-pre-release" | "modules-stable"
+            )
+            .then_some((repo, asset))
+        });
+    if fixed.is_some()
+        && (from != request || !to.starts_with("https://release-assets.githubusercontent.com/"))
+    {
+        return false;
+    }
+    let Some((repo, asset)) = fixed.or_else(|| request.split_once("/releases/latest/download/"))
+    else {
         return false;
     };
     if canonical(repo).is_none()
@@ -88,6 +105,18 @@ fn github_release_download_does_not_enable_general_redirects() {
     let req = "https://github.com/example/test/releases/latest/download/index.json";
     let tag = "https://github.com/example/test/releases/download/v1.2/index.json";
     let asset = "https://release-assets.githubusercontent.com/assets/123?token=example";
+    for channel in ["stable", "pre-release", "canary"] {
+        let url = format!(
+            "https://github.com/example/test/releases/download/modules-{channel}/latest.json"
+        );
+        assert!(release_redirect(&url, &url, asset));
+        assert!(!release_redirect(&url, &url, tag));
+        assert!(!release_redirect(
+            &url,
+            &url,
+            "https://release-assets.githubusercontent.com.evil.test/x"
+        ));
+    }
     assert!(release_redirect(req, req, tag));
     assert!(release_redirect(req, tag, asset));
     for url in [
