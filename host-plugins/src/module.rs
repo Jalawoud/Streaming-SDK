@@ -165,7 +165,7 @@ impl SignedImage {
 
     fn into_module(self) -> VerifiedModule {
         let private_defaults = self.manifest.as_ref().is_some_and(|m| m.version == 3);
-        let (drivers, _reuse, request, plugin) = self
+        let (drivers, _reuse, request, _plugin) = self
             .manifest
             .map(|m| (m.drivers, m.reuse, m.privileges, m.plugin))
             .unwrap_or_default();
@@ -173,7 +173,8 @@ impl SignedImage {
             owner: self.owner,
             artifact: self.artifact,
             digest: self.digest,
-            plugin,
+            #[cfg(any(target_os = "linux", windows, test))]
+            plugin: _plugin,
             private_defaults,
             request,
             #[cfg(any(target_os = "linux", windows))]
@@ -209,6 +210,7 @@ pub(crate) enum UpdateMode {
 /// Authenticated image. Every launch independently checks the deployment's
 /// current permission decision before issuing any worker capabilities.
 pub struct VerifiedModule {
+    #[cfg(any(target_os = "linux", windows, test))]
     pub(crate) plugin: Option<vibeshine_sdk::plugins::Plugin>,
     digest: String,
     pub(crate) private_defaults: bool,

@@ -1007,6 +1007,7 @@ dependencies = [
  "streaming-input",
  "streaming-plugins",
  "streaming-redirection",
+ "streaming-usbip",
  "tempfile",
  "tsuki-sdk",
  "windows",
@@ -1076,6 +1077,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "streaming-usbip"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+]
+
+[[package]]
 name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1140,6 +1148,7 @@ dependencies = [
 name = "tsuki-sdk"
 version = "0.1.0"
 dependencies = [
+ "semver",
  "serde",
  "serde_json",
 ]

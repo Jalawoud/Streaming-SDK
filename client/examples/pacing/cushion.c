@@ -1,5 +1,5 @@
-// A timing wrapper for a package where core.vrr explicitly allows stacking.
-// The stock exclusive policy keeps control. The host checks the final deadline.
+// The version 1 binding explicitly wraps core.vrr. Graph-aware clients also
+// require the policy to opt into stacking. The host checks the final deadline.
 #include <string.h>
 #include <stdlib.h>
 #include "pacing_provider.h"

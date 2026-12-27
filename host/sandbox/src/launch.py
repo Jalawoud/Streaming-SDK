@@ -7,7 +7,9 @@ import resource
 import socket
 import sys
 
-os.closerange(3, 2**31 - 1)
+# Older Python builds close each number individually. Bound the sweep by
+# the highest open descriptor in this single-threaded Linux bootstrap.
+os.closerange(3, max(map(int, os.listdir("/proc/self/fd"))) + 1)
 channel = socket.socket(fileno=2)
 marker, images, _, _ = socket.recv_fds(channel, 1, 1)
 channel.detach()

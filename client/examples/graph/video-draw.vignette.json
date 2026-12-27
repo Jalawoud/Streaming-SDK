@@ -1,0 +1,10 @@
+{
+  "contract": "video-draw/1",
+  "id": "core.video-draw.vignette",
+  "version": "1.0.0",
+  "name": "Vignette",
+  "source": "https://github.com/Nonary/Streaming-SDK/blob/main/client/examples/graph/video-draw.vignette.json",
+  "claims": {"picture.effect":"stackable"},
+  "optionalDependencies": {"https://github.com/Nonary/Streaming-SDK/blob/main/client/examples/graph/video-draw.warm.json": "^1"},
+  "settings": [{"key": "enabled", "kind": "boolean", "label": "Enable the vignette", "default": true}]
+}

@@ -258,7 +258,7 @@ jobs:
       - name: Build the ARM64 host, encoder, client and unsigned offline activity
         run: |
           rustup target add aarch64-linux-android
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
           export CARGO_TARGET_DIR="$RUNNER_TEMP/target"
           bash runtime/android/build-deps.sh "$RUNNER_TEMP/native"
           source "$RUNNER_TEMP/native/env.sh"

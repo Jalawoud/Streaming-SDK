@@ -295,7 +295,7 @@ impl MacDesktopAudio {
         let Some(sequence) = self.take(timeout, &mut pcm)? else {
             return Ok(None);
         };
-        let data = self.encoder.encode(&pcm[..self.samples])?;
+        let data = self.encoder.encode(&mut pcm[..self.samples])?;
         Ok(Some(AudioPacket { sequence, data }))
     }
 }

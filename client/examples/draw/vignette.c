@@ -1,5 +1,6 @@
-// Warm colours and Vignette both opt into picture.effect stacking.
-// The optional dependency puts Warm colours first when both are installed.
+// Darker edges. Only one plugin can change the whole picture, so this one was
+// made to work with "Warm colours", which knows nothing about it: its binding
+// supports core.video-draw.warm, and it runs that effect first.
 #include "draw_quad.h"
 
 #ifdef M7_GL21

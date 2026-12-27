@@ -32,7 +32,7 @@ A consumer uses the same URL as the key in `dependencies` or `optionalDependenci
 
 ## Tsuki
 
-Native package bindings use these fields at the top level. See the [stackable effects](client/examples/draw/video-draw.vignette.json), [VRR policy](modules/client/core-vrr/video-pacing.json) and [frame repair](modules/client/core-repair/video-repair.json). The stock policy owns only `video-pacing`. A wrapper such as [Cushion](client/examples/pacing/video-pacing.cushion.json) needs a build where the policy also explicitly opts into stacking. The default installation keeps the VRR deadline exclusive.
+Graph-aware clients use these fields at the top level. The graph examples are separate from the SDK player’s version 1 bindings, which use claim lists and explicit `supports` entries. See the [stackable effects](client/examples/graph/video-draw.vignette.json), [VRR policy](client/examples/graph/video-pacing.json) and [frame repair](client/examples/graph/video-repair.json). The stock policy owns only `video-pacing`. A wrapper such as [Cushion](client/examples/graph/video-pacing.cushion.json) needs a build where the policy also explicitly opts into stacking. The default installation keeps the VRR deadline exclusive.
 
 For a public API, add a field such as `"provides": {"timing": "2.1.0"}` and export `m7_get_api_v1`. A media or pacing consumer exports `m7_bind_apis_v1` to receive Core and its direct imports before open. Use [plugin_api.h](client/include/plugin_api.h) to check the table's major version and size. API functions must work independently of session startup. Copy borrowed strings or callback pointers during binding. A shared library can serve several contracts. Keep state per contract and account for concurrent calls.
 

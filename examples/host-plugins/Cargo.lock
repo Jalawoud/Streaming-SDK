@@ -734,6 +734,7 @@ dependencies = [
  "serde_json",
  "vibeshine-sdk",
  "windows",
+ "windows-sys",
 ]
 
 [[package]]
@@ -745,6 +746,7 @@ name = "vibeshine-sdk"
 version = "0.7.0"
 dependencies = [
  "rustix",
+ "semver",
  "serde",
  "serde_json",
  "windows-sys",
