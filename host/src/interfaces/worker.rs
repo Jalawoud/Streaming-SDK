@@ -1,5 +1,8 @@
 //! Dedicated provider process protocol. One connection belongs to one host
 //! session. The host supplies the authenticated caller on each invocation.
+mod context;
+pub(crate) use context::with_call;
+pub use context::{CallId, SCOPED_CALLS_ENV};
 pub mod layer;
 mod router;
 pub use router::Router;
@@ -14,6 +17,7 @@ use std::io::{self, Read, Write};
 // A JSON string can expand up to sixfold when escaped inside the wire frame.
 const MAX_FRAME: usize = 6 * MAX_PAYLOAD + 4096;
 const PROTOCOL: &str = "vibeshine.interfaces.v3";
+const SCOPED: &str = "vibeshine.interfaces.v4";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -78,27 +82,34 @@ pub(crate) fn publish_service<S>(
     mut after_reply: impl FnMut(&mut S),
 ) -> io::Result<()> {
     descriptor.validate().map_err(io::Error::other)?;
+    let scoped = context::scoped();
     let mut output = io::stdout().lock();
     let mut input = io::stdin().lock();
     send(
         &mut output,
         &Hello {
-            protocol: PROTOCOL.into(),
+            protocol: if scoped { SCOPED } else { PROTOCOL }.into(),
             descriptor: Some(descriptor),
         },
         MAX_FRAME,
     )?;
-    while let Some(request) = receive(&mut input, MAX_FRAME)? {
-        let reply = Completion::run(|decision| match handle(&mut state, request, decision) {
-            Ok(value) if value.len() > MAX_PAYLOAD => {
-                *decision = Decision::explained(logger, Warning::new(
-                    "Could not deliver the provider's reply",
-                    "The serialized result exceeded the interface payload limit",
-                    "The caller cannot confirm the operation. It may already have taken effect.",
-                ).for_operation("interface.reply", FailureAction::FailOperation));
-                Err(InterfaceError::ProviderFailed)
+    while let Some((id, request)) = context::read(&mut input, scoped)? {
+        let reply = Completion::run(|decision| {
+            match with_call(id, || handle(&mut state, request, decision)) {
+                Ok(value) if value.len() > MAX_PAYLOAD => {
+                    *decision = Decision::explained(
+                        logger,
+                        Warning::new(
+                            "Could not deliver the provider's reply",
+                            "The serialized result exceeded the interface payload limit",
+                            "The caller cannot confirm the operation. It may already have taken effect.",
+                        )
+                        .for_operation("interface.reply", FailureAction::FailOperation),
+                    );
+                    Err(InterfaceError::ProviderFailed)
+                }
+                result => result.map_err(|_| InterfaceError::ProviderFailed),
             }
-            result => result.map_err(|_| InterfaceError::ProviderFailed),
         });
         send(&mut output, &reply, MAX_FRAME)?;
         after_reply(&mut state);
@@ -127,7 +138,7 @@ where
     H: FnMut(Invocation, &mut Decision) -> Result<String, InterfaceError>,
 {
     scoped_handler(
-        PROTOCOL,
+        if context::scoped() { SCOPED } else { PROTOCOL },
         descriptor,
         logger.clone(),
         init,
@@ -188,6 +199,15 @@ pub fn read_layer_descriptor(input: &mut impl Read) -> io::Result<Descriptor> {
     read_hello(input, layer::PROTOCOL)
 }
 
+/// Require a worker that echoes the host's per-invocation ID on private RPC.
+pub fn read_scoped_descriptor(input: &mut impl Read) -> io::Result<Descriptor> {
+    read_hello(input, SCOPED)
+}
+
+pub fn read_scoped_layer_descriptor(input: &mut impl Read) -> io::Result<Descriptor> {
+    read_hello(input, layer::SCOPED)
+}
+
 fn read_hello(input: &mut impl Read, protocol: &str) -> io::Result<Descriptor> {
     let hello: Hello = receive(input, 32 * 1024)?.ok_or(io::ErrorKind::UnexpectedEof)?;
     if hello.protocol != protocol {
@@ -206,7 +226,15 @@ fn read_hello(input: &mut impl Read, protocol: &str) -> io::Result<Descriptor> {
 pub type Reply = Completion<Result<String, InterfaceError>>;
 
 pub fn exchange(stream: &mut (impl Read + Write), request: Invocation) -> io::Result<Reply> {
-    begin_exchange(stream, request)?;
+    exchange_scoped(stream, request, None)
+}
+
+pub fn exchange_scoped(
+    stream: &mut (impl Read + Write),
+    request: Invocation,
+    id: Option<CallId>,
+) -> io::Result<Reply> {
+    context::write(stream, request, id)?;
     finish_exchange(stream)
 }
 

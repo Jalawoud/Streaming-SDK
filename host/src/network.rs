@@ -1,6 +1,6 @@
 //! Network operations on a capability supplied to the plugin by Vibeshine.
 
-#[cfg(all(target_os = "linux", feature = "worker"))]
+#[cfg(all(any(target_os = "linux", windows), feature = "worker"))]
 pub mod streaming;
 
 use std::error::Error;

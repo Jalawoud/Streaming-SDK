@@ -1,6 +1,9 @@
 //! Authority requested by a package author. A signed declaration is never an
 //! effective grant. The host selects the scope and verifies the caller.
-use crate::interfaces::{InterfaceError, Requirement};
+use crate::interfaces::{
+    InterfaceError, Method, Requirement,
+    extensions::{EVENTS, HOOKS, Hook, MAJOR, Topic as EventTopic},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -36,8 +39,130 @@ pub struct Operation {
     pub operation: String,
 }
 
+/// A named network operation selects a single host-configured destination.
+/// Names are scoped by transport. No address supplied by the worker is a grant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NetworkTransport {
+    Udp,
+    Tcp,
+}
+
+impl NetworkTransport {
+    pub fn operation(self, name: &str) -> Result<Operation, InterfaceError> {
+        if !crate::interfaces::valid_name(name) || name.len() > 64 {
+            return Err(InterfaceError::InvalidContract);
+        }
+        let prefix = match self {
+            Self::Udp => "network.udp.",
+            Self::Tcp => "network.tcp.",
+        };
+        Ok(Operation {
+            interface: WORKER_INTERFACE.into(),
+            major: WORKER_MAJOR,
+            operation: format!("{prefix}{name}"),
+        })
+    }
+
+    pub fn parse(operation: &str) -> Option<(Self, &str)> {
+        let (transport, name) = if let Some(name) = operation.strip_prefix("network.udp.") {
+            (Self::Udp, name)
+        } else {
+            (Self::Tcp, operation.strip_prefix("network.tcp.")?)
+        };
+        transport.operation(name).ok()?;
+        Some((transport, name))
+    }
+}
+
+/// Named resources use host-assigned aliases, never paths or wildcard grants.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FileAction {
+    Read,
+    Write,
+}
+
+impl FileAction {
+    pub fn operation(self, name: &str) -> Result<Operation, InterfaceError> {
+        if !crate::interfaces::valid_name(name) || name.len() > 64 {
+            return Err(InterfaceError::InvalidContract);
+        }
+        let prefix = match self {
+            Self::Read => "file.read.",
+            Self::Write => "file.write.",
+        };
+        Ok(Operation {
+            interface: WORKER_INTERFACE.into(),
+            major: WORKER_MAJOR,
+            operation: format!("{prefix}{name}"),
+        })
+    }
+
+    pub fn parse(operation: &str) -> Option<(Self, &str)> {
+        let (action, name) = if let Some(name) = operation.strip_prefix("file.read.") {
+            (Self::Read, name)
+        } else {
+            (Self::Write, operation.strip_prefix("file.write.")?)
+        };
+        action.operation(name).ok()?;
+        Some((action, name))
+    }
+}
+
 impl Operation {
-    fn validate(&self, level: Level) -> Result<(), InterfaceError> {
+    /// The only private storage operations bundled with a standard worker.
+    /// Host files, protected records and peer settings are separate grants.
+    pub fn private_storage() -> [Self; 2] {
+        ["settings", "state"].map(|name| Self {
+            interface: WORKER_INTERFACE.into(),
+            major: WORKER_MAJOR,
+            operation: name.into(),
+        })
+    }
+
+    pub fn is_private_storage(&self) -> bool {
+        self.interface == WORKER_INTERFACE
+            && self.major == WORKER_MAJOR
+            && matches!(self.operation.as_str(), "settings" | "state")
+    }
+
+    pub fn method<I, O>(method: Method<I, O>) -> Self {
+        Self {
+            interface: method.interface.into(),
+            major: method.major,
+            operation: method.operation.into(),
+        }
+    }
+
+    pub fn hook<I, O>(hook: &Hook<I, O>) -> Self {
+        Self {
+            interface: HOOKS.into(),
+            major: MAJOR,
+            operation: hook.name().into(),
+        }
+    }
+
+    pub fn read<T>(topic: &EventTopic<T>) -> Self {
+        Self {
+            interface: EVENTS.into(),
+            major: MAJOR,
+            operation: format!("read.{}", topic.name()),
+        }
+    }
+
+    pub fn publish<T>(topic: &EventTopic<T>) -> Self {
+        Self {
+            interface: EVENTS.into(),
+            major: MAJOR,
+            operation: format!("publish.{}", topic.name()),
+        }
+    }
+}
+
+impl Operation {
+    /// Check syntax and the SDK's reserved worker vocabulary at a given level.
+    /// Deployment policy and operator approval are checked independently.
+    pub fn validate(&self, level: Level) -> Result<(), InterfaceError> {
         Requirement::new(&self.interface, self.major, 0).validate_call(&self.operation, "")?;
         if self.interface == WORKER_INTERFACE {
             let valid = match self.operation.as_str() {
@@ -45,6 +170,9 @@ impl Operation {
                 "frame_plan" | "audio_plan" | "input_plan" | "gamepad_plan" | "launch_plan"
                 | "process" => level == Level::User,
                 "protected" => level != Level::User,
+                "gpu" => level != Level::Root,
+                op if NetworkTransport::parse(op).is_some() => level != Level::Root,
+                op if FileAction::parse(op).is_some() => level != Level::Root,
                 _ => false,
             };
             if self.major != WORKER_MAJOR || !valid {
@@ -67,10 +195,26 @@ pub struct Request {
 }
 
 impl Request {
+    /// Resolve a standard sandbox declaration before calculating host grants.
+    /// Explicitly optional private operations belong to the older contract.
+    pub fn with_private_storage(mut self) -> Result<Self, InterfaceError> {
+        self.validate()?;
+        if self.level == Level::Root || self.optional.iter().any(Operation::is_private_storage) {
+            return Err(InterfaceError::InvalidContract);
+        }
+        for operation in Operation::private_storage() {
+            if !self.required.contains(&operation) {
+                self.required.push(operation);
+            }
+        }
+        Ok(self)
+    }
+
     /// Check contract syntax and reject ambiguous required/optional entries.
     /// Only a host can decide whether an operation is available or authorized.
     pub fn validate(&self) -> Result<(), InterfaceError> {
         let mut seen = BTreeSet::new();
+        validate_network(self.required.iter().chain(&self.optional))?;
         for item in self.required.iter().chain(&self.optional) {
             item.validate(self.level)?;
             if !seen.insert(item) {
@@ -79,6 +223,19 @@ impl Request {
         }
         Ok(())
     }
+}
+
+fn validate_network<'a>(items: impl Iterator<Item = &'a Operation>) -> Result<(), InterfaceError> {
+    let mut broad = false;
+    let mut named = false;
+    for op in items.filter(|op| op.interface == WORKER_INTERFACE) {
+        broad |= op.operation == "network";
+        named |= op.operation.starts_with("network.");
+    }
+    if broad && named {
+        return Err(InterfaceError::InvalidContract);
+    }
+    Ok(())
 }
 
 /// Read-only view of a sandboxed worker's grants at activation. Use this for
@@ -157,6 +314,7 @@ fn validate_operations(
     if revision == 0 {
         return Err(InterfaceError::InvalidContract);
     }
+    validate_network(operations.iter())?;
     for operation in operations.iter() {
         operation.validate(level)?;
     }
@@ -190,6 +348,95 @@ fn read_snapshot<T: serde::de::DeserializeOwned>(key: &str) -> Result<Option<T>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_defaults_are_idempotent_and_cannot_include_host_reads() {
+        let read = FileAction::Read.operation("profile").unwrap();
+        let request = Request {
+            optional: vec![read.clone()],
+            ..Default::default()
+        }
+        .with_private_storage()
+        .unwrap();
+        assert_eq!(request.required, Operation::private_storage());
+        assert_eq!(request.optional, [read]);
+        assert_eq!(request.clone().with_private_storage().unwrap(), request);
+        assert!(!request.optional[0].is_private_storage());
+        assert!(
+            Request {
+                level: Level::Root,
+                ..Default::default()
+            }
+            .with_private_storage()
+            .is_err()
+        );
+        assert!(
+            Request {
+                optional: Operation::private_storage().into(),
+                ..Default::default()
+            }
+            .with_private_storage()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn named_network_operations_are_isolated_and_never_mix_with_broad_access() {
+        let udp = NetworkTransport::Udp.operation("video").unwrap();
+        let tcp = NetworkTransport::Tcp.operation("video").unwrap();
+        assert_eq!(udp, worker("network.udp.video"));
+        assert_eq!(tcp, worker("network.tcp.video"));
+        assert_eq!(
+            NetworkTransport::parse(&udp.operation),
+            Some((NetworkTransport::Udp, "video"))
+        );
+        let mut request = Request {
+            required: vec![udp],
+            optional: vec![tcp],
+            ..Default::default()
+        };
+        request.validate().unwrap();
+        request.level = Level::Admin;
+        request.validate().unwrap();
+        request.level = Level::Root;
+        assert!(request.validate().is_err());
+        request.level = Level::User;
+        request.optional.push(worker("network"));
+        assert!(request.validate().is_err());
+        assert!(EffectiveGrants::new(Level::User, 1, request.optional).is_err());
+        for op in [
+            "network.udp.",
+            "network.udp.*",
+            "network.ip.video",
+            "network.tcp..",
+        ] {
+            assert!(worker(op).validate(Level::User).is_err());
+        }
+        assert!(NetworkTransport::Tcp.operation(&"a".repeat(65)).is_err());
+    }
+
+    #[test]
+    fn file_grants_are_exact_isolated_worker_operations() {
+        let mut op = FileAction::Read.operation("example.data").unwrap();
+        assert_eq!(op.operation, "file.read.example.data");
+        assert!(op.validate(Level::User).is_ok());
+        assert!(op.validate(Level::Admin).is_ok());
+        assert!(op.validate(Level::Root).is_err());
+        for name in [
+            "file.read.",
+            "file.read..",
+            "file.read.*",
+            "file.write../path",
+            "file.remove.data",
+            "file.read",
+        ] {
+            op.operation = name.into();
+            assert!(op.validate(Level::User).is_err());
+        }
+        op.operation = "gpu".into();
+        assert!(op.validate(Level::User).is_ok());
+        assert!(op.validate(Level::Root).is_err());
+    }
 
     #[test]
     fn requests_are_explicit_and_unambiguous() {

@@ -1,6 +1,9 @@
 //! The host passes a pair of synchronous pipes via its explicit handle list.
 //! Stdio belongs to the provider protocol and the diagnostic stream.
-use crate::state::worker::{PRIVATE_READ_ENV, PRIVATE_WRITE_ENV};
+use crate::{
+    network::streaming::{STREAMING_READ_ENV, STREAMING_WRITE_ENV},
+    state::worker::{PRIVATE_READ_ENV, PRIVATE_WRITE_ENV},
+};
 use std::{
     fs::File,
     io::{self, Read, Write},
@@ -12,7 +15,7 @@ use windows_sys::Win32::{
     System::Threading::GetCurrentProcess,
 };
 
-/// Two private pipe ends held by the shared state connection.
+/// Two private pipe ends held by one worker connection.
 pub struct PrivateChannel {
     read: File,
     write: File,
@@ -35,11 +38,16 @@ impl Write for PrivateChannel {
 }
 
 pub(crate) fn take(tag: u8, grant: &str) -> io::Result<PrivateChannel> {
-    if tag != b'S' || std::env::var_os(grant).as_deref() != Some("1".as_ref()) {
+    if std::env::var_os(grant).as_deref() != Some("1".as_ref()) {
         return Err(io::ErrorKind::Unsupported.into());
     }
+    let (read, write) = match tag {
+        b'S' => (PRIVATE_READ_ENV, PRIVATE_WRITE_ENV),
+        b'N' => (STREAMING_READ_ENV, STREAMING_WRITE_ENV),
+        _ => return Err(io::ErrorKind::Unsupported.into()),
+    };
     let get = |name| std::env::var(name).map_err(|_| io::ErrorKind::NotFound);
-    connect(&get(PRIVATE_READ_ENV)?, &get(PRIVATE_WRITE_ENV)?)
+    connect(&get(read)?, &get(write)?)
 }
 
 fn connect(read: &str, write: &str) -> io::Result<PrivateChannel> {

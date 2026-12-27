@@ -60,9 +60,12 @@ pub type Hooks<I, O> = HookStack<dyn FnMut(I, Next<'_, I, O>, &mut Decision) -> 
 /// threads. Callbacks still run one at a time, on the calling thread.
 pub type SendHooks<I, O> = HookStack<dyn FnMut(I, Next<'_, I, O>, &mut Decision) -> O + Send>;
 
+type Gate = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+type Handler<H> = (crate::trace::Trace, Box<H>, Option<Gate>);
+
 /// Storage shared by [`Hooks`] and [`SendHooks`].
 pub struct HookStack<H: ?Sized> {
-    handlers: Vec<(crate::trace::Trace, Box<H>)>,
+    handlers: Vec<Handler<H>>,
 }
 
 impl<H: ?Sized> Default for HookStack<H> {
@@ -77,7 +80,7 @@ impl<I, O> Hooks<I, O> {
     /// Append a handler inside previously registered handlers.
     pub fn push(&mut self, handler: impl FnMut(I, Next<'_, I, O>, &mut Decision) -> O + 'static) {
         self.handlers
-            .push((crate::trace::Trace::default(), Box::new(handler)));
+            .push((crate::trace::Trace::default(), Box::new(handler), None));
     }
 
     /// Register a hook with the identity selected by the host.
@@ -87,7 +90,7 @@ impl<I, O> Hooks<I, O> {
         handler: impl FnMut(I, Next<'_, I, O>, &mut Decision) -> O + 'static,
     ) {
         self.handlers
-            .push((crate::trace::Trace::bind(plugin), Box::new(handler)));
+            .push((crate::trace::Trace::bind(plugin), Box::new(handler), None));
     }
     /// Observe the input by reference and always continue with the same value.
     pub fn before(&mut self, mut inspect: impl FnMut(&I) + 'static) {
@@ -124,7 +127,7 @@ impl<I, O> SendHooks<I, O> {
         handler: impl FnMut(I, Next<'_, I, O>, &mut Decision) -> O + Send + 'static,
     ) {
         self.handlers
-            .push((crate::trace::Trace::default(), Box::new(handler)));
+            .push((crate::trace::Trace::default(), Box::new(handler), None));
     }
 
     pub fn push_named(
@@ -133,7 +136,7 @@ impl<I, O> SendHooks<I, O> {
         handler: impl FnMut(I, Next<'_, I, O>, &mut Decision) -> O + Send + 'static,
     ) {
         self.handlers
-            .push((crate::trace::Trace::bind(plugin), Box::new(handler)));
+            .push((crate::trace::Trace::bind(plugin), Box::new(handler), None));
     }
     /// Observe the input by reference and always continue with the same value.
     pub fn before(&mut self, mut inspect: impl FnMut(&I) + Send + 'static) {
@@ -164,6 +167,24 @@ impl<I, O> SendHooks<I, O> {
 }
 
 impl<H: ?Sized> HookStack<H> {
+    /// Restrict the current handlers as a group before appending them to
+    /// another stack. Checks compose and run immediately before each call.
+    /// A withdrawn handler passes the original input and decision through.
+    /// Use a bounded, non-blocking predicate on real-time paths.
+    pub fn guard(&mut self, permits: impl Fn() -> bool + Send + Sync + 'static) {
+        if self.handlers.is_empty() {
+            return;
+        }
+        let permits: Gate = std::sync::Arc::new(permits);
+        for (_, _, gate) in &mut self.handlers {
+            let current = permits.clone();
+            *gate = Some(match gate.take() {
+                Some(previous) => std::sync::Arc::new(move || previous() && current()),
+                None => current,
+            });
+        }
+    }
+
     /// Install a prepared group inside existing handlers. The outermost
     /// handler observes the reply last.
     pub fn append(&mut self, group: Self) {
@@ -194,14 +215,14 @@ impl<H: ?Sized> HookStack<H> {
             K: PartialEq + Copy,
             H: ?Sized + FnMut(I, Next<'_, I, O>, &mut Decision) -> O,
         >(
-            handlers: &mut [(crate::trace::Trace, Box<H>)],
+            handlers: &mut [Handler<H>],
             input: I,
             decision: &mut Decision,
             observe: fn(&O) -> K,
             provider: &mut dyn FnMut(I, &mut Decision) -> O,
             provider_trace: &crate::trace::Trace,
         ) -> O {
-            let Some(((trace, handler), rest)) = handlers.split_first_mut() else {
+            let Some(((trace, handler, gate), rest)) = handlers.split_first_mut() else {
                 let activity =
                     provider_trace.action("provider.call", std::time::Duration::from_secs(1));
                 let _scope = activity.enter();
@@ -209,6 +230,9 @@ impl<H: ?Sized> HookStack<H> {
                 activity.finish(crate::trace::Outcome::Completed);
                 return result;
             };
+            if gate.as_ref().is_some_and(|permits| !permits()) {
+                return dispatch(rest, input, decision, observe, provider, provider_trace);
+            }
             let activity = trace.hook();
             let _scope = activity.enter();
             let mut downstream = Decision::default();

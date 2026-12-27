@@ -1,10 +1,14 @@
 //! Native worker transport. The host assigns one store to one private pipe pair.
 use super::*;
-use crate::interfaces::{Descriptor, InterfaceError, ReportedCall, Requirement, Services};
+use crate::interfaces::worker::{CallId, with_call};
+use crate::interfaces::{
+    DeferredId, Descriptor, InterfaceError, ReportedCall, Requirement, Services,
+};
 use crate::logging::Logger;
 use crate::logging::{FailureAction, Warning};
 use crate::outcome::{Completion, Decision, Violation};
-use crate::settings::{self, Reader, Schema, Snapshot};
+use crate::privileges::FileAction;
+use crate::settings::{self, PeerEdits, Reader, Schema, Snapshot};
 use crate::worker_frame::{receive, send};
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
@@ -15,6 +19,8 @@ const MAX_FRAME: usize = 4 * MAX_BATCH_BYTES + 256 * 1024;
 
 /// Advertised on the private capability channel for serving workers.
 pub const PRIVATE_RPC_ENV: &str = "VIBESHINE_PRIVATE_RPC";
+/// This broker understands deferred RPC. Grants are checked separately.
+pub const DEFERRED_RPC_ENV: &str = "VIBESHINE_DEFERRED_RPC";
 /// Windows launcher handoff. Decimal inherited handle for reading broker replies.
 #[cfg(windows)]
 pub const PRIVATE_READ_ENV: &str = "VIBESHINE_WORKER_READ";
@@ -53,17 +59,45 @@ enum Request {
     Completed(Completion<bool>),
     SettingsPublish {
         schema: String,
+        #[serde(default, skip_serializing_if = "PeerEdits::is_default")]
+        peer_edits: PeerEdits,
     },
     SettingsSnapshot,
+    ReadFile {
+        call: Option<CallId>,
+        name: String,
+    },
+    WriteFile {
+        call: Option<CallId>,
+        name: String,
+        data: Vec<u8>,
+    },
+    Defer {
+        call: CallId,
+        interface: Requirement,
+        operation: String,
+        payload: String,
+    },
+    RunDeferred {
+        interface: Requirement,
+        operation: String,
+        id: DeferredId,
+    },
     Resolve {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        call: Option<CallId>,
         interface: Requirement,
     },
     Invoke {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        call: Option<CallId>,
         interface: Requirement,
         operation: String,
         payload: String,
     },
     InvokeReported {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        call: Option<CallId>,
         interface: Requirement,
         operation: String,
         payload: String,
@@ -99,6 +133,7 @@ enum Reply {
     Resolved(Result<Descriptor, InterfaceError>),
     Invoked(Result<String, InterfaceError>),
     InvokedReported(ReportedCall<String>),
+    Deferred(Result<DeferredId, InterfaceError>),
     Value(Option<Vec<u8>>),
     Keys(Vec<String>),
     Done,
@@ -164,12 +199,20 @@ impl WorkerState {
     /// Use the private settings channel when the host only advertises that
     /// capability. If the host offers neither route, return `Error::Unavailable`.
     pub fn register_settings(&self, schema: Schema) -> Result<(), settings::Error> {
+        self.register_settings_with_peer_edits(schema, PeerEdits::default())
+    }
+
+    pub fn register_settings_with_peer_edits(
+        &self,
+        schema: Schema,
+        edits: PeerEdits,
+    ) -> Result<(), settings::Error> {
         if stdio_settings_available() {
-            return self.publish_settings(schema);
+            return self.publish_settings(schema, edits);
         }
         #[cfg(any(target_os = "linux", windows))]
         {
-            crate::settings::worker::register(schema)
+            crate::settings::worker::register_with_peer_edits(schema, edits)
         }
         #[cfg(not(any(target_os = "linux", windows)))]
         {
@@ -200,7 +243,25 @@ fn stdio_settings_available() -> bool {
 /// The trusted broker supplies one settings endpoint for the verified worker.
 pub trait SettingsRegistration: Send + Sync {
     fn publish(&self, schema: Schema) -> Result<(), settings::Error>;
+    /// A host without policy support must never silently discard an opt-out.
+    fn publish_with_peer_edits(
+        &self,
+        schema: Schema,
+        edits: PeerEdits,
+    ) -> Result<(), settings::Error> {
+        if edits != PeerEdits::Allow {
+            return Err(settings::Error::Unavailable);
+        }
+        self.publish(schema)
+    }
     fn snapshot(&self) -> Result<Snapshot, settings::Error>;
+}
+
+/// Broker endpoints see only validated aliases on the private channel.
+/// Implementations must recheck the live grant after any wait for a resource.
+pub trait Files: Send + Sync {
+    fn read(&self, name: &str) -> StateResult<Vec<u8>>;
+    fn write(&self, name: &str, data: &[u8]) -> StateResult<()>;
 }
 
 /// An already authenticated host connection carrying scoped state operations.
@@ -209,6 +270,38 @@ pub struct StateConnection<S> {
     logger: Logger,
 }
 impl<S: Read + Write + Send> StateConnection<S> {
+    /// Read a host-selected file through its independent `file.read.<name>` grant.
+    pub fn read_file(&self, name: &str) -> StateResult<Vec<u8>> {
+        FileAction::Read
+            .operation(name)
+            .map_err(|_| StateError::InvalidKey)?;
+        match self.call(Request::ReadFile {
+            call: CallId::current(),
+            name: name.into(),
+        })? {
+            Reply::Value(Some(data)) if data.len() <= MAX_VALUE_BYTES => Ok(data),
+            _ => Err(StateError::Unavailable),
+        }
+    }
+
+    /// Overwrite a named file. The host may grant write without read.
+    pub fn write_file(&self, name: &str, data: &[u8]) -> StateResult<()> {
+        FileAction::Write
+            .operation(name)
+            .map_err(|_| StateError::InvalidKey)?;
+        if data.len() > MAX_VALUE_BYTES {
+            return Err(StateError::LimitExceeded);
+        }
+        match self.call(Request::WriteFile {
+            call: CallId::current(),
+            name: name.into(),
+            data: data.into(),
+        })? {
+            Reply::Done => Ok(()),
+            _ => Err(StateError::Unavailable),
+        }
+    }
+
     pub fn new(stream: S) -> Self {
         Self::with_logger(stream, Logger::stderr("state connection"))
     }
@@ -221,8 +314,12 @@ impl<S: Read + Write + Send> StateConnection<S> {
     }
 
     #[cfg(any(target_os = "linux", windows))]
-    pub(crate) fn publish_settings(&self, schema: Schema) -> Result<(), settings::Error> {
-        Rpc::publish_settings(self, schema)
+    pub(crate) fn publish_settings(
+        &self,
+        schema: Schema,
+        peer_edits: PeerEdits,
+    ) -> Result<(), settings::Error> {
+        Rpc::publish_settings(self, schema, peer_edits)
     }
 
     #[cfg(any(target_os = "linux", windows))]
@@ -238,10 +335,14 @@ trait Rpc: Send + Sync {
 
     fn call(&self, req: Request) -> StateResult<Reply>;
 
-    fn publish_settings(&self, schema: Schema) -> Result<(), settings::Error> {
+    fn publish_settings(
+        &self,
+        schema: Schema,
+        peer_edits: PeerEdits,
+    ) -> Result<(), settings::Error> {
         schema.validate()?;
         let schema = serde_json::to_string(&schema).map_err(|_| settings::Error::InvalidSchema)?;
-        match self.call(Request::SettingsPublish { schema }) {
+        match self.call(Request::SettingsPublish { schema, peer_edits }) {
             Ok(Reply::SettingsPublished(result)) => result,
             _ => Err(settings::Error::Unavailable),
         }
@@ -322,9 +423,52 @@ impl Rpc for WorkerState {
 
 // Use the same exchange lock as state and settings on either transport.
 impl<T: Rpc> Services for T {
+    fn defer(
+        &self,
+        interface: &Requirement,
+        operation: &str,
+        payload: &str,
+    ) -> Result<DeferredId, InterfaceError> {
+        interface.validate_call(operation, payload)?;
+        let call = CallId::current().ok_or(InterfaceError::Denied)?;
+        if std::env::var_os(DEFERRED_RPC_ENV).as_deref() != Some("1".as_ref()) {
+            return Err(InterfaceError::Unavailable);
+        }
+        match self.call(Request::Defer {
+            call,
+            interface: interface.clone(),
+            operation: operation.into(),
+            payload: payload.into(),
+        }) {
+            Ok(Reply::Deferred(result)) => result,
+            _ => Err(InterfaceError::Unavailable),
+        }
+    }
+
+    fn run_deferred(
+        &self,
+        interface: &Requirement,
+        operation: &str,
+        id: DeferredId,
+    ) -> ReportedCall<String> {
+        interface.validate_call(operation, "")?;
+        if std::env::var_os(DEFERRED_RPC_ENV).as_deref() != Some("1".as_ref()) {
+            return Err(InterfaceError::Unavailable);
+        }
+        match self.call(Request::RunDeferred {
+            id,
+            interface: interface.clone(),
+            operation: operation.into(),
+        }) {
+            Ok(Reply::InvokedReported(reply)) => reply,
+            _ => Err(InterfaceError::Unavailable),
+        }
+    }
+
     fn resolve(&self, interface: &Requirement) -> Result<Descriptor, InterfaceError> {
         interface.validate()?;
         match self.call(Request::Resolve {
+            call: CallId::current(),
             interface: interface.clone(),
         }) {
             Ok(Reply::Resolved(result)) => result,
@@ -340,6 +484,7 @@ impl<T: Rpc> Services for T {
     ) -> Result<String, InterfaceError> {
         interface.validate_call(operation, payload)?;
         match self.call(Request::Invoke {
+            call: CallId::current(),
             interface: interface.clone(),
             operation: operation.into(),
             payload: payload.into(),
@@ -360,6 +505,7 @@ impl<T: Rpc> Services for T {
             return Err(InterfaceError::Unavailable);
         }
         match self.call(Request::InvokeReported {
+            call: CallId::current(),
             interface: interface.clone(),
             operation: operation.into(),
             payload: payload.into(),
@@ -526,6 +672,16 @@ pub struct Broker<'a> {
     pub settings: Option<&'a dyn SettingsRegistration>,
 }
 
+/// The host derives this from a decoded request on a private channel.
+/// Service discovery and invocation are distinct. A discovery permission
+/// never authorizes an invocation or a reserved worker capability.
+#[derive(Clone, Copy)]
+pub enum Access<'a> {
+    Worker(&'a str),
+    Resolve(&'a Requirement),
+    Invoke(&'a Requirement, &'a str),
+}
+
 impl Broker<'_> {
     /// Guard the provider's private channel after decoding each request.
     pub fn serve_while(
@@ -534,7 +690,7 @@ impl Broker<'_> {
         replies: impl Write,
         active: impl Fn() -> bool,
     ) -> io::Result<()> {
-        serve_requests(self, requests, replies, false, active).map(|_| ())
+        self.serve_checked(requests, replies, active, |_| true)
     }
 
     /// Guard a one-shot worker's stdio channel, including its completion.
@@ -544,7 +700,43 @@ impl Broker<'_> {
         replies: impl Write,
         active: impl Fn() -> bool,
     ) -> io::Result<Option<Completion<bool>>> {
-        serve_requests(self, requests, replies, true, active)
+        self.serve_run_checked(requests, replies, active, |_| true)
+    }
+
+    /// Check a worker's exact method after each blocking read. Denials do
+    /// not interrupt unrelated granted operations on the same connection.
+    pub fn serve_checked(
+        &self,
+        requests: impl Read,
+        replies: impl Write,
+        active: impl Fn() -> bool,
+        allows: impl Fn(Access<'_>) -> bool,
+    ) -> io::Result<()> {
+        self.serve_with_files(requests, replies, active, allows, None)
+    }
+
+    /// File access is private to this connection and never enabled on stdio.
+    pub fn serve_with_files(
+        &self,
+        requests: impl Read,
+        replies: impl Write,
+        active: impl Fn() -> bool,
+        allows: impl Fn(Access<'_>) -> bool,
+        files: Option<&dyn Files>,
+    ) -> io::Result<()> {
+        serve_requests(self, requests, replies, false, active, allows, files).map(|_| ())
+    }
+
+    /// As above for one-shot workers. Completion still belongs to the active
+    /// worker and does not require a state grant.
+    pub fn serve_run_checked(
+        &self,
+        requests: impl Read,
+        replies: impl Write,
+        active: impl Fn() -> bool,
+        allows: impl Fn(Access<'_>) -> bool,
+    ) -> io::Result<Option<Completion<bool>>> {
+        serve_requests(self, requests, replies, true, active, allows, None)
     }
 }
 
@@ -554,11 +746,32 @@ fn serve_requests(
     mut replies: impl Write,
     governed: bool,
     active: impl Fn() -> bool,
+    allows: impl Fn(Access<'_>) -> bool,
+    files: Option<&dyn Files>,
 ) -> io::Result<Option<Completion<bool>>> {
-    let store = broker.ordinary.ok_or(StateError::Unavailable);
-    let secrets = broker.protected.ok_or(StateError::Unavailable);
-    let settings = broker.settings;
-    let services = broker.services;
+    let file = |action: FileAction, name: &str| {
+        let op = action.operation(name).map_err(|_| StateError::InvalidKey)?;
+        files
+            .filter(|_| allows(Access::Worker(&op.operation)))
+            .ok_or(StateError::Unavailable)
+    };
+    let store = || {
+        broker
+            .ordinary
+            .filter(|_| allows(Access::Worker("state")))
+            .ok_or(StateError::Unavailable)
+    };
+    let secrets = || {
+        broker
+            .protected
+            .filter(|_| allows(Access::Worker("protected")))
+            .ok_or(StateError::Unavailable)
+    };
+    let settings = || {
+        broker
+            .settings
+            .filter(|_| allows(Access::Worker("settings")))
+    };
     loop {
         let request = if governed {
             receive(&mut requests, MAX_FRAME)
@@ -587,8 +800,8 @@ fn serve_requests(
                 let _ = send(&mut replies, &StateResult::Ok(Reply::Done), MAX_FRAME);
                 return Ok(Some(completion));
             }
-            Request::SettingsPublish { schema } => Ok(Reply::SettingsPublished(
-                settings
+            Request::SettingsPublish { schema, peer_edits } => Ok(Reply::SettingsPublished(
+                settings()
                     .ok_or(settings::Error::Unavailable)
                     .and_then(|registration| {
                         if schema.len() > settings::MAX_SCHEMA_BYTES {
@@ -596,52 +809,110 @@ fn serve_requests(
                         }
                         let schema = serde_json::from_str(&schema)
                             .map_err(|_| settings::Error::InvalidSchema)?;
-                        registration.publish(schema)
+                        registration.publish_with_peer_edits(schema, peer_edits)
                     }),
             )),
             Request::SettingsSnapshot => Ok(Reply::SettingsSnapshot(
-                settings
+                settings()
                     .ok_or(settings::Error::Unavailable)
                     .and_then(|s| s.snapshot()),
             )),
-            Request::Resolve { interface } => Ok(Reply::Resolved(
-                services
+            Request::ReadFile { call, name } => with_call(call, || {
+                let data = file(FileAction::Read, &name)?.read(&name)?;
+                if data.len() > MAX_VALUE_BYTES {
+                    return Err(StateError::LimitExceeded);
+                }
+                Ok(Reply::Value(Some(data)))
+            }),
+            Request::WriteFile { call, name, data } => with_call(call, || {
+                if data.len() > MAX_VALUE_BYTES {
+                    return Err(StateError::LimitExceeded);
+                }
+                file(FileAction::Write, &name)?.write(&name, &data)?;
+                Ok(Reply::Done)
+            }),
+            Request::Defer {
+                call,
+                interface,
+                operation,
+                payload,
+            } => Ok(Reply::Deferred(
+                broker
+                    .services
+                    .filter(|_| !governed && allows(Access::Invoke(&interface, &operation)))
                     .ok_or(InterfaceError::Denied)
-                    .and_then(|s| s.resolve(&interface)),
+                    .and_then(|s| {
+                        with_call(Some(call), || s.defer(&interface, &operation, &payload))
+                    }),
+            )),
+            Request::RunDeferred {
+                id,
+                interface,
+                operation,
+            } => Ok(Reply::InvokedReported(
+                broker
+                    .services
+                    .filter(|_| !governed && allows(Access::Invoke(&interface, &operation)))
+                    .ok_or(InterfaceError::Denied)
+                    .and_then(|s| with_call(None, || s.run_deferred(&interface, &operation, id))),
+            )),
+            Request::Resolve { call, interface } => Ok(Reply::Resolved(
+                broker
+                    .services
+                    .filter(|_| allows(Access::Resolve(&interface)))
+                    .ok_or(InterfaceError::Denied)
+                    .and_then(|s| with_call(call, || s.resolve(&interface)))
+                    .and_then(|mut descriptor| {
+                        descriptor
+                            .operations
+                            .retain(|op| allows(Access::Invoke(&interface, op)));
+                        if descriptor.operations.is_empty() {
+                            return Err(InterfaceError::Denied);
+                        }
+                        Ok(descriptor)
+                    }),
             )),
             Request::Invoke {
+                call,
                 interface,
                 operation,
                 payload,
             } => Ok(Reply::Invoked(
-                services
+                broker
+                    .services
+                    .filter(|_| allows(Access::Invoke(&interface, &operation)))
                     .ok_or(InterfaceError::Denied)
-                    .and_then(|s| s.invoke(&interface, &operation, &payload)),
+                    .and_then(|s| with_call(call, || s.invoke(&interface, &operation, &payload))),
             )),
             Request::InvokeReported {
+                call,
                 interface,
                 operation,
                 payload,
             } => Ok(Reply::InvokedReported(
-                services
+                broker
+                    .services
+                    .filter(|_| allows(Access::Invoke(&interface, &operation)))
                     .ok_or(InterfaceError::Denied)
-                    .and_then(|s| s.invoke_reported(&interface, &operation, &payload)),
+                    .and_then(|s| {
+                        with_call(call, || s.invoke_reported(&interface, &operation, &payload))
+                    }),
             )),
             Request::SecretGet { key } => {
-                secrets.and_then(|s| s.get_secret(&key)).map(Reply::Value)
+                secrets().and_then(|s| s.get_secret(&key)).map(Reply::Value)
             }
             Request::SecretExchange {
                 key,
                 expected,
                 value,
-            } => secrets
+            } => secrets()
                 .and_then(|s| {
                     s.compare_exchange_secret(&key, expected.as_deref(), value.as_deref())
                 })
                 .map(|()| Reply::Done),
-            Request::Get { key } => store.and_then(|s| s.get(&key)).map(Reply::Value),
-            Request::List { prefix } => store.and_then(|s| s.list(&prefix)).map(Reply::Keys),
-            Request::Apply { checks, changes } => store
+            Request::Get { key } => store().and_then(|s| s.get(&key)).map(Reply::Value),
+            Request::List { prefix } => store().and_then(|s| s.list(&prefix)).map(Reply::Keys),
+            Request::Apply { checks, changes } => store()
                 .and_then(|s| s.apply(&checks, &changes))
                 .map(|()| Reply::Done),
         };
@@ -689,6 +960,34 @@ mod tests {
                 settings: Some(&registration),
                 ..Default::default()
             };
+            // A connected worker cannot use a missing settings grant, even
+            // when the host has a registration attached to this broker.
+            let mut denied = Vec::new();
+            let deny = |access: Access<'_>| {
+                assert!(matches!(access, Access::Worker("settings")));
+                false
+            };
+            if stdio {
+                broker
+                    .serve_run_checked(&requests[..], &mut denied, || true, deny)
+                    .unwrap();
+            } else {
+                broker
+                    .serve_checked(&requests[..], &mut denied, || true, deny)
+                    .unwrap();
+            }
+            assert_eq!(registration.0.load(Ordering::Relaxed), 0);
+            let mut wire = denied.as_slice();
+            for _ in 0..2 {
+                assert!(matches!(
+                    receive::<StateResult<Reply>>(&mut wire, MAX_FRAME).unwrap(),
+                    Some(Ok(Reply::SettingsSnapshot(Err(
+                        settings::Error::Unavailable
+                    ))))
+                ));
+            }
+            assert!(wire.is_empty());
+
             let active = || registration.0.load(Ordering::Relaxed) == 0;
             let mut replies = Vec::new();
             let error = if stdio {
@@ -749,6 +1048,38 @@ mod tests {
     }
 
     #[test]
+    fn peer_sharing_defaults_preserve_the_wire_format_and_opt_out_requires_support() {
+        let legacy = r#"{"SettingsPublish":{"schema":"{}"}}"#;
+        let publish = serde_json::from_str::<Request>(legacy).unwrap();
+        assert_eq!(serde_json::to_string(&publish).unwrap(), legacy);
+        assert!(matches!(
+            publish,
+            Request::SettingsPublish {
+                peer_edits: PeerEdits::Allow,
+                ..
+            }
+        ));
+        struct Legacy;
+        impl SettingsRegistration for Legacy {
+            fn publish(&self, _: Schema) -> Result<(), settings::Error> {
+                panic!("unsupported opt-out must not publish")
+            }
+            fn snapshot(&self) -> Result<Snapshot, settings::Error> {
+                unreachable!()
+            }
+        }
+        let schema = Schema::from_fields(
+            "Level",
+            [settings::Field::integer("level", "Level", 1, 0..=2)],
+        )
+        .unwrap();
+        assert_eq!(
+            Legacy.publish_with_peer_edits(schema, PeerEdits::Deny),
+            Err(settings::Error::Unavailable)
+        );
+    }
+
+    #[test]
     fn malformed_settings_return_an_error_without_closing_the_worker_channel() {
         struct TestRegistration;
         impl SettingsRegistration for TestRegistration {
@@ -769,6 +1100,7 @@ mod tests {
             &mut requests,
             &Request::SettingsPublish {
                 schema: "{}".into(),
+                peer_edits: PeerEdits::Allow,
             },
             MAX_FRAME,
         )

@@ -11,6 +11,7 @@ mod typed;
 pub use typed::{Forward, Response, handle_method, wrap_method};
 
 pub(super) const PROTOCOL: &str = "vibeshine.interface-layer.v3";
+pub(super) const SCOPED: &str = "vibeshine.interface-layer.v4";
 type Reply = Result<String, InterfaceError>;
 
 #[derive(Serialize, Deserialize)]
@@ -53,7 +54,11 @@ where
 {
     let logger = crate::logging::worker::logger();
     super::scoped_handler(
-        PROTOCOL,
+        if super::context::scoped() {
+            SCOPED
+        } else {
+            PROTOCOL
+        },
         descriptor,
         logger.clone(),
         init,
@@ -87,15 +92,16 @@ fn serve(
     mut handle: impl FnMut(Invocation, Next<'_, String, Reply>, &mut Decision) -> Reply,
 ) -> io::Result<()> {
     descriptor.validate().map_err(io::Error::other)?;
+    let scoped = super::context::scoped();
     send(
         &mut output,
         &Hello {
-            protocol: PROTOCOL.into(),
+            protocol: if scoped { SCOPED } else { PROTOCOL }.into(),
             descriptor: Some(descriptor),
         },
         MAX_FRAME,
     )?;
-    while let Some(request) = receive(&mut input, MAX_FRAME)? {
+    while let Some((id, request)) = super::context::read(&mut input, scoped)? {
         let mut transport_error = None;
         let mut forwarded = None;
         let mut rejected_forward = None;
@@ -122,7 +128,9 @@ fn serve(
             forwarded = Some(reply.clone());
             reply
         };
-        let mut reply = Completion::run(|decision| handle(request, Next::new(next), decision));
+        let mut reply = super::with_call(id, || {
+            Completion::run(|decision| handle(request, Next::new(next), decision))
+        });
         if let Some(error) = transport_error {
             return Err(error);
         }
@@ -165,7 +173,16 @@ pub fn exchange(
     request: Invocation,
     forward: impl FnOnce(String) -> Result<super::Reply, InterfaceError>,
 ) -> io::Result<Result<super::Reply, InterfaceError>> {
-    send(stream, &request, MAX_FRAME)?;
+    exchange_scoped(stream, request, None, forward)
+}
+
+pub fn exchange_scoped(
+    stream: &mut (impl Read + Write),
+    request: Invocation,
+    id: Option<super::CallId>,
+    forward: impl FnOnce(String) -> Result<super::Reply, InterfaceError>,
+) -> io::Result<Result<super::Reply, InterfaceError>> {
+    super::context::write(stream, request, id)?;
     let mut action = read(stream)?;
     let mut forwarded = None;
     if let Action::Forward(payload) = action {

@@ -1,5 +1,5 @@
 //! A single declaration shared by callers, providers and hook participants.
-use super::{InterfaceError, ReportedCall, Requirement, Services, call, call_reported};
+use super::{DeferredId, InterfaceError, ReportedCall, Requirement, Services, call, call_reported};
 use serde::{Serialize, de::DeserializeOwned};
 use std::marker::PhantomData;
 
@@ -58,6 +58,20 @@ impl<I, O> Method<I, O> {
 }
 
 impl<I: Serialize, O: DeserializeOwned> Method<I, O> {
+    /// Submit during the handler. Send only the receipt to a background job.
+    pub fn defer(self, services: &dyn Services, input: &I) -> Result<DeferredId, InterfaceError> {
+        let payload = serde_json::to_string(input).map_err(|_| InterfaceError::InvalidPayload)?;
+        let interface = self.requirement();
+        interface.validate_call(self.operation, &payload)?;
+        services.defer(&interface, self.operation, &payload)
+    }
+
+    /// Execute once after the initiating handler has returned successfully.
+    /// The host rechecks the original caller and provider at dispatch.
+    pub fn run_deferred(self, services: &dyn Services, id: DeferredId) -> ReportedCall<O> {
+        super::decode_report(services.run_deferred(&self.requirement(), self.operation, id)?)
+    }
+
     pub fn call(self, services: &dyn Services, input: &I) -> Result<O, InterfaceError> {
         call(services, &self.requirement(), self.operation, input)
     }

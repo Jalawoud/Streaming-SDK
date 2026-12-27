@@ -6,7 +6,7 @@ description = "Host-provided APIs for Amaterasu plugins"
 publish = false
 
 [workspace]
-members = ["examples/plugin-interfaces/*"]
+members = ["examples/plugin-interfaces/*", "security", "sandbox", "sandbox/windows"]
 default-members = ["."]
 resolver = "3"
 

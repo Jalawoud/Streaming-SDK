@@ -6,6 +6,10 @@ Vibeshine alone decides whether a failure is critical enough to reject or end a 
 
 The current network SDK accepts a purpose for an operation and returns the host's decision when access is denied. It has no plugin-controlled stream refusal or fallback switch. Preserve the registered reason and audit ID when passing a denial to your caller. [Plugin lifecycle rules](AGENTS.md)
 
+## Embed the optional host runtime
+
+Rust hosts can use the [security mediator and worker sandbox](security/README.md) separately or together. The mediator enforces per-operation grants and revocation. The sandbox launches executable workers on Linux and Windows. Both live in this SDK checkout and work without Amaterasu.
+
 ## Choose an extension point
 
 | I want to | Start with | SDK feature |
@@ -18,6 +22,7 @@ The current network SDK accepts a purpose for an operation and returns the host'
 | Offer a new operation to other plugins | [Method and Router](#share-a-typed-method) | `interfaces` for clients, `worker` for routers |
 | Intercept an existing operation | [Typed layers](#share-a-typed-method) | `worker` |
 | Invite ordered contributions or publish notifications | [Hook and Topic](#compose-plugins) | `interfaces` |
+| Store private data, cache and scratch files | [PrivateFiles](src/state/files.rs) | `worker` for a signed worker |
 | Save a plugin-owned value across restarts | [JsonState](#persistent-module-state) | `json` or `worker` |
 
 ### Extend client requests
@@ -161,9 +166,11 @@ Amaterasu registers trusted core modules directly in the host. They run with the
 
 Trusted Windows distributions can group [desktop providers](src/session/desktop.rs) under a single module ID at registration. A managed desktop supplies launch, desktop creation, controllers and job limiting together. Use ordinary `StreamHooks` for chainable filters. Keep physical resource acquisition and release in the provider lifecycle.
 
-The `interfaces` feature exposes [privileges::Request](src/privileges.rs). Validate the request, include it under `privileges` in a v2 manifest, then sign the entire package. Choose `user` (the default) for ordinary access or `admin` for specific host-mediated operations. Both run in the sandbox. The sandbox cannot activate a `root` package.
+Amaterasu's `package-worker WORKER OUTPUT` creates a v3 package with private settings and ordinary state. The equivalent manifest is `{"version":3,"drivers":[]}`. A new Standard worker can use these in the sandbox without a prompt. Embed read-only assets with `include_bytes!` before signing. Use `state::PrivateFiles::data(store)` and `PrivateFiles::cache(store)` for relative names in the worker's private state. Both share the ordinary state quota. `PrivateFiles::temporary()` stores scratch files only for that handle's lifetime.
 
-List each operation once. A required operation must be available and approved for launch. Omitted optional grants leave the rest of the worker usable. For example, this consumer needs a display service and can use private storage when available.
+The `interfaces` feature exposes [privileges::Request](src/privileges.rs). Include additional operations under `privileges` in a v3 manifest and sign the entire package. The host resolves `Request::with_private_storage()` before evaluating grants. A v3 request cannot mark state or settings optional. Choose `user` (the default) for ordinary access or `admin` for specific host-mediated operations. Both run in the sandbox. The sandbox cannot activate a `root` package.
+
+List each operation once. A required operation must be available and approved for launch. Omitted optional grants leave the rest of the worker usable. The older v2 format keeps state and settings explicit. For example, this v2 consumer needs a display service and can use private storage when available.
 
 ```json
 {
@@ -177,7 +184,22 @@ List each operation once. A required operation must be available and approved fo
 }
 ```
 
-Use the reserved `vibeshine.worker` major 1 interface to request `state`, `settings`, `protected` (Admin only in the sandbox), `network`, `encoder`, `observe`, `frame_plan`, `audio_plan`, `input_plan`, `gamepad_plan`, `launch_plan` or `process`. The host controls concrete resources such as network peers and encoder devices. For outbound service calls, use the actual service identifier, major version and operation.
+Use the reserved `vibeshine.worker` major 1 interface to request `state`, `settings`, `file.read.<name>`, `file.write.<name>`, `gpu`, `protected` (Admin only in the sandbox), [named network destinations](#send-to-a-named-destination), `encoder`, `observe`, `frame_plan`, `audio_plan`, `input_plan`, `gamepad_plan`, `launch_plan` or `process`. The host controls concrete resources such as network peers and encoder devices. For outbound service calls, use the actual service identifier, major version and operation.
+
+With v2, request only `settings` for a settings-only plugin. Add `state` for private records. Neither operation grants access to host data files. Ask for each external file by its logical name, independently for each direction. The operator sees each requested read or write. A new optional read remains off on update until approved. A host that supports [named files](security/README.md#grant-access-to-named-files) supplies them over the private channel.
+
+```rust
+# #[cfg(all(feature = "worker", any(target_os = "linux", windows)))]
+# fn copy() -> Result<(), vibeshine_sdk::state::StateError> {
+// Requires file.read.input and file.write.output in vibeshine.worker v1.
+let files = vibeshine_sdk::state::worker::private()?;
+let data = files.read_file("input")?;
+files.write_file("output", &data)?;
+# Ok(())
+# }
+```
+
+Use `privileges::FileAction::Read.operation("input")` to build the request. The worker receives bytes, up to 1 MiB per file. Writes replace the entire contents. A write grant alone leaves reads unavailable. No worker-supplied path is accepted. A handler needs its caller's file permission throughout the exchange.
 
 With the `worker` feature, read the launch snapshot once. Older worker contracts return `None`. An invalid snapshot returns an error.
 
@@ -308,10 +330,33 @@ fn poll_once(
 }
 ```
 
-The networking traits run in trusted host services and cooperative in-process plugins. On Linux, isolated providers and consumers can enable the `worker` feature and use an outbound `StreamingSender`. Supply the negotiated peer and purpose when opening the sender. The host checks the package grant for this exact protocol, IP and port and retains the socket. Each subsequent send writes one UDP datagram or one TCP chunk. The packet channel is independent of worker state, provider calls and diagnostics.
+The networking traits run in trusted host services and cooperative in-process plugins.
+
+### Send to a named destination
+
+On Linux and Windows, a signed v2 or v3 User or Admin worker can request `network.udp.<name>` and `network.tcp.<name>` separately. Build the signed request with the `interfaces` feature. The example requires video and leaves telemetry optional.
+
+```rust
+# #[cfg(feature = "interfaces")]
+# fn network_request() -> Result<(), vibeshine_sdk::interfaces::InterfaceError> {
+use vibeshine_sdk::privileges::{NetworkTransport, Request};
+
+let request = Request {
+    required: vec![NetworkTransport::Udp.operation("video")?],
+    optional: vec![NetworkTransport::Tcp.operation("telemetry")?],
+    ..Request::default()
+};
+request.validate()?;
+# Ok(())
+# }
+```
+
+Choose names of 1–64 ASCII characters starting with a lowercase letter. Continue with lowercase letters, digits, dots, underscores or hyphens. The host binds each transport and name to one exact IP and port. The older Linux `network` operation covers a host-configured peer list collectively. A single request cannot mix it with named operations. Windows accepts only named destinations. Rebuild Windows workers with this SDK to use the streaming pipes.
+
+Enable `worker` to use [StreamingSender](src/network/streaming.rs). The name identifies the permission in the manifest. Pass the negotiated socket address to `connect`. The host checks the approved destination and retains the socket. Each send writes one UDP datagram, including an empty datagram, or appends bytes to a TCP stream.
 
 ```rust,no_run
-# #[cfg(all(target_os = "linux", feature = "worker"))]
+# #[cfg(all(any(target_os = "linux", windows), feature = "worker"))]
 fn send_video(peer: std::net::SocketAddr, packets: &[Vec<u8>]) -> Result<(), Box<dyn std::error::Error>> {
     use vibeshine_sdk::network::{Purpose, streaming::{StreamingSender, Transport}};
     let video = StreamingSender::connect(Transport::Udp, peer, &Purpose::new("Send video")?)?;
@@ -322,7 +367,13 @@ fn send_video(peer: std::net::SocketAddr, packets: &[Vec<u8>]) -> Result<(), Box
 }
 ```
 
-Keep the sender open across packets. An open refusal carries the host's registered reason and audit ID. A successful send confirms that the host socket accepted the bytes.
+The same grant covers replies on the connected socket. TCP implements `std::io::Read` and `Write`, so a TLS client can wrap the sender directly. Verify the server certificate against the expected hostname even though the grant uses an IP address. A TCP read into a nonempty buffer returns zero at EOF.
+
+For UDP, use `sender.recv(&mut buffer)` for one datagram. Zero bytes is a valid datagram. A short buffer discards that datagram and returns `InvalidData`. On either transport, `try_recv` makes one broker request and returns `WouldBlock` when idle. `recv` and TCP `Read` retry idle reads for up to five seconds, then return `TimedOut`. Older hosts return `Unsupported` for reads and still allow sends.
+
+Keep the sender open across packets within the authorized lifetime. In Amaterasu, consumers and dedicated encoders can exchange data during their active worker lifetime. A provider or layer opens a named sender inside a [scoped handler](security/README.md#carry-the-caller-through-nested-operations). The SDK carries the current call ID automatically. Every caller and layer needs the same destination grant. Drop the sender before returning. A later invocation needs a new sender.
+
+Check `EffectiveGrants::from_env()` for optional features. With no approved peer the channel can be unavailable. Preserve `OpenError::Denied` with its reason and audit ID separately from `OpenError::NetworkIo`. A successful send confirms that the host socket accepted the bytes. Revocation prevents subsequent use and cannot retract bytes already sent.
 
 Run `cargo test --offline --locked` in this repository to check the base SDK. The `json` feature adds settings serialization, `interfaces` adds typed calls and includes `json`, and `worker` adds process-side APIs and includes `interfaces`. The `lifecycle-tests` feature adds development fixtures independently of those capabilities. CI tests each of these configurations with `-p vibeshine-sdk` and tests the complete workspace with `--all-features`.
 
@@ -356,7 +407,11 @@ cause a second invocation.
 
 A one-shot consumer uses `Worker::stdio()` for interface calls and its private state store. A provider or layer reserves stdio for serving. On Linux and Windows, when explicitly granted outbound calls or ordinary state, use `state::worker::private()?` inside that worker. This second channel shares an exchange lock with worker settings. Each call carries up to 64 KiB of serialized application data in each direction. The host activates outbound routes after assembling the complete graph. Call dependencies from handlers after startup.
 
-The SDK opens the private channel once, on first use. Linux workers receive an authorized Unix socket. Windows workers use two inherited pipe handles that the launcher assigns to the AppContainer process. The same broker protocol applies on both platforms. Use the SDK helpers instead of reading or writing the handles. Missing grants or a lost channel leave the operation unavailable. The worker can explain the loss and continue serving other requests. Network streaming and direct encoder channels remain Linux-only.
+Hosts can opt into [scoped calls](security/README.md#carry-the-caller-through-nested-operations). On these connections the SDK automatically correlates private service calls made on the handler thread. A `ProviderContext::spawn_helper` queue carries the submitting call ID on each job. For other threads, capture `interfaces::worker::CallId::current()` inside the handler and wrap the helper's synchronous call in `id.run(|| ...)`. Join it before returning. A detached helper, expired call or missing ID cannot exercise the handler's service grants. The handler continues to receive the immediate caller for its own object ownership checks.
+
+If the host explicitly allows [deferred operations](security/README.md#defer-a-single-operation), use `let id = METHOD.defer(host, &input)?;` during the handler. After it returns successfully, a background thread can use `METHOD.run_deferred(host, id)` on that same private connection. Handle the returned operation result and decision separately from submission. Keep receipts private to the provider.
+
+The SDK opens the private channel once, on first use. Linux workers receive an authorized Unix socket. Windows workers use two inherited pipe handles that the launcher assigns to the AppContainer process. The same broker protocol applies on both platforms. Use the SDK helpers instead of reading or writing the handles. Missing grants or a lost channel leave the operation unavailable. The worker can explain the loss and continue serving other requests. [Named network senders](#send-to-a-named-destination) use a separate channel on both platforms. Direct encoder channels remain Linux-only.
 
 ### Request an assigned display
 
@@ -440,7 +495,7 @@ For experiments with custom GPU code, Linux `frame_processor::serve` requires a 
 
 ## Provide a video encoder
 
-Linux playback workers run `encoder::worker::publish` with an `EncoderProvider`. Require `vibeshine.worker/1` operation `encoder` in a signed User v2 package. Playback approval is separate from diagnostic approval. The host can reuse a compatible worker from discovery through the matching probe and open for a single PLAY. Release probe resources before open. Keep each session independent and expect a new worker for a different configuration or later PLAY.
+Linux playback workers run `encoder::worker::publish` with an `EncoderProvider`. Require `vibeshine.worker/1` operation `encoder` in a signed User v2 or v3 package. Playback approval is separate from diagnostic approval. The host can reuse a compatible worker from discovery through the matching probe and open for a single PLAY. Release probe resources before open. Keep each session independent and expect a new worker for a different configuration or later PLAY.
 
 Implement `encoder::EncoderProvider` to register candidate IDs, supported codecs and input kinds. The host resolves provider and backend preferences. A candidate is usable for a request when its `probe` confirms that the requested configuration and device can produce valid coded output. Release the probe's resources before returning. The host opens the selected candidate with the same `EncoderConfig` on its video layer thread. Use the scoped `ProviderContext` to register releases during open and to log failures and feature degradation.
 
@@ -531,6 +586,14 @@ assert_eq!(schema.effective_values(&Default::default()).unwrap()["rumble_percent
 ```
 
 On Linux and Windows, a signed provider can call `settings::worker::register(schema)` during initialization and `settings::worker::reader().snapshot()?.decode::<MySettings>()` on a later request. The [controller worker](examples/session_hooks.rs) reads the form directly into a `StreamPlan` for each new PLAY.
+
+### Offer settings to other plugins
+
+Publish your own versioned interface and share its typed methods in a client crate. Hosts that implement peer edits can bind [a typed setting](src/settings/peer.rs) to that same interface. The controller plugin can export `Setting::<u8>::new("example.controller", 1, "rumble_percent")`. A consumer needs its exact `grant()`. Call `revision(services)` and then `set(services, revision, 70)`. Handle `Reply::Conflict` by reconsidering the update. The caller receives only the revision. Use your own methods for queries or behavior beyond changing a declared field.
+
+Ordinary registration defaults to `PeerEdits::Allow`. Choose `settings::worker::register_with_peer_edits(schema, PeerEdits::Deny)` to keep all fields private or use `PeerEdits::AdminOnly` for elevated callers. Stdio workers can use `register_settings_with_peer_edits`. Consent alone grants no access. The host checks the caller, destination, field, level, declaration and revision. Hosts without this optional facility can keep using the original registration. See [host authorization](security/README.md#callbacks-and-peer-edits).
+
+### Form layout
 
 Declare each field's type, default and constraints with `settings::Schema`. To arrange those fields using Vue single-file syntax, compile a settings template during packaging and supply the resulting component array in the schema. The host validates the field bindings and renders the console controls. [Vue settings authoring](tools/settings-vue/README.md)
 

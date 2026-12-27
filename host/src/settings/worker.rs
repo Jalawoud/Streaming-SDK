@@ -27,7 +27,11 @@ pub(crate) fn channel() -> Result<&'static StateConnection<PrivateChannel>, Erro
 }
 
 pub fn register(schema: Schema) -> Result<(), Error> {
-    channel()?.publish_settings(schema)
+    register_with_peer_edits(schema, super::PeerEdits::default())
+}
+
+pub fn register_with_peer_edits(schema: Schema, edits: super::PeerEdits) -> Result<(), Error> {
+    channel()?.publish_settings(schema, edits)
 }
 
 pub fn reader() -> Reader {

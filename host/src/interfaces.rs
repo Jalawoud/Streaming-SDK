@@ -139,9 +139,43 @@ impl Descriptor {
     }
 }
 
+/// A reference to a single host-held request on this provider's private
+/// connection. It conveys no identity, payload or permission by itself.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeferredId([u8; 16]);
+
+impl DeferredId {
+    /// Hosts supply fresh unpredictable bytes for each queued operation.
+    pub fn new(bytes: [u8; 16]) -> Self {
+        Self(bytes)
+    }
+}
+
 /// The host provisions this capability per caller and session. Discovery only
 /// returns operations visible under this caller's grant.
 pub trait Services: Send + Sync {
+    /// Ask the host to retain an exact request during this invocation.
+    /// The receipt confirms submission only. Hosts must opt in explicitly.
+    fn defer(
+        &self,
+        _interface: &Requirement,
+        _operation: &str,
+        _payload: &str,
+    ) -> Result<DeferredId, InterfaceError> {
+        Err(InterfaceError::Denied)
+    }
+
+    /// Request execution from the same connection after a successful reply.
+    /// Only the host can supply the original arguments and authorization.
+    fn run_deferred(
+        &self,
+        _interface: &Requirement,
+        _operation: &str,
+        _id: DeferredId,
+    ) -> ReportedCall<String> {
+        Err(InterfaceError::Denied)
+    }
+
     fn resolve(&self, interface: &Requirement) -> Result<Descriptor, InterfaceError>;
     fn invoke(
         &self,
@@ -190,7 +224,12 @@ pub fn call_reported<Input: Serialize, Output: DeserializeOwned>(
 ) -> ReportedCall<Output> {
     let payload = serde_json::to_string(input).map_err(|_| InterfaceError::InvalidPayload)?;
     interface.validate_call(operation, &payload)?;
-    let completion = services.invoke_reported(interface, operation, &payload)?;
+    decode_report(services.invoke_reported(interface, operation, &payload)?)
+}
+
+fn decode_report<Output: DeserializeOwned>(
+    completion: Completion<Result<String, InterfaceError>>,
+) -> ReportedCall<Output> {
     let result = match completion.result {
         Ok(payload) => Ok(decode_reply(payload)?),
         Err(error) => Err(error),

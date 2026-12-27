@@ -1,7 +1,7 @@
 //! Plugin-defined settings and browser layouts composed from console controls.
 //! The host binds declarations to the registered plugin's identity and keeps
-//! writes behind its administration boundary. Plugins receive a reader for the
-//! committed values in their own scope.
+//! direct saves behind its administration boundary. Other plugins need a
+//! separate, host-mediated operation for each field they may edit.
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -10,8 +10,26 @@ use std::{
     sync::Arc,
 };
 
+#[cfg(feature = "interfaces")]
+pub mod peer;
 #[cfg(all(feature = "worker", any(target_os = "linux", windows)))]
 pub mod worker;
+
+/// The owner's ceiling for peer changes. The host can always narrow access.
+/// Existing declarations allow individually granted edits by default.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PeerEdits {
+    #[default]
+    Allow,
+    AdminOnly,
+    Deny,
+}
+impl PeerEdits {
+    pub fn is_default(&self) -> bool {
+        *self == Self::Allow
+    }
+}
 
 const MAX_FIELDS: usize = 64;
 const MAX_COMPONENTS: usize = 128;

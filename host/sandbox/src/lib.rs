@@ -1,0 +1,557 @@
+//! Launch verified executable bytes in an isolated process. Each host chooses
+//! its own approval store and resources. No inherited environment or arbitrary
+//! sandbox arguments. Native execution requires a separate, explicit entry point.
+#![cfg(any(target_os = "linux", windows))]
+
+#[cfg(target_os = "linux")]
+use std::os::unix::net::UnixStream;
+use std::{path::PathBuf, sync::Arc, time::Duration};
+use vibeshine_sdk::{
+    interfaces::Services,
+    lifecycle::ResourceReuse,
+    logging::Logger,
+    privileges::{EffectiveGrants, Level, NativeApproval, WORKER_INTERFACE, WORKER_MAJOR},
+    state::{StateStore, worker},
+};
+
+pub mod files;
+pub mod peers;
+mod process;
+pub use process::WorkerProcess;
+#[cfg(windows)]
+pub mod windows {
+    pub use vibeshine_worker_windows::account;
+    #[cfg(feature = "native")]
+    pub use vibeshine_worker_windows::native_account;
+}
+
+pub type Error = Box<dyn std::error::Error + Send + Sync>;
+#[cfg(target_os = "linux")]
+pub type Input = std::process::Stdio;
+#[cfg(target_os = "linux")]
+pub type Output = std::process::Stdio;
+#[cfg(windows)]
+pub type Input = std::io::PipeReader;
+#[cfg(windows)]
+pub type Output = std::io::PipeWriter;
+
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub enum Snapshot<'a> {
+    Isolated(&'a EffectiveGrants),
+    Native(&'a NativeApproval),
+}
+
+/// The host binds this instance to the verified executable and deployment.
+/// Clones must refer to the same live approval. Only refresh may do I/O.
+pub trait Supervision: Clone + Send + Sync + 'static {
+    fn snapshot(&self) -> Snapshot<'_>;
+    fn owner(&self) -> Option<&str> {
+        None
+    }
+    fn active(&self) -> bool;
+    fn stop(&self);
+    fn confirm(&self) {}
+    fn refresh(&self) -> bool {
+        self.active()
+    }
+    fn allows(&self, interface: &str, major: u16, operation: &str) -> bool {
+        self.active()
+            && match self.snapshot() {
+                Snapshot::Isolated(g) => g.allows(interface, major, operation),
+                Snapshot::Native(g) => g.allows(interface, major, operation),
+            }
+    }
+    fn allows_worker(&self, operation: &str) -> bool {
+        self.allows(WORKER_INTERFACE, WORKER_MAJOR, operation)
+    }
+    /// Gate the private and one-shot protocols through the same connection
+    /// identity. The service adapter still validates its concrete target.
+    fn permits(&self, access: worker::Access<'_>) -> bool {
+        match access {
+            worker::Access::Worker(name) => self.allows_worker(name),
+            worker::Access::Invoke(interface, name) => {
+                interface.id != WORKER_INTERFACE
+                    && self.allows(&interface.id, interface.major, name)
+            }
+            worker::Access::Resolve(interface) => {
+                let grants = match self.snapshot() {
+                    Snapshot::Isolated(g) => g.operations(),
+                    Snapshot::Native(g) => g.operations(),
+                };
+                interface.id != WORKER_INTERFACE
+                    && grants.iter().any(|op| {
+                        op.interface == interface.id
+                            && op.major == interface.major
+                            && self.allows(&op.interface, op.major, &op.operation)
+                    })
+            }
+        }
+    }
+    fn level(&self) -> Level {
+        match self.snapshot() {
+            Snapshot::Isolated(g) => g.level(),
+            Snapshot::Native(_) => Level::Root,
+        }
+    }
+}
+
+#[cfg(feature = "security")]
+impl Supervision for vibeshine_sdk_security::Mediator {
+    fn owner(&self) -> Option<&str> {
+        Some(&self.binding().owner)
+    }
+    fn snapshot(&self) -> Snapshot<'_> {
+        match self.grants() {
+            vibeshine_sdk_security::Grants::Isolated(g) => Snapshot::Isolated(g),
+            vibeshine_sdk_security::Grants::Native(g) => Snapshot::Native(g),
+        }
+    }
+    fn active(&self) -> bool {
+        self.active()
+    }
+    fn stop(&self) {
+        self.revoke()
+    }
+    fn allows(&self, interface: &str, major: u16, operation: &str) -> bool {
+        self.allows(interface, major, operation)
+    }
+}
+
+/// A simple local approval for hosts with no external policy store.
+#[derive(Clone)]
+pub struct Local {
+    grants: Arc<EffectiveGrants>,
+    live: Arc<std::sync::atomic::AtomicBool>,
+}
+impl Local {
+    pub fn new(grants: EffectiveGrants) -> Self {
+        Self {
+            grants: Arc::new(grants),
+            live: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        }
+    }
+}
+impl Supervision for Local {
+    fn snapshot(&self) -> Snapshot<'_> {
+        Snapshot::Isolated(&self.grants)
+    }
+    fn active(&self) -> bool {
+        self.live.load(std::sync::atomic::Ordering::Acquire)
+    }
+    fn stop(&self) {
+        self.live.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
+pub struct NetworkChannel {
+    pub handler: Box<dyn vibeshine_sdk::network::Network>,
+    pub retire: Box<dyn FnOnce() -> Option<std::io::ErrorKind> + Send>,
+}
+
+/// Optional endpoints supplied by a trusted host. A grant alone never creates
+/// a resource. Device endpoints are available only in the Linux launcher.
+#[derive(Default)]
+pub struct Resources<'a> {
+    /// Legacy host-supplied channel on Linux. On Windows only named peers
+    /// can provision this channel, after the launcher filters the approval.
+    pub network: Option<NetworkChannel>,
+    /// Mutually exclusive with the broad legacy network channel.
+    pub named_network: Option<peers::NamedNetwork>,
+    /// A host-selected Linux DRM render node, independent of frame delivery.
+    pub gpu: Option<&'a std::path::Path>,
+    pub encoder: Option<&'a EncoderDevice>,
+    /// Approved logical names over the private broker, never filesystem mounts.
+    pub files: Option<files::FileSet>,
+    #[cfg(target_os = "linux")]
+    pub processor: Option<&'a std::path::Path>,
+    #[cfg(target_os = "linux")]
+    pub encoder_channel: Option<&'a UnixStream>,
+    pub settings: Option<Arc<dyn worker::SettingsRegistration>>,
+    pub services: Option<Arc<dyn Services>>,
+    /// Request the scoped provider/layer protocol. Verify the v4 handshake before dispatch.
+    pub scoped_calls: bool,
+    pub state: Option<Arc<dyn StateStore>>,
+    pub observer_error_replies: bool,
+    pub stdio_settings: bool,
+}
+
+struct Image<'a> {
+    artifact: &'a [u8],
+    logger: Logger,
+    reuse: ResourceReuse,
+    owner: &'a str,
+}
+
+/// Use one approval per process. The default is an isolated executable with
+/// private stdio and diagnostics, without broker grants or devices.
+pub struct Sandbox<'a, A = Local> {
+    owner: &'a str,
+    image: &'a [u8],
+    authority: Option<A>,
+    pub logger: Logger,
+    pub reuse: ResourceReuse,
+    pub account: Option<WorkerAccount>,
+    pub resources: Resources<'a>,
+}
+
+impl<'a> Sandbox<'a> {
+    pub fn new(owner: &'a str, image: &'a [u8]) -> Self {
+        let empty = EffectiveGrants::new(Level::User, 1, vec![]).expect("empty user grant");
+        Self::supervised(owner, image, Local::new(empty))
+    }
+}
+
+impl<'a, A: Supervision> Sandbox<'a, A> {
+    pub fn supervised(owner: &'a str, image: &'a [u8], authority: A) -> Self {
+        Self::configured(owner, image, Some(authority))
+    }
+
+    fn configured(owner: &'a str, image: &'a [u8], authority: Option<A>) -> Self {
+        Self {
+            owner,
+            image,
+            authority,
+            logger: Logger::stderr(owner),
+            reuse: ResourceReuse::Independent,
+            account: None,
+            resources: Resources::default(),
+        }
+    }
+
+    /// For an existing Linux host that verifies old signed images without a
+    /// grant manifest. Only explicitly attached resources are accessible.
+    #[cfg(all(target_os = "linux", feature = "legacy"))]
+    pub fn legacy(owner: &'a str, image: &'a [u8]) -> Self {
+        Self::configured(owner, image, None)
+    }
+
+    pub fn spawn_piped(self) -> Result<WorkerProcess<A>, Error> {
+        #[cfg(target_os = "linux")]
+        {
+            self.spawn(Input::piped(), Output::piped())
+        }
+        #[cfg(windows)]
+        {
+            let (requests, input) = std::io::pipe()?;
+            let (output, replies) = std::io::pipe()?;
+            let mut process = self.spawn(requests, replies)?;
+            process.stdin = Some(input);
+            process.stdout = Some(output);
+            Ok(process)
+        }
+    }
+
+    /// The host owns both ends it supplies here. Pass dedicated, private
+    /// worker channels only. An isolation failure never retries natively.
+    pub fn spawn(self, input: Input, output: Output) -> Result<WorkerProcess<A>, Error> {
+        self.launch(input, output, false)
+    }
+
+    /// Full machine trust. Requires separate privileged startup authorization.
+    #[cfg(feature = "native")]
+    pub fn spawn_native(self, input: Input, output: Output) -> Result<WorkerProcess<A>, Error> {
+        self.launch(input, output, true)
+    }
+
+    fn launch(
+        mut self,
+        input: Input,
+        output: Output,
+        native: bool,
+    ) -> Result<WorkerProcess<A>, Error> {
+        if self.image.is_empty() || self.owner.is_empty() {
+            return Err("missing verified worker image or identity".into());
+        }
+        if native
+            != self
+                .authority
+                .as_ref()
+                .is_some_and(|a| a.level() == Level::Root)
+        {
+            return Err("worker approval does not match the selected execution mode".into());
+        }
+        if let Some(a) = &self.authority
+            && (!a.refresh()
+                || a.owner().is_some_and(|owner| owner != self.owner)
+                || matches!(a.snapshot(), Snapshot::Native(g) if g.owner() != self.owner))
+        {
+            return Err("worker approval is not current for this owner".into());
+        }
+        self.resources.prepare(self.authority.as_ref())?;
+        let image = Image {
+            artifact: self.image,
+            owner: self.owner,
+            logger: self.logger,
+            reuse: self.reuse,
+        };
+        process::spawn(
+            image,
+            self.account,
+            self.resources,
+            self.authority,
+            input,
+            output,
+        )
+    }
+}
+/// Dedicated non-root OS account selected by the host operator.
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerAccount {
+    #[cfg(target_os = "linux")]
+    pub uid: u32,
+    #[cfg(target_os = "linux")]
+    pub gid: u32,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EncoderDevice {
+    /// Omitted in a software-only worker grant.
+    #[serde(default)]
+    pub render_node: PathBuf,
+    /// Additional installed shared libraries used directly by this plugin.
+    #[serde(default)]
+    pub libraries: Vec<PathBuf>,
+}
+
+#[cfg(windows)]
+impl WorkerAccount {
+    pub fn select(account: Option<Self>) -> Result<Self, Error> {
+        if account.is_some() {
+            return Err("Windows workers use an isolated AppContainer under the current Windows identity. Omit worker_account.".into());
+        }
+        Ok(Self {})
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl WorkerAccount {
+    pub fn select(account: Option<Self>) -> Result<Self, Error> {
+        let account = match account {
+            Some(account) => account,
+            None if rustix::process::geteuid().is_root() => {
+                return Err("root host requires an explicit worker_account".into());
+            }
+            None => WorkerAccount {
+                uid: rustix::process::geteuid().as_raw(),
+                gid: rustix::process::getegid().as_raw(),
+            },
+        };
+        if [account.uid, account.gid]
+            .iter()
+            .any(|id| matches!(*id, 0 | u32::MAX))
+        {
+            return Err("workers require a non-root UID and GID".into());
+        }
+        Ok(account)
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl WorkerAccount {
+    pub fn for_test() -> Option<Self> {
+        #[cfg(target_os = "linux")]
+        {
+            Some(Self {
+                uid: 65534,
+                gid: 65534,
+            })
+        }
+        #[cfg(windows)]
+        {
+            None
+        }
+    }
+}
+
+impl Resources<'_> {
+    fn prepare<A: Supervision>(&mut self, activation: Option<&A>) -> Result<(), Error> {
+        #[cfg(windows)]
+        if self.network.is_some() {
+            return Err("Windows network access requires named peers".into());
+        }
+        if let Some(named) = self.named_network.take() {
+            if self.network.is_some() {
+                return Err("cannot mix named and broad network channels".into());
+            }
+            self.network = named.prepare(activation)?;
+        } else if self.network.is_some()
+            && activation.is_some_and(|a| a.level() != Level::Root && !a.allows_worker("network"))
+        {
+            self.network = None;
+        }
+        if let Some(files) = &self.files {
+            let approval = activation
+                .filter(|a| a.level() != Level::Root)
+                .ok_or("file bindings require an isolated approval")?;
+            if !files
+                .operations()
+                .iter()
+                .any(|op| approval.allows_worker(&op.operation))
+            {
+                self.files = None;
+            } else if self.scoped_calls && !files.scoped() {
+                return Err("scoped file access requires a caller check".into());
+            }
+        }
+        if let Some(gpu) = self.gpu {
+            if gpu.as_os_str().is_empty()
+                || self
+                    .encoder
+                    .is_some_and(|d| !d.render_node.as_os_str().is_empty())
+            {
+                return Err("select a single GPU through the separate device grant".into());
+            }
+            let approval = activation
+                .filter(|a| a.level() != Level::Root)
+                .ok_or("GPU bindings require an isolated approval")?;
+            if !approval.allows_worker("gpu") {
+                self.gpu = None;
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if self.processor.is_some()
+            && (self.gpu.is_some()
+                || self.encoder.is_some()
+                || self.encoder_channel.is_some()
+                || !activation.is_some_and(|a| {
+                    a.level() == Level::User
+                        && a.allows_worker(vibeshine_sdk::frame_processor::OPERATION)
+                }))
+        {
+            return Err("Missing or conflicting processor device grant".into());
+        }
+        if let Some(approval) = activation {
+            #[cfg(target_os = "linux")]
+            let has_media = self.gpu.is_some()
+                || self.encoder.is_some()
+                || self.network.is_some()
+                || self.encoder_channel.is_some()
+                || self.processor.is_some();
+            #[cfg(windows)]
+            let has_media = self.gpu.is_some() || self.encoder.is_some() || self.network.is_some();
+            if approval.level() == Level::Root
+                && (self.stdio_settings || self.observer_error_replies || has_media)
+            {
+                return Err(
+                    "native Root approval is valid only for an interface provider or layer".into(),
+                );
+            }
+            #[cfg(target_os = "linux")]
+            if (self.encoder.is_some() || self.encoder_channel.is_some())
+                && !approval.allows_worker("encoder")
+            {
+                self.encoder = None;
+                self.encoder_channel = None;
+            }
+            if self.state.is_some() && !approval.allows_worker("state") {
+                self.state = None;
+            }
+            if self.settings.is_some() && !approval.allows_worker("settings") {
+                self.settings = None;
+            }
+            if self.observer_error_replies && !approval.allows_worker("observe") {
+                return Err("The worker does not have a capture observer grant".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", feature = "security")))]
+mod tests {
+    use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_encoder_and_a_frame_processor_need_distinct_grants_and_devices() {
+        use vibeshine_sdk::privileges::Operation;
+        let activation = |name: &str| {
+            let op = Operation {
+                interface: WORKER_INTERFACE.into(),
+                major: WORKER_MAJOR,
+                operation: name.into(),
+            };
+            Local::new(EffectiveGrants::new(Level::User, 1, vec![op]).unwrap())
+        };
+        let device = EncoderDevice {
+            render_node: "/dev/dri/renderD128".into(),
+            libraries: Vec::new(),
+        };
+        let (channel, _other) = UnixStream::pair().unwrap();
+        let process = activation("process");
+        let encode = activation("encoder");
+        let mut resources = Resources {
+            encoder: Some(&device),
+            encoder_channel: Some(&channel),
+            ..Default::default()
+        };
+        resources.prepare(Some(&process)).unwrap();
+        assert!(resources.encoder.is_none() && resources.encoder_channel.is_none());
+        resources.prepare(Some(&encode)).unwrap();
+        assert!(resources.encoder.is_none() && resources.encoder_channel.is_none());
+        resources.processor = Some(&device.render_node);
+        assert!(resources.prepare(Some(&encode)).is_err());
+        resources.prepare(Some(&process)).unwrap();
+        resources.encoder = Some(&device);
+        assert!(resources.prepare(Some(&process)).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gpu_does_not_imply_frame_access_or_extra_libraries() {
+        use vibeshine_sdk::privileges::Operation;
+        let node = std::path::Path::new("/dev/dri/renderD128");
+        let libraries = EncoderDevice {
+            render_node: PathBuf::new(),
+            libraries: vec!["libsample.so".into()],
+        };
+        let (channel, _peer) = UnixStream::pair().unwrap();
+        for name in ["encoder", "gpu"] {
+            let op = Operation {
+                interface: WORKER_INTERFACE.into(),
+                major: WORKER_MAJOR,
+                operation: name.into(),
+            };
+            let permit = Local::new(EffectiveGrants::new(Level::Admin, 1, vec![op]).unwrap());
+            let mut resources = Resources {
+                gpu: Some(node),
+                encoder: Some(&libraries),
+                encoder_channel: Some(&channel),
+                ..Default::default()
+            };
+            resources.prepare(Some(&permit)).unwrap();
+            assert_eq!(resources.gpu.is_some(), name == "gpu");
+            assert_eq!(resources.encoder.is_some(), name == "encoder");
+            assert_eq!(resources.encoder_channel.is_some(), name == "encoder");
+        }
+    }
+
+    #[cfg(feature = "security")]
+    #[test]
+    fn full_trust_approval_cannot_select_an_isolated_launch() {
+        use vibeshine_sdk_security::{Policy, Request};
+        let owner = format!("publisher:{}:example", "1".repeat(64));
+        let native = NativeApproval::new(owner.clone(), "2".repeat(64), 1, vec![]).unwrap();
+        let grant = Policy::default()
+            .activate_native(
+                "machine".into(),
+                &Request {
+                    level: Level::Root,
+                    ..Request::default()
+                },
+                native,
+            )
+            .unwrap();
+        let error = Sandbox::supervised(&owner, b"unused", grant)
+            .spawn_piped()
+            .err()
+            .unwrap();
+        assert_eq!(
+            error.to_string(),
+            "worker approval does not match the selected execution mode"
+        );
+    }
+}
