@@ -2,7 +2,7 @@
 
 mod database;
 pub mod extensions;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod interfaces;
 #[cfg(all(target_os = "macos", feature = "macos-keychain"))]
 pub mod keychain;
@@ -11,17 +11,18 @@ mod module;
 #[cfg(target_os = "linux")]
 pub mod observers;
 pub mod operation;
+pub mod permissions;
 /// Amaterasu's built-in host credentials and platform provisioning.
 #[cfg(feature = "amaterasu-protected-state")]
 pub mod protected;
 pub mod queue;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod session_config;
 mod settings;
 pub mod stage;
 pub mod updates;
 pub use database::{Database, DriverClaim};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub use module::{ConfiguredPackage, WorkerLaunch, WorkerOperationFailure};
 pub use module::{
     MAX_MANIFEST_BYTES, VerifiedModule, package_worker, read_regular_file, signing_message,

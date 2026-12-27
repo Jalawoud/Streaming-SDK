@@ -30,6 +30,24 @@ if args[0] == "--account":
             sys.exit("worker retained supplementary groups")
     if os.getresuid() != (uid,) * 3 or os.getresgid() != (gid,) * 3:
         sys.exit("worker account setup failed")
+if args[0] == "--processor":
+    # A frame processor receives exactly one approved render device and its
+    # VA-API runtime. It cannot request custom libraries or a fallback device.
+    config = {"render_node": args[1], "libraries": []}
+    args = args[2:]
+    at = args.index("--remount-ro")
+    args[at:at] = encoder_mounts(config, processor=True)
+if args[0] == "--gpu":
+    # Explicit device grants never silently change to a different backend.
+    config = json.loads(args[1])
+    args = args[2:]
+    at = args.index("--remount-ro")
+    try:
+        args[at:at] = encoder_mounts(config, require_device=True)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        emit_encoder_warning("The approved GPU could not be provisioned",
+                             "This worker will not start. Other providers remain available.")
+        sys.exit(1)
 if args[0] == "--encoder":
     config = json.loads(args[1])
     args = args[2:]
@@ -42,4 +60,13 @@ if args[0] == "--encoder":
     else:
         at = args.index("--remount-ro")
         args[at:at] = gpu_args
-os.execv("/usr/bin/bwrap", ["bwrap", *args])
+try:
+    policy = process_filter()
+except (OSError, AttributeError, ImportError):
+    record = dict(operation="worker.spawn", action="FailOperation", audit_id=None,
+                  warning="Could not isolate the worker process",
+                  reason="The required libseccomp process filter is unavailable",
+                  outcome="The host will leave this worker inactive.")
+    os.write(2, json.dumps(record).encode() + b"\n")
+    sys.exit(1)
+os.execv("/usr/bin/bwrap", ["bwrap", "--seccomp", str(policy), *args])

@@ -168,8 +168,8 @@ fn check(manager: &Manager, path: &Path) -> Result<PackageUpdates, Error> {
 }
 ```
 
-An operator-owned `inventory.json` can name multiple bundles. On Linux it
-can also reference existing `sessions` and `observers` files by path arrays.
+An operator-owned `inventory.json` can name multiple bundles. It can also list
+`sessions` paths on Windows and Linux, and `observers` paths on Linux.
 Relative file names resolve beside their containing configuration.
 
 ```json
@@ -194,7 +194,7 @@ key on that machine. Use the platform and architecture returned by
 python3 host-plugins/tools/publish_plugin_update.py --bundle releases example-host linux-x86_64 2.0.0 host.bundle publisher.key
 ```
 
-Omit `--bundle` for a Linux worker. An application bundle is opaque to
+Omit `--bundle` for a worker. An application bundle is opaque to
 the SDK. At startup use `Package::bundle_named(id, config)?.installed_bundle()?`
 to recheck the selected file, then apply your own deployment policy. No
 repository supplies local paths, privileges or network grants. An HTTPS
@@ -202,7 +202,25 @@ callback must enforce the host's TLS, timeout, size and network policies.
 
 Distribution libraries linked by the host use the separate
 [native module updater](../modules/README.md) for selection and rollback.
-The package queue manages signed host bundles and Linux workers.
+The package queue manages signed host bundles and signed workers.
+
+### Review worker access
+
+On Linux and Windows, call `session_config::review` with the host database
+and operator configuration to preview access without launching workers.
+Show the operator the verified publisher, requested operations and scope.
+Use `permissions::list` and `permissions::decide` for review and revocation.
+Native Root providers also need a local approval and a startup pin.
+
+Both manager queue constructors use that same database. When constructing
+a queue directly, attach it with `with_permissions` before sharing the queue.
+An update can retain approved access for the same publisher and deployment.
+Additional required access keeps the update staged. New optional access stays
+off until approved. A version change alone does not require another decision.
+
+The [sandbox and security guide](../host/security/README.md) describes
+named files, network peers and the worker API. Connect to a granted peer
+through the broker to send data and read replies.
 
 ## Add more hooks when needed
 
@@ -215,16 +233,15 @@ The package queue manages signed host bundles and Linux workers.
   loads pinned, signed observers. Pass `Observation` values to `observe` from
   the existing capture loop. [The worker test](tests/signed_observer.rs)
   shows a real isolated observer, live updates and a fresh launch.
-- **Linux session workers** — `session_config::load` takes the trusted
+- **Linux and Windows session workers** — `session_config::load` takes the trusted
   configuration, a manager clone and a `services::NetworkHost`. Register the
   monitor before sharing the graph and use `Extensions::attach_graph` for
   session hooks. The host supplies its audit sink and authorizes each capability.
 
 Settings, linked operations, stages, session hooks and signed bundle management work
 on Linux, Windows, macOS and Android. Android apps supply private writable
-paths. The isolated native worker launcher requires Linux, Python 3,
-Bubblewrap and usable namespaces. Other platforms never silently launch
-these workers in process.
+paths. Sandboxed workers use Bubblewrap and namespaces on Linux and
+AppContainer on Windows. Other platforms do not launch these workers in process.
 
 ## Desktop sessions
 

@@ -2,7 +2,7 @@
 
 Embedding plugins in your own host? Start with the [host manager](../host-plugins/README.md) for [wrapping an existing operation](../host-plugins/README.md#wrap-or-replace-a-call) and the [standalone streaming example](../examples/host-plugins/README.md). Use the interfaces here to implement a provider or worker.
 
-Rust interfaces for Amaterasu plugins. The host grants network operations to trusted in-process plugins and routes versioned service calls between trusted built-ins and isolated workers.
+Rust interfaces for Amaterasu plugins. The host grants network operations to trusted in-process plugins and routes versioned service calls between trusted built-ins, isolated workers and explicitly approved native providers.
 
 Vibeshine alone decides whether a failure is critical enough to reject or end a stream. In the plugin lifecycle design, a developer can warn and allow a safe default, or decline the fallback and request failure with a registered reason explaining which requirement it would violate. Vibeshine can still use another provider that meets the requirement.
 
@@ -43,6 +43,10 @@ supported native surface.
 The host controls device access and chooses the capture backend. The signed Linux
 worker's private channels and DMA-BUF transport require a Linux host.
 
+## Embed the optional host runtime
+
+Rust hosts can use the [security mediator and worker sandbox](security/README.md) separately or together. The mediator enforces per-operation grants and revocation. The sandbox launches executable workers on Linux and Windows. Both live in this SDK checkout and work without Amaterasu.
+
 ## Choose an extension point
 
 | I want to | Start with | SDK feature |
@@ -51,9 +55,11 @@ worker's private channels and DMA-BUF transport require a Linux host.
 | Publish a paired endpoint or change client discovery and launch preferences | [Client protocol](#extend-client-requests) | `interfaces` or `worker` |
 | Observe a launch or recommend a controller or encoder profile | [SessionHooks](#customize-a-moonlight-session) | Base for native code, `worker` to publish |
 | Inspect or transform frames, input, feedback or audio | [StreamHooks](#customize-a-moonlight-session) | Base, trusted native code |
+| Check an external Root provider’s startup approval | [NativeApproval](#publish-a-native-root-provider) | `worker` |
 | Offer a new operation to other plugins | [Method and Router](#share-a-typed-method) | `interfaces` for clients, `worker` for routers |
 | Intercept an existing operation | [Typed layers](#share-a-typed-method) | `worker` |
 | Invite ordered contributions or publish notifications | [Hook and Topic](#compose-plugins) | `interfaces` |
+| Store private data, cache and scratch files | [PrivateFiles](src/state/files.rs) | `worker` for a signed worker |
 | Save a plugin-owned value across restarts | [JsonState](#persistent-module-state) | `json` or `worker` |
 
 ### Extend client requests
@@ -130,7 +136,7 @@ SDK 0.4 changes the serialized client request, manifest, plan and response contr
 
 ### Customize a Moonlight session
 
-An embedding host registers a `session::SessionHooks` implementation with `Pairing::with_session_hooks`. A signed Linux worker can publish the same implementation with `session::worker::publish`. The [controller example](examples/session_hooks.rs) includes a read-only session query, editable profile settings, a connection counter and explanations for unavailable features. Its [operator configuration](examples/session_hooks.json) selects both methods. Build it with `cargo build --locked --features worker --example session_hooks`.
+An embedding host registers a `session::SessionHooks` implementation with `Pairing::with_session_hooks`. A signed Linux or Windows worker can publish the same implementation with `session::worker::publish`. The [controller example](examples/session_hooks.rs) includes a read-only session query, editable profile settings, a connection counter and explanations for unavailable features. Its [operator configuration](examples/session_hooks.json) selects both methods. Build it with `cargo build --locked --features worker --example session_hooks`.
 
 ```rust
 use vibeshine_sdk::{
@@ -191,6 +197,81 @@ impl StreamHooks for Controller {
 
 Use `before` to inspect input, `after` to inspect the result, or `push` to wrap the operation. The first registered handler runs first on entry and last on return. `append` installs a whole group inside earlier ones. Calling `next.call` consumes the continuation. Preserve the downstream disposition on a transparent pass-through. A replacement or degraded outcome needs its own decision. Treat `Ok(None)` as ordinary idle when the provider contract allows it. Audio hooks receive encoded Opus packets. Keep their clock and packet duration intact. Capture and encoder hooks receive owned frames. Respect their fences, format and retention rules.
 
+## Declare a provider or permission request
+
+Amaterasu registers trusted core modules directly in the host. They run with the host's OS identity and need no worker privilege declaration. Keep their native provider callbacks and resource ownership checks. For a third-party package, use the signed worker contract below. A `root` request cannot turn a package into a built-in.
+
+Trusted Windows distributions can group [desktop providers](src/session/desktop.rs) under a single module ID at registration. A managed desktop supplies launch, desktop creation, controllers and job limiting together. Use ordinary `StreamHooks` for chainable filters. Keep physical resource acquisition and release in the provider lifecycle.
+
+Amaterasu's `package-worker WORKER OUTPUT` creates a v3 package with private settings and ordinary state. The equivalent manifest is `{"version":3,"drivers":[]}`. A new Standard worker can use these in the sandbox without a prompt. Embed read-only assets with `include_bytes!` before signing. Use `state::PrivateFiles::data(store)` and `PrivateFiles::cache(store)` for relative names in the worker's private state. Both share the ordinary state quota. `PrivateFiles::temporary()` stores scratch files only for that handle's lifetime.
+
+The `interfaces` feature exposes [privileges::Request](src/privileges.rs). Include additional operations under `privileges` in a v3 manifest and sign the entire package. The host resolves `Request::with_private_storage()` before evaluating grants. A v3 request cannot mark state or settings optional. Choose `user` (the default) for ordinary access or `admin` for specific host-mediated operations. Both run in the sandbox. The sandbox cannot activate a `root` package.
+
+List each operation once. A required operation must be available and approved for launch. Omitted optional grants leave the rest of the worker usable. The older v2 format keeps state and settings explicit. For example, this v2 consumer needs a display service and can use private storage when available.
+
+```json
+{
+  "version": 2,
+  "drivers": [],
+  "privileges": {
+    "level": "user",
+    "required": [{"interface":"example.display","major":1,"operation":"create"}],
+    "optional": [{"interface":"vibeshine.worker","major":1,"operation":"state"}]
+  }
+}
+```
+
+Use the reserved `vibeshine.worker` major 1 interface to request `state`, `settings`, `file.read.<name>`, `file.write.<name>`, `gpu`, `protected` (Admin only in the sandbox), [named network destinations](#send-to-a-named-destination), `encoder`, `observe`, `frame_plan`, `audio_plan`, `input_plan`, `gamepad_plan`, `launch_plan` or `process`. The host controls concrete resources such as network peers and encoder devices. For outbound service calls, use the actual service identifier, major version and operation.
+
+With v2, request only `settings` for a settings-only plugin. Add `state` for private records. Neither operation grants access to host data files. Ask for each external file by its logical name, independently for each direction. The operator sees each requested read or write. A new optional read remains off on update until approved. A host that supports [named files](security/README.md#grant-access-to-named-files) supplies them over the private channel.
+
+```rust
+# #[cfg(all(feature = "worker", any(target_os = "linux", windows)))]
+# fn copy() -> Result<(), vibeshine_sdk::state::StateError> {
+// Requires file.read.input and file.write.output in vibeshine.worker v1.
+let files = vibeshine_sdk::state::worker::private()?;
+let data = files.read_file("input")?;
+files.write_file("output", &data)?;
+# Ok(())
+# }
+```
+
+Use `privileges::FileAction::Read.operation("input")` to build the request. The worker receives bytes, up to 1 MiB per file. Writes replace the entire contents. A write grant alone leaves reads unavailable. No worker-supplied path is accepted. A handler needs its caller's file permission throughout the exchange.
+
+With the `worker` feature, read the launch snapshot once. Older worker contracts return `None`. An invalid snapshot returns an error.
+
+```rust
+# #[cfg(feature = "worker")]
+# fn private_storage_available() -> Result<bool, vibeshine_sdk::interfaces::InterfaceError> {
+use vibeshine_sdk::privileges::{EffectiveGrants, WORKER_INTERFACE, WORKER_MAJOR};
+
+let snapshot = EffectiveGrants::from_env()?;
+let can_store = snapshot.as_ref()
+    .is_some_and(|grants| grants.allows(WORKER_INTERFACE, WORKER_MAJOR, "state"));
+# Ok(can_store)
+# }
+```
+
+Treat the snapshot as a hint for optional features. It describes the policy revision at activation. The broker enforces access independently. Handle denial or channel closure if an operator revokes access during a run.
+
+### Publish a native Root provider
+
+A third-party Root provider runs in a separate process with the privileged host's OS authority. Its broker operations can be limited and revoked. It can still use the account's full native access outside those channels. An empty operation list therefore grants no broker calls but still requires full trust. Use User or Admin when the host can mediate the requested work.
+
+Build the [native provider example](examples/native_provider.rs) with `cargo build --locked --features worker --example native_provider`. The example returns a fixed stick deadzone through the ordinary `session.prepare.v1` callback so the operator can verify an observable result without opening a device. Ordinary controller plugins can use the [User gamepad plan](#propose-settings-for-an-authorized-stream).
+
+1. Package the executable with the [v2 Root manifest](examples/native_provider.manifest.json) and sign the whole package as `example.native`.
+2. The operator selects `"execution": "root"` on the provider in the [session graph](examples/native_provider.json). A mixed graph on a Linux root host also needs a dedicated non-root `worker_account` for sandboxed workers.
+3. A local administrator reviews and explicitly approves the deployment. Amaterasu requires the matching `--trust-root-plugin` startup pin on an already privileged host. Changing the package or deployment, or revoking and approving again, requires a fresh pin.
+
+To test a layer, sign the same bytes separately as `example.native.layer`. Register that package under the provider's `layers` with `"execution": "root"` and `"operations": ["prepare"]`. The layer forwards the original typed call and result. Review the resulting graph and supply a separate pin for each role. Withdrawing the layer blocks that operation even while the provider is approved.
+
+Read `privileges::NativeApproval::from_env()` once in the provider. Its [startup snapshot](src/privileges/native.rs) reports the verified owner, complete artifact digest, approval revision and broker operations. The sandbox's `EffectiveGrants` type continues to reject Root. Treat missing or malformed native metadata as an initialization failure for a Root-only provider. The environment is for discovery only and cannot prove approval or OS privileges. Keep cleanup bounded and handle revocation even after successful startup.
+
+### Compare the three privilege levels
+
+Build [qualification_prepare](examples/qualification_prepare.rs) with `cargo build --locked --release --features worker --example qualification_prepare`. The Windows host's `mixed_authorities` test signs the same image separately for User, Admin and Root. It checks the startup metadata, reads the approved session snapshot only on the Admin resume probe, and returns the same stick deadzone on every timed call. The host runner in `scripts/qualify_windows_plugins.ps1` also checks that an ordinary desktop user cannot approve Root. Use the fixture only in a disposable test deployment.
+
 ## Log a plugin failure
 
 When a decision removes, skips or reduces a requested feature, log it where the decision is made. Tell the user what happened, what caused it and what they will experience. This applies even when the operation returns success. For example, a display plugin that has established a lookup timeout and decided to continue without a screen can report the following warning.
@@ -220,7 +301,7 @@ fn report_ready(logger: &Logger) {
 }
 ```
 
-The default base SDK includes the logging API. A loader can supply `Logger::stderr(plugin_id)` or use `Logger::with_diagnostics` to receive structured events. Workers use `logging::worker::logger()`. The Linux host declares support for structured warnings with `VIBESHINE_STRUCTURED_WARNINGS=1` and for leveled records with `VIBESHINE_LOG_LEVELS=1` in its isolated worker environment. Older hosts and existing `Logger::new` sinks receive one readable failure record containing all three warning facts. Older hosts drop generic leveled records. The summary, reason and outcome together must fit the existing 512-byte single-line reason limit including separators. Logging errors leave the original operation result intact.
+The default base SDK includes the logging API. A loader can supply `Logger::stderr(plugin_id)` or use `Logger::with_diagnostics` to receive structured events. Workers use `logging::worker::logger()`. The host declares support for structured warnings with `VIBESHINE_STRUCTURED_WARNINGS=1` and for leveled records with `VIBESHINE_LOG_LEVELS=1` in its isolated worker environment. Older hosts and existing `Logger::new` sinks receive one readable failure record containing all three warning facts. Older hosts drop generic leveled records. The summary, reason and outcome together must fit the existing 512-byte single-line reason limit including separators. Logging errors leave the original operation result intact.
 
 Embedders upgrading the SDK must update exhaustive matches on `Diagnostic` to handle the new `Diagnostic::Log(record)` variant. Its `LogRecord` carries a `Level` and message. A structured sink can forward that record to its logging backend or choose how to filter it. `Logger::new` continues to accept its existing failure-only sink and drops generic leveled records.
 
@@ -286,10 +367,33 @@ fn poll_once(
 }
 ```
 
-The networking traits run in trusted host services and cooperative in-process plugins. On Linux, isolated providers and consumers can enable the `worker` feature and use an outbound `StreamingSender`. Supply the negotiated peer and purpose when opening the sender. The host checks the package grant for this exact protocol, IP and port and retains the socket. Each subsequent send writes one UDP datagram or one TCP chunk. The packet channel is independent of worker state, provider calls and diagnostics.
+The networking traits run in trusted host services and cooperative in-process plugins.
+
+### Send to a named destination
+
+On Linux and Windows, a signed v2 or v3 User or Admin worker can request `network.udp.<name>` and `network.tcp.<name>` separately. Build the signed request with the `interfaces` feature. The example requires video and leaves telemetry optional.
+
+```rust
+# #[cfg(feature = "interfaces")]
+# fn network_request() -> Result<(), vibeshine_sdk::interfaces::InterfaceError> {
+use vibeshine_sdk::privileges::{NetworkTransport, Request};
+
+let request = Request {
+    required: vec![NetworkTransport::Udp.operation("video")?],
+    optional: vec![NetworkTransport::Tcp.operation("telemetry")?],
+    ..Request::default()
+};
+request.validate()?;
+# Ok(())
+# }
+```
+
+Choose names of 1–64 ASCII characters starting with a lowercase letter. Continue with lowercase letters, digits, dots, underscores or hyphens. The host binds each transport and name to one exact IP and port. The older Linux `network` operation covers a host-configured peer list collectively. A single request cannot mix it with named operations. Windows accepts only named destinations. Rebuild Windows workers with this SDK to use the streaming pipes.
+
+Enable `worker` to use [StreamingSender](src/network/streaming.rs). The name identifies the permission in the manifest. Pass the negotiated socket address to `connect`. The host checks the approved destination and retains the socket. Each send writes one UDP datagram, including an empty datagram, or appends bytes to a TCP stream.
 
 ```rust,no_run
-# #[cfg(all(target_os = "linux", feature = "worker"))]
+# #[cfg(all(any(target_os = "linux", windows), feature = "worker"))]
 fn send_video(peer: std::net::SocketAddr, packets: &[Vec<u8>]) -> Result<(), Box<dyn std::error::Error>> {
     use vibeshine_sdk::network::{Purpose, streaming::{StreamingSender, Transport}};
     let video = StreamingSender::connect(Transport::Udp, peer, &Purpose::new("Send video")?)?;
@@ -300,7 +404,13 @@ fn send_video(peer: std::net::SocketAddr, packets: &[Vec<u8>]) -> Result<(), Box
 }
 ```
 
-Keep the sender open across packets. An open refusal carries the host's registered reason and audit ID. A successful send confirms that the host socket accepted the bytes.
+The same grant covers replies on the connected socket. TCP implements `std::io::Read` and `Write`, so a TLS client can wrap the sender directly. Verify the server certificate against the expected hostname even though the grant uses an IP address. A TCP read into a nonempty buffer returns zero at EOF.
+
+For UDP, use `sender.recv(&mut buffer)` for one datagram. Zero bytes is a valid datagram. A short buffer discards that datagram and returns `InvalidData`. On either transport, `try_recv` makes one broker request and returns `WouldBlock` when idle. `recv` and TCP `Read` retry idle reads for up to five seconds, then return `TimedOut`. Older hosts return `Unsupported` for reads and still allow sends.
+
+Keep the sender open across packets within the authorized lifetime. In Amaterasu, consumers and dedicated encoders can exchange data during their active worker lifetime. A provider or layer opens a named sender inside a [scoped handler](security/README.md#carry-the-caller-through-nested-operations). The SDK carries the current call ID automatically. Every caller and layer needs the same destination grant. Drop the sender before returning. A later invocation needs a new sender.
+
+Check `EffectiveGrants::from_env()` for optional features. With no approved peer the channel can be unavailable. Preserve `OpenError::Denied` with its reason and audit ID separately from `OpenError::NetworkIo`. A successful send confirms that the host socket accepted the bytes. Revocation prevents subsequent use and cannot retract bytes already sent.
 
 Run `cargo test --offline --locked` in this repository to check the base SDK. The `json` feature adds settings serialization, `interfaces` adds typed calls and includes `json`, and `worker` adds process-side APIs and includes `interfaces`. The `lifecycle-tests` feature adds development fixtures independently of those capabilities. CI tests each of these configurations with `-p vibeshine-sdk` and tests the complete workspace with `--all-features`.
 
@@ -332,7 +442,17 @@ existing `call` and `invoke` methods continue to return the ordinary result.
 Check support before choosing the call method so a transport error does not
 cause a second invocation.
 
-A one-shot consumer uses `Worker::stdio()` for interface calls and its private state store. A provider or layer reserves stdio for serving. On Linux, when explicitly granted outbound calls or ordinary state, use `state::worker::private()?` inside that worker. This second channel shares an exchange lock with worker settings. Each call carries up to 64 KiB of serialized application data in each direction. The host activates outbound routes after assembling the complete graph. Call dependencies from handlers after startup.
+A one-shot consumer uses `Worker::stdio()` for interface calls and its private state store. A provider or layer reserves stdio for serving. On Linux and Windows, when explicitly granted outbound calls or ordinary state, use `state::worker::private()?` inside that worker. This second channel shares an exchange lock with worker settings. Each call carries up to 64 KiB of serialized application data in each direction. The host activates outbound routes after assembling the complete graph. Call dependencies from handlers after startup.
+
+Hosts can opt into [scoped calls](security/README.md#carry-the-caller-through-nested-operations). On these connections the SDK automatically correlates private service calls made on the handler thread. A `ProviderContext::spawn_helper` queue carries the submitting call ID on each job. For other threads, capture `interfaces::worker::CallId::current()` inside the handler and wrap the helper's synchronous call in `id.run(|| ...)`. Join it before returning. A detached helper, expired call or missing ID cannot exercise the handler's service grants. The handler continues to receive the immediate caller for its own object ownership checks.
+
+If the host explicitly allows [deferred operations](security/README.md#defer-a-single-operation), use `let id = METHOD.defer(host, &input)?;` during the handler. After it returns successfully, a background thread can use `METHOD.run_deferred(host, id)` on that same private connection. Handle the returned operation result and decision separately from submission. Keep receipts private to the provider.
+
+The SDK opens the private channel once, on first use. Linux workers receive an authorized Unix socket. Windows workers use two inherited pipe handles that the launcher assigns to the AppContainer process. The same broker protocol applies on both platforms. Use the SDK helpers instead of reading or writing the handles. Missing grants or a lost channel leave the operation unavailable. The worker can explain the loss and continue serving other requests. [Named network senders](#send-to-a-named-destination) use a separate channel on both platforms. Direct encoder channels remain Linux-only.
+
+### Request an assigned display
+
+The [Admin consumer](examples/admin_display.rs) requests `interfaces::display::PREPARE` and returns the resulting lease with `RELEASE`. Declare both operations on `vibeshine.display` major 1 as required in the signed Admin manifest. The operator assigns one output and mode, grants both operations and approves the package locally. The worker stays isolated on Linux and Windows. It passes no selector and receives no access to pixels. Only the original service channel can release its lease. Closing that channel also initiates cleanup.
 
 ### Share a typed method
 
@@ -389,7 +509,30 @@ Use `SCALE.method("example.math", 1, 0, "double")` to declare a matching partici
 
 `Topic::publish` returns the broker's sequence number. `latest` reads the newest event. For ordered delivery, use a separate `Cursor::default()` per topic and registry, or resume with `Cursor::after(sequence)`. `Delivery::missed` counts evicted records. A schema error advances past that record. Publishers and readers need separate grants. The broker supplies the publisher identity and retains up to 64 events of 8,192 bytes each in memory. A registry can span multiple PLAY attempts, so include the generation in a session-specific payload.
 
+## Propose settings for an authorized stream
+
+Build [session_processing](examples/session_processing.rs) with `cargo build --locked --features worker --example session_processing`. The [v2 manifest](examples/session_processing.manifest.json) requests four optional User operations. The [operator graph](examples/session_processing.json) applies to app 42 and limits gamepad changes to local slot zero.
+
+Use `session::worker::add_plan` with a method from `session::processing`. Register just the hooks you need on a single `Router`, then call `publish()`. The callback receives `StreamInfo`, provider context and the decision. Return `decision.fulfill(Ok(Some(plan)))` to contribute or `decision.fulfill(Ok(None))` to abstain. Constructors and JSON decoding enforce the same limits.
+
+* `AUDIO_PLAN` accepts `AudioPlan::new(left, right)` in percent from 0 to 100 before Opus encoding.
+* `INPUT_PLAN` accepts `InputPlan::new(percent)` from 1 to 200 for relative motion.
+* `GAMEPAD_PLAN` accepts `GamepadPlan::new(slots, deadzone, rumble, haptics)`. Use a nonzero bit mask for local slots 0 through 15. The maximum deadzone is 32767. Feedback limits are percentages up to 100.
+* `LAUNCH_PLAN` accepts `LaunchPlan::for_stream(stream, keep_visible, disable_renderer_vsync)` for a fresh direct game launch. The host preserves explicit settings.
+
+Plans carry no raw media, events, handles or arbitrary launch options. The host checks each operation separately and stops using live settings on grant loss. Already queued media and running processes can retain prior effects. Existing `StreamPlan` workers need no changes.
+
+## Propose a frame effect
+
+Build [frame_plan](examples/frame_plan.rs) with the `worker` feature, use its [signed User request](examples/frame_plan.manifest.json) and give the operator the matching [session graph](examples/frame_plan.json). The `session::worker::publish_frame_plan` callback receives negotiated stream information once per PLAY. Return a validated `session::ColorMatrix` with `decision.fulfill(Ok(matrix))`. Each row contains red, green, blue and bias in thousandths. Nonnegative values must sum to at most 1000 per row. The example blends halfway to red. It requires no access to pixels, storage or a device.
+
+The host selects at most one plan and owns execution, timing and fallback. Treat this as an optional cosmetic change. Unsupported surfaces and HDR can keep the original picture. Existing `StreamPlan` publishers need no changes. A plan grant cannot authorize receiving frames.
+
+For experiments with custom GPU code, Linux `frame_processor::serve` requires a separate signed User `process` grant. Protocol v1 accepts one pair of disposable linear XRGB8888 sRGB DMA-BUFs at the approved size. The host checks the acquire fences. Return a native completion fence covering the last input read and output write. The host retires unusable sessions. Never export a shared capture pool to this protocol.
+
 ## Provide a video encoder
+
+Linux playback workers run `encoder::worker::publish` with an `EncoderProvider`. Require `vibeshine.worker/1` operation `encoder` in a signed User v2 or v3 package. Playback approval is separate from diagnostic approval. The host can reuse a compatible worker from discovery through the matching probe and open for a single PLAY. Release probe resources before open. Keep each session independent and expect a new worker for a different configuration or later PLAY.
 
 Implement `encoder::EncoderProvider` to register candidate IDs, supported codecs and input kinds. The host resolves provider and backend preferences. A candidate is usable for a request when its `probe` confirms that the requested configuration and device can produce valid coded output. Release the probe's resources before returning. The host opens the selected candidate with the same `EncoderConfig` on its video layer thread. Use the scoped `ProviderContext` to register releases during open and to log failures and feature degradation.
 
@@ -479,7 +622,15 @@ assert_eq!(schema.effective_values(&Default::default()).unwrap()["rumble_percent
 # }
 ```
 
-On Linux, a signed provider can call `settings::worker::register(schema)` during initialization and `settings::worker::reader().snapshot()?.decode::<MySettings>()` on a later request. The [controller worker](examples/session_hooks.rs) reads the form directly into a `StreamPlan` for each new PLAY.
+On Linux and Windows, a signed provider can call `settings::worker::register(schema)` during initialization and `settings::worker::reader().snapshot()?.decode::<MySettings>()` on a later request. The [controller worker](examples/session_hooks.rs) reads the form directly into a `StreamPlan` for each new PLAY.
+
+### Offer settings to other plugins
+
+Publish your own versioned interface and share its typed methods in a client crate. Hosts that implement peer edits can bind [a typed setting](src/settings/peer.rs) to that same interface. The controller plugin can export `Setting::<u8>::new("example.controller", 1, "rumble_percent")`. A consumer needs its exact `grant()`. Call `revision(services)` and then `set(services, revision, 70)`. Handle `Reply::Conflict` by reconsidering the update. The caller receives only the revision. Use your own methods for queries or behavior beyond changing a declared field.
+
+Ordinary registration defaults to `PeerEdits::Allow`. Choose `settings::worker::register_with_peer_edits(schema, PeerEdits::Deny)` to keep all fields private or use `PeerEdits::AdminOnly` for elevated callers. Stdio workers can use `register_settings_with_peer_edits`. Consent alone grants no access. The host checks the caller, destination, field, level, declaration and revision. Hosts without this optional facility can keep using the original registration. See [host authorization](security/README.md#callbacks-and-peer-edits).
+
+### Form layout
 
 Declare each field's type, default and constraints with `settings::Schema`. To arrange those fields using Vue single-file syntax, compile a settings template during packaging and supply the resulting component array in the schema. The host validates the field bindings and renders the console controls. [Vue settings authoring](tools/settings-vue/README.md)
 

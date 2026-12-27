@@ -1,7 +1,8 @@
 //! Host-scoped logging and diagnostics for plugins.
 use std::io::{self, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, mpsc};
+use std::thread;
 
 #[cfg(feature = "worker")]
 pub mod worker;
@@ -336,6 +337,45 @@ impl Logger {
     }
     pub fn fatal(&self, message: impl Into<String>) -> io::Result<()> {
         self.log(Level::Fatal, message)
+    }
+}
+
+/// Keep a provider's failure reports off its owner thread. Repeated failures
+/// share one bounded queue, even when the sink never returns. Attribute the
+/// event on the calling thread before forwarding it to the original sink.
+pub fn worker_logger(logger: &Logger) -> Logger {
+    let downstream = logger.forwarded();
+    let queue = OnceLock::new();
+    let scoped = Logger::with_diagnostics(move |event| {
+        let sender = queue.get_or_init(|| {
+            let (send, pending) = mpsc::sync_channel(64);
+            let sink = downstream.clone();
+            thread::Builder::new()
+                .name("vibe-worker-log".into())
+                .spawn(move || {
+                    for record in pending {
+                        let _ = match record {
+                            Diagnostic::Warning(warning) => sink.record_warning(warning),
+                            Diagnostic::Failure(failure) => sink.record(failure),
+                            Diagnostic::Log(log) => sink.record_log(log),
+                        };
+                    }
+                })
+                .ok()
+                .map(|_| send)
+        });
+        sender
+            .as_ref()
+            .ok_or(io::ErrorKind::BrokenPipe)?
+            .try_send(event.clone())
+            .map_err(|error| match error {
+                mpsc::TrySendError::Full(_) => io::ErrorKind::WouldBlock.into(),
+                mpsc::TrySendError::Disconnected(_) => io::ErrorKind::BrokenPipe.into(),
+            })
+    });
+    match logger.owner() {
+        Some(owner) => scoped.with_owner(owner),
+        None => scoped,
     }
 }
 

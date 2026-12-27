@@ -347,3 +347,18 @@ fn manager_opens_relative_inventory_and_shares_policy_across_transports() {
     fs::write(&path, r#"{"bundles":{"invalid/name":"bundle.json"}}"#).unwrap();
     assert!(Inventory::from_config(&path).is_err());
 }
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn manager_queues_share_the_approval_database() {
+    let fixture = Fixture::new();
+    let db = Database::open(&fixture.root.join("state.db")).unwrap();
+    let manager = crate::Manager::new(db.clone());
+    let local = manager.updates(Inventory::new()).unwrap();
+    let https = manager
+        .updates_with_https(Inventory::new(), |_| unreachable!())
+        .unwrap();
+    for queue in [local, https] {
+        assert!(queue.db.unwrap().shares_connection(&db));
+    }
+}

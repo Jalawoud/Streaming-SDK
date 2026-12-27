@@ -3,6 +3,34 @@
 //! subscribe to session events and contribute preferences before PLAY.
 //! Neither interface grants authority to refuse or terminate a stream.
 
+mod color;
+pub use color::ColorMatrix;
+/// An explicitly authorized cosmetic plan, separate from v1 preferences.
+/// A host requests it once per PLAY. No pixels cross this channel.
+#[cfg(feature = "interfaces")]
+pub const FRAME_PLAN: crate::interfaces::extensions::Hook<StreamInfo, ColorMatrix> =
+    crate::interfaces::extensions::Hook::new("session.frame_plan.v1");
+
+pub mod desktop;
+
+/// Exchange one opaque request with a verified session worker before the
+/// supplied timeout. Fill the empty reply buffer. The host owns decoding
+/// and erasure. Never log payloads or share the channel between instances.
+/// For a host worker pipe, frame each payload with a little-endian u32
+/// byte count (1..=1 MiB). The callback sees unframed messages.
+pub type WorkerChannel =
+    Box<dyn FnMut(&[u8], std::time::Duration, &mut Vec<u8>) -> std::io::Result<()> + Send>;
+
+/// Invoked only for an authorized launch. The host supplies an opaque
+/// device ID, negotiated dimensions and this provider's device settings.
+/// Dropping the channel releases that instance's transport.
+#[cfg(feature = "json")]
+pub type WorkerFactory = Box<
+    dyn Fn(&str, u32, u32, &crate::settings::Values) -> std::io::Result<WorkerChannel>
+        + Send
+        + Sync,
+>;
+pub mod processing;
 pub mod screens;
 #[cfg(feature = "worker")]
 pub mod worker;
@@ -297,4 +325,28 @@ mod tests {
             }
         );
     }
+}
+
+/// A linked provider's paired discovery suggestion. The probe only reads
+/// local state. It is rechecked before an exclusive reservation commits.
+#[derive(Clone, Copy)]
+pub struct ClientFeature {
+    pub provider: &'static str,
+    pub feature: &'static str,
+    pub client: &'static str,
+    pub version: u16,
+    pub capability: fn() -> Option<&'static str>,
+    /// Optional versioned launch family. The host owns authorization,
+    /// exclusive application reservation and same-owner resume.
+    pub exclusive: Option<ExclusiveLaunch>,
+}
+
+/// Bind /{namespace}/{capability}/launch and /resume to the ordinary
+/// authenticated operations. The namespace ends in `-vN` and the reserved
+/// compatibility field is `pairedNameVN` with the same contract version N.
+/// The selector denotes a capability, never a permission or an identity.
+#[derive(Clone, Copy)]
+pub struct ExclusiveLaunch {
+    pub namespace: &'static str,
+    pub selector: &'static str,
 }

@@ -19,7 +19,7 @@ const PREPARE_BUDGET: Duration = Duration::from_millis(100);
 #[derive(Default, Clone)]
 pub(super) struct Listeners {
     active: Arc<Vec<Listener>>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub(super) monitor: Option<crate::interfaces::SessionMonitor>,
 }
 
@@ -56,7 +56,7 @@ impl Listeners {
     }
 
     pub(super) fn send(&self, event: SessionEvent) {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if event.phase != Phase::Preparing
             && let Some(monitor) = &self.monitor
         {
@@ -71,7 +71,7 @@ impl Listeners {
 
     pub(super) fn needs_watch(&self) -> bool {
         // A client graph may read CURRENT without subscribing to events.
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if self.monitor.is_some() {
             return true;
         }
@@ -79,7 +79,7 @@ impl Listeners {
     }
 
     pub(super) fn prepare(&self, info: StreamInfo, until: Instant) -> (StreamPlan, Watch) {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if let Some(monitor) = &self.monitor {
             monitor.record(SessionEvent {
                 stream: info,

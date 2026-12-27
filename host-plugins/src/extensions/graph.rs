@@ -1,4 +1,4 @@
-//! Linux session workers subscribe through the shared host interface registry.
+//! Signed session workers subscribe through the shared host interface registry.
 use super::{Extensions, events::merge};
 use crate::interfaces::{Grant, SessionInterfaces, SessionMonitor};
 use std::sync::Arc;

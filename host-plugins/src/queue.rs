@@ -21,8 +21,8 @@
 //! }
 //! ```
 use crate::{
-    Error, diagnostic_logger, read_regular_file,
-    updates::{BUNDLE_ID, MAX_RELEASE, Package, Release},
+    Database, Error, diagnostic_logger, read_regular_file,
+    updates::{BUNDLE_ID, MAX_RELEASE, Package, PermissionRequired, Release},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -205,6 +205,7 @@ impl Entry {
             "stage" => {
                 "The artifact failed verification or could not be written to the package directory"
             }
+            "permissions" => "The update needs operator approval and remains staged",
             "install" => "The verified download changed or could not be selected for installation",
             _ => "The update worker stopped unexpectedly",
         };
@@ -222,6 +223,7 @@ impl Entry {
     fn run(
         &mut self,
         fetcher: Option<&Fetcher>,
+        db: Option<&Database>,
         check: bool,
         action: Action,
         progress: impl Fn(Phase),
@@ -288,13 +290,29 @@ impl Entry {
         }
         if action == Action::Install {
             progress(Phase::Install);
-            package.install(release).map_err(|_| "install")?;
+            match db {
+                Some(db) => package.install_with_policy(release, db),
+                None => package.install(release),
+            }
+            .map_err(permission_error)?;
             self.installed = Some(release.version().into());
             self.restart_required = true;
             self.candidate = None;
             self.downloaded = false;
+        } else if let Some(db) = db {
+            package
+                .review_download(release, db)
+                .map_err(permission_error)?;
         }
         Ok(())
+    }
+}
+
+fn permission_error(error: Error) -> &'static str {
+    if error.is::<PermissionRequired>() {
+        "permissions"
+    } else {
+        "install"
     }
 }
 
@@ -343,7 +361,7 @@ fn fetch(
     Ok(bytes)
 }
 
-/// Packages and Linux worker configurations to manage together. Assemble
+/// Packages and signed worker configurations to manage together. Assemble
 /// this at startup because adding a source verifies local release records.
 #[derive(Default)]
 pub struct Inventory {
@@ -359,7 +377,7 @@ impl Inventory {
 
     /// Read an operator-selected inventory without executing any plugin.
     /// `bundles` maps host-selected IDs to local bundle configuration paths.
-    /// Linux also accepts lists of `sessions` and `observers` configurations.
+    /// Linux and Windows accept `sessions`. Linux also accepts `observers`.
     /// Relative paths resolve beside the inventory. Invalid package sources
     /// show up in the status and do not prevent independent updates.
     pub fn from_config(path: &Path) -> Result<Self, Error> {
@@ -369,7 +387,7 @@ impl Inventory {
         #[serde(default, deny_unknown_fields)]
         struct Sources {
             bundles: BTreeMap<String, PathBuf>,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             sessions: Vec<PathBuf>,
             #[cfg(target_os = "linux")]
             observers: Vec<PathBuf>,
@@ -381,11 +399,12 @@ impl Inventory {
             crate::module::validate_id(&id)?;
             inventory.insert(&id, Package::bundle_named(&id, &root.join(file)).map(Some));
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         {
             for file in config.sessions {
                 inventory.add_session(&root.join(file));
             }
+            #[cfg(target_os = "linux")]
             for file in config.observers {
                 inventory.add_observers(&root.join(file));
             }
@@ -429,7 +448,7 @@ impl Inventory {
     }
 
     /// Discover worker packages from a session provider configuration.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub fn add_session(&mut self, path: &Path) {
         self.discover(path, crate::session_config::packages(path));
     }
@@ -440,7 +459,7 @@ impl Inventory {
         self.discover(path, crate::observers::packages(path));
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     fn discover(&mut self, path: &Path, result: Result<Vec<crate::ConfiguredPackage>, Error>) {
         let Ok(packages) = result else {
             self.discovery_failed = true;
@@ -478,6 +497,7 @@ impl State {
 #[derive(Clone)]
 pub struct PackageUpdates {
     fetcher: Option<Arc<Fetcher>>,
+    db: Option<Database>,
     policy: Arc<ConfigRecord<Mode>>,
     state: Arc<Mutex<State>>,
 }
@@ -495,9 +515,16 @@ impl PackageUpdates {
         };
         Ok(Self {
             fetcher: None,
+            db: None,
             policy: Arc::new(ConfigRecord::new(records, "packages/automatic-v1")?),
             state: Arc::new(Mutex::new(state)),
         })
+    }
+
+    /// Use the host's approval store for both scheduled and manual updates.
+    pub fn with_permissions(mut self, db: Database) -> Self {
+        self.db = Some(db);
+        self
     }
 
     /// Also accept configured HTTPS repositories via a host-supplied GET.
@@ -673,13 +700,19 @@ impl PackageUpdates {
                 let mut jobs = jobs.into_iter().peekable();
                 while let Some((index, mut entry)) = jobs.next() {
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        entry.run(queue.fetcher.as_deref(), check, action, |phase| {
-                            if let Ok(mut state) = queue.state.lock()
-                                && let Some(progress) = &mut state.progress
-                            {
-                                progress.phase = phase;
-                            }
-                        })
+                        entry.run(
+                            queue.fetcher.as_deref(),
+                            queue.db.as_ref(),
+                            check,
+                            action,
+                            |phase| {
+                                if let Ok(mut state) = queue.state.lock()
+                                    && let Some(progress) = &mut state.progress
+                                {
+                                    progress.phase = phase;
+                                }
+                            },
+                        )
                     }))
                     .unwrap_or(Err("worker"));
                     if let Err(code) = result {

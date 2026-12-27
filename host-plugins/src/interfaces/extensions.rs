@@ -11,14 +11,18 @@ use std::{
 use vibeshine_sdk::{
     interfaces::{
         Descriptor, InterfaceError, Method, ReportedCall, Requirement, Services, catalog,
-        extensions::{
-            self, Answer, EVENTS, Event, HOOKS, Hook, MAJOR, Mode, Run, Topic as EventTopic,
-        },
+        extensions::{self, Answer, EVENTS, Event, HOOKS, MAJOR, Mode, Run},
         worker::encode,
     },
     outcome::{Completion, Decision, Disposition},
-    session::CURRENT,
+    session::{CURRENT, StreamInfo},
 };
+
+use vibeshine_sdk_security::session::{Play, Subject};
+
+mod plans;
+pub use plans::PlanLease;
+pub(crate) use plans::ProcessingScope;
 
 /// Names a participant in an operator-defined hook. The caller must also
 /// have an independent grant for this exact operation.
@@ -30,40 +34,6 @@ pub struct Participant {
     #[serde(default)]
     pub min_minor: u16,
     pub operation: String,
-}
-
-impl Grant {
-    pub fn method<I, O>(method: Method<I, O>) -> Self {
-        Self {
-            interface: method.interface.into(),
-            major: method.major,
-            operation: method.operation.into(),
-        }
-    }
-
-    pub fn hook<I, O>(hook: &Hook<I, O>) -> Self {
-        Self {
-            interface: HOOKS.into(),
-            major: MAJOR,
-            operation: hook.name().into(),
-        }
-    }
-
-    pub fn read<T>(topic: &EventTopic<T>) -> Self {
-        Self {
-            interface: EVENTS.into(),
-            major: MAJOR,
-            operation: format!("read.{}", topic.name()),
-        }
-    }
-
-    pub fn publish<T>(topic: &EventTopic<T>) -> Self {
-        Self {
-            interface: EVENTS.into(),
-            major: MAJOR,
-            operation: format!("publish.{}", topic.name()),
-        }
-    }
 }
 
 impl Participant {
@@ -98,6 +68,7 @@ pub struct TopicConfig {
 
 #[derive(Default)]
 pub(super) struct Extensions {
+    pub(super) processing: ProcessingScope,
     pub(super) monitor: Option<super::SessionMonitor>,
     hooks: BTreeMap<String, HookConfig>,
     topics: BTreeMap<String, Topic>,
@@ -133,7 +104,11 @@ impl SessionInterfaces {
             participant
                 .requirement()
                 .validate_call(&participant.operation, "")?;
-            if reserved(&participant.interface, participant.major)
+            if participant
+                .operation
+                .starts_with(vibeshine_sdk::settings::peer::PREFIX)
+                || super::display::reserved(&participant.interface)
+                || reserved(&participant.interface, participant.major)
                 || !seen.insert((
                     &participant.interface,
                     participant.major,
@@ -208,6 +183,20 @@ impl SessionInterfaces {
         self.scoped_builtin(id, grants, Some(deadline))
     }
 
+    /// Bind signed session plan dispatch to the host's immutable PLAY.
+    /// The identity stays here. Workers see only ordinary stream metadata.
+    pub fn builtin_for_play<'a>(
+        &'a self,
+        grants: &'a [Grant],
+        stream: &'a StreamInfo,
+        subject: &'a Subject,
+        deadline: Instant,
+    ) -> Result<impl Services + 'a, Error> {
+        let mut host = self.scoped_builtin("moonlight", grants, Some(deadline))?;
+        host.play = Some(Play { stream, subject });
+        Ok(host)
+    }
+
     fn scoped_builtin<'a>(
         &'a self,
         id: &str,
@@ -218,6 +207,7 @@ impl SessionInterfaces {
         super::access::validate(grants)?;
         self.activate();
         Ok(Builtin {
+            play: None,
             request_deadline,
             routes: &self.routes,
             caller: format!("builtin:{id}"),
@@ -227,6 +217,7 @@ impl SessionInterfaces {
 }
 
 struct Builtin<'a> {
+    play: Option<Play<'a>>,
     request_deadline: Option<Instant>,
     routes: &'a Routes,
     caller: String,
@@ -236,6 +227,14 @@ struct Builtin<'a> {
 impl Builtin<'_> {
     fn access(&self) -> Access<'_> {
         Access {
+            play: self.play,
+            chain: super::CallChain::start(super::authority::principal(
+                &self.caller,
+                self.grants,
+                None,
+            )),
+            activation: None,
+            display: None,
             request_deadline: self.request_deadline,
             routes: self.routes,
             caller: &self.caller,
@@ -386,7 +385,11 @@ impl Access<'_> {
                 let run: Run =
                     serde_json::from_str(payload).map_err(|_| InterfaceError::InvalidPayload)?;
                 validate_json(&run.payload, extensions::MAX_CONTRIBUTION)?;
-                encode(&self.contributions(hook, run))?
+                let replies = self.contributions(hook, run);
+                if !self.allowed(interface, Some(operation)) || !self.authorize_participants(hook) {
+                    return Err(InterfaceError::Denied);
+                }
+                encode(&replies)?
             }
             EVENTS => {
                 let (action, name) = operation
@@ -411,34 +414,66 @@ impl Access<'_> {
     fn contributions(&self, hook: &HookConfig, mut run: Run) -> Vec<Answer<String>> {
         let deadline = Instant::now() + Duration::from_millis(hook.timeout_ms.into());
         let mut answers = Vec::with_capacity(hook.participants.len());
+        let channel = hook.plan_channel();
+        let permitted = channel.is_none_or(|operation| {
+            self.caller == vibeshine_sdk::session::worker::MOONLIGHT
+                && self
+                    .routes
+                    .extensions
+                    .processing
+                    .permits(operation, &run, self.play)
+        });
+        let mut path = self.chain.clone();
         for target in &hook.participants {
-            let reply = self
+            let reply = if !permitted {
+                Err(InterfaceError::Denied)
+            } else {
+                Access {
+                    chain: path.clone(),
+                    ..*self
+                }
                 .invoke_by(
                     &target.requirement(),
                     &target.operation,
                     &run.payload,
                     deadline,
+                    channel,
                 )
-                .map(|mut completion| {
-                    if let Ok(value) = &completion.result {
-                        if let Err(error) = validate_json(value, extensions::MAX_CONTRIBUTION) {
-                            // Preserve the original explanation and its audit ID.
-                            completion.result = Err(error);
-                            return completion;
-                        }
-                        // A provider can encode a domain failure as a successful
-                        // transport reply. Never pass it on as a transformation.
-                        if run.mode == Mode::Chain
-                            && completion.decision.disposition()
-                                != Disposition::Changed(
-                                    vibeshine_sdk::logging::FailureAction::FailOperation,
-                                )
-                        {
-                            run.payload.clone_from(value);
+            }
+            .map(|mut completion| {
+                if let Ok(value) = &completion.result {
+                    if let Err(error) = validate_json(value, extensions::MAX_CONTRIBUTION) {
+                        // Preserve the original explanation and its audit ID.
+                        completion.result = Err(error);
+                        return completion;
+                    }
+                    // A provider can encode a domain failure as a successful
+                    // transport reply. Never pass it on as a transformation.
+                    if run.mode == Mode::Chain
+                        && completion.decision.disposition()
+                            != Disposition::Changed(
+                                vibeshine_sdk::logging::FailureAction::FailOperation,
+                            )
+                    {
+                        let entry = Grant {
+                            interface: target.interface.clone(),
+                            major: target.major,
+                            operation: target.operation.clone(),
+                        };
+                        let sources = self
+                            .provider(&target.requirement(), Some(&target.operation))
+                            .and_then(|p| p.contributed(&path, &entry));
+                        match sources {
+                            Ok(updated) => {
+                                path = updated;
+                                run.payload.clone_from(value);
+                            }
+                            Err(error) => completion.result = Err(error),
                         }
                     }
-                    completion
-                });
+                }
+                completion
+            });
             answers.push(Answer {
                 interface: target.interface.clone(),
                 major: target.major,
@@ -505,7 +540,7 @@ impl Topic {
 mod tests {
     use super::*;
     use crate::interfaces::WorkerAccount;
-    use extensions::{Cursor, Topic};
+    use extensions::{Cursor, Hook, Topic};
 
     const METER: Topic<u64> = Topic::new("demo.meter");
     const TRANSFORM: Hook<u64, u64> = Hook::new("demo.transform.v1");
@@ -513,11 +548,7 @@ mod tests {
 
     fn registry() -> SessionInterfaces {
         // No process is launched by these broker-only tests.
-        SessionInterfaces::new(Some(WorkerAccount {
-            uid: 65534,
-            gid: 65534,
-        }))
-        .unwrap()
+        SessionInterfaces::new(WorkerAccount::for_test()).unwrap()
     }
 
     fn meter(capacity: usize) -> TopicConfig {
@@ -621,6 +652,13 @@ mod tests {
                         ..step()
                     })
                     .collect(),
+            ),
+            hook(
+                50,
+                vec![Participant {
+                    operation: "vibeshine.settings.set.source".into(),
+                    ..step()
+                }],
             ),
             hook(50, vec![Participant::method(CURRENT)]),
             hook(50, vec![Participant::method(catalog::LIST)]),

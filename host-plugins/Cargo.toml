@@ -32,9 +32,13 @@ macos-keychain = [
 ]
 
 [dependencies]
+vibeshine-sdk-security = { path = "../host/security" }
+vibeshine-sdk-sandbox = { path = "../host/sandbox", features = ["native", "security", "legacy"] }
+vibeshine-display-engine = { path = "../modules/host/display-engine" }
+getrandom = { version = "0.3", features = ["std"] }
 vibeshine = { package = "streaming-host-services", path = "services" }
 vibeshine-sdk = { workspace = true, features = ["worker"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.39", features = ["bundled", "fallible_uint"] }
 sha2 = "0.10"
 semver = "1"
 data-encoding = "2"
@@ -53,7 +57,17 @@ security-framework = { version = "3.7", default-features = false, optional = tru
 security-framework-sys = { version = "2.17", default-features = false, optional = true }
 zeroize = { version = "1", optional = true }
 
+[target.'cfg(windows)'.dependencies]
+mio = { version = "1", features = ["net", "os-poll"] }
+socket2 = "0.6"
+
+[target.'cfg(any(target_os = "linux", windows))'.dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+webpki-roots = "1"
+
 [dev-dependencies]
+vibeshine-sdk-sandbox = { path = "../host/sandbox", features = ["test-support"] }
 vibeshine-sdk = { workspace = true, features = ["lifecycle-tests"] }
 getrandom = { version = "0.3", features = ["std"] }
 
@@ -64,6 +78,10 @@ harness = false
 [[test]]
 name = "owner_interfaces"
 harness = false
+
+[[example]]
+name = "https_worker"
+path = "tests/fixtures/https_worker.rs"
 
 [lints]
 workspace = true

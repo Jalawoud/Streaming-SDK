@@ -247,9 +247,7 @@ impl FfmpegCuda {
             let description = match path {
                 DmaPath::Direct => "FFmpeg NVENC: DMA-BUF input directly into CUDA",
                 DmaPath::Gl => "FFmpeg NVENC: DMA-BUF conversion through EGL and CUDA",
-                DmaPath::GlP010 => {
-                    "FFmpeg NVENC: P010 color planes rendered with OpenGL"
-                }
+                DmaPath::GlP010 => "FFmpeg NVENC: P010 color planes rendered with OpenGL",
                 #[cfg(feature = "native-nvenc")]
                 DmaPath::Staged => unreachable!("GPU import only returns GPU paths"),
             };

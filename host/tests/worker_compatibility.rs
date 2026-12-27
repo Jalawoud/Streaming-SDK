@@ -23,6 +23,7 @@ use std::{
 use vibeshine_sdk::state::worker::{INTERFACE_OUTCOMES_ENV, STDIO_SETTINGS_ENV};
 use vibeshine_sdk::{
     interfaces::{InterfaceError, Requirement, Services},
+    privileges::{EFFECTIVE_GRANTS_ENV, EffectiveGrants, NATIVE_APPROVAL_ENV, NativeApproval},
     settings::{Component, Error, Field, FieldKind, Schema},
     state::{StateStore, worker::WorkerState},
 };
@@ -38,6 +39,30 @@ use vibeshine_sdk::{
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     match std::env::args().nth(1).as_deref() {
+        Some("native") => {
+            let snapshot = NativeApproval::from_env()?.unwrap();
+            assert_eq!(snapshot.revision(), 7);
+            assert_eq!(EffectiveGrants::from_env()?, None);
+        }
+        Some("invalid-native") => {
+            assert_eq!(
+                NativeApproval::from_env(),
+                Err(InterfaceError::InvalidPayload)
+            );
+        }
+        Some("grants") => {
+            assert_eq!(NativeApproval::from_env()?, None);
+            let snapshot = EffectiveGrants::from_env()?.unwrap();
+            assert_eq!(snapshot.revision(), 8);
+            assert!(snapshot.allows("display", 1, "create"));
+            assert!(!snapshot.allows("display", 1, "release"));
+        }
+        Some("invalid-grants") => {
+            assert_eq!(
+                EffectiveGrants::from_env(),
+                Err(InterfaceError::InvalidPayload)
+            );
+        }
         #[cfg(target_os = "linux")]
         Some("observer") => {
             capture_observer::publish_with_context(|context| {
@@ -88,6 +113,50 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             assert_eq!(state.get("legacy")?, Some(vec![55]));
         }
         _ => {
+            #[cfg(not(target_os = "android"))]
+            {
+                for (mode, value) in [
+                    (
+                        "grants",
+                        r#"{"level":"user","revision":8,"operations":[{"interface":"display","major":1,"operation":"create"}]}"#,
+                    ),
+                    ("invalid-grants", "{}"),
+                ] {
+                    let mut child = Command::new(std::env::current_exe()?)
+                        .arg(mode)
+                        .env_remove(NATIVE_APPROVAL_ENV)
+                        .env(EFFECTIVE_GRANTS_ENV, value)
+                        .spawn()?;
+                    wait_for_exit(&mut child)?;
+                }
+                // Exercise startup parsing under the same unprivileged test
+                // account. These environment values carry no OS authority.
+                let native = NativeApproval::new(
+                    format!("publisher:{}:example.native", "ab".repeat(32)),
+                    "de".repeat(32),
+                    7,
+                    vec![],
+                )?;
+                let json = serde_json::to_string(&native)?;
+                for (mode, value, both) in [
+                    ("native", json.as_str(), false),
+                    ("invalid-native", "{}", false),
+                    ("invalid-native", json.as_str(), true),
+                ] {
+                    let mut command = Command::new(std::env::current_exe()?);
+                    command
+                        .arg(mode)
+                        .env_remove(EFFECTIVE_GRANTS_ENV)
+                        .env(NATIVE_APPROVAL_ENV, value);
+                    if both {
+                        command.env(
+                            EFFECTIVE_GRANTS_ENV,
+                            r#"{"level":"user","revision":1,"operations":[]}"#,
+                        );
+                    }
+                    wait_for_exit(&mut command.spawn()?)?;
+                }
+            }
             #[cfg(target_os = "linux")]
             typed_reply_survives_stalled_diagnostics()?;
             #[cfg(not(target_os = "android"))]
@@ -207,6 +276,7 @@ fn app_state_connection() -> io::Result<()> {
 fn old_host_receives_only_supported_state_requests(private_settings: bool) -> io::Result<()> {
     let mut command = Command::new(std::env::current_exe()?);
     command
+        .env_remove(EFFECTIVE_GRANTS_ENV)
         .env_remove(STDIO_SETTINGS_ENV)
         .env_remove(INTERFACE_OUTCOMES_ENV)
         .env_remove("VIBESHINE_SETTINGS_CHANNEL");

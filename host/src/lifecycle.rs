@@ -1,5 +1,5 @@
 //! One provider instance owns one scope. Its ordinary callbacks run on its
-//! layer thread. Helpers receive owned work and cooperative cancellation only.
+//! layer thread. Helpers receive owned work and cooperative cancellation.
 #[cfg(any(test, feature = "lifecycle-tests"))]
 pub mod contract;
 mod reuse;
@@ -15,6 +15,34 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender, TryRecvError, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle, Thread};
+use std::time::Duration;
+
+/// Default bounded cleanup budget for host layers and isolated workers.
+pub const CLEANUP_GRACE: Duration = Duration::from_millis(250);
+
+/// A slow or panicking diagnostic sink must not hold the lifecycle caller.
+/// Only the exceptional path starts a diagnostic thread.
+pub fn warn_within(
+    logger: &Logger,
+    reason: impl Into<String>,
+    warning: &'static str,
+    outcome: &'static str,
+    remaining: Duration,
+) {
+    let reason = CleanupFailure::new(reason);
+    let logger = logger.clone();
+    let (sent, delivery) = mpsc::channel();
+    if thread::Builder::new()
+        .name("vibe-cleanup-log".into())
+        .spawn(move || {
+            reason.warn(&logger, warning, outcome);
+            let _ = sent.send(());
+        })
+        .is_ok()
+    {
+        let _ = delivery.recv_timeout(remaining);
+    }
+}
 
 /// A log-safe explanation from a cleanup hook. Preserve the original audit
 /// ID when reporting the cleanup of an audited operation.
@@ -46,6 +74,16 @@ impl CleanupFailure {
     pub fn with_audit_id(mut self, id: u64) -> Self {
         self.audit_id = Some(id);
         self
+    }
+
+    /// Preserve the original log-safe reason when adapting a cleanup callback.
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+
+    /// A prior host decision's audit receipt, when supplied by the provider.
+    pub fn audit_id(&self) -> Option<u64> {
+        self.audit_id
     }
 
     /// Diagnostics are best effort. A failing sink cannot change a stream outcome.
@@ -206,6 +244,14 @@ impl ProviderScope {
     pub fn finish(&mut self) {
         self.finish_with(|| Ok(()));
     }
+
+    /// A failed release only prevents reusing this worker. The completed
+    /// operation keeps its original result, and Drop still owns the claims.
+    #[cfg(all(feature = "worker", target_os = "linux"))]
+    pub(crate) fn finish_for_handoff(mut self) -> bool {
+        self.finish();
+        !self.local.stop.release_failed.load(Ordering::Acquire)
+    }
 }
 
 fn join_helpers(
@@ -344,6 +390,8 @@ impl ProviderContext {
     /// Run optional independent work in FIFO order. Capacity counts queued
     /// items in addition to the running job. Work must own its resources and
     /// check cancellation around bounded I/O. Unstarted jobs expire on stop.
+    /// Worker RPC inherits the submitting call ID per item. A helper cannot
+    /// extend the lifetime of the request that enqueued it.
     pub fn spawn_helper<T: Send + 'static>(
         &self,
         capacity: NonZeroUsize,
@@ -356,7 +404,7 @@ impl ProviderContext {
                 "provider is stopping",
             ));
         }
-        let (send, queue) = mpsc::sync_channel(capacity.get());
+        let (send, queue) = mpsc::sync_channel::<Job<T>>(capacity.get());
         let token = cancel.clone();
         let retiring = cancel.clone();
         let release_failed = self.local.stop.release_failed.clone();
@@ -367,7 +415,14 @@ impl ProviderContext {
             let result = catch_unwind(AssertUnwindSafe(move || {
                 while !token.is_cancelled() {
                     match queue.try_recv() {
-                        Ok(item) => work(item, &token),
+                        Ok(job) => {
+                            #[cfg(feature = "worker")]
+                            crate::interfaces::worker::with_call(job.call, || {
+                                work(job.item, &token)
+                            });
+                            #[cfg(not(feature = "worker"))]
+                            work(job.item, &token);
+                        }
                         Err(TryRecvError::Empty) => thread::park(),
                         Err(TryRecvError::Disconnected) => break,
                     }
@@ -424,9 +479,15 @@ impl ProviderContext {
     }
 }
 
+struct Job<T> {
+    item: T,
+    #[cfg(feature = "worker")]
+    call: Option<crate::interfaces::worker::CallId>,
+}
+
 /// Nonblocking producer. A rejected submission returns the original item.
 pub struct Helper<T> {
-    send: Option<SyncSender<T>>,
+    send: Option<SyncSender<Job<T>>>,
     thread: Thread,
     cancel: Cancellation,
 }
@@ -436,7 +497,19 @@ impl<T> Helper<T> {
         if self.cancel.is_cancelled() {
             return Err(TrySendError::Disconnected(item));
         }
-        self.send.as_ref().unwrap().try_send(item)?;
+        let job = Job {
+            item,
+            #[cfg(feature = "worker")]
+            call: crate::interfaces::worker::CallId::current(),
+        };
+        self.send
+            .as_ref()
+            .unwrap()
+            .try_send(job)
+            .map_err(|error| match error {
+                TrySendError::Full(job) => TrySendError::Full(job.item),
+                TrySendError::Disconnected(job) => TrySendError::Disconnected(job.item),
+            })?;
         self.thread.unpark();
         Ok(())
     }
@@ -453,6 +526,26 @@ impl<T> Drop for Helper<T> {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[cfg(feature = "worker")]
+    #[test]
+    fn helper_carries_each_submissions_call_id_and_clears_it_between_jobs() {
+        use crate::interfaces::worker::CallId;
+        let scope = ProviderScope::new(Logger::stderr("helper.test"));
+        let (seen, jobs) = mpsc::channel();
+        let helper = scope
+            .context()
+            .spawn_helper(NonZeroUsize::MIN, move |(), _| {
+                seen.send(CallId::current()).unwrap();
+            })
+            .unwrap();
+        scope.started();
+        for call in [Some(CallId::new([1; 16])), None, Some(CallId::new([2; 16]))] {
+            crate::interfaces::worker::with_call(call, || helper.try_send(()).unwrap());
+            assert!(jobs.recv_timeout(Duration::from_secs(1)).unwrap() == call);
+            assert!(CallId::current().is_none());
+        }
+    }
 
     #[test]
     fn stalled_helper_panic_diagnostic_cannot_prevent_owner_cleanup() {

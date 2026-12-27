@@ -1412,13 +1412,20 @@ mod tests {
         config.bit_depth = BitDepth::Ten;
         let logger = Logger::stderr("focus");
         for enabled in [false, true, false, true] {
-            let settings = RtxHdrSettings { enabled, sdr_brightness: 80, ..Default::default() };
+            let settings = RtxHdrSettings {
+                enabled,
+                sdr_brightness: 80,
+                ..Default::default()
+            };
             let mut decision = Decision::default();
             assert_eq!(
                 update_rtx_hdr(&mut config, false, settings, &logger, &mut decision).unwrap(),
                 ControlResult::Applied
             );
-            assert_eq!(RtxHdrSettings::from_tuning(&config.tuning).unwrap(), settings);
+            assert_eq!(
+                RtxHdrSettings::from_tuning(&config.tuning).unwrap(),
+                settings
+            );
             assert_eq!(decision, Decision::fulfilled());
         }
     }

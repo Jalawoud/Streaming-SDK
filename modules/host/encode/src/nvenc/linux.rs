@@ -277,15 +277,9 @@ impl Device {
             Ok((path, selected)) => {
                 if self.route != Some(path) {
                     let description = match path {
-                        DmaPath::Direct => {
-                            "Native NVENC: DMA-BUF input directly into CUDA"
-                        }
-                        DmaPath::Gl => {
-                            "Native NVENC: DMA-BUF conversion through EGL and CUDA"
-                        }
-                        DmaPath::GlP010 => {
-                            "Native NVENC: P010 color planes rendered with OpenGL"
-                        }
+                        DmaPath::Direct => "Native NVENC: DMA-BUF input directly into CUDA",
+                        DmaPath::Gl => "Native NVENC: DMA-BUF conversion through EGL and CUDA",
+                        DmaPath::GlP010 => "Native NVENC: P010 color planes rendered with OpenGL",
                         DmaPath::Staged => unreachable!("GPU import only returns GPU paths"),
                     };
                     let _ = self.logger.info(description);

@@ -27,11 +27,11 @@ use vibeshine_sdk::{
 use vibeshine_sdk::{session::CaptureFrame, stream::CaptureHooks};
 
 mod events;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod graph;
 use events::Listeners;
 pub use events::Watch;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub use graph::SessionPlugins;
 
 /// A clone shares existing listeners. Subsequent registrations only affect

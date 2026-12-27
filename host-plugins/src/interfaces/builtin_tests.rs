@@ -22,37 +22,37 @@ use vibeshine_sdk::{
 const APPLY: Method<u32, u32> = Method::new("test.math", 1, 1, "apply");
 
 fn registry() -> SessionInterfaces {
-    SessionInterfaces::new(Some(WorkerAccount {
-        uid: 65534,
-        gid: 65534,
-    }))
-    .unwrap()
+    SessionInterfaces::new(WorkerAccount::for_test()).unwrap()
 }
 
 #[test]
 fn builtin_lifecycle_and_deadline_bound_cleanup() {
     contract::verify(Duration::from_millis(500), |fixture| {
-        let layer = InterfaceLayer::start_with_context(&fixture.logger(), move |ctx| {
-            fixture.prepare(ctx)?;
-            fixture.start()?;
-            let mut service = Router::new(APPLY.interface, 1, 1);
-            service.add_with_context(APPLY, move |_, n, ctx, decision| {
-                if let Err(error) = fixture.operate() {
-                    *decision = Decision::explained(
-                        ctx.logger(),
-                        Warning::new(
-                            "Could not add",
-                            &error.to_string(),
-                            "The caller receives a local error.",
-                        )
-                        .for_operation("apply", FailureAction::FailOperation),
-                    );
-                    return Err(InterfaceError::ProviderFailed);
-                }
-                Ok(decision.fulfill(n + 1))
-            })?;
-            Ok(service)
-        })
+        let layer = InterfaceLayer::start_with_context(
+            &fixture.logger(),
+            Channel::new("fixture", &[], None),
+            move |ctx| {
+                fixture.prepare(ctx)?;
+                fixture.start()?;
+                let mut service = Router::new(APPLY.interface, 1, 1);
+                service.add_with_context(APPLY, move |_, n, ctx, decision| {
+                    if let Err(error) = fixture.operate() {
+                        *decision = Decision::explained(
+                            ctx.logger(),
+                            Warning::new(
+                                "Could not add",
+                                &error.to_string(),
+                                "The caller receives a local error.",
+                            )
+                            .for_operation("apply", FailureAction::FailOperation),
+                        );
+                        return Err(InterfaceError::ProviderFailed);
+                    }
+                    Ok(decision.fulfill(n + 1))
+                })?;
+                Ok(service)
+            },
+        )
         .map_err(|error| error.to_string())?;
         let reply = layer
             .invoke(
@@ -61,6 +61,7 @@ fn builtin_lifecycle_and_deadline_bound_cleanup() {
                     operation: APPLY.operation.into(),
                     payload: "2".into(),
                 },
+                None,
                 Instant::now() + Duration::from_secs(2),
             )
             .unwrap();

@@ -2,6 +2,9 @@
 //! Keys are literal UTF-8 strings. Prefix listing is case-sensitive.
 use std::fmt;
 
+mod files;
+pub use files::PrivateFiles;
+
 #[cfg(feature = "json")]
 pub mod config;
 

@@ -1,11 +1,11 @@
 //! Private settings capability for signed workers whose main channel serves an
 //! interface, layer or observer. Stdio state workers can use `WorkerState`.
 use super::{Error, Reader, Schema};
-use crate::state::worker::StateConnection;
-use std::{os::unix::net::UnixStream, sync::OnceLock};
+use crate::state::worker::{PrivateChannel, StateConnection};
+use std::sync::OnceLock;
 
-pub(crate) fn channel() -> Result<&'static StateConnection<UnixStream>, Error> {
-    static CHANNEL: OnceLock<Result<StateConnection<UnixStream>, Error>> = OnceLock::new();
+pub(crate) fn channel() -> Result<&'static StateConnection<PrivateChannel>, Error> {
+    static CHANNEL: OnceLock<Result<StateConnection<PrivateChannel>, Error>> = OnceLock::new();
     CHANNEL
         .get_or_init(|| {
             let grant = if std::env::var_os(crate::state::worker::PRIVATE_RPC_ENV).as_deref()
@@ -27,7 +27,11 @@ pub(crate) fn channel() -> Result<&'static StateConnection<UnixStream>, Error> {
 }
 
 pub fn register(schema: Schema) -> Result<(), Error> {
-    channel()?.publish_settings(schema)
+    register_with_peer_edits(schema, super::PeerEdits::default())
+}
+
+pub fn register_with_peer_edits(schema: Schema, edits: super::PeerEdits) -> Result<(), Error> {
+    channel()?.publish_settings(schema, edits)
 }
 
 pub fn reader() -> Reader {

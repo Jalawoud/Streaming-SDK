@@ -159,7 +159,9 @@ impl Session {
     /// Wake the display worker, never run compositor IPC on the media thread.
     /// Dropping the sole sender still cancels the worker and retires its lease.
     pub fn request_sdr_repair(&self) {
-        if self.owns_sdr() && let Some(worker) = &self.stop {
+        if self.owns_sdr()
+            && let Some(worker) = &self.stop
+        {
             let _ = worker.send(());
         }
     }
@@ -505,7 +507,9 @@ fn prepare_with(
                 }
             });
             let running = disposition.result.as_ref().ok().copied();
-            if ready.send(disposition).is_ok() && let Some((route, applied)) = running {
+            if ready.send(disposition).is_ok()
+                && let Some((route, applied)) = running
+            {
                 while stopping.recv().is_ok() {
                     if route != Route::Owned || hdr != Some(false) || worker_desktop.retired() {
                         continue;
@@ -515,7 +519,8 @@ fn prepare_with(
                         stop: &stopping,
                         deadline: Instant::now() + Duration::from_millis(900),
                     };
-                    if let Err(cause) = compositor::repair_sdr(request.connector, applied.mode, &repair)
+                    if let Err(cause) =
+                        compositor::repair_sdr(request.connector, applied.mode, &repair)
                         && cause != Failure::Cancelled
                     {
                         let _ = worker_logger.log_warning(

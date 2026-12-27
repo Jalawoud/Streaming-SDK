@@ -164,6 +164,35 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "windows-sys",
+]
+
+[[package]]
+name = "vibeshine-sdk-sandbox"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+ "vibeshine-sdk",
+ "vibeshine-sdk-security",
+ "vibeshine-worker-windows",
+]
+
+[[package]]
+name = "vibeshine-sdk-security"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "vibeshine-sdk",
+]
+
+[[package]]
+name = "vibeshine-worker-windows"
+version = "0.1.0"
+dependencies = [
+ "vibeshine-sdk",
+ "windows-sys",
 ]
 
 [[package]]

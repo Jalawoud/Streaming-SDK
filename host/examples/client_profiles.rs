@@ -1,10 +1,10 @@
 //! A paired preference API. A separately granted companion owns storage.
 //! An operator may grant reads without writes. Neither is a desktop grant.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod profiles;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use profiles::{READ, WRITE};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use vibeshine_sdk::{
     client::*,
     interfaces::Services,
@@ -13,10 +13,10 @@ use vibeshine_sdk::{
     settings::{Field, FieldKind, Schema},
 };
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 struct Profiles(&'static dyn Services);
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 impl Protocol for Profiles {
     fn manifest(&self) -> Manifest {
         let mut m = Manifest::default();
@@ -101,14 +101,14 @@ impl Protocol for Profiles {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let host = vibeshine_sdk::state::worker::private()?;
     worker::router(Profiles(host))?.publish()?;
     Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn main() -> Result<(), &'static str> {
-    Err("This example needs the Linux worker host's private state channel.")
+    Err("This example needs the Linux or Windows worker host's private state channel.")
 }

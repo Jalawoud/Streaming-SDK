@@ -1724,10 +1724,15 @@ mod tests {
         let path = std::env::var_os("VIBESHINE_PYROWAVE_LIBRARY").unwrap();
         let mut session = None;
         let mut samples = Vec::new();
-        for (index, (enabled, sdr_brightness)) in
-            [(false, 0), (false, 100), (true, 100), (false, 100), (true, 100)]
-                .into_iter()
-                .enumerate()
+        for (index, (enabled, sdr_brightness)) in [
+            (false, 0),
+            (false, 100),
+            (true, 100),
+            (false, 100),
+            (true, 100),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let (mut frame, _allocation) = fixture_dmabuf(FrameColor::Srgb, [130; 3], None);
             frame.sequence = index as u64 + 1;
@@ -1742,7 +1747,9 @@ mod tests {
                 Session::open(std::path::Path::new(&path), &config, &scope.context()).unwrap()
             });
             assert_eq!(
-                encoder.control(EncoderControl::SetRtxHdr(settings)).unwrap(),
+                encoder
+                    .control(EncoderControl::SetRtxHdr(settings))
+                    .unwrap(),
                 ControlResult::Applied
             );
             let mut decision = Decision::default();

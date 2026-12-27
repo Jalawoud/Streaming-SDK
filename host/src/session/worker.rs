@@ -69,3 +69,47 @@ pub fn publish(interface: &'static str, hooks: impl SessionHooks) -> io::Result<
         Ok(())
     })
 }
+
+/// Publish one cosmetic RGB plan without requesting a frame or a device.
+/// The operator selects this operation in the session.frame_plan.v1 hook.
+/// The host independently checks the approval at dispatch.
+pub fn publish_frame_plan(
+    interface: &'static str,
+    mut plan: impl FnMut(
+        &super::StreamInfo,
+        &ProviderContext,
+        &mut Decision,
+    ) -> Result<super::ColorMatrix, InterfaceError>
+    + 'static,
+) -> io::Result<()> {
+    let mut router = Router::new(interface, 1, 0);
+    router
+        .add_with_context(
+            super::FRAME_PLAN.method(interface, 1, 0, "plan"),
+            move |caller, info, context, decision| {
+                authorize(caller, context, decision)?;
+                plan(&info, context, decision)
+            },
+        )
+        .map_err(io::Error::other)?;
+    router.publish()
+}
+
+/// Register a session processing method on an existing signed worker.
+/// Use a method from [super::processing]. Register only the operations your
+/// plugin supports. Return `decision.fulfill(Ok(None))` to abstain.
+pub fn add_plan<'a, T: serde::Serialize>(
+    router: &mut Router<'a>,
+    method: crate::interfaces::Method<super::StreamInfo, Option<T>>,
+    mut plan: impl FnMut(
+        &super::StreamInfo,
+        &ProviderContext,
+        &mut Decision,
+    ) -> Result<Option<T>, InterfaceError>
+    + 'a,
+) -> Result<(), InterfaceError> {
+    router.add_with_context(method, move |caller, stream, context, decision| {
+        authorize(caller, context, decision)?;
+        plan(&stream, context, decision)
+    })
+}
