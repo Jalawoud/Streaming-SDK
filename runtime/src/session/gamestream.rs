@@ -2,10 +2,10 @@
 //! launch, wire negotiation, recovery and shutdown belong here.
 use super::provider::{HostProvider, Plan, SessionProvider};
 use super::*;
-use crate::{Catalog, CatalogApp, Discovery, HostStatus};
-use crate::control::{Endpoint, Paired, Server, SessionAction};
 #[cfg(legacy_stereo)]
 use crate::audio;
+use crate::control::{Endpoint, Paired, Server, SessionAction};
+use crate::{Catalog, CatalogApp, Discovery, HostStatus};
 use crate::{
     cli, control,
     plugins::packaged::{Preferences, Selection},
@@ -1100,7 +1100,10 @@ fn stereo_uses_a_capable_worker_before_transport_negotiation() {
     let mut request = Options::default();
     assert_eq!(AudioRoute::portable_mask(&request).unwrap(), 0);
     request.stereo = true;
-    assert_eq!(AudioRoute::portable_mask(&request).unwrap(), if cfg!(legacy_stereo) { 0 } else { 3 });
+    assert_eq!(
+        AudioRoute::portable_mask(&request).unwrap(),
+        if cfg!(legacy_stereo) { 0 } else { 3 }
+    );
     request.mute_inactive = true;
     assert_eq!(AudioRoute::portable_mask(&request).unwrap(), 3);
     request.stereo = false;

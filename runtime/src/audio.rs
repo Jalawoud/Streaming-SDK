@@ -135,7 +135,12 @@ pub struct Worker {
     state: Arc<State>,
     thread: Option<JoinHandle<Option<Totals>>>,
 }
-crate::plugins::builtin!(Worker, "stereo-worker", "Stereo audio worker", "audio-output/1");
+crate::plugins::builtin!(
+    Worker,
+    "stereo-worker",
+    "Stereo audio worker",
+    "audio-output/1"
+);
 
 impl Worker {
     pub fn start() -> Result<Self> {
@@ -331,14 +336,8 @@ impl Device {
         // SAFETY: live C strings and queue-mode audio specification;
         // SDL copies the desired spec and defaults to the normal local device.
         let id = unsafe {
-            sdl::SDL_SetHint(
-                c"SDL_AUDIO_DEVICE_APP_NAME".as_ptr(),
-                name.as_ptr(),
-            );
-            sdl::SDL_SetHint(
-                c"SDL_AUDIO_DEVICE_STREAM_NAME".as_ptr(),
-                stream.as_ptr(),
-            );
+            sdl::SDL_SetHint(c"SDL_AUDIO_DEVICE_APP_NAME".as_ptr(), name.as_ptr());
+            sdl::SDL_SetHint(c"SDL_AUDIO_DEVICE_STREAM_NAME".as_ptr(), stream.as_ptr());
             let spec = sdl::SDL_AudioSpec {
                 freq: RATE,
                 format: sdl::AUDIO_S16SYS as u16,
@@ -541,9 +540,14 @@ pub fn sink_process() -> Result<()> {
         return Err("unsupported audio subprocess frame length".into());
     }
 
-    let mut device = crate::local_audio::output(crate::local_audio::Format {
-        channels: CHANNELS as u32, rate: RATE as u32, speaker_mask: 3,
-    }, || Ok(Box::new(Device::open()?)))?;
+    let mut device = crate::local_audio::output(
+        crate::local_audio::Format {
+            channels: CHANNELS as u32,
+            rate: RATE as u32,
+            speaker_mask: 3,
+        },
+        || Ok(Box::new(Device::open()?)),
+    )?;
     let mut decoder = Decoder::new()?;
     socket.write_all(&ACK)?;
     let mut totals = Totals::default();
@@ -625,7 +629,11 @@ pub fn fixture(signal: &AtomicBool) -> Result<()> {
         thread::sleep(Duration::from_millis(5));
     }
     crate::audio_fixture::generate(signal, |packet| {
-        let data = if packet.is_empty() { ptr::null() } else { packet.as_ptr() };
+        let data = if packet.is_empty() {
+            ptr::null()
+        } else {
+            packet.as_ptr()
+        };
         ml_audio_packet(data, packet.len() as c_int);
     })?;
     let totals = worker

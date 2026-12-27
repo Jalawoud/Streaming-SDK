@@ -1,9 +1,11 @@
 //! Session-scoped desktop capture. Only an active connection accepts reports;
 //! the connection owner releases its held state before stopping the provider.
 pub(crate) mod provider;
-use streaming_input::policy;
-use crate::plugins::{native::{Desktop, Plugins}, packaged::{KEYS, MOUSE, TOUCH, key_claim}};
 use crate::plugins::native::extra::LocalFeedback;
+use crate::plugins::{
+    native::{Desktop, Plugins},
+    packaged::{KEYS, MOUSE, TOUCH, key_claim},
+};
 #[cfg(test)]
 use sdl2::mouse::MouseButton;
 use sdl2::{
@@ -16,6 +18,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Instant,
 };
+use streaming_input::policy;
 #[derive(Clone, Copy, Default)]
 pub struct Intent {
     pub absolute: bool,
@@ -235,7 +238,7 @@ pub struct Capture {
     pads: BTreeMap<String, u32>, // each mapper's share of pad_buttons
     panels: Vec<Panel>,          // topmost first
     pressed: BTreeMap<Press, Option<String>>, // the panel that took it, if any
-    pub(crate) clicked: Option<String>,       // a panel to bring to the front
+    pub(crate) clicked: Option<String>, // a panel to bring to the front
     mapping_failed: bool,
     viewport: provider::Viewport,
     local: u16,
@@ -324,7 +327,9 @@ impl Capture {
             if self.acquired && self.mappers[i].extended() {
                 self.map_extended(i, None, 0);
             }
-            if self.acquired && let Some(pulse) = self.mappers[i].local_feedback() {
+            if self.acquired
+                && let Some(pulse) = self.mappers[i].local_feedback()
+            {
                 self.link.offer_feedback(pulse);
             }
         }
@@ -373,28 +378,51 @@ impl Capture {
     }
     /// Watchers, then the panel under the pointer, then whoever claimed it.
     fn map(&mut self, e: &Event) -> bool {
-        for i in self.mappers.running().filter(|i| self.mappers[*i].watches()).collect::<Vec<_>>() {
-            if self.offer(i, e, WATCH) { return true; }
+        for i in self
+            .mappers
+            .running()
+            .filter(|i| self.mappers[*i].watches())
+            .collect::<Vec<_>>()
+        {
+            if self.offer(i, e, WATCH) {
+                return true;
+            }
         }
         if let Some(name) = self.panel(e) {
-            let half = self.mappers.running().find(|i| self.mappers[*i].name() == name);
-            if half.is_some_and(|i| self.offer(i, e, LAYER)) { return true; }
+            let half = self
+                .mappers
+                .running()
+                .find(|i| self.mappers[*i].name() == name);
+            if half.is_some_and(|i| self.offer(i, e, LAYER)) {
+                return true;
+            }
         }
         let key;
         let claims: &[&str] = match e {
-            Event::KeyDown { scancode: Some(s), .. } | Event::KeyUp { scancode: Some(s), .. } => {
+            Event::KeyDown {
+                scancode: Some(s), ..
+            }
+            | Event::KeyUp {
+                scancode: Some(s), ..
+            } => {
                 key = key_claim(s.name());
                 &[&key, KEYS]
             }
-            Event::MouseButtonDown { .. } | Event::MouseButtonUp { .. } | Event::MouseMotion { .. }
+            Event::MouseButtonDown { .. }
+            | Event::MouseButtonUp { .. }
+            | Event::MouseMotion { .. }
             | Event::MouseWheel { .. } => &[MOUSE],
-            Event::FingerDown { .. } | Event::FingerUp { .. } | Event::FingerMotion { .. } => &[TOUCH],
+            Event::FingerDown { .. } | Event::FingerUp { .. } | Event::FingerMotion { .. } => {
+                &[TOUCH]
+            }
             _ => &[],
         };
         let asked: Vec<_> = claims.iter().flat_map(|c| self.mappers.chain(c)).collect();
         for (n, i) in asked.iter().enumerate() {
             // One plugin can hold both the key and the keyboard.
-            if !asked[..n].contains(i) && self.offer(*i, e, 0) { return true; }
+            if !asked[..n].contains(i) && self.offer(*i, e, 0) {
+                return true;
+            }
         }
         false
     }
@@ -403,50 +431,92 @@ impl Capture {
     fn panel(&mut self, e: &Event) -> Option<String> {
         use Event::*;
         let size = self.w.size();
-        let at = |x: f32, y: f32| self.panels.iter().find(|p| {
-            let [px, py, w, h] = p.area;
-            p.pointer && x >= px && y >= py && x < px + w && y < py + h
-        });
+        let at = |x: f32, y: f32| {
+            self.panels.iter().find(|p| {
+                let [px, py, w, h] = p.area;
+                p.pointer && x >= px && y >= py && x < px + w && y < py + h
+            })
+        };
         let focus = || self.panels.iter().find(|p| p.focus);
         // Relative motion has no position, so only an open panel can take it.
-        let mouse = |x: i32, y: i32| if self.p.absolute {
-            at(x as f32 / size.0.max(1) as f32, y as f32 / size.1.max(1) as f32)
-        } else {
-            focus()
+        let mouse = |x: i32, y: i32| {
+            if self.p.absolute {
+                at(
+                    x as f32 / size.0.max(1) as f32,
+                    y as f32 / size.1.max(1) as f32,
+                )
+            } else {
+                focus()
+            }
         };
         let name = |p: Option<&Panel>| p.map(|p| p.name.clone());
         let begin = |pressed: &mut BTreeMap<_, _>, what, p: Option<String>| {
             pressed.insert(what, p.clone());
             p
         };
-        let dragging = self.pressed.iter().find(|(p, _)| matches!(p, Press::Button(_))).map(|(_, to)| to.clone());
+        let dragging = self
+            .pressed
+            .iter()
+            .find(|(p, _)| matches!(p, Press::Button(_)))
+            .map(|(_, to)| to.clone());
         match *e {
-            KeyDown { scancode: Some(s), repeat, .. } => match self.pressed.get(&Press::Key(s as i32)) {
+            KeyDown {
+                scancode: Some(s),
+                repeat,
+                ..
+            } => match self.pressed.get(&Press::Key(s as i32)) {
                 Some(to) if repeat => to.clone(),
-                _ => { let p = name(focus()); begin(&mut self.pressed, Press::Key(s as i32), p) }
+                _ => {
+                    let p = name(focus());
+                    begin(&mut self.pressed, Press::Key(s as i32), p)
+                }
             },
-            KeyUp { scancode: Some(s), .. } => self.pressed.remove(&Press::Key(s as i32)).flatten(),
-            MouseButtonDown { which, mouse_btn, x, y, .. } if which != u32::MAX => {
+            KeyUp {
+                scancode: Some(s), ..
+            } => self.pressed.remove(&Press::Key(s as i32)).flatten(),
+            MouseButtonDown {
+                which,
+                mouse_btn,
+                x,
+                y,
+                ..
+            } if which != u32::MAX => {
                 let p = dragging.unwrap_or_else(|| name(mouse(x, y)));
                 self.clicked = p.clone().or(self.clicked.take());
                 begin(&mut self.pressed, Press::Button(mouse_btn as u32), p)
             }
-            MouseButtonUp { which, mouse_btn, .. } if which != u32::MAX =>
-                self.pressed.remove(&Press::Button(mouse_btn as u32)).flatten(),
-            MouseMotion { which, x, y, .. } if which != u32::MAX => dragging.unwrap_or_else(|| name(mouse(x, y))),
-            MouseWheel { mouse_x, mouse_y, .. } => dragging.unwrap_or_else(|| name(mouse(mouse_x, mouse_y))),
-            FingerDown { finger_id, x, y, .. } => {
+            MouseButtonUp {
+                which, mouse_btn, ..
+            } if which != u32::MAX => self
+                .pressed
+                .remove(&Press::Button(mouse_btn as u32))
+                .flatten(),
+            MouseMotion { which, x, y, .. } if which != u32::MAX => {
+                dragging.unwrap_or_else(|| name(mouse(x, y)))
+            }
+            MouseWheel {
+                mouse_x, mouse_y, ..
+            } => dragging.unwrap_or_else(|| name(mouse(mouse_x, mouse_y))),
+            FingerDown {
+                finger_id, x, y, ..
+            } => {
                 let p = name(at(x, y));
                 self.clicked = p.clone().or(self.clicked.take());
                 begin(&mut self.pressed, Press::Finger(finger_id), p)
             }
-            FingerMotion { finger_id, .. } => self.pressed.get(&Press::Finger(finger_id)).cloned().flatten(),
+            FingerMotion { finger_id, .. } => self
+                .pressed
+                .get(&Press::Finger(finger_id))
+                .cloned()
+                .flatten(),
             FingerUp { finger_id, .. } => self.pressed.remove(&Press::Finger(finger_id)).flatten(),
             _ => None,
         }
     }
     pub(crate) fn panels(&mut self, panels: &[Panel]) {
-        if self.panels != panels { self.panels = panels.to_vec(); }
+        if self.panels != panels {
+            self.panels = panels.to_vec();
+        }
     }
     fn position(&self, x: i32, y: i32) {
         let (w, h) = self.w.size();
@@ -574,7 +644,9 @@ impl Capture {
                 let session = matches!(k, Keycode::Q | Keycode::E | Keycode::F | Keycode::S);
                 let action = if session {
                     None
-                } else if let Some(action) = policy::shortcut(k.into_i32()).and_then(|v| Keycode::from_i32(v.into())) {
+                } else if let Some(action) =
+                    policy::shortcut(k.into_i32()).and_then(|v| Keycode::from_i32(v.into()))
+                {
                     Some(action)
                 } else {
                     return false;
@@ -659,7 +731,10 @@ impl Capture {
                 true
             }
             MouseWheel { x, y, .. } => {
-                self.scroll(policy::wheel(x, self.p.reverse), policy::wheel(y, self.p.reverse));
+                self.scroll(
+                    policy::wheel(x, self.p.reverse),
+                    policy::wheel(y, self.p.reverse),
+                );
                 true
             }
             FingerDown {
@@ -739,18 +814,50 @@ mod tests {
         assert_eq!(vk(Scancode::A), Some(65));
     }
     #[cfg(target_os = "linux")]
-    fn mapper(root: &std::path::Path, name: &str, claims: &[&str], supports: &str, [b, c, other]: [i32; 3]) {
+    fn mapper(
+        root: &std::path::Path,
+        name: &str,
+        claims: &[&str],
+        supports: &str,
+        [b, c, other]: [i32; 3],
+    ) {
         let mut binding = serde_json::json!({"id":format!("core.desktop-input.{name}"), "name":name,
             "version":"1.0.0", "contract":"desktop-input/1", "claims":claims});
-        if !supports.is_empty() { binding["supports"] = serde_json::json!({supports:"^1"}); }
-        std::fs::write(root.join(format!("desktop-input.{name}.json")), binding.to_string()).unwrap();
-        assert!(std::process::Command::new("cc")
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .args(["-std=c11", "-fPIC", "-Wall", "-Wextra", "-Werror", "-shared", "native/tests/desktop_router.c"])
-            .args([format!("-DNAME=\"{name}\""), format!("-DLOG=\"{}/log\"", root.display())])
-            .args([format!("-DKEY_B={b}"), format!("-DKEY_C={c}"), format!("-DOTHER={other}"), "-o".into()])
-            .arg(root.join(format!("core.desktop-input.{name}.so")))
-            .status().unwrap().success());
+        if !supports.is_empty() {
+            binding["supports"] = serde_json::json!({supports:"^1"});
+        }
+        std::fs::write(
+            root.join(format!("desktop-input.{name}.json")),
+            binding.to_string(),
+        )
+        .unwrap();
+        assert!(
+            std::process::Command::new("cc")
+                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .args([
+                    "-std=c11",
+                    "-fPIC",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-shared",
+                    "native/tests/desktop_router.c"
+                ])
+                .args([
+                    format!("-DNAME=\"{name}\""),
+                    format!("-DLOG=\"{}/log\"", root.display())
+                ])
+                .args([
+                    format!("-DKEY_B={b}"),
+                    format!("-DKEY_C={c}"),
+                    format!("-DOTHER={other}"),
+                    "-o".into()
+                ])
+                .arg(root.join(format!("core.desktop-input.{name}.so")))
+                .status()
+                .unwrap()
+                .success()
+        );
     }
 
     /// Who gets which input, with a real window from SDL's dummy driver.
@@ -771,37 +878,107 @@ mod tests {
         mapper(root, "watch", &[], "", [consume; 3]);
         mapper(root, "menu", &["input.key.F8"], "", [consume; 3]);
         mapper(root, "layout", &[KEYS], "", [one_report, fail, one_report]);
-        mapper(root, "macro", &[KEYS], "core.desktop-input.layout", [consume, fail, pass]);
+        mapper(
+            root,
+            "macro",
+            &[KEYS],
+            "core.desktop-input.layout",
+            [consume, fail, pass],
+        );
         mapper(root, "mouse", &[MOUSE], "", [pass; 3]);
 
         let sdl = sdl2::init().unwrap();
-        let window = sdl.video().unwrap().window("input", 400, 400).build().unwrap();
+        let window = sdl
+            .video()
+            .unwrap()
+            .window("input", 400, 400)
+            .build()
+            .unwrap();
         let sent = Arc::new(Mutex::new(Vec::new()));
         let log = sent.clone();
-        let link = Link::new(move |m| {
-            log.lock().unwrap().push(serde_json::to_string(&m).unwrap());
-            true
-        }, || false);
+        let link = Link::new(
+            move |m| {
+                log.lock().unwrap().push(serde_json::to_string(&m).unwrap());
+                true
+            },
+            || false,
+        );
         let live = link.open();
-        let mappers = Factories::<Desktop>::load(Slot::Desktop, Slot::Desktop.arranged(root, &[]).unwrap())
-            .unwrap().desktop().unwrap();
-        let mut c = Capture::new(link, window, Intent { absolute: true, ..Default::default() }, mappers);
+        let mappers =
+            Factories::<Desktop>::load(Slot::Desktop, Slot::Desktop.arranged(root, &[]).unwrap())
+                .unwrap()
+                .desktop()
+                .unwrap();
+        let mut c = Capture::new(
+            link,
+            window,
+            Intent {
+                absolute: true,
+                ..Default::default()
+            },
+            mappers,
+        );
         c.sync();
         assert!(c.acquired);
 
         let key = |s: Scancode, down: bool| {
             let (timestamp, window_id, keycode, scancode, keymod, repeat) =
                 (0, 1, Keycode::from_scancode(s), Some(s), Mod::NOMOD, false);
-            if down { Event::KeyDown { timestamp, window_id, keycode, scancode, keymod, repeat } }
-            else { Event::KeyUp { timestamp, window_id, keycode, scancode, keymod, repeat } }
+            if down {
+                Event::KeyDown {
+                    timestamp,
+                    window_id,
+                    keycode,
+                    scancode,
+                    keymod,
+                    repeat,
+                }
+            } else {
+                Event::KeyUp {
+                    timestamp,
+                    window_id,
+                    keycode,
+                    scancode,
+                    keymod,
+                    repeat,
+                }
+            }
         };
         let button = |x: i32, down: bool| {
-            let (timestamp, window_id, which, mouse_btn, clicks, y) = (0, 1, 1, MouseButton::Left, 1, 200);
-            if down { Event::MouseButtonDown { timestamp, window_id, which, mouse_btn, clicks, x, y } }
-            else { Event::MouseButtonUp { timestamp, window_id, which, mouse_btn, clicks, x, y } }
+            let (timestamp, window_id, which, mouse_btn, clicks, y) =
+                (0, 1, 1, MouseButton::Left, 1, 200);
+            if down {
+                Event::MouseButtonDown {
+                    timestamp,
+                    window_id,
+                    which,
+                    mouse_btn,
+                    clicks,
+                    x,
+                    y,
+                }
+            } else {
+                Event::MouseButtonUp {
+                    timestamp,
+                    window_id,
+                    which,
+                    mouse_btn,
+                    clicks,
+                    x,
+                    y,
+                }
+            }
         };
-        let motion = |x: i32| Event::MouseMotion { timestamp: 0, window_id: 1, which: 1,
-            mousestate: sdl2::mouse::MouseState::from_sdl_state(0), x, y: 200, xrel: 1, yrel: 0 };
+        let motion = |x: i32| Event::MouseMotion {
+            timestamp: 0,
+            window_id: 1,
+            which: 1,
+            mousestate: sdl2::mouse::MouseState::from_sdl_state(0),
+            x,
+            y: 200,
+            xrel: 1,
+            yrel: 0,
+        };
         // Who saw the event, and how many reports the host got.
         let send = |c: &mut Capture, e: Event| {
             let _ = std::fs::remove_file(root.join("log"));
@@ -841,7 +1018,12 @@ mod tests {
 
         // An open menu takes the keys, and the clicks inside it.
         check(&mut c, key(Scancode::D, true), "watch? macro layout", 1);
-        let open = [Panel { name: ".menu".into(), area: [0.25, 0.25, 0.5, 0.5], pointer: true, focus: true }];
+        let open = [Panel {
+            name: ".menu".into(),
+            area: [0.25, 0.25, 0.5, 0.5],
+            pointer: true,
+            focus: true,
+        }];
         c.panels(&open);
         check(&mut c, key(Scancode::A, true), "watch? menu!", 0);
         // Not the end of a press that began before it, or the key would stick.
@@ -875,10 +1057,17 @@ mod tests {
     #[test]
     fn local_feedback_is_bounded_and_owned_by_the_active_link() {
         let link = Link::new(|_| true, || false);
-        let pulse = LocalFeedback { low: 7, high: 9, duration_ms: 50 };
+        let pulse = LocalFeedback {
+            low: 7,
+            high: 9,
+            duration_ms: 50,
+        };
         assert!(!link.offer_feedback(pulse));
         let guard = link.open();
-        assert!(!link.offer_feedback(LocalFeedback { duration_ms: 251, ..pulse }));
+        assert!(!link.offer_feedback(LocalFeedback {
+            duration_ms: 251,
+            ..pulse
+        }));
         assert!(link.offer_feedback(pulse));
         assert!(link.offer_feedback(LocalFeedback { low: 11, ..pulse }));
         assert_eq!(link.take_feedback().unwrap().1.low, 11);

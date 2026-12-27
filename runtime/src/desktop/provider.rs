@@ -363,7 +363,10 @@ impl Viewport {
     /// What one plugin shows, where another one puts it.
     #[cfg(any(streaming_media, test))]
     pub fn placed(self, place: Self) -> Self {
-        Self { source: self.source, destination: place.destination }
+        Self {
+            source: self.source,
+            destination: place.destination,
+        }
     }
     #[cfg(all(test, target_os = "linux"))]
     pub fn crop(self, source: [f32; 4]) -> Self {
@@ -371,7 +374,10 @@ impl Viewport {
     }
     #[cfg(all(test, target_os = "linux"))]
     pub fn turned(self) -> Self {
-        Self { source: self.destination, destination: self.source }
+        Self {
+            source: self.destination,
+            destination: self.source,
+        }
     }
     /// Combine two steps into one mapping. This one drew the stream into a
     /// picture, then `above` drew that picture into the next. If nothing of
@@ -379,7 +385,10 @@ impl Viewport {
     pub fn then(self, above: Self) -> Self {
         let mut out = above;
         for i in 0..2 {
-            let (from, to) = (self.destination[i], self.destination[i] + self.destination[i + 2]);
+            let (from, to) = (
+                self.destination[i],
+                self.destination[i] + self.destination[i + 2],
+            );
             let start = above.source[i].max(from);
             let length = (above.source[i] + above.source[i + 2]).min(to) - start;
             if length <= 0. {
@@ -391,8 +400,16 @@ impl Viewport {
                 rect[i] = at.clamp(0., 1.);
                 rect[i + 2] = size.min(1. - rect[i]);
             };
-            place(&mut out.source, self.source[i] + (start - from) * scale, length * scale);
-            place(&mut out.destination, above.destination[i] + (start - above.source[i]) * zoom, length * zoom);
+            place(
+                &mut out.source,
+                self.source[i] + (start - from) * scale,
+                length * scale,
+            );
+            place(
+                &mut out.destination,
+                above.destination[i] + (start - above.source[i]) * zoom,
+                length * zoom,
+            );
         }
         if out.valid() { out } else { above }
     }
@@ -576,7 +593,8 @@ impl Capture {
                     self.grab();
                 }
                 10 => {
-                    self.pads.insert(self.mappers[index].id().into(), report.base.x as u32);
+                    self.pads
+                        .insert(self.mappers[index].id().into(), report.base.x as u32);
                     self.pad_buttons = self.pads.values().fold(0, |all, pad| all | pad);
                 }
                 9 => self.local |= 1 << (report.base.x - 1),
@@ -613,24 +631,39 @@ fn mapped_contacts_and_layer_coordinates() {
 
 #[test]
 fn stacked_layers_combine_into_one_pointer_mapping() {
-    let zoom = |x: f32, w: f32| Viewport { source: [x, 0., w, 1.], ..Default::default() };
-    let left = Viewport { destination: [0., 0., 0.5, 1.], ..Default::default() };
+    let zoom = |x: f32, w: f32| Viewport {
+        source: [x, 0., w, 1.],
+        ..Default::default()
+    };
+    let left = Viewport {
+        destination: [0., 0., 0.5, 1.],
+        ..Default::default()
+    };
     let same = Viewport::default();
     // Doing nothing in either step changes nothing.
     assert_eq!(same.then(left), left);
     assert_eq!(left.then(same), left);
     // Zoom to the middle half, then shrink into the left half of the window.
     let v = zoom(0.25, 0.5).then(left);
-    assert_eq!((v.source, v.destination), ([0.25, 0., 0.5, 1.], [0., 0., 0.5, 1.]));
+    assert_eq!(
+        (v.source, v.destination),
+        ([0.25, 0., 0.5, 1.], [0., 0., 0.5, 1.])
+    );
     assert_eq!(v.point(50, 0, 200, 100).0, 0.5);
     // The other order: a zoom to the middle half of a split picture shows the
     // right half of the stream in the left half of the window.
     let v = left.then(zoom(0.25, 0.5));
-    assert_eq!((v.source, v.destination), ([0.5, 0., 0.5, 1.], [0., 0., 0.5, 1.]));
+    assert_eq!(
+        (v.source, v.destination),
+        ([0.5, 0., 0.5, 1.], [0., 0., 0.5, 1.])
+    );
     assert_eq!(v.point(50, 0, 200, 100).0, 0.75);
     // Two zooms multiply.
     let v = zoom(0.5, 0.5).then(zoom(0.5, 0.5));
-    assert_eq!((v.source, v.destination), ([0.75, 0., 0.25, 1.], [0., 0., 1., 1.]));
+    assert_eq!(
+        (v.source, v.destination),
+        ([0.75, 0., 0.25, 1.], [0., 0., 1., 1.])
+    );
     // A zoom to where the stream is not still gives a usable mapping.
     let v = left.then(zoom(0.5, 0.5));
     assert!(v.valid());

@@ -144,7 +144,11 @@ pub(super) fn describe(sdp: &str, reserved: &[u16], pyro: bool) -> Negotiated {
             flags: active.answer.flags,
             fields: active.answer.fields.clone(),
             max_h264_level: active.plan.max_h264_level.unwrap_or_default().into(),
-            capture_conflict: active.answer.messages.iter().any(|m| reserved.contains(&m.id)),
+            capture_conflict: active
+                .answer
+                .messages
+                .iter()
+                .any(|m| reserved.contains(&m.id)),
         }
     } else {
         Negotiated::default()
@@ -152,8 +156,14 @@ pub(super) fn describe(sdp: &str, reserved: &[u16], pyro: bool) -> Negotiated {
 }
 pub(super) fn message(kind: u16, body: &[u8]) {
     post(|a| {
-        let Some(m) = a.answer.messages.iter()
-            .find(|m| m.id == kind && m.receive && m.accepts(body.len())) else { return };
+        let Some(m) = a
+            .answer
+            .messages
+            .iter()
+            .find(|m| m.id == kind && m.receive && m.accepts(body.len()))
+        else {
+            return;
+        };
         for l in a.listeners.iter().filter(|l| m.belongs(l.owners)) {
             l.emit(Event::Message(kind, body.to_vec()));
         }
@@ -236,7 +246,10 @@ pub fn arrival(seq: u32, rtp: u32, idr: bool, first_us: u64, assembled_us: u64, 
                 l.dropped.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
-            l.emit(Event::Arrival(arrival, if l.units { body.to_vec() } else { Vec::new() }));
+            l.emit(Event::Arrival(
+                arrival,
+                if l.units { body.to_vec() } else { Vec::new() },
+            ));
         }
     })
 }
@@ -356,7 +369,9 @@ impl Drop for Workers {
         }
         let deadline = Instant::now() + Duration::from_millis(150);
         for w in &self.0 {
-            let _ = w.done.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+            let _ = w
+                .done
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()));
         }
     }
 }
@@ -497,9 +512,17 @@ impl Session {
                     drop(hook);
                     let _ = ended.send(());
                 })?;
-            workers.0.push(Worker { owners, stop, out, results, begin: Some(begin), done });
+            workers.0.push(Worker {
+                owners,
+                stop,
+                out,
+                results,
+                begin: Some(begin),
+                done,
+            });
             // A hook can check a preparation, so a broken one stops the start.
-            let reviews = ready.recv_timeout(Duration::from_secs(2))
+            let reviews = ready
+                .recv_timeout(Duration::from_secs(2))
                 .map_err(|_| "no reply".into())
                 .and_then(|opened| opened)
                 .map_err(|e| format!("{id} could not start: {e}"))?;
@@ -530,7 +553,11 @@ impl Session {
         });
         RTT.store(0, Ordering::Relaxed);
         ENABLED.store(worker, Ordering::Release);
-        Ok(Self { review, connected: false, workers })
+        Ok(Self {
+            review,
+            connected: false,
+            workers,
+        })
     }
 
     /// 1 to go on, 0 if nothing was prepared. Plugins that disagree abort, so
@@ -541,7 +568,11 @@ impl Session {
             let (tx, rx) = mpsc::sync_channel(1);
             ask.send((reply.clone(), tx))?;
             let next = rx.recv_timeout(Duration::from_secs(2))?;
-            decision = Some(if decision.is_none_or(|last| last == next) { next } else { -1 });
+            decision = Some(if decision.is_none_or(|last| last == next) {
+                next
+            } else {
+                -1
+            });
         }
         decision.ok_or_else(|| "no prepare callback".into())
     }
@@ -561,16 +592,27 @@ impl Session {
             )?;
             for w in &mut self.workers.0 {
                 context["messages"] = serde_json::json!(
-                    a.messages.iter().filter(|m| m.belongs(w.owners)).map(Message::key).collect::<Vec<_>>());
+                    a.messages
+                        .iter()
+                        .filter(|m| m.belongs(w.owners))
+                        .map(Message::key)
+                        .collect::<Vec<_>>()
+                );
                 let begin = w.begin.take().ok_or("already connected")?;
                 begin.send(serde_json::to_vec(&context)?)?;
             }
         }
-        Ok(Live(self.workers.0.iter().map(|w| w.stop.clone()).collect()))
+        Ok(Live(
+            self.workers.0.iter().map(|w| w.stop.clone()).collect(),
+        ))
     }
     pub fn drain(&self) {
         self.drain_with(|kind, data, message| {
-            let delivery = if message.unsequenced { 2 } else { message.reliable.into() };
+            let delivery = if message.unsequenced {
+                2
+            } else {
+                message.reliable.into()
+            };
             super::extended::message(kind, data, message.group, delivery)
         });
     }
@@ -764,53 +806,110 @@ mod tests {
         // a and b have protocol files of their own. c came without one. d is
         // like c, but refuses preparations. b hangs in its sample callback.
         std::thread::scope(|scope| {
-            for (name, own, other, prepare) in
-                [("a", 6000, 6001, 1), ("b", 6001, 6000, 1), ("c", 6001, 6000, 1), ("d", 6001, 6000, 0)]
-            {
-                let hold = if name == "b" { hold.to_str().unwrap() } else { "" };
+            for (name, own, other, prepare) in [
+                ("a", 6000, 6001, 1),
+                ("b", 6001, 6000, 1),
+                ("c", 6001, 6000, 1),
+                ("d", 6001, 6000, 0),
+            ] {
+                let hold = if name == "b" {
+                    hold.to_str().unwrap()
+                } else {
+                    ""
+                };
                 scope.spawn(move || {
                     let id = format!("core.session-hooks.{name}");
                     let binding = json!({"id": id, "name": name, "contract": "session-hooks/1"});
-                    std::fs::write(root.join(format!("session-hooks.{name}.json")), binding.to_string()).unwrap();
+                    std::fs::write(
+                        root.join(format!("session-hooks.{name}.json")),
+                        binding.to_string(),
+                    )
+                    .unwrap();
                     let status = std::process::Command::new("cc")
                         .current_dir(env!("CARGO_MANIFEST_DIR"))
-                        .args(["-std=gnu11", "-fPIC", "-Wall", "-Wextra", "-Werror", "-shared", "-Inative"])
+                        .args([
+                            "-std=gnu11",
+                            "-fPIC",
+                            "-Wall",
+                            "-Wextra",
+                            "-Werror",
+                            "-shared",
+                            "-Inative",
+                        ])
                         .arg(format!("-DNAME=\"{name}\""))
                         .arg(format!("-DLOG=\"{}/{name}\"", root.display()))
                         .arg(format!("-DHOLD=\"{hold}\""))
-                        .args([format!("-DOWN={own}"), format!("-DOTHER={other}"), format!("-DPREPARE={prepare}")])
+                        .args([
+                            format!("-DOWN={own}"),
+                            format!("-DOTHER={other}"),
+                            format!("-DPREPARE={prepare}"),
+                        ])
                         .args(["native/tests/session_hook.c", "-o"])
                         .arg(root.join(format!("{id}.so")))
-                        .status().unwrap();
+                        .status()
+                        .unwrap();
                     assert!(status.success());
                 });
             }
         });
-        let message = |id: u16| json!([{"id":id,"max":4,"send":true,"receive":true,"reliable":true}]);
-        let mut protocol = Protocol::fixtures(&[
-            ("a", json!({"extensions":{"check_prepare":true,
+        let message =
+            |id: u16| json!([{"id":id,"max":4,"send":true,"receive":true,"reliable":true}]);
+        let mut protocol = Protocol::fixtures(
+            &[
+                (
+                    "a",
+                    json!({"extensions":{"check_prepare":true,
                 "routes":[{"operation":"hold","path":"hold","scope":"prepare","method":"GET","write":true,"max_reply":64},
                           {"operation":"free","path":"free","scope":"release","method":"GET","write":true,"max_reply":64}],
-                "transport":{"units":true,"poll_ms":2,"channels":[{"offer":"x-a","value":1,"messages":message(6000)}]}}})),
-            ("b", json!({"extensions":{"transport":{"samples":true,"poll_ms":2,
-                "channels":[{"offer":"x-b","value":1,"messages":message(6001)}]}}})),
-        ], &[], &[], &[])?;
+                "transport":{"units":true,"poll_ms":2,"channels":[{"offer":"x-a","value":1,"messages":message(6000)}]}}}),
+                ),
+                (
+                    "b",
+                    json!({"extensions":{"transport":{"samples":true,"poll_ms":2,
+                "channels":[{"offer":"x-b","value":1,"messages":message(6001)}]}}}),
+                ),
+            ],
+            &[],
+            &[],
+            &[],
+        )?;
         protocol.bind(serde_json::from_value(json!({
             "prepare":{"operation":"hold","write":true}, "release":{"operation":"free","write":true}}))?)?;
         let protocol = Arc::new(protocol);
         let (_peer, host) = Peer::paired()?;
         let host = Arc::new(host);
         let open = |names: &[&str]| {
-            let hooks = Slot::SessionHooks.arranged(root, &[])?.plugins.into_iter()
-                .filter(|s| names.iter().any(|n| s.provider.id().ends_with(&format!(".{n}")))).collect();
-            Session::start(hooks, Default::default(), crate::video::Profile::H264,
-                protocol.clone(), host.clone(), 42, None)
+            let hooks = Slot::SessionHooks
+                .arranged(root, &[])?
+                .plugins
+                .into_iter()
+                .filter(|s| {
+                    names
+                        .iter()
+                        .any(|n| s.provider.id().ends_with(&format!(".{n}")))
+                })
+                .collect();
+            Session::start(
+                hooks,
+                Default::default(),
+                crate::video::Profile::H264,
+                protocol.clone(),
+                host.clone(),
+                42,
+                None,
+            )
         };
         let log = |name: &str| std::fs::read_to_string(root.join(name)).unwrap_or_default();
         let wait = |what: &str, done: &dyn Fn() -> bool| {
             let deadline = Instant::now() + Duration::from_millis(1500);
             while !done() {
-                assert!(Instant::now() < deadline, "{what}: a={} b={} c={}", log("a"), log("b"), log("c"));
+                assert!(
+                    Instant::now() < deadline,
+                    "{what}: a={} b={} c={}",
+                    log("a"),
+                    log("b"),
+                    log("c")
+                );
                 thread::sleep(Duration::from_millis(2));
             }
         };
@@ -818,7 +917,13 @@ mod tests {
         // Disagreement aborts, which releases what the host prepared.
         assert_eq!(open(&["a", "d"])?.review(b"{}".to_vec())?, -1);
         assert_eq!(open(&["d"])?.review(b"{}".to_vec())?, 0);
-        assert!(open(&["b"]).err().unwrap().to_string().contains("missing prepare"));
+        assert!(
+            open(&["b"])
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("missing prepare")
+        );
         assert!(ACTIVE.lock().unwrap().is_none());
         for name in ["a", "b", "d"] {
             std::fs::remove_file(root.join(name))?;
@@ -830,7 +935,10 @@ mod tests {
         let live = session.connected(json!({"app":42}))?;
         let mut sent = Vec::new();
         for _ in 0..500 {
-            session.drain_with(|id, _, _| { sent.push(id); true });
+            session.drain_with(|id, _, _| {
+                sent.push(id);
+                true
+            });
             if ["a", "b", "c"].iter().all(|n| log(n).contains("own sent")) {
                 break;
             }
@@ -840,7 +948,9 @@ mod tests {
         assert_eq!(sent, [6000, 6000, 6001, 6001]);
         assert!(log("a").contains("other refused") && log("b").contains("other refused"));
         assert!(log("c").contains("other sent"));
-        assert!(log("a").contains("\"messages\":[6000]") && log("b").contains("\"messages\":[6001]"));
+        assert!(
+            log("a").contains("\"messages\":[6000]") && log("b").contains("\"messages\":[6001]")
+        );
         assert!(log("c").contains("\"messages\":[6000,6001]"));
 
         // b now hangs. The other two go on receiving, frame after frame.
@@ -848,12 +958,16 @@ mod tests {
         wait("b hangs", &|| log("b").contains("sample"));
         for i in 0..12 {
             arrival(43 + i, 90, false, 20, 22, &[1, 2]);
-            wait("units", &|| log("a").matches("unit").count() == i as usize + 2);
+            wait("units", &|| {
+                log("a").matches("unit").count() == i as usize + 2
+            });
         }
         decoded(42, 90, 33);
         super::message(6000, &[1]);
         super::message(6001, &[1]);
-        wait("their messages", &|| log("a").contains("got 6000") && log("c").contains("got 6001"));
+        wait("their messages", &|| {
+            log("a").contains("got 6000") && log("c").contains("got 6001")
+        });
         assert!(!log("b").contains("got"));
         std::fs::write(&hold, "")?;
         wait("b goes on", &|| log("b").contains("got 6001"));
@@ -863,7 +977,10 @@ mod tests {
         drop(session);
         for name in ["a", "b", "c"] {
             assert!(log(name).ends_with("close\n"), "{}", log(name));
-            assert_eq!(log(name).matches("prepare").count(), usize::from(name != "b"));
+            assert_eq!(
+                log(name).matches("prepare").count(),
+                usize::from(name != "b")
+            );
         }
         assert!(!log("a").contains("got 6001") && !log("a").contains("sample"));
         assert!(!log("a").contains("decoded") && log("c").contains("decoded"));

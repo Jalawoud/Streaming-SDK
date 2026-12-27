@@ -16,7 +16,9 @@ use windows::{
     core::{GUID, HRESULT, Interface, Owned, Result, s, w},
 };
 
-unsafe extern "C" { fn ml_dxgi_wait_for_present(handoff: *mut c_void) -> u64; }
+unsafe extern "C" {
+    fn ml_dxgi_wait_for_present(handoff: *mut c_void) -> u64;
+}
 
 struct Buffer {
     texture: ID3D11Texture2D,
@@ -244,12 +246,19 @@ extern "C" fn ml_comp_color(c: &Composition, space: DXGI_COLOR_SPACE_TYPE) -> i3
 extern "C" fn ml_comp_wait_stats(c: &mut Composition) {
     unsafe {
         if c.stats_event.is_none() {
-            c.stats_event = c.manager.GetPresentStatisticsAvailableEvent().ok().map(|h| Owned::new(h));
+            c.stats_event = c
+                .manager
+                .GetPresentStatisticsAvailableEvent()
+                .ok()
+                .map(|h| Owned::new(h));
         }
         // The same thread starts the next decode. Network arrivals cannot
         // wake this particular wait, so recheck ingress after at most one tick.
-        if let Some(h) = &c.stats_event { WaitForSingleObject(**h, 1); }
-        else { std::thread::sleep(std::time::Duration::from_millis(1)); }
+        if let Some(h) = &c.stats_event {
+            WaitForSingleObject(**h, 1);
+        } else {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
 }
 #[unsafe(no_mangle)]
@@ -278,7 +287,13 @@ unsafe extern "C" fn ml_comp_acquire(
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn ml_comp_present(c: &mut Composition, target_us: u64, os_id: *mut u64, handoff: *mut c_void, enqueue: &mut u64) -> i32 {
+unsafe extern "C" fn ml_comp_present(
+    c: &mut Composition,
+    target_us: u64,
+    os_id: *mut u64,
+    handoff: *mut c_void,
+    enqueue: &mut u64,
+) -> i32 {
     match c.present(target_us, handoff, enqueue) {
         Ok(id) => {
             unsafe { *os_id = id };

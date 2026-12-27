@@ -245,7 +245,8 @@ impl Stream {
         options.invocation = self.invocation;
         options.library_host = self.library_host;
         options.vrr = vrr;
-        let (selected, managed) = selection.resolve(plugins::manager(), plugins::stream_supports_face_maps())?;
+        let (selected, managed) =
+            selection.resolve(plugins::manager(), plugins::stream_supports_face_maps())?;
         options.apply_plugins(selected, managed)?;
         Ok(options)
     }

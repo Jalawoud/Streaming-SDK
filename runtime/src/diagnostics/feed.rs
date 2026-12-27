@@ -1,4 +1,3 @@
-use tsuki_sdk::timing_feed::TimingSnapshot;
 use std::{
     fs::File,
     io::{self, Write},
@@ -7,6 +6,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use tsuki_sdk::timing_feed::TimingSnapshot;
 
 /// A slow consumer loses snapshots, never frames. Files are local opt-in
 /// captures, never reused; stop writing at 64 MiB even in a long session.
@@ -84,7 +84,9 @@ mod tests {
             Some(TimingSnapshot {
                 contract: tsuki_sdk::timing_feed::CONTRACT.into(),
                 observed_us: 1,
-                epoch: 2, fixed_one_pending_active: None, fixed_refresh: None,
+                epoch: 2,
+                fixed_one_pending_active: None,
+                fixed_refresh: None,
                 presenter: "dxgi-standard".into(),
                 stream_fps: 60,
                 output_mode_hz: 120,
@@ -94,7 +96,10 @@ mod tests {
                 cpu_prepare: None,
                 independent_flip_interval: None,
                 flip_minus_target: None,
-                vrr_policy: None, capture_latency: None, stream_stats: None, graph_frames: vec![],
+                vrr_policy: None,
+                capture_latency: None,
+                stream_stats: None,
+                graph_frames: vec![],
             })
         });
         feed.poll(|| panic!("producer exceeded refresh cap"));

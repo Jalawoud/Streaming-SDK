@@ -1,7 +1,7 @@
 //! Controller capture and report delivery are separate session-local providers.
-use std::time::Instant;
 #[cfg(test)]
 use std::time::Duration;
+use std::time::Instant;
 use streaming_input::policy;
 #[cfg(sdl_controllers)]
 mod feedback;
@@ -158,11 +158,11 @@ pub struct IndexedPad {
     family: u8,
     battery_supported: bool,
     state: Pad,
-    battery: Option<(u8,u8)>,
+    battery: Option<(u8, u8)>,
 }
 #[derive(Clone, Copy, Default)]
 pub struct Sample {
-    additional: [Option<IndexedPad>;15],
+    additional: [Option<IndexedPad>; 15],
     second: Option<Touchpad>,
     primary: Option<Pad>,
     family: Family,
@@ -213,12 +213,15 @@ impl Sample {
         let mut pads = LaunchPads {
             connected: u16::from(intent.force || self.primary.is_some()),
             playstation: u16::from(self.family == Family::PlayStation),
-            haptics_pcm: self.feedback.caps & stream_compat::controller::HapticsPcm::CAPABILITY != 0,
+            haptics_pcm: self.feedback.caps & stream_compat::controller::HapticsPcm::CAPABILITY
+                != 0,
         };
         for (i, pad) in self.additional.iter().enumerate() {
             if let Some(pad) = pad {
                 pads.connected |= 2 << i;
-                if pad.family == 2 { pads.playstation |= 2 << i; }
+                if pad.family == 2 {
+                    pads.playstation |= 2 << i;
+                }
             }
         }
         (intent, pads)
@@ -256,9 +259,15 @@ impl Source for PadFeed {
 pub trait Sink {
     fn mouse(&mut self, _x: i16, _y: i16, _left: bool, _right: bool) {}
     fn arrive(&mut self, family: Family, touchpad: bool, feedback: Feedback) -> bool;
-    fn motion(&mut self, _kind: u8, _value: [f32; 3]) -> bool { true }
-    fn battery(&mut self, _state: u8, _percent: u8) -> bool { true }
-    fn touch(&mut self, _finger: u32, _event: Touch) -> bool { true }
+    fn motion(&mut self, _kind: u8, _value: [f32; 3]) -> bool {
+        true
+    }
+    fn battery(&mut self, _state: u8, _percent: u8) -> bool {
+        true
+    }
+    fn touch(&mut self, _finger: u32, _event: Touch) -> bool {
+        true
+    }
     fn surface(&mut self, index: u8, finger: u32, event: Touch) -> bool {
         index == 0 && self.touch(finger, event)
     }
@@ -314,10 +323,16 @@ impl<S: Source, T: Sink> Route<S, T> {
             self.stop();
             return true;
         }
-        let family = if self.intent.force_xbox() { Family::Xbox } else { sample.family };
+        let family = if self.intent.force_xbox() {
+            Family::Xbox
+        } else {
+            sample.family
+        };
         // Only the selected pad is routed to player one. Focus loss sends
         // neutral while keeping that player attached.
-        let state = sample.primary.map(|p| if sample.forward { p } else { Pad::default() });
+        let state = sample
+            .primary
+            .map(|p| if sample.forward { p } else { Pad::default() });
         let touchpad = sample.touchpad.filter(|_| !self.intent.force_xbox());
         let mut feedback = if self.intent.force_xbox() && sample.family == Family::PlayStation {
             Feedback::default()
@@ -336,7 +351,9 @@ impl<S: Source, T: Sink> Route<S, T> {
                 }
                 let motion = policy::controller(policy::Frame {
                     held_ns: self.start.map_or(u64::MAX, |at| {
-                        now.saturating_duration_since(at).as_nanos().min(u128::from(u64::MAX - 1)) as u64
+                        now.saturating_duration_since(at)
+                            .as_nanos()
+                            .min(u128::from(u64::MAX - 1)) as u64
                     }),
                     buttons,
                     mapped: p.buttons,
@@ -361,10 +378,18 @@ impl<S: Source, T: Sink> Route<S, T> {
                     if !self.mouse_mode {
                         self.sink.mouse(0, 0, false, false);
                     }
-                    println!("[input] controller mouse emulation {}", if self.mouse_mode { "enabled" } else { "disabled" });
+                    println!(
+                        "[input] controller mouse emulation {}",
+                        if self.mouse_mode {
+                            "enabled"
+                        } else {
+                            "disabled"
+                        }
+                    );
                 }
                 if self.mouse_mode {
-                    self.sink.mouse(motion.x, motion.y, motion.left != 0, motion.right != 0);
+                    self.sink
+                        .mouse(motion.x, motion.y, motion.left != 0, motion.right != 0);
                     *p = Pad::default();
                 }
             } else {
@@ -385,12 +410,20 @@ impl<S: Source, T: Sink> Route<S, T> {
             state = Some(Pad::default());
         }
         self.update(state, family, touchpad.is_some(), feedback);
-        let forwarding = self.announced_surfaces > 0 && self.last.is_some()
-            && sample.forward && !self.mouse_mode;
+        let forwarding = self.announced_surfaces > 0
+            && self.last.is_some()
+            && sample.forward
+            && !self.mouse_mode;
         self.update_touch(0, touchpad.filter(|_| forwarding));
-        self.update_touch(1, sample.second.filter(|_| forwarding && self.announced_surfaces > 1));
+        self.update_touch(
+            1,
+            sample
+                .second
+                .filter(|_| forwarding && self.announced_surfaces > 1),
+        );
         if self.live {
-            self.sink.slots(&sample.additional, sample.forward && !self.mouse_mode);
+            self.sink
+                .slots(&sample.additional, sample.forward && !self.mouse_mode);
         }
         if self.live && self.last.is_some() {
             self.telemetry(feedback, sample.forward && !self.mouse_mode);
@@ -400,7 +433,13 @@ impl<S: Source, T: Sink> Route<S, T> {
     pub fn take_stats_toggle(&mut self) -> bool {
         std::mem::take(&mut self.stats_toggle)
     }
-    fn update(&mut self, state: Option<Pad>, family: Family, touchpad: bool, mut feedback: Feedback) {
+    fn update(
+        &mut self,
+        state: Option<Pad>,
+        family: Family,
+        touchpad: bool,
+        mut feedback: Feedback,
+    ) {
         let ok = match state {
             Some(mut p) => {
                 if !self.live {
@@ -468,10 +507,13 @@ impl<S: Source, T: Sink> Route<S, T> {
         }
     }
     fn release_contacts(&mut self) {
-        for surface in 0..2 { self.update_touch(surface, None); }
+        for surface in 0..2 {
+            self.update_touch(surface, None);
+        }
     }
     fn update_touch(&mut self, surface: usize, next: Option<Touchpad>) {
-        let release = self.surfaces[surface].is_some_and(|old| next.is_none_or(|new| old.device != new.device));
+        let release = self.surfaces[surface]
+            .is_some_and(|old| next.is_none_or(|new| old.device != new.device));
         if release && !self.send_fingers(surface, [None; 2]) {
             return;
         }
@@ -479,12 +521,17 @@ impl<S: Source, T: Sink> Route<S, T> {
             self.surfaces[surface] = None;
         }
         if let Some(next) = next {
-            self.surfaces[surface].get_or_insert_with(|| Touchpad { device: next.device, ..Default::default() });
+            self.surfaces[surface].get_or_insert_with(|| Touchpad {
+                device: next.device,
+                ..Default::default()
+            });
             self.send_fingers(surface, next.fingers);
         }
     }
     fn send_fingers(&mut self, surface: usize, next: [Option<Contact>; 2]) -> bool {
-        let Some(current) = self.surfaces[surface].as_mut() else { return true };
+        let Some(current) = self.surfaces[surface].as_mut() else {
+            return true;
+        };
         let mut ok = true;
         for (i, (previous, new)) in current.fingers.iter_mut().zip(next).enumerate() {
             let event = match (*previous, new) {
@@ -501,14 +548,24 @@ impl<S: Source, T: Sink> Route<S, T> {
             }
         }
         if !ok && !self.touch_failed {
-            crate::incident::warn("input.touch", "Controller touchpad update not delivered", "Transport did not accept a touch event", "Retrying while connected");
+            crate::incident::warn(
+                "input.touch",
+                "Controller touchpad update not delivered",
+                "Transport did not accept a touch event",
+                "Retrying while connected",
+            );
         }
         self.touch_failed = !ok;
         ok
     }
     fn warn(&mut self) {
         if !self.failed {
-            crate::incident::warn("input.report", "Controller update not delivered", "Transport did not accept controller arrival or state", "Retrying while connected");
+            crate::incident::warn(
+                "input.report",
+                "Controller update not delivered",
+                "Transport did not accept controller arrival or state",
+                "Retrying while connected",
+            );
             self.failed = true;
         }
     }
@@ -526,24 +583,51 @@ impl<S: Source, T: Sink> Route<S, T> {
         // A zero active mask asks the host to remove the device explicitly.
         // If persistence was requested at launch, just release held inputs
         // and let the host decide whether to retain the device at teardown.
-        self.update((self.live && self.intent.force).then_some(Pad::default()), Family::Unknown, false, Feedback::default());
+        self.update(
+            (self.live && self.intent.force).then_some(Pad::default()),
+            Family::Unknown,
+            false,
+            Feedback::default(),
+        );
     }
 }
 #[cfg(sdl_controllers)]
 mod session_pads {
     use crate::session::extended::{self, input as ext_pad};
-    fn set_state(p: &Pad, player:u8, mask:u16) -> bool {
+    fn set_state(p: &Pad, player: u8, mask: u16) -> bool {
         if extended::active() {
-            ext_pad::state(player,mask,p.buttons,[p.lt,p.rt],[p.lx,p.ly,p.rx,p.ry])
-        } else { unsafe { ml_pad_send(p,player,mask)==0 } }
+            ext_pad::state(
+                player,
+                mask,
+                p.buttons,
+                [p.lt, p.rt],
+                [p.lx, p.ly, p.rx, p.ry],
+            )
+        } else {
+            unsafe { ml_pad_send(p, player, mask) == 0 }
+        }
     }
-    fn set_battery(player:u8, state:u8, percent:u8) -> bool {
-        if extended::active() { ext_pad::battery(player,state,percent) }
-        else { unsafe { ml_pad_slot_battery(player,state,percent)==0 } }
+    fn set_battery(player: u8, state: u8, percent: u8) -> bool {
+        if extended::active() {
+            ext_pad::battery(player, state, percent)
+        } else {
+            unsafe { ml_pad_slot_battery(player, state, percent) == 0 }
+        }
     }
-    fn attach(player:u8,mask:u16,family:u8,battery:i32)->bool{
-        if extended::active(){ext_pad::arrive(player,mask,family,0xf3ff,if battery!=0{64}else{0},0,None)}
-        else{unsafe{ml_pad_attach_slot(player,mask,family,battery)==0}}
+    fn attach(player: u8, mask: u16, family: u8, battery: i32) -> bool {
+        if extended::active() {
+            ext_pad::arrive(
+                player,
+                mask,
+                family,
+                0xf3ff,
+                if battery != 0 { 64 } else { 0 },
+                0,
+                None,
+            )
+        } else {
+            unsafe { ml_pad_attach_slot(player, mask, family, battery) == 0 }
+        }
     }
     use super::*;
     use crate::{
@@ -579,7 +663,12 @@ mod session_pads {
     crate::plugins::builtin!(XInput, "xinput", "XInput fallback", "controller-source/1");
     #[cfg(windows)]
     pub(crate) const XINPUT_MODULE: crate::plugins::Descriptor = XInput::MODULE;
-    crate::plugins::builtin!(sdl::Pads, "sdl-gamepad", "SDL mapped gamepads", "controller-source/1");
+    crate::plugins::builtin!(
+        sdl::Pads,
+        "sdl-gamepad",
+        "SDL mapped gamepads",
+        "controller-source/1"
+    );
     pub(crate) const SDL_MODULE: crate::plugins::Descriptor = sdl::Pads::MODULE;
 
     enum Devices {
@@ -588,8 +677,8 @@ mod session_pads {
         Package(Instance<Controllers>),
     }
     pub type AttributeSize = fn(u8, u16) -> i32;
-    pub fn gamestream_attributes(family:u8,caps:u16)->i32 {
-        unsafe {ml_pad_attribute_size(family,caps)}
+    pub fn gamestream_attributes(family: u8, caps: u16) -> i32 {
+        unsafe { ml_pad_attribute_size(family, caps) }
     }
     pub struct LocalPads {
         attributes: Option<AttributeSize>,
@@ -601,7 +690,12 @@ mod session_pads {
         battery_failed: bool,
     }
     impl LocalPads {
-        fn new(background: bool, factory: Option<Factory<Controllers>>, attributes:Option<AttributeSize>, synthetic: bool) -> Result<Self> {
+        fn new(
+            background: bool,
+            factory: Option<Factory<Controllers>>,
+            attributes: Option<AttributeSize>,
+            synthetic: bool,
+        ) -> Result<Self> {
             let devices = match factory {
                 _ if synthetic => Devices::Virtual,
                 Some(factory) => Devices::Package(factory.controllers()?),
@@ -635,11 +729,16 @@ mod session_pads {
         }
         fn read(&mut self) -> Result<(Sample, Option<&'static str>)> {
             let result = match &mut self.devices {
-                Devices::Virtual => return Ok((Sample {
-                    primary: Some(Pad::default()),
-                    family: Family::PlayStation,
-                    ..Default::default()
-                }, Some("synthetic haptics controller"))),
+                Devices::Virtual => {
+                    return Ok((
+                        Sample {
+                            primary: Some(Pad::default()),
+                            family: Family::PlayStation,
+                            ..Default::default()
+                        },
+                        Some("synthetic haptics controller"),
+                    ));
+                }
                 Devices::Local(mapped) => mapped.as_mut().map(sdl::Pads::read).unwrap_or_default(),
                 Devices::Package(source) => {
                     let mut devices = [Controller::default(); 16];
@@ -690,13 +789,22 @@ mod session_pads {
                     if n != 0
                         && let Some(d) = source.details()?
                     {
-                        let size = self.attributes.map_or(0, |size|size(devices[0].family as u8,d.capabilities));
+                        let size = self
+                            .attributes
+                            .map_or(0, |size| size(devices[0].family as u8, d.capabilities));
                         if size < 0 {
-                            return Err("unsupported controller capabilities for this family".into());
+                            return Err(
+                                "unsupported controller capabilities for this family".into()
+                            );
                         }
                         if size > 0 {
-                            let mut attr = Attributes { len: size as u32, bytes: [0; 256] };
-                            let out = attr.bytes.get_mut(..size as usize)
+                            let mut attr = Attributes {
+                                len: size as u32,
+                                bytes: [0; 256],
+                            };
+                            let out = attr
+                                .bytes
+                                .get_mut(..size as usize)
                                 .ok_or("oversized device attributes")?;
                             source.attributes(0, out)?;
                             sample.feedback.attributes = Some(attr);
@@ -704,12 +812,18 @@ mod session_pads {
                         sample.feedback.caps |= d.capabilities;
                         sample.feedback.buttons = d.buttons;
                         sample.feedback.details = Some(d);
-                        if d.capabilities & 0x108 == 0x108 && let Some(s) = source.surface()? {
+                        if d.capabilities & 0x108 == 0x108
+                            && let Some(s) = source.surface()?
+                        {
                             sample.second = Some(Touchpad {
                                 device: d.device as i32,
                                 fingers: std::array::from_fn(|i| {
                                     let [x, y, pressure] = s.contact[i];
-                                    (s.fingers & (1 << i) != 0).then_some(Contact { x, y, pressure })
+                                    (s.fingers & (1 << i) != 0).then_some(Contact {
+                                        x,
+                                        y,
+                                        pressure,
+                                    })
                                 }),
                             });
                         }
@@ -772,8 +886,11 @@ mod session_pads {
             sample.forward = self.background || focused;
             if self.forwarding != Some(sample.forward) {
                 self.forwarding = Some(sample.forward);
-                println!("[input] gamepad forwarding {} (foreground: {focused}, background input: {})",
-                    if sample.forward { "enabled" } else { "paused" }, self.background);
+                println!(
+                    "[input] gamepad forwarding {} (foreground: {focused}, background input: {})",
+                    if sample.forward { "enabled" } else { "paused" },
+                    self.background
+                );
             }
             Ok(sample)
         }
@@ -789,9 +906,18 @@ mod session_pads {
         fn mouse(&mut self, x: i16, y: i16, left: bool, right: bool) {
             if extended::active() {
                 use crate::desktop::Message;
-                if x!=0 || y!=0 { extended::desktop(Message::Move{x,y}); }
-                for (i,down) in [left,right].into_iter().enumerate() {
-                    if self.mouse[i]!=down && extended::desktop(Message::Button{button:if i==0{1}else{3},down}) { self.mouse[i]=down; }
+                if x != 0 || y != 0 {
+                    extended::desktop(Message::Move { x, y });
+                }
+                for (i, down) in [left, right].into_iter().enumerate() {
+                    if self.mouse[i] != down
+                        && extended::desktop(Message::Button {
+                            button: if i == 0 { 1 } else { 3 },
+                            down,
+                        })
+                    {
+                        self.mouse[i] = down;
+                    }
                 }
                 return;
             }
@@ -826,12 +952,25 @@ mod session_pads {
                 Family::Steam => 4,
             };
             let buttons = feedback.buttons;
-            let (attributes, length) = feedback.attributes.as_ref()
+            let (attributes, length) = feedback
+                .attributes
+                .as_ref()
                 .map_or((std::ptr::null(), 0), |v| (v.bytes.as_ptr(), v.len));
             if extended::active() {
-                let caps = feedback.caps | if touchpad {8} else {0};
-                let descriptor = feedback.attributes.as_ref().and_then(|a|a.bytes.get(..a.len as usize));
-                return ext_pad::arrive(0,self.mask|1,wire as u8,buttons,caps,feedback.speaker_owner,descriptor);
+                let caps = feedback.caps | if touchpad { 8 } else { 0 };
+                let descriptor = feedback
+                    .attributes
+                    .as_ref()
+                    .and_then(|a| a.bytes.get(..a.len as usize));
+                return ext_pad::arrive(
+                    0,
+                    self.mask | 1,
+                    wire as u8,
+                    buttons,
+                    caps,
+                    feedback.speaker_owner,
+                    descriptor,
+                );
             }
             let sent = unsafe {
                 ml_pad_arrive(
@@ -845,16 +984,21 @@ mod session_pads {
                 )
             } == 0;
             if sent {
-                println!("[input] player one announced as {family:?} (touchpad: {touchpad}, output caps: {:#06x})", feedback.caps);
+                println!(
+                    "[input] player one announced as {family:?} (touchpad: {touchpad}, output caps: {:#06x})",
+                    feedback.caps
+                );
             }
             sent
         }
         fn motion(&mut self, kind: u8, [x, y, z]: [f32; 3]) -> bool {
-            if extended::active() { return ext_pad::motion(kind,[x,y,z]); }
+            if extended::active() {
+                return ext_pad::motion(kind, [x, y, z]);
+            }
             unsafe { ml_pad_motion(kind, x, y, z) == 0 }
         }
         fn battery(&mut self, state: u8, percent: u8) -> bool {
-            set_battery(0,state,percent)
+            set_battery(0, state, percent)
         }
         fn surface(&mut self, surface: u8, finger: u32, event: Touch) -> bool {
             // LI_TOUCH_EVENT_DOWN, UP and MOVE in Limelight.h.
@@ -863,7 +1007,9 @@ mod session_pads {
                 Touch::Up(c) => (2, c, 0.0),
                 Touch::Move(c) => (3, c, c.pressure),
             };
-            if extended::active() {return ext_pad::touch(surface,kind,finger,[contact.x,contact.y,pressure]);}
+            if extended::active() {
+                return ext_pad::touch(surface, kind, finger, [contact.x, contact.y, pressure]);
+            }
             unsafe { ml_pad_touch(surface, kind, finger, contact.x, contact.y, pressure) == 0 }
         }
         fn slots(&mut self, pads: &[Option<IndexedPad>; 15], forward: bool) {
@@ -881,7 +1027,7 @@ mod session_pads {
                 let Some(pad) = pad else { continue };
                 if previous.is_none() {
                     let battery = pad.battery_supported.into();
-                    if !attach(player,self.mask | bit,pad.family,battery) {
+                    if !attach(player, self.mask | bit, pad.family, battery) {
                         continue;
                     }
                     self.mask |= bit;
@@ -892,13 +1038,11 @@ mod session_pads {
                     battery_supported: pad.battery_supported,
                     ..Default::default()
                 });
-                if old.state != state && set_state(&state,player,self.mask) {
+                if old.state != state && set_state(&state, player, self.mask) {
                     old.state = state;
                 }
                 if let Some((state, percent)) = pad.battery {
-                    if old.battery != pad.battery
-                        && set_battery(player,state,percent)
-                    {
+                    if old.battery != pad.battery && set_battery(player, state, percent) {
                         old.battery = pad.battery;
                     }
                 } else {
@@ -908,12 +1052,16 @@ mod session_pads {
         }
         fn report(&mut self, p: Pad, active: bool) -> bool {
             self.mask = if active { self.mask | 1 } else { 0 };
-            set_state(&p,0,self.mask)
+            set_state(&p, 0, self.mask)
         }
     }
     pub fn status() -> Result<Option<&'static str>> {
         let factory = Factory::<Controllers>::select(&mut crate::plugins::preferences())?;
-        Ok(LocalPads::new(true, factory, Some(gamestream_attributes), false)?.read()?.1)
+        Ok(
+            LocalPads::new(true, factory, Some(gamestream_attributes), false)?
+                .read()?
+                .1,
+        )
     }
     pub struct Capture {
         pads: LocalPads,
@@ -929,11 +1077,15 @@ mod session_pads {
             output: Option<haptics::HapticsOutput>,
         ) -> Result<(Self, PadFeed, Intent, LaunchPads)> {
             policy::prepare();
-            let synthetic = output.as_ref().is_some_and(haptics::HapticsOutput::synthetic);
+            let synthetic = output
+                .as_ref()
+                .is_some_and(haptics::HapticsOutput::synthetic);
             let mut pads = LocalPads::new(intent.background, factory, attributes, synthetic)?;
             pads.focused = focused;
             let mut initial = pads.sample()?;
-            let haptics = output.map(|o| haptics::Endpoint::attach(o, &mut initial)).transpose()?;
+            let haptics = output
+                .map(|o| haptics::Endpoint::attach(o, &mut initial))
+                .transpose()?;
             if let Devices::Package(p) = &mut pads.devices {
                 feedback::select(
                     initial
@@ -980,7 +1132,11 @@ mod session_pads {
             self.feed.publish(sample);
             Ok(())
         }
-        pub fn local_feedback(&mut self, at: Instant, r: crate::plugins::native::extra::LocalFeedback) {
+        pub fn local_feedback(
+            &mut self,
+            at: Instant,
+            r: crate::plugins::native::extra::LocalFeedback,
+        ) {
             if !self.pads.focused {
                 return;
             }
@@ -1006,18 +1162,21 @@ mod session_pads {
     }
 }
 #[cfg(sdl_controllers)]
-pub use session_pads::{Capture, route, status, AttributeSize, gamestream_attributes};
-#[cfg(sdl_controllers)]
 pub(crate) use session_pads::SDL_MODULE;
 #[cfg(windows)]
 pub(crate) use session_pads::XINPUT_MODULE;
+#[cfg(sdl_controllers)]
+pub use session_pads::{AttributeSize, Capture, gamestream_attributes, route, status};
 #[cfg(test)]
 mod tests {
     use super::*;
     struct Source1(Option<Pad>);
     impl Source for Source1 {
         fn sample(&mut self) -> Sample {
-            let mut sample = Sample { forward: true, ..Sample::default() };
+            let mut sample = Sample {
+                forward: true,
+                ..Sample::default()
+            };
             if let Some(pad) = self.0 {
                 sample.add(pad, Family::Xbox, false);
             }
@@ -1043,15 +1202,27 @@ mod tests {
     fn worker_reads_latest_pad_state_and_retains_a_short_disconnect_chord() {
         let feed = PadFeed::new(Sample::default());
         let mut worker = feed.clone();
-        feed.publish(Sample { disconnect: true, ..Default::default() });
-        let pad = Pad { buttons: 0x1000, ..Default::default() };
-        feed.publish(Sample { primary: Some(pad), forward: true, ..Default::default() });
+        feed.publish(Sample {
+            disconnect: true,
+            ..Default::default()
+        });
+        let pad = Pad {
+            buttons: 0x1000,
+            ..Default::default()
+        };
+        feed.publish(Sample {
+            primary: Some(pad),
+            forward: true,
+            ..Default::default()
+        });
         std::thread::spawn(move || {
             let sample = worker.sample();
             assert_eq!(sample.primary, Some(pad));
             assert!(sample.forward && sample.disconnect);
             assert!(!worker.sample().disconnect);
-        }).join().unwrap();
+        })
+        .join()
+        .unwrap();
     }
 
     #[derive(Default)]
@@ -1088,7 +1259,9 @@ mod tests {
             true
         }
         fn surface(&mut self, index: u8, finger: u32, event: Touch) -> bool {
-            if index == 0 { return self.touch(finger, event); }
+            if index == 0 {
+                return self.touch(finger, event);
+            }
             assert_eq!(index, 1);
             self.second.push((finger, event));
             true
@@ -1118,15 +1291,39 @@ mod tests {
         if !cfg!(windows) {
             cc.args(["-fPIC", "-pthread"]);
         }
-        let name = format!("core.controller-source.test.{}", std::env::consts::DLL_EXTENSION);
-        assert!(cc.current_dir(env!("CARGO_MANIFEST_DIR"))
-            .args(["-std=c11", "-shared", "-Inative", r#"-DSLOT="controller-source""#,
-                "native/tests/media_provider.c", "-o"])
-            .arg(root.path().join(name)).status().unwrap().success());
+        let name = format!(
+            "core.controller-source.test.{}",
+            std::env::consts::DLL_EXTENSION
+        );
+        assert!(
+            cc.current_dir(env!("CARGO_MANIFEST_DIR"))
+                .args([
+                    "-std=c11",
+                    "-shared",
+                    "-Inative",
+                    r#"-DSLOT="controller-source""#,
+                    "native/tests/media_provider.c",
+                    "-o"
+                ])
+                .arg(root.path().join(name))
+                .status()
+                .unwrap()
+                .success()
+        );
 
         let factory = Factory::<Controllers>::fixture(root.path()).unwrap();
-        let intent = Intent { background: true, ..Default::default() };
-        let (mut capture, feed, _, _) = Capture::open(intent, true, Some(factory), Some(gamestream_attributes), None).unwrap();
+        let intent = Intent {
+            background: true,
+            ..Default::default()
+        };
+        let (mut capture, feed, _, _) = Capture::open(
+            intent,
+            true,
+            Some(factory),
+            Some(gamestream_attributes),
+            None,
+        )
+        .unwrap();
         assert_eq!(feed.clone().sample().feedback.caps, 0x40);
         let mut route = Route::new(feed, TouchRecorder::default());
         route.poll();
@@ -1207,7 +1404,11 @@ mod tests {
         let mut sample = Sample {
             primary: Some(Pad::default()),
             forward: true,
-            feedback: Feedback { motion: [Some(still), None], battery: Some((2, 50)), ..Default::default() },
+            feedback: Feedback {
+                motion: [Some(still), None],
+                battery: Some((2, 50)),
+                ..Default::default()
+            },
             ..Default::default()
         };
         let feed = PadFeed::new(sample);
@@ -1231,9 +1432,15 @@ mod tests {
     fn mapped_click_and_paddles_work_without_touch_tracking() {
         let buttons = TOUCHPAD_CLICK | 0x21_0000;
         let mut sample = Sample {
-            primary: Some(Pad { buttons, ..Default::default() }),
+            primary: Some(Pad {
+                buttons,
+                ..Default::default()
+            }),
             family: Family::PlayStation,
-            feedback: Feedback { buttons: STANDARD_BUTTONS | buttons, ..Default::default() },
+            feedback: Feedback {
+                buttons: STANDARD_BUTTONS | buttons,
+                ..Default::default()
+            },
             forward: true,
             ..Default::default()
         };
@@ -1249,8 +1456,15 @@ mod tests {
 
     #[test]
     fn switching_pads_does_not_add_unannounced_touch_controls() {
-        let contact = Contact { x: 0.3, y: 0.4, pressure: 0.5 };
-        let surface = Touchpad { device: 9, fingers: [Some(contact), None] };
+        let contact = Contact {
+            x: 0.3,
+            y: 0.4,
+            pressure: 0.5,
+        };
+        let surface = Touchpad {
+            device: 9,
+            fingers: [Some(contact), None],
+        };
         let mut sample = Sample {
             primary: Some(Pad::default()),
             family: Family::Steam,
@@ -1273,15 +1487,25 @@ mod tests {
 
     #[test]
     fn touchpad_forwards_click_and_two_fingers_and_releases_on_focus_loss() {
-        let a = Contact { x: 0.1, y: 0.2, pressure: 1.0 };
+        let a = Contact {
+            x: 0.1,
+            y: 0.2,
+            pressure: 1.0,
+        };
         let b = Contact { x: 0.4, ..a };
         let c = Contact { y: 0.7, ..b };
-        let pad = Pad { buttons: TOUCHPAD_CLICK | 0x1000, ..Default::default() };
+        let pad = Pad {
+            buttons: TOUCHPAD_CLICK | 0x1000,
+            ..Default::default()
+        };
         let mut sample = Sample {
             primary: Some(pad),
             family: Family::PlayStation,
             forward: true,
-            touchpad: Some(Touchpad { device: 1, fingers: [Some(a), None] }),
+            touchpad: Some(Touchpad {
+                device: 1,
+                fingers: [Some(a), None],
+            }),
             ..Default::default()
         };
         let feed = PadFeed::new(sample);
@@ -1297,24 +1521,47 @@ mod tests {
         route.poll();
         route.stop();
         assert_eq!(route.sink.arrival, [(Family::PlayStation, true)]);
-        assert_eq!(route.sink.events, [
-            (0, Touch::Down(a)), (0, Touch::Move(b)), (1, Touch::Down(c)),
-            (0, Touch::Up(b)), (1, Touch::Up(c)),
-        ]);
-        assert_eq!(route.sink.reports, [
-            (Pad { buttons: TOUCHPAD_CLICK | 0x2000, ..pad }, true),
-            (Pad::default(), true), (Pad::default(), false),
-        ]);
+        assert_eq!(
+            route.sink.events,
+            [
+                (0, Touch::Down(a)),
+                (0, Touch::Move(b)),
+                (1, Touch::Down(c)),
+                (0, Touch::Up(b)),
+                (1, Touch::Up(c)),
+            ]
+        );
+        assert_eq!(
+            route.sink.reports,
+            [
+                (
+                    Pad {
+                        buttons: TOUCHPAD_CLICK | 0x2000,
+                        ..pad
+                    },
+                    true
+                ),
+                (Pad::default(), true),
+                (Pad::default(), false),
+            ]
+        );
     }
 
     #[test]
     fn touchpad_retries_release_before_reusing_finger_ids_on_pad_switch() {
-        let contact = Contact { x: 0.5, y: 0.5, pressure: 1.0 };
+        let contact = Contact {
+            x: 0.5,
+            y: 0.5,
+            pressure: 1.0,
+        };
         let mut sample = Sample {
             primary: Some(Pad::default()),
             family: Family::PlayStation,
             forward: true,
-            touchpad: Some(Touchpad { device: 1, fingers: [Some(contact), None] }),
+            touchpad: Some(Touchpad {
+                device: 1,
+                fingers: [Some(contact), None],
+            }),
             ..Default::default()
         };
         let feed = PadFeed::new(sample);
@@ -1328,20 +1575,42 @@ mod tests {
         route.poll();
         route.stop();
         assert_eq!(route.sink.arrival, [(Family::PlayStation, true)]);
-        assert_eq!(route.sink.events, [
-            (0, Touch::Down(contact)), (0, Touch::Up(contact)),
-            (0, Touch::Down(contact)), (0, Touch::Up(contact)),
-        ]);
+        assert_eq!(
+            route.sink.events,
+            [
+                (0, Touch::Down(contact)),
+                (0, Touch::Up(contact)),
+                (0, Touch::Down(contact)),
+                (0, Touch::Up(contact)),
+            ]
+        );
     }
 
     #[test]
     fn mapped_report_preserves_axes_and_non_face_buttons() {
-        let p = Pad { buttons: 0x5011, lx: -123, rt: 211, ..Default::default() };
+        let p = Pad {
+            buttons: 0x5011,
+            lx: -123,
+            rt: 211,
+            ..Default::default()
+        };
         let mut r = Route::new(Source1(Some(p)), Recorder::default());
         r.intent.face_map = FaceMap::parse(&[3, 1, 0, 2]);
         assert!(!r.poll());
         r.stop();
-        assert_eq!(r.sink.0, [(Pad { buttons: 0x9011, ..p }, true), (Pad::default(), false)]);
+        assert_eq!(
+            r.sink.0,
+            [
+                (
+                    Pad {
+                        buttons: 0x9011,
+                        ..p
+                    },
+                    true
+                ),
+                (Pad::default(), false)
+            ]
+        );
     }
     #[test]
     fn disconnect_chord_releases_prior_state_without_forwarding_chord() {
@@ -1363,27 +1632,41 @@ mod tests {
         struct TwoPads([Pad; 2], bool);
         impl Source for TwoPads {
             fn sample(&mut self) -> Sample {
-                let mut sample = Sample { forward: self.1, ..Sample::default() };
+                let mut sample = Sample {
+                    forward: self.1,
+                    ..Sample::default()
+                };
                 for pad in self.0 {
                     sample.add(pad, Family::Xbox, false);
                 }
                 sample
             }
         }
-        let pad = |buttons| Pad { buttons, ..Pad::default() };
+        let pad = |buttons| Pad {
+            buttons,
+            ..Pad::default()
+        };
         let mut route = Route::new(TwoPads([pad(0x30), pad(0x300)], true), Recorder::default());
         assert!(!route.poll()); // Half the chord on each pad doesn't count.
         route.source.1 = false;
         assert!(!route.poll()); // Focus loss neutralizes player one.
         route.source.0[1] = pad(0x330);
         assert!(route.poll()); // Complete chord on the non-primary pad.
-        assert_eq!(route.sink.0, [
-            (pad(0x30), true), (Pad::default(), true), (Pad::default(), false),
-        ]);
+        assert_eq!(
+            route.sink.0,
+            [
+                (pad(0x30), true),
+                (Pad::default(), true),
+                (Pad::default(), false),
+            ]
+        );
     }
     #[test]
     fn stats_chord_is_local_and_edge_triggered() {
-        let chord = Some(Pad { buttons: 0x4320, ..Default::default() });
+        let chord = Some(Pad {
+            buttons: 0x4320,
+            ..Default::default()
+        });
         let mut route = Route::new(Source1(chord), Recorder::default());
         assert!(!route.poll());
         assert!(route.take_stats_toggle());
@@ -1398,7 +1681,10 @@ mod tests {
     }
     #[test]
     fn start_is_forwarded_and_mouse_mode_only_switches_on_long_release() {
-        let start = Pad { buttons: 0x10, ..Pad::default() };
+        let start = Pad {
+            buttons: 0x10,
+            ..Pad::default()
+        };
         let neutral = Pad::default();
         let mut route = Route::new(Source1(Some(start)), Recorder::default());
         route.intent.mouse = true;
@@ -1422,7 +1708,10 @@ mod tests {
         assert!(route.mouse_mode);
         assert_eq!(route.sink.0.last(), Some(&(neutral, true)));
 
-        let a = Pad { buttons: 0x1000, ..Pad::default() };
+        let a = Pad {
+            buttons: 0x1000,
+            ..Pad::default()
+        };
         route.source.0 = Some(a);
         route.poll_at(at(1750));
         assert_eq!(route.sink.0.last(), Some(&(neutral, true)));
@@ -1436,13 +1725,24 @@ mod tests {
 
     #[test]
     fn losing_focus_does_not_count_as_releasing_a_long_start_press() {
-        let start = Pad { buttons: 0x10, ..Pad::default() };
-        let feed = PadFeed::new(Sample { primary: Some(start), forward: true, ..Default::default() });
+        let start = Pad {
+            buttons: 0x10,
+            ..Pad::default()
+        };
+        let feed = PadFeed::new(Sample {
+            primary: Some(start),
+            forward: true,
+            ..Default::default()
+        });
         let mut route = Route::new(feed.clone(), Recorder::default());
         route.intent.mouse = true;
         let now = Instant::now();
         route.poll_at(now);
-        feed.publish(Sample { primary: Some(start), forward: false, ..Default::default() });
+        feed.publish(Sample {
+            primary: Some(start),
+            forward: false,
+            ..Default::default()
+        });
         route.poll_at(now + Duration::from_secs(1));
         assert!(!route.mouse_mode);
         assert_eq!(route.sink.0, [(start, true), (Pad::default(), true)]);
@@ -1455,8 +1755,14 @@ mod tests {
         assert!(empty_intent.force);
         assert_eq!((empty_pads.connected, empty_pads.playstation), (1, 0));
 
-        let pad = Pad { buttons: 0x1000, ..Pad::default() };
-        let mut sample = Sample { forward: true, ..Sample::default() };
+        let pad = Pad {
+            buttons: 0x1000,
+            ..Pad::default()
+        };
+        let mut sample = Sample {
+            forward: true,
+            ..Sample::default()
+        };
         sample.add(pad, Family::Xbox, false);
         let (xbox_intent, xbox_pads) = sample.launch(start);
         assert!(xbox_intent.force);
@@ -1477,7 +1783,10 @@ mod tests {
             feed.publish(sample);
             route.poll();
             assert_eq!(route.sink.1, [family]);
-            assert_eq!(route.sink.0, [(pad, true), (Pad::default(), true), (pad, true)]);
+            assert_eq!(
+                route.sink.0,
+                [(pad, true), (Pad::default(), true), (pad, true)]
+            );
             route.stop();
             assert_eq!(route.sink.0.last(), Some(&(Pad::default(), true)));
 
@@ -1492,7 +1801,10 @@ mod tests {
 
     #[test]
     fn forced_player_one_stays_attached_through_focus_loss_and_hotplug() {
-        let pressed = Pad { buttons: 0x1000, ..Default::default() };
+        let pressed = Pad {
+            buttons: 0x1000,
+            ..Default::default()
+        };
         let mut route = Route::new(Source1(None), Recorder::default());
         route.intent = Intent::parse("0,1,0,0").unwrap();
         route.poll(); // No local pad at startup.
@@ -1506,10 +1818,16 @@ mod tests {
         route.poll(); // No new arrival on replug.
         route.stop();
         assert_eq!(route.sink.1, [Family::Xbox]);
-        assert_eq!(route.sink.0, [
-            (Pad::default(), true), (pressed, true), (Pad::default(), true),
-            (pressed, true), (Pad::default(), true),
-        ]);
+        assert_eq!(
+            route.sink.0,
+            [
+                (Pad::default(), true),
+                (pressed, true),
+                (Pad::default(), true),
+                (pressed, true),
+                (Pad::default(), true),
+            ]
+        );
     }
     #[test]
     fn late_player_one_reconnects_to_the_same_slot_without_force() {

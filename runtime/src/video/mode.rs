@@ -52,11 +52,17 @@ mod tests {
     fn composition_control_requires_fixed_vsync() {
         assert_eq!(Ullm::default(), Ullm::Off);
         assert_eq!(Ullm::parse("--ultra-low-latency"), Some(Ullm::Scheduled));
-        assert_eq!(Ullm::parse("--fixed-composition-control"), Some(Ullm::CompositionControl));
+        assert_eq!(
+            Ullm::parse("--fixed-composition-control"),
+            Some(Ullm::CompositionControl)
+        );
         assert_eq!(Ullm::parse("--ultra-low-latency=unknown"), None);
         for vsync in [false, true] {
             for vrr in [false, true] {
-                assert_eq!(Ullm::CompositionControl.validate(vsync, vrr).is_ok(), vsync && !vrr);
+                assert_eq!(
+                    Ullm::CompositionControl.validate(vsync, vrr).is_ok(),
+                    vsync && !vrr
+                );
                 assert!(Ullm::Scheduled.validate(vsync, vrr).is_ok());
             }
         }

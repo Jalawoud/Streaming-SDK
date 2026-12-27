@@ -22,7 +22,11 @@ pub fn assist(args: &[&str]) -> Result<()> {
         let launcher = std::env::current_exe()?
             .parent()
             .ok_or("cannot locate the packaged Windows launcher")?
-            .join(crate::application().launcher.ok_or("no GUI launcher configured")?);
+            .join(
+                crate::application()
+                    .launcher
+                    .ok_or("no GUI launcher configured")?,
+            );
         let status = std::process::Command::new(launcher)
             .args(args)
             .status()

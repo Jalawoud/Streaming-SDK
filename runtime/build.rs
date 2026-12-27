@@ -91,8 +91,12 @@ fn main() {
         let ds = Path::new("native/dualsense");
         let qt = ds.join("qt/app/streaming/input");
         let mut feedback = cc::Build::new();
-        feedback.cpp(true).std("c++17")
-            .include(ds).include("streaming/include").include(source.join("src"))
+        feedback
+            .cpp(true)
+            .std("c++17")
+            .include(ds)
+            .include("streaming/include")
+            .include(source.join("src"))
             .includes(pkg_config::probe_library("sdl2").unwrap().include_paths)
             .includes(pkg_config::probe_library("opus").unwrap().include_paths)
             .file(ds.join("feedback.cpp"))
@@ -101,30 +105,56 @@ fn main() {
             feedback.file(qt.join("dualsensehid.cpp"));
         }
         if windows {
-            feedback.define("_WIN32_WINNT", "0x0A00").define("WINVER", "0x0A00");
+            feedback
+                .define("_WIN32_WINNT", "0x0A00")
+                .define("WINVER", "0x0A00");
         }
-        let alsa = linux && pkg_config::Config::new().cargo_metadata(false).probe("alsa")
-            .is_ok_and(|lib| {
-                feedback.define("HAVE_DUALSENSE_ALSA", None).includes(lib.include_paths);
-                true
-            });
+        let alsa = linux
+            && pkg_config::Config::new()
+                .cargo_metadata(false)
+                .probe("alsa")
+                .is_ok_and(|lib| {
+                    feedback
+                        .define("HAVE_DUALSENSE_ALSA", None)
+                        .includes(lib.include_paths);
+                    true
+                });
         feedback.compile("moonlight_dualsense");
         if alsa {
             pkg_config::probe_library("alsa").expect("ALSA link metadata");
         } else if linux {
-            println!("cargo:warning=ALSA development files not found; wired DualSense speaker and waveform output will be unavailable");
+            println!(
+                "cargo:warning=ALSA development files not found; wired DualSense speaker and waveform output will be unavailable"
+            );
         }
     }
     if media {
         let mut cpp = cc::Build::new();
-        if sdl_presenter { cpp.file("native/sdl_timing.cpp"); }
-        cpp.cpp(true).std("c++17").flag_if_supported("-O2").file("native/stream_stats.cpp").includes(pkg_config::probe_library("libavutil").unwrap().include_paths).compile("moonlight_stream_stats");
+        if sdl_presenter {
+            cpp.file("native/sdl_timing.cpp");
+        }
+        cpp.cpp(true)
+            .std("c++17")
+            .flag_if_supported("-O2")
+            .file("native/stream_stats.cpp")
+            .includes(
+                pkg_config::probe_library("libavutil")
+                    .unwrap()
+                    .include_paths,
+            )
+            .compile("moonlight_stream_stats");
     }
     if sdl_presenter {
         if shared_transport.is_none() {
-            bridge.file("native/sdl_hud.c").file("../modules/client/draw_gl.c");
+            bridge
+                .file("native/sdl_hud.c")
+                .file("../modules/client/draw_gl.c");
             if linux {
-                bridge.includes(pkg_config::probe_library("gl").expect("OpenGL development files").include_paths);
+                bridge.includes(
+                    pkg_config::probe_library("gl")
+                        .expect("OpenGL development files")
+                        .include_paths,
+                );
             } else if macos {
                 println!("cargo:rustc-link-lib=framework=OpenGL");
                 println!("cargo:rustc-link-lib=framework=VideoToolbox");
@@ -146,15 +176,16 @@ fn main() {
     }
     println!("cargo:rerun-if-env-changed=M7_PYRO_LIB_DIR");
     println!("cargo:rustc-check-cfg=cfg(linux_pyrowave)");
-    let pyro = if linux {
-        linux_pyrowave(&root)
-    } else {
-        None
-    };
+    let pyro = if linux { linux_pyrowave(&root) } else { None };
     if let Some(dir) = &pyro {
-        assert!(dir.is_absolute() && dir.join("libm7pyro.a").is_file(),
-                "M7_PYRO_LIB_DIR must point at the built Linux PyroWave archive");
-        println!("cargo:rerun-if-changed={}", dir.join("libm7pyro.a").display());
+        assert!(
+            dir.is_absolute() && dir.join("libm7pyro.a").is_file(),
+            "M7_PYRO_LIB_DIR must point at the built Linux PyroWave archive"
+        );
+        println!(
+            "cargo:rerun-if-changed={}",
+            dir.join("libm7pyro.a").display()
+        );
         println!("cargo:rustc-cfg=linux_pyrowave");
         bridge.define("M7_STATIC_PYRO", None);
     }
@@ -175,7 +206,10 @@ fn main() {
         let target = transport.parent().unwrap();
         println!("cargo:rerun-if-changed=../modules/build-media.py");
         let mut media = Command::new("python3");
-        media.args(["-B", "../modules/build-media.py"]).arg(target).arg("native/sdl_hud.c");
+        media
+            .args(["-B", "../modules/build-media.py"])
+            .arg(target)
+            .arg("native/sdl_hud.c");
         if let Some(dir) = pyro {
             media.arg(dir.join("libm7pyro.a"));
         }
@@ -195,16 +229,34 @@ fn main() {
         pkg_config::probe_library("wayland-client").expect("Wayland client link metadata");
     }
     if let Some(file) = shared_transport {
-        assert!(linux && file.is_absolute(), "modular transport requires a Linux package path");
+        assert!(
+            linux && file.is_absolute(),
+            "modular transport requires a Linux package path"
+        );
         // Keep ENet and Common-C globals together in one transport implementation.
         let dir = file.parent().unwrap();
         fs::create_dir_all(dir).unwrap();
-        let status = cc::Build::new().get_compiler().to_command()
-            .args(["-shared", "-Wl,-z,defs", "-Wl,-soname,libmoonlight-common-c.so", "-Wl,--whole-archive"])
+        let status = cc::Build::new()
+            .get_compiler()
+            .to_command()
+            .args([
+                "-shared",
+                "-Wl,-z,defs",
+                "-Wl,-soname,libmoonlight-common-c.so",
+                "-Wl,--whole-archive",
+            ])
             .arg(output.join("build/libmoonlight-common-c.a"))
             .arg(output.join("build/enet/libenet.a"))
-            .args(["-Wl,--no-whole-archive", "-lcrypto", "-pthread", "-lm", "-o"])
-            .arg(&file).status().expect("link transport");
+            .args([
+                "-Wl,--no-whole-archive",
+                "-lcrypto",
+                "-pthread",
+                "-lm",
+                "-o",
+            ])
+            .arg(&file)
+            .status()
+            .expect("link transport");
         assert!(status.success(), "linking modular Common-C failed");
         println!("cargo:rustc-link-search=native={}", dir.display());
         println!("cargo:rustc-link-lib=dylib=moonlight-common-c");
@@ -229,7 +281,10 @@ fn main() {
             "dxguid",
             "gdi32",
             "xinput9_1_0",
-            "cfgmgr32", "hid", "ole32", "uuid",
+            "cfgmgr32",
+            "hid",
+            "ole32",
+            "uuid",
         ] {
             println!("cargo:rustc-link-lib={lib}");
         }
@@ -270,10 +325,18 @@ fn add_wayland_feedback(bridge: &mut cc::Build, root: &Path) -> bool {
             .expect("run wayland-scanner");
         assert!(status.success(), "generate presentation-time {kind}");
     }
-    for (kind, name) in [("client-header", "commit-timing-client.h"), ("private-code", "commit-timing.c")] {
-        assert!(Command::new("wayland-scanner")
-            .args([kind, "native/protocols/commit-timing-v1.xml"])
-            .arg(root.join(name)).status().expect("run wayland-scanner").success());
+    for (kind, name) in [
+        ("client-header", "commit-timing-client.h"),
+        ("private-code", "commit-timing.c"),
+    ] {
+        assert!(
+            Command::new("wayland-scanner")
+                .args([kind, "native/protocols/commit-timing-v1.xml"])
+                .arg(root.join(name))
+                .status()
+                .expect("run wayland-scanner")
+                .success()
+        );
     }
     bridge
         .file(root.join("commit-timing.c"))
@@ -305,13 +368,20 @@ fn linux_pyrowave(out: &Path) -> Option<PathBuf> {
     if !sources.join("pyrowave/Granite/vulkan/device.cpp").is_file()
         || !framing.join("pyrowaveframing.cpp").is_file()
         || env::var_os("HOST") != env::var_os("TARGET")
-        || ["qmake6", "glslangValidator", "make"].iter().any(|tool|
-            Command::new(tool).arg("--version").output().is_err())
+        || ["qmake6", "glslangValidator", "make"]
+            .iter()
+            .any(|tool| Command::new(tool).arg("--version").output().is_err())
     {
-        println!("cargo:warning=Building standard codecs only. Native Linux PyroWave needs the bundled codec sources, qmake6, glslangValidator and make, or a prebuilt M7_PYRO_LIB_DIR.");
+        println!(
+            "cargo:warning=Building standard codecs only. Native Linux PyroWave needs the bundled codec sources, qmake6, glslangValidator and make, or a prebuilt M7_PYRO_LIB_DIR."
+        );
         return None;
     }
-    let build = out.join(if env::var_os("STREAMING_COMMON_LIBRARY").is_some() { "pyrowave-modular" } else { "pyrowave" });
+    let build = out.join(if env::var_os("STREAMING_COMMON_LIBRARY").is_some() {
+        "pyrowave-modular"
+    } else {
+        "pyrowave"
+    });
     fs::create_dir_all(&build).expect("create PyroWave build directory");
     let status = Command::new("qmake6")
         .current_dir(&build)
@@ -319,15 +389,29 @@ fn linux_pyrowave(out: &Path) -> Option<PathBuf> {
         .arg(format!("MOONLIGHT_QT={}", qt.display()))
         .arg(if env::var_os("STREAMING_COMMON_LIBRARY").is_some() {
             "STREAMING_SHARED=1"
-        } else { "STREAMING_SHARED=0" })
-        .status().expect("configure PyroWave");
-    assert!(status.success(), "configuring the Linux PyroWave decoder failed");
-    let jobs = env::var("NUM_JOBS").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).clamp(1, 10);
+        } else {
+            "STREAMING_SHARED=0"
+        })
+        .status()
+        .expect("configure PyroWave");
+    assert!(
+        status.success(),
+        "configuring the Linux PyroWave decoder failed"
+    );
+    let jobs = env::var("NUM_JOBS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(1)
+        .clamp(1, 10);
     let status = Command::new("make")
         .current_dir(&build)
         .args([&format!("-j{jobs}"), "libm7pyro.a"])
-        .status().expect("build PyroWave");
-    assert!(status.success(), "building the Linux PyroWave decoder failed");
+        .status()
+        .expect("build PyroWave");
+    assert!(
+        status.success(),
+        "building the Linux PyroWave decoder failed"
+    );
     Some(build)
 }
 

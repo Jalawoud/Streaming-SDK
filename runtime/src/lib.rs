@@ -1,32 +1,31 @@
 //! Reusable streaming client. Start with [Application] for the complete CLI or [Client] for embedding.
 #![deny(unsafe_code, unsafe_op_in_unsafe_fn)]
+#[cfg(target_os = "android")]
+#[allow(unsafe_code)]
+mod android;
+mod application;
 #[allow(unsafe_code)]
 #[cfg(legacy_stereo)]
 mod audio;
 #[allow(unsafe_code)]
 mod audio_fixture;
-#[cfg(target_os = "android")]
-#[allow(unsafe_code)]
-mod android;
 mod calibration;
 mod cli;
-mod application;
 pub use application::*;
 mod stream;
 pub use stream::{PostProcess, Stream, VaapiDevice};
 mod fixture_options;
-pub use fixture_options::FixtureOptions;
 use application::application;
-mod plugins;
+pub use fixture_options::FixtureOptions;
+mod browse;
 mod control;
 mod hosts;
-mod browse;
+mod plugins;
 pub use hosts::*;
 #[allow(unsafe_code)]
 mod desktop;
 mod diagnostics;
 pub(crate) use streaming_plugins::incident;
-mod storage;
 #[allow(unsafe_code)]
 #[cfg_attr(not(streaming_media), allow(dead_code))]
 mod input;
@@ -35,6 +34,7 @@ mod local_audio;
 mod rgb_oracle;
 #[allow(unsafe_code)]
 mod session;
+mod storage;
 #[allow(unsafe_code)]
 mod video;
 #[cfg(windows)]
@@ -53,7 +53,7 @@ use std::{
 };
 
 pub const RUNTIME_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub use tsuki_sdk::{timing_feed, PresentHook, Submission, with_present_hook};
+pub use tsuki_sdk::{PresentHook, Submission, timing_feed, with_present_hook};
 
 const USAGE: &str = "Usage: {program} <command>\n\
     modules list | modules status|check|update|rollback ID\n\
@@ -146,9 +146,25 @@ fn backend_main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            match env::args_os().nth(1).and_then(|cmd| cmd.into_string().ok()).as_deref() {
-                Some("stream") => incident::emit(incident::Level::Error, "stream.run", "Stream failed", error, "Local stream stopped"),
-                Some("--local-audio-worker") => incident::emit(incident::Level::Error, "audio.sink", "Local audio worker failed", error, "Local audio output stopped"),
+            match env::args_os()
+                .nth(1)
+                .and_then(|cmd| cmd.into_string().ok())
+                .as_deref()
+            {
+                Some("stream") => incident::emit(
+                    incident::Level::Error,
+                    "stream.run",
+                    "Stream failed",
+                    error,
+                    "Local stream stopped",
+                ),
+                Some("--local-audio-worker") => incident::emit(
+                    incident::Level::Error,
+                    "audio.sink",
+                    "Local audio worker failed",
+                    error,
+                    "Local audio output stopped",
+                ),
                 _ => eprintln!("{}: {error}", application().id),
             }
             ExitCode::FAILURE
@@ -159,7 +175,9 @@ fn backend_main() -> ExitCode {
 fn stats_layout(path: &str) -> control::Result<tsuki_sdk::timing_feed::StatsLayout> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?.take(4097).read_to_end(&mut bytes)?;
+    std::fs::File::open(path)?
+        .take(4097)
+        .read_to_end(&mut bytes)?;
     Ok(tsuki_sdk::timing_feed::StatsLayout::parse(&bytes)?)
 }
 
@@ -169,7 +187,11 @@ fn usage() -> String {
     let name = arg0
         .as_deref()
         .map(Path::new)
-        .and_then(if cfg!(windows) { Path::file_stem } else { Path::file_name })
+        .and_then(if cfg!(windows) {
+            Path::file_stem
+        } else {
+            Path::file_name
+        })
         .and_then(|name| name.to_str())
         .filter(|name| !name.is_empty());
     USAGE.replace("{program}", name.unwrap_or_else(|| application().id))
@@ -235,12 +257,20 @@ fn run() -> control::Result<()> {
             for flag in flags {
                 if *flag == "--check-backbuffer" && cfg!(windows) {
                     check = true;
-                } else if cfg!(streaming_media) && let Some(p) = flag.strip_prefix("--stats-layout=") {
+                } else if cfg!(streaming_media)
+                    && let Some(p) = flag.strip_prefix("--stats-layout=")
+                {
                     config.layout = stats_layout(p)?;
                     stats = true;
-                } else if cfg!(streaming_media) && timing_file.is_none() && let Some(p) = flag.strip_prefix("--timing-feed=") {
+                } else if cfg!(streaming_media)
+                    && timing_file.is_none()
+                    && let Some(p) = flag.strip_prefix("--timing-feed=")
+                {
                     timing_file = Some(Path::new(p));
-                } else if cfg!(streaming_media) && trace_dir.is_none() && let Some(p) = flag.strip_prefix("--trace-dir=") {
+                } else if cfg!(streaming_media)
+                    && trace_dir.is_none()
+                    && let Some(p) = flag.strip_prefix("--trace-dir=")
+                {
                     stream::validate_trace_dir(Path::new(p))?;
                     trace_dir = Some(Path::new(p));
                 } else if *flag == "--overlay" {
@@ -253,13 +283,28 @@ fn run() -> control::Result<()> {
                     config.presentation = Some(video::Presentation::parse(value)?);
                 } else if let Some(value) = flag.strip_prefix("--vrr=") {
                     config.vrr = Some(video::VrrSettings::parse(value)?);
-                } else if (cfg!(windows) || (cfg!(target_os = "linux") && *flag == "--ultra-low-latency")) && config.ultra_low_latency == video::Ullm::Off && let Some(mode) = video::Ullm::parse(flag) {
+                } else if (cfg!(windows)
+                    || (cfg!(target_os = "linux") && *flag == "--ultra-low-latency"))
+                    && config.ultra_low_latency == video::Ullm::Off
+                    && let Some(mode) = video::Ullm::parse(flag)
+                {
                     config.ultra_low_latency = mode;
                 } else if let Some(value) = flag.strip_prefix("--decoder=") {
                     config.decoder = video::DecoderPolicy::parse(value)?;
-                } else { return Err(usage().into()); }
+                } else {
+                    return Err(usage().into());
+                }
             }
-            video::demo(&interrupt()?, config, check, stats, graph, sweep, trace_dir, timing_file)?;
+            video::demo(
+                &interrupt()?,
+                config,
+                check,
+                stats,
+                graph,
+                sweep,
+                trace_dir,
+                timing_file,
+            )?;
         }
         ["video-fixture", path, flags @ ..] => {
             let (request, selection) = FixtureOptions::cli(flags)?;

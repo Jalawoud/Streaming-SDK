@@ -97,8 +97,11 @@ impl Smoothing {
         profile: Profile,
         tolerance: u32,
     ) -> Result<Self> {
-        if !matches!(canvas.info().name, "opengl" | "opengles2") || profile.ten() || profile.full() {
-            return Err("SDL Frame Smoothing requires OpenGL or OpenGL ES and 8-bit 4:2:0 video".into());
+        if !matches!(canvas.info().name, "opengl" | "opengles2") || profile.ten() || profile.full()
+        {
+            return Err(
+                "SDL Frame Smoothing requires OpenGL or OpenGL ES and 8-bit 4:2:0 video".into(),
+            );
         }
         let renderer = NonNull::new(canvas.raw().cast()).ok_or("missing SDL renderer")?;
         Ok(Self::new(
@@ -286,6 +289,9 @@ fn only_the_previous_hold_inside_the_decode_queue_counts() {
     assert_eq!(hold_overlap(&(8_000..10_000), &frame), 0);
     assert_eq!(hold_overlap(&(19_000..21_000), &frame), 0);
     assert_eq!(hold_overlap(&(0..0), &frame), 0);
-    let invalid = FrameMeta { reassembled_us: 0, ..frame };
+    let invalid = FrameMeta {
+        reassembled_us: 0,
+        ..frame
+    };
     assert_eq!(hold_overlap(&(8_000..17_000), &invalid), 0);
 }

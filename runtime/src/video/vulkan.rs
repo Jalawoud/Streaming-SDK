@@ -1,8 +1,8 @@
 //! The linked PyroWave decoder and presenter share one device. A frame in the direct
 //! path carries metadata only. The renderer submits its draw before the next
 //! access unit, so the native two-slot ring never overwrites a held picture.
-use super::*;
 use super::drawing::{DrawInputs, Drawing};
+use super::*;
 use crate::desktop::{Panel, provider::Viewport};
 use crate::plugins::native::{VideoDraw, VideoSource};
 use std::rc::Rc;
@@ -37,8 +37,12 @@ impl Mastering {
         let at = |n: usize| u16::from_le_bytes([bytes[2 * n], bytes[2 * n + 1]]);
         Self {
             rgb: [[at(0), at(1)], [at(2), at(3)], [at(4), at(5)]],
-            white: [at(6), at(7)], peak: at(8), black: at(9),
-            cll: at(10), fall: at(11), full_frame: at(12),
+            white: [at(6), at(7)],
+            peak: at(8),
+            black: at(9),
+            cll: at(10),
+            fall: at(11),
+            full_frame: at(12),
         }
     }
 
@@ -67,9 +71,14 @@ unsafe extern "C" {
         input: Input,
     ) -> *mut c_void;
     fn m7_display_readback(
-        display: *mut c_void, bytes: *const u8, length: usize,
-        packets: *const PyroPacket, count: usize, critical: u32,
-        planes: *mut u8, capacity: usize,
+        display: *mut c_void,
+        bytes: *const u8,
+        length: usize,
+        packets: *const PyroPacket,
+        count: usize,
+        critical: u32,
+        planes: *mut u8,
+        capacity: usize,
     ) -> i32;
     fn m7_display_upload(display: *mut c_void, planes: *const u8, length: usize) -> i32;
     fn m7_display_decode(
@@ -99,7 +108,13 @@ unsafe extern "C" {
         frame: *const FrameMeta,
     ) -> i32;
     fn ml_video_started() -> u64;
-    fn ml_feedback_gpu_service(tracker: *mut c_void, decode: u64, draw: u64, projection: u64, now: u64);
+    fn ml_feedback_gpu_service(
+        tracker: *mut c_void,
+        decode: u64,
+        draw: u64,
+        projection: u64,
+        now: u64,
+    );
     fn ml_feedback_queue_horizon(tracker: *mut c_void) -> u64;
     fn ml_feedback_visible(tracker: *mut c_void, id: u64) -> u64;
     fn ml_feedback_swap_refresh(tracker: *mut c_void, id: u64, period: u64) -> u32;
@@ -110,8 +125,20 @@ unsafe extern "C" {
     fn ml_feedback_enable_playout(tracker: *mut c_void, images: i32) -> i32;
     fn ml_feedback_ready(tracker: *mut c_void, id: u64, gpu: u64, post_decode: u64);
     fn ml_feedback_ready_lead(tracker: *const c_void) -> u64;
-    fn ml_feedback_late_receipt(tracker: *mut c_void, sequence: u32, rtp: u32, receive: u64, assembled: u64, service: u64);
-    fn ml_feedback_request_projection(tracker: *mut c_void, period: u64, release: u64, sequence: u32);
+    fn ml_feedback_late_receipt(
+        tracker: *mut c_void,
+        sequence: u32,
+        rtp: u32,
+        receive: u64,
+        assembled: u64,
+        service: u64,
+    );
+    fn ml_feedback_request_projection(
+        tracker: *mut c_void,
+        period: u64,
+        release: u64,
+        sequence: u32,
+    );
     fn ml_feedback_preview(tracker: *mut c_void, motion: u64) -> u64;
     fn m7_display_prepare_projection(display: *mut c_void, phase: f32) -> i32;
     fn m7_display_prepare_stall(display: *mut c_void, step: u32, phase: f32) -> i32;
@@ -119,17 +146,42 @@ unsafe extern "C" {
     fn m7_display_motion_time(display: *const c_void, finish: *mut u64) -> u64;
     fn m7_display_timed_fifo(display: *const c_void) -> i32;
     fn m7_display_tag_original(display: *mut c_void, id: u64, decode_call: u64);
-    fn m7_display_retired_ready(display: *const c_void, id: *mut u64, real: *mut u64, projection: *mut u64) -> u64;
-    fn m7_display_start_worker(display: *mut c_void, clock: unsafe extern "C" fn() -> u64, playout: i32) -> i32;
-    fn ml_feedback_pair_target(tracker: *const c_void, meta: *const FrameMeta, now: u64, earliest: *mut u64) -> u64;
+    fn m7_display_retired_ready(
+        display: *const c_void,
+        id: *mut u64,
+        real: *mut u64,
+        projection: *mut u64,
+    ) -> u64;
+    fn m7_display_start_worker(
+        display: *mut c_void,
+        clock: unsafe extern "C" fn() -> u64,
+        playout: i32,
+    ) -> i32;
+    fn ml_feedback_pair_target(
+        tracker: *const c_void,
+        meta: *const FrameMeta,
+        now: u64,
+        earliest: *mut u64,
+    ) -> u64;
     fn ml_feedback_fifo_interval(tracker: *const c_void) -> u64;
-    fn ml_feedback_arm(tracker: *mut c_void, timing: *mut c_void, id: u64, plan: u64,
-                       minimum: u64, advance_ticks: u32, header: extern "C" fn(u32, u32, u64) -> u64);
+    fn ml_feedback_arm(
+        tracker: *mut c_void,
+        timing: *mut c_void,
+        id: u64,
+        plan: u64,
+        minimum: u64,
+        advance_ticks: u32,
+        header: extern "C" fn(u32, u32, u64) -> u64,
+    );
     fn m7_display_decode_ready(display: *const c_void, by: u64) -> u64;
     fn m7_display_interpolation_time(display: *const c_void) -> u64;
     fn ml_feedback_worker_gate(tracker: *mut c_void) -> u64;
-    fn m7_display_enqueue(display: *mut c_void, target: u64,
-        gate: Option<unsafe extern "C" fn(*mut c_void) -> u64>, tracker: *mut c_void) -> i32;
+    fn m7_display_enqueue(
+        display: *mut c_void,
+        target: u64,
+        gate: Option<unsafe extern "C" fn(*mut c_void) -> u64>,
+        tracker: *mut c_void,
+    ) -> i32;
     fn m7_display_finish(display: *mut c_void, stamp: *mut u64, target: *mut u64) -> i32;
     fn ml_feedback_enable_swaps(tracker: *mut c_void);
     fn ml_feedback_trace_next(tracker: *mut c_void, serial: u64);
@@ -178,7 +230,10 @@ impl Filters {
         } else if post.iter().all(|layer| layer.vulkan(&mut filters, profile)) {
             post.clear();
         } else {
-            filters = Self { input: Input::Filter, ..Default::default() };
+            filters = Self {
+                input: Input::Filter,
+                ..Default::default()
+            };
         }
         filters
     }
@@ -206,7 +261,9 @@ fn plane_layout(profile: Profile) -> i32 {
 }
 
 impl Display {
-    pub fn direct(&self) -> bool { self.input == Input::Direct }
+    pub fn direct(&self) -> bool {
+        self.input == Input::Direct
+    }
 
     pub fn open(
         mode: Mode,
@@ -235,8 +292,16 @@ impl Display {
         if !matches!(video.current_video_driver(), "wayland" | "x11") {
             return Err("Vulkan playback requires a native desktop window".into());
         }
-        let title = if profile.0 >= 0x10000 { "PyroWave" } else { "Vulkan" };
-        let mut builder = video.window(&format!("{} · {title}", crate::application().name), mode.width, mode.height);
+        let title = if profile.0 >= 0x10000 {
+            "PyroWave"
+        } else {
+            "Vulkan"
+        };
+        let mut builder = video.window(
+            &format!("{} · {title}", crate::application().name),
+            mode.width,
+            mode.height,
+        );
         builder
             .vulkan()
             .allow_highdpi()
@@ -266,7 +331,12 @@ impl Display {
             )
         })
         .ok_or_else(|| format!("Vulkan presentation failed: {}", sdl2::get_error()))?;
-        Ok(Rc::new(Self { input: filters.input, ptr, window, sdl }))
+        Ok(Rc::new(Self {
+            input: filters.input,
+            ptr,
+            window,
+            sdl,
+        }))
     }
 
     pub fn playback<T>(
@@ -284,8 +354,11 @@ impl Display {
         let mut events = self.sdl.event_pump()?;
         let drawing = if draws.is_empty() {
             None
-        } else if let Some(device) = NonNull::new(unsafe { m7_display_draw_device(self.ptr.as_ptr()) }) {
-            let mut plugins = Drawing::open_backend(draws, sources, mode, profile, device, M7_DRAW_VULKAN)?;
+        } else if let Some(device) =
+            NonNull::new(unsafe { m7_display_draw_device(self.ptr.as_ptr()) })
+        {
+            let mut plugins =
+                Drawing::open_backend(draws, sources, mode, profile, device, M7_DRAW_VULKAN)?;
             // A redraw or viewport callback can fail while an older frame is
             // still on the GPU. Retire the borrowed objects before close.
             let display = self.clone();
@@ -294,16 +367,27 @@ impl Display {
             }));
             (!plugins.is_empty()).then_some(plugins)
         } else {
-            crate::incident::warn("video.draw.load", "Vulkan drawing unavailable",
-                sdl2::get_error(), "Continuing with the plain picture");
+            crate::incident::warn(
+                "video.draw.load",
+                "Vulkan drawing unavailable",
+                sdl2::get_error(),
+                "Continuing with the plain picture",
+            );
             None
         };
         let (feedback, scheduled, adaptive) = pacing.tracker(&self.window, mode)?;
         // A provider may reorder, generate or repaint frames. The speculative
         // worker requires exactly one original per packet and no CPU callbacks.
-        let replacements = self.direct() && adaptive && scheduled
-            && repair.as_ref().is_some_and(smoothing::Smoothing::deadline_swap);
-        let core = self.direct() && adaptive && scheduled && (replacements || repair.is_none())
+        let replacements = self.direct()
+            && adaptive
+            && scheduled
+            && repair
+                .as_ref()
+                .is_some_and(smoothing::Smoothing::deadline_swap);
+        let core = self.direct()
+            && adaptive
+            && scheduled
+            && (replacements || repair.is_none())
             && std::env::var("SOOKI_CORE_SLOTS").as_deref() == Ok("1");
         let swap = replacements
             .then(|| DeadlineSwap::new(VrrSettings::interval_tolerance_us(pacing.vrr), mode.fps));
@@ -325,10 +409,14 @@ impl Display {
                 playout = clock != 0;
                 predictive = clock == 2;
             }
-            if unsafe { m7_display_start_worker(self.ptr.as_ptr(), ml_frame_clock, playout.into()) } != 0 {
+            if unsafe { m7_display_start_worker(self.ptr.as_ptr(), ml_frame_clock, playout.into()) }
+                != 0
+            {
                 return Err(sdl2::get_error().into());
             }
-            eprintln!("[pacing] Core VRR slots, presentation worker, replacements={replacements}, timed_fifo={playout}");
+            eprintln!(
+                "[pacing] Core VRR slots, presentation worker, replacements={replacements}, timed_fifo={playout}"
+            );
         }
         let mut decoder = decoder.unwrap_or_else(|| Decoder {
             handle: DecoderHandle::Vulkan(self.clone(), None),
@@ -388,12 +476,21 @@ impl Display {
             // for this synchronous decode on the presenter's own Vulkan device.
             let n = unsafe {
                 m7_display_readback(
-                    self.ptr.as_ptr(), unit.data.as_ptr(), unit.data.len(),
-                    unit.pyro_packets.as_ptr(), unit.pyro_packets.len(), unit.critical_packets,
-                    planes.as_mut_ptr(), planes.len(),
+                    self.ptr.as_ptr(),
+                    unit.data.as_ptr(),
+                    unit.data.len(),
+                    unit.pyro_packets.as_ptr(),
+                    unit.pyro_packets.len(),
+                    unit.critical_packets,
+                    planes.as_mut_ptr(),
+                    planes.len(),
                 )
             };
-            if n == planes.len() as i32 { 1 } else if n < 0 { n } else {
+            if n == planes.len() as i32 {
+                1
+            } else if n < 0 {
+                n
+            } else {
                 return Err("incomplete planar PyroWave output".into());
             }
         } else {
@@ -432,9 +529,15 @@ const M7_DRAW_VULKAN: u32 = 3;
 
 // Only borrow a plugin table for the synchronous recording call. The WSI
 // worker never executes callbacks or touches plugin-owned memory.
-fn with_drawing(drawing: &mut Option<Drawing>, display: *mut c_void, id: u64,
-                record: impl FnOnce() -> i32) -> i32 {
-    let Some(drawing) = drawing.as_mut().filter(|d| !d.is_empty()) else { return record() };
+fn with_drawing(
+    drawing: &mut Option<Drawing>,
+    display: *mut c_void,
+    id: u64,
+    record: impl FnOnce() -> i32,
+) -> i32 {
+    let Some(drawing) = drawing.as_mut().filter(|d| !d.is_empty()) else {
+        return record();
+    };
     drawing.around(|inputs| {
         // SAFETY: Drawing owns all input tables until this closure returns.
         // Clear the borrow before processing results and dropping providers.
@@ -498,7 +601,10 @@ impl Prediction {
 
 #[cfg(test)]
 mod replay_clock {
-    use std::{sync::Mutex, time::{Duration, Instant}};
+    use std::{
+        sync::Mutex,
+        time::{Duration, Instant},
+    };
 
     // RTP, first packet, assembly, optional recorded capture-to-packet delay.
     pub(super) type Sample = (u32, u64, u64, u32);
@@ -524,7 +630,9 @@ mod replay_clock {
         let us = start.elapsed().as_micros() as u64;
         let n = times.partition_point(|s| s.1 <= us);
         let header = n.checked_sub(1).map_or((0, 0), |i| (i as u32, times[i].0));
-        let wait = times.get(n).map_or(Duration::MAX, |s| Duration::from_micros(s.1 - us));
+        let wait = times
+            .get(n)
+            .map_or(Duration::MAX, |s| Duration::from_micros(s.1 - us));
         Some((header, wait))
     }
 }
@@ -579,9 +687,12 @@ impl Presenter {
         }
         let tracker = self.feedback.as_ref()?.0.as_ptr();
         let refresh = unsafe { ml_feedback_gap_refresh(tracker) };
-        let (at, id) = self.swap.as_ref()?.gap_search(packet, now, refresh.into(), |span| unsafe {
-            ml_feedback_preview(tracker, span)
-        })?;
+        let (at, id) =
+            self.swap
+                .as_ref()?
+                .gap_search(packet, now, refresh.into(), |span| unsafe {
+                    ml_feedback_preview(tracker, span)
+                })?;
         Some((at, id, refresh))
     }
 
@@ -593,13 +704,15 @@ impl Presenter {
         let refresh = unsafe { ml_feedback_gap_refresh(tracker) };
         let swap = self.swap.as_ref()?;
         let preview = |span| unsafe { ml_feedback_preview(tracker, span) };
-        swap.gap_slot(packet, now, refresh.into(), preview).or_else(|| {
-            if idle {
-                swap.overdue_slot(packet, refresh.into(), preview).filter(|w| w.fits(now))
-            } else {
-                None
-            }
-        })
+        swap.gap_slot(packet, now, refresh.into(), preview)
+            .or_else(|| {
+                if idle {
+                    swap.overdue_slot(packet, refresh.into(), preview)
+                        .filter(|w| w.fits(now))
+                } else {
+                    None
+                }
+            })
     }
 
     fn window(&self, packet: (u32, u32), complete: bool) -> Option<SwapWindow> {
@@ -626,9 +739,13 @@ impl Presenter {
     // finish. SDL input stays on the viewer. Never dispatch a flip for an
     // in-flight original before committing its actual submission timestamp.
     fn drain(&mut self) {
-        if let Some(flight) = &mut self.flight && flight.finished.is_none() {
+        if let Some(flight) = &mut self.flight
+            && flight.finished.is_none()
+        {
             let mut stamp = 0;
-            let status = unsafe { m7_display_finish(self.display.ptr.as_ptr(), &mut stamp, &mut flight.target) };
+            let status = unsafe {
+                m7_display_finish(self.display.ptr.as_ptr(), &mut stamp, &mut flight.target)
+            };
             flight.finished = Some((stamp, status));
         }
     }
@@ -640,22 +757,36 @@ impl Presenter {
         if !self.core || !self.playout || self.flight.is_some() {
             return PairRepair::default();
         }
-        swap.pair_repair(frame, now, || {
-            // The presenter still owns the tracker. Preview on a copy of
-            // the FIFO clock so only the worker gate advances its cursor.
-            let mut floor = 0;
-            let target = unsafe { ml_feedback_pair_target(feedback.0.as_ptr(), frame, now, &mut floor) };
-            (target, floor)
-        }, |deadline| next_header((frame.tags[0], frame.tags[1]), deadline), |after, by| {
-            let delay = after.saturating_sub(unsafe { ml_frame_clock() });
-            if delay > 0 {
-                thread::sleep(Duration::from_micros(delay));
-            }
-            unsafe { m7_display_decode_ready(self.display.ptr.as_ptr(), by) }
-        }).unwrap_or_default()
+        swap.pair_repair(
+            frame,
+            now,
+            || {
+                // The presenter still owns the tracker. Preview on a copy of
+                // the FIFO clock so only the worker gate advances its cursor.
+                let mut floor = 0;
+                let target =
+                    unsafe { ml_feedback_pair_target(feedback.0.as_ptr(), frame, now, &mut floor) };
+                (target, floor)
+            },
+            |deadline| next_header((frame.tags[0], frame.tags[1]), deadline),
+            |after, by| {
+                let delay = after.saturating_sub(unsafe { ml_frame_clock() });
+                if delay > 0 {
+                    thread::sleep(Duration::from_micros(delay));
+                }
+                unsafe { m7_display_decode_ready(self.display.ptr.as_ptr(), by) }
+            },
+        )
+        .unwrap_or_default()
     }
 
-    fn enqueue_original(&mut self, frame: &Frame, id: u64, start: u64, pair: PairRepair) -> Result<()> {
+    fn enqueue_original(
+        &mut self,
+        frame: &Frame,
+        id: u64,
+        start: u64,
+        pair: PairRepair,
+    ) -> Result<()> {
         let minimum = self.swap.as_mut().map_or(0, |swap| {
             swap.recovery_target(frame.1.tags[0], frame.1.receive_us)
         });
@@ -664,7 +795,9 @@ impl Presenter {
         if self.playout {
             // Bind the sample before the worker borrows the renderer. GPU
             // timestamps retire when the decoder reuses this exact slot.
-            unsafe { m7_display_tag_original(self.display.ptr.as_ptr(), id, frame.1.decode_submit_us) };
+            unsafe {
+                m7_display_tag_original(self.display.ptr.as_ptr(), id, frame.1.decode_submit_us)
+            };
         }
         let plan = unsafe {
             wayland_pacing::ml_feedback_plan(ptr, &frame.1, frame.4, start, 0, 0, 0, 0, 0)
@@ -679,11 +812,34 @@ impl Presenter {
         }
         // The HUD handle, tracker and display live until drain(). Polling,
         // resets and subsequent queue operations cannot race this borrow.
-        unsafe { ml_feedback_arm(ptr, self.hud.timing_ptr(), id, plan, minimum, pair.advance_ticks, playout_header) };
-        if unsafe { m7_display_enqueue(self.display.ptr.as_ptr(), 0, Some(ml_feedback_worker_gate), ptr) } != 0 {
+        unsafe {
+            ml_feedback_arm(
+                ptr,
+                self.hud.timing_ptr(),
+                id,
+                plan,
+                minimum,
+                pair.advance_ticks,
+                playout_header,
+            )
+        };
+        if unsafe {
+            m7_display_enqueue(
+                self.display.ptr.as_ptr(),
+                0,
+                Some(ml_feedback_worker_gate),
+                ptr,
+            )
+        } != 0
+        {
             return Err(sdl2::get_error().into());
         }
-        self.flight = Some(Flight { pair, minimum, target: 0, finished: None });
+        self.flight = Some(Flight {
+            pair,
+            minimum,
+            target: 0,
+            finished: None,
+        });
         Ok(())
     }
 
@@ -701,12 +857,29 @@ impl Presenter {
         let prepared = swap.has_fallback();
         let staged = u8::from(swap.motion_prepared);
         let (motion, finish) = (swap.motion_us, swap.finish_us);
-        let phase = if self.core { window.projection_phase() } else { 1.0 + window.step as f32 };
+        let phase = if self.core {
+            window.projection_phase()
+        } else {
+            1.0 + window.step as f32
+        };
         let phase_ppm = (phase * 1_000_000.0).round() as u32;
         let log = |outcome: &str, drawn: u64, visible: u64, target: u64, release: u64| {
             if serial != 0 {
-                trace_line!("[fsr-v1] id={serial} kind=swap anchor={anchor} seq={} step={} span={} pair_us={} gap_us={} pending_gap={} fifo={} staged={staged} motion_est={motion} finish_est={finish} phase_ppm={phase_ppm} trigger={trigger} decision={decision} cutoff={} render_est={render} projection_est={projection} period={} handoff={} gpu_deadline={} display_lead={} drawn={drawn} visible={visible} target={target} swap_release={release} decision_result={outcome}",
-                          window.sequence, window.step, window.span(), window.pair_period, window.gap_us, u8::from(window.pending_gap), u8::from(self.playout), window.cutoff, window.period, window.handoff, window.gpu_deadline(), window.display_lead);
+                trace_line!(
+                    "[fsr-v1] id={serial} kind=swap anchor={anchor} seq={} step={} span={} pair_us={} gap_us={} pending_gap={} fifo={} staged={staged} motion_est={motion} finish_est={finish} phase_ppm={phase_ppm} trigger={trigger} decision={decision} cutoff={} render_est={render} projection_est={projection} period={} handoff={} gpu_deadline={} display_lead={} drawn={drawn} visible={visible} target={target} swap_release={release} decision_result={outcome}",
+                    window.sequence,
+                    window.step,
+                    window.span(),
+                    window.pair_period,
+                    window.gap_us,
+                    u8::from(window.pending_gap),
+                    u8::from(self.playout),
+                    window.cutoff,
+                    window.period,
+                    window.handoff,
+                    window.gpu_deadline(),
+                    window.display_lead
+                );
             }
         };
         swap.disarm();
@@ -714,7 +887,8 @@ impl Presenter {
             log("expired", 0, 0, 0, 0);
             return Ok(());
         }
-        let refresh = unsafe { ml_feedback_swap_refresh(tracker.0.as_ptr(), window.id, window.period) };
+        let refresh =
+            unsafe { ml_feedback_swap_refresh(tracker.0.as_ptr(), window.id, window.period) };
         if refresh == 0 {
             log("gate", 0, 0, 0, 0);
             return Ok(());
@@ -730,15 +904,22 @@ impl Presenter {
             1 => (),
             _ => return Err(format!("Vulkan FSR draw failed: {}", sdl2::get_error()).into()),
         }
-        let drawn = if self.trace { unsafe { ml_frame_clock() } } else { 0 };
+        let drawn = if self.trace {
+            unsafe { ml_frame_clock() }
+        } else {
+            0
+        };
         // A projection uses the same one-presentation gate as an original.
         self.hud.poll(tracker, true);
         let visible = unsafe { ml_feedback_visible(tracker.0.as_ptr(), window.id) };
-        let target = if visible != 0 { visible + window.period } else { 0 };
-        let timed = unsafe { m7_display_timed(display) } != 0;
-        let release = unsafe {
-            ml_feedback_swap_release(tracker.0.as_ptr(), window.handoff, target)
+        let target = if visible != 0 {
+            visible + window.period
+        } else {
+            0
         };
+        let timed = unsafe { m7_display_timed(display) } != 0;
+        let release =
+            unsafe { ml_feedback_swap_release(tracker.0.as_ptr(), window.handoff, target) };
         let wait = window.present_wait(
             release,
             unsafe { ml_frame_clock() },
@@ -755,7 +936,14 @@ impl Presenter {
             }
         }
         if self.playout {
-            unsafe { ml_feedback_request_projection(tracker.0.as_ptr(), window.period, release, window.sequence) };
+            unsafe {
+                ml_feedback_request_projection(
+                    tracker.0.as_ptr(),
+                    window.period,
+                    release,
+                    window.sequence,
+                )
+            };
         } else {
             unsafe { ml_feedback_request_swap(tracker.0.as_ptr(), target) };
         }
@@ -771,7 +959,13 @@ impl Presenter {
             let lead = release.saturating_sub(unsafe { ml_frame_clock() });
             unsafe { m7_display_present(display, lead) }
         };
-        log(if result == 0 { "queued" } else { "failed" }, drawn, visible, target, release);
+        log(
+            if result == 0 { "queued" } else { "failed" },
+            drawn,
+            visible,
+            target,
+            release,
+        );
         match result {
             0 => {
                 if self.trace && prepared {
@@ -789,10 +983,18 @@ impl Presenter {
         if !frame.0.is_empty() {
             let display = self.display.ptr.as_ptr();
             if self.display.input == Input::Decoder && !frame.1.generated() {
-                let metadata = self.mastering.iter().rev()
+                let metadata = self
+                    .mastering
+                    .iter()
+                    .rev()
                     .find(|(seq, rtp, _)| (*seq, *rtp) == (frame.1.tags[0], frame.1.tags[1]))
                     .and_then(|(_, _, m)| m.as_ref());
-                unsafe { m7_display_hdr(display, metadata.map_or(std::ptr::null(), std::ptr::from_ref)) };
+                unsafe {
+                    m7_display_hdr(
+                        display,
+                        metadata.map_or(std::ptr::null(), std::ptr::from_ref),
+                    )
+                };
             }
             // SAFETY: the SDK copies planes before returning, after retiring
             // this slot's fence. No plugin-owned storage enters the GPU queue.
@@ -812,7 +1014,9 @@ impl Presenter {
         if !frame.1.generated() {
             self.last_colour = (frame.1.tags[3] | (frame.1.tags[2] & 2)) as i32;
         }
-        let redraw = self.drawing.as_ref().is_some_and(|d| !d.is_empty()) && frame.0.is_empty() && frame.1.generated();
+        let redraw = self.drawing.as_ref().is_some_and(|d| !d.is_empty())
+            && frame.0.is_empty()
+            && frame.1.generated();
         if with_drawing(&mut self.drawing, display, id, || unsafe {
             if redraw {
                 return m7_display_redraw(display);
@@ -834,7 +1038,11 @@ impl Presenter {
         {
             return Err(format!("Vulkan draw failed: {}", sdl2::get_error()).into());
         }
-        let drawn = if self.trace || self.hud.observing() { unsafe { ml_frame_clock() } } else { 0 };
+        let drawn = if self.trace || self.hud.observing() {
+            unsafe { ml_frame_clock() }
+        } else {
+            0
+        };
         Ok(drawn)
     }
 
@@ -861,10 +1069,16 @@ impl Drop for Presenter {
 }
 
 impl Renderer for Presenter {
-    fn viewport(&self) -> Option<Viewport> { self.drawing.as_ref()?.viewport }
-    fn panels(&self) -> &[Panel] { self.drawing.as_ref().map_or(&[], |d| &d.panels) }
+    fn viewport(&self) -> Option<Viewport> {
+        self.drawing.as_ref()?.viewport
+    }
+    fn panels(&self) -> &[Panel] {
+        self.drawing.as_ref().map_or(&[], |d| &d.panels)
+    }
     fn raise(&mut self, panel: String) {
-        if let Some(d) = &mut self.drawing { d.raise = Some(panel); }
+        if let Some(d) = &mut self.drawing {
+            d.raise = Some(panel);
+        }
     }
     fn can_redraw(&self) -> bool {
         self.drawing.as_ref().is_some_and(Drawing::can_redraw)
@@ -882,7 +1096,11 @@ impl Renderer for Presenter {
         }
         self.trace = true;
         unsafe { m7_display_trace(self.display.ptr.as_ptr(), ml_frame_clock, 0) };
-        trace_line!("[fsr-v1] session=begin fps={} tolerance={} units=us", self.fps, self.tolerance);
+        trace_line!(
+            "[fsr-v1] session=begin fps={} tolerance={} units=us",
+            self.fps,
+            self.tolerance
+        );
     }
     fn observation(&self) -> Option<crate::diagnostics::Sample> {
         self.trace_sample
@@ -911,8 +1129,13 @@ impl Renderer for Presenter {
         self.adaptive
     }
     fn queue_horizon_us(&self) -> u64 {
-        if self.flight.is_some() { return 0; }
-        if self.adaptive && self.scheduled && let Some(f) = &self.feedback {
+        if self.flight.is_some() {
+            return 0;
+        }
+        if self.adaptive
+            && self.scheduled
+            && let Some(f) = &self.feedback
+        {
             // SAFETY: same presenter thread and live Wayland tracker as submission.
             unsafe { ml_feedback_queue_horizon(f.0.as_ptr()) }
         } else {
@@ -940,29 +1163,47 @@ impl Renderer for Presenter {
         let elapsed = unsafe { m7_display_original_time(self.display.ptr.as_ptr()) };
         let mut pacing_draw = draw;
         let (mut id, mut real_service, mut projection_service) = (0, 0, 0);
-        if self.playout && let Some(f) = &self.feedback {
+        if self.playout
+            && let Some(f) = &self.feedback
+        {
             // Timestamps 0..3 and 0..1 belong to this same retired image.
             // Their difference includes the gap before drawing, not decode.
             let ready = unsafe {
-                m7_display_retired_ready(self.display.ptr.as_ptr(), &mut id, &mut real_service, &mut projection_service)
+                m7_display_retired_ready(
+                    self.display.ptr.as_ptr(),
+                    &mut id,
+                    &mut real_service,
+                    &mut projection_service,
+                )
             };
-            let post_decode = if decode == 0 { 0 } else { elapsed.saturating_sub(decode) };
+            let post_decode = if decode == 0 {
+                0
+            } else {
+                elapsed.saturating_sub(decode)
+            };
             unsafe { ml_feedback_ready(f.0.as_ptr(), id, ready, post_decode) };
         }
         if let Some(swap) = &mut self.swap {
             projection = unsafe { m7_display_projection_time(self.display.ptr.as_ptr()) };
-            if self.playout && let Some(f) = &self.feedback {
+            if self.playout
+                && let Some(f) = &self.feedback
+            {
                 let tracker = f.0.as_ptr();
                 swap.display_lead = unsafe { ml_feedback_ready_lead(tracker) };
                 let mut finish = 0;
-                let motion = unsafe { m7_display_motion_time(self.display.ptr.as_ptr(), &mut finish) };
+                let motion =
+                    unsafe { m7_display_motion_time(self.display.ptr.as_ptr(), &mut finish) };
                 if motion != 0 && unsafe { ml_feedback_buffered(tracker) } != 0 {
                     swap.observe_motion(motion, finish);
                 }
             }
             let interpolation = unsafe { m7_display_interpolation_time(self.display.ptr.as_ptr()) };
             swap.observe_interpolation(interpolation);
-            let ordinary = if interpolation == 0 { real_service.max(elapsed) } else { 0 };
+            let ordinary = if interpolation == 0 {
+                real_service.max(elapsed)
+            } else {
+                0
+            };
             swap.observe_elapsed(ordinary, projection_service.max(projection));
             // Core VRR sums these fields. Keep the actual per-stage timings
             // for stats, but give both schedulers the same elapsed cost.
@@ -980,7 +1221,10 @@ impl Renderer for Presenter {
                 draw,
             )
         };
-        if self.adaptive && self.scheduled && let Some(f) = &self.feedback {
+        if self.adaptive
+            && self.scheduled
+            && let Some(f) = &self.feedback
+        {
             // Query results are from a retired slot, not a wait on this submission.
             unsafe { ml_feedback_gpu_service(f.0.as_ptr(), decode, pacing_draw, projection, now) };
         }
@@ -1001,21 +1245,40 @@ impl Renderer for Presenter {
         }
         now
     }
-    fn configure_stats(&mut self, layout: tsuki_sdk::timing_feed::StatsLayout, feed: bool) -> Result<()> {
+    fn configure_stats(
+        &mut self,
+        layout: tsuki_sdk::timing_feed::StatsLayout,
+        feed: bool,
+    ) -> Result<()> {
         self.hud.configure(layout, feed)?;
         unsafe { m7_display_hud_scale(self.display.ptr.as_ptr(), self.hud.scale_percent().into()) };
         if feed {
-            sdl_hud::Hud::open_tracker(&self.display.window, &mut self.feedback, &mut self.auto_feedback);
+            sdl_hud::Hud::open_tracker(
+                &self.display.window,
+                &mut self.feedback,
+                &mut self.auto_feedback,
+            );
         }
         Ok(())
     }
     fn timing_snapshot(&self) -> Option<tsuki_sdk::timing_feed::TimingSnapshot> {
-        if self.flight.is_some() { return None; }
-        self.hud.snapshot(&self.display.window, "pyrowave-vulkan", self.feedback.as_ref())
+        if self.flight.is_some() {
+            return None;
+        }
+        self.hud.snapshot(
+            &self.display.window,
+            "pyrowave-vulkan",
+            self.feedback.as_ref(),
+        )
     }
     fn native_stats(&mut self, enabled: bool) -> bool {
         self.drain();
-        self.hud.visibility(enabled, &self.display.window, &mut self.feedback, &mut self.auto_feedback);
+        self.hud.visibility(
+            enabled,
+            &self.display.window,
+            &mut self.feedback,
+            &mut self.auto_feedback,
+        );
         true
     }
     fn toggle_overlay(&mut self) {
@@ -1024,19 +1287,25 @@ impl Renderer for Presenter {
         self.graph.enabled = enabled;
     }
     fn packet_header(&self) -> Option<u64> {
-        (self.playout && (self.predictive || self.swap.is_some())).then(|| unsafe { ml_video_started() })
+        (self.playout && (self.predictive || self.swap.is_some()))
+            .then(|| unsafe { ml_video_started() })
     }
     fn idle_timeout(&self, limit: Duration) -> Duration {
         if let Some(swap) = &self.swap {
             let now = unsafe { ml_frame_clock() };
             let packet = video_started();
-            let limit = self.gap_window(packet, now, true)
+            let limit = self
+                .gap_window(packet, now, true)
                 .map_or(limit, |window| window.timeout(now, limit));
             if let Some((at, _, _)) = self.pending_gap_search(packet, now) {
                 return limit.min(Duration::from_micros(at.saturating_sub(now)));
             }
-            let Some(window) = self.window(packet, false) else { return limit };
-            if self.core && let Some(plan) = swap.preparation(window, now) {
+            let Some(window) = self.window(packet, false) else {
+                return limit;
+            };
+            if self.core
+                && let Some(plan) = swap.preparation(window, now)
+            {
                 return limit.min(Duration::from_micros(plan.at().saturating_sub(now)));
             }
             return window.timeout(now, limit);
@@ -1054,35 +1323,52 @@ impl Renderer for Presenter {
             let packet = video_started();
             let now = unsafe { ml_frame_clock() };
             if let Some(window) = self.gap_window(packet, now, true)
-                && window.due(now) && video_started() == packet
+                && window.due(now)
+                && video_started() == packet
             {
                 if swap.stage_gap(window) {
                     let tracker = self.feedback.as_ref().unwrap().0.as_ptr();
                     let status = unsafe {
                         if !window.fits(ml_frame_clock())
-                            || ml_feedback_swap_refresh(tracker, window.id, window.period) == 0 {
+                            || ml_feedback_swap_refresh(tracker, window.id, window.period) == 0
+                        {
                             0
                         } else {
                             let display = self.display.ptr.as_ptr();
-                            with_drawing(&mut self.drawing, display, u64::MAX, ||
-                                m7_display_prepare_stall(display, window.step, window.projection_phase()))
+                            with_drawing(&mut self.drawing, display, u64::MAX, || {
+                                m7_display_prepare_stall(
+                                    display,
+                                    window.step,
+                                    window.projection_phase(),
+                                )
+                            })
                         }
                     };
                     if status < 0 {
                         return Err(sdl2::get_error().into());
                     }
                     if self.trace && status == 1 {
-                        trace_line!("[fsr-v1] id={} stall_prepare_{}={now}", self.anchor, window.step);
+                        trace_line!(
+                            "[fsr-v1] id={} stall_prepare_{}={now}",
+                            self.anchor,
+                            window.step
+                        );
                     }
                     self.swap.as_mut().unwrap().staged_gap(window, status == 1);
                     return Ok(());
                 }
-                let trigger = if window.pending_gap { "gap_silence" }
-                    else if window.gap_us != 0 { "gap_header" } else { "stall_recovery" };
+                let trigger = if window.pending_gap {
+                    "gap_silence"
+                } else if window.gap_us != 0 {
+                    "gap_header"
+                } else {
+                    "stall_recovery"
+                };
                 return self.try_swap(window, trigger);
             }
             if let Some((at, id, refresh)) = self.pending_gap_search(packet, now)
-                && now >= at && video_started() == packet
+                && now >= at
+                && video_started() == packet
             {
                 let tracker = self.feedback.as_ref().unwrap().0.as_ptr();
                 let status = unsafe {
@@ -1096,7 +1382,10 @@ impl Renderer for Presenter {
                     return Err(sdl2::get_error().into());
                 }
                 if self.trace && status == 1 {
-                    trace_line!("[fsr-v1] id={} motion_start={now} gap_search=1", self.anchor);
+                    trace_line!(
+                        "[fsr-v1] id={} motion_start={now} gap_search=1",
+                        self.anchor
+                    );
                 }
                 self.swap.as_mut().unwrap().searched_gap(now, status == 1);
                 return Ok(());
@@ -1104,7 +1393,8 @@ impl Renderer for Presenter {
             if let Some(window) = self.window(packet, false) {
                 if window.due(now) {
                     self.try_swap(window, "idle")?;
-                } else if self.core && let Some(plan) = swap.preparation(window, now)
+                } else if self.core
+                    && let Some(plan) = swap.preparation(window, now)
                     && now >= plan.at()
                 {
                     let tracker = self.feedback.as_ref().unwrap().0.as_ptr();
@@ -1114,8 +1404,14 @@ impl Renderer for Presenter {
                             0
                         } else {
                             match plan {
-                                Preparation::Picture(_) => with_drawing(&mut self.drawing, display, u64::MAX, ||
-                                    m7_display_prepare_projection(display, window.projection_phase())),
+                                Preparation::Picture(_) => {
+                                    with_drawing(&mut self.drawing, display, u64::MAX, || {
+                                        m7_display_prepare_projection(
+                                            display,
+                                            window.projection_phase(),
+                                        )
+                                    })
+                                }
                                 Preparation::Motion(_) => m7_display_prepare_motion(display),
                             }
                         }
@@ -1127,13 +1423,22 @@ impl Renderer for Presenter {
                     match plan {
                         Preparation::Picture(_) => {
                             if self.trace && status == 1 {
-                                trace_line!("[core-slot] prepared_after={} start={} cutoff={}", self.anchor, now, window.cutoff);
+                                trace_line!(
+                                    "[core-slot] prepared_after={} start={} cutoff={}",
+                                    self.anchor,
+                                    now,
+                                    window.cutoff
+                                );
                             }
                             swap.prepared(window, status == 1);
                         }
                         Preparation::Motion(_) => {
                             if self.trace && status == 1 {
-                                trace_line!("[fsr-v1] id={} motion_start={now} motion_cutoff={}", self.anchor, window.cutoff);
+                                trace_line!(
+                                    "[fsr-v1] id={} motion_start={now} motion_cutoff={}",
+                                    self.anchor,
+                                    window.cutoff
+                                );
                             }
                             swap.prepared_motion(status == 1);
                         }
@@ -1178,10 +1483,15 @@ impl Renderer for Presenter {
     }
     fn before_decode(&mut self, unit: &AccessUnit) -> Result<bool> {
         if self.display.input == Input::Decoder {
-            if self.mastering.len() == 16 { self.mastering.pop_front(); }
-            self.mastering.push_back((unit.sequence, unit.rtp, unit.mastering));
+            if self.mastering.len() == 16 {
+                self.mastering.pop_front();
+            }
+            self.mastering
+                .push_back((unit.sequence, unit.rtp, unit.mastering));
         }
-        let Some(swap) = &mut self.swap else { return Ok(false) };
+        let Some(swap) = &mut self.swap else {
+            return Ok(false);
+        };
         // PyroWave pictures are independently decodable. Use the incoming
         // picture if it still has time to reach the same slot.
         if !swap.same_format(unit.hdr) {
@@ -1191,25 +1501,42 @@ impl Renderer for Presenter {
         let packet = (unit.sequence, unit.rtp);
         // Assembly can win the race with the first-fragment wakeup.
         let now = unsafe { ml_frame_clock() };
-        if self.playout && let Some(window) = self.gap_window(packet, now, false)
-            && !window.pending_gap && window.due(now)
+        if self.playout
+            && let Some(window) = self.gap_window(packet, now, false)
+            && !window.pending_gap
+            && window.due(now)
             && !unit.pyro_packets.iter().any(|p| p.flags & 1 != 0)
         {
             self.try_swap(window, "gap_packet")?;
         }
         let candidate = self.window(packet, true);
-        let checked = if candidate.is_some() || self.trace { unsafe { ml_frame_clock() } } else { 0 };
+        let checked = if candidate.is_some() || self.trace {
+            unsafe { ml_frame_clock() }
+        } else {
+            0
+        };
         if let Some(window) = candidate
             && window.due_for_packet(checked, unit.reassembled_us)
         {
             self.try_swap(window, "packet")?;
         }
-        let discard = self.swap.as_ref().unwrap().superseded(unit.sequence, unit.rtp);
+        let discard = self
+            .swap
+            .as_ref()
+            .unwrap()
+            .superseded(unit.sequence, unit.rtp);
         if self.trace {
             let action = if discard { "superseded" } else { "decode" };
-            trace_line!("[fsr-v1] packet={} rtp={} receive={} assembled={} checked={checked} cutoff={} handoff={} action={action} preceding_id={}",
-                      unit.sequence, unit.rtp, unit.receive_us, unit.reassembled_us,
-                      candidate.map_or(0, |w| w.cutoff), candidate.map_or(0, |w| w.handoff), self.serial);
+            trace_line!(
+                "[fsr-v1] packet={} rtp={} receive={} assembled={} checked={checked} cutoff={} handoff={} action={action} preceding_id={}",
+                unit.sequence,
+                unit.rtp,
+                unit.receive_us,
+                unit.reassembled_us,
+                candidate.map_or(0, |w| w.cutoff),
+                candidate.map_or(0, |w| w.handoff),
+                self.serial
+            );
         }
         if discard {
             let swap = self.swap.as_mut().unwrap();
@@ -1218,11 +1545,20 @@ impl Renderer for Presenter {
                 swap.skipped_source(unit.sequence, unit.rtp, unit.hdr);
                 let tracker = self.feedback.as_ref().unwrap().0.as_ptr();
                 unsafe {
-                    ml_feedback_late_receipt(tracker, unit.sequence, unit.rtp, unit.receive_us, unit.reassembled_us, swap.render_us);
+                    ml_feedback_late_receipt(
+                        tracker,
+                        unit.sequence,
+                        unit.rtp,
+                        unit.receive_us,
+                        unit.reassembled_us,
+                        swap.render_us,
+                    );
                 }
             }
             unsafe { sdl_hud::ml_stats_render(ml_frame_clock(), 0, 0, 0, 0, -1) };
-        } else if !self.playout && let Some(swap) = &self.swap {
+        } else if !self.playout
+            && let Some(swap) = &self.swap
+        {
             let wait = swap.recovery_wait(unit.sequence, unit.rtp, unit.receive_us, unsafe {
                 ml_frame_clock()
             });
@@ -1264,7 +1600,9 @@ impl Renderer for Presenter {
         }
     }
     fn poll_feedback(&mut self) {
-        if self.flight.is_some() { return; }
+        if self.flight.is_some() {
+            return;
+        }
         if let Some(f) = &self.feedback {
             self.hud.poll(f, false);
         }
@@ -1276,27 +1614,35 @@ impl Renderer for Presenter {
         let generated = frame.1.generated();
         // Uploaded filter extras take a plane slot and break the pair used
         // for motion estimation. A draw-only redraw leaves both slots intact.
-        if generated && !frame.0.is_empty() && let Some(repair) = &mut self.repair {
+        if generated
+            && !frame.0.is_empty()
+            && let Some(repair) = &mut self.repair
+        {
             repair.reset();
         }
-        let can_predict = !generated && !whole_frame && self.adaptive && self.scheduled && !self.auto_feedback;
+        let can_predict =
+            !generated && !whole_frame && self.adaptive && self.scheduled && !self.auto_feedback;
         self.drain();
         let flight = self.flight.take();
         let pair = flight.as_ref().map_or(PairRepair::default(), |p| p.pair);
         let (repair, minimum) = if let Some(pending) = &flight {
             (None, pending.minimum)
         } else if let Some(swap) = &mut self.swap {
-            (None, swap.recovery_target(frame.1.tags[0], frame.1.receive_us))
+            (
+                None,
+                swap.recovery_target(frame.1.tags[0], frame.1.receive_us),
+            )
         } else {
             (self.repair.as_mut().filter(|_| !generated), 0)
         };
         let mut start = unsafe { ml_frame_clock() };
         let fraction = repair
             .and_then(|r| {
-                r.observe_only = can_predict && self.feedback.as_ref().is_some_and(|f| {
-                    // The policy owns a separate ordinary VRR timing history.
-                    unsafe { ml_feedback_repair_needed(f.0.as_ptr()) == 0 }
-                });
+                r.observe_only = can_predict
+                    && self.feedback.as_ref().is_some_and(|f| {
+                        // The policy owns a separate ordinary VRR timing history.
+                        unsafe { ml_feedback_repair_needed(f.0.as_ptr()) == 0 }
+                    });
                 r.prepare(frame, id, &self.display.window, self.adaptive, can_predict)
                     .then_some(r.fraction)
             })
@@ -1350,13 +1696,27 @@ impl Renderer for Presenter {
         if self.trace {
             let m = &frame.1;
             self.trace_sample = Some(crate::diagnostics::Sample {
-                target_us: target, submitted_us: submit, prepared_us: drawn,
-                adaptive_eligible: self.adaptive.into(), interpolated: (fraction != 0.).into(),
+                target_us: target,
+                submitted_us: submit,
+                prepared_us: drawn,
+                adaptive_eligible: self.adaptive.into(),
+                interpolated: (fraction != 0.).into(),
                 ..frame.trace_sample(id)
             });
-            trace_line!("[fsr-v1] id={} kind=original advance_ticks={} pair_next_rtp={} frame={id} seq={} rtp={} receive={} assembled={} decode_call={} decoded={} drawn={drawn} minimum={minimum} target={target} submit={submit} lost={} decision_result={}",
-                      self.serial, pair.advance_ticks, pair.next_rtp, m.tags[0], m.tags[1], m.receive_us, m.reassembled_us,
-                      m.decode_submit_us, frame.4, m.lost_packets, if result == 0 { "queued" } else { "failed" });
+            trace_line!(
+                "[fsr-v1] id={} kind=original advance_ticks={} pair_next_rtp={} frame={id} seq={} rtp={} receive={} assembled={} decode_call={} decoded={} drawn={drawn} minimum={minimum} target={target} submit={submit} lost={} decision_result={}",
+                self.serial,
+                pair.advance_ticks,
+                pair.next_rtp,
+                m.tags[0],
+                m.tags[1],
+                m.receive_us,
+                m.reassembled_us,
+                m.decode_submit_us,
+                frame.4,
+                m.lost_packets,
+                if result == 0 { "queued" } else { "failed" }
+            );
         }
         match result {
             0 => (),
@@ -1364,7 +1724,9 @@ impl Renderer for Presenter {
                 // Surface changed after acquire. Do not attribute the next
                 // successful commit to the abandoned picture.
                 self.suspend_feedback();
-                unsafe { sdl_hud::ml_stats_render(ml_frame_clock(), frame.4, start, submit, 0, -1) };
+                unsafe {
+                    sdl_hud::ml_stats_render(ml_frame_clock(), frame.4, start, submit, 0, -1)
+                };
                 return Ok(Submission::Skipped);
             }
             _ => return Err(format!("Vulkan present failed: {}", sdl2::get_error()).into()),
@@ -1389,20 +1751,35 @@ impl Renderer for Presenter {
         {
             unsafe { wayland_pacing::ml_feedback_commit(f.0.as_ptr(), id, submit, ready) };
         }
-        let repair = self.repair.as_ref().filter(|_| !generated && !whole_frame)
+        let repair = self
+            .repair
+            .as_ref()
+            .filter(|_| !generated && !whole_frame)
             .map_or(-1, |_| i32::from(fraction != 0.));
         unsafe { sdl_hud::ml_stats_render(ml_frame_clock(), frame.4, start, submit, 1, repair) };
         self.hud.record(id, submit, target, draw_start, drawn);
-        let capture = self.hud.sample(id, submit, (fraction == 0.).then_some(&frame.1), self.trace);
+        let capture = self
+            .hud
+            .sample(id, submit, (fraction == 0.).then_some(&frame.1), self.trace);
         if self.trace && capture.client_us != 0 {
-            trace_line!("[fsr-v1] id={} capture_client={} capture_uncertainty_us={}",
-                        self.serial, capture.client_us, capture.uncertainty_us);
+            trace_line!(
+                "[fsr-v1] id={} capture_client={} capture_uncertainty_us={}",
+                self.serial,
+                capture.client_us,
+                capture.uncertainty_us
+            );
         }
         #[cfg(test)]
         if self.trace && fraction == 0. && frame.1.modeled_lead_us != 0 {
             // Keep replay timestamps separate from live host clock measurements.
-            trace_line!("[fsr-v1] id={} replay_capture={}", self.serial,
-                        frame.1.receive_us.saturating_sub(u64::from(frame.1.modeled_lead_us)));
+            trace_line!(
+                "[fsr-v1] id={} replay_capture={}",
+                self.serial,
+                frame
+                    .1
+                    .receive_us
+                    .saturating_sub(u64::from(frame.1.modeled_lead_us))
+            );
         }
         if self.cooldown > 0 {
             self.cooldown -= 1;
@@ -1451,29 +1828,73 @@ mod tests {
                 .arg("-o").arg(root.join(format!("core.{id}.so"))).status()?.success());
         }
         let profile = Profile::parse("pyrowave").unwrap();
-        let mode = Mode { width: 256, height: 256, fps: 60 };
+        let mode = Mode {
+            width: 256,
+            height: 256,
+            fps: 60,
+        };
         let display = unsafe {
-            m7_display_open_input(std::ptr::null_mut(), profile.0, 256, 256,
-                                  0, 1, 0, 0, std::ptr::null(), 0, 0, Input::Decoder)
+            m7_display_open_input(
+                std::ptr::null_mut(),
+                profile.0,
+                256,
+                256,
+                0,
+                1,
+                0,
+                0,
+                std::ptr::null(),
+                0,
+                0,
+                Input::Decoder,
+            )
         };
         assert!(!display.is_null(), "{}", sdl2::get_error());
-        let device = NonNull::new(unsafe { m7_display_draw_device(display) })
-            .ok_or_else(sdl2::get_error)?;
+        let device =
+            NonNull::new(unsafe { m7_display_draw_device(display) }).ok_or_else(sdl2::get_error)?;
         let mut drawing = Some(Drawing::open_backend(
             Factories::load(Slot::VideoDraw, Slot::VideoDraw.arranged(root, &[])?)?,
             Factories::load(Slot::VideoSource, Slot::VideoSource.arranged(root, &[])?)?,
-            mode, profile, device, M7_DRAW_VULKAN,
+            mode,
+            profile,
+            device,
+            M7_DRAW_VULKAN,
         )?);
         let planes = vec![128; profile.size(mode)];
         for id in 1..=4 {
-            assert_eq!(unsafe { m7_display_upload(display, planes.as_ptr(), planes.len()) }, 1);
-            let frame = FrameMeta { tags: [id, id*1500, 1, 0], ..Default::default() };
-            assert_eq!(with_drawing(&mut drawing, display, id.into(), || unsafe {
-                m7_display_draw_frame(display, 0, 0., std::ptr::null(), 0, 0, 0, 0,
-                                      std::ptr::null(), -1, &frame)
-            }), 0, "{}", sdl2::get_error());
+            assert_eq!(
+                unsafe { m7_display_upload(display, planes.as_ptr(), planes.len()) },
+                1
+            );
+            let frame = FrameMeta {
+                tags: [id, id * 1500, 1, 0],
+                ..Default::default()
+            };
+            assert_eq!(
+                with_drawing(&mut drawing, display, id.into(), || unsafe {
+                    m7_display_draw_frame(
+                        display,
+                        0,
+                        0.,
+                        std::ptr::null(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        std::ptr::null(),
+                        -1,
+                        &frame,
+                    )
+                }),
+                0,
+                "{}",
+                sdl2::get_error()
+            );
             let d = drawing.as_ref().unwrap();
-            assert_eq!(d.viewport, Some(Viewport::default().crop([0.25, 0.25, 0.5, 0.5])));
+            assert_eq!(
+                d.viewport,
+                Some(Viewport::default().crop([0.25, 0.25, 0.5, 0.5]))
+            );
             assert_eq!(d.panels.len(), 1);
             assert_eq!(d.panels[0].area, [0.75, 0.75, 0.25, 0.25]);
         }
@@ -1504,7 +1925,9 @@ mod tests {
     fn planar_providers_preserve_layer_order_and_the_fast_path() {
         struct Builtin;
         impl PostProcess for Builtin {
-            fn apply(&mut self, _: &mut Frame) -> Result<()> { Ok(()) }
+            fn apply(&mut self, _: &mut Frame) -> Result<()> {
+                Ok(())
+            }
             fn vulkan(&self, filters: &mut Filters, _: Profile) -> bool {
                 filters.desaturate = 80;
                 true
@@ -1512,7 +1935,9 @@ mod tests {
         }
         struct Cpu;
         impl PostProcess for Cpu {
-            fn apply(&mut self, _: &mut Frame) -> Result<()> { Ok(()) }
+            fn apply(&mut self, _: &mut Frame) -> Result<()> {
+                Ok(())
+            }
         }
         let profile = Profile::parse("pyrowave10-444-hdr").unwrap();
         let mut layers: Vec<Box<dyn PostProcess>> = vec![Box::new(Builtin)];
@@ -1555,14 +1980,23 @@ mod tests {
     fn planar_upload_preserves_depth_and_chroma_for_all_codecs() {
         for (names, layout) in [
             (&["h264", "hevc", "av1", "pyrowave"][..], 0x10000),
-            (&["h264-444", "hevc-444", "av1-444", "pyrowave-444"][..], 0x20000),
+            (
+                &["h264-444", "hevc-444", "av1-444", "pyrowave-444"][..],
+                0x20000,
+            ),
             (&["hevc10", "av110-hdr", "pyrowave10"][..], 0x40000),
-            (&["hevc10-444-hdr", "av110-444", "pyrowave10-444"][..], 0x80000),
+            (
+                &["hevc10-444-hdr", "av110-444", "pyrowave10-444"][..],
+                0x80000,
+            ),
         ] {
             for name in names {
                 let profile = Profile::parse(name).unwrap();
                 assert_eq!(plane_layout(profile), layout, "{name}");
-                assert_eq!(profile.size(Mode::default()), Profile(layout, profile.1).size(Mode::default()));
+                assert_eq!(
+                    profile.size(Mode::default()),
+                    Profile(layout, profile.1).size(Mode::default())
+                );
             }
         }
     }
@@ -1612,10 +2046,18 @@ mod tests {
                 let rtp = fields.next().ok_or("missing RTP")?.parse()?;
                 let first = fields.next().ok_or("missing header")?.parse()?;
                 let assembled = fields.next().ok_or("missing assembly")?.parse()?;
-                let lead = fields.next().map(str::parse::<u32>).transpose()?.unwrap_or(0);
+                let lead = fields
+                    .next()
+                    .map(str::parse::<u32>)
+                    .transpose()?
+                    .unwrap_or(0);
                 assert!(lead < 5_000_000);
                 assert!(fields.next().is_none() && first <= assembled && assembled < 310_000_000);
-                assert!(timeline.last().is_none_or(|p| p.1 <= first && p.2 <= assembled));
+                assert!(
+                    timeline
+                        .last()
+                        .is_none_or(|p| p.1 <= first && p.2 <= assembled)
+                );
                 timeline.push((rtp, first, assembled, lead));
             }
             assert_eq!(timeline.len(), frames as usize);
@@ -1669,8 +2111,9 @@ mod tests {
             mastering.map(|m| m.peak)
         );
         if let Some(root) = &repair {
-            config.providers.pacing =
-                Some(crate::plugins::packaged::Slot::Pacing.arranged(std::path::Path::new(root), &[])?);
+            config.providers.pacing = Some(
+                crate::plugins::packaged::Slot::Pacing.arranged(std::path::Path::new(root), &[])?,
+            );
             if std::env::var_os("SOOKI_TEST_DISABLE_REPAIR").is_none() {
                 config.providers.repair =
                     Some(Factory::<crate::plugins::native::VideoRepair>::fixture(
@@ -1722,7 +2165,8 @@ mod tests {
                     let source_us = u64::from(rtp) * 100 / 9;
                     // Delay delivery without changing the intended motion clock.
                     let delay = if i % 20 == 16 { delay_us } else { 0 };
-                    let arrival = start + Duration::from_micros(recording.map_or(source_us + delay, |s| s.2));
+                    let arrival =
+                        start + Duration::from_micros(recording.map_or(source_us + delay, |s| s.2));
                     if arrival > Instant::now() {
                         if !queue.empty() {
                             break;
@@ -1732,7 +2176,10 @@ mod tests {
                             player.on_idle()?;
                             let until = arrival.saturating_duration_since(Instant::now());
                             let header = replay_clock::current().map_or(Duration::MAX, |s| s.1);
-                            thread::sleep(player.idle_timeout(until.min(header).min(Duration::from_millis(5))));
+                            thread::sleep(
+                                player
+                                    .idle_timeout(until.min(header).min(Duration::from_millis(5))),
+                            );
                         }
                     }
                     let assembled = unsafe { ml_frame_clock() }
@@ -1753,7 +2200,11 @@ mod tests {
                         modeled_lead_us: recording.map_or(0, |s| s.3),
                         full_range: false,
                         hdr: !sdr && (steady || i != 5),
-                        mastering: if !sdr && (steady || i != 5) { mastering } else { None },
+                        mastering: if !sdr && (steady || i != 5) {
+                            mastering
+                        } else {
+                            None
+                        },
                         arrived: arrival,
                         // Exercise the segment map with intact payloads. The
                         // record walker accepts splits across packet boundaries.
@@ -1769,7 +2220,9 @@ mod tests {
                     next += 1;
                 }
                 assert!(!player.quit_requested(&signal));
-                let (epoch, unit) = queue.pop_for_playback(true, fps as i32, player.queue_horizon_us()).unwrap();
+                let (epoch, unit) = queue
+                    .pop_for_playback(true, fps as i32, player.queue_horizon_us())
+                    .unwrap();
                 if unit.sequence < fps {
                     startup_drops = queue.dropped;
                 }
@@ -1802,7 +2255,10 @@ mod tests {
             }
             player.report();
             assert!(player.stats.presented > 0);
-            assert_eq!(player.stats.decoded + queue.dropped + player.stats.superseded, u64::from(frames));
+            assert_eq!(
+                player.stats.decoded + queue.dropped + player.stats.superseded,
+                u64::from(frames)
+            );
             assert_eq!(player.stats.presented, player.stats.decoded);
             Ok(())
         })

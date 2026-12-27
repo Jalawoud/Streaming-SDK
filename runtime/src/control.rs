@@ -54,8 +54,12 @@ impl fmt::Display for HostStatus {
 
 impl std::error::Error for HostStatus {}
 
-pub(crate) fn is_gamestream_not_found(error: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
-    error.downcast_ref::<HostStatus>().is_some_and(|s| s.source == "GameStream" && s.code == 404)
+pub(crate) fn is_gamestream_not_found(
+    error: &(dyn std::error::Error + Send + Sync + 'static),
+) -> bool {
+    error
+        .downcast_ref::<HostStatus>()
+        .is_some_and(|s| s.source == "GameStream" && s.code == 404)
 }
 
 struct PinPrompt<'a> {
@@ -257,7 +261,8 @@ impl Server {
                 && optional(root, "VibeshinePairedSessionControl") != Some("1")
                 && (optional(root, "PyroWaveWireBudgetVersion") == Some("1")
                     || optional(root, "PyroWaveBandwidthProbeBytes")
-                        .and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| n > 0)),
+                        .and_then(|n| n.parse::<u32>().ok())
+                        .is_some_and(|n| n > 0)),
             addresses: ["LocalIP", "ExternalIP", "IPv6", "mac"]
                 .map(|field| optional(root, field).unwrap_or("").to_owned()),
             https_port: optional(root, "HttpsPort").unwrap_or("47984").parse()?,
@@ -275,7 +280,11 @@ impl Server {
         }
     }
 
-    pub fn session_action(&self, app: u32, resume_requested: Option<bool>) -> Result<SessionAction> {
+    pub fn session_action(
+        &self,
+        app: u32,
+        resume_requested: Option<bool>,
+    ) -> Result<SessionAction> {
         let action = match self.activity() {
             Activity::Idle => SessionAction::Launch,
             Activity::ReportedApp if self.app == app => {
@@ -289,9 +298,9 @@ impl Server {
             Activity::Undetermined => return Err("the host's session state is unclear".into()),
         };
         match resume_requested {
-            Some(true) if !action.is_resume() => {
-                Err("the app is no longer reported running; refresh the library to launch it".into())
-            }
+            Some(true) if !action.is_resume() => Err(
+                "the app is no longer reported running; refresh the library to launch it".into(),
+            ),
             Some(false) if action.is_resume() => {
                 Err("the app is already running; refresh the library to resume it".into())
             }
@@ -779,7 +788,9 @@ impl Paired {
     ) -> Result<String> {
         self.server_with(Some(cancellation), |server, root| {
             if server.session_action(app, Some(action.is_resume()))? != action {
-                return Err("host activity changed before the stream request; refresh and retry".into());
+                return Err(
+                    "host activity changed before the stream request; refresh and retry".into(),
+                );
             }
             protocol.checked_start(root, action.is_resume())
         })
@@ -860,8 +871,12 @@ pub fn pair(endpoint: Endpoint, expected_id: &str, expected_fingerprint: &str) -
     pair_with_prompt(endpoint, expected_id, expected_fingerprint, None)
 }
 
-pub(super) fn pair_with_prompt(endpoint: Endpoint, expected_id: &str, expected_fingerprint: &str,
-    display: Option<&dyn Fn(&str)>) -> Result<()> {
+pub(super) fn pair_with_prompt(
+    endpoint: Endpoint,
+    expected_id: &str,
+    expected_fingerprint: &str,
+    display: Option<&dyn Fn(&str)>,
+) -> Result<()> {
     let expected = hex::decode(expected_fingerprint.replace(':', ""))?;
     if expected.len() != 32 {
         return Err(
@@ -877,7 +892,11 @@ pub fn pair_with_host_pin(endpoint: Endpoint, display: Option<&dyn Fn(&str)>) ->
     pair_inner(endpoint, None, display)
 }
 
-fn pair_inner(endpoint: Endpoint, verified: Option<(&str, &[u8])>, display: Option<&dyn Fn(&str)>) -> Result<()> {
+fn pair_inner(
+    endpoint: Endpoint,
+    verified: Option<(&str, &[u8])>,
+    display: Option<&dyn Fn(&str)>,
+) -> Result<()> {
     let path = profile(endpoint)?;
     let directory = path.parent().ok_or("invalid profile path")?;
     let mut builder = fs::DirBuilder::new();
@@ -1101,8 +1120,11 @@ fn pair_request_error(
 }
 
 fn profile(endpoint: Endpoint) -> Result<PathBuf> {
-    Ok(crate::storage::pairing_root()?
-        .join(format!("{}_{}.pair", endpoint.0.ip(), endpoint.0.port())))
+    Ok(crate::storage::pairing_root()?.join(format!(
+        "{}_{}.pair",
+        endpoint.0.ip(),
+        endpoint.0.port()
+    )))
 }
 
 pub(crate) fn document(xml: &str) -> Result<Document<'_>> {
@@ -1349,9 +1371,13 @@ fn http_bytes<'a>(
                 }
                 read_response(connection, 0, None, x.limit, Some(x))
             }
-            HttpOp::UdpProbe(announced) => read_http_response(connection, 200, Some(announced), MAX_HTTP),
+            HttpOp::UdpProbe(announced) => {
+                read_http_response(connection, 200, Some(announced), MAX_HTTP)
+            }
             HttpOp::ConfirmedSleep => read_http_status(connection, 202),
-            HttpOp::Read if command == "appasset" => read_http_response(connection, 200, None, MAX_COVER),
+            HttpOp::Read if command == "appasset" => {
+                read_http_response(connection, 200, None, MAX_COVER)
+            }
             HttpOp::Read => read_http_status(connection, 200),
         }
     } else {
@@ -1502,7 +1528,9 @@ fn read_response(
         let mut buf = [0; 16384];
         while pending > 0 {
             // One extra byte detects an overrun on a close-delimited reply.
-            let size = pending.min(buf.len() as u64).min(remaining.saturating_add(1)) as usize;
+            let size = pending
+                .min(buf.len() as u64)
+                .min(remaining.saturating_add(1)) as usize;
             let n = r.read(&mut buf[..size])?;
             if n == 0 {
                 if length.is_some() {
@@ -1510,7 +1538,9 @@ fn read_response(
                 }
                 break;
             }
-            remaining = remaining.checked_sub(n as u64).ok_or("oversized HTTP body")?;
+            remaining = remaining
+                .checked_sub(n as u64)
+                .ok_or("oversized HTTP body")?;
             pending -= n as u64;
             if let Some(t) = &mut transfer {
                 t.output.write_all(&(n as u32).to_be_bytes())?;
@@ -1578,17 +1608,24 @@ mod tests {
 
     #[test]
     fn legacy_pyrowave_needs_a_paired_extension_and_excludes_v3() {
-        let server = |paired, fields: &str| Server::parse(&format!(
-            "<root status_code=\"200\"><hostname>test</hostname><uniqueid>test</uniqueid>\
+        let server = |paired, fields: &str| {
+            Server::parse(&format!(
+                "<root status_code=\"200\"><hostname>test</hostname><uniqueid>test</uniqueid>\
              <state>SUNSHINE_SERVER_FREE</state><currentgame>0</currentgame>\
              <appversion>7.1.431.-1</appversion><PairStatus>{paired}</PairStatus>\
              <ServerCodecModeSupport>8388609</ServerCodecModeSupport>{fields}</root>"
-        )).unwrap().legacy_pyrowave;
+            ))
+            .unwrap()
+            .legacy_pyrowave
+        };
         let legacy = "<PyroWaveWireBudgetVersion>1</PyroWaveWireBudgetVersion>";
         assert!(!server(1, ""));
         assert!(!server(0, legacy));
         assert!(server(1, legacy));
-        assert!(!server(1, &format!("{legacy}<VibeshinePairedSessionControl>1</VibeshinePairedSessionControl>")));
+        assert!(!server(
+            1,
+            &format!("{legacy}<VibeshinePairedSessionControl>1</VibeshinePairedSessionControl>")
+        ));
     }
 
     #[test]
@@ -1600,14 +1637,20 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(server.activity(), Activity::Idle);
-        assert_eq!(server.session_action(25, None).unwrap(), SessionAction::Launch);
+        assert_eq!(
+            server.session_action(25, None).unwrap(),
+            SessionAction::Launch
+        );
         assert!(server.session_action(25, Some(true)).is_err());
         server.app = 25;
         assert_eq!(server.activity(), Activity::Undetermined);
         assert!(server.session_action(25, Some(true)).is_err());
         server.state = "SUNSHINE_SERVER_BUSY".into();
         assert_eq!(server.activity(), Activity::ReportedApp);
-        for (extension, expected) in [(false, SessionAction::Resume), (true, SessionAction::ResumePaired)] {
+        for (extension, expected) in [
+            (false, SessionAction::Resume),
+            (true, SessionAction::ResumePaired),
+        ] {
             server.paired_session_control = extension;
             assert_eq!(server.session_action(25, Some(true)).unwrap(), expected);
             assert!(server.session_action(25, Some(false)).is_err());
@@ -1624,9 +1667,17 @@ mod tests {
         for (action, route, result, expected) in [
             (SessionAction::Launch, "launch", "gamesession", query),
             (SessionAction::Resume, "resume", "resume", query),
-            (SessionAction::ResumePaired, "resume", "resume", "appid=25&rikeyid=50&pairedSessionApp=25"),
+            (
+                SessionAction::ResumePaired,
+                "resume",
+                "resume",
+                "appid=25&rikeyid=50&pairedSessionApp=25",
+            ),
         ] {
-            assert_eq!(action.request(25, query.to_owned()), (route, result, expected.to_owned()));
+            assert_eq!(
+                action.request(25, query.to_owned()),
+                (route, result, expected.to_owned())
+            );
         }
     }
 
@@ -1761,8 +1812,14 @@ mod tests {
         ] {
             let reply = format!("HTTP/1.1 200 OK\r\n{framing}a");
             let read = |limit| read_response(reply.as_bytes(), 200, None, limit, None);
-            assert_eq!(read(1 << 32).unwrap_err().to_string(), "oversized HTTP body");
-            assert_eq!(read(u64::MAX).unwrap_err().to_string(), "truncated HTTP body");
+            assert_eq!(
+                read(1 << 32).unwrap_err().to_string(),
+                "oversized HTTP body"
+            );
+            assert_eq!(
+                read(u64::MAX).unwrap_err().to_string(),
+                "truncated HTTP body"
+            );
         }
     }
 
@@ -1772,8 +1829,16 @@ mod tests {
         let mut cover = format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\n\r\n").into_bytes();
         cover.resize(cover.len() + len, 42);
         assert!(read_http(&cover[..]).is_err());
-        assert_eq!(read_http_response(&cover[..], 200, None, MAX_COVER).unwrap().len(), len);
-        let too_large = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", MAX_COVER + 1);
+        assert_eq!(
+            read_http_response(&cover[..], 200, None, MAX_COVER)
+                .unwrap()
+                .len(),
+            len
+        );
+        let too_large = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+            MAX_COVER + 1
+        );
         assert!(read_http_response(too_large.as_bytes(), 200, None, MAX_COVER).is_err());
     }
 

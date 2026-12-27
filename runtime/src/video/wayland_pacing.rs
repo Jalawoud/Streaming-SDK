@@ -1,5 +1,5 @@
 // SDL and Vulkan pacing. The request owns the plugin until all presenter callbacks retire.
-use super::{*, pacing_plugin::PacingPlugin};
+use super::{pacing_plugin::PacingPlugin, *};
 
 pub(super) struct Request {
     pub presentation: Option<Presentation>,
@@ -64,7 +64,8 @@ impl Request {
     }
 
     fn swap_interval(&self, driver: &str, gl: bool, feedback: bool) -> Option<i32> {
-        let configure_gl = gl && (self.presentation.is_some() || self.ullm || driver == "x11" && feedback);
+        let configure_gl =
+            gl && (self.presentation.is_some() || self.ullm || driver == "x11" && feedback);
         let native = matches!(driver, "cocoa" | "android") && self.presentation.is_some();
         if !configure_gl && !native && !self.vsync_requested(driver) {
             return None;
@@ -72,7 +73,9 @@ impl Request {
         // Wayland admission already synchronizes the frame. A second EGL
         // frame callback inside RenderPresent would add another wait. Other
         // drivers still need the requested swap interval alongside CPU deadlines.
-        Some(i32::from((driver != "wayland" || !feedback) && self.presentation.unwrap_or_default().vsync))
+        Some(i32::from(
+            (driver != "wayland" || !feedback) && self.presentation.unwrap_or_default().vsync,
+        ))
     }
 
     pub fn open(
@@ -83,9 +86,13 @@ impl Request {
         let (feedback, scheduled, adaptive) = self.tracker(canvas.window(), mode)?;
         let driver = canvas.window().subsystem().current_video_driver();
         let renderer = canvas.info().name;
-        if let Some(interval) = self.swap_interval(driver, renderer == "opengl", feedback.is_some()) {
+        if let Some(interval) = self.swap_interval(driver, renderer == "opengl", feedback.is_some())
+        {
             if unsafe { sdl2::sys::SDL_RenderSetVSync(canvas.raw(), interval) } != 0 {
-                eprintln!("[display] {renderer} could not set swap interval {interval}: {}", sdl2::get_error());
+                eprintln!(
+                    "[display] {renderer} could not set swap interval {interval}: {}",
+                    sdl2::get_error()
+                );
             } else {
                 println!("[display] {renderer} accepted SDL swap interval {interval}");
             }
@@ -95,7 +102,11 @@ impl Request {
 
     /// Both presenters use the same policy. Only Wayland can set scheduled
     /// mode, which requires a compositor feedback queue for admission.
-    pub fn tracker(&self, window: &Window, mode: Mode) -> Result<(Option<WaylandFeedback>, bool, bool)> {
+    pub fn tracker(
+        &self,
+        window: &Window,
+        mode: Mode,
+    ) -> Result<(Option<WaylandFeedback>, bool, bool)> {
         let driver = window.subsystem().current_video_driver();
         if !self.requested() || !matches!(driver, "wayland" | "x11" | "cocoa" | "android") {
             return Ok((None, false, false));
@@ -108,11 +119,19 @@ impl Request {
             .map_or(0, |m| m.refresh_rate);
         let settings = self.vrr.map_or([0; 6], |v| v.0);
         let mut plugin = self.loaded.borrow_mut();
-        if plugin.is_none() && let Some(selected) = &self.plugin {
-            *plugin = PacingPlugin::load(selected).map_err(|e| {
-                crate::incident::warn("pacing.load", "Pacing plugin unavailable", e,
-                    "Continuing without adaptive frame pacing")
-            }).ok();
+        if plugin.is_none()
+            && let Some(selected) = &self.plugin
+        {
+            *plugin = PacingPlugin::load(selected)
+                .map_err(|e| {
+                    crate::incident::warn(
+                        "pacing.load",
+                        "Pacing plugin unavailable",
+                        e,
+                        "Continuing without adaptive frame pacing",
+                    )
+                })
+                .ok();
         }
         // The X11 planner uses the frame clock and CPU submission timestamps
         // only. It has no Xlib dependency and never synthesizes display events.
@@ -126,23 +145,36 @@ impl Request {
             let reference = if (20..=1000).contains(&hz) {
                 hz
             } else {
-                eprintln!("[pacing] {label} refresh unavailable, using stream cadence for fixed deadlines");
+                eprintln!(
+                    "[pacing] {label} refresh unavailable, using stream cadence for fixed deadlines"
+                );
                 mode.fps
             };
             let ptr = unsafe {
                 ml_x11_pacing_open(
-                    reference, mode.fps, options.vsync.into(), options.pacing.into(),
-                    settings.as_ptr(), policy.table(),
+                    reference,
+                    mode.fps,
+                    options.vsync.into(),
+                    options.pacing.into(),
+                    settings.as_ptr(),
+                    policy.table(),
                 )
             };
             policy.check("");
             let Some(tracker) = NonNull::new(ptr).map(WaylandFeedback) else {
-                crate::incident::warn("pacing.open", &format!("{label} pacing plugin refused this mode"),
-                    "Could not open a submission policy", "Continuing with standard presentation");
+                crate::incident::warn(
+                    "pacing.open",
+                    &format!("{label} pacing plugin refused this mode"),
+                    "Could not open a submission policy",
+                    "Continuing with standard presentation",
+                );
                 return Ok((None, false, false));
             };
             let adaptive = settings[0] != 0 && mode.fps < reference;
-            eprintln!("[pacing] {label} submission deadlines, {} FPS, adaptive={adaptive}, no display feedback", mode.fps);
+            eprintln!(
+                "[pacing] {label} submission deadlines, {} FPS, adaptive={adaptive}, no display feedback",
+                mode.fps
+            );
             return Ok((Some(tracker), false, adaptive));
         }
         let Some(ptr) = NonNull::new(unsafe { ml_feedback_open(window.raw().cast(), 1) }) else {
@@ -157,12 +189,22 @@ impl Request {
                 self.ullm.into(),
                 options.pacing.into(),
                 settings.as_ptr(),
-                plugin.as_ref().map_or(std::ptr::null(), PacingPlugin::planner),
-                plugin.as_ref().map_or(std::ptr::null(), PacingPlugin::table),
+                plugin
+                    .as_ref()
+                    .map_or(std::ptr::null(), PacingPlugin::planner),
+                plugin
+                    .as_ref()
+                    .map_or(std::ptr::null(), PacingPlugin::table),
             )
         };
-        if let Some(plugin) = &mut *plugin { plugin.check(""); }
-        Ok(((active != 0).then_some(tracker), active != 0 && self.ullm, active == 2))
+        if let Some(plugin) = &mut *plugin {
+            plugin.check("");
+        }
+        Ok((
+            (active != 0).then_some(tracker),
+            active != 0 && self.ullm,
+            active == 2,
+        ))
     }
 }
 
@@ -195,9 +237,9 @@ pub(super) fn wait_for_slot(
     minimum: u64,
     start: &mut u64,
 ) -> u64 {
-    let (plan, period, phase, lead, earliest) = repair
-        .as_ref()
-        .map_or((0, 0, 0, 1600, 0), |r| (r.target, r.period, r.phase, r.lead, r.earliest));
+    let (plan, period, phase, lead, earliest) = repair.as_ref().map_or((0, 0, 0, 1600, 0), |r| {
+        (r.target, r.period, r.phase, r.lead, r.earliest)
+    });
     let mut target = plan;
     if let Some(f) = gate {
         target = unsafe {
@@ -230,7 +272,11 @@ pub(super) fn wait_for_slot(
     if release > now {
         // Only finish an existing, accepted repair hold on the monotonic
         // clock. A scheduler wakeup can consume most of a 250 us tolerance.
-        let fine = if paced || (minimum != 0 && present == minimum) { FINE_WAIT_US } else { 0 };
+        let fine = if paced || (minimum != 0 && present == minimum) {
+            FINE_WAIT_US
+        } else {
+            0
+        };
         let sleep = (release - now).saturating_sub(fine);
         if sleep != 0 {
             thread::sleep(Duration::from_micros(sleep));
@@ -254,12 +300,20 @@ pub(super) fn wait_for_slot(
 #[test]
 fn explicit_vsync_is_independent_of_plugin_pacing() {
     let mut request = Request {
-        presentation: None, vrr: None, ullm: false, plugin: None, loaded: Default::default(),
+        presentation: None,
+        vrr: None,
+        ullm: false,
+        plugin: None,
+        loaded: Default::default(),
     };
     assert!(!request.vsync_requested("x11"));
     assert_eq!(request.swap_interval("x11", false, false), None);
     for pacing in [true, false] {
-        request.presentation = Some(Presentation { vsync: true, pacing, ..Default::default() });
+        request.presentation = Some(Presentation {
+            vsync: true,
+            pacing,
+            ..Default::default()
+        });
         assert_eq!(request.requested(), pacing);
         for driver in ["x11", "wayland", "cocoa", "android"] {
             assert!(request.vsync_requested(driver));
@@ -272,7 +326,11 @@ fn explicit_vsync_is_independent_of_plugin_pacing() {
         assert_eq!(request.swap_interval("wayland", true, true), Some(0));
         assert!(!request.vsync_requested("dummy"));
         assert_eq!(request.swap_interval("dummy", false, false), None);
-        request.presentation = Some(Presentation { vsync: false, pacing, ..Default::default() });
+        request.presentation = Some(Presentation {
+            vsync: false,
+            pacing,
+            ..Default::default()
+        });
         assert!(!request.vsync_requested("x11"));
         assert_eq!(request.swap_interval("x11", true, false), Some(0));
         for driver in ["cocoa", "android"] {
@@ -308,10 +366,21 @@ fn x11_plans_submissions_without_wayland_or_synthetic_flips() -> Result<()> {
     use std::process::Command;
     let tmp = tempfile::tempdir()?;
     let exe = tmp.path().join("pacing");
-    assert!(Command::new("cc")
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "native/tests/x11_pacing.c", "-o"])
-        .arg(&exe).status()?.success());
+    assert!(
+        Command::new("cc")
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args([
+                "-std=c11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "native/tests/x11_pacing.c",
+                "-o"
+            ])
+            .arg(&exe)
+            .status()?
+            .success()
+    );
     assert!(Command::new(exe).status()?.success());
     Ok(())
 }

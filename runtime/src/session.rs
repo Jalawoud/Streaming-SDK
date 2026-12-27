@@ -1,5 +1,5 @@
-mod gamestream;
 pub(crate) mod extended;
+mod gamestream;
 pub(crate) mod provider;
 #[cfg(test)]
 use crate::control::Endpoint;
@@ -170,9 +170,7 @@ pub fn stream(
 ) -> Result<()> {
     #[cfg(sdl_controllers)]
     use crate::plugins::native::Controllers;
-    use crate::plugins::{
-        native::{Desktop, Factories, Factory},
-    };
+    use crate::plugins::native::{Desktop, Factories, Factory};
     let mut preferences = crate::plugins::preferences();
     let host = provider::select(&mut preferences)?;
     let mut session = host.authorize(address, app, &mut options, &mut preferences)?;
@@ -696,7 +694,9 @@ mod tests {
         static ID: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             std::env::var("STREAMING_TEST_CLIENT_ID").expect("test application ID")
         });
-        let _client = crate::Application::new("VA-API test", &ID).initialize().unwrap();
+        let _client = crate::Application::new("VA-API test", &ID)
+            .initialize()
+            .unwrap();
         let endpoint = Endpoint::parse(
             &std::env::var("MOONLIGHT_TEST_LIVE_ENDPOINT").expect("isolated sandbox endpoint"),
         )
@@ -749,7 +749,8 @@ mod tests {
             pace: 0,
             attributes: announce,
             enhanced: true,
-        }.connect()
+        }
+        .connect()
     }
 
     fn accept(

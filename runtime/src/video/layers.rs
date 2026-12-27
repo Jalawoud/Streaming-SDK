@@ -3,8 +3,12 @@ use super::*;
 
 pub(super) trait PostProcess {
     fn apply(&mut self, frame: &mut Frame) -> Result<()>;
-    fn can_redraw(&self) -> bool { false }
-    fn redraw(&mut self, _now: u64) -> Result<bool> { Ok(false) }
+    fn can_redraw(&self) -> bool {
+        false
+    }
+    fn redraw(&mut self, _now: u64) -> Result<bool> {
+        Ok(false)
+    }
     fn schedule(&mut self, _: &FrameMeta, _: u32, _: &mut [u32]) -> Result<usize> {
         Ok(0)
     }
@@ -16,7 +20,9 @@ pub(super) trait PostProcess {
     #[cfg(linux_pyrowave)]
     // False keeps the entire ordered chain on CPU planes. Applying an
     // earlier layer in the final shader would reverse the declared order.
-    fn vulkan(&self, _: &mut vulkan::Filters, _: Profile) -> bool { false }
+    fn vulkan(&self, _: &mut vulkan::Filters, _: Profile) -> bool {
+        false
+    }
 }
 
 pub(super) struct Grayscale(u32);
@@ -102,41 +108,91 @@ impl PostProcess for crate::plugins::LumaLut {
 // SDL feedback is optional. A future native presenter must own its own
 // swapchain and report correlated display feedback separately from submit.
 pub(super) trait Renderer {
-    fn composition_active(&self) -> bool { false }
-    fn overlap_input_with_decode(&self) -> bool { false }
-    fn prepare_handoff(&mut self, _: &Frame, _: u64, _: bool) -> Result<()> { Ok(()) }
-    fn queue_horizon_us(&self) -> u64 { 0 }
-    fn vrr_active(&self) -> bool { false }
-    fn ullm_rate_limit_hz(&self) -> Option<i32> { None }
+    fn composition_active(&self) -> bool {
+        false
+    }
+    fn overlap_input_with_decode(&self) -> bool {
+        false
+    }
+    fn prepare_handoff(&mut self, _: &Frame, _: u64, _: bool) -> Result<()> {
+        Ok(())
+    }
+    fn queue_horizon_us(&self) -> u64 {
+        0
+    }
+    fn vrr_active(&self) -> bool {
+        false
+    }
+    fn ullm_rate_limit_hz(&self) -> Option<i32> {
+        None
+    }
     fn start_trace(&mut self, _: &crate::diagnostics::Trace) {}
     fn observation(&self) -> Option<crate::diagnostics::Sample> {
         None
     }
-    fn resolve_trace(&self, _: u64, _: &mut crate::diagnostics::Sample) -> bool { true }
-    fn timing_snapshot(&self) -> Option<tsuki_sdk::timing_feed::TimingSnapshot> { None }
+    fn resolve_trace(&self, _: u64, _: &mut crate::diagnostics::Sample) -> bool {
+        true
+    }
+    fn timing_snapshot(&self) -> Option<tsuki_sdk::timing_feed::TimingSnapshot> {
+        None
+    }
     #[cfg(sdl_presenter)]
-    fn configure_stats(&mut self, _: tsuki_sdk::timing_feed::StatsLayout, _: bool) -> Result<()> { Ok(()) }
-    fn native_stats(&mut self, _: bool) -> bool { false }
+    fn configure_stats(&mut self, _: tsuki_sdk::timing_feed::StatsLayout, _: bool) -> Result<()> {
+        Ok(())
+    }
+    fn native_stats(&mut self, _: bool) -> bool {
+        false
+    }
     fn check_next_upload(&mut self) {}
-    fn decoder_output(&mut self, _: &FrameMeta) -> u64 { 0 }
+    fn decoder_output(&mut self, _: &FrameMeta) -> u64 {
+        0
+    }
     #[cfg(windows)]
-    fn receive_pyro_planes(&mut self, _: NonNull<c_void>, _: u64, _: &mut FrameMeta, _: &AccessUnit) -> i32 { 0 }
-    fn handoff_ready(&mut self) -> Result<bool> { Ok(true) }
+    fn receive_pyro_planes(
+        &mut self,
+        _: NonNull<c_void>,
+        _: u64,
+        _: &mut FrameMeta,
+        _: &AccessUnit,
+    ) -> i32 {
+        0
+    }
+    fn handoff_ready(&mut self) -> Result<bool> {
+        Ok(true)
+    }
     fn wait_for_handoff(&self) {}
     // Read-only generation for renderers that can use a partial picture.
-    fn packet_header(&self) -> Option<u64> { None }
-    fn idle_timeout(&self, limit: Duration) -> Duration { limit }
-    fn on_idle(&mut self) -> Result<()> { Ok(()) }
-    fn before_decode(&mut self, _: &AccessUnit) -> Result<bool> { Ok(false) }
-    fn local_skip(&mut self, _: &Frame) -> Option<crate::diagnostics::Sample> { None }
+    fn packet_header(&self) -> Option<u64> {
+        None
+    }
+    fn idle_timeout(&self, limit: Duration) -> Duration {
+        limit
+    }
+    fn on_idle(&mut self) -> Result<()> {
+        Ok(())
+    }
+    fn before_decode(&mut self, _: &AccessUnit) -> Result<bool> {
+        Ok(false)
+    }
+    fn local_skip(&mut self, _: &Frame) -> Option<crate::diagnostics::Sample> {
+        None
+    }
     fn reset_timing(&mut self) {}
     // Draw plugins live with the renderer that owns their graphics device.
-    fn can_redraw(&self) -> bool { false }
-    fn redraw(&mut self, _now: u64) -> Result<bool> { Ok(false) }
+    fn can_redraw(&self) -> bool {
+        false
+    }
+    fn redraw(&mut self, _now: u64) -> Result<bool> {
+        Ok(false)
+    }
     /// How they moved the picture during the last submit.
-    fn viewport(&self) -> Option<crate::desktop::provider::Viewport> { None }
+    fn viewport(&self) -> Option<crate::desktop::provider::Viewport> {
+        None
+    }
     /// What they show that takes input, topmost first.
-    fn panels(&self) -> &[crate::desktop::Panel] { &[] }
+    fn panels(&self) -> &[crate::desktop::Panel] {
+        &[]
+    }
     /// The user clicked this one.
     fn raise(&mut self, _panel: String) {}
     fn submit(&mut self, frame: &Frame, id: u64, oracle: Option<&mut Oracle>)
@@ -166,7 +222,12 @@ pub(super) struct SdlRenderer<'a> {
     pub(super) feedback: Option<WaylandFeedback>,
 }
 #[cfg(not(windows))]
-crate::plugins::builtin!(SdlRenderer<'_>, "sdl-render", "SDL renderer", "video-render/1");
+crate::plugins::builtin!(
+    SdlRenderer<'_>,
+    "sdl-render",
+    "SDL renderer",
+    "video-render/1"
+);
 
 impl Renderer for SdlRenderer<'_> {
     fn start_trace(&mut self, _: &crate::diagnostics::Trace) {
@@ -185,25 +246,41 @@ impl Renderer for SdlRenderer<'_> {
     }
     #[cfg(sdl_presenter)]
     fn raise(&mut self, panel: String) {
-        if let Some(d) = &mut self.drawing { d.plugins.raise = Some(panel); }
+        if let Some(d) = &mut self.drawing {
+            d.plugins.raise = Some(panel);
+        }
     }
     #[cfg(sdl_presenter)]
     fn can_redraw(&self) -> bool {
-        self.drawing.as_ref().is_some_and(|d| d.plugins.can_redraw())
+        self.drawing
+            .as_ref()
+            .is_some_and(|d| d.plugins.can_redraw())
     }
     #[cfg(sdl_presenter)]
     fn redraw(&mut self, now: u64) -> Result<bool> {
         Ok(self.drawing.as_mut().is_some_and(|d| d.plugins.redraw(now)))
     }
     #[cfg(sdl_presenter)]
-    fn composition_active(&self) -> bool { self.scheduled }
+    fn composition_active(&self) -> bool {
+        self.scheduled
+    }
     #[cfg(sdl_presenter)]
-    fn vrr_active(&self) -> bool { self.adaptive }
+    fn vrr_active(&self) -> bool {
+        self.adaptive
+    }
     #[cfg(sdl_presenter)]
-    fn configure_stats(&mut self, layout: tsuki_sdk::timing_feed::StatsLayout, feed: bool) -> Result<()> {
+    fn configure_stats(
+        &mut self,
+        layout: tsuki_sdk::timing_feed::StatsLayout,
+        feed: bool,
+    ) -> Result<()> {
         self.hud.configure(layout, feed)?;
         if feed {
-            sdl_hud::Hud::open_tracker(self.canvas.window(), &mut self.feedback, &mut self.auto_feedback);
+            sdl_hud::Hud::open_tracker(
+                self.canvas.window(),
+                &mut self.feedback,
+                &mut self.auto_feedback,
+            );
         }
         Ok(())
     }
@@ -216,11 +293,17 @@ impl Renderer for SdlRenderer<'_> {
             "software" => "sdl-software",
             _ => "sdl",
         };
-        self.hud.snapshot(self.canvas.window(), presenter, self.feedback.as_ref())
+        self.hud
+            .snapshot(self.canvas.window(), presenter, self.feedback.as_ref())
     }
     #[cfg(sdl_presenter)]
     fn native_stats(&mut self, enabled: bool) -> bool {
-        self.hud.visibility(enabled, self.canvas.window(), &mut self.feedback, &mut self.auto_feedback);
+        self.hud.visibility(
+            enabled,
+            self.canvas.window(),
+            &mut self.feedback,
+            &mut self.auto_feedback,
+        );
         true
     }
     #[cfg(sdl_presenter)]
@@ -232,7 +315,9 @@ impl Renderer for SdlRenderer<'_> {
     #[cfg(sdl_presenter)]
     fn reset_timing(&mut self) {
         self.hud.reset();
-        if let Some(d) = &mut self.drawing { d.reset(); }
+        if let Some(d) = &mut self.drawing {
+            d.reset();
+        }
         if let Some(repair) = &mut self.repair {
             repair.reset();
         }
@@ -256,15 +341,20 @@ impl Renderer for SdlRenderer<'_> {
         #[cfg(sdl_presenter)]
         let mut repair = self.repair.as_deref_mut().filter(|_| !frame.1.generated());
         #[cfg(sdl_presenter)]
-        let reconstructed = repair.as_mut().is_some_and(|repair|
-            repair.prepare(frame, id, self.canvas.window(), self.adaptive, false));
+        let reconstructed = repair.as_mut().is_some_and(|repair| {
+            repair.prepare(frame, id, self.canvas.window(), self.adaptive, false)
+        });
         #[cfg(sdl_presenter)]
         if let Some(d) = &mut self.drawing
             && !d.draw(&frame.1, id, repair.as_ref().map_or(0, |r| r.target))
         {
             self.drawing = None;
-            crate::incident::warn("video.draw.frame", "Draw plugins disabled",
-                "OpenGL drawing failed", "Continuing with the plain picture");
+            crate::incident::warn(
+                "video.draw.frame",
+                "Draw plugins disabled",
+                "OpenGL drawing failed",
+                "Continuing with the plain picture",
+            );
         }
         let verified = match oracle.as_deref_mut() {
             Some(o) => o.draw(self.canvas)?,
@@ -283,14 +373,22 @@ impl Renderer for SdlRenderer<'_> {
         let present = {
             let gate = self.feedback.as_ref().filter(|_| !self.auto_feedback);
             if gate.is_some() {
-                unsafe { sdl2::sys::SDL_RenderFlush(self.canvas.raw()); }
+                unsafe {
+                    sdl2::sys::SDL_RenderFlush(self.canvas.raw());
+                }
             }
             if let Some(sample) = &mut self.trace_sample {
                 sample.prepared_us = unsafe { ml_frame_clock() };
             }
             wayland_pacing::wait_for_slot(
-                gate, self.scheduled, &mut self.hud, repair.as_deref_mut(),
-                frame, reconstructed, 0, &mut start,
+                gate,
+                self.scheduled,
+                &mut self.hud,
+                repair.as_deref_mut(),
+                frame,
+                reconstructed,
+                0,
+                &mut start,
             )
         };
         if let Some(f) = &self.feedback {
@@ -310,14 +408,19 @@ impl Renderer for SdlRenderer<'_> {
             if let Some(repair) = &mut repair {
                 repair.submitted(submit, present);
             }
-            if let Some(f) = &self.feedback && !self.auto_feedback {
+            if let Some(f) = &self.feedback
+                && !self.auto_feedback
+            {
                 unsafe { wayland_pacing::ml_feedback_commit(f.0.as_ptr(), id, submit, 0) };
             }
             let repair = repair.map_or(-1, |_| i32::from(reconstructed));
-            unsafe { sdl_hud::ml_stats_render(ml_frame_clock(), frame.4, start, submit, 1, repair) };
+            unsafe {
+                sdl_hud::ml_stats_render(ml_frame_clock(), frame.4, start, submit, 1, repair)
+            };
             // A reconstructed phase has no single host capture timestamp.
             self.hud.record(id, submit, present, start, submit);
-            self.hud.sample(id, submit, (!reconstructed).then_some(&frame.1), false);
+            self.hud
+                .sample(id, submit, (!reconstructed).then_some(&frame.1), false);
         }
         if verified {
             oracle.unwrap().presented()
@@ -345,7 +448,9 @@ impl Renderer for SdlRenderer<'_> {
             #[cfg(sdl_presenter)]
             self.hud.poll(f, false);
             #[cfg(not(sdl_presenter))]
-            unsafe { ml_feedback_poll(f.0.as_ptr()) }
+            unsafe {
+                ml_feedback_poll(f.0.as_ptr())
+            }
         }
     }
 }
@@ -359,7 +464,9 @@ pub(super) struct SubmitGraph {
 }
 impl SubmitGraph {
     pub(super) fn record(&mut self) -> Option<&[u8]> {
-        if !self.enabled { return None; }
+        if !self.enabled {
+            return None;
+        }
         let now = Instant::now();
         if let Some(last) = self.last.replace(now) {
             if self.intervals.len() == 100 {
@@ -371,7 +478,9 @@ impl SubmitGraph {
         Some(self.intervals.make_contiguous())
     }
     fn draw(&mut self, c: &mut Canvas<Window>, top: i32) -> Result<()> {
-        let Some(intervals) = self.record() else { return Ok(()) };
+        let Some(intervals) = self.record() else {
+            return Ok(());
+        };
         let original = c.draw_color();
         let result = (|| -> Result<()> {
             use sdl2::rect::Rect;

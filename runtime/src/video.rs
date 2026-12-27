@@ -1,52 +1,50 @@
 mod mode;
 pub use mode::WindowMode;
-pub use mode::{DecoderPolicy, Mode, Presentation, Ullm, MAX_PIXELS};
+pub use mode::{DecoderPolicy, MAX_PIXELS, Mode, Presentation, Ullm};
 mod hud;
 mod profile;
 pub use profile::Profile;
 #[cfg(windows)]
-mod dxgi;
-#[cfg(streaming_media)]
-mod timing_snapshot;
-#[cfg(windows)]
 mod composition;
-mod layers;
-#[cfg(linux_pyrowave)]
-mod vulkan;
+#[cfg(windows)]
+mod dxgi;
 #[cfg(linux_pyrowave)]
 mod fsr_trace;
+mod layers;
+#[cfg(streaming_media)]
+mod timing_snapshot;
+#[cfg(linux_pyrowave)]
+mod vulkan;
 #[cfg(linux_pyrowave)]
 pub(crate) use fsr_trace::trace_ingress;
 #[cfg(linux_pyrowave)]
 pub(crate) use vulkan::Mastering;
-#[cfg(sdl_presenter)]
-mod smoothing;
+#[cfg(any(streaming_media, test))]
+mod drawing;
+#[cfg(streaming_media)]
+mod pacing_plugin;
+mod providers;
 #[cfg(sdl_presenter)]
 mod sdl_hud;
 #[cfg(sdl_presenter)]
+mod smoothing;
+#[cfg(sdl_presenter)]
 mod wayland_pacing;
-#[cfg(streaming_media)]
-mod pacing_plugin;
-#[cfg(any(streaming_media, test))]
-mod drawing;
-mod providers;
+use crate::plugins::native::{Desktop, Factories, Factory, Instance, VideoDecoder};
 pub(crate) use providers::Providers;
-use crate::plugins::native::{Factories, Desktop, Factory, Instance, VideoDecoder};
-mod timing;
 mod sweep;
+mod timing;
 pub(crate) const GRAYSCALE_MODULE: crate::plugins::Descriptor = Grayscale::MODULE;
 pub(crate) const CORE_MODULES: &[crate::plugins::Descriptor] = &[
-    Decoder::MODULE, GRAYSCALE_MODULE,
-    #[cfg(not(windows))] SdlRenderer::MODULE,
-    #[cfg(windows)] dxgi::Dxgi::MODULE,
+    Decoder::MODULE,
+    GRAYSCALE_MODULE,
+    #[cfg(not(windows))]
+    SdlRenderer::MODULE,
+    #[cfg(windows)]
+    dxgi::Dxgi::MODULE,
 ];
 use crate::{control::Result, rgb_oracle::Oracle};
-#[cfg(sdl_presenter)]
-use std::ffi::CString;
-#[cfg(target_os = "linux")]
-use std::path::PathBuf;
 use layers::{Grayscale, PostProcess, Renderer, SdlRenderer};
-use tsuki_sdk::{PresentHook, Submission, with_present_hook};
 use sdl2::{
     event::{Event, WindowEvent},
     keyboard::{Keycode, Mod},
@@ -54,6 +52,10 @@ use sdl2::{
     render::{Canvas, Texture},
     video::Window,
 };
+#[cfg(sdl_presenter)]
+use std::ffi::CString;
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
 use std::{
     collections::{VecDeque, hash_map::DefaultHasher},
     ffi::{c_char, c_void},
@@ -69,6 +71,7 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+use tsuki_sdk::{PresentHook, Submission, with_present_hook};
 
 #[cfg(test)]
 pub const WIDTH: u32 = 1280;
@@ -114,14 +117,30 @@ unsafe extern "C" {
         meta: *const FrameMeta,
     ) -> i32;
     #[cfg(streaming_media)]
-    fn ml_stats_input(now: u64, seq: u32, rtp: u32, live: i32, host: u32, rtt: u32, variance: u32, bytes: u32, first: u64, assembled: u64);
+    fn ml_stats_input(
+        now: u64,
+        seq: u32,
+        rtp: u32,
+        live: i32,
+        host: u32,
+        rtt: u32,
+        variance: u32,
+        bytes: u32,
+        first: u64,
+        assembled: u64,
+    );
     fn ml_frame_clock() -> u64;
     #[cfg(any(windows, target_os = "macos", target_os = "android"))]
     fn ml_capture_clock_reset();
     fn ml_decoder_last_failure(decoder: *mut c_void) -> *const std::ffi::c_char;
     fn ml_decoder_receive(
-        decoder: *mut c_void, output: *mut u8, len: i32, meta: *mut FrameMeta,
-        packets: *const PyroPacket, packet_count: usize, critical_packets: u32,
+        decoder: *mut c_void,
+        output: *mut u8,
+        len: i32,
+        meta: *mut FrameMeta,
+        packets: *const PyroPacket,
+        packet_count: usize,
+        critical_packets: u32,
     ) -> i32;
 }
 
@@ -145,7 +164,10 @@ impl WaylandFeedback {
             let ptr = unsafe { ml_feedback_open(window.raw().cast(), 0) };
             *tracker = NonNull::new(ptr).map(Self);
         }
-        if !tracker.as_ref().is_some_and(|f| unsafe { ml_feedback_enable_logging(f.0.as_ptr()) != 0 }) {
+        if !tracker
+            .as_ref()
+            .is_some_and(|f| unsafe { ml_feedback_enable_logging(f.0.as_ptr()) != 0 })
+        {
             eprintln!("[wayland] presentation feedback unavailable; continuing normal playback");
         }
     }
@@ -202,8 +224,12 @@ impl Default for Queue {
 }
 
 impl Queue {
-    pub fn empty(&self) -> bool { self.units.is_empty() }
-    pub fn can_predict(&self) -> bool { !self.closed && !self.needs_idr && self.empty() }
+    pub fn empty(&self) -> bool {
+        self.units.is_empty()
+    }
+    pub fn can_predict(&self) -> bool {
+        !self.closed && !self.needs_idr && self.empty()
+    }
     pub fn accepts_live(&mut self, len: usize, idr: bool, packet_count: usize) -> bool {
         #[cfg(sdl_presenter)]
         if packet_count != 0 {
@@ -216,8 +242,9 @@ impl Queue {
             }
             // Independent pictures. Keep the normal 2 MiB queue budget for
             // small pictures, with room for two larger high-bitrate units.
-            while self.units.len() >= QUEUE_ITEMS ||
-                (self.units.len() >= 2 && self.bytes + len > QUEUE_BYTES) {
+            while self.units.len() >= QUEUE_ITEMS
+                || (self.units.len() >= 2 && self.bytes + len > QUEUE_BYTES)
+            {
                 self.skip_picture("capacity");
             }
             return true;
@@ -264,16 +291,25 @@ impl Queue {
 
     // Each PyroWave access unit is independently reconstructed. Never spend
     // an entire GPU decode on a stale picture when a newer one is complete.
-    pub fn pop_for_playback(&mut self, low_latency: bool, fps: i32, horizon_us: u64) -> Option<(u64, AccessUnit)> {
+    pub fn pop_for_playback(
+        &mut self,
+        low_latency: bool,
+        fps: i32,
+        horizon_us: u64,
+    ) -> Option<(u64, AccessUnit)> {
         if low_latency && fps > 0 {
             // Only extend admission for contiguous originals. A reset, older
             // provider or stale report keeps the one-period fallback.
             let period = Duration::from_micros(1_000_000 / fps as u64);
             let protected = period.max(Duration::from_micros(horizon_us.min(25_000)));
-            while self.units.len() > 1 && !self.units[0].pyro_packets.is_empty()
-                && !self.units[1].pyro_packets.is_empty() && self.units[0].arrived.elapsed() >= period {
+            while self.units.len() > 1
+                && !self.units[0].pyro_packets.is_empty()
+                && !self.units[1].pyro_packets.is_empty()
+                && self.units[0].arrived.elapsed() >= period
+            {
                 if self.units[0].sequence.wrapping_add(1) == self.units[1].sequence
-                    && self.units[0].arrived.elapsed() < protected {
+                    && self.units[0].arrived.elapsed() < protected
+                {
                     break;
                 }
                 self.skip_picture("stale");
@@ -362,25 +398,44 @@ impl DecodePreference {
 #[test]
 fn explicit_profiles_allow_packaged_media() {
     for codec in ["h264", "h264-444", "hevc", "hevc10-hdr", "av1", "av1-444"] {
-        assert_eq!(DecodePreference::explicit(codec).unwrap().profile(), Profile::parse(codec).unwrap());
+        assert_eq!(
+            DecodePreference::explicit(codec).unwrap().profile(),
+            Profile::parse(codec).unwrap()
+        );
     }
     for codec in ["pyrowave-444-hdr", "hevc-hdr", "av1-444-hdr", "unknown"] {
         assert!(DecodePreference::explicit(codec).is_err());
     }
-    for codec in ["pyrowave", "pyrowave-444", "pyrowave10", "pyrowave10-hdr", "pyrowave10-444-hdr"] {
-        assert_eq!(DecodePreference::explicit(codec).unwrap().profile(), Profile::parse(codec).unwrap());
+    for codec in [
+        "pyrowave",
+        "pyrowave-444",
+        "pyrowave10",
+        "pyrowave10-hdr",
+        "pyrowave10-444-hdr",
+    ] {
+        assert_eq!(
+            DecodePreference::explicit(codec).unwrap().profile(),
+            Profile::parse(codec).unwrap()
+        );
     }
 }
 
 #[cfg(target_os = "linux")]
 fn vaapi_nodes() -> Vec<PathBuf> {
     use std::os::unix::fs::FileTypeExt;
-    let Ok(entries) = std::fs::read_dir("/dev/dri") else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir("/dev/dri") else {
+        return Vec::new();
+    };
     let mut nodes = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let Some(index) = name.to_str().and_then(|s| s.strip_prefix("renderD"))
-            .and_then(|s| s.parse::<u32>().ok()) else { continue };
+        let Some(index) = name
+            .to_str()
+            .and_then(|s| s.strip_prefix("renderD"))
+            .and_then(|s| s.parse::<u32>().ok())
+        else {
+            continue;
+        };
         if entry.file_type().is_ok_and(|t| t.is_char_device()) {
             nodes.push((index, entry.path()));
         }
@@ -397,9 +452,13 @@ enum DecodeOutput {
 
 type DecodeApi = streaming_decode::Api<FrameMeta, PyroPacket>;
 const LINKED: DecodeApi = DecodeApi {
-    open: ml_decoder_open, close: ml_decoder_close, reset: ml_decoder_reset,
-    counts: ml_decoder_surface_counts, failure: ml_decoder_last_failure,
-    send: ml_decoder_send, receive: ml_decoder_receive,
+    open: ml_decoder_open,
+    close: ml_decoder_close,
+    reset: ml_decoder_reset,
+    counts: ml_decoder_surface_counts,
+    failure: ml_decoder_last_failure,
+    send: ml_decoder_send,
+    receive: ml_decoder_receive,
 };
 
 fn decoder_api(format: i32) -> &'static DecodeApi {
@@ -527,8 +586,12 @@ impl Decoder {
             if policy == DecoderPolicy::Hardware {
                 return Err(format!("required hardware decoder unavailable. {backend} could not open the selected profile.").into());
             }
-            crate::incident::warn("video.decoder.open", &format!("{backend} unavailable"),
-                "Native decoder open returned no context for the requested profile", "Using software decoding");
+            crate::incident::warn(
+                "video.decoder.open",
+                &format!("{backend} unavailable"),
+                "Native decoder open returned no context for the requested profile",
+                "Using software decoding",
+            );
         }
         #[cfg(target_os = "linux")]
         if !pyro && (preference.vaapi_device().is_some() || policy == DecoderPolicy::Hardware) {
@@ -544,8 +607,12 @@ impl Decoder {
             if policy == DecoderPolicy::Hardware {
                 return Err("required hardware decoder unavailable. No VA-API render node opened the selected profile.".into());
             }
-            crate::incident::warn("video.decoder.open", "VA-API unavailable",
-                "No VA-API render node opened the selected profile", "Using software decoding");
+            crate::incident::warn(
+                "video.decoder.open",
+                "VA-API unavailable",
+                "No VA-API render node opened the selected profile",
+                "Using software decoding",
+            );
         }
         if policy == DecoderPolicy::Hardware {
             if cfg!(target_os = "android") && !media_codec {
@@ -554,21 +621,19 @@ impl Decoder {
             return Err("required hardware decoder could not open the selected profile".into());
         }
         // SAFETY: a NULL path selects a fresh software decoder owned by this thread.
-        NonNull::new(unsafe {
-            (api.open)(std::ptr::null(), 0, profile.0, mode.width, mode.height)
-        })
-        .map(|native| Self {
-            handle: DecoderHandle::Linked(native, api),
-            hardware: false,
-            profile,
-            mode,
-            policy,
-            #[cfg(target_os = "linux")]
-            remaining_vaapi: Default::default(),
-            #[cfg(test)]
-            inject_failure: false,
-        })
-        .ok_or_else(|| "FFmpeg software decoder failed to open the selected profile".into())
+        NonNull::new(unsafe { (api.open)(std::ptr::null(), 0, profile.0, mode.width, mode.height) })
+            .map(|native| Self {
+                handle: DecoderHandle::Linked(native, api),
+                hardware: false,
+                profile,
+                mode,
+                policy,
+                #[cfg(target_os = "linux")]
+                remaining_vaapi: Default::default(),
+                #[cfg(test)]
+                inject_failure: false,
+            })
+            .ok_or_else(|| "FFmpeg software decoder failed to open the selected profile".into())
     }
 
     #[cfg(target_os = "linux")]
@@ -586,7 +651,10 @@ impl Decoder {
             if let Some(native) = NonNull::new(unsafe {
                 (api.open)(device.as_ptr(), 0, profile.0, mode.width, mode.height)
             }) {
-                println!("[decode] VA-API device opened ({}); waiting for hardware output", path.display());
+                println!(
+                    "[decode] VA-API device opened ({}); waiting for hardware output",
+                    path.display()
+                );
                 return Ok(Some(Self {
                     handle: DecoderHandle::Linked(native, api),
                     hardware: true,
@@ -649,12 +717,21 @@ impl Decoder {
         let len = i32::try_from(unit.data.len())?;
         let meta = FrameMeta {
             // Tag 2 carries valid timing (bit 0) and full-range PyroWave (bit 1).
-            tags: [unit.sequence, unit.rtp, 1 | (u32::from(unit.full_range) << 1), unit.hdr.into()],
+            tags: [
+                unit.sequence,
+                unit.rtp,
+                1 | (u32::from(unit.full_range) << 1),
+                unit.hdr.into(),
+            ],
             receive_us: unit.receive_us,
             reassembled_us: unit.reassembled_us,
             capture_host_us: unit.capture_host_us,
             modeled_lead_us: unit.modeled_lead_us,
-            lost_packets: unit.pyro_packets.iter().filter(|p| p.flags & 1 != 0).count() as u32,
+            lost_packets: unit
+                .pyro_packets
+                .iter()
+                .filter(|p| p.flags & 1 != 0)
+                .count() as u32,
             ..Default::default()
         };
         let (native, api) = match &mut self.handle {
@@ -674,20 +751,19 @@ impl Decoder {
             }
         };
         // SAFETY: native adapter copies exactly len bytes before returning.
-        let result = unsafe {
-            (api.send)(
-                native.as_ptr(),
-                unit.data.as_ptr(), len, &meta,
-            )
-        };
+        let result = unsafe { (api.send)(native.as_ptr(), unit.data.as_ptr(), len, &meta) };
         if result < 0 {
             return Err(format!("decoder rejected access unit ({result})").into());
         }
         Ok(())
     }
 
-    fn receive(&mut self, frame: &mut Frame, unit: Option<&AccessUnit>,
-               #[cfg(windows)] direct: Option<(&mut dyn Renderer, u64)>) -> Result<DecodeOutput> {
+    fn receive(
+        &mut self,
+        frame: &mut Frame,
+        unit: Option<&AccessUnit>,
+        #[cfg(windows)] direct: Option<(&mut dyn Renderer, u64)>,
+    ) -> Result<DecodeOutput> {
         #[cfg(test)]
         if std::mem::take(&mut self.inject_failure) {
             return Err("injected decoder-output failure".into());
@@ -696,7 +772,9 @@ impl Decoder {
             DecoderHandle::Linked(native, api) => (native, *api),
             #[cfg(linux_pyrowave)]
             DecoderHandle::Vulkan(display, pending) => {
-                let Some(meta) = pending.take() else { return Ok(DecodeOutput::Empty) };
+                let Some(meta) = pending.take() else {
+                    return Ok(DecodeOutput::Empty);
+                };
                 frame.1 = meta;
                 frame.1.decode_submit_us = unsafe { ml_frame_clock() };
                 return display.decode(unit.ok_or("missing PyroWave access unit")?, &mut frame.0);
@@ -711,13 +789,16 @@ impl Decoder {
             }
         };
         #[cfg(windows)]
-        let direct_result = direct.zip(unit).map_or(0, |((renderer, id), unit)|
-            renderer.receive_pyro_planes(*native, id, &mut frame.1, unit));
+        let direct_result = direct.zip(unit).map_or(0, |((renderer, id), unit)| {
+            renderer.receive_pyro_planes(*native, id, &mut frame.1, unit)
+        });
         #[cfg(not(windows))]
         let direct_result = 0;
         // A delayed MediaCodec frame at EOF has no new packet. Its timestamp
         // and metadata come from the original submission.
-        let (packets, critical) = unit.map_or((&[][..], 0), |u| (u.pyro_packets.as_slice(), u.critical_packets));
+        let (packets, critical) = unit.map_or((&[][..], 0), |u| {
+            (u.pyro_packets.as_slice(), u.critical_packets)
+        });
         // Zero from the optional fast path means the decoder still owns the packet.
         let result = if direct_result != 0 {
             direct_result
@@ -743,15 +824,24 @@ impl Decoder {
                 // the next decode or destruction, both exclusive to this thread.
                 let reason = unsafe {
                     let ptr = (api.failure)(native.as_ptr());
-                    (!ptr.is_null()).then(|| std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned())
+                    (!ptr.is_null())
+                        .then(|| std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned())
                 };
                 let reason = reason.filter(|s| !s.is_empty());
                 // M7_PYRO_SKIP_FRAME belongs only to this mapped PyroWave ABI;
                 // FFmpeg errors (including -2) retain their usual handling.
                 if result == -2 && self.profile.0 & 0xf0000 != 0 && !packets.is_empty() {
-                    return Ok(DecodeOutput::Skipped(reason.unwrap_or_else(|| "PyroWave rejected the access unit".into())));
+                    return Ok(DecodeOutput::Skipped(
+                        reason.unwrap_or_else(|| "PyroWave rejected the access unit".into()),
+                    ));
                 }
-                Err(format!("decoder could not output negotiated planar frame ({result}): {}", reason.as_deref().unwrap_or("native decoder supplied no further detail")).into())
+                Err(format!(
+                    "decoder could not output negotiated planar frame ({result}): {}",
+                    reason
+                        .as_deref()
+                        .unwrap_or("native decoder supplied no further detail")
+                )
+                .into())
             }
         }
     }
@@ -823,7 +913,10 @@ impl DisplayStartup {
         // Only the standalone backend owns its process. An embedded application
         // handles display timeouts itself and must never be terminated here.
         if !crate::CLI.load(Ordering::Relaxed) {
-            return Ok(Self { ready, watchdog: None });
+            return Ok(Self {
+                ready,
+                watchdog: None,
+            });
         }
         let deadline = Instant::now() + DISPLAY_START_BUDGET;
         let signal = Arc::clone(signal);
@@ -882,7 +975,9 @@ impl VrrSettings {
     }
 
     pub fn parse(text: &str) -> Result<Self> {
-        if text == "0" { return Ok(Self([0; 6])); } // VRR off: no profile attached
+        if text == "0" {
+            return Ok(Self([0; 6]));
+        } // VRR off: no profile attached
         let values = text
             .split(',')
             .map(str::parse)
@@ -894,7 +989,11 @@ impl VrrSettings {
         };
         // Only the Linux timed FIFO has a bounded ingress reserve beyond
         // four source frames. Older providers retain their existing cap.
-        let max_buffer = if cfg!(target_os = "linux") { 6000 } else { 4000 };
+        let max_buffer = if cfg!(target_os = "linux") {
+            6000
+        } else {
+            4000
+        };
         let ranges = [
             0..=1,
             250..=max_buffer,
@@ -919,23 +1018,35 @@ impl VrrSettings {
 #[test]
 fn parses_vrr_launcher_settings() {
     assert_eq!(VrrSettings::interval_tolerance_us(None), 500);
-    assert_eq!(VrrSettings::interval_tolerance_us(Some(VrrSettings::parse("0").unwrap())), 500);
+    assert_eq!(
+        VrrSettings::interval_tolerance_us(Some(VrrSettings::parse("0").unwrap())),
+        500
+    );
     for tolerance in (250..=2000).step_by(250) {
         for smoothing in [0, 1] {
-            let profile = VrrSettings::parse(&format!("1,500,9900,60,{tolerance},{smoothing}")).unwrap();
+            let profile =
+                VrrSettings::parse(&format!("1,500,9900,60,{tolerance},{smoothing}")).unwrap();
             assert_eq!(VrrSettings::interval_tolerance_us(Some(profile)), tolerance);
         }
     }
     assert_eq!(VrrSettings::parse("0").unwrap().0, [0; 6]);
-    assert_eq!(VrrSettings::parse("0,4000,9995,300,2000,0").unwrap().0, [0; 6]);
-    assert_eq!(VrrSettings::parse("1,6000,9950,120,500,1").is_ok(), cfg!(target_os = "linux"));
+    assert_eq!(
+        VrrSettings::parse("0,4000,9995,300,2000,0").unwrap().0,
+        [0; 6]
+    );
+    assert_eq!(
+        VrrSettings::parse("1,6000,9950,120,500,1").is_ok(),
+        cfg!(target_os = "linux")
+    );
     assert!(VrrSettings::parse("1,6001,9950,120,500,1").is_err());
     assert_eq!(
         VrrSettings::parse("1,500,9900,60,500,1").unwrap().0,
         [1, 500, 9900, 60, 500, 1]
     );
-    assert_eq!(VrrSettings::parse("1,500,9900,60,500,0,1").unwrap().0,
-        [1, 500, 9900, 60, 500, 0]);
+    assert_eq!(
+        VrrSettings::parse("1,500,9900,60,500,0,1").unwrap().0,
+        [1, 500, 9900, 60, 500, 0]
+    );
     for invalid in [
         "1,500,9900",
         "2,500,9900,60,500,1,0",
@@ -982,7 +1093,11 @@ pub fn with_output<T>(
     // Android's video driver reaches SDLActivity through JNI during
     // subsystem startup, before current_video_driver() becomes available.
     #[cfg(target_os = "android")]
-    check_android_display(fixture, std::env::var("SDL_VIDEODRIVER").ok().as_deref(), crate::android::has_jvm())?;
+    check_android_display(
+        fixture,
+        std::env::var("SDL_VIDEODRIVER").ok().as_deref(),
+        crate::android::has_jvm(),
+    )?;
     let providers = std::mem::take(&mut config.providers);
     let OutputConfig {
         mode,
@@ -993,15 +1108,17 @@ pub fn with_output<T>(
         ..
     } = config;
     let vrr_requested = vrr.is_some_and(|v| v.0[0] == 1);
-    if !cfg!(any(windows, target_os = "linux")) && (vrr_requested || ultra_low_latency != Ullm::Off) {
+    if !cfg!(any(windows, target_os = "linux")) && (vrr_requested || ultra_low_latency != Ullm::Off)
+    {
         return Err("VRR and Ultra Low Latency require Windows or Linux".into());
     }
     if !cfg!(streaming_media) && presentation.is_some() {
         return Err("presentation settings are unavailable on this platform".into());
     }
     #[cfg(target_os = "linux")]
-    if ultra_low_latency == Ullm::CompositionControl ||
-        (ultra_low_latency == Ullm::Scheduled && !presentation.unwrap_or_default().vsync) {
+    if ultra_low_latency == Ullm::CompositionControl
+        || (ultra_low_latency == Ullm::Scheduled && !presentation.unwrap_or_default().vsync)
+    {
         return Err("Wayland Ultra Low Latency requires V-Sync".into());
     }
     ultra_low_latency.validate(presentation.unwrap_or_default().vsync, vrr_requested)?;
@@ -1022,7 +1139,8 @@ pub fn with_output<T>(
     // The SDL texture is IYUV. Keep 10-bit and 4:4:4 samples in their
     // negotiated layout through decode and filtering, then upload to Vulkan.
     #[cfg(sdl_presenter)]
-    let vulkan = cfg!(linux_pyrowave) && providers.renderer.is_none()
+    let vulkan = cfg!(linux_pyrowave)
+        && providers.renderer.is_none()
         && (planar || (!fixture && profile.0 >= 0x10000));
     #[cfg(sdl_presenter)]
     if !vulkan && providers.renderer.is_none() && planar {
@@ -1035,7 +1153,9 @@ pub fn with_output<T>(
     let mut startup = DisplayStartup::watch(signal)?;
     let mut post = providers.post;
     if !providers.filters.is_empty() {
-        post.push(Box::new(providers.filters.filter(mode, preference.profile())?));
+        post.push(Box::new(
+            providers.filters.filter(mode, preference.profile())?,
+        ));
     }
     #[cfg(linux_pyrowave)]
     if vulkan && config.verify_rgb {
@@ -1050,31 +1170,48 @@ pub fn with_output<T>(
     #[cfg(linux_pyrowave)]
     let filters = vulkan.then(|| vulkan::Filters::select(upload, &mut post, profile));
     #[cfg(sdl_presenter)]
-    let repair_tolerance = config.repair_tolerance_us
+    let repair_tolerance = config
+        .repair_tolerance_us
         .unwrap_or_else(|| VrrSettings::interval_tolerance_us(vrr));
     #[cfg(sdl_presenter)]
     let pacing = wayland_pacing::Request {
-        presentation, vrr, ullm: ultra_low_latency == Ullm::Scheduled, plugin: providers.pacing,
+        presentation,
+        vrr,
+        ullm: ultra_low_latency == Ullm::Scheduled,
+        plugin: providers.pacing,
         loaded: Default::default(),
     };
     let run = move |playback: &mut Playback<'_>| {
         // Join the watchdog before run can start the authenticated host session.
         startup.complete();
         #[cfg(sdl_presenter)]
-        playback.renderer.configure_stats(config.layout, config.timing_feed)?;
+        playback
+            .renderer
+            .configure_stats(config.layout, config.timing_feed)?;
         playback.post = post;
         run(playback)
     };
     #[cfg(linux_pyrowave)]
     if let Some(filters) = filters {
-        let decoder = upload.then(||
-            Decoder::selected(providers.decoder, preference, mode, policy)
-        ).transpose()?;
-        let repair = providers.repair.map(|factory|
-            smoothing::Smoothing::vulkan(factory, mode, profile, repair_tolerance)
-        ).transpose()?;
+        let decoder = upload
+            .then(|| Decoder::selected(providers.decoder, preference, mode, policy))
+            .transpose()?;
+        let repair = providers
+            .repair
+            .map(|factory| smoothing::Smoothing::vulkan(factory, mode, profile, repair_tolerance))
+            .transpose()?;
         let display = vulkan::Display::open(mode, profile, &pacing, repair.is_some(), &filters)?;
-        return display.playback(mode, profile, policy, decoder, &pacing, repair, providers.draws, providers.sources, run);
+        return display.playback(
+            mode,
+            profile,
+            policy,
+            decoder,
+            &pacing,
+            repair,
+            providers.draws,
+            providers.sources,
+            run,
+        );
     }
     if let Some(renderer) = providers.renderer {
         return providers::with_renderer(
@@ -1098,26 +1235,62 @@ pub fn with_output<T>(
             let sdl = sdl2::init()?;
             let video = sdl.video()?;
             let presentation = presentation.unwrap_or_default();
-            let pacing = providers.pacing.as_ref().map(pacing_plugin::PacingPlugin::load).transpose().map_err(|e| {
-                crate::incident::warn("pacing.load", "Pacing plugin unavailable", e,
-                    "Using standard DXGI without adaptive or fixed frame pacing")
-            }).ok().flatten();
-            let window_mode = presentation.effective_window(ultra_low_latency == Ullm::CompositionControl ||
-                (pacing.is_some() && (vrr_requested || (ultra_low_latency == Ullm::Scheduled && presentation.vsync))));
-            println!("[display] requested {:?}, vsync {}, pacing {}; effective window {:?}",
-                presentation.window, presentation.vsync, pacing.is_some() && presentation.vsync && presentation.pacing, window_mode);
-            let mut builder = video.window(&format!("{} · DXGI", crate::application().name), mode.width, mode.height);
+            let pacing = providers
+                .pacing
+                .as_ref()
+                .map(pacing_plugin::PacingPlugin::load)
+                .transpose()
+                .map_err(|e| {
+                    crate::incident::warn(
+                        "pacing.load",
+                        "Pacing plugin unavailable",
+                        e,
+                        "Using standard DXGI without adaptive or fixed frame pacing",
+                    )
+                })
+                .ok()
+                .flatten();
+            let window_mode = presentation.effective_window(
+                ultra_low_latency == Ullm::CompositionControl
+                    || (pacing.is_some()
+                        && (vrr_requested
+                            || (ultra_low_latency == Ullm::Scheduled && presentation.vsync))),
+            );
+            println!(
+                "[display] requested {:?}, vsync {}, pacing {}; effective window {:?}",
+                presentation.window,
+                presentation.vsync,
+                pacing.is_some() && presentation.vsync && presentation.pacing,
+                window_mode
+            );
+            let mut builder = video.window(
+                &format!("{} · DXGI", crate::application().name),
+                mode.width,
+                mode.height,
+            );
             builder.allow_highdpi();
-            if config.hide_until_connected { builder.hidden(); }
+            if config.hide_until_connected {
+                builder.hidden();
+            }
             match window_mode {
                 WindowMode::Windowed => builder.resizable(),
                 WindowMode::Borderless => builder.fullscreen_desktop(),
                 WindowMode::Fullscreen => builder.fullscreen(),
             };
             let window = builder.position_centered().build()?;
-            let renderer =
-                dxgi::Dxgi::open(&window, preference.profile(), pacing, vrr, mode, presentation, config.layout, ultra_low_latency, providers.repair,
-                    providers.draws, providers.sources)?;
+            let renderer = dxgi::Dxgi::open(
+                &window,
+                preference.profile(),
+                pacing,
+                vrr,
+                mode,
+                presentation,
+                config.layout,
+                ultra_low_latency,
+                providers.repair,
+                providers.draws,
+                providers.sources,
+            )?;
             let mut events = sdl.event_pump()?;
             let mut decoder = Decoder::selected(providers.decoder, preference, mode, policy)?;
             let mut playback = Playback::new(
@@ -1130,7 +1303,11 @@ pub fn with_output<T>(
         }
     }
     let mut output = Output::open(
-        fixture, preference, mode, policy, providers.decoder,
+        fixture,
+        preference,
+        mode,
+        policy,
+        providers.decoder,
         presentation.map_or(WindowMode::Windowed, |p| p.window),
         #[cfg(sdl_presenter)]
         pacing,
@@ -1200,14 +1377,13 @@ impl Output {
         policy: DecoderPolicy,
         factory: Option<Factory<VideoDecoder>>,
         window_mode: WindowMode,
-        #[cfg(sdl_presenter)]
-        pacing: wayland_pacing::Request,
-        #[cfg(sdl_presenter)]
-        smoothing: Option<(Factory<crate::plugins::native::VideoRepair>, u32)>,
-        #[cfg(sdl_presenter)]
-        draws: Factories<crate::plugins::native::VideoDraw>,
-        #[cfg(sdl_presenter)]
-        sources: Factories<crate::plugins::native::VideoSource>,
+        #[cfg(sdl_presenter)] pacing: wayland_pacing::Request,
+        #[cfg(sdl_presenter)] smoothing: Option<(
+            Factory<crate::plugins::native::VideoRepair>,
+            u32,
+        )>,
+        #[cfg(sdl_presenter)] draws: Factories<crate::plugins::native::VideoDraw>,
+        #[cfg(sdl_presenter)] sources: Factories<crate::plugins::native::VideoSource>,
     ) -> Result<Self> {
         let decoder = Decoder::selected(factory, preference, mode, policy)?;
         let sdl = sdl2::init()?;
@@ -1220,8 +1396,9 @@ impl Output {
             "Live video"
         };
         #[cfg(sdl_presenter)]
-        let require_gl = smoothing.is_some() || (pacing.requested()
-            && (driver == "wayland" || driver == "x11" && pacing.plugin.is_some()));
+        let require_gl = smoothing.is_some()
+            || (pacing.requested()
+                && (driver == "wayland" || driver == "x11" && pacing.plugin.is_some()));
         #[cfg(not(sdl_presenter))]
         let require_gl = false;
         #[cfg(sdl_presenter)]
@@ -1233,7 +1410,11 @@ impl Output {
         #[cfg(not(sdl_presenter))]
         let prefer_gl = false;
         let create_canvas = |gl: bool| -> Result<Canvas<Window>> {
-            let mut builder = video.window(&format!("{} · {title}", crate::application().name), mode.width, mode.height);
+            let mut builder = video.window(
+                &format!("{} · {title}", crate::application().name),
+                mode.width,
+                mode.height,
+            );
             builder.position_centered();
             if driver == "cocoa" {
                 builder.allow_highdpi();
@@ -1247,18 +1428,27 @@ impl Output {
             }
             if gl {
                 prepare_opengl(&video, &mut builder);
-                let name = if cfg!(target_os = "android") { "opengles2" } else { "opengl" };
-                let index = sdl2::render::drivers().position(|d| d.name == name)
+                let name = if cfg!(target_os = "android") {
+                    "opengles2"
+                } else {
+                    "opengl"
+                };
+                let index = sdl2::render::drivers()
+                    .position(|d| d.name == name)
                     .ok_or_else(|| format!("The SDL {name} driver is unavailable"))?;
-                Ok(builder.build()?.into_canvas().index(index as u32).accelerated().build()?)
+                Ok(builder
+                    .build()?
+                    .into_canvas()
+                    .index(index as u32)
+                    .accelerated()
+                    .build()?)
             } else if matches!(driver, "cocoa" | "android") {
                 // SDL chooses the native accelerated renderer (Metal or GLES)
                 // where possible and can fall back to software.
                 Ok(builder.build()?.into_canvas().build()?)
             } else {
-                let software = || -> Result<_> {
-                    Ok(builder.build()?.into_canvas().software().build()?)
-                };
+                let software =
+                    || -> Result<_> { Ok(builder.build()?.into_canvas().software().build()?) };
                 // SDL may still create a GL-backed window surface for a
                 // software canvas. On X servers without GLX this can crash
                 // inside SDL. Scope the fallback hint to canvas creation.
@@ -1269,7 +1459,9 @@ impl Output {
                         video.gl_unload_library();
                     } else if sdl2::hint::get(HINT).is_none() && sdl2::hint::set(HINT, "0") {
                         let result = software();
-                        unsafe { sdl2::sys::SDL_ResetHint(c"SDL_FRAMEBUFFER_ACCELERATION".as_ptr()); }
+                        unsafe {
+                            sdl2::sys::SDL_ResetHint(c"SDL_FRAMEBUFFER_ACCELERATION".as_ptr());
+                        }
                         return result;
                     }
                 }
@@ -1285,13 +1477,18 @@ impl Output {
                 } else {
                     ("video.vsync", "OpenGL V-Sync unavailable")
                 };
-                crate::incident::warn(operation, reason, error,
-                    "Continuing with the plain SDL renderer");
+                crate::incident::warn(
+                    operation,
+                    reason,
+                    error,
+                    "Continuing with the plain SDL renderer",
+                );
                 create_canvas(false)?
             }
             other => other?,
         };
-        if let Some(refresh) = canvas.window()
+        if let Some(refresh) = canvas
+            .window()
             .display_index()
             .ok()
             .and_then(|index| video.current_display_mode(index).ok())
@@ -1317,14 +1514,26 @@ impl Output {
             #[cfg(sdl_presenter)]
             pacing,
             #[cfg(sdl_presenter)]
-            repair: smoothing.map(|(factory, tolerance)| {
-                smoothing::Smoothing::open(factory, &canvas, mode, preference.profile(), tolerance)
-            }).transpose()?,
+            repair: smoothing
+                .map(|(factory, tolerance)| {
+                    smoothing::Smoothing::open(
+                        factory,
+                        &canvas,
+                        mode,
+                        preference.profile(),
+                        tolerance,
+                    )
+                })
+                .transpose()?,
             #[cfg(sdl_presenter)]
             drawing: drawing::GlDrawing::open(&canvas, draws, sources, mode, preference.profile())
                 .unwrap_or_else(|error| {
-                    crate::incident::warn("video.draw.load", "Draw plugins unavailable", error,
-                        "Continuing with the plain picture");
+                    crate::incident::warn(
+                        "video.draw.load",
+                        "Draw plugins unavailable",
+                        error,
+                        "Continuing with the plain picture",
+                    );
                     None
                 }),
             canvas,
@@ -1344,7 +1553,8 @@ impl Output {
         )?;
         let window = self.canvas.window().clone();
         #[cfg(sdl_presenter)]
-        let (feedback, scheduled, adaptive) = self.pacing.open(&mut self.canvas, self.decoder.mode)?;
+        let (feedback, scheduled, adaptive) =
+            self.pacing.open(&mut self.canvas, self.decoder.mode)?;
         let renderer = Box::new(SdlRenderer {
             trace_sample: None,
             #[cfg(sdl_presenter)]
@@ -1441,7 +1651,11 @@ struct Spare {
 }
 impl Spare {
     fn at(&self, index: usize) -> Instant {
-        let us = if index == self.count { self.interval } else { self.offsets[index] };
+        let us = if index == self.count {
+            self.interval
+        } else {
+            self.offsets[index]
+        };
         self.start + Duration::from_micros(us.into())
     }
 }
@@ -1537,21 +1751,37 @@ impl Playback<'_> {
                 self.renderer.start_trace(&t);
                 self.trace = Some(t);
             }
-            Err(e) => {
-                crate::incident::warn("trace.open", "Timing capture did not start", e, "Streaming continues without timing capture")
-            }
+            Err(e) => crate::incident::warn(
+                "trace.open",
+                "Timing capture did not start",
+                e,
+                "Streaming continues without timing capture",
+            ),
         }
     }
     pub fn start_overlay(&mut self) {
         self.renderer.toggle_overlay();
         println!("[overlay] frame timing graph enabled (F3 toggles)");
     }
-    pub fn hardware_decoder(&self) -> bool { self.decoder.hardware }
-    pub fn composition_active(&self) -> bool { self.renderer.composition_active() }
-    pub fn vrr_active(&self) -> bool { self.renderer.vrr_active() }
-    pub fn queue_horizon_us(&self) -> u64 { self.renderer.queue_horizon_us() }
-    pub fn ullm_rate_limit_hz(&self) -> Option<i32> { self.renderer.ullm_rate_limit_hz() }
-    pub fn reveal(&mut self) { self.window.show(); self.window.raise(); }
+    pub fn hardware_decoder(&self) -> bool {
+        self.decoder.hardware
+    }
+    pub fn composition_active(&self) -> bool {
+        self.renderer.composition_active()
+    }
+    pub fn vrr_active(&self) -> bool {
+        self.renderer.vrr_active()
+    }
+    pub fn queue_horizon_us(&self) -> u64 {
+        self.renderer.queue_horizon_us()
+    }
+    pub fn ullm_rate_limit_hz(&self) -> Option<i32> {
+        self.renderer.ullm_rate_limit_hz()
+    }
+    pub fn reveal(&mut self) {
+        self.window.show();
+        self.window.raise();
+    }
 
     pub fn capture(
         &mut self,
@@ -1574,7 +1804,10 @@ impl Playback<'_> {
     }
     #[cfg(sdl_controllers)]
     pub fn input_focused(&self) -> bool {
-        self.capture.as_ref().map_or_else(|| self.window.has_input_focus(), |capture| capture.input_focused())
+        self.capture.as_ref().map_or_else(
+            || self.window.has_input_focus(),
+            |capture| capture.input_focused(),
+        )
     }
     pub fn quit_requested(&mut self, signal: &AtomicBool) -> bool {
         if signal.load(Ordering::Acquire) {
@@ -1599,9 +1832,15 @@ impl Playback<'_> {
                 Event::AppTerminating { .. } => return true,
                 Event::AppWillEnterBackground { .. }
                 | Event::AppDidEnterBackground { .. }
-                | Event::Window { win_event: WindowEvent::FocusLost, .. } => self.focused = false,
+                | Event::Window {
+                    win_event: WindowEvent::FocusLost,
+                    ..
+                } => self.focused = false,
                 Event::AppDidEnterForeground { .. } => self.focused = self.window.has_input_focus(),
-                Event::Window { win_event: WindowEvent::FocusGained, .. } => self.focused = true,
+                Event::Window {
+                    win_event: WindowEvent::FocusGained,
+                    ..
+                } => self.focused = true,
                 _ => (),
             }
             if matches!(
@@ -1621,7 +1860,14 @@ impl Playback<'_> {
                 self.renderer.suspend_feedback();
             }
             #[cfg(any(windows, target_os = "macos", target_os = "android"))]
-            if matches!(event, Event::AppDidEnterForeground { .. } | Event::Window { win_event: WindowEvent::Restored, .. }) {
+            if matches!(
+                event,
+                Event::AppDidEnterForeground { .. }
+                    | Event::Window {
+                        win_event: WindowEvent::Restored,
+                        ..
+                    }
+            ) {
                 // Safe when disconnected: the bridge guards the common-c session lifetime.
                 unsafe { ml_capture_clock_reset() };
             }
@@ -1678,7 +1924,9 @@ impl Playback<'_> {
         if let Some(trace) = &mut self.trace {
             trace.resolve(|id, sample| self.renderer.resolve_trace(id, sample));
         }
-        if let Some(feed) = &mut self.feed { feed.poll(|| self.renderer.timing_snapshot()); }
+        if let Some(feed) = &mut self.feed {
+            feed.poll(|| self.renderer.timing_snapshot());
+        }
         quit
     }
 
@@ -1735,10 +1983,7 @@ impl Playback<'_> {
             self.stats.superseded += 1;
             return Ok(DecodeProgress::Normal);
         }
-        if let Err(error) = self
-            .decoder
-            .send(unit)
-        {
+        if let Err(error) = self.decoder.send(unit) {
             crate::session::wire::decode_error();
             return self.decoder_error(error);
         }
@@ -1752,7 +1997,9 @@ impl Playback<'_> {
         if self.stats.units == 0 || !self.decoder.hardware {
             return Ok(());
         }
-        let DecoderHandle::Linked(native, _) = self.decoder.handle else { return Ok(()) };
+        let DecoderHandle::Linked(native, _) = self.decoder.handle else {
+            return Ok(());
+        };
         // SAFETY: the linked decoder is owned by this playback thread. No
         // further packets are sent to this instance after fixture EOF.
         let status = unsafe { ml_decoder_drain(native.as_ptr()) };
@@ -1778,11 +2025,20 @@ impl Playback<'_> {
             #[cfg(windows)]
             let next_id = self.presentation_id(self.stats.decoded + 1);
             #[cfg(windows)]
-            let direct = (frame.2.0 & 0xc0000 != 0 && self.deferred.is_none()
-                && self.post.is_empty() && self.digest.is_none() && self.processed_digest.is_none()
-                && self.oracle.is_none() && !self.stats.measure_motion)
+            let direct = (frame.2.0 & 0xc0000 != 0
+                && self.deferred.is_none()
+                && self.post.is_empty()
+                && self.digest.is_none()
+                && self.processed_digest.is_none()
+                && self.oracle.is_none()
+                && !self.stats.measure_motion)
                 .then_some((&mut *self.renderer as &mut dyn Renderer, next_id));
-            match self.decoder.receive(&mut frame, unit, #[cfg(windows)] direct) {
+            match self.decoder.receive(
+                &mut frame,
+                unit,
+                #[cfg(windows)]
+                direct,
+            ) {
                 Ok(DecodeOutput::Frame) => {
                     frame.4 = self.renderer.decoder_output(&frame.1);
                 }
@@ -1794,11 +2050,17 @@ impl Playback<'_> {
                     self.frames.push(frame);
                     let unit = unit.ok_or("missing skipped PyroWave access unit")?;
                     self.stats.pyro_skipped += 1;
-                    if self.last_pyro_skip_warning.is_none_or(|at| at.elapsed() >= Duration::from_secs(5)) {
+                    if self
+                        .last_pyro_skip_warning
+                        .is_none_or(|at| at.elapsed() >= Duration::from_secs(5))
+                    {
                         self.last_pyro_skip_warning = Some(Instant::now());
                         crate::incident::warn(
                             "video.pyrowave.frame",
-                            &format!("Discarded PyroWave frame {} ({} skipped this stream)", unit.sequence, self.stats.pyro_skipped),
+                            &format!(
+                                "Discarded PyroWave frame {} ({} skipped this stream)",
+                                unit.sequence, self.stats.pyro_skipped
+                            ),
                             reason,
                             "Continuing with the next independent frame",
                         );
@@ -1814,11 +2076,18 @@ impl Playback<'_> {
             if self.decoder.hardware && !self.hardware_verified {
                 self.hardware_verified = true;
                 if frame.0.is_empty() {
-                    println!("[decode] GPU-resident PyroWave {}x{} {} {} HDR active={}",
-                        frame.3.width, frame.3.height, if frame.2.full() { "4:4:4" } else { "4:2:0" },
-                        if frame.2.ten() { "R16" } else { "R8" }, frame.1.tags[3]);
+                    println!(
+                        "[decode] GPU-resident PyroWave {}x{} {} {} HDR active={}",
+                        frame.3.width,
+                        frame.3.height,
+                        if frame.2.full() { "4:4:4" } else { "4:2:0" },
+                        if frame.2.ten() { "R16" } else { "R8" },
+                        frame.1.tags[3]
+                    );
                 } else {
-                    println!("[decode] hardware frame verified and downloaded at negotiated depth/chroma");
+                    println!(
+                        "[decode] hardware frame verified and downloaded at negotiated depth/chroma"
+                    );
                 }
             }
             if let Some(digest) = self.digest.as_mut() {
@@ -1847,7 +2116,8 @@ impl Playback<'_> {
             "decoder exceeded the output budget for one access unit"
         } else {
             "decoder exceeded the outstanding frame limit at end of stream"
-        }.into())
+        }
+        .into())
     }
 
     fn filter(&mut self, id: u64, frame: &mut Frame) -> Result<()> {
@@ -1856,8 +2126,10 @@ impl Playback<'_> {
             if first == Some(i) && !frame.0.is_empty() {
                 // A pending handoff can still present the previous picture.
                 // Save each repaint's input under its own decode ID.
-                self.layer_inputs.push_back((id,
-                    Frame(frame.0.clone(), frame.1, frame.2, frame.3, 0, frame.5)));
+                self.layer_inputs.push_back((
+                    id,
+                    Frame(frame.0.clone(), frame.1, frame.2, frame.3, 0, frame.5),
+                ));
             }
             layer.apply(frame)?;
         }
@@ -1875,7 +2147,8 @@ impl Playback<'_> {
             // Direct Vulkan emits one frame per independent access unit.
             // Never let another decode reuse its slot before presentation.
             debug_assert!(self.deferred.is_none());
-            self.renderer.prepare_handoff(&frame, self.presentation_id(id), self.show_stats)?;
+            self.renderer
+                .prepare_handoff(&frame, self.presentation_id(id), self.show_stats)?;
             self.deferred = Some((id, frame));
             return Ok(());
         }
@@ -1883,8 +2156,10 @@ impl Playback<'_> {
         // A flip can arrive during decode. At refresh-rate input, serving a
         // full frame of backlog first can keep us one picture behind forever.
         // Preserve cadence for closely spaced completions after a short stall.
-        if ready && let Some((_, held)) = &self.deferred
-            && held.4 != 0 && frame.3.fps > 0
+        if ready
+            && let Some((_, held)) = &self.deferred
+            && held.4 != 0
+            && frame.3.fps > 0
             && frame.4.saturating_sub(held.4) >= 1_000_000 / frame.3.fps as u64
         {
             self.discard_deferred();
@@ -1908,11 +2183,16 @@ impl Playback<'_> {
     }
 
     fn present_frame(&mut self, frame_id: u64, frame: Frame) -> Result<()> {
-        let layer_input = self.layer_inputs.front().is_some_and(|(id, _)| *id == frame_id)
+        let layer_input = self
+            .layer_inputs
+            .front()
+            .is_some_and(|(id, _)| *id == frame_id)
             .then(|| self.layer_inputs.pop_front().unwrap().1);
         let frame_id = self.presentation_id(frame_id);
         // A skipped real submission still consumes its ID.
-        if let Some((_, id, _)) = &mut self.redraw { *id = frame_id; }
+        if let Some((_, id, _)) = &mut self.redraw {
+            *id = frame_id;
+        }
         let viewport = frame.5;
         let (decoded, submitted) = (self.stats.decoded, self.stats.presented);
         self.raise_panel();
@@ -1954,7 +2234,9 @@ impl Playback<'_> {
         // Vulkan may lend its tracker to a worker during event polling.
         // The tracker has been returned here and the accepted frame recorded.
         #[cfg(sdl_presenter)]
-        if let Some(feed) = &mut self.feed { feed.poll(|| self.renderer.timing_snapshot()); }
+        if let Some(feed) = &mut self.feed {
+            feed.poll(|| self.renderer.timing_snapshot());
+        }
         let accepted = outcome == Submission::Accepted;
         let accepted_at = (accepted && !self.post.is_empty()).then(Instant::now);
         for layer in &mut self.post {
@@ -1965,8 +2247,8 @@ impl Playback<'_> {
                 self.redraw = Some((Instant::now(), frame_id, base));
             }
             self.map_input(viewport);
-            let renderer_redraw = self.renderer.can_redraw()
-                && !self.post.iter().any(|layer| layer.can_redraw());
+            let renderer_redraw =
+                self.renderer.can_redraw() && !self.post.iter().any(|layer| layer.can_redraw());
             if let Some(start) = accepted_at
                 && let Some(layer) = self.post.last_mut()
                 && let Some(frame) = self.frames.last()
@@ -1977,17 +2259,29 @@ impl Playback<'_> {
                 let count = layer.schedule(&frame.1, interval, &mut offsets)?;
                 if count > 0 {
                     self.spare = Some(Spare {
-                        start, source: self.frames.pop().unwrap(), id: frame_id,
-                        interval, offsets, count, index: 0, keep_for_redraw: renderer_redraw,
+                        start,
+                        source: self.frames.pop().unwrap(),
+                        id: frame_id,
+                        interval,
+                        offsets,
+                        count,
+                        index: 0,
+                        keep_for_redraw: renderer_redraw,
                     });
                 }
             }
             // Repaint the finished picture without running filters again.
             // Scheduled extras retain it until their last opportunity.
             if renderer_redraw {
-                let next = if self.spare.is_none() { self.frames.pop() } else { None };
-                let old = std::mem::replace(&mut self.redraw,
-                    next.map(|frame| (Instant::now(), frame_id, frame)));
+                let next = if self.spare.is_none() {
+                    self.frames.pop()
+                } else {
+                    None
+                };
+                let old = std::mem::replace(
+                    &mut self.redraw,
+                    next.map(|frame| (Instant::now(), frame_id, frame)),
+                );
                 self.frames.extend(old.map(|(_, _, frame)| frame));
             }
         }
@@ -2008,7 +2302,9 @@ impl Playback<'_> {
     fn map_input(&mut self, filtered: Option<crate::desktop::provider::Viewport>) {
         let viewport = stack(filtered, self.renderer.viewport());
         // Go back to the plain mapping once nothing moves the picture.
-        if let Some(c) = &mut self.capture && (viewport.is_some() || self.remapped) {
+        if let Some(c) = &mut self.capture
+            && (viewport.is_some() || self.remapped)
+        {
             c.viewport(viewport.unwrap_or_default());
         }
         self.remapped = viewport.is_some();
@@ -2021,7 +2317,8 @@ impl Playback<'_> {
         if let Some((id, frame)) = self.deferred.take() {
             self.layer_inputs.retain(|(saved, _)| *saved != id);
             if let Some(sample) = self.renderer.local_skip(&frame)
-                && let Some(trace) = self.trace.as_mut() {
+                && let Some(trace) = self.trace.as_mut()
+            {
                 trace.observe(id + self.additional_ids, frame.1.tags, 1, sample);
             }
             self.frames.push(frame);
@@ -2036,7 +2333,9 @@ impl Playback<'_> {
         Ok(())
     }
 
-    pub fn packet_header(&self) -> Option<u64> { self.renderer.packet_header() }
+    pub fn packet_header(&self) -> Option<u64> {
+        self.renderer.packet_header()
+    }
     pub fn idle_timeout(&self, limit: Duration) -> Duration {
         let limit = self.spare.as_ref().map_or(limit, |s| {
             limit.min(s.at(s.index).saturating_duration_since(Instant::now()))
@@ -2060,7 +2359,8 @@ impl Playback<'_> {
             let index = s.index;
             s.index += 1;
             let deadline = s.at(s.index);
-            if self.deferred.is_none() && Instant::now() < deadline
+            if self.deferred.is_none()
+                && Instant::now() < deadline
                 && self.renderer.handoff_ready()?
                 && let Some(layer) = self.post.last_mut()
             {
@@ -2099,7 +2399,8 @@ impl Playback<'_> {
             self.map_input(viewport);
         }
         self.raise_panel();
-        if self.deferred.is_none() && self.spare.is_none()
+        if self.deferred.is_none()
+            && self.spare.is_none()
             && let Some((last, id, base)) = self.redraw.as_mut()
             && last.elapsed() >= Duration::from_millis(16)
             && self.renderer.handoff_ready()?
@@ -2131,7 +2432,10 @@ impl Playback<'_> {
                 } else {
                     // Already filtered. Its own metadata no longer applies.
                     (base.1, base.4) = Default::default();
-                    (self.renderer.submit(base, *id, None)? == Submission::Accepted, base.5)
+                    (
+                        self.renderer.submit(base, *id, None)? == Submission::Accepted,
+                        base.5,
+                    )
                 };
                 if accepted {
                     self.map_input(viewport);
@@ -2140,8 +2444,12 @@ impl Playback<'_> {
         }
         self.renderer.on_idle()
     }
-    pub fn awaiting_handoff(&self) -> bool { self.deferred.is_some() }
-    pub fn wait_for_handoff(&self) { self.renderer.wait_for_handoff(); }
+    pub fn awaiting_handoff(&self) -> bool {
+        self.deferred.is_some()
+    }
+    pub fn wait_for_handoff(&self) {
+        self.renderer.wait_for_handoff();
+    }
 
     fn decoder_error(
         &mut self,
@@ -2151,13 +2459,18 @@ impl Playback<'_> {
         // Only auto-selection has candidates left, and none may replace a
         // working decoder once it has produced output.
         #[cfg(target_os = "linux")]
-        if !self.hardware_verified && !self.decoder.remaining_vaapi.as_slice().is_empty()
+        if !self.hardware_verified
+            && !self.decoder.remaining_vaapi.as_slice().is_empty()
             && let Some(decoder) = Decoder::open_vaapi(
                 std::mem::take(&mut self.decoder.remaining_vaapi),
-                self.decoder.profile, self.decoder.mode, self.decoder.policy,
+                self.decoder.profile,
+                self.decoder.mode,
+                self.decoder.policy,
             )?
         {
-            eprintln!("[decode] initial VA-API output failed ({error}), trying another render node");
+            eprintln!(
+                "[decode] initial VA-API output failed ({error}), trying another render node"
+            );
             *self.decoder = decoder;
             return Ok(DecodeProgress::NeedIdr);
         }
@@ -2168,7 +2481,12 @@ impl Playback<'_> {
         {
             return Err(error);
         }
-        crate::incident::warn("video.decoder.recover", "Hardware decode failed", error, "Dropping hardware reference state and attempting software recovery at an IDR");
+        crate::incident::warn(
+            "video.decoder.recover",
+            "Hardware decode failed",
+            error,
+            "Dropping hardware reference state and attempting software recovery at an IDR",
+        );
         *self.decoder = Decoder::open(
             &DecodePreference::Fallback(self.decoder.profile),
             self.decoder.mode,
@@ -2205,12 +2523,20 @@ impl Playback<'_> {
             "video totals: access units {}, decoded {}, submitted {}",
             self.stats.units, self.stats.decoded, self.stats.presented
         );
-        if self.stats.measure_motion { println!("submitted luma changes: {}", self.stats.changes); }
+        if self.stats.measure_motion {
+            println!("submitted luma changes: {}", self.stats.changes);
+        }
         if self.stats.pyro_skipped != 0 {
-            println!("[decode] PyroWave frames skipped: {}", self.stats.pyro_skipped);
+            println!(
+                "[decode] PyroWave frames skipped: {}",
+                self.stats.pyro_skipped
+            );
         }
         if self.stats.superseded != 0 {
-            println!("[judder] Late originals replaced: {}", self.stats.superseded);
+            println!(
+                "[judder] Late originals replaced: {}",
+                self.stats.superseded
+            );
         }
     }
 }
@@ -2218,42 +2544,90 @@ impl Playback<'_> {
 // A closed, one-second GOP; SPS/PPS and IDR recur on every loop. Timestamps
 // continue across loops exactly as they do on a single live stream.
 const DEMO: &[u8] = include_bytes!("../assets/demo-4k60.h264au");
-pub fn demo(signal: &Arc<AtomicBool>, mut config: OutputConfig, check_backbuffer: bool, stats: bool, graph: bool, rate_sweep: bool, trace_dir: Option<&Path>, timing_file: Option<&Path>) -> Result<()> {
+pub fn demo(
+    signal: &Arc<AtomicBool>,
+    mut config: OutputConfig,
+    check_backbuffer: bool,
+    stats: bool,
+    graph: bool,
+    rate_sweep: bool,
+    trace_dir: Option<&Path>,
+    timing_file: Option<&Path>,
+) -> Result<()> {
     config.timing_feed = timing_file.is_some();
     config.providers = Providers::select(&mut crate::plugins::preferences(), None)?;
     if config.providers.renderer.is_some() && (check_backbuffer || rate_sweep) {
         return Err("the presentation test requires the linked DXGI renderer".into());
     }
-    config.mode = if rate_sweep { Mode { width:1280,height:720,fps:120 } } else { Mode { width:3840,height:2160,fps:60 } };
-    let description = trace_dir.map(|dir| (dir, format!("Local demo: {:?}, presentation {:?}, VRR {:?}, mode {:?}",
-        config.mode,config.presentation,config.vrr,config.ultra_low_latency)));
-    with_output(true, signal, &DecodePreference::Explicit(Profile::H264), config, |playback| {
-        if let Some((dir, description)) = description { playback.start_trace(dir, description); }
-        let start = Instant::now();
-        playback.stats.measure_motion = true;
-        playback.show_stats = stats;
-        if graph { playback.start_overlay(); }
-        playback.feed = timing_file.map(crate::diagnostics::feed::Feed::open).transpose()?;
-        if rate_sweep { return sweep::run(playback,signal); }
-        let mut input = DEMO;
-        let mut sequence = 0;
-        while start.elapsed() < Duration::from_secs(10) {
-            if playback.quit_requested(signal) { return Ok(()); }
-            playback.service_handoff()?;
-            if input.is_empty() { input = DEMO; }
-            let unit = read_fixture_unit(&mut input, sequence)?.ok_or("empty demo clip")?;
-            if check_backbuffer && matches!(sequence, 0 | 29 | 59) {
-                playback.renderer.check_next_upload();
-            }
-            playback.process(0, unit)?;
-            sequence += 1;
-            let next = Duration::from_micros(u64::from(sequence) * 1_000_000 / 60);
-            thread::sleep(next.saturating_sub(start.elapsed()));
+    config.mode = if rate_sweep {
+        Mode {
+            width: 1280,
+            height: 720,
+            fps: 120,
         }
-        playback.report();
-        if playback.stats.changes < 2 { return Err("demo did not present moving video".into()); }
-        Ok(())
-    })
+    } else {
+        Mode {
+            width: 3840,
+            height: 2160,
+            fps: 60,
+        }
+    };
+    let description = trace_dir.map(|dir| {
+        (
+            dir,
+            format!(
+                "Local demo: {:?}, presentation {:?}, VRR {:?}, mode {:?}",
+                config.mode, config.presentation, config.vrr, config.ultra_low_latency
+            ),
+        )
+    });
+    with_output(
+        true,
+        signal,
+        &DecodePreference::Explicit(Profile::H264),
+        config,
+        |playback| {
+            if let Some((dir, description)) = description {
+                playback.start_trace(dir, description);
+            }
+            let start = Instant::now();
+            playback.stats.measure_motion = true;
+            playback.show_stats = stats;
+            if graph {
+                playback.start_overlay();
+            }
+            playback.feed = timing_file
+                .map(crate::diagnostics::feed::Feed::open)
+                .transpose()?;
+            if rate_sweep {
+                return sweep::run(playback, signal);
+            }
+            let mut input = DEMO;
+            let mut sequence = 0;
+            while start.elapsed() < Duration::from_secs(10) {
+                if playback.quit_requested(signal) {
+                    return Ok(());
+                }
+                playback.service_handoff()?;
+                if input.is_empty() {
+                    input = DEMO;
+                }
+                let unit = read_fixture_unit(&mut input, sequence)?.ok_or("empty demo clip")?;
+                if check_backbuffer && matches!(sequence, 0 | 29 | 59) {
+                    playback.renderer.check_next_upload();
+                }
+                playback.process(0, unit)?;
+                sequence += 1;
+                let next = Duration::from_micros(u64::from(sequence) * 1_000_000 / 60);
+                thread::sleep(next.saturating_sub(start.elapsed()));
+            }
+            playback.report();
+            if playback.stats.changes < 2 {
+                return Err("demo did not present moving video".into());
+            }
+            Ok(())
+        },
+    )
 }
 
 pub fn fixture(
@@ -2268,75 +2642,75 @@ pub fn fixture(
     let mode = config.mode;
     config.providers = Providers::select(&mut crate::plugins::preferences(), filter)?;
     config.providers.check_display(feedback, false)?;
-    with_output(
-        true,
-        signal,
-        preference,
-        config,
-        |playback| {
-            if overlay {
-                playback.start_overlay();
+    with_output(true, signal, preference, config, |playback| {
+        if overlay {
+            playback.start_overlay();
+        }
+        if feedback {
+            playback.enable_wayland_feedback();
+        }
+        playback.stats.measure_motion = true;
+        playback.processed_digest = Some(openssl::sha::Sha256::new());
+        playback.digest = Some(openssl::sha::Sha256::new());
+        let mut queue = Queue::default();
+        let fixture_start = Instant::now();
+        for sequence in 0..600 {
+            if playback.quit_requested(signal) {
+                return Err("fixture stopped before completion".into());
             }
-            if feedback {
-                playback.enable_wayland_feedback();
+            let Some(mut unit) = read_fixture_unit(&mut input, sequence)? else {
+                break;
+            };
+            unit.rtp = (u64::from(sequence) * 90_000 / mode.fps as u64) as u32;
+            unit.source_us = u64::from(sequence) * 1_000_000 / mode.fps as u64;
+            unit.hdr = preference.profile().1;
+            if sequence == 0 && preference.profile().0 != 1 {
+                unit.idr = true;
             }
-            playback.stats.measure_motion = true;
-            playback.processed_digest = Some(openssl::sha::Sha256::new());
-            playback.digest = Some(openssl::sha::Sha256::new());
-            let mut queue = Queue::default();
-            let fixture_start = Instant::now();
-            for sequence in 0..600 {
-                if playback.quit_requested(signal) {
-                    return Err("fixture stopped before completion".into());
-                }
-                let Some(mut unit) = read_fixture_unit(&mut input, sequence)? else {
-                    break;
-                };
-                unit.rtp = (u64::from(sequence) * 90_000 / mode.fps as u64) as u32;
-                unit.source_us = u64::from(sequence) * 1_000_000 / mode.fps as u64;
-                unit.hdr = preference.profile().1;
-                if sequence == 0 && preference.profile().0 != 1 {
-                    unit.idr = true;
-                }
-                if !queue.accepts(unit.data.len(), unit.idr) {
-                    continue;
-                }
-                queue.push(unit);
-                let (generation, unit) = queue.pop().expect("fixture queued an access unit");
-                if playback.process(generation, unit)? == DecodeProgress::NeedIdr {
-                    queue.break_chain();
-                }
-                let next = fixture_start
-                    + Duration::from_micros(
-                        (u64::from(sequence) + 1) * 1_000_000 / mode.fps as u64,
-                    );
-                thread::sleep(next.saturating_duration_since(Instant::now()));
+            if !queue.accepts(unit.data.len(), unit.idr) {
+                continue;
             }
-            #[cfg(target_os = "android")]
-            playback.drain_fixture()?;
-            playback.report();
-            println!(
-                "canonical planar SHA-256: {}",
-                hex::encode(playback.digest.take().expect("fixture digest").finish())
+            queue.push(unit);
+            let (generation, unit) = queue.pop().expect("fixture queued an access unit");
+            if playback.process(generation, unit)? == DecodeProgress::NeedIdr {
+                queue.break_chain();
+            }
+            let next = fixture_start
+                + Duration::from_micros((u64::from(sequence) + 1) * 1_000_000 / mode.fps as u64);
+            thread::sleep(next.saturating_duration_since(Instant::now()));
+        }
+        #[cfg(target_os = "android")]
+        playback.drain_fixture()?;
+        playback.report();
+        println!(
+            "canonical planar SHA-256: {}",
+            hex::encode(playback.digest.take().expect("fixture digest").finish())
+        );
+        println!(
+            "renderer input YUV{}P{} SHA-256: {}",
+            if preference.profile().full() {
+                "444"
+            } else {
+                "420"
+            },
+            if preference.profile().ten() {
+                "10LE"
+            } else {
+                ""
+            },
+            hex::encode(playback.processed_digest.take().unwrap().finish())
+        );
+        queue.close();
+        if playback.recovering() {
+            return Err("fixture ended before software IDR recovery".into());
+        }
+        if playback.stats.changes < 2 {
+            return Err(
+                "fixture requires at least three successive distinct presented frames".into(),
             );
-            println!(
-                "renderer input YUV{}P{} SHA-256: {}",
-                if preference.profile().full() { "444" } else { "420" },
-                if preference.profile().ten() { "10LE" } else { "" },
-                hex::encode(playback.processed_digest.take().unwrap().finish())
-            );
-            queue.close();
-            if playback.recovering() {
-                return Err("fixture ended before software IDR recovery".into());
-            }
-            if playback.stats.changes < 2 {
-                return Err(
-                    "fixture requires at least three successive distinct presented frames".into(),
-                );
-            }
-            Ok(())
-        },
-    )?;
+        }
+        Ok(())
+    })?;
     println!("offline fixture stopped: decoder and SDL window released");
     Ok(())
 }
@@ -2358,7 +2732,9 @@ fn read_fixture_unit(input: &mut impl Read, sequence: u32) -> Result<Option<Acce
         .any(|nalu| nalu[..3] == [0, 0, 1] && nalu[3] & 0x1f == 5);
     let assembled = unsafe { ml_frame_clock() };
     #[cfg(streaming_media)]
-    unsafe { ml_stats_input(assembled, sequence, sequence * 1500, 0, 0, 0, 0, 0, 0, 0) };
+    unsafe {
+        ml_stats_input(assembled, sequence, sequence * 1500, 0, 0, 0, 0, 0, 0, 0)
+    };
     Ok(Some(AccessUnit {
         data,
         pyro_packets: Vec::new(),
@@ -2413,11 +2789,16 @@ mod tests {
         for name in ["h264", "hevc", "av1"] {
             let preference = DecodePreference::explicit(name).unwrap();
             let profile = preference.profile();
-            let software = Decoder::open(&preference, Mode::default(), DecoderPolicy::Software).unwrap();
+            let software =
+                Decoder::open(&preference, Mode::default(), DecoderPolicy::Software).unwrap();
             assert!(!software.hardware);
             assert_eq!(software.profile, profile);
-            let fallback = Decoder::open(&DecodePreference::Fallback(profile), Mode::default(),
-                DecoderPolicy::Automatic).unwrap();
+            let fallback = Decoder::open(
+                &DecodePreference::Fallback(profile),
+                Mode::default(),
+                DecoderPolicy::Automatic,
+            )
+            .unwrap();
             assert!(!fallback.hardware);
             assert_eq!(fallback.profile, profile);
         }
@@ -2439,7 +2820,8 @@ mod tests {
         config.timing_feed = false;
         config.layout = tsuki_sdk::timing_feed::StatsLayout::parse(
             br#"{"contract":"stats-layout/1","scale_percent":105,"rows":["cpu_prepare"]}"#,
-        ).unwrap();
+        )
+        .unwrap();
         assert!(config.check_package_stats().is_err());
     }
 
@@ -2447,11 +2829,25 @@ mod tests {
     #[test]
     fn explicit_vaapi_respects_decoder_policy() {
         let unavailable = DecodePreference::vaapi(
-            crate::VaapiDevice::Path("/nonexistent/sdk-test-absent-device".into()), None,
-        ).unwrap();
+            crate::VaapiDevice::Path("/nonexistent/sdk-test-absent-device".into()),
+            None,
+        )
+        .unwrap();
         let open = |policy| Decoder::selected(None, &unavailable, Mode::default(), policy);
-        assert!(open(DecoderPolicy::Software).err().unwrap().to_string().contains("VA-API"));
-        assert!(open(DecoderPolicy::Hardware).err().unwrap().to_string().contains("required hardware"));
+        assert!(
+            open(DecoderPolicy::Software)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("VA-API")
+        );
+        assert!(
+            open(DecoderPolicy::Hardware)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("required hardware")
+        );
         assert!(!open(DecoderPolicy::Automatic).unwrap().hardware);
         let auto = DecodePreference::vaapi(crate::VaapiDevice::Auto, Some("hevc10")).unwrap();
         assert_eq!(auto.profile(), Profile::parse("hevc10").unwrap());
@@ -2466,7 +2862,11 @@ mod tests {
             idr,
             sequence: 0,
             rtp: 0,
-            receive_us: 0, reassembled_us: 0, source_us: 0, capture_host_us: 0, modeled_lead_us: 0,
+            receive_us: 0,
+            reassembled_us: 0,
+            source_us: 0,
+            capture_host_us: 0,
+            modeled_lead_us: 0,
             hdr: false,
             full_range: false,
             #[cfg(linux_pyrowave)]
@@ -2477,17 +2877,33 @@ mod tests {
 
     #[test]
     fn low_latency_sheds_only_expired_independent_units() {
-        for (pyro, low_latency, expired) in [(true,true,true), (false,true,true), (true,false,true), (true,true,false)] {
+        for (pyro, low_latency, expired) in [
+            (true, true, true),
+            (false, true, true),
+            (true, false, true),
+            (true, true, false),
+        ] {
             let mut queue = Queue::default();
             for sequence in 1..=2 {
                 let mut picture = unit(100, sequence == 1);
                 picture.sequence = sequence;
-                if pyro { picture.pyro_packets.push(PyroPacket::default()); }
-                if expired { picture.arrived -= Duration::from_millis(25); }
+                if pyro {
+                    picture.pyro_packets.push(PyroPacket::default());
+                }
+                if expired {
+                    picture.arrived -= Duration::from_millis(25);
+                }
                 queue.push(picture);
             }
             let skipped = pyro && low_latency && expired;
-            assert_eq!(queue.pop_for_playback(low_latency, 116, 0).unwrap().1.sequence, if skipped { 2 } else { 1 });
+            assert_eq!(
+                queue
+                    .pop_for_playback(low_latency, 116, 0)
+                    .unwrap()
+                    .1
+                    .sequence,
+                if skipped { 2 } else { 1 }
+            );
             assert_eq!(queue.bytes, if skipped { 0 } else { 100 });
             assert_eq!(queue.dropped, u64::from(skipped));
         }
@@ -2564,7 +2980,9 @@ mod tests {
         }
         struct RendererStub<'a>(&'a Gate);
         impl Renderer for RendererStub<'_> {
-            fn overlap_input_with_decode(&self) -> bool { true }
+            fn overlap_input_with_decode(&self) -> bool {
+                true
+            }
             fn prepare_handoff(&mut self, _: &Frame, id: u64, _: bool) -> Result<()> {
                 assert!(self.0.prepared.replace(Some(id)).is_none());
                 Ok(())
@@ -2572,18 +2990,32 @@ mod tests {
             fn handoff_ready(&mut self) -> Result<bool> {
                 Ok(!self.0.pending.get())
             }
-            fn submit(&mut self, frame: &Frame, id: u64, _: Option<&mut Oracle>) -> Result<Submission> {
+            fn submit(
+                &mut self,
+                frame: &Frame,
+                id: u64,
+                _: Option<&mut Oracle>,
+            ) -> Result<Submission> {
                 assert!(!self.0.pending.replace(true), "second unconfirmed present");
                 if let Some(prepared) = self.0.prepared.take() {
-                    assert_eq!(prepared, id, "Vulkan must submit the prepared presentation ID");
+                    assert_eq!(
+                        prepared, id,
+                        "Vulkan must submit the prepared presentation ID"
+                    );
                 }
                 self.0.submitted.borrow_mut().push((id, frame.4));
                 self.0.pixel.set(frame.0.first().copied());
-                self.0.generated.set(frame.1.tags == [0; 4] && frame.1.reassembled_us == 0);
+                self.0
+                    .generated
+                    .set(frame.1.tags == [0; 4] && frame.1.reassembled_us == 0);
                 Ok(Submission::Accepted)
             }
-            fn can_redraw(&self) -> bool { self.0.animated.get() }
-            fn redraw(&mut self, _: u64) -> Result<bool> { Ok(self.0.animated.get()) }
+            fn can_redraw(&self) -> bool {
+                self.0.animated.get()
+            }
+            fn redraw(&mut self, _: u64) -> Result<bool> {
+                Ok(self.0.animated.get())
+            }
             fn local_skip(&mut self, frame: &Frame) -> Option<crate::diagnostics::Sample> {
                 self.0.skipped.borrow_mut().push((frame.1.tags[0], frame.4));
                 None
@@ -2599,20 +3031,32 @@ mod tests {
         const CHILD: &str = "M7_TEST_HANDOFF_CHILD";
         if std::env::var_os(CHILD).is_none() {
             let output = std::process::Command::new(std::env::current_exe()?)
-                .args(["--exact", "video::tests::fixed_ullm_waits_for_matched_feedback_and_keeps_one_local_frame"])
+                .args([
+                    "--exact",
+                    "video::tests::fixed_ullm_waits_for_matched_feedback_and_keeps_one_local_frame",
+                ])
                 .env(CHILD, "1")
                 .env("SDL_VIDEODRIVER", "dummy")
                 .output()?;
-            assert!(output.status.success(), "{}\n{}",
-                String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
             return Ok(());
         }
         let sdl = sdl2::init()?;
         let video = sdl.video()?;
         let window = video.window("handoff test", 64, 64).hidden().build()?;
         let mut events = sdl.event_pump()?;
-        let mode = Mode { width: 256, height: 256, fps: 120 };
-        let mut decoder = Decoder::open(&DecodePreference::Software, mode, DecoderPolicy::Software)?;
+        let mode = Mode {
+            width: 256,
+            height: 256,
+            fps: 120,
+        };
+        let mut decoder =
+            Decoder::open(&DecodePreference::Software, mode, DecoderPolicy::Software)?;
         let tmp = tempfile::tempdir()?;
         let gate = Gate::default();
         let mut playback = Playback::new(
@@ -2622,10 +3066,19 @@ mod tests {
             &mut decoder,
         );
 
-        let frame = |seq: u32| Frame(
-            Vec::new(), FrameMeta { tags: [seq, 0, 0, 0], ..Default::default() },
-            Profile::H264, mode, u64::from(seq) * 8_333, None,
-        );
+        let frame = |seq: u32| {
+            Frame(
+                Vec::new(),
+                FrameMeta {
+                    tags: [seq, 0, 0, 0],
+                    ..Default::default()
+                },
+                Profile::H264,
+                mode,
+                u64::from(seq) * 8_333,
+                None,
+            )
+        };
         playback.offer_decoded(1, frame(1))?;
         playback.offer_decoded(2, frame(2))?;
         playback.service_handoff()?;
@@ -2650,11 +3103,17 @@ mod tests {
         burst.4 = 42_000;
         gate.pending.set(false);
         playback.offer_decoded(6, burst)?;
-        assert_eq!(*gate.submitted.borrow(), [(1, 8_333), (3, 24_999), (5, 41_665)]);
+        assert_eq!(
+            *gate.submitted.borrow(),
+            [(1, 8_333), (3, 24_999), (5, 41_665)]
+        );
         assert!(playback.awaiting_handoff());
         gate.pending.set(false);
         playback.service_handoff()?;
-        assert_eq!(*gate.submitted.borrow(), [(1, 8_333), (3, 24_999), (5, 41_665), (6, 42_000)]);
+        assert_eq!(
+            *gate.submitted.borrow(),
+            [(1, 8_333), (3, 24_999), (5, 41_665), (6, 42_000)]
+        );
         assert!(!playback.awaiting_handoff());
 
         // With overlap enabled, even an open gate lets the loop service
@@ -2671,7 +3130,10 @@ mod tests {
 
         // The provider chooses two offsets. Backpressure and a broken
         // decode chain cancel opportunities without consuming IDs.
-        let mut layer = crate::plugins::native::Plugins::<crate::plugins::native::VideoFilter>::fixture_layer(tmp.path())?;
+        let mut layer =
+            crate::plugins::native::Plugins::<crate::plugins::native::VideoFilter>::fixture_layer(
+                tmp.path(),
+            )?;
         let planar = |seq| {
             let mut f = frame(seq);
             f.0 = vec![0; Profile::H264.size(mode)];
@@ -2733,8 +3195,12 @@ mod tests {
                 f.0[0] += 1;
                 Ok(())
             }
-            fn can_redraw(&self) -> bool { true }
-            fn redraw(&mut self, _: u64) -> Result<bool> { Ok(true) }
+            fn can_redraw(&self) -> bool {
+                true
+            }
+            fn redraw(&mut self, _: u64) -> Result<bool> {
+                Ok(true)
+            }
         }
         playback.post.push(Box::new(Idle));
         playback.layer_inputs.push_back((20, planar(20)));
@@ -2760,15 +3226,23 @@ mod tests {
                 f.0[0] = f.0[0] * 2 + self.0;
                 Ok(())
             }
-            fn can_redraw(&self) -> bool { self.1 }
-            fn redraw(&mut self, _: u64) -> Result<bool> { Ok(self.1) }
+            fn can_redraw(&self) -> bool {
+                self.1
+            }
+            fn redraw(&mut self, _: u64) -> Result<bool> {
+                Ok(self.1)
+            }
         }
         let idle = |playback: &mut Playback| {
             gate.pending.set(false);
             playback.redraw.as_mut().unwrap().0 = Instant::now() - Duration::from_millis(30);
             playback.on_idle()
         };
-        playback.post = vec![Box::new(Step(1, false)), Box::new(Step(2, true)), Box::new(Step(3, false))];
+        playback.post = vec![
+            Box::new(Step(1, false)),
+            Box::new(Step(2, true)),
+            Box::new(Step(3, false)),
+        ];
         let mut real = planar(30);
         playback.filter(30, &mut real)?;
         assert_eq!((real.0[0], playback.layer_inputs.len()), (11, 1));
@@ -2824,8 +3298,15 @@ mod tests {
         // source for a renderer plugin's next idle repaint.
         struct Extra;
         impl PostProcess for Extra {
-            fn apply(&mut self, _: &mut Frame) -> Result<()> { Ok(()) }
-            fn schedule(&mut self, _: &FrameMeta, interval: u32, offsets: &mut [u32]) -> Result<usize> {
+            fn apply(&mut self, _: &mut Frame) -> Result<()> {
+                Ok(())
+            }
+            fn schedule(
+                &mut self,
+                _: &FrameMeta,
+                interval: u32,
+                offsets: &mut [u32],
+            ) -> Result<usize> {
                 offsets[0] = interval / 4;
                 Ok(1)
             }
@@ -2884,7 +3365,10 @@ mod tests {
             true,
             &signal,
             &DecodePreference::Explicit(Profile::H264),
-            OutputConfig { decoder: DecoderPolicy::Hardware, ..Default::default() },
+            OutputConfig {
+                decoder: DecoderPolicy::Hardware,
+                ..Default::default()
+            },
             |playback| {
                 for seq in 0..5 {
                     let unit = read_fixture_unit(&mut input, seq)?.expect("missing access unit");
@@ -2895,7 +3379,11 @@ mod tests {
                 playback.decoder.inject_failure = true;
                 let unit = read_fixture_unit(&mut input, 5)?.expect("missing access unit");
                 let error = playback.process(0, unit).unwrap_err();
-                assert!(error.to_string().contains("injected decoder-output failure"));
+                assert!(
+                    error
+                        .to_string()
+                        .contains("injected decoder-output failure")
+                );
                 assert!(playback.decoder.hardware);
                 assert!(!playback.recovering());
                 Ok(())
@@ -2909,8 +3397,10 @@ mod tests {
     fn vaapi_hardware_recovers_at_next_idr() {
         let path = std::env::var_os("MOONLIGHT_TEST_VAAPI_FIXTURE")
             .expect("set MOONLIGHT_TEST_VAAPI_FIXTURE to the generated short-GOP clip");
-        let node = std::env::var_os("MOONLIGHT_TEST_RENDER_NODE").map(PathBuf::from)
-            .or_else(|| vaapi_nodes().into_iter().next()).expect("no VA-API render node");
+        let node = std::env::var_os("MOONLIGHT_TEST_RENDER_NODE")
+            .map(PathBuf::from)
+            .or_else(|| vaapi_nodes().into_iter().next())
+            .expect("no VA-API render node");
         let node = std::fs::canonicalize(node).unwrap();
         let open_nodes = || {
             std::fs::read_dir("/proc/self/fd")
@@ -2922,7 +3412,8 @@ mod tests {
         let initial_fds = open_nodes();
         let signal = Arc::new(AtomicBool::new(false));
         let mut input = std::io::BufReader::new(std::fs::File::open(path).unwrap());
-        let preference = DecodePreference::vaapi(crate::VaapiDevice::Path(node.clone()), None).unwrap();
+        let preference =
+            DecodePreference::vaapi(crate::VaapiDevice::Path(node.clone()), None).unwrap();
         with_output(
             true,
             &signal,

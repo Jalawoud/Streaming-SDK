@@ -71,7 +71,8 @@ impl Trace {
         let mut log = File::create(dir.path().join("session.txt"))?;
         writeln!(
             log,
-            "{} presentation diagnostics\n{description}\nTimes are monotonic microseconds. display_us is a matched OS flip for Composition or a projected refresh for dxgi_vsync. Zero means unavailable. No optical timing.", crate::application().name
+            "{} presentation diagnostics\n{description}\nTimes are monotonic microseconds. display_us is a matched OS flip for Composition or a projected refresh for dxgi_vsync. Zero means unavailable. No optical timing.",
+            crate::application().name
         )?;
         let mut csv = BufWriter::new(File::create(dir.path().join("frames.csv"))?);
         let (queue, rx) = mpsc::sync_channel::<Record>(256);
@@ -125,15 +126,19 @@ impl Trace {
         if self.pending.len() == 64 {
             self.emit_front();
         }
-        self.pending.push_back(Record { id, sequence: meta[0], rtp: meta[1], status, sample });
+        self.pending.push_back(Record {
+            id,
+            sequence: meta[0],
+            rtp: meta[1],
+            status,
+            sample,
+        });
     }
     pub fn resolve(&mut self, mut lookup: impl FnMut(u64, &mut Sample) -> bool) {
         while let Some(r) = self.pending.front_mut() {
             // Timed VRR uses the same present IDs as fixed Composition.
             // The renderer immediately retires IDs it cannot correlate.
-            if r.status == 0 && r.sample.present_id != 0
-                && !lookup(r.id, &mut r.sample)
-            {
+            if r.status == 0 && r.sample.present_id != 0 && !lookup(r.id, &mut r.sample) {
                 break;
             }
             self.emit_front();
@@ -141,7 +146,11 @@ impl Trace {
     }
     fn emit_front(&mut self) {
         let record = self.pending.pop_front().unwrap();
-        if self.queue.as_ref().is_some_and(|q| q.try_send(record).is_err()) {
+        if self
+            .queue
+            .as_ref()
+            .is_some_and(|q| q.try_send(record).is_err())
+        {
             self.lost += 1;
         }
     }
@@ -176,7 +185,9 @@ pub fn export(root: &Path) -> Result<PathBuf> {
             };
             let limit = if cfg!(target_os = "linux") && name != "session.txt" {
                 meta.len()
-            } else { LIMIT };
+            } else {
+                LIMIT
+            };
             if !meta.is_file() || meta.len() > limit {
                 return Err("invalid recording file".into());
             }
@@ -205,8 +216,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut t = Trace::start(dir.path(), "VRR".into()).unwrap();
         let sample = Sample {
-            adaptive_eligible: 1, present_id: 85, submitted_us: 110000,
-            target_us: 116000, repair_period_us: 11905, ..Default::default()
+            adaptive_eligible: 1,
+            present_id: 85,
+            submitted_us: 110000,
+            target_us: 116000,
+            repair_period_us: 11905,
+            ..Default::default()
         };
         t.observe(80, [0; 4], 0, sample);
         t.resolve(|_, _| false);
@@ -221,25 +236,57 @@ mod tests {
         drop(t);
         let mut a = zip::ZipArchive::new(File::open(export(dir.path()).unwrap()).unwrap()).unwrap();
         let mut text = String::new();
-        a.by_name("frames.csv").unwrap().read_to_string(&mut text).unwrap();
-        assert!(text.lines().nth(1).unwrap().ends_with(",,0,85,0,0,116002,117000,0,0,11905"));
+        a.by_name("frames.csv")
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
+        assert!(
+            text.lines()
+                .nth(1)
+                .unwrap()
+                .ends_with(",,0,85,0,0,116002,117000,0,0,11905")
+        );
     }
     #[test]
     fn delayed_feedback_keeps_frame_order_and_unmatched_rows() {
         let dir = tempfile::tempdir().unwrap();
         let mut t = Trace::start(dir.path(), "fixed test".into()).unwrap();
         let s = Sample {
-            fixed_mode: 3, period_us: 8333, present_id: 43, epoch: 1,
-            decoded_us: 99000, prepared_us: 100000, submitted_us: 100100,
-            planned_refresh_us: 105000, ..Default::default()
+            fixed_mode: 3,
+            period_us: 8333,
+            present_id: 43,
+            epoch: 1,
+            decoded_us: 99000,
+            prepared_us: 100000,
+            submitted_us: 100100,
+            planned_refresh_us: 105000,
+            ..Default::default()
         };
         t.observe(10, [0; 4], 0, s);
-        t.observe(11, [0; 4], 1, Sample { fixed_mode: 3, ..Default::default() });
+        t.observe(
+            11,
+            [0; 4],
+            1,
+            Sample {
+                fixed_mode: 3,
+                ..Default::default()
+            },
+        );
         t.resolve(|_, _| false);
         assert_eq!(t.pending.len(), 2);
-        t.observe(12, [0; 4], 0, Sample { present_id: 44, ..s });
+        t.observe(
+            12,
+            [0; 4],
+            0,
+            Sample {
+                present_id: 44,
+                ..s
+            },
+        );
         t.resolve(|id, sample| {
-            if id == 12 { return false; }
+            if id == 12 {
+                return false;
+            }
             assert_eq!((id, sample.present_id), (10, 43));
             sample.display_us = 105002;
             sample.observed_us = 105180;
@@ -249,12 +296,20 @@ mod tests {
         drop(t);
         let mut a = zip::ZipArchive::new(File::open(export(dir.path()).unwrap()).unwrap()).unwrap();
         let mut text = String::new();
-        a.by_name("frames.csv").unwrap().read_to_string(&mut text).unwrap();
+        a.by_name("frames.csv")
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
         let rows = text.lines().skip(1).collect::<Vec<_>>();
         assert_eq!(rows.len(), 3);
-        assert!(rows[0].starts_with("10,") && rows[0].ends_with("ullm,8333,43,100000,105000,105002,105180,0,0,0"));
+        assert!(
+            rows[0].starts_with("10,")
+                && rows[0].ends_with("ullm,8333,43,100000,105000,105002,105180,0,0,0")
+        );
         assert!(rows[1].starts_with("11,") && rows[1].ends_with("ullm,0,0,0,0,0,0,0,0,0"));
-        assert!(rows[2].starts_with("12,") && rows[2].ends_with("ullm,8333,44,100000,105000,0,0,0,0,0"));
+        assert!(
+            rows[2].starts_with("12,") && rows[2].ends_with("ullm,8333,44,100000,105000,0,0,0,0,0")
+        );
     }
     #[test]
     fn export_only_closed_two_files_and_verify_content() {
@@ -290,7 +345,10 @@ mod tests {
             .read_to_string(&mut text)
             .unwrap();
         assert!(text.lines().next().unwrap().ends_with("lost_packets,fixed_mode,period_us,present_id,prepared_us,planned_refresh_us,display_us,observed_us,interpolated,repair_rtp,repair_period_us"));
-        assert_eq!(text.lines().nth(1), Some("5,7,90000,110,0,123,0,0,0,2,60,80,90,3,,0,0,0,0,0,0,1,90225,16667"));
+        assert_eq!(
+            text.lines().nth(1),
+            Some("5,7,90000,110,0,123,0,0,0,2,60,80,90,3,,0,0,0,0,0,0,1,90225,16667")
+        );
         assert!(a.by_name("session.txt").is_ok());
     }
 }

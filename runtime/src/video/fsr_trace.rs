@@ -21,8 +21,10 @@ static LOST: AtomicU64 = AtomicU64::new(0);
 pub(crate) fn trace_ingress(sequence: u32, rtp: u32, processing: u16, bytes: usize) {
     enqueue(|| {
         let host_us = u32::from(processing) * 100;
-        format!("[fsr-v1] ingress={sequence} rtp={rtp} host_processing_us={host_us} bytes={bytes}\n")
-            .into_bytes()
+        format!(
+            "[fsr-v1] ingress={sequence} rtp={rtp} host_processing_us={host_us} bytes={bytes}\n"
+        )
+        .into_bytes()
     });
 }
 

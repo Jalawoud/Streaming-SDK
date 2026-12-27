@@ -1,9 +1,10 @@
 use super::*;
-use crate::plugins::native::{
-    Factories, RepairFn, VideoDraw, VideoRepair, VideoSource,
+use super::{
+    drawing::{DrawInputs, Drawing},
+    pacing_plugin::PacingPlugin,
 };
 use crate::desktop::{Panel, provider::Viewport};
-use super::{drawing::{DrawInputs, Drawing}, pacing_plugin::PacingPlugin};
+use crate::plugins::native::{Factories, RepairFn, VideoDraw, VideoRepair, VideoSource};
 
 #[repr(C)]
 struct RepairInput {
@@ -29,7 +30,9 @@ unsafe extern "C" {
         vsync: i32,
         pacing: i32,
         ultra_low_latency: i32,
-        layout: *const u8, font: *const u8, font_len: u32,
+        layout: *const u8,
+        font: *const u8,
+        font_len: u32,
     ) -> *mut c_void;
     fn ml_dxgi_composition_active(p: *mut c_void) -> i32;
     fn ml_dxgi_vrr_active(p: *mut c_void) -> i32;
@@ -38,8 +41,13 @@ unsafe extern "C" {
     fn ml_dxgi_close(p: *mut c_void);
     fn ml_dxgi_device(p: *mut c_void) -> *mut c_void;
     fn ml_dxgi_receive_pyro(
-        p: *mut c_void, decoder: *mut c_void, id: u64, meta: *mut FrameMeta,
-        packets: *const PyroPacket, count: usize, critical: u32,
+        p: *mut c_void,
+        decoder: *mut c_void,
+        id: u64,
+        meta: *mut FrameMeta,
+        packets: *const PyroPacket,
+        count: usize,
+        critical: u32,
     ) -> i32;
     fn ml_dxgi_submit(
         p: *mut c_void,
@@ -57,10 +65,19 @@ unsafe extern "C" {
     fn ml_stats_decode(now: u64, assembled: u64, start: u64);
     fn ml_dxgi_handoff_ready(p: *mut c_void) -> i32;
     fn ml_dxgi_wait_handoff(p: *mut c_void);
-    fn ml_dxgi_local_skip(p: *mut c_void, meta: *const FrameMeta, decoded: u64, sample: *mut crate::diagnostics::Sample);
+    fn ml_dxgi_local_skip(
+        p: *mut c_void,
+        meta: *const FrameMeta,
+        decoded: u64,
+        sample: *mut crate::diagnostics::Sample,
+    );
     fn ml_dxgi_reset(p: *mut c_void);
     fn ml_dxgi_poll(p: *mut c_void);
-    fn ml_dxgi_resolve_trace(p: *mut c_void, id: u64, sample: *mut crate::diagnostics::Sample) -> i32;
+    fn ml_dxgi_resolve_trace(
+        p: *mut c_void,
+        id: u64,
+        sample: *mut crate::diagnostics::Sample,
+    ) -> i32;
 }
 pub(super) fn prepare_window() {
     // Embedded clients inherit their host UI's DPI policy. Only the CLI owns
@@ -135,14 +152,18 @@ impl Dxgi {
                 FONT.len() as u32,
             )
         })
-        .ok_or("D3D11 presentation unavailable; an interactive Windows graphics session is required")?;
+        .ok_or(
+            "D3D11 presentation unavailable; an interactive Windows graphics session is required",
+        )?;
         if let Some(provider) = &hud {
             // Bind before the first draw. Drop joins the DXGI raster thread
             // via ml_dxgi_close before the library is unloaded.
             unsafe { ml_dxgi_bind_hud(p.as_ptr(), provider.formatter()) };
         }
         // Opening the session is where a pacing plugin can still bow out.
-        if let Some(pacing) = &mut pacing { pacing.check(""); }
+        if let Some(pacing) = &mut pacing {
+            pacing.check("");
+        }
         let mut renderer = Self {
             p,
             _pacing: pacing,
@@ -158,15 +179,24 @@ impl Dxgi {
         };
         if let Some(factory) = repair {
             // Borrowed by the module until close, on this viewer thread only.
-            let device = NonNull::new(unsafe { ml_dxgi_device(p.as_ptr()) }).ok_or("missing DXGI device")?;
+            let device =
+                NonNull::new(unsafe { ml_dxgi_device(p.as_ptr()) }).ok_or("missing DXGI device")?;
             let tolerance_us = VrrSettings::interval_tolerance_us(settings);
-            renderer.repair = factory.repair(mode, profile, device, tolerance_us).map_err(|e| {
-                crate::incident::warn("video.repair.open", "FSR Frame Smoothing unavailable", e,
-                    "Continuing with the original video")
-            }).ok();
+            renderer.repair = factory
+                .repair(mode, profile, device, tolerance_us)
+                .map_err(|e| {
+                    crate::incident::warn(
+                        "video.repair.open",
+                        "FSR Frame Smoothing unavailable",
+                        e,
+                        "Continuing with the original video",
+                    )
+                })
+                .ok();
         }
         if !draws.is_empty() {
-            let device = NonNull::new(unsafe { ml_dxgi_device(p.as_ptr()) }).ok_or("missing DXGI device")?;
+            let device =
+                NonNull::new(unsafe { ml_dxgi_device(p.as_ptr()) }).ok_or("missing DXGI device")?;
             renderer.drawing = Some(Drawing::open(draws, sources, mode, profile, device)?);
         }
         Ok(renderer)
@@ -182,17 +212,41 @@ impl Drop for Dxgi {
 impl Renderer for Dxgi {
     fn timing_snapshot(&self) -> Option<TimingSnapshot> {
         let mut s = NativeSnapshot::default();
-        if unsafe { ml_dxgi_timing(self.p.as_ptr(), &mut s, size_of::<NativeSnapshot>()) } == 0 { return None; }
-        let mut graph_frames=vec![GraphFrame::default();64];
-        let count=unsafe { ml_dxgi_points(self.p.as_ptr(),s.observed_us,graph_frames.as_mut_ptr(),64) };
+        if unsafe { ml_dxgi_timing(self.p.as_ptr(), &mut s, size_of::<NativeSnapshot>()) } == 0 {
+            return None;
+        }
+        let mut graph_frames = vec![GraphFrame::default(); 64];
+        let count = unsafe {
+            ml_dxgi_points(
+                self.p.as_ptr(),
+                s.observed_us,
+                graph_frames.as_mut_ptr(),
+                64,
+            )
+        };
         graph_frames.truncate(count as usize);
-        let presenter = match s.path { 0 => "dxgi-standard", 1 => "dxgi-fallback", 2 => "dxgi-guarded", 3 => "composition-timed", _ => "unknown" };
+        let presenter = match s.path {
+            0 => "dxgi-standard",
+            1 => "dxgi-fallback",
+            2 => "dxgi-guarded",
+            3 => "composition-timed",
+            _ => "unknown",
+        };
         Some(s.into_snapshot(presenter, graph_frames))
     }
-    fn native_stats(&mut self, enabled: bool) -> bool { self.stats = enabled; true }
-    fn check_next_upload(&mut self) { self.check_upload = true; }
-    fn composition_active(&self) -> bool { unsafe { ml_dxgi_composition_active(self.p.as_ptr()) != 0 } }
-    fn vrr_active(&self) -> bool { unsafe { ml_dxgi_vrr_active(self.p.as_ptr()) != 0 } }
+    fn native_stats(&mut self, enabled: bool) -> bool {
+        self.stats = enabled;
+        true
+    }
+    fn check_next_upload(&mut self) {
+        self.check_upload = true;
+    }
+    fn composition_active(&self) -> bool {
+        unsafe { ml_dxgi_composition_active(self.p.as_ptr()) != 0 }
+    }
+    fn vrr_active(&self) -> bool {
+        unsafe { ml_dxgi_vrr_active(self.p.as_ptr()) != 0 }
+    }
     fn ullm_rate_limit_hz(&self) -> Option<i32> {
         let hz = unsafe { ml_dxgi_ullm_rate_limit_hz(self.p.as_ptr()) };
         (hz > 0).then_some(hz)
@@ -201,10 +255,12 @@ impl Renderer for Dxgi {
         Some(self.sample)
     }
     fn resolve_trace(&self, id: u64, sample: &mut crate::diagnostics::Sample) -> bool {
-        unsafe { ml_dxgi_resolve_trace(self.p.as_ptr(),id,sample) != 0 }
+        unsafe { ml_dxgi_resolve_trace(self.p.as_ptr(), id, sample) != 0 }
     }
     fn reset_timing(&mut self) {
-        if let Some(repair) = &mut self.repair { repair.reset(); }
+        if let Some(repair) = &mut self.repair {
+            repair.reset();
+        }
         if let Some(d) = &mut self.drawing {
             d.reset();
         }
@@ -214,21 +270,40 @@ impl Renderer for Dxgi {
     }
     fn handoff_ready(&mut self) -> Result<bool> {
         match unsafe { ml_dxgi_handoff_ready(self.p.as_ptr()) } {
-            0 => Ok(true), 1 => Ok(false),
+            0 => Ok(true),
+            1 => Ok(false),
             hr => Err(format!("Display handoff failed ({:08x})", hr as u32).into()),
         }
     }
-    fn wait_for_handoff(&self) { unsafe { ml_dxgi_wait_handoff(self.p.as_ptr()) } }
-    fn receive_pyro_planes(&mut self, decoder: NonNull<c_void>, id: u64,
-                           meta: &mut FrameMeta, unit: &AccessUnit) -> i32 {
-        if self.check_upload { return 0; }
+    fn wait_for_handoff(&self) {
+        unsafe { ml_dxgi_wait_handoff(self.p.as_ptr()) }
+    }
+    fn receive_pyro_planes(
+        &mut self,
+        decoder: NonNull<c_void>,
+        id: u64,
+        meta: &mut FrameMeta,
+        unit: &AccessUnit,
+    ) -> i32 {
+        if self.check_upload {
+            return 0;
+        }
         // SAFETY: the linked decoder and D3D context are exclusively held on
         // this thread. All mapped planes are unmapped before the call returns.
         let result = unsafe {
-            ml_dxgi_receive_pyro(self.p.as_ptr(), decoder.as_ptr(), id, meta,
-                unit.pyro_packets.as_ptr(), unit.pyro_packets.len(), unit.critical_packets)
+            ml_dxgi_receive_pyro(
+                self.p.as_ptr(),
+                decoder.as_ptr(),
+                id,
+                meta,
+                unit.pyro_packets.as_ptr(),
+                unit.pyro_packets.len(),
+                unit.critical_packets,
+            )
         };
-        if result > 0 { self.direct_frame = Some(id); }
+        if result > 0 {
+            self.direct_frame = Some(id);
+        }
         result
     }
     fn local_skip(&mut self, frame: &Frame) -> Option<crate::diagnostics::Sample> {
@@ -244,7 +319,8 @@ impl Renderer for Dxgi {
         let mut repair = self.repair.as_mut().map(|instance| {
             let (context, run) = instance.callback();
             RepairInput {
-                context, run,
+                context,
+                run,
                 result: 0,
             }
         });
@@ -257,7 +333,11 @@ impl Renderer for Dxgi {
         let mut submit = |draws: *mut DrawInputs| unsafe {
             ml_dxgi_submit(
                 p.as_ptr(),
-                if direct || f.0.is_empty() { std::ptr::null() } else { f.0.as_ptr() },
+                if direct || f.0.is_empty() {
+                    std::ptr::null()
+                } else {
+                    f.0.as_ptr()
+                },
                 id,
                 flags,
                 check.into(),
@@ -272,10 +352,16 @@ impl Renderer for Dxgi {
             Some(d) => d.around(submit),
             None => submit(std::ptr::null_mut()),
         };
-        if let Some(input) = repair && !(0..=1).contains(&input.result) {
+        if let Some(input) = repair
+            && !(0..=1).contains(&input.result)
+        {
             self.repair = None;
-            crate::incident::warn("video.repair.frame", "FSR Frame Smoothing disabled",
-                format!("provider returned {}", input.result), "Continuing with original frames");
+            crate::incident::warn(
+                "video.repair.frame",
+                "FSR Frame Smoothing disabled",
+                format!("provider returned {}", input.result),
+                "Continuing with original frames",
+            );
         }
         match hr {
             0 => {
@@ -286,10 +372,16 @@ impl Renderer for Dxgi {
             n => Err(format!("D3D11 presentation failed ({:08x})", n as u32).into()),
         }
     }
-    fn viewport(&self) -> Option<Viewport> { self.drawing.as_ref()?.viewport }
-    fn panels(&self) -> &[Panel] { self.drawing.as_ref().map_or(&[], |d| &d.panels) }
+    fn viewport(&self) -> Option<Viewport> {
+        self.drawing.as_ref()?.viewport
+    }
+    fn panels(&self) -> &[Panel] {
+        self.drawing.as_ref().map_or(&[], |d| &d.panels)
+    }
     fn raise(&mut self, panel: String) {
-        if let Some(d) = &mut self.drawing { d.raise = Some(panel); }
+        if let Some(d) = &mut self.drawing {
+            d.raise = Some(panel);
+        }
     }
     fn can_redraw(&self) -> bool {
         self.drawing.as_ref().is_some_and(Drawing::can_redraw)

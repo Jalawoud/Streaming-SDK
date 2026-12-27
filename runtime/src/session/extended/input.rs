@@ -224,9 +224,14 @@ pub(super) fn feedback(kind: u16, p: &[u8]) {
         {
             // Apply the policy once, before choosing the app, package or native
             // endpoint. No device lock is held while the provider runs.
-            let mut scratch = [0; pad::HapticsPcm::MAX_FRAMES as usize * pad::HapticsPcm::FRAME_BYTES];
+            let mut scratch =
+                [0; pad::HapticsPcm::MAX_FRAMES as usize * pad::HapticsPcm::FRAME_BYTES];
             let packet = pad::HapticsPcm {
-                samples: streaming_input::policy::waveform(packet.sequence, packet.samples, &mut scratch),
+                samples: streaming_input::policy::waveform(
+                    packet.sequence,
+                    packet.samples,
+                    &mut scratch,
+                ),
                 ..packet
             };
             if crate::input::haptics::deliver(packet) {

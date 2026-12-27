@@ -4,8 +4,8 @@
 pub(crate) mod native;
 pub(crate) use crate::application::manager;
 pub(crate) use streaming_plugins::{
-    ActivePlugin, Descriptor, Filter, LumaLut, Selected, Selection, client_protocol, manifest, packaged,
-    stream_supports_face_maps,
+    ActivePlugin, Descriptor, Filter, LumaLut, Selected, Selection, client_protocol, manifest,
+    packaged, stream_supports_face_maps,
 };
 
 pub(crate) fn preferences() -> packaged::Preferences {
