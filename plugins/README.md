@@ -88,6 +88,16 @@ provider entry points. `Manager::module`, `m7_plugins_module` and `modules list`
 expose module updates separately. Only use `plugins check-media` and
 `plugins check-pacing` on trusted packages. They explicitly load native code.
 
+For a single report across the package, use `Manager::module_updater` or
+`modules updater status`. The companion returns one JSON document. Each
+operation uses the same release names and validators as `modules list`.
+Run `modules updater check [ID]` or `modules updater update [ID]` on a worker.
+Omitting the ID targets all configured modules. Roll back an individual
+selection with `modules updater rollback ID`. Use `modules updater policy`
+with `off`, `check` or `install` to choose the [SDK schedule](../modules/README.md).
+Call `modules updater tick` when the app opens and periodically while it runs.
+The SDK determines when work is due. Running sessions keep their selections.
+
 ## Let plugins call or replace an existing implementation
 
 Keep your streaming loop. For a stage the app already implements, expose a

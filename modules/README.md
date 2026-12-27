@@ -133,6 +133,95 @@ python3 -B sdk/modules/test-distribution.py out/host
 
 Use a distinct feed per module, target and baseline contract. Only pass trusted build outputs to the publisher. It checks the filename, original digest, Rust compiler identity for host libraries and dynamic symbol resolution against the original runtime and peers with `ldd -r`. The signed contract fingerprints the distribution. **Rust has no stable native ABI.** These checks cannot prove layout, ownership, inlining or behavior compatibility. Limit releases to compatible implementation changes, test with the original package and supported combinations of peer updates, and ship a fresh application for incompatible changes. Independently built forks need their own native builds and signing feeds. C contracts and data modules can share a feed across compatible builds.
 
+## Core module self-updater
+
+Tsuki and Amaterasu share the scheduler in `streaming_updates::updater`.
+Open **Settings → About → Core module updates** in Tsuki or
+**Plugins → Core module updates** in the Amaterasu management console.
+Only the local operator or distributor can provision a source. A browser
+request, community plugin or release manifest cannot add a module or pin.
+
+### Provision trusted sources
+
+Use an independently trusted Ed25519 **public** key and the exact packaged
+application. From the SDK root, create a new configuration in an existing
+private directory. Pass only the module IDs that this publisher may update.
+
+```sh
+python3 -B modules/feed.py /opt/tsuki/moonlight-7 publisher.pub.pem \
+  https://updates.example.org/core /private/tsuki/modules.json client.redirection
+python3 -B modules/feed.py /opt/amaterasu/vibeshine-core publisher.pub.pem \
+  https://updates.example.org/core /private/amaterasu/modules.json host.ui host.pointer --allow-code
+```
+
+The helper refuses to overwrite an existing file. Use `--allow-code` only
+for publishers trusted to run code or supply UI with the application's
+privileges. For multiple publishers, combine the approved entries in a
+single operator-controlled file for that application. For the privileged
+Windows seat helper, follow the [machine installation rules](seat-helpers/README.md).
+
+The helper prints a feed per ID, target and contract. A contract with a
+slash contributes multiple path segments, including the baseline fingerprint
+for private libraries. An absolute local directory works for offline releases.
+For example, publish a console release to the staging directory corresponding
+to the URL printed for `host.ui`, then serve that tree under the HTTPS base.
+
+```sh
+python3 -B modules/web-console/pack.py /build/amaterasu/web/dist console.web
+python3 -B modules/publish.py /srv/core/host.ui/any/web-console/1 \
+  /private/signing/console.pem console.web host.ui web-console/1 any 0.1.1
+```
+
+Keep signing keys outside the feed and client installations. Upload the
+digest-named blob before replacing `latest.json`. Use `distribution.py publish`
+for private libraries. Set `STREAMING_MODULES` to the absolute configuration
+path in the launcher or service environment and in any maintenance shell.
+The account needs write access to the adjacent installation store. Without
+pins, the updater makes no release requests.
+
+### Operate the updater
+
+| Mode | Behavior while the launcher or host is running |
+| --- | --- |
+| `off` (default) | Manual checks, updates and rollback only |
+| `check` | Check for signed offers and show availability |
+| `install` | Fetch and select eligible releases after verification |
+
+Changing to an automatic mode makes the next timer tick due immediately.
+The launcher and host check the schedule on startup and at one-minute
+intervals while enabled. A full check or update schedules the next attempt
+six hours later. Missed checks run on the next eligible tick. No standalone
+daemon is required. The host keeps checking with the browser closed.
+
+Both application CLIs expose the same JSON interface. Substitute
+`vibeshine-core` and an appropriate host ID for Amaterasu.
+
+```sh
+moonlight-7 modules updater status
+moonlight-7 modules updater policy check
+moonlight-7 modules updater tick
+moonlight-7 modules updater check
+moonlight-7 modules updater update client.hud
+moonlight-7 modules updater rollback client.hud
+moonlight-7 modules updater policy off
+```
+
+Omit the ID on `check` or `update` to operate on every configured module.
+Rollback always requires one ID. Update checks each source again and selects
+the latest compatible signed release. A failed module does not undo successful
+updates to its peers. Check each entry's `error` even when the command succeeds.
+A command-level error, such as an unknown ID, returns a nonzero exit code.
+`last_check` and `next_check` are Unix seconds or null. `changed` describes
+the current command. `selected` describes the next activation, which may
+differ from what a running session uses.
+
+The scheduler serializes writers per application and stores the mode, due time
+and display cache alongside installed releases. Status verifies local artifacts.
+An idle tick reads signed selection metadata without downloading or hashing each
+installed library. The loader verifies the bytes again before use. Keep the
+bundled files for recovery. Rollback preserves the highest accepted version,
+so a rolled-back release needs a higher version to be selected again.
+
 ## Install a single update
 
 Use a private directory controlled by the application or service account. Set `STREAMING_MODULES` to the absolute path of a JSON file there, in both the updater and the app environment. Each entry pins one source and the **32 raw bytes of its Ed25519 public key in hex**. Obtain the key independently from a trusted distributor. A native publisher can run code with all application privileges. Never accept keys or source configuration from a community feed. Without a configured source the app uses its bundled defaults and makes no module requests.

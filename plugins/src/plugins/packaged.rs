@@ -221,29 +221,32 @@ fn selected(
     streaming_updates::selected(&module_for(slot, id, contract, version))
 }
 
-enum ModuleResult {
-    List,
+enum ModuleResult<T> {
+    List(T),
     Action(streaming_updates::Outcome),
     LauncherPath(Option<PathBuf>),
 }
 
 // Keep package discovery, release aliases and operator pins identical for
-// embedded callers and the CLI. A list streams rows in distribution order.
-fn module_operation(
+// embedded callers, the CLI and the updater. Collect the trusted descriptors
+// before invoking a batch so every release uses the original validator.
+fn module_operation<T>(
     manager: &Manager,
     action: &str,
     id: &str,
-    mut describe: impl FnMut(&streaming_updates::Module<'_>),
-) -> Result<ModuleResult> {
+    inventory: impl FnOnce(&[streaming_updates::Module<'_>]) -> Result<T>,
+) -> Result<ModuleResult<T>> {
+    let mut modules = Vec::new();
+    let mut bindings = Vec::new();
     let run = |module: &streaming_updates::Module<'_>| {
         streaming_updates::execute(module, action).map(ModuleResult::Action)
     };
     let list = action == "list" && id.is_empty();
     #[cfg(feature = "player-modules")]
     if !manager.builtins.is_empty() {
-        let input = &streaming_input::package::PACKAGE;
+        const LAUNCHER_INPUT: &str = "client.launcher-input";
         let launcher_input = streaming_updates::Module {
-            id: "client.launcher-input",
+            id: LAUNCHER_INPUT,
             contract: "launcher-input/1",
             bundled: "1.0.0",
             target: streaming_updates::TARGET,
@@ -251,43 +254,40 @@ fn module_operation(
             validate: streaming_updates::library_format,
         };
         for module in [
-            &streaming_redirection::client::MODULE,
-            &streaming_input::policy::MODULE,
-            &streaming_hud::MODULE,
-            &launcher_input,
+            streaming_redirection::client::MODULE,
+            streaming_input::policy::MODULE,
+            streaming_hud::MODULE,
+            launcher_input,
         ] {
             if list {
-                describe(module);
+                modules.push(module);
             } else if id == module.id {
                 // Only the Qt launcher needs a path across the process boundary.
-                if action == "launcher-path" && id == launcher_input.id {
-                    let path = streaming_updates::selected(module)?.map(|update| update.path);
+                if action == "launcher-path" && id == LAUNCHER_INPUT {
+                    let path = streaming_updates::selected(&module)?.map(|update| update.path);
                     return Ok(ModuleResult::LauncherPath(path));
                 }
-                return run(module);
+                return run(&module);
             }
         }
-        if id == input.id {
-            let m = if streaming_updates::configured(&streaming_input::CLIENT)? {
-                &streaming_input::CLIENT
+        if list || id == streaming_input::package::PACKAGE.id {
+            let input = if streaming_updates::configured(&streaming_input::CLIENT)? {
+                streaming_input::CLIENT
             } else {
-                input
+                streaming_input::package::PACKAGE
             };
-            return run(m);
+            if !list {
+                return run(&input);
+            }
+            modules.push(input);
         }
         #[cfg(target_os = "linux")]
-        if !modular() && id == streaming_decode::MODULE.id {
-            return run(&streaming_decode::MODULE);
-        }
-        if list {
-            if streaming_updates::configured(&streaming_input::CLIENT)? {
-                describe(&streaming_input::CLIENT);
-            } else {
-                describe(input);
+        if !modular() {
+            if id == streaming_decode::MODULE.id {
+                return run(&streaming_decode::MODULE);
             }
-            #[cfg(target_os = "linux")]
-            if !modular() {
-                describe(&streaming_decode::MODULE);
+            if list {
+                modules.push(streaming_decode::MODULE);
             }
         }
     }
@@ -315,10 +315,10 @@ fn module_operation(
                 || name == "client.render" && modular();
             if list {
                 if !grouped
-                    && let Some(version) = &d.version
                     && p.library.is_none()
+                    && let Some(version) = p.descriptor.version
                 {
-                    describe(&module_for(slot, name, &d.contract, version));
+                    bindings.push((slot, p.descriptor.id, p.descriptor.contract, version));
                 }
                 continue;
             }
@@ -339,7 +339,10 @@ fn module_operation(
         }
     }
     if list {
-        Ok(ModuleResult::List)
+        for (slot, id, contract, version) in &bindings {
+            modules.push(module_for(*slot, release_id(id), contract, version));
+        }
+        Ok(ModuleResult::List(inventory(&modules)?))
     } else {
         Err("no matching built-in or package binding".into())
     }
@@ -476,24 +479,47 @@ impl Manager {
     ///
     /// No output is written to stdout. A new selection applies on next launch.
     pub fn module(&self, action: &str, id: &str) -> Result<serde_json::Value> {
-        let mut modules = Vec::new();
-        match module_operation(self, action, id, |m| {
-            modules.push(serde_json::json!({
-                "id": m.id, "contract": m.contract, "target": m.target, "bundled": m.bundled
-            }));
+        match module_operation(self, action, id, |inventory| {
+            let modules: Vec<_> = inventory
+                .iter()
+                .map(|m| {
+                    serde_json::json!({
+                        "id": m.id, "contract": m.contract, "target": m.target, "bundled": m.bundled
+                    })
+                })
+                .collect();
+            Ok(serde_json::json!({ "modules": modules }))
         })? {
-            ModuleResult::List => Ok(serde_json::json!({ "modules": modules })),
+            ModuleResult::List(report) => Ok(report),
             ModuleResult::Action(outcome) => Ok(serde_json::to_value(outcome)?),
             ModuleResult::LauncherPath(path) => Ok(serde_json::json!({
                 "id": id, "path": serde_json::to_value(path)?
             })),
         }
     }
+
+    /// Run a signed core update operation against the application's inventory.
+    /// A check, update or due tick can contact pinned sources. Call from a worker.
+    pub fn module_updater(
+        &self,
+        action: &str,
+        argument: Option<&str>,
+    ) -> Result<serde_json::Value> {
+        match module_operation(self, "list", "", |modules| {
+            streaming_updates::updater::run("client", modules, action, argument)
+        })? {
+            ModuleResult::List(report) => Ok(report),
+            _ => unreachable!("inventory requests cannot perform a single module action"),
+        }
+    }
 }
 
 pub fn module_command(manager: &Manager, action: &str, id: &str) -> Result<()> {
-    match module_operation(manager, action, id, streaming_updates::describe)? {
-        ModuleResult::List | ModuleResult::LauncherPath(None) => (),
+    match module_operation(manager, action, id, |modules| {
+        modules.iter().for_each(streaming_updates::describe);
+        Ok(())
+    })? {
+        ModuleResult::List(()) | ModuleResult::LauncherPath(None) => (),
         ModuleResult::Action(outcome) => println!("{outcome}"),
         ModuleResult::LauncherPath(Some(path)) => println!("{}", serde_json::to_string(&path)?),
     }

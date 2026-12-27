@@ -209,19 +209,23 @@ fn verify_staged(bytes: &[u8]) -> Result<()> {
     verify(directory(&app_root()?, bytes), unpack(bytes)?).map(drop)
 }
 
-pub fn command(action: &str) -> Result<()> {
+/// The updater must apply the same installation boundary as the single-module CLI.
+pub fn updater_module(action: &str) -> Result<Module<'static>> {
     if !trusted_config(&app_root()?)? {
         return Err("missing machine module configuration".into());
     }
-    let module = Module {
-        validate: if action == "update" {
+    Ok(Module {
+        validate: if matches!(action, "update" | "tick") {
             stage
         } else {
             verify_staged
         },
         ..MODULE
-    };
-    streaming_updates::command(&module, action)
+    })
+}
+
+pub fn command(action: &str) -> Result<()> {
+    streaming_updates::command(&updater_module(action)?, action)
 }
 
 /// Call once per host process. If this fails the caller logs a warning and

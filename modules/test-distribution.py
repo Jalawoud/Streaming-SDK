@@ -67,7 +67,11 @@ def test(source, tmp, binary=None):
         release(argparse.Namespace(package=package, directory=tmp/name, key=key, artifact=candidate,
                                    module=name, version="0.1.1"))
         assert "available" in run("check", name).stdout
-        run("update", name)
+        report = json.loads(run("updater", "update", name).stdout)
+        assert {m["id"] for m in report["modules"]} == set(listed)
+        changed = [m for m in report["modules"] if m["changed"]]
+        assert len(changed) == 1 and changed[0]["id"] == name, report
+        assert changed[0]["selected"] == "0.1.1" and changed[0]["can_rollback"]
         assert "0.1.1" in run("status", name).stdout
         assert "calling init: "+str(active) in run("list").stderr
         assert snapshot() == {**baseline, active: digest(candidate)}

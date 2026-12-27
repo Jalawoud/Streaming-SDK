@@ -147,6 +147,8 @@ jobs:
           python3 -B runtime/tests/test-client-protocol.py
           python3 -B runtime/tests/test-media-providers.py
           python3 -B runtime/tests/test-module-updates.py "$player"
+          python3 -B modules/test-updater.py "$player"
+          python3 -B modules/test-feed.py "$player"
           python3 -B runtime/tests/test-hud-update.py "$player"
           xvfb-run -a python3 -B runtime/tests/test-sdk-cases.py
           xvfb-run -a python3 -B runtime/tests/test-planar-providers.py "$player" --vulkan
@@ -177,6 +179,7 @@ jobs:
             "$RUNNER_TEMP/player" --target-dir "$RUNNER_TEMP/modular" --debug
           "$RUNNER_TEMP/player/standalone-client" --help | grep '^Usage: standalone-client '
           python3 -B modules/test-distribution.py "$RUNNER_TEMP/player"
+          python3 -B modules/test-updater.py "$RUNNER_TEMP/player/standalone-client"
 
   macos:
     runs-on: macos-15

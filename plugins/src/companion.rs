@@ -24,6 +24,13 @@ impl Manager {
                 let module = verify(Path::new(dir), Path::new(key))?;
                 println!("{}\t{}\tverified", module.id, module.operation.contract());
             }
+            ["modules", "updater", action, args @ ..] if args.len() <= 1 => {
+                let report = self.module_updater(action, args.first().copied())?;
+                println!("{report}");
+            }
+            ["modules", "updater", ..] => {
+                return Err("expected modules updater ACTION [ID_OR_MODE]".into());
+            }
             ["modules", "list"] => packaged::module_command(self, "list", "")?,
             ["modules", action, id] => packaged::module_command(self, action, id)?,
             _ => return Ok(false),

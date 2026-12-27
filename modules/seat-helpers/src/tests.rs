@@ -126,7 +126,13 @@ fn run() -> Result<()> {
     assert!(command("update").is_err());
     assert_eq!(first.directory(), selected()?.unwrap().directory());
     fs::remove_dir(&bad)?;
-    command("update")?;
+    let run = |action: &str, arg: Option<&str>| {
+        streaming_updates::updater::run("host", &[updater_module(action)?], action, arg)
+    };
+    run("policy", Some("install"))?;
+    let tick = run("tick", None)?;
+    assert_eq!(tick["modules"][0]["changed"], true);
+    assert_eq!(tick["modules"][0]["selected"], "0.1.2");
     assert_eq!(fs::read(first.directory().join(NAMES[0]))?, b"first");
     assert_eq!(
         fs::read(selected()?.unwrap().directory().join(NAMES[0]))?,

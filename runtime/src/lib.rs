@@ -57,6 +57,7 @@ pub use tsuki_sdk::{timing_feed, PresentHook, Submission, with_present_hook};
 
 const USAGE: &str = "Usage: {program} <command>\n\
     modules list | modules status|check|update|rollback ID\n\
+    modules updater status|tick|check|update|rollback|policy [ID_OR_MODE]\n\
     plugins manage COMMAND [ARGS]\n\
     plugins check-pacing [--require-timing-proposals]\n\
     plugins check-media\n\

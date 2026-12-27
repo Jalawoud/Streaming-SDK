@@ -52,6 +52,27 @@ def check(tmp, backend, launcher=None):
     assert policies <= set(ids)
     sources = {n: dict(key=der[-32:].hex(), repository=str(tmp/n)) for n in ids}
     cfg.write_text(json.dumps(sources))
+
+    def updater(*args):
+        report = json.loads(run("modules", "updater", *args))
+        rows = {row["id"]: row for row in report["modules"]}
+        assert len(rows) == len(ids) and rows.keys() == set(ids)
+        return rows
+
+    # The updater must honor the data-only pin and the keyboard map validator.
+    # The same ID later switches to the package contract with native approval.
+    mapping = "client.input"
+    keys = tmp/"keys.json"
+    for data, version in (("[[4,0]]", "6.0.1"), ("[[4,66]]", "6.0.2")):
+        keys.write_text(data)
+        publish(tmp/mapping, key, keys, mapping, "sdl-vk/1", "any", version)
+        row = updater("update", mapping)[mapping]
+        if version == "6.0.1":
+            assert row["error"] and row["selected"] == row["bundled"], row
+        else:
+            assert not row["error"] and row["selected"] == version, row
+    assert not updater("rollback", mapping)[mapping]["can_rollback"]
+
     for name, abi, target, _ in entries:
         slot = abi.split("/")[0]
         if name == "client.decode" or name in policies:
@@ -60,8 +81,6 @@ def check(tmp, backend, launcher=None):
         identity = {"client.render": "core.sdl-render", "client.audio": "core.opus-sdl"}.get(name, name)
         if name == "client.input":
             file = tmp/"input.bin"
-            keys = tmp/"keys.json"
-            keys.write_text("[[4,66]]")
             subprocess.run([sys.executable, ROOT/"modules/pack-input.py", file, "--keys", keys,
                             "--desktop", provider(tmp, "core.sdl-desktop", "desktop-input"),
                             "--controller", provider(tmp, "core.sdl-gamepad", "controller-source")], check=True)
@@ -79,7 +98,11 @@ def check(tmp, backend, launcher=None):
         else:
             file = provider(tmp, identity, slot)
         publish(tmp/name, key, file, name, abi, target, "7.0.1")
-        print(run("modules", "update", name).strip())
+        if name == "client.input" or slot == "launcher-ui":
+            row = updater("update", name)[name]
+            assert not row["error"] and row["selected"] == "7.0.1", row
+        else:
+            print(run("modules", "update", name).strip())
         if slot == "launcher-ui":
             file.write_bytes(b"broken")
             subprocess.run([tmp/launcher.name, "--smoke-test"], env=env, timeout=20, check=True)

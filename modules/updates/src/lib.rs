@@ -1,7 +1,9 @@
 //! Opt-in, per-module updates. The distribution supplies the allowed module
 //! contracts. Only a local operator can pin a repository and signing key.
+pub mod components;
 #[path = "../../../github.rs"]
 mod github;
+pub mod updater;
 use ed25519_dalek::{Signature, VerifyingKey};
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -92,6 +94,15 @@ pub struct Installed {
     pub path: PathBuf,
     pub bytes: Vec<u8>,
 }
+#[derive(Debug)]
+struct Replay;
+impl std::fmt::Display for Replay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("replayed or conflicting module version")
+    }
+}
+impl std::error::Error for Replay {}
+
 struct Store {
     root: PathBuf,
     source: Source,
@@ -111,11 +122,21 @@ fn atomic(file: &Path, bytes: &[u8]) -> Result<()> {
     temp.persist(file)?;
     Ok(())
 }
+fn sources(path: &Path) -> Result<BTreeMap<String, Source>> {
+    if !path.is_absolute() {
+        return Err("expected an absolute module configuration path".into());
+    }
+    Ok(serde_json::from_slice(&read(File::open(path)?, 65536)?)?)
+}
 impl Store {
     fn open(m: &Module) -> Result<Option<Self>> {
         let Some(path) = std::env::var_os("STREAMING_MODULES").map(PathBuf::from) else {
             return Ok(None);
         };
+        let mut sources = sources(&path)?;
+        Self::for_pin(m, &path, sources.remove(m.id))
+    }
+    fn for_pin(m: &Module, path: &Path, source: Option<Source>) -> Result<Option<Self>> {
         if !path.is_absolute()
             || !m.target.starts_with(|c: char| c.is_ascii_alphanumeric())
             || !m
@@ -130,15 +151,13 @@ impl Store {
         {
             return Err("expected absolute module configuration and safe module ID".into());
         }
-        let mut sources: BTreeMap<String, Source> =
-            serde_json::from_slice(&read(File::open(&path)?, 65536)?)?;
         if m.id == "client.decode"
             && m.contract == "ml-ffmpeg/1"
             && std::env::var_os("STREAMING_MODULAR_CLIENT").is_some()
         {
             return Ok(None);
         }
-        let Some(source) = sources.remove(m.id) else {
+        let Some(source) = source else {
             return Ok(None);
         };
         if matches!(m.id, "host.input" | "client.input") && (m.target != "any") != source.native {
@@ -208,7 +227,7 @@ impl Store {
             Err(e) => Err(e.into()),
         }
     }
-    fn verify(&self, m: &Module, s: &Signed) -> Result<Manifest> {
+    fn verified_manifest(&self, m: &Module, s: &Signed) -> Result<Manifest> {
         let mut raw = [0; 32];
         hex::decode_to_slice(&self.source.key, &mut raw)?;
         let key = VerifyingKey::from_bytes(&raw)?;
@@ -226,9 +245,15 @@ impl Store {
             || !meta.sha256.bytes().all(|b| b.is_ascii_hexdigit())
             || !meta.version.pre.is_empty()
             || !meta.version.build.is_empty()
-            || meta.version <= Version::parse(m.bundled)?
         {
-            return Err("incompatible module or version at/below bundled version".into());
+            return Err("incompatible module or version".into());
+        }
+        Ok(meta)
+    }
+    fn verify(&self, m: &Module, s: &Signed) -> Result<Manifest> {
+        let meta = self.verified_manifest(m, s)?;
+        if meta.version <= Version::parse(m.bundled)? {
+            return Err("version at/below bundled version".into());
         }
         Ok(meta)
     }
@@ -304,7 +329,16 @@ impl Store {
             }
             "check" | "update" => {
                 let offer: Signed = serde_json::from_slice(&self.fetch("latest.json", 8192)?)?;
-                let meta = self.verify(m, &offer)?;
+                let meta = self.verified_manifest(m, &offer)?;
+                let baseline = Version::parse(m.bundled)?;
+                if meta.version == baseline && state.highest.is_none() && state.current.is_none() {
+                    // A feed may still advertise the version shipped in this build.
+                    // Never install or activate a replacement at that same version.
+                    return outcome(m.bundled.into(), Status::Current);
+                }
+                if meta.version <= baseline {
+                    return Err(Replay.into());
+                }
                 if state.highest.as_ref().is_some_and(|v| meta.version <= *v) {
                     if state.highest.as_ref() == Some(&meta.version)
                         && state
@@ -315,7 +349,7 @@ impl Store {
                         self.load(m, &offer, false)?;
                         return outcome(meta.version.to_string(), Status::AlreadyInstalled);
                     }
-                    return Err("replayed or conflicting module version".into());
+                    return Err(Replay.into());
                 }
                 if action == "check" {
                     return outcome(meta.version.to_string(), Status::Available);
