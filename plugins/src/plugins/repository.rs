@@ -273,7 +273,12 @@ fn refresh_with(old: &Source, fetch: &Fetch<'_>) -> Result<Source> {
         return Err(Problem::StaleCatalog.into());
     }
     for m in &next.catalog.plugins {
-        if let Some(old_m) = old.catalog.plugins.iter().find(|p| p.id == m.id) {
+        if let Some(old_m) = old
+            .catalog
+            .plugins
+            .iter()
+            .find(|p| p.id == m.id && p.is_preview() == m.is_preview())
+        {
             let version = |s: &str| semver::Version::parse(s).map_err(|_| Problem::BadCatalog);
             match version(&m.version)?.cmp_precedence(&version(&old_m.version)?) {
                 Ordering::Less => return Err(Problem::StaleCatalog.into()),

@@ -60,6 +60,8 @@ pub struct State {
     schema: u32,
     pub repositories: BTreeMap<String, Source>,
     pub installed: BTreeMap<String, Installed>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    previews: BTreeMap<String, BTreeSet<String>>,
     // Shared among all packages admitted from a given catalog revision. Keep this
     // evidence even when refresh removes/updates the package or rotates the key.
     receipts: BTreeMap<String, Receipt>,
@@ -72,6 +74,7 @@ impl Default for State {
             schema: SCHEMA,
             repositories: BTreeMap::new(),
             installed: BTreeMap::new(),
+            previews: BTreeMap::new(),
             receipts: BTreeMap::new(),
         }
     }
@@ -139,7 +142,7 @@ impl State {
             || pkg.key != signed.key
             || !current.admits_receipt(signed)
             || pkg.manifest.id != id
-            || signed.catalog.plugins.iter().find(|m| m.id == id) != Some(&pkg.manifest)
+            || !signed.catalog.plugins.contains(&pkg.manifest)
             || pkg.bytes.len() > 2 * MAX_MODULE
             || pkg.signature.len() != 128
         {
@@ -209,6 +212,34 @@ impl State {
         self.receipts.retain(|k, _| used.contains(k));
     }
 
+    pub(super) fn previews(&self, repo: &str, id: &str) -> bool {
+        self.previews.get(repo).is_some_and(|ids| ids.contains(id))
+    }
+
+    pub(super) fn set_channel(&mut self, repo: &str, id: &str, previews: bool) -> Result<()> {
+        let source = self.repositories.get(repo).ok_or(Problem::UnknownRepo)?;
+        if let Some(pkg) = self.installed.get(id) {
+            if pkg.repo != repo {
+                return Err(Problem::SourceConflict.into());
+            }
+        } else if !source.catalog.plugins.iter().any(|m| m.id == id) {
+            return Err(Problem::NotAvailable.into());
+        }
+        if previews {
+            self.previews
+                .entry(repo.into())
+                .or_default()
+                .insert(id.into());
+        } else if let Some(ids) = self.previews.get_mut(repo) {
+            ids.remove(id);
+        }
+        Ok(())
+    }
+
+    pub(super) fn forget_source(&mut self, repo: &str) {
+        self.previews.remove(repo);
+    }
+
     pub fn install(&mut self, repo: &str, id: &str, update: bool) -> Result<()> {
         self.install_with(repo, id, update, repository::artifact)
     }
@@ -223,9 +254,7 @@ impl State {
         let source = self.repositories.get(repo).ok_or(Problem::UnknownRepo)?;
         let m = source
             .catalog
-            .plugins
-            .iter()
-            .find(|m| m.id == id)
+            .candidate(id, self.previews(repo, id))
             .ok_or(Problem::NotAvailable)?;
         let (enabled, config) = match self.installed.get(id) {
             Some(old) if old.repo != repo => return Err(Problem::SourceConflict.into()),

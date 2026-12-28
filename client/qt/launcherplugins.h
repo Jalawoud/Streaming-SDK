@@ -413,7 +413,7 @@ class LauncherPlugins : public QObject {
         {"state", 0},       {"preview", 1},   {"trust", 2},    {"refresh", 1},
         {"remove-repo", 1}, {"install", 2},   {"update", 1},   {"enable", 1},
         {"disable", 1},     {"configure", 2}, {"uninstall", 1},
-        {"save-settings", 3}, {"choose", 2}};
+        {"save-settings", 3}, {"choose", 2}, {"channel", 3}};
     // Check the helper options too. QProcess cannot pass embedded NULs.
     for (const auto &s : std::as_const(result))
       if (s.isEmpty() || s.contains(QChar::Null))
@@ -439,6 +439,9 @@ class LauncherPlugins : public QObject {
           ((i == 0 && !PluginWire::id(s)) || (i == 1 && !PluginWire::fingerprint(s))))
         return false;
       if (config && !QJsonDocument::fromJson(s.toUtf8()).isObject())
+        return false;
+      if (action == "channel" && ((i == 0 && !PluginWire::id(s)) ||
+          (i == 2 && s != "stable" && s != "pre-release")))
         return false;
       if (action == "choose" && i == 1 && !PluginWire::id(s))
         return false;

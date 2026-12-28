@@ -605,3 +605,45 @@ fn running_revision_identifies_the_admitted_source_manifest_and_effective_config
     assert_ne!(active(&s).revision, updated.revision);
     assert_eq!(serde_json::to_value(running).unwrap(), original);
 }
+
+#[test]
+fn signed_channels_are_scoped_and_cannot_downgrade() {
+    let key = PKey::generate_ed25519().unwrap();
+    let (mut stable, bytes) = artifact();
+    stable.version = "1.0.0".into();
+    let mut preview = stable.clone();
+    preview.version = "2.0.0-rc.1".into();
+    let dir = tempfile::tempdir().unwrap();
+    let load = |_: &Source, _: &Manifest| Ok((bytes.clone(), sign(&key, &bytes)));
+    change_at(dir.path(), CLIENT, |s| {
+        s.repositories.insert(
+            TEST_REPO.into(),
+            signed_repo(&key, None, 1, vec![preview.clone(), stable.clone()]),
+        );
+        s.install_with(TEST_REPO, LIFT, false, load)?;
+        assert_eq!(s.installed[LIFT].manifest.version, stable.version);
+        assert_problem(
+            s.install_with(TEST_REPO, LIFT, true, load),
+            Problem::NoUpdate,
+        );
+        s.set_channel(TEST_REPO, LIFT, true)?;
+        assert!(!s.previews(OFFICIAL, LIFT) && !s.previews(TEST_REPO, EVENING));
+        Ok(())
+    })
+    .unwrap();
+    change_at(dir.path(), CLIENT, |s| {
+        assert!(s.previews(TEST_REPO, LIFT));
+        s.install_with(TEST_REPO, LIFT, true, load)?;
+        assert_eq!(s.installed[LIFT].manifest.version, preview.version);
+        s.set_channel(TEST_REPO, LIFT, false)?;
+        assert_problem(
+            s.install_with(TEST_REPO, LIFT, true, load),
+            Problem::NoUpdate,
+        );
+        s.verify_installed(LIFT)
+    })
+    .unwrap();
+    let s = read_at(dir.path(), CLIENT).unwrap();
+    assert!(!s.previews(TEST_REPO, LIFT));
+    s.verify_installed(LIFT).unwrap();
+}
