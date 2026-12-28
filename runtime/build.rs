@@ -237,17 +237,20 @@ fn main() {
             .compile("moonlight_stream_stats");
     }
     if sdl_presenter {
+        // The repair broker stays in the runtime when a modular build moves
+        // the SDL HUD and drawing code into the shared renderer.
+        if linux {
+            bridge.includes(
+                pkg_config::probe_library("gl")
+                    .expect("OpenGL development files")
+                    .include_paths,
+            );
+        }
         if shared_transport.is_none() {
             bridge
                 .file("native/sdl_hud.c")
                 .file("../modules/client/draw_gl.c");
-            if linux {
-                bridge.includes(
-                    pkg_config::probe_library("gl")
-                        .expect("OpenGL development files")
-                        .include_paths,
-                );
-            } else if macos {
+            if macos {
                 println!("cargo:rustc-link-lib=framework=OpenGL");
                 println!("cargo:rustc-link-lib=framework=VideoToolbox");
             } else if android {
