@@ -6,7 +6,7 @@ Licensed under the [GNU General Public License, version 3 only](LICENSE.md).
 
 The [C API](abi/README.md) is the common application interface for the host, client, workers and plugin managers. The runtime is written in Rust. C++, Rust, Python, Go, C#, Java, Kotlin, Swift and Objective-C call its versioned C symbols. Start with the [same request in C and Rust](abi/README.md#try-the-same-request-in-c-and-rust) or browse the [operation catalog](abi/catalog.md).
 
-Build a [standalone client](runtime/README.md), a [host](host/README.md) or an extension with this repository. [Tsuki](https://github.com/Nonary/Tsuki) and [Amaterasu](https://github.com/Nonary/Amaterasu) pin a revision as their `sdk` submodule. For a plugin, start with the revision used by its target application.
+Build a [standalone client](runtime/README.md), a [standalone host](host-runtime/README.md) or an extension with this repository. [Tsuki](https://github.com/Nonary/Tsuki) and [Amaterasu](https://github.com/Nonary/Amaterasu) pin a revision as their `sdk` submodule. For a plugin, start with the revision used by its target application.
 
 See [plugin dependencies and authority](plugins.md) for GitHub sources, public APIs, operation claims and release locks.
 
@@ -15,6 +15,7 @@ See [plugin dependencies and authority](plugins.md) for GitHub sources, public A
 | Add plugin management to an existing host | [Host plugin manager](host-plugins/README.md) and [host with its own streaming loop](examples/host-plugins) |
 | Add plugin management to an existing client | [Plugin manager](plugins/README.md) and [viewer with its own streaming loop](examples/plugin-only) |
 | Complete client, embedded playback or backend CLI | [Client runtime](runtime/README.md) and [standalone player](examples/client) |
+| Complete host, service lifecycle or operator CLI | [Host runtime](host-runtime/README.md) and [minimal executable](host-runtime/src/main.rs) |
 | Host permissions, paired routes, session hooks, capture or encoding | [Streaming host SDK](host/README.md) and [Rust examples](host/examples) |
 | Client rendering, filters, input, sessions, timing or launcher UI | [Client SDK](client/README.md) and [native examples](client/examples) |
 
@@ -51,6 +52,7 @@ Run each suite from this repository root.
 ```sh
 cargo test --manifest-path abi/Cargo.toml --all-features --locked
 cargo test --manifest-path host/Cargo.toml --workspace --all-features --locked
+cargo test --manifest-path host-runtime/Cargo.toml --workspace --all-features --locked
 cargo test --manifest-path host-plugins/Cargo.toml --workspace --all-features --locked
 python3 scripts/test-host-plugins.py --c --ffmpeg
 cargo test --manifest-path client/Cargo.toml --locked

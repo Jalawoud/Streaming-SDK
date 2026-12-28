@@ -19,6 +19,9 @@ packages = {
     "runtime": "streaming-client-runtime",
     "plugins": "streaming-client-plugins",
     "host": "streaming-host-sdk",
+    "host-runtime": "streaming-host-runtime",
+    **{f"host-runtime/crates/{name}": f"streaming-host-{name}"
+       for name in ("core", "gamepad-reports", "module-state", "multiuser", "windows-capture")},
     "host-plugins": "streaming-host-plugins",
     "host/portable": "streaming-portable",
     "runtime/streaming": "streaming-compat",

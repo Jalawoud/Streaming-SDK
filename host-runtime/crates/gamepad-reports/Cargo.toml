@@ -1,0 +1,11 @@
+[package]
+name = "streaming-host-gamepad-reports"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+streaming-host-sdk = { workspace = true }
+
+[lints]
+workspace = true

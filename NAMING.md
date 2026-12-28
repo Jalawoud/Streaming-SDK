@@ -11,6 +11,7 @@ identity across upgrades to retain pairing profiles and settings.
 | Client provider SDK | `streaming-client-sdk` | [client](client) |
 | Client playback runtime | `streaming-client-runtime` | [runtime](runtime) |
 | Client plugin manager | `streaming-client-plugins` | [plugins](plugins) |
+| Host service runtime | `streaming-host-runtime` | [host-runtime](host-runtime) |
 | Host provider SDK | `streaming-host-sdk` | [host](host) |
 | Host plugin manager | `streaming-host-plugins` | [host-plugins](host-plugins) |
 | Client keyboard, device packages and playback policy | `streaming-client-input` | [modules/client/input](modules/client/input) |

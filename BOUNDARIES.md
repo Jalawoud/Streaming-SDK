@@ -21,6 +21,16 @@ The `client` feature can run playback with its own internal modules. Enable
 `host-console` can also be enabled independently. The default build includes
 both plugin managers. Use `--all-features` for the full SDK on the target.
 
+## Application runtimes
+
+The [client runtime](runtime/README.md) owns playback. The
+[host runtime](host-runtime/README.md) owns the service lifecycle, pairing,
+stream negotiation and media sessions. Each has its own Cargo workspace.
+A Rust host executable calls `streaming_host_runtime::Application::run` and
+supplies its identity, console assets, service unit and update policy.
+The runtime consumes the host side of the ABI. Enabling a host ABI feature
+alone leaves service startup under the caller's control.
+
 ## What belongs where
 
 | Area | Client | Host | Shared |

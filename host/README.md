@@ -87,6 +87,12 @@ worker's private channels and DMA-BUF transport require a Linux host.
 
 ## Embed the optional host runtime
 
+For a complete desktop service, start with
+[`streaming-host-runtime`](../host-runtime/README.md). It manages discovery,
+pairing, console requests, streaming, worker lifetimes and shutdown. Its
+[standalone executable](../host-runtime/src/main.rs) uses SDK defaults.
+Hosts with their own service loop can use the components below independently.
+
 Applications can use the [security mediator](../abi/security.md) and
 [worker sandbox](../abi/sandbox.md) separately or together. The mediator
 enforces per-operation grants and revocation. The sandbox launches
