@@ -10,16 +10,16 @@ The following examples show how the host implements these operations. The two cr
 
 | Host needs | Add from the same SDK checkout |
 | --- | --- |
-| Authorization for existing dispatch code | `vibeshine-sdk-security` in `host/security/` |
-| Isolated executable workers | `vibeshine-sdk-sandbox` in `host/sandbox/` |
+| Authorization for existing dispatch code | `streaming-security` in `host/security/` |
+| Isolated executable workers | `streaming-sandbox` in `host/sandbox/` |
 | Supervision with live authorization | Both crates, with the sandbox's `security` feature |
 
 With the SDK checked out at `sdk/`, use these paths for the implementation crates. If your project uses a Cargo workspace, add the checkout to its `exclude` list.
 
 ```toml
 [dependencies]
-vibeshine-sdk-security = { path = "sdk/host/security" }
-vibeshine-sdk-sandbox = { path = "sdk/host/sandbox", features = ["security"] }
+streaming-security = { path = "sdk/host/security" }
+streaming-sandbox = { path = "sdk/host/sandbox", features = ["security"] }
 ```
 
 ## Authorize a call
@@ -27,7 +27,7 @@ vibeshine-sdk-sandbox = { path = "sdk/host/sandbox", features = ["security"] }
 The host authenticates the package, selects its resources and looks up the operator's approval for those exact bytes and that deployment. A manifest supplies a `Request` only. Use a fresh activation per worker. The following example models a reviewed read-only document plugin.
 
 ```rust
-use vibeshine_sdk_security::{Access, Binding, Level, Operation, Policy, Request};
+use streaming_security::{Access, Binding, Level, Operation, Policy, Request};
 
 let read = Operation { interface: "example.document".into(), major: 1, operation: "read".into() };
 let write = Operation { operation: "write".into(), ..read.clone() };
@@ -79,7 +79,7 @@ The receipt goes through the same private connection, even when a different thre
 
 For trusted in-process registrations, select entry points with `callbacks::Callbacks::new`. Keep a clone for revocation. Check `permits` before calling a factory or accepting a queued reply. Wrap a session listener with `session` to check again on its thread. Use `append` for each factory's separate hook group. The resulting handlers check a lease at each invocation without database access or broker traffic. A withdrawn handler passes through to the next handler. Cleanup still runs. For client routes, apply `client::permits_action` to the original target and the returned action before acting on the result. Check resource, connection and payload constraints separately.
 
-For [peer settings](../src/settings/peer.rs), reserve `vibeshine.settings.set.<key>` on the provider's interface. Bind it to the live owner's declared schema and store. Call `Caller::permits_edit` with the target identity, minimum level and current `PeerEdits` before releasing a revision and again at the write. Require an exact field grant, validate the value against the pinned field and commit only at the supplied revision. An opt-out blocks every peer, including an Admin. Keep operator editing separate. Custom methods still need their own grants and host-defined privilege levels. Split ordinary and privileged effects into separate methods or check the decoded effect in a trusted adapter.
+For [peer settings](../src/settings/peer.rs), reserve `streaming.settings.set.<key>` on the provider's interface. Bind it to the live owner's declared schema and store. Call `Caller::permits_edit` with the target identity, minimum level and current `PeerEdits` before releasing a revision and again at the write. Require an exact field grant, validate the value against the pinned field and commit only at the supplied revision. An opt-out blocks every peer, including an Admin. Keep operator editing separate. Custom methods still need their own grants and host-defined privilege levels. Split ordinary and privileged effects into separate methods or check the decoded effect in a trusted adapter.
 
 ## Isolate a worker
 
@@ -89,7 +89,7 @@ For [peer settings](../src/settings/peer.rs), reserve `vibeshine.settings.set.<k
 - A grant does not create a device or peer. The host supplies a scoped broker or the exact approved device. Direct render-node access exposes the driver's API to that worker. Keep capture ownership in the host and share only authorized frames when the worker needs no device.
 - The default launcher has no full-trust fallback. The `native` feature exposes a separate full-trust entry point. The `legacy` feature supports older Linux packages with host-configured endpoints. Neither is needed for new integrations. Code loaded in the host process shares its privileges.
 
-Run the [independent host example](../sandbox/tests/independent_host.rs) from the SDK root with `cargo test --locked --manifest-path host/Cargo.toml -p vibeshine-sdk-sandbox --features security --test independent_host`. It checks discovery, private file grants, denied access, a successful call and retirement of a running worker.
+Run the [independent host example](../sandbox/tests/independent_host.rs) from the SDK root with `cargo test --locked --manifest-path host/Cargo.toml -p streaming-sandbox --features security --test independent_host`. It checks discovery, private file grants, denied access, a successful call and retirement of a running worker.
 
 ## Grant access to named files
 
@@ -101,7 +101,7 @@ Keep the default empty for settings-only workers. For host data, open a [`files:
 
 ## Select a GPU independently
 
-For Linux, set `resources.gpu` to a selected DRM render node and approve `vibeshine.worker` v1 `gpu`. The worker can use ordinary GPU driver functions, including compute where supported. The frame channel and additional codec libraries require `encoder` separately. Leave `EncoderDevice.render_node` empty in this configuration. Existing combined `encoder` grants that name a render node continue to provision that device. Leave both device selectors empty for software-only access.
+For Linux, set `resources.gpu` to a selected DRM render node and approve `streaming.worker` v1 `gpu`. The worker can use ordinary GPU driver functions, including compute where supported. The frame channel and additional codec libraries require `encoder` separately. Leave `EncoderDevice.render_node` empty in this configuration. Existing combined `encoder` grants that name a render node continue to provision that device. Leave both device selectors empty for software-only access.
 
 ## Restrict combinations of operations
 

@@ -1,4 +1,4 @@
-"""Pack one completed Vite console build for the host.ui module."""
+"""Pack one completed Vite console build for the host.management.console module."""
 import argparse
 from pathlib import Path
 import re

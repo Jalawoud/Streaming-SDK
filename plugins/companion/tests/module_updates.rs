@@ -6,14 +6,14 @@ mod signed_module;
 
 use signed_module::{ID, fixture};
 use std::process::Command;
-use streaming_plugins::Result;
+use streaming_client_plugins::Result;
 
 #[test]
 fn updater_cli_uses_the_packaged_release_and_returns_one_report() -> Result<()> {
     let dir = tempfile::tempdir()?;
     fixture(dir.path())?;
     let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_streaming-plugin-manager"))
+        Command::new(env!("CARGO_BIN_EXE_streaming-client-plugin-manager"))
             .args([
                 "--app-id",
                 "example.viewer",

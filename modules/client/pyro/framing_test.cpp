@@ -1,4 +1,4 @@
-// Reproduce the live parser error using the actual Tsuki packet adapter.
+// Reproduce the live parser error using the actual client packet adapter.
 #include "framing.h"
 #include <cassert>
 
@@ -24,13 +24,13 @@ int main() {
   data.resize(data.size() + 32); // Missing packet placeholder, not a block.
   block(data, detail + 1, 2);
 
-  M7PyroPacket packets[] = {
-      {24, M7_PYRO_RECORD_START}, {32, M7_PYRO_LOST}, {8, M7_PYRO_RECORD_START}};
+  StreamingPyroPacket packets[] = {
+      {24, STREAMING_PYRO_RECORD_START}, {32, STREAMING_PYRO_LOST}, {8, STREAMING_PYRO_RECORD_START}};
   PyroWaveFraming::Frame frame;
   std::vector<PyroWaveFraming::Segment> segments;
   std::string error;
-  const auto parse = [&](const M7PyroPacket *map, size_t count, uint32_t critical) {
-    return m7_parse_pyro_frame(data.data(), data.size(), map, count, critical,
+  const auto parse = [&](const StreamingPyroPacket *map, size_t count, uint32_t critical) {
+    return streaming_parse_pyro_frame(data.data(), data.size(), map, count, critical,
                               geometry, segments, frame, error);
   };
   assert(!parse(nullptr, 0, 0));

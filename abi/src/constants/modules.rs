@@ -10,12 +10,12 @@ fn descriptor(module: streaming_updates::Module<'_>) -> Value {
 pub(super) fn add(out: &mut Values<'_>) -> Result<()> {
     #[cfg(feature = "host-console")]
     console(out)?;
-    #[cfg(any(feature = "host-modules", feature = "viewer-modules"))]
+    #[cfg(any(feature = "host-modules", feature = "client-modules"))]
     media(out)?;
     Ok(())
 }
 
-#[cfg(any(feature = "host-modules", feature = "viewer-modules"))]
+#[cfg(any(feature = "host-modules", feature = "client-modules"))]
 fn media(out: &mut Values<'_>) -> Result<()> {
     values!(out, "streaming_usbip", streaming_usbip, MAX_TRANSFER);
     // Live selection is deliberately available only via keymap.keys. Loading
@@ -39,13 +39,16 @@ fn media(out: &mut Values<'_>) -> Result<()> {
     )?;
     #[cfg(feature = "host-modules")]
     host_modules(out)?;
-    #[cfg(feature = "viewer-modules")]
+    #[cfg(feature = "client-modules")]
     {
         out.put(
-            "streaming_decode::MODULE",
-            descriptor(streaming_decode::MODULE),
+            "streaming_client_decode::MODULE",
+            descriptor(streaming_client_decode::MODULE),
         )?;
-        out.put("streaming_hud::MODULE", descriptor(streaming_hud::MODULE))?;
+        out.put(
+            "streaming_client_hud::MODULE",
+            descriptor(streaming_client_hud::MODULE),
+        )?;
         out.put(
             "streaming_redirection::client::MODULE",
             descriptor(streaming_redirection::client::MODULE),
@@ -56,11 +59,11 @@ fn media(out: &mut Values<'_>) -> Result<()> {
 
 #[cfg(feature = "host-modules")]
 fn host_modules(out: &mut Values<'_>) -> Result<()> {
-    use vibeshine_remote_sessions::Control;
+    use streaming_host_remote_sessions::Control;
     values!(
         out,
-        "vibeshine_apollo",
-        vibeshine_apollo,
+        "streaming_host_apollo",
+        streaming_host_apollo,
         CLIPBOARD,
         CLIPBOARD_PATH,
         COMMAND,
@@ -69,8 +72,8 @@ fn host_modules(out: &mut Values<'_>) -> Result<()> {
     );
     values!(
         out,
-        "vibeshine_apollo::catalog",
-        vibeshine_apollo,
+        "streaming_host_apollo::catalog",
+        streaming_host_apollo,
         DESKTOP,
         DESKTOP_UUID,
         INPUT,
@@ -82,8 +85,8 @@ fn host_modules(out: &mut Values<'_>) -> Result<()> {
     );
     values!(
         out,
-        "vibeshine_apollo::permissions",
-        vibeshine_apollo,
+        "streaming_host_apollo::permissions",
+        streaming_host_apollo,
         CONTROLLER,
         KEYBOARD,
         LAUNCH,
@@ -100,7 +103,7 @@ fn host_modules(out: &mut Values<'_>) -> Result<()> {
     );
     values!(
         out,
-        "vibeshine_desktop_clipboard",
+        "streaming_host_desktop_clipboard",
         streaming_redirection::clipboard,
         ID,
         READ,
@@ -109,75 +112,80 @@ fn host_modules(out: &mut Values<'_>) -> Result<()> {
     );
     values!(
         out,
-        "vibeshine_display_engine",
-        vibeshine_display_engine,
+        "streaming_host_display_engine",
+        streaming_host_display_engine,
         MODULE_ID
     );
     values!(
         out,
-        "vibeshine_virtual_screen::settings",
-        vibeshine_virtual_screen::settings,
+        "streaming_host_virtual_screen::settings",
+        streaming_host_virtual_screen::settings,
         MODULE_ID
     );
     values!(
         out,
-        "vibeshine_remote_sessions",
-        vibeshine_remote_sessions,
+        "streaming_host_remote_sessions",
+        streaming_host_remote_sessions,
         MODULE_ID
     );
     out.put(
-        "vibeshine_remote_sessions::Control::SYSTEM_APPS",
+        "streaming_host_remote_sessions::Control::SYSTEM_APPS",
         Control::SYSTEM_APPS.map(|(name, action)| (name, action.id())),
     )?;
     values!(
         out,
-        "vibeshine_encode_pyrowave::PyroWaveProvider",
-        vibeshine_encode_pyrowave::PyroWaveProvider,
+        "streaming_host_encode_pyrowave::PyroWaveProvider",
+        streaming_host_encode_pyrowave::PyroWaveProvider,
         CANDIDATE
     );
     #[cfg(target_os = "linux")]
     values!(
         out,
-        "vibeshine_encode_pyrowave::PyroWaveProvider",
-        vibeshine_encode_pyrowave::PyroWaveProvider,
+        "streaming_host_encode_pyrowave::PyroWaveProvider",
+        streaming_host_encode_pyrowave::PyroWaveProvider,
         PREPARE_RTX_HDR
     );
     #[cfg(windows)]
-    values!(out, "vibeshine_encode::amf", vibeshine_encode::amf, ID);
     values!(
         out,
-        "vibeshine_input_devices",
-        vibeshine_input_devices,
+        "streaming_host_encode::amf",
+        streaming_host_encode::amf,
+        ID
+    );
+    values!(
+        out,
+        "streaming_host_input_devices",
+        streaming_host_input_devices,
         SECOND_TOUCHPAD
     );
     values!(
         out,
-        "vibeshine_input_devices::snapshot",
-        vibeshine_input_devices::snapshot,
+        "streaming_host_input_devices::snapshot",
+        streaming_host_input_devices::snapshot,
         BUTTONS
     );
     values!(
         out,
-        "vibeshine_input_devices::dualsense_usb",
-        vibeshine_input_devices::dualsense_report,
+        "streaming_host_input_devices::dualsense_usb",
+        streaming_host_input_devices::dualsense_report,
         DESCRIPTOR
     );
     out.put(
-        "streaming_device_output::POINTER",
-        descriptor(streaming_device_output::POINTER),
+        "streaming_host_device_output::POINTER",
+        descriptor(streaming_host_device_output::POINTER),
     )?;
     #[cfg(any(windows, target_os = "linux"))]
     out.put(
-        "streaming_device_output::desktop::DESKTOP",
-        descriptor(streaming_device_output::DESKTOP),
+        "streaming_host_device_output::desktop::DESKTOP",
+        descriptor(streaming_host_device_output::DESKTOP),
     )?;
     #[cfg(windows)]
     out.put(
-        "streaming_device_output::VHF",
-        descriptor(streaming_device_output::VHF),
+        "streaming_host_device_output::VHF",
+        descriptor(streaming_host_device_output::VHF),
     )?;
-    if let Some(module) = vibeshine_encode::update_module() {
-        out.put("vibeshine_encode::MODULE", descriptor(module))?;
+    if let Some(module) = streaming_host_encode::update_module() {
+        out.put("streaming_host_encode::MODULE", descriptor(module))?;
     }
     Ok(())
 }
@@ -185,16 +193,16 @@ fn host_modules(out: &mut Values<'_>) -> Result<()> {
 #[cfg(feature = "host-console")]
 fn console(out: &mut Values<'_>) -> Result<()> {
     out.put(
-        "streaming_seat_helpers::MODULE",
-        descriptor(streaming_seat_helpers::MODULE),
+        "streaming_host_seat_helpers::MODULE",
+        descriptor(streaming_host_seat_helpers::MODULE),
     )?;
     out.put(
-        "streaming_web_console::MODULE",
-        descriptor(streaming_web_console::MODULE),
+        "streaming_host_web_console::MODULE",
+        descriptor(streaming_host_web_console::MODULE),
     )?;
-    let p = streaming_seat_helpers::PacingPolicy::BUNDLED;
+    let p = streaming_host_seat_helpers::PacingPolicy::BUNDLED;
     out.put(
-        "streaming_seat_helpers::policy::PacingPolicy::BUNDLED",
+        "streaming_host_seat_helpers::policy::PacingPolicy::BUNDLED",
         object!({
             "overload_samples": p.overload_samples, "contention_samples": p.contention_samples,
             "recovery_samples": p.recovery_samples, "overload_floor": p.overload_floor,

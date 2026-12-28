@@ -2,7 +2,7 @@
 use super::{Extensions, events::merge};
 use crate::interfaces::{Grant, SessionInterfaces, SessionMonitor};
 use std::sync::Arc;
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     interfaces::{InterfaceError, extensions::Answer},
     lifecycle::ProviderContext,
     logging::{FailureAction, Logger, Warning},

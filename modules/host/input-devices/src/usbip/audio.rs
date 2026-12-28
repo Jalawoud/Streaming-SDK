@@ -2,8 +2,8 @@
 use super::{STALL, State, copy};
 use crate::dualsense_pcm::Pcm;
 use std::{sync::Mutex, time::Instant};
+use streaming_host_sdk::stream::GamepadEffect;
 use streaming_usbip::Transfer;
-use vibeshine_sdk::stream::GamepadEffect;
 
 const RATE: [u8; 4] = 48_000u32.to_le_bytes();
 const MAX_PACKET: usize = 49 * 8;

@@ -12,14 +12,14 @@
 #include <unistd.h>
 
 enum {
-  M7_WRITE = 2, M7_READ = 4, M7_LIST = 8,
-  M7_IOCTL = 1 << 15,
-  M7_RO = M7_READ | M7_LIST,
-  M7_DEVICE = M7_READ | M7_WRITE | M7_IOCTL,
+  STREAMING_WRITE = 2, STREAMING_READ = 4, STREAMING_LIST = 8,
+  STREAMING_IOCTL = 1 << 15,
+  STREAMING_RO = STREAMING_READ | STREAMING_LIST,
+  STREAMING_DEVICE = STREAMING_READ | STREAMING_WRITE | STREAMING_IOCTL,
 };
-typedef struct { int fd, abi; } M7Rules;
+typedef struct { int fd, abi; } StreamingRules;
 
-static inline int m7_rules_begin(M7Rules *rules) {
+static inline int streaming_rules_begin(StreamingRules *rules) {
   rules->abi = (int)syscall(SYS_landlock_create_ruleset, NULL, 0, 1);
   // ABI 3 added O_TRUNC mediation. Never silently omit it.
   if (rules->abi < 3) {
@@ -31,8 +31,8 @@ static inline int m7_rules_begin(M7Rules *rules) {
   return rules->fd < 0 ? -1 : 0;
 }
 
-static inline int m7_rules_add(M7Rules *rules, const char *path, uint64_t rights, int optional) {
-  int fd = open(path, O_PATH | O_CLOEXEC | (rights & M7_WRITE ? O_NOFOLLOW : 0));
+static inline int streaming_rules_add(StreamingRules *rules, const char *path, uint64_t rights, int optional) {
+  int fd = open(path, O_PATH | O_CLOEXEC | (rights & STREAMING_WRITE ? O_NOFOLLOW : 0));
   if (fd < 0) return optional && errno == ENOENT ? 0 : -1;
   struct stat st;
   int result = fstat(fd, &st);
@@ -41,8 +41,8 @@ static inline int m7_rules_add(M7Rules *rules, const char *path, uint64_t rights
     result = -1;
   }
   if (!result) {
-    if (!S_ISDIR(st.st_mode)) rights &= M7_READ | M7_WRITE | M7_IOCTL;
-    if (rules->abi < 5) rights &= ~((uint64_t)M7_IOCTL);
+    if (!S_ISDIR(st.st_mode)) rights &= STREAMING_READ | STREAMING_WRITE | STREAMING_IOCTL;
+    if (rules->abi < 5) rights &= ~((uint64_t)STREAMING_IOCTL);
     struct __attribute__((packed)) { uint64_t access; int32_t parent; } rule = {rights, fd};
     result = (int)syscall(SYS_landlock_add_rule, rules->fd, 1, &rule, 0);
   }
@@ -52,7 +52,7 @@ static inline int m7_rules_add(M7Rules *rules, const char *path, uint64_t rights
   return result;
 }
 
-static inline int m7_rules_apply(M7Rules *rules) {
+static inline int streaming_rules_apply(StreamingRules *rules) {
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) return -1;
   // ABI 8 introduced LANDLOCK_RESTRICT_SELF_TSYNC. Run before starting
   // threads on older kernels. In procfs task has one link per thread plus

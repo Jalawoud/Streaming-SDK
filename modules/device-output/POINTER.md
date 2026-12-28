@@ -7,19 +7,19 @@ Only pin trusted native publishers. Modules run in the host process.
 
 | Release | Contract | Target | Replaced behavior |
 | --- | --- | --- | --- |
-| `host.pointer` | `pointer-output/1` | Linux, Windows | Normalized mouse, touch and pen conversion to bounded uinput events or Win32 pointer records |
-| `host.vhf` | `vhf-port/1` | Windows | VHF interface discovery, device I/O, feedback exchange and handle closure |
+| `host.input.pointer` | `pointer-output/1` | Linux, Windows | Normalized mouse, touch and pen conversion to bounded uinput events or Win32 pointer records |
+| `host.input.controller` | `vhf-port/1` | Windows | VHF interface discovery, device I/O, feedback exchange and handle closure |
 
 Build the native release from the SDK's `modules` directory with
-`cargo build --release -p streaming-device-output --example pointer_output`
+`cargo build --release -p streaming-host-device-output --example pointer_output`
 or, on Windows, `--example vhf_port`. Sign the corresponding shared library
 from `target/release/examples` with [publish.py](../publish.py), the module
 ID and contract above, the target reported by `modules list`, and a higher
 stable version. Configure the host's operator-owned `STREAMING_MODULES`
 file as described in the [module guide](../README.md).
-Run `vibeshine-core modules update host.pointer` to select a release or
-`vibeshine-core modules rollback host.pointer` to restore the prior selection.
-Substitute `host.vhf` for a Windows driver port update.
+Run `vibeshine-core modules update host.input.pointer` to select a release or
+`vibeshine-core modules rollback host.input.pointer` to restore the prior selection.
+Substitute `host.input.controller` for a Windows driver port update.
 
 A pointer helper pins its converter at first permitted delivery. Device
 retirement releases the selection. Each VHF port holds its implementation

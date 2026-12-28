@@ -94,7 +94,10 @@ mod platform {
             if handle.is_null() {
                 return Err(VS_UNAVAILABLE);
             }
-            let raw = dlsym(handle, c"vibeshine_plugin_v1".as_ptr());
+            let mut raw = dlsym(handle, c"streaming_plugin_v1".as_ptr());
+            if raw.is_null() {
+                raw = dlsym(handle, c"vibeshine_plugin_v1".as_ptr());
+            }
             if raw.is_null() || !owns_entry(name, raw) {
                 release(handle);
                 return Err(VS_INCOMPATIBLE);
@@ -141,7 +144,10 @@ mod platform {
             if handle.is_null() {
                 return Err(VS_UNAVAILABLE);
             }
-            let raw = GetProcAddress(handle, c"vibeshine_plugin_v1".as_ptr());
+            let mut raw = GetProcAddress(handle, c"streaming_plugin_v1".as_ptr());
+            if raw.is_null() {
+                raw = GetProcAddress(handle, c"vibeshine_plugin_v1".as_ptr());
+            }
             if raw.is_null() {
                 release(handle);
                 return Err(VS_INCOMPATIBLE);

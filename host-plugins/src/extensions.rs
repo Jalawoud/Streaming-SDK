@@ -8,7 +8,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::Instant;
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     audio::AudioHooks,
     encoder::EncoderHooks,
     lifecycle::ProviderContext,
@@ -24,7 +24,7 @@ use vibeshine_sdk::{
     target_os = "macos",
     target_os = "android"
 ))]
-use vibeshine_sdk::{session::CaptureFrame, stream::CaptureHooks};
+use streaming_host_sdk::{session::CaptureFrame, stream::CaptureHooks};
 
 mod events;
 #[cfg(any(target_os = "linux", windows))]

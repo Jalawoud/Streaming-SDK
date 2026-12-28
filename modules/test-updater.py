@@ -57,8 +57,8 @@ def test(tmp, exe):
     rows = [line.split("\t") for line in run("list").splitlines()]
     inventory = {name: (contract, target, base) for name, contract, target, base in rows}
     assert len(inventory) == len(rows), rows
-    host = "host.ui" in inventory
-    good, bad = ("host.ui", "host.pointer") if host else ("client.redirection", "client.hud")
+    host = "host.management.console" in inventory
+    good, bad = ("host.management.console", "host.input.pointer") if host else ("client.device.redirection", "client.video.hud")
     base = inventory[good][2]
 
     def updater(*args):

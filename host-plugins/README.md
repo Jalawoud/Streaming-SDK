@@ -346,7 +346,7 @@ a live check with `--features macos-keychain` on an unlocked Mac.
 For the Rust implementation, enable `macos-keychain` to keep your own host's credentials in the signed-in
 user's local Keychain. Your application retains its identity format and
 streaming code. Amaterasu selects the same backend with its own built-in
-namespace through `amaterasu-protected-state`. Other applications can leave
+namespace through `protected-state`. Other applications can leave
 that feature disabled.
 
 ```toml

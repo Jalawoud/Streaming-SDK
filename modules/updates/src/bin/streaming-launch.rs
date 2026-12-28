@@ -28,10 +28,16 @@ fn main() -> Result<()> {
         component.prepare(root)?;
     }
     let mut cmd = Command::new(root.join("streaming-runtime"));
-    if components.iter().any(|c| c.module().id == "host.encode") {
+    if components
+        .iter()
+        .any(|c| c.module().id == "host.video.encoder")
+    {
         cmd.env("STREAMING_MODULAR_HOST", "1");
     }
-    if components.iter().any(|c| c.module().id == "client.decode") {
+    if components
+        .iter()
+        .any(|c| c.module().id == "client.video.decoder")
+    {
         cmd.env("STREAMING_MODULAR_CLIENT", "1");
     }
     cmd.args(args);
@@ -40,7 +46,10 @@ fn main() -> Result<()> {
         use std::os::unix::process::CommandExt;
         // Keep the client name users invoked in command help. The executable
         // path still points at the private runtime for package discovery.
-        if components.iter().any(|c| c.module().id == "client.decode") {
+        if components
+            .iter()
+            .any(|c| c.module().id == "client.video.decoder")
+        {
             cmd.arg0(env::args_os().next().unwrap_or_default());
         }
         Err(cmd.exec().into())

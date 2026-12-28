@@ -1,4 +1,4 @@
-//! Optional Amaterasu phone approval. Only the local GUI receives the QR matrix.
+//! Optional phone approval. Only the local GUI receives the QR matrix.
 //! Discovery is untrusted: never accept a supplied URL, DNS name, or redirect.
 use super::{Endpoint, Node, PinPrompt, Result, X509, document, optional, random, sha256};
 use openssl::hash::MessageDigest;

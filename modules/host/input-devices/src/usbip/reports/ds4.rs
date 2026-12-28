@@ -7,7 +7,7 @@
 use super::{Identity, Reports};
 use crate::snapshot::Snapshot;
 use std::{io, time::Instant};
-use vibeshine_sdk::stream::{
+use streaming_host_sdk::stream::{
     BatteryStatus, GamepadCapabilities, GamepadEffect, InputEvent, MotionSensor, TouchPhase,
 };
 

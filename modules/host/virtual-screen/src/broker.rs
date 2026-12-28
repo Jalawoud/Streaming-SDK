@@ -22,8 +22,8 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::time::Duration;
-use vibeshine_sdk::logging::{Diagnostic, FailureAction, Logger, Warning};
-use vibeshine_sdk::outcome::{Decision, report_violation};
+use streaming_host_sdk::logging::{Diagnostic, FailureAction, Logger, Warning};
+use streaming_host_sdk::outcome::{Decision, report_violation};
 use wire::Version;
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(2);
@@ -495,7 +495,7 @@ mod tests {
     use crate::{FrameColor, FramePlane, VirtualScreenCapture};
     use rustix::event::{EventfdFlags, eventfd};
     use std::sync::mpsc;
-    use vibeshine_sdk::{
+    use streaming_host_sdk::{
         logging::{Diagnostic, Logger},
         outcome::Disposition,
         stream::{
@@ -641,8 +641,8 @@ mod tests {
 
     #[test]
     fn virtual_screen_broker_client_lifecycle() {
-        use vibeshine::stream_layers::{CaptureLayer, VideoLayer};
-        use vibeshine_sdk::{
+        use streaming_host_layers::stream_layers::{CaptureLayer, VideoLayer};
+        use streaming_host_sdk::{
             lifecycle::{
                 CleanupResult,
                 contract::{self, Fixture},
@@ -659,7 +659,7 @@ mod tests {
             type Frame = VirtualFrame;
             fn capture(
                 &mut self,
-                decision: &mut vibeshine_sdk::outcome::Decision,
+                decision: &mut streaming_host_sdk::outcome::Decision,
             ) -> ProviderResult<Option<VirtualFrame>> {
                 self.fixture.operate()?;
                 self.provider.capture(decision)
@@ -680,9 +680,9 @@ mod tests {
             fn encode(
                 &mut self,
                 _: VirtualFrame,
-                decision: &mut vibeshine_sdk::outcome::Decision,
+                decision: &mut streaming_host_sdk::outcome::Decision,
             ) -> ProviderResult<Option<()>> {
-                *decision = vibeshine_sdk::outcome::Decision::fulfilled();
+                *decision = streaming_host_sdk::outcome::Decision::fulfilled();
                 Ok(Some(()))
             }
         }
@@ -1030,8 +1030,8 @@ mod tests {
 
     #[test]
     fn capture_layer_diagnoses_invalid_frame_outcomes_and_keeps_the_observed_frame() {
-        use vibeshine::stream_layers::{CaptureLayer, VideoLayer};
-        use vibeshine_sdk::stream::{ProviderResult, VideoProvider};
+        use streaming_host_layers::stream_layers::{CaptureLayer, VideoLayer};
+        use streaming_host_sdk::stream::{ProviderResult, VideoProvider};
 
         struct Inspect;
         impl VideoProvider<VirtualFrame> for Inspect {

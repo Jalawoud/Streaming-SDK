@@ -1,4 +1,4 @@
-import com.vibeshine.streaming.Endpoint;
+import org.streaming.sdk.Endpoint;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;

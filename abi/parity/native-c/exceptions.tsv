@@ -1,4 +1,4 @@
-client/include/plugin_api.h	M7BindApisV1	both	int32_t (*)(const char *, const M7CoreV1 *, const M7ImportV1 *, uint32_t)	provider	-	Provider export type for receiving Core and direct imports. No standalone application call.
-client/include/plugin_api.h	M7GetApiV1	both	const M7ApiV1 *(*)(const char *, const char *)	provider	-	Provider export type for a plugin-specific API. Lookup in existing imports is covered by m7_find_api.
-client/include/repair_provider.h	M7RepairFrameV1.draw_next	both	int32_t (*)(void *, void *)	retired	-	Retired lookahead callback. Keep the reserved ABI field null.
-client/include/media_provider.h	m7_get_media_v1	both	const M7MediaV1 *(void)	provider	-	Exported by the provider. The trusted media loader resolves this entry point.
+client/include/plugin_api.h	StreamingBindApisV1	both	int32_t (*)(const char *, const StreamingCoreV1 *, const StreamingImportV1 *, uint32_t)	provider	-	Provider export type for receiving Core and direct imports. No standalone application call.
+client/include/plugin_api.h	StreamingGetApiV1	both	const StreamingApiV1 *(*)(const char *, const char *)	provider	-	Provider export type for a plugin-specific API. Lookup in existing imports is covered by streaming_find_api.
+client/include/repair_provider.h	StreamingRepairFrameV1.draw_next	both	int32_t (*)(void *, void *)	retired	-	Retired lookahead callback. Keep the reserved ABI field null.
+client/include/media_provider.h	streaming_get_media_v1	both	const StreamingMediaV1 *(void)	provider	-	Exported by the provider. The trusted media loader resolves this entry point.

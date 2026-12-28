@@ -331,11 +331,11 @@ Verify behavior with the binding and domain tests.
 | Operation | Request | Reply | Description | C constant |
 | --- | --- | --- | --- | --- |
 | `@open` | json | empty | Open trusted first-party codec queries with {}. A Windows host may provide an adapter settings peer. | `STREAMING_DOMAIN_CODECS` |
-| `@share.host.encode` | empty | empty | Export the Linux FFmpeg updater descriptor and validator to the host updates endpoint when available. | `STREAMING_SHARE_CODECS_HOST_ENCODE` |
+| `@share.host.video.encoder` | empty | empty | Export the Linux FFmpeg updater descriptor and validator to the host updates endpoint when available. | `STREAMING_SHARE_CODECS_HOST_VIDEO_ENCODER` |
 | `av1_access_unit_is_framed` | mixed | json | Prefix the raw AV1 access unit with byte 0 or 1 for the keyframe flag. Return the SDK framing verdict. | `STREAMING_METHOD_CODECS_AV1_ACCESS_UNIT_IS_FRAMED` |
 | `pyrowave.installed_library` | empty | json | Resolve the trusted startup library without loading it. Return an Ok path or an Err explanation. | `STREAMING_METHOD_CODECS_PYROWAVE_INSTALLED_LIBRARY` |
 | `pyrowave.supports_dmabuf_size` | json | json | On Linux, check capture and output [width,height] pairs for an exact, non-upscaled PyroWave DMA-BUF route. | `STREAMING_METHOD_CODECS_PYROWAVE_SUPPORTS_DMABUF_SIZE` |
-| `update_module` | empty | json | Return the SDK host.encode update descriptor or null when this build has no module. | `STREAMING_METHOD_CODECS_UPDATE_MODULE` |
+| `update_module` | empty | json | Return the SDK host.video.encoder update descriptor or null when this build has no module. | `STREAMING_METHOD_CODECS_UPDATE_MODULE` |
 | `windows_adapter.resolve` | empty | json | On Windows, resolve trusted peer adapter settings to the canonical DXGI ID, null or an explained lookup error. | `STREAMING_METHOD_CODECS_WINDOWS_ADAPTER_RESOLVE` |
 
 ## console
@@ -346,8 +346,8 @@ Verify behavior with the binding and domain tests.
 | --- | --- | --- | --- | --- |
 | `@open` | json | empty | Open a trusted host console with {}. Supply an authorizing host callback for updater grants and individual seat update actions. | `STREAMING_DOMAIN_CONSOLE` |
 | `@share.assets` | empty | empty | Share the pinned verified web release. Open console with {"assets":true} to read it without updater access. | `STREAMING_SHARE_CONSOLE_ASSETS` |
-| `@share.web` | empty | empty | Authorize a reusable host.ui grant for the host updates endpoint with the SDK web package validator. | `STREAMING_SHARE_CONSOLE_WEB` |
-| `@share.seat` | empty | empty | Authorize a reusable host.multiuser grant for host updates. The SDK rechecks the machine pin and chooses the validator for each action. | `STREAMING_SHARE_CONSOLE_SEAT` |
+| `@share.web` | empty | empty | Authorize a reusable host.management.console grant for the host updates endpoint with the SDK web package validator. | `STREAMING_SHARE_CONSOLE_WEB` |
+| `@share.seat` | empty | empty | Authorize a reusable host.session.seats grant for host updates. The SDK rechecks the machine pin and chooses the validator for each action. | `STREAMING_SHARE_CONSOLE_SEAT` |
 | `inventory` | empty | json | Return the built-in web console and managed seat descriptors with id, contract, target, bundled version and byte limit. | `STREAMING_METHOD_CONSOLE_INVENTORY` |
 | `web.validate` | bytes | json | Check the format and entry references of a web package. Return null without selecting or authenticating it. | `STREAMING_METHOD_CONSOLE_WEB_VALIDATE` |
 | `web.selected` | empty | json | Pin one verified web release. True selects it for this listener and false means use the bundled tree. | `STREAMING_METHOD_CONSOLE_WEB_SELECTED` |
@@ -776,17 +776,17 @@ Verify behavior with the binding and domain tests.
 | Operation | Request | Reply | Description | C constant |
 | --- | --- | --- | --- | --- |
 | `@open` | json | empty | Open with {} for keyboard snapshots, SDL conversions and playback policy. No peer required. | `STREAMING_DOMAIN_KEYMAP` |
-| `@share.host_input` | empty | empty | Pass the host.input map validator to a host updates endpoint. | `STREAMING_SHARE_KEYMAP_HOST_INPUT` |
-| `@share.client_input` | empty | empty | Pass the portable client.input map validator to a client updates endpoint. | `STREAMING_SHARE_KEYMAP_CLIENT_INPUT` |
-| `@share.client_input_package` | empty | empty | Pass the native client.input package validator to a client updates endpoint. | `STREAMING_SHARE_KEYMAP_CLIENT_INPUT_PACKAGE` |
-| `@share.client_input_policy` | empty | empty | Pass the client.input-policy library validator to a client updates endpoint. | `STREAMING_SHARE_KEYMAP_CLIENT_INPUT_POLICY` |
+| `@share.host_input` | empty | empty | Pass the host.input.devices map validator to a host updates endpoint. | `STREAMING_SHARE_KEYMAP_HOST_INPUT` |
+| `@share.client_input` | empty | empty | Pass the portable client.input.devices map validator to a client updates endpoint. | `STREAMING_SHARE_KEYMAP_CLIENT_INPUT` |
+| `@share.client_input_package` | empty | empty | Pass the native client.input.devices package validator to a client updates endpoint. | `STREAMING_SHARE_KEYMAP_CLIENT_INPUT_PACKAGE` |
+| `@share.client_input_policy` | empty | empty | Pass the client.input.policy library validator to a client updates endpoint. | `STREAMING_SHARE_KEYMAP_CLIENT_INPUT_POLICY` |
 | `bundled_client` | empty | json | Read the compiled client map as [scancode,virtual_key] rows. | `STREAMING_METHOD_KEYMAP_BUNDLED_CLIENT` |
 | `client` | empty | json | Read the active client map as [scancode,virtual_key] rows in SDL scancode order. | `STREAMING_METHOD_KEYMAP_CLIENT` |
 | `bundled_keys` | empty | json | Read the compiled host map as [virtual_key,HID,evdev] rows. | `STREAMING_METHOD_KEYMAP_BUNDLED_KEYS` |
 | `keys` | empty | json | Read the active host map as [virtual_key,HID,evdev] rows. | `STREAMING_METHOD_KEYMAP_KEYS` |
 | `vk` | json | json | Look up an SDL scancode (u32) in the active map. Return the virtual key or null. | `STREAMING_METHOD_KEYMAP_VK` |
-| `package.provider` | json | json | Look up a client.input provider by ID. Return version, path and size or null. | `STREAMING_METHOD_KEYMAP_PACKAGE_PROVIDER` |
-| `package.provider_bytes` | json | bytes | Copy a selected client.input provider by ID. Missing providers return empty bytes. | `STREAMING_METHOD_KEYMAP_PACKAGE_PROVIDER_BYTES` |
+| `package.provider` | json | json | Look up a client.input.devices provider by ID. Return version, path and size or null. | `STREAMING_METHOD_KEYMAP_PACKAGE_PROVIDER` |
+| `package.provider_bytes` | json | bytes | Copy a selected client.input.devices provider by ID. Missing providers return empty bytes. | `STREAMING_METHOD_KEYMAP_PACKAGE_PROVIDER_BYTES` |
 | `sdl.model` | json | json | Identify a model from sdl (2 or 3), kind and optional vid and pid. Return a model string. | `STREAMING_METHOD_KEYMAP_SDL_MODEL` |
 | `sdl.moonlight` | json | json | Convert a snapshot with buttons and six axes to Moonlight buttons, triggers and sticks. | `STREAMING_METHOD_KEYMAP_SDL_MOONLIGHT` |
 | `sdl.moonlight_body` | json | bytes | Encode sample, pad (0 through 15) and active_mask as a 26-byte multi-controller body. | `STREAMING_METHOD_KEYMAP_SDL_MOONLIGHT_BODY` |
@@ -920,7 +920,7 @@ Verify behavior with the binding and domain tests.
 | `arrange` | json | json | Return ordered providers and claim chains for a contract. | `STREAMING_METHOD_NATIVE_ARRANGE` |
 | `generated` | json | json | Check whether frame metadata describes a generated picture. | `STREAMING_METHOD_NATIVE_GENERATED` |
 | `check_media` | empty | json | Authorize and preflight all native media packages. Return checked providers. | `STREAMING_METHOD_NATIVE_CHECK_MEDIA` |
-| `settings.borrow` | json | bytes | Convert a settings object to borrowed M7SettingV1 entries during native.settings. Return the peer reply. | `STREAMING_METHOD_NATIVE_SETTINGS_BORROW` |
+| `settings.borrow` | json | bytes | Convert a settings object to borrowed StreamingSettingV1 entries during native.settings. Return the peer reply. | `STREAMING_METHOD_NATIVE_SETTINGS_BORROW` |
 | `playback_selection` | json | json | Get the active single-provider contract selection with settings, or null. | `STREAMING_METHOD_NATIVE_PLAYBACK_SELECTION` |
 | `factory.prepare` | json | json | Load the active single-provider contract and hold its validated factory. | `STREAMING_METHOD_NATIVE_FACTORY_PREPARE` |
 | `factory.module` | empty | json | Return the prepared module identity, claims, capabilities and ABI. | `STREAMING_METHOD_NATIVE_FACTORY_MODULE` |
@@ -951,7 +951,7 @@ Verify behavior with the binding and domain tests.
 | `media.reset` | empty | json | Reset the session and clear current frame metadata. | `STREAMING_METHOD_NATIVE_MEDIA_RESET` |
 | `media.feedback` | json | json | Poll [index,now_us] for desktop or audio feedback. Return [low,high,duration_ms] or null. | `STREAMING_METHOD_NATIVE_MEDIA_FEEDBACK` |
 | `media.validate` | json | json | Validate exact planar frame byte count against the current filter. | `STREAMING_METHOD_NATIVE_MEDIA_VALIDATE` |
-| `media.metadata` | json | json | Set M7FrameMeta fields for subsequent media submissions. | `STREAMING_METHOD_NATIVE_MEDIA_METADATA` |
+| `media.metadata` | json | json | Set StreamingFrameMeta fields for subsequent media submissions. | `STREAMING_METHOD_NATIVE_MEDIA_METADATA` |
 | `media.filter` | bytes | bytes | Apply signed and selected native filters to an exact planar frame. | `STREAMING_METHOD_NATIVE_MEDIA_FILTER` |
 | `media.submit` | mixed | json | Submit JSON id, overlay and decoder_output_us, LF and planar pixels. Return true for accepted or false for skipped. | `STREAMING_METHOD_NATIVE_MEDIA_SUBMIT` |
 | `media.audio` | bytes | json | Queue interleaved little-endian signed 16-bit samples. Return false for dropped audio. | `STREAMING_METHOD_NATIVE_MEDIA_AUDIO` |
@@ -976,14 +976,14 @@ Verify behavior with the binding and domain tests.
 | `pacing.planner` | empty | json | On non-Windows platforms return the active planner path as bytes in an array, or null for linked code. | `STREAMING_METHOD_NATIVE_PACING_PLANNER` |
 | `pacing.clock` | json | json | Set a named capture reader resource or null to detach. | `STREAMING_METHOD_NATIVE_PACING_CLOCK` |
 | `pacing.graph` | json | json | Pass [canvas_resource,now_us] to capture and immediately draw a provider graph. Return the drawing status. | `STREAMING_METHOD_NATIVE_PACING_GRAPH` |
-| `pacing.points` | json | json | Read [now_us,limit] as M7GraphFrame records. | `STREAMING_METHOD_NATIVE_PACING_POINTS` |
+| `pacing.points` | json | json | Read [now_us,limit] as StreamingGraphFrame records. | `STREAMING_METHOD_NATIVE_PACING_POINTS` |
 | `pacing.repaint_stats` | empty | json | Return submitted, reconstructed, signed gain ppm and score-valid in header order. | `STREAMING_METHOD_NATIVE_PACING_REPAINT_STATS` |
 | `pacing.reset` | empty | json | Reset policy history. | `STREAMING_METHOD_NATIVE_PACING_RESET` |
 | `pacing.plan` | json | json | Pass [metadata,[decoded_us,now_us]] to obtain [deadline_us,latched]. | `STREAMING_METHOD_NATIVE_PACING_PLAN` |
 | `pacing.prepared` | json | json | Notify preparation using two policy timestamps. | `STREAMING_METHOD_NATIVE_PACING_PREPARED` |
-| `pacing.commit` | json | json | Report five commit parameters in M7PacingV1 order. | `STREAMING_METHOD_NATIVE_PACING_COMMIT` |
-| `pacing.feedback` | json | json | Report five feedback parameters in M7PacingV1 order. | `STREAMING_METHOD_NATIVE_PACING_FEEDBACK` |
-| `pacing.displayed` | json | json | Report three display parameters in M7PacingV1 order. | `STREAMING_METHOD_NATIVE_PACING_DISPLAYED` |
+| `pacing.commit` | json | json | Report five commit parameters in StreamingPacingV1 order. | `STREAMING_METHOD_NATIVE_PACING_COMMIT` |
+| `pacing.feedback` | json | json | Report five feedback parameters in StreamingPacingV1 order. | `STREAMING_METHOD_NATIVE_PACING_FEEDBACK` |
+| `pacing.displayed` | json | json | Report three display parameters in StreamingPacingV1 order. | `STREAMING_METHOD_NATIVE_PACING_DISPLAYED` |
 | `pacing.disjoint` | empty | json | Mark a timing discontinuity. | `STREAMING_METHOD_NATIVE_PACING_DISJOINT` |
 | `pacing.gpu_service` | json | json | Report [decode_us,draw_us,observed_us]. | `STREAMING_METHOD_NATIVE_PACING_GPU_SERVICE` |
 | `pacing.queue_horizon` | json | json | Query [now_us] for the queue horizon. | `STREAMING_METHOD_NATIVE_PACING_QUEUE_HORIZON` |
@@ -992,7 +992,7 @@ Verify behavior with the binding and domain tests.
 | `pacing.intended_interval` | empty | json | Return the intended interval after commit. | `STREAMING_METHOD_NATIVE_PACING_INTENDED_INTERVAL` |
 | `pacing.repair_needed` | empty | json | Return the scheduled comparison decision. | `STREAMING_METHOD_NATIVE_PACING_REPAIR_NEEDED` |
 | `pacing.score` | json | json | Obtain the rolling pacing score at [now_us]. | `STREAMING_METHOD_NATIVE_PACING_SCORE` |
-| `pacing.snapshot` | json | json | Obtain policy values for [now_us,effective] in M7PolicyStats order. | `STREAMING_METHOD_NATIVE_PACING_SNAPSHOT` |
+| `pacing.snapshot` | json | json | Obtain policy values for [now_us,effective] in StreamingPolicyStats order. | `STREAMING_METHOD_NATIVE_PACING_SNAPSHOT` |
 | `pacing.capture_stats` | json | json | Obtain capture stats and optional window at [now_us]. | `STREAMING_METHOD_NATIVE_PACING_CAPTURE_STATS` |
 | `pacing.propose` | json | json | Pass [metadata,[decoded_us,now_us,flags,target_us,source_period_us,intended_rtp]] to request a proposed plan. | `STREAMING_METHOD_NATIVE_PACING_PROPOSE` |
 | `media.send_packets` | mixed | json | Submit idr, packets and critical_packets as JSON, LF and one coded frame. Each packet has size and flags. | `STREAMING_METHOD_NATIVE_MEDIA_SEND_PACKETS` |
@@ -1015,7 +1015,7 @@ Verify behavior with the binding and domain tests.
 | `draw.sdl` | json | json | On SDL platforms composite [metadata,id,now_us,target_us] before the HUD and presentation. | `STREAMING_METHOD_NATIVE_DRAW_SDL` |
 | `draw.d3d11` | json | json | On Windows composite [back_texture_name,frame_name] on the supplied D3D11 target. | `STREAMING_METHOD_NATIVE_DRAW_D3D11` |
 | `setting` | json | json | Look up [settings,key] in converted native settings. Return the SDK string or null. | `STREAMING_METHOD_NATIVE_SETTING` |
-| `supported` | json | json | Look up [query,index] in a registered M7SupportedV1 array. Return identity or null. | `STREAMING_METHOD_NATIVE_SUPPORTED` |
+| `supported` | json | json | Look up [query,index] in a registered StreamingSupportedV1 array. Return identity or null. | `STREAMING_METHOD_NATIVE_SUPPORTED` |
 | `find_api` | json | json | Search [query,source,name,major,minimum_size] in existing registered imports. Return major and size or null. | `STREAMING_METHOD_NATIVE_FIND_API` |
 | `image` | json | json | Look up [query,backend,index] in a borrowed draw frame. Return image metadata or null. | `STREAMING_METHOD_NATIVE_IMAGE` |
 | `find_image` | json | json | Search [query,backend,kind,name_or_null] in a borrowed draw frame. Return image metadata or null. | `STREAMING_METHOD_NATIVE_FIND_IMAGE` |
@@ -1029,7 +1029,7 @@ Verify behavior with the binding and domain tests.
 | `media.hook.capabilities` | json | json | Return callback availability and extended-facts support for one enabled session hook index. | `STREAMING_METHOD_NATIVE_MEDIA_HOOK_CAPABILITIES` |
 | `media.hook.connected` | mixed | json | Pass the provider index, LF and connection context JSON. Return null. | `STREAMING_METHOD_NATIVE_MEDIA_HOOK_CONNECTED` |
 | `media.hook.prepare` | mixed | json | Pass the provider index, LF and preparation reply JSON. Return the signed review decision. | `STREAMING_METHOD_NATIVE_MEDIA_HOOK_PREPARE` |
-| `media.hook.block` | json | json | Deliver [index,block] with the eight M7BlockV1 fields in header order. | `STREAMING_METHOD_NATIVE_MEDIA_HOOK_BLOCK` |
+| `media.hook.block` | json | json | Deliver [index,block] with the eight StreamingBlockV1 fields in header order. | `STREAMING_METHOD_NATIVE_MEDIA_HOOK_BLOCK` |
 | `media.hook.arrival` | mixed | json | Pass [index,arrival], LF and optionally one authorized coded unit of exactly the declared size. | `STREAMING_METHOD_NATIVE_MEDIA_HOOK_ARRIVAL` |
 | `media.hook.decoded` | json | json | Deliver [index,decoded] with frame, RTP timestamp and local decode times. | `STREAMING_METHOD_NATIVE_MEDIA_HOOK_DECODED` |
 | `media.hook.presentation` | json | json | Deliver [index,presentation]. Present-call and disjoint records require extended facts. | `STREAMING_METHOD_NATIVE_MEDIA_HOOK_PRESENTATION` |
@@ -1047,8 +1047,8 @@ Verify behavior with the binding and domain tests.
 | `pacing.hud` | json | json | Read [now_us,effective,optional_capacity] as HUD text and 18 policy stats fields from the same snapshot. | `STREAMING_METHOD_NATIVE_PACING_HUD` |
 | `pacing.clock_peer` | json | json | Install or detach the native.pacing.clock peer reader with true or false. A reader returns [offset_us,uncertainty_us,generation] or null. | `STREAMING_METHOD_NATIVE_PACING_CLOCK_PEER` |
 | `pacing.graph_peer` | json | json | Draw the graph at now_us through native.pacing.label and native.pacing.line. Return drawing status. | `STREAMING_METHOD_NATIVE_PACING_GRAPH_PEER` |
-| `pacing.effective_plan` | json | json | Apply the optional effective plan callback to an 18-field M7PolicyStats array and return the updated array. | `STREAMING_METHOD_NATIVE_PACING_EFFECTIVE_PLAN` |
-| `pacing.capture_base` | json | json | Read [now_us] using the base capture callback. Return seven M7CaptureStats fields. | `STREAMING_METHOD_NATIVE_PACING_CAPTURE_BASE` |
+| `pacing.effective_plan` | json | json | Apply the optional effective plan callback to an 18-field StreamingPolicyStats array and return the updated array. | `STREAMING_METHOD_NATIVE_PACING_EFFECTIVE_PLAN` |
+| `pacing.capture_base` | json | json | Read [now_us] using the base capture callback. Return seven StreamingCaptureStats fields. | `STREAMING_METHOD_NATIVE_PACING_CAPTURE_BASE` |
 | `pacing.capture_window` | json | json | Read [now_us] using the optional capture window callback. Return capture stats, validity and four window values. | `STREAMING_METHOD_NATIVE_PACING_CAPTURE_WINDOW` |
 | `media.pad.capabilities` | empty | json | List the primary and indexed battery, details, surface, attachment, attribute and feedback callbacks supported by the selected controller source. | `STREAMING_METHOD_NATIVE_MEDIA_PAD_CAPABILITIES` |
 | `media.pad.count` | empty | json | Return the number of controller records from the last successful poll, cleared on reset, disable or a failed poll. | `STREAMING_METHOD_NATIVE_MEDIA_PAD_COUNT` |
@@ -1145,21 +1145,21 @@ Verify behavior with the binding and domain tests.
 | Operation | Request | Reply | Description | C constant |
 | --- | --- | --- | --- | --- |
 | `@open` | json | empty | Host output context with optional target and immutable monitor bounds. | `STREAMING_DOMAIN_OUTPUT` |
-| `@share.module_pointer` | empty | empty | Share the host.pointer update descriptor with updates on Linux or Windows. | `STREAMING_SHARE_OUTPUT_MODULE_POINTER` |
-| `@share.module_desktop` | empty | empty | Share the host.desktop-input update descriptor with updates on Linux or Windows. | `STREAMING_SHARE_OUTPUT_MODULE_DESKTOP` |
-| `@share.module_vhf` | empty | empty | Share the host.vhf update descriptor with updates on Windows. | `STREAMING_SHARE_OUTPUT_MODULE_VHF` |
+| `@share.module_pointer` | empty | empty | Share the host.input.pointer update descriptor with updates on Linux or Windows. | `STREAMING_SHARE_OUTPUT_MODULE_POINTER` |
+| `@share.module_desktop` | empty | empty | Share the host.input.desktop update descriptor with updates on Linux or Windows. | `STREAMING_SHARE_OUTPUT_MODULE_DESKTOP` |
+| `@share.module_vhf` | empty | empty | Share the host.input.controller update descriptor with updates on Windows. | `STREAMING_SHARE_OUTPUT_MODULE_VHF` |
 | `phase.ends` | json | json | Test whether a named phase ends a contact. | `STREAMING_METHOD_OUTPUT_PHASE_ENDS` |
 | `sample.tilt_axes` | json | json | Project rotation and tilt in degrees onto signed axes or return null. | `STREAMING_METHOD_OUTPUT_SAMPLE_TILT_AXES` |
 | `pointer.request` | json | json | Build a pointer-output/1 record from a mouse, touch or pen sample. | `STREAMING_METHOD_OUTPUT_POINTER_REQUEST` |
 | `pointer.bundled` | json | json | Convert one sample through the bundled implementation without selecting a provider. | `STREAMING_METHOD_OUTPUT_POINTER_BUNDLED` |
-| `pointer.select` | empty | json | Authorize and pin host.pointer for this endpoint, reporting fallback. | `STREAMING_METHOD_OUTPUT_POINTER_SELECT` |
+| `pointer.select` | empty | json | Authorize and pin host.input.pointer for this endpoint, reporting fallback. | `STREAMING_METHOD_OUTPUT_POINTER_SELECT` |
 | `pointer.is_updated` | empty | json | Check whether the endpoint has a signed replacement pointer converter. | `STREAMING_METHOD_OUTPUT_POINTER_IS_UPDATED` |
 | `pointer.convert` | json | json | Convert one sample through the pinned provider into Linux events or a Windows record. | `STREAMING_METHOD_OUTPUT_POINTER_CONVERT` |
 | `desktop.event` | json | json | Build a desktop-input/1 key, button, motion or wheel record without sending it. | `STREAMING_METHOD_OUTPUT_DESKTOP_EVENT` |
-| `desktop.select` | empty | json | Authorize and pin host.desktop-input for this endpoint, reporting fallback. | `STREAMING_METHOD_OUTPUT_DESKTOP_SELECT` |
+| `desktop.select` | empty | json | Authorize and pin host.input.desktop for this endpoint, reporting fallback. | `STREAMING_METHOD_OUTPUT_DESKTOP_SELECT` |
 | `desktop.send` | json | json | Authorize and send one event, returning null only after full acknowledgement. | `STREAMING_METHOD_OUTPUT_DESKTOP_SEND` |
 | `desktop.submit` | json | json | Windows only. Authorize direct bundled submission and return the accepted count. | `STREAMING_METHOD_OUTPUT_DESKTOP_SUBMIT` |
-| `vhf.select` | empty | json | Windows only. Authorize and pin host.vhf, reporting fallback. | `STREAMING_METHOD_OUTPUT_VHF_SELECT` |
+| `vhf.select` | empty | json | Windows only. Authorize and pin host.input.controller, reporting fallback. | `STREAMING_METHOD_OUTPUT_VHF_SELECT` |
 | `vhf.is_updated` | empty | json | Windows only. Check for a signed replacement VHF provider. | `STREAMING_METHOD_OUTPUT_VHF_IS_UPDATED` |
 | `vhf.candidate` | json | json | Windows only. Authorize an interface index and return opened, error and skip. | `STREAMING_METHOD_OUTPUT_VHF_CANDIDATE` |
 | `vhf.exchange` | json | json | Windows only. Authorize a bounded VHF v2 request and return reply bytes or an error code. | `STREAMING_METHOD_OUTPUT_VHF_EXCHANGE` |
@@ -1258,15 +1258,15 @@ Verify behavior with the binding and domain tests.
 | Operation | Request | Reply | Description | C constant |
 | --- | --- | --- | --- | --- |
 | `@open` | json | empty | Open with {} on the player or launcher thread. Install a trusted players.authorize peer before loading native code. | `STREAMING_DOMAIN_PLAYERS` |
-| `@share.client_hud` | empty | empty | Export the client.hud presentation descriptor and validator to updates. | `STREAMING_SHARE_PLAYERS_CLIENT_HUD` |
-| `@share.client_decode` | empty | empty | Export the client.decode FFmpeg validator to updates on nonmodular Linux. | `STREAMING_SHARE_PLAYERS_CLIENT_DECODE` |
-| `@share.client_launcher_input` | empty | empty | Export the client.launcher-input descriptor and validator to updates. | `STREAMING_SHARE_PLAYERS_CLIENT_LAUNCHER_INPUT` |
-| `@share.client_redirection` | empty | empty | Export the client.redirection paste policy validator to updates. | `STREAMING_SHARE_PLAYERS_CLIENT_REDIRECTION` |
+| `@share.client_hud` | empty | empty | Export the client.video.hud presentation descriptor and validator to updates. | `STREAMING_SHARE_PLAYERS_CLIENT_HUD` |
+| `@share.client_decode` | empty | empty | Export the client.video.decoder FFmpeg validator to updates on nonmodular Linux. | `STREAMING_SHARE_PLAYERS_CLIENT_DECODE` |
+| `@share.client_launcher_input` | empty | empty | Export the client.launcher.input descriptor and validator to updates. | `STREAMING_SHARE_PLAYERS_CLIENT_LAUNCHER_INPUT` |
+| `@share.client_redirection` | empty | empty | Export the client.device.redirection paste policy validator to updates. | `STREAMING_SHARE_PLAYERS_CLIENT_REDIRECTION` |
 | `redirection.allows_paste` | text | json | Check a UTF-8 string against the selected client paste policy. Does not access the clipboard or authorize a transfer. | `STREAMING_METHOD_PLAYERS_REDIRECTION_ALLOWS_PASTE` |
 | `hud.open` | json | json | Select for a stats-layout/1 document or null (default). Return source and six packed layout bytes. | `STREAMING_METHOD_PLAYERS_HUD_OPEN` |
 | `hud.format` | json | json | Pass dimensions, fps, codec, stream counters and optional renderer text to the live HUD. Return complete rows, compact fields and source. | `STREAMING_METHOD_PLAYERS_HUD_FORMAT` |
 | `hud.close` | empty | json | Release the presentation after the last synchronous formatter call. | `STREAMING_METHOD_PLAYERS_HUD_CLOSE` |
-| `decoder.updated` | json | json | Initialize the signed ml-ffmpeg/1 table with {} or a named clock registration. False means use the bundled decoder. | `STREAMING_METHOD_PLAYERS_DECODER_UPDATED` |
+| `decoder.updated` | json | json | Initialize the signed ffmpeg-decoder/1 table with {} or a named clock registration. False means use the bundled decoder. | `STREAMING_METHOD_PLAYERS_DECODER_UPDATED` |
 | `decoder.clock` | empty | json | Read the decoder time base in monotonic microseconds. | `STREAMING_METHOD_PLAYERS_DECODER_CLOCK` |
 | `decoder.open` | json | json | Open the selected decoder with width, height, format and optional approved hardware device. Return frame_bytes. | `STREAMING_METHOD_PLAYERS_DECODER_OPEN` |
 | `decoder.send` | mixed | json | Send a JSON header with optional meta, packets and critical_packets, LF, then a coded access unit. Return native success status. | `STREAMING_METHOD_PLAYERS_DECODER_SEND` |
@@ -1382,7 +1382,7 @@ Verify behavior with the binding and domain tests.
 | `reason.all` | empty | json | List registered condition codes, summaries and registry classifications. | `STREAMING_METHOD_REPORTING_REASON_ALL` |
 | `reason.get` | json | json | Look up a permanent reason code string. Return its description or null for an unknown code. | `STREAMING_METHOD_REPORTING_REASON_GET` |
 | `report` | json | json | Deliver a registered reason and optional error to the bound sink. Return null on acknowledgement. | `STREAMING_METHOD_REPORTING_REPORT` |
-| `driver.linux_vibeshine_drm` | empty | json | Return the SDK identifier for the Linux Vibeshine virtual display driver. | `STREAMING_METHOD_REPORTING_DRIVER_LINUX_VIBESHINE_DRM` |
+| `driver.linux_streaming_drm` | empty | json | Return the SDK identifier for the Linux Vibeshine virtual display driver. | `STREAMING_METHOD_REPORTING_DRIVER_LINUX_STREAMING_DRM` |
 | `driver.new` | json | json | Build a declaration from an ID and a required or optional requirement without an installation package. | `STREAMING_METHOD_REPORTING_DRIVER_NEW` |
 | `driver.valid_id` | json | json | Check only the identifier of a driver declaration. Return a boolean. | `STREAMING_METHOD_REPORTING_DRIVER_VALID_ID` |
 | `driver.valid_list` | json | json | Check a declaration array for count, valid unique IDs and valid optional package hints. Return a boolean. | `STREAMING_METHOD_REPORTING_DRIVER_VALID_LIST` |
@@ -1719,7 +1719,7 @@ Verify behavior with the binding and domain tests.
 | Operation | Request | Reply | Description | C constant |
 | --- | --- | --- | --- | --- |
 | `@open` | json | empty | Open trusted package_root, modules and optional first-party update grants. Peer required for application callbacks. | `STREAMING_DOMAIN_UPDATES` |
-| `register_client` | json | json | Register embedded channels beside the validated client profile using id, optional private_data and channels. False means operator override. Requires viewer-managers. | `STREAMING_METHOD_UPDATES_REGISTER_CLIENT` |
+| `register_client` | json | json | Register embedded channels beside the validated client profile using id, optional private_data and channels. False means operator override. Requires client-managers. | `STREAMING_METHOD_UPDATES_REGISTER_CLIENT` |
 | `register_channels` | json | json | Register the embedded channels object and absolute state path once. False means operator override. | `STREAMING_METHOD_UPDATES_REGISTER_CHANNELS` |
 | `target` | empty | json | Read the current build target triple. | `STREAMING_METHOD_UPDATES_TARGET` |
 | `sources_enabled` | empty | json | Check whether the operator or application configured a core module source. | `STREAMING_METHOD_UPDATES_SOURCES_ENABLED` |

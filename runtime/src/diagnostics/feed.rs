@@ -6,7 +6,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tsuki_sdk::timing_feed::TimingSnapshot;
+use streaming_client_sdk::timing_feed::TimingSnapshot;
 
 /// A slow consumer loses snapshots, never frames. Files are local opt-in
 /// captures, never reused; stop writing at 64 MiB even in a long session.
@@ -82,7 +82,7 @@ mod tests {
         assert!(Feed::open(&path).is_err());
         feed.poll(|| {
             Some(TimingSnapshot {
-                contract: tsuki_sdk::timing_feed::CONTRACT.into(),
+                contract: streaming_client_sdk::timing_feed::CONTRACT.into(),
                 observed_us: 1,
                 epoch: 2,
                 fixed_one_pending_active: None,
@@ -107,7 +107,10 @@ mod tests {
         let text = std::fs::read_to_string(path).unwrap();
         assert_eq!(text.lines().count(), 1);
         let decoded: TimingSnapshot = serde_json::from_str(&text).unwrap();
-        assert_eq!(decoded.contract, tsuki_sdk::timing_feed::CONTRACT);
+        assert_eq!(
+            decoded.contract,
+            streaming_client_sdk::timing_feed::CONTRACT
+        );
         assert!(decoded.independent_flip_interval.is_none());
     }
 }

@@ -12,18 +12,18 @@ namespace external {
 namespace {
 using namespace drawing;
 
-bool render(Worker &w, Canvas &canvas, const M7DrawMediaV1 &api, bool layer, Reader &in, Bytes &out) {
+bool render(Worker &w, Canvas &canvas, const StreamingDrawMediaV1 &api, bool layer, Reader &in, Bytes &out) {
   Frame req;
-  M7LayerV1 state{};
-  if (!in.read(req) || req.count > MaxImages || req.colour > M7_COLOUR_PQ_BT2020 ||
+  StreamingLayerV1 state{};
+  if (!in.read(req) || req.count > MaxImages || req.colour > STREAMING_COLOUR_PQ_BT2020 ||
       (layer && (!api.layer || !in.read(state))) || (!layer && !api.effect)) return false;
   const size_t bytes = pixels(req.width, req.height);
   if (!bytes) return false;
   Image images[MaxImages];
-  M7ImageV1 views[MaxImages]{};
+  StreamingImageV1 views[MaxImages]{};
   for (uint32_t i = 0; i < req.count; ++i) {
     auto &image = images[i];
-    if (!in.read(image) || image.kind > M7_IMAGE_SOURCE || image.colour > M7_COLOUR_PQ_BT2020 ||
+    if (!in.read(image) || image.kind > STREAMING_IMAGE_SOURCE || image.colour > STREAMING_COLOUR_PQ_BT2020 ||
         image.name[64]) return false;
     const size_t size = pixels(image.width, image.height);
     if (!size || size > in.left()) return false;
@@ -38,7 +38,7 @@ bool render(Worker &w, Canvas &canvas, const M7DrawMediaV1 &api, bool layer, Rea
     if (!canvas.image(i, view, in.take(size), size, image.format)) return false;
   }
   if (in.left()) return false;
-  M7DrawFrameV1 f{};
+  StreamingDrawFrameV1 f{};
   f.size = sizeof(f);
   f.epoch = req.epoch;
   f.id = req.id;
@@ -64,17 +64,17 @@ bool render(Worker &w, Canvas &canvas, const M7DrawMediaV1 &api, bool layer, Rea
 }
 } // namespace
 
-uint64_t draw_callbacks(const M7MediaV1 *api) {
+uint64_t draw_callbacks(const StreamingMediaV1 *api) {
   using namespace drawing;
-  if (api->size < sizeof(M7DrawMediaV1)) return 0;
-  const auto &draw = *reinterpret_cast<const M7DrawMediaV1 *>(api);
+  if (api->size < sizeof(StreamingDrawMediaV1)) return 0;
+  const auto &draw = *reinterpret_cast<const StreamingDrawMediaV1 *>(api);
   return uint64_t(!!draw.layer) * Layer | uint64_t(!!draw.effect) * Effect |
          uint64_t(!!draw.viewport) * Viewport | uint64_t(!!draw.redraw) * Redraw;
 }
 
-bool draw_open(Worker &w, M7DrawOpenV1 &info) {
+bool draw_open(Worker &w, StreamingDrawOpenV1 &info) {
   auto canvas = std::make_unique<drawing::Canvas>();
-  const auto &api = *reinterpret_cast<const M7DrawMediaV1 *>(w.api);
+  const auto &api = *reinterpret_cast<const StreamingDrawMediaV1 *>(w.api);
   if (!canvas->open(info, api.effect != nullptr)) return false;
   w.context = w.api->open(&info.base);
   if (!w.context) return false;
@@ -98,7 +98,7 @@ bool draw_call(Worker &w, uint32_t op, Reader &in, Bytes &out) {
   using namespace drawing;
   auto &canvas = *static_cast<Canvas *>(w.extra);
   if (!canvas.current()) return false;
-  const auto &api = *reinterpret_cast<const M7DrawMediaV1 *>(w.api);
+  const auto &api = *reinterpret_cast<const StreamingDrawMediaV1 *>(w.api);
   switch (op) {
     case GetRedraw: {
       uint64_t now;
@@ -107,7 +107,7 @@ bool draw_call(Worker &w, uint32_t op, Reader &in, Bytes &out) {
       return true;
     }
     case GetViewport: {
-      M7ViewportV1 area;
+      StreamingViewportV1 area;
       if (!api.viewport || !in.read(area) || in.left()) return false;
       api.viewport(w.context, &area);
       append(out, area);

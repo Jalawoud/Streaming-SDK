@@ -35,26 +35,26 @@ int main(void) {
   for (int i=0;i<4;i++) {
     OK(blit_draw(&blit,ctx,rt,(uint8_t*)video,4,4,d.Width,d.Height,0));
     if (i==0) {
-      hud_draw(&hud,&timing,dev,ctx,d.Width,d.Height,2,0,M7_PATH_TIMED,60,120,1,1000000,tv);
+      hud_draw(&hud,&timing,dev,ctx,d.Width,d.Height,2,0,STREAMING_PATH_TIMED,60,120,1,1000000,tv);
       if (hud.disabled || !wait_for_raster(&hud)) return 2;
-      hud_draw(&hud,&timing,dev,ctx,d.Width,d.Height,2,0,M7_PATH_TIMED,60,120,1,1000001,tv);
+      hud_draw(&hud,&timing,dev,ctx,d.Width,d.Height,2,0,STREAMING_PATH_TIMED,60,120,1,1000001,tv);
     } else if (i==1) {
-      timing.fixed.mode=M7_SYNC_ULLM;
+      timing.fixed.mode=STREAMING_SYNC_ULLM;
       timing.fixed.period_us=8333;
-      m7_fixed_submit(&timing.fixed,1,5,1230000,1235000,1240000);
-      m7_fixed_match(&timing.fixed,1,5,1240000,1241000);
+      streaming_fixed_submit(&timing.fixed,1,5,1230000,1235000,1240000);
+      streaming_fixed_match(&timing.fixed,1,5,1240000,1241000);
       // Queue a visually distinct old-epoch raster, then reset with it ready
       // but not yet uploaded. The next frame must still show the original HUD.
-      hud_draw(&hud,&timing,dev,ctx,d.Width,d.Height,2,0,M7_PATH_TIMED,60,120,1,1250000,classic);
+      hud_draw(&hud,&timing,dev,ctx,d.Width,d.Height,2,0,STREAMING_PATH_TIMED,60,120,1,1250000,classic);
       if (!wait_for_raster(&hud)) return 2;
       OK(blit_draw(&blit,ctx,rt,(uint8_t*)video,4,4,d.Width,d.Height,0));
-      hud_draw(&hud,&timing,dev,ctx,d.Width,d.Height,2,0,M7_PATH_TIMED,60,120,2,1250001,classic);
+      hud_draw(&hud,&timing,dev,ctx,d.Width,d.Height,2,0,STREAMING_PATH_TIMED,60,120,2,1250001,classic);
     } else if (i==2) {
       if (!wait_for_raster(&hud)) return 2;
       if (hud.job.sample.fixed.decoded.median_us!=10000 || hud.job.sample.fixed.error.samples!=1) return 4;
-      hud_draw(&hud,&timing,dev,ctx,d.Width,d.Height,2,0,M7_PATH_TIMED,60,120,2,1250002,classic);
+      hud_draw(&hud,&timing,dev,ctx,d.Width,d.Height,2,0,STREAMING_PATH_TIMED,60,120,2,1250002,classic);
     } else {
-      hud_draw(&hud,&timing,dev,ctx,d.Width,d.Height,0,0,M7_PATH_TIMED,60,120,2,1250003,classic);
+      hud_draw(&hud,&timing,dev,ctx,d.Width,d.Height,0,0,STREAMING_PATH_TIMED,60,120,2,1250003,classic);
     }
     ID3D11DeviceContext_CopyResource(ctx,(ID3D11Resource*)readback,(ID3D11Resource*)target);
     D3D11_MAPPED_SUBRESOURCE m; OK(ID3D11DeviceContext_Map(ctx,(ID3D11Resource*)readback,0,D3D11_MAP_READ,0,&m));

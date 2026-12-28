@@ -10,7 +10,7 @@ struct LaunchContext {
 };
 
 // The package selects the trusted launcher adapter alongside its backend.
-#if !defined(TSUKI_NO_LAUNCH_PLUGIN) && __has_include("plugins/multiseat.h")
+#if !defined(STREAMING_NO_LAUNCH_PLUGIN) && __has_include("plugins/multiseat.h")
 #include "plugins/multiseat.h"
 using LaunchPlugin = Multiseat;
 inline constexpr bool acceptsLaunchRows = true;

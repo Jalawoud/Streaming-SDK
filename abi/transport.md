@@ -1,6 +1,6 @@
 # GameStream transport
 
-The `transport` domain wraps [stream-compat](../runtime/streaming/README.md)
+The `transport` domain wraps [streaming-compat](../runtime/streaming/README.md)
 (GPL-3.0-or-later). It processes authenticated, decrypted datagrams supplied
 by the application. It never opens a socket or supplies access to another
 session. Open one endpoint per stream. The endpoint owns its receiver and

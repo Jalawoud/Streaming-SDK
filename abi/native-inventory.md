@@ -21,8 +21,8 @@ The checker scans every `.h` under [client/include](../client/include),
 [host/portable/include](../host/portable/include) and
 [host-plugins/capi/include](../host-plugins/capi/include), including nested directories.
 The 23 headers contain 84 application functions across both platform branches.
-Each branch exposes 83. Windows uses `m7_draw_d3d11` and other targets use
-`m7_draw_sdl`.
+Each branch exposes 83. Windows uses `streaming_draw_d3d11` and other targets use
+`streaming_draw_sdl`.
 
 | Reviewed table | Entries | Scope |
 | --- | ---: | --- |
@@ -51,11 +51,11 @@ error accessors.
 
 ## Boundaries
 
-- `m7_get_media_v1` is supplied by a provider and called by the trusted loader.
-  `M7GetApiV1` and `M7BindApisV1` describe plugin-defined exports. The
+- `streaming_get_media_v1` is supplied by a provider and called by the trusted loader.
+  `StreamingGetApiV1` and `StreamingBindApisV1` describe plugin-defined exports. The
   `native.find_api` helper searches an existing import array. It does not
   discover or load dependencies.
-- `M7RepairFrameV1.draw_next` is reserved to preserve the old layout. The
+- `StreamingRepairFrameV1.draw_next` is reserved to preserve the old layout. The
   [repair contract](../client/include/repair_provider.h) retires that callback.
 - The [streaming forwarding header](../runtime/streaming/include/stream_compat.h)
   includes the public client header and contributes no additional declarations.

@@ -1,6 +1,6 @@
 use super::*;
 use std::{sync::atomic::AtomicBool, time::Duration};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     lifecycle::contract,
     outcome::contract::{Effect, Scenario},
 };
@@ -31,7 +31,7 @@ fn display_owner_retirement_and_recovery() {
 #[test]
 fn display_authority_preserves_dispositions_and_rejects_missing_evidence() {
     let logger = Logger::new(|_| Err(std::io::ErrorKind::BrokenPipe.into()));
-    vibeshine_sdk::outcome::contract::verify(|scenario| {
+    streaming_host_sdk::outcome::contract::verify(|scenario| {
         let applied = Arc::new(AtomicBool::new(false));
         let observed_output = applied.clone();
         let reply = acquire(

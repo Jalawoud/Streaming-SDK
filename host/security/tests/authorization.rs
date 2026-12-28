@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
-use vibeshine_sdk::interfaces::Method;
-use vibeshine_sdk_security::*;
+use streaming_host_sdk::interfaces::Method;
+use streaming_security::*;
 
 const OWNER: &str = "example.worker";
 const READ: Method<(), ()> = Method::new("example.document", 2, 0, "read");
@@ -201,7 +201,7 @@ fn withdrawal_during_a_policy_callback_precedes_the_effect() {
 
 #[test]
 fn peer_edits_need_consent_the_exact_field_and_sufficient_clearance() {
-    use vibeshine_sdk::settings::{PeerEdits, peer::Setting};
+    use streaming_host_sdk::settings::{PeerEdits, peer::Setting};
     let field = Setting::<bool>::new("example.preferences", 1, "enabled").grant();
     let api = Requirement::new(&field.interface, field.major, 0);
     let routes = [field.clone()];
@@ -254,7 +254,7 @@ fn peer_edits_need_consent_the_exact_field_and_sufficient_clearance() {
         OWNER,
         &routes,
         &api,
-        "vibeshine.settings.set.other",
+        "streaming.settings.set.other",
         target(Level::User, PeerEdits::Allow)
     ));
     user.revoke();
@@ -264,7 +264,7 @@ fn peer_edits_need_consent_the_exact_field_and_sufficient_clearance() {
 #[test]
 fn callback_permissions_survive_append_and_can_close_between_handlers() {
     use callbacks::{Callback, Callbacks};
-    use vibeshine_sdk::{hooks::Hooks, outcome::Decision as Outcome};
+    use streaming_host_sdk::{hooks::Hooks, outcome::Decision as Outcome};
     let input = Callbacks::new("input", &[Callback::Input]).unwrap();
     let mut stack = Hooks::<u8, u8>::default();
     let mut denied = Hooks::default();
@@ -296,7 +296,7 @@ fn callback_permissions_survive_append_and_can_close_between_handlers() {
 #[test]
 fn route_effects_and_observations_are_separate() {
     use client::permits_action;
-    use vibeshine_sdk::client::{Action, Adjustment, AdjustmentKind, Target};
+    use streaming_host_sdk::client::{Action, Adjustment, AdjustmentKind, Target};
     let service = Target::Service {
         interface: WRITE.requirement(),
         operation: WRITE.operation.into(),

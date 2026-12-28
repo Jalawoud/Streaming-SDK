@@ -7,7 +7,7 @@
 //! revision. On a conflict it must reconsider the edit.
 //!
 //! ```
-//! use vibeshine_sdk::{
+//! use streaming_host_sdk::{
 //!     interfaces::{InterfaceError, Services},
 //!     settings::peer::{Reply, Setting},
 //! };
@@ -18,7 +18,7 @@
 //!     let revision = RUMBLE.revision(api)?;
 //!     RUMBLE.set(api, revision, 70)
 //! }
-//! assert_eq!(RUMBLE.grant().operation, "vibeshine.settings.set.rumble_percent");
+//! assert_eq!(RUMBLE.grant().operation, "streaming.settings.set.rumble_percent");
 //! ```
 use super::{Deserialize, Serialize};
 use crate::{
@@ -28,7 +28,7 @@ use crate::{
 use std::marker::PhantomData;
 
 /// Reserved on provider interfaces. Only the broker handles these operations.
-pub const PREFIX: &str = "vibeshine.settings.set.";
+pub const PREFIX: &str = "streaming.settings.set.";
 
 pub fn field(operation: &str) -> Option<&str> {
     operation

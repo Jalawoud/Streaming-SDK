@@ -12,7 +12,7 @@ fn main() {
         return core::main();
     }
     let me = std::env::current_exe().unwrap();
-    let launcher = env!("CARGO_BIN_EXE_vibeshine-launch");
+    let launcher = env!("CARGO_BIN_EXE_streaming-host-launch");
 
     let output = std::process::Command::new(launcher)
         .arg(&me)
@@ -45,7 +45,7 @@ fn main() {
         other => {
             // Fail where the environment is known to support this check.
             assert!(
-                std::env::var_os("VIBESHINE_TEST_PRIORITY_NAMESPACE").is_none(),
+                std::env::var_os("STREAMING_TEST_PRIORITY_NAMESPACE").is_none(),
                 "{other:?}"
             );
             println!("capability launch: skipped, user namespaces are unavailable");
@@ -112,13 +112,13 @@ mod core {
     }
 
     pub fn main() {
-        println!("adopted={}", vibeshine_priority::adopt().unwrap());
+        println!("adopted={}", streaming_host_priority::adopt().unwrap());
         println!("secure={}", secure_mode());
         // A process that is not dumpable cannot open its own `/proc` entries.
         let owner = std::fs::metadata("/proc/self").unwrap().uid();
         println!("dumpable={}", owner == rustix::process::geteuid().as_raw());
         let caller = std::thread::current().id();
-        let (effective, thread) = vibeshine_priority::run(|| {
+        let (effective, thread) = streaming_host_priority::run(|| {
             (
                 status(&thread_status(), "CapEff:"),
                 std::thread::current().id(),
@@ -128,7 +128,7 @@ mod core {
         println!("elevated nice={}", effective == 1 << 23);
         println!("elevated thread differs={}", thread != caller);
         let panicked = std::panic::catch_unwind(|| {
-            vibeshine_priority::run(|| std::panic::resume_unwind(Box::new(7_u8)))
+            streaming_host_priority::run(|| std::panic::resume_unwind(Box::new(7_u8)))
         });
         println!(
             "panic returned={}",
@@ -136,7 +136,7 @@ mod core {
         );
         std::thread::spawn(|| {
             println!("new thread sets={}", sets(&thread_status()));
-            let raised = vibeshine_priority::raise_current_thread();
+            let raised = streaming_host_priority::raise_current_thread();
             let nice = rustix::process::getpriority_process(None).unwrap();
             println!("raised={raised} nice={nice}");
             let child = Command::new("nice").output().unwrap().stdout;

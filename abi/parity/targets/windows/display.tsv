@@ -1,25 +1,25 @@
-modules/host/display-engine	vibeshine_display_engine::windows::active_monitor_bindings	direct	display.windows.bindings	Return the SDK pairs of physical outputs and monitor interfaces.
-modules/host/display-engine	vibeshine_display_engine::windows::active_outputs	direct	display.windows.outputs	Enumerate unambiguous attached physical outputs.
-modules/host/display-engine	vibeshine_display_engine::windows::prepare	lifecycle	display.windows.prepare	Retain a physical display session until release, preserving temporary mode policy.
-modules/host/display-engine	vibeshine_display_engine::windows::Session::output	direct	display.status	Return the verified physical desktop output and coordinates.
-modules/host/display-engine	vibeshine_display_engine::windows::Session::device_name	direct	display.status	Report the selected physical Windows device name.
-modules/host/display-engine	vibeshine_display_engine::windows::Session::mode	direct	display.status	Return the actual prepared physical mode.
-modules/host/display-engine	vibeshine_display_engine::windows::Session::used_mode_fallback	direct	display.status	Report and verify a physical mode fallback against the SDK decision.
-modules/host/display-engine	vibeshine_display_engine::windows::virtual_display::prepare	lifecycle	display.windows.virtual.prepare	Prepare a virtual session without a monitor identity or layout override.
-modules/host/display-engine	vibeshine_display_engine::windows::virtual_display::prepare_with_identity	lifecycle	display.windows.virtual.prepare	Pass a stable nonzero monitor identity separately from the owned lease.
-modules/host/display-engine	vibeshine_display_engine::windows::virtual_display::prepare_with_layout	lifecycle	display.windows.virtual.prepare	Pass the remote layout preferences and optional identity to the SDK.
-modules/host/display-engine	vibeshine_display_engine::windows::virtual_display::supports_owned_leases	direct	display.windows.driver.supports_owned_leases	Read the installed driver lease support result.
-modules/host/display-engine	vibeshine_display_engine::windows::virtual_display::inspect_driver	direct	display.windows.driver.inspect	Inspect the installed interface and preserve SDK errors.
-modules/host/display-engine	vibeshine_display_engine::windows::virtual_display::Session::device_name	direct	display.status	Return the virtual session GDI name.
-modules/host/display-engine	vibeshine_display_engine::windows::virtual_display::Session::monitor_interface	direct	display.status	Report the verified interface for matching capture.
-modules/host/display-engine	vibeshine_display_engine::windows::virtual_display::Session::mode	direct	display.status	Report the SDK virtual desktop dimensions and refresh.
-modules/host/display-engine	vibeshine_display_engine::windows::virtual_display::Session::ownership	direct	display.status	Distinguish an owned, borrowed or remote desktop reservation.
-modules/host/display-engine	vibeshine_display_engine::windows::virtual_display::Session::used_refresh_fallback	direct	display.status	Preserve the actual virtual display refresh fallback flag.
-modules/host/display-engine	vibeshine_display_engine::windows::virtual_display::Session::hdr_enabled	direct	display.status	Read whether Windows confirmed the HDR setting on this session.
-modules/host/display-engine	vibeshine_display_engine::windows::virtual_display::Session::is_live	direct	display.status	Read the current lease confirmation freshness on every query.
-modules/host/display-engine	vibeshine_display_engine::windows::virtual_display::Session::retire	lifecycle	display.retire	Ask the retained SDK session to release and honor the existing cleanup fence.
-modules/host/display-engine	vibeshine_display_engine::windows::virtual_display::native::in_remote_session	direct	display.windows.remote.active	Ask the SDK whether the present Windows session is remote.
-modules/host/display-engine	vibeshine_display_engine::windows::virtual_display::native::terminal::remote_snapshot	lifecycle	display.windows.remote.snapshot	Pin a private WTS snapshot to this handle for comparison and verified HDR preparation.
-modules/host/display-engine	vibeshine_display_engine::windows::virtual_display::native::terminal::RemoteSnapshot::prepare_hdr	lifecycle	display.windows.remote.prepare_hdr	Keep the resulting HDR reservation only if it matches the pinned starting state.
-modules/host/display-engine	vibeshine_display_engine::windows::virtual_display::native::terminal::kmt::run	lifecycle	display.windows.remote.activate_hdr	Run the SDK remote-only activation helper with its inherited binding in an authorized helper process.
-modules/host/display-engine	vibeshine_display_engine::windows::virtual_display::native::driver::broker::run_display_service	lifecycle	display.windows.service.run	Enter the SDK service dispatcher only in a separately authorized display service process.
+modules/host/display-engine	streaming_host_display_engine::windows::active_monitor_bindings	direct	display.windows.bindings	Return the SDK pairs of physical outputs and monitor interfaces.
+modules/host/display-engine	streaming_host_display_engine::windows::active_outputs	direct	display.windows.outputs	Enumerate unambiguous attached physical outputs.
+modules/host/display-engine	streaming_host_display_engine::windows::prepare	lifecycle	display.windows.prepare	Retain a physical display session until release, preserving temporary mode policy.
+modules/host/display-engine	streaming_host_display_engine::windows::Session::output	direct	display.status	Return the verified physical desktop output and coordinates.
+modules/host/display-engine	streaming_host_display_engine::windows::Session::device_name	direct	display.status	Report the selected physical Windows device name.
+modules/host/display-engine	streaming_host_display_engine::windows::Session::mode	direct	display.status	Return the actual prepared physical mode.
+modules/host/display-engine	streaming_host_display_engine::windows::Session::used_mode_fallback	direct	display.status	Report and verify a physical mode fallback against the SDK decision.
+modules/host/display-engine	streaming_host_display_engine::windows::virtual_display::prepare	lifecycle	display.windows.virtual.prepare	Prepare a virtual session without a monitor identity or layout override.
+modules/host/display-engine	streaming_host_display_engine::windows::virtual_display::prepare_with_identity	lifecycle	display.windows.virtual.prepare	Pass a stable nonzero monitor identity separately from the owned lease.
+modules/host/display-engine	streaming_host_display_engine::windows::virtual_display::prepare_with_layout	lifecycle	display.windows.virtual.prepare	Pass the remote layout preferences and optional identity to the SDK.
+modules/host/display-engine	streaming_host_display_engine::windows::virtual_display::supports_owned_leases	direct	display.windows.driver.supports_owned_leases	Read the installed driver lease support result.
+modules/host/display-engine	streaming_host_display_engine::windows::virtual_display::inspect_driver	direct	display.windows.driver.inspect	Inspect the installed interface and preserve SDK errors.
+modules/host/display-engine	streaming_host_display_engine::windows::virtual_display::Session::device_name	direct	display.status	Return the virtual session GDI name.
+modules/host/display-engine	streaming_host_display_engine::windows::virtual_display::Session::monitor_interface	direct	display.status	Report the verified interface for matching capture.
+modules/host/display-engine	streaming_host_display_engine::windows::virtual_display::Session::mode	direct	display.status	Report the SDK virtual desktop dimensions and refresh.
+modules/host/display-engine	streaming_host_display_engine::windows::virtual_display::Session::ownership	direct	display.status	Distinguish an owned, borrowed or remote desktop reservation.
+modules/host/display-engine	streaming_host_display_engine::windows::virtual_display::Session::used_refresh_fallback	direct	display.status	Preserve the actual virtual display refresh fallback flag.
+modules/host/display-engine	streaming_host_display_engine::windows::virtual_display::Session::hdr_enabled	direct	display.status	Read whether Windows confirmed the HDR setting on this session.
+modules/host/display-engine	streaming_host_display_engine::windows::virtual_display::Session::is_live	direct	display.status	Read the current lease confirmation freshness on every query.
+modules/host/display-engine	streaming_host_display_engine::windows::virtual_display::Session::retire	lifecycle	display.retire	Ask the retained SDK session to release and honor the existing cleanup fence.
+modules/host/display-engine	streaming_host_display_engine::windows::virtual_display::native::in_remote_session	direct	display.windows.remote.active	Ask the SDK whether the present Windows session is remote.
+modules/host/display-engine	streaming_host_display_engine::windows::virtual_display::native::terminal::remote_snapshot	lifecycle	display.windows.remote.snapshot	Pin a private WTS snapshot to this handle for comparison and verified HDR preparation.
+modules/host/display-engine	streaming_host_display_engine::windows::virtual_display::native::terminal::RemoteSnapshot::prepare_hdr	lifecycle	display.windows.remote.prepare_hdr	Keep the resulting HDR reservation only if it matches the pinned starting state.
+modules/host/display-engine	streaming_host_display_engine::windows::virtual_display::native::terminal::kmt::run	lifecycle	display.windows.remote.activate_hdr	Run the SDK remote-only activation helper with its inherited binding in an authorized helper process.
+modules/host/display-engine	streaming_host_display_engine::windows::virtual_display::native::driver::broker::run_display_service	lifecycle	display.windows.service.run	Enter the SDK service dispatcher only in a separately authorized display service process.

@@ -15,8 +15,7 @@ use std::{
     },
     time::Instant,
 };
-use vibeshine::stream_layers::ServiceLayer;
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     interfaces::{
         Descriptor, InterfaceError, ReportedCall, Requirement,
         display::{ID, Lease, PREPARE, RELEASE},
@@ -26,6 +25,7 @@ use vibeshine_sdk::{
     logging::{FailureAction, Logger, Warning},
     outcome::{Completion, Decision, report_violation},
 };
+use streaming_host_services::stream_layers::ServiceLayer;
 
 /// Return native display configurations for operator review. Listing does
 /// not claim an output or authorize a mode change.
@@ -132,14 +132,14 @@ type DisplayLayer = ServiceLayer<(), Completion<Result<(), InterfaceError>>>;
 /// This belongs to the outbound broker channel, not the routes or endpoint.
 /// Losing the worker retires its lease even if the host retains a stale graph.
 #[derive(Default)]
-pub(super) struct Connection(Mutex<Option<(Lease, vibeshine_sdk_security::Binding, DisplayLayer)>>);
+pub(super) struct Connection(Mutex<Option<(Lease, streaming_security::Binding, DisplayLayer)>>);
 
 impl Connection {
     /// Freeze the original lease selector before accepting a deferred release.
     /// The actual release repeats the ownership check under the slot lock.
     pub(super) fn validate_job(
         &self,
-        origin: &vibeshine_sdk_security::Binding,
+        origin: &streaming_security::Binding,
         operation: &str,
         payload: &str,
     ) -> Result<(), InterfaceError> {
@@ -239,7 +239,7 @@ impl Access<'_> {
             id: ID.into(),
             major: PREPARE.major,
             minor: 0,
-            client_crate: Some("vibeshine-sdk".into()),
+            client_crate: Some("streaming-host-sdk".into()),
             operations,
         })
     }

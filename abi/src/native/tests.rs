@@ -199,18 +199,21 @@ fn test_endpoint(root: &Path, data: &Path) -> Box<dyn Endpoint> {
         "native.media" => {
             assert!(
                 view("table", "native.media.table")?.1
-                    >= size_of::<streaming_plugins::native::Table>()
+                    >= size_of::<streaming_client_plugins::native::Table>()
             );
             assert_eq!(view("context", "native.media.context")?.1, 0);
             json("borrowed")
         }
         "native.settings" => {
             let (p, n) = view("settings", "native.settings")?;
-            assert_eq!(n, size_of::<streaming_plugins::native::KeyValue>() * 2);
+            assert_eq!(
+                n,
+                size_of::<streaming_client_plugins::native::KeyValue>() * 2
+            );
             // SAFETY: native.settings is a temporary array of terminated SDK key-value items.
             let items = unsafe {
                 std::slice::from_raw_parts(
-                    std::ptr::with_exposed_provenance::<streaming_plugins::native::KeyValue>(
+                    std::ptr::with_exposed_provenance::<streaming_client_plugins::native::KeyValue>(
                         p.get(),
                     ),
                     2,
@@ -406,7 +409,7 @@ fn packaged_renderer_lends_window_but_never_owner() {
 #[test]
 fn linked_filter_pins_registration_and_borrows_owner() {
     use std::sync::Arc;
-    use streaming_plugins::native::{Context, MediaEntry, OwnerOpen, Table};
+    use streaming_client_plugins::native::{Context, MediaEntry, OwnerOpen, Table};
     struct ReadOnlyTable(Table);
     // SAFETY: this test's immutable static table contains only static string literals and functions.
     unsafe impl Sync for ReadOnlyTable {}

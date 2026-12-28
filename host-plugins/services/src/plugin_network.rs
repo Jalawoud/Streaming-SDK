@@ -13,11 +13,11 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
-use vibeshine_network_reporting::{Condition, ReasonCode};
-use vibeshine_sdk::network::{
+use streaming_host_network_reporting::{Condition, ReasonCode};
+use streaming_host_sdk::network::{
     Network, NetworkError, NetworkResult, Purpose, TcpConnection, UdpConnection,
 };
-use vibeshine_sdk::rtsp::RtspServer;
+use streaming_host_sdk::rtsp::RtspServer;
 
 use crate::{
     Decision, DecisionReceipt, Enforcement, HostEvidence, ManagedTarget, NetworkHost, Origin,

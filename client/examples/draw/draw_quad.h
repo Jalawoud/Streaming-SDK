@@ -21,7 +21,7 @@ static inline QuadTexture quad_upload(DrawDevice *device, const uint32_t *pixels
 static inline void quad_release(QuadTexture view) {
     if (view) ID3D11ShaderResourceView_Release(view);
 }
-static inline void quad_clear(const M7DrawFrameV1 *frame, const float color[4]) {
+static inline void quad_clear(const StreamingDrawFrameV1 *frame, const float color[4]) {
     ID3D11DeviceContext *ctx = (ID3D11DeviceContext *)frame->context;
     ID3D11DeviceContext_ClearRenderTargetView(ctx, (ID3D11RenderTargetView *)frame->target, color);
 }
@@ -65,9 +65,9 @@ static inline void quad_release(QuadTexture view) {
     GLuint id = (GLuint)(uintptr_t)view;
     glDeleteTextures(1, &id);
 }
-static inline void quad_clear(const M7DrawFrameV1 *frame, const float color[4]) {
+static inline void quad_clear(const StreamingDrawFrameV1 *frame, const float color[4]) {
     (void)frame;
-#ifdef M7_GL21
+#ifdef STREAMING_GL21
     GLfloat saved[4];
     glGetFloatv(GL_COLOR_CLEAR_VALUE, saved);
     glClearColor(color[0], color[1], color[2], color[3]);

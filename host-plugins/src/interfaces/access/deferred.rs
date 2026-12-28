@@ -10,7 +10,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use vibeshine_sdk_security::{Decision, DeferredQueue, DeferredState};
+use streaming_security::{Decision, DeferredQueue, DeferredState};
 
 pub(super) type Queue = Mutex<DeferredQueue<(u16, String)>>;
 

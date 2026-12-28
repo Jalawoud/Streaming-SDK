@@ -5,8 +5,10 @@ use crate::desktop::provider::{FocusedEvent, InputReport, Viewport};
 use crate::local_audio::Format;
 pub(crate) use pipe::transfer;
 
-use streaming_plugins::native::extra::LegacyEffect;
-pub(crate) use streaming_plugins::native::extra::{DataView, Details, LocalFeedback, Surface};
+use streaming_client_plugins::native::extra::LegacyEffect;
+pub(crate) use streaming_client_plugins::native::extra::{
+    DataView, Details, LocalFeedback, Surface,
+};
 
 fn data_view(data: &[u8], encoding: &CStr, format: Format, frame_bytes: usize) -> DataView {
     DataView {

@@ -1,6 +1,6 @@
 use std::path::Path;
 use std::sync::{Arc, atomic::AtomicBool};
-use streaming_client::{
+use streaming_client_runtime::{
     Activity, Application, ControllerOptions, DecoderPolicy, DesktopOptions, FixtureOptions, Mode,
     PostProcess, Server, SessionAction, SignedFaceMap, Stream, VaapiDevice,
 };
@@ -102,7 +102,7 @@ fn consumers_can_match_host_activity_and_launch_actions() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn embedded_fixture_applies_the_requested_filter() -> streaming_client::Result<()> {
+fn embedded_fixture_applies_the_requested_filter() -> streaming_client_runtime::Result<()> {
     // SDL and the SDK client are process-wide. Keep the headless renderer
     // private to this test, including when the test suite runs in parallel.
     const WORKER: &str = "SDK_EMBEDDED_FIXTURE_WORKER";

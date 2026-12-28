@@ -15,16 +15,16 @@ typedef struct {
   HANDLE font_resource;
   ID3D11BlendState *blend;
   void *source;
-  M7HudFormatV1 format;
-  void (*read)(void *,uint64_t,M7StreamStats *,M7CaptureStats *,M7CompactText *,char *,size_t,const void **);
+  StreamingHudFormatV1 format;
+  void (*read)(void *,uint64_t,StreamingStreamStats *,StreamingCaptureStats *,StreamingCompactText *,char *,size_t,const void **);
   const void *(*capture)(void *,uint64_t);
-  int (*graph)(const void *,const M7GraphCanvas *);
+  int (*graph)(const void *,const StreamingGraphCanvas *);
   // One outstanding observation. Only the presenter touches the device and
   // live controller; the raster thread consumes an immutable snapshot.
   HANDLE work, thread;
   volatile LONG state, stopping; // 0 idle, 1 rendering, 2 DIB ready
   struct {
-    M7TimingSnapshot sample; M7RemoteStats remote; M7CompactText compact; char summary[800]; const void *picture;
+    StreamingTimingSnapshot sample; StreamingRemoteStats remote; StreamingCompactText compact; char summary[800]; const void *picture;
     int flags, hdr, height, width, classic, source_hdr; uint8_t layout[6];
   } job;
   int texture_flags,texture_hdr;
@@ -101,7 +101,7 @@ static void hud_line(TimingHud *h, int *y, COLORREF c, const char *s) {
   SetTextColor(h->dc,c); TextOutW(h->dc,1,*y,wide,n); *y+=23;
   if (previous) SelectObject(h->dc,previous);
 }
-static void hud_numbers(char *buf, size_t size, const char *label, M7TimingMetric m) {
+static void hud_numbers(char *buf, size_t size, const char *label, StreamingTimingMetric m) {
   if (m.samples) snprintf(buf, size, "%s    %.2f / %.2f ms", label, m.median_us / 1000., m.p95_us / 1000.);
   else snprintf(buf, size, "%s    collecting...", label);
 }
@@ -112,26 +112,26 @@ static void graph_line(void *ctx,int x,int y,int xx,int yy,uint32_t color,int st
   TimingHud *h=ctx; SetDCPenColor(h->dc,color);
   for (int i=0;i<stroke;i++) { MoveToEx(h->dc,x,y+i,NULL); LineTo(h->dc,xx,yy+i); }
 }
-static M7StreamLines stream_text(TimingHud *h,const M7StreamStats *s,unsigned fps) {
+static StreamingStreamLines stream_text(TimingHud *h,const StreamingStreamStats *s,unsigned fps) {
   char codec[64];
   snprintf(codec,sizeof codec,"%s%s%s",h->codec,h->ten_bit ? (h->job.source_hdr ? " 10-bit HDR" : " 10-bit SDR") : "",h->full_chroma ? " 4:4:4" : "");
-  M7StreamLines lines;
-  m7_stream_layout(&lines,s,&h->job.remote,h->stream_w,h->stream_h,fps,codec,0);
-  if (!m7_hud_present(h->format,s,&h->job.remote,h->stream_w,h->stream_h,fps,codec,&lines,&h->job.compact)) {
+  StreamingStreamLines lines;
+  streaming_stream_layout(&lines,s,&h->job.remote,h->stream_w,h->stream_h,fps,codec,0);
+  if (!streaming_hud_present(h->format,s,&h->job.remote,h->stream_w,h->stream_h,fps,codec,&lines,&h->job.compact)) {
     fprintf(stderr,"[stats] Invalid HUD output, using bundled text for this session\n");
     h->format = NULL;
   }
   return lines;
 }
 static void hud_raster(TimingHud *h) {
-    const M7TimingSnapshot sample=h->job.sample;
+    const StreamingTimingSnapshot sample=h->job.sample;
     const unsigned path=sample.path,fps=sample.fps,hz=sample.hz;
     const int flags=h->job.flags,hdr=h->job.hdr;
     const uint8_t *layout=h->job.layout;
     const char *mode = sample.handoff ? "ULLM: fixed refresh" :
-        sample.fixed.mode == M7_SYNC_CONTROL ? "Fixed Composition control" :
-        path == M7_PATH_TIMED ? "VRR: timed" : path == M7_PATH_GUARDED ? "VRR: guarded" : path == M7_PATH_OFF ? "VRR: off" : "VRR: unavailable";
-    int comp = path == M7_PATH_TIMED;
+        sample.fixed.mode == STREAMING_SYNC_CONTROL ? "Fixed Composition control" :
+        path == STREAMING_PATH_TIMED ? "VRR: timed" : path == STREAMING_PATH_GUARDED ? "VRR: guarded" : path == STREAMING_PATH_OFF ? "VRR: off" : "VRR: unavailable";
+    int comp = path == STREAMING_PATH_TIMED;
     int classic = !(flags&2);
     for (int i=1;i<=5;i++) if (layout[i]==6 || layout[i]==7 || layout[i]>=10) classic=1;
     const COLORREF ink = classic ? (hdr ? RGB(120,144,1) : RGB(212,255,0)) : (hdr ? RGB(145,145,145) : RGB(250,251,255));
@@ -145,7 +145,7 @@ static void hud_raster(TimingHud *h) {
     if (showgraph && h->job.picture && h->graph) {
       SelectObject(h->dc,GetStockObject(DC_PEN));
       RECT panel={0,0,800,582}; SetDCBrushColor(h->dc,RGB(8,12,18)); FillRect(h->dc,&panel,brush);
-      M7GraphCanvas canvas={h,graph_label,graph_line};
+      StreamingGraphCanvas canvas={h,graph_label,graph_line};
       int gh=h->graph(h->job.picture,&canvas);
       graph_height=gh;
       if (gh) {y+=gh; h->job.width=800;}
@@ -154,7 +154,7 @@ static void hud_raster(TimingHud *h) {
     if (flags & 2) {
       // Prepare compact and stream rows together so a provider can place
       // latency before the stream block without using a stale sample.
-      M7StreamLines lines = stream_text(h,&sample.stream,fps);
+      StreamingStreamLines lines = stream_text(h,&sample.stream,fps);
       int fresh = sample.error.samples != 0;
       if (!classic) {
         snprintf(buf,sizeof buf,"%s   |   %u fps stream   /   %u Hz mode",mode,fps,hz);
@@ -176,17 +176,17 @@ static void hud_raster(TimingHud *h) {
             // The compact fixed-sync number must include presentation in both
             // modes. Keep the submit-only fallback in the detailed layout.
             const char *latency = h->job.compact.latency;
-            if (layout[i]==11 && sample.fixed.mode && !m7_fixed_latency_ready(&sample))
+            if (layout[i]==11 && sample.fixed.mode && !streaming_fixed_latency_ready(&sample))
               latency = "Capture-to-Display: waiting for matched feedback";
             hud_line(h,&y,ink,latency);
             if (layout[i]==9 && sample.capture.eligible) {
               const char *source = "";
               switch (sample.capture.endpoint) {
-                case M7_CAPTURE_DISPLAY: source=" | OS flip"; break;
-                case M7_CAPTURE_BOUNDED_REFRESH: case M7_CAPTURE_PRESENT_WINDOW:
-                case M7_CAPTURE_REFRESH_ESTIMATE: source=" | DXGI estimate; \xC2\xB1 for median"; break;
-                case M7_CAPTURE_MODELED_RENDER: source=" | Modeled capture; OS flip"; break;
-                case M7_CAPTURE_MODELED_SUBMIT: case M7_CAPTURE_MODELED_PRESENT: source=" | Modeled"; break;
+                case STREAMING_CAPTURE_DISPLAY: source=" | OS flip"; break;
+                case STREAMING_CAPTURE_BOUNDED_REFRESH: case STREAMING_CAPTURE_PRESENT_WINDOW:
+                case STREAMING_CAPTURE_REFRESH_ESTIMATE: source=" | DXGI estimate; \xC2\xB1 for median"; break;
+                case STREAMING_CAPTURE_MODELED_RENDER: source=" | Modeled capture; OS flip"; break;
+                case STREAMING_CAPTURE_MODELED_SUBMIT: case STREAMING_CAPTURE_MODELED_PRESENT: source=" | Modeled"; break;
               }
               snprintf(buf,sizeof buf,"  Matched frames: %llu/%llu%s",
                 (unsigned long long)sample.capture.displayed,(unsigned long long)sample.capture.eligible,source);
@@ -240,8 +240,8 @@ static void hud_draw(TimingHud *h, const PresentationTiming *t, ID3D11Device *de
   if (!state && (flags!=h->flags || hdr!=h->hdr || h->job.sample.epoch!=epoch || now-h->updated>=250000)) {
     int graph=!!(flags&1);
     if (flags&2) for (int i=1;i<=5;i++) if(layout[i]==8) graph=1;
-    h->job.sample=m7_snapshot(t,now,path,fps,hz,epoch);
-    h->job.summary[0]=0; h->job.compact=(M7CompactText){0};
+    h->job.sample=streaming_snapshot(t,now,path,fps,hz,epoch);
+    h->job.summary[0]=0; h->job.compact=(StreamingCompactText){0};
     if (flags&2) ml_stats_remote_read(now,&h->job.remote);
     h->job.picture=NULL;
     if ((flags&2) && h->read)

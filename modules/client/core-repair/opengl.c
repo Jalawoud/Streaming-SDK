@@ -9,10 +9,10 @@
 #include <string.h>
 #include "../repair_provider.h"
 #include "controller.h"
-#ifndef M7_REPAIR_BROKER
+#ifndef STREAMING_REPAIR_BROKER
 #define REPAIR_OPEN open_repair
 #endif
-#include "m7_repair_shader.h"
+#include "streaming_repair_shader.h"
 
 typedef struct {
   SDL_Renderer *renderer;
@@ -81,14 +81,14 @@ static void close_repair(void *context) {
   free(p);
 }
 
-static void *open_repair(const M7OpenV1 *info) {
-  if (!info || info->size < sizeof(M7RepairOpenV1)) return NULL;
-  const M7RepairOpenV1 *s = (const M7RepairOpenV1 *)info;
-  const char *enabled = m7_setting(info->settings, "enabled");
+static void *open_repair(const StreamingOpenV1 *info) {
+  if (!info || info->size < sizeof(StreamingRepairOpenV1)) return NULL;
+  const StreamingRepairOpenV1 *s = (const StreamingRepairOpenV1 *)info;
+  const char *enabled = streaming_setting(info->settings, "enabled");
   uint32_t threshold = s->interval_tolerance_us;
   if (!enabled || strcmp(enabled, "true") ||
       threshold < 250 || threshold > 2000 || threshold % 250) return NULL;
-  if (info->flags & M7_REPAIR_VULKAN_FSR) {
+  if (info->flags & STREAMING_REPAIR_VULKAN_FSR) {
     if (s->device || !info->width || !info->height) return NULL;
   } else if (!s->device || SDL_RenderFlush(s->device) || !SDL_GL_GetCurrentContext()) {
     return NULL;
@@ -190,7 +190,7 @@ static void draw(Repair *p, float phase) {
   if (scissor) glEnable(GL_SCISSOR_TEST);
 }
 
-static int32_t repair(void *context, const M7RepairFrameV1 *f, uint32_t *rtp) {
+static int32_t repair(void *context, const StreamingRepairFrameV1 *f, uint32_t *rtp) {
   Repair *p = context;
   int w = p->width, h = p->height;
   if (!f || f->size < sizeof(*f) || !f->frame || !f->schedule || !rtp) return -1;
@@ -227,7 +227,7 @@ static int32_t repair(void *context, const M7RepairFrameV1 *f, uint32_t *rtp) {
       draw(p, phase);
       if (glGetError() != GL_NO_ERROR) return -1;
     } else {
-      ((M7VulkanRepairScheduleV1 *)f->schedule)->fraction = phase;
+      ((StreamingVulkanRepairScheduleV1 *)f->schedule)->fraction = phase;
     }
     *rtp = decision.phase;
     ++p->passes;
@@ -244,14 +244,14 @@ static int32_t repair(void *context, const M7RepairFrameV1 *f, uint32_t *rtp) {
   return !!(decision.flags & RUN_REPAIR);
 }
 
-#ifdef M7_REPAIR_BROKER
-const M7MediaV1 *m7_repair_broker(void) {
+#ifdef STREAMING_REPAIR_BROKER
+const StreamingMediaV1 *streaming_repair_broker(void) {
 #else
-M7_MEDIA_EXPORT const M7MediaV1 *m7_get_media_v1(void) {
+STREAMING_MEDIA_EXPORT const StreamingMediaV1 *streaming_get_media_v1(void) {
 #endif
-  static const M7RepairMediaV1 api = {
-    .base = {.version=M7_MEDIA_ABI, .size=sizeof(api), .id="core.video-repair.fsr3",
-             .contract="video-repair/1", .capabilities=M7_REPAIR_VULKAN_FSR | M7_REPAIR_DEADLINE_SWAP,
+  static const StreamingRepairMediaV1 api = {
+    .base = {.version=STREAMING_MEDIA_ABI, .size=sizeof(api), .id="core.video-repair.fsr3",
+             .contract="video-repair/1", .capabilities=STREAMING_REPAIR_VULKAN_FSR | STREAMING_REPAIR_DEADLINE_SWAP,
              .open=REPAIR_OPEN, .close=close_repair, .reset=reset},
     .repair=repair
   };

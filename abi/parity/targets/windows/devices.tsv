@@ -1,1 +1,1 @@
-modules/host/input-devices	vibeshine_input_devices::windows::DesktopInput::attach	lifecycle	devices.provider.open	Attach an approved desktop member and logger to the local ownership registry.
+modules/host/input-devices	streaming_host_input_devices::windows::DesktopInput::attach	lifecycle	devices.provider.open	Attach an approved desktop member and logger to the local ownership registry.

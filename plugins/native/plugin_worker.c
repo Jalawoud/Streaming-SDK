@@ -13,13 +13,13 @@
 #define PERMIT(name) BPF_JUMP(BPF_JMP|BPF_JEQ|BPF_K, SYS_##name, 0, 1), BPF_STMT(BPF_RET|BPF_K, SECCOMP_RET_ALLOW)
 
 static int confine(const char *node) {
-  M7Rules r;
-  if (m7_rules_begin(&r)) return -1;
+  StreamingRules r;
+  if (streaming_rules_begin(&r)) return -1;
   const char *runtime[] = {"/usr/lib", "/usr/lib64", "/lib", "/lib64", "/etc/ld.so.cache", NULL};
   for (int i = 0; runtime[i]; ++i)
-    if (m7_rules_add(&r, runtime[i], M7_RO, 1)) return -1;
-  if (node && m7_rules_add(&r, node, M7_DEVICE, 0)) return -1;
-  if (m7_rules_apply(&r)) return -1;
+    if (streaming_rules_add(&r, runtime[i], STREAMING_RO, 1)) return -1;
+  if (node && streaming_rules_add(&r, node, STREAMING_DEVICE, 0)) return -1;
+  if (streaming_rules_apply(&r)) return -1;
   close(r.fd);
   // No process creation, signals to peers, exec, sockets, changes to file
   // metadata or new kernel interfaces. All opens also pass through Landlock.
@@ -57,9 +57,9 @@ static int limit(int resource, rlim_t amount) {
 }
 
 // Child owns precisely one instance. Cache nothing in the parent.
-static const M7MediaV1 *table;
+static const StreamingMediaV1 *table;
 static void *instance;
-int m7_worker_open(const char *image, const char *id, const M7SettingV1 *settings,
+int streaming_worker_open(const char *image, const char *id, const StreamingSettingV1 *settings,
                    const uint32_t *mode, const char *node) {
   if (prctl(PR_SET_DUMPABLE, 0) || limit(RLIMIT_CORE, 0) ||
       limit(RLIMIT_FSIZE, 0) || limit(RLIMIT_NOFILE, 64) ||
@@ -68,20 +68,24 @@ int m7_worker_open(const char *image, const char *id, const M7SettingV1 *setting
   // ABI validation. The file is a sealed anonymous snapshot.
   void *lib = dlopen(image, RTLD_LOCAL | RTLD_NOW);
   if (!lib) return -2;
-  M7GetProviderV1 shared = (M7GetProviderV1)dlsym(lib, "m7_get_provider_v1");
-  const M7MediaV1 *(*get)(void) = dlsym(lib, "m7_get_media_v1");
+  StreamingGetProviderV1 shared = (StreamingGetProviderV1)dlsym(lib, "streaming_get_provider_v1");
+  const StreamingMediaV1 *(*get)(void) = dlsym(lib, "streaming_get_media_v1");
+  if (!shared && !get) {
+    shared = (StreamingGetProviderV1)dlsym(lib, "m7_get_provider_v1");
+    get = dlsym(lib, "m7_get_media_v1");
+  }
   table = shared ? shared("video-filter/1") : get ? get() : NULL;
-  if (!table || table->version != M7_MEDIA_ABI || table->size < sizeof(*table)
+  if (!table || table->version != STREAMING_MEDIA_ABI || table->size < sizeof(*table)
       || !table->id || strcmp(table->id, id) || !table->contract
       || strcmp(table->contract, "video-filter/1") || !table->open || !table->close
       || !table->filter || table->capabilities) return -3;
-  M7OpenV1 info = {.size=sizeof(info), .width=mode[0], .height=mode[1],
+  StreamingOpenV1 info = {.size=sizeof(info), .width=mode[0], .height=mode[1],
                    .fps=mode[2], .format=mode[3], .flags=mode[4], .settings=settings};
   instance = table->open(&info);
   return instance ? 0 : -4;
 }
 
-int m7_worker_filter(uint8_t *data, size_t length, const M7FrameMeta *meta) {
+int streaming_worker_filter(uint8_t *data, size_t length, const StreamingFrameMeta *meta) {
   return table->filter(instance, data, length, meta);
 }
-void m7_worker_close(void) { table->close(instance); }
+void streaming_worker_close(void) { table->close(instance); }

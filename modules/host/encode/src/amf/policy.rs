@@ -1,5 +1,5 @@
 //! AMF settings derived from the negotiated codec and the pinned Canary policy.
-use vibeshine_sdk::encoder::{Codec, EncoderConfig};
+use streaming_host_sdk::encoder::{Codec, EncoderConfig};
 
 pub(super) fn av1_tiles(override_count: i64, client_slices: u16) -> Option<i64> {
     if matches!(override_count, 1 | 2 | 4) {
@@ -36,7 +36,7 @@ pub(super) fn refresh_blocks(config: &EncoderConfig) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vibeshine_sdk::encoder::{FrameKind, FrameRate, PixelFormat};
+    use streaming_host_sdk::encoder::{FrameKind, FrameRate, PixelFormat};
 
     fn config(codec: Codec, width: u32, height: u32) -> EncoderConfig {
         EncoderConfig::new(

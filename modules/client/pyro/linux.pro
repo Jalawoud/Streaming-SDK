@@ -1,6 +1,6 @@
 # Use the same Vulkan codec, framing and compression sources as Moonlight Qt.
 TEMPLATE = lib
-TARGET = m7pyro
+TARGET = streaming_client_pyro
 CONFIG -= qt
 CONFIG += staticlib c++17 release warn_off
 isEmpty(MOONLIGHT_QT): MOONLIGHT_QT = $$clean_path($$PWD/../../../runtime/vendor/pyro)
@@ -9,7 +9,7 @@ include($$MOONLIGHT_QT/pyrowave/compression/compression.pri)
 FRAMING = $$MOONLIGHT_QT/app/streaming/video/pyrowave
 INCLUDEPATH += $$FRAMING
 SOURCES += $$PWD/renderer.cpp $$PWD/calibration.cpp $$FRAMING/pyrowaveframing.cpp
-!contains(PYRO_LEGACY_10BIT, 1): DEFINES += M7_PYRO_CPU_UNORM16
+!contains(PYRO_LEGACY_10BIT, 1): DEFINES += STREAMING_PYRO_CPU_UNORM16
 
 # Build the Deck variant on cross-build hosts too. Toolchains without the
 # shader tools retain the embedded programs. Never modify the shared checkout.
@@ -37,7 +37,7 @@ contains(PYRO_DECK_SHADERS, 1) {
 # Compile the presentation shaders into the archive. No runtime shader compiler.
 CONFIG += link_pkgconfig
 PKGCONFIG += sdl2
-DEFINES += M7_PYRO_VULKAN
+DEFINES += STREAMING_PYRO_VULKAN
 INCLUDEPATH += $$OUT_PWD
 SOURCES += $$PWD/present.cpp
 VERT = $$PWD/video.vert
@@ -91,12 +91,12 @@ present_deps.target = present.o
 present_deps.depends = video.vert.h video.frag.h motion.comp.h resolve.frag.h repair.frag.h measured.frag.h composite.frag.h
 QMAKE_EXTRA_TARGETS += present_deps
 test_present.target = test_present
-test_present.depends = libm7pyro.a $$PWD/test_present.cpp
-test_present.commands = $(CXX) $(CXXFLAGS) $(INCPATH) $$PWD/test_present.cpp libm7pyro.a -lSDL2 -ldl -pthread -o test_present
+test_present.depends = libstreaming_client_pyro.a $$PWD/test_present.cpp
+test_present.commands = $(CXX) $(CXXFLAGS) $(INCPATH) $$PWD/test_present.cpp libstreaming_client_pyro.a -lSDL2 -ldl -pthread -o test_present
 QMAKE_EXTRA_TARGETS += test_present
 fixture.target = fixture
-fixture.depends = libm7pyro.a $$PWD/fixture.cpp
-fixture.commands = $(CXX) $(CXXFLAGS) $(INCPATH) $$PWD/fixture.cpp libm7pyro.a -lSDL2 -ldl -pthread -o fixture
+fixture.depends = libstreaming_client_pyro.a $$PWD/fixture.cpp
+fixture.commands = $(CXX) $(CXXFLAGS) $(INCPATH) $$PWD/fixture.cpp libstreaming_client_pyro.a -lSDL2 -ldl -pthread -o fixture
 QMAKE_EXTRA_TARGETS += fixture
 
 # In modular builds the presentation unit links against the decoder's dispatch table.

@@ -83,7 +83,7 @@ def device_runtime(node, cache, *, processor=False):
         raise ValueError("The qualified processor route requires an Intel i915 render node")
     args = ["--dev-bind", str(node), str(node), "--proc", "/proc",
             "--tmpfs", "/proc/driver", "--size", "67108864", "--tmpfs", "/tmp",
-            "--setenv", "VIBESHINE_RENDER_NODE", str(node)]
+            "--setenv", "STREAMING_RENDER_NODE", str(node)]
     for name in ("null", "zero", "urandom"):
         args += ["--dev-bind", "/dev/" + name, "/dev/" + name]
 

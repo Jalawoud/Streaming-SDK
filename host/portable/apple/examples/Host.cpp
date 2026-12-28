@@ -1,10 +1,10 @@
 // Pass the absolute path of a trusted controller plugin as the sole argument.
-#include <vibeshine.hpp>
+#include <streaming_portable.hpp>
 #include <iostream>
 
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
-    using namespace vibeshine;
+    using namespace streaming;
     Host host([](const Warning &warning) {
         std::cerr << warning.reason << " " << warning.outcome;
         if (warning.audit_id) std::cerr << " audit=" << *warning.audit_id;

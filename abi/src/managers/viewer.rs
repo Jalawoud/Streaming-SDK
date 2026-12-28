@@ -1,5 +1,5 @@
 use super::*;
-use streaming_plugins::{incident, protocol};
+use streaming_client_plugins::{incident, protocol};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -110,7 +110,7 @@ impl Endpoint for Client {
                 );
             }
             "selected" => {
-                let slot = streaming_plugins::Slot::from_contract(&parse::<String>(input)?)
+                let slot = streaming_client_plugins::Slot::from_contract(&parse::<String>(input)?)
                     .ok_or_else(|| Error::invalid("unknown plugin contract"))?;
                 return json(self.manager.selected(slot).map_err(Error::failed)?);
             }
@@ -147,17 +147,17 @@ pub(super) struct Builtin {
     contract: String,
     version: Option<String>,
     #[serde(default)]
-    settings: Vec<streaming_plugins::manifest::Setting>,
+    settings: Vec<streaming_client_plugins::manifest::Setting>,
 }
 impl Builtin {
     pub(super) fn owned(
         self,
     ) -> (
-        streaming_plugins::Descriptor<String>,
-        Vec<streaming_plugins::manifest::Setting>,
+        streaming_client_plugins::Descriptor<String>,
+        Vec<streaming_client_plugins::manifest::Setting>,
     ) {
         (
-            streaming_plugins::Descriptor {
+            streaming_client_plugins::Descriptor {
                 id: self.id,
                 name: self.name,
                 contract: self.contract,

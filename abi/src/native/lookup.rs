@@ -4,7 +4,7 @@ use std::{
     ffi::{CStr, CString, c_char, c_void},
     ptr,
 };
-use streaming_plugins::native::{KeyValue, with_settings};
+use streaming_client_plugins::native::{KeyValue, with_settings};
 
 #[repr(C)]
 struct Supported {
@@ -33,14 +33,14 @@ struct Image {
     view: *mut c_void,
 }
 unsafe extern "C" {
-    fn streaming_setting(pairs: *const KeyValue, key: *const c_char) -> *const c_char;
-    fn streaming_supported(
+    fn streaming_bridge_setting(pairs: *const KeyValue, key: *const c_char) -> *const c_char;
+    fn streaming_bridge_supported(
         storage: *const c_void,
         len: usize,
         index: u32,
         out: *mut *const Supported,
     ) -> i32;
-    fn streaming_find_api(
+    fn streaming_bridge_find_api(
         storage: *const c_void,
         len: usize,
         source: *const c_char,
@@ -49,7 +49,7 @@ unsafe extern "C" {
         size: u32,
         out: *mut *const Api,
     ) -> i32;
-    fn streaming_image(
+    fn streaming_bridge_image(
         storage: *const c_void,
         len: usize,
         selector: u32,
@@ -107,7 +107,7 @@ pub(super) fn call(method: &str, input: &[u8], peer: Option<&Peer>) -> Result<Ve
             let key = CString::new(key).map_err(Error::invalid)?;
             // SAFETY: copy the matched string before with_settings releases its storage.
             with_settings(&config, |pairs| {
-                json(unsafe { string(streaming_setting(pairs, key.as_ptr())) }?)
+                json(unsafe { string(streaming_bridge_setting(pairs, key.as_ptr())) }?)
             })
             .map_err(Error::invalid)?
         }
@@ -115,10 +115,10 @@ pub(super) fn call(method: &str, input: &[u8], peer: Option<&Peer>) -> Result<Ve
             let (q, index): (Query, u32) = parse(input)?;
             let r = resource(&q.resource, "native.supported")?;
             let mut out = ptr::null();
-            // SAFETY: registered M7SupportedV1 array with valid nested strings and tables.
+            // SAFETY: registered StreamingSupportedV1 array with valid nested strings and tables.
             // The C helper checks size, alignment, stride and the selected index.
             if !found(unsafe {
-                streaming_supported(device::pointer(&r), r.len(), index, &mut out)
+                streaming_bridge_supported(device::pointer(&r), r.len(), index, &mut out)
             })? {
                 return json(());
             }
@@ -144,10 +144,10 @@ pub(super) fn call(method: &str, input: &[u8], peer: Option<&Peer>) -> Result<Ve
             let source = CString::new(source).map_err(Error::invalid)?;
             let name = CString::new(name).map_err(Error::invalid)?;
             let mut out = ptr::null();
-            // SAFETY: only the host's existing M7ImportV1 array is searched. All
+            // SAFETY: only the host's existing StreamingImportV1 array is searched. All
             // strings, matching tables and code remain live through the callback.
             if !found(unsafe {
-                streaming_find_api(
+                streaming_bridge_find_api(
                     device::pointer(&r),
                     r.len(),
                     source.as_ptr(),
@@ -184,10 +184,10 @@ pub(super) fn call(method: &str, input: &[u8], peer: Option<&Peer>) -> Result<Ve
             let r = resource(&q.resource, &format!("draw.{backend}.frame"))?;
             let name = name.map(CString::new).transpose().map_err(Error::invalid)?;
             let mut out = ptr::null();
-            // SAFETY: a registered M7DrawFrameV1 includes all declared images,
+            // SAFETY: a registered StreamingDrawFrameV1 includes all declared images,
             // optional source IDs and GPU objects for the callback's lifetime.
             if !found(unsafe {
-                streaming_image(
+                streaming_bridge_image(
                     device::pointer(&r),
                     r.len(),
                     selector,

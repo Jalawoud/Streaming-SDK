@@ -1,7 +1,7 @@
 //! Trusted pointers are accepted only from retained C resource registrations.
 use super::*;
 use std::{num::NonZeroUsize, ptr};
-use streaming_plugins::native::{Context, Table};
+use streaming_client_plugins::native::{Context, Table};
 
 pub(super) fn pointer(r: &Resource) -> Context {
     ptr::with_exposed_provenance_mut(r.address().get())

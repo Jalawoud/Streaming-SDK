@@ -9,11 +9,11 @@ use crate::linux_frame::FrameReader;
 use libloading::Library;
 use std::ffi::{c_int, c_void};
 use std::ptr::null_mut;
-use vibeshine_sdk::encoder::{BitDepth, Chroma, EncoderConfig, RtxHdrSettings};
-use vibeshine_sdk::lifecycle::CleanupFailure;
-use vibeshine_sdk::logging::Logger;
-use vibeshine_sdk::outcome::Decision;
-use vibeshine_sdk::stream::dmabuf::DmaBufFrame;
+use streaming_host_sdk::encoder::{BitDepth, Chroma, EncoderConfig, RtxHdrSettings};
+use streaming_host_sdk::lifecycle::CleanupFailure;
+use streaming_host_sdk::logging::Logger;
+use streaming_host_sdk::outcome::Decision;
+use streaming_host_sdk::stream::dmabuf::DmaBufFrame;
 
 type Push = unsafe extern "C" fn(CudaContext) -> CudaResult;
 type Pop = unsafe extern "C" fn(*mut CudaContext) -> CudaResult;
@@ -490,7 +490,7 @@ mod tests {
         let guard = || CurrentContext {
             expected: without_provenance_mut(1),
             pop: pop_mock,
-            logger: Logger::stderr("vibeshine.legacy-cuda-test"),
+            logger: Logger::stderr("streaming.legacy-cuda-test"),
         };
         CONTEXT_STACK.set(1);
         let mut current = guard();

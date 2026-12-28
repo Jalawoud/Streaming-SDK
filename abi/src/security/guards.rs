@@ -169,7 +169,7 @@ impl Guards {
                 .iter()
                 .filter(|(name, _)| {
                     live.grants().operations().iter().any(|o| {
-                        o.interface == "vibeshine.callback" && o.major == 1 && o.operation == *name
+                        o.interface == "streaming.callback" && o.major == 1 && o.operation == *name
                     })
                 })
                 .map(|p| p.1)
@@ -322,7 +322,7 @@ impl Guards {
 
 #[test]
 fn callback_lease_does_not_outlive_review() {
-    let op = json!({"interface":"vibeshine.callback","major":1,"operation":"stream.input"});
+    let op = json!({"interface":"streaming.callback","major":1,"operation":"stream.input"});
     let mut e = open(
         &json(json!({"rules":[{"operation":op,"access":"ordinary"}]})).unwrap(),
         Some(Peer::new(|_, _| Ok(vec![9]))),
@@ -352,7 +352,7 @@ fn callback_lease_does_not_outlive_review() {
 #[test]
 fn field_and_session_scope_are_host_bound() {
     use super::tests::request;
-    let op = json!({"interface":"example.provider","major":1,"operation":"vibeshine.settings.set.volume"});
+    let op = json!({"interface":"example.provider","major":1,"operation":"streaming.settings.set.volume"});
     let mut endpoint = open(
         &json(json!({"rules":[{"operation":op,"access":"ordinary"}]})).unwrap(),
         None,

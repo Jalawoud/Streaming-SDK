@@ -2,7 +2,7 @@
 //! privileged host. Only the local authorization path can select this backend.
 use super::*;
 use std::io::{self, Read};
-use vibeshine_sdk::privileges::{Level, NATIVE_APPROVAL_ENV};
+use streaming_host_sdk::privileges::{Level, NATIVE_APPROVAL_ENV};
 
 pub(super) fn spawn<A: Supervision>(
     module: Image<'_>,
@@ -29,21 +29,24 @@ pub(super) fn spawn<A: Supervision>(
     let starting = trace.action("worker.spawn", Duration::from_secs(1));
     let _scope = starting.enter();
     let (host, diagnostics) = UnixStream::pair()?;
-    let (mut launch, gate) = bootstrap(module.artifact, uid, &host, "amaterasu-native")?;
+    let (mut launch, gate) = bootstrap(module.artifact, uid, &host, "streaming-native")?;
     launch.env(
         NATIVE_APPROVAL_ENV,
         serde_json::to_string(&approval.snapshot())?,
     );
     if resources.scoped_calls {
         launch.env(worker::DEFERRED_RPC_ENV, "1");
-        launch.env(vibeshine_sdk::interfaces::worker::SCOPED_CALLS_ENV, "1");
+        launch.env(
+            streaming_host_sdk::interfaces::worker::SCOPED_CALLS_ENV,
+            "1",
+        );
     }
     let rpc = resources.services.is_some() || resources.state.is_some();
     let capabilities = if resources.settings.is_some() || rpc {
         let (broker, endpoint) = UnixStream::pair()?;
         send_fd(&host, b"S", endpoint.as_fd())?;
         if resources.settings.is_some() {
-            launch.env("VIBESHINE_SETTINGS_CHANNEL", "1");
+            launch.env("STREAMING_SETTINGS_CHANNEL", "1");
         }
         if rpc {
             launch.env(worker::PRIVATE_RPC_ENV, "1");
@@ -95,9 +98,9 @@ fn bootstrap(
         .arg(program_name)
         .current_dir("/")
         .env_clear()
-        .env("VIBESHINE_STRUCTURED_WARNINGS", "1")
-        .env("VIBESHINE_LOG_LEVELS", "1")
-        .env("VIBESHINE_TRACE_STAGES", "1");
+        .env("STREAMING_STRUCTURED_WARNINGS", "1")
+        .env("STREAMING_LOG_LEVELS", "1")
+        .env("STREAMING_TRACE_STAGES", "1");
     Ok((launch, gate))
 }
 
@@ -149,9 +152,9 @@ mod tests {
                 assert_eq!(
                     keys,
                     [
-                        "VIBESHINE_LOG_LEVELS=1",
-                        "VIBESHINE_STRUCTURED_WARNINGS=1",
-                        "VIBESHINE_TRACE_STAGES=1"
+                        "STREAMING_LOG_LEVELS=1",
+                        "STREAMING_STRUCTURED_WARNINGS=1",
+                        "STREAMING_TRACE_STAGES=1"
                     ]
                 );
             } else {

@@ -2,13 +2,13 @@
 //! callback, caller-selected destination or general configuration endpoint.
 use super::{Access, Backend, Provider};
 use crate::settings::PeerSettings;
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     interfaces::{InterfaceError, ReportedCall, Requirement, worker::encode},
     outcome::{Completion, Decision},
     privileges::Level,
     settings::{PeerEdits, peer},
 };
-use vibeshine_sdk_security::SettingsTarget;
+use streaming_security::SettingsTarget;
 
 impl Access<'_> {
     fn permits_edit(

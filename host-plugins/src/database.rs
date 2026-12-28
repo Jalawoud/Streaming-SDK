@@ -8,8 +8,8 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
-use vibeshine_sdk::drivers::{DriverDependency, Requirement};
-use vibeshine_sdk::state::{
+use streaming_host_sdk::drivers::{DriverDependency, Requirement};
+use streaming_host_sdk::state::{
     Change, Check, MAX_VALUE_BYTES, StateError, StateResult, StateStore, StateTransaction,
     validate_batch, validate_key,
 };
@@ -402,10 +402,7 @@ impl StateStore for Store {
 }
 
 impl Store {
-    #[cfg(all(
-        feature = "amaterasu-protected-state",
-        any(target_os = "linux", windows)
-    ))]
+    #[cfg(all(feature = "protected-state", any(target_os = "linux", windows)))]
     pub(crate) fn compare_exchange(
         &self,
         key: &str,
@@ -524,7 +521,7 @@ mod tests {
         let mut nonce = [0; 16];
         getrandom::fill(&mut nonce)?;
         let path = std::env::temp_dir().join(format!(
-            "vibeshine-driver-catalog-{}.sqlite",
+            "streaming-driver-catalog-{}.sqlite",
             data_encoding::HEXLOWER.encode(&nonce)
         ));
         let verify = |publisher| -> Result<VerifiedModule, Error> {
@@ -571,7 +568,7 @@ mod tests {
         let mut nonce = [0; 16];
         getrandom::fill(&mut nonce)?;
         let path = std::env::temp_dir().join(format!(
-            "vibeshine-quota-{}.sqlite",
+            "streaming-quota-{}.sqlite",
             data_encoding::HEXLOWER.encode(&nonce)
         ));
         let store = Store {

@@ -2,7 +2,7 @@
 //! never retains an open session or an idle worker shared between streams.
 use super::*;
 use std::sync::{Arc, Mutex};
-use vibeshine::plugin_cleanup::CLEANUP_GRACE;
+use streaming_host_services::plugin_cleanup::CLEANUP_GRACE;
 
 impl SignedEncoderProvider {
     /// Allocate a fresh startup handoff for one playback registry. Only the

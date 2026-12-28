@@ -3,7 +3,7 @@ use std::{
     io,
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     frame_processor::{self, Frame, Processor},
     logging::{FailureAction, Warning},
     outcome::Decision,

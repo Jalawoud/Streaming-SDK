@@ -34,7 +34,7 @@ def test(executable, root, vulkan, target=NATIVE, runner=None):
         if slot != "video-decode":
             binding["library"] = library
         (plugins / (slot + ".json")).write_text(json.dumps(binding))
-    env = dict(os.environ, M7_CORE_SANDBOX="off", HOME=str(root), XDG_DATA_HOME=str(root / "data"),
+    env = dict(os.environ, STREAMING_CORE_SANDBOX="off", HOME=str(root), XDG_DATA_HOME=str(root / "data"),
                SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
     profiles = {
         "h264": 1, "h264-444": 4,
@@ -45,7 +45,7 @@ def test(executable, root, vulkan, target=NATIVE, runner=None):
     }
     profiles.update({p + "-hdr": f for p, f in profiles.items() if "10" in p})
     for profile, code in profiles.items():
-        env.update(M7_EXPECT_FORMAT=hex(code), M7_EXPECT_HDR="1" if profile.endswith("-hdr") else "0")
+        env.update(STREAMING_EXPECT_FORMAT=hex(code), STREAMING_EXPECT_HDR="1" if profile.endswith("-hdr") else "0")
         result = subprocess.run([*player, "video-fixture", fixture, "--mode=256x256x60",
                                  "--profile=" + profile], env=env, cwd=root,
                                 capture_output=True, text=True, timeout=15)
@@ -57,7 +57,7 @@ def test(executable, root, vulkan, target=NATIVE, runner=None):
 
     # An explicitly selected software provider must not be silently bypassed
     # by device discovery, even on a host with working VA-API hardware.
-    env.update(M7_EXPECT_FORMAT=hex(profiles["hevc10"]), M7_EXPECT_HDR="0")
+    env.update(STREAMING_EXPECT_FORMAT=hex(profiles["hevc10"]), STREAMING_EXPECT_HDR="0")
     choices = ["--decoder=hardware"]
     if target == "linux":
         choices.extend(["--vaapi", f"--vaapi={root / 'absent-device'}"])
@@ -80,7 +80,7 @@ def test(executable, root, vulkan, target=NATIVE, runner=None):
         assert not timing.exists()
     (plugins / "video-render.json").unlink()
     for profile in ("hevc10", "h264-444"):
-        env.update(M7_EXPECT_FORMAT=hex(profiles[profile]), M7_EXPECT_HDR="0")
+        env.update(STREAMING_EXPECT_FORMAT=hex(profiles[profile]), STREAMING_EXPECT_HDR="0")
         result = subprocess.run([*player, "video-fixture", fixture, "--mode=256x256x60",
                                  "--profile=" + profile], env=env, cwd=root,
                                 capture_output=True, text=True, timeout=15)
@@ -94,7 +94,7 @@ def test(executable, root, vulkan, target=NATIVE, runner=None):
         for profile, code in profiles.items():
             if code in (1, 0x100, 0x1000, 0x10000):
                 continue
-            env.update(M7_EXPECT_FORMAT=hex(code), M7_EXPECT_HDR="1" if profile.endswith("-hdr") else "0")
+            env.update(STREAMING_EXPECT_FORMAT=hex(code), STREAMING_EXPECT_HDR="1" if profile.endswith("-hdr") else "0")
             result = subprocess.run([*player, "video-fixture", fixture, "--mode=256x256x60",
                                      "--profile=" + profile], env=env, cwd=root,
                                     capture_output=True, text=True, timeout=25)

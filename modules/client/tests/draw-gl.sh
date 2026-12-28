@@ -14,8 +14,8 @@ else
     export SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1
     case "${1:-gl}" in
         gl) module=gl ;;
-        gles) module=glesv2; driver=opengles2; flags="$flags -DM7_GLES" ;;
-        gl21) module=gl; flags="$flags -DM7_GL21"
+        gles) module=glesv2; driver=opengles2; flags="$flags -DSTREAMING_GLES" ;;
+        gl21) module=gl; flags="$flags -DSTREAMING_GL21"
             # The shaders declare version 120 themselves. A global GLSL
             # override also affects the driver's private shaders at startup.
             export MESA_GL_VERSION_OVERRIDE=2.1 ;;
@@ -25,10 +25,10 @@ else
     libs="$libs $(pkg-config --libs "$module")"
 fi
 for name in zoom pattern warm split vignette; do
-    "${CC:-cc}" $flags -Dm7_get_media_v1="$name" -c "client/examples/draw/$name.c" -o "$work/$name.o"
+    "${CC:-cc}" $flags -Dstreaming_get_media_v1="$name" -c "client/examples/draw/$name.c" -o "$work/$name.o"
 done
 for name in cursor menu; do
-    "${CC:-cc}" $flags -Dm7_get_provider_v1="get_$name" -c "client/examples/draw/$name.c" -o "$work/$name.o"
+    "${CC:-cc}" $flags -Dstreaming_get_provider_v1="get_$name" -c "client/examples/draw/$name.c" -o "$work/$name.o"
 done
 "${CC:-cc}" $flags modules/client/draw_gl.c modules/client/tests/draw_gl.c \
     "$work"/*.o -o "$work/test" $libs -lm

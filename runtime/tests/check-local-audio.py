@@ -10,7 +10,7 @@ import sys
 
 run_provider = runpy.run_path(str(Path(__file__).with_name("provider_outputs.py")))["run_provider"]
 
-isolated = (sys.platform in ("linux", "win32") and os.getenv("M7_CORE_SANDBOX") != "off")
+isolated = (sys.platform in ("linux", "win32") and os.getenv("STREAMING_CORE_SANDBOX") != "off")
 print("Testing local audio with", "the shared SDK worker" if isolated else "native core plugins", flush=True)
 
 opus = c.CDLL(str(Path(sys.argv[1]).resolve().with_name("libopus-0.dll"))
@@ -22,7 +22,7 @@ opus.opus_multistream_encoder_destroy.argtypes = [c.c_void_p]
 
 
 def worker(ch, wire, check=False, pcm=False):
-    key = "M7_TEST_OUTPUT" if "--variable" in sys.argv else "M7_TEST_REPORT"
+    key = "STREAMING_TEST_OUTPUT" if "--variable" in sys.argv else "STREAMING_TEST_REPORT"
     outputs = {key: Path(os.environ[key])} if key in os.environ else {}
     return run_provider([sys.argv[1], "--local-audio-worker", str(ch), *(["--pcm"] if pcm else [])], input=wire,
                         env=dict(os.environ, SDL_AUDIODRIVER="dummy"), outputs=outputs,
@@ -64,7 +64,7 @@ def variable():
         samples, stamp, hz, epoch = struct.unpack_from("<QQII",r.stdout,1+i*38)
         assert (samples,hz,epoch)==(frames,rate,1) and stamp
     assert r.stdout[-8:]==struct.pack("<Q",len(expected))
-    assert Path(os.environ["M7_TEST_OUTPUT"]).stat().st_size == size
+    assert Path(os.environ["STREAMING_TEST_OUTPUT"]).stat().st_size == size
     for rate,mask,samples,indices in [(1,3,240,[0,1]), (48000,7,240,[0,1]),
                                      (48000,3,0,[0,1]), (48000,3,240,[0,2])]:
         config = struct.pack("<HIQIBBB", 0xfffb,rate,mask,samples,2,1,1)+bytes(indices)
@@ -113,7 +113,7 @@ for ch in [2,6,8]:
             packet = struct.pack("<H", len(record)) + record
             result = worker(ch, fmt + packet + struct.pack("<H", 0xfffc), check=True, pcm=True)
             assert result.stdout == b"\1" + struct.pack("<Q", 1), result
-            assert b"core.tsuki:" not in result.stderr
+            assert b"core.client:" not in result.stderr
             bad = worker(ch, fmt + struct.pack("<HiH", 4, 240, 0xfffc), pcm=True)
             assert bad.returncode > 0 and b"PCM size" in bad.stderr, bad
         print(f'{ch} channels: decoded and submitted two packets, muted one')

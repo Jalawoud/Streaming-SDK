@@ -8,7 +8,7 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     interfaces::{
         Descriptor, InterfaceError, Method, ReportedCall, Requirement, Services, catalog,
         extensions::{self, Answer, EVENTS, Event, HOOKS, MAJOR, Mode, Run},
@@ -18,7 +18,7 @@ use vibeshine_sdk::{
     session::{CURRENT, StreamInfo},
 };
 
-use vibeshine_sdk_security::session::{Play, Subject};
+use streaming_security::session::{Play, Subject};
 
 mod plans;
 pub use plans::PlanLease;
@@ -106,7 +106,7 @@ impl SessionInterfaces {
                 .validate_call(&participant.operation, "")?;
             if participant
                 .operation
-                .starts_with(vibeshine_sdk::settings::peer::PREFIX)
+                .starts_with(streaming_host_sdk::settings::peer::PREFIX)
                 || super::display::reserved(&participant.interface)
                 || reserved(&participant.interface, participant.major)
                 || !seen.insert((
@@ -319,7 +319,7 @@ impl Access<'_> {
             id: interface.id.clone(),
             major: MAJOR,
             minor: 0,
-            client_crate: Some("vibeshine-sdk".into()),
+            client_crate: Some("streaming-host-sdk".into()),
             operations,
         })
     }
@@ -416,7 +416,7 @@ impl Access<'_> {
         let mut answers = Vec::with_capacity(hook.participants.len());
         let channel = hook.plan_channel();
         let permitted = channel.is_none_or(|operation| {
-            self.caller == vibeshine_sdk::session::worker::MOONLIGHT
+            self.caller == streaming_host_sdk::session::worker::MOONLIGHT
                 && self
                     .routes
                     .extensions
@@ -452,7 +452,7 @@ impl Access<'_> {
                     if run.mode == Mode::Chain
                         && completion.decision.disposition()
                             != Disposition::Changed(
-                                vibeshine_sdk::logging::FailureAction::FailOperation,
+                                streaming_host_sdk::logging::FailureAction::FailOperation,
                             )
                     {
                         let entry = Grant {
@@ -656,7 +656,7 @@ mod tests {
             hook(
                 50,
                 vec![Participant {
-                    operation: "vibeshine.settings.set.source".into(),
+                    operation: "streaming.settings.set.source".into(),
                     ..step()
                 }],
             ),

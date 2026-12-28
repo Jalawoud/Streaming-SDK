@@ -1,4 +1,4 @@
-# Amaterasu host SDK
+# Streaming host SDK
 
 For applications, start with the [shared C API and bindings](../abi/README.md).
 Rust hosts use [`streaming-sdk`](../abi/bindings/rust/README.md) over the same
@@ -14,12 +14,12 @@ across compatible hosts on the same platform and architecture. The portable
 SDK supports session planning, notifications, versioned methods and optional
 read-only media observation.
 
-The Rust implementation crate `vibeshine-sdk` defines the signed worker and
+The Rust implementation crate `streaming-host-sdk` defines the signed worker and
 built-in provider contracts below. The host grants network operations to
 trusted in-process plugins and routes versioned service calls between trusted
 built-ins, isolated workers and explicitly approved native providers.
 
-Vibeshine alone decides whether a failure is critical enough to reject or end a stream. In the plugin lifecycle design, a developer can warn and allow a safe default, or decline the fallback and request failure with a registered reason explaining which requirement it would violate. Vibeshine can still use another provider that meets the requirement.
+The host alone decides whether a failure is critical enough to reject or end a stream. In the plugin lifecycle design, a developer can warn and allow a safe default, or decline the fallback and request failure with a registered reason explaining which requirement it would violate. Vibeshine can still use another provider that meets the requirement.
 
 The current network SDK accepts a purpose for an operation and returns the host's decision when access is denied. It has no plugin-controlled stream refusal or fallback switch. Preserve the registered reason and audit ID when passing a denial to your caller. [Plugin lifecycle rules](AGENTS.md)
 
@@ -90,14 +90,14 @@ worker's private channels and DMA-BUF transport require a Linux host.
 Applications can use the [security mediator](../abi/security.md) and
 [worker sandbox](../abi/sandbox.md) separately or together. The mediator
 enforces per-operation grants and revocation. The sandbox launches
-executable workers on Linux and Windows. Both work without Amaterasu.
+executable workers on Linux and Windows. Both work without an application checkout.
 See the [worker guide](security/README.md) for the underlying contracts.
 
 ## Choose an extension point
 
 For application calls, look up the operation in the
 [C catalog](../abi/catalog.md). The feature names in this table belong to
-`vibeshine-sdk` when implementing Rust providers and workers.
+`streaming-host-sdk` when implementing Rust providers and workers.
 
 | I want to | Start with | SDK feature |
 | --- | --- | --- |
@@ -136,7 +136,7 @@ On hosts supporting conditional Object writes, add `"If-Match"` to `ObjectHeader
 
 [Slate](examples/client_menu.rs) supplies an independently installed [session menu](src/client/controls.rs). A distribution can choose a menu, a primary and multiple dialects and extensions separately. The manifest owns its wire IDs, UUIDs, aliases, titles and visibility keys. The host supplies a snapshot without giving the menu a session handle. Return only declared entries and let the host check their eligibility and any later request. Input-only streams may use the SDK [blank frame source](src/stream/blank.rs). The menu never owns screen leases.
 
-Build the eight examples with `cargo build --locked --features worker --example client_listener --example client_extension --example client_text --example client_primary --example client_menu --example client_dialect --example client_profiles --example profiles_store`. Use `client::worker::listener` for a standalone participant and `client::worker::router` for a provider of `vibeshine.client-protocol/2`. Both validate the host caller. Trusted embedders use the same `Listener` and `Protocol` traits. Every handler must settle its own `Decision`. A completion hook cannot confer success on an earlier call.
+Build the eight examples with `cargo build --locked --features worker --example client_listener --example client_extension --example client_text --example client_primary --example client_menu --example client_dialect --example client_profiles --example profiles_store`. Use `client::worker::listener` for a standalone participant and `client::worker::router` for a provider of `streaming.client-protocol/2`. Both validate the host caller. Trusted embedders use the same `Listener` and `Protocol` traits. Every handler must settle its own `Decision`. A completion hook cannot confer success on an earlier call.
 
 #### Moving from 0.6 to 0.7
 
@@ -189,7 +189,7 @@ SDK 0.4 changes the serialized client request, manifest, plan and response contr
 An embedding host registers a `session::SessionHooks` implementation with `Pairing::with_session_hooks`. A signed Linux or Windows worker can publish the same implementation with `session::worker::publish`. The [controller example](examples/session_hooks.rs) includes a read-only session query, editable profile settings, a connection counter and explanations for unavailable features. Its [operator configuration](examples/session_hooks.json) selects both methods. Build it with `cargo build --locked --features worker --example session_hooks`.
 
 ```rust
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     lifecycle::ProviderContext, outcome::Decision, session::{SessionHooks, StreamInfo, StreamPlan},
     stream::ProviderResult,
 };
@@ -210,12 +210,12 @@ impl SessionHooks for GentleRumble {
 
 `prepare` receives negotiated metadata at PLAY. A plan is optional. The host checks each field and takes the first valid value in registration order. Use `StreamPlan::merge` to combine suggestions with those same rules and `encoder::valid_preference` to check a backend name before suggesting it. A resume has a new `generation` and keeps its `session_id`. Both IDs are local to the host process. Use `event` to observe activation, transport readiness, pause, abort, release and application changes. The application retains its original launch generation across resumes. Match non-exhaustive phases with a wildcard. A listener can miss a notification. On a supporting broker, call `session::CURRENT.call(services, &())` to reconcile the active attempt, retained game and latest application observation.
 
-On Linux, a client graph can read this snapshot without registering a listener. Grant `vibeshine.session` major 1 operation `current` to the requesting worker and use the [worker connection](examples/session_hooks.rs). The snapshot has one active slot and one retained slot. It cannot supply caller-relative ownership, enumerate simultaneous participants or authorize actions on a device's behalf.
+On Linux, a client graph can read this snapshot without registering a listener. Grant `streaming.session` major 1 operation `current` to the requesting worker and use the [worker connection](examples/session_hooks.rs). The snapshot has one active slot and one retained slot. It cannot supply caller-relative ownership, enumerate simultaneous participants or authorize actions on a device's behalf.
 
 For full-speed native callbacks, implement `session::StreamHooks` and use `Pairing::with_stream_hooks`. The host creates fresh hooks on each provider thread, including after a device reopen. The application callback attaches resources to the original authorized launch. Register their releases with `ProviderContext::defer_cleanup`. Do work that can block on a bounded [helper](#provider-helpers-and-cleanup).
 
 ```rust
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     lifecycle::ProviderContext, session::{StreamHooks, StreamInfo},
     stream::{FeedbackHooks, InputHooks},
 };
@@ -266,20 +266,20 @@ List each operation once. A required operation must be available and approved fo
   "privileges": {
     "level": "user",
     "required": [{"interface":"example.display","major":1,"operation":"create"}],
-    "optional": [{"interface":"vibeshine.worker","major":1,"operation":"state"}]
+    "optional": [{"interface":"streaming.worker","major":1,"operation":"state"}]
   }
 }
 ```
 
-Use the reserved `vibeshine.worker` major 1 interface to request `state`, `settings`, `file.read.<name>`, `file.write.<name>`, `gpu`, `protected` (Admin only in the sandbox), [named network destinations](#send-to-a-named-destination), `encoder`, `observe`, `frame_plan`, `audio_plan`, `input_plan`, `gamepad_plan`, `launch_plan` or `process`. The host controls concrete resources such as network peers and encoder devices. For outbound service calls, use the actual service identifier, major version and operation.
+Use the reserved `streaming.worker` major 1 interface to request `state`, `settings`, `file.read.<name>`, `file.write.<name>`, `gpu`, `protected` (Admin only in the sandbox), [named network destinations](#send-to-a-named-destination), `encoder`, `observe`, `frame_plan`, `audio_plan`, `input_plan`, `gamepad_plan`, `launch_plan` or `process`. The host controls concrete resources such as network peers and encoder devices. For outbound service calls, use the actual service identifier, major version and operation.
 
 With v2, request only `settings` for a settings-only plugin. Add `state` for private records. Neither operation grants access to host data files. Ask for each external file by its logical name, independently for each direction. The operator sees each requested read or write. A new optional read remains off on update until approved. A host that supports [named files](security/README.md#grant-access-to-named-files) supplies them over the private channel.
 
 ```rust
 # #[cfg(all(feature = "worker", any(target_os = "linux", windows)))]
-# fn copy() -> Result<(), vibeshine_sdk::state::StateError> {
-// Requires file.read.input and file.write.output in vibeshine.worker v1.
-let files = vibeshine_sdk::state::worker::private()?;
+# fn copy() -> Result<(), streaming_host_sdk::state::StateError> {
+// Requires file.read.input and file.write.output in streaming.worker v1.
+let files = streaming_host_sdk::state::worker::private()?;
 let data = files.read_file("input")?;
 files.write_file("output", &data)?;
 # Ok(())
@@ -292,8 +292,8 @@ With the `worker` feature, read the launch snapshot once. Older worker contracts
 
 ```rust
 # #[cfg(feature = "worker")]
-# fn private_storage_available() -> Result<bool, vibeshine_sdk::interfaces::InterfaceError> {
-use vibeshine_sdk::privileges::{EffectiveGrants, WORKER_INTERFACE, WORKER_MAJOR};
+# fn private_storage_available() -> Result<bool, streaming_host_sdk::interfaces::InterfaceError> {
+use streaming_host_sdk::privileges::{EffectiveGrants, WORKER_INTERFACE, WORKER_MAJOR};
 
 let snapshot = EffectiveGrants::from_env()?;
 let can_store = snapshot.as_ref()
@@ -327,7 +327,7 @@ Build [qualification_prepare](examples/qualification_prepare.rs) with `cargo bui
 When a decision removes, skips or reduces a requested feature, log it where the decision is made. Tell the user what happened, what caused it and what they will experience. This applies even when the operation returns success. For example, a display plugin that has established a lookup timeout and decided to continue without a screen can report the following warning.
 
 ```rust
-use vibeshine_sdk::logging::Logger;
+use streaming_host_sdk::logging::Logger;
 
 fn continue_without_virtual_display(logger: &Logger) {
     let _ = logger.log_warning(
@@ -343,7 +343,7 @@ Describe the effect the component can verify. If another provider might still re
 For routine messages use the levels `trace`, `debug`, `info`, `warn`, `error`, and `fatal`, or call `log` with a `Level`. Each method returns an I/O result. Messages must be single-line and at most 512 bytes. Use the structured warning above when a user-requested operation is refused, degraded, skipped, or handed back to core so its cause and outcome are available.
 
 ```rust
-use vibeshine_sdk::logging::{Level, Logger};
+use streaming_host_sdk::logging::{Level, Logger};
 
 fn report_ready(logger: &Logger) {
     let _ = logger.info("Capture provider is ready");
@@ -351,7 +351,7 @@ fn report_ready(logger: &Logger) {
 }
 ```
 
-The default base SDK includes the logging API. A loader can supply `Logger::stderr(plugin_id)` or use `Logger::with_diagnostics` to receive structured events. Workers use `logging::worker::logger()`. The host declares support for structured warnings with `VIBESHINE_STRUCTURED_WARNINGS=1` and for leveled records with `VIBESHINE_LOG_LEVELS=1` in its isolated worker environment. Older hosts and existing `Logger::new` sinks receive one readable failure record containing all three warning facts. Older hosts drop generic leveled records. The summary, reason and outcome together must fit the existing 512-byte single-line reason limit including separators. Logging errors leave the original operation result intact.
+The default base SDK includes the logging API. A loader can supply `Logger::stderr(plugin_id)` or use `Logger::with_diagnostics` to receive structured events. Workers use `logging::worker::logger()`. The host declares support for structured warnings with `STREAMING_STRUCTURED_WARNINGS=1` and for leveled records with `STREAMING_LOG_LEVELS=1` in its isolated worker environment. Older hosts and existing `Logger::new` sinks receive one readable failure record containing all three warning facts. Older hosts drop generic leveled records. The summary, reason and outcome together must fit the existing 512-byte single-line reason limit including separators. Logging errors leave the original operation result intact.
 
 Embedders upgrading the SDK must update exhaustive matches on `Diagnostic` to handle the new `Diagnostic::Log(record)` variant. Its `LogRecord` carries a `Level` and message. A structured sink can forward that record to its logging backend or choose how to filter it. `Logger::new` continues to accept its existing failure-only sink and drops generic leveled records.
 
@@ -375,13 +375,13 @@ Enable `worker` and publish an `Observation` handler with `interfaces::capture_o
 | `connect_udp` | Send and receive datagrams on a socket connected to an approved IP address and port. |
 | `serve_rtsp` | Listen for RTSP/1.0 control connections on an approved address and port. The host checks the peer IP before handing a connection to the plugin. |
 
-Pass a `Purpose` describing why the plugin needs the operation. Use log-safe text and keep credentials and user data out of it. Vibeshine records the plugin identity, operation, endpoint, purpose, verified evidence, registered reason and decision. A denied operation returns the reason code and audit ID. An I/O failure during setup returns the separate I/O audit ID.
+Pass a `Purpose` describing why the plugin needs the operation. Use log-safe text and keep credentials and user data out of it. The host records the plugin identity, operation, endpoint, purpose, verified evidence, registered reason and decision. A denied operation returns the reason code and audit ID. An I/O failure during setup returns the separate I/O audit ID.
 
 ```rust
 use std::error::Error;
 use std::io::Write;
 use std::net::SocketAddr;
-use vibeshine_sdk::network::{Network, Purpose};
+use streaming_host_sdk::network::{Network, Purpose};
 
 fn query_status(network: &dyn Network, peer: SocketAddr) -> Result<(), Box<dyn Error>> {
     let purpose = Purpose::new("Query status from the preview service")?;
@@ -398,8 +398,8 @@ Call `serve_rtsp` to acquire a listener and poll with `try_accept`. Each admitte
 ```rust
 use std::error::Error;
 use std::net::SocketAddr;
-use vibeshine_sdk::network::{Network, Purpose};
-use vibeshine_sdk::rtsp::{RtspRequest, RtspResponse, RtspServer};
+use streaming_host_sdk::network::{Network, Purpose};
+use streaming_host_sdk::rtsp::{RtspRequest, RtspResponse, RtspServer};
 
 fn open_preview(network: &dyn Network, bind: SocketAddr) -> Result<Box<dyn RtspServer>, Box<dyn Error>> {
     let purpose = Purpose::new("Serve preview controls to approved clients")?;
@@ -425,8 +425,8 @@ On Linux and Windows, a signed v2 or v3 User or Admin worker can request `networ
 
 ```rust
 # #[cfg(feature = "interfaces")]
-# fn network_request() -> Result<(), vibeshine_sdk::interfaces::InterfaceError> {
-use vibeshine_sdk::privileges::{NetworkTransport, Request};
+# fn network_request() -> Result<(), streaming_host_sdk::interfaces::InterfaceError> {
+use streaming_host_sdk::privileges::{NetworkTransport, Request};
 
 let request = Request {
     required: vec![NetworkTransport::Udp.operation("video")?],
@@ -445,7 +445,7 @@ Enable `worker` to use [StreamingSender](src/network/streaming.rs). The name ide
 ```rust,no_run
 # #[cfg(all(any(target_os = "linux", windows), feature = "worker"))]
 fn send_video(peer: std::net::SocketAddr, packets: &[Vec<u8>]) -> Result<(), Box<dyn std::error::Error>> {
-    use vibeshine_sdk::network::{Purpose, streaming::{StreamingSender, Transport}};
+    use streaming_host_sdk::network::{Purpose, streaming::{StreamingSender, Transport}};
     let video = StreamingSender::connect(Transport::Udp, peer, &Purpose::new("Send video")?)?;
     for packet in packets {
         video.send(packet)?;
@@ -462,7 +462,7 @@ Keep the sender open across packets within the authorized lifetime. In Amaterasu
 
 Check `EffectiveGrants::from_env()` for optional features. With no approved peer the channel can be unavailable. Preserve `OpenError::Denied` with its reason and audit ID separately from `OpenError::NetworkIo`. A successful send confirms that the host socket accepted the bytes. Revocation prevents subsequent use and cannot retract bytes already sent.
 
-Run `cargo test --offline --locked` in this repository to check the base SDK. The `json` feature adds settings serialization, `interfaces` adds typed calls and includes `json`, and `worker` adds process-side APIs and includes `interfaces`. The `lifecycle-tests` feature adds development fixtures independently of those capabilities. CI tests each of these configurations with `-p vibeshine-sdk` and tests the complete workspace with `--all-features`.
+Run `cargo test --offline --locked` in this repository to check the base SDK. The `json` feature adds settings serialization, `interfaces` adds typed calls and includes `json`, and `worker` adds process-side APIs and includes `interfaces`. The `lifecycle-tests` feature adds development fixtures independently of those capabilities. CI tests each of these configurations with `-p streaming-host-sdk` and tests the complete workspace with `--all-features`.
 
 ## Publish functions other plugins can call
 
@@ -537,16 +537,16 @@ The SDK opens the private channel once, on first use. Linux workers receive an a
 
 ### Request an assigned display
 
-The [Admin consumer](examples/admin_display.rs) requests `interfaces::display::PREPARE` and returns the resulting lease with `RELEASE`. Declare both operations on `vibeshine.display` major 1 as required in the signed Admin manifest. The operator assigns one output and mode, grants both operations and approves the package locally. The worker stays isolated on Linux and Windows. It passes no selector and receives no access to pixels. Only the original service channel can release its lease. Closing that channel also initiates cleanup.
+The [Admin consumer](examples/admin_display.rs) requests `interfaces::display::PREPARE` and returns the resulting lease with `RELEASE`. Declare both operations on `streaming.display` major 1 as required in the signed Admin manifest. The operator assigns one output and mode, grants both operations and approves the package locally. The worker stays isolated on Linux and Windows. It passes no selector and receives no access to pixels. Only the original service channel can release its lease. Closing that channel also initiates cleanup.
 
 ### Share a typed method
 
-Define a `Method<Input, Output>` constant in a client crate. A method carries a name and schema. Authority comes from the host's operation grant. `available` checks visibility, `call` returns a typed result and `call_reported` keeps the provider's decision. With a grant for `vibeshine.catalog/1 list`, `interfaces::catalog::discover(services)` iterates over the descriptors visible to that caller.
+Define a `Method<Input, Output>` constant in a client crate. A method carries a name and schema. Authority comes from the host's operation grant. `available` checks visibility, `call` returns a typed result and `call_reported` keeps the provider's decision. With a grant for `streaming.catalog/1 list`, `interfaces::catalog::discover(services)` iterates over the descriptors visible to that caller.
 
 ```rust
 # #[cfg(feature = "worker")]
 # mod example {
-use vibeshine_sdk::interfaces::{InterfaceError, Method, worker::{Router, layer}};
+use streaming_host_sdk::interfaces::{InterfaceError, Method, worker::{Router, layer}};
 
 pub const DOUBLE: Method<u32, u32> = Method::new("example.math", 1, 0, "double");
 
@@ -577,7 +577,7 @@ A hook owner defines the wire types and a stable versioned name. The operator su
 ```rust
 # #[cfg(feature = "interfaces")]
 # mod example {
-use vibeshine_sdk::interfaces::{InterfaceError, Services, extensions::{Cursor, Hook, Topic}};
+use streaming_host_sdk::interfaces::{InterfaceError, Services, extensions::{Cursor, Hook, Topic}};
 
 const SCALE: Hook<u32, u32> = Hook::new("example.scale.v1");
 const LEVELS: Topic<u32> = Topic::new("example.level.v1");
@@ -617,15 +617,15 @@ For experiments with custom GPU code, Linux `frame_processor::serve` requires a 
 
 ## Provide a video encoder
 
-Linux playback workers run `encoder::worker::publish` with an `EncoderProvider`. Require `vibeshine.worker/1` operation `encoder` in a signed User v2 or v3 package. Playback approval is separate from diagnostic approval. The host can reuse a compatible worker from discovery through the matching probe and open for a single PLAY. Release probe resources before open. Keep each session independent and expect a new worker for a different configuration or later PLAY.
+Linux playback workers run `encoder::worker::publish` with an `EncoderProvider`. Require `streaming.worker/1` operation `encoder` in a signed User v2 or v3 package. Playback approval is separate from diagnostic approval. The host can reuse a compatible worker from discovery through the matching probe and open for a single PLAY. Release probe resources before open. Keep each session independent and expect a new worker for a different configuration or later PLAY.
 
 Implement `encoder::EncoderProvider` to register candidate IDs, supported codecs and input kinds. The host resolves provider and backend preferences. A candidate is usable for a request when its `probe` confirms that the requested configuration and device can produce valid coded output. Release the probe's resources before returning. The host opens the selected candidate with the same `EncoderConfig` on its video layer thread. Use the scoped `ProviderContext` to register releases during open and to log failures and feature degradation.
 
-An `encoder::EncoderSession` accepts owned frames. `Busy` returns the unaccepted frame to its caller. A provider can accept a frame before output is ready and subsequently return exactly one access unit from `poll` or `drain` with the source sequence and timestamp. Do not silently discard an accepted frame; report an error if the session cannot produce its output. `DrainResult::Complete` means every accepted frame's output has been returned. `output_due` reports whether the provider expects to return output without another accepted input; return `false` while a valid lookahead tail needs more frames. Its default is `false` for compatibility, so immediate-output providers should opt in. The Vibeshine host currently allows at most 256 outstanding accepted frames and interrupts an encoder instance after two seconds without output once output is due, the host queue is full, or drain is active. Timeouts leave the route unverified. An error obtaining an optional readiness hint disables the hint for that instance while normal polling continues. Retain every accepted input or equivalent importer lease through its final encoder read. In particular, synchronize native acquire fences or keyed mutexes before reading. Release imports promptly after that read so capture can present again. `drain` closes submission intake and exposes any outstanding output. Retirement calls `cleanup` on the owning thread.
+An `encoder::EncoderSession` accepts owned frames. `Busy` returns the unaccepted frame to its caller. A provider can accept a frame before output is ready and subsequently return exactly one access unit from `poll` or `drain` with the source sequence and timestamp. Do not silently discard an accepted frame; report an error if the session cannot produce its output. `DrainResult::Complete` means every accepted frame's output has been returned. `output_due` reports whether the provider expects to return output without another accepted input; return `false` while a valid lookahead tail needs more frames. Its default is `false` for compatibility, so immediate-output providers should opt in. The host currently allows at most 256 outstanding accepted frames and interrupts an encoder instance after two seconds without output once output is due, the host queue is full, or drain is active. Timeouts leave the route unverified. An error obtaining an optional readiness hint disables the hint for that instance while normal polling continues. Retain every accepted input or equivalent importer lease through its final encoder read. In particular, synchronize native acquire fences or keyed mutexes before reading. Release imports promptly after that read so capture can present again. `drain` closes submission intake and exposes any outstanding output. Retirement calls `cleanup` on the owning thread.
 
 Implement `EncoderSession::control_reported` when applying a control can degrade a feature or use a fallback. `Applied` can carry the reason and effect of a change, while `Unsupported` and `Reopen` require an explanation. The default adapts existing `control` implementations. Isolated encoder protocol 1.4 lets the host request the full outcome and also accepts the original control request format.
 
-The host can request live RTX HDR processing changes with `EncoderControl::SetRtxHdr`. The trusted session supplies effective settings for the captured application. Apply the update without changing the negotiated output format, request `Reopen` if it requires a new encoder instance, or report `Unsupported` with a scoped warning. An isolated encoder uses version 2 of the worker transport with SDK 0.3. Its `vibeshine.encoder` interface descriptor remains on major version 1. Minor version 1 adds live RTX HDR control, minor version 2 adds calibrated gamma LUT transport, and minor version 3 adds the output-due hint to the existing poll exchange. The host uses capacity and drain bounds for workers advertising a lower minor version without the hint.
+The host can request live RTX HDR processing changes with `EncoderControl::SetRtxHdr`. The trusted session supplies effective settings for the captured application. Apply the update without changing the negotiated output format, request `Reopen` if it requires a new encoder instance, or report `Unsupported` with a scoped warning. An isolated encoder uses version 2 of the worker transport with SDK 0.3. Its `streaming.encoder` interface descriptor remains on major version 1. Minor version 1 adds live RTX HDR control, minor version 2 adds calibrated gamma LUT transport, and minor version 3 adds the output-due hint to the existing poll exchange. The host uses capacity and drain bounds for workers advertising a lower minor version without the hint.
 
 An encoder can fail its own operation when a default would violate the negotiated codec, color or another requirement. Include that requirement in `EncoderError` and log the local outcome before returning. Preserve any existing audit ID. The host evaluates viable routes, retries the configuration where appropriate and owns any stream decision. [Encoder provider contract](src/encoder.rs)
 
@@ -634,7 +634,7 @@ An encoder can fail its own operation when a default would violate the negotiate
 Providers, stream hooks, observers and one-shot workers receive a pending `outcome::Decision`. Mark it fulfilled at the point where the requested work completes, including ordinary idle or backpressure results. When a feature is skipped, degraded or handed back, construct the explanation at the decision and retain the ordinary typed result. The SDK submits the warning and carries its contents with the result even if diagnostic delivery fails.
 
 ```rust
-use vibeshine_sdk::{logging::{FailureAction, Logger, Warning}, outcome::Decision};
+use streaming_host_sdk::{logging::{FailureAction, Logger, Warning}, outcome::Decision};
 
 fn select_display(requested_available: bool, logger: &Logger, decision: &mut Decision) -> bool {
     if requested_available {
@@ -676,7 +676,7 @@ A layer factory receives a `lifecycle::ProviderContext`. Signed interface provid
 
 ```rust
 use std::num::NonZeroUsize;
-use vibeshine_sdk::lifecycle::{Cancellation, Helper, ProviderContext};
+use streaming_host_sdk::lifecycle::{Cancellation, Helper, ProviderContext};
 
 fn start_helper<T: Send + 'static>(
     ctx: &ProviderContext,
@@ -695,7 +695,7 @@ With `json`, `Schema::from_fields` creates a validated form with one console edi
 ```rust
 # #[cfg(feature = "json")]
 # {
-use vibeshine_sdk::settings::{Field, FieldKind, Schema};
+use streaming_host_sdk::settings::{Field, FieldKind, Schema};
 
 let schema = Schema::from_fields("Controller profile", [
     Field::integer("rumble_percent", "Rumble (%)", 70, 0..=100)
@@ -744,7 +744,7 @@ application process lifetime, including across a transport pause.
 
 ## Report plugin stages
 
-Call `vibeshine_sdk::trace::stage("device.wait")` to record an internal
+Call `streaming_host_sdk::trace::stage("device.wait")` to record an internal
 milestone in a provider call. Use a static label with at most 64 ASCII letters,
 digits, dots, underscores, or dashes. Keep values such as paths, endpoint
 addresses, input events and credentials out of stage labels. Stage reports are

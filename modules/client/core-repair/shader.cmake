@@ -1,12 +1,12 @@
 # The native provider and trusted presenter use the same built-in shader.
 # No source, bytecode or graphics resource is supplied by a worker.
-if(M7_WINDOWS)
+if(STREAMING_WINDOWS)
     file(READ "${CMAKE_CURRENT_LIST_DIR}/video.hlsl" source)
 else()
     file(READ "${CMAKE_CURRENT_LIST_DIR}/video.glsl" source)
 endif()
 file(READ "${CMAKE_CURRENT_LIST_DIR}/ffx_frameinterpolation.h" amd)
-if(NOT M7_WINDOWS)
+if(NOT STREAMING_WINDOWS)
     foreach(image previous following)
         string(REPLACE "${image}.SampleLevel(linearClamp," "textureLod(${image}," amd "${amd}")
     endforeach()
@@ -15,4 +15,4 @@ string(REPLACE "#include \"ffx_frameinterpolation.h\"" "${amd}" source "${source
 string(REPLACE "\\" "\\\\" source "${source}")
 string(REPLACE "\"" "\\\"" source "${source}")
 string(REPLACE "\n" "\\n\"\n\"" source "${source}")
-file(WRITE "${M7_OUTPUT}" "static const char shader[] = \"${source}\";\n")
+file(WRITE "${STREAMING_OUTPUT}" "static const char shader[] = \"${source}\";\n")

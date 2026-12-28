@@ -9,14 +9,14 @@ mod tests;
 
 pub use catalog::*;
 pub use launch::{Pacing, parse_mode};
-pub use vibeshine_sdk::client::*;
-use vibeshine_sdk::{
+pub use streaming_host_sdk::client::*;
+use streaming_host_sdk::{
     logging::{FailureAction, Logger, Warning},
     outcome::Decision,
     settings::{Choice, Field, FieldKind, Schema, Values},
 };
 
-pub const MODULE_ID: &str = "vibeshine.apollo-compat";
+pub const MODULE_ID: &str = "streaming.apollo-compat";
 pub const CLIPBOARD_PATH: &str = "/actions/clipboard";
 pub const COMMAND: u16 = 0x3000;
 pub const CLIPBOARD: u16 = 0x3001;

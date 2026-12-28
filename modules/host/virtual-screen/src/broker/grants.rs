@@ -5,7 +5,7 @@ use std::io;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::Path;
 
-pub(super) const CAPTURE: &str = "/run/vibeshine-virtual-screen/capture.sock";
+pub(super) const CAPTURE: &str = "/run/streaming-host-virtual-screen/capture.sock";
 const CONTROL: &str = "/run/vibeshine/vkms-control.sock";
 
 fn verify_socket_directory(path: &Path, uid: u32) -> io::Result<()> {

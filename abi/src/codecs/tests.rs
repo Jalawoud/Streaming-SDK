@@ -84,12 +84,12 @@ fn update_grant_retains_only_the_host_descriptor_and_validator() {
     assert!(ep.share("host.other").is_err());
     assert!(ep.call("update_module", b"{}").is_err());
     let mut descriptor: Value = parse(&ep.call("update_module", &[]).unwrap()).unwrap();
-    let Some(module) = vibeshine_encode::update_module() else {
+    let Some(module) = streaming_host_encode::update_module() else {
         assert!(descriptor.is_null());
-        assert!(ep.share("host.encode").is_err());
+        assert!(ep.share("host.video.encoder").is_err());
         return;
     };
-    assert_eq!(descriptor["id"], "host.encode");
+    assert_eq!(descriptor["id"], "host.video.encoder");
     assert_eq!(descriptor["target"], streaming_updates::TARGET);
     assert_eq!(descriptor["contract"], module.contract);
     assert_eq!(descriptor["limit"], module.limit);
@@ -101,12 +101,16 @@ fn update_grant_retains_only_the_host_descriptor_and_validator() {
             .unwrap(),
         "library"
     );
-    let grant = ep.share("host.encode").unwrap();
+    let grant = ep.share("host.video.encoder").unwrap();
     drop(ep);
     let mut updates = with_shared(&[grant], || crate::open("updates", b"{}", None)).unwrap();
     let inventory: Value = parse(&updates.call("inventory", &[]).unwrap()).unwrap();
     assert_eq!(inventory, json!([descriptor]));
-    assert!(updates.call("selected_bytes", br#""host.encode""#).is_err());
+    assert!(
+        updates
+            .call("selected_bytes", br#""host.video.encoder""#)
+            .is_err()
+    );
     assert!(
         updates
             .call("run", br#"{"app":"client","action":"status"}"#)
@@ -337,7 +341,7 @@ fn pyrowave_requires_trusted_selection_and_preserves_probe_errors_if_diagnostics
 #[test]
 fn windows_normalizes_explicit_luids_and_exposes_native_amf_without_device_access() {
     let mut amf = encoder(json!({"provider":"amf"}), None).unwrap();
-    assert_eq!(candidates(&mut *amf)[0].id, vibeshine_encode::amf::ID);
+    assert_eq!(candidates(&mut *amf)[0].id, streaming_host_encode::amf::ID);
     let resolve = |name: &'static str| {
         let peer = Peer::new(move |event, _| {
             assert_eq!(event, "codecs.windows_adapter.settings");

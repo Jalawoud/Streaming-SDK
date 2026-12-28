@@ -6,7 +6,7 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-use stream_compat::controller::HapticsPcm;
+use streaming_compat::controller::HapticsPcm;
 
 /// Send DualSense waveform feedback to an application-owned output in place
 /// of the native PCM renderer. Other controller effects retain their routing.

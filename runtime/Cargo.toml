@@ -1,26 +1,26 @@
 [package]
-name = "streaming-client"
+name = "streaming-client-runtime"
 version = "1.0.0"
 edition = "2024"
 publish = false
 
 [features]
 default = ["multiseat"]
-multiseat = ["dep:moonlight-multiseat"]
+multiseat = ["dep:streaming-client-multiseat"]
 
 [dependencies]
 qrcode = { version = "0.14.1", default-features = false }
-vibeshine-sdk-security = { path = "../host/security" }
-moonlight-launch-sdk = { path = "launch-sdk" }
-moonlight-multiseat = { path = "multiseat", optional = true }
-streaming-hud = { path = "../modules/hud" }
-streaming-plugins = { path = "../plugins", features = ["player-modules"] }
+streaming-security = { path = "../host/security" }
+streaming-client-launch-sdk = { path = "launch-sdk" }
+streaming-client-multiseat = { path = "multiseat", optional = true }
+streaming-client-hud = { path = "../modules/hud" }
+streaming-client-plugins = { path = "../plugins", features = ["client-modules"] }
 streaming-redirection = { path = "../modules/redirection", features = ["client"] }
 streaming-usbip = { path = "../modules/usbip" }
-streaming-decode = { path = "../modules/decode" }
+streaming-client-decode = { path = "../modules/decode" }
 streaming-input = { path = "../modules/input", features = ["updates"] }
-tsuki-sdk = { path = "../client" }
-stream-compat = { path = "streaming" }
+streaming-client-sdk = { path = "../client" }
+streaming-compat = { path = "streaming" }
 ctrlc = "3.5.4"
 hex = "0.4.3"
 httparse = "1.10.1"
@@ -37,7 +37,7 @@ tempfile = "3.27.0"
 zip = { version = "2.6.1", default-features = false }
 
 [dev-dependencies]
-streaming-plugins = { path = "../plugins", features = ["test-support"] }
+streaming-client-plugins = { path = "../plugins", features = ["test-support"] }
 
 [build-dependencies]
 cc = "1.13.0"
@@ -52,9 +52,9 @@ windows-sys = { version = "0.61.2", features = ["Win32_Security_Cryptography", "
 rustix = { version = "1.1.6", features = ["process", "event", "net"] }
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
-vibeshine-sdk-sandbox = { path = "../host/sandbox" }
+streaming-sandbox = { path = "../host/sandbox" }
 
-[profile.release.package.tsuki-core-worker]
+[profile.release.package.streaming-client-core-worker]
 strip = "symbols"
 
 [workspace]

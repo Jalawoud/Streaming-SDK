@@ -14,7 +14,7 @@ use std::{
 pub use crate::input::haptics::HapticsOutput;
 pub use crate::{desktop::Intent as DesktopOptions, input::ControllerOptions};
 pub use control::{Activity, App, Result, Server, SessionAction};
-pub use stream_compat::controller::HapticsPcm;
+pub use streaming_compat::controller::HapticsPcm;
 pub use video::{DecoderPolicy, Mode, Presentation, Ullm, WindowMode};
 
 /// Application identity. Builders borrow the caller's strings until setup
@@ -43,7 +43,7 @@ impl<S> Application<S> {
     }
 }
 
-pub use streaming_plugins::{Manager as PluginManager, Paths as ApplicationPaths};
+pub use streaming_client_plugins::{Manager as PluginManager, Paths as ApplicationPaths};
 
 static APP: OnceLock<(Application<String>, PluginManager)> = OnceLock::new();
 
@@ -52,7 +52,7 @@ fn registered() -> &'static (Application<String>, PluginManager) {
     if APP.get().is_none() {
         static TEST: std::sync::LazyLock<(Application<String>, PluginManager)> =
             std::sync::LazyLock::new(|| {
-                let app = Application::new("Test client", "tsuki");
+                let app = Application::new("Test client", "example-client");
                 (
                     app.map(|s| String::from(*s)),
                     app.plugin_manager(ApplicationPaths::default()).unwrap(),
@@ -124,7 +124,7 @@ impl<'a> Application<&'a str> {
         semver::Version::parse(self.version)?;
         if self.name.is_empty()
             || self.name.chars().any(char::is_control)
-            || !streaming_plugins::storage::valid_id(self.id)
+            || !streaming_client_plugins::storage::valid_id(self.id)
         {
             return Err("invalid application name or storage ID".into());
         }
@@ -167,7 +167,7 @@ impl<'a> Application<&'a str> {
     /// Initialize once on the main thread, using app-provided directories.
     ///
     /// ```no_run
-    /// use streaming_client::{Application, ApplicationPaths, Client, Result};
+    /// use streaming_client_runtime::{Application, ApplicationPaths, Client, Result};
     /// use std::path::PathBuf;
     /// fn start(data: PathBuf, plugins: PathBuf) -> Result<Client> {
     ///     Application::new("Viewer", "org.example.viewer").initialize_with_paths(ApplicationPaths {
@@ -231,7 +231,7 @@ pub struct Client(std::marker::PhantomData<std::rc::Rc<()>>);
 /// A signed `controller/face-map/1` package for one stream on a supported platform.
 ///
 /// ```
-/// use streaming_client::{SignedFaceMap, Stream};
+/// use streaming_client_runtime::{SignedFaceMap, Stream};
 /// let request = Stream {
 ///     face_map: Some(SignedFaceMap {
 ///         directory: "plugins/swap".into(),
@@ -240,7 +240,7 @@ pub struct Client(std::marker::PhantomData<std::rc::Rc<()>>);
 ///     ..Stream::default()
 /// };
 /// ```
-pub use streaming_plugins::SignedFaceMap;
+pub use streaming_client_plugins::SignedFaceMap;
 
 impl Client {
     /// The same plugin manager used by playback and the backend CLI.

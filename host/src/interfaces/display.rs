@@ -5,7 +5,7 @@
 use super::Method;
 use serde::{Deserialize, Serialize};
 
-pub const ID: &str = "vibeshine.display";
+pub const ID: &str = "streaming.display";
 
 /// Opaque reference valid only on the service channel that acquired it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,13 +1,13 @@
-# Vibeshine for macOS
+# StreamingPortable for macOS
 
 Use the same package to host a plugin or publish one. Both XCFrameworks support
 Apple silicon and Intel on macOS 12 or later.
 
 | Product | Use | Import |
 | --- | --- | --- |
-| CVibeshine | C runtime and Objective-C wrappers | `#import <CVibeshine/CVibeshine.h>` |
-| CVibeshine with the bundled headers | C++17 wrappers | `#include <vibeshine.hpp>` |
-| Vibeshine | Swift wrappers and their CVibeshine dependency | `import Vibeshine` |
+| CStreamingPortable | C runtime and Objective-C wrappers | `#import <CStreamingPortable/CStreamingPortable.h>` |
+| CStreamingPortable with the bundled headers | C++17 wrappers | `#include <streaming_portable.hpp>` |
+| StreamingPortable | Swift wrappers and their CStreamingPortable dependency | `import StreamingPortable` |
 
 ## Use the built package
 
@@ -41,16 +41,16 @@ shared C framework. A C++ plugin exports its own C entry point using the
 bundled headers. Both examples use C++17 with exceptions enabled.
 
 ```sh
-frameworks="$PWD/CVibeshine.xcframework/macos-arm64_x86_64"
+frameworks="$PWD/CStreamingPortable.xcframework/macos-arm64_x86_64"
 xcrun clang++ -std=c++17 -Iinclude -dynamiclib Examples/Controller.cpp -o Controller.dylib
-xcrun clang++ -std=c++17 -Iinclude -F"$frameworks" -framework CVibeshine \
+xcrun clang++ -std=c++17 -Iinclude -F"$frameworks" -framework CStreamingPortable \
   -Xlinker -rpath -Xlinker "$frameworks" Examples/Host.cpp -o Host
 ./Host "$PWD/Controller.dylib"
 ```
 
 The example prints `Deadzone 4096`. The same executable can load the C,
 Objective-C and Swift controller plugins built for the same architecture.
-For a Swift plugin, add the matching `Vibeshine.xcframework` slice to the
+For a Swift plugin, add the matching `StreamingPortable.xcframework` slice to the
 host's framework runpaths.
 
 ## Host a plugin in Objective-C
@@ -58,7 +58,7 @@ host's framework runpaths.
 This example registers a controller preference in the app itself.
 
 ```objc
-#import <CVibeshine/CVibeshine.h>
+#import <CStreamingPortable/CStreamingPortable.h>
 
 VSPlugin *plugin = [[VSPlugin alloc]
     initWithPrepare:^VSResult *(VSStream *stream, VSServices *services) {
@@ -88,7 +88,7 @@ file URL. For a linked C factory use `initWithFactory:services:logger:error:`.
 If the host rejects a plugin instance, the logger receives any cleanup warning
 and its audit ID before the startup diagnostic. The caller receives the
 original startup error.
-The Objective-C dynamic plugin in `Controller.m` exports `vibeshine_plugin_v1`
+The Objective-C dynamic plugin in `Controller.m` exports `streaming_plugin_v1`
 through `VSExportPlugin`. The factory creates fresh state on every registration.
 A session-only plugin accepts the original v1 table prefix. A media observer
 requires the extended table.
@@ -138,8 +138,8 @@ With full Xcode, Swift and a Rust toolchain containing the
 from `portable/apple`. Use a fresh output directory.
 
 ```sh
-./package.sh /tmp/Vibeshine-macOS
-./test.sh /tmp/Vibeshine-macOS
+./package.sh /tmp/StreamingPortable-macOS
+./test.sh /tmp/StreamingPortable-macOS
 ```
 
 Running `./test.sh` alone builds a temporary package. The suite checks both

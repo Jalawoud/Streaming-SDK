@@ -16,7 +16,7 @@
 #define EXPORT
 #endif
 
-extern "C" EXPORT int m7_pyro_hdr_active_v1() {
+extern "C" EXPORT int streaming_pyro_hdr_active_v1() {
 #ifdef _WIN32
   // The viewer is centered on SDL's default (primary) display. Do not infer
   // HDR from 10-bit codec support or count a secondary display as the target.
@@ -65,7 +65,7 @@ uint16_t sample(uint32_t &state, unsigned x, unsigned y, bool ten) {
 }
 } // namespace
 
-extern "C" EXPORT int m7_pyro_measure_v1(int fmt, int w, int h, int fps,
+extern "C" EXPORT int streaming_pyro_measure_v1(int fmt, int w, int h, int fps,
                                           int image_kbps, int (*stopped)(void *),
                                           void *context, double *p99_seconds) {
   try {
@@ -76,7 +76,7 @@ extern "C" EXPORT int m7_pyro_measure_v1(int fmt, int w, int h, int fps,
     const size_t budget = size_t(image_kbps) * 125 / fps;
     if (budget > 1024 * 1024 - 1024) return -1;
     const bool ten = !!(fmt & 0xc0000), full = !!(fmt & 0xa0000);
-#if defined(M7_PYRO_CPU_UNORM16) && PYROWAVE_API_VERSION_MAJOR == 0
+#if defined(STREAMING_PYRO_CPU_UNORM16) && PYROWAVE_API_VERSION_MAJOR == 0
     // The legacy CPU encoder accepts only 8-bit sources. The codec itself
     // has no depth flag. Benchmark the requested 16-bit output ABI below.
     const bool input_ten = false;
@@ -102,7 +102,7 @@ extern "C" EXPORT int m7_pyro_measure_v1(int fmt, int w, int h, int fps,
       pyrowave_cpu_buffer input{};
       input.width = w;
       input.height = h;
-#if !defined(M7_PYRO_CPU_UNORM16) || PYROWAVE_API_VERSION_MAJOR != 0
+#if !defined(STREAMING_PYRO_CPU_UNORM16) || PYROWAVE_API_VERSION_MAJOR != 0
       input.format = input_ten ? (full ? PYROWAVE_CPU_BUFFER_FORMAT_YUV444P10 : PYROWAVE_CPU_BUFFER_FORMAT_YUV420P10)
                          : (full ? PYROWAVE_CPU_BUFFER_FORMAT_YUV444P : PYROWAVE_CPU_BUFFER_FORMAT_YUV420P);
 #else
@@ -127,7 +127,7 @@ extern "C" EXPORT int m7_pyro_measure_v1(int fmt, int w, int h, int fps,
         }
       }
       pyrowave_rate_control control{budget};
-#if defined(M7_PYRO_CPU_UNORM16) && PYROWAVE_API_VERSION_MAJOR == 0
+#if defined(STREAMING_PYRO_CPU_UNORM16) && PYROWAVE_API_VERSION_MAJOR == 0
       const auto encoded = pyrowave_encoder_encode_cpu_synchronous(p.encoder, &input, &control);
 #else
       const auto encoded = pyrowave_encoder_encode_cpu(p.encoder, &input, &control);
@@ -155,8 +155,8 @@ extern "C" EXPORT int m7_pyro_measure_v1(int fmt, int w, int h, int fps,
     // the per-frame target are inherent to rate control and packetization.
     if (stream.size() * 10 < budget * 8 || stream.size() * 10 > budget * 11 ||
         stopped(context)) return -1;
-    std::unique_ptr<Provider, decltype(&m7_pyro_close)> decoder(
-        m7_pyro_open_v2(fmt, w, h), &m7_pyro_close);
+    std::unique_ptr<Provider, decltype(&streaming_pyro_close)> decoder(
+        streaming_pyro_open_v2(fmt, w, h), &streaming_pyro_close);
     if (!decoder) return -1;
     using Clock = std::chrono::steady_clock;
     const size_t decoded_bytes = bytes / (input_ten ? 2 : 1) * (ten ? 2 : 1);
@@ -167,7 +167,7 @@ extern "C" EXPORT int m7_pyro_measure_v1(int fmt, int w, int h, int fps,
     for (int i = -12; i < samples; ++i) {
       if (stopped(context)) return -1;
       const auto start = Clock::now();
-      if (m7_pyro_decode(decoder.get(), stream.data(), stream.size(), planes.data(), planes.size()) != int(decoded_bytes))
+      if (streaming_pyro_decode(decoder.get(), stream.data(), stream.size(), planes.data(), planes.size()) != int(decoded_bytes))
         return -1;
       if (i >= 0) times.push_back(std::chrono::duration<double>(Clock::now() - start).count());
     }

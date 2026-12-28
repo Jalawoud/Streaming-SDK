@@ -45,7 +45,7 @@ def run(Scenario):
 
     # Limit dynamic loader substitution to this one child. No GPU driver or
     # host profile is used, even when the machine has a CUDA installation.
-    with patch.dict(os.environ, VIBESHINE_TRUEHDR_RUNTIME=str(root), CUDA_VISIBLE_DEVICES="",
+    with patch.dict(os.environ, STREAMING_TRUEHDR_RUNTIME=str(root), CUDA_VISIBLE_DEVICES="",
                     LD_LIBRARY_PATH=str(root) + os.pathsep + os.environ["LD_LIBRARY_PATH"]):
         s.run(subset=True, resources=True)
     assert output.read_bytes() == b"\xcb" + bytes(1023)

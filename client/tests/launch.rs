@@ -1,6 +1,6 @@
 #[path = "../../examples/render/client.rs"]
 mod review;
-use tsuki_sdk::{actions::Describe, launch::Feature};
+use streaming_client_sdk::{actions::Describe, launch::Feature};
 
 #[test]
 fn review_is_local_versioned_and_unambiguous() {

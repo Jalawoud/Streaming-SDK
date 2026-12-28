@@ -55,12 +55,12 @@ def check(scoped, mode, operation):
     proc = subprocess.run(
         [sys.executable, "-B", __file__, json.dumps(config)],
         input=requests, capture_output=True, timeout=10,
-        env=dict(os.environ, VIBESHINE_SCOPED_CALLS=str(int(scoped))),
+        env=dict(os.environ, STREAMING_SCOPED_CALLS=str(int(scoped))),
     )
     assert proc.returncode == 0, proc.stderr
     out = io.BytesIO(proc.stdout)
     hello, denied, success = read(out), read(out), read(out)
-    assert hello["protocol"] == "vibeshine.interfaces.v" + ("4" if scoped else "3")
+    assert hello["protocol"] == "streaming.interfaces.v" + ("4" if scoped else "3")
     assert hello["descriptor"]["id"] == config["interface"]
     assert operation in hello["descriptor"]["operations"]
     assert denied["result"] == {"Err": "ProviderFailed"}, denied

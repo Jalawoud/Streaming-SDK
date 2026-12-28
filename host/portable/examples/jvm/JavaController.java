@@ -1,6 +1,6 @@
 package example;
 
-import com.vibeshine.sdk.*;
+import org.streaming.portable.sdk.*;
 
 public final class JavaController implements Plugin {
     private byte lastPhase;

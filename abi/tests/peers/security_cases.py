@@ -58,7 +58,7 @@ def _access(Scenario):
     s.call("permits_service", {**route, "operation": "write"}, False)
     target = {"owner": "example.provider", "minimum": "user", "edits": "admin_only"}
     s.call("settings.access", target, "admin")
-    s.call("permits_edit", {**route, "target": target, "operation": "vibeshine.settings.set.volume"}, False)
+    s.call("permits_edit", {**route, "target": target, "operation": "streaming.settings.set.volume"}, False)
     payload = {"page": 42}
     s.error("dispatch", {**CHECK, "operation": WRITE, "payload": payload}, code=2,
             diagnostic=b"plugin interface: Denied")
@@ -75,7 +75,7 @@ def _access(Scenario):
 
 def _sessions(Scenario):
     points = ["stream.input", "session.prepare", "session.event"]
-    ops = [operation(p, "vibeshine.callback") for p in points]
+    ops = [operation(p, "streaming.callback") for p in points]
     s = Scenario("security", {"rules": [{"operation": op, "access": "ordinary"} for op in ops]})
     s.call("activate", {**SEAT, "request": {"required": ops}, "approved": ops}, True)
     s.call("callbacks.permits", "stream.audio", False)
@@ -254,7 +254,7 @@ def _sandbox(Scenario):
 
 def _worker_policy(Scenario):
     # A private channel selection cannot silently reuse an approval for a different deployment.
-    state = operation("state", "vibeshine.worker")
+    state = operation("state", "streaming.worker")
     policy = {"rules": [{"operation": state, "access": "ordinary"}], "sandbox": {"state": True}}
     review = {**SEAT, "request": {"required": [state]}, "approved": [state]}
     s = Scenario("sandbox", {"policy": policy})

@@ -19,8 +19,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use streaming_host_sdk::logging::Logger;
 use topology::{Target, Topology};
-use vibeshine_sdk::logging::Logger;
 
 pub(super) struct Native {
     driver: Driver,
@@ -263,7 +263,7 @@ pub(super) fn native_round_trip() {
     let native = open(&Selection::Create, None).expect("installed signed Sunshine driver");
     let driver_baseline = native.driver.inventory_counts().unwrap();
     let desktop_baseline = Topology::active().unwrap();
-    let hdr = std::env::var_os("VIBESHINE_TEST_WINDOWS_VDD_HDR").is_some();
+    let hdr = std::env::var_os("STREAMING_TEST_WINDOWS_VDD_HDR").is_some();
     let mode = Mode {
         width: 1280,
         height: 720,

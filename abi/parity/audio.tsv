@@ -1,3 +1,3 @@
-host	vibeshine_sdk::audio::AudioProvider::open	callback	audio.open	Provider delegates to the audio.open peer, validates its Decision and wraps each successful stream with the ordered AudioHooks stack.
-host	vibeshine_sdk::audio::AudioStream::cleanup	lifecycle	audio.cleanup	Taking the active stream retires it exactly once and preserves CleanupFailure reason and audit receipt. Endpoint close also retires a remaining stream.
-host	vibeshine_sdk::audio::AudioStream::next_packet	callback	audio.next_packet	HookedAudio forwards a bounded timeout to the peer and returns sequenced Opus data, idle or explained failure through Completion.
+host	streaming_host_sdk::audio::AudioProvider::open	callback	audio.open	Provider delegates to the audio.open peer, validates its Decision and wraps each successful stream with the ordered AudioHooks stack.
+host	streaming_host_sdk::audio::AudioStream::cleanup	lifecycle	audio.cleanup	Taking the active stream retires it exactly once and preserves CleanupFailure reason and audit receipt. Endpoint close also retires a remaining stream.
+host	streaming_host_sdk::audio::AudioStream::next_packet	callback	audio.next_packet	HookedAudio forwards a bounded timeout to the peer and returns sequenced Opus data, idle or explained failure through Completion.

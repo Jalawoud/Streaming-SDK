@@ -1,41 +1,41 @@
-modules/host/input-devices	vibeshine_input_devices::LinuxInput::open	lifecycle	devices.provider.open	Linux source opens SDK keyboard and pointer only after host approval
-modules/host/input-devices	vibeshine_input_devices::LinuxInput::with_gamepad	adapter	devices.provider.open	Apply Linux GamepadMode and preserve platform substitutions
-modules/host/input-devices	vibeshine_input_devices::LinuxInput::with_player_one	adapter	devices.provider.open	Pass the optional revocable controller route to LinuxInput
-modules/host/input-devices	vibeshine_input_devices::decode	direct	devices.decode	Forward kind and bytes and retain all four Packet outcomes
-modules/host/input-devices	vibeshine_input_devices::dualsense_report::DualSenseReport::apply	adapter	devices.report.apply	Check active slot before applying one event to the DualSense report
-modules/host/input-devices	vibeshine_input_devices::dualsense_report::DualSenseReport::feature	direct	devices.report.feature	Read a complete HID feature or return null
-modules/host/input-devices	vibeshine_input_devices::dualsense_report::DualSenseReport::input	direct	devices.report.input	Return the next timestamped HID input report
-modules/host/input-devices	vibeshine_input_devices::dualsense_report::DualSenseReport::new	lifecycle	devices.report.open	Construct an independent report using address and advertised capabilities
-modules/host/input-devices	vibeshine_input_devices::dualsense_report::DualSenseReport::output	direct	devices.report.output	Translate raw HID output into SDK effects
-modules/host/input-devices	vibeshine_input_devices::dualsense_usb::accepts_sensor_command	direct	devices.report.accepts_sensor_command	Validate the sensor command through the public DualSense re-export
-modules/host/input-devices	vibeshine_input_devices::player_one::PlayerOne::for_family	adapter	devices.provider.open	Create a Linux first player of the requested optional family
-modules/host/input-devices	vibeshine_input_devices::player_one::PlayerOneRoute::new	lifecycle	devices.provider.open	Create a new revocable route for a fresh or retained Linux player
-modules/host/input-devices	vibeshine_input_devices::player_one::PlayerOneRoute::park	lifecycle	devices.player.park	Retire the route and retain the neutral controller on the same endpoint
-modules/host/input-devices	vibeshine_input_devices::snapshot::Snapshot::hat	direct	devices.snapshot.hat	Map snapshot direction masks to signed hat axes
-modules/host/input-devices	vibeshine_input_devices::snapshot::Snapshot::updated	direct	devices.snapshot.updated	Normalize state, axis or button updates and preserve unrelated events as null
-modules/host/input-devices	vibeshine_input_devices::uinput::Device::absolute	adapter	devices.uinput.absolute	Emit an approved absolute axis on the declared device
-modules/host/input-devices	vibeshine_input_devices::uinput::Device::destroy	lifecycle	devices.uinput.destroy	Release held keys and explicitly destroy the Linux virtual device
-modules/host/input-devices	vibeshine_input_devices::uinput::Device::digitizer	adapter	devices.uinput.open	Digitizer layout supplies absolute axes and direct input flag
-modules/host/input-devices	vibeshine_input_devices::uinput::Device::gamepad	adapter	devices.uinput.open	Gamepad layout supplies identity, axes and force feedback flag
-modules/host/input-devices	vibeshine_input_devices::uinput::Device::key	adapter	devices.uinput.key	Emit an approved key and track its held state for release
-modules/host/input-devices	vibeshine_input_devices::uinput::Device::open	adapter	devices.uinput.open	Basic layout supplies declared keys and relative axes
-modules/host/input-devices	vibeshine_input_devices::uinput::Device::relative	adapter	devices.uinput.relative	Forward the approved delta and preserve the SDK zero-motion fast path
-modules/host/input-devices	vibeshine_input_devices::uinput::Device::release	adapter	devices.uinput.release	Release a held subset or all tracked keys with SDK synchronization
-modules/host/input-devices	vibeshine_input_devices::uinput::Device::sync	direct	devices.uinput.sync	Flush the approved device report
-modules/host/input-devices	vibeshine_input_devices::usbip::GamepadDevice::new	lifecycle	devices.pad.open	Create a default DualSense when no profile is supplied
-modules/host/input-devices	vibeshine_input_devices::usbip::GamepadDevice::profile	direct	devices.pad.profile	Read the selected virtual controller profile
-modules/host/input-devices	vibeshine_input_devices::usbip::GamepadDevice::with_profile	lifecycle	devices.pad.open	Create a selected profile with its own slot, bus and capabilities
-modules/host/input-devices	vibeshine_input_devices::usbip::PadHandle::apply	direct	devices.pad.apply	Route authorized SDK events with the original slot and active-mask checks
-modules/host/input-devices	vibeshine_input_devices::usbip::PadHandle::apply_sdl	adapter	devices.pad.apply_sdl	Pass a shared SDL sample to the SDK controller mapper
-modules/host/input-devices	vibeshine_input_devices::usbip::PadHandle::feedback	direct	devices.pad.feedback	Drain SDK effects generated by USB output transfers
-modules/host/input-devices	vibeshine_input_devices::usbip::PadHandle::reads	direct	devices.pad.reads	Read the interrupt poll counter of this pad
-modules/host/input-devices	vibeshine_input_devices::usbip::pcm_input::PcmInput::write_quad	direct	devices.pcm.write	Supply four-channel frames to the selected generation of the SDK PCM writer
-modules/host/input-devices	vibeshine_input_devices::usbip::pcm_input::SessionPcm::open	lifecycle	devices.pcm.open	Open an exclusive writer after the provider negotiates and registers a capable pad
-modules/host/input-devices	vibeshine_input_devices::usbip::provider::Attachment::close	callback	devices.provider.close	Remove each export and call devices.close on controller removal or provider cleanup
-modules/host/input-devices	vibeshine_input_devices::usbip::provider::Attachment::finished	callback	devices.provider.feedback	SDK queries devices.finished and retires stopped attachments
-modules/host/input-devices	vibeshine_input_devices::usbip::provider::UsbIpGamepads::new	callback	devices.provider.open	Wrap the desktop provider and deliver each virtual controller descriptor to devices.attach
-modules/host/input-devices	vibeshine_input_devices::usbip::provider::UsbIpGamepads::with_pcm	adapter	devices.provider.open	Composite audio enables negotiated USB playback on capable pads
-modules/host/input-devices	vibeshine_input_devices::usbip::provider::UsbIpGamepads::with_pcm_input	adapter	devices.provider.open	Application audio retains the SDK session handle for exclusive per-pad writers
-modules/host/input-devices	vibeshine_input_devices::usbip::provider::UsbIpGamepads::with_profile	adapter	devices.provider.open	Optional fixed profile overrides automatic selection on this session
-modules/host/input-devices	vibeshine_input_devices::usbip::reports::GamepadProfile::from_family	direct	devices.profile.from_family	Use the SDK family mapping including unidentified controller fallback
-modules/host/input-devices	vibeshine_input_devices::usbip::reports::GamepadProfile::from_sdl	direct	devices.profile.from_sdl	Use the SDK SDL model mapping with the shared keymap vocabulary
+modules/host/input-devices	streaming_host_input_devices::LinuxInput::open	lifecycle	devices.provider.open	Linux source opens SDK keyboard and pointer only after host approval
+modules/host/input-devices	streaming_host_input_devices::LinuxInput::with_gamepad	adapter	devices.provider.open	Apply Linux GamepadMode and preserve platform substitutions
+modules/host/input-devices	streaming_host_input_devices::LinuxInput::with_player_one	adapter	devices.provider.open	Pass the optional revocable controller route to LinuxInput
+modules/host/input-devices	streaming_host_input_devices::decode	direct	devices.decode	Forward kind and bytes and retain all four Packet outcomes
+modules/host/input-devices	streaming_host_input_devices::dualsense_report::DualSenseReport::apply	adapter	devices.report.apply	Check active slot before applying one event to the DualSense report
+modules/host/input-devices	streaming_host_input_devices::dualsense_report::DualSenseReport::feature	direct	devices.report.feature	Read a complete HID feature or return null
+modules/host/input-devices	streaming_host_input_devices::dualsense_report::DualSenseReport::input	direct	devices.report.input	Return the next timestamped HID input report
+modules/host/input-devices	streaming_host_input_devices::dualsense_report::DualSenseReport::new	lifecycle	devices.report.open	Construct an independent report using address and advertised capabilities
+modules/host/input-devices	streaming_host_input_devices::dualsense_report::DualSenseReport::output	direct	devices.report.output	Translate raw HID output into SDK effects
+modules/host/input-devices	streaming_host_input_devices::dualsense_usb::accepts_sensor_command	direct	devices.report.accepts_sensor_command	Validate the sensor command through the public DualSense re-export
+modules/host/input-devices	streaming_host_input_devices::player_one::PlayerOne::for_family	adapter	devices.provider.open	Create a Linux first player of the requested optional family
+modules/host/input-devices	streaming_host_input_devices::player_one::PlayerOneRoute::new	lifecycle	devices.provider.open	Create a new revocable route for a fresh or retained Linux player
+modules/host/input-devices	streaming_host_input_devices::player_one::PlayerOneRoute::park	lifecycle	devices.player.park	Retire the route and retain the neutral controller on the same endpoint
+modules/host/input-devices	streaming_host_input_devices::snapshot::Snapshot::hat	direct	devices.snapshot.hat	Map snapshot direction masks to signed hat axes
+modules/host/input-devices	streaming_host_input_devices::snapshot::Snapshot::updated	direct	devices.snapshot.updated	Normalize state, axis or button updates and preserve unrelated events as null
+modules/host/input-devices	streaming_host_input_devices::uinput::Device::absolute	adapter	devices.uinput.absolute	Emit an approved absolute axis on the declared device
+modules/host/input-devices	streaming_host_input_devices::uinput::Device::destroy	lifecycle	devices.uinput.destroy	Release held keys and explicitly destroy the Linux virtual device
+modules/host/input-devices	streaming_host_input_devices::uinput::Device::digitizer	adapter	devices.uinput.open	Digitizer layout supplies absolute axes and direct input flag
+modules/host/input-devices	streaming_host_input_devices::uinput::Device::gamepad	adapter	devices.uinput.open	Gamepad layout supplies identity, axes and force feedback flag
+modules/host/input-devices	streaming_host_input_devices::uinput::Device::key	adapter	devices.uinput.key	Emit an approved key and track its held state for release
+modules/host/input-devices	streaming_host_input_devices::uinput::Device::open	adapter	devices.uinput.open	Basic layout supplies declared keys and relative axes
+modules/host/input-devices	streaming_host_input_devices::uinput::Device::relative	adapter	devices.uinput.relative	Forward the approved delta and preserve the SDK zero-motion fast path
+modules/host/input-devices	streaming_host_input_devices::uinput::Device::release	adapter	devices.uinput.release	Release a held subset or all tracked keys with SDK synchronization
+modules/host/input-devices	streaming_host_input_devices::uinput::Device::sync	direct	devices.uinput.sync	Flush the approved device report
+modules/host/input-devices	streaming_host_input_devices::usbip::GamepadDevice::new	lifecycle	devices.pad.open	Create a default DualSense when no profile is supplied
+modules/host/input-devices	streaming_host_input_devices::usbip::GamepadDevice::profile	direct	devices.pad.profile	Read the selected virtual controller profile
+modules/host/input-devices	streaming_host_input_devices::usbip::GamepadDevice::with_profile	lifecycle	devices.pad.open	Create a selected profile with its own slot, bus and capabilities
+modules/host/input-devices	streaming_host_input_devices::usbip::PadHandle::apply	direct	devices.pad.apply	Route authorized SDK events with the original slot and active-mask checks
+modules/host/input-devices	streaming_host_input_devices::usbip::PadHandle::apply_sdl	adapter	devices.pad.apply_sdl	Pass a shared SDL sample to the SDK controller mapper
+modules/host/input-devices	streaming_host_input_devices::usbip::PadHandle::feedback	direct	devices.pad.feedback	Drain SDK effects generated by USB output transfers
+modules/host/input-devices	streaming_host_input_devices::usbip::PadHandle::reads	direct	devices.pad.reads	Read the interrupt poll counter of this pad
+modules/host/input-devices	streaming_host_input_devices::usbip::pcm_input::PcmInput::write_quad	direct	devices.pcm.write	Supply four-channel frames to the selected generation of the SDK PCM writer
+modules/host/input-devices	streaming_host_input_devices::usbip::pcm_input::SessionPcm::open	lifecycle	devices.pcm.open	Open an exclusive writer after the provider negotiates and registers a capable pad
+modules/host/input-devices	streaming_host_input_devices::usbip::provider::Attachment::close	callback	devices.provider.close	Remove each export and call devices.close on controller removal or provider cleanup
+modules/host/input-devices	streaming_host_input_devices::usbip::provider::Attachment::finished	callback	devices.provider.feedback	SDK queries devices.finished and retires stopped attachments
+modules/host/input-devices	streaming_host_input_devices::usbip::provider::UsbIpGamepads::new	callback	devices.provider.open	Wrap the desktop provider and deliver each virtual controller descriptor to devices.attach
+modules/host/input-devices	streaming_host_input_devices::usbip::provider::UsbIpGamepads::with_pcm	adapter	devices.provider.open	Composite audio enables negotiated USB playback on capable pads
+modules/host/input-devices	streaming_host_input_devices::usbip::provider::UsbIpGamepads::with_pcm_input	adapter	devices.provider.open	Application audio retains the SDK session handle for exclusive per-pad writers
+modules/host/input-devices	streaming_host_input_devices::usbip::provider::UsbIpGamepads::with_profile	adapter	devices.provider.open	Optional fixed profile overrides automatic selection on this session
+modules/host/input-devices	streaming_host_input_devices::usbip::reports::GamepadProfile::from_family	direct	devices.profile.from_family	Use the SDK family mapping including unidentified controller fallback
+modules/host/input-devices	streaming_host_input_devices::usbip::reports::GamepadProfile::from_sdl	direct	devices.profile.from_sdl	Use the SDK SDL model mapping with the shared keymap vocabulary

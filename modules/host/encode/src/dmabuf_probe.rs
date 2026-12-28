@@ -8,10 +8,10 @@ use rustix::ioctl::{Updater, ioctl, opcode};
 use std::os::fd::AsRawFd;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::Path;
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     BitDepth, ColorInfo, ColorSpace, EncoderError, EncoderErrorKind, EncoderResult,
 };
-use vibeshine_sdk::stream::dmabuf::{DmaBufFrame, DmaBufPlane, FrameColor};
+use streaming_host_sdk::stream::dmabuf::{DmaBufFrame, DmaBufPlane, FrameColor};
 
 pub(crate) mod gbm;
 

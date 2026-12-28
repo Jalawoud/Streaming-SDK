@@ -25,7 +25,7 @@ fn main() {
         .flag_if_supported("-Wno-missing-field-initializers")
         .cpp(true)
         .std("c++17")
-        .define("M7_EMBEDDED", None)
+        .define("STREAMING_EMBEDDED", None)
         .file("../../../modules/client/core-vrr/worker.cpp")
         .file("../../../modules/client/core-vrr/plugin.cpp")
         .file("../../../modules/client/pacing.cpp")
@@ -49,7 +49,7 @@ fn main() {
     }
     timing.compile("core_vrr");
     cc::Build::new()
-        .define("M7_EMBEDDED", None)
+        .define("STREAMING_EMBEDDED", None)
         .file("../../../modules/client/core-repair/worker.c")
         .compile("core_repair");
     if std::env::var("CARGO_CFG_TARGET_OS").unwrap() == "linux" || windows_gnu {
@@ -64,7 +64,7 @@ fn main() {
             .and_then(|path| path.parent())
             .expect("Cargo profile output directory");
         let mut link = timing.get_compiler().to_command();
-        link.args(["-shared", "-Wl,-u,m7_get_pacing_v1", "-o"])
+        link.args(["-shared", "-Wl,-u,streaming_get_pacing_v1", "-o"])
             .arg(release.join(if windows_gnu {
                 "core.vrr.dll"
             } else {

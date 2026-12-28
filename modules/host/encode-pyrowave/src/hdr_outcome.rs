@@ -1,5 +1,5 @@
 //! The selected converter settles an eligible RTX HDR request.
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     logging::{FailureAction, Logger, Warning},
     outcome::{Decision, Disposition, report_violation},
 };
@@ -7,10 +7,10 @@ use vibeshine_sdk::{
 /// Establish eligibility from the incoming frame before selecting or calling
 /// a converter. An early successful return must still answer this request.
 pub(crate) fn requested(
-    config: &vibeshine_sdk::encoder::EncoderConfig,
-    frame: &vibeshine_sdk::encoder::EncoderFrame,
+    config: &streaming_host_sdk::encoder::EncoderConfig,
+    frame: &streaming_host_sdk::encoder::EncoderFrame,
 ) -> bool {
-    use vibeshine_sdk::encoder::{BitDepth, ColorSpace, EncoderFrame, RtxHdrSettings};
+    use streaming_host_sdk::encoder::{BitDepth, ColorSpace, EncoderFrame, RtxHdrSettings};
     if config.bit_depth != BitDepth::Ten
         || config.color.space != ColorSpace::Bt2020Pq
         || !RtxHdrSettings::from_tuning(&config.tuning).is_ok_and(|s| s.enabled)
@@ -20,11 +20,14 @@ pub(crate) fn requested(
     match frame {
         #[cfg(target_os = "linux")]
         EncoderFrame::DmaBuf(frame) => {
-            matches!(frame.color, vibeshine_sdk::stream::dmabuf::FrameColor::Srgb)
+            matches!(
+                frame.color,
+                streaming_host_sdk::stream::dmabuf::FrameColor::Srgb
+            )
         }
         #[cfg(target_os = "windows")]
         EncoderFrame::Native(frame) => {
-            let (vibeshine_sdk::encoder::NativeFormat::D3d11Texture(format), Some(color)) =
+            let (streaming_host_sdk::encoder::NativeFormat::D3d11Texture(format), Some(color)) =
                 (frame.format, frame.color)
             else {
                 return false;

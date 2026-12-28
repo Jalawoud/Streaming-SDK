@@ -87,7 +87,7 @@ def _connection(Scenario):
 
     target = dict(interface="example.player", major=1, key="volume")
     invoke = dict(interface=dict(id=target["interface"], major=1, min_minor=0),
-                  operation="vibeshine.settings.set.volume")
+                  operation="streaming.settings.set.volume")
     for edit, answer in [("revision", {"revision": 4}),
                          ({"set": {"revision": 4, "value": 70}}, "conflict"),
                          ("revision", {"revision": 5})]:
@@ -129,7 +129,7 @@ def run(Scenario):
     completion = {"result": True, "decision": {"disposition": "Fulfilled"}}
     _broker(Scenario, completion)
     # Disable host completion I/O. Only the isolated callback handles this job.
-    with patch.dict(os.environ, VIBESHINE_WORKER_COMPLETION="0", VIBESHINE_WORKER_INTERFACE_OUTCOMES="0"):
+    with patch.dict(os.environ, STREAMING_WORKER_COMPLETION="0", STREAMING_WORKER_INTERFACE_OUTCOMES="0"):
         s = Scenario("state", {"channel": "stdio"})
         s.call("worker.supports_reported_invocation", result=False)
         s.run(subset=True)

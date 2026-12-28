@@ -10,7 +10,7 @@ use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::ptr::NonNull;
 use std::time::{Duration, Instant};
-use vibeshine_sdk::logging::{FailureAction, Logger, Warning};
+use streaming_host_sdk::logging::{FailureAction, Logger, Warning};
 
 const MAX_PLANES: usize = 4;
 const DRM_MAJOR: u32 = 226;
@@ -526,12 +526,12 @@ fn nvidia_render_nodes() -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vibeshine_sdk::logging::Diagnostic;
+    use streaming_host_sdk::logging::Diagnostic;
 
     #[test]
     fn early_delivery_requires_a_fence_and_only_shares_the_destination() {
         use std::os::unix::net::UnixStream;
-        use vibeshine_sdk::stream::dmabuf::{GammaLut, GammaLutSource};
+        use streaming_host_sdk::stream::dmabuf::{GammaLut, GammaLutSource};
 
         let plane = |pitch| FramePlane {
             dma_buf: UnixStream::pair().unwrap().0.into(),

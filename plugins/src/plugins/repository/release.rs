@@ -41,8 +41,12 @@ fn entry(zip: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str, limit: usize) -> 
         return Err(Problem::Limit.into());
     }
     let mut found = None;
+    let previous = name
+        .strip_suffix(".stream")
+        .map(|stem| format!("{stem}.m7"));
     for path in zip.file_names() {
-        if path == name || path.strip_suffix(name).is_some_and(|s| s.ends_with('/')) {
+        let leaf = path.rsplit('/').next().unwrap_or_default();
+        if leaf == name || previous.as_deref() == Some(leaf) {
             if found.is_some() {
                 return Err(bad.into());
             }
@@ -92,14 +96,22 @@ impl Cache {
                 }
             }
         };
-        Ok((read("m7", MODULE_LIMIT)?, read("sig", 64)?))
+        let canonical = format!("{hash}.stream");
+        let present = match self {
+            Self::Files(files) => files.contains_key(&canonical),
+            Self::Github(assets) => assets.contains_key(&canonical),
+        };
+        Ok((
+            read(if present { "stream" } else { "m7" }, MODULE_LIMIT)?,
+            read("sig", 64)?,
+        ))
     }
 }
 impl Payload {
     fn cache(&self, catalog: &Catalog) -> Result<Cache> {
         let names = catalog.plugins.iter().flat_map(|m| {
             [
-                (format!("{}.m7", m.sha256), MODULE_LIMIT),
+                (format!("{}.stream", m.sha256), MODULE_LIMIT),
                 (format!("{}.sig", m.sha256), 64),
             ]
         });
@@ -117,11 +129,16 @@ impl Payload {
             Self::Assets(assets) => {
                 let mut files = BTreeMap::new();
                 for (name, _) in names {
-                    let id = assets
+                    let previous = name
+                        .strip_suffix(".stream")
+                        .map(|stem| format!("{stem}.m7"));
+                    let mut matches = assets
                         .iter()
-                        .find(|a| a.name == name)
-                        .ok_or(Problem::NotAvailable)?
-                        .id;
+                        .filter(|a| a.name == name || previous.as_ref() == Some(&a.name));
+                    let id = matches.next().ok_or(Problem::NotAvailable)?.id;
+                    if matches.next().is_some() {
+                        return Err(Problem::InvalidPackage.into());
+                    }
                     files.insert(name, id);
                 }
                 Ok(Cache::Github(files))
@@ -175,7 +192,7 @@ fn github(
     } else {
         let named: Vec<_> = zips
             .iter()
-            .filter(|a| a.name.to_ascii_lowercase().contains("tsuki"))
+            .filter(|a| a.name.to_ascii_lowercase().contains("plugins"))
             .collect();
         let zip = match (named.as_slice(), zips.as_slice()) {
             ([a], _) => **a,
@@ -320,7 +337,7 @@ mod tests {
             let last = bytes.len() - 2;
             bytes[last] ^= i as u8;
             let hash = hex::encode(sha256(&bytes));
-            zip.start_file(format!("artifacts/{hash}.m7"), options)?;
+            zip.start_file(format!("artifacts/{hash}.stream"), options)?;
             zip.write_all(&bytes)?;
             zip.start_file(format!("artifacts/{hash}.sig"), options)?;
             zip.write_all(&sign(&bytes)?)?;
@@ -417,7 +434,7 @@ mod tests {
                         }
                         Ok(serde_json::to_vec(&serde_json::json!([{
                             "draft":false,"prerelease":previews,"published_at":"2026-02-01",
-                            "tag_name":"v2","assets":[{"name":"tsuki.zip","id":5}]
+                            "tag_name":"v2","assets":[{"name":"plugins.zip","id":5}]
                         }]))?)
                     },
                 )?;
@@ -440,7 +457,7 @@ mod tests {
     }
 
     #[test]
-    fn github_review_uses_only_the_selected_release_and_tsuki_zip() {
+    fn github_review_uses_only_the_selected_release_and_plugin_zip() {
         use std::io::Write;
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         zip.start_file("index.json", zip::write::SimpleFileOptions::default())
@@ -449,7 +466,7 @@ mod tests {
         let archive = zip.finish().unwrap().into_inner();
         let list = serde_json::json!([
             {"published_at":"2026-02-01","draft":false,"prerelease":false,"tag_name":"stable","assets":[{"id":2,"name":"desktop.zip"}]},
-            {"published_at":"2026-02-02","draft":false,"prerelease":true,"tag_name":"beta","assets":[{"id":3,"name":"host.zip"},{"id":4,"name":"tsuki.zip"}]}
+            {"published_at":"2026-02-02","draft":false,"prerelease":true,"tag_name":"beta","assets":[{"id":3,"name":"host.zip"},{"id":4,"name":"plugins.zip"}]}
         ]);
         let open = |pre| {
             github(
@@ -496,7 +513,7 @@ mod tests {
             serde_json::json!({"name":"other.zip","id":43}),
         ];
         for plugin in &catalog.plugins {
-            for ext in ["sig", "m7"] {
+            for ext in ["sig", "stream"] {
                 assets.push(serde_json::json!({"id":100 + assets.len(),
                     "name":format!("{}.{ext}", plugin.sha256)}));
             }

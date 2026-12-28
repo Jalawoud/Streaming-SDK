@@ -121,7 +121,7 @@ fn request(address: &str, limit: usize, github: Option<bool>) -> Result<Vec<u8>>
     let mut url = address.to_owned();
     let mut res = client
         .get(&url)
-        .header("User-Agent", "Tsuki-Plugin-Manager")
+        .header("User-Agent", "Streaming-Plugin-Manager")
         .header(
             "Accept",
             match github {
@@ -132,6 +132,14 @@ fn request(address: &str, limit: usize, github: Option<bool>) -> Result<Vec<u8>>
         )
         .call()
         .map_err(|_| Problem::Offline)?;
+    // Old repositories used the same digest with a different file suffix.
+    // Only retry on a missing file, never a failed verification or redirect.
+    if res.status().as_u16() == 404
+        && github.is_none()
+        && let Some(stem) = address.strip_suffix(".stream")
+    {
+        return request(&format!("{stem}.m7"), limit, None);
+    }
     for _ in 0..2 {
         if !res.status().is_redirection() {
             break;
@@ -170,7 +178,7 @@ fn request(address: &str, limit: usize, github: Option<bool>) -> Result<Vec<u8>>
                 .ok_or(Problem::BadCatalog)
         })
         .transpose()?;
-    let module_download = address.ends_with(".m7");
+    let module_download = address.ends_with(".stream");
     read_body(res.body_mut().as_reader(), limit, declared, |percent| {
         if module_download {
             progress("downloading", percent);

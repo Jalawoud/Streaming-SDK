@@ -101,7 +101,7 @@ fn inventory_honors_permissions_and_clock() -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "viewer-managers")]
+#[cfg(feature = "client-managers")]
 #[test]
 fn preflight_requires_explicit_host_authorization() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -147,7 +147,7 @@ fn shared_manager_preserves_registration_and_rejects_path_substitution() -> Resu
     Ok(())
 }
 
-#[cfg(feature = "viewer-managers")]
+#[cfg(feature = "client-managers")]
 #[test]
 fn shared_viewer_keeps_identity() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -164,7 +164,7 @@ fn shared_viewer_keeps_identity() -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "viewer-managers")]
+#[cfg(feature = "client-managers")]
 #[test]
 fn viewer_builtin_metadata_survives_input_release() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -483,7 +483,7 @@ fn shared_operations_isolate_streams_and_lend_session_only_during_open() -> Resu
     Ok(())
 }
 
-#[cfg(all(feature = "viewer-managers", feature = "viewer-modules"))]
+#[cfg(all(feature = "client-managers", feature = "client-modules"))]
 #[test]
 fn viewer_module_inventory_uses_player_modules_without_playback() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -496,11 +496,11 @@ fn viewer_module_inventory_uses_player_modules_without_playback() -> Result<()> 
     let list: Value = parse(&manager.call("module", br#"["list",null]"#)?)?;
     let modules = list["modules"].as_array().unwrap();
     for name in [
-        "client.redirection",
-        "client.input-policy",
-        "client.hud",
-        "client.launcher-input",
-        "client.input",
+        "client.device.redirection",
+        "client.input.policy",
+        "client.video.hud",
+        "client.launcher.input",
+        "client.input.devices",
         "core.sample",
     ] {
         assert!(
@@ -511,12 +511,12 @@ fn viewer_module_inventory_uses_player_modules_without_playback() -> Result<()> 
     if std::env::var_os("STREAMING_MODULES").is_none() {
         // With no operator pin, the manager must resolve the module but reject
         // an update before accessing any network source.
-        for id in ["client.hud", "client.input"] {
+        for id in ["client.video.hud", "client.input.devices"] {
             let err = manager.call("module", &json(["update", id])?).unwrap_err();
             assert!(err.message.contains("no pinned source"), "{}", err.message);
         }
         let selection: Value =
-            parse(&manager.call("module", br#"["launcher-path","client.launcher-input"]"#)?)?;
+            parse(&manager.call("module", br#"["launcher-path","client.launcher.input"]"#)?)?;
         assert!(selection["path"].is_null());
     }
     Ok(())

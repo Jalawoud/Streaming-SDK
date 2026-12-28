@@ -13,8 +13,8 @@ def run(Scenario):
         return
 
     # A worker without the launcher's approval stops before processor.start.
-    with patch.dict(os.environ, VIBESHINE_STRUCTURED_WARNINGS="1"), TemporaryFile(dir=".") as log:
-        os.environ.pop("VIBESHINE_EFFECTIVE_GRANTS", None)
+    with patch.dict(os.environ, STREAMING_STRUCTURED_WARNINGS="1"), TemporaryFile(dir=".") as log:
+        os.environ.pop("STREAMING_EFFECTIVE_GRANTS", None)
         s = Scenario("capture")
         s.error("processor.serve", code=2, diagnostic=b"permission denied")
         s.run(subset=True, stderr=log)
@@ -27,11 +27,11 @@ def run(Scenario):
     # A user-level worker accepts the host-selected shape and retires on
     # EOF. Both ends are private sockets. No surface or device is supplied.
     shape = dict(width=16, height=16)
-    hello = _media(dict(protocol="vibeshine.frame-processor/1", format=shape))
+    hello = _media(dict(protocol="streaming.frame-processor/1", format=shape))
     grant = dict(level="user", revision=3, operations=[
-        dict(interface="vibeshine.worker", major=1, operation="process")])
+        dict(interface="streaming.worker", major=1, operation="process")])
     host, worker = socket.socketpair()
-    with host, worker, patch.dict(os.environ, VIBESHINE_EFFECTIVE_GRANTS=json.dumps(grant)):
+    with host, worker, patch.dict(os.environ, STREAMING_EFFECTIVE_GRANTS=json.dumps(grant)):
         host.settimeout(2)
         host.sendall(hello)
         host.shutdown(socket.SHUT_WR)

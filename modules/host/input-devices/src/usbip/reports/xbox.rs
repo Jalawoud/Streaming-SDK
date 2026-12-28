@@ -7,7 +7,7 @@
 use super::{Identity, Reports};
 use crate::snapshot::{BUTTONS, Snapshot};
 use std::io;
-use vibeshine_sdk::stream::{GamepadCapabilities, GamepadEffect, InputEvent};
+use streaming_host_sdk::stream::{GamepadCapabilities, GamepadEffect, InputEvent};
 
 #[rustfmt::skip]
 const INPUT: &[u8] = &[

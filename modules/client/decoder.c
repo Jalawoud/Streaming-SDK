@@ -27,15 +27,15 @@ typedef struct {
 #ifdef _WIN32
   HMODULE dll;
 #endif
-#if defined(_WIN32) || defined(M7_STATIC_PYRO)
+#if defined(_WIN32) || defined(STREAMING_STATIC_PYRO)
   Provider *pyro;
   void (*destroy)(Provider *);
   const char *(*failure)(Provider *);
-  int (*decode)(Provider *, const uint8_t *, size_t, const M7PyroPacket *,
+  int (*decode)(Provider *, const uint8_t *, size_t, const StreamingPyroPacket *,
                 size_t, uint32_t, uint8_t *, size_t);
-  int (*decode_planes)(Provider *, const uint8_t *, size_t, const M7PyroPacket *,
-                       size_t, uint32_t, const M7PyroPlanes *);
-  M7FrameMeta metadata;
+  int (*decode_planes)(Provider *, const uint8_t *, size_t, const StreamingPyroPacket *,
+                       size_t, uint32_t, const StreamingPyroPlanes *);
+  StreamingFrameMeta metadata;
   int pending;
 #endif
   int width, height;
@@ -50,7 +50,7 @@ typedef struct {
   // Its byte-buffer API reports the input timestamp, not an opaque pointer.
   struct {
     int64_t pts;
-    M7FrameMeta meta;
+    StreamingFrameMeta meta;
   } media_tags[MAX_SURFACES];
   int pending_count, draining;
   int64_t last_pts;
@@ -60,7 +60,7 @@ typedef struct {
 } Decoder;
 
 const char *ml_decoder_last_failure(Decoder *decoder) {
-#if defined(_WIN32) || defined(M7_STATIC_PYRO)
+#if defined(_WIN32) || defined(STREAMING_STATIC_PYRO)
   if (decoder->pyro && decoder->failure) return decoder->failure(decoder->pyro);
 #else
   (void)decoder;
@@ -70,7 +70,7 @@ const char *ml_decoder_last_failure(Decoder *decoder) {
 
 void ml_decoder_close(Decoder *decoder) {
   if (decoder) {
-#if defined(_WIN32) || defined(M7_STATIC_PYRO)
+#if defined(_WIN32) || defined(STREAMING_STATIC_PYRO)
     if (decoder->pyro)
       decoder->destroy(decoder->pyro);
 #endif
@@ -239,31 +239,31 @@ Decoder *ml_decoder_open(const char *vaapi_path, int system_hardware, int fmt,
   }
   decoder->width=width; decoder->height=height;
   if (fmt & 0xf0000) {
-#if defined(_WIN32) || defined(M7_STATIC_PYRO)
-#ifdef M7_STATIC_PYRO
-    decoder->failure = m7_pyro_last_failure;
-    decoder->destroy = m7_pyro_close;
-    decoder->decode = m7_pyro_decode_v2;
-    decoder->decode_planes = m7_pyro_decode_planes;
-    decoder->pyro = m7_pyro_open_v2(fmt, width, height);
+#if defined(_WIN32) || defined(STREAMING_STATIC_PYRO)
+#ifdef STREAMING_STATIC_PYRO
+    decoder->failure = streaming_pyro_last_failure;
+    decoder->destroy = streaming_pyro_close;
+    decoder->decode = streaming_pyro_decode_v2;
+    decoder->decode_planes = streaming_pyro_decode_planes;
+    decoder->pyro = streaming_pyro_open_v2(fmt, width, height);
 #else
-    decoder->dll = LoadLibraryExW(L"tsuki-pyro.dll", NULL,
+    decoder->dll = LoadLibraryExW(L"streaming-client-pyro.dll", NULL,
                                   LOAD_LIBRARY_SEARCH_APPLICATION_DIR |
                                       LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (decoder->dll) {
       Provider *(*open)(int,int,int) = (Provider *(*)(int,int,int))(uintptr_t)GetProcAddress(
-          decoder->dll, "m7_pyro_open_v2");
-      decoder->failure = (const char *(*)(Provider *))(uintptr_t)GetProcAddress(decoder->dll, "m7_pyro_last_failure");
+          decoder->dll, "streaming_pyro_open_v2");
+      decoder->failure = (const char *(*)(Provider *))(uintptr_t)GetProcAddress(decoder->dll, "streaming_pyro_last_failure");
       decoder->destroy = (void (*)(Provider *))(uintptr_t)GetProcAddress(
-          decoder->dll, "m7_pyro_close");
+          decoder->dll, "streaming_pyro_close");
       decoder->decode =
-          (int (*)(Provider *, const uint8_t *, size_t, const M7PyroPacket *,
+          (int (*)(Provider *, const uint8_t *, size_t, const StreamingPyroPacket *,
                     size_t, uint32_t, uint8_t *, size_t))(
-              uintptr_t)GetProcAddress(decoder->dll, "m7_pyro_decode_v2");
+              uintptr_t)GetProcAddress(decoder->dll, "streaming_pyro_decode_v2");
       decoder->decode_planes =
-          (int (*)(Provider *, const uint8_t *, size_t, const M7PyroPacket *,
-                    size_t, uint32_t, const M7PyroPlanes *))(
-              uintptr_t)GetProcAddress(decoder->dll, "m7_pyro_decode_planes");
+          (int (*)(Provider *, const uint8_t *, size_t, const StreamingPyroPacket *,
+                    size_t, uint32_t, const StreamingPyroPlanes *))(
+              uintptr_t)GetProcAddress(decoder->dll, "streaming_pyro_decode_planes");
       if (open && decoder->destroy && decoder->decode)
         decoder->pyro = open(fmt,width,height);
     }
@@ -336,7 +336,7 @@ Decoder *ml_decoder_open(const char *vaapi_path, int system_hardware, int fmt,
 }
 
 void ml_decoder_reset(Decoder *decoder) {
-#if defined(_WIN32) || defined(M7_STATIC_PYRO)
+#if defined(_WIN32) || defined(STREAMING_STATIC_PYRO)
   if (decoder->pyro) {
     decoder->pending = 0;
     av_packet_unref(decoder->packet);
@@ -359,14 +359,14 @@ int ml_decoder_drain(void *handle) {
 #endif
 
 int ml_decoder_send(Decoder *decoder, const uint8_t *data, int len,
-                    const M7FrameMeta *input) {
+                    const StreamingFrameMeta *input) {
   int result = av_new_packet(decoder->packet, len);
   if (result < 0) {
     return result;
   }
   memcpy(decoder->packet->data, data, (size_t)len);
-  M7FrameMeta metadata = *input;
-#if defined(_WIN32) || defined(M7_STATIC_PYRO)
+  StreamingFrameMeta metadata = *input;
+#if defined(_WIN32) || defined(STREAMING_STATIC_PYRO)
   if (decoder->pyro) {
     decoder->metadata = metadata;
     decoder->pending = 1;
@@ -430,7 +430,7 @@ static int export_frame(Decoder *d, AVFrame *f, uint8_t *out, int len) {
              ? len
              : AVERROR_INVALIDDATA;
 }
-#if defined(_WIN32) || defined(M7_STATIC_PYRO)
+#if defined(_WIN32) || defined(STREAMING_STATIC_PYRO)
 int ml_decoder_can_write_planes(void *handle, int hdr) {
     Decoder *decoder = handle;
     // The direct planar shaders accept studio range only.
@@ -439,9 +439,9 @@ int ml_decoder_can_write_planes(void *handle, int hdr) {
 }
 
 int ml_decoder_receive_pyro(void *handle, uint8_t *out, int out_len,
-                            M7FrameMeta *meta, const M7PyroPacket *packets,
+                            StreamingFrameMeta *meta, const StreamingPyroPacket *packets,
                             size_t packet_count, uint32_t critical_packets,
-                            const M7PyroPlanes *planes) {
+                            const StreamingPyroPlanes *planes) {
     Decoder *decoder = handle;
     if (!decoder->pending)
       return 0;
@@ -464,7 +464,7 @@ int ml_decoder_receive_pyro(void *handle, uint8_t *out, int out_len,
 }
 #endif
 
-static int frame_metadata(Decoder *decoder, M7FrameMeta *meta) {
+static int frame_metadata(Decoder *decoder, StreamingFrameMeta *meta) {
   const AVFrame *frame = decoder->frame;
 #ifdef __ANDROID__
   if (decoder->hw == AV_PIX_FMT_MEDIACODEC) {
@@ -485,9 +485,9 @@ static int frame_metadata(Decoder *decoder, M7FrameMeta *meta) {
 }
 
 int ml_decoder_receive(Decoder *decoder, uint8_t *out, int out_len,
-                       M7FrameMeta *meta, const M7PyroPacket *packets,
+                       StreamingFrameMeta *meta, const StreamingPyroPacket *packets,
                        size_t packet_count, uint32_t critical_packets) {
-#if defined(_WIN32) || defined(M7_STATIC_PYRO)
+#if defined(_WIN32) || defined(STREAMING_STATIC_PYRO)
   if (decoder->pyro)
     return ml_decoder_receive_pyro(decoder, out, out_len, meta, packets,
                                    packet_count, critical_packets, NULL);

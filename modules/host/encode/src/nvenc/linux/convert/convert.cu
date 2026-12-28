@@ -182,17 +182,17 @@ __device__ static void convert(Source source, unsigned char *output,
     write_code(chroma, x + 1, cr, args);
 }
 
-extern "C" __global__ void vibeshine_rgb_to_yuv(cudaTextureObject_t source,
+extern "C" __global__ void streaming_rgb_to_yuv(cudaTextureObject_t source,
     unsigned char *output, size_t pitch, Conversion args) {
     convert(TextureSource{source}, output, pitch, args);
 }
 
-extern "C" __global__ void vibeshine_calibrated_rgb_to_yuv(cudaTextureObject_t source,
+extern "C" __global__ void streaming_calibrated_rgb_to_yuv(cudaTextureObject_t source,
     unsigned char *output, size_t pitch, Conversion args, const unsigned short *lut, unsigned count) {
     convert(CalibratedTexture{{source}, {lut, count}}, output, pitch, args);
 }
 
-extern "C" __global__ void vibeshine_sdr_to_pq(cudaTextureObject_t source,
+extern "C" __global__ void streaming_sdr_to_pq(cudaTextureObject_t source,
     unsigned char *output, size_t pitch, Conversion args, const unsigned short *lut, unsigned count) {
     const unsigned x = blockIdx.x * blockDim.x + threadIdx.x;
     const unsigned y = blockIdx.y * blockDim.y + threadIdx.y;
@@ -210,12 +210,12 @@ extern "C" __global__ void vibeshine_sdr_to_pq(cudaTextureObject_t source,
     reinterpret_cast<unsigned *>(output + (size_t)y * pitch)[x] = pq_r | (pq_g << 10) | (pq_b << 20);
 }
 
-extern "C" __global__ void vibeshine_rgb10_pq_to_yuv(const unsigned char *source,
+extern "C" __global__ void streaming_rgb10_pq_to_yuv(const unsigned char *source,
     size_t source_pitch, unsigned char *output, size_t pitch, Conversion args) {
     convert(PackedPqSource{source, source_pitch}, output, pitch, args);
 }
 
-extern "C" __global__ void vibeshine_transfer_p010(cudaTextureObject_t luma,
+extern "C" __global__ void streaming_transfer_p010(cudaTextureObject_t luma,
     cudaTextureObject_t chroma, unsigned char *output, size_t pitch, unsigned width, unsigned height) {
     const unsigned column = blockIdx.x * blockDim.x + threadIdx.x;
     const unsigned row = blockIdx.y * blockDim.y + threadIdx.y;

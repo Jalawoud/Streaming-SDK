@@ -3,8 +3,10 @@
 use super::fail;
 use crate::Error;
 use serde::{Deserialize, Serialize};
-use vibeshine_display_engine::Mode;
-use vibeshine_sdk::{interfaces::InterfaceError, lifecycle::ProviderContext, outcome::Decision};
+use streaming_host_display_engine::Mode;
+use streaming_host_sdk::{
+    interfaces::InterfaceError, lifecycle::ProviderContext, outcome::Decision,
+};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,7 +56,7 @@ impl Output {
         };
         #[cfg(target_os = "linux")]
         let report = {
-            use vibeshine_display_engine::linux::{Request, prepare_monitor};
+            use streaming_host_display_engine::linux::{Request, prepare_monitor};
             prepare_monitor(
                 Request {
                     card: Some(self.card),
@@ -68,7 +70,7 @@ impl Output {
         };
         #[cfg(windows)]
         let report = {
-            use vibeshine_display_engine::windows::{Request, prepare};
+            use streaming_host_display_engine::windows::{Request, prepare};
             prepare(
                 Request {
                     device_name: self.device_name.clone(),
@@ -105,7 +107,7 @@ impl Output {
 #[cfg(windows)]
 pub(super) fn active() -> Result<Vec<Output>, Error> {
     Ok(
-        vibeshine_display_engine::windows::active_monitor_bindings()?
+        streaming_host_display_engine::windows::active_monitor_bindings()?
             .into_iter()
             .map(|(desktop, monitor_interface)| Output {
                 device_name: desktop.device_name,

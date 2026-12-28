@@ -1,6 +1,6 @@
 # Client repository
 
-Open `repository` with the `viewer-managers` feature enabled (included in `managers`). Only trusted application code may own this endpoint. A source can contain a network address. Review the address and publisher fingerprint independently before any trust decision. Pass only trusted native package directories and independently pinned local public keys. No method accepts an edited store snapshot for persistence.
+Open `repository` with the `client-managers` feature enabled (included in `managers`). Only trusted application code may own this endpoint. A source can contain a network address. Review the address and publisher fingerprint independently before any trust decision. Pass only trusted native package directories and independently pinned local public keys. No method accepts an edited store snapshot for persistence.
 
 Use `{}` for validation helpers. To work with an application's actual store use `{"id":"org.example.viewer","version":"1.0.0"}` with optional `private_data` and `bundled_plugins` absolute directories. The SDK prepares these paths during open. Only `store.change` needs a peer. JSON arrays in the tables specify positional arguments. Use null for an ignored input. SDK errors return FAILED with the public problem code and message when available. Invalid request formats return INVALID.
 

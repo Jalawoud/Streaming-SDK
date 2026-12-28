@@ -22,7 +22,7 @@ if [[ ${1-} == --worker ]]; then
         c++ -std=c++17 -Wall -Wextra -Werror -c "$repo/modules/client/$source.cpp" -o "$object"
         flags+=("$object")
     done
-    flags+=(-DM7_TEST_PACING_BROKER -lstdc++)
+    flags+=(-DSTREAMING_TEST_PACING_BROKER -lstdc++)
 fi
 cc -Wall -Wextra -Werror -I"$scratch" "$repo/runtime/native/tests/wayland_feedback.c" \
     "$scratch/presentation-time.c" "$scratch/commit-timing.c" -ldl "${flags[@]}" -o "$scratch/test"

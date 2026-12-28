@@ -1,7 +1,7 @@
 #include "src/platform/windows/display_helper_v2/snapshot_codec.h"
 #include "src/platform/windows/display_helper_v2/topology_policy.h"
 
-#if defined(_WIN32) || defined(VIBESHINE_DISPLAY_ENGINE_PORTABLE)
+#if defined(_WIN32) || defined(STREAMING_DISPLAY_ENGINE_PORTABLE)
 
   #include <algorithm>
   #include <cctype>

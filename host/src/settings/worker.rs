@@ -13,7 +13,7 @@ pub(crate) fn channel() -> Result<&'static StateConnection<PrivateChannel>, Erro
             {
                 crate::state::worker::PRIVATE_RPC_ENV
             } else {
-                "VIBESHINE_SETTINGS_CHANNEL"
+                "STREAMING_SETTINGS_CHANNEL"
             };
             let stream =
                 crate::worker_channels::take(b'S', grant).map_err(|_| Error::Unavailable)?;

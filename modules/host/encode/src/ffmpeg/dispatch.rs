@@ -7,7 +7,7 @@ fn library() -> Option<&'static libloading::Library> {
     LIB.get_or_init(|| match load() {
         Ok(lib) => lib,
         Err(_) => {
-            eprintln!("host.encode unavailable or incompatible, using bundled encoder");
+            eprintln!("host.video.encoder unavailable or incompatible, using bundled encoder");
             None
         }
     })
@@ -32,15 +32,15 @@ fn load() -> streaming_updates::Result<Option<libloading::Library>> {
         "vibe_encoder_has_deferred",
         "vibe_encoder_decode_probe",
         "vibe_encoder_probe_render_node",
-        #[cfg(vibeshine_ffmpeg_dma)]
+        #[cfg(streaming_ffmpeg_dma)]
         "vibe_encoder_submit_dma",
-        #[cfg(vibeshine_ffmpeg_dma)]
+        #[cfg(streaming_ffmpeg_dma)]
         "vibe_encoder_stop_dma",
-        #[cfg(vibeshine_ffmpeg_vaapi_dma)]
+        #[cfg(streaming_ffmpeg_vaapi_dma)]
         "vibe_encoder_prepare_vaapi_lut",
-        #[cfg(any(vibeshine_ffmpeg_vaapi_dma, vibeshine_ffmpeg_cuda))]
+        #[cfg(any(streaming_ffmpeg_vaapi_dma, streaming_ffmpeg_cuda))]
         "vibe_submit_gpu",
-        #[cfg(vibeshine_ffmpeg_cuda)]
+        #[cfg(streaming_ffmpeg_cuda)]
         "vibe_encoder_prepare_cuda",
     ] {
         // Only check presence. The declarations below supply the precise type.

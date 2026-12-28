@@ -4,7 +4,7 @@
 
 // Use the threshold-aware published score, including cases where
 // ordinary two-decimal rounding would announce a goal we have not reached.
-static inline void m7_pacing_percent(char out[16], const M7PolicyStats *p, const M7PacingScore *s) {
+static inline void streaming_pacing_percent(char out[16], const StreamingPolicyStats *p, const StreamingPacingScore *s) {
     if (s && s->window_us) {
         if (!s->eligible) { snprintf(out,16,"collecting"); return; }
         const double pct = p->quality_ppm/10000.;

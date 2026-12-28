@@ -6,16 +6,16 @@ use super::{Access, Backend, Grant, Routes, SessionInterfaces, WorkerMedia, auth
 use crate::permissions::{Activation, Deployment};
 use crate::{Error, PluginSettings, VerifiedModule, module::backend::Resources};
 use std::sync::{Arc, OnceLock, Weak};
-use vibeshine::stream_layers::{LayerError, ServiceLayer};
-use vibeshine_sdk::interfaces::{
+use streaming_host_sdk::interfaces::{
     DeferredId, Descriptor, InterfaceError, ReportedCall, Requirement, Services,
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     interfaces::worker::{CallId, Invocation, Router},
     lifecycle::ProviderContext,
     logging::Logger,
     stream::ProviderResult,
 };
+use streaming_host_services::stream_layers::{LayerError, ServiceLayer};
 
 /// Extra capabilities of a specific signed provider or layer. All default off.
 /// Elevated effects also require the caller chain or an exact host delegation.
@@ -59,7 +59,7 @@ impl SessionInterfaces {
     pub fn permits_callback_service<I, O>(
         &self,
         origin: &str,
-        method: vibeshine_sdk::interfaces::MethodRef<'_, I, O>,
+        method: streaming_host_sdk::interfaces::MethodRef<'_, I, O>,
         owner: &str,
         target: &Requirement,
         operation: &str,
@@ -81,9 +81,9 @@ impl SessionInterfaces {
                 .iter()
                 .any(|op| op == method.operation)
             || target.validate_call(operation, "").is_err()
-            || target.id == vibeshine_sdk_security::WORKER_INTERFACE
+            || target.id == streaming_security::WORKER_INTERFACE
             || super::display::reserved(&target.id)
-            || operation.starts_with(vibeshine_sdk::settings::peer::PREFIX)
+            || operation.starts_with(streaming_host_sdk::settings::peer::PREFIX)
         {
             return false;
         }
@@ -295,10 +295,7 @@ impl Dependencies {
 
     /// Sockets keep this exact exchange as a lease. Reusing the channel for a
     /// later call never renews a previously acquired sender.
-    pub(crate) fn authorize_resource(
-        &self,
-        op: &Grant,
-    ) -> Option<vibeshine_sdk_security::CallChain> {
+    pub(crate) fn authorize_resource(&self, op: &Grant) -> Option<streaming_security::CallChain> {
         self.with_routes(|access| {
             if access.chain.refresh()
                 && access.permits_effect(
@@ -325,7 +322,7 @@ impl Dependencies {
     fn access<'a>(
         &'a self,
         routes: &'a Routes,
-        chain: vibeshine_sdk_security::CallChain,
+        chain: streaming_security::CallChain,
     ) -> Access<'a> {
         Access {
             play: None,

@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use vibeshine_sdk::lifecycle::Cancellation;
+use streaming_host_sdk::lifecycle::Cancellation;
 
 pub(super) type DeviceId = u64;
 const VENDOR_LIMIT: Duration = Duration::from_secs(5);
@@ -21,9 +21,9 @@ const CANCELLATION_POLL: Duration = Duration::from_millis(10);
 pub(super) enum Operation {
     NativeStartup,
     NativeRetirement,
-    #[cfg(any(test, vibeshine_ffmpeg))]
+    #[cfg(any(test, streaming_ffmpeg))]
     FfmpegStartup,
-    #[cfg(any(test, vibeshine_ffmpeg))]
+    #[cfg(any(test, streaming_ffmpeg))]
     FfmpegRetirement,
 }
 
@@ -31,7 +31,7 @@ impl Operation {
     fn is_retirement(self) -> bool {
         match self {
             Self::NativeRetirement => true,
-            #[cfg(any(test, vibeshine_ffmpeg))]
+            #[cfg(any(test, streaming_ffmpeg))]
             Self::FfmpegRetirement => true,
             _ => false,
         }
@@ -294,7 +294,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 mod tests {
     use super::*;
     use std::{sync::mpsc, thread};
-    use vibeshine_sdk::{lifecycle::ProviderScope, logging::Logger};
+    use streaming_host_sdk::{lifecycle::ProviderScope, logging::Logger};
 
     const NO_WAIT: Duration = Duration::ZERO;
     const WAIT: Duration = Duration::from_secs(2);

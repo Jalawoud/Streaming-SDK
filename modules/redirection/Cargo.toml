@@ -6,11 +6,11 @@ publish = false
 
 [features]
 client = ["dep:streaming-updates", "dep:serde", "dep:serde_json"]
-host = ["dep:vibeshine-desktop-clipboard"]
+host = ["dep:streaming-host-desktop-clipboard"]
 
 [dependencies]
 streaming-updates = { path = "../updates", optional = true }
-vibeshine-desktop-clipboard = { path = "../host/desktop-clipboard", optional = true }
+streaming-host-desktop-clipboard = { path = "../host/desktop-clipboard", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
 

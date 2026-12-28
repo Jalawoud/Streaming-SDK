@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, ops::Range};
 use streaming_updates::{Module, Result};
 
 pub const MODULE: Module = Module {
-    id: "host.ui",
+    id: "host.management.console",
     contract: "web-console/1",
     target: "any",
     bundled: env!("CARGO_PKG_VERSION"),

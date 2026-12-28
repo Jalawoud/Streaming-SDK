@@ -118,7 +118,7 @@ continuation.
 metadata received on dedicated worker stdio. The callback returns a completion
 with `{"Ok":null}` and Fulfilled on receipt or a failed result with a matching
 failure explanation. Use an unscoped, non-layer transport for
-`vibeshine.virtual-screen.capture-observer` major 1. Authorize `observe` only
+`streaming.virtual-screen.capture-observer` major 1. Authorize `observe` only
 for the verified `vibeshine-core` caller. `observer.exchange` accepts an
 observation such as
 `{"attempt":7,"source":{"connector":1},"event":{"stage":"before"}}`

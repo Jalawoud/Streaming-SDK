@@ -7,7 +7,7 @@
 
 enum { WIDTH = 160, HEIGHT = 90 };
 
-int draw(M7PluginManager *manager, const M7OpenV1 *video, void *view) {
+int draw(StreamingPluginManager *manager, const StreamingOpenV1 *video, void *view) {
     static uint8_t rgba[HEIGHT][WIDTH * 4];
     ID3D11Device *dev = NULL;
     ID3D11DeviceContext *ctx = NULL;
@@ -18,7 +18,7 @@ int draw(M7PluginManager *manager, const M7OpenV1 *video, void *view) {
         .Format = DXGI_FORMAT_R8G8B8A8_UNORM, .SampleDesc = {1, 0},
         .BindFlags = D3D11_BIND_RENDER_TARGET
     };
-    M7PluginDraw *stage = NULL;
+    StreamingPluginDraw *stage = NULL;
     LARGE_INTEGER freq;
     uint32_t sequence = 0;
     int status = 1;
@@ -33,7 +33,7 @@ int draw(M7PluginManager *manager, const M7OpenV1 *video, void *view) {
     desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     if (FAILED(ID3D11Device_CreateTexture2D(dev, &desc, NULL, &readable))) goto done;
 
-    stage = m7_draw_open_for(manager, video, dev, view);
+    stage = streaming_draw_open_for(manager, video, dev, view);
     if (!stage) goto done;
     for (;;) {
         size_t n = fread(rgba, 1, sizeof(rgba), stdin);
@@ -41,16 +41,16 @@ int draw(M7PluginManager *manager, const M7OpenV1 *video, void *view) {
         if (n != sizeof(rgba)) goto done;
         ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)image, 0, NULL, rgba,
                                               sizeof(rgba[0]), 0);
-        M7FrameMeta meta = {.tags = {++sequence}};
+        StreamingFrameMeta meta = {.tags = {++sequence}};
         LARGE_INTEGER now;
         if (!QueryPerformanceCounter(&now)) goto done;
-        M7DrawFrameV1 frame = {
+        StreamingDrawFrameV1 frame = {
             .size = sizeof(frame), .epoch = 1, .id = sequence, .frame = &meta,
             .now_us = (uint64_t)(now.QuadPart * (1000000.0 / freq.QuadPart)),
-            .width = WIDTH, .height = HEIGHT, .colour = M7_COLOUR_SRGB,
+            .width = WIDTH, .height = HEIGHT, .colour = STREAMING_COLOUR_SRGB,
             .picture = {{0,0,1,1}, {0,0,1,1}}, .context = ctx, .target = target,
         };
-        if (m7_draw_d3d11(stage, image, &frame) < 0) goto done;
+        if (streaming_draw_d3d11(stage, image, &frame) < 0) goto done;
 
         // Test only. A viewer can rebind its pipeline and present here.
         D3D11_MAPPED_SUBRESOURCE pixels;
@@ -65,7 +65,7 @@ int draw(M7PluginManager *manager, const M7OpenV1 *video, void *view) {
     status = 0;
 done:
     if (status) fprintf(stderr, "D3D11 drawing failed at frame %u\n", sequence);
-    if (stage) m7_draw_close(stage);
+    if (stage) streaming_draw_close(stage);
     if (target) ID3D11RenderTargetView_Release(target);
     if (readable) ID3D11Texture2D_Release(readable);
     if (image) ID3D11Texture2D_Release(image);

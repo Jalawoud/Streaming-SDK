@@ -50,7 +50,7 @@ struct GraphReply {
 };
 static_assert(sizeof(GraphReply) <= 64 * 1024);
 
-inline bool capture_commands(const M7PacingV1 *api, const void *picture, GraphReply &out) {
+inline bool capture_commands(const StreamingPacingV1 *api, const void *picture, GraphReply &out) {
     if (!api || !api->draw_graph || !picture) return false;
     out.count = out.height = 0;
     struct Recorder {
@@ -70,7 +70,7 @@ inline bool capture_commands(const M7PacingV1 *api, const void *picture, GraphRe
             };
         }
     } recorder{out};
-    M7GraphCanvas canvas{
+    StreamingGraphCanvas canvas{
         &recorder,
         [](void *ctx, const char *s, int x, int y, uint32_t color) {
             auto &r = *static_cast<Recorder *>(ctx);
@@ -100,7 +100,7 @@ inline bool capture_commands(const M7PacingV1 *api, const void *picture, GraphRe
     return out.valid();
 }
 
-inline int draw_commands(const GraphReply &in, const M7GraphCanvas *canvas) {
+inline int draw_commands(const GraphReply &in, const StreamingGraphCanvas *canvas) {
     // Validate the complete message before making even the first HUD call.
     if (!canvas || !canvas->line || !canvas->label || !in.valid()) return 0;
     unsigned labels = 0;

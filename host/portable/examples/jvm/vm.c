@@ -1,6 +1,6 @@
 /* Shared by both example libraries. One JVM per process, one fresh managed
  * controller per successful call to the portable plugin factory. */
-#include <vibeshine_jni.h>
+#include <streaming_portable_jni.h>
 #include <pthread.h>
 #include <stdlib.h>
 
@@ -47,7 +47,7 @@ VS_EXPORT vs_status create_controller(const char *name, vs_plugin *out) {
     if ((*env)->PushLocalFrame(env, 8) == JNI_OK) {
         jclass type = (*env)->FindClass(env, name);
         jmethodID factory = type ? (*env)->GetStaticMethodID(env, type, "create",
-            "()Lcom/vibeshine/sdk/Plugin;") : NULL;
+            "()Lorg/streaming/portable/sdk/Plugin;") : NULL;
         jobject controller = factory ? (*env)->CallStaticObjectMethod(env, type, factory) : NULL;
         if (!(*env)->ExceptionCheck(env) && controller)
             result = vs_java_plugin(env, controller, out);

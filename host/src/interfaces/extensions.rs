@@ -8,8 +8,8 @@ use std::marker::PhantomData;
 
 /// The broker owns these two versioned routes. A method grant on HOOKS is
 /// separate from the grants on the operations listed in the hook.
-pub const HOOKS: &str = "vibeshine.hooks";
-pub const EVENTS: &str = "vibeshine.events";
+pub const HOOKS: &str = "streaming.hooks";
+pub const EVENTS: &str = "streaming.events";
 pub const MAJOR: u16 = 1;
 pub const MAX_PARTICIPANTS: usize = 8;
 pub const MAX_CONTRIBUTION: usize = 2048;

@@ -7,7 +7,7 @@
 
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread::{Builder, JoinHandle};
-use vibeshine_sdk::logging::{FailureAction, Logger, Warning};
+use streaming_host_sdk::logging::{FailureAction, Logger, Warning};
 
 /// One item can wait behind the one being released. This bounds the captures
 /// held after encoding if the driver releases them slower than they arrive.

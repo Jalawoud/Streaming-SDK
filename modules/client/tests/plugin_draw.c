@@ -4,14 +4,14 @@
 #include "plugin_draw.h"
 
 #ifdef FAIL_EFFECT
-static const M7SupportedV1 *ready;
-M7_MEDIA_EXPORT int32_t m7_support_v1(const char *contract, const M7SupportedV1 *next, uint32_t count) {
+static const StreamingSupportedV1 *ready;
+STREAMING_MEDIA_EXPORT int32_t streaming_support_v1(const char *contract, const StreamingSupportedV1 *next, uint32_t count) {
     ready = !strcmp(contract, "video-draw/1") && count == 1 &&
             !strcmp(next->id, "core.video-draw.warm") && next->context ? next : NULL;
     return ready ? 0 : -1;
 }
-static void *start(const M7OpenV1 *info) {
-    assert(ready && info->size >= sizeof(M7DrawOpenV1));
+static void *start(const StreamingOpenV1 *info) {
+    assert(ready && info->size >= sizeof(StreamingDrawOpenV1));
     return &ready;
 }
 static void finish(void *context) {
@@ -21,20 +21,20 @@ static void finish(void *context) {
     ready = NULL;
 }
 static int32_t redraw(void *context, uint64_t now) { return context == &ready && now > 0; }
-static int32_t fail(void *context, const M7DrawFrameV1 *frame) {
+static int32_t fail(void *context, const StreamingDrawFrameV1 *frame) {
     assert(context == &ready && frame->id <= 4);
-    assert(m7_find_image(frame, M7_IMAGE_PICTURE, NULL));
-    assert(m7_find_image(frame, M7_IMAGE_SOURCE, "core.video-source.pattern"));
-    const M7ImageV1 *last = m7_find_image(frame, M7_IMAGE_PREVIOUS, NULL);
+    assert(streaming_find_image(frame, STREAMING_IMAGE_PICTURE, NULL));
+    assert(streaming_find_image(frame, STREAMING_IMAGE_SOURCE, "core.video-source.pattern"));
+    const StreamingImageV1 *last = streaming_find_image(frame, STREAMING_IMAGE_PREVIOUS, NULL);
     // The generated redraw at 2 cannot replace frame 1. A reset precedes 4.
     if (frame->id == 2 || frame->id == 3) assert(last && last->id == 1);
     else assert(!last);
     return frame->id == 4 ? -1 : 0;
 }
-M7_MEDIA_EXPORT const M7MediaV1 *m7_get_media_v1(void) {
-    static const M7DrawMediaV1 table = {
-        .base = {.version = M7_MEDIA_ABI, .size = sizeof(table), .id = "core.video-draw.fail",
-                 .contract = "video-draw/1", .capabilities = M7_DRAW_PREVIOUS,
+STREAMING_MEDIA_EXPORT const StreamingMediaV1 *streaming_get_media_v1(void) {
+    static const StreamingDrawMediaV1 table = {
+        .base = {.version = STREAMING_MEDIA_ABI, .size = sizeof(table), .id = "core.video-draw.fail",
+                 .contract = "video-draw/1", .capabilities = STREAMING_DRAW_PREVIOUS,
                  .open = start, .close = finish},
         .effect = fail, .redraw = redraw
     };
@@ -47,35 +47,35 @@ M7_MEDIA_EXPORT const M7MediaV1 *m7_get_media_v1(void) {
 #include "../draw_gl.h"
 
 // Exercise the raw table API as a custom compositor would. The wrapper uses
-// the address of its borrowed M7SupportedV1 pointer as its test context.
-static void check_borrow(M7PluginManager *manager, SDL_Renderer *renderer, M7OpenV1 info) {
-    void *stage = m7_gl_open(renderer);
+// the address of its borrowed StreamingSupportedV1 pointer as its test context.
+static void check_borrow(StreamingPluginManager *manager, SDL_Renderer *renderer, StreamingOpenV1 info) {
+    void *stage = streaming_gl_open(renderer);
     assert(stage);
-    M7DrawOpenV1 args = {.base = info, .device = m7_gl_device(stage)};
+    StreamingDrawOpenV1 args = {.base = info, .device = streaming_gl_device(stage)};
     args.base.size = sizeof(args);
-#ifdef M7_GL21
-    args.backend = M7_DRAW_GL21;
+#ifdef STREAMING_GL21
+    args.backend = STREAMING_DRAW_GL21;
 #else
-    args.backend = M7_GL_ES ? M7_DRAW_GLES : M7_DRAW_OPENGL;
+    args.backend = STREAMING_GL_ES ? STREAMING_DRAW_GLES : STREAMING_DRAW_OPENGL;
 #endif
-    M7PluginSession *s = m7_plugins_open(manager, "video-draw/1", &args.base);
+    StreamingPluginSession *s = streaming_plugins_open(manager, "video-draw/1", &args.base);
     assert(s);
-    int32_t front = m7_plugins_claim(s, "picture.effect", 0);
-    int32_t next = m7_plugins_claim(s, "picture.effect", 1);
+    int32_t front = streaming_plugins_claim(s, "picture.effect", 0);
+    int32_t next = streaming_plugins_claim(s, "picture.effect", 1);
     assert(front >= 0 && next >= 0 && front != next);
     void *ctx = NULL;
-    const M7MediaV1 *table = m7_plugins_get(s, front, &ctx);
+    const StreamingMediaV1 *table = streaming_plugins_get(s, front, &ctx);
     assert(table && ctx && !strcmp(table->id, "core.video-draw.fail"));
-    const M7SupportedV1 *borrow = *(const M7SupportedV1 **)ctx;
+    const StreamingSupportedV1 *borrow = *(const StreamingSupportedV1 **)ctx;
     void *before = NULL;
-    assert(borrow && m7_plugins_get(s, next, &before) == borrow->table);
+    assert(borrow && streaming_plugins_get(s, next, &before) == borrow->table);
     assert(before && before == borrow->context);
-    assert(m7_plugins_disable(s, front) == 1);
-    assert(m7_plugins_claim(s, "picture.effect", 0) == next);
-    assert(!m7_plugins_get(s, front, &ctx) && !ctx);
-    assert(m7_plugins_get(s, next, &ctx) == borrow->table && ctx == before);
-    m7_plugins_close(s);
-    m7_gl_close(stage);
+    assert(streaming_plugins_disable(s, front) == 1);
+    assert(streaming_plugins_claim(s, "picture.effect", 0) == next);
+    assert(!streaming_plugins_get(s, front, &ctx) && !ctx);
+    assert(streaming_plugins_get(s, next, &ctx) == borrow->table && ctx == before);
+    streaming_plugins_close(s);
+    streaming_gl_close(stage);
 }
 
 enum { W = 128, H = 64 };
@@ -88,18 +88,18 @@ static void pixel(int x, int y, int r, int g, int b) {
 
 int main(int argc, char **argv) {
     assert(argc == 4);
-    M7OpenV1 info = {.size = sizeof(info), .width = W, .height = H, .fps = 60, .format = 1};
-    M7PluginManager *manager = m7_plugins_create("draw-test", "1.0.0", argv[1], argv[2]);
+    StreamingOpenV1 info = {.size = sizeof(info), .width = W, .height = H, .fps = 60, .format = 1};
+    StreamingPluginManager *manager = streaming_plugins_create("draw-test", "1.0.0", argv[1], argv[2]);
     assert(manager);
-    M7PluginDraw *draw = m7_draw_open(manager, &info, NULL);
-    assert(draw && !m7_draw_count(draw));
-    assert(!m7_draw_sdl(draw, NULL, 0, 0, 0) && !m7_draw_redraw(draw, 0));
-    m7_draw_reset(draw);
-    m7_draw_close(draw);
-    m7_plugins_destroy(manager);
+    StreamingPluginDraw *draw = streaming_draw_open(manager, &info, NULL);
+    assert(draw && !streaming_draw_count(draw));
+    assert(!streaming_draw_sdl(draw, NULL, 0, 0, 0) && !streaming_draw_redraw(draw, 0));
+    streaming_draw_reset(draw);
+    streaming_draw_close(draw);
+    streaming_plugins_destroy(manager);
 
     assert(SDL_Init(SDL_INIT_VIDEO) == 0);
-#if M7_GL_ES
+#if STREAMING_GL_ES
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
@@ -110,37 +110,37 @@ int main(int argc, char **argv) {
     assert(renderer);
     SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
     assert(!SDL_RenderClear(renderer));
-    manager = m7_plugins_create("draw-test", "1.0.0", argv[1], argv[3]);
+    manager = streaming_plugins_create("draw-test", "1.0.0", argv[1], argv[3]);
     assert(manager);
-    assert(!m7_draw_open(manager, &info, NULL));
+    assert(!streaming_draw_open(manager, &info, NULL));
     check_borrow(manager, renderer, info);
-    draw = m7_draw_open(manager, &info, renderer);
-    if (!draw) fprintf(stderr, "%s\n", m7_plugins_error());
-    assert(draw && m7_draw_count(draw) == 4 && m7_draw_redraw(draw, 1) == 1);
-    m7_plugins_destroy(manager); // sessions retain their libraries
-    M7FrameMeta meta = {0};
+    draw = streaming_draw_open(manager, &info, renderer);
+    if (!draw) fprintf(stderr, "%s\n", streaming_plugins_error());
+    assert(draw && streaming_draw_count(draw) == 4 && streaming_draw_redraw(draw, 1) == 1);
+    streaming_plugins_destroy(manager); // sessions retain their libraries
+    StreamingFrameMeta meta = {0};
     for (int i = 1; i <= 4; ++i) {
-        if (i == 4) m7_draw_reset(draw);
+        if (i == 4) streaming_draw_reset(draw);
         meta.tags[0] = i == 2 ? 0 : i;
         assert(!SDL_RenderClear(renderer));
-        assert(!m7_draw_sdl(draw, &meta, i, 1000 * i, 0));
+        assert(!streaming_draw_sdl(draw, &meta, i, 1000 * i, 0));
     }
-    assert(m7_draw_count(draw) == 3 && !m7_draw_redraw(draw, 5000));
+    assert(streaming_draw_count(draw) == 3 && !streaming_draw_redraw(draw, 5000));
     pixel(10, 22, 255, 255, 255); // failed wrapper leaves original intact
     pixel(112, 22, 0, 192, 0);   // source and layer still run
     for (int i = 5; i <= 6; ++i) {
         assert(!SDL_RenderClear(renderer));
         meta.tags[0] = i;
-        assert(!m7_draw_sdl(draw, &meta, i, 1000 * i, 0));
-        M7ViewportV1 v = m7_draw_viewport(draw);
+        assert(!streaming_draw_sdl(draw, &meta, i, 1000 * i, 0));
+        StreamingViewportV1 v = streaming_draw_viewport(draw);
         assert(v.source[0] == .25f && v.destination[1] == .25f && v.destination[2] == .5f);
         pixel(10, 9, 0, 0, 0);       // fitted into the left half
         pixel(10, 25, 255, 255, 128); // Warm took over
         pixel(112, 42, 0, 0, 192);
-        m7_draw_reset(draw);
-        assert(m7_draw_viewport(draw).source[0] == 0);
+        streaming_draw_reset(draw);
+        assert(streaming_draw_viewport(draw).source[0] == 0);
     }
-    m7_draw_close(draw);
+    streaming_draw_close(draw);
     fprintf(stderr, "Drawing fallback and source composition passed on GL %s\n", glGetString(GL_VERSION));
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);

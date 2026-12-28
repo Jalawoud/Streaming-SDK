@@ -1,11 +1,11 @@
 [package]
-name = "vibeshine-audio"
+name = "streaming-host-audio"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
 [dependencies]
-vibeshine-sdk = { workspace = true }
+streaming-host-sdk = { workspace = true }
 
 [build-dependencies]
 cc = "1"
@@ -32,5 +32,5 @@ unsafe_code = "deny"
 unused_must_use = "deny"
 
 [dev-dependencies]
-vibeshine = { package = "streaming-layers", path = "../layers" }
-vibeshine-sdk = { workspace = true, features = ["lifecycle-tests"] }
+streaming-host-layers = { path = "../layers" }
+streaming-host-sdk = { workspace = true, features = ["lifecycle-tests"] }

@@ -3,9 +3,9 @@
 use roxmltree::Node;
 use std::collections::BTreeSet;
 
-pub(crate) use moonlight_launch_sdk::Feature;
+pub(crate) use streaming_client_launch_sdk::Feature;
 
-use tsuki_sdk::launch::identifier as token;
+use streaming_client_sdk::launch::identifier as token;
 
 // Fail closed on ambiguity without rejecting the ordinary GameStream library.
 pub(crate) fn features(root: Node<'_, '_>) -> Option<Vec<Feature>> {

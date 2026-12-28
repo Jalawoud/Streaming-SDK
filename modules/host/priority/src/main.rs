@@ -14,21 +14,21 @@ fn main() -> std::process::ExitCode {
         .next()
         .filter(|path| std::path::Path::new(path).is_absolute())
     else {
-        eprintln!("usage: vibeshine-launch /ABSOLUTE/PROGRAM [ARGUMENT ...]");
+        eprintln!("usage: streaming-host-launch /ABSOLUTE/PROGRAM [ARGUMENT ...]");
         return ExitCode::from(64);
     };
-    if let Err(reason) = vibeshine_priority::hand_to_exec() {
-        eprintln!("vibeshine-launch: streaming continues at normal priority: {reason}");
+    if let Err(reason) = streaming_host_priority::hand_to_exec() {
+        eprintln!("streaming-host-launch: streaming continues at normal priority: {reason}");
     }
     // The service cannot set this itself: it would also stop the kernel from
     // granting this launcher its file capability.
     if let Err(reason) = rustix::thread::set_no_new_privs(true) {
-        eprintln!("vibeshine-launch: could not restrict new privileges: {reason}");
+        eprintln!("streaming-host-launch: could not restrict new privileges: {reason}");
         return ExitCode::from(71);
     }
     let error = Command::new(&program).args(args).exec();
     eprintln!(
-        "vibeshine-launch: could not start {}: {error}",
+        "streaming-host-launch: could not start {}: {error}",
         program.display()
     );
     ExitCode::from(71)
@@ -36,6 +36,6 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(not(target_os = "linux"))]
 fn main() {
-    eprintln!("vibeshine-launch is only needed on Linux");
+    eprintln!("streaming-host-launch is only needed on Linux");
     std::process::exit(64);
 }

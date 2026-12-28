@@ -18,11 +18,11 @@ use std::{
     thread,
     time::Duration,
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     privileges::{NetworkTransport, Operation},
     state::{JsonState, StateStore},
 };
-use vibeshine_sdk_sandbox::peers::PeerGrant;
+use streaming_sandbox::peers::PeerGrant;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 fn bounded(socket: TcpStream) -> io::Result<TcpStream> {
@@ -139,7 +139,7 @@ fn run(db: &Database) -> Result<(), Error> {
     let id = "fixture.standard.https";
     let package = package_worker(
         VerifiedModule::read_artifact(
-            env::var_os("VIBESHINE_TEST_HTTPS_WORKER")
+            env::var_os("STREAMING_TEST_HTTPS_WORKER")
                 .ok_or("missing HTTPS worker")?
                 .as_ref(),
         )?,

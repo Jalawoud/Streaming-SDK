@@ -7,7 +7,7 @@
 //! from another approved capture source or forward to the selected backend.
 //!
 //! ```
-//! use vibeshine_sdk::stream::{CaptureHooks, CaptureProvider};
+//! use streaming_host_sdk::stream::{CaptureHooks, CaptureProvider};
 //!
 //! fn compose<P: CaptureProvider>(
 //!     provider: P,
@@ -23,7 +23,7 @@
 //!         Ok(frame)
 //!     });
 //!     hooks.push(move |(), next, decision| match replacement() {
-//!         Some(frame) => { *decision = vibeshine_sdk::outcome::Decision::fulfilled(); Ok(Some(frame)) },
+//!         Some(frame) => { *decision = streaming_host_sdk::outcome::Decision::fulfilled(); Ok(Some(frame)) },
 //!         None => next.call(()),
 //!     });
 //!     hooks.wrap(provider)

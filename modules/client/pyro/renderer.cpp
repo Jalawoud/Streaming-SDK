@@ -10,8 +10,8 @@
 namespace {
 // Match the Rust Mode and access-unit allocation limits, including at the DLL
 // boundary where callers need not have gone through the Rust validators.
-#ifdef M7_PYRO_VULKAN
-constexpr size_t max_wire = M7_PYRO_MAX_PACKETS * 1024u;
+#ifdef STREAMING_PYRO_VULKAN
+constexpr size_t max_wire = STREAMING_PYRO_MAX_PACKETS * 1024u;
 #else
 constexpr size_t max_wire = 1024 * 1024;
 #endif
@@ -34,7 +34,7 @@ struct Picture {
     result.format = full ? PYROWAVE_CPU_BUFFER_FORMAT_YUV444P
                          : PYROWAVE_CPU_BUFFER_FORMAT_YUV420P;
     if (ten_bit) {
-#ifdef M7_PYRO_CPU_UNORM16
+#ifdef STREAMING_PYRO_CPU_UNORM16
       result.format = full ? PYROWAVE_CPU_BUFFER_FORMAT_YUV444P16
                            : PYROWAVE_CPU_BUFFER_FORMAT_YUV420P16;
 #else
@@ -52,7 +52,7 @@ struct Picture {
   }
 };
 
-#ifdef M7_PYRO_CPU_UNORM16
+#ifdef STREAMING_PYRO_CPU_UNORM16
 // Map native-endian R16 UNORM to right-aligned 10-bit codes. The ABI gives us
 // a byte buffer, not a uint16_t array with an alignment guarantee.
 void pack_ten_bit(uint8_t *dst, size_t bytes) {
@@ -95,9 +95,9 @@ struct Provider {
     return status;
   }
 
-  int render(const uint8_t *wire, size_t length, const M7PyroPacket *map,
+  int render(const uint8_t *wire, size_t length, const StreamingPyroPacket *map,
              size_t count, uint32_t critical, uint8_t *pixels,
-             size_t capacity, const M7PyroPlanes *separate = nullptr) {
+             size_t capacity, const StreamingPyroPlanes *separate = nullptr) {
     failure = "";
     auto planes = picture.layout();
     const auto &size = planes.plane_size_in_bytes;
@@ -120,7 +120,7 @@ struct Provider {
     if (pyrowave_decoder_decode_cpu_buffer_synchronous(decoder, &planes) !=
         PYROWAVE_SUCCESS)
       return fail("Vulkan plane readback failed");
-#ifdef M7_PYRO_CPU_UNORM16
+#ifdef STREAMING_PYRO_CPU_UNORM16
     if (picture.ten_bit)
       for (int i = 0; i < 3; ++i)
         pack_ten_bit(static_cast<uint8_t *>(planes.data[i]), size[i]);
@@ -128,17 +128,17 @@ struct Provider {
     return static_cast<int>(bytes);
   }
 
-  int prepare(const uint8_t *wire, size_t length, const M7PyroPacket *map,
+  int prepare(const uint8_t *wire, size_t length, const StreamingPyroPacket *map,
               size_t count, uint32_t critical) {
     failure = "";
     if (!wire || !length || length > max_wire)
-      return fail("invalid access-unit size", M7_PYRO_SKIP_FRAME);
+      return fail("invalid access-unit size", STREAMING_PYRO_SKIP_FRAME);
 
-    if (!m7_parse_pyro_frame(wire, length, map, count, critical,
+    if (!streaming_parse_pyro_frame(wire, length, map, count, critical,
                              picture.geometry, segments, records, parse_error))
-      return fail(parse_error.c_str(), M7_PYRO_SKIP_FRAME);
+      return fail(parse_error.c_str(), STREAMING_PYRO_SKIP_FRAME);
     if (!records.coarseLevelIntact)
-      return fail("coarsest wavelet level was lost", M7_PYRO_SKIP_FRAME);
+      return fail("coarsest wavelet level was lost", STREAMING_PYRO_SKIP_FRAME);
 
     // A prior unit may have failed after queuing only some of its spans. No
     // packet, or sequence number, is carried from that attempt into this one.
@@ -147,12 +147,12 @@ struct Provider {
       // Compression isn't negotiated; only wire-backed spans may be submitted.
       if (span.expanded || span.offset > length ||
           span.size > length - span.offset)
-        return fail("unexpected record range", M7_PYRO_SKIP_FRAME);
+        return fail("unexpected record range", STREAMING_PYRO_SKIP_FRAME);
       const auto rc =
           pyrowave_decoder_push_packet(decoder, wire + span.offset, span.size);
       if (rc != PYROWAVE_SUCCESS)
         return fail("codec rejected a record",
-                    rc == PYROWAVE_ERROR_INVALID_ARGUMENT ? M7_PYRO_SKIP_FRAME
+                    rc == PYROWAVE_ERROR_INVALID_ARGUMENT ? STREAMING_PYRO_SKIP_FRAME
                                                           : -1);
     }
     // The framing layer checked the host's critical prefix. Do not impose a
@@ -162,7 +162,7 @@ struct Provider {
                                  decoder, true, 0, 0.f, nullptr, 0)
                            : pyrowave_decoder_decode_is_ready(decoder, false);
     if (!ready)
-      return fail("record set is not decodable", M7_PYRO_SKIP_FRAME);
+      return fail("record set is not decodable", STREAMING_PYRO_SKIP_FRAME);
 
     return 0;
   }
@@ -177,7 +177,7 @@ struct Provider {
   const char *failure = "";
 };
 
-extern "C" Provider *m7_pyro_open_v2(int profile, int width, int height) {
+extern "C" Provider *streaming_pyro_open_v2(int profile, int width, int height) {
   switch (profile) {
   case 0x10000:
   case 0x20000:
@@ -199,16 +199,16 @@ extern "C" Provider *m7_pyro_open_v2(int profile, int width, int height) {
   }
 }
 
-extern "C" void m7_pyro_close(Provider *session) { delete session; }
+extern "C" void streaming_pyro_close(Provider *session) { delete session; }
 
-extern "C" const char *m7_pyro_last_failure(Provider *session) {
+extern "C" const char *streaming_pyro_last_failure(Provider *session) {
   return session ? session->failure : "no PyroWave session";
 }
 
-extern "C" int m7_pyro_decode_planes(Provider *session, const uint8_t *wire,
-                                     size_t length, const M7PyroPacket *map,
+extern "C" int streaming_pyro_decode_planes(Provider *session, const uint8_t *wire,
+                                     size_t length, const StreamingPyroPacket *map,
                                      size_t count, uint32_t critical,
-                                     const M7PyroPlanes *planes) {
+                                     const StreamingPyroPlanes *planes) {
   if (!session || !planes)
     return -1;
   try {
@@ -218,8 +218,8 @@ extern "C" int m7_pyro_decode_planes(Provider *session, const uint8_t *wire,
   }
 }
 
-extern "C" int m7_pyro_decode_v2(Provider *session, const uint8_t *wire,
-                                 size_t length, const M7PyroPacket *map,
+extern "C" int streaming_pyro_decode_v2(Provider *session, const uint8_t *wire,
+                                 size_t length, const StreamingPyroPacket *map,
                                  size_t count, uint32_t critical,
                                  uint8_t *pixels, size_t capacity) {
   if (!session)
@@ -232,16 +232,16 @@ extern "C" int m7_pyro_decode_v2(Provider *session, const uint8_t *wire,
   }
 }
 
-extern "C" int m7_pyro_decode(Provider *session, const uint8_t *wire,
+extern "C" int streaming_pyro_decode(Provider *session, const uint8_t *wire,
                               size_t length, uint8_t *pixels, size_t capacity) {
-  return m7_pyro_decode_v2(session, wire, length, nullptr, 0, 0, pixels,
+  return streaming_pyro_decode_v2(session, wire, length, nullptr, 0, 0, pixels,
                            capacity);
 }
 
-#ifdef M7_PYRO_VULKAN
+#ifdef STREAMING_PYRO_VULKAN
 #include "shared.h"
 
-Provider *m7_shared_open(const pyrowave_device_create_info &info, int width,
+Provider *streaming_shared_open(const pyrowave_device_create_info &info, int width,
                          int height, bool full, bool ten, bool asyncDecode) {
   const Picture picture{{width, height, full}, ten};
   if (!picture.supported())
@@ -261,8 +261,8 @@ Provider *m7_shared_open(const pyrowave_device_create_info &info, int width,
   return session.release();
 }
 
-int m7_shared_decode(Provider *p, const uint8_t *wire, size_t length,
-                     const M7PyroPacket *map, size_t count, uint32_t critical,
+int streaming_shared_decode(Provider *p, const uint8_t *wire, size_t length,
+                     const StreamingPyroPacket *map, size_t count, uint32_t critical,
                      VkCommandBuffer cmd, const pyrowave_gpu_buffers &buffers) {
   if (int status = p->prepare(wire, length, map, count, critical))
     return status;

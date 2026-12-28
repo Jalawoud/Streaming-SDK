@@ -18,8 +18,8 @@ def check(root, executable, host, clip, artifacts):
     shutil.copy2(executable, client)
     plugins = client.parent / "core-plugins"
     plugins.mkdir()
-    names = ("client.input", "host.input", "host.encode", "client.decode",
-             "client.vrr", "client.frame-repair")
+    names = ("client.input.devices", "host.input.devices", "host.video.encoder", "client.video.decoder",
+             "client.video.pacing", "client.video.repair")
     key = root / "test.key"
     subprocess.run(["openssl", "genpkey", "-algorithm", "Ed25519", "-out", key], check=True)
     der = subprocess.check_output(["openssl", "pkey", "-in", key, "-pubout", "-outform", "der"])
@@ -49,9 +49,9 @@ def check(root, executable, host, clip, artifacts):
             result.returncode, result.stdout, [s for s in result.stderr.splitlines() if "modules.installed" in s or f"{exe.name}:" in s or "failed" in s][-12:])
         print(name, "loaded and exercised")
 
-    for name, contract, data in [("client.input", "sdl-vk/1", "[[4,66]]"),
-                                 ("host.input", "vk-hid-evdev/1", "[[65,5,48]]")]:
-        if host is None and name == "host.input":
+    for name, contract, data in [("client.input.devices", "sdl-vk/1", "[[4,66]]"),
+                                 ("host.input.devices", "vk-hid-evdev/1", "[[65,5,48]]")]:
+        if host is None and name == "host.input.devices":
             continue
         artifact = root / "map.json"
         artifact.write_text(data)
@@ -83,24 +83,24 @@ def check(root, executable, host, clip, artifacts):
         assert "0.1.0" in command(name, "rollback")
         print(name, "signature, compatibility, corruption, replay and rollback passed")
 
-    for name, contract in [("host.encode", "vibe-ffmpeg/1"), ("client.decode", "ml-ffmpeg/1")]:
-        if host is None and name == "host.encode":
+    for name, contract in [("host.video.encoder", "ffmpeg-encoder/1"), ("client.video.decoder", "ffmpeg-decoder/1")]:
+        if host is None and name == "host.video.encoder":
             continue
         publish(root/name, key, artifacts/(name+".so"), name, contract, target, "0.1.1")
         command(name, "update")
     if host is not None:
-        exercise("host.encode", host, "encode-check", root/"state.sqlite", "--synthetic",
+        exercise("host.video.encoder", host, "encode-check", root/"state.sqlite", "--synthetic",
                  "--codec", "h264", "--output", root/"frame.h264")
-    exercise("client.decode", client, "video-fixture", clip)
-    for name, folder, binding in [("client.vrr", "core-vrr", "video-pacing.json"),
-                                  ("client.frame-repair", "core-repair", "video-repair.json")]:
+    exercise("client.video.decoder", client, "video-fixture", clip)
+    for name, folder, binding in [("client.video.pacing", "core-vrr", "video-pacing.json"),
+                                  ("client.video.repair", "core-repair", "video-repair.json")]:
         shutil.copy2(modules/"client"/folder/binding, plugins/binding)
         meta = json.loads((plugins/binding).read_text())
         artifact = artifacts/folder/(meta["id"]+".so")
         shutil.copy2(artifact, plugins)
         publish(root/name, key, artifact, name, meta["contract"], target, "2.0.0")
         command(name, "update")
-        exercise(name, client, "plugins", "check-pacing" if name == "client.vrr" else "check-media")
+        exercise(name, client, "plugins", "check-pacing" if name == "client.video.pacing" else "check-media")
     assert before == [hashlib.sha256(path.read_bytes()).digest() for path in binaries]
     print("Both executable hashes unchanged" if host else "Client executable hash unchanged")
 

@@ -1,106 +1,106 @@
-host	vibeshine_sdk::lifecycle::Cancellation::is_cancelled	direct	diagnostics.lifecycle.cancelled	Read the bound scope's cancellation token and report true after teardown.
-host	vibeshine_sdk::lifecycle::CleanupFailure::audit_id	data	diagnostics.lifecycle.warn	Return the cleanup failure's original audit receipt.
-host	vibeshine_sdk::lifecycle::CleanupFailure::new	adapter	diagnostics.lifecycle.warn	Normalize a caller-supplied cleanup reason with CleanupFailure::new.
-host	vibeshine_sdk::lifecycle::CleanupFailure::reason	data	diagnostics.lifecycle.warn	Return the bounded, single-line cleanup reason from the SDK.
-host	vibeshine_sdk::lifecycle::CleanupFailure::warn	direct	diagnostics.lifecycle.warn	Emit the SDK cleanup warning with its standard teardown effect.
-host	vibeshine_sdk::lifecycle::CleanupFailure::with_audit_id	adapter	diagnostics.lifecycle.warn	Attach the optional audit receipt before reporting cleanup.
-host	vibeshine_sdk::lifecycle::Helper::try_send	direct	diagnostics.lifecycle.send.*	Attempt nonblocking delivery to the named helper and report full or disconnected mailboxes.
-host	vibeshine_sdk::lifecycle::ProviderContext::cancellation	adapter	diagnostics.lifecycle.cancelled	Borrow the cancellation capability from the provider context.
-host	vibeshine_sdk::lifecycle::ProviderContext::defer_cleanup	callback	diagnostics.lifecycle.defer	Register a diagnostics.cleanup callback in the SDK reverse-order release stack.
-host	vibeshine_sdk::lifecycle::ProviderContext::logger	adapter	diagnostics.lifecycle.log	Obtain the logger bound to the active provider context for the submitted diagnostic.
-host	vibeshine_sdk::lifecycle::ProviderContext::reserve	direct	diagnostics.lifecycle.reserve	Reserve the indicated SDK reuse policy for the lifetime of this provider scope.
-host	vibeshine_sdk::lifecycle::ProviderContext::spawn_helper	callback	diagnostics.lifecycle.helper	Start the bounded SDK helper and call diagnostics.work.NAME with each owned binary job.
-host	vibeshine_sdk::lifecycle::ProviderScope::context	adapter	diagnostics.lifecycle.reserve	Obtain an owner-thread context from the live scope before reserving the resource.
-host	vibeshine_sdk::lifecycle::ProviderScope::drop_owner	lifecycle	diagnostics.lifecycle.drop_owner	Drop a retained provider.owner pin through the SDK while scope claims are still active.
-host	vibeshine_sdk::lifecycle::ProviderScope::finish	lifecycle	diagnostics.lifecycle.finish	Finish outstanding helpers and callbacks and retire the scope on its owner thread.
-host	vibeshine_sdk::lifecycle::ProviderScope::finish_with	callback	diagnostics.lifecycle.finish_with	Run a final diagnostics.cleanup hook before deferred releases and scope destruction.
-host	vibeshine_sdk::lifecycle::ProviderScope::new	lifecycle	diagnostics.@open	Construct a fresh provider scope with the bound logger.
-host	vibeshine_sdk::lifecycle::ProviderScope::started	direct	diagnostics.lifecycle.started	Mark the scope started without undoing an earlier cancellation.
-host	vibeshine_sdk::lifecycle::ProviderScope::stop_handle	lifecycle	diagnostics.@open	Save the stop handle so the endpoint can report state after scope retirement.
-host	vibeshine_sdk::lifecycle::ProviderStop::cancel	direct	diagnostics.lifecycle.cancel	Request stop and wake pending helper threads.
-host	vibeshine_sdk::lifecycle::ProviderStop::state	direct	diagnostics.lifecycle.state	Translate the current provider state into a JSON string.
-host	vibeshine_sdk::lifecycle::reuse::ResourceClaim::confirm_release	lifecycle	diagnostics.lifecycle.confirm_release	Consume the named claim and confirm safe release exactly once.
-host	vibeshine_sdk::lifecycle::reuse::ResourceReuse::claim	lifecycle	diagnostics.lifecycle.claim	Acquire an SDK claim separately from the provider-wide reservation stack.
-host	vibeshine_sdk::lifecycle::warn_within	direct	diagnostics.lifecycle.warn_within	Submit the SDK cleanup warning with a nanosecond wait budget.
-host	vibeshine_sdk::logging::Failure::new	data	diagnostics.log	The Failure object supplies operation, action and reason directly to Logger::record.
-host	vibeshine_sdk::logging::Failure::with_audit_id	data	diagnostics.log	Failure.audit_id passes the caller's original receipt through validation and delivery.
-host	vibeshine_sdk::logging::LogRecord::new	data	diagnostics.log	LogRecord fields provide severity and message to the SDK logger.
-host	vibeshine_sdk::logging::Logger::debug	direct	diagnostics.log.message	Select Logger::debug for the Debug severity.
-host	vibeshine_sdk::logging::Logger::error	direct	diagnostics.log.message	Select Logger::error for the Error severity.
-host	vibeshine_sdk::logging::Logger::fatal	direct	diagnostics.log.message	Select Logger::fatal for the Fatal severity without changing admission policy.
-host	vibeshine_sdk::logging::Logger::forwarded	lifecycle	logs.@share.forwarded_logger	Retain the sink without a second trace attribution for already observed records. The diagnostics worker_logger option also uses this internally.
-host	vibeshine_sdk::logging::Logger::info	direct	diagnostics.log.message	Select Logger::info for the Info severity.
-host	vibeshine_sdk::logging::Logger::log	adapter	diagnostics.log.message	Each SDK severity method passes its level and supplied message to Logger::log.
-host	vibeshine_sdk::logging::Logger::log_warning	direct	diagnostics.log.warning	Report a feature warning, reason and observable effect with SDK defaults.
-host	vibeshine_sdk::logging::Logger::new	callback	diagnostics.@open	The failures sink uses the SDK legacy callback to flatten warnings into failures.
-host	vibeshine_sdk::logging::Logger::owner	direct	diagnostics.log.owner	Return the original bound identity, including through worker_logger and shared activity opens.
-host	vibeshine_sdk::logging::Logger::record	direct	diagnostics.log	Dispatch a structured Failure after decoding the untagged SDK diagnostic.
-host	vibeshine_sdk::logging::Logger::record_log	direct	diagnostics.log	Submit a LogRecord through SDK message validation and delivery.
-host	vibeshine_sdk::logging::Logger::record_warning	direct	diagnostics.log	Submit a structured Warning with the original action, explanation and optional audit ID.
-host	vibeshine_sdk::logging::Logger::stderr	lifecycle	diagnostics.@open	The stderr sink constructs a host-bound SDK stderr logger.
-host	vibeshine_sdk::logging::Logger::trace	direct	diagnostics.log.message	Select Logger::trace for the Trace severity.
-host	vibeshine_sdk::logging::Logger::warn	direct	diagnostics.log.message	Select Logger::warn for the Warn severity.
-host	vibeshine_sdk::logging::Logger::with_diagnostics	callback	diagnostics.@open	The peer sink forwards structured diagnostics to diagnostics.record.
-host	vibeshine_sdk::logging::Logger::with_owner	lifecycle	diagnostics.@open	Apply the verified host label once when constructing the selected logger. Worker records cannot supply an identity.
-host	vibeshine_sdk::logging::Warning::for_operation	data	diagnostics.log	The supplied Warning.operation and action choose the operation-specific disposition.
-host	vibeshine_sdk::logging::Warning::new	data	diagnostics.log.warning	The SDK constructs a default warning from the supplied title, reason and effect.
-host	vibeshine_sdk::logging::Warning::with_audit_id	data	diagnostics.log	Warning.audit_id carries the original receipt through structured logging.
-host	vibeshine_sdk::logging::worker::forward	direct	diagnostics.log.forward	Forward whole worker stderr records through the SDK's bounded, validating stream decoder.
-host	vibeshine_sdk::logging::worker::forward_with_stages	direct	diagnostics.log.forward_with_stages	Decode complete worker lines through the SDK and route rate-limited milestones and loss counts to the bound trace.
-host	vibeshine_sdk::logging::worker::logger	lifecycle	diagnostics.@open	The worker sink negotiates structured warnings and ordinary levels via the SDK worker logger.
-host	vibeshine_sdk::logging::worker_logger	lifecycle	diagnostics.@open	The worker_logger option queues diagnostic delivery through the SDK's bounded forwarder.
-host	vibeshine_sdk::outcome::Completion::run	adapter	diagnostics.outcome.fulfill	Run an SDK completion with the supplied JSON result and collect its decision.
-host	vibeshine_sdk::outcome::Decision::check	direct	diagnostics.outcome.check	Verify that the decision agrees with the optional independent disposition.
-host	vibeshine_sdk::outcome::Decision::check_result	direct	diagnostics.outcome.check	Compare the decision with the optional independently observed success flag.
-host	vibeshine_sdk::outcome::Decision::disposition	data	diagnostics.outcome.check	Return the verified decision's disposition in its canonical JSON representation.
-host	vibeshine_sdk::outcome::Decision::explained	direct	diagnostics.outcome.explain	Attempt delivery while preserving the full explanation on a dropped diagnostic.
-host	vibeshine_sdk::outcome::Decision::explanation	data	diagnostics.outcome.check	Return the verified decision's optional explanation including reason, effect and audit ID.
-host	vibeshine_sdk::outcome::Decision::forward	direct	diagnostics.outcome.forward	Propagate downstream state or invalidate an unexplained result change.
-host	vibeshine_sdk::outcome::Decision::fulfill	direct	diagnostics.outcome.fulfill	Fulfill an operation with its original JSON value and return both in a Completion.
-host	vibeshine_sdk::outcome::Decision::fulfilled	direct	diagnostics.outcome.fulfilled	Create an SDK fulfilled decision without a payload.
-host	vibeshine_sdk::outcome::Decision::validate	adapter	diagnostics.outcome.check	The SDK checks a complete and consistent explanation before comparing to the observation.
-host	vibeshine_sdk::outcome::Decision::with_explanation	direct	diagnostics.outcome.carry	Attach an existing warning without duplicate delivery.
-host	vibeshine_sdk::outcome::report_violation	direct	diagnostics.outcome.report_violation	Report an operation-specific SDK outcome violation with cause and effect.
-host	vibeshine_sdk::privileges::EffectiveGrants::allows	direct	diagnostics.privileges.allows	Query a validated activation snapshot by exact interface, version and operation.
-host	vibeshine_sdk::privileges::EffectiveGrants::from_env	direct	diagnostics.privileges.worker_startup	Read and validate optional worker startup metadata from the launcher.
-host	vibeshine_sdk::privileges::EffectiveGrants::level	data	diagnostics.privileges.snapshot	Return the validated snapshot's execution level.
-host	vibeshine_sdk::privileges::EffectiveGrants::new	adapter	diagnostics.privileges.snapshot	SDK deserialization invokes EffectiveGrants::new and rejects invalid worker levels and revisions.
-host	vibeshine_sdk::privileges::EffectiveGrants::operations	data	diagnostics.privileges.snapshot	Return the validated and sorted operation list.
-host	vibeshine_sdk::privileges::EffectiveGrants::revision	data	diagnostics.privileges.snapshot	Return the nonzero grant revision in normalized metadata.
-host	vibeshine_sdk::privileges::FileAction::operation	direct	diagnostics.privileges.file	Create a worker file declaration from a read or write action and a named alias.
-host	vibeshine_sdk::privileges::FileAction::parse	direct	diagnostics.privileges.parse_file	Parse a worker operation name through the SDK file grammar and return action and alias.
-host	vibeshine_sdk::privileges::NetworkTransport::operation	direct	diagnostics.privileges.network	Create a named TCP or UDP worker operation.
-host	vibeshine_sdk::privileges::NetworkTransport::parse	direct	diagnostics.privileges.parse_network	Decode a worker network name and return the recognized transport and alias.
-host	vibeshine_sdk::privileges::Operation::hook	adapter	diagnostics.privileges.hook	Construct the route from SDK HOOKS and MAJOR and verify equality against Operation::hook in tests.
-host	vibeshine_sdk::privileges::Operation::is_private_storage	direct	diagnostics.privileges.is_private_storage	Check the exact worker interface, major and reserved storage operation.
-host	vibeshine_sdk::privileges::Operation::method	data	diagnostics.privileges.method	Accept the three fields selected by the SDK method builder. Tests compare with Operation::method.
-host	vibeshine_sdk::privileges::Operation::private_storage	direct	diagnostics.privileges.private_storage	Retrieve the standard private settings and state operation pair.
-host	vibeshine_sdk::privileges::Operation::publish	adapter	diagnostics.privileges.publish	Validate the SDK EVENTS publish operation against the typed Operation::publish output.
-host	vibeshine_sdk::privileges::Operation::read	adapter	diagnostics.privileges.read	Validate the SDK EVENTS read operation against the typed Operation::read output.
-host	vibeshine_sdk::privileges::Operation::validate	direct	diagnostics.privileges.method	Validate the operation and reserved worker vocabulary at the specified level.
-host	vibeshine_sdk::privileges::Request::validate	direct	diagnostics.privileges.validate	Reject ambiguous required and optional declarations and invalid operation combinations.
-host	vibeshine_sdk::privileges::Request::with_private_storage	direct	diagnostics.privileges.with_private_storage	Add SDK private storage requirements to a validated worker declaration.
-host	vibeshine_sdk::privileges::native::NativeApproval::allows	direct	diagnostics.privileges.native_allows	Query native approval metadata by exact versioned operation without granting broker access.
-host	vibeshine_sdk::privileges::native::NativeApproval::artifact	data	diagnostics.privileges.native	Expose the verified-format artifact digest field of the supplied native snapshot.
-host	vibeshine_sdk::privileges::native::NativeApproval::from_env	direct	diagnostics.privileges.native_startup	Read optional native launch metadata and reject simultaneous sandbox metadata.
-host	vibeshine_sdk::privileges::native::NativeApproval::new	adapter	diagnostics.privileges.native	Decode the SDK native approval snapshot using the same TryFrom validation as NativeApproval::new.
-host	vibeshine_sdk::privileges::native::NativeApproval::operations	data	diagnostics.privileges.native	Return the normalized operation list of the native startup declaration.
-host	vibeshine_sdk::privileges::native::NativeApproval::owner	data	diagnostics.privileges.native	Return the validated publisher and module identity field.
-host	vibeshine_sdk::privileges::native::NativeApproval::revision	data	diagnostics.privileges.native	Return the validated nonzero approval revision.
-host	vibeshine_sdk::trace::Activity::context	callback	diagnostics.activity.context	Install the selected activity on the callback thread without a Started event and restore the previous scope on return.
-host	vibeshine_sdk::trace::Activity::enter	callback	diagnostics.activity.enter	Send Started and scope the peer callback to the selected activity on its current thread.
-host	vibeshine_sdk::trace::Activity::finish	direct	diagnostics.activity.finish	Consume the handle once using the chosen SDK terminal outcome.
-host	vibeshine_sdk::trace::Activity::mark	adapter	diagnostics.activity.mark	Scope stage_owned to this handle for runtime names. The trace.action exit milestone calls Activity::mark directly for its static label.
-host	vibeshine_sdk::trace::Activity::result	direct	diagnostics.activity.result	Consume the handle using the supplied success flag as a Rust Result. Callback errors also invoke this method.
-host	vibeshine_sdk::trace::Entered::outcome	callback	diagnostics.trace.action	The action, enter and context callbacks can query trace.outcome synchronously using the scoped service.
-host	vibeshine_sdk::trace::Trace::action	callback	diagnostics.trace.action	Enter an SDK activity for the named operation and budget, then return the callback's binary result.
-host	vibeshine_sdk::trace::Trace::bind	lifecycle	diagnostics.@open	Bind a trace identity for the host-selected owner and currently installed recorder.
-host	vibeshine_sdk::trace::Trace::enabled	direct	diagnostics.trace.enabled	Query whether the trace instance bound at open has a recorder.
-host	vibeshine_sdk::trace::Trace::queue	direct	diagnostics.trace.queue	Queue a plugin, video or input activity and retain it in the owner-bound pool.
-host	vibeshine_sdk::trace::Trace::queue_at	direct	diagnostics.trace.queue_at	Subtract the elapsed age from a checked monotonic time sample and queue with the SDK's parent and flow rules.
-host	vibeshine_sdk::trace::Trace::worker_stage	direct	diagnostics.trace.worker_stage	Submit an optional validated stage and omitted count against this instance. The worker decoder applies separate untrusted input limits.
-host	vibeshine_sdk::trace::install	lifecycle	diagnostics.@open	The trusted recorder_capacity option installs the process recorder once and retains its bounded feed between readers.
-host	vibeshine_sdk::trace::observe_outcome	callback	diagnostics.activity.enter	The scoped trace.observe_outcome reverse service updates only the current callback's observation. Also available in activity.context and trace.action.
-host	vibeshine_sdk::trace::stage	direct	diagnostics.trace.action	Emit the static entry milestone through stage. The scoped trace.mark service attaches dynamic labels to the same action.
-host	vibeshine_sdk::trace::stage_owned	direct	diagnostics.trace.mark	Submit a runtime-selected stage name using SDK validation and owned storage. Tests correlate a scoped marker to its activity ID.
-host	vibeshine_sdk::trace::warning	adapter	diagnostics.trace.warning	The SDK logger validates a diagnostic and builds its trace Notice under the bound owner without resending the record to the sink.
+host	streaming_host_sdk::lifecycle::Cancellation::is_cancelled	direct	diagnostics.lifecycle.cancelled	Read the bound scope's cancellation token and report true after teardown.
+host	streaming_host_sdk::lifecycle::CleanupFailure::audit_id	data	diagnostics.lifecycle.warn	Return the cleanup failure's original audit receipt.
+host	streaming_host_sdk::lifecycle::CleanupFailure::new	adapter	diagnostics.lifecycle.warn	Normalize a caller-supplied cleanup reason with CleanupFailure::new.
+host	streaming_host_sdk::lifecycle::CleanupFailure::reason	data	diagnostics.lifecycle.warn	Return the bounded, single-line cleanup reason from the SDK.
+host	streaming_host_sdk::lifecycle::CleanupFailure::warn	direct	diagnostics.lifecycle.warn	Emit the SDK cleanup warning with its standard teardown effect.
+host	streaming_host_sdk::lifecycle::CleanupFailure::with_audit_id	adapter	diagnostics.lifecycle.warn	Attach the optional audit receipt before reporting cleanup.
+host	streaming_host_sdk::lifecycle::Helper::try_send	direct	diagnostics.lifecycle.send.*	Attempt nonblocking delivery to the named helper and report full or disconnected mailboxes.
+host	streaming_host_sdk::lifecycle::ProviderContext::cancellation	adapter	diagnostics.lifecycle.cancelled	Borrow the cancellation capability from the provider context.
+host	streaming_host_sdk::lifecycle::ProviderContext::defer_cleanup	callback	diagnostics.lifecycle.defer	Register a diagnostics.cleanup callback in the SDK reverse-order release stack.
+host	streaming_host_sdk::lifecycle::ProviderContext::logger	adapter	diagnostics.lifecycle.log	Obtain the logger bound to the active provider context for the submitted diagnostic.
+host	streaming_host_sdk::lifecycle::ProviderContext::reserve	direct	diagnostics.lifecycle.reserve	Reserve the indicated SDK reuse policy for the lifetime of this provider scope.
+host	streaming_host_sdk::lifecycle::ProviderContext::spawn_helper	callback	diagnostics.lifecycle.helper	Start the bounded SDK helper and call diagnostics.work.NAME with each owned binary job.
+host	streaming_host_sdk::lifecycle::ProviderScope::context	adapter	diagnostics.lifecycle.reserve	Obtain an owner-thread context from the live scope before reserving the resource.
+host	streaming_host_sdk::lifecycle::ProviderScope::drop_owner	lifecycle	diagnostics.lifecycle.drop_owner	Drop a retained provider.owner pin through the SDK while scope claims are still active.
+host	streaming_host_sdk::lifecycle::ProviderScope::finish	lifecycle	diagnostics.lifecycle.finish	Finish outstanding helpers and callbacks and retire the scope on its owner thread.
+host	streaming_host_sdk::lifecycle::ProviderScope::finish_with	callback	diagnostics.lifecycle.finish_with	Run a final diagnostics.cleanup hook before deferred releases and scope destruction.
+host	streaming_host_sdk::lifecycle::ProviderScope::new	lifecycle	diagnostics.@open	Construct a fresh provider scope with the bound logger.
+host	streaming_host_sdk::lifecycle::ProviderScope::started	direct	diagnostics.lifecycle.started	Mark the scope started without undoing an earlier cancellation.
+host	streaming_host_sdk::lifecycle::ProviderScope::stop_handle	lifecycle	diagnostics.@open	Save the stop handle so the endpoint can report state after scope retirement.
+host	streaming_host_sdk::lifecycle::ProviderStop::cancel	direct	diagnostics.lifecycle.cancel	Request stop and wake pending helper threads.
+host	streaming_host_sdk::lifecycle::ProviderStop::state	direct	diagnostics.lifecycle.state	Translate the current provider state into a JSON string.
+host	streaming_host_sdk::lifecycle::reuse::ResourceClaim::confirm_release	lifecycle	diagnostics.lifecycle.confirm_release	Consume the named claim and confirm safe release exactly once.
+host	streaming_host_sdk::lifecycle::reuse::ResourceReuse::claim	lifecycle	diagnostics.lifecycle.claim	Acquire an SDK claim separately from the provider-wide reservation stack.
+host	streaming_host_sdk::lifecycle::warn_within	direct	diagnostics.lifecycle.warn_within	Submit the SDK cleanup warning with a nanosecond wait budget.
+host	streaming_host_sdk::logging::Failure::new	data	diagnostics.log	The Failure object supplies operation, action and reason directly to Logger::record.
+host	streaming_host_sdk::logging::Failure::with_audit_id	data	diagnostics.log	Failure.audit_id passes the caller's original receipt through validation and delivery.
+host	streaming_host_sdk::logging::LogRecord::new	data	diagnostics.log	LogRecord fields provide severity and message to the SDK logger.
+host	streaming_host_sdk::logging::Logger::debug	direct	diagnostics.log.message	Select Logger::debug for the Debug severity.
+host	streaming_host_sdk::logging::Logger::error	direct	diagnostics.log.message	Select Logger::error for the Error severity.
+host	streaming_host_sdk::logging::Logger::fatal	direct	diagnostics.log.message	Select Logger::fatal for the Fatal severity without changing admission policy.
+host	streaming_host_sdk::logging::Logger::forwarded	lifecycle	logs.@share.forwarded_logger	Retain the sink without a second trace attribution for already observed records. The diagnostics worker_logger option also uses this internally.
+host	streaming_host_sdk::logging::Logger::info	direct	diagnostics.log.message	Select Logger::info for the Info severity.
+host	streaming_host_sdk::logging::Logger::log	adapter	diagnostics.log.message	Each SDK severity method passes its level and supplied message to Logger::log.
+host	streaming_host_sdk::logging::Logger::log_warning	direct	diagnostics.log.warning	Report a feature warning, reason and observable effect with SDK defaults.
+host	streaming_host_sdk::logging::Logger::new	callback	diagnostics.@open	The failures sink uses the SDK legacy callback to flatten warnings into failures.
+host	streaming_host_sdk::logging::Logger::owner	direct	diagnostics.log.owner	Return the original bound identity, including through worker_logger and shared activity opens.
+host	streaming_host_sdk::logging::Logger::record	direct	diagnostics.log	Dispatch a structured Failure after decoding the untagged SDK diagnostic.
+host	streaming_host_sdk::logging::Logger::record_log	direct	diagnostics.log	Submit a LogRecord through SDK message validation and delivery.
+host	streaming_host_sdk::logging::Logger::record_warning	direct	diagnostics.log	Submit a structured Warning with the original action, explanation and optional audit ID.
+host	streaming_host_sdk::logging::Logger::stderr	lifecycle	diagnostics.@open	The stderr sink constructs a host-bound SDK stderr logger.
+host	streaming_host_sdk::logging::Logger::trace	direct	diagnostics.log.message	Select Logger::trace for the Trace severity.
+host	streaming_host_sdk::logging::Logger::warn	direct	diagnostics.log.message	Select Logger::warn for the Warn severity.
+host	streaming_host_sdk::logging::Logger::with_diagnostics	callback	diagnostics.@open	The peer sink forwards structured diagnostics to diagnostics.record.
+host	streaming_host_sdk::logging::Logger::with_owner	lifecycle	diagnostics.@open	Apply the verified host label once when constructing the selected logger. Worker records cannot supply an identity.
+host	streaming_host_sdk::logging::Warning::for_operation	data	diagnostics.log	The supplied Warning.operation and action choose the operation-specific disposition.
+host	streaming_host_sdk::logging::Warning::new	data	diagnostics.log.warning	The SDK constructs a default warning from the supplied title, reason and effect.
+host	streaming_host_sdk::logging::Warning::with_audit_id	data	diagnostics.log	Warning.audit_id carries the original receipt through structured logging.
+host	streaming_host_sdk::logging::worker::forward	direct	diagnostics.log.forward	Forward whole worker stderr records through the SDK's bounded, validating stream decoder.
+host	streaming_host_sdk::logging::worker::forward_with_stages	direct	diagnostics.log.forward_with_stages	Decode complete worker lines through the SDK and route rate-limited milestones and loss counts to the bound trace.
+host	streaming_host_sdk::logging::worker::logger	lifecycle	diagnostics.@open	The worker sink negotiates structured warnings and ordinary levels via the SDK worker logger.
+host	streaming_host_sdk::logging::worker_logger	lifecycle	diagnostics.@open	The worker_logger option queues diagnostic delivery through the SDK's bounded forwarder.
+host	streaming_host_sdk::outcome::Completion::run	adapter	diagnostics.outcome.fulfill	Run an SDK completion with the supplied JSON result and collect its decision.
+host	streaming_host_sdk::outcome::Decision::check	direct	diagnostics.outcome.check	Verify that the decision agrees with the optional independent disposition.
+host	streaming_host_sdk::outcome::Decision::check_result	direct	diagnostics.outcome.check	Compare the decision with the optional independently observed success flag.
+host	streaming_host_sdk::outcome::Decision::disposition	data	diagnostics.outcome.check	Return the verified decision's disposition in its canonical JSON representation.
+host	streaming_host_sdk::outcome::Decision::explained	direct	diagnostics.outcome.explain	Attempt delivery while preserving the full explanation on a dropped diagnostic.
+host	streaming_host_sdk::outcome::Decision::explanation	data	diagnostics.outcome.check	Return the verified decision's optional explanation including reason, effect and audit ID.
+host	streaming_host_sdk::outcome::Decision::forward	direct	diagnostics.outcome.forward	Propagate downstream state or invalidate an unexplained result change.
+host	streaming_host_sdk::outcome::Decision::fulfill	direct	diagnostics.outcome.fulfill	Fulfill an operation with its original JSON value and return both in a Completion.
+host	streaming_host_sdk::outcome::Decision::fulfilled	direct	diagnostics.outcome.fulfilled	Create an SDK fulfilled decision without a payload.
+host	streaming_host_sdk::outcome::Decision::validate	adapter	diagnostics.outcome.check	The SDK checks a complete and consistent explanation before comparing to the observation.
+host	streaming_host_sdk::outcome::Decision::with_explanation	direct	diagnostics.outcome.carry	Attach an existing warning without duplicate delivery.
+host	streaming_host_sdk::outcome::report_violation	direct	diagnostics.outcome.report_violation	Report an operation-specific SDK outcome violation with cause and effect.
+host	streaming_host_sdk::privileges::EffectiveGrants::allows	direct	diagnostics.privileges.allows	Query a validated activation snapshot by exact interface, version and operation.
+host	streaming_host_sdk::privileges::EffectiveGrants::from_env	direct	diagnostics.privileges.worker_startup	Read and validate optional worker startup metadata from the launcher.
+host	streaming_host_sdk::privileges::EffectiveGrants::level	data	diagnostics.privileges.snapshot	Return the validated snapshot's execution level.
+host	streaming_host_sdk::privileges::EffectiveGrants::new	adapter	diagnostics.privileges.snapshot	SDK deserialization invokes EffectiveGrants::new and rejects invalid worker levels and revisions.
+host	streaming_host_sdk::privileges::EffectiveGrants::operations	data	diagnostics.privileges.snapshot	Return the validated and sorted operation list.
+host	streaming_host_sdk::privileges::EffectiveGrants::revision	data	diagnostics.privileges.snapshot	Return the nonzero grant revision in normalized metadata.
+host	streaming_host_sdk::privileges::FileAction::operation	direct	diagnostics.privileges.file	Create a worker file declaration from a read or write action and a named alias.
+host	streaming_host_sdk::privileges::FileAction::parse	direct	diagnostics.privileges.parse_file	Parse a worker operation name through the SDK file grammar and return action and alias.
+host	streaming_host_sdk::privileges::NetworkTransport::operation	direct	diagnostics.privileges.network	Create a named TCP or UDP worker operation.
+host	streaming_host_sdk::privileges::NetworkTransport::parse	direct	diagnostics.privileges.parse_network	Decode a worker network name and return the recognized transport and alias.
+host	streaming_host_sdk::privileges::Operation::hook	adapter	diagnostics.privileges.hook	Construct the route from SDK HOOKS and MAJOR and verify equality against Operation::hook in tests.
+host	streaming_host_sdk::privileges::Operation::is_private_storage	direct	diagnostics.privileges.is_private_storage	Check the exact worker interface, major and reserved storage operation.
+host	streaming_host_sdk::privileges::Operation::method	data	diagnostics.privileges.method	Accept the three fields selected by the SDK method builder. Tests compare with Operation::method.
+host	streaming_host_sdk::privileges::Operation::private_storage	direct	diagnostics.privileges.private_storage	Retrieve the standard private settings and state operation pair.
+host	streaming_host_sdk::privileges::Operation::publish	adapter	diagnostics.privileges.publish	Validate the SDK EVENTS publish operation against the typed Operation::publish output.
+host	streaming_host_sdk::privileges::Operation::read	adapter	diagnostics.privileges.read	Validate the SDK EVENTS read operation against the typed Operation::read output.
+host	streaming_host_sdk::privileges::Operation::validate	direct	diagnostics.privileges.method	Validate the operation and reserved worker vocabulary at the specified level.
+host	streaming_host_sdk::privileges::Request::validate	direct	diagnostics.privileges.validate	Reject ambiguous required and optional declarations and invalid operation combinations.
+host	streaming_host_sdk::privileges::Request::with_private_storage	direct	diagnostics.privileges.with_private_storage	Add SDK private storage requirements to a validated worker declaration.
+host	streaming_host_sdk::privileges::native::NativeApproval::allows	direct	diagnostics.privileges.native_allows	Query native approval metadata by exact versioned operation without granting broker access.
+host	streaming_host_sdk::privileges::native::NativeApproval::artifact	data	diagnostics.privileges.native	Expose the verified-format artifact digest field of the supplied native snapshot.
+host	streaming_host_sdk::privileges::native::NativeApproval::from_env	direct	diagnostics.privileges.native_startup	Read optional native launch metadata and reject simultaneous sandbox metadata.
+host	streaming_host_sdk::privileges::native::NativeApproval::new	adapter	diagnostics.privileges.native	Decode the SDK native approval snapshot using the same TryFrom validation as NativeApproval::new.
+host	streaming_host_sdk::privileges::native::NativeApproval::operations	data	diagnostics.privileges.native	Return the normalized operation list of the native startup declaration.
+host	streaming_host_sdk::privileges::native::NativeApproval::owner	data	diagnostics.privileges.native	Return the validated publisher and module identity field.
+host	streaming_host_sdk::privileges::native::NativeApproval::revision	data	diagnostics.privileges.native	Return the validated nonzero approval revision.
+host	streaming_host_sdk::trace::Activity::context	callback	diagnostics.activity.context	Install the selected activity on the callback thread without a Started event and restore the previous scope on return.
+host	streaming_host_sdk::trace::Activity::enter	callback	diagnostics.activity.enter	Send Started and scope the peer callback to the selected activity on its current thread.
+host	streaming_host_sdk::trace::Activity::finish	direct	diagnostics.activity.finish	Consume the handle once using the chosen SDK terminal outcome.
+host	streaming_host_sdk::trace::Activity::mark	adapter	diagnostics.activity.mark	Scope stage_owned to this handle for runtime names. The trace.action exit milestone calls Activity::mark directly for its static label.
+host	streaming_host_sdk::trace::Activity::result	direct	diagnostics.activity.result	Consume the handle using the supplied success flag as a Rust Result. Callback errors also invoke this method.
+host	streaming_host_sdk::trace::Entered::outcome	callback	diagnostics.trace.action	The action, enter and context callbacks can query trace.outcome synchronously using the scoped service.
+host	streaming_host_sdk::trace::Trace::action	callback	diagnostics.trace.action	Enter an SDK activity for the named operation and budget, then return the callback's binary result.
+host	streaming_host_sdk::trace::Trace::bind	lifecycle	diagnostics.@open	Bind a trace identity for the host-selected owner and currently installed recorder.
+host	streaming_host_sdk::trace::Trace::enabled	direct	diagnostics.trace.enabled	Query whether the trace instance bound at open has a recorder.
+host	streaming_host_sdk::trace::Trace::queue	direct	diagnostics.trace.queue	Queue a plugin, video or input activity and retain it in the owner-bound pool.
+host	streaming_host_sdk::trace::Trace::queue_at	direct	diagnostics.trace.queue_at	Subtract the elapsed age from a checked monotonic time sample and queue with the SDK's parent and flow rules.
+host	streaming_host_sdk::trace::Trace::worker_stage	direct	diagnostics.trace.worker_stage	Submit an optional validated stage and omitted count against this instance. The worker decoder applies separate untrusted input limits.
+host	streaming_host_sdk::trace::install	lifecycle	diagnostics.@open	The trusted recorder_capacity option installs the process recorder once and retains its bounded feed between readers.
+host	streaming_host_sdk::trace::observe_outcome	callback	diagnostics.activity.enter	The scoped trace.observe_outcome reverse service updates only the current callback's observation. Also available in activity.context and trace.action.
+host	streaming_host_sdk::trace::stage	direct	diagnostics.trace.action	Emit the static entry milestone through stage. The scoped trace.mark service attaches dynamic labels to the same action.
+host	streaming_host_sdk::trace::stage_owned	direct	diagnostics.trace.mark	Submit a runtime-selected stage name using SDK validation and owned storage. Tests correlate a scoped marker to its activity ID.
+host	streaming_host_sdk::trace::warning	adapter	diagnostics.trace.warning	The SDK logger validates a diagnostic and builds its trace Notice under the bound owner without resending the record to the sink.

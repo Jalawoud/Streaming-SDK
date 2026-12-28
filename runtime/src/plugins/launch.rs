@@ -10,8 +10,10 @@ use crate::{
     session::Options,
 };
 
-pub(crate) use moonlight_launch_sdk::Route;
-use moonlight_launch_sdk::{LaunchContext, LibraryRow, Module, Plan, Target, Validate, Worker};
+pub(crate) use streaming_client_launch_sdk::Route;
+use streaming_client_launch_sdk::{
+    LaunchContext, LibraryRow, Module, Plan, Target, Validate, Worker,
+};
 
 // The outer launcher already occupies the ordinary library. Resolve the
 // provider's game status before reading metadata or accepting a launch plan.
@@ -166,7 +168,7 @@ fn session_row(
     endpoint: Endpoint,
     server: &Server,
     row: String,
-    control: moonlight_launch_sdk::SessionControl,
+    control: streaming_client_launch_sdk::SessionControl,
 ) -> String {
     match Paired::open(endpoint).and_then(|p| {
         p.with_status(control.status)
@@ -339,7 +341,7 @@ impl Request {
 #[test]
 fn retry_only_replays_confirmed_busy_responses() {
     let mut route = Route::new(|_| "test", "busy");
-    route.retry = Some(moonlight_launch_sdk::Retry {
+    route.retry = Some(streaming_client_launch_sdk::Retry {
         stage: "waiting",
         delays_secs: &[1, 2],
     });

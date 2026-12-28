@@ -7,10 +7,10 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::{c_char, c_int, c_uint, c_void};
 use std::mem::{size_of, size_of_val};
 use std::ptr::{null, null_mut};
-use vibeshine_sdk::encoder::{BitDepth, Chroma, ColorRange, ColorSpace, EncoderConfig};
-use vibeshine_sdk::lifecycle::CleanupFailure;
-use vibeshine_sdk::logging::Logger;
-use vibeshine_sdk::stream::dmabuf::{GammaLut, MAX_GAMMA_LUT_ENTRIES};
+use streaming_host_sdk::encoder::{BitDepth, Chroma, ColorRange, ColorSpace, EncoderConfig};
+use streaming_host_sdk::lifecycle::CleanupFailure;
+use streaming_host_sdk::logging::Logger;
+use streaming_host_sdk::stream::dmabuf::{GammaLut, MAX_GAMMA_LUT_ENTRIES};
 
 type Module = *mut c_void;
 type Function = *mut c_void;
@@ -316,14 +316,14 @@ impl Kernel {
             "CUDA could not load the encoder color conversion kernel",
         )?;
         for (function, name) in [
-            (&mut kernel.texture_function, c"vibeshine_rgb_to_yuv"),
+            (&mut kernel.texture_function, c"streaming_rgb_to_yuv"),
             (
                 &mut kernel.gamma_function,
-                c"vibeshine_calibrated_rgb_to_yuv",
+                c"streaming_calibrated_rgb_to_yuv",
             ),
-            (&mut kernel.neutral_function, c"vibeshine_sdr_to_pq"),
-            (&mut kernel.packed_function, c"vibeshine_rgb10_pq_to_yuv"),
-            (&mut kernel.p010_transfer, c"vibeshine_transfer_p010"),
+            (&mut kernel.neutral_function, c"streaming_sdr_to_pq"),
+            (&mut kernel.packed_function, c"streaming_rgb10_pq_to_yuv"),
+            (&mut kernel.p010_transfer, c"streaming_transfer_p010"),
         ] {
             // SAFETY: the just-loaded module owns both named functions.
             let result = unsafe { find(function, kernel.module, name.as_ptr()) };
@@ -859,7 +859,7 @@ fn status(result: c_int, reason: &'static str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vibeshine_sdk::encoder::{Codec, FrameKind, FrameRate, PixelFormat};
+    use streaming_host_sdk::encoder::{Codec, FrameKind, FrameRate, PixelFormat};
 
     fn config() -> EncoderConfig {
         let mut config = EncoderConfig::new(
@@ -904,7 +904,7 @@ mod tests {
         assert_eq!(args.matrix.map(black), [16.0, 128.0, 128.0]);
         assert_eq!(args.matrix.map(white), [235.0, 128.0, 128.0]);
 
-        let tint = vibeshine_sdk::session::ColorMatrix::new([
+        let tint = streaming_host_sdk::session::ColorMatrix::new([
             [500, 0, 0, 500],
             [0, 500, 0, 0],
             [0, 0, 500, 0],
@@ -934,7 +934,7 @@ mod tests {
         use super::super::symbol;
         use super::super::{CU_MEMORYTYPE_DEVICE, CU_MEMORYTYPE_HOST, Copy2d};
         use std::mem::zeroed;
-        use vibeshine_sdk::stream::dmabuf::GammaLutSource;
+        use streaming_host_sdk::stream::dmabuf::GammaLutSource;
 
         #[repr(C)]
         struct ArrayDesc {
@@ -950,7 +950,7 @@ mod tests {
         type Copy = unsafe extern "C" fn(*const Copy2d) -> c_int;
         const CU_MEMORYTYPE_ARRAY: u32 = 3;
 
-        let logger = Logger::stderr("vibeshine.cuda-test");
+        let logger = Logger::stderr("streaming.cuda-test");
         let device = crate::nvenc::platform::Device::open(&config(), &logger).unwrap();
         let cuda = device.driver_for_test();
         let create_array: ArrayCreate = symbol(cuda, b"cuArrayCreate_v2\0").unwrap();

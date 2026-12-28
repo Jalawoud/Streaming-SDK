@@ -97,8 +97,8 @@ struct AVSHA *av_sha_alloc(void) { return NULL; }
 int av_sha_init(struct AVSHA *c, int b) { (void)c; (void)b; return -1; }
 void av_sha_update(struct AVSHA *c, const uint8_t *d, size_t n) { (void)c; (void)d; (void)n; }
 void av_sha_final(struct AVSHA *c, uint8_t *d) { (void)c; (void)d; }
-void m7_presentation(uint64_t a, uint64_t b, uint64_t c, unsigned d, unsigned e, unsigned f) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; }
-int ml_capture_clock(uint64_t host, M7CaptureClock *out) { (void)host; (void)out; return 0; }
+void streaming_presentation(uint64_t a, uint64_t b, uint64_t c, unsigned d, unsigned e, unsigned f) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; }
+int ml_capture_clock(uint64_t host, StreamingCaptureClock *out) { (void)host; (void)out; return 0; }
 uint64_t ml_frame_clock(void) { return 1; }
 HRESULT ml_comp_open(ID3D11Device *a, HWND b, DXGI_FORMAT c, UINT d, UINT e, Composition **f) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; return E_NOTIMPL; }
 void ml_comp_close(Composition *c) { (void)c; }
@@ -107,19 +107,19 @@ void ml_comp_cancel(Composition *c) { (void)c; }
 HRESULT ml_comp_resize(Composition *c, UINT w, UINT h) { (void)c; (void)w; (void)h; return E_NOTIMPL; }
 HRESULT ml_comp_color(Composition *c, DXGI_COLOR_SPACE_TYPE t) { (void)c; (void)t; return E_NOTIMPL; }
 HRESULT ml_comp_acquire(Composition *c, ID3D11Texture2D **a, ID3D11RenderTargetView **b) { (void)c; (void)a; (void)b; return E_NOTIMPL; }
-HRESULT ml_comp_present(Composition *c, uint64_t t, uint64_t *o, M7PresentHandoff *h, uint64_t *e) { (void)c; (void)t; (void)o; (void)h; (void)e; return E_NOTIMPL; }
+HRESULT ml_comp_present(Composition *c, uint64_t t, uint64_t *o, StreamingPresentHandoff *h, uint64_t *e) { (void)c; (void)t; (void)o; (void)h; (void)e; return E_NOTIMPL; }
 int ml_comp_stat(Composition *c, uint64_t *a, uint64_t *b, LUID *l, UINT *s) { (void)c; (void)a; (void)b; (void)l; (void)s; return 0; }
 void ml_stats_start(uint64_t a, const int32_t *b) { (void)a; (void)b; }
-void ml_stats_read(uint64_t a, M7StreamStats *b) { (void)a; memset(b, 0, sizeof(*b)); }
+void ml_stats_read(uint64_t a, StreamingStreamStats *b) { (void)a; memset(b, 0, sizeof(*b)); }
 void ml_stats_render(uint64_t a, uint64_t b, uint64_t c, uint64_t d, int e, int f) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; }
-void ml_stats_remote_read(uint64_t a, M7RemoteStats *b) { (void)a; memset(b, 0, sizeof(*b)); }
-M7RepaintStats ml_stats_repaint(void) { return (M7RepaintStats){0}; }
-void ml_stats_append_repaint(char *a, size_t b, const M7RepaintStats *c, int d) { (void)a; (void)b; (void)c; (void)d; }
-void ml_stats_compact_score(const M7PolicyStats *a, const M7PacingScore *b, const M7DisplayHud *c, const M7CaptureStats *d,
-                            const M7CaptureWindow *e, int32_t f, M7CompactText *g) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; }
+void ml_stats_remote_read(uint64_t a, StreamingRemoteStats *b) { (void)a; memset(b, 0, sizeof(*b)); }
+StreamingRepaintStats ml_stats_repaint(void) { return (StreamingRepaintStats){0}; }
+void ml_stats_append_repaint(char *a, size_t b, const StreamingRepaintStats *c, int d) { (void)a; (void)b; (void)c; (void)d; }
+void ml_stats_compact_score(const StreamingPolicyStats *a, const StreamingPacingScore *b, const StreamingDisplayHud *c, const StreamingCaptureStats *d,
+                            const StreamingCaptureWindow *e, int32_t f, StreamingCompactText *g) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; }
 int ml_decoder_can_write_planes(void *d, int hdr) { (void)d; (void)hdr; return 1; }
-int ml_decoder_receive_pyro(void *d, uint8_t *out, int n, M7FrameMeta *meta, const M7PyroPacket *packets, size_t count,
-                            uint32_t critical, const M7PyroPlanes *planes) {
+int ml_decoder_receive_pyro(void *d, uint8_t *out, int n, StreamingFrameMeta *meta, const StreamingPyroPacket *packets, size_t count,
+                            uint32_t critical, const StreamingPyroPlanes *planes) {
   (void)d; (void)out; (void)n; (void)meta; (void)packets; (void)count; (void)critical;
   fill((uint16_t *)planes->data[0], (uint16_t *)planes->data[1], (uint16_t *)planes->data[2], planes_colour, planes_colour);
   return 1;
@@ -127,11 +127,11 @@ int ml_decoder_receive_pyro(void *d, uint8_t *out, int n, M7FrameMeta *meta, con
 
 // A blue mark in the bottom left corner, drawn once and kept by the host.
 static uint32_t seen_colour, seen_generated, seen_epoch, seen_bars, marks;
-static int32_t mark(void *context, const M7DrawFrameV1 *f, M7LayerV1 *out) {
+static int32_t mark(void *context, const StreamingDrawFrameV1 *f, StreamingLayerV1 *out) {
   (void)context;
   const float corner[4] = {0, .9f, .1f, .1f};
   const FLOAT blue[4] = {0, 0, 1, 1};
-  seen_colour = f->colour; seen_generated = m7_generated(f->frame); seen_epoch = f->epoch;
+  seen_colour = f->colour; seen_generated = streaming_generated(f->frame); seen_epoch = f->epoch;
   seen_bars = f->picture.destination[1] > 0.1f;
   memcpy(out->area, corner, sizeof(corner));
   if (!f->fresh) return 0;
@@ -140,8 +140,8 @@ static int32_t mark(void *context, const M7DrawFrameV1 *f, M7LayerV1 *out) {
   return 1;
 }
 static long submit(uint64_t id, const uint8_t *yuv, int real, int hdr, int overlay, DrawInputs *draws) {
-  M7FrameMeta meta = {0};
-  if (real) meta = (M7FrameMeta){.tags = {(uint32_t)id, (uint32_t)id * 1500, 1, (uint32_t)hdr}, .reassembled_us = 1, .decode_submit_us = 1};
+  StreamingFrameMeta meta = {0};
+  if (real) meta = (StreamingFrameMeta){.tags = {(uint32_t)id, (uint32_t)id * 1500, 1, (uint32_t)hdr}, .reassembled_us = 1, .decode_submit_us = 1};
   TraceSample sample;
   MSG msg;
   while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
@@ -153,13 +153,13 @@ static long submit(uint64_t id, const uint8_t *yuv, int real, int hdr, int overl
 static int fixed_mode(void *policy, const int32_t caps[9], uint8_t result[3]) {
   (void)policy;
   assert(!caps[0] && !caps[1] && !caps[2]);
-  result[0] = result[1] = M7_DXGI_FIXED;
+  result[0] = result[1] = STREAMING_DXGI_FIXED;
   result[2] = 0;
   return 1;
 }
 
 int main(void) {
-  WNDCLASSW wc = {.lpfnWndProc = DefWindowProcW, .lpszClassName = L"m7-draw-test"};
+  WNDCLASSW wc = {.lpfnWndProc = DefWindowProcW, .lpszClassName = L"streaming-draw-test"};
   RegisterClassW(&wc);
   window = CreateWindowExW(0, wc.lpszClassName, L"draw test", WS_POPUP | WS_VISIBLE, 20, 20, 640, 320, NULL, NULL, NULL, NULL);
   assert(window);
@@ -177,17 +177,17 @@ int main(void) {
 
   HMODULE dll = LoadLibraryA("core.video-draw.zoom.dll");
   assert(dll);
-  const M7DrawMediaV1 *zoom = (const M7DrawMediaV1 *)((const M7MediaV1 *(*)(void))(void *)GetProcAddress(dll, "m7_get_media_v1"))();
-  M7SettingV1 left[] = {{"level", "200"}, {"x", "0"}, {"y", "50"}, {NULL, NULL}};
-  M7DrawOpenV1 info = {.base = {.size = sizeof(info), .settings = left, .width = W, .height = H},
-                       .device = ml_dxgi_device(view), .backend = M7_DRAW_D3D11};
+  const StreamingDrawMediaV1 *zoom = (const StreamingDrawMediaV1 *)((const StreamingMediaV1 *(*)(void))(void *)GetProcAddress(dll, "streaming_get_media_v1"))();
+  StreamingSettingV1 left[] = {{"level", "200"}, {"x", "0"}, {"y", "50"}, {NULL, NULL}};
+  StreamingDrawOpenV1 info = {.base = {.size = sizeof(info), .settings = left, .width = W, .height = H},
+                       .device = ml_dxgi_device(view), .backend = STREAMING_DRAW_D3D11};
   void *context = zoom->base.open(&info.base);
   assert(context);
   LayerInput layer = {.id = "mark", .run = mark};
   DrawInputs draws = {.view = {{0, 0, 1, 1}, {0, 0, 1, 1}}, .layer = &layer, .moves = 1, .layers = 1};
   zoom->viewport(context, &draws.view);
   submit(2, yuv, 1, 0, 0, &draws);
-  assert(draws.ran && layer.result == 1 && !seen_generated && !seen_bars && seen_colour == M7_COLOUR_SRGB);
+  assert(draws.ran && layer.result == 1 && !seen_generated && !seen_bars && seen_colour == STREAMING_COLOUR_SRGB);
   AT(.1, .5, RED); AT(.9, .5, RED); AT(.05, .95, BLUE);
 
   // The host's HUD still draws correctly on top of whatever plugins did.
@@ -218,7 +218,7 @@ int main(void) {
   draws.moves = 0;
   for (int round = 0; round < 2; ++round) {
     planes_colour = !round;
-    M7FrameMeta meta;
+    StreamingFrameMeta meta;
     view->one_pending = 1; // the only part of that mode this test needs
     assert(ml_dxgi_receive_pyro(view, NULL, 400 + round, &meta, NULL, 0, 0) == 1);
     view->one_pending = 0;
@@ -244,7 +244,7 @@ int main(void) {
   AT(.5, .05, 0); AT(.1, .5, RED); AT(.9, .5, GREEN); AT(.05, .95, BLUE);
   // Half of the picture is square and fits the square window without bars.
   draws.moves = 1;
-  draws.view = (M7ViewportV1){{0, 0, .5f, 1}, {0, 0, 1, 1}};
+  draws.view = (StreamingViewportV1){{0, 0, .5f, 1}, {0, 0, 1, 1}};
   submit(701, yuv, 1, 0, 0, &draws);
   AT(.5, .05, RED); AT(.9, .5, RED);
   assert(draws.shown.source[2] == .5f && draws.shown.destination[3] == 1);

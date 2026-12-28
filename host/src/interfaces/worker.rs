@@ -16,8 +16,8 @@ use std::io::{self, Read, Write};
 
 // A JSON string can expand up to sixfold when escaped inside the wire frame.
 const MAX_FRAME: usize = 6 * MAX_PAYLOAD + 4096;
-const PROTOCOL: &str = "vibeshine.interfaces.v3";
-const SCOPED: &str = "vibeshine.interfaces.v4";
+const PROTOCOL: &str = "streaming.interfaces.v3";
+const SCOPED: &str = "streaming.interfaces.v4";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -213,7 +213,7 @@ fn read_hello(input: &mut impl Read, protocol: &str) -> io::Result<Descriptor> {
     if hello.protocol != protocol {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "Incompatible worker protocol. Rebuild the plugin with the current Vibeshine SDK.",
+            "Incompatible worker protocol. Rebuild the plugin with the current Streaming SDK.",
         ));
     }
     let descriptor = hello

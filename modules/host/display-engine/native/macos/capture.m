@@ -148,7 +148,7 @@ static BOOL matches(VSDisplay pinned) {
     config.queueDepth = 4;
     config.showsCursor = YES;
     SCStream *stream = [[streamClass alloc] initWithFilter:filter configuration:config delegate:self];
-    dispatch_queue_t queue = dispatch_queue_create("org.vibeshine.capture", DISPATCH_QUEUE_SERIAL);
+    dispatch_queue_t queue = dispatch_queue_create("org.streaming.capture", DISPATCH_QUEUE_SERIAL);
     if (![stream addStreamOutput:self type:SCStreamOutputTypeScreen
              sampleHandlerQueue:queue error:NULL]) return VSCouldNotAttach;
     _stream = stream;

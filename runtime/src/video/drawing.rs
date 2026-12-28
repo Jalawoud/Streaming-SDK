@@ -63,8 +63,8 @@ const _: () = assert!(
         && size_of::<SourceInput>() == 32
         && size_of::<DrawInputs>() == 144
 );
-const MAX_LAYERS: usize = 16; // M7_MAX_DRAWS
-const MAX_SOURCES: usize = 8; // M7_MAX_SOURCES
+const MAX_LAYERS: usize = 16; // STREAMING_MAX_DRAWS
+const MAX_SOURCES: usize = 8; // STREAMING_MAX_SOURCES
 
 /// The video-draw/1 and video-source/1 plugins of one session.
 pub(super) struct Drawing {

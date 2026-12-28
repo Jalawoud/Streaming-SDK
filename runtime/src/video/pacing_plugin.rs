@@ -1,28 +1,31 @@
 //! Player diagnostics for the same stack used by plugin-only applications.
 use crate::{control::Result, plugins::packaged::Arranged};
 use std::ffi::c_void;
-use streaming_plugins::pacing::{PacingBroker, PacingPlugin as Stack};
+use streaming_client_plugins::pacing::{PacingBroker, PacingPlugin as Stack};
 
 #[cfg(any(windows, target_os = "linux"))]
 unsafe extern "C" {
-    fn m7_pacing_broker_load(path: *const c_void) -> *mut c_void;
-    fn m7_pacing_broker_load_external(path: *const c_void) -> *mut c_void;
-    fn m7_pacing_broker_symbol(handle: *mut c_void, name: *const std::ffi::c_char) -> *mut c_void;
-    fn m7_pacing_broker_unload(handle: *mut c_void);
+    fn streaming_pacing_broker_load(path: *const c_void) -> *mut c_void;
+    fn streaming_pacing_broker_load_external(path: *const c_void) -> *mut c_void;
+    fn streaming_pacing_broker_symbol(
+        handle: *mut c_void,
+        name: *const std::ffi::c_char,
+    ) -> *mut c_void;
+    fn streaming_pacing_broker_unload(handle: *mut c_void);
 }
 
 #[cfg(any(windows, target_os = "linux"))]
 static BROKER: PacingBroker = PacingBroker {
-    load: m7_pacing_broker_load,
-    symbol: m7_pacing_broker_symbol,
-    unload: m7_pacing_broker_unload,
+    load: streaming_pacing_broker_load,
+    symbol: streaming_pacing_broker_symbol,
+    unload: streaming_pacing_broker_unload,
 };
 
 #[cfg(any(windows, target_os = "linux"))]
 static EXTERNAL_BROKER: PacingBroker = PacingBroker {
-    load: m7_pacing_broker_load_external,
-    symbol: m7_pacing_broker_symbol,
-    unload: m7_pacing_broker_unload,
+    load: streaming_pacing_broker_load_external,
+    symbol: streaming_pacing_broker_symbol,
+    unload: streaming_pacing_broker_unload,
 };
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -122,7 +125,7 @@ mod tests {
     /// Open a session and plan one picture at 100 µs, as a presenter does.
     fn target(plugin: &mut PacingPlugin) -> u64 {
         let table: *const *const c_void = plugin.table().cast();
-        // SAFETY: M7PacingV1 is one header word, then these four in order.
+        // SAFETY: StreamingPacingV1 is one header word, then these four in order.
         unsafe {
             let open: Open = std::mem::transmute(*table.add(1));
             let close: Close = std::mem::transmute(*table.add(2));
@@ -136,20 +139,20 @@ mod tests {
         }
     }
 
-    // Optional integration test. TSUKI_TEST_PACING_DIR contains the real plugin,
+    // Optional integration test. STREAMING_TEST_PACING_DIR contains the real plugin,
     // its video-pacing binding, and optionally the stock binding. The worker
     // supplies its own bundled core.vrr, never code from that second package.
     #[test]
     #[ignore = "requires a packaged Timestamp Pacing provider and SDK User isolation"]
     fn timestamp_pacing_runs_in_a_separate_worker() -> Result<()> {
-        use streaming_plugins::native::FrameMeta;
+        use streaming_client_plugins::native::FrameMeta;
         const ID: &str = "core.vrr.xanderfrangos.timestamp";
         type Prepared = extern "C" fn(*mut c_void, u64, u64);
         type Commit = extern "C" fn(*mut c_void, u64, u64, i32, i32, u64);
         type Snapshot = extern "C" fn(*mut c_void, u64, *mut u64, *mut u8, usize);
         let root = std::path::PathBuf::from(
-            std::env::var_os("TSUKI_TEST_PACING_DIR")
-                .ok_or("set TSUKI_TEST_PACING_DIR to the staged core-plugins directory")?,
+            std::env::var_os("STREAMING_TEST_PACING_DIR")
+                .ok_or("set STREAMING_TEST_PACING_DIR to the staged core-plugins directory")?,
         )
         .canonicalize()?;
         let replay = |enabled: bool| -> Result<Vec<u64>> {
@@ -165,7 +168,7 @@ mod tests {
             assert!(stack.planner().is_null());
             assert_eq!(stack.running(), [ID]);
             let table: *const *const c_void = stack.table().cast();
-            // SAFETY: the validated 64-bit M7PacingV1 table begins with an 8-byte
+            // SAFETY: the validated 64-bit StreamingPacingV1 table begins with an 8-byte
             // header. Its mandatory methods are in client/include/pacing_provider.h.
             let (open, close, plan, prepared, commit, snapshot) = unsafe {
                 (
@@ -205,7 +208,7 @@ mod tests {
                 deadlines.push(due);
             }
             let mut text = [0u8; 1024];
-            // M7PolicyStats has sixteen uint64_t counters and two uint32_t flags.
+            // StreamingPolicyStats has sixteen uint64_t counters and two uint32_t flags.
             let mut stats = [0u64; 17];
             snapshot(
                 policy,

@@ -44,15 +44,15 @@ impl Channel {
 }
 
 unsafe extern "C" {
-    fn m7_external_media(
+    fn streaming_external_media(
         channel: *const c_void,
         instance: u32,
         id: *const c_char,
         contract: *const c_char,
         table: *mut *const abi::Table,
     ) -> abi::Context;
-    fn m7_external_release(broker: abi::Context);
-    fn m7_external_open(broker: abi::Context, info: *const abi::Open) -> abi::Context;
+    fn streaming_external_release(broker: abi::Context);
+    fn streaming_external_open(broker: abi::Context, info: *const abi::Open) -> abi::Context;
 }
 
 struct Owner {
@@ -64,7 +64,7 @@ impl Drop for Owner {
     fn drop(&mut self) {
         // SAFETY: the host-created broker has no open instances at this
         // point and the channel remains owned through this call.
-        unsafe { m7_external_release(self.broker) }
+        unsafe { streaming_external_release(self.broker) }
     }
 }
 
@@ -80,7 +80,7 @@ pub(super) fn bridge(id: &str, contract: &str, path: &Path) -> Result<abi::Exter
     // SAFETY: C++ copies the strings. The returned table and identity
     // point only into host-owned storage kept alive by Owner.
     let broker = unsafe {
-        m7_external_media(
+        streaming_external_media(
             Arc::as_ptr(&channel).cast(),
             instance,
             name.as_ptr(),
@@ -94,7 +94,7 @@ pub(super) fn bridge(id: &str, contract: &str, path: &Path) -> Result<abi::Exter
     Ok(abi::ExternalBroker {
         table,
         context: broker,
-        open: m7_external_open,
+        open: streaming_external_open,
         owner: Box::new(Owner {
             _channel: channel,
             broker,
@@ -106,7 +106,7 @@ pub(super) fn bridge(id: &str, contract: &str, path: &Path) -> Result<abi::Exter
 // adapter. Each typed callback checks the byte count and contents before
 // returning to the player. Retire the library on a transport/framing fault.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn m7_external_exchange(
+unsafe extern "C" fn streaming_external_exchange(
     channel: *const c_void,
     request: *const u8,
     size: usize,

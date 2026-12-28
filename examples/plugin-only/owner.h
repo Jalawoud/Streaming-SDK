@@ -21,10 +21,10 @@ static const char owner_binding[] =
     "{\"key\":\"enabled\",\"kind\":\"boolean\",\"label\":\"Brighten\",\"default\":true},"
     "{\"key\":\"gain\",\"kind\":\"integer\",\"label\":\"Gain\",\"min\":1,\"max\":24,\"default\":3}]}";
 
-static void *owner_open(const M7OpenV1 *info) {
-    if (!info || info->size < sizeof(M7OwnerOpenV1)) return NULL;
-    Viewer *stream = ((const M7OwnerOpenV1 *)info)->owner;
-    const char *gain = m7_setting(info->settings, "gain");
+static void *owner_open(const StreamingOpenV1 *info) {
+    if (!info || info->size < sizeof(StreamingOwnerOpenV1)) return NULL;
+    Viewer *stream = ((const StreamingOwnerOpenV1 *)info)->owner;
+    const char *gain = streaming_setting(info->settings, "gain");
     if (!stream || !gain || stream->luma_bytes != (size_t)info->width * info->height) return NULL;
     stream->gain = (unsigned)atoi(gain);
     fputs("viewer open\n", stderr);
@@ -36,16 +36,16 @@ static void owner_close(void *ctx) {
     fputs("viewer close\n", stderr);
 }
 
-static int32_t owner_filter(void *ctx, uint8_t *bytes, size_t n, const M7FrameMeta *frame) {
+static int32_t owner_filter(void *ctx, uint8_t *bytes, size_t n, const StreamingFrameMeta *frame) {
     Viewer *stream = ctx;
     if (!stream || n < stream->luma_bytes || !frame) return -1;
     brighten(stream, bytes);
     return 0;
 }
 
-static const M7MediaV1 *owner_table(void) {
-    static const M7MediaV1 table = {
-        .version = M7_MEDIA_ABI, .size = sizeof(table), .contract = "video-filter/1", .id = OWNER,
+static const StreamingMediaV1 *owner_table(void) {
+    static const StreamingMediaV1 table = {
+        .version = STREAMING_MEDIA_ABI, .size = sizeof(table), .contract = "video-filter/1", .id = OWNER,
         .open = owner_open, .close = owner_close, .filter = owner_filter,
     };
     fputs("viewer bind\n", stderr);

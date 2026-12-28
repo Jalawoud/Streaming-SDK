@@ -1,7 +1,7 @@
 //! Shared by two independently packaged workers. The host knows only the
 //! operator's interface and operation grants, never the preset vocabulary.
 use serde::{Deserialize, Serialize};
-use vibeshine_sdk::interfaces::Method;
+use streaming_host_sdk::interfaces::Method;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

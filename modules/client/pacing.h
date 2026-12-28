@@ -5,15 +5,15 @@ extern "C" {
 #endif
 void ml_pace_graph_width(int pixels);
 Policy *ml_pace_open(int fps,int refresh, int adaptive, int scheduled, int vsync, int fixed_options, const int32_t *settings);
-void ml_pace_capture_reader(Policy *, M7CaptureClockReader);
-void ml_pace_capture_stats(Policy *, uint64_t now, M7CaptureStats *);
-int ml_pace_capture_stats_with_window(Policy *, uint64_t now, M7CaptureStats *, M7CaptureWindow *);
+void ml_pace_capture_reader(Policy *, StreamingCaptureClockReader);
+void ml_pace_capture_stats(Policy *, uint64_t now, StreamingCaptureStats *);
+int ml_pace_capture_stats_with_window(Policy *, uint64_t now, StreamingCaptureStats *, StreamingCaptureWindow *);
 void ml_pace_close(Policy *);
 void ml_pace_reset(Policy *);
-uint64_t ml_pace_plan(Policy *, const M7FrameMeta *, uint64_t, uint64_t,
+uint64_t ml_pace_plan(Policy *, const StreamingFrameMeta *, uint64_t, uint64_t,
                       int *);
-uint64_t ml_pace_plan_with_proposal(Policy *, const M7FrameMeta *, uint64_t, uint64_t,
-                                   int *, const M7TimingProposalV1 *);
+uint64_t ml_pace_plan_with_proposal(Policy *, const StreamingFrameMeta *, uint64_t, uint64_t,
+                                   int *, const StreamingTimingProposalV1 *);
 void ml_pace_timed_ready(Policy *, uint64_t id, uint64_t decodeEnd, uint64_t ready,
                          uint64_t displayLead, uint64_t observed);
 void ml_pace_gpu_service(Policy *, uint64_t decode, uint64_t draw, uint64_t observed);
@@ -26,15 +26,15 @@ void ml_pace_feedback(Policy *, uint64_t, uint64_t, uint32_t, uint32_t,
 void ml_pace_displayed(Policy *, uint64_t id, uint64_t display_us, uint64_t now);
 uint64_t ml_pace_timed_slot(Policy *);
 uint64_t ml_pace_intended_interval(Policy *);
-int ml_pace_score(Policy *, uint64_t now, M7PacingScore *);
-void ml_pace_snapshot(Policy *, uint64_t now, M7PolicyStats *, char *text, size_t size);
-void ml_pace_effective_plan(Policy *, M7PolicyStats *);
-void ml_pace_repaint_stats(Policy *, M7RepaintStats *);
+int ml_pace_score(Policy *, uint64_t now, StreamingPacingScore *);
+void ml_pace_snapshot(Policy *, uint64_t now, StreamingPolicyStats *, char *text, size_t size);
+void ml_pace_effective_plan(Policy *, StreamingPolicyStats *);
+void ml_pace_repaint_stats(Policy *, StreamingRepaintStats *);
 int ml_pace_repair_needed(Policy *);
-unsigned ml_pace_points(Policy *,uint64_t now,M7GraphFrame *,unsigned capacity);
+unsigned ml_pace_points(Policy *,uint64_t now,StreamingGraphFrame *,unsigned capacity);
 void ml_pace_disjoint(Policy *);
 const void *ml_pace_capture_graph(Policy *,uint64_t now);
-int ml_pace_draw_graph(const void *snapshot,const M7GraphCanvas *);
+int ml_pace_draw_graph(const void *snapshot,const StreamingGraphCanvas *);
 #ifdef __cplusplus
 }
 #endif

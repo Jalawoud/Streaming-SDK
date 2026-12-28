@@ -188,9 +188,9 @@ public:
     }
   }
 
-  explicit ClientBridge(QString program, QString diagnostics = {})
+  explicit ClientBridge(QString program, QString diagnostics = {}, QString appId = "streaming-client")
       : executable(std::move(program)), exportDirectory(std::move(diagnostics)),
-        pluginManager(executable),
+        pluginManager(executable, 60000, std::move(appId)),
         calibrationWorker(executable,
                           [this] { return child.state() == QProcess::NotRunning; },
                           [this](QString ep, QVariantMap fields) {
@@ -529,11 +529,11 @@ public:
       auto env = child.processEnvironment();
       if (env.isEmpty()) env = QProcessEnvironment::systemEnvironment();
       if (!serviceEndpoint.isEmpty())
-        env.insert("AMATERASU_LAUNCH_V1", QString::fromLatin1(serviceGrant));
+        env.insert("STREAMING_LAUNCH_V1", QString::fromLatin1(serviceGrant));
       if (acceptsLaunchRows)
-        env.insert("TSUKI_LIBRARY_FEATURES", "1");
+        env.insert("STREAMING_LIBRARY_FEATURES", "1");
       else
-        env.remove("TSUKI_LIBRARY_FEATURES");
+        env.remove("STREAMING_LIBRARY_FEATURES");
       child.setProcessEnvironment(env);
     }
     child.start(executable, QStringList{command, endpoint} + args);

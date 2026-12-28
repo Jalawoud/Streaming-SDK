@@ -3,8 +3,8 @@ use std::io;
 use std::sync::{OnceLock, mpsc};
 use std::thread;
 use std::time::Duration;
-use vibeshine_sdk::lifecycle::CleanupFailure;
-use vibeshine_sdk::logging::{Diagnostic, Logger};
+use streaming_host_sdk::lifecycle::CleanupFailure;
+use streaming_host_sdk::logging::{Diagnostic, Logger};
 
 pub const CLEANUP_GRACE: Duration = Duration::from_millis(250);
 // Match the SDK's short flush window. Leave time to release resources even

@@ -6,11 +6,11 @@
 
 typedef struct { unsigned polls, effects; } State;
 
-static void *start(const M7OpenV1 *info) {
+static void *start(const StreamingOpenV1 *info) {
     return info->size >= sizeof(*info) ? calloc(1, sizeof(State)) : NULL;
 }
 
-static int32_t poll(void *ctx, M7ControllerV1 *pads, uint32_t n) {
+static int32_t poll(void *ctx, StreamingControllerV1 *pads, uint32_t n) {
     State *s = ctx;
     if (n < 3) return -1;
     if (++s->polls == 3) return (int32_t)n + 1;
@@ -38,7 +38,7 @@ static int32_t battery_at(void *ctx, uint8_t i, uint8_t *state, uint8_t *percent
     return 1;
 }
 
-static int32_t details(void *ctx, M7PadDetailsV2 *d) {
+static int32_t details(void *ctx, StreamingPadDetailsV2 *d) {
     State *s = ctx;
     d->device = 42;
     d->buttons = s->effects;
@@ -50,7 +50,7 @@ static int32_t details(void *ctx, M7PadDetailsV2 *d) {
     return 1;
 }
 
-static int32_t surface(void *ctx, uint8_t i, M7SurfaceV1 *s) {
+static int32_t surface(void *ctx, uint8_t i, StreamingSurfaceV1 *s) {
     if (i != 1) return 0;
     s->fingers = 1;
     s->contact[0][0] = ((State *)ctx)->polls == 2 ? 1.5f : 0.75f;
@@ -64,41 +64,41 @@ static int32_t attributes(void *ctx, uint8_t i, uint8_t *out, uint32_t n) {
     return 76;
 }
 
-static void feedback(void *ctx, const M7FeedbackV1 *e) {
-    if (e->kind == M7_FEEDBACK_RESET ||
-        (e->kind == M7_MOTORS && e->low == 7 && e->high == 8) ||
-        (e->kind == M7_TRIGGERS && e->high == 42) ||
-        (e->kind == M7_LOCAL_MOTORS && e->duration_ms == 250) ||
-        (e->kind == M7_MOTION_RATE && e->low == 2 && e->high == 120) ||
-        (LEVEL == 2 && e->kind == M7_WAVEFORM && e->sequence == 9 &&
+static void feedback(void *ctx, const StreamingFeedbackV1 *e) {
+    if (e->kind == STREAMING_FEEDBACK_RESET ||
+        (e->kind == STREAMING_MOTORS && e->low == 7 && e->high == 8) ||
+        (e->kind == STREAMING_TRIGGERS && e->high == 42) ||
+        (e->kind == STREAMING_LOCAL_MOTORS && e->duration_ms == 250) ||
+        (e->kind == STREAMING_MOTION_RATE && e->low == 2 && e->high == 120) ||
+        (LEVEL == 2 && e->kind == STREAMING_WAVEFORM && e->sequence == 9 &&
          e->bytes == 960 && e->data[959] == 3) ||
-        (LEVEL == 2 && e->kind == M7_DEVICE_REPORT && e->bytes == 1 && e->data[0] == 3))
+        (LEVEL == 2 && e->kind == STREAMING_DEVICE_REPORT && e->bytes == 1 && e->data[0] == 3))
         ((State *)ctx)->effects |= 1u << e->kind;
 }
 
-static void payload(void *ctx, uint32_t kind, uint32_t sequence, const M7DataViewV1 *v) {
-    if (v->size < sizeof(*v) || v->event != M7_DATA_CHUNK || v->offset ||
+static void payload(void *ctx, uint32_t kind, uint32_t sequence, const StreamingDataViewV1 *v) {
+    if (v->size < sizeof(*v) || v->event != STREAMING_DATA_CHUNK || v->offset ||
         !v->bytes || v->bytes != v->record_bytes || v->data[v->bytes - 1] != 3) return;
-    if ((kind == M7_WAVEFORM && sequence == 9 && v->channels == 2 &&
+    if ((kind == STREAMING_WAVEFORM && sequence == 9 && v->channels == 2 &&
          v->rate == 48000 && v->frame_bytes == 4 && v->bytes == 960 &&
          !strcmp(v->encoding, "pcm_s16le")) ||
-        (kind == M7_DEVICE_REPORT && v->bytes == 4096 && !v->channels &&
+        (kind == STREAMING_DEVICE_REPORT && v->bytes == 4096 && !v->channels &&
          !v->frame_bytes && !v->rate && !strcmp(v->encoding, "application/octet-stream")))
         ((State *)ctx)->effects |= 1u << kind;
 }
 
-M7_MEDIA_EXPORT const M7MediaV1 *m7_get_media_v1(void) {
-    static const M7PadSourceExV2 ext = {
+STREAMING_MEDIA_EXPORT const StreamingMediaV1 *streaming_get_media_v1(void) {
+    static const StreamingPadSourceExV2 ext = {
         .source = {
             .controller = {
                 .base = {
-                    .version = M7_MEDIA_ABI, .id = "core.controller-source.test",
+                    .version = STREAMING_MEDIA_ABI, .id = "core.controller-source.test",
                     .contract = "controller-source/1",
-                    .size = LEVEL == 3 ? sizeof(M7PadSourceExV2) :
-                            LEVEL == 2 ? sizeof(M7PadSourceV2) : sizeof(M7ControllerMediaV1),
-                    .capabilities = M7_CONTROLLER_BATTERY |
-                                    (LEVEL == 1 ? 0 : M7_ROLE_V2) |
-                                    (LEVEL == 3 ? M7_DATA_VIEW : 0),
+                    .size = LEVEL == 3 ? sizeof(StreamingPadSourceExV2) :
+                            LEVEL == 2 ? sizeof(StreamingPadSourceV2) : sizeof(StreamingControllerMediaV1),
+                    .capabilities = STREAMING_CONTROLLER_BATTERY |
+                                    (LEVEL == 1 ? 0 : STREAMING_ROLE_V2) |
+                                    (LEVEL == 3 ? STREAMING_DATA_VIEW : 0),
                     .open = start, .close = free, .controllers = poll,
                 },
                 .battery = battery,

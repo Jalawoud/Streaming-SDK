@@ -7,7 +7,7 @@ use std::{
     collections::BTreeSet,
     panic::{AssertUnwindSafe, catch_unwind},
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     lifecycle::{ProviderContext, ProviderScope},
     logging::{FailureAction, Logger, Warning},
     outcome::{Completion, Decision},

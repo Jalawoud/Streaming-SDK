@@ -48,7 +48,7 @@ typedef struct {
   int planar10_gpu, hdr10_gpu, hdr10_tone_gpu;
   uint64_t next_perf_log;
   int tone_gpu; // 0 not initialized, 1 ready, -1 CPU fallback
-  const M7PacingV1 *pace;
+  const StreamingPacingV1 *pace;
   Policy *policy;
   int width,height,vsync,pacing;
   HWND hwnd;
@@ -82,10 +82,10 @@ typedef struct {
   int fps, vrr_requested, vrr_active;
   int one_pending, qualifying, saw_flip, control;
   uint64_t period_us;
-  M7FixedHandoff handoff;
+  StreamingFixedHandoff handoff;
   uint64_t direct_frame, last_repair_target;
   int direct_shown; // the planes still hold the last picture drawn from them
-  M7RepairHold repair_hold;
+  StreamingRepairHold repair_hold;
   int repair_paced;
   unsigned capped_submits, local_replaced, feedback_fallbacks;
   uint8_t layout[6];
@@ -192,8 +192,8 @@ int ml_dxgi_vrr_active(Presenter *p) { return p->vrr_active; }
 int ml_dxgi_ullm_rate_limit_hz(Presenter *p) { return p->ullm_rate_limit_hz; }
 int ml_dxgi_composition_active(Presenter *p) { return p->comp != NULL; }
 static void init_fixed_timing(Presenter *p) {
-  p->timing.fixed.mode = p->one_pending ? (p->qualifying ? M7_SYNC_WARMUP : M7_SYNC_ULLM) :
-      p->control ? M7_SYNC_CONTROL : p->vsync && !p->comp && !p->vrr_active ? M7_SYNC_DXGI : M7_SYNC_NONE;
+  p->timing.fixed.mode = p->one_pending ? (p->qualifying ? STREAMING_SYNC_WARMUP : STREAMING_SYNC_ULLM) :
+      p->control ? STREAMING_SYNC_CONTROL : p->vsync && !p->comp && !p->vrr_active ? STREAMING_SYNC_DXGI : STREAMING_SYNC_NONE;
   p->timing.fixed.period_us = (uint32_t)p->period_us;
 }
 void ml_dxgi_reset(Presenter *p) {
@@ -202,12 +202,12 @@ void ml_dxgi_reset(Presenter *p) {
   if (p->comp && !p->one_pending) ml_comp_cancel(p->comp);
   p->handoff.flip = 0;
   p->last_repair_target = 0;
-  p->repair_hold = (M7RepairHold){0};
+  p->repair_hold = (StreamingRepairHold){0};
   p->repair_paced = 0;
   draw_stage_reset(&p->draws);
-#ifdef M7_SESSION_HOOKS
-  extern void m7_presentation(uint64_t, uint64_t, uint64_t, unsigned, unsigned, unsigned);
-  m7_presentation(0, clock_us(p), 0, 4, 0, 0);
+#ifdef STREAMING_SESSION_HOOKS
+  extern void streaming_presentation(uint64_t, uint64_t, uint64_t, unsigned, unsigned, unsigned);
+  streaming_presentation(0, clock_us(p), 0, 4, 0, 0);
 #endif
   if (p->pace) p->pace->reset(p->policy);
   memset(p->slots, 0, sizeof(p->slots));
@@ -375,23 +375,23 @@ static int colour(Presenter *p, int hdr) {
           (hdr ? *hdr_planar == 1 : p->planar10_gpu) ? ", GPU 10-bit conversion" : "");
   return 1;
 }
-static void hud_stats(void *ctx,uint64_t now,M7StreamStats *stream,M7CaptureStats *capture,
-                      M7CompactText *compact,char *text,size_t size,const void **picture) {
+static void hud_stats(void *ctx,uint64_t now,StreamingStreamStats *stream,StreamingCaptureStats *capture,
+                      StreamingCompactText *compact,char *text,size_t size,const void **picture) {
   Presenter *p=ctx;
-  M7DxgiPanel panel = m7_dxgi_read_panel(p->pace,p->policy,now,text,size,picture != NULL);
+  StreamingDxgiPanel panel = streaming_dxgi_read_panel(p->pace,p->policy,now,text,size,picture != NULL);
   *capture = panel.capture;
   ml_stats_read(now,stream);
-  int32_t flip_delay = p->comp && p->vrr_active ? m7_vrr_submit_to_flip(&p->timing.fixed,now) : -1;
+  int32_t flip_delay = p->comp && p->vrr_active ? streaming_vrr_submit_to_flip(&p->timing.fixed,now) : -1;
   // Only replace HUD values. The timing feed keeps the coverage budget.
-  if (p->vrr_active) m7_pacing_effective_plan(p->pace,p->policy,&panel.stats);
-  M7PacingScore score = {0};
-  ml_stats_compact_score(&panel.stats,m7_pacing_score(p->pace,p->policy,now,&score) ? &score : NULL,
+  if (p->vrr_active) streaming_pacing_effective_plan(p->pace,p->policy,&panel.stats);
+  StreamingPacingScore score = {0};
+  ml_stats_compact_score(&panel.stats,streaming_pacing_score(p->pace,p->policy,now,&score) ? &score : NULL,
                          NULL,capture,panel.have_window ? &panel.window : NULL,flip_delay,compact);
   if (p->one_pending) snprintf(compact->policy,sizeof compact->policy,"Fixed ULLM: %s\n",
       p->qualifying ? "waiting for matched flips" : "one pending frame maximum");
   if (p->control) snprintf(compact->policy,sizeof compact->policy,"Fixed Composition control (no display gate)\n");
-  M7RepaintStats repaint = ml_stats_repaint();
-  if (repaint.submitted && m7_pacing_has_repaint_stats(p->pace))
+  StreamingRepaintStats repaint = ml_stats_repaint();
+  if (repaint.submitted && streaming_pacing_has_repaint_stats(p->pace))
     p->pace->repaint_stats(p->policy,&repaint);
   ml_stats_append_repaint(compact->policy,sizeof compact->policy,&repaint,0);
   ml_stats_append_repaint(text,size,&repaint,1);
@@ -401,12 +401,12 @@ static const void *hud_capture(void *ctx,uint64_t now) {
   Presenter *p = ctx;
   return p->pace->capture_graph(p->policy, now);
 }
-void ml_dxgi_bind_hud(Presenter *p, M7HudFormatV1 format) {
+void ml_dxgi_bind_hud(Presenter *p, StreamingHudFormatV1 format) {
   p->hud.format = format;
 }
 typedef int (*ChooseMode)(void *policy, const int32_t caps[9], uint8_t result[3]);
 
-Presenter *ml_dxgi_open(SDL_Window *win, int fmt, int hdr, const M7PacingV1 *pace, const int32_t *settings,int fixed_budget,unsigned W,unsigned H,int fps,int vsync,int pacing,int ultra_low_latency,const uint8_t layout[6],const void *font,unsigned font_len,
+Presenter *ml_dxgi_open(SDL_Window *win, int fmt, int hdr, const StreamingPacingV1 *pace, const int32_t *settings,int fixed_budget,unsigned W,unsigned H,int fps,int vsync,int pacing,int ultra_low_latency,const uint8_t layout[6],const void *font,unsigned font_len,
                         void *policy, ChooseMode choose) {
   SDL_SysWMinfo wm;
   SDL_VERSION(&wm.version);
@@ -454,33 +454,33 @@ Presenter *ml_dxgi_open(SDL_Window *win, int fmt, int hdr, const M7PacingV1 *pac
     IDXGIFactory5_Release(f5);
   }
   const int guarded = p->capable;
-  p->control = ultra_low_latency == M7_COMPOSITION_CONTROL;
+  p->control = ultra_low_latency == STREAMING_COMPOSITION_CONTROL;
   const char *composition = getenv("MOONLIGHT_VRR_COMPOSITION");
   const int allow_composition = !composition || strcmp(composition, "0") != 0;
-  const int32_t caps[9] = {want_vrr, pace ? ultra_low_latency : M7_ULLM_OFF, !!vsync, !!tearing,
+  const int32_t caps[9] = {want_vrr, pace ? ultra_low_latency : STREAMING_ULLM_OFF, !!vsync, !!tearing,
                            !!p->output_matched, !!guarded, allow_composition, fps, p->hz};
   uint8_t choice[3];
-  if (!choose || !choose(policy, caps, choice) || choice[0] > M7_COMPOSITION_FIXED ||
-      choice[1] > M7_DXGI_VRR_TEARING || choice[2] > 1) {
+  if (!choose || !choose(policy, caps, choice) || choice[0] > STREAMING_COMPOSITION_FIXED ||
+      choice[1] > STREAMING_DXGI_VRR_TEARING || choice[2] > 1) {
     hr = E_FAIL;
     goto end;
   }
   // A worker can select only paths qualified by this output and user settings.
   for (int i = 0; i < 2; ++i) {
-    M7PresentMode m = (M7PresentMode)choice[i];
-    if (m == M7_DXGI_FIXED) continue;
+    StreamingPresentMode m = (StreamingPresentMode)choice[i];
+    if (m == STREAMING_DXGI_FIXED) continue;
     if (!p->output_matched || fps <= 0 || fps > p->hz ||
-        (m7_mode_uses_vrr(m) && !(want_vrr && tearing)) ||
-        (m == M7_DXGI_VRR_TEARING ? vsync : !vsync) ||
-        (m == M7_DXGI_VRR_GUARDED && !guarded) ||
-        (m == M7_COMPOSITION_VRR && (!allow_composition || fps >= p->hz)) ||
-        (m == M7_COMPOSITION_FIXED && (!allow_composition || !pace || !ultra_low_latency))) {
+        (streaming_mode_uses_vrr(m) && !(want_vrr && tearing)) ||
+        (m == STREAMING_DXGI_VRR_TEARING ? vsync : !vsync) ||
+        (m == STREAMING_DXGI_VRR_GUARDED && !guarded) ||
+        (m == STREAMING_COMPOSITION_VRR && (!allow_composition || fps >= p->hz)) ||
+        (m == STREAMING_COMPOSITION_FIXED && (!allow_composition || !pace || !ultra_low_latency))) {
       hr = E_FAIL;
       goto end;
     }
   }
   p->ullm_rate_limit_hz = choice[2] ? p->hz : 0;
-  M7PresentMode mode = (M7PresentMode)choice[0];
+  StreamingPresentMode mode = (StreamingPresentMode)choice[0];
   DXGI_SWAP_CHAIN_DESC1 desc = {0};
   RECT client;
   if (!GetClientRect(p->hwnd, &client) || client.right <= client.left || client.bottom <= client.top) {
@@ -500,14 +500,14 @@ Presenter *ml_dxgi_open(SDL_Window *win, int fmt, int hdr, const M7PacingV1 *pac
   desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
   desc.Scaling = DXGI_SCALING_STRETCH;
   desc.AlphaMode = DXGI_ALPHA_MODE_UNSPECIFIED;
-  if (mode == M7_COMPOSITION_VRR || mode == M7_COMPOSITION_FIXED) {
+  if (mode == STREAMING_COMPOSITION_VRR || mode == STREAMING_COMPOSITION_FIXED) {
     hr = ml_comp_open(p->dev, p->hwnd, desc.Format, desc.Width, desc.Height, &p->comp);
     if (FAILED(hr)) {
       fprintf(stderr, "[pacing] composition unavailable (0x%08lx); using DXGI fallback\n", (unsigned long)hr);
-      mode = (M7PresentMode)choice[1];
+      mode = (StreamingPresentMode)choice[1];
     }
   }
-  if (p->control && (!p->comp || mode != M7_COMPOSITION_FIXED)) {
+  if (p->control && (!p->comp || mode != STREAMING_COMPOSITION_FIXED)) {
     fprintf(stderr, "[display] fixed Composition control unavailable; refusing mismatched comparison\n");
     hr = E_FAIL;
     goto end;
@@ -517,16 +517,16 @@ Presenter *ml_dxgi_open(SDL_Window *win, int fmt, int hdr, const M7PacingV1 *pac
     IDXGIAdapter_AddRef(adapter);
     p->capable = 1;
     fprintf(stderr, "[display] %s: Windows compositional swapchain (IPresentationManager, timed presents)\n",
-            mode == M7_COMPOSITION_VRR ? "VRR" : "fixed refresh");
+            mode == STREAMING_COMPOSITION_VRR ? "VRR" : "fixed refresh");
   } else {
-    if (mode == M7_DXGI_VRR_GUARDED) {
+    if (mode == STREAMING_DXGI_VRR_GUARDED) {
       D3D11_QUERY_DESC event = {D3D11_QUERY_EVENT, 0};
       if (FAILED(ID3D11Device_CreateQuery(p->dev, &event, &p->upload_done)))
-        mode = M7_DXGI_FIXED;
+        mode = STREAMING_DXGI_FIXED;
     }
-    p->capable = mode != M7_DXGI_FIXED;
+    p->capable = mode != STREAMING_DXGI_FIXED;
     desc.Flags = ((p->capable || !vsync) && tearing) ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
-    if (mode == M7_DXGI_VRR_GUARDED)
+    if (mode == STREAMING_DXGI_VRR_GUARDED)
       desc.Flags |= DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
     hr = IDXGIFactory2_CreateSwapChainForHwnd(factory, (IUnknown *)p->dev,
                                             p->hwnd, &desc, NULL, NULL, &p->swap);
@@ -547,11 +547,11 @@ Presenter *ml_dxgi_open(SDL_Window *win, int fmt, int hdr, const M7PacingV1 *pac
     CHECK(IDXGIFactory2_MakeWindowAssociation(factory, p->hwnd, DXGI_MWA_NO_WINDOW_CHANGES));
     CHECK(bind_target(p));
     fprintf(stderr, "[display] DXGI flip-discard (%s%s)\n",
-            mode == M7_DXGI_VRR_GUARDED ? "guarded VRR" :
-            mode == M7_DXGI_VRR_TEARING ? "VRR, V-Sync off" : "standard",
+            mode == STREAMING_DXGI_VRR_GUARDED ? "guarded VRR" :
+            mode == STREAMING_DXGI_VRR_TEARING ? "VRR, V-Sync off" : "standard",
             p->admission ? ", waitable" : "");
   }
-  p->vrr_active = m7_mode_uses_vrr(mode);
+  p->vrr_active = streaming_mode_uses_vrr(mode);
   if (p->control)
     fprintf(stderr, "[display] fixed Composition control: provider slot planner, no display gate\n");
   else if (ultra_low_latency)
@@ -569,13 +569,13 @@ Presenter *ml_dxgi_open(SDL_Window *win, int fmt, int hdr, const M7PacingV1 *pac
   ml_stats_start(ml_frame_clock(), p->vrr_active ? settings : NULL);
   p->pacing = pace && p->pacing && (!p->capable || p->control);
   if (pace) {
-    int fixed_options = (p->pacing ? M7_FIXED_PACING : 0) | M7_ACCEPTS_DXGI_PRESENT_WINDOW | M7_ACCEPTS_CAPTURE_BOUNDS;
-    if (mode == M7_COMPOSITION_FIXED && !p->control && p->period_us) {
-      fixed_options |= M7_FIXED_ONE_PENDING;
+    int fixed_options = (p->pacing ? STREAMING_FIXED_PACING : 0) | STREAMING_ACCEPTS_DXGI_PRESENT_WINDOW | STREAMING_ACCEPTS_CAPTURE_BOUNDS;
+    if (mode == STREAMING_COMPOSITION_FIXED && !p->control && p->period_us) {
+      fixed_options |= STREAMING_FIXED_ONE_PENDING;
       p->one_pending = p->qualifying = 1;
       fprintf(stderr,"[handoff] fixed-refresh ULLM; qualifying synchronized Composition, period %llu us\n", (unsigned long long)p->period_us);
     }
-    if (fixed_budget) fixed_options |= M7_FIXED_BUFFER_TIME;
+    if (fixed_budget) fixed_options |= STREAMING_FIXED_BUFFER_TIME;
     p->policy = pace->open(fps, p->hz, p->vrr_active, p->comp != NULL, vsync, fixed_options, settings);
     if (!p->policy) { hr = E_OUTOFMEMORY; goto end; }
     pace->capture_reader(p->policy, ml_capture_clock);
@@ -628,28 +628,28 @@ void ml_dxgi_poll(Presenter *p) {
       uint64_t now = clock_us(p);
       // Keep admission independent of the graph ring: resetting a decoder
       // epoch must neither free an outstanding ID nor strand its confirmation.
-      int confirmed = p->one_pending && m7_handoff_confirm(&p->handoff, os_id, display_us, now);
+      int confirmed = p->one_pending && streaming_handoff_confirm(&p->handoff, os_id, display_us, now);
       if (confirmed && p->qualifying) {
         p->qualifying = 0;
-        p->timing.fixed.mode = M7_SYNC_ULLM;
+        p->timing.fixed.mode = STREAMING_SYNC_ULLM;
         fprintf(stderr,"[handoff] latest present confirmed; one-pending pacing active\n");
       }
       if (entry.count != os_id || !display_us || display_us > now || now - display_us > 100000) continue;
       if (display_us <= p->timing.last_flip) continue;
       if (p->vrr_active || p->control || confirmed || p->qualifying) {
-        int matched = m7_fixed_match(&p->timing.fixed,entry.id,os_id,display_us,now);
+        int matched = streaming_fixed_match(&p->timing.fixed,entry.id,os_id,display_us,now);
         if (p->vrr_active) {
           if (!matched) continue;
-          m7_vrr_observe_flip(&p->timing,entry.target,display_us);
+          streaming_vrr_observe_flip(&p->timing,entry.target,display_us);
         }
       }
       if (p->one_pending) p->saw_flip = 1;
       timing_interval(&p->timing.flip, &p->timing.last_flip, display_us);
       if (entry.target) timing_record(&p->timing.error, display_us, (int64_t)display_us - (int64_t)entry.target);
       p->seen = os_id;
-#ifdef M7_SESSION_HOOKS
-      extern void m7_presentation(uint64_t, uint64_t, uint64_t, unsigned, unsigned, unsigned);
-      m7_presentation(entry.id, display_us, now, 1, 0, 0);
+#ifdef STREAMING_SESSION_HOOKS
+      extern void streaming_presentation(uint64_t, uint64_t, uint64_t, unsigned, unsigned, unsigned);
+      streaming_presentation(entry.id, display_us, now, 1, 0, 0);
 #endif
       if (p->pace) p->pace->displayed(p->policy, entry.id, display_us, now);
       if (++p->matched <= 3) fprintf(stderr, "[composition] independent flip present %llu -> frame %llu, display QPC %llu us\n",
@@ -660,13 +660,13 @@ void ml_dxgi_poll(Presenter *p) {
   DXGI_FRAME_STATISTICS s = {0};
   HRESULT r = IDXGISwapChain1_GetFrameStatistics(p->swap, &s);
   if (r == DXGI_ERROR_FRAME_STATISTICS_DISJOINT) {
-#ifdef M7_SESSION_HOOKS
-    extern void m7_presentation(uint64_t, uint64_t, uint64_t, unsigned, unsigned, unsigned);
-    m7_presentation(0, clock_us(p), 0, 4, 0, 0);
+#ifdef STREAMING_SESSION_HOOKS
+    extern void streaming_presentation(uint64_t, uint64_t, uint64_t, unsigned, unsigned, unsigned);
+    streaming_presentation(0, clock_us(p), 0, 4, 0, 0);
 #endif
     if (p->pace) p->pace->disjoint(p->policy);
     memset(p->slots, 0, sizeof(p->slots));
-    p->timing.fixed = (M7FixedHistory){0};
+    p->timing.fixed = (StreamingFixedHistory){0};
     init_fixed_timing(p);
     return;
   }
@@ -678,14 +678,14 @@ void ml_dxgi_poll(Presenter *p) {
     p->seen = s.PresentCount;
     p->matched++;
     uint64_t qpc = micros(p,s.SyncQPCTime.QuadPart), now = clock_us(p);
-    if (p->timing.fixed.mode == M7_SYNC_DXGI) {
-      const M7FixedFrame *frame = &p->timing.fixed.frames[entry.id % HUD_N];
-      uint64_t estimate = m7_project_refresh(frame->submitted,qpc,s.PresentRefreshCount,s.SyncRefreshCount,now,p->hz);
-      m7_fixed_match(&p->timing.fixed,entry.id,s.PresentCount,estimate,now);
+    if (p->timing.fixed.mode == STREAMING_SYNC_DXGI) {
+      const StreamingFixedFrame *frame = &p->timing.fixed.frames[entry.id % HUD_N];
+      uint64_t estimate = streaming_project_refresh(frame->submitted,qpc,s.PresentRefreshCount,s.SyncRefreshCount,now,p->hz);
+      streaming_fixed_match(&p->timing.fixed,entry.id,s.PresentCount,estimate,now);
     }
-#ifdef M7_SESSION_HOOKS
-    extern void m7_presentation(uint64_t, uint64_t, uint64_t, unsigned, unsigned, unsigned);
-    m7_presentation(entry.id, qpc, now, 2, s.PresentRefreshCount, s.SyncRefreshCount);
+#ifdef STREAMING_SESSION_HOOKS
+    extern void streaming_presentation(uint64_t, uint64_t, uint64_t, unsigned, unsigned, unsigned);
+    streaming_presentation(entry.id, qpc, now, 2, s.PresentRefreshCount, s.SyncRefreshCount);
 #endif
     if (p->pace) p->pace->feedback(p->policy,entry.id,qpc,s.PresentRefreshCount,s.SyncRefreshCount,now);
     if (p->samples++ < 3)
@@ -709,7 +709,7 @@ HRESULT ml_dxgi_handoff_ready(Presenter *p) {
   if (p->qualifying && !p->saw_flip) return S_OK;
   ml_dxgi_poll(p);
   if (!p->handoff.pending) return S_OK;
-  if (clock_us(p) - p->handoff.submitted < M7_HANDOFF_STALE_US) return S_FALSE;
+  if (clock_us(p) - p->handoff.submitted < STREAMING_HANDOFF_STALE_US) return S_FALSE;
   fprintf(stderr,"[handoff] no matched flip for present %llu; replacing manager for synchronized ASAP fallback\n", (unsigned long long)p->handoff.pending);
   ++p->feedback_fallbacks;
   ID3D11DeviceContext_OMSetRenderTargets(p->ctx, 0, NULL, NULL);
@@ -721,7 +721,7 @@ HRESULT ml_dxgi_handoff_ready(Presenter *p) {
                             p->out_w, p->out_h, &p->comp);
   if (FAILED(hr)) return hr;
   if (!colour(p,p->active_hdr)) return E_FAIL;
-  p->handoff = (M7FixedHandoff){0}; p->qualifying = 1; p->saw_flip = 0;
+  p->handoff = (StreamingFixedHandoff){0}; p->qualifying = 1; p->saw_flip = 0;
   ml_dxgi_reset(p);
   return S_OK;
 }
@@ -769,15 +769,15 @@ static HRESULT check_upload(Presenter *p, UINT sequence) {
   return hr;
 }
 static unsigned timing_path(const Presenter *p) {
-  return p->comp ? M7_PATH_TIMED : p->capable ? M7_PATH_GUARDED : p->vrr_requested ? M7_PATH_UNAVAILABLE : M7_PATH_OFF;
+  return p->comp ? STREAMING_PATH_TIMED : p->capable ? STREAMING_PATH_GUARDED : p->vrr_requested ? STREAMING_PATH_UNAVAILABLE : STREAMING_PATH_OFF;
 }
-unsigned ml_dxgi_points(Presenter *p,uint64_t now,M7GraphFrame *out,unsigned n) {
+unsigned ml_dxgi_points(Presenter *p,uint64_t now,StreamingGraphFrame *out,unsigned n) {
   return p->pace ? p->pace->points(p->policy, now, out, n) : 0;
 }
-int ml_dxgi_timing(Presenter *p, M7TimingSnapshot *out, size_t size) {
+int ml_dxgi_timing(Presenter *p, StreamingTimingSnapshot *out, size_t size) {
   if (size != sizeof(*out)) return 0;
-  *out = m7_snapshot(&p->timing, clock_us(p), timing_path(p), p->fps, p->hz, p->epoch);
-  M7DxgiPanel panel = m7_dxgi_read_panel(p->pace,p->policy,out->observed_us,NULL,0,0);
+  *out = streaming_snapshot(&p->timing, clock_us(p), timing_path(p), p->fps, p->hz, p->epoch);
+  StreamingDxgiPanel panel = streaming_dxgi_read_panel(p->pace,p->policy,out->observed_us,NULL,0,0);
   out->policy = panel.stats;
   out->capture = panel.capture;
   ml_stats_read(out->observed_us,&out->stream);
@@ -796,8 +796,8 @@ typedef struct {
 // Called only with tracing enabled. Newer feedback retires a missing ID
 // without assigning its display time to a neighbour. Never wait for the OS.
 int ml_dxgi_resolve_trace(Presenter *p, uint64_t id, TraceSample *sample) {
-  const M7FixedHistory *h = &p->timing.fixed;
-  const M7FixedFrame *f = &h->frames[id % HUD_N];
+  const StreamingFixedHistory *h = &p->timing.fixed;
+  const StreamingFixedFrame *f = &h->frames[id % HUD_N];
   if (p->epoch != sample->epoch || f->frame != id || f->present != sample->present_id) return 1;
   if (!f->display && h->matched < id) return 0;
   sample->display_us = f->display;
@@ -808,9 +808,9 @@ static void record_submission(Presenter *p, uint64_t id, uint64_t present, Trace
   sample->present_id = present;
   sample->fixed_mode = p->timing.fixed.mode;
   if (!p->comp && !sample->fixed_mode) return; // no per-frame DXGI display estimate
-  m7_fixed_submit(&p->timing.fixed,id,present,sample->decoded_us,sample->submitted_us,sample->planned_refresh_us);
+  streaming_fixed_submit(&p->timing.fixed,id,present,sample->decoded_us,sample->submitted_us,sample->planned_refresh_us);
 }
-void ml_dxgi_local_skip(Presenter *p, const M7FrameMeta *frame, uint64_t decoded, TraceSample *sample) {
+void ml_dxgi_local_skip(Presenter *p, const StreamingFrameMeta *frame, uint64_t decoded, TraceSample *sample) {
   ++p->local_replaced;
   *sample = (TraceSample){.decoded_us=decoded,.adaptive_eligible=p->vrr_active,.epoch=p->epoch,
       .fixed_mode=p->timing.fixed.mode,.period_us=p->timing.fixed.period_us,
@@ -820,9 +820,9 @@ void ml_dxgi_local_skip(Presenter *p, const M7FrameMeta *frame, uint64_t decoded
 }
 int ml_decoder_can_write_planes(void *handle, int hdr);
 int ml_decoder_receive_pyro(void *handle, uint8_t *out, int out_len,
-                            M7FrameMeta *meta, const M7PyroPacket *packets,
+                            StreamingFrameMeta *meta, const StreamingPyroPacket *packets,
                             size_t packet_count, uint32_t critical_packets,
-                            const M7PyroPlanes *planes);
+                            const StreamingPyroPlanes *planes);
 
 static int planar_ready(const Presenter *p) {
   if (p->full_range) return 0;
@@ -833,11 +833,11 @@ static int planar_ready(const Presenter *p) {
 // Scheduled VRR draws before the next decode. Fixed ULLM can defer that
 // draw, so the caller excludes frames while a previous one owns the planes.
 // Write only to discardable inputs. Zero declines without consuming the unit.
-int ml_dxgi_receive_pyro(Presenter *p, void *decoder, uint64_t id, M7FrameMeta *meta,
-                         const M7PyroPacket *packets, size_t count, uint32_t critical) {
+int ml_dxgi_receive_pyro(Presenter *p, void *decoder, uint64_t id, StreamingFrameMeta *meta,
+                         const StreamingPyroPacket *packets, size_t count, uint32_t critical) {
   if (!(p->one_pending || (p->comp && p->vrr_active)) || !p->ten || !planar_ready(p) ||
       !ml_decoder_can_write_planes(decoder, p->active_hdr)) return 0;
-  M7PyroPlanes planes = {0};
+  StreamingPyroPlanes planes = {0};
   unsigned mapped = 0;
   int result = 0;
   for (unsigned i = 0; i < 3; ++i) {
@@ -889,11 +889,11 @@ static uint64_t wait_for_deadline(Presenter *p, uint64_t now, uint64_t duration,
 
 // Stack-owned by ml_dxgi_submit. Composition calls back synchronously
 // after buffer setup, immediately before the actual Present.
-struct M7PresentHandoff {
+struct StreamingPresentHandoff {
   Presenter *presenter;
   uint64_t release, fine, waited, begin;
 };
-uint64_t ml_dxgi_wait_for_present(M7PresentHandoff *h) {
+uint64_t ml_dxgi_wait_for_present(StreamingPresentHandoff *h) {
   uint64_t now = clock_us(h->presenter);
   if (now >= h->release) return now;
   h->begin = now;
@@ -962,7 +962,7 @@ void *ml_dxgi_device(Presenter *p) { return p->dev; }
 // borrowed D3D11 resources. The presenter retains scheduling and feedback.
 typedef struct {
   void *context;
-  M7RepairFn run;
+  StreamingRepairFn run;
   int32_t result;
 } RepairInput;
 
@@ -974,10 +974,10 @@ int ml_dxgi_shared_acquire(Presenter *p) { return local_acquire(&p->local); }
 int ml_dxgi_shared_release(Presenter *p) { return local_release(&p->local); }
 
 long ml_dxgi_submit(Presenter *p, const uint8_t *yuv, uint64_t id, int overlay, int verify_upload,
-                    const M7FrameMeta *frame, uint64_t decoded,TraceSample *sample, RepairInput *repair,
+                    const StreamingFrameMeta *frame, uint64_t decoded,TraceSample *sample, RepairInput *repair,
                     DrawInputs *draws) {
   const uint32_t *meta = frame->tags;
-  const int generated = m7_generated(frame);
+  const int generated = streaming_generated(frame);
   // Record measured producer boundaries even when this presentation is skipped.
   // A missing decoder timestamp stays missing; never train on a plan-time substitute.
   *sample = (TraceSample){.decoded_us = decoded, .adaptive_eligible = p->vrr_active,
@@ -985,7 +985,7 @@ long ml_dxgi_submit(Presenter *p, const uint8_t *yuv, uint64_t id, int overlay, 
       .decode_submit_us = frame->decode_submit_us, .lost_packets = frame->lost_packets};
   if (decoded >= p->next_perf_log) {
     p->next_perf_log = decoded + 5000000;
-    M7StreamStats stats;
+    StreamingStreamStats stats;
     ml_stats_read(decoded, &stats);
     if (stats.live && stats.duration_us) {
       double hz = 1e6/stats.duration_us;
@@ -996,7 +996,7 @@ long ml_dxgi_submit(Presenter *p, const uint8_t *yuv, uint64_t id, int overlay, 
               stats.rendered ? stats.render_us/(1000.*stats.rendered) : 0.,
               (unsigned long long)stats.pacing_skips);
       if (p->pace && p->comp && p->vrr_active)
-        m7_log_repair_score(p->pace, p->policy, decoded, repair != NULL);
+        streaming_log_repair_score(p->pace, p->policy, decoded, repair != NULL);
     }
   }
   // Decline before planning, so a repeat that is no longer possible leaves no
@@ -1036,11 +1036,11 @@ long ml_dxgi_submit(Presenter *p, const uint8_t *yuv, uint64_t id, int overlay, 
   OriginalDraw original = {p, yuv, id, verify_upload, generated, 0, S_OK};
   uint64_t target = now;
   if (p->pace && !repairing) {
-#ifdef M7_DXGI_BROKER
+#ifdef STREAMING_DXGI_BROKER
     // The planar draw can use a fresh upload or planes already populated
     // by the decoder. Keep CPU conversion and colour changes in order.
     if (p->ten && !change_colour && !verify_upload && !p->local.acquired && planar_ready(p))
-      target = m7_pacing_plan_during(p->pace, p->policy, frame, decoded, now, &latch,
+      target = streaming_pacing_plan_during(p->pace, p->policy, frame, decoded, now, &latch,
                                      draw_original, &original);
     else
 #endif
@@ -1061,17 +1061,17 @@ long ml_dxgi_submit(Presenter *p, const uint8_t *yuv, uint64_t id, int overlay, 
     if (!original.done) draw_original(&original);
     if (FAILED(original.result)) return original.result;
   }
-  M7RepairScheduleV1 schedule = {.decoded_us = sample->decoded_us, .refresh_us = (uint32_t)p->period_us};
-  uint64_t overlap = m7_repair_overlap_us(p->repair_hold, frame->reassembled_us, frame->decode_submit_us);
-  if (!generated) p->repair_hold = (M7RepairHold){0};
+  StreamingRepairScheduleV1 schedule = {.decoded_us = sample->decoded_us, .refresh_us = (uint32_t)p->period_us};
+  uint64_t overlap = streaming_repair_overlap_us(p->repair_hold, frame->reassembled_us, frame->decode_submit_us);
+  if (!generated) p->repair_hold = (StreamingRepairHold){0};
   if (repairing) {
     // Borrow the original RGB surface. Direct PyroWave planes have no
     // readable CPU copy. Never wait for a future decode or read pixels back.
-    M7DxgiDeadline deadline = {0};
-    M7DxgiBatch batch = {
+    StreamingDxgiDeadline deadline = {0};
+    StreamingDxgiBatch batch = {
       .input = {
         .base = {
-          .size = sizeof(M7DxgiRepairFrameV1), .epoch = p->epoch, .id = id, .frame = frame,
+          .size = sizeof(StreamingDxgiRepairFrameV1), .epoch = p->epoch, .id = id, .frame = frame,
           .context = p->ctx, .back = p->back, .target = p->target,
           .previous_target_us = p->last_repair_target, .now_us = clock_us(p),
           .schedule = p->comp && p->vrr_active ? &schedule : NULL
@@ -1080,10 +1080,10 @@ long ml_dxgi_submit(Presenter *p, const uint8_t *yuv, uint64_t id, int overlay, 
       },
       .decoded = decoded, .now = now, .refresh = p->period_us, .deadline = &deadline
     };
-#ifdef M7_DXGI_BROKER
+#ifdef STREAMING_DXGI_BROKER
     // On the CPU conversion path, combining the requests reduced the
     // number of waits but increased overall frame preparation time.
-    if (p->ten && planar_ready(p)) m7_pacing_bind_batch(&batch, p->pace, p->policy);
+    if (p->ten && planar_ready(p)) streaming_pacing_bind_batch(&batch, p->pace, p->policy);
 #endif
     repair->result = repair->run(repair->context, &batch.input.base, &sample->repair_rtp);
     if (repair->result == 1) {
@@ -1091,7 +1091,7 @@ long ml_dxgi_submit(Presenter *p, const uint8_t *yuv, uint64_t id, int overlay, 
       ID3D11DeviceContext_OMSetRenderTargets(p->ctx, 1, &p->target, NULL);
       ID3D11DeviceContext_PSSetShader(p->ctx, p->blit.ps, NULL, 0);
     }
-    target = m7_dxgi_finish_plan(p->pace, p->policy, &batch, repair->result,
+    target = streaming_dxgi_finish_plan(p->pace, p->policy, &batch, repair->result,
                                 sample->repair_rtp, &latch, &schedule);
     // Preserve spacing for the first native slot after rate lock ends.
     if (p->repair_paced && p->last_repair_target && target < p->last_repair_target + p->period_us)
@@ -1109,11 +1109,11 @@ long ml_dxgi_submit(Presenter *p, const uint8_t *yuv, uint64_t id, int overlay, 
   if (draws && !verify_upload) {
     const D3D11_VIEWPORT fit = blit_fit(p->width, p->height, p->out_w, p->out_h);
     uint64_t at = clock_us(p);
-    M7DrawFrameV1 args = {
+    StreamingDrawFrameV1 args = {
       .size = sizeof(args), .epoch = p->epoch, .id = id, .frame = frame,
       .target_us = target > at ? target : 0, .now_us = at,
       .width = p->out_w, .height = p->out_h,
-      .colour = p->native_hdr ? M7_COLOUR_PQ_BT2020 : M7_COLOUR_SRGB,
+      .colour = p->native_hdr ? STREAMING_COLOUR_PQ_BT2020 : STREAMING_COLOUR_SRGB,
       .picture = {{0, 0, 1, 1}, {fit.TopLeftX / p->out_w, fit.TopLeftY / p->out_h, fit.Width / p->out_w, fit.Height / p->out_h}},
       .context = p->ctx, .target = p->target
     };
@@ -1136,30 +1136,30 @@ long ml_dxgi_submit(Presenter *p, const uint8_t *yuv, uint64_t id, int overlay, 
     if (p->one_pending) {
       if (!p->qualifying && p->handoff.pending) return E_UNEXPECTED; // last line of defense at Present
       const uint64_t period = p->period_us;
-      sample->planned_refresh_us = p->qualifying ? 0 : m7_handoff_refresh(p->handoff.flip,period,enqueue);
-      target = m7_handoff_eligibility(sample->planned_refresh_us,period);
+      sample->planned_refresh_us = p->qualifying ? 0 : streaming_handoff_refresh(p->handoff.flip,period,enqueue);
+      target = streaming_handoff_eligibility(sample->planned_refresh_us,period);
       sample->target_us = target;
     } else if (!target) target = enqueue;
-    if (target > enqueue && target - enqueue > M7_VRR_QUEUE_HORIZON_US) {
+    if (target > enqueue && target - enqueue > STREAMING_VRR_QUEUE_HORIZON_US) {
       // Do not queue an image at a stale/discontinuous future deadline.
       ml_dxgi_reset(p);
       return S_FALSE;
     }
-    M7PresentHandoff handoff = {.presenter=p};
+    StreamingPresentHandoff handoff = {.presenter=p};
     if (p->vrr_active && p->fps > 0) {
       uint64_t queued = frame->reassembled_us && frame->decode_submit_us >= frame->reassembled_us ?
           frame->decode_submit_us - frame->reassembled_us : 0;
-      if (!generated) m7_vrr_observe_source(&p->timing.source, meta);
+      if (!generated) streaming_vrr_observe_source(&p->timing.source, meta);
       uint64_t ready = clock_us(p);
       uint64_t period = 1000000u / p->fps;
       int active = repairing && repair->result >= 0;
       uint64_t received = frame->receive_us && frame->receive_us <= frame->reassembled_us ?
                           frame->receive_us : frame->reassembled_us;
-      uint64_t wait = active ? m7_vrr_repair_wait_us(&p->timing, target, ready, period,
+      uint64_t wait = active ? streaming_vrr_repair_wait_us(&p->timing, target, ready, period,
           schedule.source_period_us, queued, received, overlap) :
-          m7_vrr_wait_us(&p->timing, target, ready, period, queued);
+          streaming_vrr_wait_us(&p->timing, target, ready, period, queued);
       handoff.release = ready + wait;
-      handoff.fine = m7_vrr_slot_fine_wait_us(&p->timing, target, wait, active);
+      handoff.fine = streaming_vrr_slot_fine_wait_us(&p->timing, target, wait, active);
     }
     uint64_t os_id = 0;
     HRESULT hr = ml_comp_present(p->comp, target, &os_id, &handoff, &enqueue);
@@ -1167,9 +1167,9 @@ long ml_dxgi_submit(Presenter *p, const uint8_t *yuv, uint64_t id, int overlay, 
     // The provider uses nonzero scheduled time to identify Composition;
     // ASAP has no future deadline. Keep the actual SetTargetTime(0) in the trace.
     uint64_t effective = target ? target : enqueue;
-#ifdef M7_SESSION_HOOKS
-    extern void m7_presentation(uint64_t, uint64_t, uint64_t, unsigned, unsigned, unsigned);
-    m7_presentation(id, enqueue, clock_us(p), 3, 0, 0);
+#ifdef STREAMING_SESSION_HOOKS
+    extern void streaming_presentation(uint64_t, uint64_t, uint64_t, unsigned, unsigned, unsigned);
+    streaming_presentation(id, enqueue, clock_us(p), 3, 0, 0);
 #endif
     if (p->pace) p->pace->commit(p->policy, id, enqueue, hr == S_OK, 0, effective);
     if (hr == S_OK) {
@@ -1177,7 +1177,7 @@ long ml_dxgi_submit(Presenter *p, const uint8_t *yuv, uint64_t id, int overlay, 
       if (repairing && (!sample->interpolated || schedule.source_period_us)) {
         if (schedule.source_period_us && handoff.waited) {
           uint64_t end = handoff.begin + handoff.waited;
-          p->repair_hold = (M7RepairHold){handoff.begin, end < handoff.release ? end : handoff.release};
+          p->repair_hold = (StreamingRepairHold){handoff.begin, end < handoff.release ? end : handoff.release};
         }
         // A late handoff is the actual pacing anchor. Do not compound the
         // miss by compressing the next interval against an obsolete target.
@@ -1207,9 +1207,9 @@ long ml_dxgi_submit(Presenter *p, const uint8_t *yuv, uint64_t id, int overlay, 
   if (target > now && target - now <= 40000) {
     wait_for_deadline(p, now, target-now, 0);
   } else if (target > now) {
-#ifdef M7_SESSION_HOOKS
-    extern void m7_presentation(uint64_t, uint64_t, uint64_t, unsigned, unsigned, unsigned);
-    m7_presentation(0, clock_us(p), 0, 4, 0, 0);
+#ifdef STREAMING_SESSION_HOOKS
+    extern void streaming_presentation(uint64_t, uint64_t, uint64_t, unsigned, unsigned, unsigned);
+    streaming_presentation(0, clock_us(p), 0, 4, 0, 0);
 #endif
     if (p->pace) p->pace->reset(p->policy);
     latch = 1;
@@ -1231,9 +1231,9 @@ long ml_dxgi_submit(Presenter *p, const uint8_t *yuv, uint64_t id, int overlay, 
   sample->submitted_us=enqueue;sample->immediate=immediate;
   HRESULT hr = IDXGISwapChain1_Present(
       p->swap, (immediate || !p->vsync) ? 0 : 1, immediate ? DXGI_PRESENT_ALLOW_TEARING : 0);
-#ifdef M7_SESSION_HOOKS
-  extern void m7_presentation(uint64_t, uint64_t, uint64_t, unsigned, unsigned, unsigned);
-  m7_presentation(id, enqueue, clock_us(p), 3, 0, 0);
+#ifdef STREAMING_SESSION_HOOKS
+  extern void streaming_presentation(uint64_t, uint64_t, uint64_t, unsigned, unsigned, unsigned);
+  streaming_presentation(id, enqueue, clock_us(p), 3, 0, 0);
 #endif
   if (p->pace) p->pace->commit(p->policy, id, enqueue, hr == S_OK, !immediate, 0);
   if (hr == S_OK && repairing && !sample->interpolated) p->last_repair_target = target;

@@ -1,7 +1,7 @@
 //! Sign and select a foreign C converter without touching a live input device.
 #![cfg(all(feature = "host", target_os = "linux"))]
 use std::{fs, path::Path, process::Command};
-use streaming_device_output::{POINTER, Pointer, Request};
+use streaming_host_device_output::{POINTER, Pointer, Request};
 use streaming_updates::{execute, selected};
 
 fn check() {
@@ -97,7 +97,7 @@ int32_t streaming_pointer_output_v1(const StreamingPointerRequest *in, Streaming
     fs::write(
         &config,
         format!(
-            r#"{{"host.pointer":{{"repository":{:?},"key":"{}"}}}}"#,
+            r#"{{"host.input.pointer":{{"repository":{:?},"key":"{}"}}}}"#,
             temp.join("feed"),
             key
         ),

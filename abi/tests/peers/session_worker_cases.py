@@ -68,9 +68,9 @@ def _worker(s, descriptor, operation, payload, result, scoped):
     version = 4 if scoped else 3
     if scoped:
         request = dict(id=list(range(16)), request=request)
-    hello = dict(protocol=f"vibeshine.interfaces.v{version}", descriptor=descriptor)
-    with patch.dict(os.environ, VIBESHINE_SCOPED_CALLS=str(int(scoped))):
-        os.environ.pop("VIBESHINE_WORKER_COMPLETION", None)
+    hello = dict(protocol=f"streaming.interfaces.v{version}", descriptor=descriptor)
+    with patch.dict(os.environ, STREAMING_SCOPED_CALLS=str(int(scoped))):
+        os.environ.pop("STREAMING_WORKER_COMPLETION", None)
         _exchange(s, [request], [hello, ok(_text(result))])
 
 
@@ -96,7 +96,7 @@ def _publication(Scenario):
 
         s = Scenario("protocol", {"callbacks": ["validate"]})
         operations = "describe validate interpret event segment action discovery page menu plan stream artwork"
-        descriptor = dict(id="vibeshine.client-protocol", major=2, minor=0,
+        descriptor = dict(id="streaming.client-protocol", major=2, minor=0,
                           operations=operations.split())
         s.peer("validate", {}, {"result": True, "decision": {"disposition": "Fulfilled"}})
         s.call("publish", result=None)

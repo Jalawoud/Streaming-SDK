@@ -36,7 +36,7 @@ run_consumer() {
     if getconf GNU_LIBC_VERSION >/dev/null 2>&1; then
         trace=(LD_DEBUG=libs "LD_DEBUG_OUTPUT=$scratch/$name.loader")
     fi
-    env "${trace[@]}" VIBESHINE_TRUEHDR_RUNTIME="$runtime" CUDA_VISIBLE_DEVICES= \
+    env "${trace[@]}" STREAMING_TRUEHDR_RUNTIME="$runtime" CUDA_VISIBLE_DEVICES= \
         LD_LIBRARY_PATH="$runtime:$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$@" > "$name.output"
     cmp expected "$name.output"
     if ((${#trace[@]})); then

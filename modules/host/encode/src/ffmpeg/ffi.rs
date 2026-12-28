@@ -6,14 +6,14 @@ use super::backend::{Options, invalid};
 use super::input::Pixels;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr::{self, NonNull};
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     ColorInfo, ColorRange, ColorSpace, EncoderConfig, EncoderError, EncoderErrorKind,
     EncoderResult, HdrMetadata,
 };
-use vibeshine_sdk::lifecycle::{CleanupFailure, CleanupResult, ProviderContext};
-use vibeshine_sdk::logging::FailureAction;
+use streaming_host_sdk::lifecycle::{CleanupFailure, CleanupResult, ProviderContext};
+use streaming_host_sdk::logging::FailureAction;
 #[cfg(target_os = "windows")]
-use vibeshine_sdk::logging::Level;
+use streaming_host_sdk::logging::Level;
 
 #[cfg(target_os = "windows")]
 use crate::amf_gate::{self, Permit, Runtime};
@@ -23,16 +23,16 @@ include!("dispatch.rs");
 #[path = "vaapi_rc.rs"]
 mod vaapi_rc;
 
-#[cfg(vibeshine_ffmpeg_cuda)]
+#[cfg(streaming_ffmpeg_cuda)]
 #[path = "cuda.rs"]
 mod cuda;
-#[cfg(vibeshine_ffmpeg_cuda)]
+#[cfg(streaming_ffmpeg_cuda)]
 pub(super) use cuda::{CudaConvert, CudaFailure};
 
-#[cfg(vibeshine_ffmpeg_dma)]
+#[cfg(streaming_ffmpeg_dma)]
 #[path = "dmabuf.rs"]
 mod dmabuf;
-#[cfg(vibeshine_ffmpeg_dma)]
+#[cfg(streaming_ffmpeg_dma)]
 pub(super) use dmabuf::{DmaMetadata, DmaSubmission};
 
 #[cfg(target_os = "linux")]
@@ -83,7 +83,7 @@ struct NativeHdr {
 
 impl From<HdrMetadata> for NativeHdr {
     fn from(value: HdrMetadata) -> Self {
-        fn xy(point: vibeshine_sdk::encoder::Chromaticity) -> [u32; 2] {
+        fn xy(point: streaming_host_sdk::encoder::Chromaticity) -> [u32; 2] {
             [u32::from(point.x), u32::from(point.y)]
         }
         Self {
@@ -184,7 +184,7 @@ encoder_api! {
 
 #[cfg(target_os = "windows")]
 pub(crate) fn windows_probe_decodes(config: &EncoderConfig, bytes: &[u8]) -> bool {
-    use vibeshine_sdk::encoder::{BitDepth, Chroma, Codec};
+    use streaming_host_sdk::encoder::{BitDepth, Chroma, Codec};
 
     let codec = match config.codec {
         Codec::Hevc => 0,
@@ -254,12 +254,12 @@ struct AmdLifecycle {
 
 #[cfg(target_os = "macos")]
 pub(super) type CvLease =
-    std::sync::Arc<std::sync::Mutex<Option<vibeshine_sdk::encoder::NativeFrame>>>;
+    std::sync::Arc<std::sync::Mutex<Option<streaming_host_sdk::encoder::NativeFrame>>>;
 
 #[cfg(target_os = "macos")]
 pub(super) enum CvSubmission {
     Accepted(CvLease),
-    Busy(vibeshine_sdk::encoder::NativeFrame),
+    Busy(streaming_host_sdk::encoder::NativeFrame),
 }
 
 pub(super) enum State<T> {
@@ -307,7 +307,9 @@ impl NativeEncoder {
             transfer,
             full: i32::from(config.color.range == ColorRange::Full),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-            dma_buf_input: i32::from(config.input == vibeshine_sdk::encoder::FrameKind::DmaBuf),
+            dma_buf_input: i32::from(
+                config.input == streaming_host_sdk::encoder::FrameKind::DmaBuf,
+            ),
         };
         let options = settings
             .options
@@ -538,7 +540,7 @@ impl NativeEncoder {
     #[cfg(target_os = "macos")]
     pub fn submit_cv(
         &mut self,
-        frame: vibeshine_sdk::encoder::NativeFrame,
+        frame: streaming_host_sdk::encoder::NativeFrame,
         pts: i64,
         keyframe: bool,
         hdr: Option<HdrMetadata>,

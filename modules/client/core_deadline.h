@@ -10,23 +10,23 @@
 // Independently measure adjacent hardware flips against their motion steps.
 typedef struct {
     uint32_t seq, rtp, hdr, valid;
-} M7Motion;
+} StreamingMotion;
 
 // Estimate the display delay of an ordinary WSI handoff. A refresh-limited
 // flip only gives an upper bound. A projection has a different GPU workload:
 // use its measured error for recovery, never as a delay training sample.
-enum { M7_WHOLE_WARMUP = 8 };
+enum { STREAMING_WHOLE_WARMUP = 8 };
 typedef struct {
     uint64_t delay, previous;
     int64_t phase;
     unsigned samples, refresh, constrained;
-} M7WholeClock;
+} StreamingWholeClock;
 
-static inline void m7_whole_feedback(M7WholeClock *c, uint64_t flip, uint64_t handoff,
+static inline void streaming_whole_feedback(StreamingWholeClock *c, uint64_t flip, uint64_t handoff,
                                       uint64_t swap_target, unsigned refresh, unsigned tolerance)
 {
     if (!flip || (c->previous && (flip <= c->previous || flip-c->previous > 100000))) {
-        *c = (M7WholeClock){0};
+        *c = (StreamingWholeClock){0};
         if (!flip) return;
     }
     // Feedback at the refresh floor is censored. Preserve this separately
@@ -43,14 +43,14 @@ static inline void m7_whole_feedback(M7WholeClock *c, uint64_t flip, uint64_t ha
     uint64_t previous = c->previous;
     c->phase = 0;
     c->previous = flip;
-    if (!handoff || flip < handoff || flip-handoff > M7_REPAIR_AGE_US || !tolerance)
+    if (!handoff || flip < handoff || flip-handoff > STREAMING_REPAIR_AGE_US || !tolerance)
         return;
     uint64_t delay = flip-handoff;
     if (previous && flip <= previous+refresh+50) {
-        if (c->samples == M7_WHOLE_WARMUP) c->phase = (int64_t)delay - (int64_t)c->delay;
+        if (c->samples == STREAMING_WHOLE_WARMUP) c->phase = (int64_t)delay - (int64_t)c->delay;
         return;
     }
-    if (c->samples < M7_WHOLE_WARMUP) {
+    if (c->samples < STREAMING_WHOLE_WARMUP) {
         c->delay = (c->delay*c->samples + delay)/(c->samples+1);
         ++c->samples;
         return;
@@ -66,12 +66,12 @@ static inline void m7_whole_feedback(M7WholeClock *c, uint64_t flip, uint64_t ha
 // Track the last effective release, including predicted GPU readiness. Moving the
 // reserve in one jump produces a long/short pair even on perfectly even input.
 typedef struct {
-    M7Motion sent, next;
+    StreamingMotion sent, next;
     uint64_t handoff, receive, assembled, reserve, period;
-    M7WholeClock clock;
-} M7WholeTiming;
+    StreamingWholeClock clock;
+} StreamingWholeTiming;
 
-static inline uint64_t m7_whole_reserve(int fps, int hz, int allowance)
+static inline uint64_t streaming_whole_reserve(int fps, int hz, int allowance)
 {
     if (fps <= 0 || hz <= fps || allowance < 250 || allowance > 4000) return 0;
     uint64_t budget = 1000ULL * allowance / fps;
@@ -79,16 +79,16 @@ static inline uint64_t m7_whole_reserve(int fps, int hz, int allowance)
     // Leave room to see the next packet across an FPS change when the
     // user has allowed the extra buffering. Preserve one-frame profiles.
     uint64_t hold = allowance > 1000 ? refresh + refresh / 3 : refresh;
-    return (budget < hold ? budget : hold) + m7_vrr_submission_lead_us(refresh);
+    return (budget < hold ? budget : hold) + streaming_vrr_submission_lead_us(refresh);
 }
 
-static inline uint64_t m7_whole_target(const M7WholeTiming *s, uint64_t target,
+static inline uint64_t streaming_whole_target(const StreamingWholeTiming *s, uint64_t target,
                                         uint64_t now, uint64_t minimum, unsigned tolerance)
 {
     if (!s->next.valid || !s->receive || s->assembled < s->receive ||
-        s->assembled > now || now - s->receive >= M7_REPAIR_AGE_US)
+        s->assembled > now || now - s->receive >= STREAMING_REPAIR_AGE_US)
         return target;
-    const uint64_t expires = s->receive + M7_REPAIR_AGE_US;
+    const uint64_t expires = s->receive + STREAMING_REPAIR_AGE_US;
     const uint32_t ticks = s->next.rtp - s->sent.rtp;
     const uint32_t step = s->next.seq - s->sent.seq;
     const int linked = s->handoff && s->sent.valid && s->sent.hdr == s->next.hdr;
@@ -134,7 +134,7 @@ static inline uint64_t m7_whole_target(const M7WholeTiming *s, uint64_t target,
     }
     // Keep this a one-interval correction. The next observation is measured
     // against the corrected request, never against an obsolete nominal plan.
-    if (follow && s->clock.samples == M7_WHOLE_WARMUP && s->clock.previous && desired > now) {
+    if (follow && s->clock.samples == STREAMING_WHOLE_WARMUP && s->clock.previous && desired > now) {
         int64_t phase = s->clock.phase;
         int64_t limit = recovery ? 2 * tolerance : tolerance;
         if (!recovery) {
@@ -146,7 +146,7 @@ static inline uint64_t m7_whole_target(const M7WholeTiming *s, uint64_t target,
             // Stop adding delay when less than half a reserve remains.
             int floor = desired <= s->handoff + s->clock.refresh + tolerance;
             uint64_t band = 2 * tolerance;
-            if (!floor && s->reserve > s->clock.refresh + m7_vrr_submission_lead_us(s->clock.refresh)) {
+            if (!floor && s->reserve > s->clock.refresh + streaming_vrr_submission_lead_us(s->clock.refresh)) {
                 band = s->clock.refresh / 3;
                 limit = 2 * tolerance;
                 if (limit > s->clock.refresh / 8) limit = s->clock.refresh / 8;
@@ -160,7 +160,7 @@ static inline uint64_t m7_whole_target(const M7WholeTiming *s, uint64_t target,
         // keep half a refresh free before expiry for the returning picture.
         // Never extend a negative correction or wait at the refresh floor.
         uint64_t refresh = s->clock.refresh;
-        if (phase > 0 && refresh && s->reserve >= refresh + refresh/4 + m7_vrr_submission_lead_us(refresh)) {
+        if (phase > 0 && refresh && s->reserve >= refresh + refresh/4 + streaming_vrr_submission_lead_us(refresh)) {
             uint64_t room = expires > desired + refresh/2 ? expires - desired - refresh/2 : 0;
             uint64_t cap = refresh/4 < 4ULL*tolerance ? refresh/4 : 4ULL*tolerance;
             limit = (int64_t)(room < cap ? room : cap);
@@ -177,8 +177,8 @@ static inline uint64_t m7_whole_target(const M7WholeTiming *s, uint64_t target,
 // Optional scheduled-VRR entry point. The adapter passes a snapshot only.
 // REAL finalizes the ordinary plan, PREVIEW reserves a future source slot,
 // RELEASE consumes that slot with the newest confirmed display observation.
-enum { M7_SLOT_REAL, M7_SLOT_PREVIEW, M7_SLOT_RELEASE };
-typedef uint64_t (*M7DeadlineV1)(const M7WholeTiming *, unsigned kind,
+enum { STREAMING_SLOT_REAL, STREAMING_SLOT_PREVIEW, STREAMING_SLOT_RELEASE };
+typedef uint64_t (*StreamingDeadlineV1)(const StreamingWholeTiming *, unsigned kind,
     uint64_t target, uint64_t now, uint64_t motion, unsigned refresh, unsigned tolerance);
 
 // Timed FIFO maps RTP to the client clock once per continuous run. Only
@@ -186,21 +186,21 @@ typedef uint64_t (*M7DeadlineV1)(const M7WholeTiming *, unsigned kind,
 // consuming a timestamp. The fractional part carries the 90 kHz conversion
 // across both variable frame durations and RTP rollover.
 typedef struct {
-    M7Motion source;
+    StreamingMotion source;
     uint64_t deadline;
     unsigned remainder;
-} M7Playout;
+} StreamingPlayout;
 
-typedef uint64_t (*M7PlayoutV1)(M7Playout *, const M7WholeTiming *, uint64_t now);
+typedef uint64_t (*StreamingPlayoutV1)(StreamingPlayout *, const StreamingWholeTiming *, uint64_t now);
 
-static inline uint64_t m7_playout_advance(M7Playout *clock, const M7WholeTiming *s, uint64_t now)
+static inline uint64_t streaming_playout_advance(StreamingPlayout *clock, const StreamingWholeTiming *s, uint64_t now)
 {
     if (!s->next.valid || !s->receive || s->assembled < s->receive ||
-        s->assembled > now || now - s->receive >= M7_REPAIR_AGE_US || !s->reserve) {
-        *clock = (M7Playout){0};
+        s->assembled > now || now - s->receive >= STREAMING_REPAIR_AGE_US || !s->reserve) {
+        *clock = (StreamingPlayout){0};
         return 0;
     }
-    const uint64_t expiry = s->receive + M7_REPAIR_AGE_US;
+    const uint64_t expiry = s->receive + STREAMING_REPAIR_AGE_US;
     const uint32_t ticks = s->next.rtp - clock->source.rtp;
     const uint32_t frames = s->next.seq - clock->source.seq;
     uint64_t deadline = s->assembled + s->reserve;
@@ -224,31 +224,31 @@ static inline uint64_t m7_playout_advance(M7Playout *clock, const M7WholeTiming 
 
 // The controlled hold starts at assembly. The independent first-packet age
 // limit also covers time spent in flight and cannot be borrowed twice.
-static inline uint64_t m7_fifo_hold(int fps, int hz, int allowance)
+static inline uint64_t streaming_fifo_hold(int fps, int hz, int allowance)
 {
     if (fps <= 0 || hz <= fps || allowance < 250 || allowance > 4000) return 0;
-    uint64_t hold = 1000ULL * allowance / fps + m7_vrr_submission_lead_us(1000000ULL / hz);
-    return hold < M7_REPAIR_AGE_US ? hold : M7_REPAIR_AGE_US;
+    uint64_t hold = 1000ULL * allowance / fps + streaming_vrr_submission_lead_us(1000000ULL / hz);
+    return hold < STREAMING_REPAIR_AGE_US ? hold : STREAMING_REPAIR_AGE_US;
 }
 
 typedef struct {
-    M7Playout cursor;
+    StreamingPlayout cursor;
     uint64_t room, recover;
     unsigned ticks;
-} M7FifoClock;
+} StreamingFifoClock;
 
-typedef uint64_t (*M7PlayoutV2)(M7FifoClock *, const M7WholeTiming *, uint64_t now, uint64_t hold);
+typedef uint64_t (*StreamingPlayoutV2)(StreamingFifoClock *, const StreamingWholeTiming *, uint64_t now, uint64_t hold);
 
-static inline uint64_t m7_fifo_advance(M7FifoClock *fifo, const M7WholeTiming *s,
+static inline uint64_t streaming_fifo_advance(StreamingFifoClock *fifo, const StreamingWholeTiming *s,
                                       uint64_t now, uint64_t hold)
 {
     if (!s->next.valid || !s->receive || s->assembled < s->receive ||
         s->assembled > now || !hold) {
-        *fifo = (M7FifoClock){0};
+        *fifo = (StreamingFifoClock){0};
         return 0;
     }
-    M7Playout *c = &fifo->cursor;
-    const uint64_t expires = s->receive + M7_REPAIR_AGE_US;
+    StreamingPlayout *c = &fifo->cursor;
+    const uint64_t expires = s->receive + STREAMING_REPAIR_AGE_US;
     const uint64_t limit = s->assembled + hold < expires ? s->assembled + hold : expires;
     const uint32_t frames = s->next.seq - c->source.seq;
     const uint32_t ticks = s->next.rtp - c->source.rtp;
@@ -261,7 +261,7 @@ static inline uint64_t m7_fifo_advance(M7FifoClock *fifo, const M7WholeTiming *s
         // Follow the earliest arrivals. A late packet spends buffer, never
         // restarts a full hold or moves later slots. Clip an early arrival
         // at its limit rather than dropping back to a smaller initial buffer.
-        if (next + M7_REPAIR_AGE_US >= s->receive && next <= limit) {
+        if (next + STREAMING_REPAIR_AGE_US >= s->receive && next <= limit) {
             deadline = next;
             remainder = time % 9;
             // Only recover clock drift if every packet in a full second
@@ -295,23 +295,23 @@ static inline uint64_t m7_fifo_advance(M7FifoClock *fifo, const M7WholeTiming *s
 // that would clip away the accumulated reserve on each early arrival.
 typedef struct {
     uint64_t epoch, block, peak, second, previous, offset;
-} M7FifoBuffer;
+} StreamingFifoBuffer;
 
 // The user specifies a maximum in source frames. Only spend the part above
 // the existing 25 ms budget, bounded by one additional 10 ms queue slot.
-static inline uint64_t m7_fifo_extra(int fps, int hz, int allowance)
+static inline uint64_t streaming_fifo_extra(int fps, int hz, int allowance)
 {
-    if (!m7_fifo_hold(fps, hz, allowance)) return 0;
+    if (!streaming_fifo_hold(fps, hz, allowance)) return 0;
     uint64_t budget = 1000ULL * allowance / fps;
-    if (budget <= M7_REPAIR_AGE_US) return 0;
-    uint64_t extra = budget - M7_REPAIR_AGE_US;
+    if (budget <= STREAMING_REPAIR_AGE_US) return 0;
+    uint64_t extra = budget - STREAMING_REPAIR_AGE_US;
     return extra < 10000 ? extra : 10000;
 }
 
 // Measure the shortfall against the unbuffered timestamp saved at commit.
 // Retired GPU work includes packet and decode delays. Comparing against the
 // adjusted target would make successful buffering switch itself off.
-static inline void m7_fifo_observe(M7FifoBuffer *b, uint64_t base, uint64_t gpu,
+static inline void streaming_fifo_observe(StreamingFifoBuffer *b, uint64_t base, uint64_t gpu,
                                    unsigned lead)
 {
     if (!b->epoch || base < b->epoch || base < b->block || !gpu || !lead) return;
@@ -336,37 +336,37 @@ static inline void m7_fifo_observe(M7FifoBuffer *b, uint64_t base, uint64_t gpu,
 // distribution. Use the actual assembly time and the measured ordinary
 // service estimate for these missing observations. Don't train on the
 // projection's GPU time or advance the real playout clock.
-static inline void m7_fifo_receipt(const M7FifoClock *fifo, M7FifoBuffer *b,
+static inline void streaming_fifo_receipt(const StreamingFifoClock *fifo, StreamingFifoBuffer *b,
                                     uint32_t sequence, uint32_t rtp, uint64_t assembled,
                                     uint64_t service, unsigned lead)
 {
-    const M7Playout *c = &fifo->cursor;
+    const StreamingPlayout *c = &fifo->cursor;
     const uint32_t frames = sequence - c->source.seq;
     const uint32_t ticks = rtp - c->source.rtp;
     if (!c->source.valid || !c->deadline || !frames || frames > 7 || ticks < 450 ||
-        ticks > 9000 || !assembled || !service || service > M7_REPAIR_AGE_US) return;
+        ticks > 9000 || !assembled || !service || service > STREAMING_REPAIR_AGE_US) return;
     uint64_t base = c->deadline + (ticks * 100ULL + c->remainder) / 9;
-    m7_fifo_observe(b, base, assembled + service, lead);
+    streaming_fifo_observe(b, base, assembled + service, lead);
 }
 
-typedef uint64_t (*M7PlayoutV3)(M7FifoClock *, M7FifoBuffer *, const M7WholeTiming *,
+typedef uint64_t (*StreamingPlayoutV3)(StreamingFifoClock *, StreamingFifoBuffer *, const StreamingWholeTiming *,
                                uint64_t now, uint64_t hold, uint64_t extra,
                                unsigned refresh, unsigned tolerance);
 
-static inline uint64_t m7_buffered_advance(M7FifoClock *fifo, M7FifoBuffer *b,
-                                          const M7WholeTiming *s, uint64_t now,
+static inline uint64_t streaming_buffered_advance(StreamingFifoClock *fifo, StreamingFifoBuffer *b,
+                                          const StreamingWholeTiming *s, uint64_t now,
                                           uint64_t hold, uint64_t extra,
                                           unsigned refresh, unsigned tolerance)
 {
-    const M7Playout prior = fifo->cursor;
-    uint64_t target = m7_fifo_advance(fifo, s, now, hold);
+    const StreamingPlayout prior = fifo->cursor;
+    uint64_t target = streaming_fifo_advance(fifo, s, now, hold);
     const uint64_t base = fifo->cursor.deadline;
     const uint32_t frames = s->next.seq - prior.source.seq;
     const uint32_t ticks = s->next.rtp - prior.source.rtp;
     if (!extra || !base || !prior.source.valid || s->next.hdr != prior.source.hdr ||
         !frames || frames > 7 || ticks < 450 || ticks > 9000 ||
-        base <= prior.deadline || base - prior.deadline > 100000 + M7_REPAIR_AGE_US) {
-        *b = (M7FifoBuffer){0};
+        base <= prior.deadline || base - prior.deadline > 100000 + STREAMING_REPAIR_AGE_US) {
+        *b = (StreamingFifoBuffer){0};
         b->epoch = base;
         return target;
     }
@@ -385,5 +385,5 @@ static inline uint64_t m7_buffered_advance(M7FifoClock *fifo, M7FifoBuffer *b,
         b->offset -= trim < b->offset - goal ? trim : b->offset - goal;
     }
     if (b->offset > extra) b->offset = extra;
-    return now < s->receive + M7_REPAIR_AGE_US + b->offset ? base + b->offset : 0;
+    return now < s->receive + STREAMING_REPAIR_AGE_US + b->offset ? base + b->offset : 0;
 }

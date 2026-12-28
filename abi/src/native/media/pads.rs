@@ -1,8 +1,8 @@
 //! Controller-source callbacks. The manager checks version, size, role and
 //! capability flags before exposing the optional entries in Extensions.
 use super::*;
-use stream_compat::controller::HapticsPcm;
-use streaming_plugins::native::{
+use streaming_compat::controller::HapticsPcm;
+use streaming_client_plugins::native::{
     Context, Extensions,
     extra::{DataView, Details, LegacyEffect, Surface},
 };
@@ -32,7 +32,7 @@ impl Media {
             let (api, ctx) = self.dispatch()?;
             let poll = api.controllers.ok_or_else(Error::unsupported)?;
             let mut controllers = [Controller::default(); MAX_PADS];
-            // SAFETY: one exclusive session call with space for 16 M7ControllerV1s.
+            // SAFETY: one exclusive session call with space for 16 StreamingControllerV1s.
             let count = unsafe { poll(ctx, controllers.as_mut_ptr().cast(), MAX_PADS as u32) };
             let reports = controllers
                 .get(..count as usize)
@@ -175,7 +175,7 @@ impl Source<'_> {
             return json(());
         };
         let mut d = Details::default();
-        // SAFETY: a polled primary and one initialized M7PadDetailsV2.
+        // SAFETY: a polled primary and one initialized StreamingPadDetailsV2.
         match unsafe { read(self.ctx, &mut d) } {
             0 => json(()),
             1 if valid_contacts(d.fingers, &d.contact)
@@ -199,7 +199,7 @@ impl Source<'_> {
             return json(());
         };
         let mut s = Surface::default();
-        // SAFETY: additional primary-controller surface with writable M7SurfaceV1.
+        // SAFETY: additional primary-controller surface with writable StreamingSurfaceV1.
         match unsafe { read(self.ctx, index, &mut s) } {
             0 => json(()),
             1 if valid_contacts(s.fingers, &s.contact) => json(obj!({
@@ -261,7 +261,7 @@ impl Source<'_> {
                 bytes: bytes.len(),
                 record_bytes: bytes.len() as u64,
                 offset: 0,
-                event: 0, // M7_DATA_CHUNK
+                event: 0, // STREAMING_DATA_CHUNK
                 descriptor: std::ptr::null(),
                 descriptor_bytes: 0,
             };
@@ -299,7 +299,7 @@ impl Source<'_> {
             .ok_or_else(|| Error::invalid("legacy controller payload exceeds 960 bytes"))?;
         dst.copy_from_slice(bytes);
         packet.bytes = bytes.len() as u16;
-        // SAFETY: a complete initialized M7FeedbackV1 borrowed for the callback only.
+        // SAFETY: a complete initialized StreamingFeedbackV1 borrowed for the callback only.
         unsafe { dispatch(self.ctx, &packet) };
         json(())
     }

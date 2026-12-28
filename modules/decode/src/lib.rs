@@ -8,8 +8,8 @@ use std::{
 };
 use streaming_updates::{Module, TARGET};
 pub const MODULE: Module = Module {
-    id: "client.decode",
-    contract: "ml-ffmpeg/1",
+    id: "client.video.decoder",
+    contract: "ffmpeg-decoder/1",
     target: TARGET,
     bundled: env!("CARGO_PKG_VERSION"),
     limit: 32 << 20,
@@ -52,7 +52,7 @@ unsafe fn resolve<M, P>(lib: &Library) -> streaming_updates::Result<Api<M, P>> {
 
 /// # Safety
 /// The distribution trusts the pinned publisher for native code. M and P must
-/// match M7FrameMeta and M7PyroPacket. All consumers must supply the same
+/// match StreamingFrameMeta and StreamingPyroPacket. All consumers must supply the same
 /// process-lifetime monotonic clock. Restart to change a running selection.
 pub unsafe fn updated<M, P>(
     clock: unsafe extern "C" fn() -> u64,

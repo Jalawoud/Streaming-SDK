@@ -5,7 +5,7 @@ mod hevc;
 
 use super::ffi::color_triplet;
 use crate::annex_b::{HeaderError, annex_b_units, apply_edits, escape, unescape};
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     Codec, ColorRange, EncoderConfig, EncoderError, EncoderErrorKind, EncoderResult, TuningValue,
 };
 

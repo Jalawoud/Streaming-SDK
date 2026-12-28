@@ -310,7 +310,7 @@ fn custom_transport_roundtrips_sdk_frames_through_broker() -> Result<()> {
                     req.get("worker")
                         .is_some_and(|op| op == "file.read.audio" || op == "file.write.audio")
                         || (req["invoke"]["id"] == "example.audio"
-                            && req["operation"] == "vibeshine.settings.set.volume"),
+                            && req["operation"] == "streaming.settings.set.volume"),
                 ),
                 "broker.alias.read" => json(json!({"Ok":[0,255,123]})),
                 "broker.alias.write" => {

@@ -9,8 +9,8 @@ use std::{
     slice, thread,
     time::{Duration, Instant},
 };
-use vibeshine_encode_truehdr::{Outcome, WindowsHdr, WindowsTuning};
-use vibeshine_sdk::{
+use streaming_host_encode_truehdr::{Outcome, WindowsHdr, WindowsTuning};
+use streaming_host_sdk::{
     encoder::{
         ColorInfo, ColorRange, ColorSpace, ControlResult, EncoderConfig, EncoderError as Error,
         EncoderErrorKind as Kind, EncoderResult as Result, NativeFormat, NativeFrame, PixelFormat,
@@ -62,7 +62,7 @@ enum OutputLayout {
     P010,
     Ayuv,
     Planar10,
-    #[cfg_attr(not(vibeshine_ffmpeg), allow(dead_code))]
+    #[cfg_attr(not(streaming_ffmpeg), allow(dead_code))]
     Y410,
 }
 
@@ -307,13 +307,13 @@ impl Converter {
 
     /// Intel Quick Sync's XV30 surface stores 10-bit U, Y and V in a single
     /// D3D11 pixel. NVENC's CUDA path continues to use stacked R16_UINT planes.
-    #[cfg(vibeshine_ffmpeg)]
+    #[cfg(streaming_ffmpeg)]
     pub(crate) fn new_packed_y410(
         device: ID3D11Device,
         context: ID3D11DeviceContext,
         config: &EncoderConfig,
     ) -> Result<Self> {
-        use vibeshine_sdk::encoder::{BitDepth, Chroma};
+        use streaming_host_sdk::encoder::{BitDepth, Chroma};
         if config.bit_depth != BitDepth::Ten || config.chroma != Chroma::Yuv444 {
             return Err(unsupported(
                 "D3D11 Y410 requires negotiated 10-bit 4:4:4 output",
@@ -441,7 +441,7 @@ impl Converter {
             constants: constants.ok_or_else(|| missing("conversion constant buffer"))?,
             completion: completion.ok_or_else(|| missing("conversion completion query"))?,
         };
-        if let vibeshine_sdk::encoder::FrameKind::Native(NativeFormat::D3d11Texture(format)) =
+        if let streaming_host_sdk::encoder::FrameKind::Native(NativeFormat::D3d11Texture(format)) =
             config.input
             && is_rgb(format)
         {
@@ -903,7 +903,7 @@ impl Converter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vibeshine_sdk::logging::Diagnostic;
+    use streaming_host_sdk::logging::Diagnostic;
 
     #[test]
     fn persistent_rtx_fallback_keeps_its_explanation_when_logging_fails() {

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Optional path to a built streaming-plugins-c library for the standalone C presenter.
+# Optional path to a built streaming-client-plugins-c library for the standalone C presenter.
 if [[ -n ${1:-} ]]; then manager=$(realpath "$1"); fi
 cd "$(dirname "$0")/.."
 scratch=$(mktemp -d); trap 'rm -rf "$scratch"' EXIT

@@ -7,7 +7,7 @@
         "signature": "plugin.sig",
         "executable": "worker"
       },
-      "interface": "vibeshine.client-protocol",
+      "interface": "streaming.client-protocol",
       "major": 2,
       "access": {
         "grants": [

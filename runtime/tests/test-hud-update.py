@@ -18,7 +18,7 @@ def test(root, exe):
     subprocess.run(["openssl", "genpkey", "-algorithm", "Ed25519", "-out", key], check=True)
     der = subprocess.check_output(["openssl", "pkey", "-in", key, "-pubout", "-outform", "der"])
     config = root / "modules.json"
-    name = "client.hud"
+    name = "client.video.hud"
     config.write_text(json.dumps({name: dict(key=der[-32:].hex(), repository=str(root / name), native=True)}))
     env = dict(os.environ, STREAMING_MODULES=str(config), HOME=str(root),
                XDG_CONFIG_HOME=str(root / "cfg"), XDG_DATA_HOME=str(root / "data"),
@@ -38,8 +38,8 @@ def test(root, exe):
 #include "compact.c"
 #undef ml_hud_format_v1
 int32_t ml_hud_format_v1(const void *sample, void *content) {
-    const M7HudSampleV1 *s = sample;
-    M7HudContentV1 *out = content;
+    const StreamingHudSampleV1 *s = sample;
+    StreamingHudContentV1 *out = content;
     if (!streaming_test_compact_hud_format(sample,content) || !s->stats->rendered) return 1;
     out->count = 1;
     snprintf(out->text[0], sizeof out->text[0], "HUD callback %ux%u",s->width,s->height);
@@ -54,9 +54,9 @@ int32_t ml_hud_format_v1(const void *sample, void *content) {
     assert base in run("modules", "status", name)
     run("modules", "update", name)
     marker = "HUD callback 3840x2160"
-    env["M7_CORE_SANDBOX"] = "on"
+    env["STREAMING_CORE_SANDBOX"] = "on"
     assert marker not in run("demo-video", "--stats", "--decoder=software")
-    env["M7_CORE_SANDBOX"] = "off"
+    env["STREAMING_CORE_SANDBOX"] = "off"
     assert marker in run("demo-video", "--stats", "--decoder=software")
     run("modules", "rollback", name)
     assert base in run("modules", "status", name)

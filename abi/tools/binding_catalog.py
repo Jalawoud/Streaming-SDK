@@ -33,8 +33,8 @@ def render(names):
         f"const {k} = {v}\n" for k, v in names)
     yield "python/streaming_catalog.py", f"# {BANNER}\n" + "".join(
         f"{k} = {v}\n" for k, v in names)
-    yield "jvm/src/main/java/com/vibeshine/streaming/StreamingCatalog.java", (
-        banner + "package com.vibeshine.streaming;\n\npublic final class StreamingCatalog {\n"
+    yield "jvm/src/main/java/org/streaming/sdk/StreamingCatalog.java", (
+        banner + "package org.streaming.sdk;\n\npublic final class StreamingCatalog {\n"
         "    private StreamingCatalog() {}\n" + "".join(
             f"    public static final String {k} = {v};\n" for k, v in names) + "}\n")
     yield "csharp/StreamingCatalog.cs", (

@@ -21,18 +21,18 @@ use std::{
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
-use streaming_plugins::native::{KeyValue, with_settings};
+use streaming_client_plugins::native::{KeyValue, with_settings};
 
 unsafe extern "C" {
-    fn m7_worker_open(
+    fn streaming_worker_open(
         image: *const c_char,
         id: *const c_char,
         settings: *const KeyValue,
         mode: *const u32,
         node: *const c_char,
     ) -> i32;
-    fn m7_worker_filter(data: *mut u8, len: usize, meta: *const FrameMeta) -> i32;
-    fn m7_worker_close();
+    fn streaming_worker_filter(data: *mut u8, len: usize, meta: *const FrameMeta) -> i32;
+    fn streaming_worker_close();
 }
 
 // Only PCI identities selected by the operator. A module never chooses a path.
@@ -68,7 +68,7 @@ fn render_node(pci: &str) -> Result<Option<CString>> {
 
 enum Process {
     Library(Child),
-    Sdk(vibeshine_sdk_sandbox::WorkerProcess<vibeshine_sdk_sandbox::Local>),
+    Sdk(streaming_sandbox::WorkerProcess<streaming_sandbox::Local>),
 }
 pub(crate) struct Filter {
     child: Process,
@@ -130,7 +130,7 @@ fn receive(socket: &mut UnixStream, mut bytes: &mut [u8], until: Instant) -> Res
     Ok(())
 }
 
-// M7FrameMeta has no padding or pointers. The worker is this exact executable.
+// StreamingFrameMeta has no padding or pointers. The worker is this exact executable.
 fn metadata(meta: &mut FrameMeta) -> &mut [u8] {
     const {
         assert!(size_of::<FrameMeta>() == 56);
@@ -150,7 +150,7 @@ impl Filter {
         // installation. Never apply the legacy loader's guest or GPU options.
         if let Some(owner) = image.sdk_owner() {
             let (socket, worker) = frame_sockets(bytes)?;
-            let process = vibeshine_sdk_sandbox::Sandbox::new(owner, image.bytes()).spawn(
+            let process = streaming_sandbox::Sandbox::new(owner, image.bytes()).spawn(
                 OwnedFd::from(worker.try_clone()?).into(),
                 OwnedFd::from(worker).into(),
             )?;
@@ -173,7 +173,7 @@ impl Filter {
             )?;
             let mut hello = [0; 8];
             receive(&mut filter.socket, &mut hello, until)?;
-            if &hello != b"M7FILT01" {
+            if &hello != b"STFILT01" && &hello != b"M7FILT01" {
                 return Err("incompatible SDK filter worker".into());
             }
             if let Process::Sdk(process) = &filter.child {
@@ -332,7 +332,7 @@ pub(crate) fn serve() -> Result<()> {
     // SAFETY: no user-derived path is passed to the dynamic linker.
     let raw = unsafe {
         libc::memfd_create(
-            c"m7-native".as_ptr(),
+            c"streaming-native".as_ptr(),
             libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING,
         )
     };
@@ -349,7 +349,7 @@ pub(crate) fn serve() -> Result<()> {
     // SAFETY: the worker applies the chosen policy before loading the library.
     // All open arguments are borrowed only for this call.
     let status = with_settings(&config, |settings| unsafe {
-        m7_worker_open(
+        streaming_worker_open(
             path.as_ptr(),
             id.as_ptr(),
             settings,
@@ -364,13 +364,13 @@ pub(crate) fn serve() -> Result<()> {
     let mut meta = FrameMeta::default();
     while socket.read_exact(metadata(&mut meta)).is_ok() && socket.read_exact(&mut frame).is_ok() {
         // SAFETY: the child owns the whole frame and live ABI instance.
-        if unsafe { m7_worker_filter(frame.as_mut_ptr(), frame.len(), &meta) } != 0
+        if unsafe { streaming_worker_filter(frame.as_mut_ptr(), frame.len(), &meta) } != 0
             || socket.write_all(&frame).is_err()
         {
             break;
         }
     }
-    unsafe { m7_worker_close() };
+    unsafe { streaming_worker_close() };
     Ok(())
 }
 

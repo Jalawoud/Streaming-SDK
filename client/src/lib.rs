@@ -16,7 +16,7 @@ pub enum Submission {
 /// Its synchronous return propagates the operation outcome to the caller.
 ///
 /// ```compile_fail
-/// use tsuki_sdk::{PresentHook, Submission};
+/// use streaming_client_sdk::{PresentHook, Submission};
 /// struct Twice;
 /// impl PresentHook<u8, ()> for Twice {
 ///     fn submit(&mut self, frame: u8, next: impl FnOnce(u8) -> Result<Submission, ()>)

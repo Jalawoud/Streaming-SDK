@@ -87,8 +87,8 @@ struct TimingGraphSnapshot {
     TimingGraphPoints points;
     BufferHitchStats hitches;
     bool intervalPolicy = false;
-    M7PacingScore score{};
-    M7PolicyStats pacing{};
+    StreamingPacingScore score{};
+    StreamingPolicyStats pacing{};
     uint64_t nowUs = 0;
     Vrr13::PresentTiming::Stats present;
 };

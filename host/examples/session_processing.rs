@@ -1,6 +1,6 @@
 //! Independently selectable cosmetic settings for authorized endpoints.
 //! No raw audio, keystrokes, controller reports or launch strings cross IPC.
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     interfaces::worker::Router,
     session::{processing::*, worker::add_plan},
 };

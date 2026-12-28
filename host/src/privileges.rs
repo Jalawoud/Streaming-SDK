@@ -11,11 +11,11 @@ mod native;
 pub use native::{NATIVE_APPROVAL_ENV, NativeApproval};
 
 /// Host-managed capabilities of a signed worker, separate from plugin RPC calls.
-pub const WORKER_INTERFACE: &str = "vibeshine.worker";
+pub const WORKER_INTERFACE: &str = "streaming.worker";
 pub const WORKER_MAJOR: u16 = 1;
 
 /// Startup snapshot supplied by the sandbox launcher.
-pub const EFFECTIVE_GRANTS_ENV: &str = "VIBESHINE_EFFECTIVE_GRANTS";
+pub const EFFECTIVE_GRANTS_ENV: &str = "STREAMING_EFFECTIVE_GRANTS";
 
 /// Independent of where the plugin runs or which desktop provider it owns.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -525,8 +525,8 @@ mod tests {
             "level":"admin", "revision":3,
             "operations":[
                 {"interface":"display","major":2,"operation":"create"},
-                {"interface":"vibeshine.worker","major":1,"operation":"protected"},
-                {"interface":"vibeshine.worker","major":1,"operation":"state"}
+                {"interface":"streaming.worker","major":1,"operation":"protected"},
+                {"interface":"streaming.worker","major":1,"operation":"state"}
             ]
         });
         assert_eq!(serde_json::to_value(&snapshot).unwrap(), json);

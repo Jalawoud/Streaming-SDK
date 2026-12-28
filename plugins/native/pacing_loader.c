@@ -29,15 +29,15 @@ static void module_close(void *m) { dlclose(m); }
 static unsigned long module_error(void) { return 0; }
 #endif
 
-enum { LAYERS = 16, SLOTS = sizeof(M7PacingV1) / sizeof(void *), NOBODY = 255 };
+enum { LAYERS = 16, SLOTS = sizeof(StreamingPacingV1) / sizeof(void *), NOBODY = 255 };
 _Static_assert(sizeof(void *) == 8, "a table is one header word and then pointers");
-#define SLOT(field) (offsetof(M7PacingV1, field) / sizeof(void *))
+#define SLOT(field) (offsetof(StreamingPacingV1, field) / sizeof(void *))
 
 // Private Rust bridge, front first.
 typedef struct {
   const char *id, *version;
   const void *path; // wchar_t on Windows
-  const M7SettingV1 *settings;
+  const StreamingSettingV1 *settings;
   uint32_t next;    // bit i: it calls layer i itself
   uint32_t answers; // takes over what the ones before it leave out
 } PacingLayer;
@@ -46,8 +46,8 @@ typedef struct {
 // embedding app can supply these callbacks, never a binding on disk.
 typedef struct {
   uint32_t index;
-  M7GetPacingV1 get;
-  M7ConfigurePacingV1 configure;
+  StreamingGetPacingV1 get;
+  StreamingConfigurePacingV1 configure;
 } PacingOwner;
 
 // The application supplies one static broker for the entire isolated stack.
@@ -59,16 +59,16 @@ typedef struct {
 } PacingBroker;
 
 typedef struct {
-  M7PacingV1 api;
-  const M7PacingV1 *table; // api, or the only plugin's own
+  StreamingPacingV1 api;
+  const StreamingPacingV1 *table; // api, or the only plugin's own
   uint32_t count, off;
   int active;
   const PacingBroker *broker;
   uint8_t at[SLOTS];
   struct {
     void *module;
-    const M7PacingV1 *api;
-    M7SupportV1 support;
+    const StreamingPacingV1 *api;
+    StreamingSupportV1 support;
     char *id, *version;
     uint32_t next, answers;
   } layer[LAYERS];
@@ -77,13 +77,13 @@ typedef struct {
 typedef struct {
   PacingStack *stack;
   Policy *own[LAYERS];
-  M7SupportedV1 lent[LAYERS][LAYERS];
+  StreamingSupportedV1 lent[LAYERS][LAYERS];
 } Session;
 
 // open() has no context argument. A process has one presenter, so one stack.
 static PacingStack *loaded;
 
-static const void *entry(const M7PacingV1 *api, unsigned slot) {
+static const void *entry(const StreamingPacingV1 *api, unsigned slot) {
   const void *f = NULL;
   if (api && api->size >= (slot + 1) * sizeof(f)) memcpy(&f, (const char *)api + slot * sizeof(f), sizeof(f));
   return f;
@@ -93,27 +93,27 @@ static const void *entry(const M7PacingV1 *api, unsigned slot) {
   const Session *s = (const Session *)p; \
   const unsigned i = s->stack->at[SLOT(field)]; \
   return s->stack->layer[i].api->field(s->own[i], ##__VA_ARGS__)
-static uint64_t s_plan(Policy *p, const M7FrameMeta *f, uint64_t d, uint64_t n, int *l) { CALL(plan, f, d, n, l); }
+static uint64_t s_plan(Policy *p, const StreamingFrameMeta *f, uint64_t d, uint64_t n, int *l) { CALL(plan, f, d, n, l); }
 static void s_prepared(Policy *p, uint64_t a, uint64_t b) { CALL(prepared, a, b); }
 static void s_commit(Policy *p, uint64_t id, uint64_t t, int a, int b, uint64_t c) { CALL(commit, id, t, a, b, c); }
 static void s_feedback(Policy *p, uint64_t a, uint64_t b, uint32_t c, uint32_t d, uint64_t e) { CALL(feedback, a, b, c, d, e); }
 static void s_displayed(Policy *p, uint64_t a, uint64_t b, uint64_t c) { CALL(displayed, a, b, c); }
 static void s_disjoint(Policy *p) { CALL(disjoint); }
-static void s_capture_reader(Policy *p, M7CaptureClockReader r) { CALL(capture_reader, r); }
-static void s_capture_stats(Policy *p, uint64_t n, M7CaptureStats *o) { CALL(capture_stats, n, o); }
-static void s_snapshot(Policy *p, uint64_t n, M7PolicyStats *o, char *t, size_t c) { CALL(snapshot, n, o, t, c); }
-static unsigned s_points(Policy *p, uint64_t n, M7GraphFrame *o, unsigned c) { CALL(points, n, o, c); }
+static void s_capture_reader(Policy *p, StreamingCaptureClockReader r) { CALL(capture_reader, r); }
+static void s_capture_stats(Policy *p, uint64_t n, StreamingCaptureStats *o) { CALL(capture_stats, n, o); }
+static void s_snapshot(Policy *p, uint64_t n, StreamingPolicyStats *o, char *t, size_t c) { CALL(snapshot, n, o, t, c); }
+static unsigned s_points(Policy *p, uint64_t n, StreamingGraphFrame *o, unsigned c) { CALL(points, n, o, c); }
 static const void *s_capture_graph(Policy *p, uint64_t n) { CALL(capture_graph, n); }
-static int s_capture_stats_with_window(Policy *p, uint64_t n, M7CaptureStats *o, M7CaptureWindow *w) { CALL(capture_stats_with_window, n, o, w); }
-static uint64_t s_plan_with_proposal(Policy *p, const M7FrameMeta *f, uint64_t d, uint64_t n, int *l, const M7TimingProposalV1 *t) {
+static int s_capture_stats_with_window(Policy *p, uint64_t n, StreamingCaptureStats *o, StreamingCaptureWindow *w) { CALL(capture_stats_with_window, n, o, w); }
+static uint64_t s_plan_with_proposal(Policy *p, const StreamingFrameMeta *f, uint64_t d, uint64_t n, int *l, const StreamingTimingProposalV1 *t) {
   CALL(plan_with_proposal, f, d, n, l, t);
 }
 static void s_gpu_service(Policy *p, uint64_t a, uint64_t b, uint64_t c) { CALL(gpu_service, a, b, c); }
 static uint64_t s_queue_horizon(Policy *p, uint64_t n) { CALL(queue_horizon, n); }
-static void s_repaint_stats(Policy *p, M7RepaintStats *o) { CALL(repaint_stats, o); }
+static void s_repaint_stats(Policy *p, StreamingRepaintStats *o) { CALL(repaint_stats, o); }
 static int s_repair_needed(Policy *p) { CALL(repair_needed); }
-static void s_effective_plan(Policy *p, M7PolicyStats *o) { CALL(effective_plan, o); }
-static int s_score(Policy *p, uint64_t n, M7PacingScore *o) { CALL(score, n, o); }
+static void s_effective_plan(Policy *p, StreamingPolicyStats *o) { CALL(effective_plan, o); }
+static int s_score(Policy *p, uint64_t n, StreamingPacingScore *o) { CALL(score, n, o); }
 static void s_timed_ready(Policy *p, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e) { CALL(timed_ready, a, b, c, d, e); }
 static uint64_t s_intended_interval(Policy *p) { CALL(intended_interval); }
 static uint64_t s_timed_slot(Policy *p) { CALL(timed_slot); }
@@ -132,8 +132,8 @@ static void s_close(Policy *p) {
 }
 
 static Policy *s_open(int, int, int, int, int, int, const int32_t *);
-static const M7PacingV1 JOINT = {
-  1, sizeof(M7PacingV1), s_open, s_close, s_reset, s_plan, s_prepared, s_commit, s_feedback, s_displayed,
+static const StreamingPacingV1 JOINT = {
+  1, sizeof(StreamingPacingV1), s_open, s_close, s_reset, s_plan, s_prepared, s_commit, s_feedback, s_displayed,
   s_disjoint, s_capture_reader, s_capture_stats, s_snapshot, s_points, s_capture_graph, NULL,
   s_capture_stats_with_window, s_plan_with_proposal, s_gpu_service, s_queue_horizon, s_repaint_stats,
   s_repair_needed, s_effective_plan, s_score, s_timed_ready, s_intended_interval, s_timed_slot
@@ -161,7 +161,7 @@ static int assign(PacingStack *s) {
   // Keep the active-policy guard even for a linked default on its own.
   s->table = s->count == 1 && !s->off && s->layer[0].answers && s->layer[0].module
     ? s->layer[0].api : &s->api;
-  return m7_pacing_compatible(s->table);
+  return streaming_pacing_compatible(s->table);
 }
 
 static Policy *s_open(int fps, int refresh, int adaptive, int scheduled, int vsync, int fixed, const int32_t *settings) {
@@ -177,7 +177,7 @@ static Policy *s_open(int fps, int refresh, int adaptive, int scheduled, int vsy
     uint32_t lent = 0;
     for (uint32_t j = 0; j < stack->count; ++j)
       if (stack->layer[i].next & 1u << j && s->own[j])
-        s->lent[i][lent++] = (M7SupportedV1){sizeof(M7SupportedV1), stack->layer[j].id, "video-pacing/1",
+        s->lent[i][lent++] = (StreamingSupportedV1){sizeof(StreamingSupportedV1), stack->layer[j].id, "video-pacing/1",
           stack->layer[j].version, stack->layer[j].api, s->own[j]};
     if (!lent || !stack->layer[i].support("video-pacing/1", s->lent[i], lent))
       s->own[i] = stack->layer[i].api->open(fps, refresh, adaptive, scheduled, vsync, fixed, settings);
@@ -212,7 +212,12 @@ static char *copy(const char *text) {
 static uintptr_t lookup(const PacingStack *s, uint32_t index, const char *name) {
   void *module = s->layer[index].module;
   if (!module) return 0; // Linked owner, or layer unavailable.
-  return s->broker ? (uintptr_t)s->broker->symbol(module, name) : module_find(module, name);
+  if (s->broker) return (uintptr_t)s->broker->symbol(module, name);
+  uintptr_t address = module_find(module, name);
+  if (address || strncmp(name, "streaming_", 10)) return address;
+  char previous[96];
+  int len = snprintf(previous, sizeof(previous), "m7_%s", name + 10);
+  return len > 0 && (size_t)len < sizeof(previous) ? module_find(module, previous) : 0;
 }
 
 // error receives the first problem, also when the others carry on without it.
@@ -259,19 +264,19 @@ PacingStack *ml_pacing_load_with_broker(const PacingLayer *layers, uint32_t coun
       problem = broker ? "could not start the SDK pacing worker" : "could not load the library";
       if (!broker) code = module_error();
     } else {
-      M7GetPacingV1 query = linked ? owner->get : (M7GetPacingV1)lookup(s, i, "m7_get_pacing_v1");
-      const M7PacingV1 *api = s->layer[i].api = query ? query() : NULL;
-      if (!linked) s->layer[i].support = (M7SupportV1)lookup(s, i, "m7_support_v1");
+      StreamingGetPacingV1 query = linked ? owner->get : (StreamingGetPacingV1)lookup(s, i, "streaming_get_pacing_v1");
+      const StreamingPacingV1 *api = s->layer[i].api = query ? query() : NULL;
+      if (!linked) s->layer[i].support = (StreamingSupportV1)lookup(s, i, "streaming_support_v1");
       // Only a plugin with others behind it may leave functions out.
       if (!api || api->version != 1 || !entry(api, SLOT(open)) || !entry(api, SLOT(close)) || !entry(api, SLOT(reset)) ||
           !entry(api, SLOT(capture_graph)) != !entry(api, SLOT(draw_graph)) ||
-          (!layers[i].next && !m7_pacing_compatible(api)))
+          (!layers[i].next && !streaming_pacing_compatible(api)))
         problem = "has no compatible video-pacing/1 table";
       else if (layers[i].next && !s->layer[i].support)
-        problem = "supports other plugins but does not export m7_support_v1";
+        problem = "supports other plugins but does not export streaming_support_v1";
       else if (layers[i].settings) {
-        M7ConfigurePacingV1 configure = linked ? owner->configure :
-          (M7ConfigurePacingV1)lookup(s, i, "m7_configure_pacing_v1");
+        StreamingConfigurePacingV1 configure = linked ? owner->configure :
+          (StreamingConfigurePacingV1)lookup(s, i, "streaming_configure_pacing_v1");
         if (!configure || configure(layers[i].settings)) problem = "did not accept its pacing settings";
       }
     }
@@ -296,7 +301,7 @@ PacingStack *ml_pacing_load(const PacingLayer *layers, uint32_t count, char *err
   return ml_pacing_load_with_owner(layers, count, error, size, NULL);
 }
 
-const M7PacingV1 *ml_pacing_table(const PacingStack *s) { return s->table; }
+const StreamingPacingV1 *ml_pacing_table(const PacingStack *s) { return s->table; }
 // Which layers are off. Look again after the table's open.
 uint32_t ml_pacing_off(const PacingStack *s) { return s->off; }
 // The one whose plan runs. Its separate playout exports are an alternative to
@@ -310,4 +315,4 @@ void *ml_pacing_lookup(void *stack, const char *name) {
   uint32_t i = ml_pacing_planner(s);
   return i < s->count && !(s->off & 1u << i) ? (void *)lookup(s, i, name) : NULL;
 }
-int ml_pacing_supports_proposals(const PacingStack *s) { return m7_pacing_has_proposal(s->table); }
+int ml_pacing_supports_proposals(const PacingStack *s) { return streaming_pacing_has_proposal(s->table); }

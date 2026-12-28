@@ -10,7 +10,7 @@ static void checkHostPacingHistory(int32_t playbackHistorySeconds) {
     const int32_t opts[]={1,1000,9950,playbackHistorySeconds,500,1,0};
     constexpr uint64_t start=1000000;
     ml_stats_start(start,opts);
-    M7StreamStats stats{};
+    StreamingStreamStats stats{};
     uint32_t timestamp=0;
     for (uint32_t frame=0;frame<2200;++frame) {
         const auto now=start+frame*10000ULL;
@@ -45,11 +45,11 @@ static void checkGraphInput() {
 }
 
 static void checkVrrScore() {
-    M7PolicyStats p{};
+    StreamingPolicyStats p{};
     p.active=1; p.applied_us=1500; p.extra_us=250; p.goal_ppm=995000; p.tolerance_us=500;
-    M7CaptureStats c{};
-    M7CompactText t{};
-    M7PacingScore score{};
+    StreamingCaptureStats c{};
+    StreamingCompactText t{};
+    StreamingPacingScore score{};
     score.window_us=120000000;
     score.unavoidable=7; // No eligible sample yet: not a perfect pass rate.
     ml_stats_compact_score(&p,&score,nullptr,&c,nullptr,-1,&t);
@@ -100,7 +100,7 @@ static void checkVrrScore() {
 int main() {
     checkGraphInput();
     checkVrrScore();
-    M7PolicyStats p{}; M7CaptureStats c{}; M7StreamStats s{}; M7CompactText t{};
+    StreamingPolicyStats p{}; StreamingCaptureStats c{}; StreamingStreamStats s{}; StreamingCompactText t{};
     ml_stats_compact(&p,&c,nullptr,-1,&t);
     assert(!t.policy[0] && !strcmp(t.latency,"Capture-to-Present: median N/A / p95 N/A / \xC2\xB1N/A ms"));
     p.active=1; p.applied_us=1500; p.extra_us=250; p.goal_ppm=995000;
@@ -144,17 +144,17 @@ int main() {
     p.applied_us=1500;
     p.goal_ppm=0; ml_stats_compact(&p,&c,nullptr,-1,&t);
     assert(!strcmp(t.policy,"Fixed-refresh buffer: 1.50 ms (automatic)\n"));
-    auto latency = [&](uint32_t endpoint, const char* expected, const M7CaptureWindow* window=nullptr) {
+    auto latency = [&](uint32_t endpoint, const char* expected, const StreamingCaptureWindow* window=nullptr) {
         c.endpoint=endpoint; ml_stats_compact(&p,&c,window,-1,&t);
         assert(!strcmp(t.latency,expected));
     };
     c.median_us=20000; c.p95_us=23000; c.uncertainty_us=8044;
-    M7CaptureWindow window{17956,22544,18956,31044};
+    StreamingCaptureWindow window{17956,22544,18956,31044};
     // V-Sync off / guarded DXGI only brackets the event. A wide p95 interval
     // must not inflate the displayed median margin.
-    latency(M7_CAPTURE_PRESENT_WINDOW,"Capture-to-Present: median 20.3 / p95 25.0 / \xC2\xB1" "2.4 ms",&window);
-    latency(M7_CAPTURE_PRESENT_WINDOW,"Capture-to-Present: median N/A / p95 N/A / \xC2\xB1N/A ms");
-    for (auto ep : {M7_CAPTURE_BOUNDED_REFRESH,M7_CAPTURE_REFRESH_ESTIMATE}) {
+    latency(STREAMING_CAPTURE_PRESENT_WINDOW,"Capture-to-Present: median 20.3 / p95 25.0 / \xC2\xB1" "2.4 ms",&window);
+    latency(STREAMING_CAPTURE_PRESENT_WINDOW,"Capture-to-Present: median N/A / p95 N/A / \xC2\xB1N/A ms");
+    for (auto ep : {STREAMING_CAPTURE_BOUNDED_REFRESH,STREAMING_CAPTURE_REFRESH_ESTIMATE}) {
         // This provider sample has refresh quantiles of 20/23 ms. Polling
         // later widens the bound; it must never move those point estimates.
         auto bounds=window;
@@ -170,16 +170,16 @@ int main() {
         latency(ep,"Capture-to-Present: median N/A / p95 N/A / \xC2\xB1N/A ms");
     }
     window={18050,18050,19000,19000};
-    latency(M7_CAPTURE_PRESENT_WINDOW,"Capture-to-Present: median 18.1 / p95 19.0 / \xC2\xB1" "0.1 ms",&window);
+    latency(STREAMING_CAPTURE_PRESENT_WINDOW,"Capture-to-Present: median 18.1 / p95 19.0 / \xC2\xB1" "0.1 ms",&window);
     window.median_high_us=18049;
-    latency(M7_CAPTURE_PRESENT_WINDOW,"Capture-to-Present: median N/A / p95 N/A / \xC2\xB1N/A ms",&window);
+    latency(STREAMING_CAPTURE_PRESENT_WINDOW,"Capture-to-Present: median N/A / p95 N/A / \xC2\xB1N/A ms",&window);
     c.median_us=24000; c.p95_us=27000; c.uncertainty_us=201;
-    latency(M7_CAPTURE_DISPLAY,"Capture-to-Render: median 24.0 / p95 27.0 / \xC2\xB1" "0.3 ms");
+    latency(STREAMING_CAPTURE_DISPLAY,"Capture-to-Render: median 24.0 / p95 27.0 / \xC2\xB1" "0.3 ms");
     c.median_us=5900; c.p95_us=6800;
-    latency(M7_CAPTURE_MODELED_RENDER,"Capture-to-Render: median 5.9 / p95 6.8 / \xC2\xB1N/A ms");
-    latency(M7_CAPTURE_MODELED_PRESENT,"Capture-to-Present: median 5.9 / p95 6.8 / \xC2\xB1N/A ms");
-    latency(M7_CAPTURE_SUBMIT,"Capture-to-Submit: median 5.9 / p95 6.8 / \xC2\xB1" "0.3 ms");
-    latency(M7_CAPTURE_MODELED_SUBMIT,"Capture-to-Submit: median 5.9 / p95 6.8 / \xC2\xB1N/A ms");
+    latency(STREAMING_CAPTURE_MODELED_RENDER,"Capture-to-Render: median 5.9 / p95 6.8 / \xC2\xB1N/A ms");
+    latency(STREAMING_CAPTURE_MODELED_PRESENT,"Capture-to-Present: median 5.9 / p95 6.8 / \xC2\xB1N/A ms");
+    latency(STREAMING_CAPTURE_SUBMIT,"Capture-to-Submit: median 5.9 / p95 6.8 / \xC2\xB1" "0.3 ms");
+    latency(STREAMING_CAPTURE_MODELED_SUBMIT,"Capture-to-Submit: median 5.9 / p95 6.8 / \xC2\xB1N/A ms");
     latency(0,"Capture-to-Present: median N/A / p95 N/A / \xC2\xB1N/A ms");
     ml_stats_start(3000000,opts); ml_stats_read(4000000,&s);
     assert(!ml_stats_repaint().submitted);
@@ -187,7 +187,7 @@ int main() {
     // Legacy callers still pass six values for VRR off. A wide VRR tolerance
     // must not hide the same host cadence error in fixed mode.
     auto score=[](const int32_t *settings) {
-        ml_stats_start(1000000,settings); M7StreamStats out{};
+        ml_stats_start(1000000,settings); StreamingStreamStats out{};
         for (unsigned i=0;i<120;++i) {
             unsigned rtp=i*1500+(i%10==0 ? 90 : 0);
             ml_stats_input(1000000+rtp*100/9,i,rtp,1,0,0,0,0,0,0);

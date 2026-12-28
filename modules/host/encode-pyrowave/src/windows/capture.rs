@@ -34,7 +34,7 @@ use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     time::{Duration, Instant},
 };
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     ColorInfo, ColorRange, ColorSpace, EncoderConfig, FrameKind, NativeFormat, NativeFrame,
     NativeResource, NativeSync, PixelFormat,
 };

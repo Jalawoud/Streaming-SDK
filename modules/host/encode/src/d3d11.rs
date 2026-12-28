@@ -8,7 +8,7 @@ pub(crate) mod readback;
 use crate::d3d11_sync::{Acquisition, acquire_result, retire_keyed, synchronization_matches};
 use crate::windows_adapter::{AdapterLuid, parse_luid};
 use std::ffi::c_void;
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     encoder::{EncoderError, EncoderErrorKind, NativeResource, NativeResourceLease, NativeSync},
     logging::{FailureAction, Logger},
 };
@@ -126,7 +126,7 @@ pub(crate) fn adapters(
 
 #[cfg(any(
     test,
-    vibeshine_ffmpeg,
+    streaming_ffmpeg,
     all(feature = "native-nvenc", target_pointer_width = "64")
 ))]
 pub(crate) fn open(

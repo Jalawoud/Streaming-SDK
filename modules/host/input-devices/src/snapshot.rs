@@ -1,7 +1,7 @@
 //! Normalize whole Moonlight reports and individual SDK HID controls to
 //! the same snapshot before handing them to a controller backend.
 use std::io;
-use vibeshine_sdk::stream::InputEvent;
+use streaming_host_sdk::stream::InputEvent;
 
 // Moonlight bit and Linux evdev key, indexed by one-based SDK usage.
 pub const BUTTONS: &[(u32, u16)] = &[

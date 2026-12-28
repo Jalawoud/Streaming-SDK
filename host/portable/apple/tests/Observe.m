@@ -1,7 +1,7 @@
-#if __has_include(<CVibeshine/CVibeshine.h>)
-#import <CVibeshine/CVibeshine.h>
+#if __has_include(<CStreamingPortable/CStreamingPortable.h>)
+#import <CStreamingPortable/CStreamingPortable.h>
 #else
-#import "VibeshineObjC.h"
+#import "StreamingPortableObjC.h"
 #endif
 #include <pthread.h>
 #include <stdio.h>

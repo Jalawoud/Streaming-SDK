@@ -1,76 +1,76 @@
-host	vibeshine_sdk::settings::Field::integer	data	state.settings.from_fields	Supply an integer field with inclusive min, max and default to the schema builder.
-host	vibeshine_sdk::settings::Field::new	data	state.settings.from_fields	Serialize the field key, label and kind in the fields array.
-host	vibeshine_sdk::settings::Field::with_description	data	state.settings.from_fields	Include the optional description on the field before schema validation.
-host	vibeshine_sdk::settings::FieldKind::accepts_value	direct	state.settings.accepts	Validate the field then return the SDK kind predicate for the candidate value.
-host	vibeshine_sdk::settings::FieldKind::default_value	direct	state.settings.default	Read the typed default from the validated SDK field kind.
-host	vibeshine_sdk::settings::PeerEdits::is_default	direct	state.settings.peer_default	Check the serialized peer edit policy with the SDK default predicate.
-host	vibeshine_sdk::settings::Reader::new	callback	state.@open	The reader channel constructs an SDK Reader around the settings.read callback.
-host	vibeshine_sdk::settings::Reader::snapshot	direct	state.settings.snapshot	Read through the registered reader or the bound manager for this identity.
-host	vibeshine_sdk::settings::Schema::effective_values	direct	state.settings.effective	Apply defaults for absent fields and reject stored values outside constraints.
-host	vibeshine_sdk::settings::Schema::from_fields	direct	state.settings.from_fields	Validate fields and build ordered console components.
-host	vibeshine_sdk::settings::Schema::validate	direct	state.settings.validate	Check schema structure, field types, constraints, binding completeness and size.
-host	vibeshine_sdk::settings::Schema::validate_edits	direct	state.settings.validate_edits	Validate a sparse edit object before submitting edits.
-host	vibeshine_sdk::settings::Snapshot::decode	adapter	state.settings.decode	Decode a supplied SDK snapshot as a JSON values map for binding-side typing.
-host	vibeshine_sdk::settings::Snapshot::get	adapter	state.settings.get	Read a selected field as a JSON value and reject absent keys.
-host	vibeshine_sdk::settings::peer::Setting::grant	adapter	state.settings.peer_grant	Build the SDK Operation from the reserved prefix and validated field. Tested against Setting::grant.
-host	vibeshine_sdk::settings::peer::Setting::new	data	state.settings.peer_grant	Supply the interface, major and key as runtime strings instead of Rust static strings.
-host	vibeshine_sdk::settings::peer::Setting::revision	adapter	state.settings.peer	Send the SDK revision command for this requirement and operation. Reject a contradictory conflict.
-host	vibeshine_sdk::settings::peer::Setting::set	adapter	state.settings.peer	Send a revision-pinned change through Services and retain conflict or new revision.
-host	vibeshine_sdk::settings::peer::field	direct	state.settings.peer_field	Parse a reserved operation with the SDK field validator.
-host	vibeshine_sdk::settings::worker::reader	direct	state.settings.snapshot	Use the SDK private settings reader on Linux and Windows.
-host	vibeshine_sdk::settings::worker::register	adapter	state.settings.register	The settings channel supplies the default peer policy when omitted.
-host	vibeshine_sdk::settings::worker::register_with_peer_edits	direct	state.settings.register	Forward the owner policy through the SDK private settings registration.
-host	vibeshine_sdk::state::JsonState::get_json	direct	state.json.get	Return a presence flag separately from the decoded JSON record.
-host	vibeshine_sdk::state::JsonState::put_json	direct	state.json.put	Serialize and store a JSON value in the ordinary namespace.
-host	vibeshine_sdk::state::JsonState::update_json	callback	state.json.update	Invoke json.transform on every SDK attempt. Retry only confirmed conflicts.
-host	vibeshine_sdk::state::ProtectedStateStore::compare_exchange_secret	direct	state.secret.exchange	Require explicit expected and replacement values and route to the protected store.
-host	vibeshine_sdk::state::ProtectedStateStore::get_secret	direct	state.secret.get	Read a separate protected record through the host-assigned channel.
-host	vibeshine_sdk::state::StateStore::apply	direct	state.apply	Dispatch one atomic batch with all preconditions and changes.
-host	vibeshine_sdk::state::StateStore::delete	direct	state.delete	Remove one ordinary record through the scoped store.
-host	vibeshine_sdk::state::StateStore::get	direct	state.get	Read optional bytes from the selected SDK store.
-host	vibeshine_sdk::state::StateStore::list	direct	state.list	List ordinary keys using a literal prefix.
-host	vibeshine_sdk::state::StateStore::put	direct	state.put	Validate and write one byte string through the selected SDK store.
-host	vibeshine_sdk::state::StateTransaction::get	callback	packages.database.initialize_builtin	A get step reads the active StateTransaction from the host initialization callback.
-host	vibeshine_sdk::state::StateTransaction::put	callback	packages.database.initialize_builtin	A put step writes in the same initialization transaction with rollback on failure.
-host	vibeshine_sdk::state::config::ConfigRecord::new	lifecycle	state.config.bind	Construct a ConfigRecord for this scoped store and key.
-host	vibeshine_sdk::state::config::ConfigRecord::snapshot	adapter	state.config.snapshot	Return the revision and value from snapshot_with_check together with its exact check.
-host	vibeshine_sdk::state::config::ConfigRecord::snapshot_with_check	direct	state.config.snapshot	Read the committed snapshot and retain its expected bytes for an atomic check.
-host	vibeshine_sdk::state::config::ConfigRecord::subscribe	lifecycle	state.config.changed	Binding subscribes once. Consume coalesced notifications through this operation.
-host	vibeshine_sdk::state::config::ConfigRecord::update	callback	state.config.edit	With no extra checks the SDK update invokes config.transform on the current JSON value.
-host	vibeshine_sdk::state::config::ConfigRecord::update_with_checks	callback	state.config.edit	With checks call update_with_checks and execute the edit against the checked revision.
-host	vibeshine_sdk::state::files::PrivateFiles::cache	adapter	state.files.write	Select cache to scope the PrivateFiles view to the cache namespace.
-host	vibeshine_sdk::state::files::PrivateFiles::data	adapter	state.files.write	Select data to scope the PrivateFiles view to persistent data.
-host	vibeshine_sdk::state::files::PrivateFiles::list	direct	state.files.list	Return only relative names in the selected private area.
-host	vibeshine_sdk::state::files::PrivateFiles::read	direct	state.files.read	Read a validated relative name in this namespace.
-host	vibeshine_sdk::state::files::PrivateFiles::remove	direct	state.files.remove	Remove a validated relative name from this namespace.
-host	vibeshine_sdk::state::files::PrivateFiles::temporary	lifecycle	state.@open	Ordinary state endpoints allocate a private temporary file store and discard it at close.
-host	vibeshine_sdk::state::files::PrivateFiles::write	direct	state.files.write	Store bounded data under a validated relative name.
-host	vibeshine_sdk::state::validate_batch	direct	state.validate_batch	Check all keys, byte limits and combined item count before any write.
-host	vibeshine_sdk::state::validate_key	direct	state.validate_key	Check record or prefix syntax, including the empty prefix rule.
-host	vibeshine_sdk::state::worker::Broker::serve_checked	adapter	state.broker.dispatch	The private path uses serve_with_files with live activation and method checks. Deny alias operations for a fileless broker.
-host	vibeshine_sdk::state::worker::Broker::serve_run_checked	direct	state.broker.dispatch	Governed mode delegates one v2 frame to serve_run_checked and retires after completion.
-host	vibeshine_sdk::state::worker::Broker::serve_run_while	adapter	state.broker.dispatch	Governed activation checks run after each decoded frame with separate live method authorization.
-host	vibeshine_sdk::state::worker::Broker::serve_while	adapter	state.broker.dispatch	Private activation checks run after decoding. Revocation retires the endpoint.
-host	vibeshine_sdk::state::worker::Broker::serve_with_files	direct	state.broker.dispatch	Private mode supplies scoped Files and rechecks each alias grant before invoking callbacks.
-host	vibeshine_sdk::state::worker::Files::read	callback	state.broker.dispatch	Delegate a validated alias and current call correlation to broker.alias.read.
-host	vibeshine_sdk::state::worker::Files::write	callback	state.broker.dispatch	Delegate a validated alias, data and current call correlation to broker.alias.write.
-host	vibeshine_sdk::state::worker::SettingsRegistration::publish	adapter	state.broker.dispatch	A settings publish with default peer policy invokes broker.settings.register.
-host	vibeshine_sdk::state::worker::SettingsRegistration::publish_with_peer_edits	callback	state.broker.dispatch	Validate the schema and preserve the supplied peer edit policy for host registration.
-host	vibeshine_sdk::state::worker::SettingsRegistration::snapshot	callback	state.broker.dispatch	Invoke broker.settings.snapshot after checking the settings grant.
-host	vibeshine_sdk::state::worker::StateConnection::new	callback	state.@open	The connection channel binds a synchronous frame transport using StateConnection::new.
-host	vibeshine_sdk::state::worker::StateConnection::read_file	direct	state.alias.read	Use StateConnection to validate and request one host-assigned read alias.
-host	vibeshine_sdk::state::worker::StateConnection::with_logger	callback	state.@open	Connection diagnostics opt in to StateConnection::with_logger and connection.diagnostic.
-host	vibeshine_sdk::state::worker::StateConnection::write_file	direct	state.alias.write	Validate and send a host-assigned write alias and bounded payload.
-host	vibeshine_sdk::state::worker::WorkerState::register_settings	adapter	state.settings.register	Stdio registration uses the SDK default peer policy if omitted.
-host	vibeshine_sdk::state::worker::WorkerState::register_settings_with_peer_edits	direct	state.settings.register	Stdio workers preserve the requested policy and the SDK channel choice.
-host	vibeshine_sdk::state::worker::WorkerState::run_with_context	callback	state.worker.run	Run once inside WorkerState with scoped context services, checked decisions and SDK cleanup.
-host	vibeshine_sdk::state::worker::WorkerState::settings_reader	direct	state.settings.snapshot	Read the worker settings through its SDK-selected reader and channel.
-host	vibeshine_sdk::state::worker::WorkerState::stdio	lifecycle	state.@open	Stdio endpoints construct the SDK WorkerState for one-shot host RPC.
-host	vibeshine_sdk::state::worker::WorkerState::supports_reported_invocation	direct	state.worker.supports_reported_invocation	Read the host reporting capability without starting an invocation.
-host	vibeshine_sdk::state::worker::private	direct	state.@open	Private mode obtains the host-provisioned authenticated channel on Linux or Windows.
-host	vibeshine_sdk::state::worker::serve	adapter	state.broker.dispatch	Process framed state operations through the ordinary callback. Return denial for capabilities outside the worker grant.
-host	vibeshine_sdk::state::worker::serve_granted	adapter	state.broker.dispatch	Distinguish ordinary and protected grants in broker.allows before each operation.
-host	vibeshine_sdk::state::worker::serve_run	adapter	state.broker.check_completion	Pass the governed dispatch completion through the same decision check as serve_run before accepting its result.
-host	vibeshine_sdk::state::worker::serve_run_reported	adapter	state.broker.dispatch	Governed mode preserves the one-shot result and original decision for the caller.
-host	vibeshine_sdk::state::worker::serve_with_interfaces	adapter	state.broker.dispatch	Resolve, invoke and defer service operations through the checked SDK broker with per-operation grants.
-host	vibeshine_sdk::state::worker::serve_with_settings	adapter	state.broker.dispatch	Pass scoped settings publication and snapshot callbacks to the SDK broker alongside state and services.
+host	streaming_host_sdk::settings::Field::integer	data	state.settings.from_fields	Supply an integer field with inclusive min, max and default to the schema builder.
+host	streaming_host_sdk::settings::Field::new	data	state.settings.from_fields	Serialize the field key, label and kind in the fields array.
+host	streaming_host_sdk::settings::Field::with_description	data	state.settings.from_fields	Include the optional description on the field before schema validation.
+host	streaming_host_sdk::settings::FieldKind::accepts_value	direct	state.settings.accepts	Validate the field then return the SDK kind predicate for the candidate value.
+host	streaming_host_sdk::settings::FieldKind::default_value	direct	state.settings.default	Read the typed default from the validated SDK field kind.
+host	streaming_host_sdk::settings::PeerEdits::is_default	direct	state.settings.peer_default	Check the serialized peer edit policy with the SDK default predicate.
+host	streaming_host_sdk::settings::Reader::new	callback	state.@open	The reader channel constructs an SDK Reader around the settings.read callback.
+host	streaming_host_sdk::settings::Reader::snapshot	direct	state.settings.snapshot	Read through the registered reader or the bound manager for this identity.
+host	streaming_host_sdk::settings::Schema::effective_values	direct	state.settings.effective	Apply defaults for absent fields and reject stored values outside constraints.
+host	streaming_host_sdk::settings::Schema::from_fields	direct	state.settings.from_fields	Validate fields and build ordered console components.
+host	streaming_host_sdk::settings::Schema::validate	direct	state.settings.validate	Check schema structure, field types, constraints, binding completeness and size.
+host	streaming_host_sdk::settings::Schema::validate_edits	direct	state.settings.validate_edits	Validate a sparse edit object before submitting edits.
+host	streaming_host_sdk::settings::Snapshot::decode	adapter	state.settings.decode	Decode a supplied SDK snapshot as a JSON values map for binding-side typing.
+host	streaming_host_sdk::settings::Snapshot::get	adapter	state.settings.get	Read a selected field as a JSON value and reject absent keys.
+host	streaming_host_sdk::settings::peer::Setting::grant	adapter	state.settings.peer_grant	Build the SDK Operation from the reserved prefix and validated field. Tested against Setting::grant.
+host	streaming_host_sdk::settings::peer::Setting::new	data	state.settings.peer_grant	Supply the interface, major and key as runtime strings instead of Rust static strings.
+host	streaming_host_sdk::settings::peer::Setting::revision	adapter	state.settings.peer	Send the SDK revision command for this requirement and operation. Reject a contradictory conflict.
+host	streaming_host_sdk::settings::peer::Setting::set	adapter	state.settings.peer	Send a revision-pinned change through Services and retain conflict or new revision.
+host	streaming_host_sdk::settings::peer::field	direct	state.settings.peer_field	Parse a reserved operation with the SDK field validator.
+host	streaming_host_sdk::settings::worker::reader	direct	state.settings.snapshot	Use the SDK private settings reader on Linux and Windows.
+host	streaming_host_sdk::settings::worker::register	adapter	state.settings.register	The settings channel supplies the default peer policy when omitted.
+host	streaming_host_sdk::settings::worker::register_with_peer_edits	direct	state.settings.register	Forward the owner policy through the SDK private settings registration.
+host	streaming_host_sdk::state::JsonState::get_json	direct	state.json.get	Return a presence flag separately from the decoded JSON record.
+host	streaming_host_sdk::state::JsonState::put_json	direct	state.json.put	Serialize and store a JSON value in the ordinary namespace.
+host	streaming_host_sdk::state::JsonState::update_json	callback	state.json.update	Invoke json.transform on every SDK attempt. Retry only confirmed conflicts.
+host	streaming_host_sdk::state::ProtectedStateStore::compare_exchange_secret	direct	state.secret.exchange	Require explicit expected and replacement values and route to the protected store.
+host	streaming_host_sdk::state::ProtectedStateStore::get_secret	direct	state.secret.get	Read a separate protected record through the host-assigned channel.
+host	streaming_host_sdk::state::StateStore::apply	direct	state.apply	Dispatch one atomic batch with all preconditions and changes.
+host	streaming_host_sdk::state::StateStore::delete	direct	state.delete	Remove one ordinary record through the scoped store.
+host	streaming_host_sdk::state::StateStore::get	direct	state.get	Read optional bytes from the selected SDK store.
+host	streaming_host_sdk::state::StateStore::list	direct	state.list	List ordinary keys using a literal prefix.
+host	streaming_host_sdk::state::StateStore::put	direct	state.put	Validate and write one byte string through the selected SDK store.
+host	streaming_host_sdk::state::StateTransaction::get	callback	packages.database.initialize_builtin	A get step reads the active StateTransaction from the host initialization callback.
+host	streaming_host_sdk::state::StateTransaction::put	callback	packages.database.initialize_builtin	A put step writes in the same initialization transaction with rollback on failure.
+host	streaming_host_sdk::state::config::ConfigRecord::new	lifecycle	state.config.bind	Construct a ConfigRecord for this scoped store and key.
+host	streaming_host_sdk::state::config::ConfigRecord::snapshot	adapter	state.config.snapshot	Return the revision and value from snapshot_with_check together with its exact check.
+host	streaming_host_sdk::state::config::ConfigRecord::snapshot_with_check	direct	state.config.snapshot	Read the committed snapshot and retain its expected bytes for an atomic check.
+host	streaming_host_sdk::state::config::ConfigRecord::subscribe	lifecycle	state.config.changed	Binding subscribes once. Consume coalesced notifications through this operation.
+host	streaming_host_sdk::state::config::ConfigRecord::update	callback	state.config.edit	With no extra checks the SDK update invokes config.transform on the current JSON value.
+host	streaming_host_sdk::state::config::ConfigRecord::update_with_checks	callback	state.config.edit	With checks call update_with_checks and execute the edit against the checked revision.
+host	streaming_host_sdk::state::files::PrivateFiles::cache	adapter	state.files.write	Select cache to scope the PrivateFiles view to the cache namespace.
+host	streaming_host_sdk::state::files::PrivateFiles::data	adapter	state.files.write	Select data to scope the PrivateFiles view to persistent data.
+host	streaming_host_sdk::state::files::PrivateFiles::list	direct	state.files.list	Return only relative names in the selected private area.
+host	streaming_host_sdk::state::files::PrivateFiles::read	direct	state.files.read	Read a validated relative name in this namespace.
+host	streaming_host_sdk::state::files::PrivateFiles::remove	direct	state.files.remove	Remove a validated relative name from this namespace.
+host	streaming_host_sdk::state::files::PrivateFiles::temporary	lifecycle	state.@open	Ordinary state endpoints allocate a private temporary file store and discard it at close.
+host	streaming_host_sdk::state::files::PrivateFiles::write	direct	state.files.write	Store bounded data under a validated relative name.
+host	streaming_host_sdk::state::validate_batch	direct	state.validate_batch	Check all keys, byte limits and combined item count before any write.
+host	streaming_host_sdk::state::validate_key	direct	state.validate_key	Check record or prefix syntax, including the empty prefix rule.
+host	streaming_host_sdk::state::worker::Broker::serve_checked	adapter	state.broker.dispatch	The private path uses serve_with_files with live activation and method checks. Deny alias operations for a fileless broker.
+host	streaming_host_sdk::state::worker::Broker::serve_run_checked	direct	state.broker.dispatch	Governed mode delegates one v2 frame to serve_run_checked and retires after completion.
+host	streaming_host_sdk::state::worker::Broker::serve_run_while	adapter	state.broker.dispatch	Governed activation checks run after each decoded frame with separate live method authorization.
+host	streaming_host_sdk::state::worker::Broker::serve_while	adapter	state.broker.dispatch	Private activation checks run after decoding. Revocation retires the endpoint.
+host	streaming_host_sdk::state::worker::Broker::serve_with_files	direct	state.broker.dispatch	Private mode supplies scoped Files and rechecks each alias grant before invoking callbacks.
+host	streaming_host_sdk::state::worker::Files::read	callback	state.broker.dispatch	Delegate a validated alias and current call correlation to broker.alias.read.
+host	streaming_host_sdk::state::worker::Files::write	callback	state.broker.dispatch	Delegate a validated alias, data and current call correlation to broker.alias.write.
+host	streaming_host_sdk::state::worker::SettingsRegistration::publish	adapter	state.broker.dispatch	A settings publish with default peer policy invokes broker.settings.register.
+host	streaming_host_sdk::state::worker::SettingsRegistration::publish_with_peer_edits	callback	state.broker.dispatch	Validate the schema and preserve the supplied peer edit policy for host registration.
+host	streaming_host_sdk::state::worker::SettingsRegistration::snapshot	callback	state.broker.dispatch	Invoke broker.settings.snapshot after checking the settings grant.
+host	streaming_host_sdk::state::worker::StateConnection::new	callback	state.@open	The connection channel binds a synchronous frame transport using StateConnection::new.
+host	streaming_host_sdk::state::worker::StateConnection::read_file	direct	state.alias.read	Use StateConnection to validate and request one host-assigned read alias.
+host	streaming_host_sdk::state::worker::StateConnection::with_logger	callback	state.@open	Connection diagnostics opt in to StateConnection::with_logger and connection.diagnostic.
+host	streaming_host_sdk::state::worker::StateConnection::write_file	direct	state.alias.write	Validate and send a host-assigned write alias and bounded payload.
+host	streaming_host_sdk::state::worker::WorkerState::register_settings	adapter	state.settings.register	Stdio registration uses the SDK default peer policy if omitted.
+host	streaming_host_sdk::state::worker::WorkerState::register_settings_with_peer_edits	direct	state.settings.register	Stdio workers preserve the requested policy and the SDK channel choice.
+host	streaming_host_sdk::state::worker::WorkerState::run_with_context	callback	state.worker.run	Run once inside WorkerState with scoped context services, checked decisions and SDK cleanup.
+host	streaming_host_sdk::state::worker::WorkerState::settings_reader	direct	state.settings.snapshot	Read the worker settings through its SDK-selected reader and channel.
+host	streaming_host_sdk::state::worker::WorkerState::stdio	lifecycle	state.@open	Stdio endpoints construct the SDK WorkerState for one-shot host RPC.
+host	streaming_host_sdk::state::worker::WorkerState::supports_reported_invocation	direct	state.worker.supports_reported_invocation	Read the host reporting capability without starting an invocation.
+host	streaming_host_sdk::state::worker::private	direct	state.@open	Private mode obtains the host-provisioned authenticated channel on Linux or Windows.
+host	streaming_host_sdk::state::worker::serve	adapter	state.broker.dispatch	Process framed state operations through the ordinary callback. Return denial for capabilities outside the worker grant.
+host	streaming_host_sdk::state::worker::serve_granted	adapter	state.broker.dispatch	Distinguish ordinary and protected grants in broker.allows before each operation.
+host	streaming_host_sdk::state::worker::serve_run	adapter	state.broker.check_completion	Pass the governed dispatch completion through the same decision check as serve_run before accepting its result.
+host	streaming_host_sdk::state::worker::serve_run_reported	adapter	state.broker.dispatch	Governed mode preserves the one-shot result and original decision for the caller.
+host	streaming_host_sdk::state::worker::serve_with_interfaces	adapter	state.broker.dispatch	Resolve, invoke and defer service operations through the checked SDK broker with per-operation grants.
+host	streaming_host_sdk::state::worker::serve_with_settings	adapter	state.broker.dispatch	Pass scoped settings publication and snapshot callbacks to the SDK broker alongside state and services.

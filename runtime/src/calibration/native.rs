@@ -16,7 +16,7 @@ struct Library(HMODULE);
 #[cfg(windows)]
 impl Library {
     fn open() -> Result<Self> {
-        let name: Vec<u16> = "tsuki-pyro.dll\0".encode_utf16().collect();
+        let name: Vec<u16> = "streaming-client-pyro.dll\0".encode_utf16().collect();
         let handle = unsafe {
             LoadLibraryExW(
                 name.as_ptr(),
@@ -43,7 +43,7 @@ type Hdr = unsafe extern "C" fn() -> i32;
 
 #[cfg(linux_pyrowave)]
 unsafe extern "C" {
-    fn m7_pyro_measure_v1(
+    fn streaming_pyro_measure_v1(
         format: i32,
         width: i32,
         height: i32,
@@ -53,7 +53,7 @@ unsafe extern "C" {
         context: *mut c_void,
         seconds: *mut f64,
     ) -> i32;
-    fn m7_pyro_hdr_active_v1() -> i32;
+    fn streaming_pyro_hdr_active_v1() -> i32;
 }
 
 pub(super) struct Provider {
@@ -77,10 +77,10 @@ impl Provider {
         // SAFETY: calibration.cpp exports both v1 C signatures. The library
         // remains loaded for the entire lifetime of the function pointers.
         unsafe {
-            let measure =
-                GetProcAddress(lib.0, c"m7_pyro_measure_v1".as_ptr().cast()).ok_or(missing)?;
-            let hdr =
-                GetProcAddress(lib.0, c"m7_pyro_hdr_active_v1".as_ptr().cast()).ok_or(missing)?;
+            let measure = GetProcAddress(lib.0, c"streaming_pyro_measure_v1".as_ptr().cast())
+                .ok_or(missing)?;
+            let hdr = GetProcAddress(lib.0, c"streaming_pyro_hdr_active_v1".as_ptr().cast())
+                .ok_or(missing)?;
             Ok(Self {
                 _library: lib,
                 measure: std::mem::transmute::<_, Measure>(measure),
@@ -92,8 +92,8 @@ impl Provider {
     #[cfg(linux_pyrowave)]
     pub(super) fn open() -> Result<Self> {
         Ok(Self {
-            measure: m7_pyro_measure_v1,
-            hdr: m7_pyro_hdr_active_v1,
+            measure: streaming_pyro_measure_v1,
+            hdr: streaming_pyro_hdr_active_v1,
         })
     }
 

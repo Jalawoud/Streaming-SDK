@@ -29,7 +29,7 @@ static inline void repair_observe(RepairQuality *q, uint64_t handoff, uint32_t m
     if (++q->intervals == 200) {
       // Extra lead helps late work only. The usual age and queue caps
       // still apply, and reserve changes slew through repair_reserve().
-      if (q->late && (q->intervals-q->missed)*10000 < M7_REPAIR_GOAL_BP*q->intervals) {
+      if (q->late && (q->intervals-q->missed)*10000 < STREAMING_REPAIR_GOAL_BP*q->intervals) {
         if (q->reserve_us < 1000) q->reserve_us += 500;
       } else if (!q->missed && q->reserve_us) q->reserve_us -= 500;
       q->intervals = q->missed = q->late = 0;
@@ -61,20 +61,20 @@ typedef struct {
   double period, next; // RTP ticks per frame and predicted offset from the last real frame
 } RepairFit;
 
-static inline uint64_t repair_received(const M7FrameMeta *frame) {
+static inline uint64_t repair_received(const StreamingFrameMeta *frame) {
   return frame->receive_us && frame->receive_us <= frame->reassembled_us ?
       frame->receive_us : frame->reassembled_us;
 }
 
 // All paths, including partial repairs and fallback originals, share the
 // same one-period queue allowance and the same first-packet limit.
-static inline uint64_t repair_latest(const RepairClock *clock, const M7FrameMeta *frame,
+static inline uint64_t repair_latest(const RepairClock *clock, const StreamingFrameMeta *frame,
     uint64_t now, uint32_t period, uint32_t refresh) {
   uint64_t queued = frame->decode_submit_us - frame->reassembled_us;
   if (queued >= period) return 0;
-  uint64_t charge = m7_repair_queue_charge_for_hold_us(queued, period, clock->overlap_us);
-  uint64_t latest = now-charge+period+m7_vrr_submission_lead_us(refresh);
-  uint64_t expires = repair_received(frame)+M7_REPAIR_AGE_US;
+  uint64_t charge = streaming_repair_queue_charge_for_hold_us(queued, period, clock->overlap_us);
+  uint64_t latest = now-charge+period+streaming_vrr_submission_lead_us(refresh);
+  uint64_t expires = repair_received(frame)+STREAMING_REPAIR_AGE_US;
   return latest < expires ? latest : expires;
 }
 
@@ -180,7 +180,7 @@ static inline uint32_t repair_motion_slot(const RepairClock *clock, RepairFit fi
   // A long interval in an otherwise faster sequence can miss a flip
   // around the second refresh. Bring that picture forward in time with
   // interpolation. Don't force steady slower games onto a faster clock.
-  int32_t slow = (int32_t)((2*refresh-m7_vrr_submission_lead_us(refresh))*9/100);
+  int32_t slow = (int32_t)((2*refresh-streaming_vrr_submission_lead_us(refresh))*9/100);
   if (fit.period < slow && ticks > slow) {
     int32_t earliest = (int32_t)((3*gap+3)/4) - offset;
     int32_t limited = earliest > slow ? earliest : slow;
@@ -220,7 +220,7 @@ static inline uint64_t repair_reserve(const RepairClock *clock, uint32_t phase,
   if (clock->async_uhd) {
     // Vulkan reports CPU submission, not GPU completion. Leave room for
     // decode, reconstruction and a late source frame within the same hold.
-    uint64_t budget = nominal + M7_REPAIR_OVERLAP_US;
+    uint64_t budget = nominal + STREAMING_REPAIR_OVERLAP_US;
     if (clock->elastic && nominal >= 9300 && nominal <= 17500) {
       // With a fallback available the normal path only needs GPU time
       // and a small allowance for delivery variation. Retain a little
@@ -237,7 +237,7 @@ static inline uint64_t repair_reserve(const RepairClock *clock, uint32_t phase,
   // A run of unusually early first packets can exhaust the age budget
   // even while completion time stays stable. Leave 2 ms for that swing.
   reserve += clock->quality.reserve_us;
-  uint64_t expires = received[clock->count/10] + M7_REPAIR_AGE_US - 2000;
+  uint64_t expires = received[clock->count/10] + STREAMING_REPAIR_AGE_US - 2000;
   if (reserve > expires) reserve = expires;
   // Ignore small fluctuations. Never deliberately slew past tolerance.
   uint64_t delta = reserve > next ? reserve-next : next-reserve;
@@ -322,7 +322,7 @@ static inline uint64_t repair_deadline(const RepairClock *clock, uint32_t phase,
 // Use two known pictures for an isolated late frame. Project the next
 // reachable motion time, then return to the real phase over several slots.
 // Never invent another present or wait for a future picture.
-static inline RepairSlot repair_spike(const RepairClock *clock, const M7FrameMeta *frame,
+static inline RepairSlot repair_spike(const RepairClock *clock, const StreamingFrameMeta *frame,
     uint32_t gap, uint32_t nominal, uint64_t now, uint64_t previous,
     uint32_t refresh, uint32_t threshold, uint32_t margin) {
   RepairSlot none = {0};
@@ -362,7 +362,7 @@ typedef enum { REPAIR_DXGI, REPAIR_FIXED, REPAIR_ADAPTIVE } RepairMode;
 // A rate change invalidates the fit, but a successful correction still
 // depicts a known instant. While collecting new samples, schedule originals
 // directly from that instant. No shader, new rate prediction or extra hold.
-static inline RepairSlot repair_handoff(const RepairClock *clock, const M7FrameMeta *frame,
+static inline RepairSlot repair_handoff(const RepairClock *clock, const StreamingFrameMeta *frame,
     uint64_t previous, uint64_t now, uint32_t refresh, uint32_t threshold, uint32_t margin) {
   RepairSlot none = {0};
   uint32_t ticks = frame->tags[1] - clock->shown;
@@ -386,7 +386,7 @@ static inline RepairSlot repair_handoff(const RepairClock *clock, const M7FrameM
 // Continue the last known motion across a tight submission or a change
 // of rate. Only two consecutive real pictures are usable. Intersect their
 // valid shader phases with the panel, upload and single-hold constraints.
-static inline RepairSlot repair_continue(const RepairClock *clock, const M7FrameMeta *frame,
+static inline RepairSlot repair_continue(const RepairClock *clock, const StreamingFrameMeta *frame,
     uint32_t gap, uint32_t nominal, uint64_t previous, uint64_t now,
     uint32_t refresh, uint32_t threshold, uint32_t margin) {
   RepairSlot none = {0};
@@ -395,12 +395,12 @@ static inline RepairSlot repair_continue(const RepairClock *clock, const M7Frame
   uint64_t rx = repair_received(frame);
   uint64_t gpu = repair_gpu_ready(clock, now, margin, 1);
   uint64_t queued = frame->decode_submit_us-frame->reassembled_us;
-  if (gpu > rx+M7_REPAIR_AGE_US || gpu > previous+M7_REPAIR_AGE_US ||
-      previous+refresh >= rx+M7_REPAIR_AGE_US || queued >= M7_REPAIR_AGE_US) return none;
+  if (gpu > rx+STREAMING_REPAIR_AGE_US || gpu > previous+STREAMING_REPAIR_AGE_US ||
+      previous+refresh >= rx+STREAMING_REPAIR_AGE_US || queued >= STREAMING_REPAIR_AGE_US) return none;
   uint64_t first = previous + (queued > refresh ? queued : refresh) + 1;
   if (gpu > first) first = gpu;
-  uint64_t last = previous+M7_REPAIR_AGE_US;
-  if (last > rx+M7_REPAIR_AGE_US) last = rx+M7_REPAIR_AGE_US;
+  uint64_t last = previous+STREAMING_REPAIR_AGE_US;
+  if (last > rx+STREAMING_REPAIR_AGE_US) last = rx+STREAMING_REPAIR_AGE_US;
   if (first > last) return none;
   int32_t low = (int32_t)(((first-previous)*9+99)/100);
   int32_t high = (int32_t)((last-previous)*9/100);
@@ -423,7 +423,7 @@ static inline RepairSlot repair_continue(const RepairClock *clock, const M7Frame
 }
 
 static inline RepairSlot repair_slot_impl(RepairClock *clock, uint32_t epoch, uint64_t id,
-    const M7FrameMeta *frame, uint64_t decoded, uint64_t now, uint64_t previous,
+    const StreamingFrameMeta *frame, uint64_t decoded, uint64_t now, uint64_t previous,
     uint32_t refresh, uint32_t threshold, uint32_t margin, RepairMode mode) {
   RepairSlot out = {0};
   uint32_t rtp = frame->tags[1], count = clock->count;
@@ -634,8 +634,8 @@ static inline RepairSlot repair_slot_impl(RepairClock *clock, uint32_t epoch, ui
       // the original can also make the next short gap unpresentable.
       uint64_t gpu = repair_gpu_ready(clock, now, margin, 1);
       if (reconstruct && slot < gap && gpu > previous &&
-          now + m7_vrr_submission_lead_us(refresh) < previous + ((int32_t)slot-offset)*100/9 &&
-          gpu-previous <= M7_REPAIR_AGE_US) {
+          now + streaming_vrr_submission_lead_us(refresh) < previous + ((int32_t)slot-offset)*100/9 &&
+          gpu-previous <= STREAMING_REPAIR_AGE_US) {
         int32_t real = clock->target == previous ? (int32_t)(clock->shown-last) : 0;
         int32_t reachable = (real > offset ? real : offset) + (int32_t)(((gpu-previous)*9+99)/100);
         if (reachable > (int32_t)slot && (int32_t)gap-reachable >= threshold*9./100)
@@ -722,7 +722,7 @@ remember:
 }
 
 static inline RepairSlot repair_slot(RepairClock *clock, uint32_t epoch, uint64_t id,
-    const M7FrameMeta *frame, uint64_t decoded, uint64_t now, uint64_t previous,
+    const StreamingFrameMeta *frame, uint64_t decoded, uint64_t now, uint64_t previous,
     uint32_t refresh, uint32_t threshold, uint32_t margin) {
   return repair_slot_impl(clock, epoch, id, frame, decoded, now, previous,
                           refresh, threshold, margin, REPAIR_DXGI);

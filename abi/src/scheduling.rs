@@ -2,7 +2,7 @@
 //! scheduling policy, and the code allowed to create a device.
 use crate::common::*;
 use serde::Deserialize;
-use vibeshine_priority as priority;
+use streaming_host_priority as priority;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

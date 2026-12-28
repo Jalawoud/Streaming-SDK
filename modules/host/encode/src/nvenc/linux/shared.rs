@@ -4,22 +4,22 @@
 use libloading::Library;
 use std::ffi::{c_char, c_int, c_uint, c_void};
 use std::path::PathBuf;
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     BitDepth, Chroma, EncoderConfig, EncoderError as Error, EncoderErrorKind as Kind,
     EncoderResult as Result, RtxHdrSettings,
 };
-use vibeshine_sdk::logging::{FailureAction, Logger};
-use vibeshine_sdk::outcome::Decision;
-use vibeshine_sdk::stream::dmabuf::{DmaBufFrame, DmaBufPlane};
+use streaming_host_sdk::logging::{FailureAction, Logger};
+use streaming_host_sdk::outcome::Decision;
+use streaming_host_sdk::stream::dmabuf::{DmaBufFrame, DmaBufPlane};
 
 #[path = "convert/mod.rs"]
 mod convert;
-#[cfg(vibeshine_ffmpeg_cuda)]
+#[cfg(streaming_ffmpeg_cuda)]
 mod ffmpeg;
 mod interop;
 mod truehdr;
 
-#[cfg(vibeshine_ffmpeg_cuda)]
+#[cfg(streaming_ffmpeg_cuda)]
 pub(super) use ffmpeg::{FfmpegCuda, FfmpegCudaFailure};
 #[cfg(feature = "native-nvenc")]
 pub(super) use truehdr::permits_neutral;

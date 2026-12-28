@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::time::Instant;
-use vibeshine_sdk::encoder::{FrameRate, PyroWaveConfig, PyroWaveFraming};
+use streaming_host_sdk::encoder::{FrameRate, PyroWaveConfig, PyroWaveFraming};
 
 const BLOCK_HEADER_BYTES: usize = 8;
 const SEQUENCE_HEADER_BYTES: usize = 8;

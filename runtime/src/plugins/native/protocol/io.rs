@@ -16,7 +16,7 @@ pub(super) struct Io {
     feedback: unsafe extern "C" fn(Context, *const LocalFeedback) -> i32,
     discontinuity: unsafe extern "C" fn(Context),
     audio_clock: unsafe extern "C" fn(Context, *mut hooks::Clock) -> i32,
-    video_frame: unsafe extern "C" fn(Context, *const stream_compat::FrameView) -> i32,
+    video_frame: unsafe extern "C" fn(Context, *const streaming_compat::FrameView) -> i32,
 }
 pub(super) struct Outputs<'a> {
     io: &'a StreamIo<'a>,
@@ -233,12 +233,12 @@ unsafe extern "C" fn video(
 }
 // A provider lends one view for this call. Validate its prefix before taking
 // a reference to the full versioned record. Never borrow data into the queue.
-unsafe extern "C" fn video_frame(p: Context, view: *const stream_compat::FrameView) -> i32 {
+unsafe extern "C" fn video_frame(p: Context, view: *const streaming_compat::FrameView) -> i32 {
     if p.is_null() || view.is_null() || !view.is_aligned() {
         return -1;
     }
     let header = unsafe { view.cast::<[u32; 2]>().read() };
-    if header[0] != 1 || (header[1] as usize) < size_of::<stream_compat::FrameView>() {
+    if header[0] != 1 || (header[1] as usize) < size_of::<streaming_compat::FrameView>() {
         return -1;
     }
     let io = unsafe { &*p.cast::<Outputs>() }.io;

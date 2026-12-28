@@ -16,16 +16,16 @@ impl Session {
         // Direct hardware support is a compile-time fact. A format or device
         // the producer cannot demonstrate stays inconclusive at runtime.
         match self.backend {
-            #[cfg(vibeshine_ffmpeg_cuda)]
+            #[cfg(streaming_ffmpeg_cuda)]
             Backend::Nvenc => {
                 let image = self.probe_legacy_cuda_image()?;
                 self.probe_input_frames(context, |sequence| {
                     image.frame(sequence, sequence).map(EncoderFrame::DmaBuf)
                 })
             }
-            #[cfg(vibeshine_ffmpeg_vaapi_dma)]
+            #[cfg(streaming_ffmpeg_vaapi_dma)]
             Backend::Vaapi => self.probe_drm_dmabuf(context),
-            #[cfg(vibeshine_ffmpeg_vulkan_dma)]
+            #[cfg(streaming_ffmpeg_vulkan_dma)]
             Backend::Vulkan => self.probe_drm_dmabuf(context),
             Backend::Software => self.probe_software_dmabuf(context),
             _ => Err(unsupported(
@@ -73,7 +73,7 @@ impl Session {
         })
     }
 
-    #[cfg(vibeshine_ffmpeg_dma)]
+    #[cfg(streaming_ffmpeg_dma)]
     fn probe_drm_dmabuf(&mut self, context: &ProviderContext) -> EncoderResult<()> {
         use crate::dmabuf_probe::ProbeImage;
         use crate::linux_frame::FrameReader;

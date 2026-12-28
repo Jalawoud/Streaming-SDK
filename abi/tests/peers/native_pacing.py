@@ -69,6 +69,6 @@ def native_pacing(Scenario):
     s.call("pacing.reset", result=[])
     s.call("pacing.close", result=None)
     s.call("pacing.unload", result=None)
-    # The native canvas form takes a registered M7GraphCanvas pointer.
+    # The native canvas form takes a registered StreamingGraphCanvas pointer.
     # The peer form above checks the same draw with portable callbacks.
     s.run(prefix="pacing.", omitted={"pacing.graph"})

@@ -6,7 +6,7 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-use stream_compat::controller::HapticsPcm;
+use streaming_compat::controller::HapticsPcm;
 use streaming_input::policy;
 
 #[derive(Default)]
@@ -98,7 +98,7 @@ pub(super) fn retire(provider: &mut Instance<Controllers>) {
 // Map both the linked and package motor paths before mailbox selection.
 // A scalar result keeps mutable device state and pointers out of the ABI.
 #[unsafe(no_mangle)]
-extern "C" fn m7_input_motors(kind: u32, low: u16, high: u16) -> u32 {
+extern "C" fn streaming_input_motors(kind: u32, low: u16, high: u16) -> u32 {
     let motors = policy::motors(kind, low, high, 0);
     u32::from(motors.low) | (u32::from(motors.high) << 16)
 }
@@ -106,7 +106,7 @@ extern "C" fn m7_input_motors(kind: u32, low: u16, high: u16) -> u32 {
 // Returns 1 when the package owns the primary output, including while
 // unfocused. No callback can fall through to a retired linked device.
 #[unsafe(no_mangle)]
-extern "C" fn m7_pad_effect(
+extern "C" fn streaming_pad_effect(
     kind: u32,
     low: u16,
     high: u16,
@@ -235,7 +235,7 @@ fn owner_drains_only_selected_feedback_and_arbitrates_motors() -> crate::control
     assert!(provider.attributes(0, &mut attr[1..]).is_err());
     select(Some((details.device, details.capabilities)), &mut provider);
     let data = [3; 4096];
-    let send = |kind, low, n| m7_pad_effect(kind, low, 0, 0, data.as_ptr(), n);
+    let send = |kind, low, n| streaming_pad_effect(kind, low, 0, 0, data.as_ptr(), n);
     assert_eq!(send(1, 7, 0), 1);
     send(3, 0, 960);
     send(4, 0, 1);

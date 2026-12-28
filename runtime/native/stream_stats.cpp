@@ -11,9 +11,9 @@ namespace {
 // common-c admits one session per process. Its callback and SDL render thread
 // share counters only; never do formatting or GPU work under this lock.
 std::mutex lock;
-M7StreamStats window{}, completed{};
-M7RepaintStats sessionRepaints{};
-M7RemoteStats remote{};
+StreamingStreamStats window{}, completed{};
+StreamingRepaintStats sessionRepaints{};
+StreamingRemoteStats remote{};
 uint64_t remoteAt;
 // Completed Vulkan pictures lag submission by two slots. Keep their own
 // denominator and expire them on the same 100 ms grid as the score.
@@ -60,15 +60,15 @@ uint64_t nearestTenths(uint64_t us) {
     return us/100 + (us%100 >= 50);
 }
 
-void captureText(const M7CaptureStats& c, const M7CaptureWindow* window, char* text, size_t size) {
-    const bool submit = c.endpoint == M7_CAPTURE_SUBMIT || c.endpoint == M7_CAPTURE_MODELED_SUBMIT;
-    const bool render = c.endpoint == M7_CAPTURE_DISPLAY || c.endpoint == M7_CAPTURE_MODELED_RENDER;
-    const bool clockBound = c.endpoint == M7_CAPTURE_SUBMIT || c.endpoint == M7_CAPTURE_DISPLAY;
-    const bool modeled = c.endpoint == M7_CAPTURE_MODELED_SUBMIT || c.endpoint == M7_CAPTURE_MODELED_PRESENT ||
-                         c.endpoint == M7_CAPTURE_MODELED_RENDER;
-    const bool refresh = c.endpoint == M7_CAPTURE_BOUNDED_REFRESH || c.endpoint == M7_CAPTURE_REFRESH_ESTIMATE;
+void captureText(const StreamingCaptureStats& c, const StreamingCaptureWindow* window, char* text, size_t size) {
+    const bool submit = c.endpoint == STREAMING_CAPTURE_SUBMIT || c.endpoint == STREAMING_CAPTURE_MODELED_SUBMIT;
+    const bool render = c.endpoint == STREAMING_CAPTURE_DISPLAY || c.endpoint == STREAMING_CAPTURE_MODELED_RENDER;
+    const bool clockBound = c.endpoint == STREAMING_CAPTURE_SUBMIT || c.endpoint == STREAMING_CAPTURE_DISPLAY;
+    const bool modeled = c.endpoint == STREAMING_CAPTURE_MODELED_SUBMIT || c.endpoint == STREAMING_CAPTURE_MODELED_PRESENT ||
+                         c.endpoint == STREAMING_CAPTURE_MODELED_RENDER;
+    const bool refresh = c.endpoint == STREAMING_CAPTURE_BOUNDED_REFRESH || c.endpoint == STREAMING_CAPTURE_REFRESH_ESTIMATE;
     char median[48]="N/A", p95[48]="N/A", error[32]="N/A";
-    if ((refresh || c.endpoint == M7_CAPTURE_PRESENT_WINDOW) && window) {
+    if ((refresh || c.endpoint == STREAMING_CAPTURE_PRESENT_WINDOW) && window) {
         const auto& w = *window;
         // In fixed V-Sync, the provider matched the frame to a specific refresh.
         // A late (or fast) poll changes the bound, not which refresh it was.
@@ -159,7 +159,7 @@ void ml_stats_render(uint64_t now,uint64_t decoded,uint64_t start,uint64_t submi
     if (decoded && decoded<=submit && submit<=now) { window.output_to_submit_us+=submit-decoded; ++window.submit_samples; }
     ++window.rendered; window.after_output_us += now-decoded; window.render_us += now-start;
 }
-M7RepaintStats ml_stats_repaint() {
+StreamingRepaintStats ml_stats_repaint() {
     std::lock_guard guard(lock);
     return sessionRepaints;
 }
@@ -193,7 +193,7 @@ void ml_stats_changed_pixels(uint64_t now,uint32_t changed,uint32_t total) {
                      100.*video.edited/video.frames,100.*video.changed/video.pixels);
     }
 }
-void ml_stats_append_repaint(char *text,size_t size,const M7RepaintStats *s,int separate_line) {
+void ml_stats_append_repaint(char *text,size_t size,const StreamingRepaintStats *s,int separate_line) {
     if (!s->submitted || !size) return;
     const size_t end = std::strlen(text);
     if (end >= size) return;
@@ -215,26 +215,26 @@ void ml_stats_append_repaint(char *text,size_t size,const M7RepaintStats *s,int 
         std::snprintf(text+end,size-end,"%sFSR %s\n",divider,work);
     }
 }
-void ml_stats_read(uint64_t now,M7StreamStats *out) {
+void ml_stats_read(uint64_t now,StreamingStreamStats *out) {
     std::lock_guard guard(lock); roll(now); *out = completed;
 }
-void ml_stats_remote(uint64_t now,const M7RemoteStats *report) {
+void ml_stats_remote(uint64_t now,const StreamingRemoteStats *report) {
     std::lock_guard guard(lock); remote = *report; remoteAt = now;
 }
-void ml_stats_remote_read(uint64_t now,M7RemoteStats *out) {
+void ml_stats_remote_read(uint64_t now,StreamingRemoteStats *out) {
     // The host reports every second. Three missed reports leave nothing current to show.
     std::lock_guard guard(lock);
     // The network thread can store a report after the renderer sampled its clock.
     const bool fresh = now < remoteAt || now - remoteAt < 3000000;
-    *out = remote.window_ms && fresh ? remote : M7RemoteStats{};
+    *out = remote.window_ms && fresh ? remote : StreamingRemoteStats{};
 }
 
-void ml_stats_compact(const M7PolicyStats *p,const M7CaptureStats *c,const M7CaptureWindow *window,int32_t flip_delay_us,M7CompactText *out) {
+void ml_stats_compact(const StreamingPolicyStats *p,const StreamingCaptureStats *c,const StreamingCaptureWindow *window,int32_t flip_delay_us,StreamingCompactText *out) {
     ml_stats_compact_score(p,nullptr,nullptr,c,window,flip_delay_us,out);
 }
 
-void ml_stats_compact_score(const M7PolicyStats *p,const M7PacingScore *score,const M7DisplayHud *displayHud,const M7CaptureStats *c,
-                            const M7CaptureWindow *window,int32_t flip_delay_us,M7CompactText *out) {
+void ml_stats_compact_score(const StreamingPolicyStats *p,const StreamingPacingScore *score,const StreamingDisplayHud *displayHud,const StreamingCaptureStats *c,
+                            const StreamingCaptureWindow *window,int32_t flip_delay_us,StreamingCompactText *out) {
     *out={};
     if (p->active && !p->goal_ppm) {
         std::snprintf(out->policy,sizeof out->policy,"Fixed-refresh buffer: %.2f ms (automatic)\n", p->applied_us/1000.0);

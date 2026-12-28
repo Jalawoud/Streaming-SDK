@@ -32,7 +32,7 @@ fn run<T>(factory: Option<Factory<T>>, audio: bool) -> Result<()> {
         .extensions
         .extra
         .submit
-        .ok_or("provider requires M7_DATA_VIEW")?;
+        .ok_or("provider requires STREAMING_DATA_VIEW")?;
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     // Bound descriptor storage separately from the data flowing through it.

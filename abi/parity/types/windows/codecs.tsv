@@ -1,1 +1,1 @@
-modules/host/encode	vibeshine_encode::amf::NativeAmf	lifecycle	encoder.@open	Selecting amf installs the Windows D3D11 provider for the amdvce_experimental candidate, including its native startup gate and cleanup.
+modules/host/encode	streaming_host_encode::amf::NativeAmf	lifecycle	encoder.@open	Selecting amf installs the Windows D3D11 provider for the amdvce_experimental candidate, including its native startup gate and cleanup.

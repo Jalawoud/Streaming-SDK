@@ -4,7 +4,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
-use vibeshine_portable::bindings::*;
+use streaming_portable::bindings::*;
 
 fn raw<'a>(format: RawFormat, planes: &'a [Plane<'a>]) -> Media<'a> {
     Media::RawVideo {

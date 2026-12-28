@@ -8,7 +8,7 @@ use libloading::{
     os::windows::{LOAD_LIBRARY_SEARCH_SYSTEM32, Library as SystemLibrary},
 };
 use std::{ffi::c_void, ptr::null_mut};
-use vibeshine_sdk::{lifecycle::CleanupFailure, logging::Logger};
+use streaming_host_sdk::{lifecycle::CleanupFailure, logging::Logger};
 use windows::{
     Win32::Graphics::{
         Direct3D11::{D3D11_TEXTURE2D_DESC, ID3D11Device, ID3D11Texture2D},

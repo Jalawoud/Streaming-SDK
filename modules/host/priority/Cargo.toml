@@ -1,12 +1,12 @@
 [package]
-name = "vibeshine-priority"
+name = "streaming-host-priority"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
 
 [[bin]]
-name = "vibeshine-launch"
+name = "streaming-host-launch"
 path = "src/main.rs"
 
 [[test]]

@@ -1,14 +1,14 @@
 [package]
-name = "streaming-layers"
+name = "streaming-host-layers"
 edition = "2024"
 version = "0.1.0"
 publish = false
 
 [dependencies]
-vibeshine-sdk.workspace = true
+streaming-host-sdk.workspace = true
 
 [dev-dependencies]
-vibeshine-sdk = { workspace = true, features = ["lifecycle-tests"] }
+streaming-host-sdk = { workspace = true, features = ["lifecycle-tests"] }
 
 [lints]
 workspace = true

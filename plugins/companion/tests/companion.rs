@@ -1,9 +1,9 @@
 //! A desktop launcher and an app using the library see each other's edits.
 #![cfg(not(target_os = "android"))]
 use std::process::Command;
-use streaming_plugins::{Manager, Paths, Result, repository::OFFICIAL};
+use streaming_client_plugins::{Manager, Paths, Result, repository::OFFICIAL};
 
-const TOOL: &str = env!("CARGO_BIN_EXE_streaming-plugin-manager");
+const TOOL: &str = env!("CARGO_BIN_EXE_streaming-client-plugin-manager");
 const ID: &str = "org.example.companion";
 const VERSION: &str = "1.0.0";
 const FILTER: &str = "tsuki.shadow-lift";
@@ -131,7 +131,9 @@ fn native_preflight_requires_an_explicit_check() -> Result<()> {
         let output = run(&args)?;
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
-        assert!(String::from_utf8(output.stderr)?.contains("Usage: streaming-plugin-manager"));
+        assert!(
+            String::from_utf8(output.stderr)?.contains("Usage: streaming-client-plugin-manager")
+        );
     }
     Ok(())
 }

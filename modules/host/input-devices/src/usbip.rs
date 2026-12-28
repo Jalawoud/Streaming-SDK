@@ -9,8 +9,8 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+use streaming_host_sdk::stream::{GamepadCapabilities, GamepadEffect, InputEvent};
 use streaming_usbip::{Device, DeviceInfo, Transfer};
-use vibeshine_sdk::stream::{GamepadCapabilities, GamepadEffect, InputEvent};
 
 mod audio;
 #[cfg(any(target_os = "macos", all(unix, test)))]

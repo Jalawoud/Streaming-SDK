@@ -1,6 +1,6 @@
 # PyroWave encoder provider
 
-`PyroWaveProvider` implements the Vibeshine SDK encoder contract on Linux and
+`PyroWaveProvider` implements the Streaming SDK encoder contract on Linux and
 Windows. It emits the frozen v1 bitstream (`186f0393`) with the negotiated
 record or length-prefixed framing. The session supplies the video-only wire
 allowance after applying the link limit and reserving room for audio and
@@ -16,7 +16,7 @@ that complete vendor tree, including its license and notice files. The
 [Linux service install procedure](https://github.com/Nonary/Amaterasu/blob/main/docs/web-console.md#persistent-linux-service)
 builds and installs the library in the `pyrowave` directory beside
 `vibeshine-core`. Linux developer builds can use an absolute
-`VIBESHINE_PYROWAVE_LIBRARY` override. Windows startup uses that override
+`STREAMING_PYROWAVE_LIBRARY` override. Windows startup uses that override
 to select the trusted DLL.
 
 ## Build the native dependency
@@ -82,7 +82,7 @@ it asks for a high-priority D3D12 compute queue on the selected DXGI adapter.
 Canary's conversion shader writes three GPU-local planes, and a Vulkan release
 timeline confirms the encoder has returned them before the next write. Queue
 priority refusal or a conversion setup failure yields a scoped warning with the
-route attempted next. Set `VIBESHINE_PYROWAVE_CONVERSION=d3d11` to select the
+route attempted next. Set `STREAMING_PYROWAVE_CONVERSION=d3d11` to select the
 D3D11 conversion at startup. The Windows probe encodes a shared timeline-fenced
 texture on the selected DXGI adapter. It accepts `dxgi:<high>:<low>` and the
 raw eight-byte hexadecimal `luid:` representation.
@@ -102,7 +102,7 @@ may render those formats with different colors.
 
 On Linux, use the pinned NVIDIA Video Effects runtime from Canary. The provider
 looks for the installed bundle in `/usr/lib/vibeshine/truehdr` and in the
-Canary user's configuration directory. Set `VIBESHINE_TRUEHDR_RUNTIME` to a
+Canary user's configuration directory. Set `STREAMING_TRUEHDR_RUNTIME` to a
 trusted absolute runtime directory to choose a different installation. The
 host supplies RTX HDR eligibility and 10-bit BT.2020 PQ output. The provider
 matches CUDA to the selected Vulkan device UUID. When the runtime accepts
@@ -132,9 +132,9 @@ launch. Desktop output stays neutral until a positive foreground observation.
 A safely retired setup failure can retry on demand. Unconfirmed retirement
 pins the device and leaves the independent neutral conversion available.
 
-Windows RTX HDR uses Canary's `vibeshine_truehdr.dll` shim and its
+Windows RTX HDR uses Canary's `streaming_truehdr.dll` shim and its
 `nvngx_truehdr.dll` NVIDIA feature runtime. Use the trusted Canary runtime
-bundle beside the host executable, or set `VIBESHINE_TRUEHDR_LIBRARY` to the
+bundle beside the host executable, or set `STREAMING_TRUEHDR_LIBRARY` to the
 absolute path of the shim with its feature runtime in the same directory.
 The application must negotiate 10-bit BT.2020 PQ and supply RTX HDR eligibility
 for the captured application. The D3D11 provider gives the model a private GPU
@@ -162,9 +162,9 @@ run the opt-in test with the library and device selected. The example uses a
 Linux render node.
 
 ```sh
-VIBESHINE_PYROWAVE_LIBRARY=/tmp/vibeshine-pyrowave-build/libpyrowave-shared.so.1.0.0 \
-VIBESHINE_TEST_PYROWAVE_ADAPTER=/dev/dri/renderD128 \
-cargo test --locked -p vibeshine-encode-pyrowave -- --ignored actual_cpu_session_decodes_known_image
+STREAMING_PYROWAVE_LIBRARY=/tmp/vibeshine-pyrowave-build/libpyrowave-shared.so.1.0.0 \
+STREAMING_TEST_PYROWAVE_ADAPTER=/dev/dri/renderD128 \
+cargo test --locked -p streaming-host-encode-pyrowave -- --ignored actual_cpu_session_decodes_known_image
 ```
 
 Run the same command with `actual_dmabuf_import_decodes_known_pixels` and the
@@ -177,10 +177,10 @@ variables. Choose a fresh timings filename for each run.
 
 ```sh
 PYRO_PACED=1 PYRO_SAMPLES=785 PYRO_TIMINGS_FILE=off.csv \
-  cargo test --release --locked -p vibeshine-encode-pyrowave --lib -- \
+  cargo test --release --locked -p streaming-host-encode-pyrowave --lib -- \
   --ignored --exact linux::tests::actual_dmabuf_downscale_157 --nocapture
 PYRO_PACED=1 PYRO_SAMPLES=785 PYRO_TIMINGS_FILE=red.csv PYRO_FRAME_PLAN=red_tint \
-  cargo test --release --locked -p vibeshine-encode-pyrowave --lib -- \
+  cargo test --release --locked -p streaming-host-encode-pyrowave --lib -- \
   --ignored --exact linux::tests::actual_dmabuf_downscale_157 --nocapture
 ```
 
@@ -196,7 +196,7 @@ exclude session setup, capture, network delivery and client presentation.
 With NVIDIA hardware and the pinned runtime, the Linux test
 `actual_dmabuf_truehdr_differs_from_neutral_pq` compares independently decoded
 10-bit luma from the real effect and the neutral conversion. Set
-`VIBESHINE_TEST_PYROWAVE_EXPECT_TIMELINE=1` to require the GPU timeline in this
+`STREAMING_TEST_PYROWAVE_EXPECT_TIMELINE=1` to require the GPU timeline in this
 test. `actual_dmabuf_shared_truehdr_matches_staged_frames` checks decoded
 output from both image paths over changing pixels and gamma at 1600 nits.
 The tests `actual_dmabuf_truehdr_falls_back_to_neutral_pq` and
@@ -216,19 +216,19 @@ To measure the first foreground switch, set the Linux library and adapter
 as above and run each variant in a fresh process. `actual_dmabuf_truehdr_first_focus`
 reports open time separately from control through coded output for desktop,
 game, game, desktop, game at 4K with a 116 fps budget. Setting
-`VIBESHINE_TEST_PYROWAVE_COLD_FOCUS=1` omits the preparation hint for comparison.
+`STREAMING_TEST_PYROWAVE_COLD_FOCUS=1` omits the preparation hint for comparison.
 `actual_dmabuf_preparation_failure_preserves_play_and_focus` exercises both
 retired and unsettled failures, including a failed diagnostic sink.
 
 ```sh
-cargo test --release --locked -p vibeshine-encode-pyrowave -- \
+cargo test --release --locked -p streaming-host-encode-pyrowave -- \
   --ignored actual_dmabuf_truehdr_first_focus --nocapture
 ```
 
 To measure steady-state provider latency, run:
 
 ```sh
-cargo test --release --locked -p vibeshine-encode-pyrowave -- \
+cargo test --release --locked -p streaming-host-encode-pyrowave -- \
   --ignored actual_dmabuf_truehdr_submit_latency --nocapture
 ```
 
@@ -239,7 +239,7 @@ and direct RTX HDR at 1440p and 4K. It requires the real effect, not fallback.
 The streams use a 120 fps budget and record framing; submissions are not paced.
 Compare repeated runs with similar GPU load.
 
-On Windows, set `VIBESHINE_TEST_PYROWAVE_ADAPTER` to the exact
+On Windows, set `STREAMING_TEST_PYROWAVE_ADAPTER` to the exact
 `dxgi:<high>:<low>` adapter name. The ignored test
 `actual_high_priority_d3d12_decodes_known_image` verifies that the queue has
 high priority and decodes a synthetic GPU frame through the encoder session.

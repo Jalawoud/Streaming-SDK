@@ -24,15 +24,15 @@ def test(exe, root, player):
         if player is not None and action not in ("probe", "probe-bundled"):
             cmd = [player, "modules", action]
             if action != "list":
-                cmd.append("client.input-policy")
+                cmd.append("client.input.policy")
             text = subprocess.check_output(cmd, env=env, text=True)
             if action == "list":
-                return next(line for line in text.splitlines() if line.startswith("client.input-policy\t"))
+                return next(line for line in text.splitlines() if line.startswith("client.input.policy\t"))
             return text.strip()
         return subprocess.check_output([exe, action], env=env, text=True).strip()
 
     name, abi, target, _ = run("list").split()
-    assert (name, abi) == ("client.input-policy", "client-input-policy/1")
+    assert (name, abi) == ("client.input.policy", "client-input-policy/1")
     cfg.write_text(json.dumps({name: dict(native=True, key=pub[-32:].hex(), repository=str(feed))}))
 
     def sample():

@@ -1,1 +1,1 @@
-host	vibeshine_sdk::encoder::frame::NativeResource::from_cv_pixel_buffer	lifecycle	encoder.retain_cv_pixel_buffer	Retain a registered immutable Core Video buffer with its owner until the last encoder lease is dropped.
+host	streaming_host_sdk::encoder::frame::NativeResource::from_cv_pixel_buffer	lifecycle	encoder.retain_cv_pixel_buffer	Retain a registered immutable Core Video buffer with its owner until the last encoder lease is dropped.

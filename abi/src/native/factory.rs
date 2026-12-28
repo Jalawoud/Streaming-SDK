@@ -1,7 +1,7 @@
 //! Lower-level native factories and peers, separate from the managed media session.
 use super::*;
 use serde_json::Value;
-use streaming_plugins::{
+use streaming_client_plugins::{
     native::{Factories, Factory, Instance, Module, Plugins, playback_selection, with_settings},
     packaged::Sharing,
 };
@@ -51,7 +51,8 @@ impl Native {
                             "settings",
                             "native.settings",
                             device::address(pairs)?,
-                            (config.len() + 1) * size_of::<streaming_plugins::native::KeyValue>(),
+                            (config.len() + 1)
+                                * size_of::<streaming_client_plugins::native::KeyValue>(),
                         )],
                     )
                 })

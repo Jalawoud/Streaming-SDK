@@ -1,6 +1,6 @@
 #[path = "../../examples/render/host.rs"]
 mod review;
-use vibeshine_sdk::session::{LaunchTarget, StreamHooks, Workload};
+use streaming_host_sdk::session::{LaunchTarget, StreamHooks, Workload};
 
 #[test]
 fn optional_contract_preserves_existing_filters() {

@@ -69,7 +69,7 @@ impl Grayscale {
     fn new(strength: u8) -> Result<Self> {
         let mut worker = Builtin::new(Self::MODULE.id)?;
         let tables = worker.request(&[strength], grayscale::TABLE_BYTES)?;
-        let table = Box::new(streaming_plugins::parse_lut(&tables)?);
+        let table = Box::new(streaming_client_plugins::parse_lut(&tables)?);
         // The Vulkan shader uses a linear desaturation coefficient. Sample
         // the worker's transform 100 codes below neutral to get it exactly.
         let coefficient = tables[128 - 100]
@@ -176,11 +176,15 @@ pub(super) trait Renderer {
     fn resolve_trace(&self, _: u64, _: &mut crate::diagnostics::Sample) -> bool {
         true
     }
-    fn timing_snapshot(&self) -> Option<tsuki_sdk::timing_feed::TimingSnapshot> {
+    fn timing_snapshot(&self) -> Option<streaming_client_sdk::timing_feed::TimingSnapshot> {
         None
     }
     #[cfg(sdl_presenter)]
-    fn configure_stats(&mut self, _: tsuki_sdk::timing_feed::StatsLayout, _: bool) -> Result<()> {
+    fn configure_stats(
+        &mut self,
+        _: streaming_client_sdk::timing_feed::StatsLayout,
+        _: bool,
+    ) -> Result<()> {
         Ok(())
     }
     fn native_stats(&mut self, _: bool) -> bool {
@@ -402,7 +406,7 @@ impl Renderer for SdlRenderer<'_> {
     #[cfg(sdl_presenter)]
     fn configure_stats(
         &mut self,
-        layout: tsuki_sdk::timing_feed::StatsLayout,
+        layout: streaming_client_sdk::timing_feed::StatsLayout,
         feed: bool,
     ) -> Result<()> {
         self.hud.configure(layout, feed)?;
@@ -416,7 +420,7 @@ impl Renderer for SdlRenderer<'_> {
         Ok(())
     }
     #[cfg(sdl_presenter)]
-    fn timing_snapshot(&self) -> Option<tsuki_sdk::timing_feed::TimingSnapshot> {
+    fn timing_snapshot(&self) -> Option<streaming_client_sdk::timing_feed::TimingSnapshot> {
         let presenter = match self.canvas.info().name {
             "opengl" => "sdl-opengl",
             "opengles2" => "sdl-opengles2",

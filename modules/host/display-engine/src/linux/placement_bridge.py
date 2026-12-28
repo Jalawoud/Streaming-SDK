@@ -10,9 +10,9 @@ import sys
 import tempfile
 import time
 
-BUS = 'org.vibeshine.Placement.p' + secrets.token_hex(16)
+BUS = 'org.streaming.Placement.p' + secrets.token_hex(16)
 PATH = '/org/vibeshine/Placement'
-IFACE = 'org.vibeshine.Placement'
+IFACE = 'org.streaming.Placement'
 connector = sys.argv[1]
 uid = os.getuid()
 dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
@@ -33,12 +33,12 @@ function target() {
 function offer(w) {
     if (!w.normalWindow || !w.moveableAcrossScreens || !w.pid) return;
     const id = String(w.internalId), pid = String(w.pid);
-    callDBus(service, '/org/vibeshine/Placement', 'org.vibeshine.Placement', 'Offer', id, pid, function(ok) {
+    callDBus(service, '/org/vibeshine/Placement', 'org.streaming.Placement', 'Offer', id, pid, function(ok) {
         if (!ok || w.deleted || String(w.internalId) !== id || String(w.pid) !== pid || !w.normalWindow || !w.moveableAcrossScreens) return;
         const out = target();
         if (!out) return;
         if (w.output !== out) workspace.sendClientToScreen(w, out);
-        callDBus(service, '/org/vibeshine/Placement', 'org.vibeshine.Placement', 'Verify', id, pid, function(valid) {
+        callDBus(service, '/org/vibeshine/Placement', 'org.streaming.Placement', 'Verify', id, pid, function(valid) {
             const now = target();
             const still = !w.deleted && String(w.internalId) === id && String(w.pid) === pid;
             let result = 'false';
@@ -53,12 +53,12 @@ function offer(w) {
                         actual.x === selected.x && actual.y === selected.y) result = 'overlap';
                 }
             }
-            callDBus(service, '/org/vibeshine/Placement', 'org.vibeshine.Placement', 'Result', id, pid, result);
+            callDBus(service, '/org/vibeshine/Placement', 'org.streaming.Placement', 'Result', id, pid, result);
         });
     });
 }
 workspace.windowAdded.connect(offer);
-callDBus(service, '/org/vibeshine/Placement', 'org.vibeshine.Placement', 'Ready', String(target() !== null));
+callDBus(service, '/org/vibeshine/Placement', 'org.streaming.Placement', 'Ready', String(target() !== null));
 '''.replace('SERVICE', json.dumps(BUS)).replace('OUTPUT', json.dumps('Virtual-' + connector))
 
 
@@ -258,7 +258,7 @@ try:
                 bridge.arming = True
                 barrier = tempfile.NamedTemporaryFile(mode='w', prefix='vibeshine-kwin-arm-', suffix='.js', delete=False)
                 barrier_path = barrier.name
-                barrier.write("callDBus(" + json.dumps(BUS) + ", '/org/vibeshine/Placement', 'org.vibeshine.Placement', 'ArmReady');")
+                barrier.write("callDBus(" + json.dumps(BUS) + ", '/org/vibeshine/Placement', 'org.streaming.Placement', 'ArmReady');")
                 barrier.close()
                 barrier_id = int(bus.call_blocking('org.kde.KWin', '/Scripting', 'org.kde.kwin.Scripting', 'loadScript', 'ss', (barrier_path, barrier_plugin), timeout=2))
                 if barrier_id < 0: raise ValueError()

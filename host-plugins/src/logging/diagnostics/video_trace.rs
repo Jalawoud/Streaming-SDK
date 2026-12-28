@@ -54,9 +54,9 @@ fn warn(cause: &str) {
 
 impl VideoTrace {
     pub(super) fn configured(dir: &Path, run: &str) -> Option<Self> {
-        let setting = std::env::var_os("VIBESHINE_VIDEO_TRACE_SECONDS")?;
+        let setting = std::env::var_os("STREAMING_VIDEO_TRACE_SECONDS")?;
         let Some(seconds @ 1..=3600) = setting.to_str().and_then(|s| s.parse::<u64>().ok()) else {
-            warn("VIBESHINE_VIDEO_TRACE_SECONDS must be an integer from 1 to 3600");
+            warn("STREAMING_VIDEO_TRACE_SECONDS must be an integer from 1 to 3600");
             return None;
         };
         let path = dir.join(format!("video-{run}.jsonl"));

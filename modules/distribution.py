@@ -13,16 +13,16 @@ from publish import publish
 
 HERE = Path(__file__).resolve().parent
 HOST = {
-    "host.apollo": "vibeshine_apollo",
-    "host.remote-sessions": "vibeshine_remote_sessions",
-    "host.redirection": "streaming_redirection",
-    "host.input": "vibeshine_input_devices",
-    "host.audio": "vibeshine_audio",
-    "host.display": "vibeshine_display_engine",
-    "host.steam": "vibeshine_steam_library",
-    "host.encode": "vibeshine_encode",
+    "host.protocol.apollo": "streaming_host_apollo",
+    "host.session.remote": "streaming_host_remote_sessions",
+    "host.device.redirection": "streaming_redirection",
+    "host.input.devices": "streaming_host_input_devices",
+    "host.audio.capture": "streaming_host_audio",
+    "host.video.display": "streaming_host_display_engine",
+    "host.library.steam": "streaming_host_steam_library",
+    "host.video.encoder": "streaming_host_encode",
 }
-SEAT = "host.multiuser"
+SEAT = "host.session.seats"
 
 
 def output(*args, **kwargs):
@@ -70,7 +70,7 @@ def prepare_host(src, staging):
     for name in ("host", "host-plugins", "client"):
         if (src/sdk_root/name).is_dir():
             trees.append(sdk_root/name)
-    # The embedded C API links stream-compat, but needs neither the SDL
+    # The embedded C API links streaming-compat, but needs neither the SDL
     # player nor the other languages' toolchains and build directories.
     abi = sdk_root/"abi"
     if (src/abi/"Cargo.toml").is_file():
@@ -100,7 +100,7 @@ def prepare_host(src, staging):
     redirect = providers/"desktop-clipboard" if local else modules/"redirection"
     libraries = dict(HOST)
     if local:
-        libraries["host.redirection"] = "vibeshine_desktop_clipboard"
+        libraries["host.device.redirection"] = "streaming_host_desktop_clipboard"
         # In this layout the host imports these implementation crates directly.
         # Link each into its owning dylib, as in the SDK's combined providers.
         for owner, child in (("display-engine", "virtual-screen"), ("encode", "encode-pyrowave")):
@@ -154,7 +154,7 @@ def stage_host(src, build, profile, cargo):
     target = build.parent/"cargo"/profile
     return target/"vibeshine-core", {
         key: target/f"lib{stem}.so" for key, stem in libraries.items()
-    }, [target/"libvibeshine_sdk.so", *Path(output("rustc", "--print", "target-libdir")).glob("libstd-*.so")]
+    }, [target/"libstreaming_host_sdk.so", *Path(output("rustc", "--print", "target-libdir")).glob("libstd-*.so")]
 
 
 def assemble(root, exe, providers, support, launcher):
@@ -238,7 +238,7 @@ def main():
     sign = actions.add_parser("publish")
     for field in ("package", "directory", "key", "artifact"):
         sign.add_argument(field, type=Path)
-    sign.add_argument("module", choices=[*HOST, SEAT, "client.transport", "client.decode", "client.render"])
+    sign.add_argument("module", choices=[*HOST, SEAT, "client.network.transport", "client.video.decoder", "client.video.renderer"])
     sign.add_argument("version")
     args = parser.parse_args()
     if args.action == "publish":
@@ -274,9 +274,9 @@ def main():
                         *(f"-Clink-arg=-Wl,--export-dynamic-symbol={symbol}" for symbol in exports)],
                        cwd=source, env=env, check=True)
         assemble(args.package.resolve(), target/profile/binary,
-                 {"client.transport": Path(env["STREAMING_COMMON_LIBRARY"]),
-                  "client.decode": target/profile/"libstreaming_decode.so",
-                  "client.render": target/profile/"libstreaming_render.so"}, [], launcher)
+                 {"client.network.transport": Path(env["STREAMING_COMMON_LIBRARY"]),
+                  "client.video.decoder": target/profile/"libstreaming_client_decode.so",
+                  "client.video.renderer": target/profile/"libstreaming_client_render.so"}, [], launcher)
         for folder in ("core-vrr", "core-repair"):
             subprocess.run(["cmake", "-S", HERE/"client"/folder, "-B", build/folder,
                             "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF"], check=True)

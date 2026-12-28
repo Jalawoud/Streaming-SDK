@@ -70,7 +70,7 @@ to the application's embedded channels document (a JSON object with
 `repository`, `keys` and `modules`).
 
 * `register_client` takes the client storage `id` and optional absolute
-  `private_data` root. The `viewer-managers` feature supplies this operation.
+  `private_data` root. The `client-managers` feature supplies this operation.
   It resolves the same validated profile as the client plugin manager and
   uses `module-channels.json` alongside its plugin directory.
 * `register_channels` takes an absolute `path` for the private state location.

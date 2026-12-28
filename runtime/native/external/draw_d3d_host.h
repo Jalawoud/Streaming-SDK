@@ -19,20 +19,20 @@ class Presenter {
     return tex;
   }
  public:
-  bool open(const Host &, const M7DrawOpenV1 &info) {
-    if (info.backend != M7_DRAW_D3D11 || !info.device) return false;
+  bool open(const Host &, const StreamingDrawOpenV1 &info) {
+    if (info.backend != STREAMING_DRAW_D3D11 || !info.device) return false;
     device = static_cast<ID3D11Device *>(info.device);
     device->GetImmediateContext(&context);
     return context.Get() != nullptr;
   }
-  uint32_t format(const M7DrawFrameV1 &frame) const {
+  uint32_t format(const StreamingDrawFrameV1 &frame) const {
     if (!frame.target || context.Get() != frame.context) return 0;
     D3D11_RENDER_TARGET_VIEW_DESC d{};
     static_cast<ID3D11RenderTargetView *>(frame.target)->GetDesc(&d);
     return d.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D && !d.Texture2D.MipSlice &&
            d3d::packed(d.Format) ? uint32_t(d.Format) : 0;
   }
-  bool read(const M7ImageV1 &image, uint8_t *dest, size_t bytes, uint32_t &format) {
+  bool read(const StreamingImageV1 &image, uint8_t *dest, size_t bytes, uint32_t &format) {
     auto tex = image.texture
       ? d3d::ComPtr<ID3D11Texture2D>(static_cast<ID3D11Texture2D *>(image.texture))
       : texture(static_cast<ID3D11ShaderResourceView *>(image.view));
@@ -42,7 +42,7 @@ class Presenter {
     format = d.Format;
     return readback.copy(device.Get(), context.Get(), tex.Get(), image.width, image.height, dest, bytes);
   }
-  bool upload(const M7DrawFrameV1 &frame, const uint8_t *data, size_t bytes) {
+  bool upload(const StreamingDrawFrameV1 &frame, const uint8_t *data, size_t bytes) {
     const auto f = format(frame);
     if (!f || !data || !bytes || pixels(frame.width, frame.height) != bytes) return false;
     auto tex = texture(static_cast<ID3D11RenderTargetView *>(frame.target));

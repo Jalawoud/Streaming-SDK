@@ -1,11 +1,11 @@
 // A separate instance owns each registration's phase, even for one loaded image.
-#if __has_include(<CVibeshine/CVibeshine.h>)
-#import <CVibeshine/CVibeshine.h>
+#if __has_include(<CStreamingPortable/CStreamingPortable.h>)
+#import <CStreamingPortable/CStreamingPortable.h>
 #else
-#import "VibeshineObjC.h"
+#import "StreamingPortableObjC.h"
 #endif
 
-VS_EXPORT vs_status vibeshine_plugin_v1(uint32_t abi, size_t size, vs_plugin *table) {
+VS_EXPORT vs_status streaming_plugin_v1(uint32_t abi, size_t size, vs_plugin *table) {
     return VSExportPlugin(abi, size, table, ^{
         __block uint8_t lastPhase = 0;
         return [[VSPlugin alloc] initWithPrepare:^VSResult *(VSStream *stream, VSServices *services) {

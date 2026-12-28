@@ -29,7 +29,7 @@ pub(crate) mod xinput;
 
 pub(crate) type Handler = fn(&[u8]) -> Option<Vec<u8>>;
 pub(crate) const LIMIT: usize = 4 * 1024 * 1024;
-pub(crate) const MAGIC: &[u8; 8] = b"M7CORE03";
+pub(crate) const MAGIC: &[u8; 8] = b"STCORE03";
 
 pub(crate) fn handler(owner: &str) -> Option<Handler> {
     Some(match owner {

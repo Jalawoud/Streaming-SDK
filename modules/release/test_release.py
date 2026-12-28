@@ -21,13 +21,13 @@ class Publisher(unittest.TestCase):
         self.pins = dict(repository=self.repo, keys={k: v.public_key().public_bytes(
             serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex()
             for k, v in self.keys.items()}, modules=[
-                dict(id='host.input', contract='map/1', targets=['any'])])
+                dict(id='host.input.devices', contract='map/1', targets=['any'])])
         self.releases = {}
         self.assets = {}
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.directory = Path(tmp.name)
-        self.payload = self.directory / 'host.input--any.bin'
+        self.payload = self.directory / 'host.input.devices--any.bin'
         self.payload.write_bytes(b'[123]')
         mock = patch.object(r, 'gh', self.upload)
         mock.start()
@@ -89,8 +89,8 @@ class Publisher(unittest.TestCase):
         self.assertEqual(len(self.assets['modules-pre-release']), 2)
 
     def test_only_changed_module_advances(self):
-        self.pins['modules'].append(dict(id='host.ui', contract='web/1', targets=['any']))
-        (self.directory / 'host.ui--any.bin').write_bytes(b'WEB01\nhello')
+        self.pins['modules'].append(dict(id='host.management.console', contract='web/1', targets=['any']))
+        (self.directory / 'host.management.console--any.bin').write_bytes(b'WEB01\nhello')
         before = self.run_job('pre-release')[1]
         self.run_job('stable', requested=str(self.now))
         self.payload.write_bytes(b'[456]')
@@ -98,8 +98,8 @@ class Publisher(unittest.TestCase):
             self.run_job('pre-release', 10)
         self.sha = 'b' * 40
         after = self.run_job('pre-release', 10)[1]
-        self.assertEqual(before['host.ui--any'], after['host.ui--any'])
-        self.assertNotEqual(before['host.input--any']['version'], after['host.input--any']['version'])
+        self.assertEqual(before['host.management.console--any'], after['host.management.console--any'])
+        self.assertNotEqual(before['host.input.devices--any']['version'], after['host.input.devices--any']['version'])
         self.assertEqual(self.run_job('stable', requested=str(self.now + 10))[1], after)
         self.assertEqual(len(self.assets['modules-pre-release']), 4)
         self.sha = 'c' * 40

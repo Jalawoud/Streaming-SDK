@@ -5,7 +5,7 @@ use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     encoder::{BitDepth, Chroma, Codec},
     lifecycle::{ProviderContext, ProviderScope},
     logging::{Diagnostic, FailureAction, Logger, Warning},

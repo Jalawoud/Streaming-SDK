@@ -4,11 +4,11 @@ import PackageDescription
 let package = Package(
     name: "SessionTool",
     platforms: [.macOS(.v12)],
-    dependencies: [.package(name: "Vibeshine", path: "../..")],
+    dependencies: [.package(name: "StreamingPortable", path: "../..")],
     targets: [
         .executableTarget(
             name: "SessionTool",
-            dependencies: [.product(name: "Vibeshine", package: "Vibeshine")]
+            dependencies: [.product(name: "StreamingPortable", package: "StreamingPortable")]
         )
     ]
 )

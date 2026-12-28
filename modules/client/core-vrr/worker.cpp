@@ -19,7 +19,7 @@
 #include <fcntl.h>
 #include <io.h>
 #include "../repair_planning.h"
-extern "C" int m7_fsr_request(void *, const void *, size_t, void *, size_t);
+extern "C" int streaming_fsr_request(void *, const void *, size_t, void *, size_t);
 #elif defined(__linux__)
 #include <dlfcn.h>
 #include "playout_rpc.h"
@@ -40,8 +40,8 @@ extern "C" void av_frame_free(AVFrame **frame) {
   if (frame && *frame) std::abort();
 }
 
-extern "C" const M7PacingV1 *m7_get_pacing_v1();
-extern "C" int m7_configure_pacing_v1(const M7SettingV1 *);
+extern "C" const StreamingPacingV1 *streaming_get_pacing_v1();
+extern "C" int streaming_configure_pacing_v1(const StreamingSettingV1 *);
 
 namespace {
 using namespace VrrRpc;
@@ -50,7 +50,7 @@ static_assert(MaxPoints == Overlay::TimingGraphHistory::SnapshotPoints);
 // The presenter's clock stays in the viewer. The worker can only consult
 // the one correlation provided for the current commit or statistics call.
 Clock correlation{};
-int read_clock(uint64_t, M7CaptureClock *out) {
+int read_clock(uint64_t, StreamingCaptureClock *out) {
   *out = correlation.sample;
   return correlation.valid != 0;
 }
@@ -70,7 +70,7 @@ Module load_package() {
   return LoadLibraryExW(library.c_str(), nullptr,
       LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
 }
-template<class T> T resolve(Module module, const char *name) {
+template<class T> T exact_symbol(Module module, const char *name) {
   return reinterpret_cast<T>(GetProcAddress(module, name));
 }
 #else
@@ -78,10 +78,15 @@ using Module = void *;
 Module load_package() {
   return dlopen("/core-plugins/provider.so", RTLD_NOW | RTLD_LOCAL);
 }
-template<class T> T resolve(Module module, const char *name) {
+template<class T> T exact_symbol(Module module, const char *name) {
   return reinterpret_cast<T>(dlsym(module, name));
 }
 #endif
+
+template<class T> T resolve(Module module, const char *name, const char *previous) {
+  if (auto symbol = exact_symbol<T>(module, name)) return symbol;
+  return exact_symbol<T>(module, previous);
+}
 
 struct Worker {
   const unsigned char *input = nullptr;
@@ -102,30 +107,30 @@ struct Worker {
     return true;
   }
 
-  const M7PacingV1 *api = m7_get_pacing_v1();
+  const StreamingPacingV1 *api = streaming_get_pacing_v1();
   // The private process owns this module for its entire lifetime. Even
   // constructors and the first table query run after SDK confinement.
   Module package = nullptr;
-  M7ConfigurePacingV1 configure = nullptr;
+  StreamingConfigurePacingV1 configure = nullptr;
 #ifdef __linux__
   PlayoutApi playout;
 #endif
   bool load() {
     package = load_package();
     if (!package) return false;
-    const auto get = resolve<M7GetPacingV1>(package, "m7_get_pacing_v1");
-    if (!get || !m7_pacing_compatible(api = get())) return false;
-    configure = resolve<M7ConfigurePacingV1>(package, "m7_configure_pacing_v1");
+    const auto get = resolve<StreamingGetPacingV1>(package, "streaming_get_pacing_v1", "m7_get_pacing_v1");
+    if (!get || !streaming_pacing_compatible(api = get())) return false;
+    configure = resolve<StreamingConfigurePacingV1>(package, "streaming_configure_pacing_v1", "m7_configure_pacing_v1");
 #ifdef __linux__
     playout = {
-      resolve<decltype(playout.deadline)>(package, "m7_vrr_deadline_v1"),
-      resolve<decltype(playout.cursor)>(package, "m7_vrr_playout_v1"),
-      resolve<decltype(playout.fifo)>(package, "m7_vrr_playout_v2"),
-      resolve<decltype(playout.buffered)>(package, "m7_vrr_playout_v3"),
-      resolve<decltype(playout.adaptive)>(package, "m7_vrr_playout_v4"),
-      resolve<decltype(playout.predictive)>(package, "m7_vrr_playout_v5"),
-      resolve<decltype(playout.at_age)>(package, "m7_vrr_playout_v6"),
-      resolve<decltype(playout.smooth)>(package, "m7_vrr_playout_v6_smooth"),
+      resolve<decltype(playout.deadline)>(package, "streaming_vrr_deadline_v1", "m7_vrr_deadline_v1"),
+      resolve<decltype(playout.cursor)>(package, "streaming_vrr_playout_v1", "m7_vrr_playout_v1"),
+      resolve<decltype(playout.fifo)>(package, "streaming_vrr_playout_v2", "m7_vrr_playout_v2"),
+      resolve<decltype(playout.buffered)>(package, "streaming_vrr_playout_v3", "m7_vrr_playout_v3"),
+      resolve<decltype(playout.adaptive)>(package, "streaming_vrr_playout_v4", "m7_vrr_playout_v4"),
+      resolve<decltype(playout.predictive)>(package, "streaming_vrr_playout_v5", "m7_vrr_playout_v5"),
+      resolve<decltype(playout.at_age)>(package, "streaming_vrr_playout_v6", "m7_vrr_playout_v6"),
+      resolve<decltype(playout.smooth)>(package, "streaming_vrr_playout_v6_smooth", "m7_vrr_playout_v6_smooth"),
     };
 #endif
     return true;
@@ -134,18 +139,18 @@ struct Worker {
   Ack capabilities() const {
     Ack result = 0;
     if (configure) result |= Configure;
-    if (m7_pacing_has_capture_window(api)) result |= Window;
-    if (m7_pacing_has_proposal(api)) result |= Proposal;
-    if (m7_pacing_has_recovery(api)) result |= Recovery;
-    if (m7_pacing_has_repaint_stats(api)) result |= Repaint;
-    if (m7_pacing_has_comparison(api)) result |= Comparison;
-    if (api->size >= offsetof(M7PacingV1, effective_plan) + sizeof(api->effective_plan)
+    if (streaming_pacing_has_capture_window(api)) result |= Window;
+    if (streaming_pacing_has_proposal(api)) result |= Proposal;
+    if (streaming_pacing_has_recovery(api)) result |= Recovery;
+    if (streaming_pacing_has_repaint_stats(api)) result |= Repaint;
+    if (streaming_pacing_has_comparison(api)) result |= Comparison;
+    if (api->size >= offsetof(StreamingPacingV1, effective_plan) + sizeof(api->effective_plan)
         && api->effective_plan) result |= Effective;
-    if (api->size >= offsetof(M7PacingV1, score) + sizeof(api->score)
+    if (api->size >= offsetof(StreamingPacingV1, score) + sizeof(api->score)
         && api->score) result |= ScoreAvailable;
-    if (m7_pacing_has_timed_ready(api)) result |= TimedReady;
-    if (m7_pacing_has_intended_interval(api)) result |= Interval;
-    if (m7_pacing_has_timed_slot(api)) result |= TimedSlot;
+    if (streaming_pacing_has_timed_ready(api)) result |= TimedReady;
+    if (streaming_pacing_has_intended_interval(api)) result |= Interval;
+    if (streaming_pacing_has_timed_slot(api)) result |= TimedSlot;
 #ifdef __linux__
     if (playout.complete()) result |= Playout;
 #endif
@@ -167,37 +172,37 @@ struct Worker {
   void snapshot(uint64_t now, Counters &out, char *text = nullptr, size_t size = 0,
                 bool want_score = false) {
     api->snapshot(policy, now, &out.stats, text, size);
-    M7PolicyStats effective{};
+    StreamingPolicyStats effective{};
     effective.applied_us = UINT64_MAX;
-    m7_pacing_effective_plan(api, policy, &effective);
+    streaming_pacing_effective_plan(api, policy, &effective);
     out.hud.applied = effective.applied_us;
     out.hud.extra = effective.extra_us;
     // Adaptive snapshots have already advanced the score window to now.
     // Do not advance it speculatively on fixed-refresh or inactive paths.
     if (want_score || (out.stats.active && out.stats.goal_ppm))
-      out.hud.score.valid = m7_pacing_score(api, policy, now, &out.hud.score.stats);
+      out.hud.score.valid = streaming_pacing_score(api, policy, now, &out.hud.score.stats);
     out.hud.repaint.score_valid = UINT32_MAX;
-    if (m7_pacing_has_repaint_stats(api)) api->repaint_stats(policy, &out.hud.repaint);
+    if (streaming_pacing_has_repaint_stats(api)) api->repaint_stats(policy, &out.hud.repaint);
   }
 
   void capture(uint64_t now, const Clock &clock, bool window, Captured &out) {
     correlation = clock;
-    if (m7_pacing_has_capture_window(api))
+    if (streaming_pacing_has_capture_window(api))
       out.valid = api->capture_stats_with_window(policy, now, &out.stats, window ? &out.window : nullptr);
     else
       api->capture_stats(policy, now, &out.stats);
   }
 
-  void plan(const M7FrameMeta &frame, uint64_t decoded, uint64_t now,
-            const M7TimingProposalV1 *proposal, Deadline &out) {
-    if (m7_pacing_has_proposal(api) && (proposal || !package))
+  void plan(const StreamingFrameMeta &frame, uint64_t decoded, uint64_t now,
+            const StreamingTimingProposalV1 *proposal, Deadline &out) {
+    if (streaming_pacing_has_proposal(api) && (proposal || !package))
       out.target = api->plan_with_proposal(policy, &frame, decoded, now, &out.latch, proposal);
     else
       out.target = api->plan(policy, &frame, decoded, now, &out.latch);
-    if (m7_pacing_has_timed_slot(api)) out.slot = api->timed_slot(policy);
+    if (streaming_pacing_has_timed_slot(api)) out.slot = api->timed_slot(policy);
     // ml_pace_can_recover inspects a private stock Policy. A package owns
     // its own opaque handle, even when its open wraps the stock policy.
-    out.can_recover = package ? m7_pacing_has_recovery(api) : ml_pace_can_recover(policy);
+    out.can_recover = package ? streaming_pacing_has_recovery(api) : ml_pace_can_recover(policy);
   }
 
   bool dispatch(Header h, [[maybe_unused]] void *repair = nullptr) {
@@ -205,7 +210,7 @@ struct Worker {
     switch (h.op) {
       case Op::Hello:
         return transact<Ack, Ack>(h, [this](Ack version, Ack &out) {
-          if (version != Version || !m7_pacing_compatible(api) || (!package && !m7_pacing_has_timed_slot(api)))
+          if (version != Version || !streaming_pacing_compatible(api) || (!package && !streaming_pacing_has_timed_slot(api)))
             return false;
           out = Version;
           return true;
@@ -219,7 +224,7 @@ struct Worker {
       case Op::PluginSettings:
         return transact<PluginSettings, Ack>(h, [this](const PluginSettings &in, Ack &out) {
           if (policy || !configure || in.count > 32) return false;
-          M7SettingV1 fields[33]{};
+          StreamingSettingV1 fields[33]{};
           for (unsigned i = 0; i < in.count; ++i) {
             const auto &field = in.entries[i];
             if (!field.key[0] || field.key[64] || field.value[128]) return false;
@@ -241,8 +246,8 @@ struct Worker {
           // The native controller reads thread-local configuration during
           // open. Reapply this channel's setting even after a previous close.
           char value[] = {char('0' + width), 0};
-          M7SettingV1 settings[] = {{"graph_line_width", value}, {}};
-          if (!package && m7_configure_pacing_v1(settings)) return false;
+          StreamingSettingV1 settings[] = {{"graph_line_width", value}, {}};
+          if (!package && streaming_configure_pacing_v1(settings)) return false;
 #ifdef __linux__
           driver = in.video_driver;
 #endif
@@ -276,9 +281,9 @@ struct Worker {
           if (!repair || !in.repair.serial) return false;
           auto &d = out.repair;
           // A declined repair still needs exactly one ordinary VRR plan.
-          const int ok = m7_fsr_request(repair, &in.repair, sizeof(in.repair), &d, sizeof(d));
+          const int ok = streaming_fsr_request(repair, &in.repair, sizeof(in.repair), &d, sizeof(d));
           if (!ok) d = {};
-          const auto proposal = m7_repair_proposal(ok ? !!(d.flags & RUN_REPAIR) : -1,
+          const auto proposal = streaming_repair_proposal(ok ? !!(d.flags & RUN_REPAIR) : -1,
               d.phase, in.now, in.refresh, d.target, d.period);
           plan(in.frame, in.decoded, in.now, proposal.flags ? &proposal : nullptr, out.deadline);
           return true;
@@ -293,7 +298,7 @@ struct Worker {
         return transact<Commit, Ack>(h, [this](const Commit &in, Ack &) {
           correlation = in.clock;
           api->commit(policy, in.id, in.submitted, in.success, in.latch, in.scheduled);
-          const auto us = m7_pacing_has_intended_interval(api) ? api->intended_interval(policy) : 0;
+          const auto us = streaming_pacing_has_intended_interval(api) ? api->intended_interval(policy) : 0;
           interval = us <= 1000000 ? uint32_t(us) : 0;
           return true;
         });
@@ -376,7 +381,7 @@ struct Worker {
         });
       case Op::Repaint:
         if (package && !(capabilities() & Repaint)) return false;
-        return transact<Ack, M7RepaintStats>(h, [this](Ack, M7RepaintStats &out) {
+        return transact<Ack, StreamingRepaintStats>(h, [this](Ack, StreamingRepaintStats &out) {
           out.score_valid = UINT32_MAX; // Unchanged means use the presenter's fallback.
           api->repaint_stats(policy, &out);
           return true;
@@ -389,7 +394,7 @@ struct Worker {
         });
       case Op::Effective:
         if (package && !(capabilities() & Effective)) return false;
-        return transact<Ack, M7PolicyStats>(h, [this](Ack, M7PolicyStats &out) {
+        return transact<Ack, StreamingPolicyStats>(h, [this](Ack, StreamingPolicyStats &out) {
           out.applied_us = UINT64_MAX;
           api->effective_plan(policy, &out);
           return true;
@@ -421,16 +426,16 @@ struct Worker {
 
 // The presenter can prefix a query with earlier notifications. Replay
 // them in order before producing the one reply the presenter actually needs.
-extern "C" void *m7_vrr_session() {
+extern "C" void *streaming_vrr_session() {
   return new (std::nothrow) Worker;
 }
-extern "C" void *m7_vrr_external_session() {
+extern "C" void *streaming_vrr_external_session() {
   auto *worker = new (std::nothrow) Worker;
   if (worker && worker->load()) return worker;
   delete worker;
   return nullptr;
 }
-extern "C" void m7_vrr_destroy(void *session) { delete static_cast<Worker *>(session); }
+extern "C" void streaming_vrr_destroy(void *session) { delete static_cast<Worker *>(session); }
 static int request(void *session, void *repair, const unsigned char *bytes, size_t len,
                    void *out, size_t capacity) {
   auto *w = static_cast<Worker *>(session);
@@ -466,18 +471,18 @@ static int request(void *session, void *repair, const unsigned char *bytes, size
   return w->dispatch(h, repair);
 }
 
-extern "C" int m7_vrr_request(void *session, const unsigned char *bytes, size_t len,
+extern "C" int streaming_vrr_request(void *session, const unsigned char *bytes, size_t len,
                                void *out, size_t capacity) {
   return request(session, nullptr, bytes, len, out, capacity);
 }
 #ifdef _WIN32
-extern "C" int m7_vrr_plan_repair(void *session, void *repair, const unsigned char *bytes,
+extern "C" int streaming_vrr_plan_repair(void *session, void *repair, const unsigned char *bytes,
                                   size_t len, void *out, size_t capacity) {
   return repair && request(session, repair, bytes, len, out, capacity);
 }
 #endif
 
-#ifndef M7_EMBEDDED
+#ifndef STREAMING_EMBEDDED
 int main() {
 #ifdef _WIN32
   if (_setmode(_fileno(stdin), _O_BINARY) < 0 || _setmode(_fileno(stdout), _O_BINARY) < 0) return 1;
@@ -490,7 +495,7 @@ int main() {
     std::vector<unsigned char> out(sizeof(header) + header.response);
     std::memcpy(in.data(), &header, sizeof(header));
     if (std::fread(in.data()+sizeof(header), in.size()-sizeof(header), 1, stdin) != 1 ||
-        !m7_vrr_request(&worker, in.data(), in.size(), out.data(), out.size()) ||
+        !streaming_vrr_request(&worker, in.data(), in.size(), out.data(), out.size()) ||
         std::fwrite(out.data(), out.size(), 1, stdout) != 1 || std::fflush(stdout)) return 1;
   }
   return std::feof(stdin) ? 0 : 1;

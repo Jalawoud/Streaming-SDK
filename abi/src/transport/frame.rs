@@ -4,7 +4,7 @@ use super::{Frame, Packet, Peer, Result, View, json, object, parse, prefix};
 use crate::common::Error;
 use serde::Deserialize;
 use serde_json::Value;
-use stream_compat::FrameView;
+use streaming_compat::FrameView;
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]

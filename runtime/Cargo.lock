@@ -545,19 +545,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "moonlight-launch-sdk"
+name = "streaming-client-launch-sdk"
 version = "1.0.0"
 dependencies = [
  "serde",
  "serde_json",
- "vibeshine-sdk",
+ "streaming-host-sdk",
 ]
 
 [[package]]
-name = "moonlight-multiseat"
+name = "streaming-client-multiseat"
 version = "1.0.0"
 dependencies = [
- "moonlight-launch-sdk",
+ "streaming-client-launch-sdk",
  "serde",
  "serde_json",
 ]
@@ -1039,11 +1039,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "stream-compat"
+name = "streaming-compat"
 version = "0.1.0"
 
 [[package]]
-name = "streaming-client"
+name = "streaming-client-runtime"
 version = "1.0.0"
 dependencies = [
  "cc",
@@ -1053,8 +1053,8 @@ dependencies = [
  "httparse",
  "libc",
  "mdns-sd",
- "moonlight-launch-sdk",
- "moonlight-multiseat",
+ "streaming-client-launch-sdk",
+ "streaming-client-multiseat",
  "openssl",
  "pkg-config",
  "qrcode",
@@ -1065,24 +1065,24 @@ dependencies = [
  "serde",
  "serde_json",
  "socket2",
- "stream-compat",
- "streaming-decode",
- "streaming-hud",
+ "streaming-compat",
+ "streaming-client-decode",
+ "streaming-client-hud",
  "streaming-input",
- "streaming-plugins",
+ "streaming-client-plugins",
  "streaming-redirection",
  "streaming-usbip",
  "tempfile",
- "tsuki-sdk",
- "vibeshine-sdk-sandbox",
- "vibeshine-sdk-security",
+ "streaming-client-sdk",
+ "streaming-sandbox",
+ "streaming-security",
  "windows",
  "windows-sys 0.61.2",
  "zip",
 ]
 
 [[package]]
-name = "streaming-decode"
+name = "streaming-client-decode"
 version = "0.1.0"
 dependencies = [
  "libloading",
@@ -1090,12 +1090,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "streaming-hud"
+name = "streaming-client-hud"
 version = "0.1.0"
 dependencies = [
  "libloading",
  "streaming-updates",
- "tsuki-sdk",
+ "streaming-client-sdk",
 ]
 
 [[package]]
@@ -1108,29 +1108,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "streaming-plugins"
+name = "streaming-client-plugins"
 version = "1.0.0"
 dependencies = [
  "cc",
  "flate2",
  "hex",
  "libc",
- "moonlight-launch-sdk",
+ "streaming-client-launch-sdk",
  "openssl",
  "roxmltree",
  "rustix",
  "semver",
  "serde",
  "serde_json",
- "streaming-decode",
- "streaming-hud",
+ "streaming-client-decode",
+ "streaming-client-hud",
  "streaming-input",
  "streaming-redirection",
  "streaming-updates",
  "tempfile",
  "ureq",
- "vibeshine-sdk",
- "vibeshine-sdk-security",
+ "streaming-host-sdk",
+ "streaming-security",
  "windows-sys 0.61.2",
  "zip",
 ]
@@ -1227,18 +1227,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "tsuki-core-worker"
+name = "streaming-client-core-worker"
 version = "1.0.0"
 dependencies = [
  "cc",
- "moonlight-multiseat",
+ "streaming-client-multiseat",
  "opusic-sys",
  "pkg-config",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
-name = "tsuki-sdk"
+name = "streaming-client-sdk"
 version = "0.1.0"
 dependencies = [
  "semver",
@@ -1318,7 +1318,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
-name = "vibeshine-sdk"
+name = "streaming-host-sdk"
 version = "0.7.0"
 dependencies = [
  "rustix",
@@ -1329,29 +1329,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "vibeshine-sdk-sandbox"
+name = "streaming-sandbox"
 version = "0.1.0"
 dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "vibeshine-sdk",
- "vibeshine-worker-windows",
+ "streaming-host-sdk",
+ "streaming-worker-windows",
 ]
 
 [[package]]
-name = "vibeshine-sdk-security"
+name = "streaming-security"
 version = "0.1.0"
 dependencies = [
  "serde",
- "vibeshine-sdk",
+ "streaming-host-sdk",
 ]
 
 [[package]]
-name = "vibeshine-worker-windows"
+name = "streaming-worker-windows"
 version = "0.1.0"
 dependencies = [
- "vibeshine-sdk",
+ "streaming-host-sdk",
  "windows-sys 0.61.2",
 ]
 

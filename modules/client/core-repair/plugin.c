@@ -7,11 +7,11 @@
 #include <stdlib.h>
 #include "../repair_provider.h"
 #include "controller.h"
-#ifndef M7_REPAIR_BROKER
+#ifndef STREAMING_REPAIR_BROKER
 #define REPAIR_OPEN open_repair
 #endif
 #include <stddef.h>
-#include "m7_repair_shader.h"
+#include "streaming_repair_shader.h"
 
 typedef struct {
   ID3D11Texture2D *image;
@@ -69,11 +69,11 @@ static int compile(ID3D11Device *dev, const char *name, ID3D11PixelShader **out)
   return SUCCEEDED(hr);
 }
 
-static void *open_repair(const M7OpenV1 *info) {
-  if (!info || info->size < sizeof(M7RepairOpenV1)) return NULL;
-  const char *enabled = m7_setting(info->settings, "enabled");
+static void *open_repair(const StreamingOpenV1 *info) {
+  if (!info || info->size < sizeof(StreamingRepairOpenV1)) return NULL;
+  const char *enabled = streaming_setting(info->settings, "enabled");
   if (!enabled || strcmp(enabled, "true")) return NULL;
-  const M7RepairOpenV1 *session = (const M7RepairOpenV1 *)info;
+  const StreamingRepairOpenV1 *session = (const StreamingRepairOpenV1 *)info;
   uint32_t tolerance = session->interval_tolerance_us;
   if (tolerance < 250 || tolerance > 2000 || tolerance % 250) return NULL;
   Repair *p = calloc(1, sizeof(*p));
@@ -107,9 +107,9 @@ static void reset(void *context) {
   reset_control(&p->control);
 }
 
-static int32_t repair(void *context, const M7RepairFrameV1 *f, uint32_t *rtp) {
+static int32_t repair(void *context, const StreamingRepairFrameV1 *f, uint32_t *rtp) {
   Repair *p = context;
-  if (!f || f->size < offsetof(M7RepairFrameV1, schedule) || !f->frame || !rtp) return -1;
+  if (!f || f->size < offsetof(StreamingRepairFrameV1, schedule) || !f->frame || !rtp) return -1;
   if (p->seen && p->seen % 300 == 0) report(p);
   ++p->seen;
   uint32_t last = p->control.rtp;
@@ -179,13 +179,13 @@ static int32_t repair(void *context, const M7RepairFrameV1 *f, uint32_t *rtp) {
   return run;
 }
 
-#ifdef M7_REPAIR_BROKER
-const M7MediaV1 *m7_repair_broker(void) {
+#ifdef STREAMING_REPAIR_BROKER
+const StreamingMediaV1 *streaming_repair_broker(void) {
 #else
-M7_MEDIA_EXPORT const M7MediaV1 *m7_get_media_v1(void) {
+STREAMING_MEDIA_EXPORT const StreamingMediaV1 *streaming_get_media_v1(void) {
 #endif
-  static const M7RepairMediaV1 api = {
-    .base = {.version = M7_MEDIA_ABI, .size = sizeof(M7RepairMediaV1),
+  static const StreamingRepairMediaV1 api = {
+    .base = {.version = STREAMING_MEDIA_ABI, .size = sizeof(StreamingRepairMediaV1),
              .id = "core.video-repair.fsr3", .contract = "video-repair/1",
              .open = REPAIR_OPEN, .close = close_repair, .reset = reset},
     .repair = repair

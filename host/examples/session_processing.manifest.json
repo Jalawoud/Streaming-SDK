@@ -5,22 +5,22 @@
     "level": "user",
     "optional": [
       {
-        "interface": "vibeshine.worker",
+        "interface": "streaming.worker",
         "major": 1,
         "operation": "audio_plan"
       },
       {
-        "interface": "vibeshine.worker",
+        "interface": "streaming.worker",
         "major": 1,
         "operation": "input_plan"
       },
       {
-        "interface": "vibeshine.worker",
+        "interface": "streaming.worker",
         "major": 1,
         "operation": "gamepad_plan"
       },
       {
-        "interface": "vibeshine.worker",
+        "interface": "streaming.worker",
         "major": 1,
         "operation": "launch_plan"
       }

@@ -10,7 +10,7 @@ use std::{
     ffi::{CStr, c_char, c_void},
     ptr,
 };
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     BitDepth, ColorSpace, EncoderConfig, EncoderError, EncoderErrorKind, EncoderResult, FrameKind,
     NativeFormat,
 };

@@ -1,7 +1,7 @@
 //! Test-only native frames. No display is enumerated and no stream is started.
 use super::*;
 
-#[link(name = "vibeshine_capture_samples", kind = "static")]
+#[link(name = "streaming_capture_samples", kind = "static")]
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     fn vs_mac_test_receiver(width: u32, height: u32) -> *mut c_void;

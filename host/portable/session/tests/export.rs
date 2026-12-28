@@ -3,12 +3,7 @@ use std::{
     thread,
     time::Duration,
 };
-use vibeshine_portable_session::{
-    Listener,
-    bindings::{Error, Host, Outcome, Plan, Status, Stream},
-    export::Hooks,
-};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     encoder::{BitDepth, Chroma, Codec},
     lifecycle::{CleanupResult, ProviderContext, ProviderScope, contract as lifecycle},
     logging::{Diagnostic, FailureAction, Logger, Warning},
@@ -18,6 +13,11 @@ use vibeshine_sdk::{
     },
     session::{ApplicationPhase, Phase, SessionEvent, SessionHooks, StreamInfo, StreamPlan},
     stream::ProviderResult,
+};
+use streaming_portable_session::{
+    Listener,
+    bindings::{Error, Host, Outcome, Plan, Status, Stream},
+    export::Hooks,
 };
 
 const LIMIT: Duration = Duration::from_secs(2);
@@ -342,7 +342,7 @@ fn blocked_logger_cannot_block_a_changed_outcome_or_retirement() {
 
 #[test]
 fn network_receipts_survive_a_missing_decision_without_exposing_io_text() {
-    use vibeshine_sdk::network::NetworkError;
+    use streaming_host_sdk::network::NetworkError;
     struct Receipts;
     impl SessionHooks for Receipts {
         fn prepare(

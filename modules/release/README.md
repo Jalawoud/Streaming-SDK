@@ -1,7 +1,7 @@
 # GitHub module releases
 
-[Amaterasu-Modules](https://github.com/Nonary/Amaterasu-Modules) and
-[Tsuki-Modules](https://github.com/Nonary/Tsuki-Modules) host the updater feeds.
+[host-Modules](https://github.com/Nonary/host-Modules) and
+[client-Modules](https://github.com/Nonary/client-Modules) host the updater feeds.
 Each workflow checks out the application and its pinned SDK at the same source
 revision in every job. Application releases are independent of module releases.
 

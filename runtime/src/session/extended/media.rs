@@ -8,7 +8,7 @@ use std::{
     net::{IpAddr, UdpSocket},
     time::Instant,
 };
-use stream_compat::{
+use streaming_compat::{
     Video,
     video::{Frame, Report},
 };
@@ -151,10 +151,10 @@ pub(super) fn start(live: &mut Running, req: Start<'_>, n: rtsp::Negotiated) -> 
                     }
                     let plain;
                     let packet = if len > 0 {
-                        wire::m7_count(0, len as u32);
+                        wire::streaming_count(0, len as u32);
                         if n.encryption & 2 != 0 {
                             if len <= 32 {
-                                wire::m7_count(1, 1);
+                                wire::streaming_count(1, 1);
                                 continue;
                             }
                             let Ok(data) = symm::decrypt_aead(
@@ -165,7 +165,7 @@ pub(super) fn start(live: &mut Running, req: Start<'_>, n: rtsp::Negotiated) -> 
                                 &buf[32..len],
                                 &buf[16..32],
                             ) else {
-                                wire::m7_count(1, 1);
+                                wire::streaming_count(1, 1);
                                 continue;
                             };
                             plain = data;
@@ -227,7 +227,7 @@ pub(super) fn start(live: &mut Running, req: Start<'_>, n: rtsp::Negotiated) -> 
                             (4, s.duplicates),
                         ] {
                             if count != 0 {
-                                wire::m7_count(kind, count);
+                                wire::streaming_count(kind, count);
                             }
                         }
                         if s.dropped != 0 && n.framing.is_none() {
@@ -356,7 +356,7 @@ fn deliver(f: Frame, source_us: u64, hdr: bool, full_range: bool) -> bool {
     })
 }
 fn report(r: Report) {
-    wire::m7_block(
+    wire::streaming_block(
         r.sequence,
         r.index.into(),
         r.count.into(),
@@ -440,7 +440,7 @@ impl Group {
                 s.resize(payload.len(), 0);
             }
             let matrix = [[0x77, 0x40, 0x38, 0x0e], [0xc7, 0xa7, 0x0d, 0x6c]];
-            if !stream_compat::fec::recover(&mut self.shards, &marks, 4, |r, c| matrix[r][c]) {
+            if !streaming_compat::fec::recover(&mut self.shards, &marks, 4, |r, c| matrix[r][c]) {
                 for (s, missing) in self.shards.iter_mut().zip(marks) {
                     if missing != 0 {
                         s.clear();

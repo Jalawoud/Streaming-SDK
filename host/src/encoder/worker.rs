@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const INTERFACE: &str = "vibeshine.encoder";
+pub const INTERFACE: &str = "streaming.encoder";
 pub const MAJOR: u16 = 1;
 pub const RTX_HDR_CONTROL_MINOR: u16 = 1;
 pub const GAMMA_LUT_MINOR: u16 = 2;
@@ -66,7 +66,7 @@ fn encoder_descriptor() -> Descriptor {
         id: INTERFACE.into(),
         major: MAJOR,
         minor: STARTUP_HANDOFF_MINOR,
-        client_crate: Some("vibeshine-sdk".into()),
+        client_crate: Some("streaming-host-sdk".into()),
         operations: REQUIRED_OPERATIONS
             .iter()
             .chain([&HANDOFF])
@@ -919,7 +919,7 @@ impl<P: EncoderProvider> Service<P> {
 /// the open provider session on its owner thread.
 pub fn publish(provider: impl EncoderProvider) -> io::Result<()> {
     with_buffered_logger(|logger| {
-        let media = crate::worker_channels::take(b'E', "VIBESHINE_ENCODER_CHANNEL")
+        let media = crate::worker_channels::take(b'E', "STREAMING_ENCODER_CHANNEL")
             .and_then(Media::new)
             .inspect_err(|_| {
                 let _ = logger.log_warning(

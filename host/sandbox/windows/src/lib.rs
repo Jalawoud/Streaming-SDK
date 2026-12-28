@@ -22,7 +22,7 @@ use std::{
     process::ExitStatus,
     ptr::{null, null_mut},
 };
-use vibeshine_sdk::{lifecycle::CleanupFailure, logging::Logger};
+use streaming_host_sdk::{lifecycle::CleanupFailure, logging::Logger};
 use windows_sys::Win32::{
     Foundation::{
         FreeLibrary, HANDLE, HANDLE_FLAG_INHERIT, HMODULE, SetHandleInformation, WAIT_OBJECT_0,
@@ -110,7 +110,7 @@ fn environment(
 ) -> io::Result<Vec<u16>> {
     let mut values = BTreeMap::new();
     for (name, value) in vars {
-        if !name.starts_with("VIBESHINE_")
+        if !name.starts_with("STREAMING_")
             || !name
                 .bytes()
                 .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')

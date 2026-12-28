@@ -1,7 +1,7 @@
 //! Dispatch a single validated session hook on the endpoint's owning thread.
 //! The caller owns scheduling, protocol grants and delivery of proposals.
 use super::*;
-use streaming_plugins::{
+use streaming_client_plugins::{
     native::{
         Context,
         hooks::{Arrival, Clock, Counters, Decoded, Loaded, Presentation, Proposal},

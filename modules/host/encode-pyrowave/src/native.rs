@@ -6,9 +6,9 @@
 
 use libloading::Library;
 use std::{ffi::c_void, mem::ManuallyDrop, path::Path, ptr};
-use vibeshine_sdk::lifecycle::ProviderContext;
+use streaming_host_sdk::lifecycle::ProviderContext;
 #[cfg(target_os = "linux")]
-use vibeshine_sdk::{lifecycle::CleanupFailure, logging::Logger};
+use streaming_host_sdk::{lifecycle::CleanupFailure, logging::Logger};
 
 pub(super) type Handle = *mut c_void;
 type NativeResult<T> = Result<T, &'static str>;
@@ -597,7 +597,7 @@ impl Encoder {
 mod tests {
     use super::*;
     use std::cell::Cell;
-    use vibeshine_sdk::lifecycle::ProviderScope;
+    use streaming_host_sdk::lifecycle::ProviderScope;
 
     thread_local! {
         static FAIL_DEVICE: Cell<bool> = const { Cell::new(false) };

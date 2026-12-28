@@ -4,20 +4,20 @@
 // Keep source phase independent of delivery, decode and display samples.
 // A trial phase is only usable if the normal pacing window still has room.
 typedef struct {
-  M7FrameMeta last;
+  StreamingFrameMeta last;
   uint64_t id;
   uint32_t epoch, gaps[7], count, cursor, cooldown;
 } Cadence;
 
-static inline int consecutive(const M7FrameMeta *a, const M7FrameMeta *b) {
+static inline int consecutive(const StreamingFrameMeta *a, const StreamingFrameMeta *b) {
   return a->tags[2] && b->tags[2] && a->tags[3] == b->tags[3] &&
          a->tags[0] + 1u == b->tags[0] && !a->lost_packets && !b->lost_packets;
 }
 
 static inline int repair_candidate(Cadence *s, uint32_t epoch, uint64_t id,
-                                   const M7FrameMeta *b,
+                                   const StreamingFrameMeta *b,
                                    uint32_t threshold_us, uint32_t *phase_rtp) {
-  const M7FrameMeta *a = &s->last;
+  const StreamingFrameMeta *a = &s->last;
   uint32_t gap = b->tags[1] - a->tags[1]; // wrapping 90 kHz clock
   int candidate = 0;
   if (!s->id || s->id + 1 != id || epoch != s->epoch || !consecutive(a, b) ||

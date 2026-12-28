@@ -16,7 +16,10 @@ impl crate::Clipboard for Desktop {
     fn available(&self) -> bool {
         false
     }
-    fn transfer(&self, _: crate::TextAction<'_>) -> vibeshine_sdk::stream::ProviderResult<String> {
+    fn transfer(
+        &self,
+        _: crate::TextAction<'_>,
+    ) -> streaming_host_sdk::stream::ProviderResult<String> {
         Err("No desktop clipboard on this platform".into())
     }
 }
@@ -29,7 +32,7 @@ fn desktop_clipboard_roundtrip() {
         TextAction::{Read, Write},
     };
     assert_eq!(
-        std::env::var("VIBESHINE_DISPOSABLE_CLIPBOARD").as_deref(),
+        std::env::var("STREAMING_DISPOSABLE_CLIPBOARD").as_deref(),
         Ok("1")
     );
     assert!(Desktop.available());

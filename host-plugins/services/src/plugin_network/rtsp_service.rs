@@ -6,16 +6,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::plugin_cleanup::{CLEANUP_GRACE, worker_logger};
-use vibeshine_sdk::logging::{FailureAction, Logger, Warning};
-use vibeshine_sdk::network::{NetworkError, NetworkResult};
-use vibeshine_sdk::rtsp::{RtspConnection, RtspRequest, RtspResponse, RtspServer};
-use vibeshine_sdk::trace::{Outcome, Trace};
+use streaming_host_sdk::logging::{FailureAction, Logger, Warning};
+use streaming_host_sdk::network::{NetworkError, NetworkResult};
+use streaming_host_sdk::rtsp::{RtspConnection, RtspRequest, RtspResponse, RtspServer};
+use streaming_host_sdk::trace::{Outcome, Trace};
 
 use crate::{
     Enforcement, ExchangeAdmission, FallbackAssessment, FallbackCandidate, FallbackStatus,
     HostEvidence, ManagedTarget, NetworkHost, PendingPreparation,
 };
-use vibeshine_network_reporting::{Condition, ReasonCode};
+use streaming_host_network_reporting::{Condition, ReasonCode};
 
 use super::rtsp_framing::{FrameError, encode_response, read_request, write_response};
 use super::{

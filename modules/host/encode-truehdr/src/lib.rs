@@ -1,7 +1,7 @@
 //! Built-in encoder adapters for NVIDIA TrueHDR and Windows Auto HDR.
 //! Capture and output policy remain with the host and codec providers.
 
-use vibeshine_sdk::encoder::RtxHdrSettings;
+use streaming_host_sdk::encoder::RtxHdrSettings;
 
 #[cfg(target_os = "linux")]
 pub mod linux;

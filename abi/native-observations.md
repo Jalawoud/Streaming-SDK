@@ -24,10 +24,10 @@ Unless indicated, a successful call returns JSON `null`.
 | `prepare` | Provider index, LF, the operation reply as a JSON object. Call before launch when a review is requested. Returns the signed provider status. One accepts, zero refuses without release, any other value aborts with release. |
 | `connected` | Provider index, LF, a JSON object with this provider's admitted messages and selected connection fields. The object reaches the provider byte for byte. |
 | `block` | `[index,[frame,block_index,blocks,data,parity,received_data,received_parity,outcome]]` with zero-based block index. Outcomes are abandoned, complete, recovered and partial, numbered 0 through 3. |
-| `arrival` | `[index,arrival]`, LF, optional coded picture. All M7ArrivalV1 fields are required. Omit the picture to pass a null data pointer while preserving the original byte count. The SDK checks a supplied picture against `bytes` and asks the host's `native.observe_units` peer with only the header. Return JSON `true` only when unit observation is explicitly enabled for this provider. |
-| `decoded` | `[index,decoded]` with all M7DecodedV1 fields. |
+| `arrival` | `[index,arrival]`, LF, optional coded picture. All StreamingArrivalV1 fields are required. Omit the picture to pass a null data pointer while preserving the original byte count. The SDK checks a supplied picture against `bytes` and asks the host's `native.observe_units` peer with only the header. Return JSON `true` only when unit observation is explicitly enabled for this provider. |
+| `decoded` | `[index,decoded]` with all StreamingDecodedV1 fields. |
 | `presentation` | `[index,presentation]`. Supply `kind` and the fields relevant to that kind. Other fields default to zero. Only submission (0) carries frame and RTP. Present call (3) and disjoint (4) require extended facts. |
-| `clock` | `[index,clock]` with all M7AudioClockV1 fields. The discontinuity counter is a full 32-bit value. |
+| `clock` | `[index,clock]` with all StreamingAudioClockV1 fields. The discontinuity counter is a full 32-bit value. |
 | `message` | `[index,message]`, LF and up to 65,500 bytes. Check the negotiated type and allowed length before delivery. |
 | `gap` | `[index,dropped]`. Zero skips delivery. |
 | `counters` | `[index,counters]` before a scheduled sample poll. Omitted totals default to zero. Supply `outcomes` as four arrays in block outcome order, each containing blocks, data, parity, received data and received parity. |

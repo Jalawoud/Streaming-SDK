@@ -6,7 +6,7 @@ use std::{
     os::windows::io::{FromRawHandle, OwnedHandle},
 };
 
-const ENV: &str = "AMATERASU_LOCAL_VIDEO_V1";
+const ENV: &str = "STREAMING_LOCAL_VIDEO_V1";
 
 pub(crate) fn size(mode: Mode) -> Option<Mode> {
     let value = std::env::var(ENV).ok()?;

@@ -38,17 +38,17 @@ def test(package, backend, runtime):
     report.touch()
     env = dict(os.environ, HOME=str(package), XDG_DATA_HOME=str(package / "data"),
                XDG_CONFIG_HOME=str(package / "config"), SDL_VIDEODRIVER="dummy",
-               SDL_AUDIODRIVER="dummy", M7_TEST_REPORT=str(report), PYTHONUTF8="1")
+               SDL_AUDIODRIVER="dummy", STREAMING_TEST_REPORT=str(report), PYTHONUTF8="1")
 
-    env.pop("M7_CORE_SANDBOX", None)
-    native = dict(env, M7_CORE_SANDBOX="off")
+    env.pop("STREAMING_CORE_SANDBOX", None)
+    native = dict(env, STREAMING_CORE_SANDBOX="off")
     playback = env
 
     def run(*args, fail="", ok=True):
         mode = env if args[:2] == ("plugins", "manage") else playback
         result = run_provider([exe, *args], cwd=package, timeout=15, encoding="utf-8",
-                              outputs=dict(M7_TEST_REPORT=report), capture_output=True,
-                              env=dict(mode, M7_TEST_FAILURE=fail))
+                              outputs=dict(STREAMING_TEST_REPORT=report), capture_output=True,
+                              env=dict(mode, STREAMING_TEST_FAILURE=fail))
         assert (result.returncode == 0) == ok, (args, fail, result)
         if not ok:
             assert result.returncode > 0, result  # reject a crash
@@ -121,7 +121,7 @@ def test(package, backend, runtime):
                                      cwd=package, env=env, encoding="utf-8")
     assert "enabled=false" in edited and "strength=9" in edited
     assert video() == [baseline, baseline]
-    manage("install", "tsuki:collection", "tsuki.shadow-lift")
+    manage("install", "streaming:collection", "tsuki.shadow-lift")
     manage("enable", "tsuki.shadow-lift")
     signed, adjusted = video("--managed-plugins")
     assert signed == baseline and adjusted not in (baseline, lighter, darker)
@@ -264,8 +264,8 @@ def test(package, backend, runtime):
     # Exercise the worker with independent clock and local feedback sources.
     # The earlier base package must retain its original handshake.
     compile_module("core.audio-output.test", NATIVE / "tests/provider_extensions.c", '-DSLOT="audio-output"')
-    for args, options in [([], {}), (["--clock-only"], {"M7_TEST_CLOCK_ONLY": "1"}),
-                          (["--pulse-only"], {"M7_TEST_PULSE_ONLY": "1"})]:
+    for args, options in [([], {}), (["--clock-only"], {"STREAMING_TEST_CLOCK_ONLY": "1"}),
+                          (["--pulse-only"], {"STREAMING_TEST_PULSE_ONLY": "1"})]:
         subprocess.run([sys.executable, ROOT / "runtime/tests/check-local-audio.py", exe, "--reports", *args],
                        cwd=package, env=dict(native, **options), check=True, timeout=20)
     if not WINDOWS:
@@ -273,7 +273,7 @@ def test(package, backend, runtime):
     compile_module("core.audio-output.test", NATIVE / "tests/data_output.c",
                    '-DSLOT="audio-output"', '-DSUFFIX="test"')
     subprocess.run([sys.executable, ROOT / "runtime/tests/check-local-audio.py", exe, "--variable"],
-                   cwd=package, env=dict(native, M7_TEST_OUTPUT=str(package / "decoded.pcm")),
+                   cwd=package, env=dict(native, STREAMING_TEST_OUTPUT=str(package / "decoded.pcm")),
                    check=True, timeout=20)
     (directory / "video-decode.json").write_text("{}")
     assert "invalid video-decode binding" in run("video-fixture", CLIP, ok=False)
@@ -287,7 +287,7 @@ def main(default_backend):
                         default=default_backend)
     parser.add_argument("--runtime", type=Path, help="Directory with matching Windows runtime DLLs")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="m7-media-") as work:
+    with tempfile.TemporaryDirectory(prefix="streaming-media-") as work:
         test(Path(work), args.backend, args.runtime)
 
 

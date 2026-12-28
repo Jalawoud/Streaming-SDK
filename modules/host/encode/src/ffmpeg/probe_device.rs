@@ -4,7 +4,7 @@ use super::NativeEncoder;
 use std::ffi::{c_int, c_void};
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::PathBuf;
-use vibeshine_sdk::encoder::{EncoderError, EncoderErrorKind, EncoderResult};
+use streaming_host_sdk::encoder::{EncoderError, EncoderErrorKind, EncoderResult};
 
 encoder_api! {
     fn vibe_encoder_probe_render_node(

@@ -22,13 +22,13 @@ pub struct Setting {
     pub choices: Vec<String>,
 }
 
-pub use vibeshine_sdk::launch::{Contract, Feature};
+pub use streaming_host_sdk::launch::{Contract, Feature};
 
 /// Per-invocation facts supplied by the client, never by server advertisements
 /// or stored plugin settings. This is a policy input, not an authorization.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct LaunchContext {
-    /// Tsuki is running as a Service inside the host's existing stream.
+    /// The client is running as a Service inside the host's existing stream.
     pub hosted: bool,
 }
 

@@ -1,6 +1,6 @@
 # Session listeners and stream transforms
 
-Open `session` with one trusted peer per authorized session. The host must verify grants before each operation and close the handle on revocation. This adapter attaches the peer through the [portable C ABI](../host/portable/include/vibeshine.h). Native libraries and surfaces are selected only by trusted host registrations. A method payload cannot supply a library path or pointer.
+Open `session` with one trusted peer per authorized session. The host must verify grants before each operation and close the handle on revocation. This adapter attaches the peer through the [portable C ABI](../host/portable/include/streaming_portable.h). Native libraries and surfaces are selected only by trusted host registrations. A method payload cannot supply a library path or pointer.
 
 All fields below are optional. Booleans default to false, lists to empty. Omit the peer for standalone plan operations.
 

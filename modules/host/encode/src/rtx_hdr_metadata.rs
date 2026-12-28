@@ -1,5 +1,5 @@
 use std::time::{Duration, Instant};
-use vibeshine_sdk::encoder::{HdrMetadata, RtxHdrSettings};
+use streaming_host_sdk::encoder::{HdrMetadata, RtxHdrSettings};
 
 const PEAK_SETTLE_TIME: Duration = Duration::from_millis(250);
 

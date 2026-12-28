@@ -20,7 +20,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     encoder::{BitDepth, Chroma, EncoderConfig, NativeFrame, NativeSync},
     lifecycle::CleanupFailure,
     logging::{FailureAction, Logger, Warning},
@@ -658,7 +658,7 @@ fn root_signature(device: &ID3D12Device) -> Result<ID3D12RootSignature> {
 mod tests {
     use super::*;
     use std::sync::mpsc;
-    use vibeshine_sdk::logging::Diagnostic;
+    use streaming_host_sdk::logging::Diagnostic;
 
     #[test]
     fn panicking_diagnostic_sink_keeps_the_successful_normal_queue() {

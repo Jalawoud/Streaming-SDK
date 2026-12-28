@@ -55,7 +55,7 @@ impl Descriptor {
     }
 }
 
-#[cfg(feature = "viewer-managers")]
+#[cfg(feature = "client-managers")]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ClientRegistration {
@@ -96,7 +96,7 @@ pub(crate) struct ModuleGrant {
 }
 
 impl ModuleGrant {
-    #[cfg(any(test, feature = "host-console", feature = "viewer-modules"))]
+    #[cfg(any(test, feature = "host-console", feature = "client-modules"))]
     pub(crate) fn share(
         name: &'static str,
         app: &'static str,
@@ -313,7 +313,7 @@ impl Updates {
 impl Endpoint for Updates {
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         match method {
-            #[cfg(feature = "viewer-managers")]
+            #[cfg(feature = "client-managers")]
             "register_client" => {
                 if std::env::var_os("STREAMING_MODULES").is_some() {
                     return json(false);
@@ -323,11 +323,11 @@ impl Endpoint for Updates {
                     private_data,
                     channels,
                 } = parse(input)?;
-                let paths = streaming_plugins::Paths {
+                let paths = streaming_client_plugins::Paths {
                     private_data,
                     ..Default::default()
                 };
-                let profile = streaming_plugins::storage::ensure_plugin_root(&paths, &id)
+                let profile = streaming_client_plugins::storage::ensure_plugin_root(&paths, &id)
                     .map_err(|_| Error::failed("could not initialize private client storage"))?;
                 register(profile.with_file_name("module-channels.json"), channels)
             }

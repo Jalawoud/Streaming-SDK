@@ -11,18 +11,18 @@ extern "C" {
 #endif
 
 typedef struct Provider Provider;
-Provider *m7_pyro_open_v2(int profile, int width, int height);
-void m7_pyro_close(Provider *);
-int m7_pyro_decode_planes(Provider *, const uint8_t *wire, size_t wire_bytes,
-                          const M7PyroPacket *map, size_t count, uint32_t critical,
-                          const M7PyroPlanes *planes);
-int m7_pyro_decode_v2(Provider *, const uint8_t *wire, size_t wire_bytes,
-                      const M7PyroPacket *map, size_t count, uint32_t critical,
+Provider *streaming_pyro_open_v2(int profile, int width, int height);
+void streaming_pyro_close(Provider *);
+int streaming_pyro_decode_planes(Provider *, const uint8_t *wire, size_t wire_bytes,
+                          const StreamingPyroPacket *map, size_t count, uint32_t critical,
+                          const StreamingPyroPlanes *planes);
+int streaming_pyro_decode_v2(Provider *, const uint8_t *wire, size_t wire_bytes,
+                      const StreamingPyroPacket *map, size_t count, uint32_t critical,
                       uint8_t *pixels, size_t capacity);
-int m7_pyro_decode(Provider *, const uint8_t *wire, size_t wire_bytes,
+int streaming_pyro_decode(Provider *, const uint8_t *wire, size_t wire_bytes,
                    uint8_t *pixels, size_t capacity);
 // Borrowed until the next decode or close on this instance.
-const char *m7_pyro_last_failure(Provider *);
+const char *streaming_pyro_last_failure(Provider *);
 
 #ifdef __cplusplus
 }

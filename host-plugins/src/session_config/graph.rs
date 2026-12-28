@@ -5,7 +5,7 @@ use data_encoding::HEXLOWER;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use vibeshine_sdk::interfaces::extensions::{HOOKS, MAJOR};
+use streaming_host_sdk::interfaces::extensions::{HOOKS, MAJOR};
 
 #[derive(Clone, Default)]
 pub(super) struct Graph {

@@ -3,11 +3,10 @@
 //! Run the listener on its owner thread and use the host's usual deadlines.
 use bindings::{Diagnostic, Error, Host, Outcome, Reply, Status, TrustedLibrary};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-pub use vibeshine_portable::bindings;
+pub use streaming_portable::bindings;
 pub mod export;
 pub mod media;
-pub use vibeshine_portable::export_plugin;
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     encoder::{BitDepth, Chroma, Codec},
     lifecycle::{CleanupFailure, CleanupResult, ProviderContext},
     logging::{FailureAction, Warning},
@@ -15,6 +14,7 @@ use vibeshine_sdk::{
     session::{ApplicationPhase, Phase, SessionEvent, SessionHooks, StreamInfo, StreamPlan},
     stream::ProviderResult,
 };
+pub use streaming_portable::export_plugin;
 
 /// One host-selected listener. The host remains responsible for merging and
 /// applying valid suggestions and for deciding whether to continue a stream.

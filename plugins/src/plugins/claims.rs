@@ -8,7 +8,7 @@ use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize, de::Error};
 use std::collections::BTreeMap;
 
-pub(super) use vibeshine_sdk::plugins::Mode;
+pub(super) use streaming_host_sdk::plugins::Mode;
 
 #[derive(Clone, Deserialize)]
 #[serde(untagged)]

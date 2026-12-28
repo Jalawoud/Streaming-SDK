@@ -2,7 +2,7 @@
 //! authenticated connection on every attempt, including resume. Never
 //! deserialize the subject from plugin input or send it to a worker.
 use serde::{Deserialize, Deserializer, Serialize};
-use vibeshine_sdk::session::StreamInfo;
+use streaming_host_sdk::session::StreamInfo;
 
 /// Exact host identifiers. An absent identity cannot satisfy a selector.
 #[derive(Clone, Default)]
@@ -62,7 +62,7 @@ impl Scope {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vibeshine_sdk::encoder::{BitDepth, Chroma, Codec};
+    use streaming_host_sdk::encoder::{BitDepth, Chroma, Codec};
 
     #[test]
     fn scopes_intersect_and_missing_identifiers_never_match() {

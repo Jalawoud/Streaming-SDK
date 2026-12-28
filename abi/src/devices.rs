@@ -7,7 +7,7 @@ use host::{
 use serde::{Deserialize, Serialize};
 use serde_json::json as object;
 use std::io;
-use vibeshine_input_devices as sdk;
+use streaming_host_input_devices as sdk;
 
 #[cfg(target_os = "linux")]
 mod linux;

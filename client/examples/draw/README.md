@@ -7,13 +7,13 @@ the backend in `open` before using any graphics handles.
 
 | Target | Draw backend | Build settings |
 | --- | --- | --- |
-| Linux SDL2 | `M7_DRAW_OPENGL`, desktop OpenGL 3.3+ | Link `-lGL` |
-| macOS SDL2 | `M7_DRAW_GL21`, OpenGL 2.1 with framebuffer objects | Use `-dynamiclib -framework OpenGL` and a `.dylib` filename |
-| Android | `M7_DRAW_GLES`, OpenGL ES 3.0+ | Use the NDK compiler for the app's ABI and link `-lGLESv3` |
-| Windows | `M7_DRAW_D3D11` | Link D3D11 and D3DCompiler |
+| Linux SDL2 | `STREAMING_DRAW_OPENGL`, desktop OpenGL 3.3+ | Link `-lGL` |
+| macOS SDL2 | `STREAMING_DRAW_GL21`, OpenGL 2.1 with framebuffer objects | Use `-dynamiclib -framework OpenGL` and a `.dylib` filename |
+| Android | `STREAMING_DRAW_GLES`, OpenGL ES 3.0+ | Use the NDK compiler for the app's ABI and link `-lGLESv3` |
+| Windows | `STREAMING_DRAW_D3D11` | Link D3D11 and D3DCompiler |
 
 An application providing a macOS core context can build these examples
-with `-DM7_GL_CORE` for `M7_DRAW_OPENGL`. Zoom and Pattern work without any
+with `-DSTREAMING_GL_CORE` for `STREAMING_DRAW_OPENGL`. Zoom and Pattern work without any
 graphics API. For a Vulkan layer, see the [inset example](vulkan/README.md).
 
 ## Linux package
@@ -42,7 +42,7 @@ and borrowed handles.
 
 On Linux and Windows, native draw providers run inside the application.
 Only enable them for code you trust. For a single CLI test, prefix the
-viewer command with `M7_CORE_SANDBOX=off`.
+viewer command with `STREAMING_CORE_SANDBOX=off`.
 
 ## Verification
 

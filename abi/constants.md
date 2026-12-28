@@ -13,11 +13,11 @@ start with the same text. The [base inventory](parity/constants/public.tsv)
 and [Windows additions](parity/constants/windows.tsv) give each symbol's
 canonical spelling, representation and route.
 
-For example, pass `vibeshine_sdk::client::access::operations::VIEW` to
+For example, pass `streaming_host_sdk::client::access::operations::VIEW` to
 retrieve the operation name used in a client access request.
 
 ```json
-{"vibeshine_sdk::client::access::operations::VIEW":"stream.view"}
+{"streaming_host_sdk::client::access::operations::VIEW":"stream.view"}
 ```
 
 ## C
@@ -31,7 +31,7 @@ code means the writer may have received a diagnostic.
 
 int32_t read_view(streaming_endpoint *bridge, streaming_write write, void *ctx) {
     static const uint8_t method[] = STREAMING_METHOD_BRIDGE_CONSTANTS;
-    static const uint8_t key[] = "vibeshine_sdk::client::access::operations::VIEW";
+    static const uint8_t key[] = "streaming_host_sdk::client::access::operations::VIEW";
     return streaming_call_v1(bridge,
         (streaming_bytes){method, sizeof method - 1},
         (streaming_bytes){key, sizeof key - 1}, write, ctx);
@@ -50,7 +50,7 @@ fn read_view() -> Result<Vec<u8>> {
     let mut bridge = Endpoint::open(catalog::DOMAIN_BRIDGE, b"")?;
     bridge.call(
         catalog::METHOD_BRIDGE_CONSTANTS,
-        b"vibeshine_sdk::client::access::operations::VIEW",
+        b"streaming_host_sdk::client::access::operations::VIEW",
     )
 }
 ```
@@ -72,7 +72,7 @@ fn read_view() -> Result<Vec<u8>> {
 
 Only the linked target's compiled values appear. For example, Apollo
 permission masks require `host-modules`, viewer plugin values require
-`viewer-managers` or `client`, and the host encoder update descriptor
+`client-managers` or `client`, and the host encoder update descriptor
 requires the Linux FFmpeg provider. A published identifier does not
 guarantee a configured provider or permission to call it.
 

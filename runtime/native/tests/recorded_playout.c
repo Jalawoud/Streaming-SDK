@@ -10,18 +10,18 @@ int main(int argc, char **argv)
     const int original = argc == 2 && !strcmp(argv[1], "--v1");
     const int buffered = argc == 2 && !strcmp(argv[1], "--buffered");
     if (argc > 1 && !original && !buffered) return 1;
-    M7Playout clock = {0};
-    M7FifoClock fifo = {0};
-    M7FifoBuffer buffer = {0};
+    StreamingPlayout clock = {0};
+    StreamingFifoClock fifo = {0};
+    StreamingFifoBuffer buffer = {0};
     struct sample { uint64_t base, gpu, sampled; } slots[2] = {0};
     unsigned current = 0, lead = 0, tolerance = 0;
-    M7WholeTiming s = {0};
+    StreamingWholeTiming s = {0};
     int fps, hz, allowance;
     if (scanf("%d%d%d", &fps, &hz, &allowance) != 3) return 1;
-    s.reserve = m7_whole_reserve(fps, hz, allowance);
-    const uint64_t hold = m7_fifo_hold(fps, hz, allowance);
+    s.reserve = streaming_whole_reserve(fps, hz, allowance);
+    const uint64_t hold = streaming_fifo_hold(fps, hz, allowance);
     if (!s.reserve) return 1;
-    const uint64_t extra = m7_fifo_extra(fps, hz, allowance);
+    const uint64_t extra = streaming_fifo_extra(fps, hz, allowance);
     if (buffered && (scanf("%u", &tolerance) != 1 || !tolerance)) return 1;
     for (;;) {
         uint64_t gate;
@@ -42,8 +42,8 @@ int main(int argc, char **argv)
             struct sample *r = &slots[current];
             const unsigned refresh = 1000000 / hz;
             if (r->gpu && r->gpu <= r->sampled && r->sampled <= gate)
-                m7_fifo_observe(&buffer, r->base, r->gpu, lead ? lead : refresh);
-            uint64_t due = m7_buffered_advance(&fifo, &buffer, &s, gate, hold, extra,
+                streaming_fifo_observe(&buffer, r->base, r->gpu, lead ? lead : refresh);
+            uint64_t due = streaming_buffered_advance(&fifo, &buffer, &s, gate, hold, extra,
                                                refresh, tolerance);
             *r = (struct sample){fifo.cursor.deadline, gpu, sampled};
             lead = next_lead;
@@ -51,8 +51,8 @@ int main(int argc, char **argv)
             printf("%" PRIu64 "\n", due);
             continue;
         }
-        printf("%" PRIu64 "\n", original ? m7_playout_advance(&clock, &s, gate)
-                                           : m7_fifo_advance(&fifo, &s, gate, hold));
+        printf("%" PRIu64 "\n", original ? streaming_playout_advance(&clock, &s, gate)
+                                           : streaming_fifo_advance(&fifo, &s, gate, hold));
     }
     return ferror(stdin) || fflush(stdout);
 }

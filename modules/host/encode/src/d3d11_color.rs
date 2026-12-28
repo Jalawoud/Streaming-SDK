@@ -1,6 +1,6 @@
 //! Color transformations available to the D3D11 RGB conversion shader.
 
-use vibeshine_sdk::encoder::{ColorSpace, PixelFormat};
+use streaming_host_sdk::encoder::{ColorSpace, PixelFormat};
 
 /// Values correspond to the shader's transfer selector. A missing value means
 /// the source primaries or transfer cannot be represented by this route.

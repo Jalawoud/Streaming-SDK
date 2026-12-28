@@ -803,7 +803,7 @@ public:
     // own protection and the release law drains excess from the old stream.
     void forgetReadinessReserve() { m_Reserve = {}; m_Masked = {}; }
     bool variableSourceCadence() const { return m_LastVariableSlotUs != 0; }
-    // The M7 presenter supplies confirmed display pairs when available.
+    // The client presenter supplies confirmed display pairs when available.
     // Retain historical cost models for sizing recoverable corrections.
     void setPacingEvidence(double lossUs, uint64_t durationUs) {
         m_UsePacingEvidence = true;

@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     encoder::{
         AccessUnit, BitDepth, Chroma, Codec, ColorSpace, ControlResult, CpuFrame, CpuPlane,
         DrainResult, EncoderCandidate, EncoderConfig, EncoderControl, EncoderError,
@@ -123,7 +123,7 @@ impl EncoderProvider for NativeAmf {
 
 fn error(
     logger: &Logger,
-    kind: vibeshine_sdk::encoder::EncoderErrorKind,
+    kind: streaming_host_sdk::encoder::EncoderErrorKind,
     reason: &str,
 ) -> EncoderError {
     report_failure(logger, EncoderError::new(kind, reason))
@@ -1117,7 +1117,7 @@ impl Session {
                         && unit.sequence == 0
                         && unit.timestamp_ns == 1
                         && crate::bitstream::key_headers(self.config.codec, &unit.bytes);
-                    #[cfg(vibeshine_ffmpeg)]
+                    #[cfg(streaming_ffmpeg)]
                     if matching_key
                         && matches!(self.config.codec, Codec::Hevc | Codec::Av1)
                         && !crate::ffmpeg::windows_probe_decodes(&self.config, &unit.bytes)

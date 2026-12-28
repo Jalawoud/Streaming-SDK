@@ -7,7 +7,7 @@ const [source, destination, ...keys] = process.argv.slice(2);
 
 try {
   if (!source || !destination || !keys.length) {
-    throw new Error("Usage: vibeshine-settings-vue <input.vue> <layout.json> <key> [key ...]");
+    throw new Error("Usage: streaming-settings-vue <input.vue> <layout.json> <key> [key ...]");
   }
   if (resolve(source) === resolve(destination)) {
     throw new Error("The input and output paths must differ");

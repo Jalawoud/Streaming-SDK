@@ -4,11 +4,11 @@ mod cuda;
 use cuda::{Cuda, Mapping, Timeline};
 use std::os::fd::OwnedFd;
 use std::path::Path;
-pub(super) use vibeshine_encode_truehdr::linux::OpenFailure;
-use vibeshine_encode_truehdr::linux::{GpuBuffer, GpuProcessor, ProcessingFailure};
-use vibeshine_sdk::{encoder::RtxHdrSettings, lifecycle::CleanupFailure, logging::Logger};
+pub(super) use streaming_host_encode_truehdr::linux::OpenFailure;
+use streaming_host_encode_truehdr::linux::{GpuBuffer, GpuProcessor, ProcessingFailure};
+use streaming_host_sdk::{encoder::RtxHdrSettings, lifecycle::CleanupFailure, logging::Logger};
 
-pub(super) use vibeshine_encode_truehdr::linux::runtime_root;
+pub(super) use streaming_host_encode_truehdr::linux::runtime_root;
 
 struct Interop {
     processor: GpuProcessor,

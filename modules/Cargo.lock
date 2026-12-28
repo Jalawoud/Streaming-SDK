@@ -652,7 +652,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "streaming-decode"
+name = "streaming-client-decode"
 version = "0.1.0"
 dependencies = [
  "libloading",
@@ -660,7 +660,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "streaming-device-output"
+name = "streaming-host-device-output"
 version = "0.1.0"
 dependencies = [
  "libloading",
@@ -670,12 +670,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "streaming-hud"
+name = "streaming-client-hud"
 version = "0.1.0"
 dependencies = [
  "libloading",
  "streaming-updates",
- "tsuki-sdk",
+ "streaming-client-sdk",
 ]
 
 [[package]]
@@ -688,10 +688,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "streaming-layers"
+name = "streaming-host-layers"
 version = "0.1.0"
 dependencies = [
- "vibeshine-sdk",
+ "streaming-host-sdk",
 ]
 
 [[package]]
@@ -701,11 +701,11 @@ dependencies = [
  "serde",
  "serde_json",
  "streaming-updates",
- "vibeshine-desktop-clipboard",
+ "streaming-host-desktop-clipboard",
 ]
 
 [[package]]
-name = "streaming-seat-helpers"
+name = "streaming-host-seat-helpers"
 version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
@@ -738,7 +738,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "streaming-web-console"
+name = "streaming-host-web-console"
 version = "0.1.0"
 dependencies = [
  "streaming-updates",
@@ -786,7 +786,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "tsuki-sdk"
+name = "streaming-client-sdk"
 version = "0.1.0"
 dependencies = [
  "semver",
@@ -853,49 +853,49 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
-name = "vibeshine-apollo"
+name = "streaming-host-apollo"
 version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
- "vibeshine-sdk",
+ "streaming-host-sdk",
 ]
 
 [[package]]
-name = "vibeshine-audio"
+name = "streaming-host-audio"
 version = "0.1.0"
 dependencies = [
  "cc",
  "libloading",
- "streaming-layers",
- "vibeshine-sdk",
+ "streaming-host-layers",
+ "streaming-host-sdk",
  "windows",
 ]
 
 [[package]]
-name = "vibeshine-desktop-clipboard"
+name = "streaming-host-desktop-clipboard"
 version = "0.1.0"
 dependencies = [
- "vibeshine-sdk",
+ "streaming-host-sdk",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
-name = "vibeshine-display-engine"
+name = "streaming-host-display-engine"
 version = "0.1.0"
 dependencies = [
  "cc",
  "rustix",
  "serde",
  "serde_json",
- "vibeshine-sdk",
- "vibeshine-virtual-screen",
+ "streaming-host-sdk",
+ "streaming-host-virtual-screen",
  "windows",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
-name = "vibeshine-encode"
+name = "streaming-host-encode"
 version = "0.1.0"
 dependencies = [
  "cc",
@@ -903,55 +903,55 @@ dependencies = [
  "libloading",
  "pkg-config",
  "rustix",
- "streaming-layers",
+ "streaming-host-layers",
  "streaming-updates",
- "vibeshine-encode-pyrowave",
- "vibeshine-encode-truehdr",
- "vibeshine-priority",
- "vibeshine-sdk",
+ "streaming-host-encode-pyrowave",
+ "streaming-host-encode-truehdr",
+ "streaming-host-priority",
+ "streaming-host-sdk",
  "windows",
 ]
 
 [[package]]
-name = "vibeshine-encode-pyrowave"
+name = "streaming-host-encode-pyrowave"
 version = "0.1.0"
 dependencies = [
  "libloading",
  "rustix",
- "streaming-layers",
- "vibeshine-encode-truehdr",
- "vibeshine-priority",
- "vibeshine-sdk",
+ "streaming-host-layers",
+ "streaming-host-encode-truehdr",
+ "streaming-host-priority",
+ "streaming-host-sdk",
  "windows",
 ]
 
 [[package]]
-name = "vibeshine-encode-truehdr"
+name = "streaming-host-encode-truehdr"
 version = "0.1.0"
 dependencies = [
  "cc",
  "libloading",
- "vibeshine-sdk",
+ "streaming-host-sdk",
  "windows",
 ]
 
 [[package]]
-name = "vibeshine-input-devices"
+name = "streaming-host-input-devices"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
  "rustix",
- "streaming-device-output",
+ "streaming-host-device-output",
  "streaming-input",
- "streaming-layers",
+ "streaming-host-layers",
  "streaming-usbip",
- "vibeshine-sdk",
+ "streaming-host-sdk",
  "windows",
 ]
 
 [[package]]
-name = "vibeshine-priority"
+name = "streaming-host-priority"
 version = "0.1.0"
 dependencies = [
  "libc",
@@ -959,14 +959,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "vibeshine-remote-sessions"
+name = "streaming-host-remote-sessions"
 version = "0.1.0"
 dependencies = [
- "vibeshine-sdk",
+ "streaming-host-sdk",
 ]
 
 [[package]]
-name = "vibeshine-sdk"
+name = "streaming-host-sdk"
 version = "0.7.0"
 dependencies = [
  "rustix",
@@ -977,16 +977,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "vibeshine-steam-library"
+name = "streaming-host-steam-library"
 version = "0.1.0"
 dependencies = [
  "image",
  "libc",
- "vibeshine-sdk",
+ "streaming-host-sdk",
 ]
 
 [[package]]
-name = "vibeshine-virtual-screen"
+name = "streaming-host-virtual-screen"
 version = "0.1.0"
 dependencies = [
  "cc",
@@ -995,8 +995,8 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "streaming-layers",
- "vibeshine-sdk",
+ "streaming-host-layers",
+ "streaming-host-sdk",
 ]
 
 [[package]]

@@ -2,7 +2,7 @@
 //! No test enumerates desktop windows, requests permission or starts a stream.
 use super::{samples::NV12, *};
 use std::{io, ptr};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     lifecycle::ProviderScope,
     outcome::contract::{self, Effect, Scenario},
     stream::CaptureHooks,
@@ -133,7 +133,7 @@ fn capture_hooks_preserve_explanations_and_recover_after_invalid_input() {
         let result = hooks.run(
             (),
             &mut decision,
-            vibeshine_sdk::stream::frame_observation,
+            streaming_host_sdk::stream::frame_observation,
             |(), inner| capture.capture(inner),
         );
         if decision.check_result(result.is_ok()).is_err() {

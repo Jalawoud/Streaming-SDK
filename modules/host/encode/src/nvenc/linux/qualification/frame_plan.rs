@@ -1,13 +1,13 @@
-//! Run serially with VIBESHINE_NVENC_RENDER_NODE set to the NVIDIA node.
+//! Run serially with STREAMING_NVENC_RENDER_NODE set to the NVIDIA node.
 //! Use a release build and --ignored --nocapture for the timing comparison.
 use super::*;
 use std::time::Instant;
-use vibeshine_sdk::encoder::{AccessUnit, ColorRange};
-use vibeshine_sdk::session::ColorMatrix;
+use streaming_host_sdk::encoder::{AccessUnit, ColorRange};
+use streaming_host_sdk::session::ColorMatrix;
 
 fn fixture(width: u32, height: u32) -> (String, EncoderConfig) {
-    let node = std::env::var("VIBESHINE_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
-    let source = std::env::var("VIBESHINE_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
+    let node = std::env::var("STREAMING_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
+    let source = std::env::var("STREAMING_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
     let mut config = EncoderConfig::new(
         Codec::H264,
         width,
@@ -106,7 +106,7 @@ fn submit(session: &mut dyn EncoderSession, frame: DmaBufFrame) {
 fn decoded_scaled_sdr_effect_keeps_padding_neutral_across_gpu_and_staged_routes() {
     let (source, mut config) = fixture(WIDTH, HEIGHT);
     red_tint(&mut config);
-    use vibeshine_sdk::stream::dmabuf::{GammaLut, GammaLutSource};
+    use streaming_host_sdk::stream::dmabuf::{GammaLut, GammaLutSource};
     for (ten_bit, staged, planar) in [
         (false, false, false),
         (false, true, false),
@@ -163,17 +163,17 @@ fn decoded_scaled_sdr_effect_keeps_padding_neutral_across_gpu_and_staged_routes(
     }
 }
 
-#[cfg(vibeshine_ffmpeg)]
+#[cfg(streaming_ffmpeg)]
 #[test]
 #[ignore = "requires a DRM source renderer, FFmpeg and the selected encoder devices"]
 fn decoded_ffmpeg_sdr_effect_on_dma_buf() {
     use crate::FfmpegProvider;
-    use vibeshine_sdk::encoder::{DrainResult, EncoderProvider};
+    use streaming_host_sdk::encoder::{DrainResult, EncoderProvider};
     let (source, mut config) = fixture(WIDTH, HEIGHT);
     red_tint(&mut config);
     for backend in [
         "software",
-        #[cfg(vibeshine_ffmpeg_cuda)]
+        #[cfg(streaming_ffmpeg_cuda)]
         "nvenc_legacy",
     ] {
         let scope = ProviderScope::new(Logger::stderr("ffmpeg-color"));

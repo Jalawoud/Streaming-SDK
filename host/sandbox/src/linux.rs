@@ -17,7 +17,7 @@ fn sealed_image(bytes: &[u8]) -> Result<File, Error> {
     // Give the launcher the verified image as sealed data. A later rename
     // or edit of the original package cannot change the running code.
     let mut image = File::from(memfd_create(
-        "vibeshine-worker",
+        "streaming-worker",
         MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
     )?);
     image.write_all(bytes)?;
@@ -121,13 +121,13 @@ pub(crate) fn spawn<A: Supervision>(
         "ALL",
         "--clearenv",
         "--setenv",
-        "VIBESHINE_STRUCTURED_WARNINGS",
+        "STREAMING_STRUCTURED_WARNINGS",
         "1",
         "--setenv",
-        "VIBESHINE_LOG_LEVELS",
+        "STREAMING_LOG_LEVELS",
         "1",
         "--setenv",
-        "VIBESHINE_TRACE_STAGES",
+        "STREAMING_TRACE_STAGES",
         "1",
         "--perms",
         "0500",
@@ -138,7 +138,7 @@ pub(crate) fn spawn<A: Supervision>(
     if let Some(approval) = &activation {
         launch.args([
             "--setenv",
-            vibeshine_sdk::privileges::EFFECTIVE_GRANTS_ENV,
+            streaming_host_sdk::privileges::EFFECTIVE_GRANTS_ENV,
             &serde_json::to_string(&approval.snapshot())?,
         ]);
     }
@@ -179,9 +179,9 @@ pub(crate) fn spawn<A: Supervision>(
             // Expose the single public HUD flag to existing overlay APIs,
             // without mounting procfs or revealing backend arguments.
             let args: &[u8] = if package.stats {
-                b"tsuki\0--stats\0"
+                b"example-client\0--stats\0"
             } else {
-                b"tsuki\0"
+                b"example-client\0"
             };
             send_fd(&host, b"C", sealed_image(args)?.as_fd())?;
         }
@@ -192,16 +192,16 @@ pub(crate) fn spawn<A: Supervision>(
         send_fd(&host, b"N", endpoint.as_fd())?;
         launch.args([
             "--setenv",
-            vibeshine_sdk::network::streaming::STREAMING_ENV,
+            streaming_host_sdk::network::streaming::STREAMING_ENV,
             "1",
             "--setenv",
-            vibeshine_sdk::network::streaming::RECEIVE_ENV,
+            streaming_host_sdk::network::streaming::RECEIVE_ENV,
             "1",
         ]);
         if resources.scoped_calls {
             launch.args([
                 "--setenv",
-                vibeshine_sdk::network::streaming::SCOPED_NETWORK_ENV,
+                streaming_host_sdk::network::streaming::SCOPED_NETWORK_ENV,
                 "1",
             ]);
         }
@@ -209,7 +209,7 @@ pub(crate) fn spawn<A: Supervision>(
     }
     if let Some(endpoint) = resources.encoder_channel {
         send_fd(&host, b"E", endpoint.as_fd())?;
-        launch.args(["--setenv", "VIBESHINE_ENCODER_CHANNEL", "1"]);
+        launch.args(["--setenv", "STREAMING_ENCODER_CHANNEL", "1"]);
     }
     // Settings and independent outbound calls share a single serialized channel.
     // Never grant the ordinary store or interface access on the basis of a
@@ -218,7 +218,7 @@ pub(crate) fn spawn<A: Supervision>(
         launch.args(["--setenv", worker::DEFERRED_RPC_ENV, "1"]);
         launch.args([
             "--setenv",
-            vibeshine_sdk::interfaces::worker::SCOPED_CALLS_ENV,
+            streaming_host_sdk::interfaces::worker::SCOPED_CALLS_ENV,
             "1",
         ]);
     }
@@ -228,7 +228,7 @@ pub(crate) fn spawn<A: Supervision>(
         let (broker, endpoint) = UnixStream::pair()?;
         send_fd(&host, b"S", endpoint.as_fd())?;
         if resources.settings.is_some() {
-            launch.args(["--setenv", "VIBESHINE_SETTINGS_CHANNEL", "1"]);
+            launch.args(["--setenv", "STREAMING_SETTINGS_CHANNEL", "1"]);
         }
         if private_rpc {
             launch.args(["--setenv", worker::PRIVATE_RPC_ENV, "1"]);
@@ -240,7 +240,7 @@ pub(crate) fn spawn<A: Supervision>(
     if resources.observer_error_replies {
         launch.args([
             "--setenv",
-            vibeshine_sdk::interfaces::capture_observer::ERROR_REPLIES_ENV,
+            streaming_host_sdk::interfaces::capture_observer::ERROR_REPLIES_ENV,
             "1",
         ]);
     }
@@ -279,7 +279,7 @@ pub(crate) fn spawn<A: Supervision>(
             .name("plugin-network".into())
             .spawn(move || {
                 if let Err(error) =
-                    vibeshine_sdk::network::streaming::serve(broker, network.handler.as_ref())
+                    streaming_host_sdk::network::streaming::serve(broker, network.handler.as_ref())
                     && retired.as_ref().is_none_or(Supervision::active)
                 {
                     let _ = log.log_warning(

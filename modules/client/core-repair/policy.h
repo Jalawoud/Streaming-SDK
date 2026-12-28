@@ -19,8 +19,8 @@ typedef struct {
 static void gpu_budget(RepairPolicy *p, const RepairRequest *r) {
   uint64_t decode = r->gpu_decode;
   uint64_t draw = r->gpu_draw;
-  p->decode[p->cursor % 8] = decode > M7_REPAIR_AGE_US ? M7_REPAIR_AGE_US : (uint32_t)decode;
-  p->draw[p->cursor % REPAIR_WINDOW] = draw > M7_REPAIR_AGE_US ? M7_REPAIR_AGE_US : (uint32_t)draw;
+  p->decode[p->cursor % 8] = decode > STREAMING_REPAIR_AGE_US ? STREAMING_REPAIR_AGE_US : (uint32_t)decode;
+  p->draw[p->cursor % REPAIR_WINDOW] = draw > STREAMING_REPAIR_AGE_US ? STREAMING_REPAIR_AGE_US : (uint32_t)draw;
   ++p->cursor;
   uint32_t sorted[8];
   unsigned n = 0;

@@ -1,4 +1,4 @@
-import com.vibeshine.sdk.*;
+import org.streaming.portable.sdk.*;
 
 public final class JavaHost {
     private static void useController(Host host) {

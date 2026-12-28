@@ -33,7 +33,7 @@ For KWin placement, call `placement.begin` before launch. It uses the retained s
 
 ### Linux service entry point
 
-The dedicated [Virtual Screen service](../modules/host/virtual-screen/src/bin/vibeshine-virtual-screen-capture.rs)
+The dedicated [Virtual Screen service](../modules/host/virtual-screen/src/bin/streaming-host-virtual-screen-capture.rs)
 can open `{"process":"capture_broker"}` in its own process. Only metadata and
 `capture.serve` are available on this handle. Bind the connected service socket
 as `capture.socket` of kind `virtual-screen.socket` and the stop signal descriptor

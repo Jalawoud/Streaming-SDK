@@ -6,7 +6,7 @@ If your app already handles playback, use the [standalone plugin manager](../abi
 
 To keep an application filter or renderer, use `Endpoint::open_with` and set `"linked":{"filter":true,"renderer":true}` in the client configuration. Enable only the roles you implement. Handle the [media callbacks](../abi/client.md#linked-application-media) and set `managed_plugins` in the video options. For existing native tables, use [deferred registration](../abi/client.md#native-playback-providers). Repeat registration in each worker or launcher process.
 
-On Windows and Linux, the player runs its stock plugin policies in a shared User worker by default. Application callbacks registered at startup still run in the application. The SDK rejects library references and package dependencies on these callbacks. Supported third-party media libraries and a single selected pacing provider run in independent User workers. Roles in one media library can share state. The Tsuki Qt launcher also supports isolated external scenes. A failed worker never triggers a native retry. For explicit native mode, use the Tsuki Diagnostics setting or set `M7_CORE_SANDBOX=off` for a trusted SDK client process before startup. Linux local filters keep their separate worker in both modes.
+On Windows and Linux, the player runs its stock plugin policies in a shared User worker by default. Application callbacks registered at startup still run in the application. The SDK rejects library references and package dependencies on these callbacks. Supported third-party media libraries and a single selected pacing provider run in independent User workers. Roles in one media library can share state. The Tsuki Qt launcher also supports isolated external scenes. A failed worker never triggers a native retry. For explicit native mode, use the Tsuki Diagnostics setting or set `STREAMING_CORE_SANDBOX=off` for a trusted SDK client process before startup. Linux local filters keep their separate worker in both modes.
 
 ## Run without an application checkout
 
@@ -23,7 +23,7 @@ examples/client/target/debug/standalone-client play runtime/assets/sweep-720p.h2
 
 `sample` plays 60 H.264 frames from memory. `play` opens the matching file. For either, `SDL_VIDEODRIVER=dummy` allows headless software presentation on the SDL targets. The Windows viewer needs a desktop for DXGI.
 
-The SDK includes [pinned transport and codec sources](vendor/README.md). Set `M7_PYRO_LIB_DIR=''` for a standard-codec build or point it to a prebuilt Linux archive directory. With no override the build selects PyroWave when its native tools are present. Offline Cargo builds need the locked Rust dependencies cached.
+The SDK includes [pinned transport and codec sources](vendor/README.md). Set `STREAMING_PYRO_LIB_DIR=''` for a standard-codec build or point it to a prebuilt Linux archive directory. With no override the build selects PyroWave when its native tools are present. Offline Cargo builds need the locked Rust dependencies cached.
 
 ## Embed the player
 
@@ -179,14 +179,14 @@ Build the [ARM64 dependencies](android/README.md), then package the [offline cli
 
 ## Verify on Windows
 
-Use an MSYS2 UCRT64 shell with Rust for the Windows GNU target, GCC, Ninja, CMake, pkg-config, SDL2, FFmpeg, OpenSSL and Opus. The standalone build uses the SDK's bundled transport. The optional Windows PyroWave DLL has a separate [MSVC build](../modules/client/pyro/build.cmd). It compiles the bundled codec, framing and compression with x64 MSVC, nmake and Qt 6 qmake. Run these commands in a 64-bit Developer Command Prompt. Set `M7_QMAKE` to the MSVC qmake executable if needed. Outside a Developer Command Prompt set `M7_VCVARS64` to the path of `vcvars64.bat`. The encoder and renderer checks need a Vulkan driver.
+Use an MSYS2 UCRT64 shell with Rust for the Windows GNU target, GCC, Ninja, CMake, pkg-config, SDL2, FFmpeg, OpenSSL and Opus. The standalone build uses the SDK's bundled transport. The optional Windows PyroWave DLL has a separate [MSVC build](../modules/client/pyro/build.cmd). It compiles the bundled codec, framing and compression with x64 MSVC, nmake and Qt 6 qmake. Run these commands in a 64-bit Developer Command Prompt. Set `STREAMING_QMAKE` to the MSVC qmake executable if needed. Outside a Developer Command Prompt set `STREAMING_VCVARS64` to the path of `vcvars64.bat`. The encoder and renderer checks need a Vulkan driver.
 
 ```bat
 call modules\client\pyro\build.cmd
 call modules\client\pyro\test-renderer.cmd
 ```
 
-Copy `modules\client\pyro\tsuki-pyro.dll` beside the executable for PyroWave playback.
+Copy `modules\client\pyro\streaming-client-pyro.dll` beside the executable for PyroWave playback.
 
 Run the graphical checks in a signed-in desktop session. The draw test builds its own plugin DLLs and checks 8-bit and 10-bit rendering, direct plane uploads, redraws, HUD ordering and resize.
 

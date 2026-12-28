@@ -1,6 +1,6 @@
 //! Source transfer and RTX HDR tuning for the Windows converters.
 
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     BitDepth, ColorInfo, ColorRange, ColorSpace, EncoderConfig, FrameKind, NativeFormat,
     PixelFormat, RtxHdrSettings,
 };
@@ -70,7 +70,7 @@ pub(super) fn needs_plane_converter(config: &EncoderConfig) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vibeshine_sdk::encoder::{Codec, FrameRate, TuningValue};
+    use streaming_host_sdk::encoder::{Codec, FrameRate, TuningValue};
 
     fn full(space: ColorSpace) -> ColorInfo {
         ColorInfo {

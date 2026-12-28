@@ -6,17 +6,17 @@
 #include <cmath>
 #include <string>
 
-namespace tsuki_vk {
+namespace streaming_vk {
 // All callbacks and command recording are synchronous on the owning thread.
 // Storage shared by submissions is ordered on the graphics queue. Uploads and
 // descriptor updates are instead indexed by an already retired fence.
 struct PluginPass {
   DrawInputs *inputs;
   uint64_t id, now;
-  const M7FrameMeta *meta;
+  const StreamingFrameMeta *meta;
 };
 struct PluginStage {
-  M7VulkanDeviceV1 deviceInfo{};
+  StreamingVulkanDeviceV1 deviceInfo{};
   Composite composite{};
   uint32_t epoch{};
   uint64_t tick{}, previousId{};
@@ -24,7 +24,7 @@ struct PluginStage {
   bool hasPrevious{};
   struct Surface {
     Image texture{};
-    M7VulkanImageV1 info{};
+    StreamingVulkanImageV1 info{};
     template<class Display>
     void create(Display &d, VkFormat format, VkExtent2D size) {
       if (texture.view) return;
@@ -38,14 +38,14 @@ struct PluginStage {
     Surface surface{};
     std::string id;
     uint64_t raised{};
-    M7LayerV1 state{sizeof(state)};
+    StreamingLayerV1 state{sizeof(state)};
     bool valid{};
     unsigned level() const {
       auto f = state.flags;
-      return f & M7_LAYER_CURSOR ? 3 :
-          f & (M7_LAYER_POINTER | M7_LAYER_FOCUS) ? 2 : f & M7_LAYER_BACK ? 0 : 1;
+      return f & STREAMING_LAYER_CURSOR ? 3 :
+          f & (STREAMING_LAYER_POINTER | STREAMING_LAYER_FOCUS) ? 2 : f & STREAMING_LAYER_BACK ? 0 : 1;
     }
-  } layers[M7_MAX_DRAWS];
+  } layers[STREAMING_MAX_DRAWS];
   struct Source {
     Surface surface{};
     VkBuffer staging{};
@@ -63,21 +63,21 @@ struct PluginStage {
     }
     template<class Display>
     int read(Display &d, VkCommandBuffer cmd, SourceInput &in, uint64_t now,
-             M7ImageV1 &out) {
-      M7SourceImageV1 src{sizeof(src)};
+             StreamingImageV1 &out) {
+      StreamingSourceImageV1 src{sizeof(src)};
       int result = in.read(in.context, now, &src);
       if (result <= 0) return result;
-      if (result != 1 || !src.width || !src.height || src.width > M7_MAX_SOURCE_EDGE ||
-          src.height > M7_MAX_SOURCE_EDGE || !!src.pixels == !!src.view) return -1;
-      out = {M7_IMAGE_SOURCE, src.width, src.height, M7_COLOUR_SRGB,
+      if (result != 1 || !src.width || !src.height || src.width > STREAMING_MAX_SOURCE_EDGE ||
+          src.height > STREAMING_MAX_SOURCE_EDGE || !!src.pixels == !!src.view) return -1;
+      out = {STREAMING_IMAGE_SOURCE, src.width, src.height, STREAMING_COLOUR_SRGB,
              in.name, src.id, {0, 0, 1, 1}, src.view, src.view};
       if (src.view) {
-        auto *image = static_cast<const M7VulkanImageV1 *>(src.view);
+        auto *image = static_cast<const StreamingVulkanImageV1 *>(src.view);
         return image->size >= sizeof(*image) && image->view && image->image ? 1 : -1;
       }
       if (src.stride < src.width * 4 ||
-          (src.format != M7_SOURCE_RGBA8 && src.format != M7_SOURCE_BGRA8)) return -1;
-      const auto format = src.format == M7_SOURCE_RGBA8 ?
+          (src.format != STREAMING_SOURCE_RGBA8 && src.format != STREAMING_SOURCE_BGRA8)) return -1;
+      const auto format = src.format == STREAMING_SOURCE_RGBA8 ?
           VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM;
       const VkDeviceSize bytes = VkDeviceSize(src.width) * src.height * 4;
       if (extent.width != src.width || extent.height != src.height || surface.info.format != format) {
@@ -115,7 +115,7 @@ struct PluginStage {
       owner = in.name;
       return 1;
     }
-  } sources[M7_VULKAN_DRAW_SLOTS][M7_MAX_SOURCES];
+  } sources[STREAMING_VULKAN_DRAW_SLOTS][STREAMING_MAX_SOURCES];
 
   template<class Display>
   void clear(Display &d) {
@@ -149,7 +149,7 @@ struct PluginStage {
     }
     return true;
   }
-  static M7ViewportV1 fit(const M7ViewportV1 &view, VkExtent2D size) {
+  static StreamingViewportV1 fit(const StreamingViewportV1 &view, VkExtent2D size) {
     auto shown = view;
     const float scale = std::min(view.destination[2] / view.source[2],
                                  view.destination[3] / view.source[3]);
@@ -175,13 +175,13 @@ struct PluginStage {
            Image &target, VkPipeline video, const Settings &settings,
            Slot &slot, unsigned index) {
     auto &in = *pass.inputs;
-    require(in.layers <= M7_MAX_DRAWS && in.sources <= M7_MAX_SOURCES,
+    require(in.layers <= STREAMING_MAX_DRAWS && in.sources <= STREAMING_MAX_SOURCES,
             "invalid Vulkan plugin count");
     ++tick;
     in.ran = 1;
     in.shown = fit(in.view, d.extent);
-    const M7ViewportV1 full{{0, 0, 1, 1}, {0, 0, 1, 1}};
-    const M7FrameMeta generated{};
+    const StreamingViewportV1 full{{0, 0, 1, 1}, {0, 0, 1, 1}};
+    const StreamingFrameMeta generated{};
     // For the trusted isolation adapter only. Normal Vulkan callbacks
     // retain the existing frame prefix and record on the current buffer.
     struct Readback {
@@ -190,7 +190,7 @@ struct PluginStage {
       VkCommandBuffer cmd;
       bool failed = false;
     } readback{d, slot, cmd};
-    M7VulkanBrokerFrame context{{sizeof(context), index, cmd}, &readback,
+    StreamingVulkanBrokerFrame context{{sizeof(context), index, cmd}, &readback,
         [](void *opaque, VkCommandBuffer command) {
           auto &r = *static_cast<Readback *>(opaque);
           if (r.failed || command != r.cmd) return false;
@@ -204,7 +204,7 @@ struct PluginStage {
             return false;
           }
         }};
-    M7DrawFrameV1 frame{};
+    StreamingDrawFrameV1 frame{};
     frame.size = sizeof(frame);
     frame.epoch = epoch;
     frame.frame = pass.meta ? pass.meta : &generated;
@@ -213,11 +213,11 @@ struct PluginStage {
     frame.now_us = pass.now;
     frame.width = d.extent.width;
     frame.height = d.extent.height;
-    frame.colour = d.hdr ? M7_COLOUR_PQ_BT2020 : M7_COLOUR_SRGB;
+    frame.colour = d.hdr ? STREAMING_COLOUR_PQ_BT2020 : STREAMING_COLOUR_SRGB;
     frame.context = &context;
     frame.picture = full;
-    M7ImageV1 images[M7_MAX_SOURCES+2]{};
-    frame.image_size = sizeof(M7ImageV1);
+    StreamingImageV1 images[STREAMING_MAX_SOURCES+2]{};
+    frame.image_size = sizeof(StreamingImageV1);
     unsigned n = 0;
     for (unsigned i=0; i<in.sources; ++i) {
       auto &src = in.source[i];
@@ -231,8 +231,8 @@ struct PluginStage {
     clean.w = clean.h = 0;
     clean.graph = -1;
     vkCmdPushConstants(cmd, d.layout, videoStages, 0, sizeof clean, &clean);
-    const bool real = !m7_generated(frame.frame);
-    const bool keep = real && (in.effect.flags & M7_DRAW_PREVIOUS);
+    const bool real = !streaming_generated(frame.frame);
+    const bool keep = real && (in.effect.flags & STREAMING_DRAW_PREVIOUS);
     auto *picture = keep ? &original[latest ^ 1] : &projected;
     picture->create(d, d.format.format, d.extent);
     d.render(cmd, picture->texture, d.extent, video);
@@ -243,7 +243,7 @@ struct PluginStage {
     barrier(cmd, *picture, attachment, general);
     const auto colour = frame.colour;
     auto describe = [&](Surface &s, uint32_t kind, uint64_t id) {
-      M7ImageV1 image{kind, frame.width, frame.height, colour, nullptr, id,
+      StreamingImageV1 image{kind, frame.width, frame.height, colour, nullptr, id,
                       {}, &s.info, &s.info};
       std::copy_n(frame.picture.destination, 4, image.content);
       return image;
@@ -251,9 +251,9 @@ struct PluginStage {
     auto &fx = in.effect;
     if (fx.run) {
       unsigned first = 1;
-      if ((fx.flags & M7_DRAW_PREVIOUS) && hasPrevious)
-        images[first--] = describe(original[latest], M7_IMAGE_PREVIOUS, previousId);
-      images[first] = describe(*picture, M7_IMAGE_PICTURE, frame.id);
+      if ((fx.flags & STREAMING_DRAW_PREVIOUS) && hasPrevious)
+        images[first--] = describe(original[latest], STREAMING_IMAGE_PREVIOUS, previousId);
+      images[first] = describe(*picture, STREAMING_IMAGE_PICTURE, frame.id);
       frame.images = images + first;
       frame.image_count = n + 2 - first;
       effect.create(d, d.format.format, d.extent);
@@ -274,7 +274,7 @@ struct PluginStage {
     frame.picture = in.shown;
     auto viewport = in.shown;
     for (unsigned i=0; i<in.layers; ++i) {
-      if (!in.moves || !(in.layer[i].flags & M7_DRAW_PICTURE)) continue;
+      if (!in.moves || !(in.layer[i].flags & STREAMING_DRAW_PICTURE)) continue;
       // The layer sees the effect and placement, never another overlay.
       placed.create(d, d.format.format, d.extent);
       barrier(cmd, *picture, general, sampled);
@@ -287,10 +287,10 @@ struct PluginStage {
       viewport = full;
       break;
     }
-    images[1] = describe(*picture, M7_IMAGE_PICTURE, frame.id);
-    frame.colour = M7_COLOUR_SRGB;
+    images[1] = describe(*picture, STREAMING_IMAGE_PICTURE, frame.id);
+    frame.colour = STREAMING_COLOUR_SRGB;
     struct Visible { Layer *layer; LayerInput *input; };
-    std::array<Visible, M7_MAX_DRAWS> stack{};
+    std::array<Visible, STREAMING_MAX_DRAWS> stack{};
     unsigned count = 0;
     for (unsigned i=0; i<in.layers; ++i) {
       auto &input = in.layer[i];
@@ -311,7 +311,7 @@ struct PluginStage {
       } else {
         barrier(cmd, s, sampled, general);
       }
-      const bool wants = input.flags & M7_DRAW_PICTURE;
+      const bool wants = input.flags & STREAMING_DRAW_PICTURE;
       frame.images = images + (wants ? 1 : 2);
       frame.image_count = n + wants;
       frame.target = &s.info;
@@ -336,8 +336,8 @@ struct PluginStage {
       if (a.raised != b.raised) return a.raised < b.raised;
       return a.id < b.id;
     });
-    VkImageView views[M7_MAX_DRAWS];
-    float areas[4*M7_MAX_DRAWS];
+    VkImageView views[STREAMING_MAX_DRAWS];
+    float areas[4*STREAMING_MAX_DRAWS];
     for (unsigned i=0; i<count; ++i) {
       auto &l = *stack[i].layer;
       auto &input = *stack[i].input;
@@ -356,4 +356,4 @@ struct PluginStage {
     barrier(cmd, *picture, sampled, general);
   }
 };
-} // namespace tsuki_vk
+} // namespace streaming_vk

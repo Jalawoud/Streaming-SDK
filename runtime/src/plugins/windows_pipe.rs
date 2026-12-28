@@ -49,7 +49,7 @@ pub(super) fn pair() -> io::Result<(Pipe, Pipe, OwnedHandle)> {
     {
         return Err(io::Error::other("cannot generate private pipe name"));
     }
-    let name: Vec<u16> = format!(r"\\.\pipe\tsuki-{:032x}", u128::from_ne_bytes(nonce))
+    let name: Vec<u16> = format!(r"\\.\pipe\streaming-{:032x}", u128::from_ne_bytes(nonce))
         .encode_utf16()
         .chain([0])
         .collect();

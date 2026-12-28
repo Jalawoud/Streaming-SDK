@@ -1,11 +1,11 @@
 # Rust hosts and plugins
 
-Add a Cargo path dependency on this directory. The package is `vibeshine-portable`. It has its own workspace and builds without the Vibeshine application. Rust hosts and plugins exchange the same [v1 C layouts](include/vibeshine.h) as the other bindings. Use `vibeshine_portable::bindings` for ownership and typed callbacks.
+Add a Cargo path dependency on this directory. The package is `streaming-portable`. It has its own workspace and builds without the Streaming application. Rust hosts and plugins exchange the same [v1 C layouts](include/streaming_portable.h) as the other bindings. Use `streaming_portable::bindings` for ownership and typed callbacks.
 
 ## Embed a plugin
 
 ```rust
-use vibeshine_portable::bindings::*;
+use streaming_portable::bindings::*;
 
 struct Controller;
 impl Plugin for Controller {
@@ -34,8 +34,8 @@ A plan is a suggestion. An absent field keeps the host's current behavior. Neith
 For a linked C plugin, pass its factory directly to `Host::create_with`. The symbol name is up to the host and plugin. Each successful call creates an independent instance. [Factory tests](tests/rust_factory.rs) cover startup and cleanup.
 
 ```rust,no_run
-use vibeshine_portable::bindings::{Diagnostic, Error, Host};
-use vibeshine_portable::ffi::{vs_plugin, vs_status};
+use streaming_portable::bindings::{Diagnostic, Error, Host};
+use streaming_portable::ffi::{vs_plugin, vs_status};
 
 unsafe extern "C" {
     fn controller_entry(abi: u32, size: usize, plugin: *mut vs_plugin) -> vs_status;
@@ -50,13 +50,13 @@ fn open_linked(log_cleanup_warning: impl FnOnce(Diagnostic)) -> Result<Host, Err
 
 ## Share a plugin with another host
 
-Set `crate-type = ["cdylib"]` under `[lib]` in the plugin's manifest. Export one factory in the plugin crate using `vibeshine_portable::export_plugin!(|| Ok(Controller));`. The factory creates a fresh instance each time. Session-only plugins also accept a v1 host that supplies just the session table prefix. Plugins requiring media reject that shorter table before running their factory. The binding catches unwinding Rust panics and returns a local failure. Abort-on-panic builds and native crashes can still end the process.
+Set `crate-type = ["cdylib"]` under `[lib]` in the plugin's manifest. Export one factory in the plugin crate using `streaming_portable::export_plugin!(|| Ok(Controller));`. The factory creates a fresh instance each time. Session-only plugins also accept a v1 host that supplies just the session table prefix. Plugins requiring media reject that shorter table before running their factory. The binding catches unwinding Rust panics and returns a local failure. Abort-on-panic builds and native crashes can still end the process.
 
 The [example plugin](examples/rust_session_plugin.rs) exposes the same profile and `example.session/1` phase query as the C fixture. Build it and run the Rust host's cross-language checks from this directory on Linux.
 
 ```sh
 cargo build --locked --offline --example rust_session_plugin
-VIBESHINE_TEST_PORTABLE_PLUGIN="$PWD/target/debug/examples/librust_session_plugin.so" \
+STREAMING_TEST_PORTABLE_PLUGIN="$PWD/target/debug/examples/librust_session_plugin.so" \
   cargo test --locked --offline --test rust_host -- --include-ignored
 ```
 
@@ -66,7 +66,7 @@ For a dynamic plugin, create a `TrustedLibrary` only after verifying the operato
 
 ```rust,no_run
 use std::path::Path;
-use vibeshine_portable::bindings::{Diagnostic, Error, Host, TrustedLibrary};
+use streaming_portable::bindings::{Diagnostic, Error, Host, TrustedLibrary};
 
 fn open_controller(log_cleanup_warning: impl FnOnce(Diagnostic)) -> Result<Host, Error> {
     let approved_path = Path::new("/opt/trusted/libcontroller.so");

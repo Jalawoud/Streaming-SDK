@@ -11,7 +11,7 @@ dependencyResolutionManagement {
             forRepository {
                 maven { url = file(providers.gradleProperty('sdkRepo').getOrElse('../build/repo')) }
             }
-            filter { includeGroup 'com.vibeshine' }
+            filter { includeGroup 'org.streaming.portable' }
         }
         google()
         mavenCentral()

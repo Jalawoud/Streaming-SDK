@@ -1,6 +1,6 @@
 {
     global:
-        Java_com_vibeshine_sdk_Bridge_*;
+        Java_org_streaming_portable_sdk_Bridge_*;
         vs_*;
     local:
         *;

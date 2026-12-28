@@ -11,7 +11,7 @@ and keep a separate handle for each scope.
 | `reason.all` | Empty | Array of all registered reason descriptions |
 | `reason.get` | Permanent code such as `"HDR_UNAVAILABLE"` | Description or JSON null for an unknown code |
 | `report` | `{"reason":"HDR_UNAVAILABLE","error":"display offline"}` | JSON null on delivery |
-| `driver.linux_vibeshine_drm` | Empty | The SDK's Linux display driver ID |
+| `driver.linux_streaming_drm` | Empty | The SDK's Linux display driver ID |
 | `driver.new` | `{"id":"linux.vibeshine-drm","requirement":"optional"}` | A declaration without a package hint |
 | `driver.valid_id` | Driver declaration | Boolean checking only the identifier |
 | `driver.valid_list` | Array of driver declarations | Boolean checking size, IDs, uniqueness and package hints |

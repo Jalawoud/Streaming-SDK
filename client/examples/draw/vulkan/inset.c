@@ -8,10 +8,10 @@ typedef struct {
     uint64_t shown;
 } Inset;
 
-static void *start(const M7OpenV1 *info) {
-    const M7DrawOpenV1 *draw = (const M7DrawOpenV1 *)info;
-    if (info->size < sizeof(*draw) || draw->backend != M7_DRAW_VULKAN) return NULL;
-    const M7VulkanDeviceV1 *device = draw->device;
+static void *start(const StreamingOpenV1 *info) {
+    const StreamingDrawOpenV1 *draw = (const StreamingDrawOpenV1 *)info;
+    if (info->size < sizeof(*draw) || draw->backend != STREAMING_DRAW_VULKAN) return NULL;
+    const StreamingVulkanDeviceV1 *device = draw->device;
     if (!device || device->size < sizeof(*device)) return NULL;
     PFN_vkCmdBlitImage blit = (PFN_vkCmdBlitImage)device->get_proc(device->device, "vkCmdBlitImage");
     if (!blit) return NULL;
@@ -20,16 +20,16 @@ static void *start(const M7OpenV1 *info) {
     return inset;
 }
 
-static int32_t layer(void *context, const M7DrawFrameV1 *frame, M7LayerV1 *out) {
+static int32_t layer(void *context, const StreamingDrawFrameV1 *frame, StreamingLayerV1 *out) {
     Inset *inset = context;
-    const M7ImageV1 *source = m7_find_image(frame, M7_IMAGE_SOURCE, NULL);
+    const StreamingImageV1 *source = streaming_find_image(frame, STREAMING_IMAGE_SOURCE, NULL);
     if (!source) {
         out->area[2] = 0;
         return 0;
     }
     if (!frame->fresh && inset->shown == source->id) return 0;
-    const M7VulkanFrameV1 *record = frame->context;
-    const M7VulkanImageV1 *from = source->view, *to = frame->target;
+    const StreamingVulkanFrameV1 *record = frame->context;
+    const StreamingVulkanImageV1 *from = source->view, *to = frame->target;
     if (record->size < sizeof(*record) || from->size < sizeof(*from) ||
         to->size < sizeof(*to)) return -1;
 
@@ -42,7 +42,7 @@ static int32_t layer(void *context, const M7DrawFrameV1 *frame, M7LayerV1 *out) 
     };
     inset->blit(record->command, from->image, VK_IMAGE_LAYOUT_GENERAL,
                 to->image, VK_IMAGE_LAYOUT_GENERAL, 1, &area, VK_FILTER_LINEAR);
-    out->flags = M7_LAYER_POINTER; // Allow the user to raise the inset.
+    out->flags = STREAMING_LAYER_POINTER; // Allow the user to raise the inset.
     out->area[0] = (float)x / frame->width;
     out->area[1] = (float)y / frame->height;
     out->area[2] = 1 - out->area[0];
@@ -51,9 +51,9 @@ static int32_t layer(void *context, const M7DrawFrameV1 *frame, M7LayerV1 *out) 
     return 1;
 }
 
-M7_MEDIA_EXPORT const M7MediaV1 *m7_get_media_v1(void) {
-    static const M7DrawMediaV1 table = {
-        .base = {.version = M7_MEDIA_ABI, .size = sizeof(table), .id = "core.video-draw.inset",
+STREAMING_MEDIA_EXPORT const StreamingMediaV1 *streaming_get_media_v1(void) {
+    static const StreamingDrawMediaV1 table = {
+        .base = {.version = STREAMING_MEDIA_ABI, .size = sizeof(table), .id = "core.video-draw.inset",
                  .contract = "video-draw/1", .open = start, .close = free},
         .layer = layer,
     };

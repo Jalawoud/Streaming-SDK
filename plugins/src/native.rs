@@ -92,7 +92,7 @@ pub struct FrameMeta {
     pub capture_host_us: u64,
 }
 impl FrameMeta {
-    /// m7_generated in frame_timing.h: made by a filter's extra or a redraw.
+    /// streaming_generated in frame_timing.h: made by a filter's extra or a redraw.
     pub fn generated(&self) -> bool {
         self.tags[..3] == [0; 3] && self.reassembled_us == 0 && self.decode_submit_us == 0
     }
@@ -100,7 +100,7 @@ impl FrameMeta {
 
 pub type Context = *mut c_void;
 
-/// M7SupportedV1 in support_provider.h.
+/// StreamingSupportedV1 in support_provider.h.
 #[repr(C)]
 struct Supported {
     size: u32,
@@ -125,7 +125,7 @@ struct RepairTable {
     base: Table,
     repair: Option<RepairFn>,
 }
-/// M7RepairOpenV1 and M7DrawOpenV1 share this layout.
+/// StreamingRepairOpenV1 and StreamingDrawOpenV1 share this layout.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct DeviceOpen {
@@ -144,7 +144,7 @@ pub struct OwnerOpen {
     pub owner: Context,
 }
 
-/// A linked application's equivalent of `m7_get_media_v1`.
+/// A linked application's equivalent of `streaming_get_media_v1`.
 pub type MediaEntry = unsafe extern "C" fn() -> *const Table;
 
 #[repr(C)]
@@ -257,6 +257,23 @@ impl Library {
     }
 
     fn symbol(&self, name: &CStr) -> Context {
+        let symbol = self.exact_symbol(name);
+        if !symbol.is_null() {
+            return symbol;
+        }
+        // Older packages export the same v1 tables under their original names.
+        let previous = match name.to_bytes() {
+            b"streaming_get_media_v1" => c"m7_get_media_v1",
+            b"streaming_get_provider_v1" => c"m7_get_provider_v1",
+            b"streaming_support_v1" => c"m7_support_v1",
+            b"streaming_get_api_v1" => c"m7_get_api_v1",
+            b"streaming_bind_apis_v1" => c"m7_bind_apis_v1",
+            _ => return symbol,
+        };
+        self.exact_symbol(previous)
+    }
+
+    fn exact_symbol(&self, name: &CStr) -> Context {
         // SAFETY: the handle is live and the name is NUL terminated.
         #[cfg(unix)]
         unsafe {
@@ -274,11 +291,11 @@ impl Library {
 
     fn load(path: &Path, slot: Slot, contract: &str) -> Result<(Self, Table, Extensions)> {
         let lib = Self::open(path)?;
-        let get = lib.symbol(c"m7_get_media_v1");
-        let by_contract = lib.symbol(c"m7_get_provider_v1");
-        let support = lib.symbol(c"m7_support_v1");
+        let get = lib.symbol(c"streaming_get_media_v1");
+        let by_contract = lib.symbol(c"streaming_get_provider_v1");
+        let support = lib.symbol(c"streaming_support_v1");
         if get.is_null() && by_contract.is_null() {
-            return Err("missing m7_get_media_v1".into());
+            return Err("missing streaming_get_media_v1".into());
         }
         // SAFETY: package code is trusted to export this C ABI and provide a
         // static header. Check size before reading any member beyond the prefix.
@@ -300,7 +317,7 @@ impl Library {
     // Called only after the selected library advertises the extra callback.
     unsafe fn feedback_entry(&self) -> Result<extra::FeedbackFn> {
         unsafe {
-            let entry = self.symbol(c"m7_poll_local_feedback_v1");
+            let entry = self.symbol(c"streaming_poll_local_feedback_v1");
             if entry.is_null() {
                 return Err("missing local feedback callback".into());
             }
@@ -404,7 +421,7 @@ impl Drop for Library {
 pub type Authorize = fn(Slot, &Provider) -> Result<Dispatch>;
 
 pub struct Dispatch {
-    pub grants: vibeshine_sdk_security::Mediator,
+    pub grants: streaming_security::Mediator,
     pub repair: Option<RepairBroker>,
     pub external: Option<ExternalBroker>,
 }
@@ -431,7 +448,7 @@ pub struct RepairBroker {
 }
 
 pub struct Module {
-    grants: Option<vibeshine_sdk_security::Mediator>,
+    grants: Option<streaming_security::Mediator>,
     repair: Option<RepairBroker>,
     external: Option<ExternalBroker>,
     pub slot: Slot,
@@ -536,7 +553,7 @@ impl Module {
     fn check_support(&self, behind: &[String]) -> Result<()> {
         if !behind.is_empty() && self.extensions.support.is_none() && self.slot != Slot::Desktop {
             return Err(format!(
-                "{} supports other plugins but does not export m7_support_v1",
+                "{} supports other plugins but does not export streaming_support_v1",
                 self.id
             )
             .into());

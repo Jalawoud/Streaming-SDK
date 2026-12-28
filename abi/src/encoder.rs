@@ -109,11 +109,11 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
                 peer.as_ref(),
                 log.is_some(),
             )?),
-            #[cfg(all(feature = "vibeshine-encode", not(feature = "host-modules")))]
+            #[cfg(all(feature = "streaming-host-encode", not(feature = "host-modules")))]
             (Some("ffmpeg"), peer, None) if peer.is_none() || log.is_some() => {
-                Some(Box::new(vibeshine_encode::FfmpegProvider::default()))
+                Some(Box::new(streaming_host_encode::FfmpegProvider::default()))
             }
-            #[cfg(not(feature = "vibeshine-encode"))]
+            #[cfg(not(feature = "streaming-host-encode"))]
             (Some("ffmpeg"), peer, None) if peer.is_none() || log.is_some() => {
                 return Err(Error::unsupported());
             }
@@ -154,8 +154,8 @@ pub(crate) trait Installed: EncoderProvider + Publish {
 }
 
 impl Installed for foreign::Provider {}
-#[cfg(all(feature = "vibeshine-encode", not(feature = "host-modules")))]
-impl Installed for vibeshine_encode::FfmpegProvider {}
+#[cfg(all(feature = "streaming-host-encode", not(feature = "host-modules")))]
+impl Installed for streaming_host_encode::FfmpegProvider {}
 
 /// Share the scoped provider with the broker, without allowing a second
 /// independent worker publication of a host-authorized provider.

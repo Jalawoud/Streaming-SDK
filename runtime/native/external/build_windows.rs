@@ -49,7 +49,7 @@ pub fn build(root: &Path) {
         .status()
         .expect("build Windows media worker");
     assert!(status.success(), "could not build Windows media worker");
-    println!("cargo:rustc-env=TSUKI_MEDIA_IMAGE={}", image.display());
+    println!("cargo:rustc-env=STREAMING_MEDIA_IMAGE={}", image.display());
 
     // Generate forwarders from the same SDK import library used for the
     // worker, without executing a tool or DLL from the plugin package.
@@ -101,7 +101,10 @@ pub fn build(root: &Path) {
         .status()
         .expect("build Windows virtual audio sink");
     assert!(status.success(), "could not build Windows SDL2 adapter");
-    println!("cargo:rustc-env=TSUKI_SDL_PROXY_IMAGE={}", proxy.display());
+    println!(
+        "cargo:rustc-env=STREAMING_SDL_PROXY_IMAGE={}",
+        proxy.display()
+    );
 }
 
 fn query(tool: &cc::Tool, arg: &str) -> String {

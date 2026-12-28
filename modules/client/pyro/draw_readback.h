@@ -4,8 +4,8 @@
 // Private presenter-to-broker handoff. The external worker only receives
 // the resulting pixels. The presenter remains the sole owner of recording,
 // queue submission, semaphore waits and command buffer reuse.
-struct M7VulkanBrokerFrame {
-  M7VulkanFrameV1 base;
+struct StreamingVulkanBrokerFrame {
+  StreamingVulkanFrameV1 base;
   void *owner;
   bool (*submit)(void *owner, VkCommandBuffer command);
 };

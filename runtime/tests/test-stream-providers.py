@@ -258,8 +258,8 @@ def cocoa_viewer(root, exe, args, env, *, embedded=False):
     stderr.touch()
     cmd = ["/usr/bin/open", "-n", "-W", app, "--stdout", stdout, "--stderr", stderr]
     for key in ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "TEST_PORT", "TEST_LOG",
-                "SDL_VIDEODRIVER", "SDL_AUDIODRIVER", "M7_TEST_AUDIO_PATH", "M7_TEST_OUTPUT",
-                "M7_CORE_SANDBOX", "M7_TEST_HELD_KEY", "M7_TEST_PRIMARY", "M7_TEST_PULSE", "M7_TEST_VIEW_PULSE"):
+                "SDL_VIDEODRIVER", "SDL_AUDIODRIVER", "STREAMING_TEST_AUDIO_PATH", "STREAMING_TEST_OUTPUT",
+                "STREAMING_CORE_SANDBOX", "STREAMING_TEST_HELD_KEY", "STREAMING_TEST_PRIMARY", "STREAMING_TEST_PULSE", "STREAMING_TEST_VIEW_PULSE"):
         if key in env:
             cmd.extend(["--env", f"{key}={env[key]}"])
     subprocess.run([*cmd, "--args", *args], check=True, timeout=30)
@@ -283,14 +283,14 @@ def test(root, peer, backend, standalone, consumer, *, wayland=False):
     shutil.copyfile(NATIVE / "tests/provider_outputs.h", root / "provider_outputs.h")
     log, pad, payload = root / "log", root / "pad", root / "payload"
     audio = root / "audio"
-    outputs = dict(TEST_LOG=log, M7_TEST_EVENTS=pad, M7_TEST_OUTPUT=payload, M7_TEST_AUDIO_PATH=audio)
-    env = dict(os.environ, HOME=str(root), M7_TEST_AUDIO_PATH=str(audio), M7_TEST_PRIMARY="1", M7_TEST_HELD_KEY="1", XDG_CONFIG_HOME=str(root / "config"),
-               XDG_DATA_HOME=str(root / "data"), TEST_LOG=str(log), M7_TEST_OUTPUT=str(payload),
+    outputs = dict(TEST_LOG=log, STREAMING_TEST_EVENTS=pad, STREAMING_TEST_OUTPUT=payload, STREAMING_TEST_AUDIO_PATH=audio)
+    env = dict(os.environ, HOME=str(root), STREAMING_TEST_AUDIO_PATH=str(audio), STREAMING_TEST_PRIMARY="1", STREAMING_TEST_HELD_KEY="1", XDG_CONFIG_HOME=str(root / "config"),
+               XDG_DATA_HOME=str(root / "data"), TEST_LOG=str(log), STREAMING_TEST_OUTPUT=str(payload),
                TEST_PORT=str(peer.server_address[1]), SDL_VIDEODRIVER="wayland" if wayland else ("cocoa" if MACOS else "x11"),
                SDL_AUDIODRIVER="dummy",
                LIBGL_ALWAYS_SOFTWARE="1")
 
-    env.pop("M7_CORE_SANDBOX", None)
+    env.pop("STREAMING_CORE_SANDBOX", None)
 
     def bind(slot, source, *extra):
         name = f"core.{slot}.test"
@@ -324,7 +324,7 @@ def test(root, peer, backend, standalone, consumer, *, wayland=False):
     assert "core.host-provider.gamestream" in stock and "core.session-provider.gamestream" in stock
     if standalone:
         assert "_nvstream._tcp.local." in run("browse")
-    env["M7_CORE_SANDBOX"] = "off"
+    env["STREAMING_CORE_SANDBOX"] = "off"
     bind("host-provider", "stream_provider.c")
     run("list-apps", ADDRESS, fail="must be selected together")
     bind("session-provider", "stream_provider.c")
@@ -378,7 +378,7 @@ def test(root, peer, backend, standalone, consumer, *, wayland=False):
             if mode == "live":
                 peer.wait_pulse = wait_pulse
                 pad.write_text("")
-                out = run(*args, M7_TEST_PULSE="1")
+                out = run(*args, STREAMING_TEST_PULSE="1")
                 peer.wait_pulse = None
             else:
                 out = run(*args, fail=failure)
@@ -473,12 +473,12 @@ def test(root, peer, backend, standalone, consumer, *, wayland=False):
         print("Independent embedded viewer paired, loaded artwork, played, resumed and quit.")
         print("Stale catalog refused for artwork, quit and resume. Only two sessions entered.")
     # Exercise the real launcher bridge too when its Unix test binary is available.
-    if bridge := os.environ.get("M7_TEST_STREAM_BRIDGE"):
+    if bridge := os.environ.get("STREAMING_TEST_STREAM_BRIDGE"):
         peer.paired = False
         peer.done.clear()
         peer.events.clear()
         run_provider([Path(bridge).resolve(), "providerPlayback"], cwd=root, outputs=outputs,
-                     env=dict(env, M7_TEST_STREAM_BACKEND=str(exe)), timeout=24, check=True)
+                     env=dict(env, STREAMING_TEST_STREAM_BACKEND=str(exe)), timeout=24, check=True)
         assert peer.done.wait(2) and "ui-pair-v1" in peer.ops
         assert any(e["kind"] == "presented" and e["count"] >= 2 for e in peer.events)
     # Observe mapper and sink pulses at the controller, without an explicit
@@ -487,13 +487,13 @@ def test(root, peer, backend, standalone, consumer, *, wayland=False):
     peer.wait_pulse = wait_pulse
     peer.mode = "feedback"
     polls = root / "polls"
-    outputs["M7_TEST_POLLS"] = polls
+    outputs["STREAMING_TEST_POLLS"] = polls
     bind("audio-output", "provider_extensions.c", f'-DRESULT="{polls}"')
-    for sink in ({}, {"M7_TEST_VIEW_PULSE": "1"}):
+    for sink in ({}, {"STREAMING_TEST_VIEW_PULSE": "1"}):
         peer.done.clear()
         pad.write_text("")
         polls.write_text("")
-        run(*args, M7_TEST_PULSE="1", **sink)
+        run(*args, STREAMING_TEST_PULSE="1", **sink)
         assert peer.done.wait(2), peer.errors
         assert polls.read_text().splitlines() == ["open", "poll", "close"]
         delivered = pad.read_text().splitlines()

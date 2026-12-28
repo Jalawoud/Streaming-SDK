@@ -1,19 +1,19 @@
 [package]
-name = "vibeshine-display-engine"
+name = "streaming-host-display-engine"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
 [features]
-capture = ["dep:vibeshine-virtual-screen"]
+capture = ["dep:streaming-host-virtual-screen"]
 test-capture = ["capture"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-vibeshine-sdk = { workspace = true, features = ["json"] }
+streaming-host-sdk = { workspace = true, features = ["json"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-vibeshine-virtual-screen = { path = "../virtual-screen", optional = true }
+streaming-host-virtual-screen = { path = "../virtual-screen", optional = true }
 rustix = { version = "1.1", features = ["fs", "net", "process"] }
 serde_json = "1"
 
@@ -26,7 +26,7 @@ windows = { version = "0.62", features = ["Win32_Devices_DeviceAndDriverInstalla
 
 [dev-dependencies]
 serde_json = "1"
-vibeshine-sdk = { workspace = true, features = ["lifecycle-tests"] }
+streaming-host-sdk = { workspace = true, features = ["lifecycle-tests"] }
 
 [build-dependencies]
 cc = { version = "1", features = ["parallel"] }

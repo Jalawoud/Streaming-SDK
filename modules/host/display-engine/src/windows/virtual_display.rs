@@ -22,7 +22,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     lifecycle::{CleanupFailure, ProviderScope, ResourceReuse},
     logging::{FailureAction, Logger, Warning},
     outcome::{Completion, Decision},

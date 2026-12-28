@@ -8,7 +8,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     encoder::{EncoderError, EncoderErrorKind, EncoderResult},
     lifecycle::{Cancellation, ProviderContext},
     logging::{FailureAction, Logger},
@@ -24,7 +24,7 @@ const VENDOR_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Clone, Copy)]
 pub(crate) enum Route {
     Native,
-    #[cfg(vibeshine_ffmpeg)]
+    #[cfg(streaming_ffmpeg)]
     Ffmpeg,
 }
 
@@ -32,7 +32,7 @@ impl Route {
     fn startup(self) -> state::Operation {
         match self {
             Self::Native => state::Operation::NativeStartup,
-            #[cfg(vibeshine_ffmpeg)]
+            #[cfg(streaming_ffmpeg)]
             Self::Ffmpeg => state::Operation::FfmpegStartup,
         }
     }
@@ -40,7 +40,7 @@ impl Route {
     fn retirement(self) -> state::Operation {
         match self {
             Self::Native => state::Operation::NativeRetirement,
-            #[cfg(vibeshine_ffmpeg)]
+            #[cfg(streaming_ffmpeg)]
             Self::Ffmpeg => state::Operation::FfmpegRetirement,
         }
     }
@@ -220,7 +220,7 @@ impl Runtime {
         );
     }
 
-    #[cfg(vibeshine_ffmpeg)]
+    #[cfg(streaming_ffmpeg)]
     pub(crate) fn warn_stall(&self, error: &EncoderError) {
         error.warn_action(
             &self.logger,

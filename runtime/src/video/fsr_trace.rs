@@ -46,7 +46,7 @@ fn enqueue(line: impl FnOnce() -> Vec<u8>) {
 // SAFETY: the native shim supplies a stack buffer valid through this call.
 // record copies the bytes before returning to the caller.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn m7_fsr_line(data: *const u8, len: usize) {
+unsafe extern "C" fn streaming_fsr_line(data: *const u8, len: usize) {
     record(unsafe { std::slice::from_raw_parts(data, len) });
 }
 
@@ -156,7 +156,8 @@ mod tests {
 
     #[test]
     fn session_exceeds_launcher_limit_and_closes_cleanly() {
-        let path = std::env::temp_dir().join(format!("m7-full-trace-{}.gz", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("streaming-full-trace-{}.gz", std::process::id()));
         let file = OpenOptions::new()
             .write(true)
             .create_new(true)

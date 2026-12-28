@@ -15,8 +15,8 @@ using namespace std::chrono_literals;
 
 // Do not let a request select an arbitrary SDL driver or file sink. Only
 // honor a supported preference from the host's own resolved settings.
-const char *driver(const M7SettingV1 *settings) {
-  const char *value = m7_setting(settings, "backend");
+const char *driver(const StreamingSettingV1 *settings) {
+  const char *value = streaming_setting(settings, "backend");
   if (!value) return nullptr;
 #ifdef _WIN32
   if (!strcmp(value, "WASAPI")) return "wasapi";
@@ -38,7 +38,7 @@ struct Sink {
   std::atomic<bool> stop{false}, failed{false}, disconnected{false}, reset{false};
   std::thread thread;
 
-  explicit Sink(const M7OpenV1 &info) : channels(info.channels), rate(info.rate) {}
+  explicit Sink(const StreamingOpenV1 &info) : channels(info.channels), rate(info.rate) {}
   ~Sink() {
     stop = true;
     if (thread.joinable()) thread.join();
@@ -46,7 +46,7 @@ struct Sink {
     if (initialized) SDL_AudioQuit();
   }
 
-  bool open(const M7SettingV1 *settings) {
+  bool open(const StreamingSettingV1 *settings) {
     const char *selected = driver(settings);
     if (SDL_AudioInit(selected) != 0 && (!selected || SDL_AudioInit(nullptr) != 0))
       return false;
@@ -129,11 +129,11 @@ int32_t submit(void *ctx, const int16_t *samples, uint32_t frames) try {
   return -1;
 }
 
-int32_t position(void *ctx, uint64_t now, M7AudioClockV1 *clock) try {
+int32_t position(void *ctx, uint64_t now, StreamingAudioClockV1 *clock) try {
   auto &sink = *static_cast<Sink *>(static_cast<Host *>(ctx)->extra);
   Bytes in, out;
   append(in, now);
-  M7AudioClockV1 value{};
+  StreamingAudioClockV1 value{};
   if (!call(ctx, audio::Clock, in, out, sizeof(value)) || out.size() != sizeof(value) ||
       !Reader(out).read(value) || value.rate != sink.rate || !value.time_us ||
       value.time_us > now) return 0;
@@ -144,13 +144,13 @@ int32_t position(void *ctx, uint64_t now, M7AudioClockV1 *clock) try {
 }
 } // namespace
 
-bool audio_table(M7AudioOutputExV2 &table, uint64_t callbacks) {
+bool audio_table(StreamingAudioOutputExV2 &table, uint64_t callbacks) {
   auto &base = table.output.base;
   if (!base.capabilities && callbacks == audio::Samples) {
-    base.size = sizeof(M7MediaV1);
-  } else if (base.capabilities == M7_ROLE_V2 &&
+    base.size = sizeof(StreamingMediaV1);
+  } else if (base.capabilities == STREAMING_ROLE_V2 &&
              callbacks == (audio::Samples | audio::Position)) {
-    base.size = sizeof(M7AudioOutputV2);
+    base.size = sizeof(StreamingAudioOutputV2);
     table.output.clock = position;
   } else {
     return false;
@@ -159,7 +159,7 @@ bool audio_table(M7AudioOutputExV2 &table, uint64_t callbacks) {
   return true;
 }
 
-bool audio_open(Host &h, const M7OpenV1 &info) {
+bool audio_open(Host &h, const StreamingOpenV1 &info) {
   if (!audio::format(info.channels, info.rate)) return false;
   auto sink = std::make_unique<Sink>(info);
   Bytes out;

@@ -1,17 +1,17 @@
 //! Vibeshine v2 remote controls. The plugin receives public catalog and mode
 //! data only. Core owns certificates, stream reservations and display leases.
 use std::collections::BTreeSet;
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     client::{Entry, Launch, Manifest, Page, Plan, Protocol, Row},
     logging::Logger,
     outcome::Decision,
 };
 
-pub const MODULE_ID: &str = "vibeshine.remote-sessions";
-use vibeshine_sdk::client::{
+pub const MODULE_ID: &str = "streaming.remote-sessions";
+use streaming_host_sdk::client::{
     SessionAction, SessionBindings, SessionButton, SessionFacts, SessionMenu,
 };
-pub use vibeshine_sdk::{
+pub use streaming_host_sdk::{
     session::screens::{MAX_SCREENS, ScreenUsage, Slot, select_slot},
     stream::BlackFrames,
 };

@@ -5,11 +5,11 @@ use libloading::Library;
 use std::ffi::{c_int, c_void};
 use std::ptr::null_mut;
 use std::time::{Duration, Instant};
-use vibeshine_encode_truehdr::linux::{GpuProcessor, OpenFailure, runtime_root};
-use vibeshine_sdk::encoder::RtxHdrSettings;
-use vibeshine_sdk::lifecycle::CleanupFailure;
-use vibeshine_sdk::logging::{FailureAction, Logger};
-use vibeshine_sdk::outcome::Decision;
+use streaming_host_encode_truehdr::linux::{GpuProcessor, OpenFailure, runtime_root};
+use streaming_host_sdk::encoder::RtxHdrSettings;
+use streaming_host_sdk::lifecycle::CleanupFailure;
+use streaming_host_sdk::logging::{FailureAction, Logger};
+use streaming_host_sdk::outcome::Decision;
 
 type CopyArray = unsafe extern "C" fn(*const Copy2d, *mut c_void) -> c_int;
 
@@ -201,18 +201,19 @@ fn symbol<T: Copy>(library: &Library, name: &[u8]) -> Result<T> {
 
 #[cfg(feature = "native-nvenc")]
 pub(crate) fn permits_neutral(
-    config: &vibeshine_sdk::encoder::EncoderConfig,
+    config: &streaming_host_sdk::encoder::EncoderConfig,
     settings: RtxHdrSettings,
 ) -> bool {
     settings.enabled
-        || config.tuning.get("rtx_hdr") == Some(&vibeshine_sdk::encoder::TuningValue::Bool(true))
+        || config.tuning.get("rtx_hdr")
+            == Some(&streaming_host_sdk::encoder::TuningValue::Bool(true))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::mpsc;
-    use vibeshine_sdk::logging::Diagnostic;
+    use streaming_host_sdk::logging::Diagnostic;
 
     #[test]
     fn neutral_outcome_keeps_failed_effect_cause_and_resets_after_recovery() {

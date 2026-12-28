@@ -1,10 +1,10 @@
 //! Deployment policy comes from the trusted host and graph, never the manifest.
 use crate::Error;
 use serde::{Deserialize, Serialize};
-use vibeshine_sdk::privileges::{
+use streaming_host_sdk::privileges::{
     FileAction, NetworkTransport, Operation, WORKER_INTERFACE, WORKER_MAJOR,
 };
-use vibeshine_sdk_security::{Combination, CombinationAction};
+use streaming_security::{Combination, CombinationAction};
 
 const BUILTINS: [&str; 4] = [
     "network-file-read",
@@ -93,7 +93,7 @@ pub(super) struct DeploymentPolicy {
 impl DeploymentPolicy {
     pub fn available(
         &self,
-        request: &vibeshine_sdk::privileges::Request,
+        request: &streaming_host_sdk::privileges::Request,
         private_defaults: bool,
     ) -> Result<Vec<Operation>, Error> {
         let mut offered = self.offered.clone();
@@ -117,7 +117,7 @@ impl DeploymentPolicy {
 /// Show the same revision and consent requirements on a read-only listing as
 /// on the next decision or registration. Do not write during a console GET.
 pub(super) fn project_legacy(review: &mut super::Review) -> Result<(), Error> {
-    use vibeshine_sdk::state::StateError;
+    use streaming_host_sdk::state::StateError;
     if !review.combinations.is_empty() {
         return Ok(());
     }
@@ -148,7 +148,7 @@ pub(super) fn upgrade(
 ) -> Result<super::Record, Error> {
     project_legacy(&mut review)?;
     if review.combinations != rules {
-        return Err(vibeshine_sdk::state::StateError::InvalidValue.into());
+        return Err(streaming_host_sdk::state::StateError::InvalidValue.into());
     }
     if review.status != super::Status::Approved {
         generation = None;

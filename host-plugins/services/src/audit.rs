@@ -6,7 +6,7 @@ use std::panic::Location;
 use std::sync::Mutex;
 use std::time::SystemTime;
 
-use vibeshine_network_reporting::{Classification, Condition};
+use streaming_host_network_reporting::{Classification, Condition};
 
 use crate::{AuditId, Decision, Evidence, Origin, TargetId};
 

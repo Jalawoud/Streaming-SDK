@@ -2,7 +2,7 @@
 //! Selection and delivery consult the trusted owner of this particular seat.
 use crate::common::*;
 use serde::Deserialize;
-use streaming_device_output as sdk;
+use streaming_host_device_output as sdk;
 
 #[cfg(any(windows, target_os = "linux"))]
 mod native;

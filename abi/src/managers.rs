@@ -7,9 +7,9 @@ mod operations;
 use administration::{Host, settings};
 #[cfg(feature = "host-managers")]
 mod update;
-#[cfg(feature = "viewer-managers")]
+#[cfg(feature = "client-managers")]
 mod viewer;
-#[cfg(feature = "viewer-managers")]
+#[cfg(feature = "client-managers")]
 use viewer::Client;
 
 use crate::common::*;
@@ -18,14 +18,14 @@ use host::settings::{Error as SettingsError, PeerEdits, Schema, Values};
 use serde::Deserialize;
 use serde_json::json;
 use std::path::PathBuf;
+#[cfg(feature = "client-managers")]
+use streaming_client_plugins::{Manager as Viewer, Paths, Problem};
 #[cfg(feature = "host-managers")]
 use streaming_host_plugins::{
     Manager,
     queue::{Action, Inventory, Mode, PackageUpdates},
     updates::Package,
 };
-#[cfg(feature = "viewer-managers")]
-use streaming_plugins::{Manager as Viewer, Paths, Problem};
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -41,7 +41,7 @@ enum Config {
         #[serde(default)]
         https: bool,
     },
-    #[cfg(feature = "viewer-managers")]
+    #[cfg(feature = "client-managers")]
     Client {
         id: Option<String>,
         version: Option<String>,
@@ -97,7 +97,7 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
                 operations: operations::Operations::new(peer),
             }))
         }
-        #[cfg(feature = "viewer-managers")]
+        #[cfg(feature = "client-managers")]
         Config::Client {
             id,
             version,
@@ -181,7 +181,7 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(feature = "viewer-managers")]
+    #[cfg(feature = "client-managers")]
     #[test]
     fn client_uses_manager_protocol() -> Result<()> {
         let dir = tempfile::tempdir()?;

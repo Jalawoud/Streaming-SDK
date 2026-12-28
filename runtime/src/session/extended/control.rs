@@ -18,7 +18,7 @@ unsafe extern "C" {
 }
 /// The host's report about the connection that carries this hosted viewer.
 pub(super) const DELIVERY: u16 = 0x5512;
-/// `M7RemoteStats` in wire order. A later host can append fields.
+/// `StreamingRemoteStats` in wire order. A later host can append fields.
 #[cfg(any(streaming_media, test))]
 fn delivery_report(body: &[u8]) -> Option<[u32; 9]> {
     let (words, _) = body.get(..36)?.as_chunks();
@@ -159,7 +159,12 @@ pub(super) fn run(
     }
     send(0x302, &[0, 0], 0, 1)?;
     send(0x307, &[0], 0, 1)?;
-    send(0x206, &stream_compat::controller::input(13, &[1, 0]), 0, 1)?;
+    send(
+        0x206,
+        &streaming_compat::controller::input(13, &[1, 0]),
+        0,
+        1,
+    )?;
     ready.send(())?;
     let mut next = 0;
     while !stopping() {
@@ -177,7 +182,7 @@ pub(super) fn run(
             }
             RTT.store(times[0], Ordering::Relaxed);
             VAR.store(times[1], Ordering::Relaxed);
-            wire::m7_rtt(times[0], times[1]);
+            wire::streaming_rtt(times[0], times[1]);
         }
         let n = unsafe { ml_net_poll(raw, buf.as_mut_ptr(), buf.len(), times.as_mut_ptr(), 1) };
         if n < 0 {

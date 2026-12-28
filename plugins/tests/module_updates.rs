@@ -7,7 +7,7 @@ mod signed_module;
 use serde_json::json;
 use signed_module::{ID, fixture};
 use std::{env, fs, path::Path, process::Command};
-use streaming_plugins::{Descriptor, Manager, Paths, Result, core, packaged};
+use streaming_client_plugins::{Descriptor, Manager, Paths, Result, core, packaged};
 use streaming_updates::TARGET;
 
 const FIXTURE: &str = "STREAMING_MODULE_TEST_ROOT";
@@ -88,21 +88,21 @@ fn exercise(root: &Path) -> Result<()> {
     };
     assert!(includes("core.video-filter.builtin"));
     for id in [
-        "client.input",
-        "client.redirection",
-        "client.input-policy",
-        "client.hud",
-        "client.launcher-input",
+        "client.input.devices",
+        "client.device.redirection",
+        "client.input.policy",
+        "client.video.hud",
+        "client.launcher.input",
     ] {
-        assert_eq!(includes(id), cfg!(feature = "player-modules"));
+        assert_eq!(includes(id), cfg!(feature = "client-modules"));
     }
-    #[cfg(feature = "player-modules")]
+    #[cfg(feature = "client-modules")]
     {
         assert_eq!(
-            with_builtin.module("launcher-path", "client.launcher-input")?,
-            json!({"id":"client.launcher-input", "path":null})
+            with_builtin.module("launcher-path", "client.launcher.input")?,
+            json!({"id":"client.launcher.input", "path":null})
         );
-        for id in ["client.hud", "client.input-policy"] {
+        for id in ["client.video.hud", "client.input.policy"] {
             assert!(with_builtin.module("launcher-path", id).is_err());
         }
     }

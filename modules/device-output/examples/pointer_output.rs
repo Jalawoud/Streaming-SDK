@@ -1,7 +1,7 @@
-//! Build with cargo build --release -p streaming-device-output --example pointer_output
+//! Build with cargo build --release -p streaming-host-device-output --example pointer_output
 #![allow(unsafe_code)]
 #[cfg(any(windows, target_os = "linux"))]
-use streaming_device_output::{
+use streaming_host_device_output::{
     Request,
     platform::{Response, convert},
 };

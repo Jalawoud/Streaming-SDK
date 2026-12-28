@@ -122,7 +122,7 @@ pub struct Presentation {
     pub pacing: bool,
 }
 
-// Values also cross the backend-private ml_dxgi_open binding (M7UllmRequest).
+// Values also cross the backend-private ml_dxgi_open binding (StreamingUllmRequest).
 #[repr(i32)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Ullm {

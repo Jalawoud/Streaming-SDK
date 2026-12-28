@@ -12,7 +12,7 @@ use std::fs::read_to_string;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::time::{Duration, Instant};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     logging::{FailureAction, Logger, Warning},
     outcome::Decision,
     stream::dmabuf::GammaLut,
@@ -479,7 +479,7 @@ fn export_error(error: io::Error) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vibeshine_sdk::logging::Diagnostic;
+    use streaming_host_sdk::logging::Diagnostic;
 
     fn frame(sequence: u64) -> VirtualFrame {
         VirtualFrame {

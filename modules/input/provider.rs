@@ -1,4 +1,4 @@
-//! Standalone reference provider for the client.input-policy release.
+//! Standalone reference provider for the client.input.policy release.
 #[path = "src/policy/abi.rs"]
 mod abi;
 #[path = "src/policy/bundled.rs"]

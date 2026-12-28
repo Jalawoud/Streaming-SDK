@@ -1,10 +1,10 @@
 fn main() {
-    println!("cargo:rustc-check-cfg=cfg(vibeshine_ffmpeg)");
-    println!("cargo:rustc-check-cfg=cfg(vibeshine_ffmpeg_cuda)");
-    println!("cargo:rustc-check-cfg=cfg(vibeshine_ffmpeg_dma)");
-    println!("cargo:rustc-check-cfg=cfg(vibeshine_ffmpeg_vaapi_rc)");
-    println!("cargo:rustc-check-cfg=cfg(vibeshine_ffmpeg_vaapi_dma)");
-    println!("cargo:rustc-check-cfg=cfg(vibeshine_ffmpeg_vulkan_dma)");
+    println!("cargo:rustc-check-cfg=cfg(streaming_ffmpeg)");
+    println!("cargo:rustc-check-cfg=cfg(streaming_ffmpeg_cuda)");
+    println!("cargo:rustc-check-cfg=cfg(streaming_ffmpeg_dma)");
+    println!("cargo:rustc-check-cfg=cfg(streaming_ffmpeg_vaapi_rc)");
+    println!("cargo:rustc-check-cfg=cfg(streaming_ffmpeg_vaapi_dma)");
+    println!("cargo:rustc-check-cfg=cfg(streaming_ffmpeg_vulkan_dma)");
     println!("cargo:rerun-if-changed=src/ffmpeg/abi.c");
     println!("cargo:rerun-if-changed=src/ffmpeg/abi.h");
     println!("cargo:rerun-if-changed=src/ffmpeg/vaapi_rc.c");
@@ -57,7 +57,7 @@ fn build_ffmpeg() {
         for library in &libraries {
             probe.includes(&library.include_paths);
         }
-        if probe.try_compile("vibeshine_amf_main10_probe").is_ok() {
+        if probe.try_compile("streaming_amf_main10_probe").is_ok() {
             bridge.file(helper).define("VIBE_FFMPEG_AMF_MAIN10", None);
         }
     }
@@ -73,7 +73,7 @@ fn build_ffmpeg() {
     if let Some(cuda) = &cuda {
         bridge.define("VIBE_FFMPEG_CUDA", None);
         bridge.includes(&cuda.include_paths);
-        println!("cargo:rustc-cfg=vibeshine_ffmpeg_cuda");
+        println!("cargo:rustc-cfg=streaming_ffmpeg_cuda");
     }
     let vaapi = matches!(target_os.as_str(), "linux" | "freebsd")
         .then(|| {
@@ -115,7 +115,7 @@ fn build_ffmpeg() {
         bridge.file("src/ffmpeg/vaapi_rc.c");
         bridge.define("VIBE_FFMPEG_VAAPI_RC", None);
         bridge.includes(&libva.include_paths);
-        println!("cargo:rustc-cfg=vibeshine_ffmpeg_vaapi_rc");
+        println!("cargo:rustc-cfg=streaming_ffmpeg_vaapi_rc");
     }
     let vaapi_dma = (linux || freebsd_dma) && vaapi.is_some();
     if vaapi_dma {
@@ -123,20 +123,20 @@ fn build_ffmpeg() {
         if let Some(drm) = &freebsd_drm {
             bridge.includes(&drm.include_paths);
         }
-        println!("cargo:rustc-cfg=vibeshine_ffmpeg_vaapi_dma");
+        println!("cargo:rustc-cfg=streaming_ffmpeg_vaapi_dma");
     }
     if let Some(vulkan) = &vulkan_dma {
         bridge.file("src/ffmpeg/dmabuf_vulkan.c");
         bridge.define("VIBE_FFMPEG_VULKAN_DMA", None);
         bridge.includes(&vulkan.include_paths);
-        println!("cargo:rustc-cfg=vibeshine_ffmpeg_vulkan_dma");
+        println!("cargo:rustc-cfg=streaming_ffmpeg_vulkan_dma");
     }
     if vaapi_dma || vulkan_dma.is_some() {
         bridge.file("src/ffmpeg/dmabuf.c");
-        println!("cargo:rustc-cfg=vibeshine_ffmpeg_dma");
+        println!("cargo:rustc-cfg=streaming_ffmpeg_dma");
     }
     // Put the shim before its dependency libraries on targets with a one-pass linker.
-    bridge.compile("vibeshine_ffmpeg");
+    bridge.compile("streaming_ffmpeg");
     for name in names {
         pkg_config::probe_library(name).expect("FFmpeg pkg-config entries checked above");
     }
@@ -149,5 +149,5 @@ fn build_ffmpeg() {
     if target_os == "macos" {
         println!("cargo:rustc-link-lib=framework=CoreVideo");
     }
-    println!("cargo:rustc-cfg=vibeshine_ffmpeg");
+    println!("cargo:rustc-cfg=streaming_ffmpeg");
 }

@@ -1,7 +1,7 @@
 //! Exercise native approval and a typed PLAY reply without opening any device.
 //! For ordinary controller preferences, use a User worker.
 use std::io;
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     interfaces::worker::layer::wrap_method,
     lifecycle::ProviderContext,
     logging::worker::logger,

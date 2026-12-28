@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::SystemTime;
 
-use vibeshine_network_reporting::Condition;
+use streaming_host_network_reporting::Condition;
 
 use super::Target;
 use super::executor::ExecutorKey;
@@ -165,7 +165,7 @@ impl DecisionAuthority {
 mod tests {
     use super::super::executor::{ExecutionError, NetworkExecutor};
     use super::*;
-    use vibeshine_network_reporting::ReasonCode;
+    use streaming_host_network_reporting::ReasonCode;
 
     #[test]
     fn executor_rejects_authorization_for_a_different_request_or_session() {

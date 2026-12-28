@@ -281,8 +281,8 @@ impl Media {
     fn dispatch(
         &self,
     ) -> Result<(
-        &streaming_plugins::native::Table,
-        streaming_plugins::native::Context,
+        &streaming_client_plugins::native::Table,
+        streaming_client_plugins::native::Context,
     )> {
         self.table(self.slot.layout().0)
     }
@@ -290,8 +290,8 @@ impl Media {
         &self,
         claim: &str,
     ) -> Result<(
-        &streaming_plugins::native::Table,
-        streaming_plugins::native::Context,
+        &streaming_client_plugins::native::Table,
+        streaming_client_plugins::native::Context,
     )> {
         let index = self
             .session

@@ -1,7 +1,7 @@
 //! Check that a test encode produced a recoverable access unit.
 
 #[cfg(any(target_os = "windows", test))]
-use vibeshine_sdk::encoder::{EncoderError, EncoderErrorKind, EncoderResult};
+use streaming_host_sdk::encoder::{EncoderError, EncoderErrorKind, EncoderResult};
 
 #[cfg(any(target_os = "windows", test))]
 pub(crate) mod av1_geometry;
@@ -41,8 +41,8 @@ pub(crate) fn verify_raw_av1_geometry(
         target_pointer_width = "64"
     )
 ))]
-pub(crate) fn key_headers(codec: vibeshine_sdk::encoder::Codec, bytes: &[u8]) -> bool {
-    use vibeshine_sdk::encoder::Codec;
+pub(crate) fn key_headers(codec: streaming_host_sdk::encoder::Codec, bytes: &[u8]) -> bool {
+    use streaming_host_sdk::encoder::Codec;
     if codec == Codec::Av1 {
         // Inspect each length-delimited OBU. Bytes in payloads cannot be
         // mistaken for a sequence header.
@@ -131,7 +131,7 @@ fn take_obu<'a>(bytes: &mut &'a [u8]) -> Option<(u8, u8, &'a [u8])> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vibeshine_sdk::encoder::Codec;
+    use streaming_host_sdk::encoder::Codec;
 
     #[test]
     fn probe_requires_codec_headers_and_a_coded_picture() {

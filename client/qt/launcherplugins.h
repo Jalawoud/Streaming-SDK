@@ -503,7 +503,9 @@ public:
     if (data.isEmpty()) return {};
     const bool portable = QFile::exists(package + "/portable.dat");
     if (!portable && !QDir().mkpath(data)) return {};
-    const auto base = portable ? package + "/data" : data + "/tsuki";
+    static const QRegularExpression validId(R"(\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z)");
+    if (storageId.endsWith('.') || !validId.match(storageId).hasMatch()) return {};
+    const auto base = portable ? package + "/data" : data + "/" + storageId;
     const auto dir = base + "/plugins/inbox";
     // A fresh profile has no plugin directories until the first install.
     for (const auto &path : {base, base + "/plugins", dir}) {
@@ -526,25 +528,28 @@ public:
     }
     return {{"path", dir}, {"names", names}, {"workers", workers}};
   }
-  explicit LauncherPlugins(QString executable, int timeoutMs = 60000)
-      : program(std::move(executable)), deadlineMs(timeoutMs) {
+  explicit LauncherPlugins(QString executable, int timeoutMs = 60000, QString appId = "streaming-client")
+      : program(std::move(executable)), deadlineMs(timeoutMs), storageId(std::move(appId)) {
     deadline.setSingleShot(true);
     connect(&deadline, &QTimer::timeout, this, [this] { stop("timeout"); });
   }
-  // For streaming-plugin-manager. Leave either directory empty to use
+  // For streaming-client-plugin-manager. Leave either directory empty to use
   // the SDK's desktop default. A full companion needs only the constructor above.
   struct Standalone {
     QString appId, appVersion;
     QString privateData = {}, bundledPlugins = {};
   };
   LauncherPlugins(QString helper, const Standalone &app, int timeoutMs = 60000)
-      : LauncherPlugins(std::move(helper), timeoutMs) {
+      : LauncherPlugins(std::move(helper), timeoutMs, app.appId) {
     helperArgs = {"--app-id", app.appId, "--app-version", app.appVersion};
     if (!app.privateData.isEmpty())
       helperArgs << "--private-data" << app.privateData;
     if (!app.bundledPlugins.isEmpty())
       helperArgs << "--bundled-plugins" << app.bundledPlugins;
   }
+private:
+  const QString storageId;
+public:
   ~LauncherPlugins() override {
     if (worker) {
       worker->disconnect(this);

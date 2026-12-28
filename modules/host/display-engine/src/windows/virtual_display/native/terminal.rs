@@ -14,7 +14,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vibeshine_sdk::logging::Logger;
+use streaming_host_sdk::logging::Logger;
 
 pub mod kmt;
 
@@ -96,7 +96,7 @@ fn activate_source(seat: u32, state: State, b: Binding, stop: &Stop) -> Result<(
     };
     let exe = std::env::current_exe()
         .map_err(|_| "Host location unknown")?
-        .with_file_name("amaterasu-remote-hdr.exe");
+        .with_file_name("streaming-host-remote-hdr.exe");
     let mut child = Command::new(exe)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

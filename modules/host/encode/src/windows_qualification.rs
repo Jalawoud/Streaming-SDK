@@ -6,7 +6,7 @@ use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     time::{Duration, Instant},
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     encoder::{
         AccessUnit, BitDepth, Chroma, Codec, ColorInfo, ColorRange, ColorSpace, DrainResult,
         EncoderConfig, EncoderFrame, EncoderProvider, EncoderSession, FrameKind, FrameRate,
@@ -40,7 +40,7 @@ use windows::{
 const SEQUENCE: u64 = 17;
 const TIMESTAMP_NS: u64 = 283_616_667;
 
-#[cfg(vibeshine_ffmpeg)]
+#[cfg(streaming_ffmpeg)]
 #[test]
 fn probe_checks_coded_pq_and_sample_luminance() {
     // libaom Main 10-bit 4:2:0, 64×64, with BT.2020 PQ and limited-range
@@ -114,14 +114,14 @@ fn native_amf_shared_texture_roundtrip() {
     qualify(&crate::amf::NativeAmf, crate::amf::ID, 0x1002);
 }
 
-#[cfg(vibeshine_ffmpeg)]
+#[cfg(streaming_ffmpeg)]
 #[test]
 #[ignore = "requires the AMD Windows runtime, linked FFmpeg, and independent FFmpeg tools"]
 fn ffmpeg_amf_shared_texture_roundtrip() {
     qualify(&crate::FfmpegProvider::default(), "amdvce_ffmpeg", 0x1002);
 }
 
-#[cfg(vibeshine_ffmpeg)]
+#[cfg(streaming_ffmpeg)]
 #[test]
 #[ignore = "requires Intel Windows graphics, linked FFmpeg with QSV, and independent FFmpeg tools"]
 fn ffmpeg_quicksync_shared_texture_roundtrip() {
@@ -129,9 +129,9 @@ fn ffmpeg_quicksync_shared_texture_roundtrip() {
 }
 
 fn qualify(provider: &dyn EncoderProvider, route: &str, vendor_id: u32) {
-    let adapter = std::env::var("VIBESHINE_TEST_WINDOWS_ENCODER_ADAPTER")
+    let adapter = std::env::var("STREAMING_TEST_WINDOWS_ENCODER_ADAPTER")
         .expect("set the exact dxgi:<high>:<low> adapter");
-    let codec = match std::env::var("VIBESHINE_TEST_WINDOWS_ENCODER_CODEC")
+    let codec = match std::env::var("STREAMING_TEST_WINDOWS_ENCODER_CODEC")
         .as_deref()
         .unwrap_or("h264")
     {
@@ -140,7 +140,7 @@ fn qualify(provider: &dyn EncoderProvider, route: &str, vendor_id: u32) {
         "av1" => Codec::Av1,
         _ => panic!("codec must be h264, hevc or av1"),
     };
-    let hdr = match std::env::var("VIBESHINE_TEST_WINDOWS_ENCODER_INPUT")
+    let hdr = match std::env::var("STREAMING_TEST_WINDOWS_ENCODER_INPUT")
         .as_deref()
         .unwrap_or("bgra8")
     {
@@ -148,7 +148,7 @@ fn qualify(provider: &dyn EncoderProvider, route: &str, vendor_id: u32) {
         "scrgb" => true,
         _ => panic!("input must be bgra8 or scrgb"),
     };
-    let depth = match std::env::var("VIBESHINE_TEST_WINDOWS_ENCODER_DEPTH")
+    let depth = match std::env::var("STREAMING_TEST_WINDOWS_ENCODER_DEPTH")
         .as_deref()
         .unwrap_or(if hdr { "10" } else { "8" })
     {
@@ -168,7 +168,7 @@ fn qualify(provider: &dyn EncoderProvider, route: &str, vendor_id: u32) {
     };
     let format = NativeFormat::D3d11Texture(pixel);
     let size =
-        std::env::var("VIBESHINE_TEST_WINDOWS_ENCODER_SIZE").unwrap_or_else(|_| "320x180".into());
+        std::env::var("STREAMING_TEST_WINDOWS_ENCODER_SIZE").unwrap_or_else(|_| "320x180".into());
     let (width, height) = size.split_once('x').expect("size must be WIDTHxHEIGHT");
     let width = width.parse().expect("parse capture width");
     let height = height.parse().expect("parse capture height");
@@ -186,7 +186,7 @@ fn qualify(provider: &dyn EncoderProvider, route: &str, vendor_id: u32) {
     );
     config.adapter = Some(adapter.clone());
     config.bit_depth = depth;
-    config.chroma = match std::env::var("VIBESHINE_TEST_WINDOWS_ENCODER_CHROMA")
+    config.chroma = match std::env::var("STREAMING_TEST_WINDOWS_ENCODER_CHROMA")
         .as_deref()
         .unwrap_or("420")
     {
@@ -198,7 +198,7 @@ fn qualify(provider: &dyn EncoderProvider, route: &str, vendor_id: u32) {
         config.color.space = ColorSpace::Bt2020Pq;
     }
     let lookahead = (vendor_id == 0x1002)
-        .then(|| std::env::var("VIBESHINE_TEST_WINDOWS_AMF_LOOKAHEAD").ok())
+        .then(|| std::env::var("STREAMING_TEST_WINDOWS_AMF_LOOKAHEAD").ok())
         .flatten()
         .map(|value| {
             value

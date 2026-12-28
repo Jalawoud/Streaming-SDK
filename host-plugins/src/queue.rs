@@ -30,7 +30,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
-use vibeshine_sdk::state::{StateError, StateStore, config::ConfigRecord};
+use streaming_host_sdk::state::{StateError, StateStore, config::ConfigRecord};
 
 fn now() -> u64 {
     SystemTime::now()

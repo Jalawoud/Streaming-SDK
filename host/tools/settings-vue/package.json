@@ -1,11 +1,11 @@
 {
-  "name": "@vibeshine/settings-vue",
+  "name": "@streaming/settings-vue",
   "version": "0.1.0",
-  "description": "Compile Vibeshine plugin settings layouts from Vue templates",
+  "description": "Compile streaming plugin settings layouts from Vue templates",
   "type": "module",
   "exports": "./index.mjs",
   "bin": {
-    "vibeshine-settings-vue": "./cli.mjs"
+    "streaming-settings-vue": "./cli.mjs"
   },
   "files": ["cli.mjs", "index.mjs"],
   "scripts": {

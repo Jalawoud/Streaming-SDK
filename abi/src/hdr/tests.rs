@@ -321,7 +321,7 @@ fn sdk_effect_callbacks_staging_and_gpu_pin_lifetimes() {
     if std::env::var_os(CHILD).is_some() {
         assert_eq!(
             std::env::var_os(CHILD),
-            std::env::var_os("VIBESHINE_TRUEHDR_RUNTIME")
+            std::env::var_os("STREAMING_TRUEHDR_RUNTIME")
         );
         assert_eq!(
             fs::read_link(runtime_root().join("nvvfx/libs/libVideoFX.so")).unwrap(),
@@ -371,7 +371,7 @@ fn sdk_effect_callbacks_staging_and_gpu_pin_lifetimes() {
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", &test, "--nocapture"])
         .env(CHILD, &root)
-        .env("VIBESHINE_TRUEHDR_RUNTIME", &root)
+        .env("STREAMING_TRUEHDR_RUNTIME", &root)
         .env("LD_LIBRARY_PATH", &root)
         .output()
         .unwrap();

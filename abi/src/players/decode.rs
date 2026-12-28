@@ -1,4 +1,4 @@
-//! Standalone client.decode (ml-ffmpeg/1), separate from video-decode/1.
+//! Standalone client.video.decoder (ffmpeg-decoder/1), separate from video-decode/1.
 use super::*;
 use std::{
     ffi::{CStr, CString, c_void},
@@ -6,7 +6,7 @@ use std::{
     sync::OnceLock,
 };
 
-type Api = streaming_decode::Api<Meta, Packet>;
+type Api = streaming_client_decode::Api<Meta, Packet>;
 type Clock = unsafe extern "C" fn() -> u64;
 
 #[cfg(feature = "client")]
@@ -22,7 +22,7 @@ pub(super) unsafe extern "C" fn ml_frame_clock() -> u64 {
     1 + START.get_or_init(Instant::now).elapsed().as_micros() as u64
 }
 
-// Exact M7FrameMeta and M7PyroPacket layouts from client/include.
+// Exact StreamingFrameMeta and StreamingPyroPacket layouts from client/include.
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 #[repr(C)]
@@ -143,7 +143,7 @@ impl Selection {
         }
         let req: Update = parse(input)?;
         self.selected = None;
-        authorize(peer, &streaming_decode::MODULE, "decoder.updated", &req)?;
+        authorize(peer, &streaming_client_decode::MODULE, "decoder.updated", &req)?;
         let pin = req
             .clock
             .as_deref()
@@ -167,7 +167,7 @@ impl Selection {
         // SAFETY: the host authorized native execution from its pinned
         // selection. Metadata and packet types match the SDK's C headers.
         let selected =
-            unsafe { streaming_decode::updated::<Meta, Packet>(clock) }.map_err(|_| {
+            unsafe { streaming_client_decode::updated::<Meta, Packet>(clock) }.map_err(|_| {
                 Error::failed(
                     "decoder verification or initialization failed, use the bundled decoder",
                 )
@@ -220,7 +220,7 @@ impl Selection {
                         CString::new(path).map_err(Error::invalid)
                     })
                     .transpose()?;
-                authorize(peer, &streaming_decode::MODULE, method, &req)?;
+                authorize(peer, &streaming_client_decode::MODULE, method, &req)?;
                 // SAFETY: the host approved this exact device and format. The
                 // module borrows the path for open and owns the returned decoder.
                 let handle = unsafe {

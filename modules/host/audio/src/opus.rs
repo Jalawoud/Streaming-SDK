@@ -190,7 +190,7 @@ mod tests {
             Arc,
             atomic::{AtomicBool, Ordering},
         };
-        use vibeshine_sdk::{logging::Logger, session::processing::AudioPlan};
+        use streaming_host_sdk::{logging::Logger, session::processing::AudioPlan};
         for samples in [240, 480] {
             let active = Arc::new(AtomicBool::new(true));
             let lease = active.clone();

@@ -1,7 +1,7 @@
 use super::*;
 use std::ffi::{CStr, CString, c_char};
-use streaming_hud::{Format, Presentation};
-use tsuki_sdk::timing_feed::{StatsLayout, StreamStats};
+use streaming_client_sdk::timing_feed::{StatsLayout, StreamStats};
+use streaming_client_hud::{Format, Presentation};
 
 pub(super) struct Hud {
     presentation: Option<Presentation>,
@@ -27,7 +27,7 @@ struct Sample {
     latency: String,
 }
 
-// Corresponds to M7HudContentV1. Every field is an inline byte array.
+// Corresponds to StreamingHudContentV1. Every field is an inline byte array.
 #[repr(C)]
 #[derive(Clone)]
 struct Content {
@@ -195,7 +195,7 @@ pub(super) fn call(
             } else if streaming_updates::sources_enabled() {
                 authorize(
                     peer,
-                    &streaming_hud::MODULE,
+                    &streaming_client_hud::MODULE,
                     method,
                     requested.renderer_bytes(),
                 )?;

@@ -10,7 +10,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-static inline int m7_map_id(const char *path, const char *text, int size) {
+static inline int streaming_map_id(const char *path, const char *text, int size) {
   int fd = open(path, O_WRONLY | O_CLOEXEC);
   if (fd < 0) return -1;
   int ok = write(fd, text, size) == size;
@@ -18,7 +18,7 @@ static inline int m7_map_id(const char *path, const char *text, int size) {
   return ok ? 0 : -1;
 }
 
-static inline int m7_guest_namespace(void) {
+static inline int streaming_guest_namespace(void) {
   if (getuid() == 0 || getuid() != geteuid() || getgid() != getegid()) return -1;
   char uid[48], gid[48];
   int u = snprintf(uid, sizeof uid, "0 %u 1\n", getuid());
@@ -37,9 +37,9 @@ static inline int m7_guest_namespace(void) {
   if (child == 0) {
     close(pair[0]);
     if (unshare(CLONE_NEWUSER) ||
-        m7_map_id("/proc/self/setgroups", "deny", 4) ||
-        m7_map_id("/proc/self/uid_map", uid, u) ||
-        m7_map_id("/proc/self/gid_map", gid, g)) _exit(1);
+        streaming_map_id("/proc/self/setgroups", "deny", 4) ||
+        streaming_map_id("/proc/self/uid_map", uid, u) ||
+        streaming_map_id("/proc/self/gid_map", gid, g)) _exit(1);
     int fd = open("/proc/self/ns/user", O_RDONLY | O_CLOEXEC);
     if (fd < 0) _exit(1);
     struct cmsghdr *h = CMSG_FIRSTHDR(&msg);

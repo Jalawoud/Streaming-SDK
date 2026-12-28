@@ -7,14 +7,14 @@ Match the host, DLL and Rust target architectures. A C or C++ plugin that export
 Use a Visual Studio x64 developer shell with CMake 3.20 or later, C11 and C++17 compilers, and a Rust toolchain with the x64 MSVC target. Run from `portable/`.
 
 ```powershell
-cmake -S . -B build/win64 -A x64 -DVIBESHINE_PORTABLE_TARGET=x86_64-pc-windows-msvc -DVIBESHINE_PORTABLE_SHARED=ON
+cmake -S . -B build/win64 -A x64 -DSTREAMING_PORTABLE_TARGET=x86_64-pc-windows-msvc -DSTREAMING_PORTABLE_SHARED=ON
 cmake --build build/win64 --config Release
 ctest --test-dir build/win64 -C Release --output-on-failure
 cmake --install build/win64 --config Release --prefix "$PWD/install/win64"
-Compress-Archive -Path install/win64/* -DestinationPath vibeshine-portable-win64.zip
+Compress-Archive -Path install/win64/* -DestinationPath streaming-portable-win64.zip
 ```
 
-The archive contains the runtime DLL, import library, headers, [CMake package](../build.md) and standalone examples. Place `vibeshine_portable.dll` beside the host executable. For an embedded runtime, set `VIBESHINE_PORTABLE_SHARED=OFF` and use a separate build and install directory.
+The archive contains the runtime DLL, import library, headers, [CMake package](../build.md) and standalone examples. Place `streaming_portable.dll` beside the host executable. For an embedded runtime, set `STREAMING_PORTABLE_SHARED=OFF` and use a separate build and install directory.
 
 Pass the plugin's trusted absolute path as UTF-8. Convert native UTF-16 paths explicitly. The loader searches beside that DLL and in System32 for dependencies. Keep private runtime dependencies beside the plugin or link them statically. Loaded modules remain resident for the life of the process. Close each instance to release its resources, then restart the host before replacing a DLL.
 
@@ -32,7 +32,7 @@ wineboot -u
 for variant in ON OFF; do
     cmake -S . -B "build/mingw-$variant" \
         -DCMAKE_TOOLCHAIN_FILE="$PWD/windows/mingw-x64.cmake" \
-        -DCMAKE_BUILD_TYPE=Release -DVIBESHINE_PORTABLE_SHARED="$variant"
+        -DCMAKE_BUILD_TYPE=Release -DSTREAMING_PORTABLE_SHARED="$variant"
     cmake --build "build/mingw-$variant"
     ctest --test-dir "build/mingw-$variant" --output-on-failure
 done
@@ -57,4 +57,4 @@ sh windows/msvc-imports.sh "$PWD/build/win64-sdk"
 
 The installed CMake package picks the appropriate import library for each compiler. Both toolchains use the same DLL. Static libraries are specific to their toolchain.
 
-For Java and Kotlin, build with `-DVIBESHINE_BUILD_JVM=ON` and follow the [JVM guide](../jvm/). Add the SDK's `bin` directory to the Java process's `PATH`. Setting only `-Djava.library.path` locates the JNI bridge but leaves its shared runtime dependency unresolved. A native host embedding a JVM also needs the JDK's `bin` and `bin/server` directories on its process path.
+For Java and Kotlin, build with `-DSTREAMING_BUILD_JVM=ON` and follow the [JVM guide](../jvm/). Add the SDK's `bin` directory to the Java process's `PATH`. Setting only `-Djava.library.path` locates the JNI bridge but leaves its shared runtime dependency unresolved. A native host embedding a JVM also needs the JDK's `bin` and `bin/server` directories on its process path.

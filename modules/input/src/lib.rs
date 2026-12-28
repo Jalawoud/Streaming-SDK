@@ -58,7 +58,7 @@ mod managed {
         Ok(map)
     }
     pub const HOST: Module = Module {
-        id: "host.input",
+        id: "host.input.devices",
         contract: "vk-hid-evdev/1",
         target: "any",
         bundled: env!("CARGO_PKG_VERSION"),
@@ -66,7 +66,7 @@ mod managed {
         validate: |b| host_map(b).map(drop),
     };
     pub const CLIENT: Module = Module {
-        id: "client.input",
+        id: "client.input.devices",
         contract: "sdl-vk/1",
         target: "any",
         bundled: env!("CARGO_PKG_VERSION"),

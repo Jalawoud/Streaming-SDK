@@ -9,7 +9,7 @@ use std::{
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     privileges::{FileAction, Operation},
     state::{MAX_VALUE_BYTES, StateError, StateResult, worker},
 };
@@ -166,7 +166,7 @@ fn open(path: &Path, mode: FileMode) -> io::Result<(File, (u64, u64))> {
 
 #[cfg(windows)]
 fn open(path: &Path, mode: FileMode) -> io::Result<(File, (u64, u64))> {
-    vibeshine_worker_windows::open_data_file(
+    streaming_worker_windows::open_data_file(
         path,
         mode.permits(FileAction::Read),
         mode.permits(FileAction::Write),
@@ -249,7 +249,7 @@ impl<A: Supervision> worker::Files for Broker<'_, A> {
 mod tests {
     use super::*;
     use crate::{Local, Resources};
-    use vibeshine_sdk::{
+    use streaming_host_sdk::{
         privileges::{EffectiveGrants, Level},
         state::worker::Files,
     };

@@ -2,7 +2,7 @@
 //! The byte appended before packaging identifies the signed role, as in
 //! host-plugins/tests/owner_interfaces.rs. No host directory is mounted.
 use std::{fs::File, os::unix::fs::FileExt};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     interfaces::{
         Method, capture_observer,
         worker::{Router, layer},
@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 assert_eq!(grants.operations(), [Operation::method(DOUBLE)]);
                 assert_eq!(DOUBLE.call(worker, &21)?, 42);
             }
-            Ok::<_, vibeshine_sdk::interfaces::InterfaceError>(decision.fulfill(()))
+            Ok::<_, streaming_host_sdk::interfaces::InterfaceError>(decision.fulfill(()))
         })?,
         b'p' => {
             assert!(grants.operations().is_empty());
@@ -52,7 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         b'o' => {
             assert_eq!(grants.operations().len(), 1);
-            assert!(grants.allows("vibeshine.worker", 1, "observe"));
+            assert!(grants.allows("streaming.worker", 1, "observe"));
             let mut before = true;
             capture_observer::publish(move |observation, decision| {
                 use capture_observer::{Event, Outcome};

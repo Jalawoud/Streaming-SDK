@@ -10,7 +10,7 @@ use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::time::{Duration, Instant};
 
 use rustix::ioctl::{self, NoArg, Setter, opcode};
-use vibeshine_sdk::stream::{
+use streaming_host_sdk::stream::{
     BatteryStatus, GamepadCapabilities, GamepadEffect, MotionSensor, TouchPhase,
 };
 
@@ -82,7 +82,7 @@ impl DualSense {
         let address = [pad, 0x54, 0x50, 0x47, 0x56, 2];
         let mut request = [0; UHID_EVENT_SIZE];
         request[..4].copy_from_slice(&UHID_CREATE2.to_ne_bytes());
-        let name = format!("Amaterasu DualSense {pad}");
+        let name = format!("Streaming DualSense {pad}");
         request[4..4 + name.len()].copy_from_slice(name.as_bytes());
         let unique = format!("02:56:47:50:54:{pad:02x}");
         request[132..132 + unique.len()].copy_from_slice(unique.as_bytes());
@@ -303,7 +303,7 @@ mod tests {
             process::{Command, Stdio},
             thread,
         };
-        use vibeshine_sdk::{
+        use streaming_host_sdk::{
             outcome::Decision,
             stream::{GamepadFamily, InputEvent, InputProvider},
         };
@@ -317,7 +317,7 @@ mod tests {
                 .collect()
         }
 
-        let logger = vibeshine_sdk::logging::Logger::stderr("dualsense kernel test");
+        let logger = streaming_host_sdk::logging::Logger::stderr("dualsense kernel test");
         let initial = hid_nodes();
         let mut input = LinuxInput::open(logger, true).unwrap();
         let mut decision = Decision::fulfilled();

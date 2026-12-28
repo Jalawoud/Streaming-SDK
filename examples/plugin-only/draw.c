@@ -2,7 +2,7 @@
 #include "plugin_draw.h"
 #include <SDL.h>
 #include <stdio.h>
-#if defined(M7_GLES)
+#if defined(STREAMING_GLES)
 #include <GLES3/gl3.h>
 #elif defined(__APPLE__)
 #define GL_SILENCE_DEPRECATION
@@ -13,11 +13,11 @@
 
 enum { INPUT_W = 1280, INPUT_H = 720, WIDTH = 160, HEIGHT = 90 };
 
-int draw(M7PluginManager *manager, const M7OpenV1 *video, void *view) {
+int draw(StreamingPluginManager *manager, const StreamingOpenV1 *video, void *view) {
     static uint8_t yuv[INPUT_W * INPUT_H * 3 / 2], rgba[WIDTH * HEIGHT * 4];
     if (video->width != INPUT_W || video->height != INPUT_H) return 1;
     if (SDL_Init(SDL_INIT_VIDEO)) { fprintf(stderr, "%s\n", SDL_GetError()); return 1; }
-#if defined(M7_GLES)
+#if defined(STREAMING_GLES)
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
@@ -30,10 +30,10 @@ int draw(M7PluginManager *manager, const M7OpenV1 *video, void *view) {
                                                         INPUT_W, INPUT_H) : NULL;
     int width = 0, height = 0, status = 1;
     uint32_t sequence = 0;
-    M7PluginDraw *stage = NULL;
+    StreamingPluginDraw *stage = NULL;
     if (!texture || SDL_GetRendererOutputSize(renderer, &width, &height) ||
         width != WIDTH || height != HEIGHT) goto done;
-    stage = m7_draw_open_for(manager, video, renderer, view);
+    stage = streaming_draw_open_for(manager, video, renderer, view);
     if (!stage) goto done;
 
     for (;;) {
@@ -46,8 +46,8 @@ int draw(M7PluginManager *manager, const M7OpenV1 *video, void *view) {
         if (SDL_UpdateYUVTexture(texture, NULL, yuv, INPUT_W, u, INPUT_W / 2, v, INPUT_W / 2) ||
             SDL_RenderClear(renderer) || SDL_RenderCopy(renderer, texture, NULL, NULL)) goto done;
 
-        M7FrameMeta meta = {.tags = {++sequence}};
-        if (m7_draw_sdl(stage, &meta, sequence, SDL_GetTicks64() * 1000, 0) < 0) goto done;
+        StreamingFrameMeta meta = {.tags = {++sequence}};
+        if (streaming_draw_sdl(stage, &meta, sequence, SDL_GetTicks64() * 1000, 0) < 0) goto done;
 
         // Readback is only for the pixel check. The app still owns every swap.
         if (SDL_RenderFlush(renderer)) goto done;
@@ -59,7 +59,7 @@ int draw(M7PluginManager *manager, const M7OpenV1 *video, void *view) {
     status = 0;
 done:
     if (status) fprintf(stderr, "SDL drawing failed at frame %u: %s\n", sequence, SDL_GetError());
-    if (stage) m7_draw_close(stage);
+    if (stage) streaming_draw_close(stage);
     if (texture) SDL_DestroyTexture(texture);
     if (renderer) SDL_DestroyRenderer(renderer);
     if (window) SDL_DestroyWindow(window);

@@ -2,7 +2,7 @@
 use super::Error;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, net::SocketAddr};
-use vibeshine_sdk::privileges::{NetworkTransport, Operation};
+use streaming_host_sdk::privileges::{NetworkTransport, Operation};
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -108,7 +108,7 @@ mod tests {
     #[test]
     fn provisioning_sees_only_the_approved_transport_and_endpoint() {
         use crate::{Local, Resources};
-        use vibeshine_sdk::privileges::{EffectiveGrants, Level};
+        use streaming_host_sdk::privileges::{EffectiveGrants, Level};
         let activation = Local::new(
             EffectiveGrants::new(
                 Level::User,

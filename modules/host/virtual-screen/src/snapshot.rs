@@ -3,12 +3,12 @@
 
 use crate::{FramePlane, VirtualFrame};
 use std::io;
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     logging::{FailureAction, Logger, Warning},
     outcome::Decision,
 };
 
-#[cfg(vibeshine_capture_snapshot)]
+#[cfg(streaming_capture_snapshot)]
 mod native;
 
 #[derive(Debug)]
@@ -61,14 +61,14 @@ fn capture_effect(warning: &Warning) -> &str {
 pub(crate) struct Snapshotter {
     logger: Logger,
     fallback: Option<(&'static str, Decision)>,
-    #[cfg(vibeshine_capture_snapshot)]
+    #[cfg(streaming_capture_snapshot)]
     native: native::Snapshotter,
 }
 
 impl Snapshotter {
     pub(crate) fn new(logger: Logger) -> Self {
         Self {
-            #[cfg(vibeshine_capture_snapshot)]
+            #[cfg(streaming_capture_snapshot)]
             native: native::Snapshotter::new(logger.clone()),
             logger,
             fallback: None,
@@ -83,13 +83,13 @@ impl Snapshotter {
     }
 
     pub(crate) fn available() -> bool {
-        cfg!(vibeshine_capture_snapshot)
+        cfg!(streaming_capture_snapshot)
     }
 
     pub(crate) fn prepare(&mut self) -> bool {
-        #[cfg(vibeshine_capture_snapshot)]
+        #[cfg(streaming_capture_snapshot)]
         return self.native.prepare();
-        #[cfg(not(vibeshine_capture_snapshot))]
+        #[cfg(not(streaming_capture_snapshot))]
         false
     }
 
@@ -98,9 +98,9 @@ impl Snapshotter {
         original: VirtualFrame,
         native: Vec<FramePlane>,
     ) -> io::Result<Option<CapturedFrame>> {
-        #[cfg(vibeshine_capture_snapshot)]
+        #[cfg(streaming_capture_snapshot)]
         let result = self.native.copy(original, native);
-        #[cfg(not(vibeshine_capture_snapshot))]
+        #[cfg(not(streaming_capture_snapshot))]
         let result = {
             drop(native);
             Ok(Some(Outcome::Fallback(
@@ -112,45 +112,45 @@ impl Snapshotter {
     }
 
     pub(crate) fn wait_for_copy(&mut self) -> io::Result<Option<CapturedFrame>> {
-        #[cfg(vibeshine_capture_snapshot)]
+        #[cfg(streaming_capture_snapshot)]
         let result = self.native.wait_for_copy();
-        #[cfg(not(vibeshine_capture_snapshot))]
+        #[cfg(not(streaming_capture_snapshot))]
         let result = Ok(None);
         self.deliver(result)
     }
 
     pub(crate) fn fenced_frame(&self) -> Option<VirtualFrame> {
-        #[cfg(vibeshine_capture_snapshot)]
+        #[cfg(streaming_capture_snapshot)]
         return self.native.fenced_frame();
-        #[cfg(not(vibeshine_capture_snapshot))]
+        #[cfg(not(streaming_capture_snapshot))]
         None
     }
 
     pub(crate) fn can_capture(&self) -> bool {
-        #[cfg(vibeshine_capture_snapshot)]
+        #[cfg(streaming_capture_snapshot)]
         {
             self.native.can_capture()
         }
-        #[cfg(not(vibeshine_capture_snapshot))]
+        #[cfg(not(streaming_capture_snapshot))]
         {
             true
         }
     }
 
     pub(crate) fn prepare_next(&mut self) {
-        #[cfg(vibeshine_capture_snapshot)]
+        #[cfg(streaming_capture_snapshot)]
         self.native.prepare_next();
     }
 
     pub(crate) fn report_pending_retirement(&mut self) {
-        #[cfg(vibeshine_capture_snapshot)]
+        #[cfg(streaming_capture_snapshot)]
         self.native.report_pending_retirement();
     }
 
     /// The connection is closed before this runs. A stalled GPU can retain its
     /// own source lease here without holding the host's request or pool lock.
     pub(crate) fn retire_after_disconnect(&mut self) {
-        #[cfg(vibeshine_capture_snapshot)]
+        #[cfg(streaming_capture_snapshot)]
         self.native.retire_after_disconnect();
     }
 
@@ -159,7 +159,7 @@ impl Snapshotter {
         outcome: io::Result<Option<Outcome>>,
     ) -> io::Result<Option<CapturedFrame>> {
         match outcome? {
-            #[cfg(vibeshine_capture_snapshot)]
+            #[cfg(streaming_capture_snapshot)]
             Some(Outcome::Copied(frame)) => {
                 self.fallback = None;
                 Ok(Some(CapturedFrame {
@@ -198,7 +198,7 @@ impl Snapshotter {
 }
 
 enum Outcome {
-    #[cfg(vibeshine_capture_snapshot)]
+    #[cfg(streaming_capture_snapshot)]
     Copied(VirtualFrame),
     Fallback(VirtualFrame, &'static str),
 }
@@ -215,7 +215,7 @@ fn packed_rgb_depth(fourcc: u32) -> Option<u8> {
 mod tests {
     use super::*;
     use std::os::fd::{AsFd, OwnedFd};
-    use vibeshine_sdk::logging::Diagnostic;
+    use streaming_host_sdk::logging::Diagnostic;
 
     #[test]
     fn guarded_snapshot_fallback_keeps_calibration_reason_and_frame() {
@@ -288,7 +288,7 @@ mod tests {
         assert_eq!(first.decision, repeated.decision);
         assert_eq!(warnings.try_iter().count(), 2);
 
-        #[cfg(vibeshine_capture_snapshot)]
+        #[cfg(streaming_capture_snapshot)]
         {
             let recovered = snapshot
                 .deliver(Ok(Some(Outcome::Copied(original()))))

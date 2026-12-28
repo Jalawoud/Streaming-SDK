@@ -6,13 +6,13 @@ use crate::{
     plugins::packaged::{EFFECT, PLACE, VIEW},
 };
 
-use streaming_plugins::native::draw::Draw;
-pub(crate) use streaming_plugins::native::draw::{EffectFn, LayerFn, SourceFn};
+use streaming_client_plugins::native::draw::Draw;
+pub(crate) use streaming_client_plugins::native::draw::{EffectFn, LayerFn, SourceFn};
 const PREVIOUS: u32 = 4096;
 #[cfg(any(streaming_media, test))]
 const IMAGES: u32 = 2048 | PREVIOUS;
 
-/// M7_DRAW_* in draw_provider.h.
+/// STREAMING_DRAW_* in draw_provider.h.
 #[cfg(any(windows, all(test, target_os = "linux")))]
 pub(crate) const D3D11: u32 = 1;
 #[cfg(target_os = "linux")]

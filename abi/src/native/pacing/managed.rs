@@ -1,5 +1,5 @@
 //! Callback adapters for applications that cannot register C function pointers.
-//! M7CaptureClockReader has no context. Policy calls are owner-thread-only and
+//! StreamingCaptureClockReader has no context. Policy calls are owner-thread-only and
 //! the SDK permits one active stack. Install the peer only for the enclosing
 //! call and suspend the route while application code executes.
 use super::*;
@@ -84,7 +84,7 @@ unsafe extern "C" fn read(host: u64, out: *mut Clock) -> i32 {
         parse::<Option<Clock>>(&peer.invoke("native.pacing.clock", &json(host)?)?)
     });
     let Some(Some(clock)) = result else { return 0 };
-    // SAFETY: the provider supplies a writable M7CaptureClock for this call.
+    // SAFETY: the provider supplies a writable StreamingCaptureClock for this call.
     unsafe { out.write(clock) };
     1
 }
@@ -140,7 +140,7 @@ pub(super) fn graph(stack: &Stack, now: u64) -> Result<Vec<u8>> {
         label,
         line,
     };
-    // SAFETY: repr(C) M7GraphCanvas is lent for one synchronous draw.
+    // SAFETY: repr(C) StreamingGraphCanvas is lent for one synchronous draw.
     let code = unsafe {
         streaming_policy_canvas(
             stack.plugin.table(),

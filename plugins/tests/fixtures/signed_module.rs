@@ -2,10 +2,10 @@
 use openssl::{pkey::PKey, sha::sha256, sign::Signer};
 use serde_json::json;
 use std::{env, fs, path::Path};
-use streaming_plugins::Result;
+use streaming_client_plugins::Result;
 use streaming_updates::TARGET;
 
-pub const ID: &str = "client.vrr";
+pub const ID: &str = "client.video.pacing";
 
 pub fn fixture(root: &Path) -> Result<()> {
     let package = root.join("package");

@@ -3,8 +3,8 @@ mod managed;
 #[cfg(all(test, target_os = "linux", target_pointer_width = "64"))]
 mod tests;
 use std::{ffi::c_void, ptr::NonNull};
-use streaming_plugins::pacing::PacingPlugin;
-use tsuki_sdk::timing_feed::GraphFrame;
+use streaming_client_plugins::pacing::PacingPlugin;
+use streaming_client_sdk::timing_feed::GraphFrame;
 unsafe extern "C" {
     fn streaming_policy_snapshot(
         table: *const c_void,
@@ -200,7 +200,7 @@ impl Stack {
                 let (ptr, len) = clock
                     .as_ref()
                     .map_or((std::ptr::null_mut(), 0), |c| (device::pointer(c), c.len()));
-                // SAFETY: the host registers aligned M7CaptureClockReader storage and
+                // SAFETY: the host registers aligned StreamingCaptureClockReader storage and
                 // keeps the function and code valid while pinned, including close.
                 if unsafe { streaming_policy_clock(self.plugin.table(), policy.as_ptr(), ptr, len) }
                     == 0
@@ -217,7 +217,7 @@ impl Stack {
                     .ok_or_else(|| Error::invalid("missing policy"))?;
                 let (name, now): (String, u64) = parse(input)?;
                 let canvas = resource(&name, "pacing.canvas")?;
-                // SAFETY: the embedding code registers a complete aligned M7GraphCanvas.
+                // SAFETY: the embedding code registers a complete aligned StreamingGraphCanvas.
                 // Capture and draw complete synchronously on the owner thread.
                 let code = unsafe {
                     streaming_policy_canvas(
@@ -242,7 +242,7 @@ impl Stack {
                     return Err(Error::invalid("invalid graph point limit"));
                 }
                 let mut points = vec![GraphFrame::default(); limit as usize];
-                // SAFETY: the SDK's repr(C) GraphFrame mirrors M7GraphFrame. The
+                // SAFETY: the SDK's repr(C) GraphFrame mirrors StreamingGraphFrame. The
                 // presenter borrows the output array only for this call.
                 let used = unsafe {
                     streaming_policy_points(

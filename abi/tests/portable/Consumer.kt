@@ -1,5 +1,5 @@
-import com.vibeshine.streaming.invoke
-import com.vibeshine.streaming.withEndpoint
+import org.streaming.sdk.invoke
+import org.streaming.sdk.withEndpoint
 import java.io.File
 import java.nio.ByteBuffer
 

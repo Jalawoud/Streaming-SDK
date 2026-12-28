@@ -1,63 +1,63 @@
-host	vibeshine_sdk::session::LaunchTarget::current	adapter	session.launch.current	The peer supplies the dynamic key. Both paths share LaunchTarget::resolve_key and SDK identifier validation.
-host	vibeshine_sdk::session::LaunchTarget::resolve_key	adapter	session.launch.current	Validate an owned key through the same unwind containment and identifier checks as the static probe.
-host	vibeshine_sdk::session::SessionHooks::cleanup	lifecycle	session.cleanup	Retire the listener once and report cleanup failures independently from the operation.
-host	vibeshine_sdk::session::SessionHooks::event	callback	session.event	Native and attached listeners receive the typed event and return a checked Decision.
-host	vibeshine_sdk::session::SessionHooks::prepare	callback	session.prepare	Native and attached listeners return a validated plan with a separate outcome.
-host	vibeshine_sdk::session::StreamHooks::application	callback	session.application	Install an application scope for a fresh launch, registering release before peer initialization.
-host	vibeshine_sdk::session::StreamHooks::audio	callback	session.stream.audio	Install AudioHooks on the prepared stream and transform Opus bytes while preserving the sequence.
-host	vibeshine_sdk::session::StreamHooks::capture	callback	session.stream.capture	Wrap platform CaptureFrame hooks and deliver the transformed frame inside a synchronous borrow.
-host	vibeshine_sdk::session::StreamHooks::encoder	callback	session.stream.encoder	Wrap the encoder input, provider and coded output with SDK hooks and reject timing changes.
-host	vibeshine_sdk::session::StreamHooks::input	callback	session.input	The same registration installs input and feedback transforms with type and slot validation.
-host	vibeshine_sdk::session::StreamPlan::merge	direct	session.merge	Apply contributions in order retaining the first valid value and indexed diagnostics.
-host	vibeshine_sdk::session::Workload::generation	callback	session.workload.generation	The trusted peer returns a nullable authorized generation for each active check.
-host	vibeshine_sdk::session::Workload::new	adapter	session.workload.owns	Construct the Workload from active generation and process membership callbacks.
-host	vibeshine_sdk::session::Workload::owns	direct	session.workload.owns	Check generation before and after querying PID and creation stamp, rejecting generation changes.
-host	vibeshine_sdk::session::color::ColorMatrix::apply_rgb	direct	session.rgb	Apply validated integer coefficients to a bounded RGB sample.
-host	vibeshine_sdk::session::color::ColorMatrix::clear_tuning	direct	session.matrix.clear	Drop the three color tuning entries while retaining unrelated settings.
-host	vibeshine_sdk::session::color::ColorMatrix::compose	direct	session.compose	Fuse the color adjustment with a finite conversion matrix.
-host	vibeshine_sdk::session::color::ColorMatrix::from_tuning	direct	session.matrix.read	Recover the typed matrix or null from an encoder tuning map.
-host	vibeshine_sdk::session::color::ColorMatrix::new	direct	session.matrix.rows	Construct a matrix only when every normalized channel sum fits.
-host	vibeshine_sdk::session::color::ColorMatrix::rows	direct	session.matrix.rows	Return the validated three rows and four coefficients per row.
-host	vibeshine_sdk::session::color::ColorMatrix::write_tuning	direct	session.matrix.write	Pack all channel coefficients into a supplied tuning map.
-host	vibeshine_sdk::session::desktop::Provider::resources	adapter	session.desktop.resources	All variants delegate to Resource::claims for the corresponding slot. The ABI selects this same calculation by name.
-host	vibeshine_sdk::session::desktop::Resource::claims	direct	session.desktop.resources	Look up all claims for a primary slot without installing providers or taking ownership.
-host	vibeshine_sdk::session::desktop::Resource::name	direct	session.desktop.managed	Return the SDK names for every managed desktop resource.
-host	vibeshine_sdk::session::processing::audio::AudioPlan::new	data	session.audio_plan	Deserialization calls AudioPlan::new for channel bounds before reporting levels.
-host	vibeshine_sdk::session::processing::audio::AudioPlan::percentages	direct	session.audio_plan	Return the validated left and right amplitudes in Opus channel order.
-host	vibeshine_sdk::session::processing::gamepad::GamepadPlan::applies_to	direct	session.gamepad.input	Test the event controller slot before applying a deadzone.
-host	vibeshine_sdk::session::processing::gamepad::GamepadPlan::haptics_percent	direct	session.gamepad.feedback	Use the plan's haptic limit to attenuate the selected slot's PCM effect.
-host	vibeshine_sdk::session::processing::gamepad::GamepadPlan::new	direct	session.gamepad.plan	Validate slot mask, deadzone and both amplitudes in one constructor.
-host	vibeshine_sdk::session::processing::gamepad::GamepadPlan::rumble_percent	direct	session.gamepad.feedback	Use the selected slot's rumble ceiling during SDK feedback attenuation.
-host	vibeshine_sdk::session::processing::gamepad::GamepadPlan::slots	direct	session.gamepad.plan	Return the validated slot bitmask alongside threshold and amplitude limits.
-host	vibeshine_sdk::session::processing::gamepad::GamepadPlan::stick_deadzone	direct	session.gamepad.input	Apply the SDK stick threshold only to matching controller events.
-host	vibeshine_sdk::session::processing::input::InputPlan::new	data	session.input_plan	Deserialization calls InputPlan::new and rejects out-of-range relative sensitivity.
-host	vibeshine_sdk::session::processing::input::InputPlan::pointer_percent	direct	session.input_plan	Return the validated relative mouse percentage.
-host	vibeshine_sdk::session::processing::launch::LaunchPlan::app_id	direct	session.launch.new	Return the selected application ID from a constructed launch plan.
-host	vibeshine_sdk::session::processing::launch::LaunchPlan::disable_renderer_vsync	direct	session.launch.new	Read the flag for disabling renderer vsync on the selected process.
-host	vibeshine_sdk::session::processing::launch::LaunchPlan::for_stream	direct	session.launch.for_stream	Refuse resumed attempts and non-game launches during plan construction.
-host	vibeshine_sdk::session::processing::launch::LaunchPlan::generation	direct	session.launch.new	Expose the validated nonzero generation through the plan accessor.
-host	vibeshine_sdk::session::processing::launch::LaunchPlan::keep_visible	direct	session.launch.new	Read the hint to keep the process visible on focus loss.
-host	vibeshine_sdk::session::processing::launch::LaunchPlan::matches	direct	session.launch_plan	Require a fresh stream with matching app and generation.
-host	vibeshine_sdk::session::processing::launch::LaunchPlan::new	direct	session.launch.new	Construct the policy from game ID, generation, visibility and vsync hints.
-host	vibeshine_sdk::session::screens::ScreenUsage::lifecycle	direct	session.screens	Report lifecycle from combined distinct screen lease usage.
-host	vibeshine_sdk::session::screens::ScreenUsage::observe	direct	session.screens	Count each merged slot once before summarizing.
-host	vibeshine_sdk::session::screens::Slot::shared	direct	session.screens	Combine multiple references to one display with the SDK's precedence.
-host	vibeshine_sdk::session::screens::select_slot	direct	session.screens	Prefer retained displays and enforce the in-transition allocation guard.
-host	vibeshine_sdk::session::worker::add_plan	callback	session.publish	Install only selected typed processing routes behind the built-in Moonlight caller check.
-host	vibeshine_sdk::session::worker::publish	callback	session.publish	Listener mode publishes v1 prepare and event handlers on the private worker stream.
-host	vibeshine_sdk::session::worker::publish_frame_plan	callback	session.publish	Frame mode publishes a typed color matrix and checks caller before requesting the peer plan.
-host/portable/session	vibeshine_portable_session::Listener::event_with	callback	session.event	A configured host service is borrowed only until event returns.
-host/portable/session	vibeshine_portable_session::Listener::host_mut	adapter	session.invoke/*	The mutable host of the live listener handles the exact granted plugin request.
-host/portable/session	vibeshine_portable_session::Listener::load_trusted	direct	session.load	Resolve a named portable.library pin and load the approved C listener with rollback disabled.
-host/portable/session	vibeshine_portable_session::Listener::load_trusted_with	direct	session.load	With rollback enabled the SDK returns a distinct rollback diagnostic on rejected registration.
-host/portable/session	vibeshine_portable_session::Listener::new	direct	session.@open	Attach the trusted peer through the portable C table and construct the supervised listener.
-host/portable/session	vibeshine_portable_session::Listener::prepare_with	callback	session.prepare	A configured host service is borrowed only until prepare returns.
-host/portable/session	vibeshine_portable_session::export::Hooks::start	lifecycle	session.@open	owner_thread starts a private supervised owner and exports the inner listener through another portable host.
-host/portable/session	vibeshine_portable_session::export::session_phase	adapter	session.event	The portable plugin reconstructs the SDK phase for session.event, including application changes.
-host/portable/session	vibeshine_portable_session::export::stream_info	adapter	session.prepare	Convert the v1 descriptor to a typed StreamInfo before handing it to the peer.
-host/portable/session	vibeshine_portable_session::media::Observers::coded_video	callback	session.stream.encoder	The video monitor installs read-only after hooks on the coded result before output transforms.
-host/portable/session	vibeshine_portable_session::media::Observers::new	lifecycle	session.prepare	Create fresh portable monitoring instances for each requested source and generation.
-host/portable/session	vibeshine_portable_session::media::Observers::opus	callback	session.stream.audio	A granted Opus monitor sees the original packet when the negotiated stream has audio.
-host/portable/session	vibeshine_portable_session::media::Observers::raw_video	callback	session.stream.encoder	The raw grant installs an encoder input observer with synchronous borrowed views.
-host/portable/session	vibeshine_portable_session::media::Observers::with_logger	adapter	session.prepare	The monitor owner uses the host-selected streaming.session.media logger.
-host/portable/session	vibeshine_portable_session::stream	adapter	session.native	Convert prepared negotiated fields for native observation including codec and generation.
+host	streaming_host_sdk::session::LaunchTarget::current	adapter	session.launch.current	The peer supplies the dynamic key. Both paths share LaunchTarget::resolve_key and SDK identifier validation.
+host	streaming_host_sdk::session::LaunchTarget::resolve_key	adapter	session.launch.current	Validate an owned key through the same unwind containment and identifier checks as the static probe.
+host	streaming_host_sdk::session::SessionHooks::cleanup	lifecycle	session.cleanup	Retire the listener once and report cleanup failures independently from the operation.
+host	streaming_host_sdk::session::SessionHooks::event	callback	session.event	Native and attached listeners receive the typed event and return a checked Decision.
+host	streaming_host_sdk::session::SessionHooks::prepare	callback	session.prepare	Native and attached listeners return a validated plan with a separate outcome.
+host	streaming_host_sdk::session::StreamHooks::application	callback	session.application	Install an application scope for a fresh launch, registering release before peer initialization.
+host	streaming_host_sdk::session::StreamHooks::audio	callback	session.stream.audio	Install AudioHooks on the prepared stream and transform Opus bytes while preserving the sequence.
+host	streaming_host_sdk::session::StreamHooks::capture	callback	session.stream.capture	Wrap platform CaptureFrame hooks and deliver the transformed frame inside a synchronous borrow.
+host	streaming_host_sdk::session::StreamHooks::encoder	callback	session.stream.encoder	Wrap the encoder input, provider and coded output with SDK hooks and reject timing changes.
+host	streaming_host_sdk::session::StreamHooks::input	callback	session.input	The same registration installs input and feedback transforms with type and slot validation.
+host	streaming_host_sdk::session::StreamPlan::merge	direct	session.merge	Apply contributions in order retaining the first valid value and indexed diagnostics.
+host	streaming_host_sdk::session::Workload::generation	callback	session.workload.generation	The trusted peer returns a nullable authorized generation for each active check.
+host	streaming_host_sdk::session::Workload::new	adapter	session.workload.owns	Construct the Workload from active generation and process membership callbacks.
+host	streaming_host_sdk::session::Workload::owns	direct	session.workload.owns	Check generation before and after querying PID and creation stamp, rejecting generation changes.
+host	streaming_host_sdk::session::color::ColorMatrix::apply_rgb	direct	session.rgb	Apply validated integer coefficients to a bounded RGB sample.
+host	streaming_host_sdk::session::color::ColorMatrix::clear_tuning	direct	session.matrix.clear	Drop the three color tuning entries while retaining unrelated settings.
+host	streaming_host_sdk::session::color::ColorMatrix::compose	direct	session.compose	Fuse the color adjustment with a finite conversion matrix.
+host	streaming_host_sdk::session::color::ColorMatrix::from_tuning	direct	session.matrix.read	Recover the typed matrix or null from an encoder tuning map.
+host	streaming_host_sdk::session::color::ColorMatrix::new	direct	session.matrix.rows	Construct a matrix only when every normalized channel sum fits.
+host	streaming_host_sdk::session::color::ColorMatrix::rows	direct	session.matrix.rows	Return the validated three rows and four coefficients per row.
+host	streaming_host_sdk::session::color::ColorMatrix::write_tuning	direct	session.matrix.write	Pack all channel coefficients into a supplied tuning map.
+host	streaming_host_sdk::session::desktop::Provider::resources	adapter	session.desktop.resources	All variants delegate to Resource::claims for the corresponding slot. The ABI selects this same calculation by name.
+host	streaming_host_sdk::session::desktop::Resource::claims	direct	session.desktop.resources	Look up all claims for a primary slot without installing providers or taking ownership.
+host	streaming_host_sdk::session::desktop::Resource::name	direct	session.desktop.managed	Return the SDK names for every managed desktop resource.
+host	streaming_host_sdk::session::processing::audio::AudioPlan::new	data	session.audio_plan	Deserialization calls AudioPlan::new for channel bounds before reporting levels.
+host	streaming_host_sdk::session::processing::audio::AudioPlan::percentages	direct	session.audio_plan	Return the validated left and right amplitudes in Opus channel order.
+host	streaming_host_sdk::session::processing::gamepad::GamepadPlan::applies_to	direct	session.gamepad.input	Test the event controller slot before applying a deadzone.
+host	streaming_host_sdk::session::processing::gamepad::GamepadPlan::haptics_percent	direct	session.gamepad.feedback	Use the plan's haptic limit to attenuate the selected slot's PCM effect.
+host	streaming_host_sdk::session::processing::gamepad::GamepadPlan::new	direct	session.gamepad.plan	Validate slot mask, deadzone and both amplitudes in one constructor.
+host	streaming_host_sdk::session::processing::gamepad::GamepadPlan::rumble_percent	direct	session.gamepad.feedback	Use the selected slot's rumble ceiling during SDK feedback attenuation.
+host	streaming_host_sdk::session::processing::gamepad::GamepadPlan::slots	direct	session.gamepad.plan	Return the validated slot bitmask alongside threshold and amplitude limits.
+host	streaming_host_sdk::session::processing::gamepad::GamepadPlan::stick_deadzone	direct	session.gamepad.input	Apply the SDK stick threshold only to matching controller events.
+host	streaming_host_sdk::session::processing::input::InputPlan::new	data	session.input_plan	Deserialization calls InputPlan::new and rejects out-of-range relative sensitivity.
+host	streaming_host_sdk::session::processing::input::InputPlan::pointer_percent	direct	session.input_plan	Return the validated relative mouse percentage.
+host	streaming_host_sdk::session::processing::launch::LaunchPlan::app_id	direct	session.launch.new	Return the selected application ID from a constructed launch plan.
+host	streaming_host_sdk::session::processing::launch::LaunchPlan::disable_renderer_vsync	direct	session.launch.new	Read the flag for disabling renderer vsync on the selected process.
+host	streaming_host_sdk::session::processing::launch::LaunchPlan::for_stream	direct	session.launch.for_stream	Refuse resumed attempts and non-game launches during plan construction.
+host	streaming_host_sdk::session::processing::launch::LaunchPlan::generation	direct	session.launch.new	Expose the validated nonzero generation through the plan accessor.
+host	streaming_host_sdk::session::processing::launch::LaunchPlan::keep_visible	direct	session.launch.new	Read the hint to keep the process visible on focus loss.
+host	streaming_host_sdk::session::processing::launch::LaunchPlan::matches	direct	session.launch_plan	Require a fresh stream with matching app and generation.
+host	streaming_host_sdk::session::processing::launch::LaunchPlan::new	direct	session.launch.new	Construct the policy from game ID, generation, visibility and vsync hints.
+host	streaming_host_sdk::session::screens::ScreenUsage::lifecycle	direct	session.screens	Report lifecycle from combined distinct screen lease usage.
+host	streaming_host_sdk::session::screens::ScreenUsage::observe	direct	session.screens	Count each merged slot once before summarizing.
+host	streaming_host_sdk::session::screens::Slot::shared	direct	session.screens	Combine multiple references to one display with the SDK's precedence.
+host	streaming_host_sdk::session::screens::select_slot	direct	session.screens	Prefer retained displays and enforce the in-transition allocation guard.
+host	streaming_host_sdk::session::worker::add_plan	callback	session.publish	Install only selected typed processing routes behind the built-in Moonlight caller check.
+host	streaming_host_sdk::session::worker::publish	callback	session.publish	Listener mode publishes v1 prepare and event handlers on the private worker stream.
+host	streaming_host_sdk::session::worker::publish_frame_plan	callback	session.publish	Frame mode publishes a typed color matrix and checks caller before requesting the peer plan.
+host/portable/session	streaming_portable_session::Listener::event_with	callback	session.event	A configured host service is borrowed only until event returns.
+host/portable/session	streaming_portable_session::Listener::host_mut	adapter	session.invoke/*	The mutable host of the live listener handles the exact granted plugin request.
+host/portable/session	streaming_portable_session::Listener::load_trusted	direct	session.load	Resolve a named portable.library pin and load the approved C listener with rollback disabled.
+host/portable/session	streaming_portable_session::Listener::load_trusted_with	direct	session.load	With rollback enabled the SDK returns a distinct rollback diagnostic on rejected registration.
+host/portable/session	streaming_portable_session::Listener::new	direct	session.@open	Attach the trusted peer through the portable C table and construct the supervised listener.
+host/portable/session	streaming_portable_session::Listener::prepare_with	callback	session.prepare	A configured host service is borrowed only until prepare returns.
+host/portable/session	streaming_portable_session::export::Hooks::start	lifecycle	session.@open	owner_thread starts a private supervised owner and exports the inner listener through another portable host.
+host/portable/session	streaming_portable_session::export::session_phase	adapter	session.event	The portable plugin reconstructs the SDK phase for session.event, including application changes.
+host/portable/session	streaming_portable_session::export::stream_info	adapter	session.prepare	Convert the v1 descriptor to a typed StreamInfo before handing it to the peer.
+host/portable/session	streaming_portable_session::media::Observers::coded_video	callback	session.stream.encoder	The video monitor installs read-only after hooks on the coded result before output transforms.
+host/portable/session	streaming_portable_session::media::Observers::new	lifecycle	session.prepare	Create fresh portable monitoring instances for each requested source and generation.
+host/portable/session	streaming_portable_session::media::Observers::opus	callback	session.stream.audio	A granted Opus monitor sees the original packet when the negotiated stream has audio.
+host/portable/session	streaming_portable_session::media::Observers::raw_video	callback	session.stream.encoder	The raw grant installs an encoder input observer with synchronous borrowed views.
+host/portable/session	streaming_portable_session::media::Observers::with_logger	adapter	session.prepare	The monitor owner uses the host-selected streaming.session.media logger.
+host/portable/session	streaming_portable_session::stream	adapter	session.native	Convert prepared negotiated fields for native observation including codec and generation.

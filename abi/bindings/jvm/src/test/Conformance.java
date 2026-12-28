@@ -1,5 +1,5 @@
-import com.vibeshine.streaming.Endpoint;
-import com.vibeshine.streaming.StreamingCatalog;
+import org.streaming.sdk.Endpoint;
+import org.streaming.sdk.StreamingCatalog;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Paths;

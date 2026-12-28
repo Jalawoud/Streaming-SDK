@@ -1,6 +1,6 @@
 # Desktop input on macOS
 
-`vibeshine-input-devices` supplies a keyboard and mouse provider for an
+`streaming-host-input-devices` supplies a keyboard and mouse provider for an
 interactive macOS login session. It uses Core Graphics on macOS 10.15 and
 later. The app retains ownership of pairing, stream lifetime and grants.
 

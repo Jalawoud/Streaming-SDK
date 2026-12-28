@@ -1,9 +1,9 @@
-# Tsuki playback input policy
+# Client playback input policy
 
-The signed native module `client.input-policy` uses `client-input-policy/1`.
+The signed native module `client.input.policy` uses `client-input-policy/1`.
 It controls per-device disconnect detection, stats chords, controller mouse
 emulation, desktop shortcuts, button and wheel mapping, rumble, trigger motors
-and local pulse and waveform shaping. The separate `client.input` release still supplies
+and local pulse and waveform shaping. The separate `client.input.devices` release still supplies
 keyboard data and the desktop and controller device providers. Existing map
 signers cannot select playback code.
 
@@ -11,15 +11,15 @@ To build the bundled policy as a standalone library on Linux, run from
 `sdk/modules` with the target's Rust toolchain.
 
 ```sh
-rustc --edition=2024 --crate-type=cdylib -O input/provider.rs -o client.input-policy.so
-python3 publish.py out/feed/client.input-policy /private/policy.pem client.input-policy.so client.input-policy client-input-policy/1 x86_64-unknown-linux-gnu 0.1.1
+rustc --edition=2024 --crate-type=cdylib -O input/provider.rs -o client.input.policy.so
+python3 publish.py out/feed/client.input.policy /private/policy.pem client.input.policy.so client.input.policy client-input-policy/1 x86_64-unknown-linux-gnu 0.1.1
 ```
 
 Use the exact target and bundled version shown by `tsuki modules list`.
 Configure the new ID with a dedicated native publisher pin in the existing
 [SDK module configuration](../README.md#install-a-single-update). Use
-`tsuki modules update client.input-policy` and start a new player
-process. Use `tsuki modules rollback client.input-policy` to revert.
+`tsuki modules update client.input.policy` and start a new player
+process. Use `tsuki modules rollback client.input.policy` to revert.
 On Linux and Windows the isolated player keeps the bundled policy and
 uses worker-provided gamepad mappings. Signed keyboard map data remains
 available. Executable updates require an explicit opt-out of core plugin

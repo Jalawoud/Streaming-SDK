@@ -5,9 +5,9 @@ use super::*;
 mod isolated;
 
 unsafe extern "C" {
-    fn m7_gl_open(renderer: *mut sdl2::sys::SDL_Renderer) -> *mut c_void;
-    fn m7_gl_device(stage: *mut c_void) -> *mut c_void;
-    fn m7_gl_draw(
+    fn streaming_gl_open(renderer: *mut sdl2::sys::SDL_Renderer) -> *mut c_void;
+    fn streaming_gl_device(stage: *mut c_void) -> *mut c_void;
+    fn streaming_gl_draw(
         stage: *mut c_void,
         inputs: *mut DrawInputs,
         frame: *const FrameMeta,
@@ -15,8 +15,8 @@ unsafe extern "C" {
         now_us: u64,
         target_us: u64,
     ) -> i32;
-    fn m7_gl_reset(stage: *mut c_void);
-    fn m7_gl_close(stage: *mut c_void);
+    fn streaming_gl_reset(stage: *mut c_void);
+    fn streaming_gl_close(stage: *mut c_void);
 }
 
 struct Stage(NonNull<c_void>);
@@ -24,7 +24,7 @@ struct Stage(NonNull<c_void>);
 impl Drop for Stage {
     fn drop(&mut self) {
         // SAFETY: the plugins have closed, the SDL context is still current.
-        unsafe { m7_gl_close(self.0.as_ptr()) };
+        unsafe { streaming_gl_close(self.0.as_ptr()) };
     }
 }
 
@@ -54,10 +54,10 @@ impl GlDrawing {
         // SAFETY: called on the SDL thread after the first swap. Output
         // releases this stage on the same thread before dropping the canvas.
         let stage = Stage(
-            NonNull::new(unsafe { m7_gl_open(canvas.raw()) })
+            NonNull::new(unsafe { streaming_gl_open(canvas.raw()) })
                 .ok_or("Unable to initialize the OpenGL drawing stage")?,
         );
-        let device = NonNull::new(unsafe { m7_gl_device(stage.0.as_ptr()) })
+        let device = NonNull::new(unsafe { streaming_gl_device(stage.0.as_ptr()) })
             .ok_or("No current OpenGL context")?;
         let plugins = Drawing::open_backend(draws, sources, mode, profile, device, backend)?;
         if plugins.is_empty() {
@@ -68,13 +68,13 @@ impl GlDrawing {
 
     pub fn reset(&mut self) {
         self.plugins.reset();
-        unsafe { m7_gl_reset(self.stage.0.as_ptr()) };
+        unsafe { streaming_gl_reset(self.stage.0.as_ptr()) };
     }
 
     pub fn draw(&mut self, frame: &FrameMeta, id: u64, target: u64) -> bool {
         // SAFETY: the stage borrows metadata, arrays and callbacks for this call only.
         self.plugins.around(|inputs| unsafe {
-            m7_gl_draw(
+            streaming_gl_draw(
                 self.stage.0.as_ptr(),
                 inputs,
                 frame,

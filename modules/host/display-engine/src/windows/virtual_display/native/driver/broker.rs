@@ -35,6 +35,8 @@ use windows_sys::{
     core::w,
 };
 
+// The installed Windows service and its v1 pipes have stable OS identities.
+// The SDK executable's filename can change independently of this protocol.
 const NAME: *const u16 = w!("AmaterasuDisplay");
 const PIPE: &str = r"\\.\pipe\AmaterasuDisplay.v1";
 // Only a local Remote Interactive Logon token can request changes to
@@ -209,7 +211,7 @@ impl Connection {
 use super::super::super::remote::{Settings, Transaction};
 use super::{Control, SET_HDR, SET_MODE};
 use std::{collections::BTreeSet, sync::Mutex};
-use vibeshine_sdk::logging::Logger;
+use streaming_host_sdk::logging::Logger;
 
 // Private service operations outside the driver IOCTL namespace.
 pub(super) const REMOTE_VERSION: u32 = 0x52534401;
@@ -241,7 +243,7 @@ impl Reservation<'_> {
 impl Drop for Reservation<'_> {
     fn drop(&mut self) {
         if self.key.is_some() && self.finish().is_err() {
-            let _=Logger::stderr("amaterasu-display").log_warning(
+            let _=Logger::stderr("streaming-host-display").log_warning(
                 "Remote display restoration was not confirmed",
                 "The connection ended and the original monitor or settings could not be verified",
                 "The service leaves this device reserved until service restart and other sessions remain available");

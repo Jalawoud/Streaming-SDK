@@ -7,7 +7,7 @@ fn embedded_artifact(sha256: &str) -> Option<(&'static [u8], &'static [u8])> {
         ($($sha:literal),+ $(,)?) => {
             match sha256 {
                 $($sha => Some((
-                    include_bytes!(concat!("artifacts/", $sha, ".m7")),
+                    include_bytes!(concat!("artifacts/", $sha, ".stream")),
                     include_bytes!(concat!("artifacts/", $sha, ".sig")),
                 )),)+
                 _ => None,

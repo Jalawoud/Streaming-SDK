@@ -3,7 +3,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use streaming_client::{Application, ApplicationPaths, Discovery, Result};
+use streaming_client_runtime::{Application, ApplicationPaths, Discovery, Result};
 
 fn create_directory(path: impl AsRef<Path>) -> std::io::Result<()> {
     #[cfg(unix)]

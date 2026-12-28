@@ -1,7 +1,7 @@
 //! Trusted launch modules selected by the distributor.
-pub(super) const LAUNCH_PROVIDERS: &[moonlight_launch_sdk::Module] = &[
+pub(super) const LAUNCH_PROVIDERS: &[streaming_client_launch_sdk::Module] = &[
     #[cfg(feature = "multiseat")]
-    moonlight_multiseat::MODULE,
+    streaming_client_multiseat::MODULE,
 ];
 
 #[cfg(all(test, feature = "multiseat"))]
@@ -16,12 +16,12 @@ fn linked_provider_accepts_only_unambiguous_metadata() {
     };
 
     assert!(super::launch::Request::parse("--seat=console").is_some());
-    let provider = &moonlight_multiseat::MODULE;
+    let provider = &streaming_client_multiseat::MODULE;
     let storage = tempfile::tempdir().unwrap();
-    let manager = streaming_plugins::Manager::new(
+    let manager = streaming_client_plugins::Manager::new(
         "test",
         "1.0.0",
-        streaming_plugins::Paths {
+        streaming_client_plugins::Paths {
             private_data: Some(storage.path().to_owned()),
             ..Default::default()
         },

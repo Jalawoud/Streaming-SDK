@@ -348,7 +348,7 @@ pub fn ensure_plugin_root(paths: &Paths, id: &str) -> Result<PathBuf> {
 mod tests {
     use super::*;
 
-    const APP_ID: &str = "tsuki";
+    const APP_ID: &str = "example-client";
 
     fn package(dir: &Path) -> PathBuf {
         let exe = dir.join("backend");
@@ -544,7 +544,7 @@ mod tests {
             assert!(resolve(APP_ID, &exe, os, &get, false).unwrap().is_none());
             assert!(!base.exists());
             let created = resolve(APP_ID, &exe, os, &get, true).unwrap().unwrap();
-            assert_eq!(created, base.join("tsuki/plugins"));
+            assert_eq!(created, base.join("example-client/plugins"));
             assert_eq!(
                 Some(created),
                 resolve(APP_ID, &exe, os, &get, false).unwrap()
@@ -569,17 +569,17 @@ mod tests {
         let get = |key: &str| Some(root.join(key));
         assert_eq!(
             profile_dir(APP_ID, Platform::Windows, &get).unwrap(),
-            root.join("LOCALAPPDATA/tsuki")
+            root.join("LOCALAPPDATA/example-client")
         );
         for os in [Platform::Xdg, Platform::Mac] {
             assert_eq!(
                 profile_dir(APP_ID, os, &get).unwrap(),
-                root.join("XDG_CONFIG_HOME/tsuki")
+                root.join("XDG_CONFIG_HOME/example-client")
             );
             let home_only = |key: &str| (key == "HOME").then(|| root.join("HOME"));
             assert_eq!(
                 profile_dir(APP_ID, os, &home_only).unwrap(),
-                root.join("HOME/.config/tsuki")
+                root.join("HOME/.config/example-client")
             );
         }
     }
@@ -592,7 +592,7 @@ mod tests {
         let personal = tmp.path().join("per-user");
         let get = |_: &str| Some(personal.clone());
         // The existing pairing root is preserved rather than migrated, on every platform.
-        let profile = personal.join("tsuki");
+        let profile = personal.join("example-client");
         create_directory(&profile, true).unwrap();
         for os in [Platform::Xdg, Platform::Windows, Platform::Mac] {
             assert_eq!(profile_dir(APP_ID, os, &get).unwrap(), profile);
@@ -652,11 +652,11 @@ mod tests {
         fs::create_dir(&base).unwrap();
         let get = |_: &str| Some(base.clone());
         let marker = pkg.join("portable.dat");
-        symlink(&outside, base.join("tsuki")).unwrap();
+        symlink(&outside, base.join("example-client")).unwrap();
         for create in [true, false] {
             assert!(resolve(APP_ID, &exe, Platform::Xdg, &get, create).is_err());
         }
-        fs::remove_file(base.join("tsuki")).unwrap();
+        fs::remove_file(base.join("example-client")).unwrap();
         symlink(&outside, &marker).unwrap();
         assert!(resolve(APP_ID, &exe, Platform::Xdg, &get, true).is_err());
         fs::remove_file(&marker).unwrap();
@@ -688,8 +688,8 @@ mod tests {
                 .is_none()
         );
         assert!(resolve(APP_ID, &exe, Platform::Xdg, &get, true).is_err());
-        assert!(!base.join("tsuki").exists());
-        create_directory(&base.join("tsuki/plugins"), true).unwrap();
+        assert!(!base.join("example-client").exists());
+        create_directory(&base.join("example-client/plugins"), true).unwrap();
         assert!(resolve(APP_ID, &exe, Platform::Xdg, &get, false).is_err());
     }
 

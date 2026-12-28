@@ -7,7 +7,7 @@ use crate::VirtualFrame;
 use rustix::io::Errno;
 use rustix::ioctl::{Updater, ioctl, opcode};
 use std::{io, os::fd::OwnedFd};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     logging::{FailureAction, Logger, Warning},
     outcome::Decision,
     stream::dmabuf::{GammaLut, GammaLutSource, MAX_GAMMA_LUT_ENTRIES},
@@ -274,7 +274,7 @@ mod tests {
     fn missing_calibration_remains_with_each_frame_until_a_verified_lut_recovers() {
         let (send, warnings) = std::sync::mpsc::channel();
         let logger = Logger::with_diagnostics(move |event| {
-            if let vibeshine_sdk::logging::Diagnostic::Warning(warning) = event {
+            if let streaming_host_sdk::logging::Diagnostic::Warning(warning) = event {
                 send.send(warning.clone()).unwrap();
             }
             Err(io::ErrorKind::BrokenPipe.into())

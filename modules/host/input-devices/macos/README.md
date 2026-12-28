@@ -112,6 +112,6 @@ read. Run both on an idle Mac with no other controllers connected.
 ```sh
 export SDK_TEST_MACUSBIP="$app/Contents/Helpers/USBIP Client.app"
 bash test-profiles.sh --sdl-hotplug "$SDK_TEST_MACUSBIP"
-cargo test --locked --manifest-path ../../../Cargo.toml -p vibeshine-input-devices \
+cargo test --locked --manifest-path ../../../Cargo.toml -p streaming-host-input-devices \
     --test usbip cancel_mac_gamepads_while_enumerating -- --ignored --exact
 ```

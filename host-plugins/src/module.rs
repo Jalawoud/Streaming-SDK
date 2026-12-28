@@ -5,9 +5,9 @@ use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
-use vibeshine_sdk::drivers::DriverDependency;
+use streaming_host_sdk::drivers::DriverDependency;
 #[cfg(any(target_os = "linux", windows))]
-use vibeshine_sdk::logging::{Logger, Warning};
+use streaming_host_sdk::logging::{Logger, Warning};
 
 mod manifest;
 pub use manifest::{MAX_MANIFEST_BYTES, package_worker};
@@ -211,10 +211,10 @@ pub(crate) enum UpdateMode {
 /// current permission decision before issuing any worker capabilities.
 pub struct VerifiedModule {
     #[cfg(any(target_os = "linux", windows, test))]
-    pub(crate) plugin: Option<vibeshine_sdk::plugins::Plugin>,
+    pub(crate) plugin: Option<streaming_host_sdk::plugins::Plugin>,
     digest: String,
     pub(crate) private_defaults: bool,
-    request: Option<vibeshine_sdk::privileges::Request>,
+    request: Option<streaming_host_sdk::privileges::Request>,
     #[cfg(any(target_os = "linux", windows))]
     pub(crate) updates: UpdateMode,
     #[cfg(any(target_os = "linux", windows))]
@@ -222,13 +222,13 @@ pub struct VerifiedModule {
     #[cfg(any(target_os = "linux", windows))]
     pub(crate) session_scope: Option<crate::interfaces::SessionScope>,
     #[cfg(any(target_os = "linux", windows))]
-    pub(crate) files: vibeshine_sdk_sandbox::files::FileSet,
+    pub(crate) files: streaming_sandbox::files::FileSet,
     #[cfg(any(target_os = "linux", windows))]
     pub(crate) native_trust: Option<crate::permissions::RootTrust>,
     #[cfg(any(target_os = "linux", windows))]
-    pub(crate) admin_operations: Vec<vibeshine_sdk::privileges::Operation>,
+    pub(crate) admin_operations: Vec<streaming_host_sdk::privileges::Operation>,
     #[cfg(any(target_os = "linux", windows))]
-    pub(crate) combinations: Vec<vibeshine_sdk_security::Combination>,
+    pub(crate) combinations: Vec<streaming_security::Combination>,
     owner: String,
     artifact: Vec<u8>,
     drivers: Vec<DriverDependency>,
@@ -295,7 +295,7 @@ impl VerifiedModule {
     pub fn artifact_digest(&self) -> &str {
         &self.digest
     }
-    pub fn privilege_request(&self) -> Option<&vibeshine_sdk::privileges::Request> {
+    pub fn privilege_request(&self) -> Option<&streaming_host_sdk::privileges::Request> {
         self.request.as_ref()
     }
 
@@ -306,10 +306,10 @@ impl VerifiedModule {
     #[cfg(any(target_os = "linux", windows))]
     pub fn approved_native_image(
         &self,
-        request: &vibeshine_sdk::privileges::Request,
-        approval: &vibeshine_sdk::privileges::NativeApproval,
-    ) -> Result<(&[u8], vibeshine_sdk::lifecycle::ResourceReuse), Error> {
-        if request.level != vibeshine_sdk::privileges::Level::Root
+        request: &streaming_host_sdk::privileges::Request,
+        approval: &streaming_host_sdk::privileges::NativeApproval,
+    ) -> Result<(&[u8], streaming_host_sdk::lifecycle::ResourceReuse), Error> {
+        if request.level != streaming_host_sdk::privileges::Level::Root
             || self.privilege_request() != Some(request)
             || self.owner() != approval.owner()
             || self.artifact_digest() != approval.artifact()
@@ -328,8 +328,8 @@ impl VerifiedModule {
     }
 
     #[cfg(any(target_os = "linux", windows))]
-    fn worker_reuse(&self) -> vibeshine_sdk::lifecycle::ResourceReuse {
-        use vibeshine_sdk::lifecycle::ResourceReuse;
+    fn worker_reuse(&self) -> streaming_host_sdk::lifecycle::ResourceReuse {
+        use streaming_host_sdk::lifecycle::ResourceReuse;
         let key = format!("worker:{}", self.owner());
         match self.reuse {
             manifest::WorkerReuse::Independent => ResourceReuse::Shared(key),
@@ -370,13 +370,12 @@ impl VerifiedModule {
             self.record_drivers(db, logger)?;
         }
         Ok(
-            vibeshine::drivers::dependencies_available(&self.drivers, logger).then_some(
-                WorkerLaunch {
+            streaming_host_services::drivers::dependencies_available(&self.drivers, logger)
+                .then_some(WorkerLaunch {
                     module: self,
                     checked: true,
                     recorded_in: db.cloned(),
-                },
-            ),
+                }),
         )
     }
 
@@ -412,7 +411,7 @@ impl VerifiedModule {
     }
 
     /// Launch with an additional operator-provisioned protected-state grant.
-    #[cfg(all(feature = "amaterasu-protected-state", target_os = "linux"))]
+    #[cfg(all(feature = "protected-state", target_os = "linux"))]
     pub fn run_with_protected_state(&self, db: &Database) -> Result<(), Error> {
         WorkerLaunch::from(self).resolve(Some(db))?;
         let account = crate::interfaces::WorkerAccount::select(None)?;
@@ -532,7 +531,7 @@ mod tests {
         let metadata = module.plugin.unwrap();
         assert_eq!(
             metadata.claims["display.destroy"],
-            vibeshine_sdk::plugins::Mode::Exclusive
+            streaming_host_sdk::plugins::Mode::Exclusive
         );
         let mut changed = declaration;
         changed["plugin"]["claims"]["display.destroy"] = "stackable".into();
@@ -543,12 +542,12 @@ mod tests {
 
     use super::*;
     use ed25519_dalek::{Signer, SigningKey, pkcs8::EncodePublicKey};
-    use vibeshine_sdk::drivers::Requirement;
+    use streaming_host_sdk::drivers::Requirement;
 
     #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn native_image_checks_signed_request_owner_digest_and_operations() -> Result<(), Error> {
-        use vibeshine_sdk::privileges::{NativeApproval, Operation};
+        use streaming_host_sdk::privileges::{NativeApproval, Operation};
         let key = SigningKey::from_bytes(&[17; 32]);
         let pem = key.verifying_key().to_public_key_pem(Default::default())?;
         let manifest = br#"{"version":2,"drivers":[],"reuse":"after_process_exit","privileges":{"level":"root",
@@ -568,7 +567,7 @@ mod tests {
         assert_eq!(image, b"verified bytes");
         assert_eq!(
             reuse,
-            vibeshine_sdk::lifecycle::ResourceReuse::AfterRelease(format!("worker:{owner}"))
+            streaming_host_sdk::lifecycle::ResourceReuse::AfterRelease(format!("worker:{owner}"))
         );
         assert!(check(owner, digest, vec![]).is_err());
         let mut extra = required.clone();

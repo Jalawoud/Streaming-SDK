@@ -1,0 +1,5 @@
+module CStreamingPortable [system] {
+    header "shim.h"
+    link "streaming_portable"
+    export *
+}

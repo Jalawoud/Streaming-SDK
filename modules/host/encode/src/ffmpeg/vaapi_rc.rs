@@ -4,10 +4,10 @@ use super::super::backend::{invalid, unsupported};
 use std::ffi::{c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     Codec, EncoderConfig, EncoderError, EncoderErrorKind, EncoderResult, TuningValue,
 };
-use vibeshine_sdk::logging::{FailureAction, Logger, Warning};
+use streaming_host_sdk::logging::{FailureAction, Logger, Warning};
 
 const CQP: u32 = 1;
 const CBR: u32 = 2;
@@ -96,7 +96,7 @@ impl Configuration {
             normal_only: false,
             normal_retry_available: false,
         };
-        if strict && !cfg!(vibeshine_ffmpeg_vaapi_rc) {
+        if strict && !cfg!(streaming_ffmpeg_vaapi_rc) {
             configuration.select(&Capabilities::default())?;
         }
         Ok(configuration)
@@ -393,7 +393,7 @@ mod tests {
     #[test]
     fn encoder_reports_slice_and_bitrate_degradation_on_success() {
         use std::sync::{Arc, Mutex};
-        use vibeshine_sdk::logging::Diagnostic;
+        use streaming_host_sdk::logging::Diagnostic;
 
         let warnings = Arc::new(Mutex::new(Vec::new()));
         let logger = Logger::with_diagnostics({

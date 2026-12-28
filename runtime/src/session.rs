@@ -193,7 +193,7 @@ pub struct Options {
     pub bitrate_kbps: Option<u64>,
     pub presentation: Option<crate::video::Presentation>,
     pub decoder_policy: Option<crate::video::DecoderPolicy>,
-    pub layout: tsuki_sdk::timing_feed::StatsLayout,
+    pub layout: streaming_client_sdk::timing_feed::StatsLayout,
     pub timing_file: Option<std::path::PathBuf>,
     pub trace_dir: Option<std::path::PathBuf>,
     #[cfg(windows)]

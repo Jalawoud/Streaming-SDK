@@ -9,10 +9,10 @@ use std::ffi::{c_int, c_void};
 use std::os::fd::AsRawFd;
 use std::ptr;
 use std::time::Duration;
-use vibeshine_sdk::encoder::{ColorInfo, ColorRange, ColorSpace, EncoderResult, HdrMetadata};
-use vibeshine_sdk::lifecycle::{CleanupFailure, CleanupResult};
-use vibeshine_sdk::logging::Logger;
-use vibeshine_sdk::stream::dmabuf::DmaBufFrame;
+use streaming_host_sdk::encoder::{ColorInfo, ColorRange, ColorSpace, EncoderResult, HdrMetadata};
+use streaming_host_sdk::lifecycle::{CleanupFailure, CleanupResult};
+use streaming_host_sdk::logging::Logger;
+use streaming_host_sdk::stream::dmabuf::DmaBufFrame;
 
 const NATIVE_INCOMPATIBLE: c_int = 3;
 const NATIVE_PENDING_RETIREMENT: c_int = 4;
@@ -33,7 +33,7 @@ impl NativePlane {
     };
 }
 
-#[cfg(all(target_os = "linux", vibeshine_ffmpeg_vaapi_dma))]
+#[cfg(all(target_os = "linux", streaming_ffmpeg_vaapi_dma))]
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct NativeVaapiPlane {
@@ -45,7 +45,7 @@ struct NativeVaapiPlane {
     plane: [NativePlane; 4],
 }
 
-#[cfg(all(target_os = "linux", vibeshine_ffmpeg_vaapi_dma))]
+#[cfg(all(target_os = "linux", streaming_ffmpeg_vaapi_dma))]
 pub(in crate::ffmpeg) struct VaapiOutput(pub [DmaBufFrame; 2]);
 
 #[repr(C)]
@@ -72,10 +72,10 @@ encoder_api! {
         cleanup_status: *mut c_int,
     ) -> c_int;
     fn vibe_encoder_stop_dma(encoder: *mut c_void) -> c_int;
-    #[cfg(all(target_os = "linux", vibeshine_ffmpeg_vaapi_dma))]
+    #[cfg(all(target_os = "linux", streaming_ffmpeg_vaapi_dma))]
     fn vibe_encoder_prepare_vaapi_lut(encoder: *mut c_void, planes: *mut NativeVaapiPlane)
     -> c_int;
-    #[cfg(all(target_os = "linux", vibeshine_ffmpeg_vaapi_dma))]
+    #[cfg(all(target_os = "linux", streaming_ffmpeg_vaapi_dma))]
     fn vibe_submit_gpu(
         encoder: *mut c_void,
         pts: i64,
@@ -98,10 +98,10 @@ pub(in crate::ffmpeg) struct DmaMetadata {
 }
 
 impl NativeEncoder {
-    #[cfg(all(target_os = "linux", vibeshine_ffmpeg_vaapi_dma))]
+    #[cfg(all(target_os = "linux", streaming_ffmpeg_vaapi_dma))]
     pub(in crate::ffmpeg) fn prepare_vaapi_lut(&mut self) -> EncoderResult<Option<VaapiOutput>> {
         use std::os::fd::{FromRawFd, OwnedFd};
-        use vibeshine_sdk::stream::dmabuf::{DmaBufPlane, FrameColor};
+        use streaming_host_sdk::stream::dmabuf::{DmaBufPlane, FrameColor};
 
         let mut targets = [NativeVaapiPlane {
             fourcc: 0,
@@ -139,14 +139,14 @@ impl NativeEncoder {
                 }
             })))),
             code => Err(super::codec_error(
-                vibeshine_sdk::encoder::EncoderErrorKind::Failed,
+                streaming_host_sdk::encoder::EncoderErrorKind::Failed,
                 "VA-API LUT target export",
                 code,
             )),
         }
     }
 
-    #[cfg(all(target_os = "linux", vibeshine_ffmpeg_vaapi_dma))]
+    #[cfg(all(target_os = "linux", streaming_ffmpeg_vaapi_dma))]
     pub(in crate::ffmpeg) fn submit_vaapi_lut(
         &mut self,
         metadata: DmaMetadata,

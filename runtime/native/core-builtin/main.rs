@@ -21,13 +21,18 @@ use wire::*;
 type Request = unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut u8, usize) -> i32;
 type Destroy = unsafe extern "C" fn(*mut c_void);
 unsafe extern "C" {
-    fn m7_vrr_session() -> *mut c_void;
-    fn m7_vrr_external_session() -> *mut c_void;
-    fn m7_vrr_destroy(p: *mut c_void);
-    fn m7_vrr_request(p: *mut c_void, data: *const u8, len: usize, out: *mut u8, cap: usize)
-    -> i32;
+    fn streaming_vrr_session() -> *mut c_void;
+    fn streaming_vrr_external_session() -> *mut c_void;
+    fn streaming_vrr_destroy(p: *mut c_void);
+    fn streaming_vrr_request(
+        p: *mut c_void,
+        data: *const u8,
+        len: usize,
+        out: *mut u8,
+        cap: usize,
+    ) -> i32;
     #[cfg(windows)]
-    fn m7_vrr_plan_repair(
+    fn streaming_vrr_plan_repair(
         pacing: *mut c_void,
         repair: *mut c_void,
         data: *const u8,
@@ -35,10 +40,15 @@ unsafe extern "C" {
         out: *mut u8,
         cap: usize,
     ) -> i32;
-    fn m7_fsr_session() -> *mut c_void;
-    fn m7_fsr_destroy(p: *mut c_void);
-    fn m7_fsr_request(p: *mut c_void, data: *const u8, len: usize, out: *mut u8, cap: usize)
-    -> i32;
+    fn streaming_fsr_session() -> *mut c_void;
+    fn streaming_fsr_destroy(p: *mut c_void);
+    fn streaming_fsr_request(
+        p: *mut c_void,
+        data: *const u8,
+        len: usize,
+        out: *mut u8,
+        cap: usize,
+    ) -> i32;
 }
 
 struct Policy(NonNull<c_void>, Request, Destroy);
@@ -61,19 +71,19 @@ impl Role {
         Some(match name {
             "external.video-pacing" => Self::Pacing(Policy(
                 // SAFETY: only private pacing processes have a mounted provider.
-                NonNull::new(unsafe { m7_vrr_external_session() })?,
-                m7_vrr_request,
-                m7_vrr_destroy,
+                NonNull::new(unsafe { streaming_vrr_external_session() })?,
+                streaming_vrr_request,
+                streaming_vrr_destroy,
             )),
             "core.vrr" => Self::Pacing(Policy(
-                NonNull::new(unsafe { m7_vrr_session() })?,
-                m7_vrr_request,
-                m7_vrr_destroy,
+                NonNull::new(unsafe { streaming_vrr_session() })?,
+                streaming_vrr_request,
+                streaming_vrr_destroy,
             )),
             "core.video-repair.fsr3" => Self::Repair(Policy(
-                NonNull::new(unsafe { m7_fsr_session() })?,
-                m7_fsr_request,
-                m7_fsr_destroy,
+                NonNull::new(unsafe { streaming_fsr_session() })?,
+                streaming_fsr_request,
+                streaming_fsr_destroy,
             )),
             "core.opus-sdl" | "core.stereo-worker" => Self::Audio(Default::default()),
             _ => Self::Stateless(handler(name)?),
@@ -164,7 +174,7 @@ impl Job {
                 // SAFETY: these distinct, live sessions have the required
                 // types and stay exclusively borrowed for the whole batch.
                 let ok = unsafe {
-                    m7_vrr_plan_repair(
+                    streaming_vrr_plan_repair(
                         vrr.0.as_ptr(),
                         fsr.0.as_ptr(),
                         data.as_ptr(),

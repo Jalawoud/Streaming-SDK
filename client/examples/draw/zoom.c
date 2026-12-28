@@ -5,11 +5,11 @@
 
 typedef struct { float crop[4]; } Zoom;
 
-static int setting(const M7OpenV1 *info, const char *key, int fallback) {
-  const char *value = m7_setting(info->settings, key);
+static int setting(const StreamingOpenV1 *info, const char *key, int fallback) {
+  const char *value = streaming_setting(info->settings, key);
   return value ? atoi(value) : fallback;
 }
-static void *start(const M7OpenV1 *info) {
+static void *start(const StreamingOpenV1 *info) {
   Zoom *p = (Zoom *)calloc(1, sizeof(*p));
   if (!p) return NULL;
   float size = 100.f / setting(info, "level", 200);
@@ -18,12 +18,12 @@ static void *start(const M7OpenV1 *info) {
   p->crop[2] = p->crop[3] = size;
   return p;
 }
-static void viewport(void *context, M7ViewportV1 *out) {
+static void viewport(void *context, StreamingViewportV1 *out) {
   memcpy(out->source, ((Zoom *)context)->crop, sizeof(out->source));
 }
-M7_MEDIA_EXPORT const M7MediaV1 *m7_get_media_v1(void) {
-  static const M7DrawMediaV1 table = {
-    .base = {.version = M7_MEDIA_ABI, .size = sizeof(table), .id = "core.video-draw.zoom",
+STREAMING_MEDIA_EXPORT const StreamingMediaV1 *streaming_get_media_v1(void) {
+  static const StreamingDrawMediaV1 table = {
+    .base = {.version = STREAMING_MEDIA_ABI, .size = sizeof(table), .id = "core.video-draw.zoom",
              .contract = "video-draw/1", .open = start, .close = free},
     .viewport = viewport,
   };

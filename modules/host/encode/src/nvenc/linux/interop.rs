@@ -6,8 +6,8 @@ use libloading::Library;
 use std::ffi::{c_int, c_uint, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::null_mut;
-use vibeshine_sdk::lifecycle::CleanupFailure;
-use vibeshine_sdk::logging::Logger;
+use streaming_host_sdk::lifecycle::CleanupFailure;
+use streaming_host_sdk::logging::Logger;
 
 type Native = *mut c_void;
 type RegisterEgl = unsafe extern "C" fn(*mut Native, Native, c_uint) -> c_int;

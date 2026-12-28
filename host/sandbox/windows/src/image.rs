@@ -281,7 +281,7 @@ impl Image {
     ) -> io::Result<Self> {
         let parent = fs::canonicalize(app_data)?;
         let parent_lock = lock_directory(&parent)?;
-        let directory = parent.join(format!("VibeshineSDK.{package}"));
+        let directory = parent.join(format!("StreamingSDK.{package}"));
         let acl = format!(
             "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{user})(A;OICI;FRFX;;;{package})(A;OICI;RC;;;OW)"
         );
@@ -312,7 +312,7 @@ impl Image {
         let programs = known_folder(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT_PATH as u32)?;
         let locks = lock_local_parents(&programs)?;
         let directory = programs.join(format!(
-            "VibeshineSDK.Native.{:032x}",
+            "StreamingSDK.Native.{:032x}",
             super::identity::nonce()?
         ));
         // A filtered token for the same desktop user must not be able to

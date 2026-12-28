@@ -7,11 +7,11 @@ fn main() {
         objc.flag("-fobjc-arc").flag("-fblocks");
         objc.clone()
             .file("native/macos/capture.m")
-            .compile("vibeshine_screen_capture");
+            .compile("streaming_screen_capture");
         // Only unit tests and the test-capture feature link the offscreen fixture.
         objc.cargo_metadata(false)
             .file("native/macos/samples.m")
-            .compile("vibeshine_capture_samples");
+            .compile("streaming_capture_samples");
         for framework in ["Foundation", "CoreGraphics", "CoreMedia", "CoreVideo"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
@@ -24,7 +24,7 @@ fn main() {
     native
         .cpp(true)
         .std("c++23")
-        .define("VIBESHINE_DISPLAY_ENGINE_PORTABLE", None)
+        .define("STREAMING_DISPLAY_ENGINE_PORTABLE", None)
         .flag_if_supported("-Wno-missing-field-initializers")
         .include("native")
         .include("native/compat")
@@ -45,5 +45,5 @@ fn main() {
     }
     native
         .file("native/owned_output.cpp")
-        .compile("vibeshine_display_engine_v2");
+        .compile("streaming_host_display_engine_v2");
 }

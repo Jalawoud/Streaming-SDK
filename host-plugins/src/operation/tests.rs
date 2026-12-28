@@ -5,7 +5,7 @@ use std::{
     io,
     sync::{Arc, Mutex, mpsc},
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     logging::Diagnostic,
     outcome::contract::{self, Effect, Scenario},
 };

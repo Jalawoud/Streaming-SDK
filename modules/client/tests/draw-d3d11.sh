@@ -36,7 +36,7 @@ else
   done
   headers="-I$work/include -I$work/include/SDL2 -D_Scanf_format_string_impl_="
 fi
-$cc $flags -Wno-unused-function -DM7_SESSION_HOOKS $headers "$native/tests/dxgi_draw.c" -o "$work/presenter.exe" $libs -ldwrite -lgdi32 -luser32 & jobs="$jobs $!"
+$cc $flags -Wno-unused-function -DSTREAMING_SESSION_HOOKS $headers "$native/tests/dxgi_draw.c" -o "$work/presenter.exe" $libs -ldwrite -lgdi32 -luser32 & jobs="$jobs $!"
 for job in $jobs; do wait "$job"; done
 cd "$work"
 $run ./draw-stage.exe

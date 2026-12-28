@@ -1,7 +1,7 @@
 @open	json	empty	Open a trusted host console with {}. Supply an authorizing host callback for updater grants and individual seat update actions.
 @share.assets	empty	empty	Share the pinned verified web release. Open console with {"assets":true} to read it without updater access.
-@share.web	empty	empty	Authorize a reusable host.ui grant for the host updates endpoint with the SDK web package validator.
-@share.seat	empty	empty	Authorize a reusable host.multiuser grant for host updates. The SDK rechecks the machine pin and chooses the validator for each action.
+@share.web	empty	empty	Authorize a reusable host.management.console grant for the host updates endpoint with the SDK web package validator.
+@share.seat	empty	empty	Authorize a reusable host.session.seats grant for host updates. The SDK rechecks the machine pin and chooses the validator for each action.
 inventory	empty	json	Return the built-in web console and managed seat descriptors with id, contract, target, bundled version and byte limit.
 web.validate	bytes	json	Check the format and entry references of a web package. Return null without selecting or authenticating it.
 web.selected	empty	json	Pin one verified web release. True selects it for this listener and false means use the bundled tree.

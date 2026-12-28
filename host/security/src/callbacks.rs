@@ -1,7 +1,7 @@
 //! Host-selected entry points for trusted in-process extensions. These
 //! permissions govern dispatch, independent of any outbound service grants.
 use crate::{InterfaceError, Mediator, Operation};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     hooks::HookStack,
     lifecycle::{CleanupResult, ProviderContext},
     outcome::Decision,
@@ -52,7 +52,7 @@ impl Callback {
     }
 }
 
-const INTERFACE: &str = "vibeshine.callback";
+const INTERFACE: &str = "streaming.callback";
 const MAJOR: u16 = 1;
 
 /// Keep a clone in the host to withdraw a registration, including handlers

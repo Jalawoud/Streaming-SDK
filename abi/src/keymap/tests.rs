@@ -326,7 +326,10 @@ fn signed_and_bundled_selection() {
         drop(owner);
         let mut updater = with_shared(&[grant], || crate::updates::open(b"{}", None)).unwrap();
         updater
-            .call("execute", br#"{"id":"client.input","action":"rollback"}"#)
+            .call(
+                "execute",
+                br#"{"id":"client.input.devices","action":"rollback"}"#,
+            )
             .unwrap();
         // Reopening in the same process must keep the old release mapping.
         assert_eq!(open(b"{}", None).unwrap().call("vk", b"4").unwrap(), b"66");

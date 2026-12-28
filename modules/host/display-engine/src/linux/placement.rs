@@ -6,7 +6,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vibeshine_sdk::logging::{FailureAction, Logger, Warning};
+use streaming_host_sdk::logging::{FailureAction, Logger, Warning};
 
 const SCRIPT: &str = include_str!("placement_bridge.py");
 pub(super) const READY_LIMIT: Duration = Duration::from_secs(3);

@@ -4,7 +4,7 @@ use std::os::fd::AsRawFd;
 use std::time::{Duration, Instant};
 
 use rustix::ioctl::{self, IntegerSetter, Setter, Updater, opcode};
-use vibeshine_sdk::stream::GamepadEffect;
+use streaming_host_sdk::stream::GamepadEffect;
 
 use super::{Device, UI_SET_EVBIT};
 

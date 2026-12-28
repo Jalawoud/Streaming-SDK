@@ -11,7 +11,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use streaming_client::{
+use streaming_client_runtime::{
     Application, ApplicationPaths, Catalog, Client, Discovery, HostStatus, Server,
 };
 mod clock;
@@ -199,7 +199,7 @@ struct Player {
     catalog: Option<Catalog>,
     generation: u64,
     server: Option<Server>,
-    video: Option<streaming_client::FixtureOptions>,
+    video: Option<streaming_client_runtime::FixtureOptions>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -265,7 +265,7 @@ impl Endpoint for Player {
             .ok_or_else(|| Error::invalid("client already consumed"))?;
         match method {
             "frame_clock" | "capture_clock" => return clock::Clock.call(method, input),
-            "version" => return json(streaming_client::RUNTIME_VERSION),
+            "version" => return json(streaming_client_runtime::RUNTIME_VERSION),
             "worker" => return json(c.worker().map(|code| code == ExitCode::SUCCESS)),
             "main" => return json(self.client.take().unwrap().main() == ExitCode::SUCCESS),
             "interrupt_flag" => {
@@ -276,7 +276,7 @@ impl Endpoint for Player {
             "reset_stop" => self.stop.store(false, Ordering::Release),
             "stopped" => return json(self.stop.load(Ordering::Acquire)),
             "mode" => {
-                let mode = streaming_client::Mode::parse(&parse::<String>(input)?)
+                let mode = streaming_client_runtime::Mode::parse(&parse::<String>(input)?)
                     .map_err(Error::invalid)?;
                 return json(
                     object!({"width":mode.width,"height":mode.height,"fps":mode.fps,"pixels":mode.pixels()}),
@@ -430,7 +430,7 @@ impl Endpoint for Player {
 }
 
 fn plugins(
-    manager: &streaming_client::PluginManager,
+    manager: &streaming_client_runtime::PluginManager,
     method: &str,
     input: &[u8],
 ) -> Result<Vec<u8>> {
@@ -498,8 +498,10 @@ mod tests {
     }
     #[test]
     fn player_uses_real_runtime_and_distinct_cancellation_handle() {
-        let root =
-            std::env::temp_dir().join(format!("streaming-client-abi-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "streaming-client-runtime-abi-{}",
+            std::process::id()
+        ));
         std::fs::create_dir(&root).unwrap();
         let config=json(object!({"name":"ABI viewer","id":"org.example.abi","private_data":root,"bundled_plugins":root})).unwrap();
         let mut player = open(br#"{"deferred":true}"#, None).unwrap();
@@ -528,7 +530,8 @@ mod tests {
         assert!(open(&config, None).is_err());
         assert!(player.share("other").is_err());
         with_shared(&[player.share("viewer").unwrap()], || {
-            let manager = shared::<(streaming_client::PluginManager, Vec<Resource>)>().unwrap();
+            let manager =
+                shared::<(streaming_client_runtime::PluginManager, Vec<Resource>)>().unwrap();
             assert_eq!(manager.0.id(), "org.example.abi");
             assert_eq!(
                 manager.0.paths().private_data.as_ref(),
@@ -550,7 +553,7 @@ mod tests {
         assert_eq!(policy["latency"], 1);
         assert_eq!(
             player.call("version", b"").unwrap(),
-            json(streaming_client::RUNTIME_VERSION).unwrap()
+            json(streaming_client_runtime::RUNTIME_VERSION).unwrap()
         );
         assert_eq!(player.call("worker", b"").unwrap(), b"null");
         assert!(

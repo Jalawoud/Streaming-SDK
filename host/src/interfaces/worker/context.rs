@@ -8,7 +8,7 @@ use std::{
 };
 
 /// Opt in on a serving worker's launch and verify the scoped handshake.
-pub const SCOPED_CALLS_ENV: &str = "VIBESHINE_SCOPED_CALLS";
+pub const SCOPED_CALLS_ENV: &str = "STREAMING_SCOPED_CALLS";
 
 thread_local! {
     static CURRENT: Cell<Option<CallId>> = const { Cell::new(None) };

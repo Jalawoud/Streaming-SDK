@@ -11,11 +11,11 @@ struct Schedule {
     refresh_us: u32,
     source_period_us: u32,
     target_us: u64,
-    // Optional M7VulkanRepairScheduleV1 tail. GL only writes the prefix.
+    // Optional StreamingVulkanRepairScheduleV1 tail. GL only writes the prefix.
     fraction: f32,
 }
 
-// M7RepairFrameV1 in repair_provider.h, with unused DXGI and legacy fields null.
+// StreamingRepairFrameV1 in repair_provider.h, with unused DXGI and legacy fields null.
 #[repr(C)]
 struct Request {
     size: u32,
@@ -35,7 +35,7 @@ struct Request {
     schedule: *mut Schedule,
 }
 
-// Size-checked M7WaylandRepairFrameV1 extension. The base remains usable
+// Size-checked StreamingWaylandRepairFrameV1 extension. The base remains usable
 // by an older video-repair/1 provider.
 #[repr(C)]
 struct WaylandRequest {
@@ -50,7 +50,7 @@ pub(super) struct StallPlan {
     pub(super) fraction: f32,
 }
 
-// M7GpuRepairFrameV1. Keep the alignment padding after WaylandRequest.
+// StreamingGpuRepairFrameV1. Keep the alignment padding after WaylandRequest.
 #[repr(C)]
 struct GpuRequest {
     wayland: WaylandRequest,
@@ -60,7 +60,7 @@ struct GpuRequest {
     gpu_draw_us: u64,
     handoff_us: u64,
     earliest_us: *mut u64,
-    // M7AdaptiveRepairFrameV1 tail.
+    // StreamingAdaptiveRepairFrameV1 tail.
     observe_only: u32,
 }
 

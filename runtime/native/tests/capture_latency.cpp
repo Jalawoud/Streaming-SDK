@@ -8,17 +8,17 @@
 #include <initializer_list>
 #include <algorithm>
 #include <vector>
-static M7CaptureClock mapping{500000,43,7};
+static StreamingCaptureClock mapping{500000,43,7};
 static bool online=true;
-static int clockRead(uint64_t, M7CaptureClock *out) { *out=mapping; return online; }
+static int clockRead(uint64_t, StreamingCaptureClock *out) { *out=mapping; return online; }
 static uint64_t hostFor(uint64_t start) { return start-mapping.offset_us; }
 static void submit(Policy *p,unsigned id,uint64_t when,uint64_t host,bool accepted=true,bool timed=true) {
-    M7FrameMeta m{}; m.tags[0]=id; m.tags[1]=id*1500; m.tags[2]=1; m.capture_host_us=host;
+    StreamingFrameMeta m{}; m.tags[0]=id; m.tags[1]=id*1500; m.tags[2]=1; m.capture_host_us=host;
     int latch; ml_pace_plan(p,&m,when-100,when-90,&latch);
     ml_pace_prepared(p,when-90,when-5); ml_pace_commit(p,id,when,accepted,latch,timed?when+100:0);
 }
-static M7CaptureStats stats(Policy *p,uint64_t now) {
-    M7CaptureStats s{}; ml_pace_capture_stats(p,now,&s); return s;
+static StreamingCaptureStats stats(Policy *p,uint64_t now) {
+    StreamingCaptureStats s{}; ml_pace_capture_stats(p,now,&s); return s;
 }
 static void checkFixedRefresh() {
     constexpr uint64_t base=9000000;
@@ -32,20 +32,20 @@ static void checkFixedRefresh() {
     ml_pace_feedback(p,4,base+47000,14,14,base+50000); // rejected Present
     ml_pace_feedback(p,9,base+47000,14,14,base+50000); // no matched ID
     ml_pace_feedback(p,3,base+49000,16,15,base+50000); // projected future refresh
-    assert(stats(p,base+50000).endpoint==M7_CAPTURE_SUBMIT);
+    assert(stats(p,base+50000).endpoint==STREAMING_CAPTURE_SUBMIT);
     ml_pace_feedback(p,1,base+10333,10,11,base+50000); // prior refresh, +2 ms after Present
     ml_pace_feedback(p,2,base+23000,0,UINT32_MAX,base+50000); // next refresh across wrap
     ml_pace_feedback(p,1,base+12000,10,10,base+50000); // duplicate cannot replace estimate
     auto s=stats(p,base+50000);
-    assert(s.endpoint==M7_CAPTURE_REFRESH_ESTIMATE && s.eligible==3 && s.displayed==2);
+    assert(s.endpoint==STREAMING_CAPTURE_REFRESH_ESTIMATE && s.eligible==3 && s.displayed==2);
     assert(s.median_us==6500 && s.p95_us==18333 && s.dxgi_queue_us_plus_one==2001);
     s=stats(p,base+2031333);
-    assert(s.endpoint==M7_CAPTURE_SUBMIT && !s.dxgi_queue_us_plus_one); // fresh submit, stale refresh
+    assert(s.endpoint==STREAMING_CAPTURE_SUBMIT && !s.dxgi_queue_us_plus_one); // fresh submit, stale refresh
     ml_pace_feedback(p,3,base+47000,15,15,base+150001); // stale at observation
     assert(stats(p,base+150001).displayed==2);
     ml_pace_disjoint(p);
     s=stats(p,base+150002);
-    assert(s.endpoint==M7_CAPTURE_SUBMIT && s.eligible==3 && !s.displayed && !s.dxgi_queue_us_plus_one);
+    assert(s.endpoint==STREAMING_CAPTURE_SUBMIT && s.eligible==3 && !s.displayed && !s.dxgi_queue_us_plus_one);
     // Old feedback cannot qualify after a disjoint. New frames can supply a
     // queue estimate even when capture timing is not available.
     ml_pace_feedback(p,3,base+47000,15,15,base+150002);
@@ -58,12 +58,12 @@ static void checkFixedRefresh() {
     ml_pace_close(p);
 
     for (auto mode : {0, 1, 2}) { // old backend, synchronized adaptive DXGI, scheduled Composition
-        p=ml_pace_open(60,120,mode==1,mode==2,mode!=0,mode ? M7_ACCEPTS_DXGI_PRESENT_WINDOW : 0,nullptr); assert(p);
+        p=ml_pace_open(60,120,mode==1,mode==2,mode!=0,mode ? STREAMING_ACCEPTS_DXGI_PRESENT_WINDOW : 0,nullptr); assert(p);
         ml_pace_capture_reader(p,clockRead);
         submit(p,1,base,hostFor(base-4000),true,mode==2);
         ml_pace_feedback(p,1,base+2000,10,10,base+3000);
         s=stats(p,base+3000);
-        assert(s.endpoint==M7_CAPTURE_SUBMIT && !s.dxgi_queue_us_plus_one);
+        assert(s.endpoint==STREAMING_CAPTURE_SUBMIT && !s.dxgi_queue_us_plus_one);
         ml_pace_close(p);
     }
 }
@@ -71,7 +71,7 @@ static void checkFixedRefresh() {
 // bound. Use different orderings for the three distributions.
 static void checkAsymmetricWindow() {
     constexpr uint64_t t=20000000;
-    Policy *p=ml_pace_open(120,120,0,0,1,M7_ACCEPTS_CAPTURE_BOUNDS,nullptr); assert(p);
+    Policy *p=ml_pace_open(120,120,0,0,1,STREAMING_ACCEPTS_CAPTURE_BOUNDS,nullptr); assert(p);
     ml_pace_capture_reader(p,clockRead);
     submit(p,1,t,hostFor(t-18000),true,false);
     ml_pace_feedback(p,1,t+2000,10,10,t+4000);
@@ -80,15 +80,15 @@ static void checkAsymmetricWindow() {
     submit(p,3,t+60000,hostFor(t+43000),true,false);
     ml_pace_feedback(p,3,t+66000,12,12,t+74000);
     submit(p,4,t+80000,hostFor(t+79000),true,false); // unmatched, not part of either bound
-    M7CaptureStats s{}; M7CaptureWindow window{};
+    StreamingCaptureStats s{}; StreamingCaptureWindow window{};
     assert(ml_pace_capture_stats_with_window(p,t+81000,&s,&window));
-    assert(s.endpoint==M7_CAPTURE_BOUNDED_REFRESH && s.eligible==4 && s.displayed==3);
+    assert(s.endpoint==STREAMING_CAPTURE_BOUNDED_REFRESH && s.eligible==4 && s.displayed==3);
     assert(s.median_us==20000 && s.p95_us==23000 && s.uncertainty_us==8044);
     assert(window.median_low_us==17956 && window.median_high_us==22544);
     assert(window.p95_low_us==18956 && window.p95_high_us==31044);
     ml_pace_disjoint(p);
     assert(!ml_pace_capture_stats_with_window(p,t+81001,&s,&window));
-    assert(s.endpoint==M7_CAPTURE_SUBMIT && !window.median_high_us);
+    assert(s.endpoint==STREAMING_CAPTURE_SUBMIT && !window.median_high_us);
     ml_pace_close(p);
 }
 // An unsynchronized present is not tied to vblank. Only its exact DXGI ID
@@ -96,7 +96,7 @@ static void checkAsymmetricWindow() {
 static void checkPresentWindow() {
     constexpr uint64_t t=10000000;
     for (int adaptive : {0,1}) {
-        Policy *p=ml_pace_open(60,120,adaptive,0,0,M7_ACCEPTS_DXGI_PRESENT_WINDOW,nullptr); assert(p);
+        Policy *p=ml_pace_open(60,120,adaptive,0,0,STREAMING_ACCEPTS_DXGI_PRESENT_WINDOW,nullptr); assert(p);
         ml_pace_capture_reader(p,clockRead);
         submit(p,1,t,hostFor(t-4800),true,false);
         submit(p,2,t+500,hostFor(t-5000),true,false); // never reported by DXGI
@@ -104,7 +104,7 @@ static void checkPresentWindow() {
         ml_pace_feedback(p,3,t,100,100,t+700);
         ml_pace_feedback(p,1,t-1,100,100,t-1); // observed before entry
         ml_pace_feedback(p,1,t+2000,100,100,t+1000); // invalid QPC
-        assert(stats(p,t+1000).endpoint==M7_CAPTURE_SUBMIT);
+        assert(stats(p,t+1000).endpoint==STREAMING_CAPTURE_SUBMIT);
         // A pre-submit refresh is normal. Do not add a refresh or require the
         // scheduler reference to lie in this window. Preserve odd-us width.
         ml_pace_feedback(p,1,t-3200,99,100,t+1001);
@@ -112,13 +112,13 @@ static void checkPresentWindow() {
         submit(p,4,t+14000,hostFor(t+6000),true,false);
         ml_pace_feedback(p,4,t+16000,100,100,t+20000);
         auto s=stats(p,t+20000);
-        assert(s.endpoint==M7_CAPTURE_PRESENT_WINDOW && s.eligible==3 && s.displayed==2);
+        assert(s.endpoint==STREAMING_CAPTURE_PRESENT_WINDOW && s.eligible==3 && s.displayed==2);
         assert(s.median_us==5301 && s.p95_us==11000 && s.uncertainty_us==3044);
         assert(s.dxgi_queue_us_plus_one==502);
         ml_pace_feedback(p,2,t+110000,101,101,t+110000); // too late to use
         assert(stats(p,t+110000).displayed==2);
         s=stats(p,t+2017000); // window endpoints no longer fresh
-        assert(s.endpoint==M7_CAPTURE_SUBMIT && !s.dxgi_queue_us_plus_one);
+        assert(s.endpoint==STREAMING_CAPTURE_SUBMIT && !s.dxgi_queue_us_plus_one);
         ml_pace_disjoint(p);
         assert(!stats(p,t+20001).displayed && !stats(p,t+20001).dxgi_queue_us_plus_one);
         ml_pace_reset(p);
@@ -135,19 +135,19 @@ static void checkPresentWindow() {
     }
 }
 static void checkProposedCapture() {
-    Policy *p=ml_pace_open(60,120,1,1,1,M7_ACCEPTS_CAPTURE_BOUNDS,nullptr);
+    Policy *p=ml_pace_open(60,120,1,1,1,STREAMING_ACCEPTS_CAPTURE_BOUNDS,nullptr);
     assert(p); ml_pace_capture_reader(p,clockRead);
     for (bool modeled : {false,true}) {
         ml_pace_reset(p);
         uint64_t target=0;
         for (unsigned i=1;i<=20;++i) {
             target=12000000+i*16667;
-            M7FrameMeta m{{i,i*1500,1,0},target-3000,target-2500,target-2000};
+            StreamingFrameMeta m{{i,i*1500,1,0},target-3000,target-2500,target-2000};
             if (modeled) m.modeled_lead_us=2000;
             else m.capture_host_us=hostFor(target-5000);
-            uint32_t flags=M7_TIMING_CADENCE;
-            if (i%2) flags |= M7_TIMING_RECONSTRUCTED;
-            M7TimingProposalV1 proposal{sizeof(proposal),flags,target,16667,i*1500+90};
+            uint32_t flags=STREAMING_TIMING_CADENCE;
+            if (i%2) flags |= STREAMING_TIMING_RECONSTRUCTED;
+            StreamingTimingProposalV1 proposal{sizeof(proposal),flags,target,16667,i*1500+90};
             int latch;
             assert(ml_pace_plan_with_proposal(p,&m,target-1500,target-1400,&latch,&proposal)==target);
             ml_pace_prepared(p,target-1400,target-1200);
@@ -156,7 +156,7 @@ static void checkProposedCapture() {
         }
         auto s=stats(p,target+100);
         assert(s.eligible==10 && s.displayed==10 && s.median_us==5000);
-        assert(s.endpoint==(modeled ? M7_CAPTURE_MODELED_RENDER : M7_CAPTURE_DISPLAY));
+        assert(s.endpoint==(modeled ? STREAMING_CAPTURE_MODELED_RENDER : STREAMING_CAPTURE_DISPLAY));
     }
     ml_pace_close(p);
 }
@@ -167,14 +167,14 @@ static void checkUnifiedCapture() {
         const bool comp=mode>=3;
         const bool adaptive=mode==2 || mode==4;
         Policy *p=ml_pace_open(60,120,adaptive,comp,mode!=1,
-            M7_ACCEPTS_DXGI_PRESENT_WINDOW|M7_ACCEPTS_CAPTURE_BOUNDS|
-            (mode==3 ? M7_FIXED_ONE_PENDING : 0),nullptr);
+            STREAMING_ACCEPTS_DXGI_PRESENT_WINDOW|STREAMING_ACCEPTS_CAPTURE_BOUNDS|
+            (mode==3 ? STREAMING_FIXED_ONE_PENDING : 0),nullptr);
         assert(p); ml_pace_capture_reader(p,clockRead);
         for (unsigned model=0;model<2;++model) {
             ml_pace_reset(p);
             for (unsigned i=0;i<20;++i) {
                 uint64_t submit=t+i*20000, delay=1000+i*100;
-                M7FrameMeta m{}; m.tags[0]=i+1; m.tags[1]=i*1500; m.tags[2]=1;
+                StreamingFrameMeta m{}; m.tags[0]=i+1; m.tags[1]=i*1500; m.tags[2]=1;
                 if (model) { m.receive_us=submit-1500; m.modeled_lead_us=3500; }
                 else m.capture_host_us=hostFor(submit-5000);
                 int latch; ml_pace_plan(p,&m,submit-100,submit-90,&latch);
@@ -184,18 +184,18 @@ static void checkUnifiedCapture() {
             }
             auto s=stats(p,t+400000);
             assert(s.eligible==20 && s.displayed==20 && s.median_us==6900 && s.p95_us==7800);
-            auto ep=comp?M7_CAPTURE_DISPLAY:mode==0?M7_CAPTURE_BOUNDED_REFRESH:M7_CAPTURE_PRESENT_WINDOW;
-            if (model) ep=comp?M7_CAPTURE_MODELED_RENDER:M7_CAPTURE_MODELED_PRESENT;
+            auto ep=comp?STREAMING_CAPTURE_DISPLAY:mode==0?STREAMING_CAPTURE_BOUNDED_REFRESH:STREAMING_CAPTURE_PRESENT_WINDOW;
+            if (model) ep=comp?STREAMING_CAPTURE_MODELED_RENDER:STREAMING_CAPTURE_MODELED_PRESENT;
             assert(s.endpoint==ep);
             if (!model) assert(s.uncertainty_us==(comp?44:2944));
-            M7CaptureWindow window{};
+            StreamingCaptureWindow window{};
             assert(bool(ml_pace_capture_stats_with_window(p,t+400000,&s,&window))==(!comp && !model));
             if (!comp && !model) {
                 assert(window.median_low_us==4956 && window.median_high_us==8844);
                 assert(window.p95_low_us==4956 && window.p95_high_us==10644);
             } else assert(!window.median_high_us);
             s=stats(p,t+2400000);
-            assert(s.endpoint==(model?M7_CAPTURE_MODELED_SUBMIT:M7_CAPTURE_SUBMIT));
+            assert(s.endpoint==(model?STREAMING_CAPTURE_MODELED_SUBMIT:STREAMING_CAPTURE_SUBMIT));
         }
         ml_pace_reset(p); assert(!stats(p,t+400000).endpoint); ml_pace_close(p);
     }
@@ -210,20 +210,20 @@ static void checkAcceptedReserve() {
     // Build a real reserve and verify deadline overrides debit extra delay
     // before the input reserve, while effective_plan tracks marginal delay.
     constexpr unsigned warm = 30;
-    M7PolicyStats previous{};
+    StreamingPolicyStats previous{};
     for (unsigned i=1;i<=warm+7;++i) {
         const uint64_t t=5000000+i*1000000ULL/60+(i==5 ? 6500 : 0);
-        M7FrameMeta m{{i,i*1500,1,0},t-1500,t-900,t-800};
+        StreamingFrameMeta m{{i,i*1500,1,0},t-1500,t-900,t-800};
         int latch=0;
         const auto target=ml_pace_plan(p,&m,t,t+10,&latch);
         ml_pace_prepared(p,t+10,t+310);
-        M7PolicyStats planned{};
+        StreamingPolicyStats planned{};
         ml_pace_snapshot(p,t+310,&planned,nullptr,0);
         // Remove 3 ms from the reserve, then add 1.5 ms of extra delay so the
         // next frame carries recovery phase, then debit 500 us from extra first.
         const auto slot=i==warm+4 ? target-3000 : i==warm+5 ? target+1500 : i==warm+6 ? target-500 : target;
         ml_pace_commit(p,i,t+350,i!=warm+7,latch,slot);
-        M7PolicyStats actual{};
+        StreamingPolicyStats actual{};
         char details[1024]{}, label[64]{};
         ml_pace_snapshot(p,t+350,&actual,details,sizeof details);
         auto effective=actual;
@@ -235,7 +235,7 @@ static void checkAcceptedReserve() {
             assert(effective.applied_us==previous.applied_us && effective.extra_us==previous.extra_us);
             break;
         }
-        M7GraphFrame point{};
+        StreamingGraphFrame point{};
         assert(ml_pace_points(p,t+350,&point,1)==1 && point.frame==i);
         assert(point.buffer_us==actual.applied_us && point.extra_us==actual.extra_us);
         assert(effective.applied_us>0 && effective.applied_us<=actual.applied_us);
@@ -254,7 +254,7 @@ static void checkAcceptedReserve() {
         previous=effective;
     }
     ml_pace_reset(p);
-    M7PolicyStats cleared{};
+    StreamingPolicyStats cleared{};
     ml_pace_effective_plan(p,&cleared);
     assert(!cleared.applied_us && !cleared.extra_us);
     ml_pace_close(p);
@@ -276,7 +276,7 @@ static void checkAdaptiveLatency() {
             const Us stall=i<=116*18 ? 12000 : tail;
             assembled=std::max(assembled+1,capture+4000+(i%15==2 ? stall : 0));
             const Us start=std::max(assembled+80,next), decoded=start+4700, ready=decoded+300;
-            M7FrameMeta m{{i,i*90000/116,1,0},capture+800,assembled,start,0,0,hostFor(capture)};
+            StreamingFrameMeta m{{i,i*90000/116,1,0},capture+800,assembled,start,0,0,hostFor(capture)};
             int latch=0;
             const Us target=ml_pace_plan(p,&m,decoded,decoded+10,&latch);
             ml_pace_prepared(p,decoded,ready);
@@ -286,7 +286,7 @@ static void checkAdaptiveLatency() {
             const Us last=flip;
             flip=std::max({flip+8333,sent+1000,target});
             ml_pace_displayed(p,i,flip,flip+10);
-            M7PolicyStats plan{};
+            StreamingPolicyStats plan{};
             ml_pace_snapshot(p,flip+10,&plan,nullptr,0);
             const Us budget=plan.applied_us;
             ml_pace_effective_plan(p,&plan);
@@ -347,7 +347,7 @@ static void checkAdaptiveLatency() {
             return v[(v.size()-1)/2];
         };
         const auto s=stats(p,now);
-        assert(s.endpoint==M7_CAPTURE_DISPLAY && s.displayed==latency.size());
+        assert(s.endpoint==STREAMING_CAPTURE_DISPLAY && s.displayed==latency.size());
         assert(s.median_us==median(latency));
         assert(s.p95_us==latency[(latency.size()*95+99)/100-1]);
         printf("116/120 allowance %d, %zu flips, medians (us) adaptive %llu extra %llu capture-to-render %llu\n",
@@ -372,7 +372,7 @@ static void checkPresentationDelay() {
             ml_pace_displayed(p,i,start+12500+hold,start+12600+hold);
         }
         const auto s=stats(p,8030000);
-        assert(s.endpoint==M7_CAPTURE_DISPLAY && s.displayed==116);
+        assert(s.endpoint==STREAMING_CAPTURE_DISPLAY && s.displayed==116);
         assert(s.median_us==12500+hold && s.p95_us==12500+hold);
         ml_pace_close(p);
     }
@@ -399,14 +399,14 @@ int main() {
     checkPresentationDelay();
     checkAcceptedReserve();
     checkAdaptiveLatency();
-    M7CaptureClock c{};
-    assert(m7_capture_correlate(4700000,1700000,4700005,-2800000,19,10,&c));
+    StreamingCaptureClock c{};
+    assert(streaming_capture_correlate(4700000,1700000,4700005,-2800000,19,10,&c));
     assert(c.offset_us==200002 && c.uncertainty_us==24 && c.generation==10);
-    assert(!m7_capture_correlate(1000,1000,1101,0,12,0,&c));
-    assert(!m7_capture_correlate(1000,1000,999,0,12,0,&c));
-    assert(!m7_capture_correlate(1000,1,1000,INT64_MAX,12,0,&c));
-    assert(!m7_capture_correlate(1,1000,1,INT64_MIN,12,0,&c));
-    assert(!m7_capture_correlate(1000,1,1000,0,UINT64_MAX,0,&c));
+    assert(!streaming_capture_correlate(1000,1000,1101,0,12,0,&c));
+    assert(!streaming_capture_correlate(1000,1000,999,0,12,0,&c));
+    assert(!streaming_capture_correlate(1000,1,1000,INT64_MAX,12,0,&c));
+    assert(!streaming_capture_correlate(1,1000,1,INT64_MIN,12,0,&c));
+    assert(!streaming_capture_correlate(1000,1,1000,0,UINT64_MAX,0,&c));
     for (int timed=0;timed<=1;timed++) {
         Policy *p=ml_pace_open(60,120,timed,timed,1,0,nullptr); assert(p);
         ml_pace_capture_reader(p,clockRead);

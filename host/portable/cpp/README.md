@@ -1,18 +1,18 @@
 # C++17 host and plugin API
 
-Include [vibeshine.hpp](../include/vibeshine.hpp) with C++ exceptions enabled. Link a host to `Vibeshine::Cpp`. A plugin built with `Vibeshine::Headers` exports the C table and owns its C++ objects. C++ standard library containers, exceptions and allocator responsibilities stay inside the module that created them. The host and plugin must target the same platform and architecture. See [building the SDK](../build.md) for CMake targets and installation.
+Include [streaming_portable.hpp](../include/streaming_portable.hpp) with C++ exceptions enabled. Link a host to `Streaming::Cpp`. A plugin built with `Streaming::Headers` exports the C table and owns its C++ objects. C++ standard library containers, exceptions and allocator responsibilities stay inside the module that created them. The host and plugin must target the same platform and architecture. See [building the SDK](../build.md) for CMake targets and installation.
 
 ## Load a trusted module
 
 This host reads a profile, records activation and checks the resulting phase. Build [the matching plugin](session_plugin.cpp) and give this program its absolute path as UTF-8.
 
 ```cpp
-#include <vibeshine.hpp>
+#include <streaming_portable.hpp>
 #include <iostream>
 
 int main(int argc, char** argv) {
     if (argc != 2) return 2;
-    using namespace vibeshine;
+    using namespace streaming;
     Host host([](const Warning& w) {
         std::cerr << w.warning << " " << w.reason << " " << w.outcome;
         if (w.audit_id) std::cerr << " audit=" << *w.audit_id;
@@ -46,11 +46,11 @@ Use `plugin.capabilities()` to check for optional `prepare`, `event`, `invoke` a
 
 ## Write a plugin
 
-Supply only the operations you implement. Use `VIBESHINE_PLUGIN` once at global scope for a shared library. The factory runs for each instance. Session plugins can export the shorter v1 table for older hosts. A plugin with an observer requires a host that accepts the full table.
+Supply only the operations you implement. Use `STREAMING_PLUGIN` once at global scope for a shared library. The factory runs for each instance. Session plugins can export the shorter v1 table for older hosts. A plugin with an observer requires a host that accepts the full table.
 
 ```cpp
-#include <vibeshine.hpp>
-using namespace vibeshine;
+#include <streaming_portable.hpp>
+using namespace streaming;
 
 Hooks profile() {
     Hooks hooks;
@@ -62,7 +62,7 @@ Hooks profile() {
     return hooks;
 }
 
-VIBESHINE_PLUGIN(profile)
+STREAMING_PLUGIN(profile)
 ```
 
 For bundled C++ code, omit the export and use `auto plugin = host.attach(profile());`. For a linked v1 C factory, call `host.create(factory)` with an optional second argument for rollback diagnostics. A C or JNI factory can instead pass its initialized `vs_plugin` table to `host.attach_raw(table)`. Success transfers the context and clears the table. Failure leaves the table with the caller, which must invoke its supplied destroy function once. A failed `attach(Hooks)` already runs its own rollback.
@@ -81,10 +81,10 @@ For bundled C++ code, omit the export and use `auto plugin = host.attach(profile
 A host must explicitly authorize media access for the selected plugin. This bundled example measures a single packet on the calling thread.
 
 ```cpp
-#include <vibeshine.hpp>
+#include <streaming_portable.hpp>
 
-std::size_t measure(const vibeshine::StreamInfo& stream, const vibeshine::Bytes& opus) {
-    using namespace vibeshine;
+std::size_t measure(const streaming::StreamInfo& stream, const streaming::Bytes& opus) {
+    using namespace streaming;
     std::size_t bytes = 0;
     Hooks hooks;
     hooks.observe = [&](const StreamInfo&, const MediaView& media) {

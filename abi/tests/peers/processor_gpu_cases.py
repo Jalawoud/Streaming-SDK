@@ -136,8 +136,8 @@ def run(Scenario):
     # Pass only the socket to the worker. It must receive its frame descriptors
     # from the SDK itself. Retire before reading back or freeing the surfaces.
     grant = dict(level="user", revision=3, operations=[
-        dict(interface="vibeshine.worker", major=1, operation="process")])
-    env = dict(os.environ, VIBESHINE_EFFECTIVE_GRANTS=json.dumps(grant))
+        dict(interface="streaming.worker", major=1, operation="process")])
+    env = dict(os.environ, STREAMING_EFFECTIVE_GRANTS=json.dumps(grant))
     env.pop("STREAMING_TEST_I915_NODE", None)
     if "STREAMING_PROFILE_DIR" in env:
         env["LLVM_PROFILE_FILE"] = str(Path.cwd() / "processor-worker-%p-%m.profraw")

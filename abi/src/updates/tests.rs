@@ -63,7 +63,7 @@ fn registration_and_inventory() {
     let channels = json!({"repository":"Test/Package","keys":{"stable":"a".repeat(64),"pre-release":"c".repeat(64)},
          "modules":[{"id":"test","contract":"app/1","targets":[sdk::TARGET]}]});
     let (method, registration) = if mode == "client" {
-        if !cfg!(feature = "viewer-managers") {
+        if !cfg!(feature = "client-managers") {
             assert_eq!(endpoint.call("register_client", b"{}").unwrap_err().code, 3);
             return;
         }

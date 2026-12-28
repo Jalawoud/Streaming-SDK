@@ -22,7 +22,7 @@ int main(int argc, char **argv) {
   const unsigned budget = detail               ? 1280 * 1024
                           : moving || diagonal || raw || swaps ? 896 * 1024
                                                : 256 * 1024;
-#if defined(M7_PYRO_CPU_UNORM16) && PYROWAVE_API_VERSION_MAJOR == 0
+#if defined(STREAMING_PYRO_CPU_UNORM16) && PYROWAVE_API_VERSION_MAJOR == 0
   // The current codec has no coded depth flag and accepts 8-bit CPU input.
   ten = 0;
 #endif
@@ -45,7 +45,7 @@ int main(int argc, char **argv) {
   pyrowave_cpu_buffer b{};
   b.width = w;
   b.height = h;
-#if defined(M7_PYRO_CPU_UNORM16) && PYROWAVE_API_VERSION_MAJOR == 0
+#if defined(STREAMING_PYRO_CPU_UNORM16) && PYROWAVE_API_VERSION_MAJOR == 0
   b.format = full ? PYROWAVE_CPU_BUFFER_FORMAT_YUV444P : PYROWAVE_CPU_BUFFER_FORMAT_YUV420P;
 #else
   b.format = ten ? (full ? PYROWAVE_CPU_BUFFER_FORMAT_YUV444P10
@@ -172,7 +172,7 @@ int main(int argc, char **argv) {
           planes[i][n] = uint8_t(val);
       }
     pyrowave_rate_control rc{budget};
-#if defined(M7_PYRO_CPU_UNORM16) && PYROWAVE_API_VERSION_MAJOR == 0
+#if defined(STREAMING_PYRO_CPU_UNORM16) && PYROWAVE_API_VERSION_MAJOR == 0
     if (pyrowave_encoder_encode_cpu_synchronous(enc, &b, &rc))
 #else
     if (pyrowave_encoder_encode_cpu(enc, &b, &rc))

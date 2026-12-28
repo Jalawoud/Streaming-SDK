@@ -1,8 +1,8 @@
 use std::io;
 
-use vibeshine_sdk::logging::{FailureAction, Logger, Warning};
-use vibeshine_sdk::outcome::Decision;
-use vibeshine_sdk::stream::{
+use streaming_host_sdk::logging::{FailureAction, Logger, Warning};
+use streaming_host_sdk::outcome::Decision;
+use streaming_host_sdk::stream::{
     GamepadCapabilities, GamepadEffect, GamepadFamily, InputEvent, MotionSensor,
 };
 
@@ -291,11 +291,7 @@ impl Evdev {
                 &AXES[..6],
             )
         } else {
-            (
-                "Amaterasu Moonlight Gamepad",
-                (0x045e, 0x02ea, 0x0408),
-                AXES,
-            )
+            ("Streaming Gamepad", (0x045e, 0x02ea, 0x0408), AXES)
         };
         let name = format!("{name} {pad}");
         if rumble {

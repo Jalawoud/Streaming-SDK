@@ -1,7 +1,7 @@
 //! CPU video-filter/1 extensions from provider_extensions.h. A schedule owns
 //! one real picture. The presenter chooses which valid slots to use.
 use super::*;
-use streaming_plugins::native::{Context, extra::Layer};
+use streaming_client_plugins::native::{Context, extra::Layer};
 
 #[derive(Default)]
 pub(super) enum State {
@@ -201,7 +201,7 @@ impl Media {
                     return json(());
                 };
                 let mut area = [0f32, 0., 1., 1., 0., 0., 1., 1.];
-                // SAFETY: M7ViewportV1 consists of two contiguous float[4]
+                // SAFETY: StreamingViewportV1 consists of two contiguous float[4]
                 // rectangles. The callback can mutate this local copy only.
                 unsafe { viewport(ctx, area.as_mut_ptr().cast()) };
                 if !area.as_chunks::<4>().0.iter().all(|&[x, y, w, h]| {
@@ -235,7 +235,7 @@ impl Media {
                     };
                 }
                 if let Some(submitted) = layer.submitted {
-                    // SAFETY: arguments are booleans widened for M7VideoLayerV2.
+                    // SAFETY: arguments are booleans widened for StreamingVideoLayerV2.
                     unsafe { submitted(ctx, generated.into(), accepted.into()) };
                 }
                 json(())

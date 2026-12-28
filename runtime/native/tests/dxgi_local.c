@@ -15,9 +15,9 @@
 
 // A video-draw/1 layer. Its single blue column must stay blue after the
 // stream has been desaturated and the host has converted RGBA back to BGRA.
-static int32_t stripe(void *context, const M7DrawFrameV1 *frame, M7LayerV1 *out) {
+static int32_t stripe(void *context, const StreamingDrawFrameV1 *frame, StreamingLayerV1 *out) {
   (void)context;
-  assert(!m7_generated(frame->frame));
+  assert(!streaming_generated(frame->frame));
   out->area[2] = 1.f / frame->width;
   out->area[3] = 1.f;
   if (!frame->fresh) return 0;
@@ -90,9 +90,9 @@ int main(void) {
       continue;
     }
     local_draw(&v, &blit, ctx, target, W, H);
-    M7FrameMeta meta = {.tags = {(uint32_t)i}};
-    M7DrawFrameV1 frame = {.size = sizeof(frame), .frame = &meta, .id = i,
-      .width = W, .height = H, .colour = M7_COLOUR_SRGB, .context = ctx,
+    StreamingFrameMeta meta = {.tags = {(uint32_t)i}};
+    StreamingDrawFrameV1 frame = {.size = sizeof(frame), .frame = &meta, .id = i,
+      .width = W, .height = H, .colour = STREAMING_COLOUR_SRGB, .context = ctx,
       .target = target, .picture = {{0,0,1,1},{0,0,1,1}}};
     assert(draw_stage_run(&stage, dev, ctx, back, target, &frame, &draws));
     assert(draws.ran && layer.result == (i == 1));

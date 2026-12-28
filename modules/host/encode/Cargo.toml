@@ -1,11 +1,11 @@
 [package]
-name = "vibeshine-encode"
+name = "streaming-host-encode"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
 [features]
-pyrowave = ["dep:vibeshine-encode-pyrowave"]
+pyrowave = ["dep:streaming-host-encode-pyrowave"]
 updates = ["dep:streaming-updates", "ffmpeg"]
 default = ["ffmpeg", "native-nvenc"]
 ffmpeg = [
@@ -14,16 +14,16 @@ ffmpeg = [
     "dep:libloading",
     "dep:pkg-config",
     "dep:rustix",
-    "dep:vibeshine-encode-truehdr",
+    "dep:streaming-host-encode-truehdr",
 ]
 software-av1 = ["ffmpeg"]
-native-nvenc = ["dep:libc", "dep:libloading", "dep:rustix", "dep:vibeshine-encode-truehdr"]
+native-nvenc = ["dep:libc", "dep:libloading", "dep:rustix", "dep:streaming-host-encode-truehdr"]
 
 [dependencies]
-vibeshine-encode-pyrowave = { path = "../encode-pyrowave", optional = true }
+streaming-host-encode-pyrowave = { path = "../encode-pyrowave", optional = true }
 streaming-updates = { path = "../../updates", optional = true }
-vibeshine-priority = { path = "../priority" }
-vibeshine-sdk = { workspace = true }
+streaming-host-priority = { path = "../priority" }
+streaming-host-sdk = { workspace = true }
 libloading = { version = "0.8.9", optional = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
@@ -31,10 +31,10 @@ libc = { version = "0.2", optional = true }
 rustix = { version = "1.1", features = ["event", "fs"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-vibeshine-encode-truehdr = { path = "../encode-truehdr", optional = true }
+streaming-host-encode-truehdr = { path = "../encode-truehdr", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-vibeshine-encode-truehdr = { path = "../encode-truehdr" }
+streaming-host-encode-truehdr = { path = "../encode-truehdr" }
 windows = { version = "0.62", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Display", "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D_Fxc", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Security"] }
 
 [build-dependencies]
@@ -42,8 +42,8 @@ cc = { version = "1", optional = true }
 pkg-config = { version = "0.3", optional = true }
 
 [dev-dependencies]
-vibeshine = { package = "streaming-layers", path = "../layers" }
-vibeshine-sdk = { workspace = true, features = ["lifecycle-tests"] }
+streaming-host-layers = { path = "../layers" }
+streaming-host-sdk = { workspace = true, features = ["lifecycle-tests"] }
 
 [lints.rust]
 unsafe_code = "deny"

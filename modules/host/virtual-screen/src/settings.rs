@@ -1,12 +1,12 @@
 //! Source selection for the Virtual Screen capture plugin.
 use super::VirtualScreenSource;
 use serde::Deserialize;
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     drivers::{DriverDependency, LINUX_VIBESHINE_DRM, Requirement},
     settings::{Error, Field, FieldKind, Schema, Snapshot},
 };
 
-pub const MODULE_ID: &str = "vibeshine.virtual-screen";
+pub const MODULE_ID: &str = "streaming.virtual-screen";
 
 pub fn driver_dependency() -> DriverDependency {
     DriverDependency::new(LINUX_VIBESHINE_DRM, Requirement::Required)

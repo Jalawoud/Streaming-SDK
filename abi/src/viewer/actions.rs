@@ -1,7 +1,7 @@
 use crate::common::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use tsuki_sdk::{
+use streaming_client_sdk::{
     actions::{ActionRef, MenuRef},
     launch::{ContractRef, Feature},
 };

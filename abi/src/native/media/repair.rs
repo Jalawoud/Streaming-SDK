@@ -2,7 +2,7 @@
 //! provider request or output is supplied in the wire representation.
 use super::*;
 use std::{ffi::c_void, ptr};
-use streaming_plugins::native::Context;
+use streaming_client_plugins::native::Context;
 
 const VULKAN_FSR: u32 = 8;
 const DEADLINE_SWAP: u32 = 16;

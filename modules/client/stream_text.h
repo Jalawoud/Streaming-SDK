@@ -3,8 +3,8 @@
 #include "stream_stats.h"
 
 // Shared classic HUD rows. Keep platform text rendering out of the collector.
-typedef struct { unsigned count; char text[16][256]; } M7StreamLines;
-static void m7_stream_layout(M7StreamLines *lines, const M7StreamStats *s, const M7RemoteStats *remote,
+typedef struct { unsigned count; char text[16][256]; } StreamingStreamLines;
+static void streaming_stream_layout(StreamingStreamLines *lines, const StreamingStreamStats *s, const StreamingRemoteStats *remote,
                              int width, int height, unsigned fps, const char *codec,
                              int combineDrops) {
   lines->count = 0;

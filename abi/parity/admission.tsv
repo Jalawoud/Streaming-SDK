@@ -1,35 +1,35 @@
-host-plugins/services	vibeshine::AuditId::get	data	admission.audit	The numeric audit_id in each journal event is the recorder's SDK-issued identifier.
-host-plugins/services	vibeshine::Enforcement::audit_id	data	admission.enforcement	The action carries the original assessment ID, checked against the rejection receipt.
-host-plugins/services	vibeshine::Enforcement::reason	data	admission.enforcement	The authorized action exposes the registered reason string.
-host-plugins/services	vibeshine::Enforcement::target	data	admission.enforcement	The authorized action includes target kind and serial, checked against the opened request.
-host-plugins/services	vibeshine::ExchangeAttempt::retire	lifecycle	admission.exchange.serve	The retire preparation step explicitly revokes this attempt before another can start.
-host-plugins/services	vibeshine::ExchangeAttempt::target	adapter	admission.exchange.serve	Preparation and the one-shot exchange grant for registry startup operate on this exact attempt target.
-host-plugins/services	vibeshine::ManagedTarget::advance_exchange_preparation	callback	admission.exchange.serve	The advance step updates the current preparation stage under the writer's admission gate.
-host-plugins/services	vibeshine::ManagedTarget::assess	direct	admission.assess	Host policy assesses the target with verified evidence and preserves unresolved audit IDs for deadline evidence.
-host-plugins/services	vibeshine::ManagedTarget::begin_exchange_attempt	callback	admission.exchange.serve	The begin step starts an attempt and returns false after a single-use stage.
-host-plugins/services	vibeshine::ManagedTarget::begin_single_use_preparation	callback	admission.exchange.serve	The single_use step marks nonrepeatable work and suppresses retry.
-host-plugins/services	vibeshine::ManagedTarget::exchange_is_pending	data	admission.exchange.serve	Every intermediate preparation callback receives the writer's pending flag.
-host-plugins/services	vibeshine::ManagedTarget::id	direct	admission.target	Get the kind and serial of this handle's managed target.
-host-plugins/services	vibeshine::ManagedTarget::reporter	adapter	admission.report	The observation is sent through a reporter bound to the target and its host-selected origin.
-host-plugins/services	vibeshine::ManagedTarget::shared_session	lifecycle	admission.@share.session	Export the actual settlement gate with immutable origin. Cross-thread clones share this target.
-host-plugins/services	vibeshine::NetworkHost::manage_request	lifecycle	admission.@open	The default configuration creates one request with a one-shot rejection callback.
-host-plugins/services	vibeshine::NetworkHost::manage_session	lifecycle	admission.@open	Session mode creates one managed target with a one-shot termination callback.
-host-plugins/services	vibeshine::NetworkHost::new	lifecycle	admission.@open	Create an authority with bounded journal and emergency logger.
-host-plugins/services	vibeshine::NetworkHost::plugin_network	adapter	admission.exchange.listen	Create the listener capability with the bound plugin identity and exact verified peer and bind grants.
-host-plugins/services	vibeshine::Origin::component	data	admission.@open	Without a plugin the validated component becomes the origin preserved in the audit.
-host-plugins/services	vibeshine::Origin::plugin	data	admission.@open	The plugin option binds a validated plugin ID and component to this authority's reports.
-host-plugins/services	vibeshine::SharedSession::assess_access_withdrawal	direct	admission.withdraw	Request host assessment of verified withdrawal using the existing session target.
-host-plugins/services	vibeshine::SharedSession::settle	direct	admission.settle	Close further enforcement on this session and return its prior authorized action.
-host-plugins/services	vibeshine::TargetId::kind	data	admission.target	Expose the request or session kind of this SDK target.
-host-plugins/services	vibeshine::TargetId::serial	data	admission.target	Expose the SDK-issued serial used for matching this target to journal events.
-host-plugins/services	vibeshine::audit::AuditRecorder::record	callback	admission.@open	With publish_audit the recorder calls admission.audit after journaling and before dispatch.
-host-plugins/services	vibeshine::audit::EmergencyLogger::record_failure	callback	admission.@open	With emergency_callback the fallback sink receives admission.emergency on a failed audit write.
-host-plugins/services	vibeshine::audit::MemoryAuditRecorder::new	lifecycle	admission.@open	Create the bounded journal using the validated nonzero capacity.
-host-plugins/services	vibeshine::audit::MemoryAuditRecorder::snapshot	direct	admission.audit	Return the latest SDK events in order, with eviction tested at capacity one.
-host-plugins/services	vibeshine::audit::RecordError::new	adapter	admission.delivery_failures	A failed admission.audit delivery creates a log-safe RecordError and increments the observable counter.
-host-plugins/services	vibeshine::drivers::State::as_str	data	admission.driver.inspect	Expose the finding's canonical SDK state string.
-host-plugins/services	vibeshine::drivers::core_dependencies	direct	admission.driver.core	Collect the platform-specific declarations from the host catalog.
-host-plugins/services	vibeshine::drivers::dependencies_available	direct	admission.driver.available	Use the SDK driver check and logger to evaluate required and optional declarations.
-host-plugins/services	vibeshine::drivers::inspect	direct	admission.driver.inspect	Run only a registered read-only host check for this driver ID.
-host-plugins/services	vibeshine::drivers::linux_module_name	direct	admission.driver.linux_module	Resolve an exact catalog module ID subject to the SDK naming rules.
-host-plugins/services	vibeshine::drivers::name	direct	admission.driver.name	Get the trusted catalog's display name for a driver ID.
+host-plugins/services	streaming_host_services::AuditId::get	data	admission.audit	The numeric audit_id in each journal event is the recorder's SDK-issued identifier.
+host-plugins/services	streaming_host_services::Enforcement::audit_id	data	admission.enforcement	The action carries the original assessment ID, checked against the rejection receipt.
+host-plugins/services	streaming_host_services::Enforcement::reason	data	admission.enforcement	The authorized action exposes the registered reason string.
+host-plugins/services	streaming_host_services::Enforcement::target	data	admission.enforcement	The authorized action includes target kind and serial, checked against the opened request.
+host-plugins/services	streaming_host_services::ExchangeAttempt::retire	lifecycle	admission.exchange.serve	The retire preparation step explicitly revokes this attempt before another can start.
+host-plugins/services	streaming_host_services::ExchangeAttempt::target	adapter	admission.exchange.serve	Preparation and the one-shot exchange grant for registry startup operate on this exact attempt target.
+host-plugins/services	streaming_host_services::ManagedTarget::advance_exchange_preparation	callback	admission.exchange.serve	The advance step updates the current preparation stage under the writer's admission gate.
+host-plugins/services	streaming_host_services::ManagedTarget::assess	direct	admission.assess	Host policy assesses the target with verified evidence and preserves unresolved audit IDs for deadline evidence.
+host-plugins/services	streaming_host_services::ManagedTarget::begin_exchange_attempt	callback	admission.exchange.serve	The begin step starts an attempt and returns false after a single-use stage.
+host-plugins/services	streaming_host_services::ManagedTarget::begin_single_use_preparation	callback	admission.exchange.serve	The single_use step marks nonrepeatable work and suppresses retry.
+host-plugins/services	streaming_host_services::ManagedTarget::exchange_is_pending	data	admission.exchange.serve	Every intermediate preparation callback receives the writer's pending flag.
+host-plugins/services	streaming_host_services::ManagedTarget::id	direct	admission.target	Get the kind and serial of this handle's managed target.
+host-plugins/services	streaming_host_services::ManagedTarget::reporter	adapter	admission.report	The observation is sent through a reporter bound to the target and its host-selected origin.
+host-plugins/services	streaming_host_services::ManagedTarget::shared_session	lifecycle	admission.@share.session	Export the actual settlement gate with immutable origin. Cross-thread clones share this target.
+host-plugins/services	streaming_host_services::NetworkHost::manage_request	lifecycle	admission.@open	The default configuration creates one request with a one-shot rejection callback.
+host-plugins/services	streaming_host_services::NetworkHost::manage_session	lifecycle	admission.@open	Session mode creates one managed target with a one-shot termination callback.
+host-plugins/services	streaming_host_services::NetworkHost::new	lifecycle	admission.@open	Create an authority with bounded journal and emergency logger.
+host-plugins/services	streaming_host_services::NetworkHost::plugin_network	adapter	admission.exchange.listen	Create the listener capability with the bound plugin identity and exact verified peer and bind grants.
+host-plugins/services	streaming_host_services::Origin::component	data	admission.@open	Without a plugin the validated component becomes the origin preserved in the audit.
+host-plugins/services	streaming_host_services::Origin::plugin	data	admission.@open	The plugin option binds a validated plugin ID and component to this authority's reports.
+host-plugins/services	streaming_host_services::SharedSession::assess_access_withdrawal	direct	admission.withdraw	Request host assessment of verified withdrawal using the existing session target.
+host-plugins/services	streaming_host_services::SharedSession::settle	direct	admission.settle	Close further enforcement on this session and return its prior authorized action.
+host-plugins/services	streaming_host_services::TargetId::kind	data	admission.target	Expose the request or session kind of this SDK target.
+host-plugins/services	streaming_host_services::TargetId::serial	data	admission.target	Expose the SDK-issued serial used for matching this target to journal events.
+host-plugins/services	streaming_host_services::audit::AuditRecorder::record	callback	admission.@open	With publish_audit the recorder calls admission.audit after journaling and before dispatch.
+host-plugins/services	streaming_host_services::audit::EmergencyLogger::record_failure	callback	admission.@open	With emergency_callback the fallback sink receives admission.emergency on a failed audit write.
+host-plugins/services	streaming_host_services::audit::MemoryAuditRecorder::new	lifecycle	admission.@open	Create the bounded journal using the validated nonzero capacity.
+host-plugins/services	streaming_host_services::audit::MemoryAuditRecorder::snapshot	direct	admission.audit	Return the latest SDK events in order, with eviction tested at capacity one.
+host-plugins/services	streaming_host_services::audit::RecordError::new	adapter	admission.delivery_failures	A failed admission.audit delivery creates a log-safe RecordError and increments the observable counter.
+host-plugins/services	streaming_host_services::drivers::State::as_str	data	admission.driver.inspect	Expose the finding's canonical SDK state string.
+host-plugins/services	streaming_host_services::drivers::core_dependencies	direct	admission.driver.core	Collect the platform-specific declarations from the host catalog.
+host-plugins/services	streaming_host_services::drivers::dependencies_available	direct	admission.driver.available	Use the SDK driver check and logger to evaluate required and optional declarations.
+host-plugins/services	streaming_host_services::drivers::inspect	direct	admission.driver.inspect	Run only a registered read-only host check for this driver ID.
+host-plugins/services	streaming_host_services::drivers::linux_module_name	direct	admission.driver.linux_module	Resolve an exact catalog module ID subject to the SDK naming rules.
+host-plugins/services	streaming_host_services::drivers::name	direct	admission.driver.name	Get the trusted catalog's display name for a driver ID.

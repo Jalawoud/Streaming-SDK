@@ -232,7 +232,7 @@ fn artifacts_and_updates_are_bound_to_the_verified_index() {
     let src = loaded(&envelope(&k, &c.to_string(), None)).unwrap();
     let sig = hex::decode(sign(&k, body)).unwrap();
     let (b, s) = artifact_with(&src, &m, &|url, cap| {
-        if url == format!("{BASE}artifacts/{}.m7", m.sha256) {
+        if url == format!("{BASE}artifacts/{}.stream", m.sha256) {
             assert_eq!(cap, MODULE_LIMIT);
             Ok(body.to_vec())
         } else {

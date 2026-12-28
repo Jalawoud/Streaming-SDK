@@ -1,11 +1,11 @@
 use super::ffi::Settings;
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     BitDepth, Chroma, Codec, EncoderConfig, EncoderError, EncoderErrorKind, EncoderResult,
     FrameKind, PixelFormat, TuningValue,
 };
-use vibeshine_sdk::logging::Logger;
+use streaming_host_sdk::logging::Logger;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Backend {
@@ -53,11 +53,11 @@ impl Backend {
         logger: &Logger,
     ) -> EncoderResult<EncoderConfig> {
         let mut config = config.clone();
-        #[cfg(all(target_os = "linux", vibeshine_ffmpeg_vaapi_dma))]
+        #[cfg(all(target_os = "linux", streaming_ffmpeg_vaapi_dma))]
         if self == Self::Vaapi
             && config.input == FrameKind::DmaBuf
             && config.adapter.is_none()
-            && std::env::var_os("VIBESHINE_RENDER_NODE").is_none()
+            && std::env::var_os("STREAMING_RENDER_NODE").is_none()
         {
             config.adapter = Some(super::vaapi_device::default_render_node()?);
         }
@@ -101,7 +101,7 @@ impl Backend {
                 #[cfg_attr(
                     dylint_lib = "vibeshine_invariants",
                     expect(
-                        vibeshine_feature_without_warning,
+                        streaming_feature_without_warning,
                         reason = "The preceding branch logs when VBAQ was enabled; writing the already-disabled value is not a feature transition."
                     )
                 )]
@@ -221,13 +221,13 @@ impl Backend {
         let inputs = inputs.chain([FrameKind::DmaBuf]);
         #[cfg(target_os = "freebsd")]
         let inputs = inputs.chain(
-            ((self == Self::Vaapi && cfg!(vibeshine_ffmpeg_vaapi_dma))
-                || (self == Self::Vulkan && cfg!(vibeshine_ffmpeg_vulkan_dma)))
+            ((self == Self::Vaapi && cfg!(streaming_ffmpeg_vaapi_dma))
+                || (self == Self::Vulkan && cfg!(streaming_ffmpeg_vulkan_dma)))
             .then_some(FrameKind::DmaBuf),
         );
         #[cfg(target_os = "windows")]
         let inputs = {
-            use vibeshine_sdk::encoder::NativeFormat;
+            use streaming_host_sdk::encoder::NativeFormat;
             let rgb_float = matches!(self, Self::Amd | Self::MediaFoundation | Self::QuickSync)
                 .then_some(Rgba16Float);
             inputs.chain(
@@ -239,7 +239,7 @@ impl Backend {
         };
         #[cfg(target_os = "macos")]
         let inputs = {
-            use vibeshine_sdk::encoder::NativeFormat;
+            use streaming_host_sdk::encoder::NativeFormat;
             let native = (self == Self::VideoToolbox).then_some([Nv12, P010]);
             inputs.chain(
                 native
@@ -277,10 +277,10 @@ impl Backend {
                 "The backend cannot import the negotiated frame kind",
             ));
         }
-        #[cfg(all(target_os = "freebsd", vibeshine_ffmpeg_dma))]
+        #[cfg(all(target_os = "freebsd", streaming_ffmpeg_dma))]
         if config.input == FrameKind::DmaBuf {
             freebsd_render_node(config)?;
-            let pq = config.color.space == vibeshine_sdk::encoder::ColorSpace::Bt2020Pq;
+            let pq = config.color.space == streaming_host_sdk::encoder::ColorSpace::Bt2020Pq;
             if config.chroma != Chroma::Yuv420 || pq != (config.bit_depth == BitDepth::Ten) {
                 return Err(unsupported(
                     "FreeBSD DMA-BUF input requires NV12 SDR or BT.2020 PQ P010 output",
@@ -808,7 +808,7 @@ fn nvenc_options(options: &mut Options, config: &EncoderConfig) -> EncoderResult
     Ok(())
 }
 
-#[cfg(all(target_os = "freebsd", vibeshine_ffmpeg_dma))]
+#[cfg(all(target_os = "freebsd", streaming_ffmpeg_dma))]
 pub(super) fn freebsd_render_node(config: &EncoderConfig) -> EncoderResult<&std::path::Path> {
     let selected = config
         .adapter
@@ -831,7 +831,7 @@ fn device_name(backend: Backend, config: &EncoderConfig) -> EncoderResult<Option
     let selected = config.adapter.as_deref();
     #[cfg(target_os = "linux")]
     if matches!(backend, Backend::Vaapi | Backend::Vulkan | Backend::Nvenc)
-        && std::env::var_os("VIBESHINE_RENDER_NODE").is_some()
+        && std::env::var_os("STREAMING_RENDER_NODE").is_some()
     {
         // Resolve the configured selection against the host's render-node
         // grant. A numeric device index cannot identify a granted render node.
@@ -898,7 +898,7 @@ pub(super) fn invalid(reason: &'static str) -> EncoderError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vibeshine_sdk::encoder::FrameRate;
+    use streaming_host_sdk::encoder::FrameRate;
 
     #[test]
     fn output_lookahead_covers_amf_and_buffered_software_routes() {

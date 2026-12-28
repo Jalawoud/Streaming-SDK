@@ -1,13 +1,13 @@
 [package]
-name = "vibeshine-portable"
+name = "streaming-portable"
 version = "1.0.0"
 edition = "2024"
 publish = false
-description = "Vibeshine native host and plugin runtime"
+description = "Streaming native host and plugin runtime"
 readme = "rust.md"
 include = [
     "/src/**/*.rs",
-    "/include/vibeshine.h",
+    "/include/streaming_portable.h",
     "/examples/*.rs",
     "/tests/rust*.rs",
     "/tests/session_plugin.c",
@@ -16,7 +16,7 @@ include = [
 ]
 
 [lib]
-name = "vibeshine_portable"
+name = "streaming_portable"
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [workspace]

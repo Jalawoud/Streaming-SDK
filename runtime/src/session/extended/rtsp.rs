@@ -10,7 +10,7 @@ use std::{
     net::{SocketAddr, TcpStream},
     time::{Duration, Instant},
 };
-use stream_compat::offer::{Framing, Request, attribute};
+use streaming_compat::offer::{Framing, Request, attribute};
 
 const CONTROL: &str = "streamid=control/13/0";
 const LIMIT: usize = 65536;

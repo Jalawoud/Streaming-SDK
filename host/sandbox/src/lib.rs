@@ -6,7 +6,7 @@
 #[cfg(target_os = "linux")]
 use std::os::unix::net::UnixStream;
 use std::{path::PathBuf, sync::Arc, time::Duration};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     interfaces::Services,
     lifecycle::ResourceReuse,
     logging::Logger,
@@ -21,8 +21,8 @@ pub use process::WorkerProcess;
 #[cfg(windows)]
 pub mod windows {
     #[cfg(feature = "native")]
-    pub use vibeshine_worker_windows::native_account;
-    pub use vibeshine_worker_windows::{
+    pub use streaming_worker_windows::native_account;
+    pub use streaming_worker_windows::{
         Child as SceneChild, account, open_data_file, open_package_file, read_package_dir,
         spawn_scene_checked,
     };
@@ -100,14 +100,14 @@ pub trait Supervision: Clone + Send + Sync + 'static {
 }
 
 #[cfg(feature = "security")]
-impl Supervision for vibeshine_sdk_security::Mediator {
+impl Supervision for streaming_security::Mediator {
     fn owner(&self) -> Option<&str> {
         Some(&self.binding().owner)
     }
     fn snapshot(&self) -> Snapshot<'_> {
         match self.grants() {
-            vibeshine_sdk_security::Grants::Isolated(g) => Snapshot::Isolated(g),
-            vibeshine_sdk_security::Grants::Native(g) => Snapshot::Native(g),
+            streaming_security::Grants::Isolated(g) => Snapshot::Isolated(g),
+            streaming_security::Grants::Native(g) => Snapshot::Native(g),
         }
     }
     fn active(&self) -> bool {
@@ -148,7 +148,7 @@ impl Supervision for Local {
 }
 
 pub struct NetworkChannel {
-    pub handler: Box<dyn vibeshine_sdk::network::Network>,
+    pub handler: Box<dyn streaming_host_sdk::network::Network>,
     pub retire: Box<dyn FnOnce() -> Option<std::io::ErrorKind> + Send>,
 }
 
@@ -474,7 +474,7 @@ impl Resources<'_> {
                 || self.encoder_channel.is_some()
                 || !activation.is_some_and(|a| {
                     a.level() == Level::User
-                        && a.allows_worker(vibeshine_sdk::frame_processor::OPERATION)
+                        && a.allows_worker(streaming_host_sdk::frame_processor::OPERATION)
                 }))
         {
             return Err("Missing or conflicting processor device grant".into());
@@ -523,7 +523,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn an_encoder_and_a_frame_processor_need_distinct_grants_and_devices() {
-        use vibeshine_sdk::privileges::Operation;
+        use streaming_host_sdk::privileges::Operation;
         let activation = |name: &str| {
             let op = Operation {
                 interface: WORKER_INTERFACE.into(),
@@ -558,7 +558,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn gpu_does_not_imply_frame_access_or_extra_libraries() {
-        use vibeshine_sdk::privileges::Operation;
+        use streaming_host_sdk::privileges::Operation;
         let node = std::path::Path::new("/dev/dri/renderD128");
         let libraries = EncoderDevice {
             render_node: PathBuf::new(),
@@ -588,7 +588,7 @@ mod tests {
     #[cfg(feature = "security")]
     #[test]
     fn full_trust_approval_cannot_select_an_isolated_launch() {
-        use vibeshine_sdk_security::{Policy, Request};
+        use streaming_security::{Policy, Request};
         let owner = format!("publisher:{}:example", "1".repeat(64));
         let native = NativeApproval::new(owner.clone(), "2".repeat(64), 1, vec![]).unwrap();
         let grant = Policy::default()

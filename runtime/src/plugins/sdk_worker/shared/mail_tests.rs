@@ -180,13 +180,13 @@ fn unverified_peer_gets_no_handles_and_retains_pipe_transport() {
 #[ignore = "requires Windows SDK AppContainer startup"]
 fn mismatched_pipe_proof_keeps_the_real_worker_on_pipes() {
     use super::super::super::{MAGIC, OPEN, lane};
-    use vibeshine_sdk_sandbox::Sandbox;
+    use streaming_sandbox::Sandbox;
     let (mut t, input, output) = Transport::pipes().unwrap();
     let inherited = input.as_raw_handle();
     // The real process ID and numeric input handle alone are insufficient.
     // The other endpoint belongs to this launch but is a different object.
     let wrong = output.as_handle().try_clone_to_owned().unwrap();
-    let child = Sandbox::new("core.tsuki", include_bytes!(env!("TSUKI_CORE_IMAGE")))
+    let child = Sandbox::new("core.client", include_bytes!(env!("STREAMING_CORE_IMAGE")))
         .spawn(input, output)
         .unwrap();
     t.connect(inherited, wrong).unwrap();

@@ -1,73 +1,73 @@
-host	vibeshine_sdk::interfaces::DeferredId::new	data	interfaces.run_deferred	The host-issued 16-byte receipt deserializes into DeferredId and stays bound to its broker connection.
-host	vibeshine_sdk::interfaces::Descriptor::validate	direct	interfaces.descriptor.validate	Parse and validate the public descriptor before registration.
-host	vibeshine_sdk::interfaces::InterfaceError::reason	direct	interfaces.error.reason	SDK explanation of a serialized InterfaceError.
-host	vibeshine_sdk::interfaces::Requirement::new	direct	interfaces.requirement.validate	Reconstruct wire id, major and minimum minor using Requirement::new.
-host	vibeshine_sdk::interfaces::Requirement::validate	direct	interfaces.requirement.validate	Validate identifier and nonzero major without dispatch.
-host	vibeshine_sdk::interfaces::Requirement::validate_call	direct	interfaces.method.validate	Check operation name and serialized payload bound.
-host	vibeshine_sdk::interfaces::Services::defer	direct	interfaces.defer_raw	Preserve serialized payloads and SDK result envelopes on the granted worker connection.
-host	vibeshine_sdk::interfaces::Services::invoke	direct	interfaces.invoke_raw	Preserve serialized payloads and SDK result envelopes on the granted worker connection.
-host	vibeshine_sdk::interfaces::Services::invoke_reported	direct	interfaces.invoke_reported_raw	Preserve serialized payloads and SDK result envelopes on the granted worker connection.
-host	vibeshine_sdk::interfaces::Services::resolve	direct	interfaces.resolve	Resolve visible descriptor over private or stdio services.
-host	vibeshine_sdk::interfaces::Services::run_deferred	direct	interfaces.run_deferred_raw	Preserve serialized payloads and SDK result envelopes on the granted worker connection.
-host	vibeshine_sdk::interfaces::call	adapter	interfaces.call	Generic Value input and output use SDK call through MethodRef.
-host	vibeshine_sdk::interfaces::call_reported	adapter	interfaces.call_reported	Generic JSON method retains reported operation diagnostics.
-host	vibeshine_sdk::interfaces::capture_observer::protocol::Acknowledgement::check	direct	interfaces.observer.exchange_reported	Return a violation alongside the unmodified acknowledgement.
-host	vibeshine_sdk::interfaces::capture_observer::protocol::exchange	direct	interfaces.observer.exchange	Exchange metadata and enforce matching disposition.
-host	vibeshine_sdk::interfaces::capture_observer::protocol::exchange_reported	direct	interfaces.observer.exchange_reported	Read a bounded acknowledgement including its decision.
-host	vibeshine_sdk::interfaces::capture_observer::protocol::publish	adapter	interfaces.observer.serve	Publish metadata observer using the contextual entry point.
-host	vibeshine_sdk::interfaces::capture_observer::protocol::publish_with_context	callback	interfaces.observer.serve	Observer publisher uses scoped logger and typed receipt callback.
-host	vibeshine_sdk::interfaces::catalog::discover	direct	interfaces.catalog.discover	Iterate ordered validated pages until limit or first error.
-host	vibeshine_sdk::interfaces::extensions::Answer::value	direct	interfaces.hook.value	Return a tagged value only for confirmed success.
-host	vibeshine_sdk::interfaces::extensions::Cursor::after	direct	interfaces.topic.next	Seed the SDK cursor from after.
-host	vibeshine_sdk::interfaces::extensions::Cursor::sequence	direct	interfaces.topic.next	Return cursor even when event decoding fails.
-host	vibeshine_sdk::interfaces::extensions::HookRef::available	direct	interfaces.hook.available	Resolve visibility of the named hook.
-host	vibeshine_sdk::interfaces::extensions::HookRef::broadcast	direct	interfaces.hook.broadcast	Collect independent contributions.
-host	vibeshine_sdk::interfaces::extensions::HookRef::chain	direct	interfaces.hook.chain	Preserve chain order and individual reports.
-host	vibeshine_sdk::interfaces::extensions::HookRef::method	direct	interfaces.hook.method	Construct participant MethodRef matching the hook types.
-host	vibeshine_sdk::interfaces::extensions::HookRef::name	direct	interfaces.hook.method	Validate the named hook operation before constructing the participant.
-host	vibeshine_sdk::interfaces::extensions::HookRef::new	direct	interfaces.hook.method	Build a runtime-named JSON hook.
-host	vibeshine_sdk::interfaces::extensions::TopicRef::latest	direct	interfaces.topic.latest	Read most recent event without advancing cursor.
-host	vibeshine_sdk::interfaces::extensions::TopicRef::name	direct	interfaces.topic.next	Validate nonempty topic name before requesting delivery.
-host	vibeshine_sdk::interfaces::extensions::TopicRef::new	direct	interfaces.topic.publish	Build runtime-named JSON topic.
-host	vibeshine_sdk::interfaces::extensions::TopicRef::next	direct	interfaces.topic.next	Read next event, missed count and updated cursor.
-host	vibeshine_sdk::interfaces::extensions::TopicRef::publish	direct	interfaces.topic.publish	Send bounded event and return assigned sequence.
-host	vibeshine_sdk::interfaces::method::MethodRef::available	direct	interfaces.available	Check granted version and operation membership.
-host	vibeshine_sdk::interfaces::method::MethodRef::call	direct	interfaces.call	Execute versioned method with typed JSON input and output.
-host	vibeshine_sdk::interfaces::method::MethodRef::call_reported	direct	interfaces.call_reported	Separate transport errors from reported decisions.
-host	vibeshine_sdk::interfaces::method::MethodRef::defer	direct	interfaces.defer	Submit scoped request and return broker receipt.
-host	vibeshine_sdk::interfaces::method::MethodRef::new	direct	interfaces.method.validate	Build a borrowed method from input identifiers.
-host	vibeshine_sdk::interfaces::method::MethodRef::requirement	direct	interfaces.method.validate	Extract and validate the method requirement.
-host	vibeshine_sdk::interfaces::method::MethodRef::run_deferred	direct	interfaces.run_deferred	Invoke the deferred request by opaque broker receipt.
-host	vibeshine_sdk::interfaces::worker::Invocation::decode	direct	interfaces.worker.decode	Decode the exact invocation payload through the SDK.
-host	vibeshine_sdk::interfaces::worker::context::CallId::current	direct	interfaces.scope.current	Read current SDK invocation ID or null.
-host	vibeshine_sdk::interfaces::worker::context::CallId::new	direct	interfaces.scope.run	Construct opaque call ID from 16 bytes.
-host	vibeshine_sdk::interfaces::worker::context::CallId::run	callback	interfaces.scope.run	Execute a synchronous helper callback under the supplied correlation scope and restore on exit.
-host	vibeshine_sdk::interfaces::worker::encode	direct	interfaces.worker.encode	Encode JSON subject to SDK size limit.
-host	vibeshine_sdk::interfaces::worker::exchange	adapter	interfaces.worker.exchange_raw	Unscoped transport invokes exchange_scoped with no call ID.
-host	vibeshine_sdk::interfaces::worker::exchange_scoped	direct	interfaces.worker.exchange_raw	Scoped provider exchange passes the grant-bound call ID.
-host	vibeshine_sdk::interfaces::worker::layer::exchange	adapter	interfaces.worker.exchange_raw	Unscoped layer exchange uses no call ID and one continuation.
-host	vibeshine_sdk::interfaces::worker::layer::exchange_scoped	direct	interfaces.worker.exchange_raw	Layer transport preserves caller, route and scoped grant through forwarding.
-host	vibeshine_sdk::interfaces::worker::layer::typed::Forward::call	adapter	interfaces.layer.serve_method	Single-use forward service encodes replacement JSON on the same continuation.
-host	vibeshine_sdk::interfaces::worker::layer::typed::Forward::original	adapter	interfaces.layer.serve_method	Original service consumes the continuation with untouched request bytes.
-host	vibeshine_sdk::interfaces::worker::layer::typed::Response::into_value	direct	interfaces.layer.serve_method	Consume replacement Response for SDK encoding.
-host	vibeshine_sdk::interfaces::worker::layer::typed::Response::new	direct	interfaces.layer.serve_method	Construct typed response for inspection or replacement.
-host	vibeshine_sdk::interfaces::worker::layer::typed::Response::value	direct	interfaces.layer.serve_method	Borrow the typed value for a scoped inspection without rewriting the raw downstream reply.
-host	vibeshine_sdk::interfaces::worker::layer::typed::handle_method	adapter	interfaces.layer.serve_method	Each operation in the layer descriptor supports typed forwarding with an independent continuation and byte-preserving relay.
-host	vibeshine_sdk::interfaces::worker::layer::typed::wrap_method	adapter	interfaces.layer.serve_method	Single-operation wrapper uses wrap_with_context and a borrowed descriptor instead of static names.
-host	vibeshine_sdk::interfaces::worker::layer::wrap	adapter	interfaces.layer.serve	Publish a multi-operation layer with the contextual worker entry point.
-host	vibeshine_sdk::interfaces::worker::layer::wrap_with_context	direct	interfaces.layer.serve_method	Initialize a typed layer with its provider context.
-host	vibeshine_sdk::interfaces::worker::publish	adapter	interfaces.provider.serve_raw	Register the bounded UTF-8 handler through the scoped worker publisher.
-host	vibeshine_sdk::interfaces::worker::publish_with_context	adapter	interfaces.provider.serve_raw	Register the bounded UTF-8 handler through the scoped worker publisher.
-host	vibeshine_sdk::interfaces::worker::read_descriptor	direct	interfaces.@open	Unscoped provider handshake validates descriptor before use.
-host	vibeshine_sdk::interfaces::worker::read_layer_descriptor	direct	interfaces.@open	Unscoped layer handshake rejects provider protocol.
-host	vibeshine_sdk::interfaces::worker::read_scoped_descriptor	direct	interfaces.@open	Scoped provider handshake requires compatible protocol.
-host	vibeshine_sdk::interfaces::worker::read_scoped_layer_descriptor	direct	interfaces.@open	Scoped layer handshake requires compatible protocol.
-host	vibeshine_sdk::interfaces::worker::router::Router::add	adapter	interfaces.provider.serve	Each descriptor operation is registered via the context-aware overload.
-host	vibeshine_sdk::interfaces::worker::router::Router::add_with_context	callback	interfaces.provider.serve	Bind callback to scoped SDK cancellation, logging, reservation, helper and cleanup services.
-host	vibeshine_sdk::interfaces::worker::router::Router::descriptor	direct	interfaces.provider.dispatch	Authorize the exact descriptor derived by the SDK router.
-host	vibeshine_sdk::interfaces::worker::router::Router::dispatch	direct	interfaces.provider.dispatch_exact	Run authorized typed router dispatch with original handler errors and decisions.
-host	vibeshine_sdk::interfaces::worker::router::Router::dispatch_reported	direct	interfaces.provider.dispatch	Validate the local completion using SDK router reporting.
-host	vibeshine_sdk::interfaces::worker::router::Router::new	direct	interfaces.provider.serve	Construct router with descriptor ID and version.
-host	vibeshine_sdk::interfaces::worker::router::Router::publish	direct	interfaces.provider.serve	Publish registered methods on the private worker channel.
-host	vibeshine_sdk::interfaces::worker::router::Router::publish_with_context	adapter	interfaces.provider.serve	Opt-in lifecycle initializes the scoped callback before registration.
-host	vibeshine_sdk::interfaces::worker::router::Router::with_client_crate	direct	interfaces.provider.serve	Carry optional client crate into the handshake descriptor.
+host	streaming_host_sdk::interfaces::DeferredId::new	data	interfaces.run_deferred	The host-issued 16-byte receipt deserializes into DeferredId and stays bound to its broker connection.
+host	streaming_host_sdk::interfaces::Descriptor::validate	direct	interfaces.descriptor.validate	Parse and validate the public descriptor before registration.
+host	streaming_host_sdk::interfaces::InterfaceError::reason	direct	interfaces.error.reason	SDK explanation of a serialized InterfaceError.
+host	streaming_host_sdk::interfaces::Requirement::new	direct	interfaces.requirement.validate	Reconstruct wire id, major and minimum minor using Requirement::new.
+host	streaming_host_sdk::interfaces::Requirement::validate	direct	interfaces.requirement.validate	Validate identifier and nonzero major without dispatch.
+host	streaming_host_sdk::interfaces::Requirement::validate_call	direct	interfaces.method.validate	Check operation name and serialized payload bound.
+host	streaming_host_sdk::interfaces::Services::defer	direct	interfaces.defer_raw	Preserve serialized payloads and SDK result envelopes on the granted worker connection.
+host	streaming_host_sdk::interfaces::Services::invoke	direct	interfaces.invoke_raw	Preserve serialized payloads and SDK result envelopes on the granted worker connection.
+host	streaming_host_sdk::interfaces::Services::invoke_reported	direct	interfaces.invoke_reported_raw	Preserve serialized payloads and SDK result envelopes on the granted worker connection.
+host	streaming_host_sdk::interfaces::Services::resolve	direct	interfaces.resolve	Resolve visible descriptor over private or stdio services.
+host	streaming_host_sdk::interfaces::Services::run_deferred	direct	interfaces.run_deferred_raw	Preserve serialized payloads and SDK result envelopes on the granted worker connection.
+host	streaming_host_sdk::interfaces::call	adapter	interfaces.call	Generic Value input and output use SDK call through MethodRef.
+host	streaming_host_sdk::interfaces::call_reported	adapter	interfaces.call_reported	Generic JSON method retains reported operation diagnostics.
+host	streaming_host_sdk::interfaces::capture_observer::protocol::Acknowledgement::check	direct	interfaces.observer.exchange_reported	Return a violation alongside the unmodified acknowledgement.
+host	streaming_host_sdk::interfaces::capture_observer::protocol::exchange	direct	interfaces.observer.exchange	Exchange metadata and enforce matching disposition.
+host	streaming_host_sdk::interfaces::capture_observer::protocol::exchange_reported	direct	interfaces.observer.exchange_reported	Read a bounded acknowledgement including its decision.
+host	streaming_host_sdk::interfaces::capture_observer::protocol::publish	adapter	interfaces.observer.serve	Publish metadata observer using the contextual entry point.
+host	streaming_host_sdk::interfaces::capture_observer::protocol::publish_with_context	callback	interfaces.observer.serve	Observer publisher uses scoped logger and typed receipt callback.
+host	streaming_host_sdk::interfaces::catalog::discover	direct	interfaces.catalog.discover	Iterate ordered validated pages until limit or first error.
+host	streaming_host_sdk::interfaces::extensions::Answer::value	direct	interfaces.hook.value	Return a tagged value only for confirmed success.
+host	streaming_host_sdk::interfaces::extensions::Cursor::after	direct	interfaces.topic.next	Seed the SDK cursor from after.
+host	streaming_host_sdk::interfaces::extensions::Cursor::sequence	direct	interfaces.topic.next	Return cursor even when event decoding fails.
+host	streaming_host_sdk::interfaces::extensions::HookRef::available	direct	interfaces.hook.available	Resolve visibility of the named hook.
+host	streaming_host_sdk::interfaces::extensions::HookRef::broadcast	direct	interfaces.hook.broadcast	Collect independent contributions.
+host	streaming_host_sdk::interfaces::extensions::HookRef::chain	direct	interfaces.hook.chain	Preserve chain order and individual reports.
+host	streaming_host_sdk::interfaces::extensions::HookRef::method	direct	interfaces.hook.method	Construct participant MethodRef matching the hook types.
+host	streaming_host_sdk::interfaces::extensions::HookRef::name	direct	interfaces.hook.method	Validate the named hook operation before constructing the participant.
+host	streaming_host_sdk::interfaces::extensions::HookRef::new	direct	interfaces.hook.method	Build a runtime-named JSON hook.
+host	streaming_host_sdk::interfaces::extensions::TopicRef::latest	direct	interfaces.topic.latest	Read most recent event without advancing cursor.
+host	streaming_host_sdk::interfaces::extensions::TopicRef::name	direct	interfaces.topic.next	Validate nonempty topic name before requesting delivery.
+host	streaming_host_sdk::interfaces::extensions::TopicRef::new	direct	interfaces.topic.publish	Build runtime-named JSON topic.
+host	streaming_host_sdk::interfaces::extensions::TopicRef::next	direct	interfaces.topic.next	Read next event, missed count and updated cursor.
+host	streaming_host_sdk::interfaces::extensions::TopicRef::publish	direct	interfaces.topic.publish	Send bounded event and return assigned sequence.
+host	streaming_host_sdk::interfaces::method::MethodRef::available	direct	interfaces.available	Check granted version and operation membership.
+host	streaming_host_sdk::interfaces::method::MethodRef::call	direct	interfaces.call	Execute versioned method with typed JSON input and output.
+host	streaming_host_sdk::interfaces::method::MethodRef::call_reported	direct	interfaces.call_reported	Separate transport errors from reported decisions.
+host	streaming_host_sdk::interfaces::method::MethodRef::defer	direct	interfaces.defer	Submit scoped request and return broker receipt.
+host	streaming_host_sdk::interfaces::method::MethodRef::new	direct	interfaces.method.validate	Build a borrowed method from input identifiers.
+host	streaming_host_sdk::interfaces::method::MethodRef::requirement	direct	interfaces.method.validate	Extract and validate the method requirement.
+host	streaming_host_sdk::interfaces::method::MethodRef::run_deferred	direct	interfaces.run_deferred	Invoke the deferred request by opaque broker receipt.
+host	streaming_host_sdk::interfaces::worker::Invocation::decode	direct	interfaces.worker.decode	Decode the exact invocation payload through the SDK.
+host	streaming_host_sdk::interfaces::worker::context::CallId::current	direct	interfaces.scope.current	Read current SDK invocation ID or null.
+host	streaming_host_sdk::interfaces::worker::context::CallId::new	direct	interfaces.scope.run	Construct opaque call ID from 16 bytes.
+host	streaming_host_sdk::interfaces::worker::context::CallId::run	callback	interfaces.scope.run	Execute a synchronous helper callback under the supplied correlation scope and restore on exit.
+host	streaming_host_sdk::interfaces::worker::encode	direct	interfaces.worker.encode	Encode JSON subject to SDK size limit.
+host	streaming_host_sdk::interfaces::worker::exchange	adapter	interfaces.worker.exchange_raw	Unscoped transport invokes exchange_scoped with no call ID.
+host	streaming_host_sdk::interfaces::worker::exchange_scoped	direct	interfaces.worker.exchange_raw	Scoped provider exchange passes the grant-bound call ID.
+host	streaming_host_sdk::interfaces::worker::layer::exchange	adapter	interfaces.worker.exchange_raw	Unscoped layer exchange uses no call ID and one continuation.
+host	streaming_host_sdk::interfaces::worker::layer::exchange_scoped	direct	interfaces.worker.exchange_raw	Layer transport preserves caller, route and scoped grant through forwarding.
+host	streaming_host_sdk::interfaces::worker::layer::typed::Forward::call	adapter	interfaces.layer.serve_method	Single-use forward service encodes replacement JSON on the same continuation.
+host	streaming_host_sdk::interfaces::worker::layer::typed::Forward::original	adapter	interfaces.layer.serve_method	Original service consumes the continuation with untouched request bytes.
+host	streaming_host_sdk::interfaces::worker::layer::typed::Response::into_value	direct	interfaces.layer.serve_method	Consume replacement Response for SDK encoding.
+host	streaming_host_sdk::interfaces::worker::layer::typed::Response::new	direct	interfaces.layer.serve_method	Construct typed response for inspection or replacement.
+host	streaming_host_sdk::interfaces::worker::layer::typed::Response::value	direct	interfaces.layer.serve_method	Borrow the typed value for a scoped inspection without rewriting the raw downstream reply.
+host	streaming_host_sdk::interfaces::worker::layer::typed::handle_method	adapter	interfaces.layer.serve_method	Each operation in the layer descriptor supports typed forwarding with an independent continuation and byte-preserving relay.
+host	streaming_host_sdk::interfaces::worker::layer::typed::wrap_method	adapter	interfaces.layer.serve_method	Single-operation wrapper uses wrap_with_context and a borrowed descriptor instead of static names.
+host	streaming_host_sdk::interfaces::worker::layer::wrap	adapter	interfaces.layer.serve	Publish a multi-operation layer with the contextual worker entry point.
+host	streaming_host_sdk::interfaces::worker::layer::wrap_with_context	direct	interfaces.layer.serve_method	Initialize a typed layer with its provider context.
+host	streaming_host_sdk::interfaces::worker::publish	adapter	interfaces.provider.serve_raw	Register the bounded UTF-8 handler through the scoped worker publisher.
+host	streaming_host_sdk::interfaces::worker::publish_with_context	adapter	interfaces.provider.serve_raw	Register the bounded UTF-8 handler through the scoped worker publisher.
+host	streaming_host_sdk::interfaces::worker::read_descriptor	direct	interfaces.@open	Unscoped provider handshake validates descriptor before use.
+host	streaming_host_sdk::interfaces::worker::read_layer_descriptor	direct	interfaces.@open	Unscoped layer handshake rejects provider protocol.
+host	streaming_host_sdk::interfaces::worker::read_scoped_descriptor	direct	interfaces.@open	Scoped provider handshake requires compatible protocol.
+host	streaming_host_sdk::interfaces::worker::read_scoped_layer_descriptor	direct	interfaces.@open	Scoped layer handshake requires compatible protocol.
+host	streaming_host_sdk::interfaces::worker::router::Router::add	adapter	interfaces.provider.serve	Each descriptor operation is registered via the context-aware overload.
+host	streaming_host_sdk::interfaces::worker::router::Router::add_with_context	callback	interfaces.provider.serve	Bind callback to scoped SDK cancellation, logging, reservation, helper and cleanup services.
+host	streaming_host_sdk::interfaces::worker::router::Router::descriptor	direct	interfaces.provider.dispatch	Authorize the exact descriptor derived by the SDK router.
+host	streaming_host_sdk::interfaces::worker::router::Router::dispatch	direct	interfaces.provider.dispatch_exact	Run authorized typed router dispatch with original handler errors and decisions.
+host	streaming_host_sdk::interfaces::worker::router::Router::dispatch_reported	direct	interfaces.provider.dispatch	Validate the local completion using SDK router reporting.
+host	streaming_host_sdk::interfaces::worker::router::Router::new	direct	interfaces.provider.serve	Construct router with descriptor ID and version.
+host	streaming_host_sdk::interfaces::worker::router::Router::publish	direct	interfaces.provider.serve	Publish registered methods on the private worker channel.
+host	streaming_host_sdk::interfaces::worker::router::Router::publish_with_context	adapter	interfaces.provider.serve	Opt-in lifecycle initializes the scoped callback before registration.
+host	streaming_host_sdk::interfaces::worker::router::Router::with_client_crate	direct	interfaces.provider.serve	Carry optional client crate into the handshake descriptor.

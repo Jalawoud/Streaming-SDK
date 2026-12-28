@@ -170,7 +170,7 @@ mod tests {
     use super::*;
     use crate::usbip::{DualSenseDevice, PadHandle, pcm_input::Routes};
     use std::sync::mpsc;
-    use vibeshine_sdk::stream::{GamepadCapabilities, GamepadEffect};
+    use streaming_host_sdk::stream::{GamepadCapabilities, GamepadEffect};
 
     fn route() -> (Routes, PadHandle, PcmInput) {
         let (d, h) =

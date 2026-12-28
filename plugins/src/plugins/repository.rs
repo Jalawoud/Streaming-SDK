@@ -21,7 +21,7 @@ use transport::{canonical, get};
 
 include!("../../assets/plugin-collection/embedded.rs");
 
-pub const OFFICIAL: &str = "tsuki:collection";
+pub const OFFICIAL: &str = "streaming:collection";
 const INDEX_LIMIT: usize = 512 * 1024;
 const CATALOG_LIMIT: usize = 256 * 1024;
 const MODULE_LIMIT: usize = 2560; // v1 operation tables + header
@@ -332,7 +332,7 @@ fn artifact_with(source: &Source, m: &Manifest, fetch: &Fetch<'_>) -> Result<(Ve
         } else {
             format!("{}artifacts/{hash}", source.address)
         };
-        let bytes = fetch(&format!("{prefix}.m7"), MODULE_LIMIT)?;
+        let bytes = fetch(&format!("{prefix}.stream"), MODULE_LIMIT)?;
         if bytes.len() > MODULE_LIMIT {
             return Err(Problem::Limit.into());
         }

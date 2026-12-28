@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     logging::{Diagnostic, FailureAction, Logger, Warning},
     outcome::Decision,
 };
@@ -26,7 +26,7 @@ const COPY_REPLY_WAIT: Duration = Duration::from_millis(40);
 const PREPARATION_WAIT: Duration = Duration::from_secs(2);
 const COPY_FAILURE_WAIT: Duration = Duration::from_millis(2500);
 const DIAGNOSTIC_QUEUE_SIZE: usize = 32;
-const SNAPSHOT_GATE: &str = "/run/vibeshine-virtual-screen/snapshot.lock";
+const SNAPSHOT_GATE: &str = "/run/streaming-host-virtual-screen/snapshot.lock";
 
 #[derive(Debug)]
 pub(super) struct SnapshotFailure {
@@ -556,7 +556,7 @@ mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
     use std::sync::Mutex;
-    use vibeshine_sdk::logging::Diagnostic;
+    use streaming_host_sdk::logging::Diagnostic;
 
     #[test]
     fn failed_gpu_read_is_reported_before_its_guard_can_be_released() {
@@ -886,7 +886,7 @@ mod tests {
         );
     }
 
-    #[cfg(all(vibeshine_capture_snapshot, target_endian = "little"))]
+    #[cfg(all(streaming_capture_snapshot, target_endian = "little"))]
     #[test]
     #[ignore = "requires snapshot-target and an NVIDIA render device"]
     fn independent_gpu_workers_copy_two_tiled_sources() {
@@ -903,8 +903,8 @@ mod tests {
             None,
         )
         .unwrap();
-        let mut child = Command::new(std::env::var_os("VIBESHINE_TEST_SNAPSHOT_TARGET").unwrap())
-            .arg(std::env::var_os("VIBESHINE_TEST_RENDER_NODE").unwrap())
+        let mut child = Command::new(std::env::var_os("STREAMING_TEST_SNAPSHOT_TARGET").unwrap())
+            .arg(std::env::var_os("STREAMING_TEST_RENDER_NODE").unwrap())
             .arg("--workers")
             .stdout(Stdio::from(target))
             .spawn()
@@ -961,10 +961,10 @@ mod tests {
 
     #[test]
     fn snapshot_gate_child() {
-        let Ok(path) = std::env::var("VIBESHINE_SNAPSHOT_TEST_GATE_PATH") else {
+        let Ok(path) = std::env::var("STREAMING_SNAPSHOT_TEST_GATE_PATH") else {
             return;
         };
-        let held = std::env::var("VIBESHINE_SNAPSHOT_TEST_GATE_HELD").unwrap() == "1";
+        let held = std::env::var("STREAMING_SNAPSHOT_TEST_GATE_HELD").unwrap() == "1";
         let result = acquire_gate(Path::new(&path), rustix::process::geteuid().as_raw());
         assert_eq!(result.is_err(), held);
     }
@@ -983,8 +983,8 @@ mod tests {
         let run_child = |held: &str| {
             let result = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "broker::snapshots::tests::snapshot_gate_child"])
-                .env("VIBESHINE_SNAPSHOT_TEST_GATE_PATH", &path)
-                .env("VIBESHINE_SNAPSHOT_TEST_GATE_HELD", held)
+                .env("STREAMING_SNAPSHOT_TEST_GATE_PATH", &path)
+                .env("STREAMING_SNAPSHOT_TEST_GATE_HELD", held)
                 .output()
                 .unwrap();
             assert!(

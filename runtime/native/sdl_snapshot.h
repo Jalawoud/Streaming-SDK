@@ -20,8 +20,8 @@ extern "C" {
 void ml_timing_frame(SdlTiming *t, uint64_t id, uint64_t submit, uint64_t target,
                      uint64_t start, uint64_t prepared);
 int ml_sdl_snapshot(SdlTiming *t, uint64_t now, void *tracker, unsigned fps, unsigned hz,
-                    M7TimingSnapshot *out, size_t size);
-unsigned ml_sdl_points(const SdlTiming *t, M7GraphFrame *out, unsigned capacity);
+                    StreamingTimingSnapshot *out, size_t size);
+unsigned ml_sdl_points(const SdlTiming *t, StreamingGraphFrame *out, unsigned capacity);
 
 #ifdef __cplusplus
 }

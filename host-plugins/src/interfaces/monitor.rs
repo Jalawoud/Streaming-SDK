@@ -2,7 +2,7 @@
 use super::SessionInterfaces;
 use crate::Error;
 use std::sync::{Arc, Mutex};
-use vibeshine_sdk::session::{Phase, SessionEvent, SessionSnapshot};
+use streaming_host_sdk::session::{Phase, SessionEvent, SessionSnapshot};
 
 #[derive(Clone, Default)]
 pub struct SessionMonitor(Arc<Mutex<SessionSnapshot>>);

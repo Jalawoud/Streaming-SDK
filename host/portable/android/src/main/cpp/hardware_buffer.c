@@ -2,7 +2,7 @@
 #include <stdint.h>
 
 JNIEXPORT jlong JNICALL
-Java_com_vibeshine_sdk_AndroidMedia_acquire(JNIEnv *env, jclass type, jobject object) {
+Java_org_streaming_portable_sdk_AndroidMedia_acquire(JNIEnv *env, jclass type, jobject object) {
     (void)type;
     AHardwareBuffer *buffer = AHardwareBuffer_fromHardwareBuffer(env, object);
     if (!buffer || (*env)->ExceptionCheck(env)) return 0;
@@ -11,14 +11,14 @@ Java_com_vibeshine_sdk_AndroidMedia_acquire(JNIEnv *env, jclass type, jobject ob
 }
 
 JNIEXPORT void JNICALL
-Java_com_vibeshine_sdk_AndroidMedia_release(JNIEnv *env, jclass type, jlong handle) {
+Java_org_streaming_portable_sdk_AndroidMedia_release(JNIEnv *env, jclass type, jlong handle) {
     (void)env;
     (void)type;
     AHardwareBuffer_release((AHardwareBuffer *)(uintptr_t)handle);
 }
 
 JNIEXPORT jobject JNICALL
-Java_com_vibeshine_sdk_AndroidMedia_wrap(JNIEnv *env, jclass type, jlong handle) {
+Java_org_streaming_portable_sdk_AndroidMedia_wrap(JNIEnv *env, jclass type, jlong handle) {
     (void)type;
     // This Java object owns a distinct reference. The wrapper closes it on every exit.
     return AHardwareBuffer_toHardwareBuffer(env, (AHardwareBuffer *)(uintptr_t)handle);

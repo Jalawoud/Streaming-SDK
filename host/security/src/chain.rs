@@ -10,7 +10,7 @@ use std::{
     },
     time::Instant,
 };
-use vibeshine_sdk::settings::peer;
+use streaming_host_sdk::settings::peer;
 
 const MAX_DEPTH: usize = 32;
 const OPEN: u8 = 0;

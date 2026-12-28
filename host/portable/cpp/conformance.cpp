@@ -1,4 +1,4 @@
-#include <vibeshine.hpp>
+#include <streaming_portable.hpp>
 
 #include <iostream>
 #include <type_traits>
@@ -12,7 +12,7 @@
     } while (false)
 
 namespace {
-using namespace vibeshine;
+using namespace streaming;
 
 static_assert(!std::is_copy_constructible_v<Plugin>);
 static_assert(std::is_nothrow_move_constructible_v<Plugin>);

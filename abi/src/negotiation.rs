@@ -5,7 +5,7 @@ use roxmltree::Document;
 use serde::Deserialize;
 use serde_json::{Value, json as object};
 use std::path::PathBuf;
-use streaming_plugins::{
+use streaming_client_plugins::{
     Manager, Paths,
     client_protocol::{Invocation, Protocol},
     manifest::Setting,

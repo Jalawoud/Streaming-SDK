@@ -24,8 +24,8 @@ def encode(value):
 
 @contextmanager
 def worker(executable, **flags):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("VIBESHINE_")}
-    env.update(VIBESHINE_STRUCTURED_WARNINGS="1", **flags)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("STREAMING_")}
+    env.update(STREAMING_STRUCTURED_WARNINGS="1", **flags)
     with subprocess.Popen([executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, env=env) as child:
         # Bound blocking reads in both the broker and provider callbacks.
@@ -51,7 +51,7 @@ def finish(child, expected):
 
 @contextmanager
 def provider(sdk, executable, *, scoped, warnings):
-    with worker(executable, VIBESHINE_SCOPED_CALLS=str(int(scoped))) as child:
+    with worker(executable, STREAMING_SCOPED_CALLS=str(int(scoped))) as child:
         caller = "alice"
 
         def transport(method, data):
@@ -119,7 +119,7 @@ def consumer(sdk, executable, exchange, case):
         return encode(dict(Ok=result) if method == "broker.invoke_reported" else result["result"])
 
     expected = case in ("ok", "legacy", "denied")
-    flags = dict(VIBESHINE_WORKER_COMPLETION="2", VIBESHINE_WORKER_INTERFACE_OUTCOMES=str(int(reported)))
+    flags = dict(STREAMING_WORKER_COMPLETION="2", STREAMING_WORKER_INTERFACE_OUTCOMES=str(int(reported)))
     with worker(executable, **flags) as child, sdk.open("state", dict(channel="broker", governed=True), dispatch) as host:
         completion = None
         while completion is None:

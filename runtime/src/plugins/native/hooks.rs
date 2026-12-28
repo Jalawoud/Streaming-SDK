@@ -2,10 +2,10 @@
 use super::*;
 use std::sync::mpsc::SyncSender;
 
-pub(crate) use streaming_plugins::native::hooks::{
+pub(crate) use streaming_client_plugins::native::hooks::{
     Arrival, Clock, Counters, Decoded, Presentation,
 };
-use streaming_plugins::native::hooks::{Callbacks, Proposal};
+use streaming_client_plugins::native::hooks::{Callbacks, Proposal};
 
 #[derive(Clone)]
 pub(crate) enum Event {

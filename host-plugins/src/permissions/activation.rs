@@ -11,10 +11,12 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use vibeshine_sdk::privileges::{Level, NativeApproval, Operation, WORKER_INTERFACE, WORKER_MAJOR};
-use vibeshine_sdk_sandbox::Supervision;
-pub(crate) use vibeshine_sdk_security::Lease as ActivationGate;
-use vibeshine_sdk_security::{Binding, Mediator};
+use streaming_host_sdk::privileges::{
+    Level, NativeApproval, Operation, WORKER_INTERFACE, WORKER_MAJOR,
+};
+use streaming_sandbox::Supervision;
+pub(crate) use streaming_security::Lease as ActivationGate;
+use streaming_security::{Binding, Mediator};
 
 /// Selection comes from the trusted caller, never the worker's environment.
 /// Keep operation grants separate from the concrete account and endpoints.
@@ -157,7 +159,7 @@ impl<'a> Deployment<'a> {
             format!(
                 "{} · AppContainer · account {}",
                 self.role,
-                vibeshine_sdk_sandbox::windows::account()?
+                streaming_sandbox::windows::account()?
             )
         };
         #[cfg(target_os = "linux")]
@@ -182,7 +184,7 @@ impl<'a> Deployment<'a> {
                 scope.push_str(" · User only");
             }
             scope.push_str(&format!(
-                " · requires vibeshine.worker v1 {}",
+                " · requires streaming.worker v1 {}",
                 channel.operation
             ));
         }
@@ -415,7 +417,7 @@ impl<'a> Deployment<'a> {
         if self.required.is_some_and(|channel| {
             !activation.allows_worker(channel.operation)
                 || (channel.user_only
-                    && activation.level() != vibeshine_sdk::privileges::Level::User)
+                    && activation.level() != streaming_host_sdk::privileges::Level::User)
         }) {
             return Err("worker lacks the mandatory operation for its configured role".into());
         }
@@ -432,7 +434,7 @@ struct Live {
     mediator: Mediator,
     confirmed: AtomicBool,
     reader: Mutex<Connection>,
-    logger: vibeshine_sdk::logging::Logger,
+    logger: streaming_host_sdk::logging::Logger,
 }
 
 // A missing generation is an ordinary withdrawal. Keep storage failures
@@ -593,13 +595,13 @@ impl Activation {
     pub fn has_files(&self) -> bool {
         self.mediator().grants().operations().iter().any(|op| {
             op.interface == WORKER_INTERFACE
-                && vibeshine_sdk::privileges::FileAction::parse(&op.operation).is_some()
+                && streaming_host_sdk::privileges::FileAction::parse(&op.operation).is_some()
         })
     }
     pub fn has_peers(&self) -> bool {
         self.mediator().grants().operations().iter().any(|op| {
             op.interface == WORKER_INTERFACE
-                && vibeshine_sdk::privileges::NetworkTransport::parse(&op.operation).is_some()
+                && streaming_host_sdk::privileges::NetworkTransport::parse(&op.operation).is_some()
         })
     }
     pub fn allows_worker(&self, operation: &str) -> bool {
@@ -617,7 +619,7 @@ impl Activation {
         if checked != Ok(true) {
             self.0.mediator.revoke();
             if let Err(reason) = checked {
-                vibeshine_sdk::lifecycle::warn_within(
+                streaming_host_sdk::lifecycle::warn_within(
                     &self.0.logger,
                     reason,
                     "Worker approval could not be verified",
@@ -636,7 +638,7 @@ impl Supervision for Activation {
     fn owner(&self) -> Option<&str> {
         Some(&self.0.mediator.binding().owner)
     }
-    fn snapshot(&self) -> vibeshine_sdk_sandbox::Snapshot<'_> {
+    fn snapshot(&self) -> streaming_sandbox::Snapshot<'_> {
         self.0.mediator.snapshot()
     }
     fn active(&self) -> bool {
@@ -720,8 +722,8 @@ pub(super) fn observed(
 mod tests {
     use super::*;
     use rusqlite::OpenFlags;
-    use vibeshine_sdk::{logging::Logger, privileges::NetworkTransport};
-    use vibeshine_sdk_security::Request;
+    use streaming_host_sdk::{logging::Logger, privileges::NetworkTransport};
+    use streaming_security::Request;
 
     #[test]
     fn locked_approval_store_retires_the_original_sender_even_after_recovery() -> Result<(), Error>

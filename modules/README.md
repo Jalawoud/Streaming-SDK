@@ -10,13 +10,13 @@ list so the SDK keeps its own workspaces. This command builds the viewer
 modules without the SDL player.
 
 ```sh
-cargo build --locked --manifest-path sdk/abi/Cargo.toml --no-default-features --features viewer-modules
+cargo build --locked --manifest-path sdk/abi/Cargo.toml --no-default-features --features client-modules
 ```
 
-- `viewer-modules` provides the [decoder, HUD and launcher input](../abi/players.md).
+- `client-modules` provides the [decoder, HUD and launcher input](../abi/players.md).
 - `host-modules` provides the [built-in host providers](host/README.md).
 - Either enables [keyboard maps and SDL conversions](../abi/keymap.md) and [USB/IP](../abi/usbip.md).
-- For the [complete player](../examples/client/README.md), enable `client`. Add `viewer-managers` or `host-managers` for the corresponding [plugin manager](../abi/managers.md).
+- For the [complete player](../examples/client/README.md), enable `client`. Add `client-managers` or `host-managers` for the corresponding [plugin manager](../abi/managers.md).
 
 In C, include [streaming_sdk.h](../abi/include/streaming_sdk.h) and
 [streaming_catalog.h](../abi/include/streaming_catalog.h), then link
@@ -75,19 +75,19 @@ account running the application.
 
 | ID | Changes independently | When it takes effect |
 | --- | --- | --- |
-| [`client.input-policy`](input/README.md) | Playback shortcuts, mouse emulation and feedback policy | Next player process |
-| [`client.launcher-input`](../client/qt/README.md) | Qt navigation, controller mapping and polling | Next launcher start |
-| `core.launcher-ui` | Versioned Qt resource, including the application's UI defaults | Next launcher start |
-| [`client.hud`](hud/README.md) | Statistics layout and live text on built-in renderers | Next renderer open |
-| [`host.ui`](web-console/README.md) | Complete web console | Next management listener start |
-| [`host.pointer`](device-output/POINTER.md) | Touch, pen and absolute pointer conversion on Linux and Windows | Next pointer helper |
-| [`host.desktop-input`](device-output/DESKTOP.md) | Windows keyboard and mouse device output | Next shared desktop route |
-| `host.vhf` | Windows virtual gamepad device interface | Next host process |
-| `host.capture` | Windows x64 capture backend built in the Amaterasu workspace | Next host process |
-| [`host.multiuser`](seat-helpers/README.md) | Windows managed seat helpers | Next host process |
+| [`client.input.policy`](input/README.md) | Playback shortcuts, mouse emulation and feedback policy | Next player process |
+| [`client.launcher.input`](../client/qt/README.md) | Qt navigation, controller mapping and polling | Next launcher start |
+| `client.launcher.ui` | Versioned Qt resource, including the application's UI defaults | Next launcher start |
+| [`client.video.hud`](hud/README.md) | Statistics layout and live text on built-in renderers | Next renderer open |
+| [`host.management.console`](web-console/README.md) | Complete web console | Next management listener start |
+| [`host.input.pointer`](device-output/POINTER.md) | Touch, pen and absolute pointer conversion on Linux and Windows | Next pointer helper |
+| [`host.input.desktop`](device-output/DESKTOP.md) | Windows keyboard and mouse device output | Next shared desktop route |
+| `host.input.controller` | Windows virtual gamepad device interface | Next host process |
+| `host.video.capture` | Windows x64 capture backend built in the Amaterasu workspace | Next host process |
+| [`host.session.seats`](seat-helpers/README.md) | Windows managed seat helpers | Next host process |
 
 Build the device providers from this directory with
-`cargo build --locked --release -p streaming-device-output --example pointer_output`.
+`cargo build --locked --release -p streaming-host-device-output --example pointer_output`.
 On Windows use `--example desktop_input` and `--example vhf_port` for the two
 other providers. Use the actual target reported by the host when signing.
 For the Windows seat package, follow its machine configuration rules.
@@ -103,23 +103,23 @@ The table describes the modular Linux distribution. Each ID has one signing pin,
 
 | Release | Contents |
 | --- | --- |
-| `host.encode` | FFmpeg, platform encoders, PyroWave and HDR conversion. The Windows implementation includes NVIDIA TrueHDR and Windows Auto HDR. |
-| `host.input` | Keyboard mapping, packet decoding, controllers, DualSense and Linux uinput |
-| `host.display` | Display management and virtual-screen capture |
-| `host.redirection` | Desktop clipboard service with existing read and write grants |
-| `host.audio`, `host.apollo`, `host.remote-sessions`, `host.steam` | Independent host providers |
-| `client.decode` | FFmpeg and, when enabled, PyroWave decoding and Vulkan device ownership |
-| `client.render` | SDL HUD, OpenGL drawing and PyroWave Vulkan presentation when enabled. A regular build accepts an SDL or DXGI render provider. |
-| `client.input` | One package containing a keyboard map, desktop provider and SDL or Windows controller providers |
-| `client.audio` | One `audio-output/1` provider for both local Opus and stereo workers |
-| `client.redirection` | Clipboard paste limits. Both sides retain their existing authorization checks. See the separate [USB/IP bridge](usbip/README.md#forward-an-existing-usbip-export) for physical devices. |
-| `client.vrr`, `client.frame-repair`, `client.transport` | VRR, frame repair and Common-C with ENet, each independently replaceable |
+| `host.video.encoder` | FFmpeg, platform encoders, PyroWave and HDR conversion. The Windows implementation includes NVIDIA TrueHDR and Windows Auto HDR. |
+| `host.input.devices` | Keyboard mapping, packet decoding, controllers, DualSense and Linux uinput |
+| `host.video.display` | Display management and virtual-screen capture |
+| `host.device.redirection` | Desktop clipboard service with existing read and write grants |
+| `host.audio.capture`, `host.protocol.apollo`, `host.session.remote`, `host.library.steam` | Independent host providers |
+| `client.video.decoder` | FFmpeg and, when enabled, PyroWave decoding and Vulkan device ownership |
+| `client.video.renderer` | SDL HUD, OpenGL drawing and PyroWave Vulkan presentation when enabled. A regular build accepts an SDL or DXGI render provider. |
+| `client.input.devices` | One package containing a keyboard map, desktop provider and SDL or Windows controller providers |
+| `client.audio.output` | One `audio-output/1` provider for both local Opus and stereo workers |
+| `client.device.redirection` | Clipboard paste limits. Both sides retain their existing authorization checks. See the separate [USB/IP bridge](usbip/README.md#forward-an-existing-usbip-export) for physical devices. |
+| `client.video.pacing`, `client.video.repair`, `client.network.transport` | VRR, frame repair and Common-C with ENet, each independently replaceable |
 
 ### Migration
 
-Build the new package once. Replace previous pins for `host.encoder`, `host.pyrowave`, `host.truehdr` and the standalone FFmpeg bridge with a matching `host.encode` distribution feed. Replace `host.virtual-screen` and `host.display-engine` with `host.display`. Move clipboard, Steam and Apollo to `host.redirection`, `host.steam` and `host.apollo`. The transport update ID is now `client.transport`. Re-sign compatible VRR and repair payloads as `client.vrr` and `client.frame-repair`. Keep installed provider IDs, filenames, settings and grants unchanged. A renamed signed manifest needs a new signature.
+Build the new package once. Replace previous pins for `host.encoder`, `host.pyrowave`, `host.truehdr` and the standalone FFmpeg bridge with a matching `host.video.encoder` distribution feed. Replace `host.virtual-screen` and `host.display-engine` with `host.video.display`. Move clipboard, Steam and Apollo to `host.device.redirection`, `host.library.steam` and `host.protocol.apollo`. The transport update ID is now `client.network.transport`. Re-sign compatible VRR and repair payloads as `client.video.pacing` and `client.video.repair`. Keep installed provider IDs, filenames, settings and grants unchanged. A renamed signed manifest needs a new signature.
 
-A data-only key for the old keyboard maps cannot authorize executable input updates. Replace the pin with a trusted native publisher and set `"native": true` on the input entry. The modular host needs this for `host.input`. The client still accepts a map-only source without that flag. Remove superseded per-provider pins after migration. A packaged custom binding retains its own identity. Legacy Tsuki commands remain available for existing bindings.
+A data-only key for the old keyboard maps cannot authorize executable input updates. Replace the pin with a trusted native publisher and set `"native": true` on the input entry. The modular host needs this for `host.input.devices`. The client still accepts a map-only source without that flag. Remove superseded per-provider pins after migration. A packaged custom binding retains its own identity. Legacy Tsuki commands remain available for existing bindings.
 
 ### Client provider updates
 
@@ -131,7 +131,7 @@ For a linked default in a regular build, publish a [native provider](../client/i
 
 Ordinary Cargo builds keep their load-time libraries linked. Their individual FFmpeg bridge and map contracts continue to work. A Linux distribution adds the combined host and client libraries listed above. Its bootstrap selects signed `distribution/2` transport, decode and render libraries before the client starts. Those libraries form part of the trusted runtime in both modes.
 
-Install CMake, Python 3, SDL2, OpenGL, FreeType, a C++ compiler and the normal codec dependencies. Linux PyroWave builds use the [bundled codec sources](../runtime/vendor/README.md) and the [native toolchain](../runtime/README.md). Build a precompiled archive with `STREAMING_SHARED=1` for modular linking, or let the client build it from source. Set `M7_PYRO_LIB_DIR` to an empty string for a standard-only package.
+Install CMake, Python 3, SDL2, OpenGL, FreeType, a C++ compiler and the normal codec dependencies. Linux PyroWave builds use the [bundled codec sources](../runtime/vendor/README.md) and the [native toolchain](../runtime/README.md). Build a precompiled archive with `STREAMING_SHARED=1` for modular linking, or let the client build it from source. Set `STREAMING_PYRO_LIB_DIR` to an empty string for a standard-only package.
 
 Start with a recursive app checkout, the app's usual native build dependencies and pinned sources, Rust, binutils, glibc and patchelf. From the app root, fetch dependencies once, then choose the matching build command. The output directory must be new. Package the whole directory alongside the app's ordinary assets and core plugins.
 
@@ -178,7 +178,7 @@ To ship a fix, keep the original package as the baseline, build the edited sourc
 
 ```sh
 python3 -B sdk/modules/distribution.py publish out/host out/input-feed /private/input.pem \
-  out/candidate/bundled/libvibeshine_input_devices.so host.input 0.1.1
+  out/candidate/bundled/libstreaming_host_input_devices.so host.input.devices 0.1.1
 python3 -B sdk/modules/test-distribution.py out/host
 ```
 
@@ -207,9 +207,9 @@ private directory. Pass only the module IDs that this publisher may update.
 
 ```sh
 python3 -B modules/feed.py /opt/tsuki/tsuki publisher.pub.pem \
-  https://updates.example.org/core /private/tsuki/modules.json client.redirection
+  https://updates.example.org/core /private/tsuki/modules.json client.device.redirection
 python3 -B modules/feed.py /opt/amaterasu/vibeshine-core publisher.pub.pem \
-  https://updates.example.org/core /private/amaterasu/modules.json host.ui host.pointer --allow-code
+  https://updates.example.org/core /private/amaterasu/modules.json host.management.console host.input.pointer --allow-code
 ```
 
 The helper refuses to overwrite an existing file. Use `--allow-code` only
@@ -222,12 +222,12 @@ The helper prints a feed per ID, target and contract. A contract with a
 slash contributes multiple path segments, including the baseline fingerprint
 for private libraries. An absolute local directory works for offline releases.
 For example, publish a console release to the staging directory corresponding
-to the URL printed for `host.ui`, then serve that tree under the HTTPS base.
+to the URL printed for `host.management.console`, then serve that tree under the HTTPS base.
 
 ```sh
 python3 -B modules/web-console/pack.py /build/amaterasu/web/dist console.web
-python3 -B modules/publish.py /srv/core/host.ui/any/web-console/1 \
-  /private/signing/console.pem console.web host.ui web-console/1 any 0.1.1
+python3 -B modules/publish.py /srv/core/host.management.console/any/web-console/1 \
+  /private/signing/console.pem console.web host.management.console web-console/1 any 0.1.1
 ```
 
 Keep signing keys outside the feed and client installations. Upload the
@@ -259,8 +259,8 @@ tsuki modules updater status
 tsuki modules updater policy check
 tsuki modules updater tick
 tsuki modules updater check
-tsuki modules updater update client.hud
-tsuki modules updater rollback client.hud
+tsuki modules updater update client.video.hud
+tsuki modules updater rollback client.video.hud
 tsuki modules updater policy off
 ```
 
@@ -286,13 +286,13 @@ Use a private directory controlled by the application or service account. Set `S
 
 ```json
 {
-  "client.input": {
+  "client.input.devices": {
     "native": true,
-    "repository": "https://updates.example.org/client.input",
+    "repository": "https://updates.example.org/client.input.devices",
     "key": "<64 hex digits>"
   },
-  "host.encode": {
-    "repository": "https://updates.example.org/host.encode/x86_64-unknown-linux-gnu",
+  "host.video.encoder": {
+    "repository": "https://updates.example.org/host.video.encoder/x86_64-unknown-linux-gnu",
     "key": "<64 hex digits>"
   }
 }
@@ -302,11 +302,11 @@ An absolute local repository path also works. Each repository serves `latest.jso
 
 ```sh
 export STREAMING_MODULES=/absolute/private/path/modules.json
-tsuki modules check client.input
-tsuki modules update client.input
-tsuki modules status client.input
-tsuki modules rollback client.input
-vibeshine-core modules update host.encode
+tsuki modules check client.input.devices
+tsuki modules update client.input.devices
+tsuki modules status client.input.devices
+tsuki modules rollback client.input.devices
+vibeshine-core modules update host.video.encoder
 ```
 
 Status shows the selected version for the next launch. Restart the host or start a new viewer process when convenient. Running sessions are never restarted by these commands. Verification repeats before use. Invalid local data falls back to bundled defaults. An unverifiable client redirection policy disables paste for that process. Rollback selects the previous verified version, then the bundled one. Network updates cannot reinstall a rolled-back release. Publish a higher version to roll forward. If native initialization fails, roll back before retrying. Keep old artifacts until no process uses them.
@@ -315,14 +315,14 @@ Status shows the selected version for the next launch. Restart the host or start
 
 Run from this directory. For private distribution libraries use `distribution.py publish` above. The **Build a module** workflow builds unsigned input, HUD, pointer, VRR, repair and standalone bridge artifacts. For the shared audio output use a native `core.opus-sdl` provider with the `audio-output/1` table. The client sends decoded PCM to the output selected by either worker.
 
-For input, use `pack-input.py` with any combination of `--keys`, `--desktop` (`core.sdl-desktop`), `--controller` (`core.sdl-gamepad`) and Windows `--xinput` (`core.xinput`). Each release is a complete selection. Missing parts use the built-in implementation. Sign the result as `client.input` with the `client-input/1` contract and the target triple. For a data-only client redirection policy use `{"clipboard_max_bytes":65535}`, contract `redirection/1` and target `any`. Zero disables paste.
+For input, use `pack-input.py` with any combination of `--keys`, `--desktop` (`core.sdl-desktop`), `--controller` (`core.sdl-gamepad`) and Windows `--xinput` (`core.xinput`). Each release is a complete selection. Missing parts use the built-in implementation. Sign the result as `client.input.devices` with the `client-input/1` contract and the target triple. For a data-only client redirection policy use `{"clipboard_max_bytes":65535}`, contract `redirection/1` and target `any`. Zero disables paste.
 
 ```sh
-cargo run --locked -p streaming-input --features updates --example input-map -- export client.input > client.input.json
-python3 pack-input.py client.input.bin --keys client.input.json
+cargo run --locked -p streaming-input --features updates --example input-map -- export client.input.devices > client.input.devices.json
+python3 pack-input.py client.input.devices.bin --keys client.input.devices.json
 # Separate bridge builds for ordinary clients and hosts
-bash build-codecs.sh host.encode out
-bash build-codecs.sh client.decode out
+bash build-codecs.sh host.video.encoder out
+bash build-codecs.sh client.video.decoder out
 cmake -S client/core-vrr -B out/core-vrr -DCMAKE_BUILD_TYPE=Release
 cmake --build out/core-vrr
 cmake -S client/core-repair -B out/core-repair -DCMAKE_BUILD_TYPE=Release
@@ -332,8 +332,8 @@ cmake --build out/core-repair
 Use the target distribution's FFmpeg, GPU and SDL development libraries. Keep the release signing key outside the repository and release directory. Use a stable semantic version strictly higher than both the bundled version and the last release for that module. Pass `any` for input data and the application's Rust target triple for a native module.
 
 ```sh
-python3 publish.py out/feed/client.input /private/input.pem client.input.bin client.input client-input/1 x86_64-unknown-linux-gnu 0.1.1
-python3 publish.py out/feed/client.vrr /private/vrr.pem out/core-vrr/core.vrr.so client.vrr video-pacing/1 x86_64-unknown-linux-gnu 2.0.0
+python3 publish.py out/feed/client.input.devices /private/input.pem client.input.devices.bin client.input.devices client-input/1 x86_64-unknown-linux-gnu 0.1.1
+python3 publish.py out/feed/client.video.pacing /private/vrr.pem out/core-vrr/core.vrr.so client.video.pacing video-pacing/1 x86_64-unknown-linux-gnu 2.0.0
 ```
 
 Publish the digest file before replacing `latest.json`. The signing tool uses OpenSSL Ed25519. The verifier checks the exact signed manifest, ID, contract, platform, size, stable version and digest before activation. A new ABI or new permissions require an app release.

@@ -1,13 +1,13 @@
 @open	json	empty	Open with {} on the player or launcher thread. Install a trusted players.authorize peer before loading native code.
-@share.client_hud	empty	empty	Export the client.hud presentation descriptor and validator to updates.
-@share.client_decode	empty	empty	Export the client.decode FFmpeg validator to updates on nonmodular Linux.
-@share.client_launcher_input	empty	empty	Export the client.launcher-input descriptor and validator to updates.
-@share.client_redirection	empty	empty	Export the client.redirection paste policy validator to updates.
+@share.client_hud	empty	empty	Export the client.video.hud presentation descriptor and validator to updates.
+@share.client_decode	empty	empty	Export the client.video.decoder FFmpeg validator to updates on nonmodular Linux.
+@share.client_launcher_input	empty	empty	Export the client.launcher.input descriptor and validator to updates.
+@share.client_redirection	empty	empty	Export the client.device.redirection paste policy validator to updates.
 redirection.allows_paste	text	json	Check a UTF-8 string against the selected client paste policy. Does not access the clipboard or authorize a transfer.
 hud.open	json	json	Select for a stats-layout/1 document or null (default). Return source and six packed layout bytes.
 hud.format	json	json	Pass dimensions, fps, codec, stream counters and optional renderer text to the live HUD. Return complete rows, compact fields and source.
 hud.close	empty	json	Release the presentation after the last synchronous formatter call.
-decoder.updated	json	json	Initialize the signed ml-ffmpeg/1 table with {} or a named clock registration. False means use the bundled decoder.
+decoder.updated	json	json	Initialize the signed ffmpeg-decoder/1 table with {} or a named clock registration. False means use the bundled decoder.
 decoder.clock	empty	json	Read the decoder time base in monotonic microseconds.
 decoder.open	json	json	Open the selected decoder with width, height, format and optional approved hardware device. Return frame_bytes.
 decoder.send	mixed	json	Send a JSON header with optional meta, packets and critical_packets, LF, then a coded access unit. Return native success status.

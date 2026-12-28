@@ -11,7 +11,7 @@ use crate::{
     stream_layers::{CaptureLayer, LayerError, Pending, VideoLayer},
 };
 use std::time::{Duration, Instant};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     encoder::{AccessUnit, DrainResult, EncoderFrame},
     lifecycle::CleanupResult,
     logging::Logger,

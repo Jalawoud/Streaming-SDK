@@ -10,8 +10,8 @@ use host::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json as value};
-use vibeshine_apollo as apollo;
-use vibeshine_remote_sessions::{self as remote, Control, RemoteSessions};
+use streaming_host_apollo as apollo;
+use streaming_host_remote_sessions::{self as remote, Control, RemoteSessions};
 
 mod steam;
 #[cfg(test)]
@@ -119,7 +119,7 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
         apollo: Dialect::new(apollo::Apollo, logger(sink.clone(), apollo::MODULE_ID))?,
         steam: config
             .steam
-            .map(|roots| steam::Library::new(roots, logger(sink, "vibeshine.steam-library")))
+            .map(|roots| steam::Library::new(roots, logger(sink, "streaming.steam-library")))
             .transpose()?,
     }))
 }
@@ -295,11 +295,11 @@ impl Endpoint for Libraries {
                     value!({"allows": grants.allows(mask), "catalog": grants.catalog(), "view": grants.view()}),
                 )
             }
-            "steam.launch_command" => {
-                json(vibeshine_steam_library::launch_command(&parse::<String>(
-                    input,
-                )?))
-            }
+            "steam.launch_command" => json(streaming_host_steam_library::launch_command(&parse::<
+                String,
+            >(
+                input
+            )?)),
             "steam.default_roots" | "steam.scan" | "steam.discover" | "steam.artwork" => self
                 .steam
                 .as_ref()

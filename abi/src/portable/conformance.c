@@ -1,7 +1,7 @@
 /* One C consumer exercising a peer and a linked native factory through
  * streaming.h. The linked callbacks require only the portable v1 header. */
 #include "streaming_resources.h"
-#include "../../../host/portable/include/vibeshine.h"
+#include "../../../host/portable/include/streaming_portable.h"
 #include <assert.h>
 #include <stdatomic.h>
 #include <string.h>

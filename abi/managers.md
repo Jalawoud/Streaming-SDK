@@ -1,6 +1,6 @@
 # Plugin management through the C ABI
 
-Open domain `managers` with the `managers` Cargo feature. Applications needing only one side can enable `host-managers` or `viewer-managers` individually. These are administrative handles for trusted application code. The caller supplies trusted storage paths and controls repository approval, module installation and operation registration. Never hand these endpoints to untrusted plugins or forward unreviewed requests to them.
+Open domain `managers` with the `managers` Cargo feature. Applications needing only one side can enable `host-managers` or `client-managers` individually. These are administrative handles for trusted application code. The caller supplies trusted storage paths and controls repository approval, module installation and operation registration. Never hand these endpoints to untrusted plugins or forward unreviewed requests to them.
 
 All inputs and outputs are JSON except operation data, which uses raw bytes. Methods with no arguments accept an empty span. A malformed request returns INVALID, an unavailable method returns UNSUPPORTED, and an SDK failure returns FAILED with a diagnostic. Host settings and client command failures preserve the SDK problem code as a prefix, e.g. `conflict:`. Reread stale revisions and review changes before retrying.
 

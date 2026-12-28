@@ -18,13 +18,13 @@ const DRAIN_BUDGET: Duration = Duration::from_millis(25);
 pub fn logger() -> Logger {
     // Earlier hosts accept only the original failure schema. Keep all three
     // explanations readable there without writing the warning twice.
-    if std::env::var_os("VIBESHINE_STRUCTURED_WARNINGS").as_deref()
+    if std::env::var_os("STREAMING_STRUCTURED_WARNINGS").as_deref()
         != Some(std::ffi::OsStr::new("1"))
     {
         return Logger::new(write_record);
     }
     let supports_levels =
-        std::env::var_os("VIBESHINE_LOG_LEVELS").as_deref() == Some(std::ffi::OsStr::new("1"));
+        std::env::var_os("STREAMING_LOG_LEVELS").as_deref() == Some(std::ffi::OsStr::new("1"));
     Logger::with_diagnostics(move |event| write_compatible(event, supports_levels, write_record))
 }
 
@@ -113,7 +113,7 @@ pub(crate) fn stage(name: std::borrow::Cow<'static, str>) {
         OnceLock::new();
     static DROPPED: AtomicU64 = AtomicU64::new(0);
     let queue = QUEUE.get_or_init(|| {
-        if std::env::var_os("VIBESHINE_TRACE_STAGES").as_deref() != Some("1".as_ref()) {
+        if std::env::var_os("STREAMING_TRACE_STAGES").as_deref() != Some("1".as_ref()) {
             return None;
         }
         let (send, receive) = mpsc::sync_channel::<std::borrow::Cow<'static, str>>(32);

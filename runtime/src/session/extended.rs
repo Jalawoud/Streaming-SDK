@@ -197,7 +197,7 @@ fn post(kind: u16, body: Vec<u8>, group: u8, delivery: u8) -> bool {
 }
 pub(super) fn refresh() {
     if post(0x302, vec![0; 2], 1, 1) {
-        wire::m7_count(5, 1);
+        wire::streaming_count(5, 1);
     }
 }
 pub(super) fn message(kind: u16, body: &[u8], group: u8, delivery: u8) -> bool {

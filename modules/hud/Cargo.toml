@@ -1,5 +1,5 @@
 [package]
-name = "streaming-hud"
+name = "streaming-client-hud"
 version = "0.1.0"
 edition = "2024"
 publish = false
@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 streaming-updates = { path = "../updates" }
 libloading = "0.8.9"
-tsuki-sdk = { path = "../../client" }
+streaming-client-sdk = { path = "../../client" }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

@@ -1,6 +1,6 @@
 # Keyboard maps, SDL and playback policy
 
-Open `keymap` with `{}` in a build with `viewer-modules` or `host-modules`.
+Open `keymap` with `{}` in a build with `client-modules` or `host-modules`.
 Use one endpoint per calling thread. No peer is required. The application
 owns the devices, focus and permission checks, hold timers, delivery and
 stops. These methods never inject events or open devices. Resolving a
@@ -20,7 +20,7 @@ Each carries the SDK descriptor and validator across endpoint close.
 Release the capability after the last open. The host uses `host_input`.
 The client can use `client_input_policy` and one of `client_input` (portable
 map) or `client_input_package` (native package). Both client map contracts
-use ID `client.input`. The updater rejects duplicate IDs and mixed host and
+use ID `client.input.devices`. The updater rejects duplicate IDs and mixed host and
 client grants. Existing publisher pins and native-code checks still apply.
 
 ## Maps and package members
@@ -33,9 +33,9 @@ client grants. Existing publisher pins and native-code checks still apply.
 | `package.provider` | Provider ID string | Verified member's `version`, UTF-8 `path` and byte `size`, or null |
 | `package.provider_bytes` | Provider ID string | A binary copy of that member, empty if absent |
 
-The active client lookup uses the signed `client.input` package's map when
+The active client lookup uses the signed `client.input.devices` package's map when
 present, then the managed map if available, then the compiled map. Missing
-entries in a selected map stay unmapped. The host map uses `host.input`.
+entries in a selected map stay unmapped. The host map uses `host.input.devices`.
 Package lookup can extract verified library members into the SDK's private
 store. IDs are `core.sdl-desktop`, `core.sdl-gamepad` and, on Windows,
 `core.xinput`. No caller-supplied path is loaded.
@@ -67,7 +67,7 @@ Clearing its bit in the u16 mask produces a neutral disconnect.
 
 Call `policy.prepare` with empty input before feedback starts. Its empty
 reply means selection completed, including bundled fallback. The signed
-`client.input-policy` library supplies the static, concurrent
+`client.input.policy` library supplies the static, concurrent
 [`streaming_input_policy_v1` table](../modules/input/input_policy.h).
 The SDK retains the library and checks the table header and all seven
 callbacks. Only the configured native policy publisher can supply that code.

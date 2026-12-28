@@ -1,15 +1,15 @@
-modules/device-output	streaming_device_output::abi::Pointer::convert	direct	output.pointer.convert	Use the pinned Pointer and preserve its response validation before returning any records.
-modules/device-output	streaming_device_output::abi::Pointer::is_updated	direct	output.pointer.is_updated	Query the pinned converter, returning false for the initial bundled route.
-modules/device-output	streaming_device_output::abi::Pointer::selected	lifecycle	output.pointer.select	Authorize host.pointer selection and hold its library through endpoint close.
-modules/device-output	streaming_device_output::abi::Request::contact	adapter	output.pointer.request	Construct the SDK contact with checked slot, phase and sample, then fill host tracking fields.
-modules/device-output	streaming_device_output::abi::Request::mouse	direct	output.pointer.request	Build a normalized mouse request with the endpoint's immutable monitor bounds.
-modules/device-output	streaming_device_output::contact::Phase::ends	direct	output.phase.ends	Decode the named SDK phase and return its terminal flag.
-modules/device-output	streaming_device_output::contact::Sample::tilt_axes	direct	output.sample.tilt_axes	Project the SDK sample angles or preserve missing axes as null.
-modules/device-output	streaming_device_output::desktop::Desktop::selected	lifecycle	output.desktop.select	Authorize host.desktop-input selection once and retain the provider through final releases.
-modules/device-output	streaming_device_output::desktop::Desktop::send	direct	output.desktop.send	Require host approval for one event and propagate partial acceptance without retry.
-modules/device-output	streaming_device_output::desktop::Event::button	direct	output.desktop.event	Build the numbered mouse button press or release with the SDK constructor.
-modules/device-output	streaming_device_output::desktop::Event::key	direct	output.desktop.event	Build the virtual key press or release with the SDK constructor.
-modules/device-output	streaming_device_output::desktop::Event::motion	direct	output.desktop.event	Build a relative motion event with signed x and y.
-modules/device-output	streaming_device_output::desktop::Event::wheel	direct	output.desktop.event	Build a horizontal and vertical wheel event in Windows wheel units.
-modules/device-output	streaming_device_output::platform::Response::events	data	output.pointer.convert	Copy exactly the SDK event slice in Linux emission order.
-modules/device-output	streaming_device_output::platform::convert	direct	output.pointer.bundled	Convert with the built-in Linux or Windows implementation independently of provider selection.
+modules/device-output	streaming_host_device_output::abi::Pointer::convert	direct	output.pointer.convert	Use the pinned Pointer and preserve its response validation before returning any records.
+modules/device-output	streaming_host_device_output::abi::Pointer::is_updated	direct	output.pointer.is_updated	Query the pinned converter, returning false for the initial bundled route.
+modules/device-output	streaming_host_device_output::abi::Pointer::selected	lifecycle	output.pointer.select	Authorize host.input.pointer selection and hold its library through endpoint close.
+modules/device-output	streaming_host_device_output::abi::Request::contact	adapter	output.pointer.request	Construct the SDK contact with checked slot, phase and sample, then fill host tracking fields.
+modules/device-output	streaming_host_device_output::abi::Request::mouse	direct	output.pointer.request	Build a normalized mouse request with the endpoint's immutable monitor bounds.
+modules/device-output	streaming_host_device_output::contact::Phase::ends	direct	output.phase.ends	Decode the named SDK phase and return its terminal flag.
+modules/device-output	streaming_host_device_output::contact::Sample::tilt_axes	direct	output.sample.tilt_axes	Project the SDK sample angles or preserve missing axes as null.
+modules/device-output	streaming_host_device_output::desktop::Desktop::selected	lifecycle	output.desktop.select	Authorize host.input.desktop selection once and retain the provider through final releases.
+modules/device-output	streaming_host_device_output::desktop::Desktop::send	direct	output.desktop.send	Require host approval for one event and propagate partial acceptance without retry.
+modules/device-output	streaming_host_device_output::desktop::Event::button	direct	output.desktop.event	Build the numbered mouse button press or release with the SDK constructor.
+modules/device-output	streaming_host_device_output::desktop::Event::key	direct	output.desktop.event	Build the virtual key press or release with the SDK constructor.
+modules/device-output	streaming_host_device_output::desktop::Event::motion	direct	output.desktop.event	Build a relative motion event with signed x and y.
+modules/device-output	streaming_host_device_output::desktop::Event::wheel	direct	output.desktop.event	Build a horizontal and vertical wheel event in Windows wheel units.
+modules/device-output	streaming_host_device_output::platform::Response::events	data	output.pointer.convert	Copy exactly the SDK event slice in Linux emission order.
+modules/device-output	streaming_host_device_output::platform::convert	direct	output.pointer.bundled	Convert with the built-in Linux or Windows implementation independently of provider selection.

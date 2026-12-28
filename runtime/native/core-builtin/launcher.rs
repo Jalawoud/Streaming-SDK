@@ -18,7 +18,7 @@ pub fn request(input: &[u8]) -> Option<Vec<u8>> {
     if input != b"launcher-ui/1\n" {
         return None;
     }
-    let mut layout = b"M7UI1".to_vec();
+    let mut layout = b"STUI1".to_vec();
     layout.extend([PCS, LIBRARY, SETTINGS]);
     layout.extend([LIBRARY, SETTINGS, PCS]); // section cycle with a selected library
     layout.extend([PCS, SETTINGS]); // section cycle before host selection

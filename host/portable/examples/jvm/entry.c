@@ -1,9 +1,9 @@
-#include <vibeshine.h>
+#include <streaming_portable.h>
 #include <string.h>
 
 vs_status create_controller(const char *name, vs_plugin *out);
 
-VS_EXPORT vs_status vibeshine_plugin_v1(uint32_t abi, size_t size, vs_plugin *out) {
+VS_EXPORT vs_status streaming_plugin_v1(uint32_t abi, size_t size, vs_plugin *out) {
     const size_t prefix = offsetof(vs_plugin, observe);
     if (abi != VS_ABI_VERSION || (size != prefix && size < sizeof(*out))) return VS_INCOMPATIBLE;
     if (!out) return VS_INVALID;

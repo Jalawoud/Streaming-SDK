@@ -1,9 +1,9 @@
 use crate::Error;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use vibeshine_sdk::drivers::{DriverDependency, Requirement};
+use streaming_host_sdk::drivers::{DriverDependency, Requirement};
 
-use vibeshine_sdk::privileges::Request;
+use streaming_host_sdk::privileges::Request;
 
 use super::MAX_ARTIFACT;
 
@@ -15,7 +15,7 @@ pub const MAX_MANIFEST_BYTES: usize = 16 * 1024;
 #[serde(deny_unknown_fields)]
 pub(super) struct Manifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) plugin: Option<vibeshine_sdk::plugins::Plugin>,
+    pub(super) plugin: Option<streaming_host_sdk::plugins::Plugin>,
     pub(super) version: u8,
     pub(super) drivers: Vec<DriverDependency>,
     #[serde(default)]

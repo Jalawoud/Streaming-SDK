@@ -3,7 +3,7 @@
 #include "../external/draw_d3d.h"
 #include <cstdio>
 
-extern "C" void *m7_external_open(void *, const M7OpenV1 *);
+extern "C" void *streaming_external_open(void *, const StreamingOpenV1 *);
 
 namespace {
 using namespace external::drawing;
@@ -12,7 +12,7 @@ constexpr UINT W = 960, H = 540;
 constexpr UINT SW = W / 2, SH = H / 2;
 
 struct Instance {
-  const M7MediaV1 *api;
+  const StreamingMediaV1 *api;
   void *ctx;
   ~Instance() { if (ctx) api->close(ctx); }
 };
@@ -42,14 +42,14 @@ struct Screen {
 
 // mode: 0 = picture effect, 1 = controller menu, 2 = graph overlay.
 // On failure report the exact check instead of accepting a successful open.
-extern "C" int m7_test_external_draw(unsigned mode, const M7MediaV1 *draw, void *draw_channel,
-                                     const M7MediaV1 *aux, void *aux_channel) try {
+extern "C" int streaming_test_external_draw(unsigned mode, const StreamingMediaV1 *draw, void *draw_channel,
+                                     const StreamingMediaV1 *aux, void *aux_channel) try {
   Screen screen;
   if (!screen.open()) return __LINE__;
-  const M7SettingV1 settings[] = {{"enabled", "true"}, {"upscaler", "FSR1"},
+  const StreamingSettingV1 settings[] = {{"enabled", "true"}, {"upscaler", "FSR1"},
       {"chips", "true"}, {"incoming_frametime", "true"}, {"position", "Right"},
       {"shortcut", "Start+Select+L1+R1"}, {nullptr, nullptr}};
-  M7DrawOpenV1 open{};
+  StreamingDrawOpenV1 open{};
   open.base.size = sizeof(open);
   open.base.settings = settings;
   open.base.width = SW;
@@ -57,17 +57,17 @@ extern "C" int m7_test_external_draw(unsigned mode, const M7MediaV1 *draw, void 
   open.base.fps = 60;
   open.base.format = 1;
   open.device = screen.device.Get();
-  open.backend = M7_DRAW_D3D11;
-  Instance picture{draw, m7_external_open(draw_channel, &open.base)};
-  if (!picture.ctx || draw->size < sizeof(M7DrawMediaV1)) return __LINE__;
-  auto *api = reinterpret_cast<const M7DrawMediaV1 *>(draw);
+  open.backend = STREAMING_DRAW_D3D11;
+  Instance picture{draw, streaming_external_open(draw_channel, &open.base)};
+  if (!picture.ctx || draw->size < sizeof(StreamingDrawMediaV1)) return __LINE__;
+  auto *api = reinterpret_cast<const StreamingDrawMediaV1 *>(draw);
   open.base.size = sizeof(open.base);
   open.base.settings = nullptr;
-  Instance other{aux, m7_external_open(aux_channel, &open.base)};
+  Instance other{aux, streaming_external_open(aux_channel, &open.base)};
   if (!other.ctx) return __LINE__;
 
-  M7FrameMeta meta{};
-  M7DrawFrameV1 frame{};
+  StreamingFrameMeta meta{};
+  StreamingDrawFrameV1 frame{};
   frame.size = sizeof(frame);
   frame.width = W;
   frame.height = H;
@@ -90,7 +90,7 @@ extern "C" int m7_test_external_draw(unsigned mode, const M7MediaV1 *draw, void 
     // with a two-tone image from the planar filter in the same worker.
     const float green[4] = {0, 1, 0, 1};
     screen.context->ClearRenderTargetView(screen.view.Get(), green);
-    M7ImageV1 image{};
+    StreamingImageV1 image{};
     image.width = W;
     image.height = H;
     image.texture = screen.texture.Get();
@@ -115,23 +115,23 @@ extern "C" int m7_test_external_draw(unsigned mode, const M7MediaV1 *draw, void 
     return 0;
   }
 
-  if (!api->layer || aux->size < sizeof(M7MapperV1)) return __LINE__;
-  auto *keys = reinterpret_cast<const M7MapperV1 *>(aux);
+  if (!api->layer || aux->size < sizeof(StreamingMapperV1)) return __LINE__;
+  auto *keys = reinterpret_cast<const StreamingMapperV1 *>(aux);
   if (!keys->map) return __LINE__;
-  M7LayerV1 layer{};
+  StreamingLayerV1 layer{};
   layer.size = sizeof(layer);
   frame.fresh = 1;
   advance();
   if (api->layer(picture.ctx, &frame, &layer) != 0 || layer.area[2] > 0) return __LINE__;
   for (bool show : {true, false}) {
-    M7FocusedEventV1 key{};
+    StreamingFocusedEventV1 key{};
     key.base.width = W;
     key.base.height = H;
-    key.base.flags = M7_INPUT_WATCH;
+    key.base.flags = STREAMING_INPUT_WATCH;
     key.base.modifiers = 7; // Ctrl+Alt+Shift
     key.base.code = mode == 1 ? 18 : 22; // SDL O, S
-    M7InputReportV1 reports[16]{};
-    for (unsigned kind : {M7_KEY_DOWN, M7_KEY_UP}) {
+    StreamingInputReportV1 reports[16]{};
+    for (unsigned kind : {STREAMING_KEY_DOWN, STREAMING_KEY_UP}) {
       key.base.kind = kind;
       if (keys->map(other.ctx, &key, reports, 16) == -1) return __LINE__;
     }
@@ -151,7 +151,7 @@ extern "C" int m7_test_external_draw(unsigned mode, const M7MediaV1 *draw, void 
         std::fprintf(stderr, "WARP %s: %u nontransparent, %u bright pixels\n",
                      mode == 1 ? "menu" : "graphs", opaque, bright);
         if (opaque < 10000 || bright < 100) return __LINE__;
-        if (mode == 1 && !(layer.flags & M7_LAYER_FOCUS)) return __LINE__;
+        if (mode == 1 && !(layer.flags & STREAMING_LAYER_FOCUS)) return __LINE__;
         frame.fresh = 0;
         break;
       }

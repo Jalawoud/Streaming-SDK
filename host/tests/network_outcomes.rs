@@ -4,7 +4,7 @@ use std::{
     io::{self, Cursor, Read},
     net::SocketAddr,
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     network::{Network, NetworkError, NetworkResult, Purpose, TcpConnection, UdpConnection},
     rtsp::{Header, RtspConnection, RtspRequest, RtspResponse, RtspServer},
 };
@@ -96,7 +96,7 @@ fn setup_io_retains_its_source_and_separate_audit_id() {
 #[cfg(all(target_os = "linux", feature = "worker"))]
 #[test]
 fn worker_open_errors_keep_the_host_outcome_after_serialization() {
-    use vibeshine_sdk::network::streaming::OpenError;
+    use streaming_host_sdk::network::streaming::OpenError;
 
     fn round_trip(error: NetworkError) -> OpenError {
         let bytes = serde_json::to_vec(&OpenError::from(error)).unwrap();

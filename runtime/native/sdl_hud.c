@@ -27,12 +27,12 @@ typedef struct {
     SdlTiming *timing; // Borrowed from the session, including when stats are hidden.
     uint8_t layout[6];
     int custom;
-    M7HudFormatV1 format;
-    M7CompactText compact;
+    StreamingHudFormatV1 format;
+    StreamingCompactText compact;
     uint64_t swaps, presented;
     uint64_t matched_swaps, matched, accepted, worst_us;
-    M7StreamStats previous;
-    M7RemoteStats remote;
+    StreamingStreamStats previous;
+    StreamingRemoteStats remote;
     // Rasterize each ModeSeven glyph only once. Numeric refreshes must not
     // run hundreds of FreeType loads on the presentation thread.
     uint32_t glyph[128][STEP][20];
@@ -40,7 +40,7 @@ typedef struct {
     uint32_t pixels[HEIGHT][WIDTH];
 } SdlHud;
 
-void ml_sdl_hud_bind(SdlHud *h, M7HudFormatV1 format) {
+void ml_sdl_hud_bind(SdlHud *h, StreamingHudFormatV1 format) {
     h->format = format;
 }
 
@@ -117,7 +117,7 @@ static void cache_glyph(SdlHud *h, unsigned code) {
 // One horizontal point per accepted frame. Missing lane samples leave holes,
 // particularly when the compositor supplies only a software timestamp.
 static int graph(SdlHud *h) {
-    M7GraphFrame points[64];
+    StreamingGraphFrame points[64];
     unsigned n = ml_sdl_points(h->timing, points, SDL_arraysize(points));
     for (int y=0; y<GRAPH_H; ++y)
         for (int x=0; x<768; ++x)
@@ -178,7 +178,7 @@ static void append_block(HudRows *rows, const char *text) {
     }
 }
 
-static void metric_row(HudRows *rows, const char *name, M7TimingMetric m) {
+static void metric_row(HudRows *rows, const char *name, StreamingTimingMetric m) {
     char line[128];
     if (m.samples)
         snprintf(line,sizeof line,"%s: median %.2f / p95 %.2f ms",name,m.median_us/1000.,m.p95_us/1000.);
@@ -188,8 +188,8 @@ static void metric_row(HudRows *rows, const char *name, M7TimingMetric m) {
 
 // StatsLayout::renderer_bytes() is validated by the SDK before this call.
 // The frame graph leads the display. Text blocks retain the supplied order.
-static HudRows arrange(const SdlHud *h, const M7StreamLines *stream,
-                       const M7CompactText *compact, const M7TimingSnapshot *s) {
+static HudRows arrange(const SdlHud *h, const StreamingStreamLines *stream,
+                       const StreamingCompactText *compact, const StreamingTimingSnapshot *s) {
     HudRows rows = {0};
     for (int i=1; i<=5 && h->layout[i]; ++i) {
         char line[256];
@@ -204,7 +204,7 @@ static HudRows arrange(const SdlHud *h, const M7StreamLines *stream,
             break;
         case 7:
             if (s->policy.active) {
-                const M7PolicyStats *p = &s->policy;
+                const StreamingPolicyStats *p = &s->policy;
                 snprintf(line,sizeof line,"VRR budget: %.2f ms | Requested %.2f ms | Retiming %.2f ms",
                          p->applied_us/1000.,p->requested_us/1000.,p->extra_us/1000.);
                 append_line(&rows,line);
@@ -239,13 +239,13 @@ static HudRows arrange(const SdlHud *h, const M7StreamLines *stream,
 }
 
 // Session motion diagnostics include replacement flips and count misses per pair.
-static void append_motion(char *out, size_t size, M7DisplayPacing display) {
+static void append_motion(char *out, size_t size, StreamingDisplayPacing display) {
     const uint64_t possible = display.presented ? display.presented-1 : 0;
     snprintf(out,size," | Motion misses %" PRIu64 " | Pairs %" PRIu64 "/%" PRIu64,
              display.misses,display.pairs,possible);
 }
 
-static void append_replay_score(M7StreamLines *lines, const M7PacingScore *score) {
+static void append_replay_score(StreamingStreamLines *lines, const StreamingPacingScore *score) {
     char *row = lines->text[lines->count++];
     char worst[32] = "N/A";
     if (score->eligible || score->unavoidable)
@@ -259,21 +259,21 @@ static void append_replay_score(M7StreamLines *lines, const M7PacingScore *score
 int ml_sdl_hud_draw(SdlHud *h, SDL_Renderer *renderer, uint64_t now,
                     uint32_t width, uint32_t height, int fps, const char *codec, void *tracker) {
     if (!h->area.w || now >= h->refresh) {
-        M7StreamStats stats;
+        StreamingStreamStats stats;
         ml_stats_read(now, &stats);
-        M7RemoteStats remote;
+        StreamingRemoteStats remote;
         ml_stats_remote_read(now, &remote);
-        M7PolicyStats policy = {0};
-        M7PacingScore score = {0};
+        StreamingPolicyStats policy = {0};
+        StreamingPacingScore score = {0};
         int32_t flip = -1;
-        M7RepaintStats repaint = ml_stats_repaint();
+        StreamingRepaintStats repaint = ml_stats_repaint();
         int fixed = ml_feedback_snapshot(tracker,now,&policy,&flip,&repaint,&score);
-        const M7DisplayHud displayHud = ml_feedback_display_hud(tracker,now);
-        M7CompactText compact;
+        const StreamingDisplayHud displayHud = ml_feedback_display_hud(tracker,now);
+        StreamingCompactText compact;
         ml_timing_compact(h->timing,now,&policy,&score,&displayHud,flip,&compact);
         if (fixed) SDL_strlcpy(compact.policy,"Fixed ULLM: one pending frame maximum\n",sizeof compact.policy);
         ml_stats_append_repaint(compact.policy,sizeof compact.policy,&repaint,0);
-        const M7DisplayPacing display = ml_feedback_display_pacing(tracker);
+        const StreamingDisplayPacing display = ml_feedback_display_pacing(tracker);
         const uint64_t swaps = display.swaps, frames = display.presented;
         if (h->custom || !h->refresh || h->swaps != swaps || h->presented != frames ||
             h->matched_swaps != display.matched_swaps || h->matched != score.matched ||
@@ -281,8 +281,8 @@ int ml_sdl_hud_draw(SdlHud *h, SDL_Renderer *renderer, uint64_t now,
             memcmp(&stats, &h->previous, sizeof stats) ||
             memcmp(&remote, &h->remote, sizeof remote) ||
             strcmp(compact.policy,h->compact.policy) || strcmp(compact.latency,h->compact.latency)) {
-            M7StreamLines lines;
-            m7_stream_layout(&lines, &stats, &remote, width, height, fps, codec, policy.active && policy.goal_ppm);
+            StreamingStreamLines lines;
+            streaming_stream_layout(&lines, &stats, &remote, width, height, fps, codec, policy.active && policy.goal_ppm);
             h->matched = score.matched;
             h->accepted = score.accepted;
             h->worst_us = score.worst_us;
@@ -329,11 +329,11 @@ int ml_sdl_hud_draw(SdlHud *h, SDL_Renderer *renderer, uint64_t now,
             if (replay && !fixed && policy.active && policy.goal_ppm && score.window_us)
                 append_replay_score(&lines, &score);
             h->compact = compact;
-            if (!m7_hud_present(h->format,&stats,&remote,width,height,fps,codec,&lines,&compact)) {
+            if (!streaming_hud_present(h->format,&stats,&remote,width,height,fps,codec,&lines,&compact)) {
                 fprintf(stderr,"[stats] Invalid HUD output, using bundled text for this session\n");
                 h->format = NULL;
             }
-            M7TimingSnapshot snapshot = {0};
+            StreamingTimingSnapshot snapshot = {0};
             if (h->custom)
                 ml_sdl_snapshot(h->timing,now,tracker,fps,0,&snapshot,sizeof snapshot);
             HudRows rows = arrange(h,&lines,&compact,&snapshot);

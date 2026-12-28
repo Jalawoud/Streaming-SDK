@@ -179,7 +179,7 @@ fn resolve_with(
 pub fn resolve(
     name: Option<&str>,
     pnp_id: Option<&str>,
-    logger: &vibeshine_sdk::logging::Logger,
+    logger: &streaming_host_sdk::logging::Logger,
 ) -> Result<Option<String>, AdapterLookupError> {
     resolve_with(name, pnp_id, |read_pnp| lookup::read(read_pnp, logger))
 }

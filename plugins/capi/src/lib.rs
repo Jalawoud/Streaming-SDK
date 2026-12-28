@@ -1,4 +1,4 @@
-//! C access to streaming-plugins. See client/include/plugin_manager.h.
+//! C access to streaming-client-plugins. See client/include/plugin_manager.h.
 #![deny(unsafe_op_in_unsafe_fn)]
 mod pacing;
 
@@ -46,14 +46,14 @@ fn call<T>(failure: T, run: impl FnOnce() -> Result<T>) -> T {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn m7_plugins_error() -> *const c_char {
+pub extern "C" fn streaming_plugins_error() -> *const c_char {
     LAST_ERROR
         .try_with(|e| e.borrow().0.as_ptr())
         .unwrap_or(c"".as_ptr())
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn m7_plugins_error_code() -> *const c_char {
+pub extern "C" fn streaming_plugins_error_code() -> *const c_char {
     LAST_ERROR
         .try_with(|e| e.borrow().1.as_ptr())
         .unwrap_or(c"".as_ptr())
@@ -101,7 +101,7 @@ unsafe fn manager<'a>(p: *const Manager) -> Result<&'a Manager> {
 /// Supply NUL-terminated strings, or NULL for a default path. Only use trusted
 /// application packages for executable providers.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_create(
+pub unsafe extern "C" fn streaming_plugins_create(
     id: *const c_char,
     version: *const c_char,
     private_data: *const c_char,
@@ -121,7 +121,7 @@ pub unsafe extern "C" fn m7_plugins_create(
 /// Pass an exclusively borrowed, idle manager, NUL-terminated binding and a
 /// static getter satisfying `Manager::register_media` for all future sessions.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_register_media(
+pub unsafe extern "C" fn streaming_plugins_register_media(
     p: *mut Manager,
     binding_json: *const c_char,
     get: Option<MediaEntry>,
@@ -136,10 +136,10 @@ pub unsafe extern "C" fn m7_plugins_register_media(
 }
 
 /// # Safety
-/// As for `m7_plugins_register_media`, with a matching advertised feedback
+/// As for `streaming_plugins_register_media`, with a matching advertised feedback
 /// callback valid through the lifetime of every session.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_register_media_with_feedback(
+pub unsafe extern "C" fn streaming_plugins_register_media_with_feedback(
     p: *mut Manager,
     binding_json: *const c_char,
     get: Option<MediaEntry>,
@@ -158,7 +158,7 @@ pub unsafe extern "C" fn m7_plugins_register_media_with_feedback(
 /// # Safety
 /// Transfer an idle manager returned by create exactly once, or pass NULL.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_destroy(p: *mut Manager) {
+pub unsafe extern "C" fn streaming_plugins_destroy(p: *mut Manager) {
     call((), || {
         if !p.is_null() {
             check(p, "invalid plugin manager")?;
@@ -171,7 +171,7 @@ pub unsafe extern "C" fn m7_plugins_destroy(p: *mut Manager) {
 /// # Safety
 /// Supply a live manager and argc pointers to NUL-terminated strings.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_request(
+pub unsafe extern "C" fn streaming_plugins_request(
     p: *mut Manager,
     argc: u32,
     argv: *const *const c_char,
@@ -197,7 +197,7 @@ pub unsafe extern "C" fn m7_plugins_request(
 /// # Safety
 /// Supply a live manager and NUL-terminated strings. List accepts a NULL ID.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_module(
+pub unsafe extern "C" fn streaming_plugins_module(
     p: *mut Manager,
     action: *const c_char,
     id: *const c_char,
@@ -218,7 +218,7 @@ pub unsafe extern "C" fn m7_plugins_module(
 /// Supply a live manager and only trusted application packages. Preflight
 /// executes native provider entry points without opening devices.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_check_media(p: *mut Manager) -> *mut c_char {
+pub unsafe extern "C" fn streaming_plugins_check_media(p: *mut Manager) -> *mut c_char {
     call(null_mut(), || {
         let checked = unsafe { manager(p)?.check_media()? };
         Ok(CString::new(serde_json::to_vec(&checked)?)?.into_raw())
@@ -228,7 +228,7 @@ pub unsafe extern "C" fn m7_plugins_check_media(p: *mut Manager) -> *mut c_char 
 /// # Safety
 /// Return an unmodified response from request, module or check_media exactly once, or pass NULL.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_free(json: *mut c_char) {
+pub unsafe extern "C" fn streaming_plugins_free(json: *mut c_char) {
     call((), || {
         if !json.is_null() {
             drop(unsafe { CString::from_raw(json) });
@@ -243,7 +243,7 @@ pub struct PluginFaceMap(Option<FaceMap>);
 /// # Safety
 /// Supply a live manager. The caller owns the returned snapshot.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_face_map(p: *mut Manager) -> *mut PluginFaceMap {
+pub unsafe extern "C" fn streaming_plugins_face_map(p: *mut Manager) -> *mut PluginFaceMap {
     call(null_mut(), || {
         let m = unsafe { manager(p)? };
         let (operations, _) = m.managed(stream_supports_face_maps())?;
@@ -255,7 +255,7 @@ pub unsafe extern "C" fn m7_plugins_face_map(p: *mut Manager) -> *mut PluginFace
 /// # Safety
 /// A non-null snapshot must stay alive for the duration of the call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_buttons(p: *const PluginFaceMap, buttons: u32) -> u32 {
+pub unsafe extern "C" fn streaming_plugins_buttons(p: *const PluginFaceMap, buttons: u32) -> u32 {
     call(buttons, || {
         check(p, "invalid plugin face map")?;
         Ok(unsafe { (*p).0 }.map_or(buttons, |map| map.apply(buttons)))
@@ -265,7 +265,7 @@ pub unsafe extern "C" fn m7_plugins_buttons(p: *const PluginFaceMap, buttons: u3
 /// # Safety
 /// Transfer an idle snapshot exactly once, or pass NULL.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_face_map_free(p: *mut PluginFaceMap) {
+pub unsafe extern "C" fn streaming_plugins_face_map_free(p: *mut PluginFaceMap) {
     call((), || {
         if !p.is_null() {
             check(p, "invalid plugin face map")?;
@@ -278,7 +278,7 @@ pub unsafe extern "C" fn m7_plugins_face_map_free(p: *mut PluginFaceMap) {
 /// # Safety
 /// Supply a live manager and a NUL-terminated contract.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_selected(p: *mut Manager, name: *const c_char) -> i32 {
+pub unsafe extern "C" fn streaming_plugins_selected(p: *mut Manager, name: *const c_char) -> i32 {
     call(-1, || {
         let m = unsafe { manager(p)? };
         Ok(m.selected(unsafe { contract(name)? })?.try_into()?)
@@ -333,19 +333,19 @@ unsafe fn session<'a>(p: *const PluginSession) -> Result<&'a RefCell<Session>> {
 /// Supply a live manager, a NUL-terminated contract and an initialized ABI
 /// structure of the advertised size. The device and window must outlive close.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_open(
+pub unsafe extern "C" fn streaming_plugins_open(
     p: *mut Manager,
     name: *const c_char,
     info: *const Open,
 ) -> *mut PluginSession {
-    unsafe { m7_plugins_open_for(p, name, info, null_mut()) }
+    unsafe { streaming_plugins_open_for(p, name, info, null_mut()) }
 }
 
 /// # Safety
-/// Follow `m7_plugins_open`. A non-null application pointer must satisfy the
+/// Follow `streaming_plugins_open`. A non-null application pointer must satisfy the
 /// linked provider's borrowing contract for the entire session.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_open_for(
+pub unsafe extern "C" fn streaming_plugins_open_for(
     p: *mut Manager,
     name: *const c_char,
     info: *const Open,
@@ -366,7 +366,7 @@ pub unsafe extern "C" fn m7_plugins_open_for(
 /// # Safety
 /// Transfer an idle session once on its owner thread, or pass NULL.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_close(p: *mut PluginSession) {
+pub unsafe extern "C" fn streaming_plugins_close(p: *mut PluginSession) {
     call((), || {
         if !p.is_null() {
             // Do not drop provider state in the middle of a callback.
@@ -380,7 +380,7 @@ pub unsafe extern "C" fn m7_plugins_close(p: *mut PluginSession) {
 /// # Safety
 /// Supply a live session on its owner thread.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_reset(p: *mut PluginSession) {
+pub unsafe extern "C" fn streaming_plugins_reset(p: *mut PluginSession) {
     call((), || {
         unsafe { session(p)? }.try_borrow_mut()?.reset();
         Ok(())
@@ -391,7 +391,7 @@ pub unsafe extern "C" fn m7_plugins_reset(p: *mut PluginSession) {
 /// Supply a live owner-thread session, an exclusive writable array of length
 /// bytes, and a separate initialized frame metadata structure.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_filter(
+pub unsafe extern "C" fn streaming_plugins_filter(
     p: *mut PluginSession,
     bytes: *mut u8,
     length: usize,
@@ -413,7 +413,7 @@ pub unsafe extern "C" fn m7_plugins_filter(
 /// # Safety
 /// Supply a live session on its owner thread.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_count(p: *const PluginSession) -> u32 {
+pub unsafe extern "C" fn streaming_plugins_count(p: *const PluginSession) -> u32 {
     call(0, || {
         Ok(unsafe { session(p)? }.try_borrow()?.len().try_into()?)
     })
@@ -423,7 +423,7 @@ pub unsafe extern "C" fn m7_plugins_count(p: *const PluginSession) -> u32 {
 /// Supply a live owner-thread session and writable context output. Borrow the
 /// returned table and context only while the provider is active.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_get(
+pub unsafe extern "C" fn streaming_plugins_get(
     p: *const PluginSession,
     index: u32,
     context: *mut *mut c_void,
@@ -444,7 +444,7 @@ pub unsafe extern "C" fn m7_plugins_get(
 /// # Safety
 /// Supply a live owner-thread session and separate, writable pulse storage.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_poll_local_feedback(
+pub unsafe extern "C" fn streaming_plugins_poll_local_feedback(
     p: *mut PluginSession,
     index: u32,
     now_us: u64,
@@ -465,7 +465,7 @@ pub unsafe extern "C" fn m7_plugins_poll_local_feedback(
 /// # Safety
 /// Supply a live owner-thread session and a NUL-terminated claim.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_claim(
+pub unsafe extern "C" fn streaming_plugins_claim(
     p: *const PluginSession,
     claim: *const c_char,
     position: u32,
@@ -483,7 +483,7 @@ pub unsafe extern "C" fn m7_plugins_claim(
 /// # Safety
 /// Supply a live session on its owner thread.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m7_plugins_disable(p: *mut PluginSession, index: u32) -> i32 {
+pub unsafe extern "C" fn streaming_plugins_disable(p: *mut PluginSession, index: u32) -> i32 {
     call(-1, || {
         let mut providers = unsafe { session(p)? }.try_borrow_mut()?;
         Ok(i32::from(providers.disable(index as usize)?))
@@ -496,7 +496,7 @@ mod tests {
     use std::sync::atomic::{AtomicPtr, Ordering};
 
     fn error() -> String {
-        unsafe { CStr::from_ptr(m7_plugins_error()) }
+        unsafe { CStr::from_ptr(streaming_plugins_error()) }
             .to_str()
             .unwrap()
             .to_owned()
@@ -516,22 +516,22 @@ mod tests {
     #[test]
     fn failures_are_thread_local_and_cleanup_preserves_the_description() {
         assert_eq!(call(-1, || panic!("unexpected internal failure")), -1);
-        let previous = m7_plugins_error();
+        let previous = streaming_plugins_error();
         assert_eq!(error(), "plugin manager panicked");
         thread::spawn(|| unsafe {
             assert!(error().is_empty());
-            assert_eq!(m7_plugins_count(null()), 0);
+            assert_eq!(streaming_plugins_count(null()), 0);
             assert!(error().contains("invalid plugin session"));
         })
         .join()
         .unwrap();
         unsafe {
-            m7_plugins_close(null_mut());
-            m7_plugins_face_map_free(null_mut());
-            m7_plugins_free(null_mut());
-            m7_plugins_destroy(null_mut());
+            streaming_plugins_close(null_mut());
+            streaming_plugins_face_map_free(null_mut());
+            streaming_plugins_free(null_mut());
+            streaming_plugins_destroy(null_mut());
         }
-        assert_eq!(m7_plugins_error(), previous);
+        assert_eq!(streaming_plugins_error(), previous);
         assert_eq!(error(), "plugin manager panicked");
     }
 
@@ -540,13 +540,16 @@ mod tests {
         let version = c"1.0.0".as_ptr();
         let invalid = c"\xff".as_ptr();
         unsafe {
-            assert!(m7_plugins_create(null(), version, null(), null()).is_null());
-            assert!(m7_plugins_create(invalid, version, null(), null()).is_null());
-            let m = m7_plugins_create(c"viewer".as_ptr(), version, null(), null());
+            assert!(streaming_plugins_create(null(), version, null(), null()).is_null());
+            assert!(streaming_plugins_create(invalid, version, null(), null()).is_null());
+            let m = streaming_plugins_create(c"viewer".as_ptr(), version, null(), null());
             assert!(!m.is_null(), "{}", error());
             let state = c"state".as_ptr();
-            assert!(m7_plugins_request(m, 1, &c"invalid".as_ptr()).is_null());
-            assert_eq!(CStr::from_ptr(m7_plugins_error_code()), c"invalid_request");
+            assert!(streaming_plugins_request(m, 1, &c"invalid".as_ptr()).is_null());
+            assert_eq!(
+                CStr::from_ptr(streaming_plugins_error_code()),
+                c"invalid_request"
+            );
             let release = [
                 c"install-release".as_ptr(),
                 c"relative.zip".as_ptr(),
@@ -555,20 +558,26 @@ mod tests {
                 c"example.invert".as_ptr(),
             ];
             // All five arguments reach the manager, which rejects relative ZIP paths.
-            assert!(m7_plugins_request(m, release.len() as u32, release.as_ptr()).is_null());
-            assert_eq!(CStr::from_ptr(m7_plugins_error_code()), c"invalid_package");
-            assert!(m7_plugins_request(m, 0, null()).is_null());
-            assert_eq!(CStr::from_ptr(m7_plugins_error_code()), c"failed");
-            assert!(m7_plugins_request(m, u32::MAX, &state).is_null());
-            assert!(m7_plugins_request(m, 1, null()).is_null());
-            assert!(m7_plugins_request(m, 1, &null()).is_null());
-            assert!(m7_plugins_request(m, 1, &invalid).is_null());
+            assert!(streaming_plugins_request(m, release.len() as u32, release.as_ptr()).is_null());
+            assert_eq!(
+                CStr::from_ptr(streaming_plugins_error_code()),
+                c"invalid_package"
+            );
+            assert!(streaming_plugins_request(m, 0, null()).is_null());
+            assert_eq!(CStr::from_ptr(streaming_plugins_error_code()), c"failed");
+            assert!(streaming_plugins_request(m, u32::MAX, &state).is_null());
+            assert!(streaming_plugins_request(m, 1, null()).is_null());
+            assert!(streaming_plugins_request(m, 1, &null()).is_null());
+            assert!(streaming_plugins_request(m, 1, &invalid).is_null());
             let large = CString::new(vec![b'x'; 16 * 1024 + 1]).unwrap();
-            assert!(m7_plugins_request(m, 1, &large.as_ptr()).is_null());
+            assert!(streaming_plugins_request(m, 1, &large.as_ptr()).is_null());
             assert!(error().contains("too long"));
-            assert_eq!(m7_plugins_selected(m, c"video-filter/2".as_ptr()), -1);
-            assert!(m7_plugins_module(m, null(), null()).is_null());
-            m7_plugins_destroy(m);
+            assert_eq!(
+                streaming_plugins_selected(m, c"video-filter/2".as_ptr()),
+                -1
+            );
+            assert!(streaming_plugins_module(m, null(), null()).is_null());
+            streaming_plugins_destroy(m);
         }
     }
 
@@ -607,15 +616,15 @@ mod tests {
             for (src, dst) in [(12, 13), (13, 12), (14, 15), (15, 14)] {
                 for other in [0, !0xf000] {
                     assert_eq!(
-                        m7_plugins_buttons(map, other | (1 << src)),
+                        streaming_plugins_buttons(map, other | (1 << src)),
                         other | (1 << dst)
                     );
                 }
             }
-            m7_plugins_face_map_free(map);
-            assert_eq!(m7_plugins_buttons(null(), 0x1071), 0x1071);
+            streaming_plugins_face_map_free(map);
+            assert_eq!(streaming_plugins_buttons(null(), 0x1071), 0x1071);
             assert!(error().contains("invalid plugin face map"));
-            assert!(m7_plugins_face_map(null_mut()).is_null());
+            assert!(streaming_plugins_face_map(null_mut()).is_null());
         }
     }
 
@@ -627,7 +636,7 @@ mod tests {
         let private = CString::new(data.path().to_str().unwrap()).unwrap();
         let package = CString::new(bundle.path().to_str().unwrap()).unwrap();
         unsafe {
-            let m = m7_plugins_create(
+            let m = streaming_plugins_create(
                 c"app.pad".as_ptr(),
                 c"1.0.0".as_ptr(),
                 private.as_ptr(),
@@ -636,26 +645,35 @@ mod tests {
             assert!(!m.is_null(), "{}", error());
             let apply = |args: &[&CStr]| {
                 let args: Vec<_> = args.iter().map(|p| p.as_ptr()).collect();
-                let json = m7_plugins_request(m, args.len() as u32, args.as_ptr());
+                let json = streaming_plugins_request(m, args.len() as u32, args.as_ptr());
                 assert!(!json.is_null(), "{}", error());
-                m7_plugins_free(json);
+                streaming_plugins_free(json);
             };
             let id = c"tsuki.southpaw";
-            apply(&[c"install", c"tsuki:collection", id]);
+            apply(&[c"install", c"streaming:collection", id]);
             apply(&[c"enable", id]);
-            let active = m7_plugins_face_map(m);
+            let active = streaming_plugins_face_map(m);
             assert!(!active.is_null(), "{}", error());
             apply(&[c"disable", id]);
-            let bypass = m7_plugins_face_map(m);
+            let bypass = streaming_plugins_face_map(m);
             assert!(!bypass.is_null(), "{}", error());
-            m7_plugins_destroy(m);
+            streaming_plugins_destroy(m);
             for other in [0, 0xffff_9fff] {
-                assert_eq!(m7_plugins_buttons(active, other | 0x2000), other | 0x4000);
-                assert_eq!(m7_plugins_buttons(active, other | 0x4000), other | 0x2000);
-                assert_eq!(m7_plugins_buttons(bypass, other | 0x2000), other | 0x2000);
+                assert_eq!(
+                    streaming_plugins_buttons(active, other | 0x2000),
+                    other | 0x4000
+                );
+                assert_eq!(
+                    streaming_plugins_buttons(active, other | 0x4000),
+                    other | 0x2000
+                );
+                assert_eq!(
+                    streaming_plugins_buttons(bypass, other | 0x2000),
+                    other | 0x2000
+                );
             }
-            m7_plugins_face_map_free(active);
-            m7_plugins_face_map_free(bypass);
+            streaming_plugins_face_map_free(active);
+            streaming_plugins_face_map_free(bypass);
         }
     }
 
@@ -668,7 +686,7 @@ mod tests {
         let create = |id: &CStr, version: &CStr, package: &tempfile::TempDir| {
             let path = CString::new(package.path().to_str().unwrap()).unwrap();
             unsafe {
-                m7_plugins_create(
+                streaming_plugins_create(
                     id.as_ptr(),
                     version.as_ptr(),
                     private.as_ptr(),
@@ -694,12 +712,12 @@ mod tests {
             );
             let install = [
                 c"install".as_ptr(),
-                c"tsuki:collection".as_ptr(),
+                c"streaming:collection".as_ptr(),
                 c"tsuki.shadow-lift".as_ptr(),
             ];
-            let reply = m7_plugins_request(a, 3, install.as_ptr());
+            let reply = streaming_plugins_request(a, 3, install.as_ptr());
             assert!(!reply.is_null(), "{}", error());
-            m7_plugins_free(reply);
+            streaming_plugins_free(reply);
             assert_eq!(one.state().unwrap()["installed"][0]["enabled"], false);
             assert!(
                 two.state().unwrap()["installed"]
@@ -707,8 +725,8 @@ mod tests {
                     .unwrap()
                     .is_empty()
             );
-            m7_plugins_destroy(a);
-            m7_plugins_destroy(b);
+            streaming_plugins_destroy(a);
+            streaming_plugins_destroy(b);
         }
     }
 
@@ -727,70 +745,73 @@ mod tests {
         let package = CString::new(bundle.path().to_str().unwrap()).unwrap();
         let filter = c"video-filter/1".as_ptr();
         unsafe {
-            let m = m7_plugins_create(
+            let m = streaming_plugins_create(
                 c"viewer".as_ptr(),
                 c"1.0.0".as_ptr(),
                 private.as_ptr(),
                 package.as_ptr(),
             );
             assert!(!m.is_null(), "{}", error());
-            let json = m7_plugins_request(m, 1, &c"state".as_ptr());
+            let json = streaming_plugins_request(m, 1, &c"state".as_ptr());
             assert!(!json.is_null(), "{}", error());
             assert!(CStr::from_ptr(json).to_bytes().starts_with(b"{"));
-            m7_plugins_free(json);
-            let modules = m7_plugins_module(m, c"list".as_ptr(), null());
+            streaming_plugins_free(json);
+            let modules = streaming_plugins_module(m, c"list".as_ptr(), null());
             assert!(!modules.is_null(), "{}", error());
             assert_eq!(CStr::from_ptr(modules).to_bytes(), br#"{"modules":[]}"#);
-            m7_plugins_free(modules);
-            let checked = m7_plugins_check_media(m);
+            streaming_plugins_free(modules);
+            let checked = streaming_plugins_check_media(m);
             assert!(!checked.is_null(), "{}", error());
             assert_eq!(CStr::from_ptr(checked), c"[]");
-            m7_plugins_free(checked);
-            assert_eq!(m7_plugins_selected(m, filter), 0);
-            let filters = m7_plugins_open(m, filter, &video());
+            streaming_plugins_free(checked);
+            assert_eq!(streaming_plugins_selected(m, filter), 0);
+            let filters = streaming_plugins_open(m, filter, &video());
             assert!(!filters.is_null(), "{}", error());
-            let map = m7_plugins_face_map(m);
+            let map = streaming_plugins_face_map(m);
             assert!(!map.is_null(), "{}", error());
-            m7_plugins_destroy(m);
+            streaming_plugins_destroy(m);
             for faces in 0..16 {
                 let buttons = 0x8000_0abc | faces << 12;
-                assert_eq!(m7_plugins_buttons(map, buttons), buttons);
+                assert_eq!(streaming_plugins_buttons(map, buttons), buttons);
             }
-            m7_plugins_face_map_free(map);
+            streaming_plugins_face_map_free(map);
 
             let borrowed = AtomicPtr::new(filters);
             thread::spawn(move || {
-                m7_plugins_reset(borrowed.load(Ordering::Relaxed));
+                streaming_plugins_reset(borrowed.load(Ordering::Relaxed));
                 assert!(error().contains("owner thread"));
             })
             .join()
             .unwrap();
 
-            assert_eq!(m7_plugins_disable(filters, 0), -1);
-            let previous = m7_plugins_error();
-            assert_eq!(m7_plugins_count(filters), 0);
-            assert_eq!(m7_plugins_claim(filters, filter, 0), -1);
+            assert_eq!(streaming_plugins_disable(filters, 0), -1);
+            let previous = streaming_plugins_error();
+            assert_eq!(streaming_plugins_count(filters), 0);
+            assert_eq!(streaming_plugins_claim(filters, filter, 0), -1);
             let mut context = std::ptr::dangling_mut();
-            assert!(m7_plugins_get(filters, 0, &mut context).is_null());
+            assert!(streaming_plugins_get(filters, 0, &mut context).is_null());
             assert!(context.is_null());
-            assert_eq!(m7_plugins_error(), previous);
+            assert_eq!(streaming_plugins_error(), previous);
 
             let meta = FrameMeta::default();
             let mut frame = [1, 2, 3, 4, 5, 6];
             let bytes = frame.as_mut_ptr();
-            assert_eq!(m7_plugins_filter(filters, null_mut(), 6, &meta), -1);
-            assert_eq!(m7_plugins_filter(filters, bytes, 6, null()), -1);
-            assert_eq!(m7_plugins_filter(filters, bytes, usize::MAX, &meta), -1);
-            assert_eq!(m7_plugins_filter(filters, bytes, 5, &meta), -1);
-            m7_plugins_reset(filters);
+            assert_eq!(streaming_plugins_filter(filters, null_mut(), 6, &meta), -1);
+            assert_eq!(streaming_plugins_filter(filters, bytes, 6, null()), -1);
             assert_eq!(
-                m7_plugins_filter(filters, bytes, 6, &meta),
+                streaming_plugins_filter(filters, bytes, usize::MAX, &meta),
+                -1
+            );
+            assert_eq!(streaming_plugins_filter(filters, bytes, 5, &meta), -1);
+            streaming_plugins_reset(filters);
+            assert_eq!(
+                streaming_plugins_filter(filters, bytes, 6, &meta),
                 0,
                 "{}",
                 error()
             );
             assert_eq!(frame, [1, 2, 3, 4, 5, 6]);
-            m7_plugins_close(filters);
+            streaming_plugins_close(filters);
         }
     }
 }

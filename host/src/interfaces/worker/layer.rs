@@ -10,8 +10,8 @@ use std::io::{self, Read, Write};
 mod typed;
 pub use typed::{Forward, Response, handle_method, wrap_method};
 
-pub(super) const PROTOCOL: &str = "vibeshine.interface-layer.v3";
-pub(super) const SCOPED: &str = "vibeshine.interface-layer.v4";
+pub(super) const PROTOCOL: &str = "streaming.interface-layer.v3";
+pub(super) const SCOPED: &str = "streaming.interface-layer.v4";
 type Reply = Result<String, InterfaceError>;
 
 #[derive(Serialize, Deserialize)]

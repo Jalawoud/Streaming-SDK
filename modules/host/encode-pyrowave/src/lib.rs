@@ -2,8 +2,8 @@
 //! startup configuration or the installed bundle. A probe verifies coded output before admission.
 
 use std::path::PathBuf;
-use vibeshine_sdk::encoder::{EncoderError, EncoderErrorKind};
-use vibeshine_sdk::{
+use streaming_host_sdk::encoder::{EncoderError, EncoderErrorKind};
+use streaming_host_sdk::{
     encoder::{EncoderCandidate, EncoderConfig, EncoderProvider, EncoderResult, EncoderSession},
     lifecycle::ProviderContext,
 };
@@ -84,7 +84,7 @@ impl PyroWaveProvider {
         if !cfg!(any(target_os = "linux", target_os = "windows")) {
             return Err((Unsupported, "PyroWave is unsupported on this platform"));
         }
-        if let Some(path) = std::env::var_os("VIBESHINE_PYROWAVE_LIBRARY")
+        if let Some(path) = std::env::var_os("STREAMING_PYROWAVE_LIBRARY")
             .filter(|path| !path.is_empty())
             .map(PathBuf::from)
         {
@@ -100,16 +100,11 @@ impl PyroWaveProvider {
 
         #[cfg(target_os = "linux")]
         {
-            let executable = std::env::current_exe().map_err(|_| {
-                (
-                    Interrupted,
-                    "The Amaterasu executable location is unavailable",
-                )
-            })?;
-            let directory = executable.parent().ok_or((
-                Interrupted,
-                "The Amaterasu executable directory is unavailable",
-            ))?;
+            let executable = std::env::current_exe()
+                .map_err(|_| (Interrupted, "The host executable location is unavailable"))?;
+            let directory = executable
+                .parent()
+                .ok_or((Interrupted, "The host executable directory is unavailable"))?;
             Self::inspect_library(directory.join("pyrowave/libpyrowave-shared.so.1.0.0"))
         }
         #[cfg(not(target_os = "linux"))]
@@ -152,7 +147,7 @@ impl PyroWaveProvider {
                 .as_ref()
                 .map_err(|&(kind, cause)| EncoderError::new(kind, cause))?;
             if operation == "pyrowave.open" {
-                vibeshine_priority::raise_current_thread();
+                streaming_host_priority::raise_current_thread();
             }
             let mut session = session::Session::open(path, config, context)?;
             if operation == "pyrowave.probe"
@@ -219,7 +214,7 @@ impl EncoderProvider for PyroWaveProvider {
 #[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
 mod tests {
     use super::*;
-    use vibeshine_sdk::{
+    use streaming_host_sdk::{
         encoder::{Codec, FrameKind, FrameRate, PixelFormat},
         lifecycle::ProviderScope,
         logging::{Diagnostic, Logger},

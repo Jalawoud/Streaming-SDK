@@ -29,7 +29,7 @@ fn grants_and_default_deny() {
     drop(ep);
     let mut updates = with_shared(&grants, || crate::updates::open(b"{}", None)).unwrap();
     let inventory = result(&mut *updates, "inventory", &[]);
-    assert_eq!(inventory[0]["id"], "client.hud");
+    assert_eq!(inventory[0]["id"], "client.video.hud");
     assert_eq!(inventory[1]["contract"], "launcher-input/1");
     assert_eq!(inventory[2]["target"], "any");
     assert!(
@@ -55,7 +55,7 @@ fn incomplete_authorization_never_starts_a_provider() {
     let check = || {
         authorize(
             Some(&peer),
-            &streaming_hud::MODULE,
+            &streaming_client_hud::MODULE,
             "hud.open",
             [100, 6, 10, 11, 0, 0],
         )
@@ -191,8 +191,8 @@ mod signed {
         let dir = pins_path.parent().unwrap();
         let mut pins = object!({});
         for m in [
-            streaming_hud::MODULE,
-            streaming_decode::MODULE,
+            streaming_client_hud::MODULE,
+            streaming_client_decode::MODULE,
             launcher::MODULE,
             streaming_redirection::client::MODULE,
         ] {
@@ -203,7 +203,7 @@ mod signed {
         assert_eq!(ep.call("decoder.updated", b"{}").unwrap(), b"false");
         if mode == "modular" {
             assert!(ep.share("client_decode").is_err());
-            assert!(!streaming_updates::configured(&streaming_decode::MODULE).unwrap());
+            assert!(!streaming_updates::configured(&streaming_client_decode::MODULE).unwrap());
             return;
         }
         let m = &streaming_redirection::client::MODULE;
@@ -214,8 +214,8 @@ mod signed {
             assert_eq!(ep.call("redirection.allows_paste", b"a").unwrap(), b"false");
             let bad = b"\x7fELFbroken";
             for m in [
-                streaming_hud::MODULE,
-                streaming_decode::MODULE,
+                streaming_client_hud::MODULE,
+                streaming_client_decode::MODULE,
                 launcher::MODULE,
             ] {
                 install(dir, &m, bad, "2.0.0");
@@ -232,7 +232,7 @@ mod signed {
             );
         }
         let fixture = compile(dir, "abi/src/players/fixture.c", &[]);
-        install(dir, &streaming_decode::MODULE, &fixture, "2.0.0");
+        install(dir, &streaming_client_decode::MODULE, &fixture, "2.0.0");
         if mode == "clock" {
             unsafe extern "C" fn clock() -> u64 {
                 1234
@@ -267,12 +267,12 @@ mod signed {
         let mut inventory = with_shared(&[grant], || crate::updates::open(b"{}", None)).unwrap();
         assert_eq!(
             result(&mut *inventory, "inventory", &[])[0]["contract"],
-            "ml-ffmpeg/1"
+            "ffmpeg-decoder/1"
         );
         // Use both the application Rust path and the ABI. The C fixture refuses
         // every open if initialization ran more than once.
         let rust = unsafe {
-            streaming_decode::updated::<decode::Meta, decode::Packet>(decode::ml_frame_clock)
+            streaming_client_decode::updated::<decode::Meta, decode::Packet>(decode::ml_frame_clock)
         }
         .unwrap()
         .unwrap();
@@ -346,7 +346,7 @@ mod signed {
     }
 
     fn hud(ep: &mut dyn Endpoint, dir: &Path, bad: &[u8]) {
-        let m = &streaming_hud::MODULE;
+        let m = &streaming_client_hud::MODULE;
         install(dir, m, &compile(dir, "modules/hud/compact.c", &[]), "2.0.0");
         let mut denied = open(b"{}", Some(Peer::new(|_, _| json(false)))).unwrap();
         assert!(denied.call("hud.open", b"null").is_err());

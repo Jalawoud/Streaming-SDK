@@ -12,7 +12,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, OnceLock},
 };
-use vibeshine_steam_library as sdk;
+use streaming_host_steam_library as sdk;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]

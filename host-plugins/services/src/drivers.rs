@@ -1,7 +1,7 @@
 //! The host owns the driver catalog and its read-only checks. A plugin may
 //! declare a dependency by ID but cannot supply a probe or an installer.
 
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     drivers::{DriverDependency, LINUX_VIBESHINE_DRM, Requirement},
     logging::{FailureAction, Logger, Warning},
 };
@@ -137,7 +137,7 @@ pub fn dependencies_available(declarations: &[DriverDependency], logger: &Logger
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vibeshine_sdk::logging::Diagnostic;
+    use streaming_host_sdk::logging::Diagnostic;
 
     #[test]
     fn unavailable_declarations_have_local_outcomes() {

@@ -34,7 +34,7 @@ macro_rules! problems {
 }
 problems! {
     MissingRelease => ("missing_release", "No published release was found for this channel. Try the other channel."),
-    MissingZip => ("missing_zip", "No unique Tsuki ZIP was found. Download the plugin ZIP from the release and choose it locally."),
+    MissingZip => ("missing_zip", "No unique plugin ZIP was found. Download the plugin ZIP from the release and choose it locally."),
     ReleaseChanged => ("release_changed", "The release changed. Review the package again before installing."),
     Reimport => ("reimport", "Open Install from ZIP or GitHub again to select a plugin or a new version."),
     InvalidRequest => ("invalid_request", "That plugin action is not available. Reopen the plugin manager and try again."),
@@ -266,8 +266,16 @@ fn repository_row(source: &Source, preview: bool) -> RepositoryRow<'_> {
     let official = source.address == repository::OFFICIAL;
     RepositoryRow {
         address: &source.address,
-        name: &source.catalog.name,
-        description: &source.catalog.description,
+        name: if official {
+            "Bundled plugins"
+        } else {
+            &source.catalog.name
+        },
+        description: if official {
+            "Video and controller tools available offline."
+        } else {
+            &source.catalog.description
+        },
         fingerprint: &source.fingerprint,
         official,
         status: if official {

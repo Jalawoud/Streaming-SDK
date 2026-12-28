@@ -114,7 +114,7 @@ mod isolation {
     };
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn m7_core_isolated() -> i32 {
+    pub extern "C" fn streaming_core_isolated() -> i32 {
         authority::isolated().into()
     }
 
@@ -140,7 +140,7 @@ mod isolation {
     }
 
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn m7_sdk_start(
+    pub unsafe extern "C" fn streaming_sdk_start(
         owner: *const c_char,
         path: *const c_void,
     ) -> *mut c_void {
@@ -196,7 +196,7 @@ mod isolation {
     }
 
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn m7_sdk_call(
+    pub unsafe extern "C" fn streaming_sdk_call(
         handle: *mut c_void,
         request: *const c_void,
         request_len: usize,
@@ -218,7 +218,7 @@ mod isolation {
 
     #[cfg(windows)]
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn m7_sdk_call_during(
+    pub unsafe extern "C" fn streaming_sdk_call_during(
         handle: *mut c_void,
         request: *const c_void,
         request_len: usize,
@@ -243,7 +243,7 @@ mod isolation {
 
     #[cfg(windows)]
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn m7_sdk_plan_repair(
+    pub unsafe extern "C" fn streaming_sdk_plan_repair(
         planner: *mut c_void,
         repair: *mut c_void,
         request: *const c_void,
@@ -311,9 +311,9 @@ mod isolation {
     }
 
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn m7_sdk_stop(handle: *mut c_void) {
+    pub unsafe extern "C" fn streaming_sdk_stop(handle: *mut c_void) {
         if !handle.is_null() {
-            // SAFETY: final transfer of the unique handle created by m7_sdk_start.
+            // SAFETY: final transfer of the unique handle created by streaming_sdk_start.
             drop(unsafe { Box::from_raw(handle.cast::<Mutex<Channel>>()) });
         }
     }

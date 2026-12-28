@@ -5,23 +5,23 @@ use std::{
     io::{self, PipeReader, PipeWriter},
     os::windows::io::{AsRawHandle, OwnedHandle},
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     network::streaming,
     privileges::{EFFECTIVE_GRANTS_ENV, NATIVE_APPROVAL_ENV},
 };
 
 // Stage only the desktop runtime's known SDL binaries, never an
 // installation tree or an arbitrary package-selected dependency path.
-fn client_files(plugin: ClientPlugin<'_>) -> Result<vibeshine_worker_windows::ClientFiles, Error> {
+fn client_files(plugin: ClientPlugin<'_>) -> Result<streaming_worker_windows::ClientFiles, Error> {
     use std::io::Read;
-    use vibeshine_worker_windows::{ClientFiles, SdlFiles, open_package_file};
+    use streaming_worker_windows::{ClientFiles, SdlFiles, open_package_file};
 
     let sdl = if plugin.media {
         let proxy = plugin.sdl_proxy.ok_or("missing media adapter")?;
         if proxy.is_empty() || proxy.len() > 64 << 20 {
             return Err("invalid media adapter size".into());
         }
-        let sdl = vibeshine_worker_windows::desktop_sdl()?;
+        let sdl = streaming_worker_windows::desktop_sdl()?;
         let read = |name, optional| -> Result<Option<Vec<u8>>, Error> {
             let path = sdl.with_file_name(name);
             let file = match open_package_file(&path) {
@@ -83,14 +83,14 @@ pub(crate) fn spawn<A: Supervision>(
     )];
     let mut enable = |key: &str| env.push((key.into(), "1".into()));
     for k in [
-        "VIBESHINE_STRUCTURED_WARNINGS",
-        "VIBESHINE_LOG_LEVELS",
-        "VIBESHINE_TRACE_STAGES",
+        "STREAMING_STRUCTURED_WARNINGS",
+        "STREAMING_LOG_LEVELS",
+        "STREAMING_TRACE_STAGES",
     ] {
         enable(k);
     }
     if resources.observer_error_replies {
-        enable(vibeshine_sdk::interfaces::capture_observer::ERROR_REPLIES_ENV);
+        enable(streaming_host_sdk::interfaces::capture_observer::ERROR_REPLIES_ENV);
     }
     if resources.stdio_settings {
         enable(worker::INTERFACE_OUTCOMES_ENV);
@@ -100,7 +100,7 @@ pub(crate) fn spawn<A: Supervision>(
     }
     if resources.scoped_calls {
         enable(worker::DEFERRED_RPC_ENV);
-        enable(vibeshine_sdk::interfaces::worker::SCOPED_CALLS_ENV);
+        enable(streaming_host_sdk::interfaces::worker::SCOPED_CALLS_ENV);
     }
     let rpc =
         resources.files.is_some() || resources.services.is_some() || resources.state.is_some();
@@ -108,7 +108,7 @@ pub(crate) fn spawn<A: Supervision>(
         enable(worker::PRIVATE_RPC_ENV);
     }
     if resources.settings.is_some() {
-        enable("VIBESHINE_SETTINGS_CHANNEL");
+        enable("STREAMING_SETTINGS_CHANNEL");
     }
     if resources.network.is_some() {
         enable(streaming::STREAMING_ENV);
@@ -154,7 +154,7 @@ pub(crate) fn spawn<A: Supervision>(
             if native {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
-            return vibeshine_worker_windows::spawn_package_checked(
+            return streaming_worker_windows::spawn_package_checked(
                 &image,
                 Some(&package),
                 &env,
@@ -168,14 +168,14 @@ pub(crate) fn spawn<A: Supervision>(
         let spawn = if native {
             #[cfg(feature = "native")]
             {
-                vibeshine_worker_windows::spawn_native_checked
+                streaming_worker_windows::spawn_native_checked
             }
             #[cfg(not(feature = "native"))]
             {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
         } else {
-            vibeshine_worker_windows::spawn_checked
+            streaming_worker_windows::spawn_checked
         };
         spawn(
             &image,

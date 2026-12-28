@@ -1,11 +1,11 @@
-host	vibeshine_sdk::hooks::HookStack::after	callback	hooks.append	Both stack types schedule a read-only hooks.after observer after downstream dispatch. The observer sees the effect tag and data.
-host	vibeshine_sdk::hooks::HookStack::append	direct	hooks.append	A validated group is appended inside earlier registrations. Invalid members leave the stack untouched.
-host	vibeshine_sdk::hooks::HookStack::before	callback	hooks.append	Both stack types register a hooks.before observer of the input and always forward the original bytes.
-host	vibeshine_sdk::hooks::HookStack::guard	callback	hooks.guard	The SDK composes live named predicates over existing handlers. Callback errors skip that handler and increment lost.
-host	vibeshine_sdk::hooks::HookStack::is_empty	direct	hooks.is_empty	Query the selected SDK stack before or after registering handlers.
-host	vibeshine_sdk::hooks::HookStack::len	direct	hooks.len	Read the selected stack length, including handlers whose gates currently deny entry.
-host	vibeshine_sdk::hooks::HookStack::push	callback	hooks.append	Register an unnamed SDK handler routing enter and leave callbacks by local name on either stack type.
-host	vibeshine_sdk::hooks::HookStack::push_named	callback	hooks.append	Register a traced handler with the validated host-selected plugin identity on either stack type.
-host	vibeshine_sdk::hooks::HookStack::run	adapter	hooks.run	Run the local or transferable stack with a peer provider. Compare observed outcomes and check the resulting Decision before returning the completion.
-host	vibeshine_sdk::hooks::HookStack::wrap	adapter	audio.open	AudioHooks wraps each opened stream. The capture.native.pipeline adapter also wraps typed capture and video providers in Pipeline::new.
-host	vibeshine_sdk::hooks::Next::call	callback	hooks.run	The enter callback can invoke the scoped hooks.next service or return a forward command. Both consume the same continuation and reject replay.
+host	streaming_host_sdk::hooks::HookStack::after	callback	hooks.append	Both stack types schedule a read-only hooks.after observer after downstream dispatch. The observer sees the effect tag and data.
+host	streaming_host_sdk::hooks::HookStack::append	direct	hooks.append	A validated group is appended inside earlier registrations. Invalid members leave the stack untouched.
+host	streaming_host_sdk::hooks::HookStack::before	callback	hooks.append	Both stack types register a hooks.before observer of the input and always forward the original bytes.
+host	streaming_host_sdk::hooks::HookStack::guard	callback	hooks.guard	The SDK composes live named predicates over existing handlers. Callback errors skip that handler and increment lost.
+host	streaming_host_sdk::hooks::HookStack::is_empty	direct	hooks.is_empty	Query the selected SDK stack before or after registering handlers.
+host	streaming_host_sdk::hooks::HookStack::len	direct	hooks.len	Read the selected stack length, including handlers whose gates currently deny entry.
+host	streaming_host_sdk::hooks::HookStack::push	callback	hooks.append	Register an unnamed SDK handler routing enter and leave callbacks by local name on either stack type.
+host	streaming_host_sdk::hooks::HookStack::push_named	callback	hooks.append	Register a traced handler with the validated host-selected plugin identity on either stack type.
+host	streaming_host_sdk::hooks::HookStack::run	adapter	hooks.run	Run the local or transferable stack with a peer provider. Compare observed outcomes and check the resulting Decision before returning the completion.
+host	streaming_host_sdk::hooks::HookStack::wrap	adapter	audio.open	AudioHooks wraps each opened stream. The capture.native.pipeline adapter also wraps typed capture and video providers in Pipeline::new.
+host	streaming_host_sdk::hooks::Next::call	callback	hooks.run	The enter callback can invoke the scoped hooks.next service or return a forward command. Both consume the same continuation and reject replay.

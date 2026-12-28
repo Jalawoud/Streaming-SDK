@@ -2,7 +2,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use vibeshine_sdk_security::*;
+use streaming_security::*;
 
 fn operation(name: &str) -> Operation {
     Operation {
@@ -172,7 +172,7 @@ fn queued_work_preserves_every_grant_deadline_and_revocation() {
 #[test]
 fn peer_edits_are_never_delegable_and_excessive_depth_stops_locally() {
     let entry = operation("call");
-    let edit = operation("vibeshine.settings.set.enabled");
+    let edit = operation("streaming.settings.set.enabled");
     let mut policy = Policy::default();
     policy.register(entry.clone(), Access::Ordinary).unwrap();
     policy.register(edit.clone(), Access::Ordinary).unwrap();

@@ -4,7 +4,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
-use vibeshine_sdk::library::{Artwork, ArtworkMime, ArtworkProvenance, ArtworkWithProvenance};
+use streaming_host_sdk::library::{Artwork, ArtworkMime, ArtworkProvenance, ArtworkWithProvenance};
 
 type ArtworkLookup = (Option<ArtworkWithProvenance>, Option<&'static str>);
 type SearchStep = std::ops::ControlFlow<Option<ArtworkWithProvenance>>;

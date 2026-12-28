@@ -48,7 +48,7 @@ pub trait Plugin: Send + 'static {
 /// fresh [`Plugin`](crate::bindings::Plugin) for each host instance.
 ///
 /// ```no_run
-/// use vibeshine_portable::{bindings::Plugin, export_plugin};
+/// use streaming_portable::{bindings::Plugin, export_plugin};
 /// struct Listener;
 /// impl Plugin for Listener {}
 /// export_plugin!(|| Ok(Listener));
@@ -60,7 +60,7 @@ macro_rules! export_plugin {
         /// The caller must follow the v1 native plugin contract and provide
         /// writable table storage, then release a successful context exactly once.
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn vibeshine_plugin_v1(
+        pub unsafe extern "C" fn streaming_plugin_v1(
             abi: u32,
             size: usize,
             plugin: *mut $crate::ffi::vs_plugin,

@@ -12,7 +12,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     BitDepth, Chroma, ColorRange, ColorSpace, EncoderConfig, EncoderError, EncoderErrorKind,
     FrameKind, NativeFormat, NativeFrame, NativeSync, PixelFormat,
 };
@@ -25,7 +25,7 @@ pub(super) mod preflight;
 
 use crate::windows_adapter::Adapter;
 use conversion::Transfer;
-use vibeshine_sdk::logging::{FailureAction, Logger, Warning};
+use streaming_host_sdk::logging::{FailureAction, Logger, Warning};
 
 const D3D11_TEXTURE: u32 = 8;
 const D3D12_FENCE: u32 = 8;
@@ -409,7 +409,7 @@ impl D3dInput {
         if identity.luid_valid == 0 {
             return Err("The Vulkan device did not report a DXGI adapter identity");
         }
-        let legacy_d3d11 = std::env::var_os("VIBESHINE_PYROWAVE_CONVERSION")
+        let legacy_d3d11 = std::env::var_os("STREAMING_PYROWAVE_CONVERSION")
             .is_some_and(|value| value.eq_ignore_ascii_case("d3d11"));
         let arbitrate = !legacy_d3d11 && !color::requested(config);
         let mut input = Self {
@@ -558,7 +558,7 @@ impl D3dInput {
         frame: NativeFrame,
         budget: usize,
         config: &EncoderConfig,
-        decision: &mut vibeshine_sdk::outcome::Decision,
+        decision: &mut streaming_host_sdk::outcome::Decision,
     ) -> Result<Option<NativeFrame>> {
         if let Some(reason) = self.interruption.get() {
             return Err(reason);

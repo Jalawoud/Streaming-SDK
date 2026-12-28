@@ -57,7 +57,7 @@ are invalid. The SDK decides which of these families are available locally.
 ### PyroWave startup
 
 Prefer `pyrowave` for the SDK's installed runtime. The SDK checks the trusted
-`VIBESHINE_PYROWAVE_LIBRARY` setting or its platform installation location.
+`STREAMING_PYROWAVE_LIBRARY` setting or its platform installation location.
 A missing runtime remains visible as a provider error at probe or open.
 
 For a separate trusted startup location, open `encoder` with
@@ -100,7 +100,7 @@ the saved preferences, for example `{"name":"dxgi:1:2","pnp_id":null}`.
 Handle `codecs.diagnostic` with an empty reply. A failed inventory lookup can
 leave evidence incomplete. Keep that distinction when deciding whether to retry.
 
-When the module is available, export `host.encode` with `streaming_share_v1`
+When the module is available, export `host.video.encoder` with `streaming_share_v1`
 and open [updates](updates.md) with `{}` and the shared owner. The grant carries
 the built-in descriptor and validator independently of the `codecs` handle.
 Use `"app":"host"` for scheduler operations. The grant allows inventory and

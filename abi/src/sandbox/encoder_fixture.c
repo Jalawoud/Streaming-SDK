@@ -69,7 +69,7 @@ static int deliver_packet(void) {
 #endif
 
 int main(void) {
-    const char *grant = getenv("VIBESHINE_ENCODER_CHANNEL");
+    const char *grant = getenv("STREAMING_ENCODER_CHANNEL");
     if (!grant || strcmp(grant, "1")) return 1;
 #ifdef LOOPBACK_PORT
     if (!deliver_packet()) return 10;
@@ -85,8 +85,8 @@ int main(void) {
         || strcmp(buffer, "{\"Ok\":{\"Value\":[111,107]}}")) return 4;
     close(files);
 
-    if (!send_frame(1, "{\"protocol\":\"vibeshine.interfaces.v3\",\"descriptor\":{"
-        "\"id\":\"vibeshine.encoder\",\"major\":1,\"minor\":0,"
+    if (!send_frame(1, "{\"protocol\":\"streaming.interfaces.v3\",\"descriptor\":{"
+        "\"id\":\"streaming.encoder\",\"major\":1,\"minor\":0,"
         "\"operations\":[\"enumerate\",\"probe\",\"open\",\"submit\",\"poll\",\"control\",\"drain\"]}}"))
         return 5;
     if (!receive_frame(0, buffer, sizeof(buffer))) return 6;

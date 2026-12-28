@@ -2,9 +2,9 @@
 #include "../pacing_provider.h"
 #include "../pacing_score.h"
 #include "../provider_settings.h"
-#ifdef M7_TEST_PACING_BROKER
+#ifdef STREAMING_TEST_PACING_BROKER
 #include "../../../modules/client/pacing_broker.h"
-void check_worker_boundary(const M7PacingV1 *);
+void check_worker_boundary(const StreamingPacingV1 *);
 #else
 #include <dlfcn.h>
 #endif
@@ -34,7 +34,7 @@ static void line(void *opaque,int,int,int,int,uint32_t,int stroke) {
   labels.stroke = std::max(labels.stroke, stroke);
 }
 static void check_display_smoothness() {
-  M7Vrr::ScoreWindow score;
+  StreamingVrr::ScoreWindow score;
   constexpr uint64_t window = 5000000;
   uint64_t now = 1;
   score.record(now,0,500,window);
@@ -51,113 +51,113 @@ static void check_display_smoothness() {
   totals = score.snapshot(now,window);
   assert(totals.eligible == 9 && totals.failed == 2 && totals.worst_us == 501);
   assert(totals.severity.duration_us == 76000 && totals.severity.loss_us == 2.);
-  assert(m7_severity(40000,8000,500).loss_us == 40000.);
-  assert(!m7_severity(40000,0,500).duration_us);
-  assert(m7_severity_met({50.,10000},995000));
-  M7PolicyStats plan{};
+  assert(streaming_severity(40000,8000,500).loss_us == 40000.);
+  assert(!streaming_severity(40000,0,500).duration_us);
+  assert(streaming_severity_met({50.,10000},995000));
+  StreamingPolicyStats plan{};
   plan.goal_ppm = 995000;
-  m7_publish_score(&plan,&totals,{50.001,10000});
+  streaming_publish_score(&plan,&totals,{50.001,10000});
   assert(plan.quality_ppm == 994999);
   assert(!score.snapshot(now+window,window).severity.duration_us);
 }
 int main(int argc, char **argv) {
   check_display_smoothness();
   assert(argc == 2);
-#ifdef M7_TEST_PACING_BROKER
-  void *module = m7_pacing_broker_load(argv[1]);
+#ifdef STREAMING_TEST_PACING_BROKER
+  void *module = streaming_pacing_broker_load(argv[1]);
   assert(module);
-  auto symbol = m7_pacing_broker_symbol;
+  auto symbol = streaming_pacing_broker_symbol;
 #else
   void *module = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
   if (!module) { std::fprintf(stderr, "%s\n", dlerror()); return 1; }
   auto symbol = dlsym;
 #endif
-  const auto query = reinterpret_cast<M7GetPacingV1>(symbol(module, "m7_get_pacing_v1"));
+  const auto query = reinterpret_cast<StreamingGetPacingV1>(symbol(module, "streaming_get_pacing_v1"));
   assert(query);
-  const auto configure = reinterpret_cast<M7ConfigurePacingV1>(symbol(module, "m7_configure_pacing_v1"));
-  const M7SettingV1 wide[]={{"graph_line_width","4"},{}};
-  const M7SettingV1 normal[]={{"graph_line_width","2"},{}};
-  const M7SettingV1 badWidth[]={{"graph_line_width","40"},{}};
+  const auto configure = reinterpret_cast<StreamingConfigurePacingV1>(symbol(module, "streaming_configure_pacing_v1"));
+  const StreamingSettingV1 wide[]={{"graph_line_width","4"},{}};
+  const StreamingSettingV1 normal[]={{"graph_line_width","2"},{}};
+  const StreamingSettingV1 badWidth[]={{"graph_line_width","40"},{}};
   assert(configure && configure(badWidth) != 0 && configure(wide) == 0);
-  const M7PacingV1 *api = query();
-  assert(m7_pacing_compatible(api));
-  auto bad = *api; bad.version++; assert(!m7_pacing_compatible(&bad));
-  assert(m7_pacing_has_capture_window(api));
-  assert(api->size>=sizeof(M7PacingV1) && api->effective_plan);
-  assert(m7_pacing_has_timed_ready(api));
-  assert(m7_pacing_has_intended_interval(api));
-  assert(m7_pacing_has_timed_slot(api));
-  bad = *api; bad.size = offsetof(M7PacingV1,timed_slot);
-  assert(m7_pacing_has_intended_interval(&bad) && !m7_pacing_has_timed_slot(&bad));
-  bad = *api; bad.size = offsetof(M7PacingV1,intended_interval);
-  assert(m7_pacing_has_timed_ready(&bad) && !m7_pacing_has_intended_interval(&bad));
-  bad = *api; bad.size = offsetof(M7PacingV1,timed_ready);
-  assert(m7_pacing_compatible(&bad) && !m7_pacing_has_timed_ready(&bad));
-  bad = *api; bad.size = offsetof(M7PacingV1,effective_plan);
-  assert(m7_pacing_compatible(&bad));
-  M7PolicyStats legacy{}; legacy.applied_us = 123;
-  m7_pacing_effective_plan(&bad,nullptr,&legacy);
+  const StreamingPacingV1 *api = query();
+  assert(streaming_pacing_compatible(api));
+  auto bad = *api; bad.version++; assert(!streaming_pacing_compatible(&bad));
+  assert(streaming_pacing_has_capture_window(api));
+  assert(api->size>=sizeof(StreamingPacingV1) && api->effective_plan);
+  assert(streaming_pacing_has_timed_ready(api));
+  assert(streaming_pacing_has_intended_interval(api));
+  assert(streaming_pacing_has_timed_slot(api));
+  bad = *api; bad.size = offsetof(StreamingPacingV1,timed_slot);
+  assert(streaming_pacing_has_intended_interval(&bad) && !streaming_pacing_has_timed_slot(&bad));
+  bad = *api; bad.size = offsetof(StreamingPacingV1,intended_interval);
+  assert(streaming_pacing_has_timed_ready(&bad) && !streaming_pacing_has_intended_interval(&bad));
+  bad = *api; bad.size = offsetof(StreamingPacingV1,timed_ready);
+  assert(streaming_pacing_compatible(&bad) && !streaming_pacing_has_timed_ready(&bad));
+  bad = *api; bad.size = offsetof(StreamingPacingV1,effective_plan);
+  assert(streaming_pacing_compatible(&bad));
+  StreamingPolicyStats legacy{}; legacy.applied_us = 123;
+  streaming_pacing_effective_plan(&bad,nullptr,&legacy);
   assert(legacy.applied_us==123);
-  assert(m7_pacing_has_proposal(api));
-  bad = *api; bad.size = offsetof(M7PacingV1,plan_with_proposal);
-  assert(m7_pacing_compatible(&bad) && m7_pacing_has_capture_window(&bad) && !m7_pacing_has_proposal(&bad));
+  assert(streaming_pacing_has_proposal(api));
+  bad = *api; bad.size = offsetof(StreamingPacingV1,plan_with_proposal);
+  assert(streaming_pacing_compatible(&bad) && streaming_pacing_has_capture_window(&bad) && !streaming_pacing_has_proposal(&bad));
   bad = *api; bad.plan_with_proposal = nullptr;
-  assert(m7_pacing_compatible(&bad) && !m7_pacing_has_proposal(&bad));
-  bad = *api; bad.size = offsetof(M7PacingV1,capture_stats_with_window);
-  assert(m7_pacing_compatible(&bad) && !m7_pacing_has_capture_window(&bad) && !m7_pacing_has_proposal(&bad));
-  --bad.size; assert(!m7_pacing_compatible(&bad));
+  assert(streaming_pacing_compatible(&bad) && !streaming_pacing_has_proposal(&bad));
+  bad = *api; bad.size = offsetof(StreamingPacingV1,capture_stats_with_window);
+  assert(streaming_pacing_compatible(&bad) && !streaming_pacing_has_capture_window(&bad) && !streaming_pacing_has_proposal(&bad));
+  --bad.size; assert(!streaming_pacing_compatible(&bad));
   bad = *api; bad.capture_stats_with_window = nullptr;
-  assert(m7_pacing_compatible(&bad) && !m7_pacing_has_capture_window(&bad));
-  bad = *api; bad.commit = nullptr; assert(!m7_pacing_compatible(&bad));
-  assert(m7_present_mode(0, 0, 1, 116, 120, 1, 1, 1, 1) == M7_DXGI_FIXED);
-  assert(m7_present_mode(1, 0, 1, 116, 120, 1, 1, 1, 1) == M7_COMPOSITION_VRR);
-  assert(m7_present_mode(1, 0, 1, 120, 120, 1, 1, 1, 1) == M7_DXGI_VRR_GUARDED);
-  assert(m7_present_mode(1, 0, 0, 116, 120, 1, 1, 0, 1) == M7_DXGI_VRR_TEARING);
-  assert(m7_present_mode(1, 0, 0, 120, 120, 1, 1, 1, 1) == M7_DXGI_VRR_TEARING);
-  assert(m7_present_mode(1, 0, 0, 116, 120, 0, 1, 1, 1) == M7_DXGI_FIXED);
-  assert(m7_present_mode(1, 0, 1, 116, 120, 1, 0, 1, 1) == M7_DXGI_FIXED);
-  assert(m7_present_mode(0, 1, 1, 116, 120, 0, 1, 0, 1) == M7_COMPOSITION_FIXED);
-  assert(m7_present_mode(0, 1, 1, 120, 120, 1, 1, 1, 1) == M7_COMPOSITION_FIXED);
-  assert(m7_present_mode(0, 1, 1, 121, 120, 1, 1, 1, 1) == M7_DXGI_FIXED);
-  assert(m7_present_mode(0, 1, 0, 116, 120, 1, 1, 1, 1) == M7_DXGI_FIXED);
-  assert(m7_present_mode(0, 1, 1, 116, 120, 1, 0, 1, 1) == M7_DXGI_FIXED);
-  assert(m7_present_mode(0, 1, 1, 116, 120, 1, 1, 1, 0) == M7_DXGI_FIXED);
-  assert(m7_present_mode(1, 1, 1, 116, 120, 0, 1, 0, 1) == M7_COMPOSITION_FIXED);
-  assert(m7_present_mode(1, 1, 1, 120, 120, 1, 1, 0, 1) == M7_COMPOSITION_FIXED);
-  assert(m7_present_mode(1, 1, 1, 116, 120, 0, 1, 0, 0) == M7_DXGI_FIXED);
-  assert(m7_present_mode(1, 1, 1, 116, 120, 1, 0, 1, 1) == M7_DXGI_FIXED);
-  assert(m7_present_mode(1, 1, 1, 116, 120, 1, 1, 1, 1) == M7_COMPOSITION_VRR);
-  assert(!m7_mode_uses_vrr(M7_COMPOSITION_FIXED));
-  assert(m7_mode_uses_vrr(M7_COMPOSITION_VRR));
-  assert(m7_present_mode(1, 1, 1, 120, 120, 1, 1, 1, 1) == M7_DXGI_VRR_GUARDED);
-  assert(m7_present_mode(1, 1, 0, 116, 120, 1, 1, 1, 1) == M7_DXGI_VRR_TEARING);
-  assert(m7_present_mode(1, 1, 1, 116, 120, 1, 1, 1, 0) == M7_DXGI_VRR_GUARDED);
-  assert(m7_ullm_rate_limit_hz(1, 1, 1, 144, 144, 1, 1, 1) == 144);
-  assert(m7_ullm_rate_limit_hz(1, 1, 1, 144, 120, 1, 1, 1) == 120);
-  assert(!m7_ullm_rate_limit_hz(1, 1, 1, 138, 144, 1, 1, 1));
-  assert(!m7_ullm_rate_limit_hz(1, 1, 1, 144, 0, 1, 1, 1));
-  assert(!m7_ullm_rate_limit_hz(1, 1, 1, 144, 144, 1, 0, 1));
-  assert(!m7_ullm_rate_limit_hz(1, 1, 1, 144, 144, 1, 1, 0));
-  assert(!m7_ullm_rate_limit_hz(1, 1, 1, 144, 144, 0, 1, 1));
-  assert(!m7_ullm_rate_limit_hz(1, 1, 0, 144, 144, 1, 1, 1));
-  assert(!m7_ullm_rate_limit_hz(1, 0, 1, 144, 144, 1, 1, 1));
-  assert(!m7_ullm_rate_limit_hz(0, 1, 1, 144, 144, 1, 1, 1));
+  assert(streaming_pacing_compatible(&bad) && !streaming_pacing_has_capture_window(&bad));
+  bad = *api; bad.commit = nullptr; assert(!streaming_pacing_compatible(&bad));
+  assert(streaming_present_mode(0, 0, 1, 116, 120, 1, 1, 1, 1) == STREAMING_DXGI_FIXED);
+  assert(streaming_present_mode(1, 0, 1, 116, 120, 1, 1, 1, 1) == STREAMING_COMPOSITION_VRR);
+  assert(streaming_present_mode(1, 0, 1, 120, 120, 1, 1, 1, 1) == STREAMING_DXGI_VRR_GUARDED);
+  assert(streaming_present_mode(1, 0, 0, 116, 120, 1, 1, 0, 1) == STREAMING_DXGI_VRR_TEARING);
+  assert(streaming_present_mode(1, 0, 0, 120, 120, 1, 1, 1, 1) == STREAMING_DXGI_VRR_TEARING);
+  assert(streaming_present_mode(1, 0, 0, 116, 120, 0, 1, 1, 1) == STREAMING_DXGI_FIXED);
+  assert(streaming_present_mode(1, 0, 1, 116, 120, 1, 0, 1, 1) == STREAMING_DXGI_FIXED);
+  assert(streaming_present_mode(0, 1, 1, 116, 120, 0, 1, 0, 1) == STREAMING_COMPOSITION_FIXED);
+  assert(streaming_present_mode(0, 1, 1, 120, 120, 1, 1, 1, 1) == STREAMING_COMPOSITION_FIXED);
+  assert(streaming_present_mode(0, 1, 1, 121, 120, 1, 1, 1, 1) == STREAMING_DXGI_FIXED);
+  assert(streaming_present_mode(0, 1, 0, 116, 120, 1, 1, 1, 1) == STREAMING_DXGI_FIXED);
+  assert(streaming_present_mode(0, 1, 1, 116, 120, 1, 0, 1, 1) == STREAMING_DXGI_FIXED);
+  assert(streaming_present_mode(0, 1, 1, 116, 120, 1, 1, 1, 0) == STREAMING_DXGI_FIXED);
+  assert(streaming_present_mode(1, 1, 1, 116, 120, 0, 1, 0, 1) == STREAMING_COMPOSITION_FIXED);
+  assert(streaming_present_mode(1, 1, 1, 120, 120, 1, 1, 0, 1) == STREAMING_COMPOSITION_FIXED);
+  assert(streaming_present_mode(1, 1, 1, 116, 120, 0, 1, 0, 0) == STREAMING_DXGI_FIXED);
+  assert(streaming_present_mode(1, 1, 1, 116, 120, 1, 0, 1, 1) == STREAMING_DXGI_FIXED);
+  assert(streaming_present_mode(1, 1, 1, 116, 120, 1, 1, 1, 1) == STREAMING_COMPOSITION_VRR);
+  assert(!streaming_mode_uses_vrr(STREAMING_COMPOSITION_FIXED));
+  assert(streaming_mode_uses_vrr(STREAMING_COMPOSITION_VRR));
+  assert(streaming_present_mode(1, 1, 1, 120, 120, 1, 1, 1, 1) == STREAMING_DXGI_VRR_GUARDED);
+  assert(streaming_present_mode(1, 1, 0, 116, 120, 1, 1, 1, 1) == STREAMING_DXGI_VRR_TEARING);
+  assert(streaming_present_mode(1, 1, 1, 116, 120, 1, 1, 1, 0) == STREAMING_DXGI_VRR_GUARDED);
+  assert(streaming_ullm_rate_limit_hz(1, 1, 1, 144, 144, 1, 1, 1) == 144);
+  assert(streaming_ullm_rate_limit_hz(1, 1, 1, 144, 120, 1, 1, 1) == 120);
+  assert(!streaming_ullm_rate_limit_hz(1, 1, 1, 138, 144, 1, 1, 1));
+  assert(!streaming_ullm_rate_limit_hz(1, 1, 1, 144, 0, 1, 1, 1));
+  assert(!streaming_ullm_rate_limit_hz(1, 1, 1, 144, 144, 1, 0, 1));
+  assert(!streaming_ullm_rate_limit_hz(1, 1, 1, 144, 144, 1, 1, 0));
+  assert(!streaming_ullm_rate_limit_hz(1, 1, 1, 144, 144, 0, 1, 1));
+  assert(!streaming_ullm_rate_limit_hz(1, 1, 0, 144, 144, 1, 1, 1));
+  assert(!streaming_ullm_rate_limit_hz(1, 0, 1, 144, 144, 1, 1, 1));
+  assert(!streaming_ullm_rate_limit_hz(0, 1, 1, 144, 144, 1, 1, 1));
   // Exercise millisecond budgets below and above the legacy frame bounds.
   // A change in measured source cadence must not scale the configured cap.
   for (int fps : {30,60,116,157,240,360}) for (int ms : {1,4,5,8,9,16,17,50}) {
     const int32_t profile[] = {1,ms*fps,9900,120,500,1};
-    auto *policy = api->open(fps,fps+8,1,1,1,M7_FIXED_BUFFER_TIME,profile);
+    auto *policy = api->open(fps,fps+8,1,1,1,STREAMING_FIXED_BUFFER_TIME,profile);
     assert(policy);
     for (unsigned i=0; i<120; ++i) {
       const uint64_t time = 2000000ULL + i*1100000ULL/fps;
-      M7FrameMeta m = {{i,99000*i/unsigned(fps),1,0},time-300,time,time+100,0,0};
+      StreamingFrameMeta m = {{i,99000*i/unsigned(fps),1,0},time-300,time,time+100,0,0};
       int latch;
       auto target = api->plan(policy,&m,time+200,time+210,&latch);
       api->prepared(policy,time+210,time+300);
       api->commit(policy,i+1,time+400,1,0,target);
       auto flip = std::max(time+420,target);
       api->displayed(policy,i+1,flip,flip+50);
-      M7PolicyStats stats{};
+      StreamingPolicyStats stats{};
       api->snapshot(policy,flip+50,&stats,nullptr,0);
       // At high FPS the independent decoder queue ceiling can be tighter.
       const uint64_t expected = 1000ULL*ms;
@@ -175,7 +175,7 @@ int main(int argc, char **argv) {
     for(unsigned i=0;i<2400;i++) {
       uint64_t slot=2000000ULL+uint64_t(i)*1000000/60;
       uint64_t arrive=slot+(i%7==0 ? 5500 : 0);
-      M7FrameMeta m={{i,0xffff0000U+1500*i,1,0},0,0,0,0,0};
+      StreamingFrameMeta m={{i,0xffff0000U+1500*i,1,0},0,0,0,0,0};
       if(pass) {m.receive_us=arrive-300; m.reassembled_us=arrive; m.decode_submit_us=arrive+100;}
       now=arrive+1200;
       int latch; uint64_t target=api->plan(p,&m,now,now+10,&latch);
@@ -185,30 +185,30 @@ int main(int argc, char **argv) {
         auto display=std::max(now+220,target);
         api->displayed(p,i+1,display,display+50);
       }
-      M7PolicyStats s{}; api->snapshot(p,std::max(now+300,target+50),&s,nullptr,0);
+      StreamingPolicyStats s{}; api->snapshot(p,std::max(now+300,target+50),&s,nullptr,0);
       assert(s.applied_us<=s.cap_us && s.goal_ppm==995000);
       assert(!s.samples); // production VRR18 learns from intervals, not producer percentiles
       if (pass) {maxBudget=std::max(maxBudget,s.applied_us); maxEvaluated=std::max(maxEvaluated,s.evaluated_us); maxIntervals=std::max(maxIntervals,s.present_intervals); }
     }
   }
-  M7GraphFrame pts[64]{}; assert(api->points(p,now,pts,64)==64);
+  StreamingGraphFrame pts[64]{}; assert(api->points(p,now,pts,64)==64);
   assert(pts[63].frame==2400 && pts[63].display_interval_us && (pts[63].valid&2));
   std::printf("Jitter replay: %llu us evaluated, %llu present intervals, peak applied buffer %llu us\n",(unsigned long long)maxEvaluated,(unsigned long long)maxIntervals,(unsigned long long)maxBudget);
   assert(maxEvaluated>30000000 && maxIntervals>0 && maxBudget>0);
-  GraphLabels labels; M7GraphCanvas canvas{&labels,label,line};
+  GraphLabels labels; StreamingGraphCanvas canvas{&labels,label,line};
   // Configuring the next open cannot alter an existing policy's picture.
   assert(configure(normal) == 0);
   assert(api->draw_graph(api->capture_graph(p,now),&canvas)==582);
   assert(labels.stroke == 4);
   assert(labels.score && labels.counts && labels.history && labels.raw && labels.display && labels.buffer);
-  api->reset(p); M7PolicyStats empty{}; api->snapshot(p,now,&empty,nullptr,0);
+  api->reset(p); StreamingPolicyStats empty{}; api->snapshot(p,now,&empty,nullptr,0);
   assert(!empty.active && !api->points(p,now,pts,64)); api->close(p);
   // Run through the viewer ABI: scheduled fixed refresh must assign distinct
   // windows on the actual display grid even with patterned decoder jitter.
   const int legacyLow[6]={0,500,9900,60,250,0}, legacyHigh[6]={0,4000,9995,300,2000,1};
   const int fallback[6]={1,4000,9995,300,2000,1}; // VRR requested but display not capable
   const int *profiles[]={nullptr,legacyLow,legacyHigh,fallback};
-  uint64_t reference[300]{}; M7PolicyStats snapshots[300]{};
+  uint64_t reference[300]{}; StreamingPolicyStats snapshots[300]{};
   for(unsigned profile=0;profile<4;++profile) {
     p=api->open(120,120,0,1,1,1,profiles[profile]); assert(p);
     constexpr uint64_t period=8333, origin=2000000;
@@ -216,7 +216,7 @@ int main(int argc, char **argv) {
     for (unsigned i=0;i<300;++i) {
       auto frame=origin+i*period;
       now=frame+(i%7==0 ? 3100 : 150);
-      M7FrameMeta m={{i,750*i,1,0},now-150,now-125,now-100,0,0};
+      StreamingFrameMeta m={{i,750*i,1,0},now-150,now-125,now-100,0,0};
       int latch; auto target=api->plan(p,&m,now,now+10,&latch);
       if(i>25) {
         assert((target-origin+period/3)%period==0);
@@ -224,7 +224,7 @@ int main(int argc, char **argv) {
       }
       api->prepared(p,now+10,now+100); api->commit(p,i+1,now+200,1,0,target);
       api->displayed(p,i+1,frame+period,frame+period+50);
-      M7PolicyStats s{}; api->snapshot(p,std::max(now+300,target+50),&s,nullptr,0);
+      StreamingPolicyStats s{}; api->snapshot(p,std::max(now+300,target+50),&s,nullptr,0);
       assert(s.active && !s.goal_ppm && !s.tolerance_us && s.applied_us<=s.cap_us);
       if(!profile) {reference[i]=target;snapshots[i]=s;}
       else {assert(reference[i]==target);assert(!std::memcmp(&snapshots[i],&s,sizeof(s)));}
@@ -235,8 +235,8 @@ int main(int argc, char **argv) {
   // A requested VRR profile must not disable the handoff when the renderer
   // actually qualified fixed-refresh ULLM instead.
   for (const int *profile : {static_cast<const int *>(nullptr), fallback + 0}) {
-    p=api->open(120,120,0,1,1,M7_FIXED_ONE_PENDING,profile); assert(p);
-    M7FrameMeta meta={{1,750,1,0},0,0,0,0,0};
+    p=api->open(120,120,0,1,1,STREAMING_FIXED_ONE_PENDING,profile); assert(p);
+    StreamingFrameMeta meta={{1,750,1,0},0,0,0,0,0};
     int latch;
     assert(api->plan(p,&meta,2000000,2000010,&latch)==0);
     api->close(p);
@@ -253,7 +253,7 @@ int main(int argc, char **argv) {
       const unsigned step = i==101 ? 945 : i==103 ? 1550 : 776;
       ticks += step;
       const uint64_t at = 2000000ULL + ticks*100/9;
-      M7FrameMeta m = {{i,ticks,1,0},at,at+3000,at+3010,0,0};
+      StreamingFrameMeta m = {{i,ticks,1,0},at,at+3000,at+3010,0,0};
       int latch;
       auto slot = api->plan(p,&m,at+4000,at+4001,&latch);
       auto reference = api->timed_slot(p);
@@ -269,9 +269,9 @@ int main(int argc, char **argv) {
     assert(!api->intended_interval(p) && !api->timed_slot(p));
     api->close(p);
   }
-#ifdef M7_TEST_PACING_BROKER
+#ifdef STREAMING_TEST_PACING_BROKER
   check_worker_boundary(api);
-  m7_pacing_broker_unload(module);
+  streaming_pacing_broker_unload(module);
 #else
   dlclose(module);
 #endif

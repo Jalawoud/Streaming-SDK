@@ -13,7 +13,7 @@ use std::{
 type Callback = extern "C" fn(*mut c_void) -> c_int;
 
 unsafe extern "C" {
-    fn vibeshine_display_engine_v2_prepare(
+    fn streaming_host_display_engine_v2_prepare(
         context: *mut c_void,
         apply: Callback,
         verify: Callback,
@@ -72,7 +72,7 @@ fn run(
     // The C++ entry point is synchronous and invokes the callbacks on this
     // thread. It catches C++ exceptions and never stores the context pointer.
     let status = unsafe {
-        vibeshine_display_engine_v2_prepare(
+        streaming_host_display_engine_v2_prepare(
             (&raw mut transaction).cast(),
             apply,
             verify,

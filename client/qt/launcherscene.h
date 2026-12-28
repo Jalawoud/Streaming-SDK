@@ -36,7 +36,7 @@ inline bool defaultLauncherPrivileges(const QJsonValue &value) {
 // Only numeric choices from a fixed vocabulary cross the display boundary.
 // Each navigation group must be a permutation, so Diagnostics stays reachable.
 inline QVariantMap launcherLayout(const QByteArray &data) {
-  if (data.size() != 40 || !data.startsWith("M7UI1")) return {};
+  if (data.size() != 40 || !data.startsWith("STUI1")) return {};
   int offset = 5;
   auto order = [&](QList<int> allowed) {
     QVariantList result;
@@ -127,7 +127,7 @@ inline LauncherUi loadLauncherUi(const QDir &directory, const QString &backend =
     return false;
   };
   if (!QFileInfo(bundled).isFile()) return {};
-  const auto selected = selectedLauncherModule(backend, id);
+  const auto selected = selectedLauncherModule(backend, id == "core.launcher-ui" ? QStringLiteral("client.launcher.ui") : id);
   if ((selected.isEmpty() || !load(selected)) && !load(bundled)) return {};
   qInfo().noquote() << "[launcher] loaded" << id << "(launcher-ui/1)";
   return {QUrl(QStringLiteral("qrc:/Main.qml")), id, {}};

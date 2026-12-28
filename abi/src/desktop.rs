@@ -205,8 +205,8 @@ impl Desktop {
             }),
             #[cfg(feature = "host-modules")]
             name => crate::codecs::builtin(name, start.backends.as_deref(), self.peer.as_ref())?,
-            #[cfg(all(feature = "vibeshine-encode", not(feature = "host-modules")))]
-            "ffmpeg" => Arc::new(vibeshine_encode::FfmpegProvider::default()),
+            #[cfg(all(feature = "streaming-host-encode", not(feature = "host-modules")))]
+            "ffmpeg" => Arc::new(streaming_host_encode::FfmpegProvider::default()),
             #[cfg(not(feature = "host-modules"))]
             _ => return Err(Error::unsupported()),
         };

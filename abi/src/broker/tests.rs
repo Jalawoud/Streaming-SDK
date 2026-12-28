@@ -46,7 +46,7 @@ fn builtins_grants_and_outcome_recovery() {
             .is_some()
     );
     assert_eq!(count.load(Ordering::SeqCst), 0);
-    let grants = object!([grant(),{"interface":"vibeshine.hooks","major":1,"operation":"compute"}]);
+    let grants = object!([grant(),{"interface":"streaming.hooks","major":1,"operation":"compute"}]);
     let mut ep = open(
         &json(object!({"caller":"stream","grants":grants})).unwrap(),
         Some(provider(count.clone())),
@@ -90,9 +90,9 @@ fn builtins_grants_and_outcome_recovery() {
 #[test]
 fn topic_sequence_and_monitor() {
     let grants = object!([
-        {"interface":"vibeshine.events","major":1,"operation":"publish.score"},
-        {"interface":"vibeshine.events","major":1,"operation":"read.score"},
-        {"interface":"vibeshine.session","major":1,"operation":"current"}
+        {"interface":"streaming.events","major":1,"operation":"publish.score"},
+        {"interface":"streaming.events","major":1,"operation":"read.score"},
+        {"interface":"streaming.session","major":1,"operation":"current"}
     ]);
     let mut ep = open(
         &json(object!({"caller":"stream","grants":grants})).unwrap(),
@@ -112,7 +112,7 @@ fn topic_sequence_and_monitor() {
         call(
             ep,
             "service.call",
-            object!({"interface":{"id":"vibeshine.session","major":1,"min_minor":0},"operation":"current"})
+            object!({"interface":{"id":"streaming.session","major":1,"min_minor":0},"operation":"current"})
         )["Ok"]["active"],
         event
     );
@@ -174,8 +174,8 @@ fn callback_effect_checks_origin_owner_entry_version_and_all_layers() {
     assert_eq!(call(ep, "callback.permits", changed), false);
     for (path, value) in [
         ("/entry/major", object!(2)),
-        ("/target/id", object!("vibeshine.worker")),
-        ("/operation", object!("vibeshine.settings.set.rate")),
+        ("/target/id", object!("streaming.worker")),
+        ("/operation", object!("streaming.settings.set.rate")),
     ] {
         let mut changed = check.clone();
         *changed.pointer_mut(path).unwrap() = value;
@@ -318,7 +318,7 @@ fn network_and_settings_have_one_source_each() {
 #[test]
 fn forwarding_to_session_hooks_cannot_invent_a_caller_or_grants() {
     let name = host::session::PREPARE.name();
-    let hook = object!({"interface":"vibeshine.hooks","major":1,"operation":name});
+    let hook = object!({"interface":"streaming.hooks","major":1,"operation":name});
     for (caller, grants, allowed) in [
         ("stream", object!([hook, grant()]), false),
         ("moonlight", object!([hook]), false),

@@ -1,6 +1,6 @@
 use super::*;
 use crate::{READ, TextService, WRITE};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     client::{Invocation, Service, ServiceError},
     logging::Logger,
     outcome::Decision,

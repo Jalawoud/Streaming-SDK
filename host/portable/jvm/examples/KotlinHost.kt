@@ -1,4 +1,4 @@
-import com.vibeshine.sdk.*
+import org.streaming.portable.sdk.*
 
 private fun useController(host: Host) {
     val stream = streamInfo(7, 1, 1920, 1080, 60) { controller(true) }

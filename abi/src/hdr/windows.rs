@@ -7,7 +7,7 @@ use ::windows::{
 };
 use serde::Serialize;
 use std::{num::NonZeroUsize, ptr};
-use vibeshine_encode_truehdr::{Outcome, TrueHdr, WindowsHdr};
+use streaming_host_encode_truehdr::{Outcome, TrueHdr, WindowsHdr};
 
 const TEXTURE: &str = "d3d11.texture2d";
 

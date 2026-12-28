@@ -9,7 +9,7 @@ use runtime::{Image, Runtime};
 use std::ffi::{c_int, c_void};
 use std::path::{Path, PathBuf};
 use std::ptr;
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     encoder::RtxHdrSettings,
     lifecycle::CleanupFailure,
     logging::{FailureAction, Logger, Warning},
@@ -25,7 +25,7 @@ fn check(status: c_int, reason: &'static str) -> Result<(), &'static str> {
 
 pub fn runtime_root() -> PathBuf {
     const DIGEST: &str = "0252866a7b798a6f92c8543443d88f716e8c5bbc6a7ddd77a2754728dada9fa8";
-    if let Some(root) = std::env::var_os("VIBESHINE_TRUEHDR_RUNTIME") {
+    if let Some(root) = std::env::var_os("STREAMING_TRUEHDR_RUNTIME") {
         return root.into();
     }
     let config = std::env::var_os("XDG_CONFIG_HOME")
@@ -543,7 +543,7 @@ fn cleanup_warn(logger: &Logger, reason: &str) {
 mod startup_cleanup_tests {
     use super::*;
     use std::sync::mpsc;
-    use vibeshine_sdk::logging::{Diagnostic, FailureAction};
+    use streaming_host_sdk::logging::{Diagnostic, FailureAction};
 
     #[test]
     fn shared_images_only_retry_retired_setup_and_preserve_the_staged_result() {

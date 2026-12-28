@@ -11,7 +11,7 @@ public:
   PadDevices &operator=(const PadDevices &) = delete;
 
   explicit PadDevices(const QString &backend = {}) {
-    const auto path = selectedLauncherModule(backend, QStringLiteral("client.launcher-input"));
+    const auto path = selectedLauncherModule(backend, QStringLiteral("client.launcher.input"));
     if (!path.isEmpty()) {
       library.setFileName(path);
       library.setLoadHints(QLibrary::ResolveAllSymbolsHint);

@@ -35,7 +35,7 @@ if [[ $sdl == 1 ]]; then
 else
     xcrun clang -Wall "$src/profiles.c" -framework IOKit -framework CoreFoundation -o "$tmp/observe"
 fi
-cargo build --locked --manifest-path "$src/../../../Cargo.toml" -p vibeshine-input-devices \
+cargo build --locked --manifest-path "$src/../../../Cargo.toml" -p streaming-host-input-devices \
     --example usbip_profiles --message-format=json-render-diagnostics > "$tmp/build.jsonl"
 example=$(python3 - "$tmp/build.jsonl" <<'PY'
 import json, sys

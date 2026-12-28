@@ -23,13 +23,13 @@ Clock and graph callbacks must return promptly. Avoid reentry into the active en
 
 ## HUD text and optional policy features
 
-`pacing.hud` takes `[now_us,effective]` or `[now_us,effective,capacity]`. It returns `{"text":"…","stats":[…]}` from a single snapshot. Use 0 for raw statistics or 1 to apply the effective plan when supported. The 18 unsigned stats fields follow M7PolicyStats in [policy_stats.h](../client/include/policy_stats.h). The default text buffer holds 1024 bytes. Choose 1–65536 bytes including the NUL terminator. Text must be terminated UTF-8. The existing `pacing.snapshot` returns just the stats array.
+`pacing.hud` takes `[now_us,effective]` or `[now_us,effective,capacity]`. It returns `{"text":"…","stats":[…]}` from a single snapshot. Use 0 for raw statistics or 1 to apply the effective plan when supported. The 18 unsigned stats fields follow StreamingPolicyStats in [policy_stats.h](../client/include/policy_stats.h). The default text buffer holds 1024 bytes. Choose 1–65536 bytes including the NUL terminator. Text must be terminated UTF-8. The existing `pacing.snapshot` returns just the stats array.
 
 After opening, inspect `pacing.capabilities`. It now includes individual flags for `gpu_service`, `queue_horizon`, `score` and `effective_plan`. A feature may disappear when a provider declines the current mode. An unavailable optional operation reports UNSUPPORTED. A provider with score support may also lack enough current evidence to return a score.
 
 * `pacing.effective_plan` applies the optional callback directly to an existing 18-field stats array. The reply is the updated array.
-* `pacing.capture_base` takes `[now_us]` and returns the seven M7CaptureStats values from the ordinary capture callback.
-* `pacing.capture_window` takes `[now_us]` and requires the optional window callback. The result adds a validity flag and four M7CaptureWindow values. Use the window only when the flag is nonzero.
+* `pacing.capture_base` takes `[now_us]` and returns the seven StreamingCaptureStats values from the ordinary capture callback.
+* `pacing.capture_window` takes `[now_us]` and requires the optional window callback. The result adds a validity flag and four StreamingCaptureWindow values. Use the window only when the flag is nonzero.
 * `pacing.capture_stats` automatically prefers the window callback when available and keeps its original 12-field reply.
 
 Close with `pacing.close` to reuse the loaded stack or `pacing.unload` to release both.

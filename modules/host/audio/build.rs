@@ -7,11 +7,11 @@ fn main() {
     objc.flag("-fobjc-arc").flag("-fblocks");
     objc.clone()
         .file("native/macos/capture.m")
-        .compile("vibeshine_desktop_audio");
+        .compile("streaming_desktop_audio");
     // Only unit tests link the offscreen Core Media fixture.
     objc.cargo_metadata(false)
         .file("native/macos/samples.m")
-        .compile("vibeshine_audio_samples");
+        .compile("streaming_host_audio_samples");
     for framework in ["Foundation", "CoreGraphics", "CoreMedia", "CoreFoundation"] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }

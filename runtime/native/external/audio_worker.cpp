@@ -34,7 +34,7 @@ constexpr SDL_AudioDeviceID Device = 2;
 AUDIO_EXPORT int SDLCALL SDL_AudioInit(const char *) { return current ? 0 : -1; }
 AUDIO_EXPORT void SDLCALL SDL_AudioQuit() { SDL_CloseAudioDevice(Device); }
 AUDIO_EXPORT const char *SDLCALL SDL_GetCurrentAudioDriver() {
-  return current ? "tsuki-broker" : nullptr;
+  return current ? "streaming-broker" : nullptr;
 }
 AUDIO_EXPORT SDL_AudioDeviceID SDLCALL SDL_OpenAudioDevice(
     const char *name, int capture, const SDL_AudioSpec *want, SDL_AudioSpec *have, int) {
@@ -65,15 +65,15 @@ AUDIO_EXPORT void SDLCALL SDL_CloseAudioDevice(SDL_AudioDeviceID id) {
 }
 
 namespace external {
-uint64_t audio_callbacks(const M7MediaV1 *api) {
+uint64_t audio_callbacks(const StreamingMediaV1 *api) {
   if (!api->audio || !api->reset) return 0;
   if (!api->capabilities) return audio::Samples;
-  if (api->capabilities != M7_ROLE_V2 || api->size < sizeof(M7AudioOutputV2) ||
-      !reinterpret_cast<const M7AudioOutputV2 *>(api)->clock) return 0;
+  if (api->capabilities != STREAMING_ROLE_V2 || api->size < sizeof(StreamingAudioOutputV2) ||
+      !reinterpret_cast<const StreamingAudioOutputV2 *>(api)->clock) return 0;
   return audio::Samples | audio::Position;
 }
 
-bool audio_open(Worker &w, M7OpenV1 &info) {
+bool audio_open(Worker &w, StreamingOpenV1 &info) {
   if (!audio::format(info.channels, info.rate) || !audio_callbacks(w.api)) return false;
   std::unique_ptr<Output> output(new Output{info.channels, info.rate});
   Scope scope(output.get());
@@ -135,8 +135,8 @@ bool audio_call(Worker &w, uint32_t op, Reader &in, Bytes &out) {
   if (op == audio::Clock && (audio_callbacks(w.api) & audio::Position)) {
     uint64_t now;
     if (!in.read(now) || in.left()) return false;
-    M7AudioClockV1 value{};
-    auto f = reinterpret_cast<const M7AudioOutputV2 *>(w.api)->clock;
+    StreamingAudioClockV1 value{};
+    auto f = reinterpret_cast<const StreamingAudioOutputV2 *>(w.api)->clock;
     if (f(w.context, now, &value) == 1) append(out, value);
     return true;
   }

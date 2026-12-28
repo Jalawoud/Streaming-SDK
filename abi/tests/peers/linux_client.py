@@ -87,7 +87,7 @@ def gamestream(Scenario, root):
         _, host_id, _, *identity = original.splitlines()
         fingerprint = sha256(bytes.fromhex(identity[-1])).hexdigest()
         pending = fixture.rename(private / f"127.0.0.1_{ad.server_port}.pending")
-        pending.write_text("\n".join(["tsuki-pending-v1", address, host_id,
+        pending.write_text("\n".join(["streaming-pending-v1", address, host_id,
                                       fingerprint, *identity, ""]))
         plugins = root / "empty"
         plugins.mkdir(mode=0o700)
@@ -151,7 +151,10 @@ def packaged(Scenario, root):
         peer.external, peer.paired, peer.running = True, False, False
         peer.identity, peer.mode, peer.done = f.IDENTITY, "headless", Event()
         peer.errors, peer.events, peer.ops, peer.selections = [], [], [], []
-        os.environ.update(TEST_LOG=str(log), M7_TEST_OUTPUT=str(payload),
+        # These in-process loopback providers are compiled by check.sh. The
+        # isolated worker has no host-provider or session-provider interface.
+        os.environ.update(STREAMING_CORE_SANDBOX="off",
+                          TEST_LOG=str(log), STREAMING_TEST_OUTPUT=str(payload),
                           TEST_PORT=str(peer.server_address[1]))
         s = Scenario("client", config(root, Path("client-stream")))
         address = f.ADDRESS
@@ -209,7 +212,7 @@ def run(Scenario):
     with TemporaryDirectory(dir=Path.cwd()) as temp, patch.dict(os.environ):
         root = Path(temp)
         for key in ("STREAMING_MODULES", "STREAMING_MODULAR_CLIENT", "TEST_DECLINE_START",
-                    "TEST_SHORT", "TEST_NO_EVENT", "M7_NO_SUBMIT"):
+                    "TEST_SHORT", "TEST_NO_EVENT", "STREAMING_NO_SUBMIT"):
             os.environ.pop(key, None)
         os.environ.update(HOME=temp, XDG_CONFIG_HOME=str(root / "config"),
                           XDG_DATA_HOME=str(root / "data"), SDL_VIDEODRIVER="unavailable",

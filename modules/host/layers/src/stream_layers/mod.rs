@@ -9,9 +9,9 @@ use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, Thread, ThreadId};
 use std::time::Duration;
-use vibeshine_sdk::lifecycle::{CleanupResult, ProviderContext, ProviderScope, ProviderStop};
-use vibeshine_sdk::logging::Logger;
-use vibeshine_sdk::trace::{self, Activity, Outcome, Trace};
+use streaming_host_sdk::lifecycle::{CleanupResult, ProviderContext, ProviderScope, ProviderStop};
+use streaming_host_sdk::logging::Logger;
+use streaming_host_sdk::trace::{self, Activity, Outcome, Trace};
 
 mod service;
 pub use service::{ServiceLayer, ServiceSlot};
@@ -52,7 +52,7 @@ impl<T> Scheduled<T> {
         self.message
     }
 }
-use vibeshine_sdk::stream::{
+use streaming_host_sdk::stream::{
     CaptureProvider, GamepadFeedback, InputEvent, InputProvider, ProviderError, ProviderResult,
     VideoProvider,
 };
@@ -447,9 +447,14 @@ impl<T> Drop for Worker<T> {
 }
 
 /// One bounded audio request at a time with provider retirement on its worker.
-pub struct AudioLayer(Worker<(Duration, Reply<Option<vibeshine_sdk::audio::AudioPacket>>)>);
+pub struct AudioLayer(
+    Worker<(
+        Duration,
+        Reply<Option<streaming_host_sdk::audio::AudioPacket>>,
+    )>,
+);
 impl AudioLayer {
-    pub fn start_with_context<A: vibeshine_sdk::audio::AudioStream>(
+    pub fn start_with_context<A: streaming_host_sdk::audio::AudioStream>(
         logger: Logger,
         init: impl FnOnce(ProviderContext) -> ProviderResult<A> + Send + 'static,
     ) -> Result<Self, LayerError> {
@@ -458,7 +463,7 @@ impl AudioLayer {
 
     /// Wait for initialization on a caller-owned background thread. A stalled
     /// initialization stays associated with one attempt until it finishes.
-    pub fn start_on_background_thread<A: vibeshine_sdk::audio::AudioStream>(
+    pub fn start_on_background_thread<A: streaming_host_sdk::audio::AudioStream>(
         logger: Logger,
         init: impl FnOnce(ProviderContext) -> ProviderResult<A> + Send + 'static,
         cancel: AudioStartupCancel,
@@ -466,7 +471,7 @@ impl AudioLayer {
         Self::start(logger, init, None, Some(cancel))
     }
 
-    fn start<A: vibeshine_sdk::audio::AudioStream>(
+    fn start<A: streaming_host_sdk::audio::AudioStream>(
         logger: Logger,
         init: impl FnOnce(ProviderContext) -> ProviderResult<A> + Send + 'static,
         timeout: Option<Duration>,
@@ -483,7 +488,7 @@ impl AudioLayer {
             move |provider,
                   (timeout, reply): (
                 Duration,
-                Reply<Option<vibeshine_sdk::audio::AudioPacket>>,
+                Reply<Option<streaming_host_sdk::audio::AudioPacket>>,
             )| {
                 let result = checked_operation(
                     &logger,
@@ -506,7 +511,7 @@ impl AudioLayer {
     pub fn request_packet(
         &self,
         timeout: Duration,
-    ) -> Result<Pending<Option<vibeshine_sdk::audio::AudioPacket>>, LayerError> {
+    ) -> Result<Pending<Option<streaming_host_sdk::audio::AudioPacket>>, LayerError> {
         self.0.submit(
             "audio.capture",
             timeout.max(Duration::from_millis(8)),
@@ -544,9 +549,9 @@ fn checked_operation<T>(
     logger: &Logger,
     operation: &'static str,
     observe: impl FnOnce(&T) -> ObservedSuccess,
-    call: impl FnOnce(&mut vibeshine_sdk::outcome::Decision) -> ProviderResult<T>,
+    call: impl FnOnce(&mut streaming_host_sdk::outcome::Decision) -> ProviderResult<T>,
 ) -> ProviderResult<T> {
-    use vibeshine_sdk::outcome::{Completion, Violation, report_violation};
+    use streaming_host_sdk::outcome::{Completion, Violation, report_violation};
     let reply = Completion::run(call);
     let observed = reply.result.as_ref().ok().map(observe);
     let checked = if observed == Some(ObservedSuccess::NoOutput) {

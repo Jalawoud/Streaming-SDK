@@ -1,7 +1,7 @@
 //! Windows provider for the installed VHF driver, bundled protocol v2.
 #![allow(unsafe_code)]
 #![cfg(windows)]
-use streaming_device_output::vhf;
+use streaming_host_device_output::vhf;
 
 /// # Safety
 /// The host supplies one writable slot and owns any returned handle.

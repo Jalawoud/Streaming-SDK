@@ -14,7 +14,7 @@ use std::{
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use vibeshine_sdk::trace::{self, Event, Notice, Outcome, Track};
+use streaming_host_sdk::trace::{self, Event, Notice, Outcome, Track};
 
 const MAX_ACTIVE: usize = 1024;
 const MAX_WARNINGS: usize = 60;
@@ -703,12 +703,12 @@ fn millis(duration: Duration) -> u64 {
 mod tests {
     use super::*;
     use std::{fs, sync::mpsc, thread};
-    use vibeshine::stream_layers::InputLayer;
-    use vibeshine_sdk::{
+    use streaming_host_sdk::{
         logging::{FailureAction, Logger},
         outcome::Decision,
         stream::{InputEvent, InputHooks, InputProvider, ProviderResult},
     };
+    use streaming_host_services::stream_layers::InputLayer;
 
     fn await_snapshot(
         diagnostics: &Diagnostics,
@@ -733,13 +733,13 @@ mod tests {
     fn a_live_worker_reports_its_queue_hook_warning_and_recovery() {
         // The SDK recorder is process-wide and intentionally lossy. Keep
         // concurrent log saturation tests out of this worker's event queue.
-        const CHILD: &str = "VIBESHINE_DIAGNOSTICS_WORKER_TEST";
+        const CHILD: &str = "STREAMING_DIAGNOSTICS_WORKER_TEST";
         if std::env::var_os(CHILD).is_none() {
             let status = std::process::Command::new(std::env::current_exe().unwrap())
                 .arg("--exact")
                 .arg("logging::diagnostics::tests::a_live_worker_reports_its_queue_hook_warning_and_recovery")
                 .env(CHILD, "1")
-                .env_remove("VIBESHINE_VIDEO_TRACE_SECONDS")
+                .env_remove("STREAMING_VIDEO_TRACE_SECONDS")
                 .status()
                 .unwrap();
             assert!(status.success());
@@ -784,7 +784,7 @@ mod tests {
             hooks.push_named("fixture.hook", move |event, next, _| {
                 if matches!(event, InputEvent::PointerMove { .. }) {
                     let _ = logger.record_warning(
-                        vibeshine_sdk::logging::Warning::new(
+                        streaming_host_sdk::logging::Warning::new(
                             "Fixture warning",
                             "A simulated device is waiting",
                             "Input remains queued",

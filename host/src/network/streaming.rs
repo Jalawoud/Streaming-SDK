@@ -21,14 +21,14 @@ enum Channel {
 }
 static CHANNEL: Mutex<Channel> = Mutex::new(Channel::New);
 
-pub const STREAMING_ENV: &str = "VIBESHINE_STREAMING_CHANNEL";
+pub const STREAMING_ENV: &str = "STREAMING_STREAMING_CHANNEL";
 /// Advertised by hosts that can receive on the existing streaming channel.
 /// Do not send new frame types to an older, send-only broker.
-pub const RECEIVE_ENV: &str = "VIBESHINE_STREAMING_RECEIVE";
+pub const RECEIVE_ENV: &str = "STREAMING_STREAMING_RECEIVE";
 #[cfg(windows)]
-pub const STREAMING_READ_ENV: &str = "VIBESHINE_STREAMING_READ";
+pub const STREAMING_READ_ENV: &str = "STREAMING_STREAMING_READ";
 #[cfg(windows)]
-pub const STREAMING_WRITE_ENV: &str = "VIBESHINE_STREAMING_WRITE";
+pub const STREAMING_WRITE_ENV: &str = "STREAMING_STREAMING_WRITE";
 
 #[cfg(target_os = "linux")]
 const INVALID_SENDER: i32 = rustix::io::Errno::BADF.raw_os_error();
@@ -41,7 +41,7 @@ const SEND_FAILED: i32 = windows_sys::Win32::Foundation::ERROR_WRITE_FAULT as i3
 
 /// The broker understands scoped opens. Only the host can resolve a request
 /// against a live exchange on this particular worker's private channel.
-pub const SCOPED_NETWORK_ENV: &str = "VIBESHINE_SCOPED_NETWORK";
+pub const SCOPED_NETWORK_ENV: &str = "STREAMING_SCOPED_NETWORK";
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub enum Transport {

@@ -1,6 +1,6 @@
 use super::timing_snapshot::NativeSnapshot;
 use super::*;
-use tsuki_sdk::timing_feed::{GraphFrame, StatsLayout, TimingSnapshot};
+use streaming_client_sdk::timing_feed::{GraphFrame, StatsLayout, TimingSnapshot};
 
 #[derive(Default)]
 #[repr(C)]
@@ -65,7 +65,7 @@ unsafe extern "C" {
         stride: *mut i32,
         revision: *mut u64,
     ) -> *const u32;
-    fn ml_sdl_hud_bind(hud: *mut c_void, format: streaming_hud::Format);
+    fn ml_sdl_hud_bind(hud: *mut c_void, format: streaming_client_hud::Format);
     fn ml_sdl_hud_close(hud: *mut c_void);
     fn ml_sdl_hud_draw(
         hud: *mut c_void,
@@ -84,7 +84,7 @@ pub(super) struct Hud {
     handle: Option<NonNull<c_void>>,
     timing: Option<NonNull<c_void>>,
     layout: StatsLayout,
-    presentation: Option<streaming_hud::Presentation>,
+    presentation: Option<streaming_client_hud::Presentation>,
     feed: bool,
     pub(super) enabled: bool,
     failed: bool,
@@ -146,7 +146,7 @@ impl Hud {
         self.presentation = if crate::plugins::authority::isolated() {
             None
         } else {
-            streaming_hud::Presentation::for_layout(layout)
+            streaming_client_hud::Presentation::for_layout(layout)
         };
         self.layout = self.presentation.as_ref().map_or(layout, |p| p.layout);
         self.feed = feed;

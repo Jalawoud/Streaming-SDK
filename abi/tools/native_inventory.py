@@ -21,10 +21,10 @@ PROFILES = {"nonwindows": "-U_WIN32", "windows": "-D_WIN32=1"}
 GROUPS = ("functions", "helpers", "callbacks", "callback_types", "exceptions")
 # A new exception needs an explicit review here and a matching row explaining why.
 EXCEPTIONS = {
-    ("functions", "client/include/media_provider.h", "m7_get_media_v1"): "provider",
-    ("callbacks", "client/include/repair_provider.h", "M7RepairFrameV1.draw_next"): "retired",
-    ("callback_types", "client/include/plugin_api.h", "M7GetApiV1"): "provider",
-    ("callback_types", "client/include/plugin_api.h", "M7BindApisV1"): "provider",
+    ("functions", "client/include/media_provider.h", "streaming_get_media_v1"): "provider",
+    ("callbacks", "client/include/repair_provider.h", "StreamingRepairFrameV1.draw_next"): "retired",
+    ("callback_types", "client/include/plugin_api.h", "StreamingGetApiV1"): "provider",
+    ("callback_types", "client/include/plugin_api.h", "StreamingBindApisV1"): "provider",
 }
 STRATEGIES = {"direct", "adapter", "callback", "lifecycle", "resource"}
 

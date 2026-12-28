@@ -2,8 +2,8 @@ use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use vibeshine_sdk::encoder::*;
-use vibeshine_sdk::logging::{Diagnostic, FailureAction, Logger};
+use streaming_host_sdk::encoder::*;
+use streaming_host_sdk::logging::{Diagnostic, FailureAction, Logger};
 
 #[test]
 fn hdr_controls_preserve_effective_values_and_reject_invalid_updates() {
@@ -137,7 +137,7 @@ fn checks_chroma_extent_and_rejects_plane_arithmetic_overflow() {
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 #[test]
 fn dma_buf_frame_preserves_timing_and_drm_color_metadata() {
-    use vibeshine_sdk::stream::dmabuf::{DmaBufFrame, DmaBufPlane, FrameColor};
+    use streaming_host_sdk::stream::dmabuf::{DmaBufFrame, DmaBufPlane, FrameColor};
 
     let mut drm_hdr = [0; 32];
     drm_hdr[4] = 2;

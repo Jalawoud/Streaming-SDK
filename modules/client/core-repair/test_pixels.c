@@ -29,11 +29,11 @@ static void fill(int offset) {
 int main(int argc, char **argv) {
   HMODULE dll = LoadLibraryW(L"core.video-repair.fsr3.dll");
   assert(dll);
-  const M7MediaV1 *(*get)(void) = (void *)GetProcAddress(dll, "m7_get_media_v1");
+  const StreamingMediaV1 *(*get)(void) = (void *)GetProcAddress(dll, "streaming_get_media_v1");
   assert(get);
-  const M7MediaV1 *api = get();
-  assert(api && api->size == sizeof(M7RepairMediaV1));
-  M7RepairFn repair = ((const M7RepairMediaV1 *)api)->repair;
+  const StreamingMediaV1 *api = get();
+  assert(api && api->size == sizeof(StreamingRepairMediaV1));
+  StreamingRepairFn repair = ((const StreamingRepairMediaV1 *)api)->repair;
   ID3D11Device *dev;
   int hardware = 0;
   for (int arg = 1; arg < argc; ++arg) {
@@ -42,14 +42,14 @@ int main(int argc, char **argv) {
   }
   assert(SUCCEEDED(D3D11CreateDevice(NULL, hardware ? D3D_DRIVER_TYPE_HARDWARE : D3D_DRIVER_TYPE_WARP,
         NULL, 0, NULL, 0, D3D11_SDK_VERSION, &dev, NULL, &ctx)));
-  M7RepairOpenV1 info = {.base = {.size = sizeof(info), .width = W, .height = H, .format = ten ? 0x40000 : 1},
+  StreamingRepairOpenV1 info = {.base = {.size = sizeof(info), .width = W, .height = H, .format = ten ? 0x40000 : 1},
                          .device = dev, .interval_tolerance_us = 2000};
   assert(!api->open(&info.base));
-  M7SettingV1 settings[] = {{"enabled", "false"}, {NULL, NULL}};
+  StreamingSettingV1 settings[] = {{"enabled", "false"}, {NULL, NULL}};
   info.base.settings = settings;
   assert(!api->open(&info.base));
   settings[0].value = "true";
-  info.base.size = offsetof(M7RepairOpenV1, interval_tolerance_us);
+  info.base.size = offsetof(StreamingRepairOpenV1, interval_tolerance_us);
   assert(!api->open(&info.base));
   info.base.size = sizeof(info);
   info.interval_tolerance_us = 0;
@@ -103,14 +103,14 @@ int main(int argc, char **argv) {
       int skew = (!test || i != 7) ? 0 : test == 5 ? -300 : 300;
       if (test >= 9) skew = i == end ? (test == 9 ? 300 : test == 10 ? -180 : 0) : 0;
       if (test >= 12 && i == end) skew = 30;
-      M7FrameMeta b = {.tags = {i, i*900+skew, 1, 0},
+      StreamingFrameMeta b = {.tags = {i, i*900+skew, 1, 0},
         .reassembled_us = i*10000, .decode_submit_us = i*10000};
-      M7RepairScheduleV1 plan = {.decoded_us = i*10000+3000, .refresh_us = 6000};
+      StreamingRepairScheduleV1 plan = {.decoded_us = i*10000+3000, .refresh_us = 6000};
       fill(i == end && test != 3 ? 8 : 0);
       if (test == 2 && i == 7) memset(pixels, 255, sizeof(pixels));
       ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)back, 0, NULL, pixels, W*4, 0);
       uint64_t target = (i+1)*10000;
-      M7RepairFrameV1 f = {.size = sizeof(f), .epoch = 1, .id = i, .frame = &b,
+      StreamingRepairFrameV1 f = {.size = sizeof(f), .epoch = 1, .id = i, .frame = &b,
         .context = ctx, .back = back, .target = rt, .previous_target_us = test == 6 || (test == 8 && i == 6) ? 0 : target-10000,
         .now_us = target - (test == 4 && i == 7 ? 1000 : test == 7 && i == 7 ? 0 : 6000)};
       if (test >= 9) f.schedule = &plan;

@@ -5,13 +5,13 @@ use std::{
     thread,
     time::Duration,
 };
-use streaming_input::sdl::SdlGamepad;
-use streaming_usbip::{Client, Request, Transfer, list, serve};
-use vibeshine_input_devices::{
+use streaming_host_input_devices::{
     Packet, decode,
     usbip::{Attachment, DualSenseDevice, UsbIpGamepads},
 };
-use vibeshine_sdk::{logging::Logger, outcome::Decision, stream::*};
+use streaming_host_sdk::{logging::Logger, outcome::Decision, stream::*};
+use streaming_input::sdl::SdlGamepad;
+use streaming_usbip::{Client, Request, Transfer, list, serve};
 
 fn state(slot: u8, mask: u16) -> InputEvent {
     let body = SdlGamepad {
@@ -45,7 +45,10 @@ fn output(data: &[u8]) -> Transfer<'_> {
         interval: 1,
     }
 }
-fn device() -> (DualSenseDevice, vibeshine_input_devices::usbip::PadHandle) {
+fn device() -> (
+    DualSenseDevice,
+    streaming_host_input_devices::usbip::PadHandle,
+) {
     DualSenseDevice::new(
         0,
         "1-1",
@@ -234,7 +237,10 @@ fn direct_sdl_tap_between_polls_preserves_press_and_release() {
     assert_eq!(poll(), (4, 8));
 }
 
-fn audio_device() -> (DualSenseDevice, vibeshine_input_devices::usbip::PadHandle) {
+fn audio_device() -> (
+    DualSenseDevice,
+    streaming_host_input_devices::usbip::PadHandle,
+) {
     DualSenseDevice::new(
         0,
         "1-1",
@@ -572,9 +578,9 @@ fn detached_playback_usb_device_cannot_access_hid_and_keeps_newest_pcm() {
 
 #[test]
 fn sdl_models_select_usb_descriptors_and_short_taps_survive_every_profile() {
+    use streaming_host_input_devices::usbip::{GamepadDevice, GamepadProfile as Profile};
     use streaming_input::sdl::SdlModel;
     use streaming_usbip::Device;
-    use vibeshine_input_devices::usbip::{GamepadDevice, GamepadProfile as Profile};
     // SDL3 type, product, layout, report ID, length, South byte and bit.
     let mut cases = [
         (3, 0x045e, 0x02ea, Profile::XboxOne, 1, 16, 14, 1),
@@ -660,8 +666,8 @@ fn sdl_models_select_usb_descriptors_and_short_taps_survive_every_profile() {
 
 #[test]
 fn wire_arrivals_change_model_per_slot_even_when_capabilities_match() {
+    use streaming_host_input_devices::usbip::GamepadProfile as Profile;
     use streaming_usbip::Device;
-    use vibeshine_input_devices::usbip::GamepadProfile as Profile;
     let devices = std::cell::RefCell::new(Vec::new());
     let mut provider = UsbIpGamepads::new(Desktop::default(), Logger::new(|_| Ok(())), |dev| {
         let d = Arc::new(Mutex::new(Some(dev)));
@@ -705,7 +711,7 @@ fn wire_arrivals_change_model_per_slot_even_when_capabilities_match() {
 
 #[test]
 fn explicit_model_wins_and_only_dualsense_gets_a_pcm_route() {
-    use vibeshine_input_devices::usbip::GamepadProfile;
+    use streaming_host_input_devices::usbip::GamepadProfile;
     let provider = UsbIpGamepads::new(Desktop::default(), Logger::new(|_| Ok(())), |dev| {
         assert_eq!(dev.profile(), GamepadProfile::DualShock4);
         hid_only(dev)
@@ -732,8 +738,10 @@ fn explicit_model_wins_and_only_dualsense_gets_a_pcm_route() {
 #[cfg(target_os = "macos")]
 #[test]
 fn mac_xbox_routes_agree_on_exported_and_usb_product_ids() {
+    use streaming_host_input_devices::usbip::{
+        GamepadDevice, GamepadProfile as Profile, MacXboxRoute,
+    };
     use streaming_usbip::Device;
-    use vibeshine_input_devices::usbip::{GamepadDevice, GamepadProfile as Profile, MacXboxRoute};
     for (profile, sdl, apple) in [
         (Profile::XboxOne, 0x02fd, 0x02ea),
         (Profile::XboxSeries, 0x0b13, 0x0b12),
@@ -761,7 +769,7 @@ fn mac_xbox_routes_agree_on_exported_and_usb_product_ids() {
 
 #[test]
 fn only_request_native_motion_supported_by_both_ends() {
-    use vibeshine_input_devices::usbip::GamepadProfile as Profile;
+    use streaming_host_input_devices::usbip::GamepadProfile as Profile;
     for profile in [
         Profile::XboxOne,
         Profile::XboxSeries,
@@ -848,8 +856,8 @@ fn disconnect_preserves_enumeration_but_isolates_input_and_feedback() {
 #[ignore = "creates virtual gamepads on an idle Mac using SDK_TEST_MACUSBIP"]
 fn cancel_mac_gamepads_while_enumerating() -> io::Result<()> {
     use std::time::Instant;
+    use streaming_host_input_devices::usbip::{GamepadDevice, GamepadProfile};
     use streaming_usbip::macos::MacUsbIp;
-    use vibeshine_input_devices::usbip::{GamepadDevice, GamepadProfile};
 
     let receiver = MacUsbIp::new(std::env::var_os("SDK_TEST_MACUSBIP").expect("receiver bundle"));
     assert!(receiver.available());

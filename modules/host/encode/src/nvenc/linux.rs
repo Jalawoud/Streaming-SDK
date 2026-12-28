@@ -4,12 +4,12 @@ use libloading::Library;
 use std::ffi::{CString, c_char, c_int, c_uint, c_void};
 use std::path::Path;
 use std::ptr::null_mut;
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     BitDepth, ColorSpace, CpuFrame, EncoderConfig, FrameKind, PixelFormat, RtxHdrSettings,
 };
-use vibeshine_sdk::logging::{FailureAction, Logger};
-use vibeshine_sdk::outcome::Decision;
-use vibeshine_sdk::stream::dmabuf::{DmaBufFrame, FrameColor};
+use streaming_host_sdk::logging::{FailureAction, Logger};
+use streaming_host_sdk::outcome::Decision;
+use streaming_host_sdk::stream::dmabuf::{DmaBufFrame, FrameColor};
 
 use crate::linux_cuda::{
     Allocate, CU_MEMORYTYPE_DEVICE, CU_MEMORYTYPE_HOST, Conversion, Copy2d, Copy2dFn, CudaContext,
@@ -97,7 +97,7 @@ impl Device {
 
     pub(crate) fn open(
         config: &EncoderConfig,
-        logger: &vibeshine_sdk::logging::Logger,
+        logger: &streaming_host_sdk::logging::Logger,
     ) -> Result<Self> {
         let hdr = RtxHdrSettings::from_tuning(&config.tuning)?;
         if hdr.enabled && !supports_rtx_hdr(config) {
@@ -120,7 +120,7 @@ impl Device {
         // address initialized values that live through their respective calls.
         unsafe { status(init(0), "CUDA could not initialize on this account")? };
         let mut selected = 0;
-        let granted = std::env::var("VIBESHINE_RENDER_NODE").ok();
+        let granted = std::env::var("STREAMING_RENDER_NODE").ok();
         let chosen = config.adapter.as_deref().or(granted.as_deref());
         if let Some(chosen) = chosen {
             let bus = selected_bus(chosen).ok_or_else(|| {
@@ -526,7 +526,7 @@ impl Device {
             }
         };
         if let Some(error) = hdr_error {
-            vibeshine_sdk::lifecycle::CleanupFailure::new(error.reason()).warn(
+            streaming_host_sdk::lifecycle::CleanupFailure::new(error.reason()).warn(
                 &self.logger,
                 "Could not fully release the NVIDIA RTX HDR processor",
                 "The host continues teardown and may start another encoder.",

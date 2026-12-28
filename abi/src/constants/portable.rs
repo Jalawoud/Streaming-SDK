@@ -3,7 +3,7 @@ use super::*;
 pub(super) fn add(out: &mut Values<'_>) -> Result<()> {
     values!(
         out,
-        "vibeshine_portable::ffi",
+        "streaming_portable::ffi",
         portable_sdk::ffi,
         VS_ABI_VERSION,
         VS_OK,

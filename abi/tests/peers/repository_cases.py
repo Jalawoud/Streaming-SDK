@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 
 COLLECTION = Path(__file__).resolve().parents[3] / "plugins/assets/plugin-collection"
-OFFICIAL = "tsuki:collection"
+OFFICIAL = "streaming:collection"
 FILTER = "tsuki.shadow-lift"
 PAD = "tsuki.southpaw"
 
@@ -18,7 +18,7 @@ def problem(code):
 
 def artifacts(entry):
     path = COLLECTION / "artifacts" / entry["sha256"]
-    payload = path.with_suffix(".m7").read_bytes()
+    payload = path.with_suffix(".stream").read_bytes()
     signature = path.with_suffix(".sig").read_bytes()
     assert sha256(payload).hexdigest() == entry["sha256"]
     return payload, signature
@@ -159,7 +159,7 @@ def run(Scenario):
         der = bytes.fromhex("302a300506032b6570032100") + public
         key.write_bytes(b"-----BEGIN PUBLIC KEY-----\n" + b64encode(der) + b"\n-----END PUBLIC KEY-----\n")
         payload, signature = artifacts(entries[PAD])
-        (package / "module.m7").write_bytes(payload)
+        (package / "module.stream").write_bytes(payload)
         (package / "module.sig").write_bytes(signature)
         s.call("verify", [str(package), str(key), None], dict(id=PAD, contract=entries[PAD]["contract"]))
         s.call("map", 0x2001, 0x4001)

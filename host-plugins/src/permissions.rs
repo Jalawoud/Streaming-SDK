@@ -5,11 +5,11 @@ use crate::{Database, Error, VerifiedModule};
 use combinations::DeploymentPolicy;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     privileges::{Level, Operation, Request},
     state::StateError,
 };
-use vibeshine_sdk_security::{Combination, CombinationAction};
+use streaming_security::{Combination, CombinationAction};
 
 #[cfg(any(target_os = "linux", windows))]
 mod activation;
@@ -217,8 +217,8 @@ impl<'a> RequiredChannel<'a> {
     fn accepts(self, request: &Request) -> bool {
         (!self.user_only || request.level == Level::User)
             && request.required.iter().any(|op| {
-                op.interface == vibeshine_sdk::privileges::WORKER_INTERFACE
-                    && op.major == vibeshine_sdk::privileges::WORKER_MAJOR
+                op.interface == streaming_host_sdk::privileges::WORKER_INTERFACE
+                    && op.major == streaming_host_sdk::privileges::WORKER_MAJOR
                     && op.operation == self.operation
             })
     }
@@ -229,31 +229,32 @@ impl<'a> RequiredChannel<'a> {
 fn policy(
     offered: &[Operation],
     elevated: &[Operation],
-) -> Result<vibeshine_sdk_security::Policy, Error> {
-    use vibeshine_sdk_security::{Access, Policy, WORKER_INTERFACE};
+) -> Result<streaming_security::Policy, Error> {
+    use streaming_security::{Access, Policy, WORKER_INTERFACE};
     let mut policy = Policy::default();
     for op in offered {
-        let access =
-            if elevated.contains(op) || op.interface == vibeshine_sdk::interfaces::display::ID {
-                Access::Admin
-            } else if op.interface == WORKER_INTERFACE {
-                match op.operation.as_str() {
-                    "protected" => Access::Admin,
-                    "process" | "audio_plan" | "frame_plan" | "input_plan" | "gamepad_plan"
-                    | "launch_plan" => Access::UserOnly,
-                    "settings" | "state" | "observe" | "network" | "encoder" | "gpu" => {
-                        Access::Ordinary
-                    }
-                    name if vibeshine_sdk::privileges::FileAction::parse(name).is_some()
-                        || vibeshine_sdk::privileges::NetworkTransport::parse(name).is_some() =>
-                    {
-                        Access::Ordinary
-                    }
-                    _ => return Err("unclassified worker channel".into()),
+        let access = if elevated.contains(op)
+            || op.interface == streaming_host_sdk::interfaces::display::ID
+        {
+            Access::Admin
+        } else if op.interface == WORKER_INTERFACE {
+            match op.operation.as_str() {
+                "protected" => Access::Admin,
+                "process" | "audio_plan" | "frame_plan" | "input_plan" | "gamepad_plan"
+                | "launch_plan" => Access::UserOnly,
+                "settings" | "state" | "observe" | "network" | "encoder" | "gpu" => {
+                    Access::Ordinary
                 }
-            } else {
-                Access::Ordinary
-            };
+                name if streaming_host_sdk::privileges::FileAction::parse(name).is_some()
+                    || streaming_host_sdk::privileges::NetworkTransport::parse(name).is_some() =>
+                {
+                    Access::Ordinary
+                }
+                _ => return Err("unclassified worker channel".into()),
+            }
+        } else {
+            Access::Ordinary
+        };
         policy.register(op.clone(), access)?;
     }
     Ok(policy)
@@ -303,8 +304,8 @@ fn candidate(
         private_defaults: module.private_defaults,
         files: available
             .iter()
-            .filter(|op| op.interface == vibeshine_sdk::privileges::WORKER_INTERFACE)
-            .filter_map(|op| vibeshine_sdk::privileges::FileAction::parse(&op.operation))
+            .filter(|op| op.interface == streaming_host_sdk::privileges::WORKER_INTERFACE)
+            .filter_map(|op| streaming_host_sdk::privileges::FileAction::parse(&op.operation))
             .filter_map(|(_, name)| {
                 deployment
                     .files

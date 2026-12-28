@@ -4,7 +4,7 @@
 use super::*;
 use crate::dmabuf_probe::{ProbeImage, Surface, check_extent, inconclusive};
 use std::os::fd::{FromRawFd, OwnedFd};
-use vibeshine_sdk::encoder::ColorInfo;
+use streaming_host_sdk::encoder::ColorInfo;
 
 functions!(ExportGl {
     storage: "glTexStorage2D"(u32, i32, u32, i32, i32) -> (),

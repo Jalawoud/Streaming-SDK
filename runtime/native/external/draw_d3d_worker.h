@@ -17,17 +17,17 @@ class Canvas {
     d3d::ComPtr<ID3D11RenderTargetView> target;
   } effect, overlay;
  public:
-  bool open(M7DrawOpenV1 &info, bool /*fullPicture*/) {
+  bool open(StreamingDrawOpenV1 &info, bool /*fullPicture*/) {
     if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr,
                                  D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
                                  D3D11_SDK_VERSION, &device, nullptr, &context))) return false;
     info.device = device.Get();
-    info.backend = M7_DRAW_D3D11;
+    info.backend = STREAMING_DRAW_D3D11;
     return true;
   }
   bool current() const { return device && SUCCEEDED(device->GetDeviceRemovedReason()); }
 
-  bool image(size_t i, M7ImageV1 &img, const uint8_t *data, size_t bytes, uint32_t format) {
+  bool image(size_t i, StreamingImageV1 &img, const uint8_t *data, size_t bytes, uint32_t format) {
     if (i >= MaxImages || !data || !bytes || bytes != pixels(img.width, img.height) ||
         !d3d::packed(format)) return false;
     auto &slot = images[i];
@@ -44,7 +44,7 @@ class Canvas {
     return true;
   }
 
-  bool begin(M7DrawFrameV1 &frame, bool layer, uint32_t format) {
+  bool begin(StreamingDrawFrameV1 &frame, bool layer, uint32_t format) {
     if (!d3d::packed(format) || !pixels(frame.width, frame.height)) return false;
     auto &out = layer ? overlay : effect;
     context->ClearState();
@@ -68,7 +68,7 @@ class Canvas {
     return true;
   }
 
-  bool read(const M7DrawFrameV1 &frame, bool layer, uint8_t *dest, size_t bytes) {
+  bool read(const StreamingDrawFrameV1 &frame, bool layer, uint8_t *dest, size_t bytes) {
     context->ClearState();
     auto &out = layer ? overlay : effect;
     return readback.copy(device.Get(), context.Get(), out.texture.Get(), frame.width, frame.height, dest, bytes);

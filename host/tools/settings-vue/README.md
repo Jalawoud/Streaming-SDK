@@ -23,8 +23,8 @@ The source accepts one plain `<template>` block, comments, and the components ab
 From your plugin source directory, install the locked authoring dependencies and run the CLI. Adjust the SDK checkout path and supply your complete list of schema keys.
 
 ```sh
-npm ci --prefix /path/to/vibeshine_sdk/tools/settings-vue
-node /path/to/vibeshine_sdk/tools/settings-vue/cli.mjs Settings.vue layout.json card connector
+npm ci --prefix /path/to/sdk/host/tools/settings-vue
+node /path/to/sdk/host/tools/settings-vue/cli.mjs Settings.vue layout.json card connector
 ```
 
 Use the JSON array as `Schema::components` and validate the assembled schema before packaging. In a Rust plugin with the SDK's `json` feature enabled, embed the artifact from the package or deserialize it when preparing the declaration.
@@ -34,4 +34,4 @@ schema.components = serde_json::from_str(include_str!("../settings/layout.json")
 schema.validate()?;
 ```
 
-For a Node packaging script, import `compileSettingsVue(source, { keys, filename })` from the SDK tool's `index.mjs` or from `@vibeshine/settings-vue` when installed as an npm dependency. The function returns the array of component objects and reports invalid source with its location. Run `npm test` from this tool's directory to exercise the compiler and CLI.
+For a Node packaging script, import `compileSettingsVue(source, { keys, filename })` from the SDK tool's `index.mjs` or from `@streaming/settings-vue` when installed as an npm dependency. The function returns the array of component objects and reports invalid source with its location. Run `npm test` from this tool's directory to exercise the compiler and CLI.

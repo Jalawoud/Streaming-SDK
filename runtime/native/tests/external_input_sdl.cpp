@@ -88,18 +88,18 @@ int main() {
          snapshot.pads[1].axes[SDL_CONTROLLER_AXIS_TRIGGERLEFT]);
 
   Feedback reply{};
-  M7FeedbackV1 requested{};
-  requested.kind = M7_MOTORS;
+  StreamingFeedbackV1 requested{};
+  requested.kind = STREAMING_MOTORS;
   requested.low = 123;
   requested.high = 456;
   assert(!SDL_GameControllerRumble(b, 123, 456, 30000));
   virtual_feedback(worker, reply);
-  assert(reply.token == snapshot.pads[1].token && reply.kind == M7_MOTORS);
+  assert(reply.token == snapshot.pads[1].token && reply.kind == STREAMING_MOTORS);
   Feedback changed = reply;
   changed.low++;
   sdl_feedback(host, changed, requested);
   changed = reply;
-  changed.kind = M7_TRIGGERS;
+  changed.kind = STREAMING_TRIGGERS;
   sdl_feedback(host, changed, requested);
   assert(!first.pulses && !second.pulses);
   sdl_feedback(host, reply, requested);
@@ -108,9 +108,9 @@ int main() {
   assert(!changed.token);
   SDL_GameControllerRumbleTriggers(a, 17, 70, 30000);
   virtual_feedback(worker, changed);
-  assert(changed.token == snapshot.pads[0].token && changed.kind == M7_TRIGGERS);
-  M7FeedbackV1 triggers{};
-  triggers.kind = M7_TRIGGERS;
+  assert(changed.token == snapshot.pads[0].token && changed.kind == STREAMING_TRIGGERS);
+  StreamingFeedbackV1 triggers{};
+  triggers.kind = STREAMING_TRIGGERS;
   triggers.low = 17;
   triggers.high = 70;
   sdl_feedback(host, changed, triggers);

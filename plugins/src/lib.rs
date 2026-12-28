@@ -5,7 +5,7 @@
 //! A viewer can call `filter` directly after its own decoder yields a frame.
 //!
 //! ```no_run
-//! use streaming_plugins::{Manager, Paths, Result, Slot, native::{DeviceOpen, FrameMeta, Open}};
+//! use streaming_client_plugins::{Manager, Paths, Result, Slot, native::{DeviceOpen, FrameMeta, Open}};
 //! # fn main() -> Result<()> {
 //! let manager = Manager::new("org.example.viewer", "1.0.0", Paths::default())?;
 //! let catalog = manager.state()?;

@@ -65,7 +65,7 @@ struct Extended {
 }
 #[repr(C)]
 struct Mapper {
-    base: streaming_plugins::native::Table,
+    base: streaming_client_plugins::native::Table,
     map: Option<
         unsafe extern "C" fn(*mut std::ffi::c_void, *const Focused, *mut Extended, u32) -> i32,
     >,
@@ -126,7 +126,7 @@ impl Media {
                 }
             };
             if let Some(key) = event.key {
-                append(&streaming_plugins::packaged::key_claim(&key))
+                append(&streaming_client_plugins::packaged::key_claim(&key))
             }
             append(match event.kind {
                 1 | 2 => "input.keys",

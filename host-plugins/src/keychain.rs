@@ -18,7 +18,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use vibeshine_sdk::state::{
+use streaming_host_sdk::state::{
     MAX_VALUE_BYTES, ProtectedStateStore, StateError, StateResult, validate_key,
 };
 use zeroize::{Zeroize, Zeroizing};
@@ -52,7 +52,7 @@ pub fn open(application_id: &str) -> Result<Arc<dyn ProtectedStateStore>, Error>
     )?)?))
 }
 
-#[cfg(feature = "amaterasu-protected-state")]
+#[cfg(feature = "protected-state")]
 pub(crate) fn core_store() -> Result<Arc<dyn ProtectedStateStore>, Error> {
     Ok(Arc::new(KeychainStore::new(crate::protected::CORE)?))
 }

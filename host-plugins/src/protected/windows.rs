@@ -24,7 +24,7 @@ fn powershell(script: &str) -> Result<std::process::Output, Error> {
 fn directory(script: &str, name: &str) -> Result<PathBuf, Error> {
     let output = powershell(script)?;
     if !output.status.success() {
-        return Err("cannot establish SYSTEM/Administrators-only storage for Amaterasu".into());
+        return Err("cannot establish SYSTEM/Administrators-only storage for the host".into());
     }
     let root = PathBuf::from(std::str::from_utf8(&output.stdout)?.trim_end());
     if !root.is_absolute() || root.file_name() != Some(std::ffi::OsStr::new(name)) {
@@ -49,7 +49,7 @@ mod tests {
     fn windows_vault_reopens_and_rejects_a_readable_database() -> Result<(), Error> {
         let mut nonce = [0; 16];
         getrandom::fill(&mut nonce)?;
-        let name = format!("Vibeshine.Test.{}", data_encoding::HEXLOWER.encode(&nonce));
+        let name = format!("Streaming.Test.{}", data_encoding::HEXLOWER.encode(&nonce));
         let provision = PROVISION.replace(DIRECTORY, &name);
         let dir = directory(&provision, &name)?;
         let file = dir.join("protected.sqlite");

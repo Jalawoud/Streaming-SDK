@@ -1,7 +1,7 @@
-#if __has_include(<CVibeshine/CVibeshine.h>)
-#import <CVibeshine/CVibeshine.h>
+#if __has_include(<CStreamingPortable/CStreamingPortable.h>)
+#import <CStreamingPortable/CStreamingPortable.h>
 #else
-#import "VibeshineObjC.h"
+#import "StreamingPortableObjC.h"
 #endif
 #include <pthread.h>
 #include <stdio.h>
@@ -254,7 +254,7 @@ static vs_status rejectedFactory(uint32_t abi, size_t size, vs_plugin *table) {
 }
 
 static void checkRejections(void) {
-    const char *path = getenv("VIBESHINE_TEST_REJECTED_PLUGIN");
+    const char *path = getenv("STREAMING_TEST_REJECTED_PLUGIN");
     __block VSResult *rollback;
     __block VSResult *startup;
     VSLogger logger = ^(VSOperation operation, VSResult *warning) {
@@ -340,7 +340,7 @@ static void waitFor(dispatch_semaphore_t step) {
 }
 
 static void checkAsync(void) {
-    dispatch_queue_t queue = dispatch_queue_create("org.vibeshine.test", DISPATCH_QUEUE_SERIAL);
+    dispatch_queue_t queue = dispatch_queue_create("org.streaming.test", DISPATCH_QUEUE_SERIAL);
     dispatch_semaphore_t entered = dispatch_semaphore_create(0);
     dispatch_semaphore_t resume = dispatch_semaphore_create(0);
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
@@ -435,7 +435,7 @@ static void checkSharedOutcomes(NSString *path) {
 int main(int argc, const char **argv) {
     @autoreleasepool {
         CHECK(argc >= 2);
-        const char *outcomes = getenv("VIBESHINE_TEST_OUTCOMES_PLUGIN");
+        const char *outcomes = getenv("STREAMING_TEST_OUTCOMES_PLUGIN");
         if (outcomes) checkSharedOutcomes([NSString stringWithUTF8String:outcomes]);
 #if defined(__APPLE__)
         checkAsync();

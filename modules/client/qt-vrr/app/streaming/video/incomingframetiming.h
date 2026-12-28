@@ -56,25 +56,25 @@ public:
 
     std::optional<double> score() const
     {
-        M7Severity total{};
-        for (const auto& vote : m_History) m7_add_severity(&total,vote.total);
+        StreamingSeverity total{};
+        for (const auto& vote : m_History) streaming_add_severity(&total,vote.total);
         // Include the latest frames using the preceding cadence until the
         // following two intervals can confirm a rate change.
         for (size_t i = tailStart(); i < m_Count; ++i) {
-            if (!expired(m_Intervals[i].at)) m7_add_severity(&total,evaluate(i));
+            if (!expired(m_Intervals[i].at)) streaming_add_severity(&total,evaluate(i));
         }
         if (!total.duration_us) return std::nullopt;
-        return 100. * (1. - m7_loss_fraction(total));
+        return 100. * (1. - streaming_loss_fraction(total));
     }
 
 private:
     struct Interval { uint32_t ticks; uint64_t at; };
-    struct Vote { uint64_t tick; M7Severity total{}; };
+    struct Vote { uint64_t tick; StreamingSeverity total{}; };
 
     bool expired(uint64_t tick) const { return m_SourceTicks - tick >= m_WindowTicks; }
     size_t tailStart() const { return m_Count > 2 ? m_Count - 2 : 0; }
 
-    M7Severity evaluate(size_t i) const
+    StreamingSeverity evaluate(size_t i) const
     {
         // Two adjacent periods average out a long/short alternation. Estimate
         // cadence independently on either side, excluding the interval under
@@ -88,7 +88,7 @@ private:
         const uint64_t right = after ? periodUs(i + 1) : left;
         const uint64_t actual = (m_Intervals[i].ticks * 100ULL + 4) / 9;
         const uint64_t intended = std::clamp(actual, std::min(left, right), std::max(left, right));
-        return m7_severity(actual,intended,m_ToleranceUs);
+        return streaming_severity(actual,intended,m_ToleranceUs);
     }
 
     void commit(size_t i)

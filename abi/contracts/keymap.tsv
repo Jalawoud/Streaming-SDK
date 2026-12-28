@@ -1,15 +1,15 @@
 @open	json	empty	Open with {} for keyboard snapshots, SDL conversions and playback policy. No peer required.
-@share.host_input	empty	empty	Pass the host.input map validator to a host updates endpoint.
-@share.client_input	empty	empty	Pass the portable client.input map validator to a client updates endpoint.
-@share.client_input_package	empty	empty	Pass the native client.input package validator to a client updates endpoint.
-@share.client_input_policy	empty	empty	Pass the client.input-policy library validator to a client updates endpoint.
+@share.host_input	empty	empty	Pass the host.input.devices map validator to a host updates endpoint.
+@share.client_input	empty	empty	Pass the portable client.input.devices map validator to a client updates endpoint.
+@share.client_input_package	empty	empty	Pass the native client.input.devices package validator to a client updates endpoint.
+@share.client_input_policy	empty	empty	Pass the client.input.policy library validator to a client updates endpoint.
 bundled_client	empty	json	Read the compiled client map as [scancode,virtual_key] rows.
 client	empty	json	Read the active client map as [scancode,virtual_key] rows in SDL scancode order.
 bundled_keys	empty	json	Read the compiled host map as [virtual_key,HID,evdev] rows.
 keys	empty	json	Read the active host map as [virtual_key,HID,evdev] rows.
 vk	json	json	Look up an SDL scancode (u32) in the active map. Return the virtual key or null.
-package.provider	json	json	Look up a client.input provider by ID. Return version, path and size or null.
-package.provider_bytes	json	bytes	Copy a selected client.input provider by ID. Missing providers return empty bytes.
+package.provider	json	json	Look up a client.input.devices provider by ID. Return version, path and size or null.
+package.provider_bytes	json	bytes	Copy a selected client.input.devices provider by ID. Missing providers return empty bytes.
 sdl.model	json	json	Identify a model from sdl (2 or 3), kind and optional vid and pid. Return a model string.
 sdl.moonlight	json	json	Convert a snapshot with buttons and six axes to Moonlight buttons, triggers and sticks.
 sdl.moonlight_body	json	bytes	Encode sample, pad (0 through 15) and active_mask as a 26-byte multi-controller body.

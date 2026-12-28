@@ -7,7 +7,7 @@ use crate::{
     read_regular_file,
 };
 use std::path::Path;
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     logging::{FailureAction, Warning},
     privileges::{Level, WORKER_INTERFACE, WORKER_MAJOR},
 };
@@ -18,7 +18,7 @@ struct Registration {
     package: ConfiguredPackage,
     worker_account: Option<WorkerAccount>,
     #[serde(default)]
-    permission_combinations: Vec<vibeshine_sdk_security::Combination>,
+    permission_combinations: Vec<streaming_security::Combination>,
     #[serde(default)]
     media: WorkerMedia,
 }
@@ -45,7 +45,7 @@ fn read(path: &Path) -> Result<Registration, Error> {
         .inspect_err(|_| failed("The configured encoder ID is invalid"))?;
     if matches!(
         config.package.id.as_str(),
-        "vibeshine.encode" | "vibeshine.nvenc" | "vibeshine.amf" | "vibeshine.pyrowave"
+        "streaming.encode" | "streaming.nvenc" | "streaming.amf" | "streaming.pyrowave"
     ) {
         let reason = "The encoder package uses an ID reserved for a built-in provider";
         failed(reason);
@@ -99,7 +99,7 @@ impl SignedEncoderProvider {
                     })
             })
         {
-            let reason = "Playback requires a permission database and a signed User v2 package requiring vibeshine.worker v1 encoder";
+            let reason = "Playback requires a permission database and a signed User v2 package requiring streaming.worker v1 encoder";
             failed(reason);
             return Err(reason.into());
         }
@@ -170,7 +170,7 @@ fn managed_playback_reuses_user_grants_and_rejects_downgrades() -> Result<(), Er
                 &serde_json::to_vec(&json!({
                     "version": 2, "drivers": [],
                     "privileges": {"level":level, "required":[
-                        {"interface":"vibeshine.worker","major":1,"operation":"encoder"}
+                        {"interface":"streaming.worker","major":1,"operation":"encoder"}
                     ]}
                 }))?,
             )?

@@ -1,5 +1,5 @@
 @open	json	empty	Open trusted package_root, modules and optional first-party update grants. Peer required for application callbacks.
-register_client	json	json	Register embedded channels beside the validated client profile using id, optional private_data and channels. False means operator override. Requires viewer-managers.
+register_client	json	json	Register embedded channels beside the validated client profile using id, optional private_data and channels. False means operator override. Requires client-managers.
 register_channels	json	json	Register the embedded channels object and absolute state path once. False means operator override.
 target	empty	json	Read the current build target triple.
 sources_enabled	empty	json	Check whether the operator or application configured a core module source.

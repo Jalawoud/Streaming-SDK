@@ -3,8 +3,8 @@
 #include "playout.h"
 #include "../presentation_timing.h"
 
-static M7FrameMeta frame(uint32_t seq, uint32_t time) {
-  M7FrameMeta f = {.tags = {seq, time, 1, 0}};
+static StreamingFrameMeta frame(uint32_t seq, uint32_t time) {
+  StreamingFrameMeta f = {.tags = {seq, time, 1, 0}};
   return f;
 }
 
@@ -15,7 +15,7 @@ static void check_acceleration(unsigned step) {
   RepairClock clock = {0};
   PresentationTiming timing = {0};
   timing.fixed.period_us = 8333;
-  timing.early_flips = M7_EARLY_FLIPS;
+  timing.early_flips = STREAMING_EARLY_FLIPS;
   uint64_t previous = 0, submitted = 0;
   uint32_t ticks = 0;
   unsigned clipped = 0, misses = 0;
@@ -24,28 +24,28 @@ static void check_acceleration(unsigned step) {
     unsigned interval = 1240 - (change < 160 ? change : 160);
     ticks += interval;
     // Cross the 90 kHz timestamp wrap during the acceleration.
-    M7FrameMeta m = frame(i, UINT32_MAX - 110000 + ticks);
+    StreamingFrameMeta m = frame(i, UINT32_MAX - 110000 + ticks);
     m.reassembled_us = 1000000 + (uint64_t)ticks*100/9 + i*1747%3700;
     m.decode_submit_us = m.reassembled_us + 150;
     if (submitted + 900 > m.decode_submit_us) m.decode_submit_us = submitted + 900;
     uint64_t ready = m.decode_submit_us + 4000;
     RepairSlot slot = repair_slot(&clock, 1, i, &m, ready-200, ready, previous, 8333, 500, 4000);
-    m7_vrr_observe_source(&timing.source, m.tags);
+    streaming_vrr_observe_source(&timing.source, m.tags);
     if (i <= REPAIR_WARMUP) {
       previous = m.reassembled_us + 10000;
-      submitted = previous - m7_vrr_submission_lead_us(8333);
+      submitted = previous - streaming_vrr_submission_lead_us(8333);
       continue;
     }
     assert(slot.target >= previous + 8333 && slot.period);
     timing.last_flip = submitted + 1300;
     timing.last_submit = submitted;
     uint64_t queued = m.decode_submit_us - m.reassembled_us;
-    uint64_t wait = m7_vrr_repair_wait_us(&timing, slot.target, ready, 8620, slot.period,
+    uint64_t wait = streaming_vrr_repair_wait_us(&timing, slot.target, ready, 8620, slot.period,
                                            queued, m.reassembled_us, 0);
     uint64_t next = ready + wait;
-    assert(next > submitted && (!wait || wait + m7_repair_queue_charge_us(queued, slot.period) <= slot.period));
+    assert(next > submitted && (!wait || wait + streaming_repair_queue_charge_us(queued, slot.period) <= slot.period));
     assert(!wait || (wait <= slot.period && next <= m.reassembled_us+25000));
-    clipped += slot.target >= next + m7_vrr_submission_lead_us(8333) + 500;
+    clipped += slot.target >= next + streaming_vrr_submission_lead_us(8333) + 500;
     int error = (int)(next - submitted) - (int)(interval*100/9);
     misses += error <= -500 || error >= 500;
     previous = slot.target;
@@ -82,7 +82,7 @@ static void check_playout(void) {
   uint32_t base = UINT32_MAX-9000;
   for (unsigned i=1; i<=90; ++i) {
     uint64_t arrival = 1000000 + (uint64_t)i*1000000/60 + (i%3==1 ? 5000 : 0);
-    M7FrameMeta m = frame(i, base+i*1500);
+    StreamingFrameMeta m = frame(i, base+i*1500);
     m.reassembled_us = m.decode_submit_us = arrival;
     RepairSlot a = repair_slot(&s, 1, i, &m, arrival+4000, arrival+4200, previous, 8333, 500, 4000);
     assert(!a.candidate && !a.run);
@@ -94,7 +94,7 @@ static void check_playout(void) {
   }
   for (int skew=-46; skew<=46; ++skew) {
     RepairClock trial = s;
-    M7FrameMeta m = frame(91, base+91*1500+skew);
+    StreamingFrameMeta m = frame(91, base+91*1500+skew);
     m.reassembled_us = m.decode_submit_us = previous+3000;
     RepairSlot a = repair_slot(&trial, 1, 91, &m, previous+7000, previous+7200, previous, 8333, 500, 4000);
     assert(a.target && a.phase == base+91*1500);
@@ -110,7 +110,7 @@ static void check_playout(void) {
   }
   for (int fault=0; fault<7; ++fault) {
     RepairClock trial = s;
-    M7FrameMeta m = frame(91, base+91*1500+90);
+    StreamingFrameMeta m = frame(91, base+91*1500+90);
     m.reassembled_us = m.decode_submit_us = previous+3000;
     if (fault==0) m.tags[1] += 3000;
     if (fault==1) ++m.tags[0];
@@ -123,7 +123,7 @@ static void check_playout(void) {
   // Packet assembly has already spent the whole budget. Even an apparently
   // early decode relative to the last deadline must not start a new hold.
   RepairClock delayed = s;
-  M7FrameMeta stalled = frame(91, base+91*1500+90);
+  StreamingFrameMeta stalled = frame(91, base+91*1500+90);
   stalled.reassembled_us = stalled.decode_submit_us = previous+3000;
   stalled.receive_us = stalled.reassembled_us-60000;
   RepairSlot skipped = repair_slot(&delayed, 1, 91, &stalled, previous+7000,
@@ -141,7 +141,7 @@ static void check_playout(void) {
   // motion through the next picture, including a lost reference.
   for (int lost=0; lost<2; ++lost) {
     delayed = s;
-    M7FrameMeta late = stalled;
+    StreamingFrameMeta late = stalled;
     late.receive_us = late.reassembled_us;
     late.lost_packets = lost;
     uint64_t now = previous+(lost ? 7200 : 14500);
@@ -149,7 +149,7 @@ static void check_playout(void) {
                                        previous, 8333, 500, 4000);
     assert(original.target && !original.run && original.candidate == !lost);
     assert(original.phase == late.tags[1] && original.period == 17667);
-    M7FrameMeta next = frame(92, base+92*1500);
+    StreamingFrameMeta next = frame(92, base+92*1500);
     next.reassembled_us = next.decode_submit_us = previous+22000;
     RepairSlot after = repair_slot(&delayed, 1, 92, &next, previous+26000,
                                     previous+26200, original.target, 8333, 500, 4000);
@@ -164,7 +164,7 @@ static void check_playout(void) {
   skipped = repair_slot(&delayed, 1, 91, &stalled, previous+16800, previous+17000,
                         previous, 8333, 500, 4000);
   assert(!skipped.target && !skipped.run);
-  M7FrameMeta recovered = frame(92, base+92*1500);
+  StreamingFrameMeta recovered = frame(92, base+92*1500);
   recovered.reassembled_us = recovered.decode_submit_us = previous+22000;
   RepairSlot resumed = repair_slot(&delayed, 1, 92, &recovered, previous+26000,
                                    previous+26200, previous+17000, 8333, 500, 4000);
@@ -174,7 +174,7 @@ static void check_playout(void) {
   for (unsigned n=0; n<sizeof(rates)/sizeof(rates[0]); ++n) {
     for (unsigned i=91; i<=240; ++i) {
       uint64_t arrival = 4000000 + (uint64_t)i*1000000/rates[n];
-      M7FrameMeta m = frame(i,i*90000/rates[n]);
+      StreamingFrameMeta m = frame(i,i*90000/rates[n]);
       m.reassembled_us = m.decode_submit_us = arrival;
       RepairSlot a = repair_slot(&s, 1, i, &m, arrival+4000, arrival+4200, previous, 8333, 500, 4000);
       assert(!a.target && !a.run);
@@ -192,7 +192,7 @@ static void check_motion_clock(void) {
   for (unsigned i=1; i<=150; ++i) {
     uint32_t gap = (i%4 < 2) ? 975 : 1100;
     stamp += gap;
-    M7FrameMeta m = frame(i, stamp);
+    StreamingFrameMeta m = frame(i, stamp);
     m.reassembled_us = m.decode_submit_us = previous+1200;
     RepairClock trial = clock;
     RepairSlot a = repair_slot(&clock, 1, i, &m, previous+5000, previous+5200,
@@ -226,7 +226,7 @@ static void check_original_motion(unsigned nominal, unsigned skew) {
   unsigned passes = 0;
   for (unsigned i=1; i<=400; ++i) {
     const uint32_t stamp = base + i*nominal + (i%2 ? skew : 0u-skew);
-    M7FrameMeta m = frame(i, stamp);
+    StreamingFrameMeta m = frame(i, stamp);
     m.receive_us = 2000000 + (i*nominal*100+4)/9;
     m.reassembled_us = m.decode_submit_us = m.receive_us+1800;
     const uint64_t now = m.decode_submit_us+4000;
@@ -260,7 +260,7 @@ static void check_recovery(void) {
     unsigned gap = index == 0 ? 5400 : index == 1 ? 750 : 1500;
     stamp += gap;
     arrival += gap*100/9;
-    M7FrameMeta m = frame(i, stamp);
+    StreamingFrameMeta m = frame(i, stamp);
     m.reassembled_us = m.decode_submit_us = arrival;
     RepairSlot a = repair_slot(&clock, 1, i, &m, arrival+4000, arrival+4200,
                                previous, 8333, 500, 4000);
@@ -276,7 +276,7 @@ static void check_recovery(void) {
   // Hold source phase constant while varying pre-decode queue age.
   for (unsigned queue=0; queue<=60000; queue+=500) {
     RepairClock trial = clock;
-    M7FrameMeta m = frame(96, stamp+1590);
+    StreamingFrameMeta m = frame(96, stamp+1590);
     m.reassembled_us = arrival+16667;
     m.decode_submit_us = m.reassembled_us+queue;
     uint64_t now = m.decode_submit_us+4200;
@@ -286,7 +286,7 @@ static void check_recovery(void) {
     if (a.target) {
       assert(a.target >= now+1850 && a.target <= m.reassembled_us+25000);
       assert(!a.run || a.target >= now+4000);
-      uint64_t lead = m7_vrr_submission_lead_us(8333);
+      uint64_t lead = streaming_vrr_submission_lead_us(8333);
       assert(queue < a.period && queue+a.target-now-lead <= a.period);
     }
   }
@@ -303,7 +303,7 @@ static void check_uneven_recovery(void) {
     unsigned gap = i < 36 ? 1500 : i == 36 ? 5400 : i%2 ? 1200 : 1800;
     stamp += gap;
     arrival += (gap*100+4)/9;
-    M7FrameMeta m = frame(i, stamp);
+    StreamingFrameMeta m = frame(i, stamp);
     m.receive_us = arrival;
     m.reassembled_us = m.decode_submit_us = arrival+i*997%2100;
     uint64_t now = m.decode_submit_us+4200;
@@ -337,7 +337,7 @@ static void check_linux_drift(unsigned drift) {
     unsigned skew = drift ? drift*(pos < 40 ? 40-pos : pos-40) : 120*(i/60%2);
     uint32_t elapsed = i*1500+skew;
     uint32_t stamp = UINT32_MAX-900000+elapsed;
-    M7FrameMeta m = frame(i,stamp);
+    StreamingFrameMeta m = frame(i,stamp);
     m.receive_us = 1000000+(uint64_t)elapsed*100/9;
     m.reassembled_us = m.receive_us+3000;
     m.decode_submit_us = m.reassembled_us+100;
@@ -377,7 +377,7 @@ static void check_linux_swing(unsigned fps, unsigned hz, RepairMode mode) {
     uint32_t elapsed = i*90000/fps + (i%2 ? 36 : -36);
     uint32_t stamp = UINT32_MAX-250000 + elapsed;
     uint64_t arrival = 1000000 + (uint64_t)elapsed*100/9;
-    M7FrameMeta m = frame(i, stamp);
+    StreamingFrameMeta m = frame(i, stamp);
     m.receive_us = arrival-2000;
     m.reassembled_us = arrival;
     m.decode_submit_us = arrival+100;
@@ -411,7 +411,7 @@ static void check_pair_precision(uint32_t ticks) {
   for (unsigned i=1; i<=12000; ++i) {
     uint32_t phase = UINT32_MAX-2000000+i*ticks;
     int skew = i%2 ? 90 : -90;
-    M7FrameMeta m = frame(i, phase+skew);
+    StreamingFrameMeta m = frame(i, phase+skew);
     m.receive_us = 2000000 + (uint64_t)(i*ticks+skew)*100/9;
     m.reassembled_us = m.decode_submit_us = m.receive_us+1800;
     uint64_t now = m.decode_submit_us+4000;
@@ -441,7 +441,7 @@ static void check_quality(void) {
     {0,2,0}, {1,0,0}, {1,1,500}, {1,0,500}, {2,0,1000},
     {2,0,1000}, {0,0,500}, {0,0,0}
   };
-  assert(M7_REPAIR_GOAL_BP == 9950);
+  assert(STREAMING_REPAIR_GOAL_BP == 9950);
   for (unsigned w=0; w<sizeof(windows)/sizeof(*windows); ++w) {
     for (int i=0; i<200; ++i) {
       int delta = i<windows[w].late ? 500 : i>=200-windows[w].early ? -500 : i%2 ? 499 : -499;
@@ -462,7 +462,7 @@ static void check_partial_repair(void) {
   RepairClock clock = {0};
   uint64_t previous = 0;
   for (unsigned i=1; i<=60; ++i) {
-    M7FrameMeta m = frame(i, UINT32_MAX-91000 + i*1500);
+    StreamingFrameMeta m = frame(i, UINT32_MAX-91000 + i*1500);
     m.receive_us = 2000000 + i*1000000/60;
     m.reassembled_us = m.decode_submit_us = m.receive_us+2500;
     RepairSlot a = repair_slot(&clock,1,i,&m,m.receive_us+6300,m.receive_us+6500,
@@ -472,7 +472,7 @@ static void check_partial_repair(void) {
   assert(clock.tail && clock.target == previous);
   // 16.667 ms cannot fit, but 17.4 ms is attainable between the two
   // originals. Taking the 19 ms picture would rush its successor.
-  M7FrameMeta m = frame(61, clock.shown+1710);
+  StreamingFrameMeta m = frame(61, clock.shown+1710);
   m.receive_us = previous+7000;
   m.reassembled_us = m.decode_submit_us = previous+9400;
   RepairClock trial = clock;
@@ -533,21 +533,21 @@ int main(void) {
   Cadence s = {0};
   uint32_t t = 0;
   for (uint32_t i = 0; i < 1000; ++i) {
-    M7FrameMeta f = frame(i, i*900);
+    StreamingFrameMeta f = frame(i, i*900);
     f.reassembled_us = i*10000 + (i % 2)*4500;
     assert(!repair_candidate(&s, 1, i+1, &f, 500, &t));
   }
   Cadence clean = s;
   for (int offset = -900; offset < 900; ++offset) {
     s = clean;
-    M7FrameMeta b = frame(1000, 900000+offset);
+    StreamingFrameMeta b = frame(1000, 900000+offset);
     int wanted = offset >= 180 && offset <= 450;
     assert(repair_candidate(&s, 1, 1001, &b, 2000, &t) == wanted);
     if (wanted) assert(t == 900000);
   }
   for (int fault = 0; fault < 11; ++fault) {
     s = clean;
-    M7FrameMeta b = frame(1000, 900225);
+    StreamingFrameMeta b = frame(1000, 900225);
     if (fault == 0) b.tags[2] = 0;
     if (fault == 1) s.count = 4;
     if (fault == 2) ++b.tags[0];
@@ -566,7 +566,7 @@ int main(void) {
   assert(!repair_has_time(10000, 22000, 900, 2000));
   assert(!repair_has_time(80000, 22000, 900, 2000));
   s.last = frame(UINT32_MAX, UINT32_MAX-449);
-  M7FrameMeta b = frame(0, 675), c = frame(1, 1800);
+  StreamingFrameMeta b = frame(0, 675), c = frame(1, 1800);
   assert(repair_candidate(&s, 1, 1001, &b, 2000, &t) && t == 450);
   assert(!repair_candidate(&s, 1, 1002, &c, 2000, &t));
 }

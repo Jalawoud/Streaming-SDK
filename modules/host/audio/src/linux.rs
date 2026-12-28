@@ -7,10 +7,10 @@ use std::sync::{
 };
 use std::thread;
 use std::time::Duration;
-use vibeshine_sdk::audio::{AudioPacket, AudioProvider, AudioStream};
-use vibeshine_sdk::logging::Logger;
-use vibeshine_sdk::logging::{FailureAction, Warning};
-use vibeshine_sdk::outcome::Decision;
+use streaming_host_sdk::audio::{AudioPacket, AudioProvider, AudioStream};
+use streaming_host_sdk::logging::Logger;
+use streaming_host_sdk::logging::{FailureAction, Warning};
+use streaming_host_sdk::outcome::Decision;
 
 use super::{AudioProcessing, CHANNELS, opus};
 
@@ -90,7 +90,7 @@ impl LinuxDesktopAudio {
                 "invalid output sink name",
             )),
             None => {
-                let source = std::env::var("VIBESHINE_AUDIO_MONITOR_SOURCE")
+                let source = std::env::var("STREAMING_AUDIO_MONITOR_SOURCE")
                     .unwrap_or_else(|_| "@DEFAULT_MONITOR@".into());
                 Self::start_source(duration_ms, logger.clone(), &source, processing)
             }
@@ -183,7 +183,7 @@ impl LinuxDesktopAudio {
     }
 }
 impl AudioStream for LinuxDesktopAudio {
-    fn cleanup(&mut self) -> vibeshine_sdk::lifecycle::CleanupResult {
+    fn cleanup(&mut self) -> streaming_host_sdk::lifecycle::CleanupResult {
         self.stop();
         Ok(())
     }
@@ -323,7 +323,7 @@ mod tests {
             packet.data
         };
         let processed = one_capture(Some(AudioProcessing::new(
-            vibeshine_sdk::session::processing::AudioPlan::new(0, 100).unwrap(),
+            streaming_host_sdk::session::processing::AudioPlan::new(0, 100).unwrap(),
             || true,
             Logger::stderr("audio-test"),
         )));
@@ -375,7 +375,10 @@ mod tests {
                     .status();
             }
         }
-        let sink = format!("vibeshine_audio_test_{}_{withdraw}", std::process::id());
+        let sink = format!(
+            "streaming_host_audio_test_{}_{withdraw}",
+            std::process::id()
+        );
         let module = Command::new("pactl")
             .args([
                 "load-module",
@@ -398,12 +401,12 @@ mod tests {
         };
         let active = Arc::new(AtomicBool::new(true));
         let lease = active.clone();
-        let source = vibeshine::stream_layers::AudioLayer::start_with_context(
+        let source = streaming_host_layers::stream_layers::AudioLayer::start_with_context(
             Logger::stderr("private-audio-test"),
             move |context| {
                 let plan = withdraw.then(|| {
                     AudioProcessing::new(
-                        vibeshine_sdk::session::processing::AudioPlan::new(25, 100).unwrap(),
+                        streaming_host_sdk::session::processing::AudioPlan::new(25, 100).unwrap(),
                         move || lease.load(Ordering::Acquire),
                         context.logger().clone(),
                     )

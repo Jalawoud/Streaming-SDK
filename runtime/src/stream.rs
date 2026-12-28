@@ -36,12 +36,12 @@ impl VaapiDevice {
     }
 }
 
-pub use streaming_plugins::PostProcess;
+pub use streaming_client_plugins::PostProcess;
 
 /// Settings for a blocking session. Unspecified values follow the backend CLI.
 ///
 /// ```
-/// use streaming_client::{ControllerOptions, DecoderPolicy, DesktopOptions, Mode, Stream};
+/// use streaming_client_runtime::{ControllerOptions, DecoderPolicy, DesktopOptions, Mode, Stream};
 /// let request = Stream {
 ///     mode: Some(Mode::parse("1920x1080x60")?),
 ///     decoder: Some(DecoderPolicy::Automatic),
@@ -50,7 +50,7 @@ pub use streaming_plugins::PostProcess;
 ///     desktop: DesktopOptions { absolute: true, ..Default::default() },
 ///     ..Stream::default()
 /// };
-/// # streaming_client::Result::Ok(())
+/// # streaming_client_runtime::Result::Ok(())
 /// ```
 #[derive(Default)]
 pub struct Stream {

@@ -1,5 +1,5 @@
 [package]
-name = "streaming-plugins"
+name = "streaming-client-plugins"
 version = "1.0.0"
 edition = "2024"
 description = "Plugin discovery, settings, updates and native sessions for existing streaming apps"
@@ -15,19 +15,19 @@ resolver = "3"
 owned-descriptors = []
 test-support = []
 # Distribution commands for the player's additional linked components.
-player-modules = ["dep:streaming-input", "dep:streaming-redirection", "dep:streaming-decode", "dep:streaming-hud"]
+client-modules = ["dep:streaming-input", "dep:streaming-redirection", "dep:streaming-client-decode", "dep:streaming-client-hud"]
 
 [dependencies]
-moonlight-launch-sdk = { path = "../runtime/launch-sdk" }
-vibeshine-sdk = { path = "../host", features = ["interfaces"] }
-vibeshine-sdk-security = { path = "../host/security" }
+streaming-client-launch-sdk = { path = "../runtime/launch-sdk" }
+streaming-host-sdk = { path = "../host", features = ["interfaces"] }
+streaming-security = { path = "../host/security" }
 zip = { version = "2.6.1", default-features = false, features = ["deflate-flate2", "flate2"] }
 flate2 = "1"
-streaming-hud = { path = "../modules/hud", optional = true }
+streaming-client-hud = { path = "../modules/hud", optional = true }
 streaming-updates = { path = "../modules/updates" }
 streaming-input = { path = "../modules/input", features = ["updates"], optional = true }
 streaming-redirection = { path = "../modules/redirection", features = ["client"], optional = true }
-streaming-decode = { path = "../modules/decode", optional = true }
+streaming-client-decode = { path = "../modules/decode", optional = true }
 hex = "0.4.3"
 libc = "0.2.191"
 openssl = "0.10.82"

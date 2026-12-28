@@ -167,8 +167,8 @@ def _output(Scenario):
     # consulting real update sources. Both selections are pinned for life.
     fallback = dict(source="fallback", warning="provider selection failed, using bundled implementation")
     for method, module, contract in (
-        ("pointer.select", "host.pointer", "pointer-output/1"),
-        ("desktop.select", "host.desktop-input", "desktop-input/1"),
+        ("pointer.select", "host.input.pointer", "pointer-output/1"),
+        ("desktop.select", "host.input.desktop", "desktop-input/1"),
     ):
         details = dict(module=module, contract=contract)
         s.peer("output.authorize", dict(seat, operation=method, details=details), {"allow": True})

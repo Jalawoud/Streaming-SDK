@@ -9,14 +9,14 @@ using namespace VrrRpc;
 static void (*corrupt)(void *);
 static unsigned calls;
 
-int m7_core_isolated() { return 1; }
+int streaming_core_isolated() { return 1; }
 
-void *m7_sdk_start(const char *owner, const void *path) {
+void *streaming_sdk_start(const char *owner, const void *path) {
   assert(!std::strcmp(owner, "core.vrr"));
   return test_worker_start(path);
 }
 
-int m7_sdk_call(void *handle, const void *request, size_t n, void *reply, size_t len) {
+int streaming_sdk_call(void *handle, const void *request, size_t n, void *reply, size_t len) {
   ++calls;
   const int rc = test_worker_call(handle, request, n, reply, len);
   if (!rc && corrupt) {
@@ -26,17 +26,17 @@ int m7_sdk_call(void *handle, const void *request, size_t n, void *reply, size_t
   return rc;
 }
 
-void m7_sdk_stop(void *handle) {
+void streaming_sdk_stop(void *handle) {
   int status = test_worker_stop(handle);
   assert(WIFEXITED(status) && !WEXITSTATUS(status));
 }
 
 // Simulate an untrusted worker returning bad records on a live channel.
-void check_worker_boundary(const M7PacingV1 *api) {
+void check_worker_boundary(const StreamingPacingV1 *api) {
   auto *p = api->open(60, 120, 1, 1, 1, 0, nullptr);
   assert(p);
   const uint64_t now = 2000000;
-  M7FrameMeta frame{{1, 1500, 1, 0}, now-300, now-200, now-100, 0, 0, 0};
+  StreamingFrameMeta frame{{1, 1500, 1, 0}, now-300, now-200, now-100, 0, 0, 0};
   int latch = 1;
   // The policy observes all five VRR events in order, with only the
   // deadline and interval requiring replies.
@@ -54,9 +54,9 @@ void check_worker_boundary(const M7PacingV1 *api) {
   assert(calls == 1);
   api->intended_interval(p);
   assert(calls == 2);
-  M7PolicyStats stats{};
-  M7PacingScore score{};
-  M7RepaintStats repaint{};
+  StreamingPolicyStats stats{};
+  StreamingPacingScore score{};
+  StreamingRepaintStats repaint{};
   api->snapshot(p, now+120, &stats, nullptr, 0);
   api->effective_plan(p, &stats);
   assert(api->score(p, now+120, &score));
@@ -85,7 +85,7 @@ void check_worker_boundary(const M7PacingV1 *api) {
     calls = 0;
     for (unsigned i = 0; i < 32; ++i) {
       const uint64_t t = now + i * 16667;
-      M7FrameMeta m{{i+1, 1500*(i+1) + 40*(i%2), 1, 0}, t-300, t-200, t-100, 0, 0, 0};
+      StreamingFrameMeta m{{i+1, 1500*(i+1) + 40*(i%2), 1, 0}, t-300, t-200, t-100, 0, 0, 0};
       const auto due = api->plan(p, &m, t, t, &latch);
       if (deferred && i) assert(api->intended_interval(p) == expected[i-1]);
       api->prepared(p, t, t+50);
@@ -119,13 +119,13 @@ void check_worker_boundary(const M7PacingV1 *api) {
   corrupt = [](void *r) { static_cast<Packet<Deadline> *>(r)->value = {UINT64_MAX, 1, 0, 0}; };
   assert(!api->plan(p, &frame, now, now, &latch) && !latch);
   api->commit(p, 1, now+100, 1, 0, 0);
-  M7GraphFrame point{};
+  StreamingGraphFrame point{};
   point.frame = 123;
   corrupt = [](void *r) { static_cast<Packet<Points> *>(r)->value.count = UINT32_MAX; };
   assert(!api->points(p, now+200, &point, 1) && point.frame == 123);
   const auto *picture = api->capture_graph(p, now+200);
   assert(picture);
-  M7GraphCanvas canvas{
+  StreamingGraphCanvas canvas{
     nullptr,
     [](void *, const char *, int, int, uint32_t) { assert(false); },
     [](void *, int, int, int, int, uint32_t, int) { assert(false); }

@@ -1,8 +1,8 @@
 //! A single live provider's registration. The caller cannot supply a store,
 //! publisher, module ID or another field in the edit payload.
 use super::*;
-use vibeshine_sdk::interfaces::InterfaceError;
-use vibeshine_sdk::settings::peer::{Change, Reply};
+use streaming_host_sdk::interfaces::InterfaceError;
+use streaming_host_sdk::settings::peer::{Change, Reply};
 
 pub(crate) struct PeerSettings {
     registration: Registration,
@@ -62,7 +62,7 @@ impl PeerSettings {
             .fields
             .iter()
             .filter(|field| permits(&field.key, current.value.peer_edits))
-            .map(|f| format!("{}{}", vibeshine_sdk::settings::peer::PREFIX, f.key))
+            .map(|f| format!("{}{}", streaming_host_sdk::settings::peer::PREFIX, f.key))
             .collect()
     }
 

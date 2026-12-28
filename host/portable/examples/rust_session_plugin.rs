@@ -1,6 +1,6 @@
 //! The same controller profile and per-instance phase query as the C fixture.
 #![forbid(unsafe_code)]
-use vibeshine_portable::{
+use streaming_portable::{
     bindings::{Completion, Error, Phase, Plan, Plugin, Reply, Request, Services, Status, Stream},
     export_plugin,
 };

@@ -16,8 +16,8 @@ static uint8_t pattern(int x, int y) {
 // 116 FPS on a 120 Hz Wayland VRR output. Alternate +/- 1/3 ms of
 // original phase, inject larger late pictures, then return to clean input.
 // A phase error every eighth picture still needs the shader near refresh.
-static void check_adaptive(const M7MediaV1 *api, void *vk, uint32_t lead) {
-  M7RepairFn repair = ((const M7RepairMediaV1 *)api)->repair;
+static void check_adaptive(const StreamingMediaV1 *api, void *vk, uint32_t lead) {
+  StreamingRepairFn repair = ((const StreamingRepairMediaV1 *)api)->repair;
   api->reset(vk);
   uint64_t previous = 0;
   unsigned passes = 0;
@@ -27,10 +27,10 @@ static void check_adaptive(const M7MediaV1 *api, void *vk, uint32_t lead) {
     int skew = burst ? (outlier ? 90 : 0) : (i%2 ? 30 : -30);
     uint32_t stamp = UINT32_MAX-100000 + i*90000/116 + skew;
     uint64_t arrival = 1000000 + i*1000000/116 + i*131%400;
-    M7FrameMeta meta = {.tags={i,stamp,1,1},.receive_us=arrival-2000,
+    StreamingFrameMeta meta = {.tags={i,stamp,1,1},.receive_us=arrival-2000,
         .reassembled_us=arrival,.decode_submit_us=arrival+100};
-    M7VulkanRepairScheduleV1 plan = {.base={.decoded_us=arrival+250,.refresh_us=8333}};
-    M7WaylandRepairFrameV1 f = {.base={.size=sizeof(f),.epoch=1,.id=i,.frame=&meta,
+    StreamingVulkanRepairScheduleV1 plan = {.base={.decoded_us=arrival+250,.refresh_us=8333}};
+    StreamingWaylandRepairFrameV1 f = {.base={.size=sizeof(f),.epoch=1,.id=i,.frame=&meta,
         .schedule=&plan.base,.previous_target_us=previous,.now_us=arrival+260},.adaptive=1};
     uint32_t phase = 0;
     int run = repair(vk,&f.base,&phase);
@@ -53,16 +53,16 @@ static void check_adaptive(const M7MediaV1 *api, void *vk, uint32_t lead) {
 
 // A slower game still gets paced originals. Small phase noise should not
 // reappear in the deadlines when consecutive pictures are within tolerance.
-static void check_quiet_originals(const M7MediaV1 *api, void *vk) {
-  M7RepairFn repair = ((const M7RepairMediaV1 *)api)->repair;
+static void check_quiet_originals(const StreamingMediaV1 *api, void *vk) {
+  StreamingRepairFn repair = ((const StreamingRepairMediaV1 *)api)->repair;
   api->reset(vk);
   uint64_t previous = 0;
   for (unsigned i=1; i<=180; ++i) {
     uint32_t stamp = i*1500 + (i%2 ? 15 : -15);
     uint64_t arrival = 1000000 + i*1000000/60;
-    M7FrameMeta meta = {.tags={i,stamp,1,1},.reassembled_us=arrival,.decode_submit_us=arrival};
-    M7VulkanRepairScheduleV1 plan = {.base={.decoded_us=arrival+250,.refresh_us=8333}};
-    M7WaylandRepairFrameV1 f = {.base={.size=sizeof(f),.epoch=1,.id=i,.frame=&meta,
+    StreamingFrameMeta meta = {.tags={i,stamp,1,1},.reassembled_us=arrival,.decode_submit_us=arrival};
+    StreamingVulkanRepairScheduleV1 plan = {.base={.decoded_us=arrival+250,.refresh_us=8333}};
+    StreamingWaylandRepairFrameV1 f = {.base={.size=sizeof(f),.epoch=1,.id=i,.frame=&meta,
         .schedule=&plan.base,.previous_target_us=previous,.now_us=arrival+260},.adaptive=1};
     uint32_t phase = 0;
     assert(!repair(vk,&f.base,&phase));
@@ -75,8 +75,8 @@ static void check_quiet_originals(const M7MediaV1 *api, void *vk) {
 
 // A 72 FPS source with a recurring late frame and a small early original.
 // Check motion against an independent 90 kHz clock across the transition.
-static void check_variable(const M7MediaV1 *api, void *vk) {
-  M7RepairFn repair = ((const M7RepairMediaV1 *)api)->repair;
+static void check_variable(const StreamingMediaV1 *api, void *vk) {
+  StreamingRepairFn repair = ((const StreamingRepairMediaV1 *)api)->repair;
   api->reset(vk);
   uint64_t previous = 0;
   uint32_t prior_phase = 0;
@@ -85,10 +85,10 @@ static void check_variable(const M7MediaV1 *api, void *vk) {
     static const int skew[] = {0, 180, 0, -18, 0, -100, 0, -42};
     uint32_t stamp = i*1250 + skew[i%8];
     uint64_t arrival = 1000000 + stamp*100/9;
-    M7FrameMeta meta = {.tags={i,stamp,1,1},.receive_us=arrival-2400,
+    StreamingFrameMeta meta = {.tags={i,stamp,1,1},.receive_us=arrival-2400,
         .reassembled_us=arrival,.decode_submit_us=arrival+100};
-    M7VulkanRepairScheduleV1 plan = {.base={.decoded_us=arrival+4500,.refresh_us=8333}};
-    M7WaylandRepairFrameV1 f = {.base={.size=sizeof(f),.epoch=1,.id=i,.frame=&meta,
+    StreamingVulkanRepairScheduleV1 plan = {.base={.decoded_us=arrival+4500,.refresh_us=8333}};
+    StreamingWaylandRepairFrameV1 f = {.base={.size=sizeof(f),.epoch=1,.id=i,.frame=&meta,
         .schedule=&plan.base,.previous_target_us=previous,.now_us=arrival+4600},.adaptive=1};
     uint32_t phase = 0;
     int run = repair(vk,&f.base,&phase);
@@ -115,8 +115,8 @@ static void check_variable(const M7MediaV1 *api, void *vk) {
 // Vulkan reports the decode submission before GPU work is finished.
 // Inject one long frame after a locked 72 FPS run, including RTP wrap.
 // No extra pictures may be queued to cover the missing motion.
-static void check_spike(const M7MediaV1 *api, void *vk) {
-  M7RepairFn repair = ((const M7RepairMediaV1 *)api)->repair;
+static void check_spike(const StreamingMediaV1 *api, void *vk) {
+  StreamingRepairFn repair = ((const StreamingRepairMediaV1 *)api)->repair;
   enum { SHORT, LONG, LOSS, BREAK, STALE, IDLE, BURST };
   for (int test=SHORT; test<=BURST; ++test) {
     api->reset(vk);
@@ -134,10 +134,10 @@ static void check_spike(const M7MediaV1 *api, void *vk) {
       if (submitted+180 > start) start = submitted+180;
       if (hit && test==STALE) start += 26000;
       unsigned seq = i + (test==BREAK && i>=160);
-      M7FrameMeta meta = {.tags={seq,stamp,1,1},.receive_us=arrival-3000,
+      StreamingFrameMeta meta = {.tags={seq,stamp,1,1},.receive_us=arrival-3000,
           .reassembled_us=arrival,.decode_submit_us=start,.lost_packets=hit && test==LOSS};
-      M7VulkanRepairScheduleV1 plan = {.base={.decoded_us=start+310,.refresh_us=8333}};
-      M7WaylandRepairFrameV1 f = {.base={.size=sizeof(f),.epoch=1,.id=i,.frame=&meta,
+      StreamingVulkanRepairScheduleV1 plan = {.base={.decoded_us=start+310,.refresh_us=8333}};
+      StreamingWaylandRepairFrameV1 f = {.base={.size=sizeof(f),.epoch=1,.id=i,.frame=&meta,
           .schedule=&plan.base,.previous_target_us=previous,.now_us=start+320},.adaptive=1};
       uint32_t phase = 0;
       int run = repair(vk,&f.base,&phase);
@@ -169,19 +169,19 @@ static void check_spike(const M7MediaV1 *api, void *vk) {
 
 // The extended request is optional. Verify low steady-state latency,
 // eligibility across wrap, and suppression after loss or a broken pair.
-static void check_stall_plan(const M7MediaV1 *api, void *vk) {
-  M7RepairFn repair = ((const M7RepairMediaV1 *)api)->repair;
+static void check_stall_plan(const StreamingMediaV1 *api, void *vk) {
+  StreamingRepairFn repair = ((const StreamingRepairMediaV1 *)api)->repair;
   api->reset(vk);
   uint64_t previous = 0;
   for (unsigned i=1; i<=220; ++i) {
     uint32_t stamp = UINT32_MAX-100000 + i*1500;
     uint64_t arrival = 1000000 + (uint64_t)i*1000000/60;
-    M7FrameMeta meta = {.tags={i+(i>=160),stamp,1,i<180},
+    StreamingFrameMeta meta = {.tags={i+(i>=160),stamp,1,i<180},
         .receive_us=arrival-3000,.reassembled_us=arrival,.decode_submit_us=arrival+100,
         .lost_packets=i==130};
-    M7VulkanRepairScheduleV1 plan = {.base={.decoded_us=arrival+410,.refresh_us=8333}};
-    M7StallPlanV1 stall = {0};
-    M7StallRepairFrameV1 request = {.wayland={
+    StreamingVulkanRepairScheduleV1 plan = {.base={.decoded_us=arrival+410,.refresh_us=8333}};
+    StreamingStallPlanV1 stall = {0};
+    StreamingStallRepairFrameV1 request = {.wayland={
         .base={.size=sizeof(request),.epoch=1,.id=i,.frame=&meta,.schedule=&plan.base,
           .previous_target_us=previous,.now_us=arrival+420},.adaptive=i!=200},.stall=&stall};
     uint32_t phase = 0;
@@ -203,17 +203,17 @@ static void check_stall_plan(const M7MediaV1 *api, void *vk) {
 
 // GPU time is reported only for completed commands. An absent timestamp
 // must not cause a zero-cost decode or keep a stale estimate forever.
-static void check_gpu_budget(const M7MediaV1 *api, void *vk) {
-  M7RepairFn repair = ((const M7RepairMediaV1 *)api)->repair;
+static void check_gpu_budget(const StreamingMediaV1 *api, void *vk) {
+  StreamingRepairFn repair = ((const StreamingRepairMediaV1 *)api)->repair;
   api->reset(vk);
   uint64_t previous = 0;
   for (unsigned i=1; i<=70; ++i) {
     uint64_t arrival = 1000000 + (uint64_t)i*1000000/60;
-    M7FrameMeta meta = {.tags={i,i*1500,1,1},.receive_us=arrival-2000,
+    StreamingFrameMeta meta = {.tags={i,i*1500,1,1},.receive_us=arrival-2000,
         .reassembled_us=arrival,.decode_submit_us=arrival+100};
-    M7VulkanRepairScheduleV1 plan = {.base={.decoded_us=arrival+410,.refresh_us=8333}};
+    StreamingVulkanRepairScheduleV1 plan = {.base={.decoded_us=arrival+410,.refresh_us=8333}};
     uint64_t earliest = UINT64_MAX;
-    M7GpuRepairFrameV1 request = {.base.wayland={
+    StreamingGpuRepairFrameV1 request = {.base.wayland={
         .base={.size=sizeof(request),.epoch=1,.id=i,.frame=&meta,.schedule=&plan.base,
           .previous_target_us=previous,.now_us=arrival+420},.adaptive=1},
         .gpu_decode_us=i==23 ? 50000 : i>=20 && i<40 ? 6000 : 0,
@@ -231,23 +231,23 @@ static void check_gpu_budget(const M7MediaV1 *api, void *vk) {
   }
 }
 
-static void check_observe_only(const M7MediaV1 *api, void *vk) {
-  M7RepairFn repair = ((const M7RepairMediaV1 *)api)->repair;
+static void check_observe_only(const StreamingMediaV1 *api, void *vk) {
+  StreamingRepairFn repair = ((const StreamingRepairMediaV1 *)api)->repair;
   api->reset(vk);
   uint64_t previous = 0;
   unsigned passes = 0;
   for (unsigned i=1; i<=240; ++i) {
     uint32_t stamp = i*1500+(i%2 ? 180 : 0);
     uint64_t arrival = 1000000+(uint64_t)stamp*100/9;
-    M7FrameMeta meta = {.tags={i,stamp,1,1},.receive_us=arrival-2000,
+    StreamingFrameMeta meta = {.tags={i,stamp,1,1},.receive_us=arrival-2000,
         .reassembled_us=arrival,.decode_submit_us=arrival+100};
-    M7VulkanRepairScheduleV1 plan = {.base={.decoded_us=arrival+410,.refresh_us=8333}};
-    M7StallPlanV1 stall = {0};
-    M7AdaptiveRepairFrameV1 request = {.observe_only=i<=80 || i>160};
+    StreamingVulkanRepairScheduleV1 plan = {.base={.decoded_us=arrival+410,.refresh_us=8333}};
+    StreamingStallPlanV1 stall = {0};
+    StreamingAdaptiveRepairFrameV1 request = {.observe_only=i<=80 || i>160};
     request.base.base.stall = &stall;
     request.base.base.wayland.adaptive = 1;
-    M7RepairFrameV1 *f = &request.base.base.wayland.base;
-    *f = (M7RepairFrameV1){.size=sizeof(request),.epoch=1,.id=i,.frame=&meta,
+    StreamingRepairFrameV1 *f = &request.base.base.wayland.base;
+    *f = (StreamingRepairFrameV1){.size=sizeof(request),.epoch=1,.id=i,.frame=&meta,
         .schedule=&plan.base,.previous_target_us=previous,.now_us=arrival+420};
     uint32_t phase = 0;
     int run = repair(vk,f,&phase);
@@ -262,17 +262,17 @@ static void check_observe_only(const M7MediaV1 *api, void *vk) {
 
 // At 90 FPS, 5.6 ms of decode plus a 5.1 ms repair and submission
 // headroom no longer fits. A single fast original must not rearm repair.
-static void check_gpu_overload(const M7MediaV1 *api, void *vk) {
-  M7RepairFn repair = ((const M7RepairMediaV1 *)api)->repair;
+static void check_gpu_overload(const StreamingMediaV1 *api, void *vk) {
+  StreamingRepairFn repair = ((const StreamingRepairMediaV1 *)api)->repair;
   api->reset(vk);
   uint64_t previous = 0;
   for (unsigned i=1; i<=100; ++i) {
     int late = i>=36 && i%8==4;
     uint64_t arrival = 1000000 + (uint64_t)i*1000000/90;
-    M7FrameMeta meta = {.tags={i,i*1000+(late ? 90 : 0),1,1},.receive_us=arrival-2000,
+    StreamingFrameMeta meta = {.tags={i,i*1000+(late ? 90 : 0),1,1},.receive_us=arrival-2000,
         .reassembled_us=arrival,.decode_submit_us=arrival+100};
-    M7VulkanRepairScheduleV1 plan = {.base={.decoded_us=arrival+410,.refresh_us=8333}};
-    M7GpuRepairFrameV1 request = {.base.wayland={
+    StreamingVulkanRepairScheduleV1 plan = {.base={.decoded_us=arrival+410,.refresh_us=8333}};
+    StreamingGpuRepairFrameV1 request = {.base.wayland={
         .base={.size=sizeof(request),.epoch=1,.id=i,.frame=&meta,.schedule=&plan.base,
           .previous_target_us=previous,.now_us=arrival+420},.adaptive=1},
         .gpu_decode_us=5600,.gpu_draw_us=i==38 ? 5100 : 1200};
@@ -301,17 +301,17 @@ int main(void) {
   assert(texture);
   SDL_RenderClear(renderer);
   SDL_RenderPresent(renderer);
-  const M7MediaV1 *api = m7_get_media_v1();
-  M7RepairFn repair = ((const M7RepairMediaV1 *)api)->repair;
-  M7SettingV1 settings[] = {{"enabled","false"}, {NULL,NULL}};
-  M7RepairOpenV1 info = {.base={.size=sizeof(info),.width=W,.height=H,.settings=settings,.format=1},
+  const StreamingMediaV1 *api = streaming_get_media_v1();
+  StreamingRepairFn repair = ((const StreamingRepairMediaV1 *)api)->repair;
+  StreamingSettingV1 settings[] = {{"enabled","false"}, {NULL,NULL}};
+  StreamingRepairOpenV1 info = {.base={.size=sizeof(info),.width=W,.height=H,.settings=settings,.format=1},
                         .device=renderer,.interval_tolerance_us=500};
   assert(!api->open(&info.base));
   settings[0].value = "true";
   void *p = api->open(&info.base);
   assert(p);
-  assert(api->capabilities & M7_REPAIR_VULKAN_FSR);
-  info.base.flags = M7_VIDEO_HDR | M7_REPAIR_VULKAN_FSR;
+  assert(api->capabilities & STREAMING_REPAIR_VULKAN_FSR);
+  info.base.flags = STREAMING_VIDEO_HDR | STREAMING_REPAIR_VULKAN_FSR;
   info.base.format = 0x80000;
   assert(!api->open(&info.base));
   info.device = NULL;
@@ -324,10 +324,10 @@ int main(void) {
     for (int i=1; i<=17; ++i) {
       int last = i==17;
       int skew = !last || test==CLEAN ? 0 : test==EARLY ? -180 : test==SMALL ? 30 : 300;
-      M7FrameMeta meta = {.tags={i+(last && test==GAP),i*900+skew,1,0},
+      StreamingFrameMeta meta = {.tags={i+(last && test==GAP),i*900+skew,1,0},
           .reassembled_us=i*10000,.decode_submit_us=i*10000,.lost_packets=last && test==LOSS};
-      M7RepairScheduleV1 plan = {.decoded_us=i*10000+3000,.refresh_us=test==EARLY ? 10000 : 6000};
-      M7RepairFrameV1 f = {.size=sizeof(f),.epoch=1,.id=i,.frame=&meta,.schedule=&plan,
+      StreamingRepairScheduleV1 plan = {.decoded_us=i*10000+3000,.refresh_us=test==EARLY ? 10000 : 6000};
+      StreamingRepairFrameV1 f = {.size=sizeof(f),.epoch=1,.id=i,.frame=&meta,.schedule=&plan,
           .previous_target_us=i*10000,.now_us=i*10000+(last && test==MISSED ? 9900 : 4000)};
       int offset = last && test!=STILL ? 8 : 0;
       for (int j=0; j<W*H; ++j)
@@ -338,7 +338,7 @@ int main(void) {
       assert(!SDL_RenderCopy(renderer,texture,NULL,NULL));
       uint32_t phase = 0;
       int result = repair(p,&f,&phase);
-      M7VulkanRepairScheduleV1 motion = {.base={
+      StreamingVulkanRepairScheduleV1 motion = {.base={
           .decoded_us=plan.decoded_us, .refresh_us=plan.refresh_us}};
       f.schedule = &motion.base;
       uint32_t vk_phase = 0;

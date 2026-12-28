@@ -2,7 +2,7 @@
 //! Only the selected claim receives the borrowed view, including wrappers.
 use super::*;
 use std::ffi::{CStr, CString};
-use streaming_plugins::native::{extra::DataView, hooks::Clock};
+use streaming_client_plugins::native::{extra::DataView, hooks::Clock};
 
 // Match the stream provider's submit window. A logical record can span
 // arbitrarily many calls without allocating its advertised size.

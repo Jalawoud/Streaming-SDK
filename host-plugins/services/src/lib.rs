@@ -8,10 +8,10 @@
 //! use std::num::NonZeroUsize;
 //! use std::sync::{Arc, mpsc};
 //!
-//! use vibeshine::{
+//! use streaming_host_services::{
 //!     Decision, HostEvidence, MemoryAuditRecorder, NetworkHost, Origin, StderrEmergencyLog,
 //! };
-//! use vibeshine_network_reporting::{Condition, ReasonCode};
+//! use streaming_host_network_reporting::{Condition, ReasonCode};
 //!
 //! let audit = Arc::new(MemoryAuditRecorder::new(NonZeroUsize::new(16).unwrap()));
 //! let host = NetworkHost::new(audit.clone(), Arc::new(StderrEmergencyLog));
@@ -36,26 +36,26 @@
 //! The enforcement machinery is private even to consumers of this host crate.
 //!
 //! ```compile_fail,E0603
-//! use vibeshine::network::executor::NetworkExecutor;
+//! use streaming_host_services::network::executor::NetworkExecutor;
 //! ```
 //!
 //! ```compile_fail,E0603
-//! use vibeshine::network::authority::AuthorizedRejection;
+//! use streaming_host_services::network::authority::AuthorizedRejection;
 //! ```
 //!
 //! ```compile_fail,E0603
-//! use vibeshine::network::authority::AuthorizedTermination;
+//! use streaming_host_services::network::authority::AuthorizedTermination;
 //! ```
 //!
 //! ```compile_fail,E0599
-//! use vibeshine::ManagedTarget;
+//! use streaming_host_services::ManagedTarget;
 //! fn bypass(target: &mut ManagedTarget) {
 //!     target.reject();
 //! }
 //! ```
 //!
 //! ```compile_fail,E0599
-//! use vibeshine_network_reporting::Reporter;
+//! use streaming_host_network_reporting::Reporter;
 //! fn bypass(reporter: &Reporter) {
 //!     reporter.terminate();
 //! }
@@ -91,8 +91,8 @@ pub use policy::{
     POLICY_VERSION,
 };
 /// Reason codes, classifications and component reporting capabilities.
-pub use vibeshine_network_reporting as reporting;
-use vibeshine_network_reporting::{Condition, ReasonCode, Reporter};
+pub use streaming_host_network_reporting as reporting;
+use streaming_host_network_reporting::{Condition, ReasonCode, Reporter};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TargetKind {

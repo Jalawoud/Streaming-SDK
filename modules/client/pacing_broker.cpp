@@ -28,14 +28,14 @@ struct Connection {
   void *worker = nullptr;
   bool external = false;
   Ack capabilities = 0;
-  M7PacingV1 callbacks{};
+  StreamingPacingV1 callbacks{};
   // Only value notifications may wait. Every query (including teardown)
   // drains this bounded prefix in order on the same policy instance.
   unsigned char pending[MaxPending]{};
   uint32_t used = 0;
   bool failed = false;
   bool open = false;
-  M7CaptureClockReader reader = nullptr;
+  StreamingCaptureClockReader reader = nullptr;
   uint64_t capture = 0;
   uint64_t slot = 0;
   bool pending_commit = false;
@@ -73,11 +73,11 @@ bool exchange_locked(Op op, const Input &in, Output &out, [[maybe_unused]] void 
   Packet<Output> answer{};
   const int status =
 #ifdef _WIN32
-      repair ? m7_sdk_plan_repair(connection.worker, repair, request, length, &answer, sizeof(answer)) :
-      work.run ? m7_sdk_call_during(connection.worker, request, length, &answer, sizeof(answer),
+      repair ? streaming_sdk_plan_repair(connection.worker, repair, request, length, &answer, sizeof(answer)) :
+      work.run ? streaming_sdk_call_during(connection.worker, request, length, &answer, sizeof(answer),
                                     work.run, work.context) :
 #endif
-      m7_sdk_call(connection.worker, request, length, &answer, sizeof(answer));
+      streaming_sdk_call(connection.worker, request, length, &answer, sizeof(answer));
   if (connection.pending_commit && answer.header.interval <= 1000000)
     header.interval = answer.header.interval;
   if (status || std::memcmp(&answer.header, &header, sizeof(header))) {
@@ -138,7 +138,7 @@ bool proxy_playout(const PlayoutRequest &in, PlayoutReply &out) {
 #include "core-vrr/playout_host.h"
 #endif
 
-int configure(const M7SettingV1 *settings) {
+int configure(const StreamingSettingV1 *settings) {
   if (connection.external) {
     PluginSettings values{};
     for (auto *p = settings; p && p->key; ++p) {
@@ -152,7 +152,7 @@ int configure(const M7SettingV1 *settings) {
     Ack ok;
     return exchange(Op::PluginSettings, values, ok) && ok == 1 ? 0 : -1;
   }
-  const char *value = m7_setting(settings, "graph_line_width");
+  const char *value = streaming_setting(settings, "graph_line_width");
   if (!value || *value < '1' || *value > '4' || value[1]) return -1;
   Ack ok;
   return exchange(Op::Configure, Ack(*value - '0'), ok) && ok == 1 ? 0 : -1;
@@ -196,15 +196,15 @@ uint64_t apply_plan(bool ok, const Deadline &out, uint64_t now, uint64_t capture
   connection.capture = capture;
   *latched = 0;
   if (!ok || unsigned(out.can_recover) > 1 || unsigned(out.latch) > 1 ||
-      (out.target > now && out.target - now > M7_VRR_QUEUE_HORIZON_US)) return 0;
+      (out.target > now && out.target - now > STREAMING_VRR_QUEUE_HORIZON_US)) return 0;
   connection.can_recover = out.can_recover;
-  if (out.slot <= now || out.slot - now <= M7_VRR_QUEUE_HORIZON_US) connection.slot = out.slot;
+  if (out.slot <= now || out.slot - now <= STREAMING_VRR_QUEUE_HORIZON_US) connection.slot = out.slot;
   *latched = out.latch;
   return out.target;
 }
 
-uint64_t plan_frame(const M7FrameMeta *frame, uint64_t decoded, uint64_t now, int *latched,
-                    const M7TimingProposalV1 *proposal, LocalWork work) {
+uint64_t plan_frame(const StreamingFrameMeta *frame, uint64_t decoded, uint64_t now, int *latched,
+                    const StreamingTimingProposalV1 *proposal, LocalWork work) {
   Plan in{};
   if (frame) in.frame = *frame;
   in.decoded = decoded;
@@ -214,16 +214,16 @@ uint64_t plan_frame(const M7FrameMeta *frame, uint64_t decoded, uint64_t now, in
   Deadline out{};
   const bool ok = exchange_locked(Op::Plan, in, out, nullptr, work);
   return apply_plan(ok, out, now,
-      in.proposal.flags & M7_TIMING_RECONSTRUCTED ? 0 : in.frame.capture_host_us, latched);
+      in.proposal.flags & STREAMING_TIMING_RECONSTRUCTED ? 0 : in.frame.capture_host_us, latched);
 }
 
-uint64_t plan_with_proposal(Policy *, const M7FrameMeta *frame, uint64_t decoded, uint64_t now,
-                            int *latched, const M7TimingProposalV1 *proposal) {
+uint64_t plan_with_proposal(Policy *, const StreamingFrameMeta *frame, uint64_t decoded, uint64_t now,
+                            int *latched, const StreamingTimingProposalV1 *proposal) {
   return plan_frame(frame, decoded, now, latched, proposal, {});
 }
 
 #ifdef _WIN32
-int plan_repair(const M7DxgiBatch *batch, void *repair, const RepairRequest *request,
+int plan_repair(const StreamingDxgiBatch *batch, void *repair, const RepairRequest *request,
                 RepairDecision *decision) {
   RepairPlan in{*request, *batch->input.base.frame, batch->decoded, batch->now, batch->refresh};
   std::lock_guard<std::mutex> lock(channel);
@@ -240,7 +240,7 @@ int plan_repair(const M7DxgiBatch *batch, void *repair, const RepairRequest *req
 }
 #endif
 
-uint64_t plan(Policy *p, const M7FrameMeta *frame, uint64_t decoded, uint64_t now, int *latched) {
+uint64_t plan(Policy *p, const StreamingFrameMeta *frame, uint64_t decoded, uint64_t now, int *latched) {
   return plan_with_proposal(p, frame, decoded, now, latched, nullptr);
 }
 
@@ -267,16 +267,16 @@ void displayed(Policy *, uint64_t id, uint64_t display, uint64_t now) {
 
 void disjoint(Policy *) { notify(Op::Disjoint, Ack{}); }
 
-void reader(Policy *, M7CaptureClockReader fn) {
+void reader(Policy *, StreamingCaptureClockReader fn) {
   connection.reader = fn;
   notify(Op::Reader, Ack(fn != nullptr));
 }
 
 bool valid_capture(const Captured &out) {
-  return out.stats.endpoint <= M7_CAPTURE_MODELED_RENDER && unsigned(out.valid) <= 1;
+  return out.stats.endpoint <= STREAMING_CAPTURE_MODELED_RENDER && unsigned(out.valid) <= 1;
 }
 
-int capture_window(Policy *, uint64_t now, M7CaptureStats *stats, M7CaptureWindow *window) {
+int capture_window(Policy *, uint64_t now, StreamingCaptureStats *stats, StreamingCaptureWindow *window) {
   *stats = {};
   if (window) *window = {};
   Captured out{};
@@ -287,11 +287,11 @@ int capture_window(Policy *, uint64_t now, M7CaptureStats *stats, M7CaptureWindo
   return out.valid;
 }
 
-void capture(Policy *p, uint64_t now, M7CaptureStats *stats) {
+void capture(Policy *p, uint64_t now, StreamingCaptureStats *stats) {
   capture_window(p, now, stats, nullptr);
 }
 
-void apply_snapshot(Snapshot &out, uint64_t now, M7PolicyStats *stats, char *text, size_t size,
+void apply_snapshot(Snapshot &out, uint64_t now, StreamingPolicyStats *stats, char *text, size_t size,
                     bool requested_score = false) {
   auto &c = out.counters;
   if (c.stats.active > 1 || c.stats.evidence_valid > 1 ||
@@ -309,7 +309,7 @@ void apply_snapshot(Snapshot &out, uint64_t now, M7PolicyStats *stats, char *tex
   }
 }
 
-void snapshot(Policy *, uint64_t now, M7PolicyStats *stats, char *text, size_t size) {
+void snapshot(Policy *, uint64_t now, StreamingPolicyStats *stats, char *text, size_t size) {
   *stats = {};
   if (text && size) *text = 0;
   std::lock_guard<std::mutex> lock(channel);
@@ -319,7 +319,7 @@ void snapshot(Policy *, uint64_t now, M7PolicyStats *stats, char *text, size_t s
   if (ok) apply_snapshot(out, now, stats, text, size);
 }
 
-unsigned points(Policy *, uint64_t now, M7GraphFrame *frames, unsigned capacity) {
+unsigned points(Policy *, uint64_t now, StreamingGraphFrame *frames, unsigned capacity) {
   if (!frames || !capacity) return 0;
   History in{now, std::min(MaxPoints, capacity)};
   Points out{};
@@ -335,7 +335,7 @@ const void *graph(Policy *, uint64_t now) {
   return exchange(Op::Graph, now, ok) && ok == 1 ? &connection : nullptr;
 }
 
-int draw(const void *picture, const M7GraphCanvas *canvas) {
+int draw(const void *picture, const StreamingGraphCanvas *canvas) {
   GraphReply out{};
   if (picture != &connection || !exchange(Op::Draw, Ack{}, out)) return 0;
   return draw_commands(out, canvas);
@@ -351,13 +351,13 @@ uint64_t horizon(Policy *, uint64_t now) {
   // Never cache a positive horizon. It depends on the caller's clock.
   if (!connection.query_horizon) return 0;
   uint64_t out;
-  return exchange_locked(Op::Horizon, now, out) && out <= M7_REPAIR_AGE_US ? out : 0;
+  return exchange_locked(Op::Horizon, now, out) && out <= STREAMING_REPAIR_AGE_US ? out : 0;
 }
 
-void repaint(Policy *, M7RepaintStats *stats) {
+void repaint(Policy *, StreamingRepaintStats *stats) {
   std::lock_guard<std::mutex> lock(channel);
   if (connection.failed) return;
-  M7RepaintStats out{};
+  StreamingRepaintStats out{};
   if (connection.have_hud) out = connection.hud.repaint;
   else if (!exchange_locked(Op::Repaint, Ack{}, out)) return;
   if (out.score_valid <= 2 && out.gain_ppm >= -1000000 && out.gain_ppm <= 1000000)
@@ -369,10 +369,10 @@ int repair(Policy *) {
   return exchange(Op::Repair, Ack{}, out) && out == 1;
 }
 
-void effective(Policy *, M7PolicyStats *stats) {
+void effective(Policy *, StreamingPolicyStats *stats) {
   std::lock_guard<std::mutex> lock(channel);
   if (connection.failed) return;
-  M7PolicyStats out{};
+  StreamingPolicyStats out{};
   if (connection.have_hud) {
     out.applied_us = connection.hud.applied;
     out.extra_us = connection.hud.extra;
@@ -383,7 +383,7 @@ void effective(Policy *, M7PolicyStats *stats) {
   }
 }
 
-int score(Policy *, uint64_t now, M7PacingScore *stats) {
+int score(Policy *, uint64_t now, StreamingPacingScore *stats) {
   Score out{};
   *stats = {};
   std::lock_guard<std::mutex> lock(channel);
@@ -418,9 +418,9 @@ uint64_t slot(Policy *) {
   return connection.failed ? 0 : connection.slot;
 }
 
-const M7PacingV1 *query() {
-  static const M7PacingV1 api{
-    1, sizeof(M7PacingV1), open, close, reset, plan, prepared, commit, feedback,
+const StreamingPacingV1 *query() {
+  static const StreamingPacingV1 api{
+    1, sizeof(StreamingPacingV1), open, close, reset, plan, prepared, commit, feedback,
     displayed, disjoint, reader, capture, snapshot, points, graph, draw, capture_window,
     plan_with_proposal, service, horizon, repaint, repair, effective, score, ready, interval, slot
   };
@@ -428,26 +428,26 @@ const M7PacingV1 *query() {
 }
 }
 
-extern "C" void *m7_pacing_broker_load(const void *path) {
+extern "C" void *streaming_pacing_broker_load(const void *path) {
   if (!path || connection.worker) return nullptr;
-  connection.worker = m7_sdk_start("core.vrr", path);
+  connection.worker = streaming_sdk_start("core.vrr", path);
   if (!connection.worker) return nullptr;
   Ack version;
   if (!exchange(Op::Hello, Version, version) || version != Version) {
-    m7_pacing_broker_unload(&connection);
+    streaming_pacing_broker_unload(&connection);
     return nullptr;
   }
   return &connection;
 }
 
-extern "C" void *m7_pacing_broker_load_external(const void *path) {
+extern "C" void *streaming_pacing_broker_load_external(const void *path) {
   if (!path || connection.worker) return nullptr;
-  connection.worker = m7_sdk_start("external.video-pacing", path);
+  connection.worker = streaming_sdk_start("external.video-pacing", path);
   if (!connection.worker) return nullptr;
   Ack version;
   if (!exchange(Op::Hello, Version, version) || version != Version ||
       !exchange(Op::Capabilities, Ack{}, connection.capabilities)) {
-    m7_pacing_broker_unload(&connection);
+    streaming_pacing_broker_unload(&connection);
     return nullptr;
   }
   auto &table = connection.callbacks;
@@ -468,16 +468,16 @@ extern "C" void *m7_pacing_broker_load_external(const void *path) {
 }
 
 #ifdef _WIN32
-extern "C" uint64_t m7_pacing_plan_during(const M7PacingV1 *api, Policy *policy,
-    const M7FrameMeta *frame, uint64_t decoded, uint64_t now, int *latch,
+extern "C" uint64_t streaming_pacing_plan_during(const StreamingPacingV1 *api, Policy *policy,
+    const StreamingFrameMeta *frame, uint64_t decoded, uint64_t now, int *latch,
     void (*run)(void *), void *context) {
   if (api != query() || policy != reinterpret_cast<Policy *>(&connection))
     return api->plan(policy, frame, decoded, now, latch);
   return plan_frame(frame, decoded, now, latch, nullptr, {run, context});
 }
 
-extern "C" int m7_pacing_panel(const M7PacingV1 *api, Policy *policy, uint64_t now, char *text,
-                               size_t size, int graph, M7DxgiPanel *out) {
+extern "C" int streaming_pacing_panel(const StreamingPacingV1 *api, Policy *policy, uint64_t now, char *text,
+                               size_t size, int graph, StreamingDxgiPanel *out) {
   if (api != query() || policy != reinterpret_cast<Policy *>(&connection)) return 0;
   PanelRequest in{now, sample(0), text && size, graph != 0};
   std::lock_guard<std::mutex> lock(channel);
@@ -493,7 +493,7 @@ extern "C" int m7_pacing_panel(const M7PacingV1 *api, Policy *policy, uint64_t n
   return 1;
 }
 
-extern "C" void m7_pacing_bind_batch(M7DxgiBatch *batch, const M7PacingV1 *api, Policy *policy) {
+extern "C" void streaming_pacing_bind_batch(StreamingDxgiBatch *batch, const StreamingPacingV1 *api, Policy *policy) {
   // Combined repair/pacing RPC is for two roles sharing one stock process.
   if (!connection.external && api == query() && policy == reinterpret_cast<Policy *>(&connection)) {
     batch->input.base.size = sizeof(*batch);
@@ -502,20 +502,20 @@ extern "C" void m7_pacing_bind_batch(M7DxgiBatch *batch, const M7PacingV1 *api, 
 }
 #endif
 
-extern "C" void m7_pacing_broker_unload(void *handle) {
+extern "C" void streaming_pacing_broker_unload(void *handle) {
   if (handle != &connection || !connection.worker) return;
-  m7_sdk_stop(connection.worker);
+  streaming_sdk_stop(connection.worker);
   connection = {};
 }
 
-extern "C" void *m7_pacing_broker_symbol(void *handle, const char *name) {
+extern "C" void *streaming_pacing_broker_symbol(void *handle, const char *name) {
   if (handle != &connection || !connection.worker || !name) return nullptr;
-  if (!std::strcmp(name, "m7_get_pacing_v1")) return reinterpret_cast<void *>(query);
-  if (!std::strcmp(name, "m7_configure_pacing_v1"))
+  if (!std::strcmp(name, "streaming_get_pacing_v1")) return reinterpret_cast<void *>(query);
+  if (!std::strcmp(name, "streaming_configure_pacing_v1"))
     return !connection.external || (connection.capabilities & Configure)
         ? reinterpret_cast<void *>(configure) : nullptr;
 #ifdef __linux__
-  if (!std::strcmp(name, "m7_vrr_last_interval_v1"))
+  if (!std::strcmp(name, "streaming_vrr_last_interval_v1"))
     return !connection.external || (connection.capabilities & Interval)
         ? reinterpret_cast<void *>(interval) : nullptr;
   return !connection.external || (connection.capabilities & Playout) ? playout_symbol(name) : nullptr;

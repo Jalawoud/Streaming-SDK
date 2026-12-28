@@ -227,6 +227,6 @@ fn strict_layout_rejects_empty_input_and_recovers() {
     #[cfg(feature = "client")]
     assert_eq!(
         viewer.call("runtime.version", b"").unwrap(),
-        json(streaming_client::RUNTIME_VERSION).unwrap()
+        json(streaming_client_runtime::RUNTIME_VERSION).unwrap()
     );
 }

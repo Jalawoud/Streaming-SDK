@@ -235,6 +235,6 @@ each actual operation and honor revocation.
 | `allows`, `native_allows` | JSON pair of the corresponding snapshot and one operation | Boolean exact match |
 | `worker_startup`, `native_startup` | none | Process launch metadata or null |
 
-An operation is e.g. `{"interface":"vibeshine.worker","major":1,"operation":"state"}`.
+An operation is e.g. `{"interface":"streaming.worker","major":1,"operation":"state"}`.
 For native metadata use `publisher:<fingerprint>:<module-id>` for the owner.
 The fingerprint and artifact digest each require 64 lowercase hex digits.

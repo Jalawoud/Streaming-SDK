@@ -2,7 +2,7 @@
 #![allow(unsafe_code)]
 
 use std::{ffi::c_void, num::NonZeroUsize, ptr, sync::Arc};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     encoder::{
         ColorInfo, ColorRange, EncoderError, EncoderErrorKind, EncoderResult, NativeFormat,
         NativeFrame, NativeResource, PixelFormat,
@@ -309,7 +309,7 @@ fn failure(reason: &'static str) -> EncoderError {
 #[ignore = "requires a macOS host with hardware VideoToolbox and independent FFmpeg tools"]
 fn native_videotoolbox_iosurface_roundtrip() {
     use std::time::{Duration, Instant};
-    use vibeshine_sdk::{
+    use streaming_host_sdk::{
         encoder::{
             BitDepth, Codec, ColorSpace, DrainResult, EncoderConfig, EncoderFrame, EncoderProvider,
             FrameKind, FrameRate, SubmitResult,

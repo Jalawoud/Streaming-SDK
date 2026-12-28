@@ -28,7 +28,7 @@ impl Grants {
 }
 
 use super::*;
-use vibeshine_sdk::{interfaces::Requirement, settings::Field};
+use streaming_host_sdk::{interfaces::Requirement, settings::Field};
 
 const READ: &str = "text.read";
 const WRITE: &str = "text.write";
@@ -106,7 +106,7 @@ pub(super) fn identifying_operations() -> Vec<String> {
 
 pub(super) fn routes() -> Vec<Route> {
     let text = |operation: &str| Target::Service {
-        interface: Requirement::new("vibeshine.desktop-text", 1, 0),
+        interface: Requirement::new("streaming.desktop-text", 1, 0),
         operation: operation.into(),
     };
     let route = |source, operation: &str, max_body, target| Route {

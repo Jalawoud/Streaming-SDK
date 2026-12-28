@@ -5,13 +5,13 @@
 
 // Commit a complete, bounded set of rows or keep the original display.
 // Changing a formatter must not change the data used to score a frame.
-static inline int m7_hud_present(M7HudFormatV1 format, const M7StreamStats *stats, const M7RemoteStats *remote,
+static inline int streaming_hud_present(StreamingHudFormatV1 format, const StreamingStreamStats *stats, const StreamingRemoteStats *remote,
     uint32_t width, uint32_t height, uint32_t fps, const char *codec,
-    M7StreamLines *lines, M7CompactText *compact) {
+    StreamingStreamLines *lines, StreamingCompactText *compact) {
     if (!format) return 1;
-    const uint32_t size = remote && remote->window_ms ? sizeof(M7HostedHudSampleV1) : sizeof(M7HudSampleV1);
-    const M7HostedHudSampleV1 sample = {{size, sizeof *stats, width, height, fps, codec, stats}, remote};
-    M7HudContentV1 edit = {0};
+    const uint32_t size = remote && remote->window_ms ? sizeof(StreamingHostedHudSampleV1) : sizeof(StreamingHudSampleV1);
+    const StreamingHostedHudSampleV1 sample = {{size, sizeof *stats, width, height, fps, codec, stats}, remote};
+    StreamingHudContentV1 edit = {0};
     edit.count = lines->count;
     for (unsigned i=0; i<lines->count; ++i)
         snprintf(edit.text[i], sizeof edit.text[i], "%s", lines->text[i]);

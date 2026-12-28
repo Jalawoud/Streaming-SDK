@@ -1,6 +1,6 @@
 /* Standalone host for media_plugin.c. This example opts in only for two
  * synthetic frames and keeps ownership of all pixels throughout each call. */
-#include "vibeshine.h"
+#include "streaming_portable.h"
 
 #include <inttypes.h>
 #include <stdio.h>

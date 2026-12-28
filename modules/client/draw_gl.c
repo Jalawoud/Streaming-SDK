@@ -14,7 +14,7 @@ typedef struct {
 
 typedef struct {
     Image surface;
-    M7LayerV1 state;
+    StreamingLayerV1 state;
     uint64_t raised;
     LayerInput *input;
 } Layer;
@@ -28,8 +28,8 @@ typedef struct {
     uint32_t epoch;
     uint64_t tick;
     Image history, picture, effect, upload, spare;
-    Image sources[M7_MAX_SOURCES];
-    Layer layers[M7_MAX_DRAWS];
+    Image sources[STREAMING_MAX_SOURCES];
+    Layer layers[STREAMING_MAX_DRAWS];
     GLuint timestamps[2];
     char measured[65];
     unsigned turn;
@@ -37,9 +37,9 @@ typedef struct {
 
 static const GLenum switches[] = {
     GL_BLEND, GL_SCISSOR_TEST, GL_DEPTH_TEST, GL_STENCIL_TEST, GL_CULL_FACE,
-#ifndef M7_GL21
+#ifndef STREAMING_GL21
     GL_RASTERIZER_DISCARD,
-#if !M7_GL_ES
+#if !STREAMING_GL_ES
     GL_FRAMEBUFFER_SRGB, GL_COLOR_LOGIC_OP,
 #endif
 #endif
@@ -56,10 +56,10 @@ typedef struct {
 } State;
 
 static void save(State *s) {
-    glGetIntegerv(M7_DRAW_BINDING, &s->draw);
-    glGetIntegerv(M7_READ_BINDING, &s->read);
+    glGetIntegerv(STREAMING_DRAW_BINDING, &s->draw);
+    glGetIntegerv(STREAMING_READ_BINDING, &s->read);
     glGetIntegerv(GL_CURRENT_PROGRAM, &s->program);
-#ifndef M7_GL21
+#ifndef STREAMING_GL21
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &s->vao);
 #endif
     glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &s->array);
@@ -70,7 +70,7 @@ static void save(State *s) {
     for (int i = 0; i < UNITS; i++) {
         glActiveTexture(GL_TEXTURE0 + i);
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &s->tex[i]);
-#ifndef M7_GL21
+#ifndef STREAMING_GL21
         glGetIntegerv(GL_SAMPLER_BINDING, &s->sampler[i]);
 #endif
     }
@@ -90,10 +90,10 @@ static void save(State *s) {
 }
 
 static void restore(const State *s) {
-    glBindFramebuffer(M7_DRAW_FBO, s->draw);
-    glBindFramebuffer(M7_READ_FBO, s->read);
+    glBindFramebuffer(STREAMING_DRAW_FBO, s->draw);
+    glBindFramebuffer(STREAMING_READ_FBO, s->read);
     glUseProgram(s->program);
-#ifndef M7_GL21
+#ifndef STREAMING_GL21
     glBindVertexArray(s->vao);
 #endif
     glBindBuffer(GL_ARRAY_BUFFER, s->array);
@@ -103,7 +103,7 @@ static void restore(const State *s) {
     for (int i = 0; i < UNITS; i++) {
         glActiveTexture(GL_TEXTURE0 + i);
         glBindTexture(GL_TEXTURE_2D, s->tex[i]);
-#ifndef M7_GL21
+#ifndef STREAMING_GL21
         glBindSampler(i, s->sampler[i]);
 #endif
     }
@@ -127,12 +127,12 @@ static void bind_target(const Stage *s, GLuint fbo) {
     for (int i = UNITS - 1; i >= 0; i--) {
         glActiveTexture(GL_TEXTURE0 + i);
         glBindTexture(GL_TEXTURE_2D, 0);
-#ifndef M7_GL21
+#ifndef STREAMING_GL21
         glBindSampler(i, 0);
 #endif
     }
     glUseProgram(0);
-#ifndef M7_GL21
+#ifndef STREAMING_GL21
     glBindVertexArray(0);
 #endif
     glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -145,7 +145,7 @@ static void bind_target(const Stage *s, GLuint fbo) {
     glClearColor(0, 0, 0, 0);
     glBlendEquation(GL_FUNC_ADD);
     glBlendFunc(GL_ONE, GL_ZERO);
-    glBindFramebuffer(M7_FBO, fbo);
+    glBindFramebuffer(STREAMING_FBO, fbo);
     glViewport(0, 0, s->width, s->height);
     glScissor(0, 0, s->width, s->height);
 }
@@ -167,10 +167,10 @@ static int ensure(Image *image, int w, int h) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     glGenFramebuffers(1, &image->fbo);
-    glBindFramebuffer(M7_DRAW_FBO, image->fbo);
-    glFramebufferTexture2D(M7_DRAW_FBO, M7_COLOR, GL_TEXTURE_2D, image->texture, 0);
+    glBindFramebuffer(STREAMING_DRAW_FBO, image->fbo);
+    glFramebufferTexture2D(STREAMING_DRAW_FBO, STREAMING_COLOR, GL_TEXTURE_2D, image->texture, 0);
     if (!image->fbo || !image->texture ||
-        glCheckFramebufferStatus(M7_DRAW_FBO) != M7_COMPLETE) {
+        glCheckFramebufferStatus(STREAMING_DRAW_FBO) != STREAMING_COMPLETE) {
         release(image);
         return 0;
     }
@@ -187,52 +187,52 @@ static void shader(GLuint program, GLenum kind, const char *body) {
     glDeleteShader(id);
 }
 
-void *m7_gl_open(SDL_Renderer *renderer) {
+void *streaming_gl_open(SDL_Renderer *renderer) {
     if (!renderer || SDL_RenderFlush(renderer) || !SDL_GL_GetCurrentContext()) return NULL;
-#ifdef M7_GL21
+#ifdef STREAMING_GL21
     if (!SDL_GL_ExtensionSupported("GL_EXT_framebuffer_object")) return NULL;
 #else
     GLint major = 0, minor = 0;
     glGetIntegerv(GL_MAJOR_VERSION, &major);
     glGetIntegerv(GL_MINOR_VERSION, &minor);
-    if (major < 3 || (!M7_GL_ES && major == 3 && minor < 3)) return NULL;
+    if (major < 3 || (!STREAMING_GL_ES && major == 3 && minor < 3)) return NULL;
 #endif
     Stage *s = calloc(1, sizeof(*s));
     if (!s) return NULL;
     s->renderer = renderer;
     s->context = SDL_GL_GetCurrentContext();
     s->program = glCreateProgram();
-#ifdef M7_GL21
-    shader(s->program, GL_VERTEX_SHADER, M7_GL_SHADER
+#ifdef STREAMING_GL21
+    shader(s->program, GL_VERTEX_SHADER, STREAMING_GL_SHADER
         "varying vec2 uv; uniform vec4 crop;"
         "void main(){ gl_Position = vec4(2.*gl_Vertex.xy-1.,0.,1.);"
         "uv = crop.xy + gl_Vertex.xy * crop.zw; }");
-    shader(s->program, GL_FRAGMENT_SHADER, M7_GL_SHADER
+    shader(s->program, GL_FRAGMENT_SHADER, STREAMING_GL_SHADER
         "varying vec2 uv; uniform sampler2D picture;"
         "void main(){ gl_FragColor = texture2D(picture,uv); }");
 #else
     shader(s->program, GL_VERTEX_SHADER,
-        M7_GL_SHADER
+        STREAMING_GL_SHADER
         "out vec2 uv; uniform vec4 crop;"
         "void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);"
         "gl_Position = vec4(2.*p-1.,0.,1.); uv = crop.xy + p * crop.zw; }");
     shader(s->program, GL_FRAGMENT_SHADER,
-        M7_GL_SHADER
+        STREAMING_GL_SHADER
         "in vec2 uv; out vec4 color; uniform sampler2D picture;"
         "void main(){ color = texture(picture,uv); }");
 #endif
     glLinkProgram(s->program);
     GLint linked = 0;
     glGetProgramiv(s->program, GL_LINK_STATUS, &linked);
-#ifndef M7_GL21
+#ifndef STREAMING_GL21
     glGenVertexArrays(1, &s->vao);
     if (!s->vao) linked = 0;
 #endif
     if (!linked) {
-        m7_gl_close(s);
+        streaming_gl_close(s);
         return NULL;
     }
-#if M7_GL_TIMERS
+#if STREAMING_GL_TIMERS
     GLint bits = 0;
     glGetQueryiv(GL_TIMESTAMP, GL_QUERY_COUNTER_BITS, &bits);
     if (bits > 0) glGenQueries(2, s->timestamps);
@@ -241,23 +241,23 @@ void *m7_gl_open(SDL_Renderer *renderer) {
     return s;
 }
 
-void *m7_gl_device(void *stage) { return ((Stage *)stage)->context; }
+void *streaming_gl_device(void *stage) { return ((Stage *)stage)->context; }
 
-void m7_gl_reset(void *stage) {
+void streaming_gl_reset(void *stage) {
     Stage *s = stage;
     s->epoch++;
     s->measured[0] = 0;
     // A reset may rewind source IDs or change the size of a layer.
-    for (int i = 0; i < M7_MAX_DRAWS; ++i) release(&s->layers[i].surface);
-    for (int i = 0; i < M7_MAX_SOURCES; ++i) release(&s->sources[i]);
+    for (int i = 0; i < STREAMING_MAX_DRAWS; ++i) release(&s->layers[i].surface);
+    for (int i = 0; i < STREAMING_MAX_SOURCES; ++i) release(&s->sources[i]);
     release(&s->history);
 }
 
-void m7_gl_close(void *stage) {
+void streaming_gl_close(void *stage) {
     Stage *s = stage;
     if (!s) return;
-    m7_gl_reset(s);
-#if M7_GL_TIMERS
+    streaming_gl_reset(s);
+#if STREAMING_GL_TIMERS
     glDeleteQueries(2, s->timestamps);
 #endif
     release(&s->upload);
@@ -265,7 +265,7 @@ void m7_gl_close(void *stage) {
     release(&s->effect);
     release(&s->spare);
     glDeleteProgram(s->program);
-#ifndef M7_GL21
+#ifndef STREAMING_GL21
     glDeleteVertexArrays(1, &s->vao);
 #endif
     free(s);
@@ -273,12 +273,12 @@ void m7_gl_close(void *stage) {
 
 static void blit(const Stage *s, GLuint texture, const float part[4]) {
     glBindTexture(GL_TEXTURE_2D, texture);
-#ifndef M7_GL21
+#ifndef STREAMING_GL21
     glBindVertexArray(s->vao);
 #endif
     glUseProgram(s->program);
     glUniform4f(s->crop, part[0], 1.f - part[1] - part[3], part[2], part[3]);
-#ifdef M7_GL21
+#ifdef STREAMING_GL21
     glBegin(GL_TRIANGLES);
     glVertex2f(0, 0);
     glVertex2f(2, 0);
@@ -291,36 +291,36 @@ static void blit(const Stage *s, GLuint texture, const float part[4]) {
 
 static void *handle(GLuint name) { return (void *)(uintptr_t)name; }
 
-static M7ImageV1 picture(const Image *image, const float area[4], uint32_t kind) {
-    M7ImageV1 result = {.kind = kind, .width = image->w, .height = image->h,
-        .colour = M7_COLOUR_SRGB, .id = image->id, .texture = handle(image->texture),
+static StreamingImageV1 picture(const Image *image, const float area[4], uint32_t kind) {
+    StreamingImageV1 result = {.kind = kind, .width = image->w, .height = image->h,
+        .colour = STREAMING_COLOUR_SRGB, .id = image->id, .texture = handle(image->texture),
         .view = handle(image->texture)};
     memcpy(result.content, area, sizeof(result.content));
     return result;
 }
 
 // Never key cached images just by position: an earlier plugin may have failed.
-static int source(Stage *s, Image *slot, SourceInput *in, uint64_t now, M7ImageV1 *out) {
-    M7SourceImageV1 image = {.size = sizeof(image)};
+static int source(Stage *s, Image *slot, SourceInput *in, uint64_t now, StreamingImageV1 *out) {
+    StreamingSourceImageV1 image = {.size = sizeof(image)};
     if (strlen(in->name) >= sizeof(slot->owner)) return -1;
     int result = in->read(in->context, now, &image);
     bind_target(s, 0);
     if (result <= 0) return result;
-    if (result != 1 || !image.width || !image.height || image.width > M7_MAX_SOURCE_EDGE ||
-        image.height > M7_MAX_SOURCE_EDGE || !image.pixels == !image.view) return -1;
-    *out = (M7ImageV1){.kind = M7_IMAGE_SOURCE, .width = image.width, .height = image.height,
-        .name = in->name, .colour = M7_COLOUR_SRGB, .id = image.id, .content = {0, 0, 1, 1},
+    if (result != 1 || !image.width || !image.height || image.width > STREAMING_MAX_SOURCE_EDGE ||
+        image.height > STREAMING_MAX_SOURCE_EDGE || !image.pixels == !image.view) return -1;
+    *out = (StreamingImageV1){.kind = STREAMING_IMAGE_SOURCE, .width = image.width, .height = image.height,
+        .name = in->name, .colour = STREAMING_COLOUR_SRGB, .id = image.id, .content = {0, 0, 1, 1},
         .texture = image.view, .view = image.view};
     if (image.view) return (uintptr_t)image.view <= UINT32_MAX &&
         glIsTexture((GLuint)(uintptr_t)image.view) ? 1 : -1;
-    if ((image.format != M7_SOURCE_RGBA8 && image.format != M7_SOURCE_BGRA8) ||
+    if ((image.format != STREAMING_SOURCE_RGBA8 && image.format != STREAMING_SOURCE_BGRA8) ||
         image.stride < image.width * 4 || image.stride > SIZE_MAX / image.height) return -1;
     int w = image.width, h = image.height;
     if (strcmp(slot->owner, in->name) || slot->id != image.id || slot->w != w || slot->h != h) {
         if (!ensure(slot, w, h) || !ensure(&s->upload, w, h)) return 0;
         GLenum format = GL_RGBA;
-#if !M7_GL_ES
-        if (image.format == M7_SOURCE_BGRA8) format = GL_BGRA;
+#if !STREAMING_GL_ES
+        if (image.format == STREAMING_SOURCE_BGRA8) format = GL_BGRA;
 #endif
         glBindTexture(GL_TEXTURE_2D, s->upload.texture);
         if (image.stride % 4) {
@@ -333,21 +333,21 @@ static int source(Stage *s, Image *slot, SourceInput *in, uint64_t now, M7ImageV
             glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
         }
         // CPU rows start at the top. Offer the same orientation as GL pictures.
-#if M7_GL_ES
+#if STREAMING_GL_ES
         // ES 3.0 has no core BGRA upload. Swizzle the upload texture and use
         // a shader copy to retain RGBA when a plugin reads the result as an FBO.
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R,
-                        image.format == M7_SOURCE_BGRA8 ? GL_BLUE : GL_RED);
+                        image.format == STREAMING_SOURCE_BGRA8 ? GL_BLUE : GL_RED);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B,
-                        image.format == M7_SOURCE_BGRA8 ? GL_RED : GL_BLUE);
+                        image.format == STREAMING_SOURCE_BGRA8 ? GL_RED : GL_BLUE);
 #endif
-#if M7_GL_ES || defined(M7_GL21)
-        glBindFramebuffer(M7_DRAW_FBO, slot->fbo);
+#if STREAMING_GL_ES || defined(STREAMING_GL21)
+        glBindFramebuffer(STREAMING_DRAW_FBO, slot->fbo);
         glViewport(0, 0, w, h);
         blit(s, s->upload.texture, (float[4]){0, 1, 1, -1});
 #else
-        glBindFramebuffer(M7_READ_FBO, s->upload.fbo);
-        glBindFramebuffer(M7_DRAW_FBO, slot->fbo);
+        glBindFramebuffer(STREAMING_READ_FBO, s->upload.fbo);
+        glBindFramebuffer(STREAMING_DRAW_FBO, slot->fbo);
         glBlitFramebuffer(0, 0, w, h, 0, h, w, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 #endif
         strcpy(slot->owner, in->name);
@@ -362,7 +362,7 @@ static uint64_t clock_us(void) {
     return ticks / hz * 1000000 + ticks % hz * 1000000 / hz;
 }
 
-#if M7_GL_TIMERS
+#if STREAMING_GL_TIMERS
 // Time one callback at a time. Never wait for a GPU measurement or keep a
 // borrowed name pointer after the plugin unloads.
 static void poll_gpu(Stage *s, DrawInputs *in) {
@@ -402,7 +402,7 @@ static void stop_gpu(Stage *s, int measure) { (void)s; (void)measure; }
 
 static int level(const Layer *l) {
     uint32_t f = l->state.flags;
-    return f & M7_LAYER_CURSOR ? 3 : f & (M7_LAYER_POINTER | M7_LAYER_FOCUS) ? 2 : f & M7_LAYER_BACK ? 0 : 1;
+    return f & STREAMING_LAYER_CURSOR ? 3 : f & (STREAMING_LAYER_POINTER | STREAMING_LAYER_FOCUS) ? 2 : f & STREAMING_LAYER_BACK ? 0 : 1;
 }
 
 static int below(const Layer *a, const Layer *b) {
@@ -411,11 +411,11 @@ static int below(const Layer *a, const Layer *b) {
     return strcmp(a->input->id, b->input->id) < 0;
 }
 
-static int layer(Stage *s, Layer *slot, LayerInput *in, M7DrawFrameV1 *frame, unsigned turn) {
+static int layer(Stage *s, Layer *slot, LayerInput *in, StreamingDrawFrameV1 *frame, unsigned turn) {
     if (strlen(in->id) >= sizeof(slot->surface.owner)) { in->result = -1; return 0; }
     if (strcmp(slot->surface.owner, in->id) || slot->surface.w != s->width || slot->surface.h != s->height) {
         release(&slot->surface);
-        slot->state = (M7LayerV1){.size = sizeof(slot->state)};
+        slot->state = (StreamingLayerV1){.size = sizeof(slot->state)};
     }
     frame->fresh = !slot->surface.texture;
     Image *surface = frame->fresh ? &s->spare : &slot->surface;
@@ -455,11 +455,11 @@ static int layer(Stage *s, Layer *slot, LayerInput *in, M7DrawFrameV1 *frame, un
 static Image *capture(Stage *s, GLuint back, uint64_t id) {
     Image *image = &s->picture;
     if (!ensure(image, s->width, s->height)) return NULL;
-    glBindFramebuffer(M7_READ_FBO, back);
-#if M7_GL_ES
+    glBindFramebuffer(STREAMING_READ_FBO, back);
+#if STREAMING_GL_ES
     // An RGB default framebuffer cannot be copied into an RGBA texture
     // with CopyTexSubImage2D on ES. Blit to the texture's FBO instead.
-    glBindFramebuffer(M7_DRAW_FBO, image->fbo);
+    glBindFramebuffer(STREAMING_DRAW_FBO, image->fbo);
     glBlitFramebuffer(0, 0, s->width, s->height, 0, 0, s->width, s->height,
                       GL_COLOR_BUFFER_BIT, GL_NEAREST);
 #else
@@ -487,11 +487,11 @@ static void place(Stage *s, GLuint back, Image *image, DrawInputs *in) {
     memcpy(in->shown.destination, actual, sizeof(actual));
 }
 
-int m7_gl_draw(void *stage, DrawInputs *in, const M7FrameMeta *meta,
+int streaming_gl_draw(void *stage, DrawInputs *in, const StreamingFrameMeta *meta,
                uint64_t id, uint64_t now, uint64_t target) {
     Stage *s = stage;
     int w, h;
-    if (!s || !in || !meta || in->layers > M7_MAX_DRAWS || in->sources > M7_MAX_SOURCES ||
+    if (!s || !in || !meta || in->layers > STREAMING_MAX_DRAWS || in->sources > STREAMING_MAX_SOURCES ||
         SDL_RenderFlush(s->renderer) || SDL_GL_GetCurrentContext() != s->context ||
         SDL_GetRendererOutputSize(s->renderer, &w, &h)) return 0;
     if (w <= 0 || h <= 0) return 1;
@@ -501,7 +501,7 @@ int m7_gl_draw(void *stage, DrawInputs *in, const M7FrameMeta *meta,
         return 1;
     }
     if (w != s->width || h != s->height) {
-        m7_gl_reset(s);
+        streaming_gl_reset(s);
         s->width = w;
         s->height = h;
     }
@@ -510,11 +510,11 @@ int m7_gl_draw(void *stage, DrawInputs *in, const M7FrameMeta *meta,
     s->tick++;
     in->ran = 1;
     poll_gpu(s, in);
-    const M7ViewportV1 whole = {{0,0,1,1}, {0,0,1,1}};
+    const StreamingViewportV1 whole = {{0,0,1,1}, {0,0,1,1}};
     in->shown = whole;
-    M7ImageV1 images[2 + M7_MAX_SOURCES], extra[M7_MAX_SOURCES];
-    M7DrawFrameV1 frame = {.size = sizeof(frame), .epoch = s->epoch, .id = id, .frame = meta,
-        .target_us = target, .now_us = now, .width = w, .height = h, .colour = M7_COLOUR_SRGB,
+    StreamingImageV1 images[2 + STREAMING_MAX_SOURCES], extra[STREAMING_MAX_SOURCES];
+    StreamingDrawFrameV1 frame = {.size = sizeof(frame), .epoch = s->epoch, .id = id, .frame = meta,
+        .target_us = target, .now_us = now, .width = w, .height = h, .colour = STREAMING_COLOUR_SRGB,
         .picture = whole, .context = s->context, .images = images, .image_size = sizeof(*images)};
     uint32_t n = 0;
     bind_target(s, saved.draw);
@@ -524,17 +524,17 @@ int m7_gl_draw(void *stage, DrawInputs *in, const M7FrameMeta *meta,
         if (p->result == 1) ++n;
         bind_target(s, saved.draw);
     }
-    for (uint32_t i = in->sources; i < M7_MAX_SOURCES; i++)
+    for (uint32_t i = in->sources; i < STREAMING_MAX_SOURCES; i++)
         if (s->sources[i].texture) release(&s->sources[i]);
 
     Image *current = NULL;
     EffectInput *e = &in->effect;
     if (e->run && (current = capture(s, saved.draw, id)) && ensure(&s->effect, w, h)) {
-        int previous = e->flags & M7_DRAW_PREVIOUS;
-        images[0] = picture(current, whole.destination, M7_IMAGE_PICTURE);
+        int previous = e->flags & STREAMING_DRAW_PREVIOUS;
+        images[0] = picture(current, whole.destination, STREAMING_IMAGE_PICTURE);
         unsigned count = 1;
         if (previous && s->history.texture)
-            images[count++] = picture(&s->history, whole.destination, M7_IMAGE_PREVIOUS);
+            images[count++] = picture(&s->history, whole.destination, STREAMING_IMAGE_PREVIOUS);
         memcpy(images + count, extra, n * sizeof(*extra));
         frame.image_count = count + n;
         frame.target = handle(s->effect.fbo);
@@ -545,7 +545,7 @@ int m7_gl_draw(void *stage, DrawInputs *in, const M7FrameMeta *meta,
         e->cpu_us = clock_us() - start;
         stop_gpu(s, measure);
         bind_target(s, saved.draw);
-        if (previous && !m7_generated(meta)) {
+        if (previous && !streaming_generated(meta)) {
             Image prior = s->history;
             s->history = s->picture;
             s->picture = prior;
@@ -562,16 +562,16 @@ int m7_gl_draw(void *stage, DrawInputs *in, const M7FrameMeta *meta,
         frame.picture = in->shown;
         current = NULL;
     }
-    Layer *order[M7_MAX_DRAWS];
+    Layer *order[STREAMING_MAX_DRAWS];
     unsigned visible = 0, turn = e->run != NULL;
     for (uint32_t i = 0; i < in->layers; ++i) {
         LayerInput *p = &in->layer[i];
         Layer *slot = &s->layers[i];
         p->shown = p->order = 0;
         unsigned count = 0;
-        if (p->flags & M7_DRAW_PICTURE) {
+        if (p->flags & STREAMING_DRAW_PICTURE) {
             if (!current) current = capture(s, saved.draw, id);
-            if (current) images[count++] = picture(current, frame.picture.destination, M7_IMAGE_PICTURE);
+            if (current) images[count++] = picture(current, frame.picture.destination, STREAMING_IMAGE_PICTURE);
         }
         memcpy(images + count, extra, n * sizeof(*extra));
         frame.image_count = count + n;
@@ -583,7 +583,7 @@ int m7_gl_draw(void *stage, DrawInputs *in, const M7FrameMeta *meta,
         }
         order[pos] = slot;
     }
-    for (uint32_t i = in->layers; i < M7_MAX_DRAWS; ++i)
+    for (uint32_t i = in->layers; i < STREAMING_MAX_DRAWS; ++i)
         if (s->layers[i].surface.texture) release(&s->layers[i].surface);
     bind_target(s, saved.draw);
     glEnable(GL_BLEND);

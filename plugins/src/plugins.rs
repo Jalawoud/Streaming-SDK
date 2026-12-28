@@ -69,7 +69,7 @@ pub enum PostProcess {
 
 /// A controller map and its independent publisher key.
 pub struct SignedFaceMap {
-    /// Directory containing module.m7 and module.sig.
+    /// Directory containing module.stream and module.sig.
     pub directory: PathBuf,
     /// Independently trusted Ed25519 publisher public key in PEM format.
     pub publisher_key: PathBuf,
@@ -82,7 +82,7 @@ pub fn core(manager: &Manager) -> impl Iterator<Item = Descriptor<String>> {
 }
 
 pub const GRAYSCALE_ID: &str = "core.grayscale";
-const MAGIC: &str = "tsuki-module/1";
+const MAGIC: &str = "streaming-module/1";
 const LUT_CONTRACT: &str = "post-process/luma-lut/1";
 const PAD_CONTRACT: &str = "controller/face-map/1";
 const TABLE_BYTES: usize = 256 + 1024 * 2;
@@ -197,7 +197,13 @@ fn require_ed25519(key: &PKey<Public>) -> Result<()> {
     Ok(())
 }
 fn verify_with(dir: &Path, key: &PKey<Public>) -> Result<Verified> {
-    let bytes = bounded_file(&dir.join("module.m7"), TABLE_BYTES + 256)?;
+    let path = dir.join("module.stream");
+    // Only consult the previous filename when the canonical file is absent.
+    let path = match std::fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => dir.join("module.m7"),
+        _ => path,
+    };
+    let bytes = bounded_file(&path, TABLE_BYTES + 256)?;
     let signature = bounded_file(&dir.join("module.sig"), 64)?;
     verify_bytes(&bytes, &signature, key)
 }
@@ -215,7 +221,9 @@ pub fn verify_bytes(bytes: &[u8], signature: &[u8], key: &PKey<Public>) -> Resul
         return Err(protocol::Problem::BadSignature.into());
     }
     let mut parts = bytes.splitn(4, |&b| b == b'\n');
-    if parts.next() != Some(MAGIC.as_bytes()) {
+    // Signed v1 data tables predate the neutral spelling. Never rewrite signed bytes.
+    let header = parts.next();
+    if header != Some(MAGIC.as_bytes()) && header != Some(b"tsuki-module/1") {
         return Err("unsupported plugin format or operation contract".into());
     }
     let contract = parts.next().ok_or("missing plugin contract")?;
@@ -519,7 +527,7 @@ mod tests {
             .sign_oneshot_to_vec(bytes)
             .unwrap();
         fs::write(dir.join("module.sig"), sig).unwrap();
-        fs::write(dir.join("module.m7"), bytes).unwrap();
+        fs::write(dir.join("module.stream"), bytes).unwrap();
     }
 
     #[test]
@@ -535,7 +543,7 @@ mod tests {
         let module = verify(&dir, &trusted).unwrap();
         assert_eq!(module.id, "example.invert");
         *bytes.last_mut().unwrap() ^= 1;
-        fs::write(dir.join("module.m7"), &bytes).unwrap();
+        fs::write(dir.join("module.stream"), &bytes).unwrap();
         assert!(verify(&dir, &trusted).is_err());
         sign(&dir, &PKey::generate_ed25519().unwrap(), &bytes);
         assert!(verify(&dir, &trusted).is_err());
@@ -620,7 +628,7 @@ mod tests {
         let mut bad_range = good.clone();
         *bad_range.last_mut().unwrap() = 4;
         for bytes in [
-            payload("tsuki-module/2", LUT_CONTRACT, "x"),
+            payload("streaming-module/2", LUT_CONTRACT, "x"),
             payload(MAGIC, "video-decode/1", "x"),
             payload(MAGIC, LUT_CONTRACT, "core.grayscale"),
             payload(MAGIC, LUT_CONTRACT, "x\tbroken"),

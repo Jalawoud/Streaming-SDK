@@ -31,7 +31,7 @@ def isolate():
         "--ro-bind", here, "/test.py", "--ro-bind", here.parent / "pack.py", "/pack.py",
         "--ro-bind", here.parents[1] / "publish.py", "/publish.py", "--chdir", "/",
         *build, "--clearenv", "--setenv", "PATH", "/usr/bin", "--setenv", "HOME", "/tmp",
-        "--setenv", "VIBESHINE_WEB_DIR", "/web", "--setenv", "STREAMING_MODULES", "/pins.json",
+        "--setenv", "STREAMING_WEB_DIR", "/web", "--setenv", "STREAMING_MODULES", "/pins.json",
         "/usr/bin/python3", "-B", "/test.py",
     ])
 
@@ -104,7 +104,7 @@ class Console:
                 assert not result["error"], result
                 report = result["report"]
                 assert "/tmp" not in json.dumps(report) and "/pins.json" not in json.dumps(report)
-                entry, = (m for m in report["modules"] if m["id"] == "host.ui")
+                entry, = (m for m in report["modules"] if m["id"] == "host.management.console")
                 assert entry["configured"]
                 return report, entry
             time.sleep(.05)
@@ -145,7 +145,7 @@ def exercise():
     key = Path("/tmp/publisher.pem")
     subprocess.run(["openssl", "genpkey", "-algorithm", "Ed25519", "-out", key], check=True)
     der = subprocess.check_output(["openssl", "pkey", "-in", key, "-pubout", "-outform", "der"])
-    name = "host.ui"
+    name = "host.management.console"
     feed = Path("/tmp/repository")
     Path("/pins.json").write_text(json.dumps({name: {"key": der[-32:].hex(), "repository": str(feed)}}))
     Path("/web/index.html").write_bytes(b"bundled")
@@ -169,7 +169,7 @@ def exercise():
         publish(feed, key, archive, name, contract, "any", version)
         return hashlib.sha256(blob).hexdigest()
 
-    assert b"host.ui\tweb-console/1\tany\t0.1.0" in subprocess.check_output(["/core", "modules", "list"])
+    assert b"host.management.console\tweb-console/1\tany\t0.1.0" in subprocess.check_output(["/core", "modules", "list"])
     offer("0.1.1")
     assert b"available" in command("check")
     with serve() as console:
@@ -215,7 +215,7 @@ def exercise():
         assert report["next_check"] is None
     with serve() as console:
         assert console.request("/assets/ui.js") == b"0.1.2"
-        path, = Path("/pins.installed/host.ui/any").glob(digest + ".*")
+        path, = Path("/pins.installed/host.management.console/any").glob(digest + ".*")
         path.write_bytes(b"corrupt")
         assert console.request("/assets/ui.js") == b"0.1.2"
     with serve() as console:
@@ -245,8 +245,8 @@ def exercise():
                     path = "/" + file.relative_to(build).as_posix()
                     assert console.request(path) == file.read_bytes(), path
                     total += 1
-        print(f"PASS host.ui served {total} production assets byte-for-byte")
-    print("PASS host.ui signed HTTPS selection, compatibility, isolation, tamper fallback and rollback")
+        print(f"PASS host.management.console served {total} production assets byte-for-byte")
+    print("PASS host.management.console signed HTTPS selection, compatibility, isolation, tamper fallback and rollback")
 
 
 if __name__ == "__main__":

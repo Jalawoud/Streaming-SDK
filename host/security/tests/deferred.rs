@@ -6,8 +6,8 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use vibeshine_sdk::interfaces::DeferredId;
-use vibeshine_sdk_security::*;
+use streaming_host_sdk::interfaces::DeferredId;
+use streaming_security::*;
 
 fn op(name: &str) -> Operation {
     Operation {
@@ -225,7 +225,7 @@ fn require_a_direct_approved_entry_and_reject_worker_channels_and_peer_edits() {
         interface: WORKER_INTERFACE.into(),
         ..op("encoder")
     };
-    let edit = op("vibeshine.settings.set.enabled");
+    let edit = op("streaming.settings.set.enabled");
     let privileged = approve("admin", Level::Admin, vec![worker.clone(), edit.clone()]);
     let call = origin
         .enter(&op("open"), Principal::reviewed(&privileged), None)

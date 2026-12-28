@@ -1,4 +1,4 @@
-#include <vibeshine_jni.h>
+#include <streaming_portable_jni.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -69,7 +69,7 @@ int main(int argc, char **argv) {
     JavaVMOption options[] = {{argv[1], NULL}, {argv[2], NULL}, {"-Xcheck:jni", NULL}};
     JavaVMInitArgs args = {JNI_VERSION_1_8, 3, options, JNI_FALSE};
     CHECK(JNI_CreateJavaVM(&vm, (void **)&env, &args) == JNI_OK);
-    jclass type = (*env)->FindClass(env, "com/vibeshine/sdk/EmbeddedPlugin");
+    jclass type = (*env)->FindClass(env, "org/streaming/portable/sdk/EmbeddedPlugin");
     CHECK(type);
     jmethodID ctor = (*env)->GetMethodID(env, type, "<init>", "()V");
     CHECK(ctor);

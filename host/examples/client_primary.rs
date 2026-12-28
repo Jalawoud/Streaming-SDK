@@ -1,7 +1,7 @@
 //! A replacement primary using custom invitation and shortcut formats.
 //! The operator configures commands. Only public names and indices cross
 //! this interface. The host verifies the certificate and the signed proof.
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     client::*,
     logging::{FailureAction, Logger, Warning},
     outcome::Decision,
@@ -135,6 +135,6 @@ impl Protocol for Orchard {
 }
 
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
-    vibeshine_sdk::client::worker::router(Orchard)?.publish()?;
+    streaming_host_sdk::client::worker::router(Orchard)?.publish()?;
     Ok(())
 }

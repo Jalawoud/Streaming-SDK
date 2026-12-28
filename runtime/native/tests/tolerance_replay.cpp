@@ -29,11 +29,11 @@ constexpr unsigned warm = 20, measure = 50, tail = 125; // Longer than Balanced 
 
 struct Plugin {
     std::unique_ptr<void, int (*)(void*)> module;
-    const M7PacingV1* api;
+    const StreamingPacingV1* api;
     explicit Plugin(const char* path) : module(dlopen(path, RTLD_NOW | RTLD_LOCAL), dlclose) {
         if (!module) throw std::runtime_error(dlerror());
-        auto query = reinterpret_cast<M7GetPacingV1>(dlsym(module.get(), "m7_get_pacing_v1"));
-        if (!query || !m7_pacing_compatible(api = query()))
+        auto query = reinterpret_cast<StreamingGetPacingV1>(dlsym(module.get(), "streaming_get_pacing_v1"));
+        if (!query || !streaming_pacing_compatible(api = query()))
             throw std::runtime_error(std::string("Not a video-pacing/1 provider: ") + path);
     }
 };
@@ -46,7 +46,7 @@ struct Profile {
 constexpr Profile low{"low", 500, 9900, 60, 500}, balanced{"balanced", 1000, 9950, 120, 500},
     smooth{"smooth", 4000, 9995, 300, 500}, tight{"tight", 1000, 9950, 120, 200};
 struct Input {
-    M7FrameMeta meta;
+    StreamingFrameMeta meta;
     Us decode, prepare, epoch;
 };
 using Trace = std::vector<Input>;
@@ -99,7 +99,7 @@ Trace recording(const char* path) {
         if (f[7] != "1" || !f[14].empty() || number(15) != 8333 || !receive || receive > assembled ||
             assembled > start || start > decoded || decoded > prepared)
             throw std::runtime_error("Expected complete scheduled VRR 120 Hz frame timings");
-        const M7FrameMeta meta{
+        const StreamingFrameMeta meta{
             {uint32_t(number(1)), uint32_t(number(2)), 1, 0}, receive, assembled, 0, uint32_t(number(13)), 0, 0};
         rows.push_back({meta, decoded - start, prepared - decoded, number(9)});
     }
@@ -129,30 +129,30 @@ struct Score {
     double percent() const { return 100.0 * (pairs - failed) / pairs; }
 };
 
-bool replay(const M7PacingV1& api, bool candidate, const std::string& name, const Trace& rows, Load load,
+bool replay(const StreamingPacingV1& api, bool candidate, const std::string& name, const Trace& rows, Load load,
             unsigned fps, unsigned hz, Profile profile) {
     const int32_t settings[]{1, profile.allowance, profile.goal, profile.history, profile.tolerance, 1};
     const unsigned request = hz - 4;
     std::unique_ptr<Policy, void (*)(Policy*)> session(api.open(request, hz, 1, 1, 1, 0, settings), api.close);
     auto* p = session.get();
     if (!p) throw std::runtime_error("Cannot open scheduled VRR");
-    const Us refresh = second / hz, lead = m7_vrr_submission_lead_us(refresh);
+    const Us refresh = second / hz, lead = streaming_vrr_submission_lead_us(refresh);
     const size_t end = load == Load::Recorded ? rows.size() : measure * fps;
     struct Flip {
         Us id, at;
     };
     std::deque<Flip> pending;
-    M7PolicyStats stats{}, report{};
-    M7PacingScore counts{};
+    StreamingPolicyStats stats{}, report{};
+    StreamingPacingScore counts{};
     HandoffReference measured;
-    const bool hasSchedule = m7_pacing_has_intended_interval(&api);
+    const bool hasSchedule = streaming_pacing_has_intended_interval(&api);
     bool counted = false;
     auto feedback = [&](Us now) {
         while (!pending.empty() && pending.front().at <= now) {
             const auto flip = pending.front();
             api.displayed(p, flip.id, flip.at, now);
             if (flip.id == end) {
-                counted = m7_pacing_score(&api, p, now, &counts);
+                counted = streaming_pacing_score(&api, p, now, &counts);
                 // Sample severity at the same boundary as the counts, before
                 // the clean recovery tail starts changing the measured score.
                 if (counted && counts.display && hasSchedule) {
@@ -184,7 +184,7 @@ bool replay(const M7PacingV1& api, bool candidate, const std::string& name, cons
         const bool busy = pending.size() >= 5; // Composition has five buffers
         const Us now = std::min(ready, decoded + 10);
         const Us target = busy ? 0 : api.plan(p, &frame, decoded, now, &latch);
-        if (busy || target > ready + M7_VRR_QUEUE_HORIZON_US) {
+        if (busy || target > ready + STREAMING_VRR_QUEUE_HORIZON_US) {
             if (!busy) api.reset(p);
             available = ready;
             continuous = false;

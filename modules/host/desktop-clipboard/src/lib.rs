@@ -3,7 +3,7 @@
 mod desktop;
 pub use desktop::Desktop;
 
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     client::{Invocation, Service, ServiceError},
     interfaces::Descriptor,
     logging::{FailureAction, Logger, Warning},
@@ -11,7 +11,7 @@ use vibeshine_sdk::{
     stream::ProviderResult,
 };
 
-pub const ID: &str = "vibeshine.desktop-text";
+pub const ID: &str = "streaming.desktop-text";
 pub const READ: &str = "read";
 pub const WRITE: &str = "write";
 

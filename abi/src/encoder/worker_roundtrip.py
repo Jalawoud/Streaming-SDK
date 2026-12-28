@@ -52,7 +52,7 @@ def stream(sdk, channels, diagnostics):
     options = {"provider": "worker", "channels": channels, "diagnostics": diagnostics}
     with sdk.open("encoder", options, receive if diagnostics else None) as encoder:
         descriptor = json.loads(encoder.call("descriptor"))
-        assert descriptor["id"] == "vibeshine.encoder"
+        assert descriptor["id"] == "streaming.encoder"
         candidates = json.loads(encoder.call("enumerate"))["Ok"]
         assert any(c["id"] == "software" and "H264" in c["codecs"] for c in candidates)
         route = {"candidate": "software", "config": config}
@@ -92,7 +92,7 @@ def host(sdk, callback):
         process = subprocess.Popen(
             [sys.executable, __file__, sys.argv[1], "--worker", callback],
             stdin=stdio, stdout=stdio, stderr=child_grant,
-            env={**os.environ, "VIBESHINE_ENCODER_CHANNEL": "1", "VIBESHINE_SCOPED_CALLS": "0"},
+            env={**os.environ, "STREAMING_ENCODER_CHANNEL": "1", "STREAMING_SCOPED_CALLS": "0"},
         )
         try:
             stdio.close()

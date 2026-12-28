@@ -14,7 +14,7 @@ struct RepairInput {
     result: i32,
 }
 use super::timing_snapshot::NativeSnapshot;
-use tsuki_sdk::timing_feed::{GraphFrame, TimingSnapshot};
+use streaming_client_sdk::timing_feed::{GraphFrame, TimingSnapshot};
 // Synchronous, viewer-local callback. Only the nine numeric capabilities
 // cross the SDK boundary. The D3D device and the mode request stay local.
 unsafe extern "C" fn select_mode(
@@ -67,7 +67,7 @@ unsafe extern "C" {
     fn ml_dxgi_composition_active(p: *mut c_void) -> i32;
     fn ml_dxgi_vrr_active(p: *mut c_void) -> i32;
     fn ml_dxgi_ullm_rate_limit_hz(p: *mut c_void) -> i32;
-    fn ml_dxgi_bind_hud(p: *mut c_void, format: streaming_hud::Format);
+    fn ml_dxgi_bind_hud(p: *mut c_void, format: streaming_client_hud::Format);
     fn ml_dxgi_close(p: *mut c_void);
     fn ml_dxgi_shared_open(p: *mut c_void, handle: *mut c_void, gray: u8) -> i32;
     fn ml_dxgi_shared_acquire(p: *mut c_void) -> i32;
@@ -139,7 +139,7 @@ pub(super) struct Dxgi {
     render_policy: layers::RenderPolicy,
     shared: bool,
     _pacing: Option<PacingPlugin>,
-    _hud: Option<streaming_hud::Presentation>,
+    _hud: Option<streaming_client_hud::Presentation>,
     repair: Option<Instance<VideoRepair>>,
     drawing: Option<Drawing>,
     overlay: bool,
@@ -161,7 +161,7 @@ impl Dxgi {
         settings: Option<VrrSettings>,
         mode: Mode,
         presentation: Presentation,
-        layout: tsuki_sdk::timing_feed::StatsLayout,
+        layout: streaming_client_sdk::timing_feed::StatsLayout,
         ultra_low_latency: Ullm,
         repair: Option<Factory<VideoRepair>>,
         draws: Factories<VideoDraw>,
@@ -172,7 +172,7 @@ impl Dxgi {
         let hud = if crate::plugins::authority::isolated() {
             None
         } else {
-            streaming_hud::Presentation::for_layout(layout)
+            streaming_client_hud::Presentation::for_layout(layout)
         };
         let layout = hud.as_ref().map_or(layout, |p| p.layout);
         let p = NonNull::new(unsafe {

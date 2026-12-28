@@ -1,7 +1,7 @@
-//! tsuki-sdk presentation hooks, read-only timing, linked actions and dependency metadata.
+//! streaming-client-sdk presentation hooks, read-only timing, linked actions and dependency metadata.
 use crate::common::*;
 use serde::Deserialize;
-use tsuki_sdk::{
+use streaming_client_sdk::{
     PresentHook, Submission,
     timing_feed::{CONTRACT, StatsLayout, TimingSnapshot},
     with_present_hook,
@@ -27,7 +27,7 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
         || config
             .hooks
             .iter()
-            .any(|id| !tsuki_sdk::launch::identifier(id))
+            .any(|id| !streaming_client_sdk::launch::identifier(id))
     {
         return Err(Error::invalid("expected up to 32 local hook identifiers"));
     }
@@ -96,7 +96,7 @@ impl Endpoint for Viewer {
                 Ok(vec![u8::from(outcome == Submission::Accepted)])
             }
             #[cfg(feature = "client")]
-            "runtime.version" => json(streaming_client::RUNTIME_VERSION),
+            "runtime.version" => json(streaming_client_runtime::RUNTIME_VERSION),
             "timing.contract" => json(CONTRACT),
             "timing.snapshot" => {
                 let snapshot: TimingSnapshot = parse(input)?;

@@ -29,8 +29,8 @@ struct RepairTransition {
   uint32_t sequence = 0, hdr = 0, rtp = 0, phase = 0;
   unsigned remaining = 0;
 
-  uint64_t plan(const VrrTimingDecision& d, const M7FrameMeta& frame, uint64_t now,
-                uint64_t refresh, uint64_t tolerance, const M7TimingProposalV1 *slot) {
+  uint64_t plan(const VrrTimingDecision& d, const StreamingFrameMeta& frame, uint64_t now,
+                uint64_t refresh, uint64_t tolerance, const StreamingTimingProposalV1 *slot) {
     const uint64_t current = d.sourceTimeUs + d.cadenceSmoothingUs;
     const uint64_t cadence = current - source;
     // The original following a correction must advance from the motion
@@ -38,7 +38,7 @@ struct RepairTransition {
     const uint32_t ticks = frame.tags[1] - phase;
     const uint32_t gap = frame.tags[1] - rtp;
     const uint64_t interval = (uint64_t(ticks)*100+4)/9;
-    const uint64_t lead = m7_vrr_submission_lead_us(refresh);
+    const uint64_t lead = streaming_vrr_submission_lead_us(refresh);
     const bool adjacent = remaining && handoff && refresh && tolerance && frame.tags[2] &&
         sequence+1 == frame.tags[0] && hdr == frame.tags[3] && gap && gap <= 9000 &&
         frame.reassembled_us && frame.reassembled_us <= frame.decode_submit_us &&
@@ -71,12 +71,12 @@ struct RepairTransition {
       const uint64_t queued = frame.decode_submit_us-frame.reassembled_us;
       const uint64_t received = frame.receive_us && frame.receive_us <= frame.reassembled_us ?
                                 frame.receive_us : frame.reassembled_us;
-      const uint64_t budget = std::min<uint64_t>(interval, M7_REPAIR_AGE_US);
-      const uint64_t charge = m7_repair_queue_charge_us(queued, budget);
+      const uint64_t budget = std::min<uint64_t>(interval, STREAMING_REPAIR_AGE_US);
+      const uint64_t charge = streaming_repair_queue_charge_us(queued, budget);
       // A stall may already have consumed a refresh with a prediction.
       // Never spend another full source gap holding the returning original.
-      const uint64_t latest = std::min({received+M7_REPAIR_AGE_US, now-charge+budget+lead,
-                                        handoff+refresh+M7_REPAIR_AGE_US});
+      const uint64_t latest = std::min({received+STREAMING_REPAIR_AGE_US, now-charge+budget+lead,
+                                        handoff+refresh+STREAMING_REPAIR_AGE_US});
       // Never extend an exhausted queue or insist on a fresh submission
       // lead when ordinary VRR is ready to release a late original.
       if (target > desired) target = std::min(target, std::max(earliest, desired));
@@ -93,11 +93,11 @@ struct RepairTransition {
     sequence = frame.tags[0];
     hdr = frame.tags[3];
     rtp = frame.tags[1];
-    phase = slot && (slot->flags & M7_TIMING_RECONSTRUCTED) ? slot->intended_rtp : frame.tags[1];
+    phase = slot && (slot->flags & STREAMING_TIMING_RECONSTRUCTED) ? slot->intended_rtp : frame.tags[1];
     return target;
   }
 };
-// M7 submits through DXGI directly. The Qt worker keeps its recorded
+// the client submits through DXGI directly. The Qt worker keeps its recorded
 // release behavior, including its distinct readiness and queue ownership.
 static VrrTimingParameters presentationParameters(const VrrSessionConfig& config, bool vrr,
                                                   bool vsync, bool scheduled, uint64_t budgetUs) {
@@ -147,7 +147,7 @@ struct RepairComparison {
     const bool warm = last && lastActual && ordinary>last && assisted>lastActual;
     last = ordinary;
     lastActual = assisted;
-    if (!warm || gap >= M7_VRR_FEEDBACK_STALE_US || actualGap >= M7_VRR_FEEDBACK_STALE_US) {
+    if (!warm || gap >= STREAMING_VRR_FEEDBACK_STALE_US || actualGap >= STREAMING_VRR_FEEDBACK_STALE_US) {
       duration = 0;
       pairs = loss = assistedLoss = 0;
       needed = false;
@@ -158,8 +158,8 @@ struct RepairComparison {
     if (proposed) interventionTail = 2;
     Pair pair;
     if (baselineStep && assistedStep)
-      pair = {gap, m7_interval_error(gap,baselineStep),
-              m7_interval_error(actualGap,assistedStep), interventionTail != 0};
+      pair = {gap, streaming_interval_error(gap,baselineStep),
+              streaming_interval_error(actualGap,assistedStep), interventionTail != 0};
     if (interventionTail) --interventionTail;
     return pair;
   }
@@ -216,7 +216,7 @@ struct PacingObserver {
     uint64_t id, serial, submitted, intended;
     RepairComparison::Pair comparison;
   };
-  M7Vrr::ScoreWindow handoffs, displays;
+  StreamingVrr::ScoreWindow handoffs, displays;
   std::deque<Pending> pending;
   uint64_t serial = 0, matchedSerial = 0, missingAt = 0;
 
@@ -243,7 +243,7 @@ struct PacingObserver {
       // Once confirmation is available, judge the displayed result exactly
       // once. During ordinary playback both arms share the same flip.
       auto pair = it->comparison;
-      pair.assistedError = m7_interval_error(time-displays.last,it->intended);
+      pair.assistedError = streaming_interval_error(time-displays.last,it->intended);
       if (!pair.intervention) pair.ordinaryError = pair.assistedError;
       repair.observe(pair,tolerance,goal);
     }
@@ -256,14 +256,14 @@ struct PacingObserver {
     missingAt = handoffs.last;
     handoffs.breakSequence();
   }
-  M7Vrr::Score snapshot(uint64_t now, uint64_t window) {
+  StreamingVrr::Score snapshot(uint64_t now, uint64_t window) {
     auto cpu = handoffs.snapshot(now, window);
     auto shown = displays.snapshot(now, window);
     // Use one whole series. Holes in the observed sequence invalidate
     // the display estimate for that window, but not our handoff history.
     const bool useDisplay = shown.eligible + shown.unavoidable &&
-        (!missingAt || M7Vrr::excess(now, missingAt) >= window) &&
-        M7Vrr::excess(now, displays.last) < M7_VRR_FEEDBACK_STALE_US;
+        (!missingAt || StreamingVrr::excess(now, missingAt) >= window) &&
+        StreamingVrr::excess(now, displays.last) < STREAMING_VRR_FEEDBACK_STALE_US;
     auto s = useDisplay ? shown : cpu;
     s.display = useDisplay;
     s.accepted = cpu.accepted;
@@ -279,13 +279,13 @@ struct Policy {
   CaptureLatency latency, modeled;
   uint64_t modeledStart = 0;
   DxgiRefreshEstimate dxgiRefresh;
-  M7CaptureClockReader readClock = nullptr;
-  M7CaptureClock previous{};
+  StreamingCaptureClockReader readClock = nullptr;
+  StreamingCaptureClock previous{};
   uint64_t captureHost = 0, previousHost = 0, lastSubmit = 0;
   void clearCapture() { latency.clear(); previousHost = lastSubmit = 0; }
   void captureSubmission(const Overlay::TimingGraphInput& g) {
     if (!g.submitted || !captureHost || !readClock) return;
-    M7CaptureClock clock{};
+    StreamingCaptureClock clock{};
     if (!readClock(captureHost, &clock)) { clearCapture(); return; }
     const auto distance = captureHost < previousHost ? previousHost-captureHost : captureHost-previousHost;
     if (previousHost && (clock.generation != previous.generation || g.submissionUs < lastSubmit ||
@@ -320,8 +320,8 @@ struct Policy {
         fixedDxgiHz(c.fixedRefresh && !scheduled && c.displayRefreshHz > 1 ? c.displayRefreshHz : 0),
         adaptive(vrr),
         scheduledVrr(vrr && scheduled),
-        captureBounds((capabilities & M7_ACCEPTS_CAPTURE_BOUNDS) != 0),
-        dxgiWindow(!scheduled && ((!vsync && (capabilities & M7_ACCEPTS_DXGI_PRESENT_WINDOW)) ||
+        captureBounds((capabilities & STREAMING_ACCEPTS_CAPTURE_BOUNDS) != 0),
+        dxgiWindow(!scheduled && ((!vsync && (capabilities & STREAMING_ACCEPTS_DXGI_PRESENT_WINDOW)) ||
                                  (vrr && captureBounds))),
         config(c), controller(c, vsync, presentationParameters(c, vrr, vsync, scheduled, budgetUs)) {
     graph.points.reserve(Overlay::TimingGraphHistory::SnapshotPoints);
@@ -338,7 +338,7 @@ Policy *ml_pace_open(int fps,int refresh, int adaptive, int scheduled, int vsync
     c.fixedRefresh = !adaptive && vsync;
     c.allowTearing = adaptive && !scheduled;
     c.presentAtSourceDeadline = adaptive && !vsync;
-    if (!adaptive) c.smoothFrameTiming = (fixedOptions & M7_FIXED_PACING) != 0;
+    if (!adaptive) c.smoothFrameTiming = (fixedOptions & STREAMING_FIXED_PACING) != 0;
     if (adaptive && settings) {
       c.timingOptions = {settings[1], settings[2], settings[3], settings[4]};
       c.smoothFrameTiming = settings[5] != 0;
@@ -346,9 +346,9 @@ Policy *ml_pace_open(int fps,int refresh, int adaptive, int scheduled, int vsync
     c = vrrProductionSessionConfig(c);
     // Use the vendored Qt production controller's interval-feedback policy.
     const uint64_t budgetUs = adaptive && settings && settings[1] > 0 && fps > 0 &&
-        (fixedOptions & M7_FIXED_BUFFER_TIME) ? 1000ULL * settings[1] / fps : 0;
+        (fixedOptions & STREAMING_FIXED_BUFFER_TIME) ? 1000ULL * settings[1] / fps : 0;
     auto *p = new Policy(c, adaptive, vsync, scheduled, fixedOptions, budgetUs);
-    p->onePending = c.fixedRefresh && scheduled && vsync && (fixedOptions & M7_FIXED_ONE_PENDING);
+    p->onePending = c.fixedRefresh && scheduled && vsync && (fixedOptions & STREAMING_FIXED_ONE_PENDING);
     return p;
   } catch (...) {
     return nullptr;
@@ -374,25 +374,25 @@ int ml_pace_repair_needed(Policy *p) {
   }
   return p->comparison.needed;
 }
-uint64_t ml_pace_plan(Policy *p, const M7FrameMeta *meta,
+uint64_t ml_pace_plan(Policy *p, const StreamingFrameMeta *meta,
                       uint64_t decoded, uint64_t now, int *latched) {
   return ml_pace_plan_with_proposal(p, meta, decoded, now, latched, nullptr);
 }
-uint64_t ml_pace_plan_with_proposal(Policy *p, const M7FrameMeta *meta, uint64_t decoded,
-                                   uint64_t now, int *latched, const M7TimingProposalV1 *proposal) {
+uint64_t ml_pace_plan_with_proposal(Policy *p, const StreamingFrameMeta *meta, uint64_t decoded,
+                                   uint64_t now, int *latched, const StreamingTimingProposalV1 *proposal) {
   const auto flags = proposal && proposal->size >= sizeof(*proposal) ? proposal->flags : 0u;
-  const bool reconstructed = flags & M7_TIMING_RECONSTRUCTED;
+  const bool reconstructed = flags & STREAMING_TIMING_RECONSTRUCTED;
   p->picture = {meta->tags[1], false, reconstructed};
-  const bool cadence = p->scheduledVrr && (flags & M7_TIMING_CADENCE) &&
-      proposal->target_us > now && proposal->target_us - now <= M7_VRR_QUEUE_HORIZON_US &&
+  const bool cadence = p->scheduledVrr && (flags & STREAMING_TIMING_CADENCE) &&
+      proposal->target_us > now && proposal->target_us - now <= STREAMING_VRR_QUEUE_HORIZON_US &&
       proposal->source_period_us && proposal->source_period_us <= 25000;
   if (p->ordinary) {
     auto& c = p->comparison;
     c.proposed = cadence || reconstructed || p->transition.remaining;
     c.target = ml_pace_plan(p->ordinary.get(),meta,decoded,now,&c.latch);
-    if (c.target > now + M7_VRR_QUEUE_HORIZON_US) c.target = 0;
+    if (c.target > now + STREAMING_VRR_QUEUE_HORIZON_US) c.target = 0;
     if (meta->receive_us && meta->receive_us <= now)
-      c.target = std::min(c.target,meta->receive_us+M7_REPAIR_AGE_US);
+      c.target = std::min(c.target,meta->receive_us+STREAMING_REPAIR_AGE_US);
   }
   // A scheduled cadence has its own interval reference. Keep source learning
   // on original RTP. Phase-only reconstruction retains the v1 timing behavior.
@@ -402,7 +402,7 @@ uint64_t ml_pace_plan_with_proposal(Policy *p, const M7FrameMeta *meta, uint64_t
     f.setDeliveryTimeline(meta->receive_us, meta->reassembled_us, meta->decode_submit_us);
     f.setLostPackets(meta->lost_packets);
   }
-  f.setDecoderOutputComplete(true); // CPU-accessible planar output on all M7 decoders
+  f.setDecoderOutputComplete(true); // CPU-accessible planar output on all the client decoders
   p->captureHost = reconstructed ? 0 : meta->capture_host_us;
   p->modeledStart = !reconstructed && meta->modeled_lead_us && meta->receive_us > meta->modeled_lead_us ?
       meta->receive_us - meta->modeled_lead_us : 0;
@@ -459,9 +459,9 @@ int ml_pace_can_recover(const Policy *p) {
 }
 uint64_t ml_pace_queue_horizon(Policy *p, uint64_t now) {
   if (!p->recoverableAt || now < p->recoverableAt ||
-      now - p->recoverableAt >= M7_VRR_FEEDBACK_STALE_US) return 0;
-  // Tsuki decodes only after admission. Leave its hard age cap intact.
-  return std::min<uint64_t>(M7_REPAIR_AGE_US, VrrFrameDropPolicy::staleHorizonUs(
+      now - p->recoverableAt >= STREAMING_VRR_FEEDBACK_STALE_US) return 0;
+  // The client decodes only after admission. Leave its hard age cap intact.
+  return std::min<uint64_t>(STREAMING_REPAIR_AGE_US, VrrFrameDropPolicy::staleHorizonUs(
       p->controller.sourcePeriodUs(), 2, p->controller.protectedQueueDelayUs(now)));
 }
 void ml_pace_prepared(Policy *p, uint64_t start, uint64_t finish) {
@@ -521,7 +521,7 @@ void ml_pace_commit(Policy *p, uint64_t id, uint64_t submitted, int ok,
     if (c.proposed) {
       target = c.target;
       enqueue = c.ordinarySubmit(p->ready,submitted,scheduled,
-                                m7_vrr_submission_lead_us(p->controller.displayPeriodUs()));
+                                streaming_vrr_submission_lead_us(p->controller.displayPeriodUs()));
     }
     auto *base = p->ordinary.get();
     ml_pace_commit(base,id,enqueue,ok,c.latch,target);
@@ -592,15 +592,15 @@ void ml_pace_displayed(Policy *p, uint64_t id, uint64_t display_us, uint64_t now
     if (p->captureBounds) p->modeled.record(g,0,0,0,1);
   }
 }
-void ml_pace_capture_reader(Policy *p, M7CaptureClockReader read) {
+void ml_pace_capture_reader(Policy *p, StreamingCaptureClockReader read) {
   p->clearCapture(); p->readClock = read;
 }
-int ml_pace_capture_stats_with_window(Policy *p, uint64_t now, M7CaptureStats *out, M7CaptureWindow *window) {
+int ml_pace_capture_stats_with_window(Policy *p, uint64_t now, StreamingCaptureStats *out, StreamingCaptureWindow *window) {
   *out = {};
   if (window) *window = {};
   if (!p->captureBounds && (p->fixedDxgiHz || p->dxgiWindow))
     out->dxgi_queue_us_plus_one = p->dxgiRefresh.medianDelayPlusOne(now); // v1 aggregate fallback
-  M7CaptureClock clock{};
+  StreamingCaptureClock clock{};
   if (p->previousHost && (!p->readClock(0,&clock) || clock.generation != p->previous.generation)) p->clearCapture();
   CaptureLatencyWindow interval;
   auto s = p->previousHost ? p->latency.stats(now, window ? &interval : nullptr) : CaptureLatencyStats{};
@@ -609,18 +609,18 @@ int ml_pace_capture_stats_with_window(Policy *p, uint64_t now, M7CaptureStats *o
   if (!s.valid) return 0;
   using Vrr13::PresentationTimeKind;
   const bool matched = s.displayKind != PresentationTimeKind::Unavailable;
-  uint32_t endpoint = M7_CAPTURE_SUBMIT;
+  uint32_t endpoint = STREAMING_CAPTURE_SUBMIT;
   if (s.displayKind == PresentationTimeKind::DisplayEvent)
-    endpoint = modeled ? M7_CAPTURE_MODELED_RENDER : M7_CAPTURE_DISPLAY;
-  else if (modeled) endpoint = matched ? M7_CAPTURE_MODELED_PRESENT : M7_CAPTURE_MODELED_SUBMIT;
-  else if (matched) endpoint = p->dxgiWindow ? M7_CAPTURE_PRESENT_WINDOW :
-                               p->captureBounds ? M7_CAPTURE_BOUNDED_REFRESH : M7_CAPTURE_REFRESH_ESTIMATE;
+    endpoint = modeled ? STREAMING_CAPTURE_MODELED_RENDER : STREAMING_CAPTURE_DISPLAY;
+  else if (modeled) endpoint = matched ? STREAMING_CAPTURE_MODELED_PRESENT : STREAMING_CAPTURE_MODELED_SUBMIT;
+  else if (matched) endpoint = p->dxgiWindow ? STREAMING_CAPTURE_PRESENT_WINDOW :
+                               p->captureBounds ? STREAMING_CAPTURE_BOUNDED_REFRESH : STREAMING_CAPTURE_REFRESH_ESTIMATE;
   *out = {s.medianUs,s.p95Us,s.uncertaintyUs,s.eligible,s.displayed,endpoint,out->dxgi_queue_us_plus_one};
   if (!window || !interval.valid || modeled) return 0;
   *window = {interval.medianLowUs, interval.medianHighUs, interval.p95LowUs, interval.p95HighUs};
   return 1;
 }
-void ml_pace_capture_stats(Policy *p, uint64_t now, M7CaptureStats *out) {
+void ml_pace_capture_stats(Policy *p, uint64_t now, StreamingCaptureStats *out) {
   ml_pace_capture_stats_with_window(p, now, out, nullptr);
 }
 void ml_pace_feedback(Policy *p, uint64_t id, uint64_t qpc,
@@ -652,7 +652,7 @@ void ml_pace_feedback(Policy *p, uint64_t id, uint64_t qpc,
     if (p->captureBounds) p->modeled.record(g,0,0,0,radius+1,Vrr13::PresentationTimeKind::DisplayEstimate);
   }
 }
-void ml_pace_repaint_stats(Policy *p, M7RepaintStats *out) {
+void ml_pace_repaint_stats(Policy *p, StreamingRepaintStats *out) {
   if (!p->scheduledVrr) return;
   const auto i = p->controller.intervalStats();
   *out = {i.repaint.submitted, i.repaint.reconstructed, 0, 0};
@@ -665,7 +665,7 @@ void ml_pace_repaint_stats(Policy *p, M7RepaintStats *out) {
     const auto a = assisted.votesAt(now,p->scoreWindow());
     const auto b = ordinary.votesAt(now,p->scoreWindow());
     if (a.eligible && b.eligible) {
-      out->gain_ppm = int32_t(std::llround(1e6*(m7_loss_fraction(b.severity)-m7_loss_fraction(a.severity))));
+      out->gain_ppm = int32_t(std::llround(1e6*(streaming_loss_fraction(b.severity)-streaming_loss_fraction(a.severity))));
       out->score_valid = 2;
     }
   } else if (i.pairs) {
@@ -683,13 +683,13 @@ uint64_t ml_pace_timed_slot(Policy *p) {
 uint64_t ml_pace_intended_interval(Policy *p) {
   return p->intendedInterval;
 }
-int ml_pace_score(Policy *p, uint64_t now, M7PacingScore *out) {
+int ml_pace_score(Policy *p, uint64_t now, StreamingPacingScore *out) {
   *out = {};
   if (!p->adaptive || !p->havePlan) return 0;
   *out = p->observer.snapshot(now, p->scoreWindow());
   return 1;
 }
-void ml_pace_snapshot(Policy *p, uint64_t now, M7PolicyStats *out, char *text, size_t size) {
+void ml_pace_snapshot(Policy *p, uint64_t now, StreamingPolicyStats *out, char *text, size_t size) {
   *out = {};
   const auto i = p->controller.intervalStats();
   const auto& input = i.inputPercentile;
@@ -730,7 +730,7 @@ void ml_pace_snapshot(Policy *p, uint64_t now, M7PolicyStats *out, char *text, s
     out->coverage_frames = input.recentEligible; out->coverage_misses = input.recentMissed;
     out->coverage_window_us = input.windowUs;
     out->goal_ppm = p->controller.parameters().playoutOnTimeTargetPerMillion;
-    m7_publish_score(out,&snap.score,scored.severity);
+    streaming_publish_score(out,&snap.score,scored.severity);
     out->tolerance_us = p->scoreTolerance();
     snap.pacing = *out;
     if (DetailedPolicyStats::fresh(i.present.lastObservedUs,now)) {
@@ -740,7 +740,7 @@ void ml_pace_snapshot(Policy *p, uint64_t now, M7PolicyStats *out, char *text, s
   }
   if (text && size) std::snprintf(text,size,"%s",DetailedPolicyStats::formatVrr(snap).c_str());
 }
-void ml_pace_effective_plan(Policy *p, M7PolicyStats *out) {
+void ml_pace_effective_plan(Policy *p, StreamingPolicyStats *out) {
   if (!p->effective.valid) return;
   out->applied_us = p->effective.adaptive;
   out->extra_us = p->effective.extra;
@@ -759,7 +759,7 @@ void ml_pace_disjoint(Policy *p) {
     p->modeled.clearDisplayEstimates();
   }
 }
-unsigned ml_pace_points(Policy *p,uint64_t now,M7GraphFrame *out,unsigned capacity) {
+unsigned ml_pace_points(Policy *p,uint64_t now,StreamingGraphFrame *out,unsigned capacity) {
   p->history.copyTo(p->graph,now);
   const auto& pts=p->graph.points;
   size_t n=std::min<size_t>(capacity,pts.size());
@@ -791,13 +791,13 @@ const void *ml_pace_capture_graph(Policy *p,uint64_t now) {
     view.score = scored;
     view.pacing = {};
     view.pacing.goal_ppm = p->controller.parameters().playoutOnTimeTargetPerMillion;
-    m7_publish_score(&view.pacing,&view.score,scored.severity);
+    streaming_publish_score(&view.pacing,&view.score,scored.severity);
     view.pacing.tolerance_us = p->scoreTolerance();
     view.present = interval.present;
   }
   return &p->hudGraph;
 }
-int ml_pace_draw_graph(const void *snapshot,const M7GraphCanvas *canvas) {
+int ml_pace_draw_graph(const void *snapshot,const StreamingGraphCanvas *canvas) {
   const auto& picture = *static_cast<const HudPicture *>(snapshot);
   return drawTimingGraph(picture.snapshot, *canvas, picture.stroke);
 }

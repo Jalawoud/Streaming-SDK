@@ -12,7 +12,7 @@ use std::{
     ptr::NonNull,
     time::{Duration, Instant},
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     encoder::{
         ColorInfo, ColorRange, ColorSpace, EncoderFrame, FrameKind, NativeFormat, NativeFrame,
         NativeResource, PixelFormat,

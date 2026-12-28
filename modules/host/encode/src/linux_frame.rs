@@ -13,15 +13,15 @@ use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     BitDepth, Chroma, ColorRange, ColorSpace, CpuFrame, EncoderConfig, EncoderError,
     EncoderErrorKind, EncoderResult, RtxHdrSettings,
 };
-use vibeshine_sdk::lifecycle::CleanupFailure;
-use vibeshine_sdk::logging::{FailureAction, Logger};
-use vibeshine_sdk::outcome::Decision;
-use vibeshine_sdk::session::ColorMatrix;
-use vibeshine_sdk::stream::dmabuf::{DmaBufFrame, FrameColor, GammaLut};
+use streaming_host_sdk::lifecycle::CleanupFailure;
+use streaming_host_sdk::logging::{FailureAction, Logger};
+use streaming_host_sdk::outcome::Decision;
+use streaming_host_sdk::session::ColorMatrix;
+use streaming_host_sdk::stream::dmabuf::{DmaBufFrame, FrameColor, GammaLut};
 
 #[path = "linux_frame/gamma_shader.rs"]
 mod gamma_shader;
@@ -38,16 +38,16 @@ const EGL_CONTEXT_PRIORITY_LEVEL_IMG: i32 = 0x3100;
 const EGL_CONTEXT_PRIORITY_HIGH_IMG: i32 = 0x3101;
 const EGL_LINUX_DMA_BUF_EXT: u32 = 0x3270;
 #[cfg(any(
-    vibeshine_ffmpeg,
-    vibeshine_ffmpeg_cuda,
-    vibeshine_ffmpeg_dma,
+    streaming_ffmpeg,
+    streaming_ffmpeg_cuda,
+    streaming_ffmpeg_dma,
     all(feature = "native-nvenc", target_pointer_width = "64")
 ))]
 const EGL_GL_TEXTURE_2D_KHR: u32 = 0x30b1;
 #[cfg(any(
-    vibeshine_ffmpeg,
-    vibeshine_ffmpeg_cuda,
-    vibeshine_ffmpeg_dma,
+    streaming_ffmpeg,
+    streaming_ffmpeg_cuda,
+    streaming_ffmpeg_dma,
     all(feature = "native-nvenc", target_pointer_width = "64")
 ))]
 const EGL_IMAGE_PRESERVED_KHR: i32 = 0x30d2;
@@ -73,7 +73,7 @@ const GL_RGBA16UI: i32 = 0x8d76;
 const GL_RGBA8: i32 = 0x8058;
 const GL_RGB10_A2: i32 = 0x8059;
 #[cfg(any(
-    vibeshine_ffmpeg_cuda,
+    streaming_ffmpeg_cuda,
     all(feature = "native-nvenc", target_pointer_width = "64")
 ))]
 const GL_RGBA16: i32 = 0x805b;
@@ -156,7 +156,7 @@ impl Egl {
                 EGL_NONE,
             ];
             let attributes = [attributes, &priority].concat();
-            let context = vibeshine_priority::run(move || {
+            let context = streaming_host_priority::run(move || {
                 let IdleHandle(display) = { display };
                 // SAFETY: The caller supplies the display. The bound API belongs
                 // to each thread, so select it before creating the context.
@@ -249,22 +249,22 @@ functions!(ExternalGl {
 });
 
 #[cfg(any(
-    vibeshine_ffmpeg,
-    vibeshine_ffmpeg_cuda,
-    vibeshine_ffmpeg_dma,
+    streaming_ffmpeg,
+    streaming_ffmpeg_cuda,
+    streaming_ffmpeg_dma,
     all(feature = "native-nvenc", target_pointer_width = "64")
 ))]
 #[path = "linux_frame/probe.rs"]
 mod probe;
 
 #[cfg(any(
-    vibeshine_ffmpeg_cuda,
+    streaming_ffmpeg_cuda,
     all(feature = "native-nvenc", target_pointer_width = "64")
 ))]
 #[path = "linux_frame/nvenc.rs"]
 mod nvenc;
 
-#[cfg(vibeshine_ffmpeg_vaapi_dma)]
+#[cfg(streaming_ffmpeg_vaapi_dma)]
 #[path = "linux_frame/vaapi.rs"]
 mod vaapi;
 
@@ -360,7 +360,7 @@ pub(crate) fn render_node(adapter: Option<&str>) -> EncoderResult<PathBuf> {
                 })
     }
 
-    let worker_grant = std::env::var_os("VIBESHINE_RENDER_NODE");
+    let worker_grant = std::env::var_os("STREAMING_RENDER_NODE");
     if let Some(name) = adapter {
         let path = Path::new(name);
         if is_render_node(path) {
@@ -451,15 +451,15 @@ pub(crate) struct FrameReader {
     context: Handle,
     external_context: Handle,
     external: Option<ExternalRenderer>,
-    #[cfg(vibeshine_ffmpeg_vaapi_dma)]
+    #[cfg(streaming_ffmpeg_vaapi_dma)]
     vaapi_gamma: Option<vaapi::VaapiGammaProgram>,
     #[cfg(any(
-        vibeshine_ffmpeg_cuda,
+        streaming_ffmpeg_cuda,
         all(feature = "native-nvenc", target_pointer_width = "64")
     ))]
     gpu_texture: Option<RenderedTexture>,
     #[cfg(any(
-        vibeshine_ffmpeg_cuda,
+        streaming_ffmpeg_cuda,
         all(feature = "native-nvenc", target_pointer_width = "64")
     ))]
     nvenc_p010: Option<nvenc::Renderer>,
@@ -469,9 +469,9 @@ pub(crate) struct FrameReader {
     gl: Option<Gl>,
     logger: Logger,
     #[cfg(any(
-        vibeshine_ffmpeg,
-        vibeshine_ffmpeg_cuda,
-        vibeshine_ffmpeg_dma,
+        streaming_ffmpeg,
+        streaming_ffmpeg_cuda,
+        streaming_ffmpeg_dma,
         all(feature = "native-nvenc", target_pointer_width = "64")
     ))]
     render_node: PathBuf,
@@ -512,15 +512,15 @@ impl FrameReader {
                 context: null_mut(),
                 external_context: null_mut(),
                 external: None,
-                #[cfg(vibeshine_ffmpeg_vaapi_dma)]
+                #[cfg(streaming_ffmpeg_vaapi_dma)]
                 vaapi_gamma: None,
                 #[cfg(any(
-                    vibeshine_ffmpeg_cuda,
+                    streaming_ffmpeg_cuda,
                     all(feature = "native-nvenc", target_pointer_width = "64")
                 ))]
                 gpu_texture: None,
                 #[cfg(any(
-                    vibeshine_ffmpeg_cuda,
+                    streaming_ffmpeg_cuda,
                     all(feature = "native-nvenc", target_pointer_width = "64")
                 ))]
                 nvenc_p010: None,
@@ -530,9 +530,9 @@ impl FrameReader {
                 gl: None,
                 logger: logger.clone(),
                 #[cfg(any(
-                    vibeshine_ffmpeg,
-                    vibeshine_ffmpeg_cuda,
-                    vibeshine_ffmpeg_dma,
+                    streaming_ffmpeg,
+                    streaming_ffmpeg_cuda,
+                    streaming_ffmpeg_dma,
                     all(feature = "native-nvenc", target_pointer_width = "64")
                 ))]
                 render_node: render_node.to_owned(),
@@ -605,7 +605,7 @@ impl FrameReader {
     }
 
     #[cfg(any(
-        vibeshine_ffmpeg_cuda,
+        streaming_ffmpeg_cuda,
         all(feature = "native-nvenc", target_pointer_width = "64")
     ))]
     pub(crate) fn import_gpu_image<'reader, 'frame>(
@@ -784,7 +784,7 @@ impl FrameReader {
 /// submitted GPU work remains uncertain, the caller retires the entire device
 /// and retains this guard's resources and the producer lease.
 #[cfg(any(
-    vibeshine_ffmpeg_cuda,
+    streaming_ffmpeg_cuda,
     all(feature = "native-nvenc", target_pointer_width = "64")
 ))]
 pub(crate) struct GpuImage<'reader, 'frame> {
@@ -798,7 +798,7 @@ pub(crate) struct GpuImage<'reader, 'frame> {
 }
 
 #[cfg(any(
-    vibeshine_ffmpeg_cuda,
+    streaming_ffmpeg_cuda,
     all(feature = "native-nvenc", target_pointer_width = "64")
 ))]
 impl GpuImage<'_, '_> {
@@ -886,7 +886,7 @@ impl GpuImage<'_, '_> {
 }
 
 #[cfg(any(
-    vibeshine_ffmpeg_cuda,
+    streaming_ffmpeg_cuda,
     all(feature = "native-nvenc", target_pointer_width = "64")
 ))]
 impl Drop for GpuImage<'_, '_> {
@@ -928,7 +928,7 @@ fn ten_bit_rgb(frame: &DmaBufFrame) -> bool {
 impl Drop for FrameReader {
     fn drop(&mut self) {
         #[cfg(any(
-            vibeshine_ffmpeg_cuda,
+            streaming_ffmpeg_cuda,
             all(feature = "native-nvenc", target_pointer_width = "64")
         ))]
         if let Some(renderer) = self.nvenc_p010.take() {
@@ -945,7 +945,7 @@ impl Drop for FrameReader {
                 self.warn_cleanup("EGL could not activate the NVENC P010 rendering context");
             }
         }
-        #[cfg(vibeshine_ffmpeg_vaapi_dma)]
+        #[cfg(streaming_ffmpeg_vaapi_dma)]
         if let Some(program) = self.vaapi_gamma.take() {
             match self.external_renderer() {
                 Ok(renderer) => {
@@ -964,7 +964,7 @@ impl Drop for FrameReader {
             }
         }
         #[cfg(any(
-            vibeshine_ffmpeg_cuda,
+            streaming_ffmpeg_cuda,
             all(feature = "native-nvenc", target_pointer_width = "64")
         ))]
         if let Some(texture) = self.gpu_texture.take() {
@@ -1554,7 +1554,7 @@ impl FrameReader {
         &mut self,
         frame: &DmaBufFrame,
         config: &EncoderConfig,
-        gamma_lut: Option<&vibeshine_sdk::stream::dmabuf::GammaLut>,
+        gamma_lut: Option<&streaming_host_sdk::stream::dmabuf::GammaLut>,
     ) -> EncoderResult<CpuFrame> {
         if matches!(frame.color, FrameColor::Bt2020Pq(_))
             != (config.color.space == ColorSpace::Bt2020Pq)
@@ -1576,7 +1576,7 @@ impl FrameReader {
     }
 
     #[cfg(any(
-        vibeshine_ffmpeg_cuda,
+        streaming_ffmpeg_cuda,
         all(feature = "native-nvenc", target_pointer_width = "64")
     ))]
     pub(crate) fn read_for_nvenc(
@@ -1624,7 +1624,7 @@ fn convert(
     native_nvenc_geometry: bool,
     plan: Option<ColorMatrix>,
 ) -> EncoderResult<CpuFrame> {
-    use vibeshine_sdk::encoder::{CpuPlane, PixelFormat};
+    use streaming_host_sdk::encoder::{CpuPlane, PixelFormat};
 
     let count = checked_pixels(config.width, config.height)?;
     if checked_pixels(frame.width, frame.height)? != pixels.len() {
@@ -2001,8 +2001,8 @@ mod tests {
     use std::fs::File;
     use std::io::Write;
     use std::os::fd::AsFd;
-    use vibeshine_sdk::encoder::{Codec, FrameKind, FrameRate, PixelFormat};
-    use vibeshine_sdk::stream::dmabuf::DmaBufPlane;
+    use streaming_host_sdk::encoder::{Codec, FrameKind, FrameRate, PixelFormat};
+    use streaming_host_sdk::stream::dmabuf::DmaBufPlane;
 
     fn frame(modifier: u64) -> DmaBufFrame {
         DmaBufFrame {
@@ -2084,7 +2084,7 @@ mod tests {
 
     #[test]
     fn color_plan_skips_identity_and_hdr_routes() {
-        use vibeshine_sdk::encoder::TuningValue;
+        use streaming_host_sdk::encoder::TuningValue;
         let mut config = config();
         ColorMatrix::IDENTITY.write_tuning(&mut config.tuning);
         assert!(sdr_plan(&config).is_none());
@@ -2129,7 +2129,7 @@ mod tests {
 
     #[test]
     fn capture_gamma_applies_before_yuv_matrix_and_neutral_hdr_transfer() {
-        use vibeshine_sdk::stream::dmabuf::{GammaLut, GammaLutSource};
+        use streaming_host_sdk::stream::dmabuf::{GammaLut, GammaLutSource};
         let mut frame = frame(0);
         frame.gamma_lut = GammaLut::new(
             GammaLutSource {
@@ -2192,7 +2192,7 @@ mod tests {
 
     #[test]
     fn nvenc_staging_matches_canary_lut_order_and_chroma_viewport() {
-        use vibeshine_sdk::stream::dmabuf::GammaLutSource;
+        use streaming_host_sdk::stream::dmabuf::GammaLutSource;
         let mut frame = frame(0);
         frame.gamma_lut = GammaLut::new(
             GammaLutSource {
@@ -2285,8 +2285,8 @@ mod tests {
     #[test]
     fn unavailable_frame_fence_warns_once_without_consuming_frame() {
         use std::sync::{Arc, Mutex};
-        use vibeshine_sdk::logging::Diagnostic;
-        use vibeshine_sdk::outcome::Disposition;
+        use streaming_host_sdk::logging::Diagnostic;
+        use streaming_host_sdk::outcome::Disposition;
 
         let records = Arc::new(Mutex::new(Vec::new()));
         let logger = Logger::with_diagnostics({

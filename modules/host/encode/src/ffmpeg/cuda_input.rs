@@ -5,10 +5,10 @@ use super::{
 };
 use crate::linux_cuda::{FfmpegCuda, FfmpegCudaFailure};
 use std::time::Instant;
-use vibeshine_sdk::encoder::{ColorInfo, ColorSpace, RtxHdrSettings, TuningValue};
-use vibeshine_sdk::lifecycle::CleanupFailure;
-use vibeshine_sdk::outcome::Decision;
-use vibeshine_sdk::stream::dmabuf::DmaBufFrame;
+use streaming_host_sdk::encoder::{ColorInfo, ColorSpace, RtxHdrSettings, TuningValue};
+use streaming_host_sdk::lifecycle::CleanupFailure;
+use streaming_host_sdk::outcome::Decision;
+use streaming_host_sdk::stream::dmabuf::DmaBufFrame;
 
 pub(super) struct LegacyCuda {
     converter: Option<FfmpegCuda>,

@@ -157,7 +157,7 @@ private:
     });
     if (!serviceGrant.isEmpty() && host == serviceEndpoint) {
       auto env = QProcessEnvironment::systemEnvironment();
-      env.insert("AMATERASU_LAUNCH_V1", QString::fromLatin1(serviceGrant));
+      env.insert("STREAMING_LAUNCH_V1", QString::fromLatin1(serviceGrant));
       process->setProcessEnvironment(env);
     }
     process->start(executable, {"ui-cover-v2", host, id, identity});

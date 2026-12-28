@@ -78,11 +78,11 @@ static inline void quad_draw(const Quad *q, ID3D11DeviceContext *ctx, void *view
   ID3D11DeviceContext_Draw(ctx, 4, 0);
 }
 
-static inline ID3D11Device *lent_device(const M7OpenV1 *info) {
-  const M7DrawOpenV1 *open = (const M7DrawOpenV1 *)info;
-  return info && info->size >= sizeof(*open) && open->backend == M7_DRAW_D3D11 ? (ID3D11Device *)open->device : NULL;
+static inline ID3D11Device *lent_device(const StreamingOpenV1 *info) {
+  const StreamingDrawOpenV1 *open = (const StreamingDrawOpenV1 *)info;
+  return info && info->size >= sizeof(*open) && open->backend == STREAMING_DRAW_D3D11 ? (ID3D11Device *)open->device : NULL;
 }
-static inline int setting(const M7OpenV1 *info, const char *key, int fallback) {
-  const char *value = m7_setting(info->settings, key);
+static inline int setting(const StreamingOpenV1 *info, const char *key, int fallback) {
+  const char *value = streaming_setting(info->settings, key);
   return value ? atoi(value) : fallback;
 }

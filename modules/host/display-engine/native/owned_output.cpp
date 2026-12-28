@@ -38,7 +38,7 @@ namespace {
 
 // Rust owns the callbacks and their context until this blocking invocation
 // returns. The engine borrows them synchronously on the calling thread.
-extern "C" int vibeshine_display_engine_v2_prepare(
+extern "C" int streaming_host_display_engine_v2_prepare(
   void *context, Callback apply_mode, Callback verify_mode,
   std::uint32_t connector, std::uint32_t width, std::uint32_t height,
   std::uint32_t refresh_millihz, std::uint32_t timeout_ms) noexcept {

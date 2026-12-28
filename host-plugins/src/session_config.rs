@@ -22,8 +22,8 @@ use std::{
     path::Path,
     sync::Arc,
 };
-use vibeshine_sdk::plugins::{Lock, Pin, Plan, Plugin};
-use vibeshine_sdk::{
+use streaming_host_sdk::plugins::{Lock, Pin, Plan, Plugin};
+use streaming_host_sdk::{
     interfaces::{Requirement, Services, worker::Router},
     lifecycle::ProviderContext,
     logging::Logger,
@@ -112,8 +112,8 @@ impl Builtins {
     }
 }
 
-use vibeshine_sdk::privileges::{Level, Operation};
-use vibeshine_sdk_sandbox::files::{FileGrant, FileSet};
+use streaming_host_sdk::privileges::{Level, Operation};
+use streaming_sandbox::files::{FileGrant, FileSet};
 
 /// This selector belongs to the operator's deployment. A package declaration
 /// alone cannot switch launchers, including on update or fallback.
@@ -221,7 +221,7 @@ struct Session {
     #[serde(default)]
     lock: Option<Lock>,
     #[serde(default)]
-    permission_combinations: Vec<vibeshine_sdk_security::Combination>,
+    permission_combinations: Vec<streaming_security::Combination>,
     #[serde(default)]
     admin_operations: Vec<Operation>,
     #[serde(default)]
@@ -250,7 +250,7 @@ struct Session {
 #[derive(Clone, Default)]
 struct Binding {
     graph: graph::Graph,
-    combinations: Vec<vibeshine_sdk_security::Combination>,
+    combinations: Vec<streaming_security::Combination>,
     files: FileSet,
 }
 
@@ -399,9 +399,9 @@ fn parse(config: &Path) -> Result<Session, Error> {
         peers.bind(&consumer.media)?;
     }
     for op in &session.admin_operations {
-        vibeshine_sdk::interfaces::Requirement::new(&op.interface, op.major, 0)
+        streaming_host_sdk::interfaces::Requirement::new(&op.interface, op.major, 0)
             .validate_call(&op.operation, "")?;
-        if op.interface == vibeshine_sdk::privileges::WORKER_INTERFACE {
+        if op.interface == streaming_host_sdk::privileges::WORKER_INTERFACE {
             return Err("reserved worker capability in service policy".into());
         }
     }
@@ -559,7 +559,7 @@ pub fn packages(config: &Path) -> Result<Vec<Package>, Error> {
 pub fn load(
     config: &Path,
     settings: PluginSettings,
-    network: vibeshine::NetworkHost,
+    network: streaming_host_services::NetworkHost,
 ) -> Result<SessionInterfaces, Error> {
     load_with_builtins(config, settings, network, Builtins::new())
 }
@@ -571,7 +571,7 @@ pub fn load(
 pub fn load_with_builtins(
     config: &Path,
     settings: PluginSettings,
-    network: vibeshine::NetworkHost,
+    network: streaming_host_services::NetworkHost,
     builtins: Builtins,
 ) -> Result<SessionInterfaces, Error> {
     load_with_policy(config, settings, network, builtins, &RootTrust::default())
@@ -581,7 +581,7 @@ pub fn load_with_builtins(
 pub fn load_with_trust(
     config: &Path,
     settings: PluginSettings,
-    network: vibeshine::NetworkHost,
+    network: streaming_host_services::NetworkHost,
     trust: &RootTrust,
 ) -> Result<SessionInterfaces, Error> {
     load_with_policy(config, settings, network, Builtins::new(), trust)
@@ -590,7 +590,7 @@ pub fn load_with_trust(
 pub fn load_with_policy(
     config: &Path,
     settings: PluginSettings,
-    network: vibeshine::NetworkHost,
+    network: streaming_host_services::NetworkHost,
     builtins: Builtins,
     trust: &RootTrust,
 ) -> Result<SessionInterfaces, Error> {

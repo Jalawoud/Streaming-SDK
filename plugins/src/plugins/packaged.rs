@@ -155,7 +155,7 @@ fn default_privileges<'de, D: serde::Deserializer<'de>>(
     input: D,
 ) -> std::result::Result<(), D::Error> {
     use serde::de::Error;
-    use vibeshine_sdk_security::Request;
+    use streaming_security::Request;
     let fields = super::dependencies::unique::<_, serde_json::Value>(input)?;
     let request: Request =
         serde_json::from_value(serde_json::Value::Object(fields.into_iter().collect()))
@@ -253,12 +253,16 @@ fn modular() -> bool {
 
 fn release_id(id: &str) -> &str {
     match id {
-        "core.vrr" => "client.vrr",
-        "core.video-repair.fsr3" => "client.frame-repair",
-        "core.opus-sdl" | "core.stereo-worker" => "client.audio",
-        "core.sdl-gamepad" | "core.xinput" | "core.sdl-desktop" => "client.input",
-        "core.sdl-render" | "core.dxgi-render" => "client.render",
-        "core.video-decoder" => "client.decode",
+        "core.host-provider.gamestream" => "client.network.discovery",
+        "core.session-provider.gamestream" => "client.session.control",
+        "core.grayscale" => "client.video.filter",
+        "core.vrr" => "client.video.pacing",
+        "core.launcher-ui" => "client.launcher.ui",
+        "core.video-repair.fsr3" => "client.video.repair",
+        "core.opus-sdl" | "core.stereo-worker" => "client.audio.output",
+        "core.sdl-gamepad" | "core.xinput" | "core.sdl-desktop" => "client.input.devices",
+        "core.sdl-render" | "core.dxgi-render" => "client.video.renderer",
+        "core.video-decoder" => "client.video.decoder",
         _ => id,
     }
 }
@@ -270,14 +274,24 @@ fn selected(
     version: &str,
 ) -> Result<Option<streaming_updates::Installed>> {
     let name = release_id(id);
-    #[cfg(feature = "player-modules")]
-    if name == "client.input" && streaming_updates::configured(&streaming_input::package::PACKAGE)?
+    #[cfg(feature = "client-modules")]
+    if name == "client.input.devices"
+        && streaming_updates::configured(&streaming_input::package::PACKAGE)?
     {
         return Ok(streaming_input::package::provider(id).cloned());
     }
-    if name == "client.decode" && !cfg!(target_os = "linux")
-        || matches!(name, "client.vrr" | "client.frame-repair" | "client.audio")
-        || name == "client.render" && !modular()
+    if name == "client.video.decoder" && !cfg!(target_os = "linux")
+        || matches!(
+            name,
+            "client.network.discovery"
+                | "client.session.control"
+                | "client.video.filter"
+                | "client.launcher.ui"
+                | "client.video.pacing"
+                | "client.video.repair"
+                | "client.audio.output"
+        )
+        || name == "client.video.renderer" && !modular()
     {
         let m = module_for(slot, name, contract, version);
         if streaming_updates::configured(&m)? {
@@ -321,9 +335,9 @@ fn module_operation<T>(
         Ok(ModuleResult::LauncherPath(path))
     };
     let list = action == "list" && id.is_empty();
-    #[cfg(feature = "player-modules")]
+    #[cfg(feature = "client-modules")]
     if !manager.builtins.is_empty() || manager.linked_defaults.iter().any(|p| p.slot.is_none()) {
-        const LAUNCHER_INPUT: &str = "client.launcher-input";
+        const LAUNCHER_INPUT: &str = "client.launcher.input";
         let launcher_input = streaming_updates::Module {
             id: LAUNCHER_INPUT,
             contract: "launcher-input/1",
@@ -335,7 +349,7 @@ fn module_operation<T>(
         for module in [
             streaming_redirection::client::MODULE,
             streaming_input::policy::MODULE,
-            streaming_hud::MODULE,
+            streaming_client_hud::MODULE,
             launcher_input,
         ] {
             if list {
@@ -361,11 +375,11 @@ fn module_operation<T>(
         }
         #[cfg(target_os = "linux")]
         if !modular() {
-            if id == streaming_decode::MODULE.id {
-                return run(&streaming_decode::MODULE);
+            if id == streaming_client_decode::MODULE.id {
+                return run(&streaming_client_decode::MODULE);
             }
             if list {
-                modules.push(streaming_decode::MODULE);
+                modules.push(streaming_client_decode::MODULE);
             }
         }
     }
@@ -387,10 +401,10 @@ fn module_operation<T>(
         for p in candidates {
             let d = &p.descriptor;
             let name = release_id(&d.id);
-            let grouped = name == "client.input"
+            let grouped = name == "client.input.devices"
                 || d.id == "core.stereo-worker"
-                || name == "client.decode" && (cfg!(target_os = "linux") || modular())
-                || name == "client.render" && modular();
+                || name == "client.video.decoder" && (cfg!(target_os = "linux") || modular())
+                || name == "client.video.renderer" && modular();
             if list {
                 if !grouped
                     && p.library.is_none()
@@ -442,7 +456,7 @@ impl Manager {
                 "launcher-input/1"
                     | "client-input/1"
                     | "client-input-policy/1"
-                    | "ml-ffmpeg/1"
+                    | "ffmpeg-decoder/1"
                     | "hud-presentation/1"
             ) || Slot::from_contract(contract).is_some_and(|slot| slot != Slot::ClientProtocol))
     }
@@ -490,11 +504,11 @@ impl Manager {
     }
 
     /// Register a desktop-input or audio-output table advertising
-    /// `M7_LOCAL_FEEDBACK_SOURCE`, with its separate feedback callback.
+    /// `STREAMING_LOCAL_FEEDBACK_SOURCE`, with its separate feedback callback.
     ///
     /// # Safety
     /// Follow [`Self::register_media`]. The feedback entry must implement
-    /// `M7PollLocalFeedbackV1` and remain available through the last close.
+    /// `StreamingPollLocalFeedbackV1` and remain available through the last close.
     pub unsafe fn register_media_with_feedback(
         &mut self,
         binding: &str,
@@ -515,7 +529,7 @@ impl Manager {
     /// declares settings. Registration itself never runs these callbacks.
     ///
     /// # Safety
-    /// `get` must return null or a static M7PacingV1 table. The table,
+    /// `get` must return null or a static StreamingPacingV1 table. The table,
     /// functions and strings must live for the lifetime of every manager,
     /// snapshot and loaded stack. Use the ABI in pacing_provider.h and
     /// copy any settings before `configure` returns.
@@ -879,7 +893,7 @@ impl Slot {
                 let ready = defaults(manager, peer).any(|p| {
                     let d = p.descriptor;
                     d.version.is_some_and(|v| {
-                        streaming_updates::selected(&module_for(peer, &d.id, &d.contract, &v))
+                        selected(peer, &d.id, &d.contract, &v)
                             .is_ok_and(|installed| installed.is_some())
                     })
                 });
@@ -1813,7 +1827,7 @@ mod tests {
         assert_eq!(
             list(),
             serde_json::json!([
-                {"id": "client.vrr", "contract": "video-pacing/1",
+                {"id": "client.video.pacing", "contract": "video-pacing/1",
                  "target": streaming_updates::TARGET, "bundled": "1.9.7"},
                 {"id": owner, "contract": "video-draw/1",
                  "target": streaming_updates::TARGET, "bundled": "1.9.7"}

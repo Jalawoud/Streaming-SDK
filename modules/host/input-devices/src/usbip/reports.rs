@@ -1,8 +1,8 @@
 //! Native USB HID report layouts, independent of the session transport.
 use crate::dualsense_report::{DESCRIPTOR, DualSenseReport, accepts_sensor_command};
 use std::io;
+use streaming_host_sdk::stream::{GamepadCapabilities, GamepadEffect, GamepadFamily, InputEvent};
 use streaming_input::sdl::SdlModel;
-use vibeshine_sdk::stream::{GamepadCapabilities, GamepadEffect, GamepadFamily, InputEvent};
 
 mod ds4;
 mod steam;

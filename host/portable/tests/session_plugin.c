@@ -1,6 +1,6 @@
 /* A standalone plugin shared by the C, C++ and Rust host tests. Only the
  * public header is needed to build this library. No runtime linkage. */
-#include "vibeshine.h"
+#include "streaming_portable.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -75,7 +75,7 @@ static vs_status destroy(void *context, vs_outcome *outcome) {
     return VS_OK;
 }
 
-VS_EXPORT vs_status vibeshine_plugin_v1(uint32_t abi, size_t size, vs_plugin *plugin) {
+VS_EXPORT vs_status streaming_plugin_v1(uint32_t abi, size_t size, vs_plugin *plugin) {
     const size_t prefix = offsetof(vs_plugin, observe);
     if (abi != VS_ABI_VERSION || (size < sizeof(*plugin) && size != prefix)) {
         return VS_INCOMPATIBLE;

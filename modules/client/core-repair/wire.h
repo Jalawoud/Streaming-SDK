@@ -13,7 +13,7 @@ enum {
 typedef struct {
   uint32_t abi, serial, flags, epoch, refresh, threshold;
   uint64_t id, now, previous, decoded, overlap, handoff, gpu_decode, gpu_draw;
-  M7FrameMeta frame;
+  StreamingFrameMeta frame;
 } RepairRequest;
 
 enum { COPY_ORIGINAL = 1, RUN_REPAIR = 2, CANDIDATE = 4, LONG_GAP = 8 };

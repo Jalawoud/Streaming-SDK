@@ -1,7 +1,7 @@
-import com.vibeshine.streaming.Endpoint
-import com.vibeshine.streaming.invoke
-import com.vibeshine.streaming.withEndpoint
-import com.vibeshine.streaming.withService
+import org.streaming.sdk.Endpoint
+import org.streaming.sdk.invoke
+import org.streaming.sdk.withEndpoint
+import org.streaming.sdk.withService
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 

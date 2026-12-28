@@ -1,4 +1,4 @@
-// M7 integration tests through the real video-pacing/1 provider. The M6 worker tests remain a separate gate.
+// Client integration tests through the real video-pacing/1 provider. The M6 worker tests remain a separate gate.
 // All deadlines and feedback in this file live on the same virtual clock.
 #include "../pacing_provider.h"
 #include "score_reference.h"
@@ -22,7 +22,7 @@ using Us = uint64_t;
 constexpr Us Second = 1000000;
 constexpr Us Origin = 10000000;
 unsigned failures;
-const M7PacingV1* api;
+const StreamingPacingV1* api;
 using Session = std::unique_ptr<Policy, void (*)(Policy*)>;
 
 struct Fixture {
@@ -32,7 +32,7 @@ struct Fixture {
     Session policy{nullptr, api->close};
     HandoffReference referenceScore;
     PresentationTiming presentation{};
-    M7PolicyStats stats{};
+    StreamingPolicyStats stats{};
     struct Event { Us id, shown, target, intended; };
     std::deque<Event> events;
     // Independent oracle, not controller statistics. Match the display
@@ -44,8 +44,8 @@ struct Fixture {
     }
     void verifyScore(unsigned source) {
         measured.expire(submitted,Second*options.historySeconds);
-        M7PacingScore score{};
-        assert(m7_pacing_score(api,policy.get(),submitted,&score));
+        StreamingPacingScore score{};
+        assert(streaming_pacing_score(api,policy.get(),submitted,&score));
         check(score.display && !score.unavoidable && score.eligible==measured.pairs.size() &&
               score.failed==measured.misses && !measured.pairs.empty() &&
               stats.quality_ppm == measured.ppm(),
@@ -79,19 +79,19 @@ struct Fixture {
             presentation.last_flip = e.shown;
         }
         ++id;
-        M7FrameMeta frame{{uint32_t(id), uint32_t(0xffff0000ULL + (at * 9 + 50) / 100), 1, 0},
+        StreamingFrameMeta frame{{uint32_t(id), uint32_t(0xffff0000ULL + (at * 9 + 50) / 100), 1, 0},
                           slot + 800, latestArrival, start, uint32_t(lost), 0, 0};
         int latch = 0;
         target = api->plan(policy.get(), &frame, decoded, decoded + 10, &latch);
         assert(target >= decoded + 10);
         api->prepared(policy.get(), decoded, ready);
-        m7_vrr_observe_source(&presentation.source, frame.tags);
+        streaming_vrr_observe_source(&presentation.source, frame.tags);
         // Test both immediate enqueue and an already qualified early-flip guard.
-        presentation.early_flips = guarded ? M7_EARLY_FLIPS : 0;
-        held = m7_vrr_wait_us(&presentation, target, ready, Second / fps, start - latestArrival);
+        presentation.early_flips = guarded ? STREAMING_EARLY_FLIPS : 0;
+        held = streaming_vrr_wait_us(&presentation, target, ready, Second / fps, start - latestArrival);
         // Queued time is part of the absolute target. Never hold past it, and
         // never beyond the queue horizon, however slow the source is.
-        assert(ready + held <= std::max(ready, target) && held <= M7_VRR_QUEUE_HORIZON_US);
+        assert(ready + held <= std::max(ready, target) && held <= STREAMING_VRR_QUEUE_HORIZON_US);
         if (!guarded) assert(held == 0);
         if (target > ready + 40000) ++oversized;
         submitted = forceLate ? std::max(ready, target) + forceLate : ready + held + 10;
@@ -207,16 +207,16 @@ void checkUpload(unsigned source, unsigned hz) {
             f.events.pop_front();
             f.display(e.id,e.shown,decoded,e.intended);
         }
-        M7FrameMeta meta{{uint32_t(i), uint32_t(0xffff0000ULL + (at * 9 + 50) / 100), 1, 0},
+        StreamingFrameMeta meta{{uint32_t(i), uint32_t(0xffff0000ULL + (at * 9 + 50) / 100), 1, 0},
                          slot, arrival, start, 0, 0, 0};
         int latch = 0;
         const auto target = api->plan(f.policy.get(), &meta, decoded, decoded + 25, &latch);
         assert(target <= ready + 40000);
         api->prepared(f.policy.get(), decoded, ready);
-        m7_vrr_observe_source(&f.presentation.source, meta.tags);
-        f.presentation.early_flips = M7_EARLY_FLIPS;
+        streaming_vrr_observe_source(&f.presentation.source, meta.tags);
+        f.presentation.early_flips = STREAMING_EARLY_FLIPS;
         f.presentation.last_flip = lastFlip && lastFlip <= ready ? lastFlip : ready - 1000;
-        const auto wait = m7_vrr_wait_us(&f.presentation, target, ready, Second / f.fps, start - arrival);
+        const auto wait = streaming_vrr_wait_us(&f.presentation, target, ready, Second / f.fps, start - arrival);
         const auto submitted = ready + (wait ? wait + wake : 10);
         api->commit(f.policy.get(), i + 1, submitted, 1, 0, target);
         next = submitted + overhead;
@@ -261,20 +261,20 @@ void checkNearRefresh(bool smooth, VrrTimingOptions options, Us reportDelay, Fli
             const auto e = f.events.front();
             f.events.pop_front();
             f.display(e.id,e.shown,decoded,e.intended);
-            const bool matched = m7_fixed_match(&f.presentation.fixed, e.id, e.id, e.shown, decoded);
+            const bool matched = streaming_fixed_match(&f.presentation.fixed, e.id, e.id, e.shown, decoded);
             assert(matched);
-            m7_vrr_observe_flip(&f.presentation, e.target, e.shown);
+            streaming_vrr_observe_flip(&f.presentation, e.target, e.shown);
             f.presentation.last_flip = e.shown;
         }
-        M7FrameMeta meta{{i, uint32_t(0xffff0000ULL + (at * 9 + 50) / 100), 1, 0},
+        StreamingFrameMeta meta{{i, uint32_t(0xffff0000ULL + (at * 9 + 50) / 100), 1, 0},
                          slot, arrival, start, 0, 0, 0};
         int latch = 0;
         const Us target = api->plan(f.policy.get(), &meta, decoded, decoded + 25, &latch);
-        assert(target >= decoded + 25 && target <= ready + M7_VRR_QUEUE_HORIZON_US);
+        assert(target >= decoded + 25 && target <= ready + STREAMING_VRR_QUEUE_HORIZON_US);
         api->prepared(f.policy.get(), decoded, ready);
-        m7_vrr_observe_source(&f.presentation.source, meta.tags);
-        const Us wait = m7_vrr_wait_us(&f.presentation, target, ready, Second / fps, start - arrival);
-        const Us fine = m7_vrr_fine_wait_us(&f.presentation, target, wait);
+        streaming_vrr_observe_source(&f.presentation.source, meta.tags);
+        const Us wait = streaming_vrr_wait_us(&f.presentation, target, ready, Second / fps, start - arrival);
+        const Us fine = streaming_vrr_fine_wait_us(&f.presentation, target, wait);
         // Buffer setup precedes the wait. The timer runs only for the
         // remaining coarse part, and its overshoot consumes the fine window.
         const Us setup = 3 + i * 137 % 28;
@@ -282,7 +282,7 @@ void checkNearRefresh(bool smooth, VrrTimingOptions options, Us reportDelay, Fli
         const Us submitted = ready + std::max(wait, setup) + overrun;
         api->commit(f.policy.get(), i + 1, submitted, 1, latch, target);
         f.referenceScore.record(std::max(submitted,target),api->intended_interval(f.policy.get()),options.toleranceUs);
-        m7_fixed_submit(&f.presentation.fixed, i + 1, i + 1, decoded, submitted, 0);
+        streaming_fixed_submit(&f.presentation.fixed, i + 1, i + 1, decoded, submitted, 0);
         f.presentation.last_submit = submitted;
         f.submitted = submitted;
         f.available = submitted + 780;
@@ -353,7 +353,7 @@ void cadence(unsigned source, Path path, bool smooth, Input input) {
     Session policy(api->open(composition ? 116 : 120, 120, 1, composition, sync, 0, settings), api->close);
     assert(policy);
     HandoffReference handoffs;
-    M7PolicyStats stats{};
+    StreamingPolicyStats stats{};
     Us previousSubmit = 0, slot = 100 * Second, startReserve = 0, previousReserve = 0;
     Us largestDrop = 0;
     for (Us i = 1; i <= 75 * source; ++i) {
@@ -363,13 +363,13 @@ void cadence(unsigned source, Path path, bool smooth, Input input) {
         const Us arrival = at + 2000 + jitter;
         const Us start = std::max(arrival + 100, previousSubmit + 300);
         const Us decoded = start + 1500, ready = decoded + 200;
-        M7FrameMeta frame{{uint32_t(i), uint32_t(at * 9 / 100), 1, 0},
+        StreamingFrameMeta frame{{uint32_t(i), uint32_t(at * 9 / 100), 1, 0},
                           arrival - 1000, arrival, start, 0, 0, 0};
         int latch = 0;
         const Us target = api->plan(policy.get(), &frame, decoded, decoded + 12, &latch);
         api->prepared(policy.get(), decoded, ready);
         assert(target <= ready + 40000);
-        const Us lead = composition ? m7_vrr_submission_lead_us(Second / 120) : 0;
+        const Us lead = composition ? streaming_vrr_submission_lead_us(Second / 120) : 0;
         previousSubmit = std::max(ready, target - std::min(target, lead)) + 10;
         api->commit(policy.get(), i, previousSubmit, 1, !composition && sync, composition ? target : 0);
         handoffs.record(composition ? std::max(target,previousSubmit) : previousSubmit,api->intended_interval(policy.get()),500);
@@ -383,8 +383,8 @@ void cadence(unsigned source, Path path, bool smooth, Input input) {
     const bool held = input == Input::Late ? stats.applied_us >= 3500 :
         stats.applied_us <= (floorLimited ? 2000u : 250u);
     // Verify the headline against every adjacent handoff gap change.
-    M7PacingScore score{};
-    assert(m7_pacing_score(api,policy.get(),previousSubmit,&score));
+    StreamingPacingScore score{};
+    assert(streaming_pacing_score(api,policy.get(),previousSubmit,&score));
     assert(score.eligible==handoffs.pairs.size() && score.failed==handoffs.misses && !score.unavoidable && !score.display);
     assert(stats.quality_ppm == handoffs.ppm());
     // The score still charges gaps the display cannot physically realize.
@@ -408,10 +408,10 @@ void checkTransition(Path path, bool smooth) {
     const bool sync = path != Path::Tearing;
     const int32_t settings[]{1, 4000, 9999, 300, 200, smooth};
     Session p(api->open(scheduled ? 116 : 120, 120, 1, scheduled, sync,
-                        M7_ACCEPTS_DXGI_PRESENT_WINDOW | M7_ACCEPTS_CAPTURE_BOUNDS, settings), api->close);
+                        STREAMING_ACCEPTS_DXGI_PRESENT_WINDOW | STREAMING_ACCEPTS_CAPTURE_BOUNDS, settings), api->close);
     assert(p);
     std::mt19937 rng(811359);
-    M7PolicyStats stats{};
+    StreamingPolicyStats stats{};
     Us slot = 100 * Second, next = 0, clean = 0, before = 0, recovered = 0, samples = 0;
     HandoffReference recovery;
     for (Us i = 1; i <= 60 * 46 + 35 * 88; ++i) {
@@ -422,12 +422,12 @@ void checkTransition(Path path, bool smooth) {
         const Us arrival = at + 2500 + jitter;
         const Us start = std::max(next, arrival + 80);
         const Us decoded = start + 2499, ready = decoded + 250;
-        M7FrameMeta frame{{uint32_t(i), uint32_t((at * 9 + 50) / 100), 1, 0}, at, arrival, start, 0, 0, 0};
+        StreamingFrameMeta frame{{uint32_t(i), uint32_t((at * 9 + 50) / 100), 1, 0}, at, arrival, start, 0, 0, 0};
         int latch = 0;
         const Us target = api->plan(p.get(), &frame, decoded, decoded + 10, &latch);
-        assert(target <= ready + M7_VRR_QUEUE_HORIZON_US);
+        assert(target <= ready + STREAMING_VRR_QUEUE_HORIZON_US);
         api->prepared(p.get(), decoded, ready);
-        const auto lead = scheduled ? m7_vrr_submission_lead_us(Second / 120) : 0;
+        const auto lead = scheduled ? streaming_vrr_submission_lead_us(Second / 120) : 0;
         const auto submitted = std::max(ready, target - std::min(target, lead)) + 30 + (i * 23) % 65;
         api->commit(p.get(), i, submitted, 1, !scheduled && sync, scheduled ? target : 0);
         recovery.record(scheduled ? std::max(target,submitted) : submitted,api->intended_interval(p.get()),settings[4]);
@@ -454,10 +454,10 @@ void checkTransition(Path path, bool smooth) {
 // GPU queries describe a retired slot. Compare the same CPU schedule with
 // constant work, one spike and recurring spikes. No synthetic fence waits.
 void checkServiceRecovery() {
-    assert(m7_pacing_has_recovery(api));
+    assert(streaming_pacing_has_recovery(api));
     auto old = *api;
-    old.size = offsetof(M7PacingV1, gpu_service);
-    assert(m7_pacing_compatible(&old) && m7_pacing_has_proposal(&old) && !m7_pacing_has_recovery(&old));
+    old.size = offsetof(StreamingPacingV1, gpu_service);
+    assert(streaming_pacing_compatible(&old) && streaming_pacing_has_proposal(&old) && !streaming_pacing_has_recovery(&old));
     for (int mode : {0, 1, 2}) {
         Fixture f(116, 120, VrrTimingOptions::preset(1), false);
         auto p = f.policy.get();
@@ -495,8 +495,8 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "%s\n", SDL_GetError());
         return 2;
     }
-    const auto query = reinterpret_cast<M7GetPacingV1>(SDL_LoadFunction(module, "m7_get_pacing_v1"));
-    if (!query || !m7_pacing_compatible(api = query())) {
+    const auto query = reinterpret_cast<StreamingGetPacingV1>(SDL_LoadFunction(module, "streaming_get_pacing_v1"));
+    if (!query || !streaming_pacing_compatible(api = query())) {
         std::fputs("Incompatible video-pacing/1 provider\n", stderr);
         SDL_UnloadObject(module);
         return 2;
@@ -544,7 +544,7 @@ int main(int argc, char** argv) {
                     ++cases;
                 }
     SDL_UnloadObject(module);
-    std::printf("M7 provider: %zu clean starts, 50 near-refresh cases, 8 oversleeps, 16 queue cases, 2 uploads, 6 transitions, %u cadence cases, %u failures\n",
+    std::printf("Client provider: %zu clean starts, 50 near-refresh cases, 8 oversleeps, 16 queue cases, 2 uploads, 6 transitions, %u cadence cases, %u failures\n",
                 std::size(rates)*8, cases, failures);
     return failures != 0;
 }

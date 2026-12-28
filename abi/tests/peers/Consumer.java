@@ -1,4 +1,4 @@
-import com.vibeshine.streaming.Endpoint;
+import org.streaming.sdk.Endpoint;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;

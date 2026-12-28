@@ -28,7 +28,7 @@ class CatalogTests(TestCase):
         for package in [
             {"dependencies": {"serde": dict(dependency, package="streaming-abi")}},
             {"build-dependencies": {"host": "1"}},
-            {"target": {"cfg(windows)": {"dependencies": {"tsuki-sdk": {"path": "../client"}}}}},
+            {"target": {"cfg(windows)": {"dependencies": {"streaming-client-sdk": {"path": "../client"}}}}},
             {"dependencies": {"serde_json": dict(dependency, path="local")}},
         ]:
             with self.subTest(package=package), self.assertRaisesRegex(ValueError, "unexpected Rust"):

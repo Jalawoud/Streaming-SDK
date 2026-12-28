@@ -301,7 +301,7 @@ mod tests {
     fn host_authorizes_exact_input_before_raw_layer_exchange() {
         let mut incoming = Vec::new();
         for frame in [
-            object!({"protocol":"vibeshine.interface-layer.v3","descriptor":{"id":"acme.test","major":1,"minor":0,"operations":["read"]}}),
+            object!({"protocol":"streaming.interface-layer.v3","descriptor":{"id":"acme.test","major":1,"minor":0,"operations":["read"]}}),
             object!({"Forward":"forward\nraw"}),
             object!("Relay"),
         ] {

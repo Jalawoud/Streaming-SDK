@@ -1,7 +1,7 @@
 // Private socketpair compositor for exercising the actual feedback adapter.
 #define MOONLIGHT_WAYLAND_FEEDBACK
 #include "../wayland_feedback.c"
-#ifdef M7_TEST_PACING_BROKER
+#ifdef STREAMING_TEST_PACING_BROKER
 #include "../../../modules/client/pacing_broker.h"
 #include "../../../plugins/native/pacing_loader.c"
 #else
@@ -25,8 +25,8 @@ static void default_done(void *data, struct wl_callback *cb, uint32_t serial)
     wl_callback_destroy(cb);
 }
 static const struct wl_callback_listener default_listener = {default_done};
-void ml_stats_read(uint64_t now, M7StreamStats *out) { (void)now; *out = (M7StreamStats){0}; }
-M7RepaintStats ml_stats_repaint(void) { return (M7RepaintStats){0}; }
+void ml_stats_read(uint64_t now, StreamingStreamStats *out) { (void)now; *out = (StreamingStreamStats){0}; }
+StreamingRepaintStats ml_stats_repaint(void) { return (StreamingRepaintStats){0}; }
 static uint64_t client_time = 5000000;
 uint64_t ml_frame_clock(void) { return client_time; }
 void ml_timing_reset(SdlTiming *t) { *t = (SdlTiming){0}; }
@@ -156,12 +156,12 @@ static void check_policy_flip(Policy *policy, uint64_t id, uint64_t flip, uint64
 static void early_hardware_event(void)
 {
     struct tracker t = {.adaptive=1, .swap_mode=1, .flip_tolerance=500, .hud_tolerance=500, .pending_id=1};
-    const M7PacingV1 api = {.displayed=check_policy_flip};
+    const StreamingPacingV1 api = {.displayed=check_policy_flip};
     t.api = &api;
     t.policy = (Policy *)&t;
-    t.sent = (M7FlipSlot){.id=1, .submit=8000};
-    t.schedule.sent = (M7Motion){1, 900, 1, 1};
-    m7_fixed_submit(&t.flips, 1, 1, 0, 8000, 0);
+    t.sent = (StreamingFlipSlot){.id=1, .submit=8000};
+    t.schedule.sent = (StreamingMotion){1, 900, 1, 1};
+    streaming_fixed_submit(&t.flips, 1, 1, 0, 8000, 0);
     observe_flip(&t, 1, 10000, 0, 9875);
     t.schedule.sent.seq = 2;
     retire_flip(&t, 9999);
@@ -176,14 +176,14 @@ static void early_hardware_event(void)
     retire_flip(&t, 22000);
     assert(t.whole.to_swap == 1 && !t.whole.swap_misses && original_events == 1);
     t.pending_id = 3;
-    t.sent = (M7FlipSlot){.id=3, .submit=28000};
-    t.schedule.sent = (M7Motion){3, 2700, 1, 1};
-    m7_fixed_submit(&t.flips, 3, 3, 0, 28000, 0);
+    t.sent = (StreamingFlipSlot){.id=3, .submit=28000};
+    t.schedule.sent = (StreamingMotion){3, 2700, 1, 1};
+    streaming_fixed_submit(&t.flips, 3, 3, 0, 28000, 0);
     observe_flip(&t, 3, 31001, 0, 30876);
     retire_flip(&t, 32000);
     retire_flip(&t, 33000);
     assert(t.whole.recovery == 1 && t.whole.recovery_misses == 1);
-    M7DisplayHud hud = ml_feedback_display_hud(&t,32000);
+    StreamingDisplayHud hud = ml_feedback_display_hud(&t,32000);
     assert(hud.recent == 2 && hud.missed == 1); // Projection +500, return +501.
     assert(t.after_callback == 3 && t.delay_accepted == 2);
     observe_flip(&t, 3, 27999, 0, 27900);
@@ -210,7 +210,7 @@ static void timed_ready(Policy *p, uint64_t id, uint64_t decode, uint64_t gpu, u
     assert(!lead && now == client_time);
     ++p->completions;
 }
-static uint64_t plan(Policy *p, const M7FrameMeta *m, uint64_t decoded, uint64_t now, int *latch)
+static uint64_t plan(Policy *p, const StreamingFrameMeta *m, uint64_t decoded, uint64_t now, int *latch)
 {
     (void)p; (void)m; (void)decoded; (void)latch;
     return now+4300;
@@ -229,21 +229,21 @@ static void displayed(Policy *p, uint64_t id, uint64_t flip, uint64_t now)
     p->flip = flip;
     ++p->events;
 }
-static void snapshot(Policy *p, uint64_t now, M7PolicyStats *out, char *buf, size_t size)
+static void snapshot(Policy *p, uint64_t now, StreamingPolicyStats *out, char *buf, size_t size)
 {
     (void)p; (void)now; (void)buf; (void)size;
-    *out = (M7PolicyStats){.quality_ppm=995800, .evaluated_us=73000};
+    *out = (StreamingPolicyStats){.quality_ppm=995800, .evaluated_us=73000};
 }
-static int score(Policy *p, uint64_t now, M7PacingScore *out)
+static int score(Policy *p, uint64_t now, StreamingPacingScore *out)
 {
     assert(now == client_time);
-    *out = (M7PacingScore){.window_us=300000000, .matched=p->events, .display=1};
+    *out = (StreamingPacingScore){.window_us=300000000, .matched=p->events, .display=1};
     return 1;
 }
 
 static void submit_original(struct tracker *t, unsigned i)
 {
-    M7FrameMeta m = {.tags={i,900*i,1,0}, .receive_us=client_time-1500,
+    StreamingFrameMeta m = {.tags={i,900*i,1,0}, .receive_us=client_time-1500,
                      .reassembled_us=client_time-1000};
     uint64_t target = ml_feedback_plan(t, &m, client_time, client_time, 0, 0, 0, 0, 0);
     ml_feedback_arm(t, &observed, i, target, client_time+8000, 0, 0);
@@ -259,7 +259,7 @@ static void ordinary_vrr(struct fixture *f, struct wl_surface *surface)
     pump(f, t);
     pump(f, t);
     Policy policy = {0};
-    M7PacingV1 api = {.size=sizeof(api), .plan=plan, .prepared=prepared, .commit=committed,
+    StreamingPacingV1 api = {.size=sizeof(api), .plan=plan, .prepared=prepared, .commit=committed,
                       .displayed=displayed, .snapshot=snapshot, .score=score, .timed_ready=timed_ready};
     t->api = &api;
     t->policy = &policy;
@@ -271,7 +271,7 @@ static void ordinary_vrr(struct fixture *f, struct wl_surface *surface)
     assert(ml_feedback_core_slots(t));
     assert(t->worker && !t->swap_mode && !t->deadline);
     t->schedule.reserve = 14000;
-    t->playout = m7_playout_advance;
+    t->playout = streaming_playout_advance;
     client_time = 4980000;
     submit_original(t, 1);
     assert(policy.committed == 1 && queue_full(t) && t->outstanding == 1 && !t->cursor.deadline);
@@ -282,11 +282,11 @@ static void ordinary_vrr(struct fixture *f, struct wl_surface *surface)
     client_time = 5000000;
     // Original GPU completion can retire before hardware feedback. Neither
     // a stale query for a reused slot nor a duplicate is a new delivery.
-    ml_feedback_ready(t, 1+M7_READY_PENDING, 4984400, 1100);
+    ml_feedback_ready(t, 1+STREAMING_READY_PENDING, 4984400, 1100);
     ml_feedback_ready(t, 1, 4984400, 1100);
     ml_feedback_ready(t, 1, 4984600, 1100);
     assert(policy.completions == 1 && !t->ready.count);
-    t->trials = m7_trials_open(m7_predictive_smooth, 34482, 8333, 500, 9950, 120);
+    t->trials = streaming_trials_open(streaming_predictive_smooth, 34482, 8333, 500, 9950, 120);
     assert(t->trials);
     send_flip(f, 0, ts.tv_sec*1000000ULL + ts.tv_nsec/1000 - 13000);
     wl_display_flush_clients(f->server);
@@ -318,8 +318,8 @@ static void ordinary_vrr(struct fixture *f, struct wl_surface *surface)
     ml_feedback_request(t, 3);
     ml_feedback_trace_next(t, 104);
     ml_feedback_request(t, 4);
-    m7_fixed_submit(&t->flips, 4, 4, 0, 4980000, 0);
-    m7_fixed_submit(&t->flips, 5, 5, 0, 4990000, 0);
+    streaming_fixed_submit(&t->flips, 4, 4, 0, 4980000, 0);
+    streaming_fixed_submit(&t->flips, 5, 5, 0, 4990000, 0);
     assert(wl_display_flush(f->client) >= 0);
     assert(!wl_event_loop_dispatch(wl_display_get_event_loop(f->server), 0));
     assert(f->requests == 4 && !clock_gettime(CLOCK_MONOTONIC, &ts));
@@ -329,13 +329,13 @@ static void ordinary_vrr(struct fixture *f, struct wl_surface *surface)
     pump(f, t);
     assert(policy.events == 2 && policy.displayed == 4 && policy.flip == observed.display);
     assert(t->deferred.trace_id == 104);
-    M7PacingScore result;
-    M7PolicyStats stats;
-    M7RepaintStats repaint = {0};
+    StreamingPacingScore result;
+    StreamingPolicyStats stats;
+    StreamingRepaintStats repaint = {0};
     int32_t flip = -1;
     ml_feedback_snapshot(t, client_time, &stats, &flip, &repaint, &result);
     assert(result.matched == 2 && result.display && result.window_us);
-    api.size = offsetof(M7PacingV1, score);
+    api.size = offsetof(StreamingPacingV1, score);
     ml_feedback_snapshot(t, client_time, &stats, &flip, &repaint, &result);
     assert(!result.window_us && !result.matched);
     // The adaptive hardware filter must not change fixed-refresh feedback.
@@ -360,17 +360,17 @@ static void adaptive_goal_test(void)
     // Hold evidence constant, including stalls on both sides of rollover.
     // The old goal-dependent block lengths could forget a stall sooner
     // at a higher goal. Exercise every adjacent setting, including ties.
-    M7AdaptiveFifo clocks[1000] = {0};
+    StreamingAdaptiveFifo clocks[1000] = {0};
     int increased = 0;
     for (unsigned i=1; i<=2400; ++i) {
         const uint64_t rx = 1000000+10000*i;
-        M7WholeTiming s = {.next={i,900*i,0,1}, .receive=rx, .assembled=rx+3000};
+        StreamingWholeTiming s = {.next={i,900*i,0,1}, .receive=rx, .assembled=rx+3000};
         const uint64_t gpu = rx+(i==32 || i==33 || i==601 || i==1199 ? 21000 : 9000);
         for (unsigned j=0; j<1000; ++j) {
-            M7AdaptiveFifo *c = clocks+j;
-            uint64_t due = m7_adaptive_advance(c,&s,rx+4000,34482,8333,500);
+            StreamingAdaptiveFifo *c = clocks+j;
+            uint64_t due = streaming_adaptive_advance(c,&s,rx+4000,34482,8333,500);
             assert(due>=rx+4000 && due<=rx+34482);
-            m7_adaptive_observe(c,rx,gpu,rx+25000,25000,8333,9000+j);
+            streaming_adaptive_observe(c,rx,gpu,rx+25000,25000,8333,9000+j);
             if (j) {
                 assert(c->peak>=clocks[j-1].peak);
                 assert(c->previous>=clocks[j-1].previous);
@@ -383,40 +383,40 @@ static void adaptive_goal_test(void)
     assert(increased);
 
     // A replaced picture already occupied one of these two intervals.
-    M7AdaptiveFifo c = {.source={10,9000,0,1}, .deadline=100000, .interval=10000, .age=27000};
-    M7WholeTiming s = {.next={12,10800,0,1}, .receive=93000, .assembled=97000};
-    assert(m7_adaptive_advance(&c,&s,99000,34482,8333,500)==120000);
+    StreamingAdaptiveFifo c = {.source={10,9000,0,1}, .deadline=100000, .interval=10000, .age=27000};
+    StreamingWholeTiming s = {.next={12,10800,0,1}, .receive=93000, .assembled=97000};
+    assert(streaming_adaptive_advance(&c,&s,99000,34482,8333,500)==120000);
     assert(c.interval==10000);
-    s = (M7WholeTiming){.next={13,11700,0,1}, .receive=103000, .assembled=107000};
-    assert(m7_adaptive_advance(&c,&s,109000,34482,8333,500)==130000);
+    s = (StreamingWholeTiming){.next={13,11700,0,1}, .receive=103000, .assembled=107000};
+    assert(streaming_adaptive_advance(&c,&s,109000,34482,8333,500)==130000);
 }
 
 static void smooth_near_refresh_test(void)
 {
-    const M7FifoWindow w = {.limit=34482, .refresh=8333, .tolerance=500, .goal=9950};
-    M7AdaptiveFifo c = {0};
-    M7FifoControl p = {0};
+    const StreamingFifoWindow w = {.limit=34482, .refresh=8333, .tolerance=500, .goal=9950};
+    StreamingAdaptiveFifo c = {0};
+    StreamingFifoControl p = {0};
     for (unsigned i=0; i<160; ++i) {
         const uint64_t rx = 100000 + 8622*i;
-        M7WholeTiming s = {.next={1+i,776*i,0,1}, .receive=rx, .assembled=rx+3400};
+        StreamingWholeTiming s = {.next={1+i,776*i,0,1}, .receive=rx, .assembled=rx+3400};
         if (i == 2) {
-            M7AdaptiveFifo ordinary = c, recovery = c;
-            M7FifoControl a = p, b = p;
+            StreamingAdaptiveFifo ordinary = c, recovery = c;
+            StreamingFifoControl a = p, b = p;
             // A 2 ms phase deficit and an otherwise steady 116 FPS source.
             // With a 300 us display delay the old 250 us correction fails.
-            assert(m7_predictive_at_age(&ordinary,&a,&s,&w,rx+4000,27000) == rx+25250);
-            assert(m7_interval_miss(ordinary.interval+300,c.interval,w.tolerance));
+            assert(streaming_predictive_at_age(&ordinary,&a,&s,&w,rx+4000,27000) == rx+25250);
+            assert(streaming_interval_miss(ordinary.interval+300,c.interval,w.tolerance));
             // A half-refresh backlog must retain the fast recovery path.
             ordinary = c;
             a = p;
-            assert(m7_predictive_smooth(&recovery,&b,&s,&w,rx+4000,20000) ==
-                   m7_predictive_at_age(&ordinary,&a,&s,&w,rx+4000,20000));
+            assert(streaming_predictive_smooth(&recovery,&b,&s,&w,rx+4000,20000) ==
+                   streaming_predictive_at_age(&ordinary,&a,&s,&w,rx+4000,20000));
         }
-        const uint64_t due = m7_predictive_smooth(&c,&p,&s,&w,rx+4000,i<2 ? 25000 : 27000);
+        const uint64_t due = streaming_predictive_smooth(&c,&p,&s,&w,rx+4000,i<2 ? 25000 : 27000);
         assert(due <= rx+w.limit && due >= rx+4000);
         if (i == 2) {
             assert(due == rx+25008);
-            assert(!m7_interval_miss(c.interval+300,8622,w.tolerance));
+            assert(!streaming_interval_miss(c.interval+300,8622,w.tolerance));
         }
         if (i >= 128) assert(due >= rx+26850 && due <= rx+27150);
     }
@@ -426,24 +426,24 @@ static void predictive_goal_test(int allowance)
 {
     // Replay identical evidence across every adjacent goal. Neither the
     // metered hitch budget nor the requested reserve may go backwards.
-    M7AdaptiveFifo clocks[1000] = {0};
-    M7FifoControl control[1000] = {0};
-    M7FifoWindow window = {.limit=m7_fifo_limit(116,120,allowance), .refresh=8333,
-                           .tolerance=500, .base_limit=m7_fifo_limit(116,120,4000)};
+    StreamingAdaptiveFifo clocks[1000] = {0};
+    StreamingFifoControl control[1000] = {0};
+    StreamingFifoWindow window = {.limit=streaming_fifo_limit(116,120,allowance), .refresh=8333,
+                           .tolerance=500, .base_limit=streaming_fifo_limit(116,120,4000)};
     uint64_t flip = 100000;
     int grew = 0;
     for (unsigned i=0; i<1800; ++i) {
         const uint64_t rx = 100000+10000*i;
         const uint64_t service = i==127 || i==128 || i==529 ? 23000 : 9000;
-        M7WholeTiming s = {.next={i,900*i,0,1}, .receive=rx, .assembled=rx+3400};
+        StreamingWholeTiming s = {.next={i,900*i,0,1}, .receive=rx, .assembled=rx+3400};
         flip += i==96 || i==120 || i==555 ? 16500 : 10000;
         for (unsigned j=0; j<1000; ++j) {
             window.goal = 9000+j;
-            M7AdaptiveFifo *c = &clocks[j];
-            uint64_t due = m7_predictive_advance(c,&control[j],&s,&window,rx+4000);
+            StreamingAdaptiveFifo *c = &clocks[j];
+            uint64_t due = streaming_predictive_advance(c,&control[j],&s,&window,rx+4000);
             assert(due>=rx+4000 && due<=rx+window.limit);
-            m7_adaptive_observe(c,rx,rx+service,rx+25000,25000,8333,window.goal);
-            m7_fifo_displayed(&control[j],flip,10000,500,window.goal);
+            streaming_adaptive_observe(c,rx,rx+service,rx+25000,25000,8333,window.goal);
+            streaming_fifo_displayed(&control[j],flip,10000,500,window.goal);
             if (j) {
                 assert(control[j].pressure>=control[j-1].pressure);
                 assert(c->age>=clocks[j-1].age);
@@ -458,105 +458,105 @@ static void predictive_goal_test(int allowance)
 
 static void trial_choice_test(void)
 {
-    const uint64_t limit = m7_fifo_limit(116,120,6000);
-    M7FifoTrials *t = m7_trials_open(m7_predictive_at_age, limit, 8333, 500, 9950, 120);
-    assert(t && t->count > 4 && m7_trial_age(t,t->count-1) <= limit);
-    assert(!m7_trials_open(NULL, limit, 8333, 500, 9950, 120));
-    assert(!m7_trials_open(m7_predictive_at_age, limit, 8333, 500, 9950, 0));
+    const uint64_t limit = streaming_fifo_limit(116,120,6000);
+    StreamingFifoTrials *t = streaming_trials_open(streaming_predictive_at_age, limit, 8333, 500, 9950, 120);
+    assert(t && t->count > 4 && streaming_trial_age(t,t->count-1) <= limit);
+    assert(!streaming_trials_open(NULL, limit, 8333, 500, 9950, 120));
+    assert(!streaming_trials_open(streaming_predictive_at_age, limit, 8333, 500, 9950, 0));
     t->run.observed = t->run.comparisons = 10000;
     t->run.flip = 100000;
     t->run.misses = 120; // Raw counts stay fixed as severity changes.
     t->run.trial[0].misses = 1;
-    t->run.original_pairs = M7_ADAPTIVE_BLOCK;
-    t->run.severity = (M7Severity){120,10000};
+    t->run.original_pairs = STREAMING_ADAPTIVE_BLOCK;
+    t->run.severity = (StreamingSeverity){120,10000};
     // An unavoidable stall, or no usable GPU evidence, costs the same at
     // every depth. Even an unreachable goal must release excess latency.
-    for (unsigned i=0; i<t->count; ++i) t->run.trial[i].severity = (M7Severity){120,10000};
-    m7_trials_choose(t);
+    for (unsigned i=0; i<t->count; ++i) t->run.trial[i].severity = (StreamingSeverity){120,10000};
+    streaming_trials_choose(t);
     assert(t->run.selected == 0);
-    t->run.trial[9].severity = (M7Severity){119,10000};
-    m7_trials_choose(t);
+    t->run.trial[9].severity = (StreamingSeverity){119,10000};
+    streaming_trials_choose(t);
     assert(t->run.selected == 9); // Even a small severity saving can justify 9 ms.
-    t->run.trial[9].severity = (M7Severity){116,10000};
-    m7_trials_choose(t);
+    t->run.trial[9].severity = (StreamingSeverity){116,10000};
+    streaming_trials_choose(t);
     assert(t->run.selected == 9); // A supported gain even below the goal.
-    t->run.trial[1].severity = (M7Severity){100,10000};
-    t->run.trial[2].severity = (M7Severity){50,10000};
-    t->run.trial[3].severity = (M7Severity){50,10000};
-    t->run.trial[4].severity = (M7Severity){5,10000};
+    t->run.trial[1].severity = (StreamingSeverity){100,10000};
+    t->run.trial[2].severity = (StreamingSeverity){50,10000};
+    t->run.trial[3].severity = (StreamingSeverity){50,10000};
+    t->run.trial[4].severity = (StreamingSeverity){5,10000};
     for (unsigned goal=9000; goal<=9999; ++goal) {
         t->window.goal = goal;
         t->run.selected = 0;
-        m7_trials_choose(t);
+        streaming_trials_choose(t);
         assert(t->run.selected == (goal<=9880 ? 0u : goal<=9900 ? 1u : goal<=9950 ? 2u : 4u));
     }
     t->window.goal = 9950;
     t->run.selected = 0;
-    t->run.severity = (M7Severity){50,10000};
-    m7_trials_choose(t);
+    t->run.severity = (StreamingSeverity){50,10000};
+    streaming_trials_choose(t);
     assert(t->run.selected == 0); // Measured score already meets the goal.
-    t->run.severity = (M7Severity){51,10000};
-    m7_trials_choose(t);
+    t->run.severity = (StreamingSeverity){51,10000};
+    streaming_trials_choose(t);
     assert(t->run.selected == 2);
-    const uint64_t age = m7_trial_age(t,0);
-    assert(m7_trials_next(t,age,100000) == age+125);
-    assert(m7_trials_next(t,age,100000+M7_VRR_FEEDBACK_STALE_US) == age);
-    t->run.severity = (M7Severity){50,10000};
-    assert(m7_trials_next(t,age,100000) == age); // Stop even partway through a ramp.
-    t->run.trial[0].severity = (M7Severity){50,10000};
-    t->run.severity = (M7Severity){51,10000};
-    assert(m7_trials_next(t,age,100000) == age); // No predicted benefit remains.
-    t->run.severity = (M7Severity){50,10000};
-    m7_trials_choose(t);
-    assert(t->run.selected == 0 && m7_trials_next(t,age+1000,100000) == age+975);
+    const uint64_t age = streaming_trial_age(t,0);
+    assert(streaming_trials_next(t,age,100000) == age+125);
+    assert(streaming_trials_next(t,age,100000+STREAMING_VRR_FEEDBACK_STALE_US) == age);
+    t->run.severity = (StreamingSeverity){50,10000};
+    assert(streaming_trials_next(t,age,100000) == age); // Stop even partway through a ramp.
+    t->run.trial[0].severity = (StreamingSeverity){50,10000};
+    t->run.severity = (StreamingSeverity){51,10000};
+    assert(streaming_trials_next(t,age,100000) == age); // No predicted benefit remains.
+    t->run.severity = (StreamingSeverity){50,10000};
+    streaming_trials_choose(t);
+    assert(t->run.selected == 0 && streaming_trials_next(t,age+1000,100000) == age+975);
     t->run.start = 100000;
-    assert(m7_trials_next(t,age+1000,200000) == age+1000);
-    assert(m7_trials_next(t,age+1000,5100000) == age+975);
-    t->run.clean_originals = M7_ADAPTIVE_BLOCK;
-    assert(m7_trials_next(t,age+1000,200000) == age+975);
+    assert(streaming_trials_next(t,age+1000,200000) == age+1000);
+    assert(streaming_trials_next(t,age+1000,5100000) == age+975);
+    t->run.clean_originals = STREAMING_ADAPTIVE_BLOCK;
+    assert(streaming_trials_next(t,age+1000,200000) == age+975);
     t->run.start = t->run.clean_originals = 0;
     // Shrink past a better-than-goal current delay to the shallowest candidate
     // within the allowed severity budget.
     t->window.goal = 9950;
     t->run.observed = t->run.comparisons = 10000;
-    t->run.severity = (M7Severity){15,10000};
+    t->run.severity = (StreamingSeverity){15,10000};
     t->run.selected = 5;
-    for (unsigned i=0; i<t->count; ++i) t->run.trial[i].severity = (M7Severity){15,10000};
-    t->run.trial[0].severity = (M7Severity){51,10000};
-    t->run.trial[1].severity = (M7Severity){38,10000};
-    t->run.trial[2].severity = (M7Severity){37,10000};
-    m7_trials_choose(t);
+    for (unsigned i=0; i<t->count; ++i) t->run.trial[i].severity = (StreamingSeverity){15,10000};
+    t->run.trial[0].severity = (StreamingSeverity){51,10000};
+    t->run.trial[1].severity = (StreamingSeverity){38,10000};
+    t->run.trial[2].severity = (StreamingSeverity){37,10000};
+    streaming_trials_choose(t);
     assert(t->run.selected == 1);
     // Earlier bursts are still counted. A clean run at all depths
     // can release the reserve only once measured playback meets the goal.
     t->run.clean_originals = 1199;
-    m7_trials_choose(t);
+    streaming_trials_choose(t);
     assert(t->run.selected == 1);
     t->run.clean_originals = 1200;
-    m7_trials_choose(t);
+    streaming_trials_choose(t);
     assert(t->run.selected == 0 && t->run.trial[0].severity.loss_us == 51 && t->run.severity.loss_us == 15);
-    assert(m7_trials_next(t,age+1000,100000) == age+975);
-    t->run.trial[0].severity = (M7Severity){0,10000};
+    assert(streaming_trials_next(t,age+1000,100000) == age+975);
+    t->run.trial[0].severity = (StreamingSeverity){0,10000};
     t->run.trial[0].misses = 0;
-    assert(m7_trials_next(t,age+1000,100000) == age+875);
-    m7_trials_display(t,0,0,0,NULL,0);
+    assert(streaming_trials_next(t,age+1000,100000) == age+875);
+    streaming_trials_display(t,0,0,0,NULL,0);
     assert(!t->run.clean_originals);
     // Verify single-refresh floor, warmup start bound, and bitmask bound.
-    assert(m7_trial_age(t,0) == 8333);
-    m7_trials_reset(t);
-    assert(m7_trial_age(t,t->run.selected) <= M7_REPAIR_AGE_US+t->window.refresh/3);
+    assert(streaming_trial_age(t,0) == 8333);
+    streaming_trials_reset(t);
+    assert(streaming_trial_age(t,t->run.selected) <= STREAMING_REPAIR_AGE_US+t->window.refresh/3);
     free(t);
-    M7FifoTrials *t60 = m7_trials_open(m7_predictive_at_age, 50000, 16666, 500, 9950, 120);
-    assert(t60 && m7_trial_age(t60,0) == 16666 && t60->count <= M7_TRIAL_COUNT);
+    StreamingFifoTrials *t60 = streaming_trials_open(streaming_predictive_at_age, 50000, 16666, 500, 9950, 120);
+    assert(t60 && streaming_trial_age(t60,0) == 16666 && t60->count <= STREAMING_TRIAL_COUNT);
     free(t60);
-    M7FifoTrials *tmax = m7_trials_open(m7_predictive_at_age, M7_FIFO_MAX_AGE_US, 1000, 500, 9950, 120);
-    assert(tmax && m7_trial_age(tmax,0) == 1000 && tmax->count <= M7_TRIAL_COUNT);
+    StreamingFifoTrials *tmax = streaming_trials_open(streaming_predictive_at_age, STREAMING_FIFO_MAX_AGE_US, 1000, 500, 9950, 120);
+    assert(tmax && streaming_trial_age(tmax,0) == 1000 && tmax->count <= STREAMING_TRIAL_COUNT);
     free(tmax);
-    // Predictive FIFO ready lead must agree with m7_fifo_earliest's 5/6 refresh cap.
-    struct tracker cap_test = {.fifo_playout=m7_fifo_advance, .adaptive_playout=m7_adaptive_advance,
-                               .predictive_playout=m7_predictive_advance, .refresh_us=8333,
+    // Predictive FIFO ready lead must agree with streaming_fifo_earliest's 5/6 refresh cap.
+    struct tracker cap_test = {.fifo_playout=streaming_fifo_advance, .adaptive_playout=streaming_adaptive_advance,
+                               .predictive_playout=streaming_predictive_advance, .refresh_us=8333,
                                .ready={.calibrated=8333}};
-    assert(ml_feedback_ready_lead(&cap_test) == m7_fifo_lead_cap(8333));
+    assert(ml_feedback_ready_lead(&cap_test) == streaming_fifo_lead_cap(8333));
     cap_test.ready.calibrated = 5300;
     assert(ml_feedback_ready_lead(&cap_test) == 5300);
     cap_test.predictive_playout = NULL;
@@ -564,49 +564,49 @@ static void trial_choice_test(void)
     assert(ml_feedback_ready_lead(&cap_test) == 8333);
 
     // Unmet goal with tied unavoidable stalls must stay at or above min_age,
-    // and m7_trials_model must skip floor_age updates for uncalibrated lead or
-    // queued frames and cap lead at m7_fifo_lead_cap(refresh).
-    M7FifoTrials *ft = m7_trials_open(m7_predictive_at_age, m7_fifo_limit(116,120,6000),
+    // and streaming_trials_model must skip floor_age updates for uncalibrated lead or
+    // queued frames and cap lead at streaming_fifo_lead_cap(refresh).
+    StreamingFifoTrials *ft = streaming_trials_open(streaming_predictive_at_age, streaming_fifo_limit(116,120,6000),
                                       8333, 500, 9950, 120);
     assert(ft);
-    M7FifoControl uncal = {.lead=0, .service=4000};
-    M7FifoControl inflated = {.lead=8333, .service=4000};
-    M7TrialEvent ev = {.time=120000, .id=1, .interval=8621, .intended=8621};
-    M7TrialFrame fr = {.motion={1,900,0,1}, .id=1, .receive=100000, .assembled=104000,
+    StreamingFifoControl uncal = {.lead=0, .service=4000};
+    StreamingFifoControl inflated = {.lead=8333, .service=4000};
+    StreamingTrialEvent ev = {.time=120000, .id=1, .interval=8621, .intended=8621};
+    StreamingTrialFrame fr = {.motion={1,900,0,1}, .id=1, .receive=100000, .assembled=104000,
                        .deadline=127000, .start=104200, .gpu=108500, .submit=108000};
     // The measured flip remains 600 us late. A different trial deadline
     // carries half of that excursion, subject to the full readiness floor.
-    M7TrialEvent late = {.time=127600, .id=1, .interval=9221, .intended=8621, .missed=1};
-    (void)m7_trials_model(ft, &late, &fr, &inflated, 0);
-    assert(late.missed && ft->run.trial[20].flip == 100000+m7_trial_age(ft,20)+300);
-    assert(ft->run.trial[0].flip == fr.gpu+m7_fifo_lead_cap(8333));
-    m7_trials_reset(ft);
-    (void)m7_trials_model(ft, &ev, &fr, &uncal, 0);
+    StreamingTrialEvent late = {.time=127600, .id=1, .interval=9221, .intended=8621, .missed=1};
+    (void)streaming_trials_model(ft, &late, &fr, &inflated, 0);
+    assert(late.missed && ft->run.trial[20].flip == 100000+streaming_trial_age(ft,20)+300);
+    assert(ft->run.trial[0].flip == fr.gpu+streaming_fifo_lead_cap(8333));
+    streaming_trials_reset(ft);
+    (void)streaming_trials_model(ft, &ev, &fr, &uncal, 0);
     assert(!ft->run.floor_age);
-    M7TrialFrame qfr = fr;
+    StreamingTrialFrame qfr = fr;
     qfr.start = 105000;
     qfr.deadline = 126000;
     qfr.gpu = 109500;
-    (void)m7_trials_model(ft, &ev, &qfr, &inflated, 0);
+    (void)streaming_trials_model(ft, &ev, &qfr, &inflated, 0);
     assert(!ft->run.floor_age);
-    (void)m7_trials_model(ft, &ev, &fr, &inflated, 0);
-    assert(ft->run.floor_age == (108500 + m7_fifo_lead_cap(8333)) - 100000);
+    (void)streaming_trials_model(ft, &ev, &fr, &inflated, 0);
+    assert(ft->run.floor_age == (108500 + streaming_fifo_lead_cap(8333)) - 100000);
     ft->run.observed = ft->run.comparisons = 10000;
-    ft->run.original_pairs = M7_ADAPTIVE_BLOCK;
-    ft->run.severity = (M7Severity){120,10000};
-    for (unsigned i=0; i<ft->count; ++i) ft->run.trial[i].severity = (M7Severity){120,10000};
+    ft->run.original_pairs = STREAMING_ADAPTIVE_BLOCK;
+    ft->run.severity = (StreamingSeverity){120,10000};
+    for (unsigned i=0; i<ft->count; ++i) ft->run.trial[i].severity = (StreamingSeverity){120,10000};
     ft->run.selected = 10;
-    m7_trials_choose(ft);
-    assert(m7_trial_age(ft, ft->run.selected) >= ft->run.floor_age + ft->window.tolerance/2);
-    assert(m7_trial_age(ft, ft->run.selected) == 16333);
+    streaming_trials_choose(ft);
+    assert(streaming_trial_age(ft, ft->run.selected) >= ft->run.floor_age + ft->window.tolerance/2);
+    assert(streaming_trial_age(ft, ft->run.selected) == 16333);
     // The safety margin rounds past a trial which already covers the
     // same stalls. A worse result at 16.33 ms cannot justify 30.33 ms.
-    ft->run.trial[7].severity = (M7Severity){90,10000};
-    ft->run.trial[22].severity = (M7Severity){90,10000};
-    m7_trials_choose(ft);
+    ft->run.trial[7].severity = (StreamingSeverity){90,10000};
+    ft->run.trial[22].severity = (StreamingSeverity){90,10000};
+    streaming_trials_choose(ft);
     assert(ft->run.selected == 8);
-    ft->run.trial[22].severity = (M7Severity){80,10000};
-    m7_trials_choose(ft);
+    ft->run.trial[22].severity = (StreamingSeverity){80,10000};
+    streaming_trials_choose(ft);
     assert(ft->run.selected == 22);
     free(ft);
 }
@@ -615,182 +615,182 @@ static void trial_choice_test(void)
 // nor a change in compositor delay alone tells us which holds would help.
 static void timed_slot_test(void)
 {
-    M7FifoTrials *t = m7_trials_open(m7_predictive_smooth,M7_REPAIR_AGE_US,8333,500,9950,10);
+    StreamingFifoTrials *t = streaming_trials_open(streaming_predictive_smooth,STREAMING_REPAIR_AGE_US,8333,500,9950,10);
     assert(t);
-    m7_trials_use_slots(t,8620);
-    M7FifoControl control = {0};
-    M7AdaptiveFifo clock = {0};
-    M7WholeTiming s = {.next={1,900,0,1},.receive=100000,.assembled=103000};
+    streaming_trials_use_slots(t,8620);
+    StreamingFifoControl control = {0};
+    StreamingAdaptiveFifo clock = {0};
+    StreamingWholeTiming s = {.next={1,900,0,1},.receive=100000,.assembled=103000};
     // The fallback still expires at packet age. The first slot uses the startup offset.
-    m7_trials_slot(t,1,0,117000);
-    assert(m7_trials_plan(t,&clock,&control,&s,&t->window,104000)==117000);
-    m7_trials_slot(t,1,103000,117000);
-    assert(m7_trials_plan(t,&clock,&control,&s,&t->window,104000)==116000);
-    assert(!m7_trials_plan(t,&clock,&control,&s,&t->window,125000));
+    streaming_trials_slot(t,1,0,117000);
+    assert(streaming_trials_plan(t,&clock,&control,&s,&t->window,104000)==117000);
+    streaming_trials_slot(t,1,103000,117000);
+    assert(streaming_trials_plan(t,&clock,&control,&s,&t->window,104000)==116000);
+    assert(!streaming_trials_plan(t,&clock,&control,&s,&t->window,125000));
     // Same 10 ms source with intermittent 3 ms late GPU completions.
     // Actual flips currently show the entire excursion. Holding until
     // the late completion can remove it. No calibrated lead at startup.
     for (unsigned i=1; i<=512; ++i) {
         const uint64_t slot = 200000+10000*i;
         const uint64_t gpu = slot+6000+(i%8==0 ? 3000 : 0);
-        s = (M7WholeTiming){.next={i,900*i,0,1},.receive=slot-3000,.assembled=slot};
-        m7_trials_slot(t,i,slot,0);
-        m7_trials_submit(t,i,&s,0,slot+10000,slot+100,slot+1000,10000);
-        if (i%2) m7_trials_gpu(t,i,gpu,&control,0);
-        m7_trials_display(t,i,gpu+4000,10000,&control,0);
-        if (!(i%2)) m7_trials_gpu(t,i,gpu,&control,0);
-        m7_trials_gpu(t,i,gpu+9999,&control,0);
+        s = (StreamingWholeTiming){.next={i,900*i,0,1},.receive=slot-3000,.assembled=slot};
+        streaming_trials_slot(t,i,slot,0);
+        streaming_trials_submit(t,i,&s,0,slot+10000,slot+100,slot+1000,10000);
+        if (i%2) streaming_trials_gpu(t,i,gpu,&control,0);
+        streaming_trials_display(t,i,gpu+4000,10000,&control,0);
+        if (!(i%2)) streaming_trials_gpu(t,i,gpu,&control,0);
+        streaming_trials_gpu(t,i,gpu+9999,&control,0);
     }
     assert(t->run.misses && !t->run.waiting && t->run.comparisons==511);
     assert(t->run.floor_age==9900 && t->run.min_tail==4000);
     // 5.9 ms execution and 4 ms scanout leave just 100 us of hold.
-    assert(m7_delay_p95(&t->run.latency)==100);
-    assert(m7_trial_age(t,t->run.selected)==13000);
-    assert(m7_trials_next(t,10000,t->run.flip)==10125);
-    assert(m7_trials_next(t,10000,t->run.flip+M7_VRR_FEEDBACK_STALE_US)==10000);
+    assert(streaming_delay_p95(&t->run.latency)==100);
+    assert(streaming_trial_age(t,t->run.selected)==13000);
+    assert(streaming_trials_next(t,10000,t->run.flip)==10125);
+    assert(streaming_trials_next(t,10000,t->run.flip+STREAMING_VRR_FEEDBACK_STALE_US)==10000);
     const uint64_t now = t->run.flip;
-    clock = (M7AdaptiveFifo){.source={512,460800,0,1},.age=10000,.deadline=now,.interval=10000};
-    s = (M7WholeTiming){.next={513,461700,0,1},.receive=now-3000,.assembled=now};
+    clock = (StreamingAdaptiveFifo){.source={512,460800,0,1},.age=10000,.deadline=now,.interval=10000};
+    s = (StreamingWholeTiming){.next={513,461700,0,1},.receive=now-3000,.assembled=now};
     // The source correction already spent 450 of the 500 us.
-    m7_trials_slot(t,513,now+450,0);
-    assert(m7_trials_plan(t,&clock,&control,&s,&t->window,now)==now+10500);
+    streaming_trials_slot(t,513,now+450,0);
+    assert(streaming_trials_plan(t,&clock,&control,&s,&t->window,now)==now+10500);
     assert(clock.age==10050);
     s.next.seq++; s.next.rtp+=900;
     s.receive+=10000; s.assembled+=10000;
-    M7AdaptiveFifo preview = clock;
-    assert(m7_trials_plan(t,&preview,&control,&s,&t->window,now+10000)>clock.deadline);
+    StreamingAdaptiveFifo preview = clock;
+    assert(streaming_trials_plan(t,&preview,&control,&s,&t->window,now+10000)>clock.deadline);
     assert(clock.age==10050 && t->slot_seq==513);
-    m7_trials_slot(t,514,now+10000,0);
+    streaming_trials_slot(t,514,now+10000,0);
     // Once the measured goal is met, a shallower trial can guide release.
     t->run.severity.loss_us=0;
     clock.age=14000;
     clock.deadline=now+14490;
     clock.interval=10000;
-    assert(m7_trials_plan(t,&clock,&control,&s,&t->window,now+10000)==now+23990);
+    assert(streaming_trials_plan(t,&clock,&control,&s,&t->window,now+10000)==now+23990);
     assert(clock.age==13990);
-    m7_trials_reset(t);
+    streaming_trials_reset(t);
     assert(!t->run.latency.count && !t->slot && !t->run.floor_age && !t->run.min_tail);
     free(t);
 }
 
 static void timed_slot_reserve_test(void)
 {
-    M7FifoTrials *t = m7_trials_open(m7_predictive_smooth,52776,8333,500,9995,120);
+    StreamingFifoTrials *t = streaming_trials_open(streaming_predictive_smooth,52776,8333,500,9995,120);
     assert(t);
-    m7_trials_use_slots(t,34482);
-    M7FifoLatency *w = &t->run.latency;
+    streaming_trials_use_slots(t,34482);
+    StreamingFifoLatency *w = &t->run.latency;
     t->run.observed = t->run.comparisons = 100;
-    t->run.severity = (M7Severity){1000,100000}; // A past stall is still in the score.
+    t->run.severity = (StreamingSeverity){1000,100000}; // A past stall is still in the score.
     t->run.selected = t->count-1;
     const uint64_t now = 6000000;
     t->run.flip = now;
     // A standing 40 ms offset. 95 originals could have been shown at
     // 14 ms, and five took 35 ms. Don't charge the queue to service.
     for (unsigned i=0; i<100; ++i)
-        m7_delay_observe(w,now-100+i,i<5 ? 5000 : 26000,i<5 ? 35000 : 14000);
-    assert(!m7_trials_met(t) && m7_delay_p95(w)<t->allowance);
-    assert(m7_trials_next(t,40000,now)==39975);
-    assert(m7_trials_next(t,22340,now)==22333);
-    assert(m7_trials_next(t,22333,now)==22333);
-    assert(m7_trials_next(t,22300,now)==22333);
-    assert(m7_trials_next(t,40000,now+M7_VRR_FEEDBACK_STALE_US)==40000);
+        streaming_delay_observe(w,now-100+i,i<5 ? 5000 : 26000,i<5 ? 35000 : 14000);
+    assert(!streaming_trials_met(t) && streaming_delay_p95(w)<t->allowance);
+    assert(streaming_trials_next(t,40000,now)==39975);
+    assert(streaming_trials_next(t,22340,now)==22333);
+    assert(streaming_trials_next(t,22333,now)==22333);
+    assert(streaming_trials_next(t,22300,now)==22333);
+    assert(streaming_trials_next(t,40000,now+STREAMING_VRR_FEEDBACK_STALE_US)==40000);
     // A sixth late original pushes readiness above the old reserve.
-    m7_delay_observe(w,now,5000,35000);
-    assert(m7_trials_next(t,22333,now)==22458);
-    assert(m7_trials_next(t,40000,now)==40000);
+    streaming_delay_observe(w,now,5000,35000);
+    assert(streaming_trials_next(t,22333,now)==22458);
+    assert(streaming_trials_next(t,40000,now)==40000);
     // A shorter preset allowance still takes priority.
     t->allowance = 8620;
-    assert(m7_trials_next(t,23000,now)==22975);
+    assert(streaming_trials_next(t,23000,now)==22975);
     free(t);
 }
 
 static void latency_goal_test(void)
 {
-    M7FifoTrials *t = m7_trials_open(m7_predictive_smooth,25000,8333,500,9900,60);
+    StreamingFifoTrials *t = streaming_trials_open(streaming_predictive_smooth,25000,8333,500,9900,60);
     assert(t);
-    m7_trials_use_slots(t,4310);
-    M7FifoLatency *w = &t->run.latency;
+    streaming_trials_use_slots(t,4310);
+    StreamingFifoLatency *w = &t->run.latency;
     t->run.selected = 0; // All deeper modeled scores tie.
     t->run.observed = t->run.comparisons = 100;
-    t->run.severity = (M7Severity){101,10000};
+    t->run.severity = (StreamingSeverity){101,10000};
     const uint64_t now = 6000000;
     t->run.flip = now;
     for (unsigned i=0; i<40; ++i)
-        m7_delay_observe(w,now-40+i,i<2 ? 6000 : 300,12000);
+        streaming_delay_observe(w,now-40+i,i<2 ? 6000 : 300,12000);
     // Exactly 5% may exceed the limit. Growth does not depend on the
     // model's preferred depth, but pauses on stale GPU or display data.
-    assert(m7_delay_p95(w)==300);
-    assert(m7_trials_next(t,15000,now)==15125);
-    assert(m7_trials_next(t,15000,now+M7_VRR_FEEDBACK_STALE_US)==15000);
+    assert(streaming_delay_p95(w)==300);
+    assert(streaming_trials_next(t,15000,now)==15125);
+    assert(streaming_trials_next(t,15000,now+STREAMING_VRR_FEEDBACK_STALE_US)==15000);
     t->run.severity.loss_us=100;
-    assert(m7_trials_next(t,15000,now)<=15000);
+    assert(streaming_trials_next(t,15000,now)<=15000);
     t->run.severity.loss_us=101;
-    m7_delay_observe(w,now,4310,12000);
-    assert(m7_delay_p95(w)==4310 && m7_trials_next(t,15000,now)==15000);
-    m7_delay_observe(w,now+1,5310,12000);
-    assert(m7_delay_p95(w)==5310 && m7_trials_next(t,17000,now+1)==16975);
+    streaming_delay_observe(w,now,4310,12000);
+    assert(streaming_delay_p95(w)==4310 && streaming_trials_next(t,15000,now)==15000);
+    streaming_delay_observe(w,now+1,5310,12000);
+    assert(streaming_delay_p95(w)==5310 && streaming_trials_next(t,17000,now+1)==16975);
     // Expire duplicates at the exact window edge, then wrap the ring.
-    m7_delay_observe(w,now+M7_DELAY_WINDOW_US,200,12500);
-    assert(w->count==2 && m7_delay_p95(w)==5310);
-    for (unsigned i=1; i<=2*M7_DELAY_COUNT; ++i)
-        m7_delay_observe(w,now+M7_DELAY_WINDOW_US+1000*i,200+i%20,12500);
-    assert(w->count==5000 && m7_delay_p95(w)==218);
-    m7_trials_reset(t);
-    assert(!w->count && !w->last && !m7_delay_p95(w));
+    streaming_delay_observe(w,now+STREAMING_DELAY_WINDOW_US,200,12500);
+    assert(w->count==2 && streaming_delay_p95(w)==5310);
+    for (unsigned i=1; i<=2*STREAMING_DELAY_COUNT; ++i)
+        streaming_delay_observe(w,now+STREAMING_DELAY_WINDOW_US+1000*i,200+i%20,12500);
+    assert(w->count==5000 && streaming_delay_p95(w)==218);
+    streaming_trials_reset(t);
+    assert(!w->count && !w->last && !streaming_delay_p95(w));
     // A queued decode spends 1 ms behind the preceding GPU job. The
     // paired no-hold replay prices only the 7 ms of new work.
-    M7TrialFrame f = {.id=1, .slot=100000, .assembled=100000, .start=105000,
+    StreamingTrialFrame f = {.id=1, .slot=100000, .assembled=100000, .start=105000,
                       .submit=106000, .gpu=113000, .deadline=118000, .age=18000};
-    M7TrialEvent e = {.time=118000};
-    m7_trials_latency(t,&e,&f,0,6944);
+    StreamingTrialEvent e = {.time=118000};
+    streaming_trials_latency(t,&e,&f,0,6944);
     assert(t->run.immediate==113000);
-    f = (M7TrialFrame){.id=2, .slot=110000, .assembled=110000, .start=112000,
+    f = (StreamingTrialFrame){.id=2, .slot=110000, .assembled=110000, .start=112000,
                        .submit=118000, .gpu=120000, .deadline=128000, .age=18000};
     e.time=128000;
-    m7_trials_latency(t,&e,&f,0,6944);
-    assert(t->run.immediate==122000 && m7_delay_p95(w)==6000);
+    streaming_trials_latency(t,&e,&f,0,6944);
+    assert(t->run.immediate==122000 && streaming_delay_p95(w)==6000);
     free(t);
 
     // Deep FIFO uses the same measured gate. A projection can lower the
     // score but has no matching original from which to infer added delay.
-    t = m7_trials_open(m7_predictive_smooth,52776,8333,500,9995,300);
+    t = streaming_trials_open(streaming_predictive_smooth,52776,8333,500,9995,300);
     assert(t);
     t->allowance = 34482;
-    M7FifoControl control = {.lead=6700};
+    StreamingFifoControl control = {.lead=6700};
     for (unsigned i=1; i<=40; ++i) {
         const uint64_t rx = 1000000+10000*i;
-        const M7WholeTiming s = {.next={i,900*i,0,1},.receive=rx,.assembled=rx+3000};
-        m7_trials_submit(t,i,&s,0,rx+30000,rx+3000,rx+4000,30000);
-        m7_trials_gpu(t,i,rx+8000,&control,-1400);
-        m7_trials_display(t,i,rx+28600,10000,&control,-1400);
+        const StreamingWholeTiming s = {.next={i,900*i,0,1},.receive=rx,.assembled=rx+3000};
+        streaming_trials_submit(t,i,&s,0,rx+30000,rx+3000,rx+4000,30000);
+        streaming_trials_gpu(t,i,rx+8000,&control,-1400);
+        streaming_trials_display(t,i,rx+28600,10000,&control,-1400);
     }
-    assert(t->run.latency.count==40 && m7_trials_met(t));
-    assert(m7_trials_next(t,30000,t->run.flip)<=30000);
-    m7_trials_display(t,0,t->run.flip+14000,10000,&control,-1400);
-    assert(t->run.latency.count==40 && !m7_trials_met(t));
-    assert(m7_trials_next(t,30000,t->run.flip)==30125);
-    m7_trials_display(t,0,0,0,&control,0);
-    assert(!t->run.latency.count && m7_trials_next(t,30000,2000000)==30000);
+    assert(t->run.latency.count==40 && streaming_trials_met(t));
+    assert(streaming_trials_next(t,30000,t->run.flip)<=30000);
+    streaming_trials_display(t,0,t->run.flip+14000,10000,&control,-1400);
+    assert(t->run.latency.count==40 && !streaming_trials_met(t));
+    assert(streaming_trials_next(t,30000,t->run.flip)==30125);
+    streaming_trials_display(t,0,0,0,&control,0);
+    assert(!t->run.latency.count && streaming_trials_next(t,30000,2000000)==30000);
     free(t);
 }
 
 static void timed_slot_high_refresh_test(void)
 {
-    M7FifoTrials *t = m7_trials_open(m7_predictive_smooth,45200,6060,500,9900,120);
+    StreamingFifoTrials *t = streaming_trials_open(streaming_predictive_smooth,45200,6060,500,9900,120);
     assert(t);
-    m7_trials_use_slots(t,3184);
-    M7FifoControl control = {0};
+    streaming_trials_use_slots(t,3184);
+    StreamingFifoControl control = {0};
     // 157 FPS on a 165 Hz display. The 4.15 ms GPU-to-flip tail is
     // physical time, even when timed requests land 1.5 ms early.
-    const unsigned count = 4*M7_ADAPTIVE_BLOCK;
+    const unsigned count = 4*STREAMING_ADAPTIVE_BLOCK;
     uint64_t slot = 100000;
     for (unsigned i=1; i<=count; ++i) {
         slot += 6370;
-        M7WholeTiming s = {.next={i,573*i,0,1},.receive=slot,.assembled=slot+2500};
-        m7_trials_slot(t,i,slot,0);
-        m7_trials_submit(t,i,&s,0,slot+11200,slot+2620,slot+4000,11200);
-        m7_trials_display(t,i,slot+10350,6370,&control,-1500);
-        m7_trials_gpu(t,i,slot+6200,&control,-1500);
+        StreamingWholeTiming s = {.next={i,573*i,0,1},.receive=slot,.assembled=slot+2500};
+        streaming_trials_slot(t,i,slot,0);
+        streaming_trials_submit(t,i,&s,0,slot+11200,slot+2620,slot+4000,11200);
+        streaming_trials_display(t,i,slot+10350,6370,&control,-1500);
+        streaming_trials_gpu(t,i,slot+6200,&control,-1500);
         if (i<count) assert(!t->run.tail_confirmed);
     }
     assert(t->run.tail_confirmed && t->run.immediate==slot+10350);
@@ -798,118 +798,118 @@ static void timed_slot_high_refresh_test(void)
     // The no-hold clock buys temporary room even if a past burst is
     // still in the score window. Never borrow it across a missing ID.
     const uint64_t now = t->run.flip;
-    M7FifoLatency *w = &t->run.latency;
-    *w = (M7FifoLatency){0};
+    StreamingFifoLatency *w = &t->run.latency;
+    *w = (StreamingFifoLatency){0};
     for (unsigned i=0; i<100; ++i)
-        m7_delay_observe(w,now-99+i,2000,i<10 ? 13500 : 8500);
-    t->run.severity = (M7Severity){2000,100000};
-    m7_trials_slot(t,count+2,slot+12740,0);
-    assert(!m7_trials_refresh_budget(t));
-    M7WholeTiming next = {.next={count+1,573*(count+1),0,1},.receive=slot+6370,.assembled=slot+8870};
-    m7_trials_submit(t,count+1,&next,0,slot+17570,slot+8990,slot+10370,11200);
-    assert(m7_trials_refresh_budget(t)==13914);
-    assert(m7_trials_next(t,13000,now)==13250);
-    assert(m7_trials_next(t,13800,now)==13914);
-    assert(m7_trials_next(t,14600,now)==14100);
-    assert(m7_trials_next(t,13000,now+M7_VRR_FEEDBACK_STALE_US)==13000);
-    for (unsigned i=1; i<=6; ++i) m7_delay_observe(w,now+i,3184,8500);
-    assert(m7_trials_next(t,13000,now+6)==13000);
-    for (unsigned i=7; i<=12; ++i) m7_delay_observe(w,now+i,3384,8500);
-    assert(m7_trials_next(t,13000,now+12)==12975);
+        streaming_delay_observe(w,now-99+i,2000,i<10 ? 13500 : 8500);
+    t->run.severity = (StreamingSeverity){2000,100000};
+    streaming_trials_slot(t,count+2,slot+12740,0);
+    assert(!streaming_trials_refresh_budget(t));
+    StreamingWholeTiming next = {.next={count+1,573*(count+1),0,1},.receive=slot+6370,.assembled=slot+8870};
+    streaming_trials_submit(t,count+1,&next,0,slot+17570,slot+8990,slot+10370,11200);
+    assert(streaming_trials_refresh_budget(t)==13914);
+    assert(streaming_trials_next(t,13000,now)==13250);
+    assert(streaming_trials_next(t,13800,now)==13914);
+    assert(streaming_trials_next(t,14600,now)==14100);
+    assert(streaming_trials_next(t,13000,now+STREAMING_VRR_FEEDBACK_STALE_US)==13000);
+    for (unsigned i=1; i<=6; ++i) streaming_delay_observe(w,now+i,3184,8500);
+    assert(streaming_trials_next(t,13000,now+6)==13000);
+    for (unsigned i=7; i<=12; ++i) streaming_delay_observe(w,now+i,3384,8500);
+    assert(streaming_trials_next(t,13000,now+12)==12975);
     t->run.severity.loss_us=0;
-    assert(m7_trials_next(t,13000,now+12)<=13000);
-    m7_trials_slot(t,count+3,slot+19110,0);
-    assert(!m7_trials_refresh_budget(t));
-    m7_trials_reset(t);
+    assert(streaming_trials_next(t,13000,now+12)<=13000);
+    streaming_trials_slot(t,count+3,slot+19110,0);
+    assert(!streaming_trials_refresh_budget(t));
+    streaming_trials_reset(t);
     assert(!t->run.tail_confirmed && !t->run.early_us);
     free(t);
 }
 
 static void timed_slot_tail_test(void)
 {
-    M7FifoTrials *t = m7_trials_open(m7_predictive_smooth,25000,8333,500,9900,60);
+    StreamingFifoTrials *t = streaming_trials_open(streaming_predictive_smooth,25000,8333,500,9900,60);
     assert(t);
-    m7_trials_use_slots(t,4310);
-    M7FifoControl control = {0};
+    streaming_trials_use_slots(t,4310);
+    StreamingFifoControl control = {0};
     // Reproduce an early 4.14 ms path followed by 5.4 ms readiness.
     // First show deliberate holds, then late flips. The phase is -1.4 ms.
-    for (unsigned i=1; i<=6*M7_ADAPTIVE_BLOCK+1; ++i) {
+    for (unsigned i=1; i<=6*STREAMING_ADAPTIVE_BLOCK+1; ++i) {
         const uint64_t slot = 100000+12000*i;
         const uint64_t gpu = slot+6000;
-        const int held = i>M7_ADAPTIVE_BLOCK && i<=5*M7_ADAPTIVE_BLOCK;
-        const unsigned tail = i<=M7_ADAPTIVE_BLOCK ? 4140 :
-            i>6*M7_ADAPTIVE_BLOCK ? 4100 : 5400;
+        const int held = i>STREAMING_ADAPTIVE_BLOCK && i<=5*STREAMING_ADAPTIVE_BLOCK;
+        const unsigned tail = i<=STREAMING_ADAPTIVE_BLOCK ? 4140 :
+            i>6*STREAMING_ADAPTIVE_BLOCK ? 4100 : 5400;
         const uint64_t deadline = gpu+(held ? tail+1400 : 5500);
-        M7WholeTiming s = {.next={i,1080*i,0,1},.receive=slot-3000,.assembled=slot};
-        m7_trials_slot(t,i,slot,0);
-        m7_trials_submit(t,i,&s,0,deadline,slot,slot+1000,deadline-slot);
-        m7_trials_display(t,i,gpu+tail,12000,&control,-1400);
-        m7_trials_gpu(t,i,gpu,&control,-1400);
-        if (i<6*M7_ADAPTIVE_BLOCK) assert(t->run.min_tail==4140);
-        if (i==6*M7_ADAPTIVE_BLOCK) {
+        StreamingWholeTiming s = {.next={i,1080*i,0,1},.receive=slot-3000,.assembled=slot};
+        streaming_trials_slot(t,i,slot,0);
+        streaming_trials_submit(t,i,&s,0,deadline,slot,slot+1000,deadline-slot);
+        streaming_trials_display(t,i,gpu+tail,12000,&control,-1400);
+        streaming_trials_gpu(t,i,gpu,&control,-1400);
+        if (i<6*STREAMING_ADAPTIVE_BLOCK) assert(t->run.min_tail==4140);
+        if (i==6*STREAMING_ADAPTIVE_BLOCK) {
             assert(t->run.min_tail==5400);
             assert(t->run.immediate==slot+6000+5400);
         }
     }
     assert(t->run.min_tail==4100);
-    m7_trials_reset(t);
+    streaming_trials_reset(t);
     assert(!t->run.block_tail && !t->run.prior_tail[0] && !t->run.late_flips);
     free(t);
 }
 
 static void trial_history_test(unsigned seconds, unsigned tolerance)
 {
-    M7FifoTrials *t = m7_trials_open(m7_predictive_at_age, 34482, 8333, tolerance, 9950, seconds);
-    M7FifoControl live = {.lead=6800, .service=4500};
-    M7PacingScore score = {0};
+    StreamingFifoTrials *t = streaming_trials_open(streaming_predictive_at_age, 34482, 8333, tolerance, 9950, seconds);
+    StreamingFifoControl live = {.lead=6800, .service=4500};
+    StreamingPacingScore score = {0};
     assert(t);
-    M7WholeTiming s = {.next={1,900,0,1},.receive=100000,.assembled=103000};
-    m7_trials_submit(t,1,&s,0,125000,103100,105000,25000);
-    m7_trials_display(t,1,125000,0,&live,0);
-    m7_trials_display(t,0,135000,0,&live,0);
+    StreamingWholeTiming s = {.next={1,900,0,1},.receive=100000,.assembled=103000};
+    streaming_trials_submit(t,1,&s,0,125000,103100,105000,25000);
+    streaming_trials_display(t,1,125000,0,&live,0);
+    streaming_trials_display(t,0,135000,0,&live,0);
     assert(t->run.waiting == 2);
-    m7_trials_gpu(t,1,109000,&live,0);
+    streaming_trials_gpu(t,1,109000,&live,0);
     assert(!t->run.waiting && t->run.trial[0].control.projections == 1);
-    s = (M7WholeTiming){.next={2,2745,0,1},.receive=120500,.assembled=123500};
-    m7_trials_submit(t,2,&s,0,145500,124500,125500,25000);
-    m7_trials_gpu(t,2,129500,&live,0);
-    m7_trials_display(t,2,145500,10000,&live,0);
-    m7_trials_gpu(t,2,129500,&live,0);
+    s = (StreamingWholeTiming){.next={2,2745,0,1},.receive=120500,.assembled=123500};
+    streaming_trials_submit(t,2,&s,0,145500,124500,125500,25000);
+    streaming_trials_gpu(t,2,129500,&live,0);
+    streaming_trials_display(t,2,145500,10000,&live,0);
+    streaming_trials_gpu(t,2,129500,&live,0);
     assert(t->run.comparisons == 1 && t->run.misses == 0);
     assert(t->run.trial[0].control.projections == 0);
-    m7_trials_display(t,0,156501,10500,&live,0); // 501 us change after exactly 500.
-    m7_trials_display(t,0,190000,11001,&live,0); // A large hitch still costs one.
-    assert(m7_trials_score(t,190000,&score) && score.display);
+    streaming_trials_display(t,0,156501,10500,&live,0); // 501 us change after exactly 500.
+    streaming_trials_display(t,0,190000,11001,&live,0); // A large hitch still costs one.
+    assert(streaming_trials_score(t,190000,&score) && score.display);
     assert(score.eligible == 3 && score.failed == (tolerance==500 ? 2u : 1u));
     assert(score.worst_us == 22498 && score.window_us == seconds*1000000ULL);
     assert(score.failed == t->run.misses);
-    M7PacingV1 api = {.size=sizeof(api), .snapshot=snapshot};
+    StreamingPacingV1 api = {.size=sizeof(api), .snapshot=snapshot};
     Policy policy = {0};
     struct tracker tracker = {.api=&api,.policy=&policy,.trials=t,.fifo={.age=27054},.smooth_timing=1};
-    M7PolicyStats hud;
-    M7RepaintStats repaint = {0};
+    StreamingPolicyStats hud;
+    StreamingRepaintStats repaint = {0};
     int32_t flip = -1;
     ml_feedback_snapshot(&tracker,190000,&hud,&flip,&repaint,&score);
     const double lost = 33499. + (tolerance==500 ? 11001./10500. : 0.);
     assert(hud.quality_ppm == (unsigned)(1000000.5-1000000.*lost/55000) && hud.evaluated_us == 65000);
     assert(score.display && score.eligible == 3 && score.failed == t->run.misses);
-    M7DisplayHud view = ml_feedback_display_hud(&tracker,190000);
+    StreamingDisplayHud view = ml_feedback_display_hud(&tracker,190000);
     assert(view.limit_us == 34482 && view.age_us == 27054 && view.smooth);
     assert(view.recent == score.eligible && view.missed == score.failed && view.packet_median_us == 25000);
     assert(view.severity.duration_us == 55000 && view.severity.loss_us == lost);
     assert(view.submit_median_us == 20000 && view.timed && view.buffer_us == -1);
-    view = ml_feedback_display_hud(&tracker,190000+M7_VRR_FEEDBACK_STALE_US);
+    view = ml_feedback_display_hud(&tracker,190000+STREAMING_VRR_FEEDBACK_STALE_US);
     assert(!view.recent && !view.packet_median_us && view.buffer_us == -1);
-    assert(!m7_trials_score(t,190000+M7_VRR_FEEDBACK_STALE_US,&score));
-    ml_feedback_snapshot(&tracker,190000+M7_VRR_FEEDBACK_STALE_US,&hud,&flip,&repaint,&score);
+    assert(!streaming_trials_score(t,190000+STREAMING_VRR_FEEDBACK_STALE_US,&score));
+    ml_feedback_snapshot(&tracker,190000+STREAMING_VRR_FEEDBACK_STALE_US,&hud,&flip,&repaint,&score);
     assert(!score.eligible && !hud.quality_ppm && !hud.evaluated_us);
     // A gap cannot create a free pass or a hitch, including after a
     // duplicate callback. Older comparisons expire exactly at the boundary.
-    m7_trials_display(t,0,0,0,&live,0);
-    m7_trials_display(t,0,185000,0,&live,0);
-    m7_trials_display(t,0,145500+t->duration,0,&live,0);
+    streaming_trials_display(t,0,0,0,&live,0);
+    streaming_trials_display(t,0,185000,0,&live,0);
+    streaming_trials_display(t,0,145500+t->duration,0,&live,0);
     assert(t->run.comparisons == 2 && !t->run.trial[0].flip);
-    m7_trials_display(t,0,156501+t->duration,10000,&live,0);
+    streaming_trials_display(t,0,156501+t->duration,10000,&live,0);
     // The 190000 us hitch remains in history alongside the new miss.
     assert(t->run.comparisons == 2 && t->run.misses == 2);
     assert(t->run.severity.duration_us == 33499+11001);
@@ -919,69 +919,69 @@ static void trial_history_test(unsigned seconds, unsigned tolerance)
     }
     view = ml_feedback_display_hud(&tracker,156501+t->duration);
     assert(view.recent == 1 && view.missed == 1 && !view.packet_median_us && view.buffer_us == -1);
-    m7_trials_reset(t);
+    streaming_trials_reset(t);
     assert(!t->run.size && !t->run.comparisons && !t->run.misses);
-    assert(!m7_trials_score(t,200000+t->duration,&score));
+    assert(!streaming_trials_score(t,200000+t->duration,&score));
     free(t);
 }
 
 static void predictive_feedback_test(void)
 {
-    M7FifoControl p = {0};
-    m7_fifo_service(&p, 1000, 6000, 6800);
+    StreamingFifoControl p = {0};
+    streaming_fifo_service(&p, 1000, 6000, 6800);
     assert(p.service==5000);
-    m7_fifo_service(&p, 3000, 11000, 6800);
+    streaming_fifo_service(&p, 3000, 11000, 6800);
     assert(p.service==5000); // 3 ms spent queued behind the previous draw.
-    m7_fifo_service(&p, 0, 18000, 6800);
+    streaming_fifo_service(&p, 0, 18000, 6800);
     assert(p.completed==18000 && p.service==5000); // Pair interpolation.
-    m7_fifo_service(&p, 12000, 16700, 7800);
+    streaming_fifo_service(&p, 12000, 16700, 7800);
     assert(p.completed==18000 && p.lead==6800); // Stale query.
-    m7_fifo_service(&p, 17000, 24600, 6800);
+    streaming_fifo_service(&p, 17000, 24600, 6800);
     assert(p.service==5100);
-    M7AdaptiveFifo clock = {.samples=M7_ADAPTIVE_BLOCK};
-    M7FifoWindow window = {.refresh=8333, .tolerance=500};
-    M7WholeTiming input = {.assembled=25000};
-    assert(m7_fifo_earliest(&clock,&p,&input,&window)==25000+5100+6944);
-    m7_fifo_displayed(&p,10000,10000,500,9950);
-    m7_fifo_displayed(&p,20000,10000,500,9950);
-    m7_fifo_displayed(&p,30500,10000,500,9950);
+    StreamingAdaptiveFifo clock = {.samples=STREAMING_ADAPTIVE_BLOCK};
+    StreamingFifoWindow window = {.refresh=8333, .tolerance=500};
+    StreamingWholeTiming input = {.assembled=25000};
+    assert(streaming_fifo_earliest(&clock,&p,&input,&window)==25000+5100+6944);
+    streaming_fifo_displayed(&p,10000,10000,500,9950);
+    streaming_fifo_displayed(&p,20000,10000,500,9950);
+    streaming_fifo_displayed(&p,30500,10000,500,9950);
     assert(!p.pressure); // A difference of exactly 500 us is in band.
-    m7_fifo_displayed(&p,41501,10500,500,9950);
+    streaming_fifo_displayed(&p,41501,10500,500,9950);
     assert(!p.pressure); // One microsecond of excess is below the allowed loss.
-    m7_fifo_displayed(&p,71501,10000,500,9950);
+    streaming_fifo_displayed(&p,71501,10000,500,9950);
     assert(p.pressure==29850); // Three intended periods on screen, fully lost.
-    m7_fifo_displayed(&p,0,10000,500,9950);
-    m7_fifo_displayed(&p,100000,10000,500,9950);
-    m7_fifo_displayed(&p,110000,0,500,9950);
+    streaming_fifo_displayed(&p,0,10000,500,9950);
+    streaming_fifo_displayed(&p,100000,10000,500,9950);
+    streaming_fifo_displayed(&p,110000,0,500,9950);
     assert(p.pressure==29850);
-    m7_fifo_displayed(&p,120000,10000,500,9950);
+    streaming_fifo_displayed(&p,120000,10000,500,9950);
     assert(p.pressure==29800);
-    m7_fifo_displayed(&p,110000,0,500,9950);
+    streaming_fifo_displayed(&p,110000,0,500,9950);
     assert(!p.flip && !p.interval);
-    m7_fifo_displayed(&p,130000,10000,500,9950);
-    m7_fifo_displayed(&p,140000,0,500,9950);
+    streaming_fifo_displayed(&p,130000,10000,500,9950);
+    streaming_fifo_displayed(&p,140000,0,500,9950);
     assert(p.pressure==29800);
 
-    assert(m7_fifo_limit(116,120,4000)==34482);
-    assert(m7_fifo_limit(116,120,6000)==51724);
-    assert(!m7_fifo_limit(116,120,6001) && !m7_fifo_limit(120,120,4000));
-    assert(!m7_fifo_limit(116,120,2500));
-    assert(m7_fifo_limit(60,120,6000)<=M7_FIFO_MAX_AGE_US);
-    assert(!m7_fifo_lookahead(10000,22000,13000,8333));
-    assert(!m7_fifo_lookahead(10000,45000,24000,8333));
-    assert(m7_fifo_lookahead(10000,45000,13000,8333)==18000);
+    assert(streaming_fifo_limit(116,120,4000)==34482);
+    assert(streaming_fifo_limit(116,120,6000)==51724);
+    assert(!streaming_fifo_limit(116,120,6001) && !streaming_fifo_limit(120,120,4000));
+    assert(!streaming_fifo_limit(116,120,2500));
+    assert(streaming_fifo_limit(60,120,6000)<=STREAMING_FIFO_MAX_AGE_US);
+    assert(!streaming_fifo_lookahead(10000,22000,13000,8333));
+    assert(!streaming_fifo_lookahead(10000,45000,24000,8333));
+    assert(streaming_fifo_lookahead(10000,45000,13000,8333)==18000);
 
-    M7WholeTiming source = {.next={UINT32_MAX,UINT32_MAX-449,0,1}};
-    assert(m7_fifo_forecast(&source,450)==10000);
-    assert(!m7_fifo_forecast(&source,0));
-    assert(!m7_fifo_forecast(&source,(9ULL<<32)|450));
-    assert(!m7_fifo_forecast(&source,(1ULL<<32)|10000));
+    StreamingWholeTiming source = {.next={UINT32_MAX,UINT32_MAX-449,0,1}};
+    assert(streaming_fifo_forecast(&source,450)==10000);
+    assert(!streaming_fifo_forecast(&source,0));
+    assert(!streaming_fifo_forecast(&source,(9ULL<<32)|450));
+    assert(!streaming_fifo_forecast(&source,(1ULL<<32)|10000));
 
     // Display time and motion time can differ. An advance belongs only
     // to the first projection. Further samples use the previous handoff.
-    M7ProjectionSlot slot = m7_fifo_projection(&p,(M7ProjectionSlot){0},100000,110000,8500,400);
+    StreamingProjectionSlot slot = streaming_fifo_projection(&p,(StreamingProjectionSlot){0},100000,110000,8500,400);
     assert(slot.interval==10400 && p.projections==1);
-    slot = m7_fifo_projection(&p,slot,100000,119000,8500,0);
+    slot = streaming_fifo_projection(&p,slot,100000,119000,8500,0);
     assert(slot.interval==9000 && p.projections==2);
 }
 
@@ -996,19 +996,19 @@ static void predictive_worker_test(void)
     const uint64_t start = client_time;
     for (int repair=0; repair<=1; ++repair) {
         struct tracker t = {.swap_mode=repair, .rtp_valid=1, .refresh_us=8333, .flip_tolerance=500,
-            .goal_bp=9950, .fifo_limit=51724, .fifo_extra=9482, .playout=m7_playout_advance,
-            .adaptive_playout=m7_adaptive_advance, .predictive_playout=m7_predictive_advance};
+            .goal_bp=9950, .fifo_limit=51724, .fifo_extra=9482, .playout=streaming_playout_advance,
+            .adaptive_playout=streaming_adaptive_advance, .predictive_playout=streaming_predictive_advance};
         if (repair) {
-            t.fifo_playout = m7_fifo_advance;
-            t.buffered_playout = m7_buffered_advance;
+            t.fifo_playout = streaming_fifo_advance;
+            t.buffered_playout = streaming_buffered_advance;
         }
         for (uint32_t i=1; i<=12; ++i) {
             client_time = start+i*10000;
-            t.schedule.next = (M7Motion){i,900*i,0,1};
+            t.schedule.next = (StreamingMotion){i,900*i,0,1};
             t.schedule.receive = client_time-4000;
             t.schedule.assembled = client_time-500;
-            M7AdaptiveFifo previous;
-            M7FifoControl control;
+            StreamingAdaptiveFifo previous;
+            StreamingFifoControl control;
             memcpy(&previous, &t.fifo, sizeof(previous));
             memcpy(&control, &t.control, sizeof(control));
             assert(ml_feedback_lookahead(&t,client_time)>client_time);
@@ -1024,16 +1024,16 @@ static void predictive_worker_test(void)
         // A pending projection is part of the display clock only. Neither
         // an interpolation preview nor a second hint may consume its slot.
         const uint64_t base = t.fifo.deadline;
-        t.projection = m7_fifo_projection(&t.control,t.projection,base,base+10000,9000,0);
+        t.projection = streaming_fifo_projection(&t.control,t.projection,base,base+10000,9000,0);
         assert(!ml_feedback_lookahead(&t,client_time));
-        t.schedule.next = (M7Motion){14,12600,0,1};
+        t.schedule.next = (StreamingMotion){14,12600,0,1};
         t.schedule.receive += 20000;
         t.schedule.assembled += 20000;
         client_time += 20000;
         uint64_t due = ml_feedback_release(&t,0,client_time,0,0,0);
         assert(!t.projection.deadline && !t.control.projections && t.fifo.source.seq==14);
         assert(due>=base+18333 && due<=t.schedule.receive+t.fifo_limit);
-        t.control.pressure = M7_FIFO_PRESSURE_MAX;
+        t.control.pressure = STREAMING_FIFO_PRESSURE_MAX;
         t.schedule.next.hdr = 1;
         assert(ml_feedback_release(&t,0,client_time,0,0,0));
         assert(!t.control.pressure && !ml_feedback_fifo_interval(&t));
@@ -1050,18 +1050,18 @@ static void adaptive_projection_test(void)
     // Two insertions in one source interval. The second is the anchor for
     // display spacing, but neither consumes an original or a GPU observation.
     struct tracker t = {.swap_mode=1, .rtp_valid=1, .refresh_us=8333, .flip_tolerance=500,
-        .goal_bp=9950, .fifo_extra=9482, .playout=m7_playout_advance,
-        .adaptive_playout=m7_adaptive_advance, .fifo_playout=m7_fifo_advance,
-        .buffered_playout=m7_buffered_advance};
-    const M7AdaptiveFifo prior = {.source={1,900,0,1}, .deadline=100000, .interval=10000, .age=27000};
+        .goal_bp=9950, .fifo_extra=9482, .playout=streaming_playout_advance,
+        .adaptive_playout=streaming_adaptive_advance, .fifo_playout=streaming_fifo_advance,
+        .buffered_playout=streaming_buffered_advance};
+    const StreamingAdaptiveFifo prior = {.source={1,900,0,1}, .deadline=100000, .interval=10000, .age=27000};
     t.fifo = prior;
     t.fifo_clock.cursor.deadline = prior.deadline;
     t.schedule.sent = prior.source;
-    t.schedule.next = (M7Motion){2,3600,0,1};
+    t.schedule.next = (StreamingMotion){2,3600,0,1};
     t.schedule.receive = 103000;
     t.schedule.assembled = 107000;
-    t.projection = (M7ProjectionSlot){120000,10000};
-    M7FrameMeta f = {.tags={2,3600,1,0}, .receive_us=103000, .reassembled_us=107000};
+    t.projection = (StreamingProjectionSlot){120000,10000};
+    StreamingFrameMeta f = {.tags={2,3600,1,0}, .receive_us=103000, .reassembled_us=107000};
     uint64_t floor=0;
     assert(!ml_feedback_pair_target(&t,&f,108000,&floor));
     assert(t.fifo.deadline==100000 && t.projection.deadline==120000);
@@ -1072,17 +1072,17 @@ static void adaptive_projection_test(void)
     // An infeasible slot cannot extend first-packet age. Ignore stale
     // projection state across a format change, expiry and surface reset.
     t.fifo = prior;
-    t.projection = (M7ProjectionSlot){135000,10000};
+    t.projection = (StreamingProjectionSlot){135000,10000};
     assert(ml_feedback_release(&t,0,108000,0,0,0)==137482);
     assert(t.fifo.interval==8333);
     t.fifo = prior;
     t.schedule.next.hdr = 1;
-    t.projection = (M7ProjectionSlot){135000,10000};
+    t.projection = (StreamingProjectionSlot){135000,10000};
     assert(ml_feedback_release(&t,0,108000,0,0,0)==130370);
-    t.projection = (M7ProjectionSlot){135000,10000};
+    t.projection = (StreamingProjectionSlot){135000,10000};
     assert(!ml_feedback_release(&t,0,137482,0,0,0));
     assert(!t.projection.deadline);
-    t.projection = (M7ProjectionSlot){135000,10000};
+    t.projection = (StreamingProjectionSlot){135000,10000};
     reset_policy(&t);
     assert(!t.projection.deadline);
 }
@@ -1092,33 +1092,33 @@ static void adaptive_fifo_test(void)
     // A late body consumes the release margin on a perfectly regular
     // source. Recover in this slot. An early body at the age limit should
     // drain at panel cadence rather than following the packet timestamp.
-    M7AdaptiveFifo prior = {.source={1,900,0,1}, .deadline=100000, .interval=10000, .age=27000};
-    M7WholeTiming source = {.next={2,1800,0,1}, .receive=83000, .assembled=101000};
-    M7AdaptiveFifo clock = prior;
-    assert(m7_adaptive_advance(&clock,&source,101500,34482,8333,500)==112999);
+    StreamingAdaptiveFifo prior = {.source={1,900,0,1}, .deadline=100000, .interval=10000, .age=27000};
+    StreamingWholeTiming source = {.next={2,1800,0,1}, .receive=83000, .assembled=101000};
+    StreamingAdaptiveFifo clock = prior;
+    assert(streaming_adaptive_advance(&clock,&source,101500,34482,8333,500)==112999);
     source.receive=75000;
     source.assembled=79000;
     clock=prior;
-    assert(m7_adaptive_advance(&clock,&source,80500,34482,8333,500)==108333);
-    assert(!m7_adaptive_advance(&clock,&source,109482,34482,8333,500));
+    assert(streaming_adaptive_advance(&clock,&source,80500,34482,8333,500)==108333);
+    assert(!streaming_adaptive_advance(&clock,&source,109482,34482,8333,500));
     assert(!clock.deadline && !clock.age);
     for (int repair=0; repair<=1; ++repair) {
         struct tracker t = {.swap_mode=repair, .rtp_valid=1, .refresh_us=8333,
             .flip_tolerance=500, .goal_bp=9950, .fifo_extra=9482,
-            .playout=m7_playout_advance, .adaptive_playout=m7_adaptive_advance};
+            .playout=streaming_playout_advance, .adaptive_playout=streaming_adaptive_advance};
         if (repair) {
-            t.fifo_playout = m7_fifo_advance;
-            t.buffered_playout = m7_buffered_advance;
+            t.fifo_playout = streaming_fifo_advance;
+            t.buffered_playout = streaming_buffered_advance;
         }
         uint64_t last=0, gap=0;
         for (unsigned i=1; i<=2400; ++i) {
             uint64_t rx = 1000000+10000*i;
-            t.schedule.next = (M7Motion){i,UINT32_MAX-90000+900*i,0,1};
+            t.schedule.next = (StreamingMotion){i,UINT32_MAX-90000+900*i,0,1};
             t.schedule.receive = rx;
             t.schedule.assembled = rx+3000;
             uint64_t preview=0, floor=0;
             if (repair && last) {
-                M7FrameMeta f = {.tags={i,t.schedule.next.rtp,1,0},
+                StreamingFrameMeta f = {.tags={i,t.schedule.next.rtp,1,0},
                     .receive_us=rx,.reassembled_us=rx+3000};
                 preview=ml_feedback_pair_target(&t,&f,rx+3300,&floor);
                 assert(t.fifo.deadline==last && floor==last+8333);
@@ -1132,12 +1132,12 @@ static void adaptive_fifo_test(void)
             }
             last=due;
             t.schedule.sent=t.schedule.next;
-            t.ready.pending[i%M7_READY_PENDING]=(M7ReadySample){.id=i,.target=due,
+            t.ready.pending[i%STREAMING_READY_PENDING]=(StreamingReadySample){.id=i,.target=due,
                 .base=due,.receive=rx,.age=t.fifo.age};
             uint64_t gpu=rx+(i==100 ? 23000 : 9000);
             ml_feedback_ready(&t,i,gpu,1000);
             ml_feedback_ready(&t,i,gpu+1,1000);
-            if (i==100) assert(t.fifo.count==100%M7_ADAPTIVE_BLOCK);
+            if (i==100) assert(t.fifo.count==100%STREAMING_ADAPTIVE_BLOCK);
             if (i==300) assert(t.fifo.age==28649);
         }
         assert(t.fifo.age<20000);
@@ -1153,21 +1153,21 @@ static void adaptive_fifo_test(void)
 
 static void repair_service_budget(void)
 {
-    struct tracker t = {.swap_mode=1, .fifo_playout=m7_fifo_advance, .rtp_valid=1,
-                        .refresh_us=8333, .flip_tolerance=500, .fifo_hold=m7_fifo_hold(116,120,1000)};
+    struct tracker t = {.swap_mode=1, .fifo_playout=streaming_fifo_advance, .rtp_valid=1,
+                        .refresh_us=8333, .flip_tolerance=500, .fifo_hold=streaming_fifo_hold(116,120,1000)};
     t.ready.calibrated = 6750;
     uint64_t last = 0;
     for (unsigned i=1; i<=160; ++i) {
         uint64_t now = 1000000 + i*10000;
         t.schedule.receive = now-4000;
         t.schedule.assembled = now;
-        t.schedule.next = (M7Motion){i,i*900,0,1};
+        t.schedule.next = (StreamingMotion){i,i*900,0,1};
         ml_feedback_gpu_service(&t, i==12 ? 16000 : 2300, 1100, 9000, now);
         uint64_t due = ml_feedback_release(&t,0,now+100,0,0,0);
         if (last) assert(due-last >= 10000 && due-last <= 10125);
         if (i<16) assert(due == now+10220);
         if (i>100) assert(due == now+8620+3400+6750);
-        assert(due <= t.schedule.receive+M7_REPAIR_AGE_US);
+        assert(due <= t.schedule.receive+STREAMING_REPAIR_AGE_US);
         assert(ml_feedback_preview(&t,10000)==due+10000);
         last = due;
     }
@@ -1207,11 +1207,11 @@ static void timed_fifo(struct fixture *f, struct wl_surface *surface)
     // the first release inside the watchdog while allowing four timestamps
     // in the past relative to the fixture's fixed observation clock.
     t->refresh_us = 16666;
-    t->playout = m7_playout_advance;
-    t->fifo_playout = m7_fifo_advance;
-    t->fifo_hold = m7_fifo_hold(116, 120, 4000);
+    t->playout = streaming_playout_advance;
+    t->fifo_playout = streaming_fifo_advance;
+    t->fifo_hold = streaming_fifo_hold(116, 120, 4000);
     t->schedule.reserve = 12000;
-    t->schedule.next = (M7Motion){0,0,0,0};
+    t->schedule.next = (StreamingMotion){0,0,0,0};
     t->rtp_valid = 1;
     t->schedule.receive = 4910000;
     t->schedule.assembled = 4914000;
@@ -1219,7 +1219,7 @@ static void timed_fifo(struct fixture *f, struct wl_surface *surface)
     assert(!t->schedule.next.valid && t->fifo_clock.cursor.deadline == 4935000);
     for (unsigned i=1; i<=2; ++i) {
         client_time = 4938000 + i*10000;
-        t->schedule.next = (M7Motion){i,900*i,0,1};
+        t->schedule.next = (StreamingMotion){i,900*i,0,1};
         t->target = client_time+5000;
         ml_feedback_gate(t, &observed);
         ml_feedback_request(t, i);
@@ -1248,11 +1248,11 @@ static void timed_fifo(struct fixture *f, struct wl_surface *surface)
     // A deeper surface still permits only one pending commit. Use real
     // deadlines and retire work by ID, including a duplicate GPU query.
     ml_feedback_suspend(t);
-    t->buffered_playout = m7_buffered_advance;
-    t->fifo_extra = m7_fifo_extra(116, 120, 4000);
+    t->buffered_playout = streaming_buffered_advance;
+    t->fifo_extra = streaming_fifo_extra(116, 120, 4000);
     t->refresh_us = 8333;
     for (unsigned i = 5; i <= 7; ++i) {
-        t->schedule.next = (M7Motion){i,900*i,0,1};
+        t->schedule.next = (StreamingMotion){i,900*i,0,1};
         t->schedule.receive = 4950000 + 10000*i;
         t->schedule.assembled = t->schedule.receive + 4000;
         client_time = t->schedule.assembled + 500;
@@ -1271,10 +1271,10 @@ static void timed_fifo(struct fixture *f, struct wl_surface *surface)
     ml_feedback_ready(t, 6, 5032000, 1000);
     assert(t->buffer.second == 5333);
     assert(ml_feedback_gap_refresh(t) == 8333);
-    t->schedule.next = (M7Motion){8,7200,0,1};
+    t->schedule.next = (StreamingMotion){8,7200,0,1};
     t->schedule.receive = 5030000;
     t->schedule.assembled = 5034000;
-    M7FrameMeta picture = {.tags={8,7200,1,0}, .receive_us=5030000, .reassembled_us=5034000};
+    StreamingFrameMeta picture = {.tags={8,7200,1,0}, .receive_us=5030000, .reassembled_us=5034000};
     uint64_t floor = 0;
     assert(ml_feedback_pair_target(t, &picture, 5035000, &floor) == 5055125);
     assert(floor == 5053333);
@@ -1297,9 +1297,9 @@ static void matched_handoff_clock(void)
         uint64_t submit = i==3 ? target+600 : target-1500;
         uint64_t flip = target + (i==1 ? 2000 : 2800);
         t.pending_id = i;
-        t.sent = (M7FlipSlot){.id=i, .submit=submit, .target=target};
-        t.schedule.sent = (M7Motion){i, i*900, 1, 1};
-        m7_fixed_submit(&t.flips, i, i, 0, submit, 0);
+        t.sent = (StreamingFlipSlot){.id=i, .submit=submit, .target=target};
+        t.schedule.sent = (StreamingMotion){i, i*900, 1, 1};
+        streaming_fixed_submit(&t.flips, i, i, 0, submit, 0);
         observe_flip(&t, i, flip, 0, flip-100);
         t.sent.target = 0; // A subsequent commit must not alter the sample.
         retire_flip(&t, flip+100);
@@ -1317,13 +1317,13 @@ static void ordinary_hud_test(void)
         stamp += gaps[i];
         t.hud_packets[i+1] = (struct hud_packet){.id=i+1,.receive=stamp-7000,
             .previous=i,.motion={i,UINT32_MAX-899+i*900,0,1}};
-        m7_fixed_submit(&t.flips,i+1,i+1,0,stamp-3000,0);
+        streaming_fixed_submit(&t.flips,i+1,i+1,0,stamp-3000,0);
         hud_flip_record(&t,i+1,stamp);
     }
-    M7DisplayHud v = ml_feedback_display_hud(&t,stamp);
+    StreamingDisplayHud v = ml_feedback_display_hud(&t,stamp);
     assert(!v.limit_us && v.smooth && v.recent==3 && v.missed==1);
     assert(v.packet_median_us==7000 && v.submit_median_us==3000);
-    v = ml_feedback_display_hud(&t,stamp+M7_VRR_FEEDBACK_STALE_US);
+    v = ml_feedback_display_hud(&t,stamp+STREAMING_VRR_FEEDBACK_STALE_US);
     assert(!v.recent && !v.packet_median_us);
     // Keep one fresh baseline. No pair bridges a feedback hole, and a
     // previous failure expires exactly five seconds after its ending flip.
@@ -1346,11 +1346,11 @@ static uint64_t intended_interval(Policy *p)
 static void source_relative_hud_test(int fifo, int deferred)
 {
     Policy policy = {0};
-    M7PacingV1 api = {.size=sizeof(api),.commit=committed,.intended_interval=intended_interval};
+    StreamingPacingV1 api = {.size=sizeof(api),.commit=committed,.intended_interval=intended_interval};
     struct tracker t = {.adaptive=1,.hud_tolerance=500,.smooth_timing=1,.api=&api,.policy=&policy};
     if (deferred) t.last_interval = intended_interval;
     if (fifo) {
-        t.trials = m7_trials_open(m7_predictive_smooth,34482,8333,500,9950,120);
+        t.trials = streaming_trials_open(streaming_predictive_smooth,34482,8333,500,9950,120);
         assert(t.trials);
     }
     // Genuine host change, both edges of tolerance, a one-us excess, an
@@ -1363,7 +1363,7 @@ static void source_relative_hud_test(int fifo, int deferred)
     for (unsigned i=1;i<=10;++i) {
         const uint64_t submit=60000+i*10000;
         rtp+=ticks[i];
-        t.hud_motion = (M7Motion){i,rtp,0,i!=9};
+        t.hud_motion = (StreamingMotion){i,rtp,0,i!=9};
         t.target=submit+4300;
         ml_feedback_commit(&t,i,submit,0);
         if (deferred) assert(t.hud_packets[i].intended == 0);
@@ -1371,14 +1371,14 @@ static void source_relative_hud_test(int fifo, int deferred)
         const unsigned id=i-1;
         stamp+=gaps[id];
         unsigned step = hud_flip_record(&t,id,stamp);
-        m7_trials_display(t.trials,id,stamp,step,&t.control,0);
-        const M7DisplayHud hud=ml_feedback_display_hud(&t,stamp);
+        streaming_trials_display(t.trials,id,stamp,step,&t.control,0);
+        const StreamingDisplayHud hud=ml_feedback_display_hud(&t,stamp);
         assert(hud.recent == (id<=7 ? id-1 : 6));
         assert(hud.missed == (id>=6));
         if (fifo) assert(t.trials->run.observed == hud.recent && t.trials->run.misses == hud.missed);
     }
     unsigned step = hud_flip_record(&t,10,stamp+10000);
-    m7_trials_display(t.trials,10,stamp+10000,step,&t.control,0);
+    streaming_trials_display(t.trials,10,stamp+10000,step,&t.control,0);
     assert(ml_feedback_display_hud(&t,stamp+10000).recent==6);
     if (fifo) assert(t.trials->run.observed==6 && t.trials->run.misses==1);
     whole_feedback(&t,0,0);
@@ -1388,7 +1388,7 @@ static void source_relative_hud_test(int fifo, int deferred)
 
 static void buffer_hud_test(void)
 {
-    struct tracker t = {.adaptive=1, .playout=m7_playout_advance, .refresh_us=8333};
+    struct tracker t = {.adaptive=1, .playout=streaming_playout_advance, .refresh_us=8333};
     const uint64_t start = 1000000;
     // Flip 1.45 ms before the request, or at least 5.25 ms after GPU completion.
     // Low and Balanced both fit. A deeper request adds just the excess.
@@ -1411,9 +1411,9 @@ static void buffer_hud_test(void)
             ml_feedback_ready(&t,i,gpu,0);
             ml_feedback_ready(&t,i,gpu+500,0); // duplicate
             if (i==1 || i==650) {
-                M7DisplayHud hud = ml_feedback_display_hud(&t,flip);
+                StreamingDisplayHud hud = ml_feedback_display_hud(&t,flip);
                 assert(hud.timed && hud.buffer_us == (mode==2 ? 5000 : 0));
-                assert(ml_feedback_display_hud(&t,flip+M7_VRR_FEEDBACK_STALE_US).buffer_us < 0);
+                assert(ml_feedback_display_hud(&t,flip+STREAMING_VRR_FEEDBACK_STALE_US).buffer_us < 0);
             }
         }
     }
@@ -1442,32 +1442,32 @@ static void buffer_hud_test(void)
     // stream a previous timed commit also holds up decode by 6 ms.
     // Fixed submission/GPU timestamps would hide the entire difference.
     for (int deep=0; deep<=1; ++deep) {
-        t.trials = m7_trials_open(m7_predictive_smooth,deep ? 52776 : 25000,8333,500,9950,120);
+        t.trials = streaming_trials_open(streaming_predictive_smooth,deep ? 52776 : 25000,8333,500,9950,120);
         assert(t.trials);
         if (deep) t.trials->allowance = 34482;
-        else m7_trials_use_slots(t.trials,8620);
-        M7FifoControl live = {.lead=5000};
+        else streaming_trials_use_slots(t.trials,8620);
+        StreamingFifoControl live = {.lead=5000};
         for (unsigned wait=0; wait<=6000; wait+=6000) {
-            m7_trials_reset(t.trials);
+            streaming_trials_reset(t.trials);
             assert(hud_buffer_us(&t,start)<0);
             for (unsigned i=1; i<=40; ++i) {
                 const uint64_t rx = start+12000*i;
-                const M7WholeTiming s = {.next={i,1080*i,0,1},.receive=rx,.assembled=rx+3000};
+                const StreamingWholeTiming s = {.next={i,1080*i,0,1},.receive=rx,.assembled=rx+3000};
                 const uint64_t decode = s.assembled+wait;
                 const uint64_t gpu = decode+7000;
                 // Calibrate on an unheld original, then hold by 2 ms.
                 const uint64_t at = gpu+5000+(i>1 ? 2000 : 0);
-                m7_trials_slot(t.trials,i,s.assembled,0);
-                m7_trials_submit(t.trials,i,&s,0,at,decode,gpu,at-(deep ? rx : s.assembled));
-                m7_trials_display(t.trials,i,at,12000,&live,0);
+                streaming_trials_slot(t.trials,i,s.assembled,0);
+                streaming_trials_submit(t.trials,i,&s,0,at,decode,gpu,at-(deep ? rx : s.assembled));
+                streaming_trials_display(t.trials,i,at,12000,&live,0);
                 if (i==1) assert(ml_feedback_display_hud(&t,at).buffer_us<0);
-                m7_trials_gpu(t.trials,i,gpu,&live,0);
+                streaming_trials_gpu(t.trials,i,gpu,&live,0);
             }
             const uint64_t at = t.trials->run.flip;
             t.trials->run.min_tail = 4100; // Do not reprice retired samples.
             assert(ml_feedback_display_hud(&t,at).buffer_us==(int32_t)wait+2000);
-            assert(m7_delay_p95(&t.trials->run.latency)==wait+2000);
-            m7_trials_display(t.trials,0,at+M7_VRR_FEEDBACK_STALE_US,12000,&live,0);
+            assert(streaming_delay_p95(&t.trials->run.latency)==wait+2000);
+            streaming_trials_display(t.trials,0,at+STREAMING_VRR_FEEDBACK_STALE_US,12000,&live,0);
             assert(ml_feedback_display_hud(&t,t.trials->run.flip).buffer_us<0);
         }
         free(t.trials);
@@ -1476,25 +1476,25 @@ static void buffer_hud_test(void)
 
 static void timed_slot_provider_test(const char *path)
 {
-#ifdef M7_TEST_PACING_BROKER
-    const M7SettingV1 config[] = {{"graph_line_width", "2"}, {NULL, NULL}};
+#ifdef STREAMING_TEST_PACING_BROKER
+    const StreamingSettingV1 config[] = {{"graph_line_width", "2"}, {NULL, NULL}};
     const PacingLayer layer = {"core.vrr", NULL, path, config, 0, 1};
     char error[256];
     static const PacingBroker broker = {
-        m7_pacing_broker_load, m7_pacing_broker_symbol, m7_pacing_broker_unload
+        streaming_pacing_broker_load, streaming_pacing_broker_symbol, streaming_pacing_broker_unload
     };
     PacingStack *module = ml_pacing_load_with_broker(&layer, 1, error, sizeof(error), NULL, &broker);
     assert(module && !*error);
-    const M7PacingV1 *api = ml_pacing_table(module);
-    assert(ml_pacing_lookup(module, "m7_vrr_last_interval_v1"));
+    const StreamingPacingV1 *api = ml_pacing_table(module);
+    assert(ml_pacing_lookup(module, "streaming_vrr_last_interval_v1"));
 #else
     void *module = dlopen(path,RTLD_NOW|RTLD_LOCAL);
     assert(module);
-    M7GetPacingV1 query = (M7GetPacingV1)dlsym(module,"m7_get_pacing_v1");
+    StreamingGetPacingV1 query = (StreamingGetPacingV1)dlsym(module,"streaming_get_pacing_v1");
     assert(query);
-    const M7PacingV1 *api = query();
+    const StreamingPacingV1 *api = query();
 #endif
-    assert(m7_pacing_has_timed_slot(api));
+    assert(streaming_pacing_has_timed_slot(api));
     const int32_t presets[][6] = {
         {1,4*116,9900,120,500,1}, {1,8*116,9950,120,500,1}, {1,16*116,9995,120,500,1}
     };
@@ -1513,14 +1513,14 @@ static void timed_slot_provider_test(const char *path)
         struct tracker t = {.pacing_stack=module, .api=api, .scheduled=1, .adaptive=1, .worker=1,
             .swap_mode=repair, .smooth_timing=1, .refresh_us=8333};
         configure_fifo(&t,116,120,settings);
-        t.policy = t.api->open(116,120,1,1,1,M7_FIXED_ONE_PENDING | M7_FIXED_BUFFER_TIME,settings);
+        t.policy = t.api->open(116,120,1,1,1,STREAMING_FIXED_ONE_PENDING | STREAMING_FIXED_BUFFER_TIME,settings);
         assert(t.policy && !ml_feedback_enable_playout(&t,2));
         assert(ml_feedback_enable_playout(&t,repair ? 3 : 5)==2 && t.trials && t.trials->slots);
-        assert(t.trials->allowance==(4000ULL<<mode) && t.fifo_limit==m7_fifo_capacity(8333));
+        assert(t.trials->allowance==(4000ULL<<mode) && t.fifo_limit==streaming_fifo_capacity(8333));
         assert(!!t.buffered_playout==repair);
         for (unsigned i=1; i<=4; ++i) {
             client_time = start+8622*i;
-            M7FrameMeta meta = {.tags={i,776*i,1,0}, .receive_us=client_time-4000,
+            StreamingFrameMeta meta = {.tags={i,776*i,1,0}, .receive_us=client_time-4000,
                                 .reassembled_us=client_time-1000,.decode_submit_us=client_time-900};
             uint64_t target = ml_feedback_plan(&t,&meta,client_time,client_time,0,0,0,0,0);
             uint64_t due = ml_feedback_release(&t,target,client_time,0,0,0);
@@ -1532,22 +1532,22 @@ static void timed_slot_provider_test(const char *path)
         // The same slot must survive different arrival jitter on all presets.
         for (unsigned early=3000; early<=4500; early+=1500) {
             const uint64_t slot = client_time+10000;
-            M7WholeTiming s = {.next={5,3880,0,1},.receive=slot-early,.assembled=slot};
-            M7AdaptiveFifo clock = {.age=25000};
-            m7_trials_slot(t.trials,5,slot,0);
-            assert(m7_trials_plan(t.trials,&clock,&t.control,&s,&t.trials->window,slot+1000)==slot+25000);
+            StreamingWholeTiming s = {.next={5,3880,0,1},.receive=slot-early,.assembled=slot};
+            StreamingAdaptiveFifo clock = {.age=25000};
+            streaming_trials_slot(t.trials,5,slot,0);
+            assert(streaming_trials_plan(t.trials,&clock,&t.control,&s,&t.trials->window,slot+1000)==slot+25000);
         }
-        t.fifo.age = m7_trial_age(t.trials,t.trials->count-1);
+        t.fifo.age = streaming_trial_age(t.trials,t.trials->count-1);
         assert(t.fifo.age==40000);
         t.control.flip = client_time;
-        assert(ml_feedback_queue_horizon(&t)==M7_REPAIR_AGE_US);
-        client_time += M7_VRR_FEEDBACK_STALE_US;
+        assert(ml_feedback_queue_horizon(&t)==STREAMING_REPAIR_AGE_US);
+        client_time += STREAMING_VRR_FEEDBACK_STALE_US;
         assert(ml_feedback_queue_horizon(&t)==t.api->queue_horizon(t.policy,client_time));
         t.api->close(t.policy);
         free(t.trials);
     }
     client_time = start;
-#ifdef M7_TEST_PACING_BROKER
+#ifdef STREAMING_TEST_PACING_BROKER
     ml_pacing_free(module);
 #else
     dlclose(module);
@@ -1566,7 +1566,7 @@ int main(int argc, char **argv)
     early_hardware_event();
     struct tracker t = {.refresh_us=8333, .flip_tolerance=500};
     assert(ml_feedback_swap_release(&t, 110000, 115800) == 110000);
-    t.schedule.clock = (M7WholeClock){.samples=M7_WHOLE_WARMUP, .previous=105800, .delay=5000};
+    t.schedule.clock = (StreamingWholeClock){.samples=STREAMING_WHOLE_WARMUP, .previous=105800, .delay=5000};
     assert(ml_feedback_swap_release(&t, 110000, 115800) == 110500);
     assert(ml_feedback_swap_release(&t, 111000, 115800) == 110800);
     assert(ml_feedback_swap_release(&t, 112000, 115800) == 111500);
@@ -1745,7 +1745,7 @@ int main(int argc, char **argv)
     ml_feedback_enable_swaps(tracker);
     tracker->flip_tolerance = 500;
     const uint64_t previous_id = observed.id;
-    M7DisplayPacing display = ml_feedback_display_pacing(tracker);
+    StreamingDisplayPacing display = ml_feedback_display_pacing(tracker);
     assert(!display.swaps && display.presented == 1);
     ml_feedback_trace_next(tracker, 101);
     // Queue a default-queue event on the same connection as the feedback.
@@ -1815,7 +1815,7 @@ int main(int argc, char **argv)
     pump(&fixture, tracker);
     assert(tracker->delay_accepted == 1 && tracker->delay_rejected == 1);
     assert(tracker->swap_delay_us == delay && !tracker->whole.flip);
-    assert(m7_vrr_submit_to_flip(&tracker->flips, 5250001) < 0);
+    assert(streaming_vrr_submit_to_flip(&tracker->flips, 5250001) < 0);
     ml_feedback_trace_next(tracker, 105);
     ml_feedback_request_swap(tracker, 5010000);
     assert(!tracker->visible_id);

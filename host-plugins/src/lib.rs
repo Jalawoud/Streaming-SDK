@@ -12,8 +12,8 @@ mod module;
 pub mod observers;
 pub mod operation;
 pub mod permissions;
-/// Amaterasu's built-in host credentials and platform provisioning.
-#[cfg(feature = "amaterasu-protected-state")]
+/// Built-in host credentials and platform provisioning.
+#[cfg(feature = "protected-state")]
 pub mod protected;
 pub mod queue;
 #[cfg(any(target_os = "linux", windows))]
@@ -28,13 +28,13 @@ pub use module::{
     MAX_MANIFEST_BYTES, VerifiedModule, package_worker, read_regular_file, signing_message,
 };
 pub use settings::{CatalogEntry, Manager, Manager as PluginSettings, SettingsUpdate};
-/// Host-only services. Give plugins scoped capabilities from these services.
-pub use vibeshine as services;
 /// The provider interfaces used by the host and its plugins.
-pub use vibeshine_sdk as sdk;
+pub use streaming_host_sdk as sdk;
+/// Host-only services. Give plugins scoped capabilities from these services.
+pub use streaming_host_services as services;
 
 use std::sync::OnceLock;
-use vibeshine_sdk::logging::Logger;
+use streaming_host_sdk::logging::Logger;
 
 type DiagnosticFactory = dyn Fn(&str) -> Logger + Send + Sync;
 static DIAGNOSTIC_FACTORY: OnceLock<Box<DiagnosticFactory>> = OnceLock::new();

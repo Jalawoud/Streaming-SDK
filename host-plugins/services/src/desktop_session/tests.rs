@@ -9,7 +9,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     encoder::{NativeFormat, NativeFrame, NativeResource, NativeSync, PixelFormat},
     logging::{Diagnostic, FailureAction, Warning},
     outcome::contract::{self, Effect, InvalidEffects, Scenario},
@@ -35,7 +35,7 @@ fn retain(frame: &EncoderFrame) -> Option<EncoderFrame> {
     let EncoderFrame::Cpu(cpu) = frame else {
         return None;
     };
-    Some(EncoderFrame::Cpu(vibeshine_sdk::encoder::CpuFrame {
+    Some(EncoderFrame::Cpu(streaming_host_sdk::encoder::CpuFrame {
         bytes: cpu.bytes.clone(),
         planes: cpu.planes.clone(),
         ..*cpu
@@ -259,7 +259,7 @@ fn ordinary_and_synchronized_handles_cannot_be_repeated_as_core_video() {
 mod qualification {
     use super::*;
     use crate::{MemoryAuditRecorder, NetworkHost, StderrEmergencyLog, encoder::EncoderRegistry};
-    use vibeshine_sdk::{
+    use streaming_host_sdk::{
         encoder::{
             Codec, EncoderCandidate, EncoderConfig, EncoderProvider, EncoderResult, EncoderSession,
             FrameRate, SubmitResult,

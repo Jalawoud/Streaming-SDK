@@ -5,7 +5,7 @@ use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use vibeshine_sdk::network::{
+use streaming_host_sdk::network::{
     AcceptedTcp, NetworkResult, PollingTcpServer, Purpose, TcpConnection, TcpServer,
     TcpServiceNetwork,
 };

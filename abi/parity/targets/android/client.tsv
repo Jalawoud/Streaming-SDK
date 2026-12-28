@@ -1,1 +1,1 @@
-runtime	streaming_client::application::Application::initialize_android	direct	client.@open	On Android, android=true initializes through SDLActivity using SDK private storage and optional bundled_plugins.
+runtime	streaming_client_runtime::application::Application::initialize_android	direct	client.@open	On Android, android=true initializes through SDLActivity using SDK private storage and optional bundled_plugins.

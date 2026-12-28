@@ -1,7 +1,7 @@
 //! The shared SDK resolver validates metadata without opening network connections.
 use crate::common::*;
 use serde::Deserialize;
-use tsuki_sdk::plugins::{self, Links, Pin, Plan, Plugin, StatusRef};
+use streaming_client_sdk::plugins::{self, Links, Pin, Plan, Plugin, StatusRef};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -22,7 +22,7 @@ pub use wasapi::WindowsDesktopAudioProvider;
 const CHANNELS: usize = 2;
 
 use std::{io, time::Duration};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     audio::{AudioPacket, AudioStream},
     logging::Logger,
     outcome::{Decision, report_violation},
@@ -59,7 +59,7 @@ mod tests {
         Arc,
         atomic::{AtomicBool, Ordering},
     };
-    use vibeshine_sdk::{
+    use streaming_host_sdk::{
         logging::{Diagnostic, FailureAction, Warning},
         outcome::contract::{self, Effect, InvalidEffects, Scenario},
     };

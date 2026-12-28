@@ -14,7 +14,7 @@ def test(source, tmp, binary=None):
     package = tmp/"package"
     shutil.copytree(source, package)
     entries = json.loads((package/"components.json").read_text())
-    host = any(e["id"] == "host.encode" for e in entries)
+    host = any(e["id"] == "host.video.encoder" for e in entries)
     if host:
         exe = package/"vibeshine-core"
     else:
@@ -55,13 +55,13 @@ def test(source, tmp, binary=None):
         # The runtime also advertises independently selected data and C
         # providers. These eight libraries must be owned by the bootstrap.
         required = {
-            "host.encode", "host.display", "host.audio", "host.input",
-            "host.redirection", "host.apollo", "host.remote-sessions", "host.steam",
+            "host.video.encoder", "host.video.display", "host.audio.capture", "host.input.devices",
+            "host.device.redirection", "host.protocol.apollo", "host.session.remote", "host.library.steam",
         }
-        assert required <= {e["id"] for e in entries} <= required | {"host.multiuser"}
+        assert required <= {e["id"] for e in entries} <= required | {"host.session.seats"}
     else:
-        assert {"client.vrr", "client.audio", "client.render", "client.decode", "client.input",
-                "client.transport", "client.redirection", "client.frame-repair"} <= set(listed)
+        assert {"client.video.pacing", "client.audio.output", "client.video.renderer", "client.video.decoder", "client.input.devices",
+                "client.network.transport", "client.device.redirection", "client.video.repair"} <= set(listed)
     baseline = snapshot()
     for entry in entries:
         name = entry["id"]

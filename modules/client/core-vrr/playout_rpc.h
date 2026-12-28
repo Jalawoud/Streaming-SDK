@@ -20,12 +20,12 @@ struct PlayoutRequest {
   PlayoutOp op;
   uint32_t kind;
   uint64_t now, target, motion, hold, extra, age;
-  M7WholeTiming timing;
-  M7FifoWindow window;
-  M7FifoClock fifo;
-  M7FifoBuffer buffer;
-  M7AdaptiveFifo adaptive;
-  M7FifoControl control;
+  StreamingWholeTiming timing;
+  StreamingFifoWindow window;
+  StreamingFifoClock fifo;
+  StreamingFifoBuffer buffer;
+  StreamingAdaptiveFifo adaptive;
+  StreamingFifoControl control;
 };
 
 // Only send the parts of the clock that the planner can advance. Observed

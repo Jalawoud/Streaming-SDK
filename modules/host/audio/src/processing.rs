@@ -1,5 +1,5 @@
 //! One host-owned PCM effect for a single approved capture stream.
-use vibeshine_sdk::{logging::Logger, session::processing::AudioPlan};
+use streaming_host_sdk::{logging::Logger, session::processing::AudioPlan};
 
 /// Created by the host when opening a desktop stream. The authorization
 /// callback sees no PCM, cannot select a device and must never block.
@@ -52,7 +52,7 @@ mod tests {
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     };
-    use vibeshine_sdk::logging::Diagnostic;
+    use streaming_host_sdk::logging::Diagnostic;
 
     #[test]
     fn withdrawal_restores_this_stream_once_even_if_logging_fails() {

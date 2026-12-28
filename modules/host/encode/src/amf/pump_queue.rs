@@ -9,7 +9,7 @@ use std::{
     thread::{self, Thread},
     time::{Duration, Instant},
 };
-use vibeshine_sdk::lifecycle::Cancellation;
+use streaming_host_sdk::lifecycle::Cancellation;
 const QUERY_BACKOFF: Duration = Duration::from_millis(1);
 
 pub(super) struct Packet {
@@ -324,7 +324,7 @@ mod tests {
             mpsc,
         },
     };
-    use vibeshine_sdk::{lifecycle::ProviderScope, logging::Logger};
+    use streaming_host_sdk::{lifecycle::ProviderScope, logging::Logger};
 
     const LIMIT: Duration = Duration::from_secs(2);
 

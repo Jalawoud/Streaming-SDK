@@ -1,11 +1,11 @@
 //! Optional integration tests against the actual packaged plugins. Run alone:
-//! TSUKI_TEST_PLUGINS=/path/to/out cargo test --lib isolated_input_ -- --ignored --test-threads=1
+//! STREAMING_TEST_PLUGINS=/path/to/out cargo test --lib isolated_input_ -- --ignored --test-threads=1
 use super::super::*;
 use sdl2::sys::{self, SDL_GameControllerAxis as Axis, SDL_GameControllerButton as Button};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 fn fixture(slot: Slot, package: &str) -> Result<abi::Factory> {
-    let root = std::path::PathBuf::from(std::env::var("TSUKI_TEST_PLUGINS")?)
+    let root = std::path::PathBuf::from(std::env::var("STREAMING_TEST_PLUGINS")?)
         .join(package)
         .join("core-plugins")
         .canonicalize()?;
@@ -152,7 +152,7 @@ impl Drop for VirtualPad {
 #[ignore = "requires packaged Controllers plugin, SDK sandbox and no physical controllers"]
 fn isolated_input_multiple_controllers() -> Result<()> {
     unsafe extern "C" {
-        fn m7_external_input_focus(enabled: i32);
+        fn streaming_external_input_focus(enabled: i32);
     }
     let mut controller =
         Factory::<Controllers>(fixture(Slot::Controllers, "controllers")?, PhantomData)
@@ -172,7 +172,7 @@ fn isolated_input_multiple_controllers() -> Result<()> {
             .as_u64()
             .unwrap()
     };
-    unsafe { m7_external_input_focus(1) };
+    unsafe { streaming_external_input_focus(1) };
     assert_eq!(controller.controllers(&mut sample)?, 2);
     assert_eq!((sample[0].family, sample[1].family), (2, 1));
     assert_eq!((buttons(&sample[0]), buttons(&sample[1])), (0x1000, 0x2000));
@@ -193,7 +193,7 @@ fn isolated_input_multiple_controllers() -> Result<()> {
     assert_eq!((buttons(&sample[0]), buttons(&sample[1])), (0, 0));
     assert_eq!(RUMBLE.load(Ordering::Relaxed), 0);
     drop(first);
-    unsafe { m7_external_input_focus(1) };
+    unsafe { streaming_external_input_focus(1) };
     assert_eq!(controller.controllers(&mut sample)?, 2);
     assert_eq!((buttons(&sample[0]), buttons(&sample[1])), (0, 0x2000));
     drop(second);

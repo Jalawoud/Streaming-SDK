@@ -14,7 +14,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     lifecycle::{ProviderScope, ResourceReuse},
     logging::{FailureAction, Logger, Warning},
     outcome::{Completion, Decision},
@@ -655,7 +655,7 @@ fn start(
                     backend.restore_outputs()
                 });
                 backend.release(request).map_err(|error| {
-                    vibeshine_sdk::lifecycle::CleanupFailure::new(error.to_string())
+                    streaming_host_sdk::lifecycle::CleanupFailure::new(error.to_string())
                 })
             } else {
                 Ok(())
@@ -725,7 +725,7 @@ mod tests {
         Arc, Condvar, Mutex,
         atomic::{AtomicU32, Ordering},
     };
-    use vibeshine_sdk::{
+    use streaming_host_sdk::{
         lifecycle::contract::{self, Scenario},
         logging::Diagnostic,
         outcome::Disposition,
@@ -969,7 +969,7 @@ mod tests {
                 assert!(started.elapsed() < Duration::from_secs(1));
                 assert!(matches!(
                     key.clone().claim(&logger),
-                    Err(vibeshine_sdk::lifecycle::ReuseBlocked::Owned)
+                    Err(streaming_host_sdk::lifecycle::ReuseBlocked::Owned)
                 ));
                 *gate.0.lock().unwrap() = true;
                 gate.1.notify_all();
@@ -979,7 +979,7 @@ mod tests {
                 loop {
                     if matches!(
                         key.clone().claim(&logger),
-                        Err(vibeshine_sdk::lifecycle::ReuseBlocked::ReleaseUnconfirmed)
+                        Err(streaming_host_sdk::lifecycle::ReuseBlocked::ReleaseUnconfirmed)
                     ) {
                         break;
                     }

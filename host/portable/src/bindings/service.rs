@@ -67,7 +67,7 @@ where
 /// Host capabilities borrowed during one prepare or event call.
 ///
 /// ```compile_fail
-/// use vibeshine_portable::bindings::Services;
+/// use streaming_portable::bindings::Services;
 /// fn retain(services: Services<'_>) -> Services<'static> { services }
 /// ```
 pub struct Services<'call>(pub(super) Option<&'call vs_services>);

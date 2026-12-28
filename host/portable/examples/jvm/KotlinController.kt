@@ -2,7 +2,7 @@
 
 package example
 
-import com.vibeshine.sdk.*
+import org.streaming.portable.sdk.*
 
 fun create(): Plugin {
     var lastPhase: Byte = 0

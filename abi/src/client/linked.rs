@@ -2,7 +2,7 @@
 //! Each successful open retains the player's peer until the matching close.
 use super::*;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use streaming_plugins::native::{Context, FrameMeta, Open, Table};
+use streaming_client_plugins::native::{Context, FrameMeta, Open, Table};
 
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
@@ -25,9 +25,9 @@ impl Linked {
     }
     pub(super) fn register(
         &self,
-        manager: &mut streaming_client::PluginManager,
+        manager: &mut streaming_client_runtime::PluginManager,
         peer: Option<&Arc<Peer>>,
-    ) -> streaming_client::Result<()> {
+    ) -> streaming_client_runtime::Result<()> {
         if let Some(p) = peer {
             // SAFETY: immutable process-lifetime tables. On player drop future
             // opens fail, existing contexts keep their own peer alive.
@@ -222,7 +222,7 @@ fn linked_frame_round_trip() {
         return;
     }
     let root = std::env::temp_dir().join(format!(
-        "streaming-client-frame-test-{}",
+        "streaming-client-runtime-frame-test-{}",
         std::process::id()
     ));
     std::fs::create_dir(&root).unwrap();
@@ -264,7 +264,7 @@ fn linked_frame_round_trip() {
         let mut request: Value = parse(&config).unwrap();
         request["linked"]["filter"] = object!(false);
         request["providers"] = object!([{"media":{"binding":parse::<Value>(FILTER.as_bytes()).unwrap(),"entry":"filter"}}]);
-        let entry = Arc::new(filter_entry as streaming_plugins::native::MediaEntry);
+        let entry = Arc::new(filter_entry as streaming_client_plugins::native::MediaEntry);
         let address = std::num::NonZeroUsize::new(Arc::as_ptr(&entry).expose_provenance()).unwrap();
         with_test_resource(
             "filter",

@@ -16,7 +16,7 @@ pub(super) enum Desktop {
 }
 impl Desktop {
     pub(super) fn current() -> Self {
-        if env::var_os("VIBESHINE_DISPLAY_HANDOFF").is_none() {
+        if env::var_os("STREAMING_DISPLAY_HANDOFF").is_none() {
             return Self::Inherited;
         }
         env::var_os("XDG_RUNTIME_DIR").map_or(Self::Pending, |dir| {
@@ -75,7 +75,7 @@ impl Desktop {
             Desktop::Inherited => {
                 env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
                     || env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland")
-                    || env::var("VIBESHINE_SESSION_TYPE").as_deref() == Ok("wayland")
+                    || env::var("STREAMING_SESSION_TYPE").as_deref() == Ok("wayland")
             }
         }
     }

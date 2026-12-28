@@ -1,5 +1,5 @@
 /* Deliberately malformed replies for the SDK's shared outcome test. */
-#include "vibeshine.h"
+#include "streaming_portable.h"
 #include <string.h>
 
 static vs_status prepare(void *context, const vs_services *services, const vs_stream *stream,
@@ -49,7 +49,7 @@ static vs_status prepare(void *context, const vs_services *services, const vs_st
     }
 }
 
-VS_EXPORT vs_status vibeshine_plugin_v1(uint32_t abi, size_t size, vs_plugin *plugin) {
+VS_EXPORT vs_status streaming_plugin_v1(uint32_t abi, size_t size, vs_plugin *plugin) {
     if (abi != VS_ABI_VERSION || size < sizeof(*plugin)) return VS_INCOMPATIBLE;
     if (!plugin) return VS_INVALID;
     *plugin = (vs_plugin){

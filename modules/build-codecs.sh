@@ -7,10 +7,10 @@ mkdir -p "$out"
 cd "$(dirname "$0")"
 flags=(-O2 -fPIC -shared -Wl,-z,defs -Wl,-Bsymbolic-functions)
 packages=(libavcodec libavutil libswscale)
-case "${1:?host.encode or client.decode}" in
-    client.decode)
+case "${1:?host.video.encoder or client.video.decoder}" in
+    client.video.decoder)
         sources=(client/decoder.c decode/clock.c) ;;
-    host.encode)
+    host.video.encoder)
         cd host/encode/src/ffmpeg
         sources=(abi.c)
         if pkg-config --exists ffnvcodec && [[ $(getconf LONG_BIT) == 64 ]]; then
@@ -28,7 +28,7 @@ case "${1:?host.encode or client.decode}" in
             packages+=(vulkan)
         fi
         if (( ${#sources[@]} > 1 )); then sources+=(dmabuf.c); fi ;;
-    *) echo 'expected host.encode or client.decode' >&2; exit 2 ;;
+    *) echo 'expected host.video.encoder or client.video.decoder' >&2; exit 2 ;;
 esac
 pkg-config --exists "${packages[@]}"
 # shellcheck disable=SC2046

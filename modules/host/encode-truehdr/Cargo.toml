@@ -1,5 +1,5 @@
 [package]
-name = "vibeshine-encode-truehdr"
+name = "streaming-host-encode-truehdr"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
@@ -9,7 +9,7 @@ publish = false
 cc = "1"
 
 [dependencies]
-vibeshine-sdk = { workspace = true }
+streaming-host-sdk = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libloading = "0.8.9"

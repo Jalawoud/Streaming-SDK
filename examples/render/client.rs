@@ -1,4 +1,4 @@
-use tsuki_sdk::{
+use streaming_client_sdk::{
     actions::{Action, Describe, Menu},
     launch::Contract,
 };

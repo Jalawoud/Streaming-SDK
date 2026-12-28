@@ -10,7 +10,7 @@
 namespace {
 
 // Preserve every recorded worker hash and the older scheduled policy.
-// The two M7 presenters use different delivery and latching contracts.
+// The two the client presenters use different delivery and latching contracts.
 bool matchesPresenter(const VrrTimingParameters& p)
 {
     const auto rev = p.playoutVrr18IntervalFeedback;

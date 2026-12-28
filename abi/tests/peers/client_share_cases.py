@@ -20,7 +20,7 @@ def bridge(Scenario):
 
 def modules(Scenario):
     s = Scenario("codecs", peer=False)
-    s.call("@share.host.encode")
+    s.call("@share.host.video.encoder")
     s.run(subset=True)
 
     s = Scenario("keymap")

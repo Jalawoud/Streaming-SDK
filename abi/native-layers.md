@@ -1,6 +1,6 @@
 # CPU video layers
 
-Open a [native media session](native.md) with `video-filter/1`. Resolve the active filter index with `media.claim` and `["video-filter",0]`. A wrapper handles its own supported providers. These calls use the [M7VideoLayerV2 extension](../client/include/provider_extensions.h) and require no native table addresses in the application.
+Open a [native media session](native.md) with `video-filter/1`. Resolve the active filter index with `media.claim` and `["video-filter",0]`. A wrapper handles its own supported providers. These calls use the [StreamingVideoLayerV2 extension](../client/include/provider_extensions.h) and require no native table addresses in the application.
 
 Call `media.layer.capabilities` with the index to check for the five optional callbacks. A provider can either schedule extra pictures or request idle redraws.
 

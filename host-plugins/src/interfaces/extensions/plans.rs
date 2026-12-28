@@ -8,11 +8,11 @@ use crate::{
 };
 use serde::Deserialize;
 use std::sync::Arc;
-use vibeshine_sdk::session::{
+use streaming_host_sdk::session::{
     FRAME_PLAN, StreamInfo,
     processing::{AUDIO_PLAN, GAMEPAD_PLAN, INPUT_PLAN, LAUNCH_PLAN},
 };
-use vibeshine_sdk_security::session::{Play, Subject};
+use streaming_security::session::{Play, Subject};
 
 const PLAN_CHANNELS: [(&str, &str); 5] = [
     (FRAME_PLAN.name(), "frame_plan"),
@@ -95,7 +95,7 @@ impl VerifiedModule {
             validate_selector(&scope)?;
             if self
                 .privilege_request()
-                .is_none_or(|r| r.level != vibeshine_sdk::privileges::Level::User)
+                .is_none_or(|r| r.level != streaming_host_sdk::privileges::Level::User)
             {
                 return Err("a session scope requires a signed User v2 worker".into());
             }
@@ -365,7 +365,7 @@ mod tests {
         let hooks = [
             hook(AUDIO_PLAN.name(), "mix"),
             hook(GAMEPAD_PLAN.name(), "limit"),
-            hook(vibeshine_sdk::session::PREPARE.name(), "legacy"),
+            hook(streaming_host_sdk::session::PREPARE.name(), "legacy"),
         ];
         let check = |scope: &SessionScope, operations: Option<&[String]>| {
             HookConfig::validate_scope(scope, &hooks, "test.profile", 1, operations)

@@ -11,7 +11,7 @@ def build(manifest):
         artifacts = [a for a in map(json.loads, records) if a["reason"] == "compiler-artifact"]
     # Cargo may use per-unit output directories instead of a common deps directory.
     directories = sorted({Path(f).parent for a in artifacts for f in a["filenames"]})
-    library, = [f for a in artifacts if a["target"]["name"] == "vibeshine_sdk"
+    library, = [f for a in artifacts if a["target"]["name"] == "streaming_host_sdk"
                 for f in a["filenames"] if f.endswith(".rlib")]
     workers = ["worker_encoder", "worker_application"]
     if os.environ.get("STREAMING_TEST_I915_NODE"):
@@ -24,7 +24,7 @@ def build(manifest):
                             "-c", source.with_suffix(".c"), "-o", "processor.o"], check=True)
             flags = ["-C", "link-arg=processor.o"]
         subprocess.run(["rustc", "--edition", "2024", "-Dwarnings", "-C", "strip=symbols",
-                        "--extern", f"vibeshine_sdk={library}", *flags,
+                        "--extern", f"streaming_host_sdk={library}", *flags,
                         *(f"-Ldependency={p}" for p in directories), source,
                         "-o", name.replace("_", "-")], check=True)
 

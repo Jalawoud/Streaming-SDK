@@ -78,7 +78,7 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
-use tsuki_sdk::{PresentHook, Submission, with_present_hook};
+use streaming_client_sdk::{PresentHook, Submission, with_present_hook};
 
 #[cfg(test)]
 pub const WIDTH: u32 = 1280;
@@ -190,7 +190,7 @@ impl Drop for WaylandFeedback {
     }
 }
 
-pub(crate) use stream_compat::video::Packet as PyroPacket;
+pub(crate) use streaming_compat::video::Packet as PyroPacket;
 
 pub struct AccessUnit {
     pub data: Vec<u8>,
@@ -482,7 +482,7 @@ enum DecodeOutput {
     Skipped(String),
 }
 
-type DecodeApi = streaming_decode::Api<FrameMeta, PyroPacket>;
+type DecodeApi = streaming_client_decode::Api<FrameMeta, PyroPacket>;
 const LINKED: DecodeApi = DecodeApi {
     open: ml_decoder_open,
     close: ml_decoder_close,
@@ -503,11 +503,13 @@ fn decoder_api(format: i32) -> &'static DecodeApi {
         return API.get_or_init(|| {
             // SAFETY: FrameMeta and PyroPacket match the SDK C headers. The clock
             // lives for the process and the operator pins the native publisher.
-            match unsafe { streaming_decode::updated(ml_frame_clock) } {
+            match unsafe { streaming_client_decode::updated(ml_frame_clock) } {
                 Ok(Some(api)) => api,
                 Ok(None) => LINKED,
                 Err(_) => {
-                    eprintln!("client.decode unavailable or incompatible, using bundled decoder");
+                    eprintln!(
+                        "client.video.decoder unavailable or incompatible, using bundled decoder"
+                    );
                     LINKED
                 }
             }
@@ -524,7 +526,7 @@ enum DecoderHandle {
 }
 
 use crate::plugins::sdk_worker::{Builtin, decoder as codec};
-const _: () = assert!(codec::MAX_PACKETS == stream_compat::video::MAX_PACKETS);
+const _: () = assert!(codec::MAX_PACKETS == streaming_compat::video::MAX_PACKETS);
 
 struct Decoder {
     handle: DecoderHandle,
@@ -1006,7 +1008,7 @@ impl Decoder {
                         .then(|| std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned())
                 };
                 let reason = reason.filter(|s| !s.is_empty());
-                // M7_PYRO_SKIP_FRAME belongs only to this mapped PyroWave ABI;
+                // STREAMING_PYRO_SKIP_FRAME belongs only to this mapped PyroWave ABI;
                 // FFmpeg errors (including -2) retain their usual handling.
                 if result == -2 && self.profile.0 & 0xf0000 != 0 && !packets.is_empty() {
                     return Ok(DecodeOutput::Skipped(
@@ -1042,7 +1044,7 @@ impl Drop for Decoder {
     }
 }
 
-pub(crate) use streaming_plugins::native::FrameMeta;
+pub(crate) use streaming_client_plugins::native::FrameMeta;
 /// Pointer mapping through a lower and then an upper layer.
 fn stack(
     below: Option<crate::desktop::provider::Viewport>,
@@ -1278,7 +1280,7 @@ fn parses_vrr_launcher_settings() {
     }
 }
 
-pub(crate) use moonlight_launch_sdk::Placement;
+pub(crate) use streaming_client_launch_sdk::Placement;
 
 #[derive(Default)]
 pub struct OutputConfig {
@@ -1288,7 +1290,7 @@ pub struct OutputConfig {
     pub providers: Providers,
     #[cfg(sdl_presenter)]
     pub repair_tolerance_us: Option<u32>,
-    pub layout: tsuki_sdk::timing_feed::StatsLayout,
+    pub layout: streaming_client_sdk::timing_feed::StatsLayout,
     pub timing_feed: bool,
     pub hide_until_connected: bool,
     pub mode: Mode,
@@ -1301,7 +1303,7 @@ impl OutputConfig {
     // video-render/1 only accepts an overlay toggle. Its ABI provides no
     // layout or timing callbacks. Reject requested exports before opening it.
     fn check_package_stats(&self) -> Result<()> {
-        let default_layout = tsuki_sdk::timing_feed::StatsLayout::default();
+        let default_layout = streaming_client_sdk::timing_feed::StatsLayout::default();
         if self.timing_feed || self.layout.renderer_bytes() != default_layout.renderer_bytes() {
             return Err("timing feeds and custom stats layouts require a built-in renderer".into());
         }
@@ -3142,7 +3144,7 @@ mod tests {
         config.timing_feed = true;
         assert!(config.check_package_stats().is_err());
         config.timing_feed = false;
-        config.layout = tsuki_sdk::timing_feed::StatsLayout::parse(
+        config.layout = streaming_client_sdk::timing_feed::StatsLayout::parse(
             br#"{"contract":"stats-layout/1","scale_percent":105,"rows":["cpu_prepare"]}"#,
         )
         .unwrap();
@@ -3417,7 +3419,7 @@ mod tests {
 
         // SDL's video and controller tests must not initialize or tear down
         // the same global SDL state on different test threads.
-        const CHILD: &str = "M7_TEST_HANDOFF_CHILD";
+        const CHILD: &str = "STREAMING_TEST_HANDOFF_CHILD";
         if std::env::var_os(CHILD).is_none() {
             let output = std::process::Command::new(std::env::current_exe()?)
                 .args([

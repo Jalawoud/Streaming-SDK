@@ -9,7 +9,7 @@ use std::{
     ptr::NonNull,
     time::{Duration, Instant},
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     audio::{AudioPacket, AudioProvider, AudioStream},
     lifecycle::{Cancellation, CleanupFailure, CleanupResult, ProviderContext, ResourceReuse},
     logging::{FailureAction, Logger, Warning},
@@ -113,8 +113,8 @@ fn error(status: i32) -> io::Error {
 ///
 /// ```no_run
 /// use std::time::Duration;
-/// use vibeshine_audio::MacDesktopAudioProvider;
-/// use vibeshine_sdk::{audio::AudioProvider, outcome::Decision};
+/// use streaming_host_audio::MacDesktopAudioProvider;
+/// use streaming_host_sdk::{audio::AudioProvider, outcome::Decision};
 ///
 /// # fn main() -> std::io::Result<()> {
 /// let provider = MacDesktopAudioProvider { duration_ms: 5, sink: None };

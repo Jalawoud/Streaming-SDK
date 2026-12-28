@@ -4,7 +4,7 @@ plugins {
     id 'maven-publish'
 }
 
-group = 'com.vibeshine'
+group = 'org.streaming.portable'
 version = '1.0.0'
 
 def publicHeaders = layout.buildDirectory.dir('prefab-headers')
@@ -14,7 +14,7 @@ def stageHeaders = tasks.register('stageHeaders', Sync) {
 }
 
 android {
-    namespace = 'com.vibeshine.sdk'
+    namespace = 'org.streaming.portable.sdk'
     compileSdk = 35
     ndkVersion = providers.gradleProperty('ndkVersion').getOrElse('27.0.12077973')
 
@@ -39,7 +39,7 @@ android {
     }
     buildFeatures.prefabPublishing = true
     prefab {
-        vibeshine_jni {
+        streaming_portable_jni {
             headers = publicHeaders.get().asFile.absolutePath
         }
     }

@@ -14,10 +14,10 @@ struct Snapshot {
     uint64_t bufferUs = 0;
     // Only scheduling delay remaining above readiness and display spacing.
     uint64_t smoothingUs = 0;
-    M7PolicyStats pacing{};
+    StreamingPolicyStats pacing{};
     uint64_t nowUs = 0;
     Vrr13::InputGoalBuffer::Stats input;
-    M7PacingScore score{};
+    StreamingPacingScore score{};
     // Display error added after submission, judged against the plan. Source
     // timestamp jitter is the host's cadence, not a display error.
     Vrr13::PresentTiming::Stats present;

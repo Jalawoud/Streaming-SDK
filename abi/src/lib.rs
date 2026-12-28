@@ -3,7 +3,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 mod common;
 mod constants;
-#[cfg(any(feature = "viewer-managers", feature = "client"))]
+#[cfg(any(feature = "client-managers", feature = "client"))]
 mod registration;
 mod resources;
 mod retirement;
@@ -261,9 +261,9 @@ macro_rules! endpoints {
     };
 }
 endpoints!(
-    #[cfg(any(feature = "viewer-modules", feature = "host-modules"))]
+    #[cfg(any(feature = "client-modules", feature = "host-modules"))]
     keymap,
-    #[cfg(any(feature = "viewer-modules", feature = "host-modules"))]
+    #[cfg(any(feature = "client-modules", feature = "host-modules"))]
     usbip,
     #[cfg(feature = "host-modules")]
     output,
@@ -279,7 +279,7 @@ endpoints!(
     console,
     #[cfg(feature = "host-modules")]
     codecs,
-    #[cfg(feature = "viewer-modules")]
+    #[cfg(feature = "client-modules")]
     players,
     #[cfg(feature = "host-modules")]
     hdr,
@@ -313,15 +313,15 @@ endpoints!(
     broker,
     #[cfg(feature = "host-managers")]
     extensions,
-    #[cfg(feature = "viewer-managers")]
+    #[cfg(feature = "client-managers")]
     native,
-    #[cfg(feature = "viewer-managers")]
+    #[cfg(feature = "client-managers")]
     negotiation,
     #[cfg(feature = "host-managers")]
     packages,
-    #[cfg(feature = "viewer-managers")]
+    #[cfg(feature = "client-managers")]
     repository,
-    #[cfg(any(feature = "host-managers", feature = "viewer-managers"))]
+    #[cfg(any(feature = "host-managers", feature = "client-managers"))]
     managers,
     #[cfg(feature = "host-managers")]
     logs,

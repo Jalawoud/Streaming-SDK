@@ -7,7 +7,7 @@
 #include <vector>
 #include <volk.h>
 
-namespace tsuki_vk {
+namespace streaming_vk {
 inline bool hasExtension(const std::vector<VkExtensionProperties> &extensions,
                          const char *name) {
   return std::any_of(extensions.begin(), extensions.end(), [&](auto &ext) {
@@ -200,4 +200,4 @@ struct PresentTiming {
     return result;
   }
 };
-} // namespace tsuki_vk
+} // namespace streaming_vk

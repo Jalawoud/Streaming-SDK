@@ -40,7 +40,7 @@ channel.detach()
 required = fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL
 if fcntl.fcntl(image, fcntl.F_GET_SEALS) & required != required:
     sys.exit("native plugin image is not immutable")
-env = {k: v for k, v in os.environ.items() if k.startswith("VIBESHINE_")}
+env = {k: v for k, v in os.environ.items() if k.startswith("STREAMING_")}
 with socket.socket(fileno=approval) as gate:
     gate.sendall(b"?")
     if gate.recv(1) != b"+":

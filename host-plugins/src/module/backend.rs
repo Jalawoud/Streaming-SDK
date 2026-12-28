@@ -1,4 +1,4 @@
-//! Amaterasu supplies trusted deployment policy and scoped broker adapters.
+//! The host supplies trusted deployment policy and scoped broker adapters.
 //! The SDK owns OS isolation, channel handoff, supervision and retirement.
 use crate::{
     Database, Error, PluginSettings, VerifiedModule,
@@ -10,13 +10,13 @@ use std::os::unix::net::UnixStream;
 #[path = "media.rs"]
 mod media;
 use std::{sync::Arc, time::Duration};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     interfaces::Services,
     outcome::{Violation, report_violation},
     state::{ProtectedStateStore, worker},
     trace::Outcome,
 };
-use vibeshine_sdk_sandbox::{self as sandbox, Sandbox, Supervision};
+use streaming_sandbox::{self as sandbox, Sandbox, Supervision};
 
 pub(crate) type WorkerProcess = sandbox::WorkerProcess<Activation>;
 
@@ -24,8 +24,11 @@ pub(crate) type WorkerProcess = sandbox::WorkerProcess<Activation>;
 pub(crate) struct Resources<'a> {
     pub activation: Option<Activation>,
     #[cfg(target_os = "linux")]
-    pub network: Option<vibeshine::PluginNetwork>,
-    pub peers: Option<(vibeshine::NetworkHost, &'a [sandbox::peers::PeerGrant])>,
+    pub network: Option<streaming_host_services::PluginNetwork>,
+    pub peers: Option<(
+        streaming_host_services::NetworkHost,
+        &'a [sandbox::peers::PeerGrant],
+    )>,
     pub encoder: Option<&'a EncoderDevice>,
     pub gpu: Option<&'a std::path::Path>,
     /// Dedicated frame processor grant. Never inferred from the encoder grant.
@@ -36,7 +39,7 @@ pub(crate) struct Resources<'a> {
     pub encoder_channel: Option<&'a UnixStream>,
     pub settings: Option<Arc<crate::settings::WorkerSettings>>,
     pub services: Option<Arc<crate::interfaces::Dependencies>>,
-    pub state: Option<std::sync::Arc<dyn vibeshine_sdk::state::StateStore>>,
+    pub state: Option<std::sync::Arc<dyn streaming_host_sdk::state::StateStore>>,
     pub observer_error_replies: bool,
     pub stdio_settings: bool,
 }
@@ -165,7 +168,7 @@ pub(crate) fn run(
     let host = worker::Broker {
         ordinary: store
             .as_ref()
-            .map(|s| s as &dyn vibeshine_sdk::state::StateStore),
+            .map(|s| s as &dyn streaming_host_sdk::state::StateStore),
         protected: protected.filter(|_| allowed("protected")),
         services,
         settings: settings

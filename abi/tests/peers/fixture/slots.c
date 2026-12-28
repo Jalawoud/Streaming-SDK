@@ -2,7 +2,7 @@
    No GPU objects are created or imported. */
 #define _POSIX_C_SOURCE 200809L
 #include "slots.h"
-#include "vibeshine.h"
+#include "streaming_portable.h"
 #include <limits.h>
 #include "draw_provider.h"
 #include "plugin_api.h"
@@ -14,8 +14,8 @@
 #include <stdlib.h>
 #include <sys/mman.h>
 
-extern const M7MediaV1 *m7_get_media_v1(void);
-extern const M7PacingV1 *m7_get_pacing_v1(void);
+extern const StreamingMediaV1 *streaming_get_media_v1(void);
+extern const StreamingPacingV1 *streaming_get_pacing_v1(void);
 
 static uint32_t device, window, owner;
 static unsigned lines;
@@ -33,35 +33,35 @@ static void line(void *ctx, int x1, int y1, int x2, int y2, uint32_t color, int 
     ++lines;
 }
 
-static const M7ImageV1 pictures[] = {
-    {.kind=M7_IMAGE_PICTURE, .id=19, .width=4, .height=2, .content={0,0,1,1}},
-    {.kind=M7_IMAGE_SOURCE, .id=21, .name="core.video-source.test", .width=2, .height=2,
+static const StreamingImageV1 pictures[] = {
+    {.kind=STREAMING_IMAGE_PICTURE, .id=19, .width=4, .height=2, .content={0,0,1,1}},
+    {.kind=STREAMING_IMAGE_SOURCE, .id=21, .name="core.video-source.test", .width=2, .height=2,
      .content={0,0,1,1}},
 };
-static const M7FrameMeta metadata = {0};
-static const M7DrawFrameV1 frame = {
+static const StreamingFrameMeta metadata = {0};
+static const StreamingDrawFrameV1 frame = {
     .size=sizeof frame, .id=12, .frame=&metadata, .width=4, .height=2, .context=&device,
-    .images=pictures, .image_count=2, .image_size=sizeof(M7ImageV1)
+    .images=pictures, .image_count=2, .image_size=sizeof(StreamingImageV1)
 };
-static void *start(const M7OpenV1 *open) {
-    assert(open->size >= sizeof(M7DrawOpenV1) && open->width == 4 && open->height == 2);
-    const M7DrawOpenV1 *draw = (const M7DrawOpenV1 *)open;
-    assert(draw->device == &device && draw->backend == M7_DRAW_OPENGL);
+static void *start(const StreamingOpenV1 *open) {
+    assert(open->size >= sizeof(StreamingDrawOpenV1) && open->width == 4 && open->height == 2);
+    const StreamingDrawOpenV1 *draw = (const StreamingDrawOpenV1 *)open;
+    assert(draw->device == &device && draw->backend == STREAMING_DRAW_OPENGL);
     return draw->device;
 }
 static void finish(void *ctx) { assert(ctx == &device); }
-static int32_t effect(void *ctx, const M7DrawFrameV1 *f) {
+static int32_t effect(void *ctx, const StreamingDrawFrameV1 *f) {
     assert(ctx == &device && f == &frame && f->id == 12);
-    return m7_find_image(f, M7_IMAGE_PICTURE, NULL)->id == 19;
+    return streaming_find_image(f, STREAMING_IMAGE_PICTURE, NULL)->id == 19;
 }
-static int32_t layer(void *ctx, const M7DrawFrameV1 *f, M7LayerV1 *out) {
-    assert(ctx == &device && f == &frame && out->flags == M7_LAYER_FOCUS);
+static int32_t layer(void *ctx, const StreamingDrawFrameV1 *f, StreamingLayerV1 *out) {
+    assert(ctx == &device && f == &frame && out->flags == STREAMING_LAYER_FOCUS);
     assert(out->area[0] == 0.25f && out->area[2] == 0.75f);
-    out->flags |= M7_LAYER_POINTER;
+    out->flags |= STREAMING_LAYER_POINTER;
     out->area[2] = 0.5f;
     return 1;
 }
-static void viewport(void *ctx, M7ViewportV1 *out) {
+static void viewport(void *ctx, StreamingViewportV1 *out) {
     assert(ctx == &device);
     out->source[0] = 0.25f;
     out->source[2] = 0.5f;
@@ -70,25 +70,25 @@ static int32_t redraw(void *ctx, uint64_t now) {
     assert(ctx == &device);
     return now == 812;
 }
-static const M7MediaV1 *drawer(void) {
-    static const M7DrawMediaV1 table = {
-        .base={.version=M7_MEDIA_ABI, .size=sizeof table, .id="core.video-draw.test",
+static const StreamingMediaV1 *drawer(void) {
+    static const StreamingDrawMediaV1 table = {
+        .base={.version=STREAMING_MEDIA_ABI, .size=sizeof table, .id="core.video-draw.test",
                .contract="video-draw/1", .open=start, .close=finish},
         .effect=effect, .layer=layer, .viewport=viewport, .redraw=redraw,
     };
     return &table.base;
 }
-static int32_t read_image(void *ctx, uint64_t now, M7SourceImageV1 *out) {
+static int32_t read_image(void *ctx, uint64_t now, StreamingSourceImageV1 *out) {
     static const uint8_t rgba[] = "\0\xff\n12345PADDING!ABCDEFGH";
     assert(ctx == &device && out->size >= sizeof *out);
     if (!now) return 0;
-    *out = (M7SourceImageV1){.size=sizeof *out, .width=2, .height=2, .id=21,
-                             .format=M7_SOURCE_RGBA8, .stride=16, .pixels=rgba};
+    *out = (StreamingSourceImageV1){.size=sizeof *out, .width=2, .height=2, .id=21,
+                             .format=STREAMING_SOURCE_RGBA8, .stride=16, .pixels=rgba};
     return 1;
 }
-static const M7MediaV1 *source(void) {
-    static const M7SourceMediaV1 table = {
-        .base={.version=M7_MEDIA_ABI, .size=sizeof table, .id="core.video-source.test",
+static const StreamingMediaV1 *source(void) {
+    static const StreamingSourceMediaV1 table = {
+        .base={.version=STREAMING_MEDIA_ABI, .size=sizeof table, .id="core.video-source.test",
                .contract="video-source/1", .open=start, .close=finish},
         .read=read_image,
     };
@@ -97,18 +97,18 @@ static const M7MediaV1 *source(void) {
 
 /* Supply native presenter storage for the direct repair path. The provider
    receives no Vulkan handles and proposes one slot at the negotiated phase. */
-static M7VulkanRepairScheduleV1 schedules[3];
-static M7RepairFrameV1 frames[3];
+static StreamingVulkanRepairScheduleV1 schedules[3];
+static StreamingRepairFrameV1 frames[3];
 static unsigned offered;
 
-static void *repair_open(const M7OpenV1 *open) {
-    const M7RepairOpenV1 *args = (const M7RepairOpenV1 *)open;
-    assert(open->size >= sizeof *args && (open->flags & M7_REPAIR_VULKAN_FSR));
+static void *repair_open(const StreamingOpenV1 *open) {
+    const StreamingRepairOpenV1 *args = (const StreamingRepairOpenV1 *)open;
+    assert(open->size >= sizeof *args && (open->flags & STREAMING_REPAIR_VULKAN_FSR));
     assert(!args->device && args->interval_tolerance_us == 500);
     return &offered;
 }
 static void repair_reset(void *ctx) { *(unsigned *)ctx = 0; }
-static int32_t repair_slot(void *ctx, const M7RepairFrameV1 *slot, uint32_t *rtp) {
+static int32_t repair_slot(void *ctx, const StreamingRepairFrameV1 *slot, uint32_t *rtp) {
     unsigned index = (*(unsigned *)ctx)++;
     assert(index < 3 && slot == &frames[index] && slot->frame == &metadata);
     assert(slot->id == 70 + index && slot->schedule == &schedules[index].base);
@@ -117,7 +117,7 @@ static int32_t repair_slot(void *ctx, const M7RepairFrameV1 *slot, uint32_t *rtp
     slot->schedule->source_period_us = 16667;
     slot->schedule->target_us = slot->now_us + 250;
     if (index == 1) return 0;
-    ((M7VulkanRepairScheduleV1 *)slot->schedule)->fraction = 0.5f;
+    ((StreamingVulkanRepairScheduleV1 *)slot->schedule)->fraction = 0.5f;
     *rtp = 1477;
     return 1;
 }
@@ -127,17 +127,17 @@ static void repair_close(void *ctx) {
     assert(schedules[1].base.target_us == 9251 && !schedules[1].fraction);
     assert(!schedules[2].base.target_us);
 }
-static const M7MediaV1 *repair_entry(void) {
-    static const M7RepairMediaV1 table = {
-        .base={.version=M7_MEDIA_ABI, .size=sizeof table, .id="core.video-repair.test",
+static const StreamingMediaV1 *repair_entry(void) {
+    static const StreamingRepairMediaV1 table = {
+        .base={.version=STREAMING_MEDIA_ABI, .size=sizeof table, .id="core.video-repair.test",
                .contract="video-repair/1", .open=repair_open, .close=repair_close,
-               .reset=repair_reset, .capabilities=M7_REPAIR_VULKAN_FSR},
+               .reset=repair_reset, .capabilities=STREAMING_REPAIR_VULKAN_FSR},
         .repair=repair_slot,
     };
     return &table.base;
 }
 
-extern vs_status vibeshine_plugin_v1(uint32_t, size_t, vs_plugin *);
+extern vs_status streaming_plugin_v1(uint32_t, size_t, vs_plugin *);
 static vs_plugin *transfer;
 static void check_claim(void) { assert(!transfer); }
 
@@ -149,13 +149,13 @@ static void close_descriptors(void) {
 }
 
 const PeerSlot *peer_slot(size_t index) {
-    static M7MediaEntryV1 render = m7_get_media_v1, draw = drawer, read = source;
-    static M7MediaEntryV1 repair = repair_entry;
-    static M7GetPacingV1 policy = m7_get_pacing_v1;
-    static const M7GraphCanvas canvas = {&lines, label, line};
-    static const M7ApiV1 api = {2, sizeof api};
-    static const M7ImportV1 imports = {sizeof imports, "local", "1.0.0", "example", "2.0.0", &api};
-    static M7SupportedV1 next = {
+    static StreamingMediaEntryV1 render = streaming_get_media_v1, draw = drawer, read = source;
+    static StreamingMediaEntryV1 repair = repair_entry;
+    static StreamingGetPacingV1 policy = streaming_get_pacing_v1;
+    static const StreamingGraphCanvas canvas = {&lines, label, line};
+    static const StreamingApiV1 api = {2, sizeof api};
+    static const StreamingImportV1 imports = {sizeof imports, "local", "1.0.0", "example", "2.0.0", &api};
+    static StreamingSupportedV1 next = {
         sizeof next, "core.video-draw.test", "video-draw/1", "1.0.0", NULL, &device
     };
     static const PeerSlot slots[] = {
@@ -227,7 +227,7 @@ const PeerSlot *peer_slot(size_t index) {
         return index < 2 ? &owners[index] : NULL;
     }
     if (!strcmp(mode, "portable.factory")) {
-        static const vs_entry_fn factory = vibeshine_plugin_v1;
+        static const vs_entry_fn factory = streaming_plugin_v1;
         static const PeerSlot slot = {"linked", "portable.factory", &factory, sizeof factory};
         return index ? NULL : &slot;
     }
@@ -235,7 +235,7 @@ const PeerSlot *peer_slot(size_t index) {
         static vs_plugin table;
         static const PeerSlot slot = {"linked", "portable.table", &transfer, sizeof transfer};
         if (index) return NULL;
-        assert(vibeshine_plugin_v1(VS_ABI_VERSION, sizeof table, &table) == VS_OK);
+        assert(streaming_plugin_v1(VS_ABI_VERSION, sizeof table, &table) == VS_OK);
         transfer = &table;
         assert(atexit(check_claim) == 0);
         return &slot;
@@ -266,7 +266,7 @@ const PeerSlot *peer_slot(size_t index) {
         next.table = drawer();
         for (unsigned i = 0; i < 3; ++i) {
             schedules[i].base.refresh_us = 8333;
-            frames[i] = (M7RepairFrameV1){.size=sizeof frames[i], .id=70+i, .frame=&metadata,
+            frames[i] = (StreamingRepairFrameV1){.size=sizeof frames[i], .id=70+i, .frame=&metadata,
                                           .now_us=9000+i, .schedule=&schedules[i].base};
         }
     }

@@ -4,12 +4,12 @@
 #include <cstdint>
 #include <deque>
 
-namespace M7Vrr {
+namespace StreamingVrr {
 using Us = uint64_t;
 inline Us excess(Us a, Us b) { return a - std::min(a,b); }
 
 // Compare each gap with its own motion step. Missing evidence earns no vote.
-struct Score : M7PacingScore { M7Severity severity{}; };
+struct Score : StreamingPacingScore { StreamingSeverity severity{}; };
 class ScoreWindow {
 public:
     void record(Us time, Us intended, Us tolerance, Us window) {
@@ -18,16 +18,16 @@ public:
         if (!start) start = time;
         const Us gap = last ? time-last : 0;
         const bool evaluated = gap && intended;
-        const bool failed = m7_interval_miss(gap,intended,tolerance);
+        const bool failed = streaming_interval_miss(gap,intended,tolerance);
         if (evaluated) {
-            const Us error = m7_interval_error(gap,intended);
+            const Us error = streaming_interval_error(gap,intended);
             ++counts.eligible;
             counts.failed += failed;
             while (!worst.empty() && worst.back().second <= error) worst.pop_back();
             worst.emplace_back(time, error);
         }
-        const auto sample = m7_severity(gap,intended,tolerance);
-        m7_add_severity(&counts.severity,sample);
+        const auto sample = streaming_severity(gap,intended,tolerance);
+        streaming_add_severity(&counts.severity,sample);
         frames.push_back({time,evaluated,failed,sample});
         last = time;
     }
@@ -37,7 +37,7 @@ public:
             const auto& f = frames.front();
             counts.eligible -= f.evaluated;
             counts.failed -= f.failed;
-            m7_remove_severity(&counts.severity,f.sample);
+            streaming_remove_severity(&counts.severity,f.sample);
             frames.pop_front();
         }
         while (!worst.empty() && worst.front().first <= cutoff) worst.pop_front();
@@ -51,7 +51,7 @@ public:
             if (f.time > cutoff) break;
             s.eligible -= f.evaluated;
             s.failed -= f.failed;
-            m7_remove_severity(&s.severity,f.sample);
+            streaming_remove_severity(&s.severity,f.sample);
         }
         return s;
     }
@@ -67,11 +67,11 @@ public:
     void breakSequence() { last = 0; }
     Us last = 0;
 private:
-    struct Event { Us time; bool evaluated, failed; M7Severity sample; };
+    struct Event { Us time; bool evaluated, failed; StreamingSeverity sample; };
     Us start = 0;
     Score counts{};
     std::deque<Event> frames;
     std::deque<std::pair<Us,Us>> worst;
 };
 
-} // namespace M7Vrr
+} // namespace StreamingVrr

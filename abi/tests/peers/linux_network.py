@@ -198,8 +198,8 @@ def worker_receive(Scenario):
         broker.sendall(_frame({"Ok": sender}) + polling + pack(">ii", 0, 4) + b"done"
                        + _frame({"Ok": sender + 1}))
         broker.shutdown(socket.SHUT_WR)
-        with patch.dict(os.environ, VIBESHINE_STREAMING_CHANNEL="1", VIBESHINE_STREAMING_RECEIVE="1",
-                        VIBESHINE_SCOPED_NETWORK="0"):
+        with patch.dict(os.environ, STREAMING_STREAMING_CHANNEL="1", STREAMING_STREAMING_RECEIVE="1",
+                        STREAMING_SCOPED_NETWORK="0"):
             s.run(subset=True, stderr=child)
         expected = b"\x01" + _frame(dict(Open=dict(transport="Udp", peer=address, purpose=purpose)))
         expected += b"".join(pack(">BQH", 3, sender, size) for size in (32, 0, 0, 16, 2))

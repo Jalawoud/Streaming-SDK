@@ -26,8 +26,8 @@ use std::{
     ptr::{self, NonNull},
 };
 #[cfg(streaming_media)]
-pub(crate) use streaming_plugins::native::RepairFn;
-use streaming_plugins::native::{
+pub(crate) use streaming_client_plugins::native::RepairFn;
+use streaming_client_plugins::native::{
     self as abi, Context, Open, RENDER_DECODE_OUTPUT, playback_selection,
 };
 
@@ -46,9 +46,9 @@ pub(crate) struct Controller {
 
 #[cfg(any(windows, target_os = "linux"))]
 unsafe extern "C" {
-    fn m7_repair_broker() -> *const abi::Table;
-    fn m7_repair_probe(path: *const c_void) -> i32;
-    fn m7_repair_open(path: *const c_void, info: *const Open) -> Context;
+    fn streaming_repair_broker() -> *const abi::Table;
+    fn streaming_repair_probe(path: *const c_void) -> i32;
+    fn streaming_repair_open(path: *const c_void, info: *const Open) -> Context;
 }
 
 fn dispatch(slot: Slot, provider: &Provider) -> Result<abi::Dispatch> {
@@ -84,7 +84,7 @@ fn isolated(slot: Slot, provider: &Provider) -> Result<abi::Dispatch> {
         // Playback starts the worker at open. Preflight never opens a device.
         if matches!(authority::active()?, authority::Command::CheckMedia)
             // SAFETY: path is a live, NUL-terminated, platform-native string.
-            && unsafe { m7_repair_probe(path.as_ptr().cast()) } != 0
+            && unsafe { streaming_repair_probe(path.as_ptr().cast()) } != 0
         {
             return Err("FSR SDK worker failed preflight".into());
         }
@@ -92,8 +92,8 @@ fn isolated(slot: Slot, provider: &Provider) -> Result<abi::Dispatch> {
             grants,
             external: None,
             repair: Some(abi::RepairBroker {
-                table: m7_repair_broker,
-                open: m7_repair_open,
+                table: streaming_repair_broker,
+                open: streaming_repair_open,
                 path,
             }),
         });
@@ -382,7 +382,7 @@ impl Factory<VideoRepair> {
         profile: Profile,
         interval_tolerance_us: u32,
     ) -> Result<Instance<VideoRepair>> {
-        // M7_REPAIR_VULKAN_FSR in repair_provider.h. An older GL-only
+        // STREAMING_REPAIR_VULKAN_FSR in repair_provider.h. An older GL-only
         // module must never receive a handle to a Vulkan object.
         const VULKAN_FSR: u32 = 8;
         if self.module().api.capabilities & VULKAN_FSR == 0 {
@@ -416,7 +416,7 @@ impl Factory<VideoRepair> {
 impl Instance<VideoRepair> {
     #[cfg(linux_pyrowave)]
     pub fn deadline_swap(&self) -> bool {
-        self.module().api.capabilities & 16 != 0 // M7_REPAIR_DEADLINE_SWAP
+        self.module().api.capabilities & 16 != 0 // STREAMING_REPAIR_DEADLINE_SWAP
     }
 
     pub fn callback(&mut self) -> (Context, RepairFn) {
@@ -509,7 +509,7 @@ impl Instance<VideoRenderer> {
         decoder_output_us: u64,
         id: u64,
         overlay: bool,
-    ) -> Result<tsuki_sdk::Submission> {
+    ) -> Result<streaming_client_sdk::Submission> {
         // Derive the pointer from the entire allocation for an opted-in
         // renderer. Keep the decoder, filter and legacy submit ABI unchanged.
         let timed;
@@ -533,10 +533,10 @@ impl Instance<VideoRenderer> {
             )
         };
         if code == 1 {
-            return Ok(tsuki_sdk::Submission::Skipped);
+            return Ok(streaming_client_sdk::Submission::Skipped);
         }
         self.check(code)?;
-        Ok(tsuki_sdk::Submission::Accepted)
+        Ok(streaming_client_sdk::Submission::Accepted)
     }
 }
 

@@ -30,16 +30,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 #[cfg(target_os = "linux")]
-use vibeshine_sdk::logging::Logger;
+use streaming_host_sdk::logging::Logger;
 #[cfg(target_os = "linux")]
-use vibeshine_sdk::logging::{FailureAction, Warning};
+use streaming_host_sdk::logging::{FailureAction, Warning};
 #[cfg(target_os = "linux")]
-use vibeshine_sdk::outcome::Decision;
-use vibeshine_sdk::stream::{
+use streaming_host_sdk::outcome::Decision;
+use streaming_host_sdk::stream::{
     BatteryStatus, GamepadCapabilities, GamepadFamily, InputEvent, MotionSensor, TouchPhase,
 };
 #[cfg(target_os = "linux")]
-use vibeshine_sdk::stream::{GamepadEffect, GamepadFeedback, InputProvider, ProviderResult};
+use streaming_host_sdk::stream::{GamepadEffect, GamepadFeedback, InputProvider, ProviderResult};
 
 #[cfg(target_os = "linux")]
 use gamepad::Gamepad;
@@ -239,11 +239,11 @@ impl LinuxInput {
     pub fn open(logger: Logger, pcm_negotiated: bool) -> io::Result<Self> {
         Ok(Self {
             keyboard: Device::open(
-                "Amaterasu Moonlight Keyboard",
+                "Streaming Keyboard",
                 KEYS.iter().map(|&(_, _, code)| code),
                 &[],
             )?,
-            pointer: Device::open("Amaterasu Moonlight Mouse", BUTTONS, &REL_AXES)?,
+            pointer: Device::open("Streaming Mouse", BUTTONS, &REL_AXES)?,
             keys: BTreeSet::new(),
             buttons: BTreeSet::new(),
             horizontal: 0,
@@ -259,11 +259,11 @@ impl LinuxInput {
         })
     }
 
-    pub fn with_gamepad(mut self, gamepad: vibeshine_sdk::client::GamepadMode) -> Self {
+    pub fn with_gamepad(mut self, gamepad: streaming_host_sdk::client::GamepadMode) -> Self {
         if matches!(
             gamepad,
-            vibeshine_sdk::client::GamepadMode::DualShock4
-                | vibeshine_sdk::client::GamepadMode::Xbox360
+            streaming_host_sdk::client::GamepadMode::DualShock4
+                | streaming_host_sdk::client::GamepadMode::Xbox360
         ) {
             let _ = self.logger.log_warning(
                 "Client controller model substituted",
@@ -515,7 +515,7 @@ impl InputProvider for LinuxInput {
         Ok(feedback)
     }
 
-    fn cleanup(&mut self) -> vibeshine_sdk::lifecycle::CleanupResult {
+    fn cleanup(&mut self) -> streaming_host_sdk::lifecycle::CleanupResult {
         let mut pads = Ok(());
         for (_, mut device) in std::mem::take(&mut self.pads) {
             let result = device.destroy();
@@ -530,7 +530,7 @@ impl InputProvider for LinuxInput {
             .and(keyboard_destroy)
             .and(pointer_destroy)
             .map_err(|error| {
-                vibeshine_sdk::lifecycle::CleanupFailure::new(format!(
+                streaming_host_sdk::lifecycle::CleanupFailure::new(format!(
                     "Linux virtual input cleanup failed ({})",
                     error.kind()
                 ))
@@ -572,7 +572,7 @@ mod tests {
     #[test]
     fn apollo_gamepad_override_changes_the_virtual_device_for_this_stream_only() {
         use std::{fs::File, os::fd::OwnedFd, os::unix::net::UnixDatagram};
-        use vibeshine_sdk::client::GamepadMode;
+        use streaming_host_sdk::client::GamepadMode;
 
         for (mode, expected) in [
             (GamepadMode::Switch, 0x131u16),
@@ -616,7 +616,7 @@ mod tests {
     #[test]
     fn gamepad_fallback_survives_a_dropped_diagnostic_and_the_next_button_is_delivered() {
         use std::{fs::File, os::fd::OwnedFd, os::unix::net::UnixDatagram, sync::mpsc};
-        use vibeshine_sdk::{logging::Diagnostic, outcome::Disposition};
+        use streaming_host_sdk::{logging::Diagnostic, outcome::Disposition};
 
         let (writer, reader) = UnixDatagram::pair().unwrap();
         reader.set_nonblocking(true).unwrap();
@@ -689,7 +689,7 @@ mod tests {
     #[test]
     fn parked_player_one_does_not_acknowledge_input_or_write_to_the_retained_device() {
         use std::{fs::File, os::fd::OwnedFd, os::unix::net::UnixDatagram, sync::mpsc};
-        use vibeshine_sdk::outcome::Disposition;
+        use streaming_host_sdk::outcome::Disposition;
 
         let (writer, reader) = UnixDatagram::pair().unwrap();
         reader.set_nonblocking(true).unwrap();
@@ -800,7 +800,7 @@ mod tests {
     #[test]
     fn early_motion_keeps_its_explanation_without_recreating_the_controller() {
         use std::{fs::File, sync::mpsc};
-        use vibeshine_sdk::outcome::Disposition;
+        use streaming_host_sdk::outcome::Disposition;
 
         let _devices = Device::fixture(vec![File::open("/dev/null"), File::open("/dev/null")]);
         let (tx, rx) = mpsc::channel();
@@ -883,7 +883,7 @@ mod tests {
     #[test]
     #[ignore = "requires uinput access"]
     fn unsupported_gamepad_event_does_not_interrupt_keyboard() {
-        use vibeshine_sdk::outcome::Disposition;
+        use streaming_host_sdk::outcome::Disposition;
         let logger = Logger::stderr("moonlight-gamepad-fallback-test");
         let mut provider = LinuxInput::open(logger, false).unwrap();
         let mut decision = Decision::default();
@@ -940,7 +940,7 @@ mod tests {
                     }
                     let device_name =
                         std::fs::read_to_string(entry.path().join("device/name")).ok()?;
-                    (device_name.trim() == "Amaterasu Moonlight Gamepad 15")
+                    (device_name.trim() == "Streaming Gamepad 15")
                         .then(|| format!("/dev/input/{name}"))
                 });
             if let Some(path) = found {
@@ -1060,7 +1060,7 @@ mod tests {
                     }
                     let device_name =
                         std::fs::read_to_string(entry.path().join("device/name")).ok()?;
-                    (device_name.trim() == "Amaterasu Moonlight Gamepad 15")
+                    (device_name.trim() == "Streaming Gamepad 15")
                         .then(|| format!("/dev/input/{name}"))
                 });
             if let Some(path) = found

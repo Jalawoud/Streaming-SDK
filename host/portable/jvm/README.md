@@ -1,19 +1,19 @@
 # Java and Kotlin bindings
 
-The [host](src/main/java/com/vibeshine/sdk/Host.java) can load an approved native plugin or own an embedded [Java plugin](src/main/java/com/vibeshine/sdk/Plugin.java) or [Kotlin plugin](src/main/kotlin/com/vibeshine/sdk/Vibeshine.kt). Both directions go through the [portable C ABI](../include/vibeshine.h). These plugins run with the process's privileges. Only load code you trust.
+The [host](src/main/java/org/streaming/portable/sdk/Host.java) can load an approved native plugin or own an embedded [Java plugin](src/main/java/org/streaming/portable/sdk/Plugin.java) or [Kotlin plugin](src/main/kotlin/org/streaming/portable/sdk/Streaming.kt). Both directions go through the [portable C ABI](../include/streaming_portable.h). These plugins run with the process's privileges. Only load code you trust.
 
 ## Build on desktop
 
 From the SDK root, use a JDK with JNI headers and Java 8 targeting support, CMake, Rust and a C compiler. Tests also need C++. The Kotlin bindings build when CMake finds `kotlinc`. Set `-DKOTLINC_EXECUTABLE=/path/to/kotlinc` to select it explicitly. The conformance suite runs on JDK 21 and Kotlin 2.1.21.
 
 ```sh
-cmake -S portable -B build -DVIBESHINE_BUILD_JVM=ON -DCMAKE_BUILD_TYPE=Release
+cmake -S portable -B build -DSTREAMING_BUILD_JVM=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ctest --test-dir build -C Release -R 'java|kotlin|jvm' --output-on-failure
 cmake --install build --config Release --prefix "$PWD/sdk"
 ```
 
-Put `share/java/vibeshine-sdk.jar` on the class path. For Kotlin add `vibeshine-sdk-kt.jar` and the Kotlin standard library. Point `java.library.path` at the installed `vibeshine_jni` library's directory, usually `lib` on Unix or `bin` on Windows. By default the JNI library embeds the portable runtime. A shared build also needs `vibeshine_portable` on the OS library search path. Include the DLL directory in `PATH` on Windows.
+Put `share/java/streaming-host-sdk.jar` on the class path. For Kotlin add `streaming-host-sdk-kt.jar` and the Kotlin standard library. Point `java.library.path` at the installed `streaming_portable_jni` library's directory, usually `lib` on Unix or `bin` on Windows. By default the JNI library embeds the portable runtime. A shared build also needs `streaming_portable` on the OS library search path. Include the DLL directory in `PATH` on Windows.
 
 Android applications use the [AAR](../android/), which includes JNI and the managed API. Keep the AAR's shrinker rules when repackaging the bindings.
 
@@ -24,7 +24,7 @@ Android applications use the [AAR](../android/), which includes JNI and the mana
 This example uses the [controller fixture](../tests/session_plugin.c). The host decides which recommendations it can honor.
 
 ```java
-import com.vibeshine.sdk.*;
+import org.streaming.portable.sdk.*;
 
 StreamInfo stream = StreamInfo.builder(7, 1, 1920, 1080, 60).controller(true).build();
 try (Host host = Host.open(approvedAbsolutePath)) {
@@ -57,7 +57,7 @@ try (Host host = Host.attach(controller)) {
 The Kotlin builder advertises only registered handlers. Use `withHost` or `Host.open(path).use` for automatic cleanup.
 
 ```kotlin
-import com.vibeshine.sdk.*
+import org.streaming.portable.sdk.*
 
 val controller = plugin {
     onPrepare { _, _ ->
@@ -75,7 +75,7 @@ controller.withHost { host ->
 }
 ```
 
-For a C or C++ application with an existing VM, [`vs_java_plugin`](include/vibeshine_jni.h) converts a Java or Kotlin `Plugin` object into a native table. Call it from a thread whose class loader sees the SDK. Pass the table to `vs_attach` and call the table's destroy callback on failed attachment. The bridge holds a global reference and attaches native callback threads to the VM as needed. Close all handles before shutting down the VM. The [native host test](src/test/c/native_host.c) demonstrates this path. For a host that loads a native module, see the [JVM entry example](../examples/jvm/).
+For a C or C++ application with an existing VM, [`vs_java_plugin`](include/streaming_portable_jni.h) converts a Java or Kotlin `Plugin` object into a native table. Call it from a thread whose class loader sees the SDK. Pass the table to `vs_attach` and call the table's destroy callback on failed attachment. The bridge holds a global reference and attaches native callback threads to the VM as needed. Close all handles before shutting down the VM. The [native host test](src/test/c/native_host.c) demonstrates this path. For a host that loads a native module, see the [JVM entry example](../examples/jvm/).
 
 ## Calls, diagnostics and cleanup
 
@@ -86,8 +86,8 @@ For a C or C++ application with an existing VM, [`vs_java_plugin`](include/vibes
 
 ## Observe media
 
-Explicitly authorize media access before calling `host.observe`. The `OBSERVE` capability indicates an installed callback. It does not convey permission. Use [`Media`](src/main/java/com/vibeshine/sdk/Media.java) for raw planes, coded video or Opus. Supply direct buffers with the desired position and limit. CPU bytes stay in place during dispatch. A single JVM plane can span at most `Integer.MAX_VALUE` bytes.
+Explicitly authorize media access before calling `host.observe`. The `OBSERVE` capability indicates an installed callback. It does not convey permission. Use [`Media`](src/main/java/org/streaming/portable/sdk/Media.java) for raw planes, coded video or Opus. Supply direct buffers with the desired position and limit. CPU bytes stay in place during dispatch. A single JVM plane can span at most `Integer.MAX_VALUE` bytes.
 
 An observer can call `plane.read(index)` or explicitly copy a range with `plane.copyTo`. Borrowed planes expire at callback return and reject reads from another thread. Keep buffers unchanged and native resources valid until the callback completes. Never retain, close or modify a borrowed native handle. A DMA-BUF consumer must honor modifiers and wait for any acquire fence. The binding transports descriptors for DMA-BUF, D3D11, CVPixelBuffer and AHardwareBuffer. Device access and synchronization remain platform responsibilities.
 
-The [Java](src/test/java/com/vibeshine/sdk/Conformance.java) and [Kotlin](src/test/kotlin/com/vibeshine/sdk/KotlinConformance.kt) tests exercise dispatch, scoped reads and cleanup. Native descriptor tests use sentinel handles without accessing devices.
+The [Java](src/test/java/org/streaming/portable/sdk/Conformance.java) and [Kotlin](src/test/kotlin/org/streaming/portable/sdk/KotlinConformance.kt) tests exercise dispatch, scoped reads and cleanup. Native descriptor tests use sentinel handles without accessing devices.

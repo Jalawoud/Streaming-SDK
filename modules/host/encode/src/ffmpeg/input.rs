@@ -5,7 +5,7 @@
 use super::backend::{invalid, unsupported};
 use super::ffi::default_source;
 use std::{ffi::CStr, marker::PhantomData, ptr};
-use vibeshine_sdk::encoder::{ColorInfo, CpuFrame, CpuPlane, EncoderResult, PixelFormat};
+use streaming_host_sdk::encoder::{ColorInfo, CpuFrame, CpuPlane, EncoderResult, PixelFormat};
 
 pub(super) struct Pixels<'a> {
     pub planes: [*const u8; 4],
@@ -115,11 +115,13 @@ pub(super) fn probe_picture(
     })
 }
 
-#[cfg(any(target_os = "linux", all(target_os = "freebsd", vibeshine_ffmpeg_dma)))]
-pub(super) fn wait_fences(frame: &vibeshine_sdk::stream::dmabuf::DmaBufFrame) -> EncoderResult<()> {
+#[cfg(any(target_os = "linux", all(target_os = "freebsd", streaming_ffmpeg_dma)))]
+pub(super) fn wait_fences(
+    frame: &streaming_host_sdk::stream::dmabuf::DmaBufFrame,
+) -> EncoderResult<()> {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     use std::time::{Duration, Instant};
-    use vibeshine_sdk::encoder::{EncoderError, EncoderErrorKind};
+    use streaming_host_sdk::encoder::{EncoderError, EncoderErrorKind};
 
     #[cfg(target_os = "freebsd")]
     if frame
@@ -170,7 +172,7 @@ pub(super) fn wait_fences(frame: &vibeshine_sdk::stream::dmabuf::DmaBufFrame) ->
     Ok(())
 }
 
-#[cfg(all(target_os = "freebsd", vibeshine_ffmpeg_dma))]
+#[cfg(all(target_os = "freebsd", streaming_ffmpeg_dma))]
 fn require_freebsd_fence_success(fence: &std::os::fd::OwnedFd) -> EncoderResult<()> {
     use std::ffi::c_int;
     use std::os::fd::AsRawFd;
@@ -198,8 +200,8 @@ mod linux {
     use std::ffi::{CString, c_int, c_uint};
     use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
     use std::ptr::NonNull;
-    use vibeshine_sdk::session::ColorMatrix;
-    use vibeshine_sdk::stream::dmabuf::DmaBufFrame;
+    use streaming_host_sdk::session::ColorMatrix;
+    use streaming_host_sdk::stream::dmabuf::DmaBufFrame;
 
     unsafe extern "C" {
         fn vibe_dmabuf_sync(fd: c_int, end: c_int) -> c_int;

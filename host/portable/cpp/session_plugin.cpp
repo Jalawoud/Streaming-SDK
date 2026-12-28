@@ -1,9 +1,9 @@
 // A complete C++ plugin equivalent to tests/session_plugin.c. No host library
 // is needed to build it. All state belongs to one plugin instance.
-#include <vibeshine.hpp>
+#include <streaming_portable.hpp>
 
 namespace {
-using namespace vibeshine;
+using namespace streaming;
 
 Hooks controller_profile() {
     Hooks hooks;
@@ -34,4 +34,4 @@ Hooks controller_profile() {
 }
 } // namespace
 
-VIBESHINE_PLUGIN(controller_profile)
+STREAMING_PLUGIN(controller_profile)

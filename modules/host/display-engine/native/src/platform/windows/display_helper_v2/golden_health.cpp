@@ -1,6 +1,6 @@
 #include "src/platform/windows/display_helper_v2/golden_health.h"
 
-#if defined(_WIN32) || defined(VIBESHINE_DISPLAY_ENGINE_PORTABLE)
+#if defined(_WIN32) || defined(STREAMING_DISPLAY_ENGINE_PORTABLE)
 
   #include <algorithm>
   #include <utility>

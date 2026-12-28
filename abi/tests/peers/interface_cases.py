@@ -33,7 +33,7 @@ def _connect(Scenario, descriptor, layer=False):
     interface = dict(id=descriptor["id"], major=1, min_minor=0)
     config = dict(transport=dict(interface=interface, layer=layer, scoped=layer))
     s = Scenario("interfaces", config)
-    protocol = "vibeshine.interface-layer.v4" if layer else "vibeshine.interfaces.v3"
+    protocol = "streaming.interface-layer.v4" if layer else "streaming.interfaces.v3"
     _receive(s, dict(protocol=protocol, descriptor=descriptor))
     s.call("worker.descriptor", result=descriptor)
     return s
@@ -110,7 +110,7 @@ def run(Scenario):
     s.error("worker.exchange", following, 2, b"discard the failed worker channel")
     s.run(subset=True)
 
-    descriptor = dict(id="vibeshine.virtual-screen.capture-observer", major=1,
+    descriptor = dict(id="streaming.virtual-screen.capture-observer", major=1,
                       minor=0, operations=["observe"])
     s = _connect(Scenario, descriptor)
     before = dict(attempt=7, source=dict(card=0, connector=1), event=dict(stage="before"))

@@ -1,4 +1,4 @@
-use vibeshine_sdk_security::{
+use streaming_security::{
     Access, Binding, Combination, CombinationAction, InterfaceError, Operation, Policy, Request,
 };
 
@@ -108,7 +108,7 @@ fn invalid_rules_do_not_replace_existing_restrictions() {
     for bad in [
         Combination {
             left: vec![Operation {
-                interface: "vibeshine.worker".into(),
+                interface: "streaming.worker".into(),
                 ..op("network.udpp.video")
             }],
             ..deny.clone()

@@ -18,7 +18,7 @@ struct Stats {
   uint64_t error = 0, latency = 0;
 };
 
-static Stats replay(const M7PacingV1 *api, Mode mode, unsigned skew) {
+static Stats replay(const StreamingPacingV1 *api, Mode mode, unsigned skew) {
   const int32_t settings[] = {1, 1000, 9950, 120, 500, 1};
   Policy *p = api->open(116, 120, 1, 1, 1, 0, settings);
   assert(p);
@@ -29,7 +29,7 @@ static Stats replay(const M7PacingV1 *api, Mode mode, unsigned skew) {
     uint32_t stamp = 1500*id + (id%24 == 12 ? skew : 0);
     uint64_t arrived = 2000000 + uint64_t(stamp)*100/9 + (id%19 == 0 ? 1400 : 0);
     uint64_t decoded = arrived + 4800;
-    M7FrameMeta source = {{id, stamp, 1, 1}, arrived-750, arrived, arrived+180};
+    StreamingFrameMeta source = {{id, stamp, 1, 1}, arrived-750, arrived, arrived+180};
     uint64_t now = decoded + (mode == Mode::Held ? 20667 : 0);
     uint64_t ready = now + (mode == Mode::Held ? 1700 : 900);
     uint32_t phase = 0, last = cadence.last.tags[1];
@@ -44,8 +44,8 @@ static Stats replay(const M7PacingV1 *api, Mode mode, unsigned skew) {
       }
     }
     int latch;
-    M7RepairScheduleV1 schedule{};
-    uint64_t target = m7_plan_repair(api, p, &source, decoded, now, &latch, corrected, phase, 8333, &schedule);
+    StreamingRepairScheduleV1 schedule{};
+    uint64_t target = streaming_plan_repair(api, p, &source, decoded, now, &latch, corrected, phase, 8333, &schedule);
     previous = corrected ? 0 : target;
     api->prepared(p, now, ready);
     uint64_t enqueue = std::max(ready, target > 1600 ? target-1600 : 0);
@@ -63,30 +63,30 @@ static Stats replay(const M7PacingV1 *api, Mode mode, unsigned skew) {
 
 // One reconstructed picture at RTP wrap. The neighboring original gaps
 // are 14 and 10 ms. At 12/12 ms both repairs help, at 14/10 both hurt.
-static void check_repaint_score(const M7PacingV1 *api) {
-  assert(m7_pacing_has_repaint_stats(api));
+static void check_repaint_score(const StreamingPacingV1 *api) {
+  assert(streaming_pacing_has_repaint_stats(api));
   auto old = *api;
-  old.size = offsetof(M7PacingV1, repaint_stats);
-  assert(m7_pacing_compatible(&old) && !m7_pacing_has_repaint_stats(&old));
+  old.size = offsetof(StreamingPacingV1, repaint_stats);
+  assert(streaming_pacing_compatible(&old) && !streaming_pacing_has_repaint_stats(&old));
   const int32_t settings[] = {1, 1000, 9950, 10, 500, 1};
   for (int late : {0, 2000, -1}) {
     Policy *p = api->open(116, 120, 1, 1, 1, 0, settings);
     assert(p);
-    M7RepaintStats repaint{};
+    StreamingRepaintStats repaint{};
     unsigned eligible=0;
     for (unsigned id=1; id<=1000; ++id) {
       const bool run = id == 100;
       const uint32_t phase = (id-100)*1080;
       const uint64_t arrival = 2000000+id*12000, target = arrival+10000;
-      M7FrameMeta frame = {{id,phase+(run ? 180u : 0u),1,1},arrival-500,arrival,arrival+100};
-      M7RepairScheduleV1 slot{arrival+3000,8333,12000,target};
+      StreamingFrameMeta frame = {{id,phase+(run ? 180u : 0u),1,1},arrival-500,arrival,arrival+100};
+      StreamingRepairScheduleV1 slot{arrival+3000,8333,12000,target};
       int latch;
-      assert(m7_plan_repair(api,p,&frame,arrival+3000,arrival+3100,&latch,run,phase,8333,&slot)==target);
+      assert(streaming_plan_repair(api,p,&frame,arrival+3000,arrival+3100,&latch,run,phase,8333,&slot)==target);
       api->prepared(p,arrival+3100,arrival+3400);
       api->commit(p,id,run && late>0 ? target+late : target-1600,!run || late>=0,0,target);
       eligible += api->intended_interval(p)!=0;
       if (id != 110) continue;
-      M7PolicyStats stats{};
+      StreamingPolicyStats stats{};
       api->snapshot(p,target+3000,&stats,nullptr,0);
       api->repaint_stats(p,&repaint);
       assert(repaint.submitted == (late<0 ? 109 : 110) && repaint.reconstructed == (late>=0));
@@ -95,8 +95,8 @@ static void check_repaint_score(const M7PacingV1 *api) {
       // A late handoff stretches one interval and compresses the next.
       const unsigned failed = late>0 ? 2 : 0;
       const unsigned comparisons = eligible;
-      M7PacingScore jitter{};
-      assert(m7_pacing_score(api,p,target+3000,&jitter));
+      StreamingPacingScore jitter{};
+      assert(streaming_pacing_score(api,p,target+3000,&jitter));
       assert(jitter.eligible == comparisons && jitter.failed == failed);
       const int saved = late<0 ? 0 : late ? -2 : 2;
       assert(repaint.gain_ppm == std::llround(1e6*saved/eligible));
@@ -114,7 +114,7 @@ static void check_repaint_score(const M7PacingV1 *api) {
 
 // Independently check each flip against the step captured at commit.
 static void check_display(const std::vector<uint64_t>& flips, const std::vector<uint64_t>& steps,
-                          unsigned tolerance, const M7PacingScore& score, const M7PolicyStats& stats,
+                          unsigned tolerance, const StreamingPacingScore& score, const StreamingPolicyStats& stats,
                           uint64_t since=0) {
   unsigned n=0, misses=0;
   double lost=0., duration=0.;
@@ -150,7 +150,7 @@ static uint64_t display_score(const std::vector<uint64_t>& flips, unsigned toler
 // A scheduled repair should smooth deadlines independently of how often
 // the GPU is allowed to replace pixels. Preserve every real decode timestamp.
 enum class Pixels { Off, Intermittent, All };
-static M7PolicyStats gameplay(const M7PacingV1 *api, int tolerance, Pixels pixels = Pixels::All,
+static StreamingPolicyStats gameplay(const StreamingPacingV1 *api, int tolerance, Pixels pixels = Pixels::All,
                               bool stalls = false, std::vector<uint64_t> *timeline = nullptr) {
   const int32_t settings[] = {1, 500, 9950, 60, tolerance, 1};
   Policy *p = api->open(116, 120, 1, 1, 1, 0, settings);
@@ -165,7 +165,7 @@ static M7PolicyStats gameplay(const M7PacingV1 *api, int tolerance, Pixels pixel
     uint64_t arrival = 2000000 + uint64_t(stamp)*100/9 + (id%2 ? 5500 : 0);
     uint64_t start = std::max(arrival+100, enqueue+150);
     uint64_t decoded = start+4000, ready = decoded+250;
-    M7FrameMeta frame = {{id, stamp, 1, 1}, arrival-500, arrival, start};
+    StreamingFrameMeta frame = {{id, stamp, 1, 1}, arrival-500, arrival, start};
     auto slot = repair_slot(&clock, 1, id, &frame, decoded, ready, previous, 8333, settings[4], 4000);
     // Alternate pairs so the GPU budget skips both early and late pictures.
     const bool corrected = slot.run && (pixels == Pixels::All || (pixels == Pixels::Intermittent && id%4 < 2));
@@ -174,8 +174,8 @@ static M7PolicyStats gameplay(const M7PacingV1 *api, int tolerance, Pixels pixel
       else ++late;
     }
     int latch;
-    M7RepairScheduleV1 schedule{decoded, 8333, slot.period, slot.target};
-    uint64_t target = m7_plan_repair(api, p, &frame, decoded, decoded+10, &latch,
+    StreamingRepairScheduleV1 schedule{decoded, 8333, slot.period, slot.target};
+    uint64_t target = streaming_plan_repair(api, p, &frame, decoded, decoded+10, &latch,
                                      corrected, slot.phase, 8333, &schedule);
     assert(frame.tags[1] == stamp && (!slot.target || target == slot.target));
     api->prepared(p, decoded+10, ready);
@@ -198,22 +198,22 @@ static M7PolicyStats gameplay(const M7PacingV1 *api, int tolerance, Pixels pixel
   if (pixels == Pixels::All && tolerance <= 500) assert(early > 700 && late > 700);
   else if (pixels == Pixels::Intermittent) assert(early > 350 && late > 350 && early+late <= 900);
   else assert(!early && !late);
-  M7GraphFrame point{};
+  StreamingGraphFrame point{};
   assert(api->points(p,display+200,&point,1)==1 && point.frame==1800);
   assert(point.target_interval_us == lastGap);
-  M7PolicyStats stats{};
+  StreamingPolicyStats stats{};
   api->snapshot(p,display+200,&stats,nullptr,0);
   assert(stats.evaluated_us > 29000000 && stats.goal_ppm == 995000);
-  if (m7_pacing_has_proposal(api)) {
-    M7PacingScore jitter{};
-    assert(m7_pacing_score(api,p,display+200,&jitter) && jitter.display && !jitter.unavoidable);
+  if (streaming_pacing_has_proposal(api)) {
+    StreamingPacingScore jitter{};
+    assert(streaming_pacing_score(api,p,display+200,&jitter) && jitter.display && !jitter.unavoidable);
     check_display(flips,steps,tolerance,jitter,stats);
   }
   // Count startup misses in the HUD, but judge sustained performance after
   // the same warmup as the steady-target check above.
   assert((display_score(flips,tolerance,flips[119]) >= stats.goal_ppm) == !stalls);
-  if (m7_pacing_has_repaint_stats(api)) {
-    M7RepaintStats repaint{};
+  if (streaming_pacing_has_repaint_stats(api)) {
+    StreamingRepaintStats repaint{};
     api->repaint_stats(p,&repaint);
     assert(repaint.score_valid == 1 && repaint.submitted == 1800 && repaint.reconstructed == early+late);
     assert(early+late ? repaint.gain_ppm > 0 : repaint.gain_ppm == 0);
@@ -221,7 +221,7 @@ static M7PolicyStats gameplay(const M7PacingV1 *api, int tolerance, Pixels pixel
                 100.*repaint.reconstructed/repaint.submitted,repaint.gain_ppm/10000.);
   }
   std::printf("60 FPS %s%s, %d us tolerance, %u/1680 steady targets, %u forward, %u late, %.4f%% over %llu us\n",
-              m7_pacing_has_proposal(api) ? "proposal" : "legacy", stalls ? " + stalls" : "",
+              streaming_pacing_has_proposal(api) ? "proposal" : "legacy", stalls ? " + stalls" : "",
               tolerance, within, early, late, stats.quality_ppm / 10000., (unsigned long long)stats.evaluated_us);
   api->close(p);
   return stats;
@@ -230,7 +230,7 @@ static M7PolicyStats gameplay(const M7PacingV1 *api, int tolerance, Pixels pixel
 // Keep the production score window full after startup. The same known
 // motion oscillates around a steady cadence at several real game rates.
 // Check both the independently known interval and the provider's own score.
-static void steady_game(const M7PacingV1 *api, unsigned fps, bool smooth) {
+static void steady_game(const StreamingPacingV1 *api, unsigned fps, bool smooth) {
   const int32_t settings[] = {1, smooth ? 4000 : 1000, smooth ? 9995 : 9950, smooth ? 300 : 120, 500, 1};
   const unsigned seconds = settings[3];
   Policy *p = api->open(116, 120, 1, 1, 1, 0, settings);
@@ -245,11 +245,11 @@ static void steady_game(const M7PacingV1 *api, unsigned fps, bool smooth) {
     const uint64_t arrival = 2000000 + uint64_t(stamp)*100/9 + id*1747%2700;
     const uint64_t start = std::max(arrival+100, submitted+900);
     const uint64_t decoded = start+3800+id*137%400, now = decoded+100;
-    M7FrameMeta frame = {{id, stamp, 1, 1}, arrival-2500, arrival, start};
+    StreamingFrameMeta frame = {{id, stamp, 1, 1}, arrival-2500, arrival, start};
     auto slot = repair_slot(&clock, 1, id, &frame, decoded, now, previous, 8333, settings[4], 4000);
-    M7RepairScheduleV1 schedule{decoded, 8333, slot.period, slot.target};
+    StreamingRepairScheduleV1 schedule{decoded, 8333, slot.period, slot.target};
     int latch;
-    uint64_t target = m7_plan_repair(api, p, &frame, decoded, decoded+10, &latch,
+    uint64_t target = streaming_plan_repair(api, p, &frame, decoded, decoded+10, &latch,
                                      slot.run, slot.phase, 8333, &schedule);
     if (id > 10*fps) {
       assert(slot.target && target == slot.target && target > previous);
@@ -259,14 +259,14 @@ static void steady_game(const M7PacingV1 *api, unsigned fps, bool smooth) {
       ++intervals;
     }
     api->prepared(p, decoded+10, now+200);
-    submitted = std::max(now+210, target-m7_vrr_submission_lead_us(8333));
+    submitted = std::max(now+210, target-streaming_vrr_submission_lead_us(8333));
     if (id > 10*fps) assert(start-arrival+submitted-(now+210) <= slot.period);
     api->commit(p, id, submitted, 1, 0, target);
     shown = std::max({shown+8333, target, submitted+1300, now+(slot.run?3800:1600)});
     api->displayed(p, id, shown, shown+100);
     previous = target;
   }
-  M7PolicyStats stats{};
+  StreamingPolicyStats stats{};
   api->snapshot(p, shown+200, &stats, nullptr, 0);
   std::printf("%u FPS steady, %u/%u corrected, %.4f%% over %llu us\n", fps, corrected,
               intervals, stats.quality_ppm/10000., (unsigned long long)stats.evaluated_us);
@@ -280,9 +280,9 @@ static void steady_game(const M7PacingV1 *api, unsigned fps, bool smooth) {
 // repeating pair, delivery jitter, isolated 25 ms gaps and a shared GPU.
 // Count every interval including warmup, and compare pixels' requested
 // motion with the simulated scanout separately from the rolling VRR HUD.
-static void variable_game(const M7PacingV1 *api) {
+static void variable_game(const StreamingPacingV1 *api) {
   const int32_t settings[] = {1, 1000, 9950, 120, 500, 1};
-  Policy *p = api->open(116, 120, 1, 1, 1, M7_FIXED_ONE_PENDING, settings);
+  Policy *p = api->open(116, 120, 1, 1, 1, STREAMING_FIXED_ONE_PENDING, settings);
   assert(p);
   RepairClock clock{};
   clock.async_uhd = clock.elastic = 1;
@@ -301,14 +301,14 @@ static void variable_game(const M7PacingV1 *api) {
     const uint64_t arrived = rx+2000+seed%1900;
     const uint64_t start = std::max(arrived+100, submit+180);
     const uint64_t decoded = start+310, now = decoded+10, ready = now+340;
-    M7FrameMeta frame = {{id, stamp, 1, 1}, rx, arrived, start};
+    StreamingFrameMeta frame = {{id, stamp, 1, 1}, rx, arrived, start};
     clock.gpu_decode_us = 4650;
-    clock.overlap_us = m7_repair_overlap_us({hold,submit},arrived,start);
+    clock.overlap_us = streaming_repair_overlap_us({hold,submit},arrived,start);
     auto slot = repair_slot_impl(&clock,1,id,&frame,decoded,now,previous,8333,500,4000,REPAIR_ADAPTIVE);
     if (slot.run) ++passes;
-    M7RepairScheduleV1 schedule{decoded,8333,slot.period,slot.target};
+    StreamingRepairScheduleV1 schedule{decoded,8333,slot.period,slot.target};
     int latch;
-    uint64_t target = m7_plan_repair(api,p,&frame,decoded,ready,&latch,
+    uint64_t target = streaming_plan_repair(api,p,&frame,decoded,ready,&latch,
                                      slot.run,slot.phase,8333,&schedule);
     if (slot.target) assert(slot.target <= rx+25000 && slot.target >= previous+8333);
     api->prepared(p,now,ready);
@@ -334,25 +334,25 @@ static void variable_game(const M7PacingV1 *api) {
     flips.push_back(shown);
     flip = shown;
   }
-  M7PolicyStats stats{};
+  StreamingPolicyStats stats{};
   api->snapshot(p,flip+200,&stats,nullptr,0);
   std::printf("Variable game: %u/%u misses, %u passes, %.4f%% HUD, %.2f ms mean age\n",
               missed,frames-1,passes,stats.quality_ppm/10000.,age/(frames*1000.));
   assert(passes > frames/4);
   assert(stats.evaluated_us > 119000000 && stats.goal_ppm == 995000);
-  M7PacingScore jitter{};
-  assert(m7_pacing_score(api,p,flip+200,&jitter) && jitter.display && !jitter.unavoidable && jitter.eligible);
+  StreamingPacingScore jitter{};
+  assert(streaming_pacing_score(api,p,flip+200,&jitter) && jitter.display && !jitter.unavoidable && jitter.eligible);
   check_display(flips,steps,settings[4],jitter,stats,flip+200-120000000);
   // 99.50% inside the 500 us tolerance, including cold start. A second
   // buffered picture would blow the independent mean latency budget.
-  assert((frames-1-missed)*10000 >= (frames-1)*M7_REPAIR_GOAL_BP);
+  assert((frames-1-missed)*10000 >= (frames-1)*STREAMING_REPAIR_GOAL_BP);
   assert(age <= uint64_t(frames)*20500);
   api->close(p);
 }
 
 // A late handoff after a stall used to turn the following 12 ms into
 // 8.5 ms. A genuine idle gap still has to discard the transition.
-static void check_stall(const M7PacingV1 *api) {
+static void check_stall(const StreamingPacingV1 *api) {
   const int32_t settings[] = {1, 1000, 9950, 120, 500, 1};
   for (unsigned gap : {4500u, 5400u, 9000u, 9009u}) {
     Policy *p = api->open(116, 120, 1, 1, 1, 0, settings);
@@ -363,11 +363,11 @@ static void check_stall(const M7PacingV1 *api) {
       uint32_t ticks = id == 129 ? gap : 1080;
       arrival += (ticks*100+4)/9;
       stamp += ticks;
-      M7FrameMeta frame = {{id,stamp,1,1},arrival-1200,arrival,arrival+100};
+      StreamingFrameMeta frame = {{id,stamp,1,1},arrival-1200,arrival,arrival+100};
       uint64_t decoded = arrival+4000;
-      M7RepairScheduleV1 schedule{decoded,8333,12000,id==128 ? previous+12000 : 0};
+      StreamingRepairScheduleV1 schedule{decoded,8333,12000,id==128 ? previous+12000 : 0};
       int latch;
-      uint64_t target = m7_plan_repair(api,p,&frame,decoded,decoded+100,&latch,0,0,8333,&schedule);
+      uint64_t target = streaming_plan_repair(api,p,&frame,decoded,decoded+100,&latch,0,0,8333,&schedule);
       if (id==130) {
         if (gap<=9000) assert(target>previous+11500 && target<previous+12500);
         else assert(target<previous+11500);
@@ -385,7 +385,7 @@ static void check_stall(const M7PacingV1 *api) {
 
 // Move the proposed slots ahead of, then behind, the ordinary reserve.
 // Withdrawing a proposal must not repay that entire difference at once.
-static void check_transition(const M7PacingV1 *api) {
+static void check_transition(const StreamingPacingV1 *api) {
   const int32_t settings[] = {1, 4000, 9995, 300, 500, 1};
   for (int step : {-250, 250}) {
     Policy *p = api->open(116, 120, 1, 1, 1, 0, settings);
@@ -393,11 +393,11 @@ static void check_transition(const M7PacingV1 *api) {
     uint64_t previous = 0;
     for (unsigned id=1; id<=180; ++id) {
       const uint64_t arrival = 2000000+id*12000, decoded = arrival+4000;
-      M7FrameMeta frame = {{id, UINT32_MAX-128*1080+id*1080, 1, 1}, arrival-1200, arrival, arrival+100};
+      StreamingFrameMeta frame = {{id, UINT32_MAX-128*1080+id*1080, 1, 1}, arrival-1200, arrival, arrival+100};
       const bool repair = id > 116 && id <= 128;
-      M7RepairScheduleV1 schedule{decoded, 8333, 12000, repair ? previous+12000+step : 0};
+      StreamingRepairScheduleV1 schedule{decoded, 8333, 12000, repair ? previous+12000+step : 0};
       int latch;
-      uint64_t target = m7_plan_repair(api, p, &frame, decoded, decoded+100, &latch,
+      uint64_t target = streaming_plan_repair(api, p, &frame, decoded, decoded+100, &latch,
                                        0, 0, 8333, &schedule);
       if (repair) assert(target == schedule.target_us);
       if (id == 129) assert(target == previous+12000);
@@ -416,13 +416,13 @@ static void check_transition(const M7PacingV1 *api) {
 }
 
 // Alternating RTP alone must not trigger repair. Inject client stalls later.
-static void check_ordinary_comparison(const M7PacingV1 *api) {
-  assert(m7_pacing_has_comparison(api));
+static void check_ordinary_comparison(const StreamingPacingV1 *api) {
+  assert(streaming_pacing_has_comparison(api));
   auto old = *api;
-  old.size = offsetof(M7PacingV1,repair_needed);
-  assert(!m7_pacing_has_comparison(&old) && m7_pacing_has_repaint_stats(&old));
+  old.size = offsetof(StreamingPacingV1,repair_needed);
+  assert(!streaming_pacing_has_comparison(&old) && streaming_pacing_has_repaint_stats(&old));
   const int32_t settings[] = {1,1000,9950,120,500,1};
-  Policy *p = api->open(116,120,1,1,1,M7_FIXED_ONE_PENDING,settings);
+  Policy *p = api->open(116,120,1,1,1,STREAMING_FIXED_ONE_PENDING,settings);
   assert(p);
   unsigned active = 0;
   for (unsigned id=1; id<=900; ++id) {
@@ -433,23 +433,23 @@ static void check_ordinary_comparison(const M7PacingV1 *api) {
     const uint32_t ticks = id*1500+(id%2 ? 180 : 0);
     uint64_t rx = 1000000 + uint64_t(ticks)*100/9;
     uint64_t arrival = rx+2500;
-    M7FrameMeta frame = {{id,UINT32_MAX-300000+ticks,1,1},rx,arrival,arrival+100};
+    StreamingFrameMeta frame = {{id,UINT32_MAX-300000+ticks,1,1},rx,arrival,arrival+100};
     int latch;
-    M7RepairScheduleV1 slot{arrival+400,8333,assist ? 16667u : 0u,
+    StreamingRepairScheduleV1 slot{arrival+400,8333,assist ? 16667u : 0u,
         assist ? 1015000+uint64_t(id)*1000000/60 : 0};
-    auto target = m7_plan_repair(api,p,&frame,arrival+400,arrival+800,&latch,
+    auto target = streaming_plan_repair(api,p,&frame,arrival+400,arrival+800,&latch,
                                  assist,frame.tags[1]-(id%2 ? 180 : 0),8333,&slot);
     api->prepared(p,arrival+450,arrival+800);
     const bool late = id>240 && id<360 && id%4==0;
     uint64_t submit = late ? target+4000 : std::max(target-1600,arrival+800);
     api->commit(p,id,submit,1,latch,std::max(target,submit));
     if (id==240) {
-      M7RepaintStats r{};
+      StreamingRepaintStats r{};
       api->repaint_stats(p,&r);
       assert(r.score_valid==2 && !r.gain_ppm && !r.reconstructed);
     }
   }
-  M7RepaintStats r{};
+  StreamingRepaintStats r{};
   api->repaint_stats(p,&r);
   assert(active && r.reconstructed==active && r.score_valid==2);
   assert(!api->repair_needed(p));
@@ -465,11 +465,11 @@ static void check_ordinary_comparison(const M7PacingV1 *api) {
 // Compare the HUD estimate against an independently submitted ordinary
 // stream. All cases use the same input, readiness and post-release delays
 // for both controllers. Only the deliberate scheduling hold may differ.
-static void check_paired_handoffs(const M7PacingV1 *api) {
+static void check_paired_handoffs(const StreamingPacingV1 *api) {
   const int32_t settings[] = {1,1000,9950,120,500,1};
   enum Case { Clean, Late1ms, Late2500us, AbsorbBurst, UnevenHold };
   for (Case mode : {Clean,Late1ms,Late2500us,AbsorbBurst,UnevenHold}) {
-    auto open = [&]() { return api->open(116,120,1,1,1,M7_FIXED_ONE_PENDING,settings); };
+    auto open = [&]() { return api->open(116,120,1,1,1,STREAMING_FIXED_ONE_PENDING,settings); };
     auto *ordinary = open(), *assisted = open();
     assert(ordinary && assisted);
     uint64_t last = 0, lastAssist = 0;
@@ -477,7 +477,7 @@ static void check_paired_handoffs(const M7PacingV1 *api) {
       uint64_t t = 2000000+uint64_t(id)*1000000/60;
       const bool trial = id>=1200;
       const uint64_t delayed = mode==AbsorbBurst && trial && id%60==0 ? 11000 : 0;
-      M7FrameMeta frame = {{id,id*1500,1,1},t,t+3000+delayed,t+3100+delayed};
+      StreamingFrameMeta frame = {{id,id*1500,1,1},t,t+3000+delayed,t+3100+delayed};
       const auto decoded = t+3400+delayed, ready = t+3700+delayed;
       int a,b;
       api->repair_needed(assisted);
@@ -485,8 +485,8 @@ static void check_paired_handoffs(const M7PacingV1 *api) {
       uint64_t requested = base;
       if (mode==AbsorbBurst) requested = t+20000;
       if (mode==UnevenHold) requested = t+14000+(id%2)*2000;
-      M7RepairScheduleV1 slot{decoded,8333,16667,trial ? requested : 0};
-      auto plan = m7_plan_repair(api,assisted,&frame,decoded,ready,&b,0,0,8333,&slot);
+      StreamingRepairScheduleV1 slot{decoded,8333,16667,trial ? requested : 0};
+      auto plan = streaming_plan_repair(api,assisted,&frame,decoded,ready,&b,0,0,8333,&slot);
       if (trial) assert(plan==requested);
       const uint64_t delay = trial && id%60==0 && (mode==Late1ms || mode==Late2500us) ?
                              1600+(mode==Late1ms ? 1000 : 2500) : 0;
@@ -502,8 +502,8 @@ static void check_paired_handoffs(const M7PacingV1 *api) {
       lastAssist = commit(assisted,plan,lastAssist,b);
       if (mode!=AbsorbBurst && mode!=UnevenHold) assert(last==lastAssist);
     }
-    M7PolicyStats a{},b{};
-    M7RepaintStats r{};
+    StreamingPolicyStats a{},b{};
+    StreamingRepaintStats r{};
     api->snapshot(ordinary,last+600,&a,nullptr,0);
     api->snapshot(assisted,lastAssist+600,&b,nullptr,0);
     api->repaint_stats(assisted,&r);
@@ -526,8 +526,8 @@ int main(int argc, char **argv) {
   assert(argc == 2);
   void *module = SDL_LoadObject(argv[1]);
   assert(module);
-  auto query = reinterpret_cast<M7GetPacingV1>(SDL_LoadFunction(module, "m7_get_pacing_v1"));
-  assert(query && m7_pacing_compatible(query()));
+  auto query = reinterpret_cast<StreamingGetPacingV1>(SDL_LoadFunction(module, "streaming_get_pacing_v1"));
+  assert(query && streaming_pacing_compatible(query()));
   for (unsigned skew : {0u, 90u, 225u}) {
     auto ordinary = replay(query(), Mode::Ordinary, skew);
     auto repaired = replay(query(), Mode::Repair, skew);
@@ -544,15 +544,15 @@ int main(int argc, char **argv) {
                 skew, repaired.corrections, (unsigned long long)(ordinary.error/2399),
                 (unsigned long long)(repaired.error/2399));
   }
-  assert(m7_pacing_has_proposal(query()));
+  assert(streaming_pacing_has_proposal(query()));
   check_paired_handoffs(query());
   check_ordinary_comparison(query());
   check_repaint_score(query());
   check_transition(query());
   check_stall(query());
   variable_game(query());
-  M7PacingV1 legacy = *query();
-  legacy.size = offsetof(M7PacingV1, plan_with_proposal);
+  StreamingPacingV1 legacy = *query();
+  legacy.size = offsetof(StreamingPacingV1, plan_with_proposal);
   const auto before = gameplay(&legacy, 500, Pixels::Off);
   const auto beforeMixed = gameplay(&legacy, 500, Pixels::Intermittent);
   const auto beforePixels = gameplay(&legacy, 500);

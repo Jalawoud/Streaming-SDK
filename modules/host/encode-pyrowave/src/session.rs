@@ -6,8 +6,8 @@ use crate::input::CpuInput;
 use crate::native::{Adapter, Encoder};
 use std::{ops::ControlFlow, path::Path, time::Instant};
 #[cfg(target_os = "windows")]
-use vibeshine_sdk::encoder::NativeFormat;
-use vibeshine_sdk::{
+use streaming_host_sdk::encoder::NativeFormat;
+use streaming_host_sdk::{
     encoder::{
         AccessUnit, BitDepth, Chroma, Codec, ColorInfo, ColorRange, ColorSpace, ControlResult,
         DrainResult, EncoderCandidate, EncoderConfig, EncoderControl, EncoderError,
@@ -504,7 +504,7 @@ impl Session {
         let readback_size =
             result.inspect_err(|_| self.budget.restore_frame_budget(prior_budget))?;
         let (bytes, critical_bytes) = self.frame(readback_size)?;
-        vibeshine_sdk::trace::stage("pyrowave.packetized");
+        streaming_host_sdk::trace::stage("pyrowave.packetized");
         if bytes.len() > self.budget.frame_capacity() {
             return Err(failed(
                 "The encoded PyroWave frame exceeds the negotiated transport capacity",
@@ -932,7 +932,7 @@ fn set_sequence_color(header: &mut [u8], color: ColorInfo) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vibeshine_sdk::{
+    use streaming_host_sdk::{
         encoder::{CpuFrame, CpuPlane, FrameRate, PyroWaveConfig},
         lifecycle::ProviderScope,
         logging::Diagnostic,
@@ -951,7 +951,7 @@ mod tests {
     #[test]
     #[ignore = "requires a working system Vulkan 1.1 loader"]
     fn windows_probe_checks_capture_adapter_before_loading_encoder() {
-        use vibeshine_sdk::encoder::EncoderProvider;
+        use streaming_host_sdk::encoder::EncoderProvider;
 
         let mut config = cpu_config();
         config.input = FrameKind::Native(NativeFormat::D3d11Texture(PixelFormat::Bgra8));
@@ -1012,8 +1012,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn cpu_session_lifecycle_with_controlled_native_device() {
-        use vibeshine::stream_layers::VideoLayer;
-        use vibeshine_sdk::{
+        use streaming_host_layers::stream_layers::VideoLayer;
+        use streaming_host_sdk::{
             lifecycle::contract::{self, Fixture},
             stream::{ProviderResult, VideoProvider},
         };
@@ -1236,7 +1236,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn low_budget_outcome_survives_dropped_warning_and_recovers_after_bitrate_control() {
-        use vibeshine_sdk::outcome::Completion;
+        use streaming_host_sdk::outcome::Completion;
 
         let _fake_encoder_guard = Encoder::fake_test_lock();
         fn assert_low_budget_warning(warning: &Warning) {
@@ -1425,7 +1425,7 @@ mod tests {
     #[test]
     fn disabled_encoder_reports_local_warning_before_returning() {
         use std::sync::mpsc;
-        use vibeshine_sdk::encoder::EncoderProvider;
+        use streaming_host_sdk::encoder::EncoderProvider;
 
         let (send, receive) = mpsc::channel();
         let scope = ProviderScope::new(Logger::with_diagnostics(move |event| {
@@ -1615,13 +1615,13 @@ mod tests {
     #[test]
     #[ignore = "requires Windows GPU access, exact DXGI adapter, and the pinned PyroWave library"]
     fn actual_high_priority_d3d12_decodes_known_image() {
-        let path = std::env::var_os("VIBESHINE_PYROWAVE_LIBRARY")
+        let path = std::env::var_os("STREAMING_PYROWAVE_LIBRARY")
             .expect("provide the pinned native PyroWave library");
         let scope = ProviderScope::new(Logger::stderr("pyrowave-d3d12-test"));
         let mut config = cpu_config();
         config.input = FrameKind::Native(NativeFormat::D3d11Texture(PixelFormat::Bgra8));
         config.adapter = Some(
-            std::env::var("VIBESHINE_TEST_PYROWAVE_ADAPTER")
+            std::env::var("STREAMING_TEST_PYROWAVE_ADAPTER")
                 .expect("provide the DXGI adapter as dxgi:<high>:<low>"),
         );
         let mut session = Session::open(Path::new(&path), &config, &scope.context()).unwrap();
@@ -1661,13 +1661,13 @@ mod tests {
     #[test]
     #[ignore = "requires Windows GPU access, exact DXGI adapter, and the pinned PyroWave library"]
     fn actual_d3d11_scrgb_sdr_decodes_letterboxed_luma() {
-        let path = std::env::var_os("VIBESHINE_PYROWAVE_LIBRARY")
+        let path = std::env::var_os("STREAMING_PYROWAVE_LIBRARY")
             .expect("provide the pinned native PyroWave library");
         let scope = ProviderScope::new(Logger::stderr("pyrowave-d3d11-scrgb-test"));
         let mut config = cpu_config();
         config.input = FrameKind::Native(NativeFormat::D3d11Texture(PixelFormat::Rgba16Float));
         config.adapter = Some(
-            std::env::var("VIBESHINE_TEST_PYROWAVE_ADAPTER")
+            std::env::var("STREAMING_TEST_PYROWAVE_ADAPTER")
                 .expect("provide the DXGI adapter as dxgi:<high>:<low>"),
         );
         let mut session = Session::open(Path::new(&path), &config, &scope.context()).unwrap();
@@ -1708,13 +1708,13 @@ mod tests {
     fn actual_d3d11_truehdr_decodes_synthesized_pq() {
         use std::time::Duration;
 
-        let path = std::env::var_os("VIBESHINE_PYROWAVE_LIBRARY")
+        let path = std::env::var_os("STREAMING_PYROWAVE_LIBRARY")
             .expect("provide the pinned native PyroWave library");
         let scope = ProviderScope::new(Logger::stderr("pyrowave-d3d11-truehdr-test"));
         let mut config = cpu_config();
         config.input = FrameKind::Native(NativeFormat::D3d11Texture(PixelFormat::Bgra8));
         config.adapter = Some(
-            std::env::var("VIBESHINE_TEST_PYROWAVE_ADAPTER")
+            std::env::var("STREAMING_TEST_PYROWAVE_ADAPTER")
                 .expect("provide the NVIDIA adapter as dxgi:<high>:<low>"),
         );
         config.color.space = ColorSpace::Bt2020Pq;
@@ -1767,15 +1767,15 @@ mod tests {
     #[test]
     #[ignore = "requires the core encode-check PyroWave output and a usable Vulkan device"]
     fn actual_core_encode_check_output_decodes() {
-        let path = std::env::var_os("VIBESHINE_PYROWAVE_LIBRARY")
+        let path = std::env::var_os("STREAMING_PYROWAVE_LIBRARY")
             .expect("provide the pinned native PyroWave library");
-        let frame_path = std::env::var_os("VIBESHINE_TEST_ENCODER_OUTPUT")
+        let frame_path = std::env::var_os("STREAMING_TEST_ENCODER_OUTPUT")
             .expect("provide the output from the synthetic PyroWave encode-check");
         let scope = ProviderScope::new(Logger::stderr("pyrowave-cli-decode-test"));
         let mut config = cpu_config();
         config.width = 320;
         config.height = 180;
-        config.adapter = std::env::var("VIBESHINE_TEST_PYROWAVE_ADAPTER").ok();
+        config.adapter = std::env::var("STREAMING_TEST_PYROWAVE_ADAPTER").ok();
         let session = Session::open(Path::new(&path), &config, &scope.context()).unwrap();
         let luma = session.decode_luma_for_test(&AccessUnit {
             bytes: std::fs::read(frame_path).unwrap(),
@@ -1793,11 +1793,11 @@ mod tests {
     #[test]
     #[ignore = "requires Canary's native PyroWave 1.0 library and a usable Vulkan device"]
     fn actual_cpu_session_decodes_known_image() {
-        let path = std::env::var_os("VIBESHINE_PYROWAVE_LIBRARY")
+        let path = std::env::var_os("STREAMING_PYROWAVE_LIBRARY")
             .expect("provide a native PyroWave 1.0 library");
         let scope = ProviderScope::new(Logger::stderr("pyrowave-test"));
         let mut config = cpu_config();
-        config.adapter = std::env::var("VIBESHINE_TEST_PYROWAVE_ADAPTER").ok();
+        config.adapter = std::env::var("STREAMING_TEST_PYROWAVE_ADAPTER").ok();
         let mut session = Session::open(Path::new(&path), &config, &scope.context()).unwrap();
         session.verify().unwrap();
         let frame = CpuFrame {

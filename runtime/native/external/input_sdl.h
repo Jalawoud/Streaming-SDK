@@ -22,7 +22,7 @@ static_assert(sizeof(Snapshot) == 16 * 24 && sizeof(Feedback) == 12);
 void *sdl_open();
 void sdl_close(void *ctx);
 bool sdl_snapshot(void *ctx, Snapshot &state, bool allow_input = false);
-void sdl_feedback(void *ctx, const Feedback &reply, const M7FeedbackV1 &requested);
+void sdl_feedback(void *ctx, const Feedback &reply, const StreamingFeedbackV1 &requested);
 
 void *virtual_open();
 void virtual_close(void *ctx);

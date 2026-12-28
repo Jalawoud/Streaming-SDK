@@ -13,7 +13,7 @@ struct VrrTimingOptions {
 
     static VrrTimingOptions preset(int mode)
     {
-#ifdef M7_QT_REPLAY_PRESETS
+#ifdef STREAMING_QT_REPLAY_PRESETS
         // Reproduce the original Qt worker's recorded policy hashes only.
         return mode == 2 ? VrrTimingOptions{1000, 9900, 60, 500} :
                mode == 0 ? VrrTimingOptions{4000, 9999, 300, 200} :

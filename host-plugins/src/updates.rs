@@ -15,7 +15,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
 };
-use vibeshine_sdk::drivers::DriverDependency;
+use streaming_host_sdk::drivers::DriverDependency;
 
 pub const BUNDLE_ID: &str = "vibeshine-core";
 pub const MAX_RELEASE: usize = 4096;

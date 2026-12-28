@@ -64,7 +64,7 @@ fn runtime_dll(name: &str) -> bool {
 #[cfg(windows)]
 fn snapshot(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     let mut data = Vec::new();
-    vibeshine_sdk_sandbox::windows::open_package_file(path)?
+    streaming_sandbox::windows::open_package_file(path)?
         .take(limit as u64 + 1)
         .read_to_end(&mut data)?;
     if data.is_empty() || data.len() > limit {
@@ -178,11 +178,10 @@ impl Package<'_> {
             "qml/QtQuick/Effects",
             "qml/QtQuick/Shapes",
         ] {
-            let entries =
-                match vibeshine_sdk_sandbox::windows::read_package_dir(&self.root.join(dir)) {
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                    result => result?,
-                };
+            let entries = match streaming_sandbox::windows::read_package_dir(&self.root.join(dir)) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                result => result?,
+            };
             for filename in entries {
                 let Some(name) = filename.to_str() else {
                     continue;
@@ -230,7 +229,7 @@ pub(super) fn run(id: &str, smoke: bool) -> Result<()> {
     package.helper(&id[PREFIX.len()..])?;
     package.qt()?;
 
-    let mut child = vibeshine_sdk_sandbox::windows::spawn_scene_checked(
+    let mut child = streaming_sandbox::windows::spawn_scene_checked(
         &worker,
         &package.files,
         smoke,

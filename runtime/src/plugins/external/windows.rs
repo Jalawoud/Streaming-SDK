@@ -3,7 +3,7 @@ use crate::{
     plugins::windows_pipe::{Pipe, pair},
 };
 use std::{fs::File, io, path::Path, time::Instant};
-use vibeshine_sdk_sandbox::{Local, Sandbox, WorkerProcess};
+use streaming_sandbox::{Local, Sandbox, WorkerProcess};
 
 pub(super) const EXTENSION: &str = "dll";
 pub(super) const MAGIC: &[u8] = b"MZ";
@@ -11,7 +11,7 @@ pub(super) const MAGIC: &[u8] = b"MZ";
 pub(super) fn open(path: &Path) -> io::Result<File> {
     // Pin local drive parents and reject reparse points, special files and
     // alternate data streams. No handle to the source ever enters the job.
-    vibeshine_sdk_sandbox::windows::open_package_file(path)
+    streaming_sandbox::windows::open_package_file(path)
 }
 
 pub(super) struct Endpoint {

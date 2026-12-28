@@ -1,66 +1,66 @@
-host	vibeshine_sdk::encoder::EncoderConfig::new	direct	encoder.config	Calls the SDK constructor with all six arguments and returns the complete configuration.
-host	vibeshine_sdk::encoder::EncoderConfig::validate	direct	encoder.validate	Returns the SDK configuration validation result including any local failure.
-host	vibeshine_sdk::encoder::EncoderProvider::enumerate	callback	encoder.enumerate	Dispatches the provider catalog through the installed callback, built-in or broker-backed provider.
-host	vibeshine_sdk::encoder::EncoderProvider::open	callback	encoder.open	Reserves the route in a provider scope and opens the selected backend on the owner thread.
-host	vibeshine_sdk::encoder::EncoderProvider::probe	callback	encoder.probe	Invokes the exact route probe and retires temporary resources in the SDK scope.
-host	vibeshine_sdk::encoder::EncoderProvider::resource_reuse	direct	encoder.resource_reuse	Returns shared, exclusive or independent reuse for the route and applies it before acquisition.
-host	vibeshine_sdk::encoder::EncoderSession::cleanup	lifecycle	encoder.cleanup	Runs the session cleanup hook and deferred release steps before dropping claims.
-host	vibeshine_sdk::encoder::EncoderSession::control	adapter	encoder.control	Uses the reported control path, which adapts legacy control implementations and retains their outcome.
-host	vibeshine_sdk::encoder::EncoderSession::control_reported	callback	encoder.control	Forwards the control, logger and decision and checks the returned completion.
-host	vibeshine_sdk::encoder::EncoderSession::drain	callback	encoder.drain	Closes intake and verifies outstanding frame accounting before accepting completion.
-host	vibeshine_sdk::encoder::EncoderSession::output_due	callback	encoder.output_due	Returns the raw provider readiness result separately from the conservative hint.
-host	vibeshine_sdk::encoder::EncoderSession::poll	callback	encoder.poll	Forwards coded output with timing and metadata or an explicit pending marker.
-host	vibeshine_sdk::encoder::EncoderSession::submit	adapter	encoder.submit	Uses the richer reported submission path and preserves accepted versus busy ownership.
-host	vibeshine_sdk::encoder::EncoderSession::submit_reported	callback	encoder.submit	Invokes the provider with the SDK frame and verifies the accompanying decision.
-host	vibeshine_sdk::encoder::OutputReadiness::new	lifecycle	encoder.open	Constructs one readiness tracker per successfully opened encoder.
-host	vibeshine_sdk::encoder::OutputReadiness::query	direct	encoder.readiness	Queries the active tracker and disables the hint after a failed query.
-host	vibeshine_sdk::encoder::RtxHdrSettings::from_tuning	direct	encoder.rtx_hdr	Reads and validates the SDK tuning map.
-host	vibeshine_sdk::encoder::RtxHdrSettings::mastering_metadata	direct	encoder.mastering_metadata	Calculates PQ mastering metadata from validated settings.
-host	vibeshine_sdk::encoder::RtxHdrSettings::validate	direct	encoder.mastering_metadata	Rejects invalid settings before synthesizing metadata.
-host	vibeshine_sdk::encoder::RtxHdrSettings::write_tuning	direct	encoder.write_tuning	Updates HDR keys while retaining unrelated tuning.
-host	vibeshine_sdk::encoder::check_control_reply	direct	encoder.check_control_reply	Reconciles the returned result, explanation and audit ID using the SDK checker.
-host	vibeshine_sdk::encoder::error::EncoderError::audit_id	data	encoder.validated_error	Reads and preserves the optional audit receipt during error construction.
-host	vibeshine_sdk::encoder::error::EncoderError::kind	data	encoder.validated_error	Reads the error category and returns it in the structured error.
-host	vibeshine_sdk::encoder::error::EncoderError::new	direct	encoder.validated_error	Constructs the typed error using its category and reason.
-host	vibeshine_sdk::encoder::error::EncoderError::reason	data	encoder.validated_error	Reads the reason and returns its bounded single-line representation.
-host	vibeshine_sdk::encoder::error::EncoderError::requirement	data	encoder.validated_error	Reads and preserves a valid optional fallback requirement.
-host	vibeshine_sdk::encoder::error::EncoderError::validated	direct	encoder.validated_error	Validates the complete structured encoder error.
-host	vibeshine_sdk::encoder::error::EncoderError::warn	direct	encoder.warn	Emits the SDK's default failed-operation warning when action is omitted.
-host	vibeshine_sdk::encoder::error::EncoderError::warn_action	direct	encoder.warn	Emits the requested SDK warning action when an explicit action is supplied.
-host	vibeshine_sdk::encoder::error::EncoderError::warning	direct	encoder.warning	Builds and validates a warning record without emitting it.
-host	vibeshine_sdk::encoder::error::EncoderError::with_audit_id	direct	encoder.validated_error	Attaches the supplied audit ID to the constructed error.
-host	vibeshine_sdk::encoder::error::EncoderError::with_requirement	direct	encoder.validated_error	Attaches the supplied requirement through SDK validation.
-host	vibeshine_sdk::encoder::frame::CpuFrame::plane_bytes	direct	encoder.plane_bytes	Returns the active CPU plane span for the binary plane index.
-host	vibeshine_sdk::encoder::frame::CpuFrame::validate	direct	encoder.validate_frame	CPU validation checks the active extent of every plane before exposing data.
-host	vibeshine_sdk::encoder::frame::EncoderFrame::color	data	encoder.validate_frame	Returns SDK-derived input color information at index four.
-host	vibeshine_sdk::encoder::frame::EncoderFrame::dimensions	data	encoder.validate_frame	Returns the width and height pair at index one.
-host	vibeshine_sdk::encoder::frame::EncoderFrame::kind	data	encoder.validate_frame	Returns the validated SDK frame kind at index zero.
-host	vibeshine_sdk::encoder::frame::EncoderFrame::retain_cv_pixel_buffer	lifecycle	encoder.retain_cv_pixel_buffer	Pins a ready Core Video image and supports independent reads by lease ID on macOS.
-host	vibeshine_sdk::encoder::frame::EncoderFrame::sequence	data	encoder.validate_frame	Returns the source sequence at index two.
-host	vibeshine_sdk::encoder::frame::EncoderFrame::timestamp_ns	data	encoder.validate_frame	Returns the monotonic timestamp in nanoseconds at index three.
-host	vibeshine_sdk::encoder::frame::EncoderFrame::validate	direct	encoder.validate_frame	Rejects invalid frame shapes and incompatible native resources.
-host	vibeshine_sdk::encoder::frame::HdrMetadata::from_drm_pq	direct	encoder.drm_pq	Parses the 32-byte host-order DRM HDR block on Linux and FreeBSD.
-host	vibeshine_sdk::encoder::frame::NativeResource::handle	callback	encoder.submit	Lends the texture or Core Video handle through a typed callback view only.
-host	vibeshine_sdk::encoder::frame::NativeResource::new	adapter	encoder.submit	Binds a registered D3D11 resource, synchronization and owner before submission.
-host	vibeshine_sdk::encoder::frame::NativeResource::retain	lifecycle	encoder.retain	Retains the SDK resource lease and associated fence until release or endpoint close.
-host	vibeshine_sdk::encoder::frame::NativeResource::synchronization	callback	encoder.submit	Forwards ready, keyed mutex or fence metadata and a scoped fence view.
-host	vibeshine_sdk::encoder::valid_backend_id	direct	encoder.valid_backend_id	Validates the supplied backend string with the SDK.
-host	vibeshine_sdk::encoder::valid_preference	direct	encoder.valid_preference	Validates unqualified and qualified backend selections.
-host	vibeshine_sdk::encoder::worker::Client::control	adapter	encoder.control	Adapts the legacy control protocol through the descriptor-aware reported operation.
-host	vibeshine_sdk::encoder::worker::Client::control_reported	direct	encoder.control	Forwards the verified minor and returns the control decision with its result.
-host	vibeshine_sdk::encoder::worker::Client::drain	direct	encoder.drain	Receives the bounded worker drain response and forwards its media packet.
-host	vibeshine_sdk::encoder::worker::Client::enumerate	direct	encoder.enumerate	Queries the worker candidate list on the attached control stream.
-host	vibeshine_sdk::encoder::worker::Client::handoff	direct	encoder.handoff	Waits for probe resource retirement only on handoff-capable workers.
-host	vibeshine_sdk::encoder::worker::Client::new	lifecycle	encoder.@open	Creates a worker client from the dedicated media channel after descriptor validation.
-host	vibeshine_sdk::encoder::worker::Client::open	direct	encoder.open	Opens a candidate with the supplied configuration on the worker.
-host	vibeshine_sdk::encoder::worker::Client::poll	direct	encoder.poll	Uses legacy poll for workers without combined readiness support.
-host	vibeshine_sdk::encoder::worker::Client::poll_with_due	direct	encoder.poll	Receives output and caches the associated hint for output_due on supported workers.
-host	vibeshine_sdk::encoder::worker::Client::probe	direct	encoder.probe	Probes an exact candidate and encoder configuration through the worker stream.
-host	vibeshine_sdk::encoder::worker::Client::shutdown	lifecycle	encoder.shutdown	Shuts down the SDK media channel and retires the matching control channel.
-host	vibeshine_sdk::encoder::worker::Client::submit	adapter	encoder.submit	Uses reported submission to forward accepted or busy status with frame ownership preserved.
-host	vibeshine_sdk::encoder::worker::Client::submit_reported	direct	encoder.submit	Transfers an SDK frame with a deadline and returns the worker's completion.
-host	vibeshine_sdk::encoder::worker::Client::validate_frame	direct	encoder.worker_validate_frame	Checks worker input size and rejects unsupported native formats before transport.
-host	vibeshine_sdk::encoder::worker::Client::with_logger	lifecycle	encoder.@open	With diagnostics enabled, attaches the peer diagnostic sink to the worker client.
-host	vibeshine_sdk::encoder::worker::publish	direct	encoder.worker_publish	Publishes the selected provider using the host-supplied private encoder channel.
-host	vibeshine_sdk::encoder::worker::supports_startup_handoff	direct	encoder.worker_descriptor	Returns the SDK handoff capability after descriptor validation.
-host	vibeshine_sdk::encoder::worker::validate_descriptor	direct	encoder.worker_descriptor	Checks interface version and required operations before accepting worker metadata.
+host	streaming_host_sdk::encoder::EncoderConfig::new	direct	encoder.config	Calls the SDK constructor with all six arguments and returns the complete configuration.
+host	streaming_host_sdk::encoder::EncoderConfig::validate	direct	encoder.validate	Returns the SDK configuration validation result including any local failure.
+host	streaming_host_sdk::encoder::EncoderProvider::enumerate	callback	encoder.enumerate	Dispatches the provider catalog through the installed callback, built-in or broker-backed provider.
+host	streaming_host_sdk::encoder::EncoderProvider::open	callback	encoder.open	Reserves the route in a provider scope and opens the selected backend on the owner thread.
+host	streaming_host_sdk::encoder::EncoderProvider::probe	callback	encoder.probe	Invokes the exact route probe and retires temporary resources in the SDK scope.
+host	streaming_host_sdk::encoder::EncoderProvider::resource_reuse	direct	encoder.resource_reuse	Returns shared, exclusive or independent reuse for the route and applies it before acquisition.
+host	streaming_host_sdk::encoder::EncoderSession::cleanup	lifecycle	encoder.cleanup	Runs the session cleanup hook and deferred release steps before dropping claims.
+host	streaming_host_sdk::encoder::EncoderSession::control	adapter	encoder.control	Uses the reported control path, which adapts legacy control implementations and retains their outcome.
+host	streaming_host_sdk::encoder::EncoderSession::control_reported	callback	encoder.control	Forwards the control, logger and decision and checks the returned completion.
+host	streaming_host_sdk::encoder::EncoderSession::drain	callback	encoder.drain	Closes intake and verifies outstanding frame accounting before accepting completion.
+host	streaming_host_sdk::encoder::EncoderSession::output_due	callback	encoder.output_due	Returns the raw provider readiness result separately from the conservative hint.
+host	streaming_host_sdk::encoder::EncoderSession::poll	callback	encoder.poll	Forwards coded output with timing and metadata or an explicit pending marker.
+host	streaming_host_sdk::encoder::EncoderSession::submit	adapter	encoder.submit	Uses the richer reported submission path and preserves accepted versus busy ownership.
+host	streaming_host_sdk::encoder::EncoderSession::submit_reported	callback	encoder.submit	Invokes the provider with the SDK frame and verifies the accompanying decision.
+host	streaming_host_sdk::encoder::OutputReadiness::new	lifecycle	encoder.open	Constructs one readiness tracker per successfully opened encoder.
+host	streaming_host_sdk::encoder::OutputReadiness::query	direct	encoder.readiness	Queries the active tracker and disables the hint after a failed query.
+host	streaming_host_sdk::encoder::RtxHdrSettings::from_tuning	direct	encoder.rtx_hdr	Reads and validates the SDK tuning map.
+host	streaming_host_sdk::encoder::RtxHdrSettings::mastering_metadata	direct	encoder.mastering_metadata	Calculates PQ mastering metadata from validated settings.
+host	streaming_host_sdk::encoder::RtxHdrSettings::validate	direct	encoder.mastering_metadata	Rejects invalid settings before synthesizing metadata.
+host	streaming_host_sdk::encoder::RtxHdrSettings::write_tuning	direct	encoder.write_tuning	Updates HDR keys while retaining unrelated tuning.
+host	streaming_host_sdk::encoder::check_control_reply	direct	encoder.check_control_reply	Reconciles the returned result, explanation and audit ID using the SDK checker.
+host	streaming_host_sdk::encoder::error::EncoderError::audit_id	data	encoder.validated_error	Reads and preserves the optional audit receipt during error construction.
+host	streaming_host_sdk::encoder::error::EncoderError::kind	data	encoder.validated_error	Reads the error category and returns it in the structured error.
+host	streaming_host_sdk::encoder::error::EncoderError::new	direct	encoder.validated_error	Constructs the typed error using its category and reason.
+host	streaming_host_sdk::encoder::error::EncoderError::reason	data	encoder.validated_error	Reads the reason and returns its bounded single-line representation.
+host	streaming_host_sdk::encoder::error::EncoderError::requirement	data	encoder.validated_error	Reads and preserves a valid optional fallback requirement.
+host	streaming_host_sdk::encoder::error::EncoderError::validated	direct	encoder.validated_error	Validates the complete structured encoder error.
+host	streaming_host_sdk::encoder::error::EncoderError::warn	direct	encoder.warn	Emits the SDK's default failed-operation warning when action is omitted.
+host	streaming_host_sdk::encoder::error::EncoderError::warn_action	direct	encoder.warn	Emits the requested SDK warning action when an explicit action is supplied.
+host	streaming_host_sdk::encoder::error::EncoderError::warning	direct	encoder.warning	Builds and validates a warning record without emitting it.
+host	streaming_host_sdk::encoder::error::EncoderError::with_audit_id	direct	encoder.validated_error	Attaches the supplied audit ID to the constructed error.
+host	streaming_host_sdk::encoder::error::EncoderError::with_requirement	direct	encoder.validated_error	Attaches the supplied requirement through SDK validation.
+host	streaming_host_sdk::encoder::frame::CpuFrame::plane_bytes	direct	encoder.plane_bytes	Returns the active CPU plane span for the binary plane index.
+host	streaming_host_sdk::encoder::frame::CpuFrame::validate	direct	encoder.validate_frame	CPU validation checks the active extent of every plane before exposing data.
+host	streaming_host_sdk::encoder::frame::EncoderFrame::color	data	encoder.validate_frame	Returns SDK-derived input color information at index four.
+host	streaming_host_sdk::encoder::frame::EncoderFrame::dimensions	data	encoder.validate_frame	Returns the width and height pair at index one.
+host	streaming_host_sdk::encoder::frame::EncoderFrame::kind	data	encoder.validate_frame	Returns the validated SDK frame kind at index zero.
+host	streaming_host_sdk::encoder::frame::EncoderFrame::retain_cv_pixel_buffer	lifecycle	encoder.retain_cv_pixel_buffer	Pins a ready Core Video image and supports independent reads by lease ID on macOS.
+host	streaming_host_sdk::encoder::frame::EncoderFrame::sequence	data	encoder.validate_frame	Returns the source sequence at index two.
+host	streaming_host_sdk::encoder::frame::EncoderFrame::timestamp_ns	data	encoder.validate_frame	Returns the monotonic timestamp in nanoseconds at index three.
+host	streaming_host_sdk::encoder::frame::EncoderFrame::validate	direct	encoder.validate_frame	Rejects invalid frame shapes and incompatible native resources.
+host	streaming_host_sdk::encoder::frame::HdrMetadata::from_drm_pq	direct	encoder.drm_pq	Parses the 32-byte host-order DRM HDR block on Linux and FreeBSD.
+host	streaming_host_sdk::encoder::frame::NativeResource::handle	callback	encoder.submit	Lends the texture or Core Video handle through a typed callback view only.
+host	streaming_host_sdk::encoder::frame::NativeResource::new	adapter	encoder.submit	Binds a registered D3D11 resource, synchronization and owner before submission.
+host	streaming_host_sdk::encoder::frame::NativeResource::retain	lifecycle	encoder.retain	Retains the SDK resource lease and associated fence until release or endpoint close.
+host	streaming_host_sdk::encoder::frame::NativeResource::synchronization	callback	encoder.submit	Forwards ready, keyed mutex or fence metadata and a scoped fence view.
+host	streaming_host_sdk::encoder::valid_backend_id	direct	encoder.valid_backend_id	Validates the supplied backend string with the SDK.
+host	streaming_host_sdk::encoder::valid_preference	direct	encoder.valid_preference	Validates unqualified and qualified backend selections.
+host	streaming_host_sdk::encoder::worker::Client::control	adapter	encoder.control	Adapts the legacy control protocol through the descriptor-aware reported operation.
+host	streaming_host_sdk::encoder::worker::Client::control_reported	direct	encoder.control	Forwards the verified minor and returns the control decision with its result.
+host	streaming_host_sdk::encoder::worker::Client::drain	direct	encoder.drain	Receives the bounded worker drain response and forwards its media packet.
+host	streaming_host_sdk::encoder::worker::Client::enumerate	direct	encoder.enumerate	Queries the worker candidate list on the attached control stream.
+host	streaming_host_sdk::encoder::worker::Client::handoff	direct	encoder.handoff	Waits for probe resource retirement only on handoff-capable workers.
+host	streaming_host_sdk::encoder::worker::Client::new	lifecycle	encoder.@open	Creates a worker client from the dedicated media channel after descriptor validation.
+host	streaming_host_sdk::encoder::worker::Client::open	direct	encoder.open	Opens a candidate with the supplied configuration on the worker.
+host	streaming_host_sdk::encoder::worker::Client::poll	direct	encoder.poll	Uses legacy poll for workers without combined readiness support.
+host	streaming_host_sdk::encoder::worker::Client::poll_with_due	direct	encoder.poll	Receives output and caches the associated hint for output_due on supported workers.
+host	streaming_host_sdk::encoder::worker::Client::probe	direct	encoder.probe	Probes an exact candidate and encoder configuration through the worker stream.
+host	streaming_host_sdk::encoder::worker::Client::shutdown	lifecycle	encoder.shutdown	Shuts down the SDK media channel and retires the matching control channel.
+host	streaming_host_sdk::encoder::worker::Client::submit	adapter	encoder.submit	Uses reported submission to forward accepted or busy status with frame ownership preserved.
+host	streaming_host_sdk::encoder::worker::Client::submit_reported	direct	encoder.submit	Transfers an SDK frame with a deadline and returns the worker's completion.
+host	streaming_host_sdk::encoder::worker::Client::validate_frame	direct	encoder.worker_validate_frame	Checks worker input size and rejects unsupported native formats before transport.
+host	streaming_host_sdk::encoder::worker::Client::with_logger	lifecycle	encoder.@open	With diagnostics enabled, attaches the peer diagnostic sink to the worker client.
+host	streaming_host_sdk::encoder::worker::publish	direct	encoder.worker_publish	Publishes the selected provider using the host-supplied private encoder channel.
+host	streaming_host_sdk::encoder::worker::supports_startup_handoff	direct	encoder.worker_descriptor	Returns the SDK handoff capability after descriptor validation.
+host	streaming_host_sdk::encoder::worker::validate_descriptor	direct	encoder.worker_descriptor	Checks interface version and required operations before accepting worker metadata.

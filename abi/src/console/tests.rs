@@ -51,9 +51,9 @@ fn builtins_validate_without_installing_or_executing() {
     assert!(open(br#"{"helper":"untrusted"}"#, None).is_err());
     let mut endpoint = crate::open("console", b"{}", None).unwrap();
     let inventory: Value = parse(&endpoint.call("inventory", b"").unwrap()).unwrap();
-    assert_eq!(inventory[0]["id"], "host.ui");
+    assert_eq!(inventory[0]["id"], "host.management.console");
     assert_eq!(inventory[0]["limit"], 32 << 20);
-    assert_eq!(inventory[1]["id"], "host.multiuser");
+    assert_eq!(inventory[1]["id"], "host.session.seats");
     assert_eq!(inventory[1]["target"], updates::TARGET);
     for (method, bytes) in [
         ("web.validate", web_package()),
@@ -181,7 +181,8 @@ fn host_updater(bundled: &dyn Endpoint) -> Box<dyn Endpoint> {
         assert_eq!(request["action"], "grant_updater");
         json(matches!(
             (request["method"].as_str(), request["module"]["id"].as_str()),
-            (Some("@share.web"), Some("host.ui")) | (Some("@share.seat"), Some("host.multiuser"))
+            (Some("@share.web"), Some("host.management.console"))
+                | (Some("@share.seat"), Some("host.session.seats"))
         ))
     });
     let host = open(b"{}", Some(peer)).unwrap();
@@ -199,7 +200,7 @@ fn host_updater(bundled: &dyn Endpoint) -> Box<dyn Endpoint> {
     );
     assert!(
         updater
-            .call("selected_bytes", br#""host.multiuser""#)
+            .call("selected_bytes", br#""host.session.seats""#)
             .is_err()
     );
     updater
@@ -249,7 +250,7 @@ fn signed_releases_remain_pinned_until_close() {
     assert!(failed.call("seat.updater_module", br#""status""#).is_err());
     let key = SigningKey::from_bytes(&[6; 32]);
     let pin = |id: &str| json!({"repository":root.join(id), "key":hex::encode(key.verifying_key().to_bytes())});
-    let pins = json!({"host.ui": pin("host.ui"), "host.multiuser": pin("host.multiuser")});
+    let pins = json!({"host.management.console": pin("host.management.console"), "host.session.seats": pin("host.session.seats")});
     serde_json::to_writer(fs::File::create_new(&config).unwrap(), &pins).unwrap();
     let mut bundled = open(b"{}", None).unwrap();
     assert_eq!(bundled.call("web.selected", b"").unwrap(), b"false");
@@ -272,7 +273,10 @@ fn signed_releases_remain_pinned_until_close() {
     assert!(updater.call("inventory", b"").is_ok());
     publish(root, &web::MODULE, &web_package(), &key);
     updater
-        .call("execute", br#"{"id":"host.ui","action":"update"}"#)
+        .call(
+            "execute",
+            br#"{"id":"host.management.console","action":"update"}"#,
+        )
         .unwrap();
     let seat = seat_package();
     let digest = publish(root, &seat::MODULE, &seat, &key);
@@ -287,7 +291,7 @@ fn signed_releases_remain_pinned_until_close() {
     let authorize = Peer::new(|name, data| {
         assert_eq!(name, "console.authorize");
         let request: Value = parse(data)?;
-        assert_eq!(request["module"]["id"], "host.multiuser");
+        assert_eq!(request["module"]["id"], "host.session.seats");
         match (request["method"].as_str(), request["action"].as_str()) {
             (Some("seat.execute"), Some("update")) | (Some("seat.command"), Some("rollback")) => {
                 json(true)
@@ -335,7 +339,10 @@ fn signed_releases_remain_pinned_until_close() {
     assert_eq!(bundled.call("web.selected", b"").unwrap(), b"false");
     assert_eq!(bundled.call("seat.selected", b"").unwrap(), b"null");
     updater
-        .call("execute", br#"{"id":"host.ui","action":"rollback"}"#)
+        .call(
+            "execute",
+            br#"{"id":"host.management.console","action":"rollback"}"#,
+        )
         .unwrap();
     assert_eq!(
         host.call("seat.command", br#""rollback""#).unwrap(),

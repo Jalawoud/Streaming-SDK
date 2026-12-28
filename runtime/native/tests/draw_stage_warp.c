@@ -67,47 +67,47 @@ static void expect(float x, float y, uint32_t colour, int line) {
 #define AT(x, y, colour) expect(x, y, colour, __LINE__)
 
 static uint32_t frame_colour;
-static int run_as(DrawInputs *in, const M7FrameMeta *meta) {
-  M7DrawFrameV1 f = {.size = sizeof(f), .epoch = 1, .id = next_id++, .frame = meta, .width = w, .height = h,
+static int run_as(DrawInputs *in, const StreamingFrameMeta *meta) {
+  StreamingDrawFrameV1 f = {.size = sizeof(f), .epoch = 1, .id = next_id++, .frame = meta, .width = w, .height = h,
                      .colour = frame_colour, .picture = {{0, 0, 1, 1}, {0, 0, 1, 1}}, .context = ctx, .target = target};
   int ran = draw_stage_run(&stage, dev, ctx, back, target, &f, in);
   readback();
   return ran;
 }
 static int run(DrawInputs *in) {
-  M7FrameMeta real = {.tags = {(uint32_t)next_id, 900, 1, 0}, .decode_submit_us = 1};
+  StreamingFrameMeta real = {.tags = {(uint32_t)next_id, 900, 1, 0}, .decode_submit_us = 1};
   return run_as(in, &real);
 }
 
-static const M7MediaV1 *load(const char *file, const char *contract) {
+static const StreamingMediaV1 *load(const char *file, const char *contract) {
   HMODULE dll = LoadLibraryA(file);
   if (!dll) { fprintf(stderr, "cannot load %s (%lu)\n", file, GetLastError()); exit(2); }
-  M7GetProviderV1 shared = (M7GetProviderV1)(void *)GetProcAddress(dll, "m7_get_provider_v1");
-  const M7MediaV1 *(*single)(void) = (void *)GetProcAddress(dll, "m7_get_media_v1");
-  const M7MediaV1 *api = shared ? shared(contract) : single();
-  assert(api && api->version == M7_MEDIA_ABI && !strcmp(api->contract, contract));
+  StreamingGetProviderV1 shared = (StreamingGetProviderV1)(void *)GetProcAddress(dll, "streaming_get_provider_v1");
+  const StreamingMediaV1 *(*single)(void) = (void *)GetProcAddress(dll, "streaming_get_media_v1");
+  const StreamingMediaV1 *api = shared ? shared(contract) : single();
+  assert(api && api->version == STREAMING_MEDIA_ABI && !strcmp(api->contract, contract));
   return api;
 }
-typedef struct { const M7DrawMediaV1 *api; void *context; HMODULE dll; } Plugin;
-static Plugin open_draw(const char *name, M7SettingV1 *settings, const Plugin *supported) {
+typedef struct { const StreamingDrawMediaV1 *api; void *context; HMODULE dll; } Plugin;
+static Plugin open_draw(const char *name, StreamingSettingV1 *settings, const Plugin *supported) {
   char file[80];
   snprintf(file, sizeof(file), "core.video-draw.%s.dll", name);
-  Plugin p = {.api = (const M7DrawMediaV1 *)load(file, "video-draw/1")};
-  M7DrawOpenV1 info = {.base = {.size = sizeof(info), .settings = settings, .width = W, .height = H},
-                       .device = dev, .backend = M7_DRAW_D3D11};
-  static M7SupportedV1 next;
+  Plugin p = {.api = (const StreamingDrawMediaV1 *)load(file, "video-draw/1")};
+  StreamingDrawOpenV1 info = {.base = {.size = sizeof(info), .settings = settings, .width = W, .height = H},
+                       .device = dev, .backend = STREAMING_DRAW_D3D11};
+  static StreamingSupportedV1 next;
   if (supported) {
-    M7SupportV1 support = (M7SupportV1)(void *)GetProcAddress(GetModuleHandleA(file), "m7_support_v1");
-    next = (M7SupportedV1){sizeof(next), supported->api->base.id, "video-draw/1", "1.0.0", supported->api, supported->context};
+    StreamingSupportV1 support = (StreamingSupportV1)(void *)GetProcAddress(GetModuleHandleA(file), "streaming_support_v1");
+    next = (StreamingSupportedV1){sizeof(next), supported->api->base.id, "video-draw/1", "1.0.0", supported->api, supported->context};
     assert(support && !support("video-draw/1", &next, 1));
   }
   if (p.api->layer || p.api->effect) { // an unknown graphics API or an older, shorter request
     info.backend = 99;
     assert(!p.api->base.open(&info.base));
-    info.backend = M7_DRAW_D3D11; info.base.size = sizeof(M7OpenV1);
+    info.backend = STREAMING_DRAW_D3D11; info.base.size = sizeof(StreamingOpenV1);
     assert(!p.api->base.open(&info.base));
     info.base.size = sizeof(info);
-    if (supported) assert(!((M7SupportV1)(void *)GetProcAddress(GetModuleHandleA(file), "m7_support_v1"))("video-draw/1", &next, 1));
+    if (supported) assert(!((StreamingSupportV1)(void *)GetProcAddress(GetModuleHandleA(file), "streaming_support_v1"))("video-draw/1", &next, 1));
   }
   p.context = p.api->base.open(&info.base);
   assert(p.context);
@@ -122,9 +122,9 @@ static EffectInput effect_of(const Plugin *p) {
 // What the Rust side does: ask each claim's owner for its half.
 static DrawInputs inputs(LayerInput *layer, uint32_t layers, const Plugin *view, const Plugin *place) {
   DrawInputs in = {.view = {{0, 0, 1, 1}, {0, 0, 1, 1}}, .layer = layer, .layers = layers};
-  M7ViewportV1 v = in.view;
+  StreamingViewportV1 v = in.view;
   if (view) { view->api->viewport(view->context, &v); memcpy(in.view.source, v.source, sizeof(v.source)); }
-  v = (M7ViewportV1){{0, 0, 1, 1}, {0, 0, 1, 1}};
+  v = (StreamingViewportV1){{0, 0, 1, 1}, {0, 0, 1, 1}};
   if (place) { place->api->viewport(place->context, &v); memcpy(in.view.destination, v.destination, sizeof(v.destination)); }
   in.moves = view || place;
   return in;
@@ -132,11 +132,11 @@ static DrawInputs inputs(LayerInput *layer, uint32_t layers, const Plugin *view,
 
 // A layer with one flat, premultiplied colour.
 typedef struct { float colour[4], area[4]; uint32_t flags; int32_t result; int calls, draws, fresh; } Box;
-static int32_t box(void *context, const M7DrawFrameV1 *f, M7LayerV1 *out) {
+static int32_t box(void *context, const StreamingDrawFrameV1 *f, StreamingLayerV1 *out) {
   Box *b = (Box *)context;
   ++b->calls;
   b->fresh = f->fresh;
-  assert(f->colour == M7_COLOUR_SRGB && out->size == sizeof(*out));
+  assert(f->colour == STREAMING_COLOUR_SRGB && out->size == sizeof(*out));
   memcpy(out->area, b->area, sizeof(b->area));
   out->flags = b->flags;
   if (b->result == 0 && !f->fresh) return 0;
@@ -147,7 +147,7 @@ static int32_t box(void *context, const M7DrawFrameV1 *f, M7LayerV1 *out) {
 #define BOX(b, name) (LayerInput){.context = &(b), .id = name, .run = box}
 // Leaves the context in a mess, and says it covers everything without clearing.
 static ID3D11RasterizerState *clipped;
-static int32_t messy(void *context, const M7DrawFrameV1 *f, M7LayerV1 *out) {
+static int32_t messy(void *context, const StreamingDrawFrameV1 *f, StreamingLayerV1 *out) {
   ID3D11DeviceContext *c = (ID3D11DeviceContext *)f->context;
   D3D11_RECT none = {0, 0, 0, 0};
   (void)context;
@@ -158,23 +158,23 @@ static int32_t messy(void *context, const M7DrawFrameV1 *f, M7LayerV1 *out) {
   ID3D11DeviceContext_VSSetShader(c, NULL, NULL, 0);
   return 1;
 }
-static int32_t broken(void *context, const M7DrawFrameV1 *f) {
+static int32_t broken(void *context, const StreamingDrawFrameV1 *f) {
   const FLOAT grey[4] = {.5f, .5f, .5f, 1};
   ID3D11DeviceContext_ClearRenderTargetView((ID3D11DeviceContext *)f->context, (ID3D11RenderTargetView *)f->target, grey);
   return *(int32_t *)context;
 }
 // Shows the previous picture, and remembers the IDs.
 static struct { uint64_t now, before; int count; } seen;
-static int32_t look(void *context, const M7DrawFrameV1 *f) {
+static int32_t look(void *context, const StreamingDrawFrameV1 *f) {
   (void)context;
-  const M7ImageV1 *picture_ = m7_find_image(f, M7_IMAGE_PICTURE, NULL), *last = m7_find_image(f, M7_IMAGE_PREVIOUS, NULL);
-  assert(picture_ && picture_->view && !m7_image(f, f->image_count));
+  const StreamingImageV1 *picture_ = streaming_find_image(f, STREAMING_IMAGE_PICTURE, NULL), *last = streaming_find_image(f, STREAMING_IMAGE_PREVIOUS, NULL);
+  assert(picture_ && picture_->view && !streaming_image(f, f->image_count));
   seen.now = picture_->id; seen.before = last ? last->id : 0; seen.count = f->image_count;
   if (last) ID3D11DeviceContext_CopyResource((ID3D11DeviceContext *)f->context, (ID3D11Resource *)back, (ID3D11Resource *)last->texture);
   return last != NULL;
 }
-static M7SourceImageV1 supplied;
-static int32_t supply(void *context, uint64_t now, M7SourceImageV1 *out) {
+static StreamingSourceImageV1 supplied;
+static int32_t supply(void *context, uint64_t now, StreamingSourceImageV1 *out) {
   (void)context; (void)now;
   assert(out->size == sizeof(*out));
   *out = supplied;
@@ -215,12 +215,12 @@ int main(int argc, char **argv) {
   surface();
   OK(blit_open(&blit, dev, 4, 4, DXGI_FORMAT_R8G8B8A8_UNORM));
 
-  M7SettingV1 corner[] = {{"level", "200"}, {"x", "0"}, {"y", "0"}, {NULL, NULL}}, none[] = {{NULL, NULL}};
+  StreamingSettingV1 corner[] = {{"level", "200"}, {"x", "0"}, {"y", "0"}, {NULL, NULL}}, none[] = {{NULL, NULL}};
   Plugin zoom = open_draw("zoom", corner, NULL), split = open_draw("split", none, NULL), cursor = open_draw("cursor", none, NULL),
          menu = open_draw("menu", none, NULL), warm = open_draw("warm", none, NULL);
-  M7OpenV1 plain = {.size = sizeof(plain), .settings = none};
-  const M7MediaV1 *pattern_api = load("core.video-source.pattern.dll", "video-source/1");
-  SourceInput pattern = {pattern_api->open(&plain), ((const M7SourceMediaV1 *)pattern_api)->read, pattern_api->id, 0};
+  StreamingOpenV1 plain = {.size = sizeof(plain), .settings = none};
+  const StreamingMediaV1 *pattern_api = load("core.video-source.pattern.dll", "video-source/1");
+  SourceInput pattern = {pattern_api->open(&plain), ((const StreamingSourceMediaV1 *)pattern_api)->read, pattern_api->id, 0};
 
   // Nothing installed: the stage does not even touch the context.
   DrawInputs in = inputs(NULL, 0, NULL, NULL);
@@ -254,13 +254,13 @@ int main(int argc, char **argv) {
   assert(in.shown.destination[1] == .25f && in.shown.destination[3] == .5f);
 
   // Zoom, split screen, a menu and a pointer, none aware of the others.
-  const M7MediaV1 *pointer_api = load("core.video-draw.cursor.dll", "desktop-input/1");
-  const M7MediaV1 *keys_api = load("core.video-draw.menu.dll", "desktop-input/1");
+  const StreamingMediaV1 *pointer_api = load("core.video-draw.cursor.dll", "desktop-input/1");
+  const StreamingMediaV1 *keys_api = load("core.video-draw.menu.dll", "desktop-input/1");
   void *pointer = pointer_api->open(&plain), *keys = keys_api->open(&plain);
-  M7DesktopEventV1 move = {.kind = M7_MOUSE_MOVE, .flags = M7_ABSOLUTE_POINTER | M7_INPUT_WATCH, .width = 1000, .height = 1000, .x = 400, .y = 300};
-  M7DesktopEventV1 f8 = {.kind = M7_KEY_DOWN, .code = 65, .width = 1000, .height = 1000};
-  assert(pointer_api->desktop(pointer, &move, NULL, 0) == M7_DESKTOP_DEFAULT && cursor.api->redraw(cursor.context, 1) == 1);
-  assert(keys_api->desktop(keys, &move, NULL, 0) == M7_DESKTOP_DEFAULT && menu.api->redraw(menu.context, 1) == 0);
+  StreamingDesktopEventV1 move = {.kind = STREAMING_MOUSE_MOVE, .flags = STREAMING_ABSOLUTE_POINTER | STREAMING_INPUT_WATCH, .width = 1000, .height = 1000, .x = 400, .y = 300};
+  StreamingDesktopEventV1 f8 = {.kind = STREAMING_KEY_DOWN, .code = 65, .width = 1000, .height = 1000};
+  assert(pointer_api->desktop(pointer, &move, NULL, 0) == STREAMING_DESKTOP_DEFAULT && cursor.api->redraw(cursor.context, 1) == 1);
+  assert(keys_api->desktop(keys, &move, NULL, 0) == STREAMING_DESKTOP_DEFAULT && menu.api->redraw(menu.context, 1) == 0);
   assert(keys_api->desktop(keys, &f8, NULL, 0) == 0 && menu.api->redraw(menu.context, 1) == 1);
   Box badge = {.colour = {0, .5f, .5f, .5f}, .area = {.8f, .8f, .2f, .2f}};
   LayerInput four[] = {second, layer_of(&menu), layer_of(&cursor), BOX(badge, "core.video-draw.badge")};
@@ -273,12 +273,12 @@ int main(int argc, char **argv) {
   AT(.5, .3, 0xc08040);                      // the menu's first row, over both
   AT(.4 + 4./W, .3 + 20./H, WHITE);          // the pointer above it
   AT(.9, .9, 0xe08000);                      // half of the badge over blue
-  assert(four[1].shown == (M7_LAYER_POINTER | M7_LAYER_FOCUS) && four[1].order == 2 &&
-         four[2].order == 3 && four[2].shown == M7_LAYER_CURSOR);
+  assert(four[1].shown == (STREAMING_LAYER_POINTER | STREAMING_LAYER_FOCUS) && four[1].order == 2 &&
+         four[2].order == 3 && four[2].shown == STREAMING_LAYER_CURSOR);
   each_order(four, 0, 4, &in, pixels_now());
   assert(orders == 24);
   // The menu's half gets what happens on the layer, and the host asks it to draw.
-  M7DesktopEventV1 click = {.kind = M7_MOUSE_DOWN, .flags = M7_ABSOLUTE_POINTER | M7_INPUT_LAYER, .code = 1,
+  StreamingDesktopEventV1 click = {.kind = STREAMING_MOUSE_DOWN, .flags = STREAMING_ABSOLUTE_POINTER | STREAMING_INPUT_LAYER, .code = 1,
                             .width = 1000, .height = 1000, .x = 500, .y = 700};
   assert(keys_api->desktop(keys, &click, NULL, 0) == 0 && menu.api->redraw(menu.context, 1) == 1);
   in = inputs(four, 4, &zoom, &split);
@@ -290,9 +290,9 @@ int main(int argc, char **argv) {
 
   // The one opened or clicked last is on top, below a pointer.
   draw_stage_close(&stage);
-  Box a = {.colour = {1, 0, 0, 1}, .area = {0, 0, .5f, 1}, .flags = M7_LAYER_POINTER},
-      b = {.colour = {0, 1, 0, 1}, .area = {0, 0, .5f, 1}, .flags = M7_LAYER_FOCUS},
-      tip = {.colour = {0, 0, 1, 1}, .area = {0, 0, .1f, .1f}, .flags = M7_LAYER_CURSOR};
+  Box a = {.colour = {1, 0, 0, 1}, .area = {0, 0, .5f, 1}, .flags = STREAMING_LAYER_POINTER},
+      b = {.colour = {0, 1, 0, 1}, .area = {0, 0, .5f, 1}, .flags = STREAMING_LAYER_FOCUS},
+      tip = {.colour = {0, 0, 1, 1}, .area = {0, 0, .1f, .1f}, .flags = STREAMING_LAYER_CURSOR};
   LayerInput boxes[] = {BOX(tip, "t"), BOX(b, "b"), BOX(a, "a")};
   in = inputs(boxes, 3, NULL, NULL);
   picture(WHITE); run(&in);
@@ -390,7 +390,7 @@ int main(int argc, char **argv) {
 
   // The previous picture is the last stream picture, without anyone's drawing.
   DrawInputs history = inputs(NULL, 0, &zoom, NULL);
-  history.effect = (EffectInput){.id = "look", .run = look, .flags = M7_DRAW_PREVIOUS};
+  history.effect = (EffectInput){.id = "look", .run = look, .flags = STREAMING_DRAW_PREVIOUS};
   picture(0); run(&history);
   assert(!seen.before && seen.count == 1);
   AT(.9, .9, RED);
@@ -400,7 +400,7 @@ int main(int argc, char **argv) {
   assert(seen.before == first && seen.now == first + 1 && seen.count == 2);
   AT(.25, .25, RED); AT(.75, .25, GREEN); // the unzoomed first picture
   // A picture the host made may look back but is never looked back at.
-  const M7FrameMeta made = {0};
+  const StreamingFrameMeta made = {0};
   for (int i = 0; i < 2; ++i) {
     picture(BLUE); run_as(&history, &made);
     assert(seen.before == first + 1);
@@ -430,16 +430,16 @@ int main(int argc, char **argv) {
     Box white = {.colour = {1, 1, 1, 1}, .area = {0, 0, .5f, 1}}, half = {.colour = {.5f, .5f, .5f, .5f}, .area = {.5f, 0, .5f, 1}};
     LayerInput two[] = {BOX(white, "white"), BOX(half, "half")};
     in = inputs(two, 2, NULL, NULL);
-    frame_colour = M7_COLOUR_PQ_BT2020;
+    frame_colour = STREAMING_COLOUR_PQ_BT2020;
     picture(0x000001); run(&in);
-    frame_colour = M7_COLOUR_SRGB;
+    frame_colour = STREAMING_COLOUR_SRGB;
     AT(.25, .5, 0x949494); AT(.75, .5, 0x4a4a4a);
   }
 
   // Sources upload on a new ID only. A malformed one is switched off.
   uint32_t dot = 0xff0000ff;
   SourceInput made_up = {NULL, supply, "core.video-source.test", 0};
-  supplied = (M7SourceImageV1){.size = sizeof(supplied), .width = 1, .height = 1, .format = M7_SOURCE_BGRA8,
+  supplied = (StreamingSourceImageV1){.size = sizeof(supplied), .width = 1, .height = 1, .format = STREAMING_SOURCE_BGRA8,
                                .stride = 4, .pixels = (uint8_t *)&dot, .id = 5};
   second = layer_of(&split);
   in = inputs(&second, 1, NULL, NULL);
@@ -449,11 +449,11 @@ int main(int argc, char **argv) {
   picture(WHITE); run(&in); AT(.75, .5, BLUE);
   supplied.id = 6;
   picture(WHITE); run(&in); AT(.75, .5, GREEN);
-  const M7SourceImageV1 good = supplied;
+  const StreamingSourceImageV1 good = supplied;
   for (int fault = 0; fault < 5; ++fault) {
     supplied = good;
     if (fault == 0) supplied.stride = 3;
-    if (fault == 1) supplied.width = M7_MAX_SOURCE_EDGE + 1;
+    if (fault == 1) supplied.width = STREAMING_MAX_SOURCE_EDGE + 1;
     if (fault == 2) supplied.format = 7;
     if (fault == 3) supplied.pixels = NULL;
     if (fault == 4) supplied.view = stage.work.view; // both kinds at once

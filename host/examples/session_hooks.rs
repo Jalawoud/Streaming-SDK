@@ -1,9 +1,9 @@
 //! Sign this Linux worker as example.controller. Configure prepare and event
 //! under session.prepare.v1 and session.event.v1. Grant private_state for the
-//! optional counter and vibeshine.session/current for planning. Edit the
+//! optional counter and streaming.session/current for planning. Edit the
 //! profile in the Plugins page. Each PLAY reads one committed snapshot.
 #[cfg(any(target_os = "linux", windows))]
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     lifecycle::ProviderContext,
     logging::{FailureAction, Warning},
     outcome::Decision,
@@ -116,7 +116,7 @@ pub fn main() -> std::io::Result<()> {
     )
     .and_then(worker::register)
     .inspect_err(|error| {
-        let _ = vibeshine_sdk::logging::worker::logger().log_warning(
+        let _ = streaming_host_sdk::logging::worker::logger().log_warning(
             "Could not publish the controller profile",
             &error.to_string(),
             "This worker will count connections without changing controller behavior.",
@@ -124,7 +124,7 @@ pub fn main() -> std::io::Result<()> {
     })
     .ok()
     .map(|()| worker::reader());
-    vibeshine_sdk::session::worker::publish("example.controller", ControllerProfile(settings))
+    streaming_host_sdk::session::worker::publish("example.controller", ControllerProfile(settings))
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]

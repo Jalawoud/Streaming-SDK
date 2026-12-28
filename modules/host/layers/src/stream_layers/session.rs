@@ -2,7 +2,7 @@
 //! outcome checks and resource claims as the media providers.
 use super::{LayerError, ObservedSuccess, Pending, Reply, Worker, checked_operation};
 use std::time::{Duration, Instant};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     lifecycle::ProviderContext,
     logging::Logger,
     session::{SessionEvent, SessionHooks, StreamInfo, StreamPlan},

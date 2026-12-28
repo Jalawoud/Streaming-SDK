@@ -12,58 +12,58 @@ typedef struct {
     uint64_t completed, service;
     unsigned lead;
     unsigned pressure;
-} M7FifoControl;
+} StreamingFifoControl;
 
 typedef struct {
-    M7ProjectionSlot slot;
+    StreamingProjectionSlot slot;
     uint64_t limit, header;
     unsigned refresh, tolerance, goal;
     uint64_t base_limit;
-} M7FifoWindow;
+} StreamingFifoWindow;
 
-typedef uint64_t (*M7PlayoutV5)(M7AdaptiveFifo *, M7FifoControl *, const M7WholeTiming *,
-                                const M7FifoWindow *, uint64_t);
+typedef uint64_t (*StreamingPlayoutV5)(StreamingAdaptiveFifo *, StreamingFifoControl *, const StreamingWholeTiming *,
+                                const StreamingFifoWindow *, uint64_t);
 // v6 keeps the same cadence planner, but takes an independently selected
 // first-packet age. Do not enlarge any of the structures shared with v5.
-typedef uint64_t (*M7PlayoutV6)(M7AdaptiveFifo *, M7FifoControl *, const M7WholeTiming *,
-                                const M7FifoWindow *, uint64_t, uint64_t);
+typedef uint64_t (*StreamingPlayoutV6)(StreamingAdaptiveFifo *, StreamingFifoControl *, const StreamingWholeTiming *,
+                                const StreamingFifoWindow *, uint64_t, uint64_t);
 
-enum { M7_FIFO_PRESSURE_MAX = 30000, M7_FIFO_MAX_AGE_US = 54000 };
+enum { STREAMING_FIFO_PRESSURE_MAX = 30000, STREAMING_FIFO_MAX_AGE_US = 54000 };
 
 // The shader follows RTP. The slope used for recovery follows the actual
 // spacing of requests, including a prior original moved by interpolation.
-static inline M7ProjectionSlot m7_fifo_projection(M7FifoControl *p, M7ProjectionSlot previous,
+static inline StreamingProjectionSlot streaming_fifo_projection(StreamingFifoControl *p, StreamingProjectionSlot previous,
     uint64_t base, uint64_t release, uint64_t motion, uint64_t advance)
 {
     const uint64_t from = previous.deadline ? previous.deadline : base;
     const uint64_t gap = from && release > from ? release-from : motion;
     ++p->projections;
-    return (M7ProjectionSlot){release, gap+advance};
+    return (StreamingProjectionSlot){release, gap+advance};
 }
 
 // Three timed commits can wait on the compositor. Keep any excess in the
 // existing bounded ingress queue. This is a safety limit on packet age.
-static inline uint64_t m7_fifo_capacity(unsigned refresh)
+static inline uint64_t streaming_fifo_capacity(unsigned refresh)
 {
-    const uint64_t capacity = M7_REPAIR_AGE_US + 3ULL*refresh + refresh/3;
-    return capacity < M7_FIFO_MAX_AGE_US ? capacity : M7_FIFO_MAX_AGE_US;
+    const uint64_t capacity = STREAMING_REPAIR_AGE_US + 3ULL*refresh + refresh/3;
+    return capacity < STREAMING_FIFO_MAX_AGE_US ? capacity : STREAMING_FIFO_MAX_AGE_US;
 }
 
 // Legacy clocks use a single packet-age limit.
-static inline uint64_t m7_fifo_limit(int fps, int hz, int allowance)
+static inline uint64_t streaming_fifo_limit(int fps, int hz, int allowance)
 {
     if (fps <= 0 || hz <= fps || allowance < 250 || allowance > 6000) return 0;
     uint64_t budget = 1000ULL*allowance/fps;
     const uint64_t refresh = 1000000/hz;
-    const uint64_t capacity = m7_fifo_capacity(refresh);
+    const uint64_t capacity = streaming_fifo_capacity(refresh);
     if (budget > capacity) budget = capacity;
-    return budget > M7_REPAIR_AGE_US ? budget : 0;
+    return budget > STREAMING_REPAIR_AGE_US ? budget : 0;
 }
 
 // Short-term pressure uses the same lost time as long-term selection.
 // Express the net loss in units of the intended step for the v5 ABI.
 // A break in feedback invalidates the comparison, without earning credit.
-static inline void m7_fifo_displayed(M7FifoControl *p, uint64_t flip, unsigned intended, unsigned tolerance,
+static inline void streaming_fifo_displayed(StreamingFifoControl *p, uint64_t flip, unsigned intended, unsigned tolerance,
                                      unsigned goal)
 {
     if (!flip || flip <= p->flip || !tolerance || goal < 9000 || goal >= 10000) {
@@ -73,11 +73,11 @@ static inline void m7_fifo_displayed(M7FifoControl *p, uint64_t flip, unsigned i
     }
     p->interval = p->flip ? flip-p->flip : 0;
     if (p->interval && intended) {
-        const M7Severity sample = m7_severity(p->interval,intended,tolerance);
+        const StreamingSeverity sample = streaming_severity(p->interval,intended,tolerance);
         const double net = (10000.*sample.loss_us-(10000.-goal)*sample.duration_us)/intended;
         const double pressure = p->pressure + net;
-        p->pressure = pressure <= 0 ? 0 : pressure >= (double)M7_FIFO_PRESSURE_MAX ?
-            M7_FIFO_PRESSURE_MAX : (unsigned)(pressure+0.5);
+        p->pressure = pressure <= 0 ? 0 : pressure >= (double)STREAMING_FIFO_PRESSURE_MAX ?
+            STREAMING_FIFO_PRESSURE_MAX : (unsigned)(pressure+0.5);
     }
     p->flip = flip;
 }
@@ -85,30 +85,30 @@ static inline void m7_fifo_displayed(M7FifoControl *p, uint64_t flip, unsigned i
 // Estimate the service of one original, excluding time spent behind the
 // previous GPU job. A retimed pair advances the fence but has a different
 // rendering cost, so its caller passes a zero start time.
-static inline void m7_fifo_service(M7FifoControl *p, uint64_t start, uint64_t gpu, unsigned lead)
+static inline void streaming_fifo_service(StreamingFifoControl *p, uint64_t start, uint64_t gpu, unsigned lead)
 {
     if (gpu <= p->completed) return;
     if (start && start < p->completed) start = p->completed;
     p->completed = gpu;
     p->lead = lead;
-    if (!start || gpu <= start || gpu-start >= M7_REPAIR_AGE_US) return;
+    if (!start || gpu <= start || gpu-start >= STREAMING_REPAIR_AGE_US) return;
     const uint64_t sample = gpu-start;
     p->service = p->service ? (15*p->service+sample+8)/16 : sample;
 }
 
-static inline uint64_t m7_fifo_lead_cap(unsigned refresh)
+static inline uint64_t streaming_fifo_lead_cap(unsigned refresh)
 {
     return 5ULL*refresh/6;
 }
 
-static inline uint64_t m7_fifo_earliest(const M7AdaptiveFifo *c, const M7FifoControl *p,
-                                       const M7WholeTiming *s, const M7FifoWindow *w)
+static inline uint64_t streaming_fifo_earliest(const StreamingAdaptiveFifo *c, const StreamingFifoControl *p,
+                                       const StreamingWholeTiming *s, const StreamingFifoWindow *w)
 {
-    if (!p->service || c->samples < M7_ADAPTIVE_BLOCK)
-        return m7_adaptive_earliest(s, w->refresh, w->tolerance);
+    if (!p->service || c->samples < STREAMING_ADAPTIVE_BLOCK)
+        return streaming_adaptive_earliest(s, w->refresh, w->tolerance);
     // A lightly loaded display may never have shown a GPU-bound frame.
     // Bound the inferred compositor delay until a tighter sample arrives.
-    const uint64_t cap = m7_fifo_lead_cap(w->refresh);
+    const uint64_t cap = streaming_fifo_lead_cap(w->refresh);
     uint64_t lead = p->lead ? p->lead+w->tolerance/2 : cap;
     if (lead > cap) lead = cap;
     uint64_t work = p->service + lead;
@@ -119,7 +119,7 @@ static inline uint64_t m7_fifo_earliest(const M7AdaptiveFifo *c, const M7FifoCon
 
 // Filter receive jitter against the RTP clock. Early arrivals consume space
 // on the far side of the buffer. Learn that tail separately from GPU demand.
-static inline void m7_fifo_arrival(M7FifoControl *p, uint64_t receive, uint64_t period,
+static inline void streaming_fifo_arrival(StreamingFifoControl *p, uint64_t receive, uint64_t period,
                                    unsigned refresh)
 {
     const uint64_t predicted = p->arrival+period;
@@ -130,17 +130,17 @@ static inline void m7_fifo_arrival(M7FifoControl *p, uint64_t receive, uint64_t 
     }
     if (predicted > receive && error > p->peak) p->peak = error;
     p->arrival = predicted > receive ? predicted-error/16 : predicted+error/16;
-    if (++p->count == M7_ADAPTIVE_BLOCK) {
+    if (++p->count == STREAMING_ADAPTIVE_BLOCK) {
         p->early = p->peak >= p->early ? p->peak : p->early-(p->early-p->peak+7)/8;
         p->peak = p->count = 0;
     }
 }
 
-static inline void m7_fifo_adjust(M7AdaptiveFifo *c, const M7FifoControl *p, const M7FifoWindow *w)
+static inline void streaming_fifo_adjust(StreamingAdaptiveFifo *c, const StreamingFifoControl *p, const StreamingFifoWindow *w)
 {
     const uint64_t refresh = w->refresh;
     const uint64_t extra = w->limit > w->base_limit ? w->limit-w->base_limit : 0;
-    const uint64_t budget = M7_ADAPTIVE_BLOCK*(10000-w->goal);
+    const uint64_t budget = STREAMING_ADAPTIVE_BLOCK*(10000-w->goal);
     uint64_t guard = 3*refresh/8 + (p->early > p->peak ? p->early : p->peak);
     if (guard > 5*refresh/8) guard = 5*refresh/8;
     // Use three fifths of the extra queue for late frames. Keep room on
@@ -148,17 +148,17 @@ static inline void m7_fifo_adjust(M7AdaptiveFifo *c, const M7FifoControl *p, con
     guard += 2*extra/5 + 2*refresh*budget/(5*(10000+budget));
     const uint64_t ceiling = w->limit > guard+refresh ? w->limit-guard : refresh;
     if (!c->age) {
-        uint64_t start = (w->limit-M7_REPAIR_AGE_US)/4;
+        uint64_t start = (w->limit-STREAMING_REPAIR_AGE_US)/4;
         if (start > refresh/3) start = refresh/3;
-        c->age = M7_REPAIR_AGE_US+start;
+        c->age = STREAMING_REPAIR_AGE_US+start;
         if (c->age > ceiling) c->age = ceiling;
     }
-    if (c->samples < M7_ADAPTIVE_BLOCK) return;
+    if (c->samples < STREAMING_ADAPTIVE_BLOCK) return;
     uint64_t need = (c->peak > c->previous ? c->peak : c->previous) + w->tolerance;
     // One displaced flip can spoil both neighbouring comparisons. Two
     // outstanding misses ask for the extra queue, still subject to the
     // early guard and the same gradual growth as a rise in GPU demand.
-    need += (3*extra/2+refresh/2)*p->pressure/M7_FIFO_PRESSURE_MAX;
+    need += (3*extra/2+refresh/2)*p->pressure/STREAMING_FIFO_PRESSURE_MAX;
     if (need > ceiling) need = ceiling;
     const uint64_t up = (w->tolerance+3)/4;
     // Keep the deeper reserve between recurring bursts. Once back within
@@ -174,7 +174,7 @@ static inline void m7_fifo_adjust(M7AdaptiveFifo *c, const M7FifoControl *p, con
 
 // header is the sequence and RTP timestamp already published by transport.
 // The worker may see more than one queued packet. Use their mean period.
-static inline uint64_t m7_fifo_forecast(const M7WholeTiming *s, uint64_t header)
+static inline uint64_t streaming_fifo_forecast(const StreamingWholeTiming *s, uint64_t header)
 {
     uint32_t frames = (uint32_t)(header >> 32)-s->next.seq;
     uint32_t ticks = (uint32_t)header-s->next.rtp;
@@ -183,16 +183,16 @@ static inline uint64_t m7_fifo_forecast(const M7WholeTiming *s, uint64_t header)
     return period >= 5000 ? period : 0;
 }
 
-static inline uint64_t m7_predictive_plan(M7AdaptiveFifo *c, M7FifoControl *p,
-    const M7WholeTiming *s, const M7FifoWindow *w, uint64_t now, uint64_t age, int smooth)
+static inline uint64_t streaming_predictive_plan(StreamingAdaptiveFifo *c, StreamingFifoControl *p,
+    const StreamingWholeTiming *s, const StreamingFifoWindow *w, uint64_t now, uint64_t age, int smooth)
 {
     const uint64_t rx = s->receive, limit = w->limit, refresh = w->refresh;
     if (!s->next.valid || !rx || s->assembled < rx || s->assembled > now ||
         !refresh || !w->tolerance || w->goal < 9000 || w->goal >= 10000 ||
-        limit <= M7_REPAIR_AGE_US || limit <= refresh || limit > M7_FIFO_MAX_AGE_US ||
+        limit <= STREAMING_REPAIR_AGE_US || limit <= refresh || limit > STREAMING_FIFO_MAX_AGE_US ||
         now-rx >= limit || rx > UINT64_MAX-limit) {
-        *c = (M7AdaptiveFifo){0};
-        *p = (M7FifoControl){0};
+        *c = (StreamingAdaptiveFifo){0};
+        *p = (StreamingFifoControl){0};
         return 0;
     }
     const uint32_t frames = s->next.seq-c->source.seq;
@@ -201,12 +201,12 @@ static inline uint64_t m7_predictive_plan(M7AdaptiveFifo *c, M7FifoControl *p,
     const int linked = c->source.valid && c->source.hdr == s->next.hdr &&
         frames && frames <= 7 && ticks && ticks <= 9000;
     if (!linked) {
-        *c = (M7AdaptiveFifo){0};
-        *p = (M7FifoControl){0};
+        *c = (StreamingAdaptiveFifo){0};
+        *p = (StreamingFifoControl){0};
     }
-    m7_fifo_arrival(p, rx, period, w->refresh);
+    streaming_fifo_arrival(p, rx, period, w->refresh);
     if (age) c->age = age < limit ? age : limit;
-    else m7_fifo_adjust(c, p, w);
+    else streaming_fifo_adjust(c, p, w);
 
     const int projected = linked && w->slot.deadline > c->deadline && w->slot.interval;
     const uint64_t anchor = projected ? w->slot.deadline : p->scan;
@@ -224,7 +224,7 @@ static inline uint64_t m7_predictive_plan(M7AdaptiveFifo *c, M7FifoControl *p,
         }
         p->rate = p->rate ? (7*p->rate+sample+4)/8 : sample;
         if (p->rate < refresh) p->rate = refresh;
-        uint64_t next = m7_fifo_forecast(s, w->header);
+        uint64_t next = streaming_fifo_forecast(s, w->header);
         if (projected && next > 20000) next /= parts;
         if (!next && now > p->arrival+p->rate) next = now-p->arrival+w->tolerance;
         const uint64_t rate = next ? (2*p->rate+next)/3 : p->rate;
@@ -242,7 +242,7 @@ static inline uint64_t m7_predictive_plan(M7AdaptiveFifo *c, M7FifoControl *p,
             // With outstanding hitches and a slower source, there is
             // more than a quarter refresh of usable catch-up per slot.
             // Recover faster while retaining headroom for flip noise.
-            if (4*(p->rate-refresh)*p->pressure >= refresh*M7_FIFO_PRESSURE_MAX)
+            if (4*(p->rate-refresh)*p->pressure >= refresh*STREAMING_FIFO_PRESSURE_MAX)
                 step = 13ULL*w->tolerance/20;
             // At slower cadences, hold small corrections and use the
             // near-expiry recovery budget for larger changes.
@@ -284,7 +284,7 @@ static inline uint64_t m7_predictive_plan(M7AdaptiveFifo *c, M7FifoControl *p,
             const int resuming = age && !projected && frames == 1 && period <= refresh+w->tolerance &&
                 prior > 2*refresh && p->rate <= refresh+refresh/8+w->tolerance;
             if (resuming) gap = period;
-            const uint64_t earliest = m7_fifo_earliest(c, p, s, w);
+            const uint64_t earliest = streaming_fifo_earliest(c, p, s, w);
             if (anchor+gap < earliest) {
                 if (!projected && !resuming) gap = (phase+3*prior)/4;
                 if (anchor+gap < earliest) gap = earliest-anchor;
@@ -306,7 +306,7 @@ static inline uint64_t m7_predictive_plan(M7AdaptiveFifo *c, M7FifoControl *p,
             const uint64_t margin = w->tolerance/2;
             if (gap+margin < period) gap = period-margin;
             if (gap > period+margin) gap = period+margin;
-            const uint64_t earliest = m7_fifo_earliest(c,p,s,w);
+            const uint64_t earliest = streaming_fifo_earliest(c,p,s,w);
             if (anchor+gap < earliest) gap = earliest-anchor;
         }
         due = anchor+(gap > refresh ? gap : refresh);
@@ -326,27 +326,27 @@ static inline uint64_t m7_predictive_plan(M7AdaptiveFifo *c, M7FifoControl *p,
     return due;
 }
 
-static inline uint64_t m7_predictive_at_age(M7AdaptiveFifo *c, M7FifoControl *p,
-    const M7WholeTiming *s, const M7FifoWindow *w, uint64_t now, uint64_t age)
+static inline uint64_t streaming_predictive_at_age(StreamingAdaptiveFifo *c, StreamingFifoControl *p,
+    const StreamingWholeTiming *s, const StreamingFifoWindow *w, uint64_t now, uint64_t age)
 {
-    return m7_predictive_plan(c,p,s,w,now,age,0);
+    return streaming_predictive_plan(c,p,s,w,now,age,0);
 }
 
-static inline uint64_t m7_predictive_smooth(M7AdaptiveFifo *c, M7FifoControl *p,
-    const M7WholeTiming *s, const M7FifoWindow *w, uint64_t now, uint64_t age)
+static inline uint64_t streaming_predictive_smooth(StreamingAdaptiveFifo *c, StreamingFifoControl *p,
+    const StreamingWholeTiming *s, const StreamingFifoWindow *w, uint64_t now, uint64_t age)
 {
-    return m7_predictive_plan(c,p,s,w,now,age,1);
+    return streaming_predictive_plan(c,p,s,w,now,age,1);
 }
 
-static inline uint64_t m7_predictive_advance(M7AdaptiveFifo *c, M7FifoControl *p,
-    const M7WholeTiming *s, const M7FifoWindow *w, uint64_t now)
+static inline uint64_t streaming_predictive_advance(StreamingAdaptiveFifo *c, StreamingFifoControl *p,
+    const StreamingWholeTiming *s, const StreamingFifoWindow *w, uint64_t now)
 {
-    return m7_predictive_at_age(c, p, s, w, now, 0);
+    return streaming_predictive_at_age(c, p, s, w, now, 0);
 }
 
 // After submitting the GPU draw, spend only existing slack on the next
 // header. Leave a refresh plus a third for submission and the compositor.
-static inline uint64_t m7_fifo_lookahead(uint64_t receive, uint64_t due, uint64_t now,
+static inline uint64_t streaming_fifo_lookahead(uint64_t receive, uint64_t due, uint64_t now,
                                           unsigned refresh)
 {
     const uint64_t margin = refresh+refresh/3;

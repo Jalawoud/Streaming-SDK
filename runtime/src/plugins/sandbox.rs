@@ -4,7 +4,7 @@
 use std::env;
 
 unsafe extern "C" {
-    fn m7_create_guest() -> i32;
+    fn streaming_create_guest() -> i32;
 }
 
 // The FD is held until this one-session backend exits. Only the native
@@ -17,7 +17,7 @@ struct LocalPermissions {
 static LOCAL: std::sync::OnceLock<LocalPermissions> = std::sync::OnceLock::new();
 
 fn prepare_guest() -> i32 {
-    if let Some(fd) = env::var_os("M7_PLUGIN_USERNS_FD") {
+    if let Some(fd) = env::var_os("STREAMING_PLUGIN_USERNS_FD") {
         let Some(fd) = fd
             .to_str()
             .and_then(|s| s.parse::<i32>().ok())
@@ -33,7 +33,7 @@ fn prepare_guest() -> i32 {
     }
     // SAFETY: the helper forks and reaps a trusted mapping process during
     // startup. It returns a CLOEXEC fd or -1.
-    unsafe { m7_create_guest() }
+    unsafe { streaming_create_guest() }
 }
 
 pub(super) fn prepare_local(args: &[&str]) {
@@ -48,10 +48,11 @@ pub(super) fn prepare_local(args: &[&str]) {
 
 pub(super) fn prepare_managed() {
     LOCAL.get_or_init(|| LocalPermissions {
-        guest: (env::var("M7_PLUGIN_GUEST_ADMIN").as_deref() == Ok("on")).then(prepare_guest),
-        gpu: env::var("M7_PLUGIN_GPU").unwrap_or_default(),
+        guest: (env::var("STREAMING_PLUGIN_GUEST_ADMIN").as_deref() == Ok("on"))
+            .then(prepare_guest),
+        gpu: env::var("STREAMING_PLUGIN_GPU").unwrap_or_default(),
     });
 }
 
-pub(crate) use streaming_plugins::local;
+pub(crate) use streaming_client_plugins::local;
 pub(crate) mod worker;

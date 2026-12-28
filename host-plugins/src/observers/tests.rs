@@ -1,26 +1,26 @@
 use super::*;
 use std::sync::{Arc, Mutex};
-use vibeshine_sdk::stream::ProviderResult;
+use streaming_host_sdk::stream::ProviderResult;
 
 #[test]
 fn observer_stack_lifecycle_preserves_capture_result_and_retires_failed_notifications() {
-    use vibeshine::stream_layers::{CaptureLayer, VideoLayer};
-    use vibeshine_sdk::{
+    use streaming_host_sdk::{
         lifecycle::{
             CleanupResult,
             contract::{self, Fixture},
         },
         stream::{CaptureProvider, VideoProvider},
     };
+    use streaming_host_services::stream_layers::{CaptureLayer, VideoLayer};
     struct Capture(Fixture);
     impl CaptureProvider for Capture {
         type Frame = super::Frame;
         fn capture(
             &mut self,
-            decision: &mut vibeshine_sdk::outcome::Decision,
+            decision: &mut streaming_host_sdk::outcome::Decision,
         ) -> ProviderResult<Option<Frame>> {
             self.0.operate()?;
-            *decision = vibeshine_sdk::outcome::Decision::fulfilled();
+            *decision = streaming_host_sdk::outcome::Decision::fulfilled();
             Ok(None)
         }
         fn cleanup(&mut self) -> CleanupResult {
@@ -33,9 +33,9 @@ fn observer_stack_lifecycle_preserves_capture_result_and_retires_failed_notifica
         fn encode(
             &mut self,
             _: Frame,
-            decision: &mut vibeshine_sdk::outcome::Decision,
+            decision: &mut streaming_host_sdk::outcome::Decision,
         ) -> ProviderResult<Option<()>> {
-            *decision = vibeshine_sdk::outcome::Decision::fulfilled();
+            *decision = streaming_host_sdk::outcome::Decision::fulfilled();
             Ok(Some(()))
         }
     }
@@ -169,7 +169,7 @@ fn observers_preserve_host_frames_and_outcomes_even_when_logging_fails() {
         cell::Cell,
         sync::atomic::{AtomicBool, Ordering},
     };
-    use vibeshine_sdk::{
+    use streaming_host_sdk::{
         logging::Diagnostic,
         outcome::{
             Decision,
@@ -257,22 +257,24 @@ fn observers_preserve_host_frames_and_outcomes_even_when_logging_fails() {
         |scenario| {
             attempt += 1;
             script.set(scenario);
-            let (effect, outcome) =
-                match vibeshine::stream_layers::capture_frame(&logger, &mut capture) {
-                    Ok(None) => (Effect::Idle, Outcome::NoFrame),
-                    Ok(Some(frame)) => {
-                        let effect = match frame {
-                            42 => Effect::Delivered,
-                            43 => Effect::Fallback,
-                            _ => panic!("unexpected frame {frame}"),
-                        };
-                        (effect, Outcome::Frame(describe(&frame)))
-                    }
-                    Err(error) => {
-                        assert_eq!(error.to_string(), "original capture failure");
-                        (Effect::Failed, Outcome::Failed)
-                    }
-                };
+            let (effect, outcome) = match streaming_host_services::stream_layers::capture_frame(
+                &logger,
+                &mut capture,
+            ) {
+                Ok(None) => (Effect::Idle, Outcome::NoFrame),
+                Ok(Some(frame)) => {
+                    let effect = match frame {
+                        42 => Effect::Delivered,
+                        43 => Effect::Fallback,
+                        _ => panic!("unexpected frame {frame}"),
+                    };
+                    (effect, Outcome::Frame(describe(&frame)))
+                }
+                Err(error) => {
+                    assert_eq!(error.to_string(), "original capture failure");
+                    (Effect::Failed, Outcome::Failed)
+                }
+            };
             let mut received = events.lock().unwrap();
             assert_eq!(
                 *received,

@@ -215,7 +215,7 @@ pub(super) struct LockedLease {
     pub(super) owner: File,
 }
 
-const CAPTURE_EPOCH: &str = "user.vibeshine_capture_epoch";
+const CAPTURE_EPOCH: &str = "user.streaming_capture_epoch";
 
 impl LockedLease {
     pub(super) fn capture_epoch(&self) -> Option<u64> {
@@ -249,7 +249,7 @@ mod tests {
         fn new() -> Self {
             static NEXT: AtomicUsize = AtomicUsize::new(0);
             let root = std::env::temp_dir().join(format!(
-                "vibeshine-capture-lease-{}-{}",
+                "streaming-capture-lease-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed),
             ));

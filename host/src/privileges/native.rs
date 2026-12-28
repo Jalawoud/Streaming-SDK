@@ -3,7 +3,7 @@ use super::{InterfaceError, Level, Operation};
 use serde::{Deserialize, Serialize};
 
 /// The native launcher supplies a separate snapshot from the sandbox.
-pub const NATIVE_APPROVAL_ENV: &str = "VIBESHINE_NATIVE_APPROVAL";
+pub const NATIVE_APPROVAL_ENV: &str = "STREAMING_NATIVE_APPROVAL";
 
 /// The exact signed package and broker operations approved at launch.
 ///

@@ -1,4 +1,4 @@
-//! Vibeshine retains the accepted display mode with the paused application,
+//! The host retains the accepted display mode with the paused application,
 //! but does not advertise it in serverinfo. This is a hint, not session authority.
 use crate::{
     control::{Endpoint, Result},

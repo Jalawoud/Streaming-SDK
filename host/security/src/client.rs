@@ -1,7 +1,7 @@
 //! Authorize the effect a client protocol returned against the original
 //! host-bound route. Payload limits, device identity, resource grants and
 //! the live session still have to be verified at the point of use.
-use vibeshine_sdk::client::{Action, Target};
+use streaming_host_sdk::client::{Action, Target};
 
 pub fn permits_action(target: &Target, action: &Action, frame_observer: bool) -> bool {
     use Target::*;

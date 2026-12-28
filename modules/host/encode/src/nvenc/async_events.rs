@@ -7,7 +7,7 @@ use std::{
     ptr::{null, null_mut},
     time::{Duration, Instant},
 };
-use vibeshine_sdk::lifecycle::Cancellation;
+use streaming_host_sdk::lifecycle::Cancellation;
 
 const WAIT_SIGNALED: u32 = 0;
 const WAIT_TIMEOUT: u32 = 258;
@@ -186,8 +186,8 @@ impl Completion {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vibeshine_sdk::lifecycle::ProviderScope;
-    use vibeshine_sdk::logging::Logger;
+    use streaming_host_sdk::lifecycle::ProviderScope;
+    use streaming_host_sdk::logging::Logger;
 
     #[test]
     fn picture_completion_is_preserved_until_rearmed() {

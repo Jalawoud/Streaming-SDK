@@ -83,7 +83,7 @@ def _metadata(Scenario):
     # declarations from a developer's environment when probing startup.
     approval = dict(level="root", owner=f"publisher:{'1' * 64}:camera",
                     artifact="2" * 64, revision=9, operations=[])
-    operation = dict(interface="vibeshine.worker", major=1, operation="state")
+    operation = dict(interface="streaming.worker", major=1, operation="state")
     s = Scenario("diagnostics")
     s.call("privileges.worker_startup", result=None)
     s.call("privileges.native_startup", result=None)
@@ -91,8 +91,8 @@ def _metadata(Scenario):
     s.call("privileges.native", approval, approval)
     s.call("privileges.native_allows", [approval, operation], False)
     with patch.dict(os.environ):
-        os.environ.pop("VIBESHINE_EFFECTIVE_GRANTS", None)
-        os.environ.pop("VIBESHINE_NATIVE_APPROVAL", None)
+        os.environ.pop("STREAMING_EFFECTIVE_GRANTS", None)
+        os.environ.pop("STREAMING_NATIVE_APPROVAL", None)
         s.run(subset=True)
 
 

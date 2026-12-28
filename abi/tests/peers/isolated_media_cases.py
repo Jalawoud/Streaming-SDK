@@ -6,8 +6,8 @@ from pathlib import Path
 from encoder_cases import CATALOG, CODED, COMPLETE, INPUT, OK, OUTPUT, PENDING, ROUTE, completion
 
 
-ENCODER = dict(interface="vibeshine.worker", major=1, operation="encoder")
-DESCRIPTOR = dict(id="vibeshine.encoder", major=1, minor=5, client_crate="vibeshine-sdk",
+ENCODER = dict(interface="streaming.worker", major=1, operation="encoder")
+DESCRIPTOR = dict(id="streaming.encoder", major=1, minor=5, client_crate="streaming-host-sdk",
                   operations="enumerate probe open submit poll control drain handoff".split())
 
 

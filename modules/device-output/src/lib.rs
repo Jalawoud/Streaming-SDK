@@ -4,7 +4,7 @@ use streaming_updates::{Module, TARGET, library_format};
 
 #[cfg(feature = "host")]
 pub const POINTER: Module = Module {
-    id: "host.pointer",
+    id: "host.input.pointer",
     contract: "pointer-output/1",
     bundled: env!("CARGO_PKG_VERSION"),
     target: TARGET,
@@ -15,7 +15,7 @@ pub const POINTER: Module = Module {
 #[cfg(any(windows, all(test, target_os = "linux")))]
 #[cfg(feature = "host")]
 pub const VHF: Module = Module {
-    id: "host.vhf",
+    id: "host.input.controller",
     contract: "vhf-port/1",
     ..POINTER
 };

@@ -5,7 +5,7 @@ fn main() {
     #[cfg(feature = "compositor")]
     build_draw::build();
     println!("cargo:rerun-if-changed=build.rs");
-    if cfg!(feature = "viewer-modules") {
+    if cfg!(feature = "client-modules") {
         println!("cargo:rerun-if-changed=src/players/hud.c");
         for header in [
             "hud_format.h",
@@ -17,9 +17,9 @@ fn main() {
         }
         cc::Build::new()
             .file("src/players/hud.c")
-            .compile("streaming_hud");
+            .compile("streaming_client_hud");
     }
-    if std::env::var_os("CARGO_FEATURE_VIEWER_MANAGERS").is_some() {
+    if std::env::var_os("CARGO_FEATURE_CLIENT_MANAGERS").is_some() {
         println!("cargo:rerun-if-changed=src/native/policy.c");
         println!("cargo:rerun-if-changed=../client/include");
         cc::Build::new()

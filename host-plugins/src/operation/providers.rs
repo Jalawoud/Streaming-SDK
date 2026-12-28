@@ -2,7 +2,7 @@
 
 use super::*;
 use std::{cell::RefCell, rc::Rc};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     lifecycle::CleanupResult,
     stream::{CaptureProvider, VideoProvider},
 };

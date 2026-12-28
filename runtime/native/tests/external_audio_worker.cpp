@@ -6,7 +6,7 @@
 
 using namespace external;
 static SDL_AudioDeviceID device;
-static void *open_output(const M7OpenV1 *info) {
+static void *open_output(const StreamingOpenV1 *info) {
   SDL_AudioSpec spec{}, got{};
   spec.channels = Uint8(info->channels);
   spec.freq = int(info->rate);
@@ -30,7 +30,7 @@ static void *open_output(const M7OpenV1 *info) {
 }
 
 int main() {
-  M7MediaV1 api{};
+  StreamingMediaV1 api{};
   api.open = open_output;
   api.reset = [](void *) { SDL_PauseAudioDevice(device, 1); };
   api.close = [](void *) { SDL_CloseAudioDevice(device); SDL_AudioQuit(); };
@@ -41,7 +41,7 @@ int main() {
   };
   assert(audio_callbacks(&api) == audio::Samples);
   Worker w{&api};
-  M7OpenV1 info{};
+  StreamingOpenV1 info{};
   info.channels = 2;
   info.rate = 48000;
   assert(audio_open(w, info));

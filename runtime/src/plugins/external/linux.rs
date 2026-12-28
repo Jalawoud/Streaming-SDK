@@ -9,7 +9,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
-use vibeshine_sdk_sandbox::{Local, Sandbox, WorkerProcess};
+use streaming_sandbox::{Local, Sandbox, WorkerProcess};
 
 pub(super) const EXTENSION: &str = "so";
 pub(super) const MAGIC: &[u8] = b"\x7fELF";

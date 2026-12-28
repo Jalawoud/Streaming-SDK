@@ -30,13 +30,13 @@ set(build "${CMAKE_CURRENT_BINARY_DIR}")
 set(java "${build}/streaming.jar")
 set(kotlin "${build}/streaming-kt.jar")
 set(javac "${Java_JAVAC_EXECUTABLE}" --release 8 -encoding UTF-8 -Xlint:all,-options -Werror)
-set(endpoint "${src}/main/java/com/vibeshine/streaming/Endpoint.java")
-set(catalog "${src}/main/java/com/vibeshine/streaming/StreamingCatalog.java")
-add_custom_command(OUTPUT "${java}" "${build}/jni/com_vibeshine_streaming_Endpoint.h"
+set(endpoint "${src}/main/java/org/streaming/sdk/Endpoint.java")
+set(catalog "${src}/main/java/org/streaming/sdk/StreamingCatalog.java")
+add_custom_command(OUTPUT "${java}" "${build}/jni/org_streaming_sdk_Endpoint.h"
     COMMAND ${javac} -d "${build}/classes" -h "${build}/jni" "${endpoint}" "${catalog}"
     COMMAND "${Java_JAR_EXECUTABLE}" --create --file "${java}" -C "${build}/classes" .
     DEPENDS "${endpoint}" "${catalog}" VERBATIM)
-add_custom_target(streaming_java ALL DEPENDS "${java}" "${build}/jni/com_vibeshine_streaming_Endpoint.h")
+add_custom_target(streaming_java ALL DEPENDS "${java}" "${build}/jni/org_streaming_sdk_Endpoint.h")
 add_dependencies(streaming_jni streaming_java)
 target_compile_definitions(streaming_jni PRIVATE STREAMING_CHECK_SIGNATURES)
 target_include_directories(streaming_jni PRIVATE "${build}/jni")
@@ -44,7 +44,7 @@ target_include_directories(streaming_jni PRIVATE "${build}/jni")
 find_program(KOTLINC_EXECUTABLE NAMES kotlinc kotlinc.bat)
 if(KOTLINC_EXECUTABLE)
     set(kotlinc "${KOTLINC_EXECUTABLE}" -jvm-target 1.8 -Werror)
-    set(extensions "${src}/main/kotlin/com/vibeshine/streaming/Streaming.kt")
+    set(extensions "${src}/main/kotlin/org/streaming/sdk/Streaming.kt")
     add_custom_command(OUTPUT "${kotlin}"
         COMMAND ${kotlinc} -cp "${java}" -d "${kotlin}" "${extensions}"
         DEPENDS streaming_java "${java}" "${extensions}" VERBATIM)

@@ -1,5 +1,5 @@
 //! A standalone, input-only session menu. No primary protocol is required.
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     client::{
         Entry, Manifest, Protocol, SessionAction, SessionBindings, SessionButton, SessionFacts,
         SessionMenu,
@@ -80,6 +80,6 @@ impl Protocol for Slate {
 }
 
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
-    vibeshine_sdk::client::worker::router(Slate)?.publish()?;
+    streaming_host_sdk::client::worker::router(Slate)?.publish()?;
     Ok(())
 }

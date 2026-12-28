@@ -12,7 +12,7 @@ use crate::plugins::{
     packaged::Selection,
 };
 use std::sync::{atomic::AtomicU64, mpsc};
-use streaming_plugins::negotiation::{Answer, Message, Plan};
+use streaming_client_plugins::negotiation::{Answer, Message, Plan};
 
 static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -42,7 +42,7 @@ fn snapshot() -> Counters {
         .unwrap_or_default()
 }
 #[unsafe(no_mangle)]
-pub(super) extern "C" fn m7_count(kind: u32, value: u32) {
+pub(super) extern "C" fn streaming_count(kind: u32, value: u32) {
     measure(|m| {
         let t = &mut m.totals;
         match kind {
@@ -173,7 +173,7 @@ pub(super) fn message(kind: u16, body: &[u8]) {
     });
 }
 #[unsafe(no_mangle)]
-pub(super) extern "C" fn m7_block(
+pub(super) extern "C" fn streaming_block(
     frame: u32,
     index: u32,
     count: u32,
@@ -221,7 +221,7 @@ pub(super) extern "C" fn m7_block(
     })
 }
 #[unsafe(no_mangle)]
-pub(super) extern "C" fn m7_rtt(rtt: u32, var: u32) {
+pub(super) extern "C" fn streaming_rtt(rtt: u32, var: u32) {
     RTT.store((u64::from(var) << 32) | u64::from(rtt), Ordering::Relaxed)
 }
 pub fn discontinuity() {
@@ -287,7 +287,7 @@ pub fn submitted(id: u64, tags: [u32; 4], accepted: bool) {
     })
 }
 #[unsafe(no_mangle)]
-extern "C" fn m7_presentation(
+extern "C" fn streaming_presentation(
     id: u64,
     time_us: u64,
     observed_us: u64,
@@ -692,17 +692,17 @@ mod tests {
         let data = [1, 99];
         message(24576, &data[..1]);
         message(24577, &data[..2]);
-        m7_count(0, 1420);
+        streaming_count(0, 1420);
         for i in 1..=6 {
-            m7_count(i, 1);
+            streaming_count(i, 1);
         }
         ingress(3, 2);
-        m7_block(42, 0, 1, 6, 2, 5, 1, 2);
-        m7_rtt(15, 3);
+        streaming_block(42, 0, 1, 6, 2, 5, 1, 2);
+        streaming_rtt(15, 3);
         arrival(42, 90, true, 20, 22, &data);
         decoded(42, 90, 33);
         submitted(77, [42, 90, 0, 0], true);
-        m7_presentation(77, 88, 89, 1, 0, 0);
+        streaming_presentation(77, 88, 89, 1, 0, 0);
         let mut report = crate::local_audio::WorkerReport::default();
         report.clock = crate::plugins::native::hooks::Clock {
             position: 240,
@@ -720,7 +720,7 @@ mod tests {
         crate::local_audio::read_report(&mut ipc.as_slice())?;
         assert!(take_feedback().is_none());
         for _ in 0..10 {
-            m7_block(1, 1, 1, 1, 1, 1, 1, 1);
+            streaming_block(1, 1, 1, 1, 1, 1, 1, 1);
         }
         // A full sample queue cannot consume a control message reservation.
         message(24576, &data[..2]);

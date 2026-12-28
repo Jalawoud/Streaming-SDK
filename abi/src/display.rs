@@ -3,8 +3,8 @@ use crate::common::*;
 use host::settings::Snapshot;
 use serde::Deserialize;
 use serde_json::json as object;
-use vibeshine_display_engine as engine;
-use vibeshine_virtual_screen::{VirtualScreenSource, settings};
+use streaming_host_display_engine as engine;
+use streaming_host_virtual_screen::{VirtualScreenSource, settings};
 
 #[cfg(target_os = "linux")]
 mod linux;

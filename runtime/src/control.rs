@@ -30,7 +30,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use streaming_plugins::routes::MAX_HTTP;
+use streaming_client_plugins::routes::MAX_HTTP;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -518,7 +518,7 @@ impl Pending {
         else {
             return Err("invalid pending pairing identity".into());
         };
-        if *version != "tsuki-pending-v1"
+        if !matches!(*version, "streaming-pending-v1" | "tsuki-pending-v1")
             || *address != endpoint.0.to_string()
             || *saved_id != host_id
             || (!fingerprint.is_empty() && *saved_fingerprint != hex::encode(fingerprint))
@@ -562,7 +562,7 @@ impl Pending {
         write_private(path, replace, |file| {
             writeln!(
                 file,
-                "tsuki-pending-v1\n{}\n{host_id}\n{}\n{}\n{}\n{}\n{}",
+                "streaming-pending-v1\n{}\n{host_id}\n{}\n{}\n{}\n{}\n{}",
                 endpoint.0,
                 hex::encode(fingerprint),
                 self.identity.id,
@@ -593,8 +593,8 @@ impl Pending {
 impl Paired {
     // Only the endpoint-bound launcher grant establishes hosted mode.
     // A normal pairing on the same loopback address is still standalone.
-    pub(crate) fn launch_context(&self) -> moonlight_launch_sdk::LaunchContext {
-        moonlight_launch_sdk::LaunchContext {
+    pub(crate) fn launch_context(&self) -> streaming_client_launch_sdk::LaunchContext {
+        streaming_client_launch_sdk::LaunchContext {
             hosted: self.launcher,
         }
     }
@@ -610,7 +610,7 @@ impl Paired {
     }
 
     pub fn configured(endpoint: Endpoint) -> Result<bool> {
-        if let Some(grant) = std::env::var_os("AMATERASU_LAUNCH_V1") {
+        if let Some(grant) = std::env::var_os("STREAMING_LAUNCH_V1") {
             return Ok(Self::hosted(endpoint, &grant.to_string_lossy()).is_ok());
         }
         Ok(profile(endpoint)?.try_exists()?)
@@ -643,7 +643,7 @@ impl Paired {
     }
 
     pub fn open(endpoint: Endpoint) -> Result<Self> {
-        if let Some(grant) = std::env::var_os("AMATERASU_LAUNCH_V1") {
+        if let Some(grant) = std::env::var_os("STREAMING_LAUNCH_V1") {
             return Self::hosted(endpoint, &grant.to_string_lossy());
         }
         let path = profile(endpoint)?;
@@ -658,7 +658,7 @@ impl Paired {
         let [version, host_id, port, id, cert, key, host_cert] = values.as_slice() else {
             return Err("invalid pairing profile".into());
         };
-        if *version != "tsuki-profile-v1" {
+        if !matches!(*version, "streaming-profile-v1" | "tsuki-profile-v1") {
             return Err("invalid pairing profile version or client ID".into());
         }
         Ok(Self {
@@ -676,7 +676,7 @@ impl Paired {
         write_private(&path, false, |file| {
             writeln!(
                 file,
-                "tsuki-profile-v1\n{}\n{}\n{}\n{}\n{}\n{}",
+                "streaming-profile-v1\n{}\n{}\n{}\n{}\n{}\n{}",
                 self.host_id,
                 self.https_port,
                 self.identity.id,
@@ -876,7 +876,7 @@ impl Paired {
 
     pub(crate) fn quit_worker(
         self,
-        route: moonlight_launch_sdk::SessionControl,
+        route: streaming_client_launch_sdk::SessionControl,
         expected: &str,
         app: u32,
         generation: &str,

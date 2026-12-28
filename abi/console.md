@@ -1,7 +1,7 @@
 # Web console and managed seats
 
 With `host-console` or `host-modules`, open `console` using `{}` in the trusted host.
-`inventory` returns the built-in `host.ui` and `host.multiuser` descriptors
+`inventory` returns the built-in `host.management.console` and `host.session.seats` descriptors
 with `id`, `contract`, `target`, `bundled` and `limit` in bytes. The
 `web.validate` and `seat.validate` methods take raw package bytes and return
 JSON null on a format pass. These checks grant no trust and write no files.

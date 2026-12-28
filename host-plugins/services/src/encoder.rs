@@ -13,20 +13,22 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
-use vibeshine_network_reporting::{Condition, ReasonCode};
-use vibeshine_sdk::encoder::{
+use streaming_host_network_reporting::{Condition, ReasonCode};
+use streaming_host_sdk::encoder::{
     AccessUnit, Codec, ColorRange, ColorSpace, ControlResult, DrainResult, EncoderCandidate,
     EncoderConfig, EncoderControl, EncoderError, EncoderErrorKind, EncoderFrame, EncoderHooks,
     EncoderProvider, EncoderResult, EncoderSession, FrameKind, OutputReadiness, SubmitResult,
     check_control_reply, valid_backend_id,
 };
-use vibeshine_sdk::lifecycle::{CleanupResult, ProviderContext, RecoveryResult, RecoveryRoute};
-use vibeshine_sdk::logging::{FailureAction, Logger, Warning};
-use vibeshine_sdk::outcome::{
+use streaming_host_sdk::lifecycle::{
+    CleanupResult, ProviderContext, RecoveryResult, RecoveryRoute,
+};
+use streaming_host_sdk::logging::{FailureAction, Logger, Warning};
+use streaming_host_sdk::outcome::{
     Completion, Decision as OperationDecision, Disposition, report_violation,
 };
-use vibeshine_sdk::session::ColorMatrix;
-use vibeshine_sdk::stream::{ProviderError, ProviderResult, VideoProvider};
+use streaming_host_sdk::session::ColorMatrix;
+use streaming_host_sdk::stream::{ProviderError, ProviderResult, VideoProvider};
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(2);
@@ -753,7 +755,7 @@ fn enumerate_with_timeout(
     if start {
         let completion = job.clone();
         let trace =
-            vibeshine_sdk::trace::Trace::bind(provider.logger.owner().unwrap_or(&provider.id));
+            streaming_host_sdk::trace::Trace::bind(provider.logger.owner().unwrap_or(&provider.id));
         let discovery = trace.action("encoder.enumerate", timeout);
         let started = CatalogPermit::acquire(provider.builtin, &provider.catalog_key, deadline)
             .and_then(|permit| {
@@ -1010,12 +1012,12 @@ impl EncoderSession for CheckedSession {
     fn submit_reported(
         &mut self,
         frame: EncoderFrame,
-        decision: &mut vibeshine_sdk::outcome::Decision,
+        decision: &mut streaming_host_sdk::outcome::Decision,
     ) -> EncoderResult<SubmitResult> {
         if self.pending.len() >= MAX_IN_FLIGHT_FRAMES {
             self.capacity_blocked = true;
             self.stalled_since.get_or_insert_with(Instant::now);
-            *decision = vibeshine_sdk::outcome::Decision::fulfilled();
+            *decision = streaming_host_sdk::outcome::Decision::fulfilled();
             return Ok(SubmitResult::Busy(frame));
         }
         let stamp = (frame.sequence(), frame.timestamp_ns());
@@ -1156,8 +1158,8 @@ impl Backend {
                 Box::new(move |backend| {
                     let result = call(backend);
                     if result.is_err() {
-                        vibeshine_sdk::trace::observe_outcome(
-                            vibeshine_sdk::trace::Outcome::Failed,
+                        streaming_host_sdk::trace::observe_outcome(
+                            streaming_host_sdk::trace::Outcome::Failed,
                         );
                     }
                     let _ = reply.send(Ok(result));
@@ -1201,7 +1203,7 @@ struct SessionState {
     input_layout: Option<InputLayout>,
     terminal: Option<EncoderFailure>,
     draining: bool,
-    backpressure: Option<vibeshine_sdk::outcome::Decision>,
+    backpressure: Option<streaming_host_sdk::outcome::Decision>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -1370,7 +1372,7 @@ impl SessionState {
     fn recover_reported(
         &mut self,
         error: EncoderError,
-        decision: &mut vibeshine_sdk::outcome::Decision,
+        decision: &mut streaming_host_sdk::outcome::Decision,
     ) -> RecoveryResult<ProviderError> {
         if let Some(backend) = self.active.take() {
             let recovery = self.recovery.get_or_insert_with(|| Recovery {
@@ -1381,11 +1383,11 @@ impl SessionState {
             recovery.record(backend.route.clone(), error.clone());
             drop(backend);
         }
-        *decision = vibeshine_sdk::outcome::Decision::explained(
+        *decision = streaming_host_sdk::outcome::Decision::explained(
             &self.logger,
             error.warning(
                 "encoder.recover",
-                vibeshine_sdk::logging::FailureAction::FailOperation,
+                streaming_host_sdk::logging::FailureAction::FailOperation,
                 "Encoder operation affected",
                 "The failed operation ends. The host can assess a replacement encoder.",
             ),
@@ -1455,7 +1457,7 @@ impl SessionState {
     fn encode(
         &mut self,
         frame: EncoderFrame,
-        decision: &mut vibeshine_sdk::outcome::Decision,
+        decision: &mut streaming_host_sdk::outcome::Decision,
     ) -> ProviderResult<Option<Vec<AccessUnit>>> {
         let check = frame.validate().and_then(|()| {
             if frame.kind() == self.config.input && !self.draining {
@@ -1468,11 +1470,11 @@ impl SessionState {
             }
         });
         if let Err(error) = check {
-            *decision = vibeshine_sdk::outcome::Decision::explained(
+            *decision = streaming_host_sdk::outcome::Decision::explained(
                 &self.logger,
                 error.warning(
                     "encoder.submit",
-                    vibeshine_sdk::logging::FailureAction::FailOperation,
+                    streaming_host_sdk::logging::FailureAction::FailOperation,
                     "Encoder operation affected",
                     "This frame could not be encoded.",
                 ),
@@ -1505,11 +1507,11 @@ impl SessionState {
                         "The host could not reopen the encoder",
                     )
                 };
-                *decision = vibeshine_sdk::outcome::Decision::explained(
+                *decision = streaming_host_sdk::outcome::Decision::explained(
                     &self.logger,
                     error.warning(
                         "encoder.reopen",
-                        vibeshine_sdk::logging::FailureAction::FailOperation,
+                        streaming_host_sdk::logging::FailureAction::FailOperation,
                         "Could not reopen the encoder",
                         "The encoder cannot accept this frame.",
                     ),
@@ -1531,12 +1533,12 @@ impl SessionState {
                 }
                 if timed_out {
                     *decision = self.backpressure.get_or_insert_with(|| {
-                        let warning = vibeshine_sdk::logging::Warning::new(
+                        let warning = streaming_host_sdk::logging::Warning::new(
                             "Encoder input is congested",
                             "The encoder input remained busy until the frame deadline",
                             "Capture frames can be dropped until the encoder can accept input again.",
-                        ).for_operation("encoder.submit", vibeshine_sdk::logging::FailureAction::Degrade);
-                        vibeshine_sdk::outcome::Decision::explained(&self.logger, warning)
+                        ).for_operation("encoder.submit", streaming_host_sdk::logging::FailureAction::Degrade);
+                        streaming_host_sdk::outcome::Decision::explained(&self.logger, warning)
                     }).clone();
                 } else {
                     self.backpressure = None;
@@ -1545,11 +1547,11 @@ impl SessionState {
                 Ok((!output.is_empty()).then_some(output))
             }
             Err(error) if error.kind() == EncoderErrorKind::InvalidInput => {
-                *decision = vibeshine_sdk::outcome::Decision::explained(
+                *decision = streaming_host_sdk::outcome::Decision::explained(
                     &self.logger,
                     error.warning(
                         "encoder.submit",
-                        vibeshine_sdk::logging::FailureAction::FailOperation,
+                        streaming_host_sdk::logging::FailureAction::FailOperation,
                         "Encoder operation affected",
                         "This frame could not be encoded.",
                     ),
@@ -1601,7 +1603,7 @@ impl SessionState {
                 if settings.enabled {
                     updated.tuning.insert(
                         "rtx_hdr".into(),
-                        vibeshine_sdk::encoder::TuningValue::Bool(true),
+                        streaming_host_sdk::encoder::TuningValue::Bool(true),
                     );
                 }
             }
@@ -1744,12 +1746,12 @@ impl VideoProvider<EncoderFrame> for Runtime {
     fn encode(
         &mut self,
         frame: EncoderFrame,
-        decision: &mut vibeshine_sdk::outcome::Decision,
+        decision: &mut streaming_host_sdk::outcome::Decision,
     ) -> ProviderResult<Option<Self::Output>> {
         self.hooks.run(
             frame,
             decision,
-            vibeshine_sdk::stream::frame_observation,
+            streaming_host_sdk::stream::frame_observation,
             |frame, inner| self.state.encode(frame, inner),
         )
     }
@@ -1760,7 +1762,7 @@ impl VideoProvider<EncoderFrame> for Runtime {
 }
 
 struct Tick {
-    decision: vibeshine_sdk::outcome::Decision,
+    decision: streaming_host_sdk::outcome::Decision,
     output: Vec<AccessUnit>,
     timed_out: bool,
 }
@@ -1919,7 +1921,7 @@ impl EncoderVideo {
     /// request or active session that owns the encoder and its recovery decisions.
     pub fn assess_target(
         &self,
-        condition: vibeshine_network_reporting::Condition,
+        condition: streaming_host_network_reporting::Condition,
         evidence: crate::HostEvidence,
     ) -> Result<crate::DecisionReceipt, LayerError> {
         let mut target = self
@@ -2088,7 +2090,7 @@ impl EncoderVideo {
 #[cfg(test)]
 mod checked_session_tests {
     use super::*;
-    use vibeshine_sdk::encoder::{ColorInfo, CpuFrame, CpuPlane, PixelFormat};
+    use streaming_host_sdk::encoder::{ColorInfo, CpuFrame, CpuPlane, PixelFormat};
 
     struct BudgetedSession {
         recovered: bool,
@@ -2107,7 +2109,7 @@ mod checked_session_tests {
         fn submit_reported(
             &mut self,
             _frame: EncoderFrame,
-            decision: &mut vibeshine_sdk::outcome::Decision,
+            decision: &mut streaming_host_sdk::outcome::Decision,
         ) -> EncoderResult<SubmitResult> {
             Ok(decision.fulfill(SubmitResult::Accepted))
         }
@@ -2129,7 +2131,7 @@ mod checked_session_tests {
         fn submit_reported(
             &mut self,
             _frame: EncoderFrame,
-            decision: &mut vibeshine_sdk::outcome::Decision,
+            decision: &mut streaming_host_sdk::outcome::Decision,
         ) -> EncoderResult<SubmitResult> {
             Ok(decision.fulfill(SubmitResult::Accepted))
         }
@@ -2147,7 +2149,7 @@ mod checked_session_tests {
         fn submit_reported(
             &mut self,
             frame: EncoderFrame,
-            decision: &mut vibeshine_sdk::outcome::Decision,
+            decision: &mut streaming_host_sdk::outcome::Decision,
         ) -> EncoderResult<SubmitResult> {
             if self.accepted {
                 Ok(decision.fulfill(SubmitResult::Busy(frame)))
@@ -2174,7 +2176,7 @@ mod checked_session_tests {
         fn submit_reported(
             &mut self,
             _frame: EncoderFrame,
-            decision: &mut vibeshine_sdk::outcome::Decision,
+            decision: &mut streaming_host_sdk::outcome::Decision,
         ) -> EncoderResult<SubmitResult> {
             Ok(decision.fulfill(SubmitResult::Accepted))
         }
@@ -2195,7 +2197,7 @@ mod checked_session_tests {
         fn submit_reported(
             &mut self,
             frame: EncoderFrame,
-            decision: &mut vibeshine_sdk::outcome::Decision,
+            decision: &mut streaming_host_sdk::outcome::Decision,
         ) -> EncoderResult<SubmitResult> {
             if !self.recovered {
                 return Ok(decision.fulfill(SubmitResult::Busy(frame)));

@@ -1,8 +1,8 @@
 //! Multiseat decisions only. The worker never receives a pairing, address,
 //! host identity, app list, authentication material or an invocation.
 use super::{MANAGED, SEAT, Seat};
-use moonlight_launch_sdk::{Feature, LaunchContext};
 use serde::{Deserialize, Serialize};
+use streaming_client_launch_sdk::{Feature, LaunchContext};
 
 pub(super) const MAX_REQUEST: usize = 2048;
 pub(super) const MAX_REPLY: usize = 128;

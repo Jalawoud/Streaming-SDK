@@ -1,8 +1,8 @@
-# Portable Vibeshine SDK
+# Portable Streaming SDK
 
-A host loads a trusted library or attaches a plugin already linked into the application. A plugin exports a factory and keeps its own state. The [C header](include/vibeshine.h) defines both roles. The runtime is implemented in Rust. A C or C++ plugin can compile with just the headers, and consumers of the packaged runtime do not need Cargo.
+A host loads a trusted library or attaches a plugin already linked into the application. A plugin exports a factory and keeps its own state. The [C header](include/streaming_portable.h) defines both roles. The runtime is implemented in Rust. A C or C++ plugin can compile with just the headers, and consumers of the packaged runtime do not need Cargo.
 
-**Build a plugin once per target OS, architecture and ABI.** The original C++ Vibeshine and Vibeshine 2 can use the same library on a matching target. The plugin's runtime dependencies must also be installed. For example, a Linux JVM plugin needs its JDK, JNI adapter and managed classes. Android applications normally bundle their native code or attach a managed plugin.
+**Build a plugin once per target OS, architecture and ABI.** The original C++ Streaming and Streaming 2 can use the same library on a matching target. The plugin's runtime dependencies must also be installed. For example, a Linux JVM plugin needs its JDK, JNI adapter and managed classes. Android applications normally bundle their native code or attach a managed plugin.
 
 For the complete application SDK, use the [common C API and bindings](../../abi/README.md).
 Its [portable domain](../../abi/portable.md) can load or attach these plugins.
@@ -12,11 +12,11 @@ The bindings below provide the dedicated v1 plugin factory and host interface.
 
 | Binding | Host entry | Plugin entry | Package or example |
 | --- | --- | --- | --- |
-| [C](include/vibeshine.h) | `vs_open`, `vs_create`, `vs_attach` | `vibeshine_plugin_v1` | [CMake](build.md), [session plugin](tests/session_plugin.c), [media host](tests/media_host.c) |
-| [C++17](cpp/README.md) | `vibeshine::Host` | `vibeshine::Hooks` | [Header-only bindings](include/vibeshine.hpp), [Windows](windows/README.md) |
+| [C](include/streaming_portable.h) | `vs_open`, `vs_create`, `vs_attach` | `streaming_plugin_v1` | [CMake](build.md), [session plugin](tests/session_plugin.c), [media host](tests/media_host.c) |
+| [C++17](cpp/README.md) | `streaming::Host` | `streaming::Hooks` | [Header-only bindings](include/streaming_portable.hpp), [Windows](windows/README.md) |
 | [Rust](rust.md) | `bindings::Host` | `Plugin`, `export_plugin!` | [Cargo](Cargo.toml), [existing SessionHooks](session/export.md) |
 | [Swift](swift/README.md) | `PluginHost` | `Plugin` | [SwiftPM](swift/Package.swift), [macOS frameworks](apple/README.md) |
-| [Objective-C](apple/README.md) | `VSHost` | `VSPlugin` | [Framework headers](apple/include/VibeshineObjC.h) |
+| [Objective-C](apple/README.md) | `VSHost` | `VSPlugin` | [Framework headers](apple/include/StreamingPortableObjC.h) |
 | [Java and Kotlin](jvm/README.md) | `Host.open`, `Host.attach` | `Plugin`, Kotlin `plugin { }` | [Android AAR](android/README.md), [desktop JNI example](examples/jvm/README.md) |
 
 ## What crosses the boundary
@@ -42,14 +42,14 @@ A caller checks the status and the operation's own outcome together. Successful 
 
 ## Verify an implementation
 
-From this directory, run `cargo fetch --manifest-path ../Cargo.toml --locked` once for the SDK 0.7 adapter dependencies, then `tools/verify-linux.sh`. Set `VIBESHINE_BUILD_JVM=ON` to include desktop JNI. See the platform guides for additional tests. Consumer builds use checked-in declarations. After editing the C types, regenerate [the Rust layouts](src/raw.rs) with [bindgen](tools/generate-ffi.sh).
+From this directory, run `cargo fetch --manifest-path ../Cargo.toml --locked` once for the SDK 0.7 adapter dependencies, then `tools/verify-linux.sh`. Set `STREAMING_BUILD_JVM=ON` to include desktop JNI. See the platform guides for additional tests. Consumer builds use checked-in declarations. After editing the C types, regenerate [the Rust layouts](src/raw.rs) with [bindgen](tools/generate-ffi.sh).
 
-For a cross-host test, build the original host's `test_component_portable_session` with this SDK and the Vibeshine 2 `vibeshine-core` library test executable. Pass their paths and one or more trusted controller fixtures to [check-hosts.py](tools/check-hosts.py). It checks the actual stick and rumble effects and verifies the file hash before and after each process. Add `--events` for fixtures that implement `example.session/1 phase`. Use `--media` with the observer fixture to check both hosts and the software H.264 output in Vibeshine 2.
+For a cross-host test, build the original host's `test_component_portable_session` with this SDK and the Streaming 2 `streaming-core` library test executable. Pass their paths and one or more trusted controller fixtures to [check-hosts.py](tools/check-hosts.py). It checks the actual stick and rumble effects and verifies the file hash before and after each process. Add `--events` for fixtures that implement `example.session/1 phase`. Use `--media` with the observer fixture to check both hosts and the software H.264 output in Streaming 2.
 
 ```sh
 tools/check-hosts.py --legacy "$LEGACY_TEST" --v2 "$V2_TEST" --events \
-  --media build/verify/native/libvibeshine_media_plugin.so \
-  build/verify/native/libvibeshine_c_plugin.so \
-  build/verify/native/libvibeshine_cpp_plugin.so \
+  --media build/verify/native/libstreaming_media_plugin.so \
+  build/verify/native/libstreaming_c_plugin.so \
+  build/verify/native/libstreaming_cpp_plugin.so \
   build/verify/rust/debug/examples/librust_session_plugin.so
 ```

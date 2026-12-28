@@ -1,6 +1,6 @@
 # Swift host and plugin SDK
 
-Use the `Vibeshine` product from Swift 5.9 or later. Both roles use the [same C ABI](../include/vibeshine.h). The SDK accepts embedded Swift plugins, statically linked C factories, and trusted native libraries built for the host platform and architecture.
+Use the `StreamingPortable` product from Swift 5.9 or later. Both roles use the [same C ABI](../include/streaming_portable.h). The SDK accepts embedded Swift plugins, statically linked C factories, and trusted native libraries built for the host platform and architecture.
 
 ## Build
 
@@ -12,14 +12,14 @@ For a Linux source build, keep `portable/swift` alongside `portable/include`. Th
 ./test.sh
 ```
 
-This builds a static runtime in `.build/check/lib`, runs XCTest against the C session, outcome and media fixtures and a Swift plugin, and loads the Swift plugin from a separate C host. Pass a build directory as the first argument for out-of-tree builds. Set `VIBESHINE_TEST_C_PLUGIN` to an absolute path to test a prebuilt equivalent of the [shared session fixture](../tests/session_plugin.c). The shared library also needs the matching Swift runtime available at load time.
+This builds a static runtime in `.build/check/lib`, runs XCTest against the C session, outcome and media fixtures and a Swift plugin, and loads the Swift plugin from a separate C host. Pass a build directory as the first argument for out-of-tree builds. Set `STREAMING_TEST_C_PLUGIN` to an absolute path to test a prebuilt equivalent of the [shared session fixture](../tests/session_plugin.c). The shared library also needs the matching Swift runtime available at load time.
 
-To use the source package locally, add `.package(name: "Vibeshine", path: "../Streaming-SDK/host/portable/swift")` to the consuming package's dependencies and `.product(name: "Vibeshine", package: "Vibeshine")` to the target's dependencies. Link the native runtime built by the script with `swift build -Xlinker "-L$SDK/portable/swift/.build/check/lib"`, where `SDK` is the absolute SDK root.
+To use the source package locally, add `.package(name: "StreamingPortable", path: "../Streaming-SDK/host/portable/swift")` to the consuming package's dependencies and `.product(name: "StreamingPortable", package: "StreamingPortable")` to the target's dependencies. Link the native runtime built by the script with `swift build -Xlinker "-L$SDK/portable/swift/.build/check/lib"`, where `SDK` is the absolute SDK root.
 
 ## Embed or load a plugin
 
 ```swift
-import Vibeshine
+import StreamingPortable
 
 let plugin = Plugin(
     prepare: { stream, _ in
@@ -62,7 +62,7 @@ A plugin's `invoke` closure receives a `Request` and returns `Reply<Data>`. A ho
 
 ```swift
 import Foundation
-import Vibeshine
+import StreamingPortable
 
 func readPhase(from host: PluginHost) async throws -> Reply<Data> {
     let request = Request("example.session", major: 1, operation: "phase")
@@ -70,14 +70,14 @@ func readPhase(from host: PluginHost) async throws -> Reply<Data> {
 }
 ```
 
-Return `.fulfilled` for normal completion or idle. Attach `.fallback` or `.degraded` to a successful reply when the result has changed. Throw a `VibeshineError` for a failed operation. Provide a log-safe single-line reason and effect of up to 255 UTF-8 bytes each and preserve any audit ID. Other thrown errors are redacted. A throwing logger cannot replace the operation result.
+Return `.fulfilled` for normal completion or idle. Attach `.fallback` or `.degraded` to a successful reply when the result has changed. Throw a `StreamingError` for a failed operation. Provide a log-safe single-line reason and effect of up to 255 UTF-8 bytes each and preserve any audit ID. Other thrown errors are redacted. A throwing logger cannot replace the operation result.
 
 ## Observe media
 
-Enable observation only for approved providers. Use `host.observe(_:for:data:stride:)` to pass an Opus packet, coded video packet or single-plane CPU frame. Use `host.observe(_:for:planes:)` for multiple planes and native descriptors. Keep all source allocations and resources live throughout the synchronous call. Check the [media layout rules](../include/vibeshine.h) for stride, pixel format, handle and fence requirements.
+Enable observation only for approved providers. Use `host.observe(_:for:data:stride:)` to pass an Opus packet, coded video packet or single-plane CPU frame. Use `host.observe(_:for:planes:)` for multiple planes and native descriptors. Keep all source allocations and resources live throughout the synchronous call. Check the [media layout rules](../include/streaming_portable.h) for stride, pixel format, handle and fence requirements.
 
 ```swift
-import Vibeshine
+import StreamingPortable
 
 let observer = Plugin(observe: { _, info, visit in
     guard case .codedVideo = info.kind else { return .fulfilled }

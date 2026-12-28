@@ -4,7 +4,7 @@ use std::{
     fs, ptr,
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
-use streaming_plugins::{
+use streaming_client_plugins::{
     Manager, Paths, Result, Slot,
     native::{Context, DeviceOpen, FrameMeta, Open, OwnerOpen, Table},
 };

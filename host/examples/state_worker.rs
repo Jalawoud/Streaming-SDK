@@ -1,7 +1,7 @@
 //! A native worker that persists its launch count across upgrades.
-use vibeshine_sdk::logging::{FailureAction, Warning, worker};
-use vibeshine_sdk::outcome::Decision;
-use vibeshine_sdk::state::{Change, Check, StateError, StateStore, worker::WorkerState};
+use streaming_host_sdk::logging::{FailureAction, Warning, worker};
+use streaming_host_sdk::outcome::Decision;
+use streaming_host_sdk::state::{Change, Check, StateError, StateStore, worker::WorkerState};
 
 fn main() -> Result<(), StateError> {
     WorkerState::run_with_context(|state, _, decision| count_launch(state, decision))

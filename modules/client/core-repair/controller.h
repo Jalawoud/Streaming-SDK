@@ -2,7 +2,7 @@
 #include "wire.h"
 #include "../repair_budget.h"
 #include "../repair_provider.h"
-#ifdef M7_REPAIR_BROKER
+#ifdef STREAMING_REPAIR_BROKER
 #include "../sdk_worker.h"
 #ifdef _WIN32
 #include "../dxgi_planning.h"
@@ -12,7 +12,7 @@
 #endif
 
 typedef struct {
-#ifdef M7_REPAIR_BROKER
+#ifdef STREAMING_REPAIR_BROKER
   void *worker;
 #else
   RepairPolicy policy;
@@ -22,8 +22,8 @@ typedef struct {
 } RepairControl;
 
 static void close_control(RepairControl *control) {
-#ifdef M7_REPAIR_BROKER
-  if (control->worker) m7_sdk_stop(control->worker);
+#ifdef STREAMING_REPAIR_BROKER
+  if (control->worker) streaming_sdk_stop(control->worker);
   control->worker = NULL;
 #else
   (void)control;
@@ -46,9 +46,9 @@ static int valid_decision(const RepairControl *c, const RepairRequest *r, const 
     uint64_t received = r->frame.receive_us && r->frame.receive_us <= r->frame.reassembled_us ?
         r->frame.receive_us : r->frame.reassembled_us;
     if (!(r->flags & RX_SCHEDULE) || r->flags & RX_OBSERVE ||
-        !d->period || d->period > M7_REPAIR_AGE_US || d->target <= r->previous ||
-        d->target < r->now || d->target-r->now > M7_REPAIR_AGE_US || d->target < received ||
-        d->target-received > M7_REPAIR_AGE_US) return 0;
+        !d->period || d->period > STREAMING_REPAIR_AGE_US || d->target <= r->previous ||
+        d->target < r->now || d->target-r->now > STREAMING_REPAIR_AGE_US || d->target < received ||
+        d->target-received > STREAMING_REPAIR_AGE_US) return 0;
   } else if (d->period) return 0;
   if (d->earliest && (!(r->flags & RX_EARLIEST) || d->earliest < r->now ||
                        d->earliest > d->target)) return 0;
@@ -69,9 +69,9 @@ enum RepairSurface { REPAIR_OPENGL, REPAIR_VULKAN, REPAIR_DXGI_NEW, REPAIR_DXGI_
 
 // Copy just the timing fields used by the policy. Never serialize an open
 // request, frame, or scheduling extension containing a process-local address.
-static int decide(RepairControl *c, const M7RepairFrameV1 *f, uint32_t threshold,
+static int decide(RepairControl *c, const StreamingRepairFrameV1 *f, uint32_t threshold,
                   int width, int height, enum RepairSurface surface, RepairDecision *d) {
-  const M7FrameMeta *m = f->frame;
+  const StreamingFrameMeta *m = f->frame;
   RepairRequest r = {
     .abi=REPAIR_WIRE_V1, .serial=++c->serial, .epoch=f->epoch, .threshold=threshold,
     .id=f->id, .now=f->now_us, .previous=f->previous_target_us,
@@ -81,7 +81,7 @@ static int decide(RepairControl *c, const M7RepairFrameV1 *f, uint32_t threshold
   };
   if (c->pending_reset) r.flags |= RX_RESET;
   if (width > 1920 || height > 1080) r.flags |= RX_LARGE;
-  M7RepairScheduleV1 *s = f->size >= sizeof(*f) ? f->schedule : NULL;
+  StreamingRepairScheduleV1 *s = f->size >= sizeof(*f) ? f->schedule : NULL;
   if (s) {
     r.flags |= RX_SCHEDULE;
     r.refresh = s->refresh_us;
@@ -89,14 +89,14 @@ static int decide(RepairControl *c, const M7RepairFrameV1 *f, uint32_t threshold
   }
 #ifdef _WIN32
   (void)surface;
-  if (s && f->size >= sizeof(M7DxgiRepairFrameV1))
-    r.overlap = ((const M7DxgiRepairFrameV1 *)f)->overlap_us;
+  if (s && f->size >= sizeof(StreamingDxgiRepairFrameV1))
+    r.overlap = ((const StreamingDxgiRepairFrameV1 *)f)->overlap_us;
 #else
-  const M7GpuRepairFrameV1 *gpu = f->size >= sizeof(M7GpuRepairFrameV1) ?
-      (const M7GpuRepairFrameV1 *)f : NULL;
-  M7StallPlanV1 *stall = NULL;
+  const StreamingGpuRepairFrameV1 *gpu = f->size >= sizeof(StreamingGpuRepairFrameV1) ?
+      (const StreamingGpuRepairFrameV1 *)f : NULL;
+  StreamingStallPlanV1 *stall = NULL;
   if (gpu && gpu->earliest_us) r.flags |= RX_EARLIEST;
-  if (f->size >= sizeof(M7WaylandRepairFrameV1) && ((const M7WaylandRepairFrameV1 *)f)->adaptive) {
+  if (f->size >= sizeof(StreamingWaylandRepairFrameV1) && ((const StreamingWaylandRepairFrameV1 *)f)->adaptive) {
     r.flags |= RX_ADAPTIVE;
     if (gpu) {
       r.overlap = gpu->overlap_us;
@@ -108,26 +108,26 @@ static int decide(RepairControl *c, const M7RepairFrameV1 *f, uint32_t threshold
         r.gpu_decode = gpu->gpu_decode_us;
         r.gpu_draw = gpu->gpu_draw_us;
       }
-      if (f->size >= sizeof(M7StallRepairFrameV1))
-        stall = ((const M7StallRepairFrameV1 *)f)->stall;
+      if (f->size >= sizeof(StreamingStallRepairFrameV1))
+        stall = ((const StreamingStallRepairFrameV1 *)f)->stall;
       if (stall) r.flags |= RX_STALL;
     }
-    if (surface == REPAIR_VULKAN && f->size >= sizeof(M7AdaptiveRepairFrameV1) &&
-        ((const M7AdaptiveRepairFrameV1 *)f)->observe_only) r.flags |= RX_OBSERVE;
+    if (surface == REPAIR_VULKAN && f->size >= sizeof(StreamingAdaptiveRepairFrameV1) &&
+        ((const StreamingAdaptiveRepairFrameV1 *)f)->observe_only) r.flags |= RX_OBSERVE;
   }
 #endif
-#ifdef M7_REPAIR_BROKER
+#ifdef STREAMING_REPAIR_BROKER
   int status = -1;
   if (c->worker && r.serial) {
 #ifdef _WIN32
     // A texture allocation can still fail on the first copy or after a
     // resize. Keep planning after that copy until the resources are ready.
-    const M7DxgiBatch *batch = f->size == sizeof(M7DxgiBatch) ? (const M7DxgiBatch *)f : NULL;
+    const StreamingDxgiBatch *batch = f->size == sizeof(StreamingDxgiBatch) ? (const StreamingDxgiBatch *)f : NULL;
     if (batch && batch->run && surface == REPAIR_DXGI_READY)
       status = batch->run(batch, c->worker, &r, d);
     else
 #endif
-      status = m7_sdk_call(c->worker, &r, sizeof(r), d, sizeof(*d));
+      status = streaming_sdk_call(c->worker, &r, sizeof(r), d, sizeof(*d));
   }
   if (status) {
     close_control(c);

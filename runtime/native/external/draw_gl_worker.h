@@ -55,7 +55,7 @@ class Canvas {
            (eglGetCurrentContext() == context || eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context));
   }
 
-  bool open(M7DrawOpenV1 &info, bool fullPicture) {
+  bool open(StreamingDrawOpenV1 &info, bool fullPicture) {
     // This process gets no display server, GPU node or host shader cache.
     setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
     setenv("GALLIUM_DRIVER", "llvmpipe", 1);
@@ -77,7 +77,7 @@ class Canvas {
     context = eglCreateContext(d, cfg, EGL_NO_CONTEXT, attrs);
     if (!current()) return false;
     info.device = context;
-    info.backend = M7_DRAW_OPENGL;
+    info.backend = STREAMING_DRAW_OPENGL;
     return true;
   }
 
@@ -92,7 +92,7 @@ class Canvas {
     if (!--users) eglTerminate(display);
   }
 
-  bool image(size_t i, M7ImageV1 &view, const uint8_t *rgba, size_t bytes, uint32_t format) {
+  bool image(size_t i, StreamingImageV1 &view, const uint8_t *rgba, size_t bytes, uint32_t format) {
     if (format > 1 || bytes != pixels(view.width, view.height)) return false;
     glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -106,7 +106,7 @@ class Canvas {
     return glGetError() == GL_NO_ERROR;
   }
 
-  bool begin(M7DrawFrameV1 &frame, bool layer, uint32_t format) {
+  bool begin(StreamingDrawFrameV1 &frame, bool layer, uint32_t format) {
     if (format > 1) return false;
     auto &target = layer ? overlay : effect;
     bool clear = !layer || frame.fresh || target.texture.width != frame.width || target.texture.height != frame.height;
@@ -141,7 +141,7 @@ class Canvas {
     return glGetError() == GL_NO_ERROR;
   }
 
-  bool read(const M7DrawFrameV1 &frame, bool layer, uint8_t *rgba, size_t bytes) {
+  bool read(const StreamingDrawFrameV1 &frame, bool layer, uint8_t *rgba, size_t bytes) {
     if (bytes != pixels(frame.width, frame.height)) return false;
     glBindFramebuffer(GL_READ_FRAMEBUFFER, layer ? overlay.fbo : effect.fbo);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);

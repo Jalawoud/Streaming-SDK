@@ -11,14 +11,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use vibeshine_portable_session::{
-    bindings::{
-        self, Completion, Diagnostic, Error, Host, Media, Outcome, Plugin, RawFormat, Reply,
-        Status, Stream,
-    },
-    media::Observers,
-};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     audio::{AudioHooks, AudioPacket},
     encoder::{
         AccessUnit, BitDepth, Chroma, Codec, CpuFrame, CpuPlane, EncoderFrame, EncoderHooks,
@@ -28,6 +21,13 @@ use vibeshine_sdk::{
     logging::{self, FailureAction, Logger, Warning},
     outcome::{self, Decision},
     session::{StreamHooks, StreamInfo},
+};
+use streaming_portable_session::{
+    bindings::{
+        self, Completion, Diagnostic, Error, Host, Media, Outcome, Plugin, RawFormat, Reply,
+        Status, Stream,
+    },
+    media::Observers,
 };
 
 fn stream() -> StreamInfo {
@@ -456,7 +456,7 @@ fn descriptor_lifetime_is_borrowed_and_unsynchronized_or_overlapping_frames_are_
 #[test]
 fn dmabuf_plane_and_acquire_fence_stay_with_the_producer() {
     use std::{fs::File, os::fd::AsRawFd};
-    use vibeshine_sdk::stream::dmabuf::{DmaBufFrame, DmaBufPlane, FrameColor};
+    use streaming_host_sdk::stream::dmabuf::{DmaBufFrame, DmaBufPlane, FrameColor};
     // Descriptor identity only. The observer never imports this fake surface.
     let surface = File::open("/dev/null").unwrap();
     let fence = File::open("/dev/null").unwrap();
@@ -867,9 +867,9 @@ fn missing_media_capability_and_panics_are_local_to_the_source() {
 }
 
 #[test]
-#[ignore = "Set VIBESHINE_TEST_PORTABLE_MEDIA to the trusted tests/media_plugin.c library"]
+#[ignore = "Set STREAMING_TEST_PORTABLE_MEDIA to the trusted tests/media_plugin.c library"]
 fn dynamic_media_observer_receipts_do_not_change_output() {
-    let path = PathBuf::from(std::env::var_os("VIBESHINE_TEST_PORTABLE_MEDIA").unwrap());
+    let path = PathBuf::from(std::env::var_os("STREAMING_TEST_PORTABLE_MEDIA").unwrap());
     assert!(path.is_absolute());
     let observers = Observers::new(move || {
         // SAFETY: the test harness supplies the trusted SDK media fixture.
@@ -1006,7 +1006,7 @@ fn shared_outcomes_preserve_the_actual_packet_and_its_provider_decision() {
 
 #[test]
 fn shared_lifecycle_reopens_each_observer_without_changing_audio() {
-    use vibeshine_sdk::lifecycle::contract::{Scenario, verify_attempts};
+    use streaming_host_sdk::lifecycle::contract::{Scenario, verify_attempts};
     struct Audit<const READY: bool> {
         scenario: Scenario,
         records: mpsc::Sender<&'static str>,
@@ -1124,7 +1124,7 @@ fn inner_hook_framing_mismatch_never_exposes_mislabeled_video() {
     };
     observers.encoder(&wire, &scope.context(), &mut hooks);
     let mut good = unit(17);
-    good.pyrowave = Some(vibeshine_sdk::encoder::PyroWaveFrame {
+    good.pyrowave = Some(streaming_host_sdk::encoder::PyroWaveFrame {
         critical_bytes: 1,
         detail_fec_percentage: 0,
         frame_wire_budget: 1024,

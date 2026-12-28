@@ -1,6 +1,6 @@
 # Signed web console updates
 
-The `host.ui` module contains one complete static web build. The host still owns
+The `host.management.console` module contains one complete static web build. The host still owns
 the management API, HTTPS, authentication, file types and the phone pairing
 route. Keep the bundled web directory installed as a recovery copy.
 
@@ -20,7 +20,7 @@ the bundled version and all previous releases.
 
 ```sh
 python3 modules/web-console/pack.py /path/to/web/dist /tmp/console.web
-python3 modules/publish.py /path/to/feed /private/console.pem /tmp/console.web host.ui web-console/1 any 0.1.1
+python3 modules/publish.py /path/to/feed /private/console.pem /tmp/console.web host.management.console web-console/1 any 0.1.1
 ```
 
 The deterministic package is limited to 32 MiB and 4,096 regular files. The
@@ -29,16 +29,16 @@ be tested against each supported host API.
 
 ## Use
 
-Add `host.ui` to the operator-owned [module configuration](../README.md#install-a-single-update).
+Add `host.management.console` to the operator-owned [module configuration](../README.md#install-a-single-update).
 Use the same absolute `STREAMING_MODULES` path and service account for the
 CLI and host.
 
 ```sh
-vibeshine-core modules check host.ui
-vibeshine-core modules update host.ui
-vibeshine-core modules status host.ui
+vibeshine-core modules check host.management.console
+vibeshine-core modules update host.management.console
+vibeshine-core modules status host.management.console
 # To return to the previous release or the bundled console:
-vibeshine-core modules rollback host.ui
+vibeshine-core modules rollback host.management.console
 ```
 
 Restart the management listener to activate the selection, then reload open

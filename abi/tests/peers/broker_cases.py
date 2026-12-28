@@ -12,13 +12,13 @@ def run(Scenario):
     visible = dict(descriptor, operations=["bitrate"])
     owner = "owner.video"
     entry = grant(descriptor["id"], "bitrate")
-    hook = grant("vibeshine.hooks", "compute")
+    hook = grant("streaming.hooks", "compute")
     request = dict(interface=dict(id=descriptor["id"], major=1, min_minor=0),
                    operation="bitrate", input=21)
     args = dict(entry, owner=owner, caller="builtin:stream", input=21)
     done = dict(decision=dict(disposition="Fulfilled"), result={"Ok": 42})
-    grants = [entry, hook, grant("vibeshine.catalog", "list"),
-              grant("vibeshine.events", "publish.score"), grant("vibeshine.events", "read.score")]
+    grants = [entry, hook, grant("streaming.catalog", "list"),
+              grant("streaming.events", "publish.score"), grant("streaming.events", "read.score")]
     s = Scenario("broker", dict(caller="stream", grants=grants))
     s.peer(owner + ".worker.run", descriptor, None)
     s.call("builtin", dict(owner=owner, init=True, descriptor=descriptor), None)
@@ -26,7 +26,7 @@ def run(Scenario):
     s.call("hook_grants", "compute", [hook, entry])
     s.call("display", ["example.display", "seat.primary"], None)
     rule = dict(origin="builtin:stream", provider="builtin:" + owner, entry=entry,
-                effect=grant("vibeshine.display", "prepare"))
+                effect=grant("streaming.display", "prepare"))
     s.call("delegate", rule, None)
     s.error("delegate_deferred", dict(rule=rule, ttl_ms=0), code=2,
             diagnostic=b"Deferred work requires a direct effect and a lifetime of 1 to 60000 ms")
@@ -36,10 +36,10 @@ def run(Scenario):
     s.error("topic", dict(name="late", capacity=1), diagnostic=b"session graph is sealed")
     s.call("owner", [descriptor["id"], 1], "builtin:" + owner)
     # The caller can see only its own operations, across a page boundary.
-    sdk = dict(major=1, minor=0, client_crate="vibeshine-sdk")
-    catalog = [visible, dict(sdk, id="vibeshine.catalog", operations=["list"]),
-               dict(sdk, id="vibeshine.events", operations=["read.score", "publish.score"]),
-               dict(sdk, id="vibeshine.hooks", operations=["compute"])]
+    sdk = dict(major=1, minor=0, client_crate="streaming-host-sdk")
+    catalog = [visible, dict(sdk, id="streaming.catalog", operations=["list"]),
+               dict(sdk, id="streaming.events", operations=["read.score", "publish.score"]),
+               dict(sdk, id="streaming.hooks", operations=["compute"])]
     s.call("service.resolve", request["interface"], {"Ok": visible})
     s.call("service.available", request, {"Ok": True})
     s.call("service.catalog.list", None, {"Ok": catalog[:3]})
@@ -78,7 +78,7 @@ def run(Scenario):
     s.call("service.topic.next", dict(name="score", after=2), dict(after=2, result={"Ok": None}))
     s.run(subset=True)
 
-    session = grant("vibeshine.session", "current")
+    session = grant("streaming.session", "current")
     s = Scenario("broker", dict(caller="stream", grants=[entry, session]))
     s.call("builtin", dict(owner=owner, descriptor=descriptor), None)
     target = dict(id="example.status", major=1, min_minor=0)
@@ -116,9 +116,9 @@ def run(Scenario):
 # No executable, publisher secret, driver, hardware access or approval.
 def fixture(root, operation, signature):
     root.mkdir(exist_ok=True)
-    key = "MCowBQYDK2VwAyEAqaWcIDRGQg6bTqTfYS6BVQnvtjca0ihsiASWxBKW3U8="
+    key = "MCowBQYDK2VwAyEAxFW403XWbIvbElrQ8B3XMTajNbqS6bE6AmJeP8jXfdI="
     (root / "publisher.pem").write_text(f"-----BEGIN PUBLIC KEY-----\n{key}\n-----END PUBLIC KEY-----\n")
-    privileges = dict(level="user", required=[grant("vibeshine.worker", operation)], optional=[])
+    privileges = dict(level="user", required=[grant("streaming.worker", operation)], optional=[])
     manifest = dict(version=2, drivers=[], reuse="independent", privileges=privileges)
     body = json.dumps(manifest, separators=(",", ":")).encode()
     image = b"fixture" + body + len(body).to_bytes(4, "little") + b"\x1fVIBESHINE-WORKER-MANIFEST\x1e"
@@ -134,7 +134,7 @@ def pending(operation, role):
     # complete scope string is intentionally not a fixed test constant.
     def check(raw):
         review = json.loads(raw)
-        required = [grant("vibeshine.worker", operation)]
+        required = [grant("streaming.worker", operation)]
         return (review["scope"].startswith(role + " · ") and
                 review["request"] == dict(level="user", required=required, optional=[]) and
                 review["available"] == required and review["approved"] == [] and
@@ -145,11 +145,11 @@ def pending(operation, role):
 def media(Scenario):
     root = Path.cwd()
     enc = fixture(root / "broker-encoder", "encoder",
-                  "fb11d748a14305cc0397aecf13da2da27bf557f890b918621bde0423cb461db9"
-                  "6df1aee03f8975c0d0d5160c3aca02bb0d0320addebf797e00ee7bc775207e02")
+                  "5d971bedd1b720722893f3ea15619a511830faf81170ba4aefd2bbe00421194d"
+                  "b1828d0d0e3f46d6790878d8a4a56e90c0fd776ceea2f946c0d6006691f6230d")
     proc = fixture(root / "broker-processor", "process",
-                   "dadf2e82a36af938133e72d4c6e0a075a4575a55026b60220ef7e3430e149c74"
-                   "566d55cb6eb6823e73769adfa033f7600079f44e000a90d0c38f3e3b7b182e0b")
+                   "007fc72a9456a6940574c8310f8077b05dac8a3a59314991d1539834b0e7c796"
+                   "2b0dc98d5be264fa9d08bb99e07a7ea0898ef78845badb59fc45c5cc52be7003")
     path = str(root / "broker-encoder/config.json")
     entry = grant("example.video", "bitrate")
     s = Scenario("broker", dict(database=str(root / "broker.db"), grants=[entry]))

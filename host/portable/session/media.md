@@ -1,9 +1,9 @@
-# Observe selected media in a Vibeshine host
+# Observe selected media in a Streaming host
 
 Use [Observers](src/media.rs) to give a trusted native plugin read-only access to specific media sources. Each source is off by default. Registering a session listener does not enable these callbacks.
 
 ```rust
-use vibeshine_portable_session::{bindings::{Host, TrustedLibrary}, media::Observers};
+use streaming_portable_session::{bindings::{Host, TrustedLibrary}, media::Observers};
 
 // The host verifies the installation and chooses a logger for this plugin.
 let observers = Observers::new(move || {
@@ -16,7 +16,7 @@ let observers = Observers::new(move || {
 let pairing = pairing.with_stream_hooks(observers);
 ```
 
-The factory creates a fresh instance for each enabled source when its provider opens. Each source has an independent owner thread for startup and retirement. Raw and coded factories can run concurrently. A provider reopen gets a new instance. An embedded Rust plugin can use `Host::attach` in the same factory. Export the [C observation callback](../include/vibeshine.h) or implement Rust `Plugin::observe` and set `OBSERVE_MEDIA` to `true`.
+The factory creates a fresh instance for each enabled source when its provider opens. Each source has an independent owner thread for startup and retirement. Raw and coded factories can run concurrently. A provider reopen gets a new instance. An embedded Rust plugin can use `Host::attach` in the same factory. Export the [C observation callback](../include/streaming_portable.h) or implement Rust `Plugin::observe` and set `OBSERVE_MEDIA` to `true`.
 
 | Grant | Borrowed input | Timing |
 | --- | --- | --- |
@@ -41,11 +41,11 @@ When the provider scope ends, it dispatches each release to that source's owner 
 Run from the SDK checkout on Linux.
 
 ```sh
-cargo test --offline --locked -p vibeshine-portable-session --test media
+cargo test --offline --locked -p streaming-portable-session --test media
 fixture="$(mktemp -d)/media.so"
 cc -std=c11 -O2 -shared -fPIC -Iportable/include portable/tests/media_plugin.c -o "$fixture"
-VIBESHINE_TEST_PORTABLE_MEDIA="$fixture" cargo test --offline --locked \
-  -p vibeshine-portable-session --test media dynamic_media_observer -- --ignored
+STREAMING_TEST_PORTABLE_MEDIA="$fixture" cargo test --offline --locked \
+  -p streaming-portable-session --test media dynamic_media_observer -- --ignored
 ```
 
 The [tests](tests/media.rs) compare backing addresses, provider decisions, cancellation, slow startup, independent retirement and recovery. The C fixture issues its first-sample receipt independently for each grant. Native descriptor tests use simulated handles and do not qualify physical GPU import.

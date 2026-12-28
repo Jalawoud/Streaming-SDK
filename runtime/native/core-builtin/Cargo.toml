@@ -1,21 +1,21 @@
 [package]
-name = "tsuki-core-worker"
+name = "streaming-client-core-worker"
 version = "1.0.0"
 edition = "2024"
 publish = false
 
 [[bin]]
-name = "tsuki-core-worker"
+name = "streaming-client-core-worker"
 path = "main.rs"
 required-features = ["worker-image"]
 
 [features]
 worker-image = []
-multiseat = ["dep:moonlight-multiseat"]
+multiseat = ["dep:streaming-client-multiseat"]
 
 [dependencies]
 opusic-sys = "=0.7.5"
-moonlight-multiseat = { path = "../../multiseat", optional = true }
+streaming-client-multiseat = { path = "../../multiseat", optional = true }
 
 [build-dependencies]
 cc = "1.13.0"

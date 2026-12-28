@@ -5,7 +5,7 @@ use super::super::{
 use crate::{Database, Error, VerifiedModule, package_worker, signing_message};
 use ed25519_dalek::{Signer, SigningKey, pkcs8::EncodePublicKey};
 use serde_json::json;
-use vibeshine_sdk::privileges::{Operation, WORKER_INTERFACE, WORKER_MAJOR};
+use streaming_host_sdk::privileges::{Operation, WORKER_INTERFACE, WORKER_MAJOR};
 
 fn worker(name: &str) -> Operation {
     Operation {

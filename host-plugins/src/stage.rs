@@ -5,7 +5,7 @@
 //! transport, and the decision to use or discard the result belong to the host.
 use crate::{Manager, diagnostic_logger};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     lifecycle::{ProviderContext, ProviderScope},
     logging::{FailureAction, Logger, Warning},
     outcome::Decision,

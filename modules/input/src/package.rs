@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 use streaming_updates::{Installed, Module, Result, TARGET, library_format};
 
 pub const PACKAGE: Module = Module {
-    id: "client.input",
+    id: "client.input.devices",
     target: TARGET,
     contract: "client-input/1",
     bundled: env!("CARGO_PKG_VERSION"),

@@ -1,6 +1,6 @@
 # Windows desktop input
 
-The signed `host.desktop-input` module handles keyboard, mouse button, relative
+The signed `host.input.desktop` module handles keyboard, mouse button, relative
 motion and wheel output. Both Amaterasu input adapters keep physical key checks,
 viewer ownership, session permissions and release bookkeeping. A desktop retains
 one provider until its last viewer and all held controls are released.
@@ -8,13 +8,13 @@ one provider until its last viewer and all held controls are released.
 Build the reference DLL from the SDK's `modules` workspace on Windows.
 
 ```sh
-cargo build --release -p streaming-device-output --example desktop_input
+cargo build --release -p streaming-host-device-output --example desktop_input
 ```
 
 Publish `target/release/examples/desktop_input.dll` with the SDK
 [publisher](../publish.py) and the `desktop-input/1` contract. Match the target
 and bundled version reported by the host's `modules list`. Configure an
-operator-pinned `host.desktop-input` source following the
+operator-pinned `host.input.desktop` source following the
 [module guide](../README.md). A native publisher has the privileges of the host.
 
 Third-party implementations export the C function in

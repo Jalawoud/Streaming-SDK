@@ -118,7 +118,7 @@ struct Motors {
 
 fn provider(input: &[u8], raw: bool) -> Result<Vec<u8>> {
     let id: String = parse(input)?;
-    if !tsuki_sdk::launch::identifier(&id) {
+    if !streaming_client_sdk::launch::identifier(&id) {
         return Err(Error::invalid("invalid input provider identifier"));
     }
     let selected = package::provider(&id);

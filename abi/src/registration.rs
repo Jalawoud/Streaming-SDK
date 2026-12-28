@@ -1,7 +1,7 @@
 //! Common registration path for playback and standalone managers.
 use crate::common::*;
 use serde::Deserialize;
-use streaming_plugins::Manager;
+use streaming_client_plugins::Manager;
 // SAFETY: callers select T exactly according to the documented C resource kind.
 // The application must register a non-null function pointer variable of that type.
 unsafe fn function<T: Copy>(pins: &mut Vec<Resource>, name: &str, kind: &str) -> Result<T> {

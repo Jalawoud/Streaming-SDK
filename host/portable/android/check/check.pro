@@ -1,1 +1,1 @@
--keep class com.vibeshine.check.Check { *; }
+-keep class org.streaming.portable.check.Check { *; }

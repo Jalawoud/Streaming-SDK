@@ -1,5 +1,5 @@
 [package]
-name = "vibeshine-virtual-screen"
+name = "streaming-host-virtual-screen"
 version = "0.1.0"
 edition = "2024"
 publish = false
@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-vibeshine-sdk = { workspace = true, features = ["json"] }
+streaming-host-sdk = { workspace = true, features = ["json"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
@@ -18,8 +18,8 @@ cc = "1"
 pkg-config = "0.3"
 
 [dev-dependencies]
-vibeshine = { package = "streaming-layers", path = "../layers" }
-vibeshine-sdk = { workspace = true, features = ["lifecycle-tests"] }
+streaming-host-layers = { path = "../layers" }
+streaming-host-sdk = { workspace = true, features = ["lifecycle-tests"] }
 
 [lints.rust]
 unsafe_code = "deny"

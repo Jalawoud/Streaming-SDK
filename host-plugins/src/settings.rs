@@ -5,7 +5,7 @@ use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     settings::{Error, MAX_SAFE_INTEGER, PeerEdits, Reader, Schema, Snapshot, Values},
     state::{
         StateError,
@@ -282,7 +282,9 @@ impl Manager {
         )
     }
 
-    fn update_records(&self) -> Result<Arc<dyn vibeshine_sdk::state::StateStore>, crate::Error> {
+    fn update_records(
+        &self,
+    ) -> Result<Arc<dyn streaming_host_sdk::state::StateStore>, crate::Error> {
         let (_, records) = self
             .db
             .initialize_builtin("plugin-updates", |_, _| Ok(()))?;
@@ -498,7 +500,7 @@ impl Registration {
     }
 }
 
-pub(crate) use vibeshine_sdk::state::worker::SettingsRegistration as WorkerRegistration;
+pub(crate) use streaming_host_sdk::state::worker::SettingsRegistration as WorkerRegistration;
 
 /// Each launched worker interprets live operator values using its own declaration.
 pub(crate) struct WorkerSettings {

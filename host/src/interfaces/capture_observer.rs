@@ -2,11 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const INTERFACE: &str = "vibeshine.virtual-screen.capture-observer";
+pub const INTERFACE: &str = "streaming.virtual-screen.capture-observer";
 pub const MAJOR: u16 = 1;
 pub const OPERATION: &str = "observe";
 /// Set by a host that accepts a serialized InterfaceError in a failed acknowledgement.
-pub const ERROR_REPLIES_ENV: &str = "VIBESHINE_CAPTURE_OBSERVER_ERROR_REPLIES";
+pub const ERROR_REPLIES_ENV: &str = "STREAMING_CAPTURE_OBSERVER_ERROR_REPLIES";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -108,7 +108,7 @@ mod protocol {
             id: INTERFACE.into(),
             major: MAJOR,
             minor: 0,
-            client_crate: Some("vibeshine-sdk".into()),
+            client_crate: Some("streaming-host-sdk".into()),
             operations: vec![OPERATION.into()],
         };
         with_buffered_logger(|logger| {

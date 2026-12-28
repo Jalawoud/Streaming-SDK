@@ -5,10 +5,10 @@ use super::Packet;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::{Arc, Mutex, Weak};
-use vibeshine_sdk::lifecycle::{CleanupFailure, CleanupResult, ResourceClaim, ResourceReuse};
-use vibeshine_sdk::logging::{FailureAction, Logger, Warning};
-use vibeshine_sdk::outcome::Decision;
-use vibeshine_sdk::stream::{InputEvent, InputProvider, KeyboardText, ProviderResult};
+use streaming_host_sdk::lifecycle::{CleanupFailure, CleanupResult, ResourceClaim, ResourceReuse};
+use streaming_host_sdk::logging::{FailureAction, Logger, Warning};
+use streaming_host_sdk::outcome::Decision;
+use streaming_host_sdk::stream::{InputEvent, InputProvider, KeyboardText, ProviderResult};
 
 #[cfg(target_os = "macos")]
 mod quartz;

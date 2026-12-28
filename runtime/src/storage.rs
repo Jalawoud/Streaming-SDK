@@ -4,5 +4,8 @@ use crate::control::Result;
 use std::path::PathBuf;
 
 pub(crate) fn pairing_root() -> Result<PathBuf> {
-    streaming_plugins::storage::pairing_root(crate::application::paths(), crate::application().id)
+    streaming_client_plugins::storage::pairing_root(
+        crate::application::paths(),
+        crate::application().id,
+    )
 }

@@ -1,6 +1,6 @@
 use super::native::CpuBuffer;
 use std::ptr;
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     BitDepth, Chroma, ColorInfo, ColorRange, ColorSpace, CpuFrame, EncoderConfig, EncoderError,
     EncoderErrorKind, EncoderResult, PixelFormat,
 };
@@ -376,7 +376,7 @@ impl CpuInput {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vibeshine_sdk::encoder::{Codec, CpuPlane, FrameKind, FrameRate};
+    use streaming_host_sdk::encoder::{Codec, CpuPlane, FrameKind, FrameRate};
 
     fn config(output: ColorSpace, format: PixelFormat) -> EncoderConfig {
         let mut config = EncoderConfig::new(

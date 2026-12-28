@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use streaming_updates::{Module, TARGET};
 
 pub const MODULE: Module = Module {
-    id: "client.input-policy",
+    id: "client.input.policy",
     target: TARGET,
     contract: "client-input-policy/1",
     bundled: env!("CARGO_PKG_VERSION"),
@@ -70,7 +70,7 @@ fn active() -> Option<&'static Table> {
     ACTIVE
         .get_or_init(|| {
             load().unwrap_or_else(|error| {
-                eprintln!("client.input-policy unavailable ({error}), using bundled behavior");
+                eprintln!("client.input.policy unavailable ({error}), using bundled behavior");
                 None
             })
         })

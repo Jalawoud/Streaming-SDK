@@ -14,14 +14,14 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use vibeshine::{NetworkHost, PluginNetwork, PluginNetworkGrants};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     network::{Network, NetworkResult, Purpose, TcpConnection, UdpConnection},
     privileges::{NetworkTransport, Operation},
     rtsp::RtspServer,
 };
-use vibeshine_sdk_sandbox::{NetworkChannel, peers::PeerGrant};
-use vibeshine_sdk_security::CallChain;
+use streaming_host_services::{NetworkHost, PluginNetwork, PluginNetworkGrants};
+use streaming_sandbox::{NetworkChannel, peers::PeerGrant};
+use streaming_security::CallChain;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const SLICE: Duration = Duration::from_millis(20);
@@ -441,8 +441,10 @@ mod tests {
     use std::{net::TcpListener, num::NonZeroUsize, sync::mpsc, thread};
     #[cfg(target_os = "linux")]
     use std::{os::unix::net::UnixStream, process::Command};
-    use vibeshine::{MemoryAuditRecorder, NetworkHost, PluginNetworkGrants, StderrEmergencyLog};
-    use vibeshine_sdk::network::NetworkError;
+    use streaming_host_sdk::network::NetworkError;
+    use streaming_host_services::{
+        MemoryAuditRecorder, NetworkHost, PluginNetworkGrants, StderrEmergencyLog,
+    };
 
     fn harness(peer: SocketAddr, grant: bool) -> (WorkerNetwork, Revocation) {
         let audit = Arc::new(MemoryAuditRecorder::new(NonZeroUsize::new(32).unwrap()));
@@ -475,7 +477,7 @@ mod tests {
         let image = package_worker(
             vec![1],
             br#"{"version":2,"drivers":[],"privileges":{
-            "required":[{"interface":"vibeshine.worker","major":1,"operation":"network"}]}}"#,
+            "required":[{"interface":"streaming.worker","major":1,"operation":"network"}]}}"#,
         )?;
         let sig = key.sign(&signing_message(id, &image)?);
         let module = VerifiedModule::verify(

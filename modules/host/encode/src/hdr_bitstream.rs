@@ -3,7 +3,9 @@
 
 use crate::annex_b::{annex_b_units, apply_edits, escape, unescape};
 use std::ops::Range;
-use vibeshine_sdk::encoder::{Codec, EncoderError, EncoderErrorKind, EncoderResult, HdrMetadata};
+use streaming_host_sdk::encoder::{
+    Codec, EncoderError, EncoderErrorKind, EncoderResult, HdrMetadata,
+};
 
 const MASTERING: usize = 0;
 const CONTENT_LIGHT: usize = 1;
@@ -50,7 +52,7 @@ impl Change<'_> {
     }
 }
 
-#[cfg(any(vibeshine_ffmpeg, test))]
+#[cfg(any(streaming_ffmpeg, test))]
 pub(crate) fn insert(codec: Codec, bytes: &mut Vec<u8>, hdr: HdrMetadata) -> EncoderResult<()> {
     reconcile(codec, bytes, Some(&hdr))
 }
@@ -451,7 +453,7 @@ fn content_light(hdr: HdrMetadata) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vibeshine_sdk::encoder::RtxHdrSettings;
+    use streaming_host_sdk::encoder::RtxHdrSettings;
 
     fn hdr(peak: i16) -> HdrMetadata {
         RtxHdrSettings {

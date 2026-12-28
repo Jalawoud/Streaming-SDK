@@ -4,7 +4,7 @@
 #include "qt-vrr/app/streaming/video/performancestats.h"
 
 struct GraphColor { unsigned r,g,b,a; unsigned rgb() const { return r | (g<<8) | (b<<16); } };
-static int drawTimingGraph(const Overlay::TimingGraphSnapshot& snapshot, const M7GraphCanvas& canvas, int stroke) {
+static int drawTimingGraph(const Overlay::TimingGraphSnapshot& snapshot, const StreamingGraphCanvas& canvas, int stroke) {
     using namespace Overlay;
     const auto& points = snapshot.points;
     using Layout = TimingGraphLayout;

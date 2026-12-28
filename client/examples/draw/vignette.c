@@ -2,7 +2,7 @@
 // lets Vignette run after it when both are installed.
 #include "draw_quad.h"
 
-#ifdef M7_GL21
+#ifdef STREAMING_GL21
 // macOS exposes the framebuffer API through EXT on its legacy profile.
 #define glGenFramebuffers glGenFramebuffersEXT
 #define glDeleteFramebuffers glDeleteFramebuffersEXT
@@ -16,7 +16,7 @@
 #endif
 #endif
 
-static const M7SupportedV1 *warm;
+static const StreamingSupportedV1 *warm;
 #ifdef _WIN32
 typedef struct { Quad quad; ID3D11Device *device; ID3D11Texture2D *mine; ID3D11RenderTargetView *target;
                  ID3D11ShaderResourceView *view; UINT width, height; DXGI_FORMAT format; } Vignette;
@@ -24,10 +24,10 @@ typedef struct { Quad quad; ID3D11Device *device; ID3D11Texture2D *mine; ID3D11R
 typedef struct { Quad quad; DrawDevice *device; GLuint fbo, image; uint32_t width, height; } Vignette;
 #endif
 
-M7_MEDIA_EXPORT int32_t m7_support_v1(const char *contract, const M7SupportedV1 *next, uint32_t count) {
+STREAMING_MEDIA_EXPORT int32_t streaming_support_v1(const char *contract, const StreamingSupportedV1 *next, uint32_t count) {
   (void)contract;
-  warm = m7_supported(next, count, 0);
-  return warm && ((const M7DrawMediaV1 *)warm->table)->effect ? 0 : -1;
+  warm = streaming_supported(next, count, 0);
+  return warm && ((const StreamingDrawMediaV1 *)warm->table)->effect ? 0 : -1;
 }
 static void release(Vignette *p) {
 #ifdef _WIN32
@@ -47,7 +47,7 @@ static void finish(void *context) {
   free(context);
   warm = NULL;
 }
-static void *start(const M7OpenV1 *info) {
+static void *start(const StreamingOpenV1 *info) {
   DrawDevice *device = lent_device(info);
   Vignette *p = device ? (Vignette *)calloc(1, sizeof(*p)) : NULL;
   if (!p) return NULL;
@@ -62,7 +62,7 @@ static void *start(const M7OpenV1 *info) {
   return NULL;
 }
 // A texture like the picture, for the other effect to draw on.
-static int make_room(Vignette *p, const M7ImageV1 *picture) {
+static int make_room(Vignette *p, const StreamingImageV1 *picture) {
 #ifdef _WIN32
   D3D11_TEXTURE2D_DESC d;
   ID3D11Texture2D_GetDesc((ID3D11Texture2D *)picture->texture, &d);
@@ -89,15 +89,15 @@ static int make_room(Vignette *p, const M7ImageV1 *picture) {
   return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
 #endif
 }
-static int32_t effect(void *context, const M7DrawFrameV1 *frame) {
+static int32_t effect(void *context, const StreamingDrawFrameV1 *frame) {
   Vignette *p = (Vignette *)context;
-  const M7ImageV1 *picture = m7_find_image(frame, M7_IMAGE_PICTURE, NULL);
+  const StreamingImageV1 *picture = streaming_find_image(frame, STREAMING_IMAGE_PICTURE, NULL);
   const float whole[4] = {0, 0, 1, 1};
   if (!picture) return 0;
   void *view = picture->view;
   if (warm) {
     if (!make_room(p, picture)) return -1;
-    M7DrawFrameV1 first = *frame;
+    StreamingDrawFrameV1 first = *frame;
 #ifdef _WIN32
     ID3D11DeviceContext *ctx = (ID3D11DeviceContext *)frame->context;
     const D3D11_VIEWPORT all = {0, 0, (FLOAT)frame->width, (FLOAT)frame->height, 0, 1};
@@ -107,7 +107,7 @@ static int32_t effect(void *context, const M7DrawFrameV1 *frame) {
     first.target = (void *)(uintptr_t)p->fbo;
     glBindFramebuffer(GL_FRAMEBUFFER, p->fbo);
 #endif
-    const int32_t result = ((const M7DrawMediaV1 *)warm->table)->effect(warm->context, &first);
+    const int32_t result = ((const StreamingDrawMediaV1 *)warm->table)->effect(warm->context, &first);
 #ifdef _WIN32
     if (result == 1) view = p->view;
     else if (result) return result;
@@ -124,9 +124,9 @@ static int32_t effect(void *context, const M7DrawFrameV1 *frame) {
   quad_draw(&p->quad, frame->context, view, whole, whole, 0);
   return 1;
 }
-M7_MEDIA_EXPORT const M7MediaV1 *m7_get_media_v1(void) {
-  static const M7DrawMediaV1 table = {
-    .base = {.version = M7_MEDIA_ABI, .size = sizeof(table), .id = "core.video-draw.vignette",
+STREAMING_MEDIA_EXPORT const StreamingMediaV1 *streaming_get_media_v1(void) {
+  static const StreamingDrawMediaV1 table = {
+    .base = {.version = STREAMING_MEDIA_ABI, .size = sizeof(table), .id = "core.video-draw.vignette",
              .contract = "video-draw/1", .open = start, .close = finish},
     .effect = effect,
   };

@@ -3,7 +3,7 @@
 use super::{LayerError, Reply, Worker, worker_logger};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
-use vibeshine_sdk::{lifecycle::ProviderContext, logging::Logger, stream::ProviderResult};
+use streaming_host_sdk::{lifecycle::ProviderContext, logging::Logger, stream::ProviderResult};
 
 /// Stays with the accepted request even if its caller stops waiting. No
 /// overlapping call can queue behind a stalled or recursive invocation.

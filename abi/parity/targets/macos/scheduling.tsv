@@ -1,4 +1,4 @@
-modules/host/priority	vibeshine_priority::other::adopt	lifecycle	scheduling.adopt	After the trusted startup check the platform returns false without changing scheduling privileges.
-modules/host/priority	vibeshine_priority::other::available	direct	scheduling.available	The SDK reports that elevated scheduling is unavailable.
-modules/host/priority	vibeshine_priority::other::raise_current_thread	direct	scheduling.raise	The authorized request returns false and leaves this thread at normal priority.
-modules/host/priority	vibeshine_priority::other::run	callback	scheduling.device	The approved device factory runs on the calling thread at normal priority.
+modules/host/priority	streaming_host_priority::other::adopt	lifecycle	scheduling.adopt	After the trusted startup check the platform returns false without changing scheduling privileges.
+modules/host/priority	streaming_host_priority::other::available	direct	scheduling.available	The SDK reports that elevated scheduling is unavailable.
+modules/host/priority	streaming_host_priority::other::raise_current_thread	direct	scheduling.raise	The authorized request returns false and leaves this thread at normal priority.
+modules/host/priority	streaming_host_priority::other::run	callback	scheduling.device	The approved device factory runs on the calling thread at normal priority.

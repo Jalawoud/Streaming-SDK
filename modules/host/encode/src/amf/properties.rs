@@ -1,5 +1,7 @@
-use vibeshine_sdk::encoder::{BitDepth, Codec, ColorRange, ColorSpace, EncoderConfig, TuningValue};
-use vibeshine_sdk::logging::Logger;
+use streaming_host_sdk::encoder::{
+    BitDepth, Codec, ColorRange, ColorSpace, EncoderConfig, TuningValue,
+};
+use streaming_host_sdk::logging::Logger;
 
 use crate::amf_gate::{self, Permit, Runtime};
 

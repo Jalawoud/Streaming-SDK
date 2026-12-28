@@ -1,5 +1,5 @@
 #!/bin/sh
-# From the SDK root after building streaming-plugins-c.
+# From the SDK root after building streaming-client-plugins-c.
 set -eu
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ] || [ ! -f "$1" ]; then
     echo "usage: sh modules/client/tests/plugin-draw.sh path/to/libstreaming_plugins.so [gl|gl21|gles]" >&2
@@ -27,8 +27,8 @@ else
     export SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1
     case "${2:-gl}" in
         gl) module=gl ;;
-        gl21) module=gl; flags="$flags -DM7_GL21"; export MESA_GL_VERSION_OVERRIDE=2.1 ;;
-        gles) module=glesv2; driver=opengles2; flags="$flags -DM7_GLES" ;;
+        gl21) module=gl; flags="$flags -DSTREAMING_GL21"; export MESA_GL_VERSION_OVERRIDE=2.1 ;;
+        gles) module=glesv2; driver=opengles2; flags="$flags -DSTREAMING_GLES" ;;
         *) echo "unknown GL profile" >&2; exit 2 ;;
     esac
     flags="$flags $(pkg-config --cflags "$module")"

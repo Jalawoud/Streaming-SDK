@@ -52,7 +52,7 @@ def copy_sources(output):
         copy(ROOT / "bindings" / binding, "README.md", *patterns)
     for directory in INCLUDES:
         copy(ROOT.parent / directory, "**/*.h")
-    copy(ROOT.parent, "host/portable/include/vibeshine.hpp", "client/include/STREAM-COMPAT-LICENSE.txt")
+    copy(ROOT.parent, "host/portable/include/streaming_portable.hpp", "client/include/STREAM-COMPAT-LICENSE.txt")
     # Keep notices next to their original paths. Avoid collecting files from
     # local build directories or downloaded dependency trees.
     for notice in ("COPYING", "LICENSE.md", "LICENSE-MIT"):
@@ -61,7 +61,7 @@ def copy_sources(output):
     copy(ROOT.parent,
          "client/qml/LICENSE",
          "modules/client/qt-vrr/LICENSE",
-         "modules/host/display-engine/native/LICENSE.Vibeshine",
+         "modules/host/display-engine/native/LICENSE.upstream",
          "modules/host/display-engine/native/vendor/libdisplaydevice/LICENSE",
          "modules/host/display-engine/native/vendor/nlohmann/LICENSE.MIT",
          "modules/host/input-devices/LICENSE.libvirtualgamepad",

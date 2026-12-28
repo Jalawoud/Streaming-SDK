@@ -3,7 +3,7 @@ use libloading::Library;
 use std::ffi::{c_int, c_void};
 use std::os::fd::{AsRawFd, IntoRawFd, OwnedFd};
 use std::ptr;
-use vibeshine_sdk::{lifecycle::CleanupFailure, logging::Logger};
+use streaming_host_sdk::{lifecycle::CleanupFailure, logging::Logger};
 
 pub(super) type Handle = *mut c_void;
 

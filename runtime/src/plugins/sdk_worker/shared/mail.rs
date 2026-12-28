@@ -137,7 +137,7 @@ impl Transport {
         let mut ack = [0];
         reader.read_exact(&mut ack)?;
         if ack == [0] {
-            eprintln!("[plugins] core.tsuki: using SDK pipes");
+            eprintln!("[plugins] core.client: using SDK pipes");
             return Ok(());
         }
         if ack != [1] {
@@ -149,7 +149,7 @@ impl Transport {
                 flight: None,
             });
         }
-        eprintln!("[plugins] core.tsuki: shared memory");
+        eprintln!("[plugins] core.client: shared memory");
         Ok(())
     }
 

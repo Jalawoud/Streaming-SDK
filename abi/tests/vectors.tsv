@@ -1,5 +1,5 @@
 bridge	{}	echo	true	true
-bridge	{}	constants	vibeshine_sdk::client::access::operations::VIEW	{"vibeshine_sdk::client::access::operations::VIEW":"stream.view"}
+bridge	{}	constants	streaming_host_sdk::client::access::operations::VIEW	{"streaming_host_sdk::client::access::operations::VIEW":"stream.view"}
 application	{}	identifier	"stream.test"	true
 application	{}	identifier	"../"	false
 capture	{}	input.slot	{"GamepadArrival":{"pad":3}}	3
@@ -94,19 +94,19 @@ diagnostics	{}	outcome.forward	{"wrapper":{},"downstream":{"disposition":"Fulfil
 diagnostics	{}	outcome.fulfill	{"frames":9}	{"result":{"frames":9},"decision":{"disposition":"Fulfilled"}}
 diagnostics	{}	privileges.allows	[{"level":"user","revision":9,"operations":[{"interface":"test.service","major":2,"operation":"start"}]},{"interface":"test.service","major":2,"operation":"start"}]	true
 diagnostics	{}	privileges.allows	[{"level":"user","revision":9,"operations":[{"interface":"test.service","major":2,"operation":"start"}]},{"interface":"test.service","major":1,"operation":"start"}]	false
-diagnostics	{}	privileges.file	["read","camera"]	{"interface":"vibeshine.worker","major":1,"operation":"file.read.camera"}
-diagnostics	{}	privileges.hook	"sample"	{"interface":"vibeshine.hooks","major":1,"operation":"sample"}
-diagnostics	{}	privileges.is_private_storage	{"interface":"vibeshine.worker","major":1,"operation":"settings"}	true
+diagnostics	{}	privileges.file	["read","camera"]	{"interface":"streaming.worker","major":1,"operation":"file.read.camera"}
+diagnostics	{}	privileges.hook	"sample"	{"interface":"streaming.hooks","major":1,"operation":"sample"}
+diagnostics	{}	privileges.is_private_storage	{"interface":"streaming.worker","major":1,"operation":"settings"}	true
 diagnostics	{}	privileges.method	["user",{"interface":"test.service","major":2,"operation":"start"}]	{"interface":"test.service","major":2,"operation":"start"}
-diagnostics	{}	privileges.network	["tcp","camera"]	{"interface":"vibeshine.worker","major":1,"operation":"network.tcp.camera"}
+diagnostics	{}	privileges.network	["tcp","camera"]	{"interface":"streaming.worker","major":1,"operation":"network.tcp.camera"}
 diagnostics	{}	privileges.parse_file	"file.write.clip"	["write","clip"]
 diagnostics	{}	privileges.parse_network	"network.udp.stream"	["udp","stream"]
-diagnostics	{}	privileges.private_storage	@empty	[{"interface":"vibeshine.worker","major":1,"operation":"settings"},{"interface":"vibeshine.worker","major":1,"operation":"state"}]
-diagnostics	{}	privileges.publish	"sample"	{"interface":"vibeshine.events","major":1,"operation":"publish.sample"}
-diagnostics	{}	privileges.read	"sample"	{"interface":"vibeshine.events","major":1,"operation":"read.sample"}
+diagnostics	{}	privileges.private_storage	@empty	[{"interface":"streaming.worker","major":1,"operation":"settings"},{"interface":"streaming.worker","major":1,"operation":"state"}]
+diagnostics	{}	privileges.publish	"sample"	{"interface":"streaming.events","major":1,"operation":"publish.sample"}
+diagnostics	{}	privileges.read	"sample"	{"interface":"streaming.events","major":1,"operation":"read.sample"}
 diagnostics	{}	privileges.snapshot	{"level":"user","revision":9,"operations":[{"interface":"test.service","major":2,"operation":"start"}]}	{"level":"user","revision":9,"operations":[{"interface":"test.service","major":2,"operation":"start"}]}
 diagnostics	{}	privileges.validate	{"required":[{"interface":"test.service","major":2,"operation":"start"}]}	{"level":"user","required":[{"interface":"test.service","major":2,"operation":"start"}],"optional":[]}
-diagnostics	{}	privileges.with_private_storage	{}	{"level":"user","required":[{"interface":"vibeshine.worker","major":1,"operation":"settings"},{"interface":"vibeshine.worker","major":1,"operation":"state"}],"optional":[]}
+diagnostics	{}	privileges.with_private_storage	{}	{"level":"user","required":[{"interface":"streaming.worker","major":1,"operation":"settings"},{"interface":"streaming.worker","major":1,"operation":"state"}],"optional":[]}
 display	{}	capture.driver	@empty	{"id":"linux.vibeshine-drm","requirement":"required"}
 display	{}	capture.source	@empty	{"card":null,"connector":1}
 display	{"source":{"revision":4,"values":{"card":4,"connector":7}}}	capture.source	@empty	{"card":4,"connector":7}
@@ -120,7 +120,7 @@ encoder	{}	validate	{"width":128,"height":96,"frame_rate":{"numerator":60000,"de
 encoder	{}	validate_frame	@hex:7b22437075223a7b227769647468223a322c22686569676874223a322c2273657175656e6365223a37312c2274696d657374616d705f6e73223a313030302c22666f726d6174223a225267626138222c22636f6c6f72223a6e756c6c2c22706c616e6573223a5b7b226f6666736574223a302c22737472696465223a387d5d7d7d0a000102030405060708090a0b0c0d0e0f	[{"Cpu":"Rgba8"},[2,2],71,1000,null]
 encoder	{}	validated_error	{"kind":"Unavailable","reason":"No device","requirement":"HDR","audit_id":27}	{"kind":"Unavailable","reason":"No device","requirement":"HDR","audit_id":27}
 encoder	{}	warning	{"error":{"kind":"Unavailable","reason":"No device","requirement":"HDR","audit_id":27},"operation":"encoder.probe","warning":"Missing hardware","outcome":"Other devices remain eligible."}	{"warning":"Missing hardware","reason":"No device Required: HDR","outcome":"Other devices remain eligible.","operation":"encoder.probe","action":"FailOperation","audit_id":27}
-encoder	{}	worker_descriptor	{"id":"vibeshine.encoder","major":1,"minor":5,"operations":["enumerate","probe","open","submit","poll","control","drain","handoff"]}	true
+encoder	{}	worker_descriptor	{"id":"streaming.encoder","major":1,"minor":5,"operations":["enumerate","probe","open","submit","poll","control","drain","handoff"]}	true
 encoder	{}	worker_validate_frame	@hex:7b22437075223a7b227769647468223a322c22686569676874223a322c2273657175656e6365223a37312c2274696d657374616d705f6e73223a313030302c22666f726d6174223a225267626138222c22636f6c6f72223a6e756c6c2c22706c616e6573223a5b7b226f6666736574223a302c22737472696465223a387d5d7d7d0a000102030405060708090a0b0c0d0e0f	{"Ok":null}
 encoder	{}	write_tuning	[{"enabled":true,"sdr_brightness":0,"contrast":0,"saturation":0,"middle_gray":50,"peak_brightness":1000},{}]	{"rtx_hdr_active":{"Bool":true},"rtx_hdr_contrast":{"Integer":0},"rtx_hdr_middle_gray":{"Integer":50},"rtx_hdr_peak_brightness":{"Integer":1000},"rtx_hdr_saturation":{"Integer":0},"rtx_hdr_sdr_brightness":{"Integer":0}}
 extensions	{}	begin	{"stream":{"session_id":1,"generation":4,"resuming":false,"app_id":3,"width":640,"height":480,"fps":60,"bitrate_bps":1000000,"codec":"H264","bit_depth":"Eight","chroma":"Yuv420","hdr_requested":false,"audio":true,"audio_duration_ms":5,"controller":true,"haptics_pcm":false},"remaining_ms":1000}	{"plan":null,"prefer_encoder":null,"session_id":null}
@@ -141,7 +141,7 @@ keymap	{}	sdl.model	{"sdl":2,"kind":7}	"dualsense"
 keymap	{}	sdl.model	{"sdl":3,"kind":7}	"switch_pro"
 keymap	{}	sdl.moonlight	{"buttons":1214497,"axes":[16384,-32768,-32768,32767,16384,32767]}	{"buttons":3281921,"sticks":[16384,32767,-32768,-32767],"triggers":[128,255]}
 keymap	{}	sdl.moonlight_body	{"sample":{"buttons":1214497,"axes":[16384,-32768,-32768,32767,16384,32767]},"pad":15,"active_mask":32769}	@hex:1a000f0001801400011480ff0040ff7f008001809c0032005500
-libraries	{}	apollo.descriptor	@empty	{"id":"vibeshine.client-protocol","major":2,"minor":0,"operations":["describe","validate","interpret","event","segment","action","discovery","page","menu","plan","stream","artwork"]}
+libraries	{}	apollo.descriptor	@empty	{"id":"streaming.client-protocol","major":2,"minor":0,"operations":["describe","validate","interpret","event","segment","action","discovery","page","menu","plan","stream","artwork"]}
 libraries	{}	apollo.detect	{"path":"/launch","fields":{"mode":"1920x1080x59.94"}}	"exclusive"
 libraries	{}	apollo.detect	{"path":"/launch","fields":{"mode":"1920x1080x60"}}	"ordinary"
 libraries	{"protocol_caller":"builtin:moonlight"}	apollo.dispatch	{"operation":"validate","payload":{}}	{"result":{"Ok":true},"decision":{"disposition":"Fulfilled"}}
@@ -153,7 +153,7 @@ libraries	{}	apollo.rules	{"launch_millihz":59940,"active":false,"limit_framerat
 libraries	{}	apollo.special	2147483642	true
 libraries	{}	remote.catalog	{"facts":{"monitor":true,"input":true,"view":true,"launch":true}}	{"entries":[{"id":2147483501,"uuid":"9a1c5a25-58fe-40e0-b9aa-7d3f00000001","name":"Resume"}],"leading":1}
 libraries	{}	remote.control	{"by":{"id":2147483606},"hidden":["input"]}	{"action":"input","available":false,"entry":{"id":2147483506,"name":"Remote Input","uuid":"9a1c5a25-58fe-40e0-b9aa-7d3f00000006"},"system_key":"input"}
-libraries	{}	remote.descriptor	@empty	{"id":"vibeshine.client-protocol","major":2,"minor":0,"operations":["describe","validate","interpret","event","segment","action","discovery","page","menu","plan","stream","artwork"]}
+libraries	{}	remote.descriptor	@empty	{"id":"streaming.client-protocol","major":2,"minor":0,"operations":["describe","validate","interpret","event","segment","action","discovery","page","menu","plan","stream","artwork"]}
 libraries	{"protocol_caller":"builtin:moonlight"}	remote.dispatch	{"operation":"validate","payload":{}}	{"result":{"Ok":true},"decision":{"disposition":"Fulfilled"}}
 libraries	{}	remote.leading_controls	{"facts":{},"entries":[{"id":4,"uuid":"demo","name":"Example"},{"id":2147483506,"uuid":"9a1c5a25-58fe-40e0-b9aa-7d3f00000006","name":"Remote Input"}]}	1
 libraries	{}	remote.legacy_session_uuids	@empty	["9a1c5a25-58fe-40e0-b9aa-7d3f00000001","9a1c5a25-58fe-40e0-b9aa-7d3f00000002","9a1c5a25-58fe-40e0-b9aa-7d3f00000003","9a1c5a25-58fe-40e0-b9aa-7d3f00000004","9a1c5a25-58fe-40e0-b9aa-7d3f00000006","9a1c5a25-58fe-40e0-b9aa-7d3f00000005","9a1c5a25-58fe-40e0-b9aa-7d3f00000007"]
@@ -221,10 +221,10 @@ protocol	{}	agreement.key	{"unsigned":{"key":"color","min":1,"max":8}}	"color"
 protocol	{}	agreement.matches	[{"unsigned":{"key":"color","min":1,"max":8}},"8"]	true
 protocol	{}	agreement.matches	[{"unsigned":{"key":"color","min":1,"max":8}},"9"]	false
 protocol	{}	control.lane	{"reliable":2}	2
-protocol	{}	descriptor	@empty	{"id":"vibeshine.client-protocol","major":2,"minor":0,"operations":["describe","validate","interpret","event","segment","action","discovery","page","menu","plan","stream","artwork"]}
+protocol	{}	descriptor	@empty	{"id":"streaming.client-protocol","major":2,"minor":0,"operations":["describe","validate","interpret","event","segment","action","discovery","page","menu","plan","stream","artwork"]}
 protocol	{}	device.permits	[{"rules":[{"operation":"view","field":"mode","require":{"equals":"play"}}]},"view",{"mode":"play"}]	true
 protocol	{}	device.permits	[{"rules":[{"operation":"view","field":"mode","require":{"equals":"play"}}]},"view",{}]	false
-protocol	{}	discovery.ordinary	{"current":{"id":4,"uuid":"demo","name":"Example"},"available":[],"attributes":{},"paired":true,"virtual_ready":true,"shortcuts":[],"context":{}}	{"game":4,"state":"VIBESHINE_SERVER_BUSY","fields":[]}
+protocol	{}	discovery.ordinary	{"current":{"id":4,"uuid":"demo","name":"Example"},"available":[],"attributes":{},"paired":true,"virtual_ready":true,"shortcuts":[],"context":{}}	{"game":4,"state":"STREAMING_SERVER_BUSY","fields":[]}
 protocol	{}	dispatch	{"caller":"builtin:moonlight","operation":"validate","payload":{}}	{"result":{"Ok":true},"decision":{"disposition":"Fulfilled"}}
 protocol	{}	display.fps	{"width":1920,"height":1080,"refresh_millihz":59940}	60
 protocol	{}	display.scaled	[{"width":1920,"height":1080,"refresh_millihz":59940},75]	{"width":1440,"height":810,"refresh_millihz":59940}
@@ -253,7 +253,7 @@ protocol	{}	stages	@empty	[["before_auth","client.before_auth.v1",true],["after_
 registry	{}	enforcement	@empty	null
 registry	{}	failure	@empty	null
 registry	{}	qualifies_offer	{"config":{"width":128,"height":96,"frame_rate":{"numerator":60000,"denominator":1001},"bitrate_bps":2000000,"codec":"H264","bit_depth":"Eight","chroma":"Yuv420","color":{"space":"Bt709","range":"Limited","hdr":null},"slices_per_frame":1,"max_reference_frames":0,"intra_refresh":false,"low_latency":true,"adapter":null,"input":{"Cpu":"Rgba8"},"pyrowave":null,"tuning":{}}}	false
-reporting	{}	driver.linux_vibeshine_drm	@empty	"linux.vibeshine-drm"
+reporting	{}	driver.linux_streaming_drm	@empty	"linux.vibeshine-drm"
 reporting	{}	driver.new	{"id":"linux.module.example","requirement":"optional"}	{"id":"linux.module.example","requirement":"optional"}
 reporting	{}	driver.valid_id	{"id":"linux.module.example","requirement":"optional"}	true
 reporting	{}	driver.valid_list	[{"id":"linux.module.example","requirement":"optional"},{"id":"audio","requirement":"required"}]	true
@@ -315,8 +315,8 @@ state	{}	settings.effective	{"schema":{"title":"Video","fields":[{"key":"level",
 state	{}	settings.from_fields	{"title":"Video","fields":[{"key":"level","label":"Level","kind":"integer","default":1,"min":0,"max":3}]}	{"title":"Video","fields":[{"key":"level","label":"Level","kind":"integer","default":1,"min":0,"max":3}],"components":[{"kind":"field","key":"level"}]}
 state	{}	settings.get	{"snapshot":{"revision":19,"values":{"volume":12,"enabled":true}},"key":"enabled"}	true
 state	{}	settings.peer_default	"admin_only"	false
-state	{}	settings.peer_field	"vibeshine.settings.set.volume"	"volume"
-state	{}	settings.peer_grant	{"interface":"example.audio","major":1,"key":"volume"}	{"interface":"example.audio","major":1,"operation":"vibeshine.settings.set.volume"}
+state	{}	settings.peer_field	"streaming.settings.set.volume"	"volume"
+state	{}	settings.peer_grant	{"interface":"example.audio","major":1,"key":"volume"}	{"interface":"example.audio","major":1,"operation":"streaming.settings.set.volume"}
 state	{}	settings.validate	{"title":"Video","fields":[{"key":"level","label":"Level","kind":"integer","default":1,"min":0,"max":3}],"components":[{"kind":"field","key":"level"}]}	null
 state	{}	settings.validate_edits	{"schema":{"title":"Video","fields":[{"key":"level","label":"Level","kind":"integer","default":1,"min":0,"max":3}],"components":[{"kind":"field","key":"level"}]},"values":{"level":3}}	null
 state	{}	validate_batch	{"checks":[{"key":"level","expected":[1]}],"changes":[{"Put":{"key":"level","value":[2]}}]}	null

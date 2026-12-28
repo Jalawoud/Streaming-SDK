@@ -1,57 +1,57 @@
-host/portable	vibeshine_portable::bindings::host::Host::attach	lifecycle	portable.attach	Installs the peer with Host::attach and the v1 callback table, with media disabled unless granted.
-host/portable	vibeshine_portable::bindings::host::Host::attach_table	direct	portable.attach_table	Atomically claims a registered native v1 table, restores its slot on rejection and preserves absent callbacks.
-host/portable	vibeshine_portable::bindings::host::Host::capabilities	direct	portable.capabilities	Queries the installed native callback table after attachment or factory startup.
-host/portable	vibeshine_portable::bindings::host::Host::close	lifecycle	portable.close	Consumes the host even on a cleanup warning. Dropping the endpoint also retires any live instance.
-host/portable	vibeshine_portable::bindings::host::Host::create	adapter	portable.create	Uses the linked factory startup path with rollback reporting enabled.
-host/portable	vibeshine_portable::bindings::host::Host::create_with	direct	portable.create	Calls the registered factory once and retains its owner through destruction. Startup and rollback are separate.
-host/portable	vibeshine_portable::bindings::host::Host::event	direct	portable.event	Calls the v1 notification with no service table when services is false.
-host/portable	vibeshine_portable::bindings::host::Host::event_with	direct	portable.event	Supplies a checked service table only for this requested notification.
-host/portable	vibeshine_portable::bindings::host::Host::invoke	direct	portable.invoke	Checks the exact grant then dispatches one bounded request and publishes only confirmed output.
-host/portable	vibeshine_portable::bindings::host::Host::load_trusted	adapter	portable.load	Loads the operator-approved image with rollback reporting enabled.
-host/portable	vibeshine_portable::bindings::host::Host::load_trusted_with	direct	portable.load	Passes the trusted library token to the portable loader and reports startup and cleanup independently.
-host/portable	vibeshine_portable::bindings::host::Host::observe	direct	portable.observe	Dispatches an explicitly authorized borrowed packet or frame. The runtime checks its layout before observation.
-host/portable	vibeshine_portable::bindings::host::Host::prepare	direct	portable.prepare	Prepares a stream without services and returns valid preferences, retaining explicit zero and false.
-host/portable	vibeshine_portable::bindings::host::Host::prepare_with	direct	portable.prepare	Lends the host service table while the plugin prepares this stream.
-host/portable	vibeshine_portable::bindings::host::TrustedLibrary::new	lifecycle	portable.load	Constructs a token only for a trusted pinned registration containing an absolute UTF-8 path.
-host/portable	vibeshine_portable::bindings::media::Capabilities::event	data	portable.capabilities	Reads the event bit into the boolean event field.
-host/portable	vibeshine_portable::bindings::media::Capabilities::invoke	data	portable.capabilities	Reads the invoke bit into the boolean invoke field.
-host/portable	vibeshine_portable::bindings::media::Capabilities::observe	data	portable.capabilities	Reads the optional observer bit. The host checks observation grants separately.
-host/portable	vibeshine_portable::bindings::media::Capabilities::prepare	data	portable.capabilities	Reads the prepare bit into the boolean prepare field.
-host/portable	vibeshine_portable::bindings::media::Plane::acquire_fence	data	portable.observe_native	Exposes an optional borrowed DMA-BUF acquire fence as a named sync.fd view.
-host/portable	vibeshine_portable::bindings::media::Plane::cpu	data	portable.observe	Borrows each CPU plane directly from the input payload with its declared stride.
-host/portable	vibeshine_portable::bindings::media::Plane::cv_pixel_buffer	data	portable.observe_native	Borrows a ready CVPixelBufferRef through its retained cv.pixel_buffer owner.
-host/portable	vibeshine_portable::bindings::media::Plane::d3d11	data	portable.observe_native	Borrows a ready shared NT texture handle plus subresource from its d3d11.texture registration.
-host/portable	vibeshine_portable::bindings::media::Plane::data	data	portable.observe	Publishes bounded CPU plane bytes as callback-scoped views without serializing pixels.
-host/portable	vibeshine_portable::bindings::media::Plane::dma_buf	data	portable.observe_native	Binds duplicated Unix descriptors, stride, offset, format, modifier, dimensions and optional fence for the call.
-host/portable	vibeshine_portable::bindings::media::Plane::handle	data	portable.observe_native	Publishes the handle through the matching typed view and hides its address from JSON.
-host/portable	vibeshine_portable::bindings::media::Plane::hardware_buffer	data	portable.observe_native	Borrows the registered Android hardware buffer under the immutable owner lifetime.
-host/portable	vibeshine_portable::bindings::media::Plane::offset	data	portable.observe_native	Reports the plane byte offset or D3D11 subresource alongside the view.
-host/portable	vibeshine_portable::bindings::media::Plane::stride	data	portable.observe	Includes the plane stride with its callback-scoped byte view.
-host/portable	vibeshine_portable::bindings::model::Completion::fulfilled	data	portable.prepare	Turns a fulfilled peer decision into a v1 completion for the runtime to validate.
-host/portable	vibeshine_portable::bindings::model::Completion::map	adapter	portable.prepare	Converts plans in both directions while preserving the original outcome.
-host/portable	vibeshine_portable::bindings::model::Diagnostic::new	data	portable.prepare	Builds a portable changed-outcome diagnostic from the supplied reason and effect.
-host/portable	vibeshine_portable::bindings::model::Diagnostic::with_audit_id	data	portable.prepare	Applies an optional audit receipt to a changed outcome and returns it through the v1 table.
-host/portable	vibeshine_portable::bindings::model::Error::new	data	portable.invoke	Builds a denied error and explicit effect before dispatch when a method grant is absent.
-host/portable	vibeshine_portable::bindings::model::Error::with_audit_id	data	portable.invoke	Preserves a parseable receipt when an invalid reply length forces a contract diagnostic.
-host/portable	vibeshine_portable::bindings::plugin::Plugin::close	callback	portable.close	Invokes portable.close during destruction and settles the one cleanup decision.
-host/portable	vibeshine_portable::bindings::plugin::Plugin::event	callback	portable.event	Invokes portable.event with stream, phase and service availability for this call.
-host/portable	vibeshine_portable::bindings::plugin::Plugin::invoke	callback	portable.invoke	Forwards the versioned method with output capacity and validates the declared byte count.
-host/portable	vibeshine_portable::bindings::plugin::Plugin::observe	callback	portable.observe	Invokes portable.observe with media metadata and scoped read-only views.
-host/portable	vibeshine_portable::bindings::plugin::Plugin::prepare	callback	portable.prepare	Invokes portable.prepare with stream and service availability and validates the proposed plan.
-host/portable	vibeshine_portable::bindings::plugin::export	callback	portable.create	The trusted plugin factory supplies the negotiated v1 callback table. A Rust factory can use export_plugin! to fill it through this helper.
-host/portable	vibeshine_portable::bindings::service::Request::new	data	portable.invoke	Builds a request over the interface, nonzero major, operation and borrowed binary body.
-host/portable	vibeshine_portable::bindings::service::Service::invoke	callback	portable.prepare	Checks the method grant before forwarding a native host service request to portable.service.
-host/portable	vibeshine_portable::bindings::service::Services::available	data	portable.event	Reports whether the runtime lent a service for the active peer callback.
-host/portable	vibeshine_portable::bindings::service::Services::invoke	callback	portable.prepare	Dispatches the scoped portable.invoke reverse call through the portable service table.
-host/portable	vibeshine_portable::runtime::vs_abi_version	direct	portable.abi_version	Reads the v1 runtime version directly.
-host/portable	vibeshine_portable::runtime::vs_attach	adapter	portable.attach_table	Attaches an initialized table through vs_attach with ownership transfer on success. The peer path also uses this dispatcher.
-host/portable	vibeshine_portable::runtime::vs_capabilities	adapter	portable.capabilities	Host::capabilities reads all four callback flags from the v1 runtime.
-host/portable	vibeshine_portable::runtime::vs_close	adapter	portable.close	Host::close retires the v1 instance while its owner is still pinned.
-host/portable	vibeshine_portable::runtime::vs_create	adapter	portable.create	Host::create_with negotiates the v1 table with a trusted linked factory.
-host/portable	vibeshine_portable::runtime::vs_event	adapter	portable.event	Host::event and event_with use the v1 dispatcher for all supported phases.
-host/portable	vibeshine_portable::runtime::vs_invoke	adapter	portable.invoke	Host::invoke uses the v1 dispatcher and validates the reported output length.
-host/portable	vibeshine_portable::runtime::vs_observe	adapter	portable.observe	Host::observe validates the supplied borrowed media through the v1 dispatcher.
-host/portable	vibeshine_portable::runtime::vs_open	adapter	portable.load	The same native loader runs with a separate rollback output slot.
-host/portable	vibeshine_portable::runtime::vs_open_with_rollback	adapter	portable.load	Host::load_trusted_with uses the v1 loader and captures cleanup diagnostics on rejection.
-host/portable	vibeshine_portable::runtime::vs_prepare	adapter	portable.prepare	Host::prepare and prepare_with use v1 dispatch and plan validation.
-host/portable	vibeshine_portable::runtime::vs_status_message	direct	portable.status_message	Reads the runtime's static message for the supplied status, including unknown codes.
+host/portable	streaming_portable::bindings::host::Host::attach	lifecycle	portable.attach	Installs the peer with Host::attach and the v1 callback table, with media disabled unless granted.
+host/portable	streaming_portable::bindings::host::Host::attach_table	direct	portable.attach_table	Atomically claims a registered native v1 table, restores its slot on rejection and preserves absent callbacks.
+host/portable	streaming_portable::bindings::host::Host::capabilities	direct	portable.capabilities	Queries the installed native callback table after attachment or factory startup.
+host/portable	streaming_portable::bindings::host::Host::close	lifecycle	portable.close	Consumes the host even on a cleanup warning. Dropping the endpoint also retires any live instance.
+host/portable	streaming_portable::bindings::host::Host::create	adapter	portable.create	Uses the linked factory startup path with rollback reporting enabled.
+host/portable	streaming_portable::bindings::host::Host::create_with	direct	portable.create	Calls the registered factory once and retains its owner through destruction. Startup and rollback are separate.
+host/portable	streaming_portable::bindings::host::Host::event	direct	portable.event	Calls the v1 notification with no service table when services is false.
+host/portable	streaming_portable::bindings::host::Host::event_with	direct	portable.event	Supplies a checked service table only for this requested notification.
+host/portable	streaming_portable::bindings::host::Host::invoke	direct	portable.invoke	Checks the exact grant then dispatches one bounded request and publishes only confirmed output.
+host/portable	streaming_portable::bindings::host::Host::load_trusted	adapter	portable.load	Loads the operator-approved image with rollback reporting enabled.
+host/portable	streaming_portable::bindings::host::Host::load_trusted_with	direct	portable.load	Passes the trusted library token to the portable loader and reports startup and cleanup independently.
+host/portable	streaming_portable::bindings::host::Host::observe	direct	portable.observe	Dispatches an explicitly authorized borrowed packet or frame. The runtime checks its layout before observation.
+host/portable	streaming_portable::bindings::host::Host::prepare	direct	portable.prepare	Prepares a stream without services and returns valid preferences, retaining explicit zero and false.
+host/portable	streaming_portable::bindings::host::Host::prepare_with	direct	portable.prepare	Lends the host service table while the plugin prepares this stream.
+host/portable	streaming_portable::bindings::host::TrustedLibrary::new	lifecycle	portable.load	Constructs a token only for a trusted pinned registration containing an absolute UTF-8 path.
+host/portable	streaming_portable::bindings::media::Capabilities::event	data	portable.capabilities	Reads the event bit into the boolean event field.
+host/portable	streaming_portable::bindings::media::Capabilities::invoke	data	portable.capabilities	Reads the invoke bit into the boolean invoke field.
+host/portable	streaming_portable::bindings::media::Capabilities::observe	data	portable.capabilities	Reads the optional observer bit. The host checks observation grants separately.
+host/portable	streaming_portable::bindings::media::Capabilities::prepare	data	portable.capabilities	Reads the prepare bit into the boolean prepare field.
+host/portable	streaming_portable::bindings::media::Plane::acquire_fence	data	portable.observe_native	Exposes an optional borrowed DMA-BUF acquire fence as a named sync.fd view.
+host/portable	streaming_portable::bindings::media::Plane::cpu	data	portable.observe	Borrows each CPU plane directly from the input payload with its declared stride.
+host/portable	streaming_portable::bindings::media::Plane::cv_pixel_buffer	data	portable.observe_native	Borrows a ready CVPixelBufferRef through its retained cv.pixel_buffer owner.
+host/portable	streaming_portable::bindings::media::Plane::d3d11	data	portable.observe_native	Borrows a ready shared NT texture handle plus subresource from its d3d11.texture registration.
+host/portable	streaming_portable::bindings::media::Plane::data	data	portable.observe	Publishes bounded CPU plane bytes as callback-scoped views without serializing pixels.
+host/portable	streaming_portable::bindings::media::Plane::dma_buf	data	portable.observe_native	Binds duplicated Unix descriptors, stride, offset, format, modifier, dimensions and optional fence for the call.
+host/portable	streaming_portable::bindings::media::Plane::handle	data	portable.observe_native	Publishes the handle through the matching typed view and hides its address from JSON.
+host/portable	streaming_portable::bindings::media::Plane::hardware_buffer	data	portable.observe_native	Borrows the registered Android hardware buffer under the immutable owner lifetime.
+host/portable	streaming_portable::bindings::media::Plane::offset	data	portable.observe_native	Reports the plane byte offset or D3D11 subresource alongside the view.
+host/portable	streaming_portable::bindings::media::Plane::stride	data	portable.observe	Includes the plane stride with its callback-scoped byte view.
+host/portable	streaming_portable::bindings::model::Completion::fulfilled	data	portable.prepare	Turns a fulfilled peer decision into a v1 completion for the runtime to validate.
+host/portable	streaming_portable::bindings::model::Completion::map	adapter	portable.prepare	Converts plans in both directions while preserving the original outcome.
+host/portable	streaming_portable::bindings::model::Diagnostic::new	data	portable.prepare	Builds a portable changed-outcome diagnostic from the supplied reason and effect.
+host/portable	streaming_portable::bindings::model::Diagnostic::with_audit_id	data	portable.prepare	Applies an optional audit receipt to a changed outcome and returns it through the v1 table.
+host/portable	streaming_portable::bindings::model::Error::new	data	portable.invoke	Builds a denied error and explicit effect before dispatch when a method grant is absent.
+host/portable	streaming_portable::bindings::model::Error::with_audit_id	data	portable.invoke	Preserves a parseable receipt when an invalid reply length forces a contract diagnostic.
+host/portable	streaming_portable::bindings::plugin::Plugin::close	callback	portable.close	Invokes portable.close during destruction and settles the one cleanup decision.
+host/portable	streaming_portable::bindings::plugin::Plugin::event	callback	portable.event	Invokes portable.event with stream, phase and service availability for this call.
+host/portable	streaming_portable::bindings::plugin::Plugin::invoke	callback	portable.invoke	Forwards the versioned method with output capacity and validates the declared byte count.
+host/portable	streaming_portable::bindings::plugin::Plugin::observe	callback	portable.observe	Invokes portable.observe with media metadata and scoped read-only views.
+host/portable	streaming_portable::bindings::plugin::Plugin::prepare	callback	portable.prepare	Invokes portable.prepare with stream and service availability and validates the proposed plan.
+host/portable	streaming_portable::bindings::plugin::export	callback	portable.create	The trusted plugin factory supplies the negotiated v1 callback table. A Rust factory can use export_plugin! to fill it through this helper.
+host/portable	streaming_portable::bindings::service::Request::new	data	portable.invoke	Builds a request over the interface, nonzero major, operation and borrowed binary body.
+host/portable	streaming_portable::bindings::service::Service::invoke	callback	portable.prepare	Checks the method grant before forwarding a native host service request to portable.service.
+host/portable	streaming_portable::bindings::service::Services::available	data	portable.event	Reports whether the runtime lent a service for the active peer callback.
+host/portable	streaming_portable::bindings::service::Services::invoke	callback	portable.prepare	Dispatches the scoped portable.invoke reverse call through the portable service table.
+host/portable	streaming_portable::runtime::vs_abi_version	direct	portable.abi_version	Reads the v1 runtime version directly.
+host/portable	streaming_portable::runtime::vs_attach	adapter	portable.attach_table	Attaches an initialized table through vs_attach with ownership transfer on success. The peer path also uses this dispatcher.
+host/portable	streaming_portable::runtime::vs_capabilities	adapter	portable.capabilities	Host::capabilities reads all four callback flags from the v1 runtime.
+host/portable	streaming_portable::runtime::vs_close	adapter	portable.close	Host::close retires the v1 instance while its owner is still pinned.
+host/portable	streaming_portable::runtime::vs_create	adapter	portable.create	Host::create_with negotiates the v1 table with a trusted linked factory.
+host/portable	streaming_portable::runtime::vs_event	adapter	portable.event	Host::event and event_with use the v1 dispatcher for all supported phases.
+host/portable	streaming_portable::runtime::vs_invoke	adapter	portable.invoke	Host::invoke uses the v1 dispatcher and validates the reported output length.
+host/portable	streaming_portable::runtime::vs_observe	adapter	portable.observe	Host::observe validates the supplied borrowed media through the v1 dispatcher.
+host/portable	streaming_portable::runtime::vs_open	adapter	portable.load	The same native loader runs with a separate rollback output slot.
+host/portable	streaming_portable::runtime::vs_open_with_rollback	adapter	portable.load	Host::load_trusted_with uses the v1 loader and captures cleanup diagnostics on rejection.
+host/portable	streaming_portable::runtime::vs_prepare	adapter	portable.prepare	Host::prepare and prepare_with use v1 dispatch and plan validation.
+host/portable	streaming_portable::runtime::vs_status_message	direct	portable.status_message	Reads the runtime's static message for the supplied status, including unknown codes.

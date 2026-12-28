@@ -66,8 +66,8 @@ impl Endpoint for Players {
     fn share(&self, name: &str) -> Result<Shared> {
         use crate::updates::ModuleGrant;
         match name {
-            "client_hud" => ModuleGrant::share(streaming_hud::MODULE.id, "client", |_| {
-                Ok(streaming_hud::MODULE)
+            "client_hud" => ModuleGrant::share(streaming_client_hud::MODULE.id, "client", |_| {
+                Ok(streaming_client_hud::MODULE)
             }),
             "client_redirection" => {
                 ModuleGrant::share(streaming_redirection::client::MODULE.id, "client", |_| {
@@ -78,11 +78,11 @@ impl Endpoint for Players {
                 ModuleGrant::share(launcher::MODULE.id, "client", |_| Ok(launcher::MODULE))
             }
             #[cfg(target_os = "linux")]
-            "client_decode" => ModuleGrant::share(streaming_decode::MODULE.id, "client", |_| {
+            "client_decode" => ModuleGrant::share(streaming_client_decode::MODULE.id, "client", |_| {
                 if std::env::var_os("STREAMING_MODULAR_CLIENT").is_some() {
-                    return Err("the modular launcher owns client.decode".into());
+                    return Err("the modular launcher owns client.video.decoder".into());
                 }
-                Ok(streaming_decode::MODULE)
+                Ok(streaming_client_decode::MODULE)
             }),
             _ => Err(Error::unsupported()),
         }

@@ -1,0 +1,97 @@
+# SDK names and migration
+
+Choose a package by what the application needs. Every application supplies its
+own display name, storage identity and update sources. Keep the same storage
+identity across upgrades to retain pairing profiles and settings.
+
+| Purpose | Cargo package | Manifest directory |
+| --- | --- | --- |
+| Application ABI | `streaming-abi` | [abi](abi) |
+| Rust application binding | `streaming-sdk` | [abi/bindings/rust](abi/bindings/rust) |
+| Client provider SDK | `streaming-client-sdk` | [client](client) |
+| Client playback runtime | `streaming-client-runtime` | [runtime](runtime) |
+| Client plugin manager | `streaming-client-plugins` | [plugins](plugins) |
+| Host provider SDK | `streaming-host-sdk` | [host](host) |
+| Host plugin manager | `streaming-host-plugins` | [host-plugins](host-plugins) |
+| Portable plugin bridge | `streaming-portable` | [host/portable](host/portable) |
+
+Role-specific crates use `streaming-client-*` or `streaming-host-*`. Shared
+crates use `streaming-*`, including `streaming-compat`, `streaming-input`,
+`streaming-security` and `streaming-updates`. Rust imports use underscores.
+Use `client-managers` and `client-modules` for the corresponding client ABI
+features. See [feature selection](modules/README.md#use-in-a-fork).
+
+## Modules and providers
+
+A release ID names an independently updated capability and takes the form
+`role.area.function`. A provider ID names an implementation selected for a slot.
+For example, the `client.video.pacing` release supplies the `core.vrr` provider
+under the `video-pacing/1` contract. Retain provider IDs in manifests, settings
+and permission records. Use release IDs in update channels and module commands.
+
+| Previous release ID | Current release ID |
+| --- | --- |
+| `client.audio` | `client.audio.output` |
+| `client.redirection` | `client.device.redirection` |
+| `client.input` | `client.input.devices` |
+| `client.input-policy` | `client.input.policy` |
+| `client.launcher-input` | `client.launcher.input` |
+| `core.launcher-ui` | `client.launcher.ui` |
+| `core.host-provider.gamestream` | `client.network.discovery` |
+| `client.transport` | `client.network.transport` |
+| `core.session-provider.gamestream` | `client.session.control` |
+| `client.decode` | `client.video.decoder` |
+| `core.grayscale` | `client.video.filter` |
+| `client.hud` | `client.video.hud` |
+| `client.vrr` | `client.video.pacing` |
+| `client.render` | `client.video.renderer` |
+| `client.frame-repair` | `client.video.repair` |
+| `host.audio` | `host.audio.capture` |
+| `host.redirection` | `host.device.redirection` |
+| `host.vhf` | `host.input.controller` |
+| `host.desktop-input` | `host.input.desktop` |
+| `host.input` | `host.input.devices` |
+| `host.pointer` | `host.input.pointer` |
+| `host.steam` | `host.library.steam` |
+| `host.ui` | `host.management.console` |
+| `host.apollo` | `host.protocol.apollo` |
+| `host.remote-sessions` | `host.session.remote` |
+| `host.multiuser` | `host.session.seats` |
+| `host.capture` | `host.video.capture` |
+| `host.display` | `host.video.display` |
+| `host.encode` | `host.video.encoder` |
+
+The FFmpeg contracts are `ffmpeg-decoder/1` and `ffmpeg-encoder/1`.
+Rebuild and sign releases for the new coordinates with the publisher's own
+keys. Update the application's channel list or local pins. An old signed
+manifest cannot be relabeled. Keep old releases available to older clients.
+Run `modules list` on each build to see the modules available for its platform,
+features and installed providers.
+
+## Source and binary compatibility
+
+- Use `Streaming*` types, `STREAMING_*` macros and `streaming_*` entry points
+  from [the client headers](client/include). The media factory is
+  `streaming_get_media_v1`. The portable bridge uses `streaming_portable.h`,
+  `streaming_portable.hpp` and `streaming_plugin_v1`. The loaders recognize
+  previous factory names for compatible v1 tables.
+- Import `org.streaming.sdk` for the JVM application binding and
+  `org.streaming.portable.sdk` for portable plugins. The portable Swift package
+  uses `StreamingPortable` and `CStreamingPortable`. The launcher QML module
+  is `Streaming.Ui`.
+- Update startup scripts to use the SDK's `STREAMING_*` environment variables.
+  Preserve application-specific settings in the embedding application.
+- Build new client data modules as `.stream` with the `streaming-module/1`
+  header. Existing signed tables, catalog entries and pairing profiles remain
+  readable. Keep their original signed bytes and publisher identities.
+- Rebuild and sign workers that declare renamed interfaces. Review their
+  grants. The SDK does not transfer approval to a new interface or publisher.
+
+Existing protocol tokens, signed metadata, driver identifiers, protected storage
+owners and application-specific packaging adapters retain the names required by
+their counterparts. An application adopting the SDK can choose its own
+identity without changing those compatibility values.
+
+Run `python3 scripts/check-names.py` to check the public names. With sibling
+application checkouts, add `--app ../Tsuki --app ../Amaterasu` to check their
+update manifests against the [release builder](modules/release/build.py).

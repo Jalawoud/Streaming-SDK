@@ -3,7 +3,7 @@ use crate::common::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json as obj;
 use std::path::PathBuf;
-use streaming_plugins::{
+use streaming_client_plugins::{
     Manager, Paths, Slot,
     native::{DeviceOpen, FrameMeta, Open, Session},
 };

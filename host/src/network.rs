@@ -1,4 +1,4 @@
-//! Network operations on a capability supplied to the plugin by Vibeshine.
+//! Network operations on a capability supplied to the plugin by the host.
 
 #[cfg(all(any(target_os = "linux", windows), feature = "worker"))]
 pub mod streaming;

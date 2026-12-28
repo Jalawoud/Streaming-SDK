@@ -1,6 +1,6 @@
 //! Synthetic provider using the SDK's normal private control and media channels.
 //! Fixtures with matching frame and access unit bytes live in encoder_cases.py.
-use vibeshine_sdk::{encoder::*, lifecycle::ProviderContext, outcome::Decision};
+use streaming_host_sdk::{encoder::*, lifecycle::ProviderContext, outcome::Decision};
 
 #[derive(Default)]
 struct Encoder {

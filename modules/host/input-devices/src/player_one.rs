@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     logging::{FailureAction, Logger, Warning},
     outcome::Decision,
     stream::{GamepadEffect, GamepadFamily, InputEvent},
@@ -39,7 +39,7 @@ impl PlayerOneRoute {
             pad: Mutex::new(Some(pad)),
             retired: OnceLock::new(),
             // A sink must never hold the gate that revokes this route.
-            logger: streaming_layers::plugin_cleanup::worker_logger(logger),
+            logger: streaming_host_layers::plugin_cleanup::worker_logger(logger),
         }));
         if let Err(error) = route.apply(InputEvent::GamepadArrival { pad: 0 }) {
             let _ = route.0.logger.log_warning(
@@ -154,7 +154,7 @@ mod tests {
         thread,
         time::{Duration, Instant},
     };
-    use vibeshine_sdk::{outcome::Disposition, stream::InputProvider};
+    use streaming_host_sdk::{outcome::Disposition, stream::InputProvider};
 
     fn joystick() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
         fs::read_dir("/sys/class/input")
@@ -166,9 +166,7 @@ mod tests {
                     return None;
                 }
                 let sysfs = entry.path().join("device");
-                if fs::read_to_string(sysfs.join("name")).ok()?.trim()
-                    != "Amaterasu Moonlight Gamepad 0"
-                {
+                if fs::read_to_string(sysfs.join("name")).ok()?.trim() != "Streaming Gamepad 0" {
                     return None;
                 }
                 Some((
@@ -216,7 +214,7 @@ mod tests {
     #[ignore = "requires uinput and an idle host with no virtual player one"]
     fn forced_player_one_keeps_the_same_linux_device_and_releases_input_on_pause() {
         assert!(joystick().is_none(), "run on an idle host");
-        let logger = vibeshine_sdk::logging::Logger::stderr("forced-player-one-test");
+        let logger = streaming_host_sdk::logging::Logger::stderr("forced-player-one-test");
         let route = PlayerOneRoute::new(PlayerOne::default(), &logger);
         let (identity, path) = wait(joystick); // no client input required
         let mut js = wait(|| {

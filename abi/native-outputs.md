@@ -12,7 +12,7 @@ Call `media.audio.capabilities` or `media.data.capabilities` with no payload to 
 
 ## Self-described records
 
-`media.audio.submit` and `media.data.submit` both take one UTF-8 JSON header, an LF byte and any binary payload. This follows [M7DataViewV1](../client/include/provider_extensions.h). For example, send the header below followed by LF and four sample bytes. The second half of this record uses `offset` 4.
+`media.audio.submit` and `media.data.submit` both take one UTF-8 JSON header, an LF byte and any binary payload. This follows [StreamingDataViewV1](../client/include/provider_extensions.h). For example, send the header below followed by LF and four sample bytes. The second half of this record uses `offset` 4.
 
 ```json
 {"encoding":"pcm_s16le","channels":2,"rate":48000,"speaker_mask":3,"frame_bytes":4,"record_bytes":8,"offset":0}

@@ -4,8 +4,8 @@ use rustix::fs::{OFlags, fcntl_getfl};
 use rustix::io::{FdFlags, fcntl_getfd};
 use std::os::fd::AsRawFd;
 use std::time::{Duration, Instant};
-use vibeshine_sdk::{logging::Logger, stream::CaptureProvider};
-use vibeshine_virtual_screen::{
+use streaming_host_sdk::{logging::Logger, stream::CaptureProvider};
+use streaming_host_virtual_screen::{
     FrameColor, VirtualFrame, VirtualScreenCapture, VirtualScreenSource,
 };
 
@@ -31,24 +31,24 @@ fn next_frame(provider: &mut VirtualScreenCapture) -> VirtualFrame {
 #[test]
 #[ignore = "requires an already leased and continually presenting Linux sandbox output"]
 fn publication_time_capture_sustains_cadence() {
-    let connector = setting("VIBESHINE_TEST_CONNECTOR")
+    let connector = setting("STREAMING_TEST_CONNECTOR")
         .parse()
         .expect("a nonzero public connector number");
     assert_ne!(connector, 0);
-    let size = setting("VIBESHINE_TEST_SIZE");
+    let size = setting("STREAMING_TEST_SIZE");
     let (width, height) = size.split_once('x').expect("size in WIDTHxHEIGHT form");
     let width: u32 = width.parse().expect("frame width");
     let height: u32 = height.parse().expect("frame height");
-    let fourcc = setting("VIBESHINE_TEST_FOURCC");
+    let fourcc = setting("STREAMING_TEST_FOURCC");
     let format = u32::from_le_bytes(
         fourcc
             .as_bytes()
             .try_into()
             .expect("four-character DRM format"),
     );
-    let color = setting("VIBESHINE_TEST_COLOR");
+    let color = setting("STREAMING_TEST_COLOR");
     assert!(matches!(color.as_str(), "srgb" | "bt2020-pq"));
-    let minimum_fps: u32 = setting("VIBESHINE_TEST_MIN_FPS")
+    let minimum_fps: u32 = setting("STREAMING_TEST_MIN_FPS")
         .parse()
         .expect("minimum frames per second");
     assert_ne!(minimum_fps, 0);
@@ -73,7 +73,7 @@ fn publication_time_capture_sustains_cadence() {
             card: None,
             connector,
         },
-        Logger::stderr("vibeshine.virtual-screen.live-test"),
+        Logger::stderr("streaming.virtual-screen.live-test"),
     )
     .expect("open the leased sandbox output as its assigned OS user");
     let held = next_frame(&mut capture);
@@ -144,11 +144,11 @@ fn publication_time_capture_sustains_cadence() {
 #[test]
 #[ignore = "requires a leased Linux test output presenting with a known gamma LUT"]
 fn leased_frame_preserves_the_exact_crtc_gamma_blob() {
-    let connector = setting("VIBESHINE_TEST_CONNECTOR").parse().unwrap();
-    let card = setting("VIBESHINE_TEST_GAMMA_CARD").parse().unwrap();
-    let crtc = setting("VIBESHINE_TEST_GAMMA_CRTC").parse().unwrap();
-    let count: usize = setting("VIBESHINE_TEST_GAMMA_ENTRIES").parse().unwrap();
-    let expected: [u16; 3] = setting("VIBESHINE_TEST_GAMMA_FIRST")
+    let connector = setting("STREAMING_TEST_CONNECTOR").parse().unwrap();
+    let card = setting("STREAMING_TEST_GAMMA_CARD").parse().unwrap();
+    let crtc = setting("STREAMING_TEST_GAMMA_CRTC").parse().unwrap();
+    let count: usize = setting("STREAMING_TEST_GAMMA_ENTRIES").parse().unwrap();
+    let expected: [u16; 3] = setting("STREAMING_TEST_GAMMA_FIRST")
         .split(',')
         .map(|channel| channel.parse().unwrap())
         .collect::<Vec<_>>()
@@ -159,7 +159,7 @@ fn leased_frame_preserves_the_exact_crtc_gamma_blob() {
             card: Some(card),
             connector,
         },
-        Logger::stderr("vibeshine.virtual-screen.live-gamma-test"),
+        Logger::stderr("streaming.virtual-screen.live-gamma-test"),
     )
     .expect("open the leased sandbox output with calibration transfer");
     let first = next_frame(&mut capture);

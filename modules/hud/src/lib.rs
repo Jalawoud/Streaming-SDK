@@ -2,11 +2,11 @@
 //! completed samples only, never the timing collector or the graphics device.
 use libloading::Library;
 use std::ffi::c_void;
+use streaming_client_sdk::timing_feed::StatsLayout;
 use streaming_updates::{Module, Result, TARGET};
-use tsuki_sdk::timing_feed::StatsLayout;
 
 pub const MODULE: Module = Module {
-    id: "client.hud",
+    id: "client.video.hud",
     contract: "hud-presentation/1",
     target: TARGET,
     bundled: env!("CARGO_PKG_VERSION"),

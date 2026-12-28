@@ -1,4 +1,4 @@
-"""Assemble one client.input release. Omitted parts use the bundled implementation."""
+"""Assemble one client.input.devices release. Omitted parts use the bundled implementation."""
 import argparse
 from pathlib import Path
 import struct

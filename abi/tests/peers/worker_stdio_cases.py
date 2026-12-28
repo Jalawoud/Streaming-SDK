@@ -101,7 +101,7 @@ def _caller(Scenario):
         s.call("run_deferred_raw" if raw else "run_deferred", request,
                {"Err": "Denied"} if raw else {"Ok": _done(answer)})
 
-    catalog = "vibeshine.catalog"
+    catalog = "streaming.catalog"
     invoke(catalog, "list", "null", {"Ok": _text([DESC])})
     s.call("catalog.list", None, {"Ok": [DESC]})
     page = [_descriptor("example." + name, "read") for name in ("audio", "input", "panel")]
@@ -109,7 +109,7 @@ def _caller(Scenario):
     invoke(catalog, "list", _text(["example.panel", 1]), {"Ok": _text([DESC])})
     s.call("catalog.discover", 5, [{"Ok": item} for item in page + [DESC]])
 
-    hooks = "vibeshine.hooks"
+    hooks = "streaming.hooks"
     rpc({"Resolve": {"interface": _requirement(hooks)}},
         {"Resolved": {"Ok": _descriptor(hooks, "titles")}})
     s.call("hook.available", {"name": "titles"}, {"Ok": True})
@@ -121,7 +121,7 @@ def _caller(Scenario):
         s.call("hook." + mode, dict(name="titles", input=7),
                {"Ok": [dict(participant, reply={"Ok": _done(TEXT)})]})
 
-    events = "vibeshine.events"
+    events = "streaming.events"
     invoke(events, "publish.title", _text(TEXT), {"Ok": "6"})
     s.call("topic.publish", dict(name="title", input=TEXT), {"Ok": 6})
     event = dict(sequence=6, publisher=API, payload=TEXT)
@@ -140,7 +140,7 @@ def _serve(Scenario, method, *, multiple=False):
     s = Scenario("interfaces", {"lifecycle": True})
     layer = method.startswith("layer.")
     raw = method.endswith("_raw")
-    protocol = "vibeshine.interface-layer.v4" if layer else "vibeshine.interfaces.v4"
+    protocol = "streaming.interface-layer.v4" if layer else "streaming.interfaces.v4"
     route = dict(caller="example.client", operation="label")
     payload = TEXT if raw else " [ 1,  2 ] "
     args = dict(route, input=TEXT if raw else [1, 2])
@@ -149,8 +149,8 @@ def _serve(Scenario, method, *, multiple=False):
     if multiple:
         descriptor = config = dict(DESC, operations=["label", "count"])
     if method == "observer.serve":
-        descriptor = dict(id="vibeshine.virtual-screen.capture-observer", major=1, minor=0,
-                          client_crate="vibeshine-sdk", operations=["observe"])
+        descriptor = dict(id="streaming.virtual-screen.capture-observer", major=1, minor=0,
+                          client_crate="streaming-host-sdk", operations=["observe"])
         config = b""
         route = dict(caller="vibeshine-core", operation="observe")
         args = dict(attempt=9, source=dict(card=0, connector=1), event=dict(stage="before"))
@@ -195,9 +195,9 @@ def _serve(Scenario, method, *, multiple=False):
 
 def run(Scenario):
     # Advertise supported framing only, never provision a private channel.
-    flags = {"VIBESHINE_WORKER_INTERFACE_OUTCOMES": "1", "VIBESHINE_DEFERRED_RPC": "1",
-             "VIBESHINE_SCOPED_CALLS": "1"}
-    keys = [*flags, "VIBESHINE_WORKER_COMPLETION"]
+    flags = {"STREAMING_WORKER_INTERFACE_OUTCOMES": "1", "STREAMING_DEFERRED_RPC": "1",
+             "STREAMING_SCOPED_CALLS": "1"}
+    keys = [*flags, "STREAMING_WORKER_COMPLETION"]
     previous = {key: os.environ.pop(key) for key in keys if key in os.environ}
     try:
         os.environ.update(flags)

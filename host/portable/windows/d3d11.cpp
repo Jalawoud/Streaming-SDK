@@ -2,7 +2,7 @@
 #include <d3d11_1.h>
 #include <dxgi1_2.h>
 #include <wrl/client.h>
-#include <vibeshine.hpp>
+#include <streaming_portable.hpp>
 
 #include <cstdint>
 #include <cstdio>
@@ -46,7 +46,7 @@ std::uint32_t read_pixel(ID3D11DeviceContext* context, ID3D11Texture2D* staging,
 } // namespace
 
 int main() try {
-    using namespace vibeshine;
+    using namespace streaming;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,

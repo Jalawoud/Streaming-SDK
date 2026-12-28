@@ -1,6 +1,6 @@
 /* Test-only observation receipts. This fixture never writes, retains or
  * serializes pixels, audio, native handles or session data. */
-#include "vibeshine.h"
+#include "streaming_portable.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -62,7 +62,7 @@ static vs_status destroy(void *context, vs_outcome *outcome) {
     return VS_OK;
 }
 
-VS_EXPORT vs_status vibeshine_plugin_v1(uint32_t abi, size_t size, vs_plugin *plugin) {
+VS_EXPORT vs_status streaming_plugin_v1(uint32_t abi, size_t size, vs_plugin *plugin) {
     if (abi != VS_ABI_VERSION || size < sizeof(*plugin)) return VS_INCOMPATIBLE;
     if (!plugin) return VS_INVALID;
     observer *state = calloc(1, sizeof(*state));

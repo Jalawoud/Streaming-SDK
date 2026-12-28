@@ -12,11 +12,11 @@ def steam(Scenario, root):
     install = data / "Steam"
     (install / "steamapps").mkdir(parents=True)
     with patch.dict(os.environ, HOME=str(root), XDG_DATA_HOME=str(data)):
-        os.environ.pop("VIBESHINE_MACHINE_HOST", None)
+        os.environ.pop("STREAMING_MACHINE_HOST", None)
         s = Scenario("libraries", {"steam": "default"})
         s.call("steam.default_roots", result=[str(install)])
         s.run(subset=True)
-        os.environ["VIBESHINE_MACHINE_HOST"] = "1"
+        os.environ["STREAMING_MACHINE_HOST"] = "1"
         s = Scenario("libraries", {"steam": "default"})
         s.call("steam.default_roots", result=[])
         s.run(subset=True)

@@ -1,7 +1,7 @@
 //! A standalone, SDK-only provider. Install as a client extension to add
 //! paired check-in and device policy alongside any selected client protocol.
 //! It can also supply discovery metadata when selected as the primary.
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     client::{
         hooks::{Advice, Event, Guard, Requirement, Stage},
         *,
@@ -105,6 +105,6 @@ impl Protocol for Studio {
 }
 
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
-    vibeshine_sdk::client::worker::router(Studio)?.publish()?;
+    streaming_host_sdk::client::worker::router(Studio)?.publish()?;
     Ok(())
 }

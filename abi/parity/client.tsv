@@ -1,48 +1,48 @@
-runtime	streaming_client::application::Application::haptics_probe_from_env	adapter	client.@open	haptics_probe_env sets the optional diagnostic variable on the runtime application.
-runtime	streaming_client::application::Application::initialize	adapter	client.@open	Omit paths and linked providers for runtime defaults through initialize_with_plugins.
-runtime	streaming_client::application::Application::initialize_with_paths	adapter	client.@open	private_data and bundled_plugins become ApplicationPaths for the runtime.
-runtime	streaming_client::application::Application::initialize_with_plugins	callback	client.initialize	Register media, feedback and pacing defaults on the runtime manager before startup.
-runtime	streaming_client::application::Application::main	adapter	client.main	Opening initializes the application. Calling main consumes the player and returns CLI success.
-runtime	streaming_client::application::Application::new	direct	client.@open	Construct a process application using the name and storage id.
-runtime	streaming_client::application::Application::usbip_from_env	adapter	client.@open	usbip_env opts into runtime USB forwarding for this process.
-runtime	streaming_client::application::Application::version	adapter	client.@open	Set the application version for plugin compatibility checks.
-runtime	streaming_client::application::Application::windows_launcher	adapter	client.@open	Pass windows_launcher to the runtime for executable-relative launcher resolution.
-runtime	streaming_client::application::Client::browse	direct	client.browse	Resolve discovery suggestions with the requested timeout.
-runtime	streaming_client::application::Client::catalog	direct	client.catalog	Fetch an authenticated snapshot and retain its generation.
-runtime	streaming_client::application::Client::cover	direct	client.cover	Return image bytes for the app in the selected snapshot.
-runtime	streaming_client::application::Client::discover	direct	client.discover	Query configured discovery hints or candidate lists.
-runtime	streaming_client::application::Client::host_status	direct	client.host_status	Ask the configured provider for the address pairing state.
-runtime	streaming_client::application::Client::interrupt_flag	direct	client.interrupt_flag	Install the runtime Ctrl+C handler and share its stop flag with the cancellation endpoint.
-runtime	streaming_client::application::Client::library	direct	client.library	Read an authenticated GameStream library and retain its server.
-runtime	streaming_client::application::Client::main	direct	client.main	Consume the runtime handle and dispatch the process CLI.
-runtime	streaming_client::application::Client::pair	callback	client.pair	Pass an independently verified identity and fingerprint and display the PIN through client.pin.
-runtime	streaming_client::application::Client::pair_host	callback	client.pair_host	Use the provider pairing flow with a synchronous client.pin callback.
-runtime	streaming_client::application::Client::play_fixture	adapter	client.play_fixture	The mode from fixture_options reaches play_fixture_with_options with other fields defaulted.
-runtime	streaming_client::application::Client::play_fixture_bytes	direct	client.play_fixture_bytes	Decode the raw length-prefixed asset using the next clip options.
-runtime	streaming_client::application::Client::play_fixture_with_options	direct	client.play_fixture	Consume the current fixture options for file playback.
-runtime	streaming_client::application::Client::plugins	adapter	client.plugins.state	Obtain the actual running manager for state and management requests.
-runtime	streaming_client::application::Client::probe	direct	client.probe	Probe the endpoint and retain the unverified server response.
-runtime	streaming_client::application::Client::quit_app	direct	client.quit_app	Ask the provider to quit the running app selected from the current snapshot.
-runtime	streaming_client::application::Client::stream	direct	client.stream	Start playback with a stream request and the shared stop flag.
-runtime	streaming_client::application::Client::stream_app	direct	client.stream_app	Bind the selected app to an authenticated snapshot before starting playback.
-runtime	streaming_client::application::Client::worker	direct	client.worker	Run the runtime audio worker when requested in process arguments.
-runtime	streaming_client::control::Server::activity	data	client.probe	Each server reply includes the SDK activity classification.
-runtime	streaming_client::control::Server::require_idle	direct	client.require_idle	Check the cached server response for idle state.
-runtime	streaming_client::control::Server::session_action	direct	client.session_action	Derive launch or resume action from the last server response and app selection.
-runtime	streaming_client::control::SessionAction::is_resume	data	client.session_action	Return the SDK resume flag alongside the action.
-runtime	streaming_client::desktop::Intent::parse	adapter	client.stream	Parse desktop controls with DesktopOptions before playback.
-runtime	streaming_client::hosts::Catalog::address	data	client.catalog	Return address from the authenticated runtime snapshot and retain the original for selected operations.
-runtime	streaming_client::hosts::Catalog::apps	data	client.catalog	Return apps from the authenticated runtime snapshot and retain the original for selected operations.
-runtime	streaming_client::hosts::Catalog::identity	data	client.catalog	Return identity from the authenticated runtime snapshot and retain the original for selected operations.
-runtime	streaming_client::hosts::Catalog::idle	data	client.catalog	Return idle from the authenticated runtime snapshot and retain the original for selected operations.
-runtime	streaming_client::hosts::Catalog::name	data	client.catalog	Return name from the authenticated runtime snapshot and retain the original for selected operations.
-runtime	streaming_client::input::ControllerOptions::parse	adapter	client.stream	Parse controller options with the SDK parser before playback.
-runtime	streaming_client::input::haptics::HapticsOutput::new	callback	client.stream	Route player one PCM through client.haptics on supported media platforms.
-runtime	streaming_client::input::haptics::HapticsOutput::virtual_pad	callback	client.stream	Selecting virtual haptics creates a synthetic pad through the SDK.
-runtime	streaming_client::video::mode::DecoderPolicy::parse	adapter	client.fixture_options	Decode the requested policy with DecoderPolicy before playback.
-runtime	streaming_client::video::mode::Mode::parse	direct	client.mode	Parse the SDK width, height and rate with normal mode limits.
-runtime	streaming_client::video::mode::Mode::pixels	data	client.mode	Read the area of the validated mode from the runtime.
-runtime	streaming_client::video::mode::Presentation::effective_window	data	client.presentation	Resolve window mode with the requested VRR setting.
-runtime	streaming_client::video::mode::Presentation::parse	direct	client.presentation	Parse window, vsync and pacing settings with the SDK.
-runtime	streaming_client::video::mode::Ullm::parse	direct	client.presentation	Parse the optional low-latency CLI flag using Ullm.
-runtime	streaming_client::video::mode::Ullm::validate	direct	client.presentation	Reject incompatible vsync and VRR configurations through the runtime.
+runtime	streaming_client_runtime::application::Application::haptics_probe_from_env	adapter	client.@open	haptics_probe_env sets the optional diagnostic variable on the runtime application.
+runtime	streaming_client_runtime::application::Application::initialize	adapter	client.@open	Omit paths and linked providers for runtime defaults through initialize_with_plugins.
+runtime	streaming_client_runtime::application::Application::initialize_with_paths	adapter	client.@open	private_data and bundled_plugins become ApplicationPaths for the runtime.
+runtime	streaming_client_runtime::application::Application::initialize_with_plugins	callback	client.initialize	Register media, feedback and pacing defaults on the runtime manager before startup.
+runtime	streaming_client_runtime::application::Application::main	adapter	client.main	Opening initializes the application. Calling main consumes the player and returns CLI success.
+runtime	streaming_client_runtime::application::Application::new	direct	client.@open	Construct a process application using the name and storage id.
+runtime	streaming_client_runtime::application::Application::usbip_from_env	adapter	client.@open	usbip_env opts into runtime USB forwarding for this process.
+runtime	streaming_client_runtime::application::Application::version	adapter	client.@open	Set the application version for plugin compatibility checks.
+runtime	streaming_client_runtime::application::Application::windows_launcher	adapter	client.@open	Pass windows_launcher to the runtime for executable-relative launcher resolution.
+runtime	streaming_client_runtime::application::Client::browse	direct	client.browse	Resolve discovery suggestions with the requested timeout.
+runtime	streaming_client_runtime::application::Client::catalog	direct	client.catalog	Fetch an authenticated snapshot and retain its generation.
+runtime	streaming_client_runtime::application::Client::cover	direct	client.cover	Return image bytes for the app in the selected snapshot.
+runtime	streaming_client_runtime::application::Client::discover	direct	client.discover	Query configured discovery hints or candidate lists.
+runtime	streaming_client_runtime::application::Client::host_status	direct	client.host_status	Ask the configured provider for the address pairing state.
+runtime	streaming_client_runtime::application::Client::interrupt_flag	direct	client.interrupt_flag	Install the runtime Ctrl+C handler and share its stop flag with the cancellation endpoint.
+runtime	streaming_client_runtime::application::Client::library	direct	client.library	Read an authenticated GameStream library and retain its server.
+runtime	streaming_client_runtime::application::Client::main	direct	client.main	Consume the runtime handle and dispatch the process CLI.
+runtime	streaming_client_runtime::application::Client::pair	callback	client.pair	Pass an independently verified identity and fingerprint and display the PIN through client.pin.
+runtime	streaming_client_runtime::application::Client::pair_host	callback	client.pair_host	Use the provider pairing flow with a synchronous client.pin callback.
+runtime	streaming_client_runtime::application::Client::play_fixture	adapter	client.play_fixture	The mode from fixture_options reaches play_fixture_with_options with other fields defaulted.
+runtime	streaming_client_runtime::application::Client::play_fixture_bytes	direct	client.play_fixture_bytes	Decode the raw length-prefixed asset using the next clip options.
+runtime	streaming_client_runtime::application::Client::play_fixture_with_options	direct	client.play_fixture	Consume the current fixture options for file playback.
+runtime	streaming_client_runtime::application::Client::plugins	adapter	client.plugins.state	Obtain the actual running manager for state and management requests.
+runtime	streaming_client_runtime::application::Client::probe	direct	client.probe	Probe the endpoint and retain the unverified server response.
+runtime	streaming_client_runtime::application::Client::quit_app	direct	client.quit_app	Ask the provider to quit the running app selected from the current snapshot.
+runtime	streaming_client_runtime::application::Client::stream	direct	client.stream	Start playback with a stream request and the shared stop flag.
+runtime	streaming_client_runtime::application::Client::stream_app	direct	client.stream_app	Bind the selected app to an authenticated snapshot before starting playback.
+runtime	streaming_client_runtime::application::Client::worker	direct	client.worker	Run the runtime audio worker when requested in process arguments.
+runtime	streaming_client_runtime::control::Server::activity	data	client.probe	Each server reply includes the SDK activity classification.
+runtime	streaming_client_runtime::control::Server::require_idle	direct	client.require_idle	Check the cached server response for idle state.
+runtime	streaming_client_runtime::control::Server::session_action	direct	client.session_action	Derive launch or resume action from the last server response and app selection.
+runtime	streaming_client_runtime::control::SessionAction::is_resume	data	client.session_action	Return the SDK resume flag alongside the action.
+runtime	streaming_client_runtime::desktop::Intent::parse	adapter	client.stream	Parse desktop controls with DesktopOptions before playback.
+runtime	streaming_client_runtime::hosts::Catalog::address	data	client.catalog	Return address from the authenticated runtime snapshot and retain the original for selected operations.
+runtime	streaming_client_runtime::hosts::Catalog::apps	data	client.catalog	Return apps from the authenticated runtime snapshot and retain the original for selected operations.
+runtime	streaming_client_runtime::hosts::Catalog::identity	data	client.catalog	Return identity from the authenticated runtime snapshot and retain the original for selected operations.
+runtime	streaming_client_runtime::hosts::Catalog::idle	data	client.catalog	Return idle from the authenticated runtime snapshot and retain the original for selected operations.
+runtime	streaming_client_runtime::hosts::Catalog::name	data	client.catalog	Return name from the authenticated runtime snapshot and retain the original for selected operations.
+runtime	streaming_client_runtime::input::ControllerOptions::parse	adapter	client.stream	Parse controller options with the SDK parser before playback.
+runtime	streaming_client_runtime::input::haptics::HapticsOutput::new	callback	client.stream	Route player one PCM through client.haptics on supported media platforms.
+runtime	streaming_client_runtime::input::haptics::HapticsOutput::virtual_pad	callback	client.stream	Selecting virtual haptics creates a synthetic pad through the SDK.
+runtime	streaming_client_runtime::video::mode::DecoderPolicy::parse	adapter	client.fixture_options	Decode the requested policy with DecoderPolicy before playback.
+runtime	streaming_client_runtime::video::mode::Mode::parse	direct	client.mode	Parse the SDK width, height and rate with normal mode limits.
+runtime	streaming_client_runtime::video::mode::Mode::pixels	data	client.mode	Read the area of the validated mode from the runtime.
+runtime	streaming_client_runtime::video::mode::Presentation::effective_window	data	client.presentation	Resolve window mode with the requested VRR setting.
+runtime	streaming_client_runtime::video::mode::Presentation::parse	direct	client.presentation	Parse window, vsync and pacing settings with the SDK.
+runtime	streaming_client_runtime::video::mode::Ullm::parse	direct	client.presentation	Parse the optional low-latency CLI flag using Ullm.
+runtime	streaming_client_runtime::video::mode::Ullm::validate	direct	client.presentation	Reject incompatible vsync and VRR configurations through the runtime.

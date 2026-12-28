@@ -12,18 +12,16 @@ mod example {
         thread,
         time::Duration,
     };
-    use vibeshine_sdk::{
+    use streaming_host_sdk::{
         interfaces::{Descriptor, InterfaceError, Method, Requirement, Services},
         privileges::FileAction,
         state::{MAX_VALUE_BYTES, StateError, StateStore, worker},
     };
-    use vibeshine_sdk_sandbox::{
+    use streaming_sandbox::{
         Error, Sandbox,
         files::{FileGrant, FileMode, FileSet},
     };
-    use vibeshine_sdk_security::{
-        Access, Binding, EffectiveGrants, Level, Operation, Policy, Request,
-    };
+    use streaming_security::{Access, Binding, EffectiveGrants, Level, Operation, Policy, Request};
 
     const READ: Method<(), u32> = Method::new("example.document", 1, 0, "read");
     const WRITE: Method<(), u32> = Method::new("example.document", 1, 0, "write");
@@ -145,7 +143,7 @@ mod example {
         let mut launch = Sandbox::supervised(OWNER, &bytes, grant.clone());
         #[cfg(target_os = "linux")]
         if rustix::process::geteuid().is_root() {
-            launch.account = Some(vibeshine_sdk_sandbox::WorkerAccount {
+            launch.account = Some(streaming_sandbox::WorkerAccount {
                 uid: 65534,
                 gid: 65534,
             });
@@ -187,7 +185,7 @@ mod example {
 }
 
 #[cfg(any(target_os = "linux", windows))]
-fn main() -> Result<(), vibeshine_sdk_sandbox::Error> {
+fn main() -> Result<(), streaming_sandbox::Error> {
     if std::env::args().nth(1).as_deref() == Some("--child-check") {
         return Ok(());
     }

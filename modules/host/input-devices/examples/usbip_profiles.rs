@@ -4,10 +4,12 @@
 #[cfg(target_os = "macos")]
 fn main() -> std::io::Result<()> {
     use std::{thread::sleep, time::Duration};
+    use streaming_host_input_devices::usbip::{GamepadDevice, GamepadProfile};
+    use streaming_host_sdk::stream::{
+        GamepadCapabilities, GamepadEffect, InputEvent, MotionSensor,
+    };
     use streaming_input::sdl::{SdlGamepad, SdlModel};
     use streaming_usbip::{Device, macos::MacUsbIp};
-    use vibeshine_input_devices::usbip::{GamepadDevice, GamepadProfile};
-    use vibeshine_sdk::stream::{GamepadCapabilities, GamepadEffect, InputEvent, MotionSensor};
     let receiver = std::env::args_os()
         .nth(1)
         .map(MacUsbIp::new)

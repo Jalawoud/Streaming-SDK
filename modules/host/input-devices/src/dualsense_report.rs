@@ -3,7 +3,7 @@
 pub use super::dualsense_usb::{DESCRIPTOR, accepts_sensor_command};
 use super::{dualsense_usb as usb, snapshot::Snapshot};
 use std::{io, time::Instant};
-use vibeshine_sdk::stream::{
+use streaming_host_sdk::stream::{
     BatteryStatus, GamepadCapabilities, GamepadEffect, InputEvent, MotionSensor, TouchPhase,
 };
 

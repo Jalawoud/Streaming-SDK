@@ -154,7 +154,7 @@ fn encoder_receives_a_dedicated_descriptor_and_no_raw_bypass() -> Result<()> {
     assert!(audit[0]["audit_id"].as_u64().is_some_and(|id| id > 0));
     // One denial, then checks before and after the successful read.
     assert_eq!(calls.load(Ordering::Relaxed), 3);
-    assert_eq!(empty(e, "encoder.descriptor")?["id"], "vibeshine.encoder");
+    assert_eq!(empty(e, "encoder.descriptor")?["id"], "streaming.encoder");
     assert!(e.call("write", b"raw bypass").is_err());
     assert!(e.call("processor.process", b"{}").is_err());
     assert_eq!(empty(e, "encoder.enumerate")?, json!({"Ok":[]}));

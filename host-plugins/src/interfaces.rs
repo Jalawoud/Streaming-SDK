@@ -22,8 +22,8 @@ pub use encoder::SignedEncoderProvider;
 pub(crate) use extensions::ProcessingScope;
 pub use extensions::{HookConfig, Participant, PlanLease, TopicConfig};
 pub use monitor::SessionMonitor;
-use vibeshine_sdk_security::session::Play;
-pub use vibeshine_sdk_security::session::Scope as SessionScope;
+use streaming_security::session::Play;
+pub use streaming_security::session::Scope as SessionScope;
 
 use crate::permissions::{Activation, Deployment};
 use crate::settings::{PeerSettings, WorkerSettings};
@@ -44,17 +44,17 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{LazyLock, Mutex, MutexGuard, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
-#[cfg(target_os = "linux")]
-use vibeshine::PluginNetworkGrants;
-use vibeshine::{MemoryAuditRecorder, NetworkHost, StderrEmergencyLog};
-use vibeshine_sdk::interfaces::{
+use streaming_host_sdk::interfaces::{
     Descriptor, InterfaceError, Requirement, Services, capture_observer, worker,
 };
-use vibeshine_sdk::logging::{Diagnostic, FailureAction, Logger, Warning};
-use vibeshine_sdk::settings::peer;
-use vibeshine_sdk::trace::{self, Outcome};
-pub use vibeshine_sdk_sandbox::{EncoderDevice, WorkerAccount, peers::PeerGrant};
-use vibeshine_sdk_security::{Access as Floor, CallChain};
+use streaming_host_sdk::logging::{Diagnostic, FailureAction, Logger, Warning};
+use streaming_host_sdk::settings::peer;
+use streaming_host_sdk::trace::{self, Outcome};
+#[cfg(target_os = "linux")]
+use streaming_host_services::PluginNetworkGrants;
+use streaming_host_services::{MemoryAuditRecorder, NetworkHost, StderrEmergencyLog};
+pub use streaming_sandbox::{EncoderDevice, WorkerAccount, peers::PeerGrant};
+use streaming_security::{Access as Floor, CallChain};
 
 const MAX_LAYERS_PER_OPERATION: usize = 8;
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -242,7 +242,7 @@ pub struct CaptureObserver {
 }
 
 struct ObserverConnection {
-    call: Option<vibeshine_sdk_security::Call>,
+    call: Option<streaming_security::Call>,
     trace: trace::Trace,
     // EOF gives the worker a chance to exit before retirement starts.
     transport: TimedStream,
@@ -333,7 +333,7 @@ impl CaptureObserver {
                     } else {
                         "The original notification error is preserved. The observer retires and capture continues."
                     };
-                    vibeshine_sdk::outcome::report_violation(
+                    streaming_host_sdk::outcome::report_violation(
                         &self.logger,
                         "virtual_screen.observe",
                         violation.0,
@@ -415,7 +415,7 @@ impl Write for TimedStream {
 
 struct Provider {
     settings: Option<PeerSettings>,
-    requests: vibeshine::stream_layers::ServiceSlot,
+    requests: streaming_host_services::stream_layers::ServiceSlot,
     descriptor: Descriptor,
     owner: String,
     endpoint: Backend,
@@ -449,7 +449,7 @@ struct Endpoint {
     logger: Logger,
 }
 
-pub use vibeshine_sdk::privileges::Operation as Grant;
+pub use streaming_host_sdk::privileges::Operation as Grant;
 
 /// Per-package resources selected by the trusted session owner.
 #[derive(Default, serde::Deserialize)]
@@ -615,7 +615,7 @@ impl SessionInterfaces {
         &self,
         module: &VerifiedModule,
         activation: Option<&Activation>,
-    ) -> Option<Arc<dyn vibeshine_sdk::state::StateStore>> {
+    ) -> Option<Arc<dyn streaming_host_sdk::state::StateStore>> {
         if module.private_defaults && activation.is_some_and(|a| a.allows_worker("state")) {
             Some(Arc::new(
                 self.settings.as_ref()?.database().worker_store(module),
@@ -1152,10 +1152,10 @@ struct Access<'a> {
     grants: &'a [Grant],
 }
 impl Access<'_> {
-    fn authority(&self) -> vibeshine_sdk_security::Caller<'_> {
+    fn authority(&self) -> streaming_security::Caller<'_> {
         match self.activation {
-            Some(activation) => vibeshine_sdk_security::Caller::Reviewed(activation.mediator()),
-            None => vibeshine_sdk_security::Caller::Configured,
+            Some(activation) => streaming_security::Caller::Reviewed(activation.mediator()),
+            None => streaming_security::Caller::Configured,
         }
     }
 
@@ -1248,7 +1248,7 @@ impl Services for Access<'_> {
         interface: &Requirement,
         operation: &str,
         payload: &str,
-    ) -> vibeshine_sdk::interfaces::ReportedCall<String> {
+    ) -> streaming_host_sdk::interfaces::ReportedCall<String> {
         self.invoke_by(
             interface,
             operation,
@@ -1267,7 +1267,7 @@ impl Access<'_> {
         payload: &str,
         deadline: Instant,
         plan: Option<&str>,
-    ) -> vibeshine_sdk::interfaces::ReportedCall<String> {
+    ) -> streaming_host_sdk::interfaces::ReportedCall<String> {
         interface.validate_call(operation, payload)?;
         let deadline = self
             .chain
@@ -1469,7 +1469,7 @@ impl Provider {
                     if let Some(bound) = bound
                         && reply.result.is_ok()
                         && reply.decision.disposition()
-                            == vibeshine_sdk::outcome::Disposition::Fulfilled
+                            == streaming_host_sdk::outcome::Disposition::Fulfilled
                         && chain.active()
                         && endpoint.active()
                     {
@@ -1584,11 +1584,11 @@ impl Endpoint {
             Err(error)
                 if error
                     .get_ref()
-                    .is_some_and(|e| e.is::<vibeshine_sdk::outcome::Violation>()) =>
+                    .is_some_and(|e| e.is::<streaming_host_sdk::outcome::Violation>()) =>
             {
                 drop(slot);
                 let logger = worker_outcome_logger(&self.owner, &self.logger);
-                vibeshine_sdk::outcome::report_violation(
+                streaming_host_sdk::outcome::report_violation(
                     &logger,
                     operation,
                     &error.to_string(),
@@ -1617,7 +1617,7 @@ impl Endpoint {
         operation: &str,
         error: &io::Error,
     ) {
-        let deadline = Instant::now() + vibeshine::plugin_cleanup::CLEANUP_GRACE;
+        let deadline = Instant::now() + streaming_host_services::plugin_cleanup::CLEANUP_GRACE;
         // A late reply must never be reused. Close intake and RPC before reporting
         // the transition so other callers can see the endpoint is unavailable.
         let ProviderProcess {
@@ -1678,7 +1678,7 @@ mod peer_tests {
 
     #[test]
     fn named_network_bindings_agree_across_participants_and_reject_ambiguous_lists() {
-        use vibeshine_sdk::privileges::NetworkTransport;
+        use streaming_host_sdk::privileges::NetworkTransport;
         let mut bindings = PeerBindings::default();
         let mut media = WorkerMedia {
             peers: vec![PeerGrant {
@@ -1934,7 +1934,7 @@ mod tests {
             peer.read_exact(&mut invocation).unwrap();
             let reply = serde_json::to_vec(&worker::Reply {
                 result: Err(InterfaceError::ProviderFailed),
-                decision: vibeshine_sdk::outcome::Decision::explained(
+                decision: streaming_host_sdk::outcome::Decision::explained(
                     &Logger::stderr("test observer"),
                     Warning::new("Observer failed", &reason, "The observation failed.")
                         .for_operation("observe", FailureAction::FailOperation)
@@ -2179,7 +2179,7 @@ mod tests {
     #[test]
     fn embedded_driver_failure_reserves_only_the_required_route_on_retry() {
         use ed25519_dalek::{Signer, SigningKey, pkcs8::EncodePublicKey};
-        use vibeshine_sdk::drivers::{DriverDependency, Requirement as DriverRequirement};
+        use streaming_host_sdk::drivers::{DriverDependency, Requirement as DriverRequirement};
 
         let (api, mut session) = display_session();
         let key = SigningKey::from_bytes(&[17; 32]);

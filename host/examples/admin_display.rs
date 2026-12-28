@@ -1,6 +1,6 @@
-//! A one-shot consumer. Sign for Admin with both vibeshine.display v1
+//! A one-shot consumer. Sign for Admin with both streaming.display v1
 //! operations and grant them to this consumer on a scoped display graph.
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     Worker,
     interfaces::{
         InterfaceError, ReportedCall,

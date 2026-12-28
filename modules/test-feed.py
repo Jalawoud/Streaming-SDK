@@ -23,23 +23,23 @@ def reject(fn, *args):
 
 
 def check_layout(tmp, key):
-    inventory = ("host.input\tvk-hid-evdev/1\tany\t0.1.0\n"
-                 "host.ui\tweb-console/1\tany\t0.1.0\n"
-                 "client.input\tclient-input/1\tarm64\t0.1.0\n")
+    inventory = ("host.input.devices\tvk-hid-evdev/1\tany\t0.1.0\n"
+                 "host.management.console\tweb-console/1\tany\t0.1.0\n"
+                 "client.input.devices\tclient-input/1\tarm64\t0.1.0\n")
     repo = repository("https://updates.example.org/core/", tmp / "pins.json")
-    assert not pins(inventory, ["host.input"], repo, key, False)["host.input"].get("native")
-    for ids in (["host.ui"], ["client.input"], ["missing"], ["host.input", "host.input"]):
+    assert not pins(inventory, ["host.input.devices"], repo, key, False)["host.input.devices"].get("native")
+    for ids in (["host.management.console"], ["client.input.devices"], ["missing"], ["host.input.devices", "host.input.devices"]):
         reject(pins, inventory, ids, repo, key, False)
     for bad in ("../escape", "a//b", "/a", "a%2fb", "a?b"):
-        reject(pins, inventory.replace("client-input/1", bad), ["client.input"], repo, key, True)
+        reject(pins, inventory.replace("client-input/1", bad), ["client.input.devices"], repo, key, True)
     for bad in ("http://updates.test", "https://a@b", "https://b?q", "https://#a", "relative"):
         reject(repository, bad, tmp / "pins.json")
     reject(repository, str(tmp), tmp / "pins.json")
-    native = "host.input\tdistribution/2/abc\tx86_64-unknown-linux-gnu\t0.1.0"
-    out = pins(native, ["host.input"], repo, key, True)["host.input"]
+    native = "host.input.devices\tdistribution/2/abc\tx86_64-unknown-linux-gnu\t0.1.0"
+    out = pins(native, ["host.input.devices"], repo, key, True)["host.input.devices"]
     assert out["native"] and out["repository"] == (
-        "https://updates.example.org/core/host.input/x86_64-unknown-linux-gnu/distribution/2/abc")
-    assert pins(native.replace("abc", "def"), ["host.input"], repo, key, True)["host.input"] != out
+        "https://updates.example.org/core/host.input.devices/x86_64-unknown-linux-gnu/distribution/2/abc")
+    assert pins(native.replace("abc", "def"), ["host.input.devices"], repo, key, True)["host.input.devices"] != out
     print("PASS public key, explicit grants, target and baseline-specific feed paths")
 
 
@@ -56,10 +56,10 @@ def exercise(app, tmp, private, public):
         return subprocess.check_output([app, "modules", *args], env=env, text=True, timeout=60)
     rows = [line.split("\t") for line in run("list").splitlines()]
     inventory = {name: (contract, target) for name, contract, target, version in rows}
-    module = "host.ui" if "host.ui" in inventory else "client.redirection"
+    module = "host.management.console" if "host.management.console" in inventory else "client.device.redirection"
     command = [sys.executable, "-B", HERE / "feed.py", app, public, tmp / "feeds", config, module]
     artifact = tmp / "artifact"
-    if module == "host.ui":
+    if module == "host.management.console":
         command.append("--allow-code")
         dist = tmp / "dist"
         dist.mkdir()

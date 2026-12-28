@@ -21,11 +21,11 @@ to the compiler path if needed. Set `CHECK_JNI=1` at build time to enable
 HotSpot's extra JNI checks.
 
 Pass either `$out/libJavaController.so` or `$out/libKotlinController.so` to a
-trusted test host. For example, with the legacy and Vibeshine 2 test binaries
+trusted test host. For example, with the legacy and Streaming 2 test binaries
 already built, run the same plugin in both processes.
 
 ```sh
-export VIBESHINE_TEST_PORTABLE_PLUGIN="$out/libKotlinController.so"
+export STREAMING_TEST_PORTABLE_PLUGIN="$out/libKotlinController.so"
 "$LEGACY_SESSION_TEST" --gtest_filter='PortableSession.SharedPlugin*'
 "$V2_CORE_TEST" portable_plugin_ --ignored --nocapture
 ```
@@ -50,5 +50,5 @@ one byte, initially zero, scoped to the current plugin instance.
 - Both libraries share a single process-lifetime JVM. Closing a plugin releases
   its managed references. The VM remains resident until the process exits.
   Restart the host to change classes or retry failed VM startup.
-- For a host that already owns a JVM, use [vs_java_plugin](../../jvm/include/vibeshine_jni.h)
+- For a host that already owns a JVM, use [vs_java_plugin](../../jvm/include/streaming_portable_jni.h)
   or `Host.attach` directly. Android apps should use the [AAR](../../android/).

@@ -300,7 +300,7 @@ fn start(device: &ID3D11Device5, now: Instant) -> State {
     let device = device.clone();
     let (sender, receiver) = mpsc::channel();
     match thread::Builder::new()
-        .name("vibeshine-truehdr-init".into())
+        .name("streaming-truehdr-init".into())
         .spawn(move || {
             let result = Feature::create(&device);
             // A retired receiver leaves the result with this thread. Dropping
@@ -355,7 +355,7 @@ struct Feature {
 
 impl Feature {
     fn create(device: &ID3D11Device5) -> Result<Self, InitError> {
-        let path = library_path(std::env::var_os("VIBESHINE_TRUEHDR_LIBRARY"))?;
+        let path = library_path(std::env::var_os("STREAMING_TRUEHDR_LIBRARY"))?;
         // SAFETY: load the app's own shim or the operator's explicit absolute
         // path. Load dependencies from the shim's directory and System32.
         let library = unsafe {
@@ -446,7 +446,7 @@ mod tests {
                 Err(InitError::Unavailable(_))
             ));
         }
-        let absolute = r"C:\Program Files\Vibeshine\vibeshine_truehdr.dll";
+        let absolute = r"C:\Program Files\Streaming\vibeshine_truehdr.dll";
         assert_eq!(
             library_path(Some(absolute.into())).unwrap(),
             PathBuf::from(absolute)

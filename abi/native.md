@@ -9,7 +9,7 @@ For a custom player, use these guides to open providers and deliver work.
 | Output and controllers | [Audio and data](native-outputs.md), [controller input and feedback](native-pads.md) |
 | Presentation | [CPU video layers](native-layers.md), [pacing and graphs](native-pacing.md), [frame repair](native-repair.md) |
 
-Use the `native` domain with the `viewer-managers` feature (included in `managers`). The trusted application owns each handle and calls it on the thread that created it. The host provides an ID, version and optionally private data and bundled package directories.
+Use the `native` domain with the `client-managers` feature (included in `managers`). The trusted application owns each handle and calls it on the thread that created it. The host provides an ID, version and optionally private data and bundled package directories.
 
 ```json
 {"id":"org.example.viewer","version":"1.0.0","private_data":"/private/viewer","bundled_plugins":"/opt/viewer/core-plugins"}
@@ -45,7 +45,7 @@ Calls use UTF-8 JSON unless marked raw. Only one media session and one pacing st
 
 Open video with e.g. `{"contract":"video-filter/1","width":1280,"height":720,"fps":60,"format":1}`. Decoder uses `video-decode/1`. Both accept optional session flags from [media_provider.h](../client/include/media_provider.h). Dimensions are limited to 8192 pixels per axis. Filter frames require exact planar sizes. Decoder inputs are single units up to 64 MiB. For `audio-output/1` specify nonzero `channels` and `rate` in Hz, with batches up to 16 MiB. The selected output decides which layouts it supports. For `controller-source/1`, `desktop-input/1`, `host-provider/1`, `session-provider/1`, `session-hooks/1` or `data-output/1`, specify the contract alone. Use the operation guides above for provider extensions. Native applications can also borrow an authorized table during `media.borrow`. Desktop fields follow [desktop_provider.h](../client/include/desktop_provider.h), with nonzero width and height. After optional watcher and layer delivery, events follow the selected per-key and input.keys, input.mouse or input.touch chains until handled. The application owns keyboard focus, shortcuts and held-state release.
 
-Metadata uses [M7FrameMeta](../client/include/frame_timing.h) field names. Omitted fields default to zero. Never replay a failed filter operation on the same frame. Reset or close the session if the provider cannot recover.
+Metadata uses [StreamingFrameMeta](../client/include/frame_timing.h) field names. Omitted fields default to zero. Never replay a failed filter operation on the same frame. Reset or close the session if the provider cannot recover.
 
 ## Presentation policy
 
@@ -62,9 +62,9 @@ The methods below have the `pacing.` prefix. Pass arguments in the order from [p
 | gpu_service, timed_ready | 3 or 5 arguments respectively | Empty array |
 | timed_slot, intended_interval, repair_needed | Empty | One-element array |
 | queue_horizon | `[now_us]` | One-element array |
-| snapshot | `[now_us,effective]` | M7PolicyStats fields in header order, optionally applying effective_plan |
-| score | `[now_us]` | M7PacingScore fields in header order |
-| capture_stats | `[now_us]` | M7CaptureStats followed by window-valid flag and M7CaptureWindow |
+| snapshot | `[now_us,effective]` | StreamingPolicyStats fields in header order, optionally applying effective_plan |
+| score | `[now_us]` | StreamingPacingScore fields in header order |
+| capture_stats | `[now_us]` | StreamingCaptureStats followed by window-valid flag and StreamingCaptureWindow |
 
 See [policy_stats.h](../client/include/policy_stats.h) for layouts. The application still owns final frame admission and timing.
 
@@ -76,13 +76,13 @@ Before selection or load, `register.media` takes `{"binding":{...},"entry":"get"
 
 | Field | Resource kind | C variable type |
 | --- | --- | --- |
-| media entry | native.media.entry | M7MediaEntryV1 |
-| feedback | native.media.feedback | M7PollLocalFeedbackV1 |
-| pacing entry | native.pacing.entry | M7GetPacingV1 |
-| configure | native.pacing.configure | M7ConfigurePacingV1 |
-| pacing clock | pacing.clock | M7CaptureClockReader |
+| media entry | native.media.entry | StreamingMediaEntryV1 |
+| feedback | native.media.feedback | StreamingPollLocalFeedbackV1 |
+| pacing entry | native.pacing.entry | StreamingGetPacingV1 |
+| configure | native.pacing.configure | StreamingConfigurePacingV1 |
+| pacing clock | pacing.clock | StreamingCaptureClockReader |
 
-Pass a reader name or null to `pacing.clock` to attach or detach a reader for an open policy. `pacing.graph` takes `[canvas_name,now_us]`. Its `pacing.canvas` resource points to one complete M7GraphCanvas with label and line callbacks. Capture and drawing finish synchronously on the presenter thread. A missing picture returns zero. `pacing.points` takes `[now_us,limit]` for 1–4096 graph records. `pacing.repaint_stats` takes no input and returns the M7RepaintStats fields in header order. On non-Windows systems `pacing.planner` returns path bytes as a JSON array or null for a linked planner.
+Pass a reader name or null to `pacing.clock` to attach or detach a reader for an open policy. `pacing.graph` takes `[canvas_name,now_us]`. Its `pacing.canvas` resource points to one complete StreamingGraphCanvas with label and line callbacks. Capture and drawing finish synchronously on the presenter thread. A missing picture returns zero. `pacing.points` takes `[now_us,limit]` for 1–4096 graph records. `pacing.repaint_stats` takes no input and returns the StreamingRepaintStats fields in header order. On non-Windows systems `pacing.planner` returns path bytes as a JSON array or null for a linked planner.
 
 ## Rendering
 
@@ -90,9 +90,9 @@ Use video width, height, format and fps as above with the following extra fields
 
 * For `video-render/1`, `window` names a `video.window` SDL_Window. Send `media.submit` as JSON with id and optional overlay and decoder_output_us, LF, then one exact planar frame. The result indicates whether it was accepted.
 * For `video-draw/1` or `video-source/1`, `detail` selects d3d11 (1), opengl (2), vulkan (3), gles (4) or gl21 (5). The `device` kind is `draw.<backend>.device`. Use the D3D11 device, current GL context or Vulkan device structure specified by [draw_provider.h](../client/include/draw_provider.h) and [draw_vulkan.h](../client/include/draw_vulkan.h).
-* For `video-repair/1`, `detail` is interval tolerance in microseconds. Supply a `repair.d3d11.device` on Windows or `repair.sdl.device` elsewhere. For Vulkan set flags bit 8 and omit the device. Pass `media.repair` a frame name of kind `repair.<backend>.frame` (d3d11, sdl or vulkan). Provide a complete M7RepairFrameV1 with negotiated extensions and writable schedule storage per [repair_provider.h](../client/include/repair_provider.h). Read reconstructed and rtp from the reply and proposals from the schedule.
+* For `video-repair/1`, `detail` is interval tolerance in microseconds. Supply a `repair.d3d11.device` on Windows or `repair.sdl.device` elsewhere. For Vulkan set flags bit 8 and omit the device. Pass `media.repair` a frame name of kind `repair.<backend>.frame` (d3d11, sdl or vulkan). Provide a complete StreamingRepairFrameV1 with negotiated extensions and writable schedule storage per [repair_provider.h](../client/include/repair_provider.h). Read reconstructed and rtp from the reply and proposals from the schedule.
 
-`media.viewport` takes `[index,[sx,sy,sw,sh,dx,dy,dw,dh]]` and returns the eight normalized coordinates. Use `media.redraw` with `[index,now_us]` for idle updates. Call `media.effect` or `media.layer` with `[index,frame_name,flags,[x,y,width,height]]`. Only layers use flags and area. A `draw.<backend>.frame` resource points to an M7DrawFrameV1 with live images and context. Supply the allocated byte size of each frame, including any declared tail. The presenter owns GPU completion, ordering and presentation.
+`media.viewport` takes `[index,[sx,sy,sw,sh,dx,dy,dw,dh]]` and returns the eight normalized coordinates. Use `media.redraw` with `[index,now_us]` for idle updates. Call `media.effect` or `media.layer` with `[index,frame_name,flags,[x,y,width,height]]`. Only layers use flags and area. A `draw.<backend>.frame` resource points to an StreamingDrawFrameV1 with live images and context. Supply the allocated byte size of each frame, including any declared tail. The presenter owns GPU completion, ordering and presentation.
 
 `media.source` takes `[index,now_us]`. No image returns null. A CPU image returns a JSON header, LF and densely packed visible rows of four-byte pixels in the reported format. The stride field describes the original provider image. For a GPU image the peer receives `native.source` with the header and a temporary `image` view of kind `draw.<backend>.source`. Consume the image during that callback. The method returns the header alone.
 
@@ -110,10 +110,10 @@ The methods below return the peer's bytes. All views expire on callback return. 
 
 | Method and input | Peer event | Borrowed views |
 | --- | --- | --- |
-| settings.borrow, settings object | native.settings | settings of kind native.settings, a terminated M7SettingV1 array |
-| media.borrow, live index | native.media | table of kind native.media.table (M7MediaV1) and context of kind native.media.context |
+| settings.borrow, settings object | native.settings | settings of kind native.settings, a terminated StreamingSettingV1 array |
+| media.borrow, live index | native.media | table of kind native.media.table (StreamingMediaV1) and context of kind native.media.context |
 | instance.borrow, [index,argument] | native.media | Same views for an opened instance |
-| pacing.borrow, arbitrary bytes | native.pacing | table of kind native.pacing.table (M7PacingV1) and, when open, policy of kind native.pacing.policy |
+| pacing.borrow, arbitrary bytes | native.pacing | table of kind native.pacing.table (StreamingPacingV1) and, when open, policy of kind native.pacing.policy |
 
 ## Complete compositor
 
@@ -127,7 +127,7 @@ For example, open the compositor on the render thread with `draw.open` and this 
 
 Use a length-zero `draw.sdl.renderer` SDL_Renderer or `draw.d3d11.device` ID3D11Device as display. Keep the renderer and GL context current through `draw.close`. An empty provider selection allows omitting the renderer. The optional `owner` field in `video` names a registered stream owner of kind `video.owner`. Both video-draw and video-source need host authorization. The stage owns their sessions and handles source uploads, effects, layers, viewport selection and provider retirement.
 
-Run `draw.sdl` with `[metadata,id,now_us,target_us]` or `draw.d3d11` with `[back_texture_name,frame_name]` after rendering the picture and before the HUD. The Windows names refer to an opaque `draw.d3d11.texture` ID3D11Texture2D and a `draw.d3d11.frame` M7DrawFrameV1. Rebind D3D11 pipeline state afterward. The host presents the frame. Read `draw.count` for active draw providers and `draw.viewport` for the last source and destination rectangles. Use `draw.reset` after a discontinuity and `draw.redraw` with now_us for idle requests. Limit idle redraws to one per 16 ms.
+Run `draw.sdl` with `[metadata,id,now_us,target_us]` or `draw.d3d11` with `[back_texture_name,frame_name]` after rendering the picture and before the HUD. The Windows names refer to an opaque `draw.d3d11.texture` ID3D11Texture2D and a `draw.d3d11.frame` StreamingDrawFrameV1. Rebind D3D11 pipeline state afterward. The host presents the frame. Read `draw.count` for active draw providers and `draw.viewport` for the last source and destination rectangles. Use `draw.reset` after a discontinuity and `draw.redraw` with now_us for idle requests. Limit idle redraws to one per 16 ms.
 
 ## Timing and packet maps
 
@@ -141,8 +141,8 @@ The [operation catalog](contracts/native.tsv) lists the input arrays for the clo
 
 | Call | Input array | Resource | Optional event and view |
 | --- | --- | --- | --- |
-| supported | [query,index] | native.supported array of M7SupportedV1 | native.supported lends item of kind native.supported.item |
-| find_api | [query,source,name,major,minimum_size] | native.imports array of M7ImportV1 from this consumer's direct dependencies | native.api lends table of kind native.api.table |
+| supported | [query,index] | native.supported array of StreamingSupportedV1 | native.supported lends item of kind native.supported.item |
+| find_api | [query,source,name,major,minimum_size] | native.imports array of StreamingImportV1 from this consumer's direct dependencies | native.api lends table of kind native.api.table |
 | image | [query,backend,index] | `draw.<backend>.frame` | native.image lends image of kind `draw.<backend>.image` |
 | find_image | [query,backend,kind,name_or_null] | `draw.<backend>.frame` | Same as image |
 

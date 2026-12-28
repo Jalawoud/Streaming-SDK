@@ -396,7 +396,7 @@ def clipboard():
         "grant": {"owner": "example.host", "operations": ["read", "write"]},
     })
     policy = {
-        "service": "vibeshine.desktop-text", "provider": "peer",
+        "service": "streaming.desktop-text", "provider": "peer",
         "caller": "example.host", "device_handle": "fixture-1",
     }
     s.call("descriptor", result={"id": policy["service"], "major": 1, "minor": 0,

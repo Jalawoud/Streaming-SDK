@@ -4,12 +4,12 @@ use super::{NativeEncoder, NativeHdr, State, codec_error, status};
 use crate::linux_cuda::{FfmpegCuda, FfmpegCudaFailure};
 use std::ffi::{c_int, c_void};
 use std::ptr;
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     EncoderConfig, EncoderError, EncoderErrorKind, HdrMetadata, RtxHdrSettings,
 };
-use vibeshine_sdk::logging::Logger;
-use vibeshine_sdk::outcome::Decision;
-use vibeshine_sdk::stream::dmabuf::DmaBufFrame;
+use streaming_host_sdk::logging::Logger;
+use streaming_host_sdk::outcome::Decision;
+use streaming_host_sdk::stream::dmabuf::DmaBufFrame;
 
 #[repr(C)]
 #[derive(Default)]

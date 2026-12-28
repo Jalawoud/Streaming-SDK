@@ -228,7 +228,7 @@ enum Press {
     Button(u32),
     Finger(i64),
 }
-/// M7_INPUT_* in media_provider.h.
+/// STREAMING_INPUT_* in media_provider.h.
 const WATCH: u32 = 1 << 4;
 const LAYER: u32 = 1 << 5;
 /// A visible draw plugin that wants input, by the name it shares with its
@@ -836,7 +836,7 @@ mod tests {
     #[test]
     fn input_goes_to_the_panel_under_it_and_then_to_whoever_claimed_it() {
         use crate::plugins::{native::Factories, packaged::Slot};
-        const RUN: &str = "M7_TEST_INPUT_ROUTING";
+        const RUN: &str = "STREAMING_TEST_INPUT_ROUTING";
         if std::env::var_os(RUN).is_none() {
             assert!(std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "desktop::tests::input_goes_to_the_panel_under_it_and_then_to_whoever_claimed_it", "--nocapture"])

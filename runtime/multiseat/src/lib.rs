@@ -1,7 +1,7 @@
 //! Trusted broker for the isolated Multiseat policy. Only the broker can
 //! choose URLs, perform a paired lookup or turn a proposal into a route.
 #![forbid(unsafe_code)]
-use moonlight_launch_sdk::{
+use streaming_client_launch_sdk::{
     Config, Contract, Feature, LibraryRow, Module, Placement, Plan, Result, Retry, Route, Setting,
     Target, WindowLayout, Worker,
 };
@@ -65,7 +65,7 @@ impl Seat {
             launch_timeout: managed.then_some(std::time::Duration::from_secs(185)),
             resume_key: managed.then_some("parallel"),
             busy_message: if managed {
-                "The isolated desktop is busy or could not start. The Amaterasu window on the host shows why. The console is unchanged."
+                "The isolated desktop is busy or could not start. The host window shows why. The console is unchanged."
             } else {
                 "That desktop is busy or its paused game belongs to another device. No stream was replaced."
             },
@@ -82,8 +82,8 @@ impl Seat {
             let width = half.saturating_sub(16).min(mode.0).max(1);
             let height = (width * mode.1 / mode.0).max(1);
             let (title, offset) = match self {
-                Self::Console => ("Tsuki · console", 0),
-                Self::Isolated => ("Tsuki · isolated", half),
+                Self::Console => ("Client · console", 0),
+                Self::Isolated => ("Client · isolated", half),
             };
             WindowLayout {
                 title,
@@ -103,7 +103,7 @@ impl Multiseat {
             Setting {
                 key: "enabled".into(),
                 label: "Enable Multiseat".into(),
-                help: "Show session choices on paired Amaterasu PCs. Managed sessions use the console pairing. Reopen the library after saving.".into(),
+                help: "Show session choices on paired hosts. Managed sessions use the console pairing. Reopen the library after saving.".into(),
                 kind: "boolean".into(), default: true.into(), min: None, max: None, choices: vec![],
             },
             Setting {
@@ -163,7 +163,7 @@ impl Multiseat {
             {
                 return Ok(Some(LibraryRow::Session {
                     row: "multiseat local 0".into(),
-                    control: moonlight_launch_sdk::SessionControl {
+                    control: streaming_client_launch_sdk::SessionControl {
                         status: MANAGED_STATUS,
                         cancel: "seat-v1/isolated/cancel",
                     },
@@ -255,7 +255,7 @@ impl Multiseat {
                 }),
             ),
             Proposal::Managed { retry } if value == "isolated" && (!retry || automatic) => {
-                let validation: moonlight_launch_sdk::Validate =
+                let validation: streaming_client_launch_sdk::Validate =
                     |w, f| verify(w, f, Check::Managed);
                 let mut plan = Plan::new(Seat::Isolated.route(true, retry), validation);
                 plan.target = Target::Status {
@@ -375,8 +375,8 @@ mod tests {
     fn hosted_context_only_offers_the_managed_route() {
         struct Hosted(Option<&'static [u8]>);
         impl Worker for Hosted {
-            fn context(&self) -> moonlight_launch_sdk::LaunchContext {
-                moonlight_launch_sdk::LaunchContext { hosted: true }
+            fn context(&self) -> streaming_client_launch_sdk::LaunchContext {
+                streaming_client_launch_sdk::LaunchContext { hosted: true }
             }
             fn request(&mut self, input: &[u8], max: usize) -> Result<Vec<u8>> {
                 match self.0 {

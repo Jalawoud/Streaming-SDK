@@ -1,7 +1,7 @@
 //! Frame views use the SDK C headers. GPU targets are never encoded in payloads.
 use super::*;
 use std::{ffi::c_void, ptr};
-use streaming_plugins::native::{Context, Table};
+use streaming_client_plugins::native::{Context, Table};
 unsafe extern "C" {
     fn streaming_draw_call(
         api: *const Table,
@@ -42,7 +42,7 @@ struct Source {
 #[repr(C)]
 struct SourceTable {
     base: Table,
-    read: Option<streaming_plugins::native::draw::SourceFn>,
+    read: Option<streaming_client_plugins::native::draw::SourceFn>,
 }
 impl Media {
     pub(super) fn submit(&self, input: &[u8]) -> Result<Vec<u8>> {

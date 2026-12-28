@@ -5,7 +5,7 @@ use std::{
     process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
-use vibeshine_sdk::encoder::{BitDepth, Chroma, Codec, ColorSpace, EncoderConfig};
+use streaming_host_sdk::encoder::{BitDepth, Chroma, Codec, ColorSpace, EncoderConfig};
 
 pub(crate) fn decode_and_verify(
     route: &str,
@@ -24,7 +24,7 @@ pub(crate) fn decode_and_verify(
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let location = std::env::var_os("VIBESHINE_TEST_ENCODER_OUTPUT")
+    let location = std::env::var_os("STREAMING_TEST_ENCODER_OUTPUT")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
         .join(format!(
@@ -36,7 +36,7 @@ pub(crate) fn decode_and_verify(
     std::fs::write(&input, bytes).expect("save the independently decoded access unit");
 
     let mut probe = Command::new(
-        std::env::var_os("VIBESHINE_TEST_FFPROBE").unwrap_or_else(|| "ffprobe".into()),
+        std::env::var_os("STREAMING_TEST_FFPROBE").unwrap_or_else(|| "ffprobe".into()),
     );
     let probe = probe
         .args(["-v", "error", "-f", demuxer, "-select_streams", "v:0", "-show_entries",
@@ -95,7 +95,7 @@ pub(crate) fn decode_and_verify(
     }
 
     let decoded =
-        Command::new(std::env::var_os("VIBESHINE_TEST_FFMPEG").unwrap_or_else(|| "ffmpeg".into()))
+        Command::new(std::env::var_os("STREAMING_TEST_FFMPEG").unwrap_or_else(|| "ffmpeg".into()))
             .args(["-v", "error", "-xerror", "-f", demuxer, "-i"])
             .arg(&input)
             .args([

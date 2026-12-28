@@ -1,7 +1,7 @@
 @open	json	empty	Open trusted first-party codec queries with {}. A Windows host may provide an adapter settings peer.
-@share.host.encode	empty	empty	Export the Linux FFmpeg updater descriptor and validator to the host updates endpoint when available.
+@share.host.video.encoder	empty	empty	Export the Linux FFmpeg updater descriptor and validator to the host updates endpoint when available.
 av1_access_unit_is_framed	mixed	json	Prefix the raw AV1 access unit with byte 0 or 1 for the keyframe flag. Return the SDK framing verdict.
 pyrowave.installed_library	empty	json	Resolve the trusted startup library without loading it. Return an Ok path or an Err explanation.
 pyrowave.supports_dmabuf_size	json	json	On Linux, check capture and output [width,height] pairs for an exact, non-upscaled PyroWave DMA-BUF route.
-update_module	empty	json	Return the SDK host.encode update descriptor or null when this build has no module.
+update_module	empty	json	Return the SDK host.video.encoder update descriptor or null when this build has no module.
 windows_adapter.resolve	empty	json	On Windows, resolve trusted peer adapter settings to the canonical DXGI ID, null or an explained lookup error.

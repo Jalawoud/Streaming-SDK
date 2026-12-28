@@ -79,7 +79,7 @@ build dependencies and Python 3.9 or later. Both applications keep their own str
 
 ```sh
 cargo build --locked --manifest-path examples/host-plugins/Cargo.toml
-cargo build --locked --manifest-path plugins/Cargo.toml -p streaming-plugins-c
+cargo build --locked --manifest-path plugins/Cargo.toml -p streaming-client-plugins-c
 python3 -B scripts/test-plugin-pair.py \
   --host examples/host-plugins/target/debug/standalone-plugin-host \
   --library plugins/target/debug/libstreaming_plugins.so

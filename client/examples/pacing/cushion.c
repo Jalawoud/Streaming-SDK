@@ -11,20 +11,20 @@
 #define EXPORT __attribute__((visibility("default")))
 #endif
 
-static const M7PacingV1 *vrr;
+static const StreamingPacingV1 *vrr;
 static Policy *policy; // of core.vrr, which outlives this plugin's session
 static uint64_t cushion_us = 1000;
 
-EXPORT int32_t m7_support_v1(const char *contract, const M7SupportedV1 *next, uint32_t count) {
+EXPORT int32_t streaming_support_v1(const char *contract, const StreamingSupportedV1 *next, uint32_t count) {
   (void)contract;
-  const M7SupportedV1 *behind = m7_supported(next, count, 0);
+  const StreamingSupportedV1 *behind = streaming_supported(next, count, 0);
   if (count != 1 || !behind || !behind->table) return -1;
-  vrr = (const M7PacingV1 *)behind->table;
+  vrr = (const StreamingPacingV1 *)behind->table;
   policy = (Policy *)behind->context;
   return 0;
 }
-EXPORT int m7_configure_pacing_v1(const M7SettingV1 *settings) {
-  const char *value = m7_setting(settings, "cushion_us");
+EXPORT int streaming_configure_pacing_v1(const StreamingSettingV1 *settings) {
+  const char *value = streaming_setting(settings, "cushion_us");
   if (value) cushion_us = strtoull(value, NULL, 10);
   return 0;
 }
@@ -35,20 +35,20 @@ static Policy *start(int fps, int refresh, int adaptive, int scheduled, int vsyn
 static void finish(Policy *p) { (void)p; vrr = NULL; }
 static void lose_sync(Policy *p) { (void)p; }
 
-static uint64_t plan(Policy *p, const M7FrameMeta *frame, uint64_t decoded, uint64_t now, int *latched) {
+static uint64_t plan(Policy *p, const StreamingFrameMeta *frame, uint64_t decoded, uint64_t now, int *latched) {
   const uint64_t target = vrr->plan(p, frame, decoded, now, latched);
   return target ? target + cushion_us : 0;
 }
-static uint64_t plan_with_proposal(Policy *p, const M7FrameMeta *frame, uint64_t decoded, uint64_t now, int *latched,
-                                   const M7TimingProposalV1 *proposal) {
-  if (!m7_pacing_has_proposal(vrr)) return plan(p, frame, decoded, now, latched);
+static uint64_t plan_with_proposal(Policy *p, const StreamingFrameMeta *frame, uint64_t decoded, uint64_t now, int *latched,
+                                   const StreamingTimingProposalV1 *proposal) {
+  if (!streaming_pacing_has_proposal(vrr)) return plan(p, frame, decoded, now, latched);
   const uint64_t target = vrr->plan_with_proposal(p, frame, decoded, now, latched, proposal);
   // FSR Frame Smoothing already chose this one. Another time would undo it.
   return !target || target == proposal->target_us ? target : target + cushion_us;
 }
 
-EXPORT const M7PacingV1 *m7_get_pacing_v1(void) {
-  static const M7PacingV1 table = {
+EXPORT const StreamingPacingV1 *streaming_get_pacing_v1(void) {
+  static const StreamingPacingV1 table = {
     .version = 1, .size = sizeof(table), .open = start, .close = finish, .reset = lose_sync,
     .plan = plan, .plan_with_proposal = plan_with_proposal,
   };

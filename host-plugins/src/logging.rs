@@ -12,7 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use vibeshine_sdk::logging::{Diagnostic, Logger};
+use streaming_host_sdk::logging::{Diagnostic, Logger};
 
 const SEGMENT_BYTES: u64 = 5 * 1024 * 1024;
 const TOTAL_BYTES: u64 = 50 * 1024 * 1024;
@@ -762,7 +762,7 @@ mod tests {
         let mut nonce = [0; 16];
         getrandom::fill(&mut nonce).unwrap();
         let path = std::env::temp_dir().join(format!(
-            "vibeshine-logs-{}",
+            "streaming-logs-{}",
             data_encoding::HEXLOWER.encode(&nonce)
         ));
         fs::create_dir(&path).unwrap();
@@ -772,7 +772,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn independent_process_forwards_and_flushes_to_owner() {
-        if let Some(path) = std::env::var_os("VIBESHINE_LOG_TEST_CHILD") {
+        if let Some(path) = std::env::var_os("STREAMING_LOG_TEST_CHILD") {
             let store = LogStore::new(PathBuf::from(path)).unwrap();
             let logger = store.logger("child");
             logger.debug("child debug").unwrap();
@@ -809,7 +809,7 @@ mod tests {
         let result = child
             .arg("--exact")
             .arg("logging::tests::independent_process_forwards_and_flushes_to_owner")
-            .env("VIBESHINE_LOG_TEST_CHILD", &dir)
+            .env("STREAMING_LOG_TEST_CHILD", &dir)
             .status()
             .unwrap();
         assert!(result.success());

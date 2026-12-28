@@ -8,8 +8,8 @@ use std::{
     ptr,
     sync::Mutex,
 };
-use stream_compat::FrameView;
-use streaming_plugins::native::{
+use streaming_compat::FrameView;
+use streaming_client_plugins::native::{
     Context, Factory, Instance,
     extra::{DataView, LocalFeedback},
     hooks::Clock,
@@ -448,7 +448,7 @@ impl Drop for Running {
     }
 }
 
-// Exact M7StreamIoV1 layout from client/include/stream_provider.h.
+// Exact StreamingStreamIoV1 layout from client/include/stream_provider.h.
 #[repr(C)]
 struct Io {
     version: u32,
@@ -698,7 +698,7 @@ unsafe extern "C" fn submit(ctx: Context, target: *const c_char, view: *const Da
 }
 
 unsafe extern "C" fn feedback(ctx: Context, pulse: *const LocalFeedback) -> i32 {
-    // SAFETY: the provider lends one aligned M7LocalFeedbackV1 for this call.
+    // SAFETY: the provider lends one aligned StreamingLocalFeedbackV1 for this call.
     unsafe {
         callback(ctx, -1, |out| {
             if !out.picture.enabled || pulse.is_null() || !pulse.is_aligned() || out.stopped()? {
@@ -723,7 +723,7 @@ struct Sample {
     discontinuity: u32,
 }
 unsafe extern "C" fn audio_clock(ctx: Context, sample: *mut Clock) -> i32 {
-    // SAFETY: output points to writable storage for one M7AudioClockV1.
+    // SAFETY: output points to writable storage for one StreamingAudioClockV1.
     unsafe {
         callback(ctx, 0, |out| {
             if sample.is_null() || !sample.is_aligned() {

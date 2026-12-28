@@ -10,7 +10,7 @@
 #endif
 
 static _Thread_local uint8_t events[16];
-static void *begin(const M7OpenV1 *v) {
+static void *begin(const StreamingOpenV1 *v) {
     if (!v || v->width != 640) return NULL;
     memset(events, 0, sizeof events);
     return events;
@@ -22,25 +22,25 @@ static void mark(void *p, unsigned i, int good) {
 static void connected(void *p, const uint8_t *data, size_t len) {
     mark(p, 0, len == 9 && !memcmp(data, "{\"n\": 12}", 9));
 }
-static void block(void *p, const M7BlockV1 *b) {
+static void block(void *p, const StreamingBlockV1 *b) {
     mark(p, 1, b->frame == 7 && b->index == 1 && b->blocks == 3 &&
         b->data == 6 && b->parity == 2 && b->received_data == 5 &&
-        b->received_parity == 1 && b->outcome == M7_BLOCK_RECOVERED);
+        b->received_parity == 1 && b->outcome == STREAMING_BLOCK_RECOVERED);
 }
-static void arrival(void *p, const M7ArrivalV1 *a, const uint8_t *data) {
+static void arrival(void *p, const StreamingArrivalV1 *a, const uint8_t *data) {
     mark(p, data ? 3 : 2, a->frame == 7 && a->rtp == 9 && a->bytes == 3 &&
         a->idr && a->rtt_ms == 21 && a->variance_ms == 2 &&
         a->first_us == 180 && a->assembled_us == 200 &&
         (!data || !memcmp(data, "\0\n\xff", 3)));
 }
-static void decoded(void *p, const M7DecodedV1 *d) {
+static void decoded(void *p, const StreamingDecodedV1 *d) {
     mark(p, 4, d->frame == 7 && d->rtp == 9 && d->submitted_us == 222 && d->output_us == 254);
 }
-static void presentation(void *p, const M7PresentationV1 *s) {
-    mark(p, 5, (s->kind == M7_SUBMISSION && s->id == 33 && s->accepted && s->frame == 7) ||
-        (s->kind == M7_PRESENT_CALL && s->time_us == 378));
+static void presentation(void *p, const StreamingPresentationV1 *s) {
+    mark(p, 5, (s->kind == STREAMING_SUBMISSION && s->id == 33 && s->accepted && s->frame == 7) ||
+        (s->kind == STREAMING_PRESENT_CALL && s->time_us == 378));
 }
-static void clock_sample(void *p, const M7AudioClockV1 *c) {
+static void clock_sample(void *p, const StreamingAudioClockV1 *c) {
     mark(p, 6, c->position == (1ull << 61) && c->time_us == 23 &&
         c->rate == 48000 && c->discontinuity == 7);
 }
@@ -52,7 +52,7 @@ static int32_t prepare(void *p, const uint8_t *data, size_t n) {
     mark(p, 9, n == 2 && !memcmp(data, "{}", 2));
     return n == 2 ? 1 : (n == 3 ? 0 : -7);
 }
-static void counters(void *p, const M7CountersV1 *c) {
+static void counters(void *p, const StreamingCountersV1 *c) {
     mark(p, 10, c->outcomes[2].blocks == 1 && c->outcomes[2].received_data == 5 &&
         c->frames_complete == 17 && c->wire_bytes == (1ull << 61) && c->decode_errors == 0);
 }
@@ -61,39 +61,39 @@ static void result(void *p, uint32_t tag, int32_t ok, const uint8_t *data, size_
     if (tag == 23) mark(p, 12, !ok && !n);
     if (tag == 24) mark(p, 13, !ok && !n);
 }
-static int32_t poll(void *p, uint64_t now, M7ProposalV1 *out, uint8_t *dst, uint32_t cap) {
+static int32_t poll(void *p, uint64_t now, StreamingProposalV1 *out, uint8_t *dst, uint32_t cap) {
     const char route[] = "{\"operation\":\"read\"}";
-    if (p != events || now == 0) return M7_HOOK_IDLE;
+    if (p != events || now == 0) return STREAMING_HOOK_IDLE;
     if (now == 1 && cap >= sizeof events) {
-        *out = (M7ProposalV1){21, 65537, sizeof events};
+        *out = (StreamingProposalV1){21, 65537, sizeof events};
         memcpy(dst, events, sizeof events);
-        return M7_HOOK_MESSAGE;
+        return STREAMING_HOOK_MESSAGE;
     }
     if (now == 2 && cap >= sizeof route - 1) {
-        *out = (M7ProposalV1){22, 0, sizeof route - 1};
+        *out = (StreamingProposalV1){22, 0, sizeof route - 1};
         memcpy(dst, route, sizeof route - 1);
-        return M7_HOOK_REQUEST;
+        return STREAMING_HOOK_REQUEST;
     }
     if (now == 3) {
-        *out = (M7ProposalV1){23, 11, 0};
-        return M7_HOOK_MESSAGE;
+        *out = (StreamingProposalV1){23, 11, 0};
+        return STREAMING_HOOK_MESSAGE;
     }
-    *out = (M7ProposalV1){24, 11, cap};
+    *out = (StreamingProposalV1){24, 11, cap};
     if (now == 4) out->length = cap + 1;
     if (now == 5) return 7;
-    if (now == 6) return M7_HOOK_REQUEST;
-    return M7_HOOK_MESSAGE;
+    if (now == 6) return STREAMING_HOOK_REQUEST;
+    return STREAMING_HOOK_MESSAGE;
 }
 
-M7_MEDIA_EXPORT const M7MediaV1 *m7_get_media_v1(void) {
-    static const M7SessionHooksExV1 provider = {
+STREAMING_MEDIA_EXPORT const StreamingMediaV1 *streaming_get_media_v1(void) {
+    static const StreamingSessionHooksExV1 provider = {
         .hooks = {
             .base = {
-                .version = M7_MEDIA_ABI,
+                .version = STREAMING_MEDIA_ABI,
 #ifdef LEGACY
-                .size = sizeof(M7SessionHooksV1),
+                .size = sizeof(StreamingSessionHooksV1),
 #else
-                .size = sizeof(M7SessionHooksExV1), .capabilities = M7_EXTENDED_FACTS,
+                .size = sizeof(StreamingSessionHooksExV1), .capabilities = STREAMING_EXTENDED_FACTS,
 #endif
                 .id = "core.session-hooks." NAME, .contract = "session-hooks/1",
                 .open = begin, .close = end

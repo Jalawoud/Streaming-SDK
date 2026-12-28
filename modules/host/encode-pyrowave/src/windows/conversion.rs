@@ -1,6 +1,6 @@
 //! Shared shader contract for DXGI RGB conversion to PyroWave's three YUV planes.
 use super::Result;
-use vibeshine_sdk::encoder::{BitDepth, ColorRange, ColorSpace, EncoderConfig};
+use streaming_host_sdk::encoder::{BitDepth, ColorRange, ColorSpace, EncoderConfig};
 use windows::{
     Win32::Graphics::Direct3D::{
         D3D_SHADER_MACRO,
@@ -152,7 +152,7 @@ pub(super) fn dispatch_groups(output: [u32; 2], yuv444: bool) -> [u32; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vibeshine_sdk::encoder::{
+    use streaming_host_sdk::encoder::{
         Chroma, Codec, ColorInfo, FrameKind, FrameRate, NativeFormat, PixelFormat,
     };
 

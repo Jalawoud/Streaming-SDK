@@ -11,7 +11,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "modules"))
 from publish import publish
 
-NAME = "client.launcher-input"
+NAME = "client.launcher.input"
 
 
 def build(tmp, project):

@@ -29,7 +29,7 @@ static void mark(const char *what) {
   fprintf(log, "%s %s\n", SLOT, what);
   fclose(log);
 }
-static void *create(const M7OpenV1 *o) {
+static void *create(const StreamingOpenV1 *o) {
   if (o->size < sizeof(*o))
     return NULL;
   Peer *p = calloc(1, sizeof(*p));
@@ -89,7 +89,7 @@ static int read_frame(Peer *p, uint8_t **data, size_t *bytes) {
   return 0;
 }
 static int32_t request(void *ctx, const char *op, const uint8_t *args, size_t n,
-                       M7WriteV1 write, void *dst) {
+                       StreamingWriteV1 write, void *dst) {
   Peer *p = ctx;
   uint8_t *buf;
   size_t size;
@@ -100,7 +100,7 @@ static int32_t request(void *ctx, const char *op, const uint8_t *args, size_t n,
   return result;
 }
 static int32_t negotiate(void *ctx, const uint8_t *args, size_t n,
-                         const uint8_t *ticket, size_t bytes, M7WriteV1 write,
+                         const uint8_t *ticket, size_t bytes, StreamingWriteV1 write,
                          void *dst) {
   Peer *p = ctx;
   uint8_t *buf;
@@ -112,7 +112,7 @@ static int32_t negotiate(void *ctx, const uint8_t *args, size_t n,
   free(buf);
   return rc;
 }
-static int32_t begin(void *ctx, const M7StreamIoV1 *io) {
+static int32_t begin(void *ctx, const StreamingStreamIoV1 *io) {
   if (io->version != 1 || io->size < sizeof(*io) || io->stopped(io->context))
     return -1;
   mark("start");
@@ -120,12 +120,12 @@ static int32_t begin(void *ctx, const M7StreamIoV1 *io) {
     return -1;
   return frame(ctx, "ready", NULL, 0);
 }
-static int32_t event(void *ctx, const M7StreamIoV1 *io, const uint8_t *data,
+static int32_t event(void *ctx, const StreamingStreamIoV1 *io, const uint8_t *data,
                      size_t n) {
   (void)io;
   return frame(ctx, "event", data, n);
 }
-static int32_t pump(void *ctx, const M7StreamIoV1 *io, uint64_t wait_us) {
+static int32_t pump(void *ctx, const StreamingStreamIoV1 *io, uint64_t wait_us) {
   Peer *p = ctx;
   struct pollfd fd = {.fd = p->fd, .events = POLLIN};
   int ready = poll(&fd, 1, (int)((wait_us + 999) / 1000));
@@ -139,7 +139,7 @@ static int32_t pump(void *ctx, const M7StreamIoV1 *io, uint64_t wait_us) {
   void *out = io->context;
   switch (buf[0]) {
   case 'V': {
-    if (io->size < offsetof(M7StreamIoV1, video_frame) + sizeof(io->video_frame) ||
+    if (io->size < offsetof(StreamingStreamIoV1, video_frame) + sizeof(io->video_frame) ||
         !io->video_frame) {
       rc = -1;
       break;
@@ -173,23 +173,23 @@ static int32_t pump(void *ctx, const M7StreamIoV1 *io, uint64_t wait_us) {
   case 'F': {
     // A complete PCM record followed by a dropped one. Only the first chunk
     // may poll the audio sink, including when the sink accepts BEGIN and END.
-    M7DataViewV1 v = {.size = sizeof(v), .encoding = "pcm_s16le",
+    StreamingDataViewV1 v = {.size = sizeof(v), .encoding = "pcm_s16le",
                       .channels = 1, .rate = 32000, .frame_bytes = 2,
-                      .event = M7_DATA_BEGIN};
+                      .event = STREAMING_DATA_BEGIN};
     if (io->submit(out, "audio-output", &v) != 0) { rc = -1; break; }
-    v.event = M7_DATA_CHUNK;
+    v.event = STREAMING_DATA_CHUNK;
     v.data = buf + 1;
     v.record_bytes = v.bytes = len - 1;
     if (io->submit(out, "audio-output", &v) != 0 ||
         io->submit(out, "audio-output", &v) != 1) { rc = -1; break; }
-    v.event = M7_DATA_END;
+    v.event = STREAMING_DATA_END;
     v.data = NULL;
     v.record_bytes = v.bytes = 0;
     rc = io->submit(out, "audio-output", &v);
     break;
   }
   case 'B': {
-    M7LocalFeedbackV1 rumble = {.low = 23, .high = 42, .duration_ms = 200};
+    StreamingLocalFeedbackV1 rumble = {.low = 23, .high = 42, .duration_ms = 200};
     rc = io->feedback(out, &rumble);
     break;
   }
@@ -197,7 +197,7 @@ static int32_t pump(void *ctx, const M7StreamIoV1 *io, uint64_t wait_us) {
   case 'S':
   case 'D': {
     int audio = buf[0] != 'D', pcm = buf[0] == 'S';
-    M7DataViewV1 v = {.size = sizeof(v),
+    StreamingDataViewV1 v = {.size = sizeof(v),
                       .encoding = pcm     ? "pcm_s16le"
                                   : audio ? "pcm_f32le"
                                           : "example/range",
@@ -219,7 +219,7 @@ static int32_t pump(void *ctx, const M7StreamIoV1 *io, uint64_t wait_us) {
     if (rc)
       rc = -1;
     if (!rc && buf[0] == 'A') {
-      M7AudioClockV1 clock;
+      StreamingAudioClockV1 clock;
       if (!io->audio_clock(out, &clock) || clock.rate != v.rate ||
           !clock.time_us || clock.time_us > io->now_us())
         rc = -1;
@@ -236,26 +236,26 @@ static int32_t pump(void *ctx, const M7StreamIoV1 *io, uint64_t wait_us) {
   free(buf);
   return rc == 0 ? 2 : rc;
 }
-static void stop(void *ctx, const M7StreamIoV1 *io) {
+static void stop(void *ctx, const StreamingStreamIoV1 *io) {
   (void)io;
   frame(ctx, "stop", NULL, 0);
   mark("stop");
 }
-M7_MEDIA_EXPORT const M7MediaV1 *m7_get_media_v1(void) {
-  static M7HostProviderV1 host;
-  static M7SessionProviderV1 session;
-  M7MediaV1 base = {.version = M7_MEDIA_ABI,
+STREAMING_MEDIA_EXPORT const StreamingMediaV1 *streaming_get_media_v1(void) {
+  static StreamingHostProviderV1 host;
+  static StreamingSessionProviderV1 session;
+  StreamingMediaV1 base = {.version = STREAMING_MEDIA_ABI,
                     .id = "core." SLOT ".test",
                     .contract = SLOT "/1",
                     .open = create,
                     .close = destroy};
   if (!strcmp(SLOT, "host-provider")) {
     base.size = sizeof(host);
-    host = (M7HostProviderV1){base, request};
+    host = (StreamingHostProviderV1){base, request};
     return &host.base;
   }
   base.size = getenv("TEST_SHORT") ? sizeof(base) : sizeof(session);
-  session = (M7SessionProviderV1){base, negotiate, begin, pump, event, stop};
+  session = (StreamingSessionProviderV1){base, negotiate, begin, pump, event, stop};
   if (getenv("TEST_NO_EVENT"))
     session.event = NULL;
   return &session.base;

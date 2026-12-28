@@ -170,7 +170,7 @@ fn trusted_host_rejects_before_writing_and_binds_identity_to_chosen_channel() {
     use std::sync::{Arc, Mutex};
     let mut incoming = Vec::new();
     for value in [
-        object!({"protocol":"vibeshine.interfaces.v3","descriptor":{"id":"acme.test","major":1,"minor":1,"operations":["compute"]}}),
+        object!({"protocol":"streaming.interfaces.v3","descriptor":{"id":"acme.test","major":1,"minor":1,"operations":["compute"]}}),
         object!({"result":{"Ok":"42"},"decision":{"disposition":"Fulfilled"}}),
     ] {
         let bytes = json(value).unwrap();
@@ -307,7 +307,7 @@ fn observer_checks_typed_ack_and_preserves_bad_disposition_for_diagnosis() {
     use std::sync::Mutex;
     let mut bytes = vec![];
     for frame in [
-        object!({"protocol":"vibeshine.interfaces.v3","descriptor":{"id":INTERFACE,"major":1,"minor":0,"operations":["observe"]}}),
+        object!({"protocol":"streaming.interfaces.v3","descriptor":{"id":INTERFACE,"major":1,"minor":0,"operations":["observe"]}}),
         object!({"result":{"Ok":"\"Busy\""},"decision":{"disposition":"Fulfilled"}}),
         object!({"result":{"Ok":"null"},"decision":{"disposition":"Fulfilled"}}),
     ] {

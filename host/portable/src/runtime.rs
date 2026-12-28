@@ -1,4 +1,4 @@
-//! Implementations of the functions in include/vibeshine.h. Pointer
+//! Implementations of the functions in include/streaming_portable.h. Pointer
 //! arguments that may be null are checked before dereference. Foreign code
 //! retains responsibility for allocations and for honoring callback scope.
 use crate::{ffi::*, loader, validate};

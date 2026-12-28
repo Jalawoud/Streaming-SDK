@@ -1,3 +1,3 @@
-modules/host/encode	vibeshine_encode::windows_adapter::resolve	callback	codecs.windows_adapter.resolve	The trusted settings peer supplies saved name and PnP identity to the SDK adapter resolver. A diagnostic peer receives SDK reports.
-modules/host/encode	vibeshine_encode::windows_adapter::AdapterLookupError::reason	direct	codecs.windows_adapter.resolve	Each Windows lookup failure returns the SDK explanation with its error kind.
-modules/host/encode	vibeshine_encode::windows_adapter::AdapterLookupError::evidence_incomplete	direct	codecs.windows_adapter.resolve	The error reply identifies incomplete inventory independently from a definite missing or ambiguous device.
+modules/host/encode	streaming_host_encode::windows_adapter::resolve	callback	codecs.windows_adapter.resolve	The trusted settings peer supplies saved name and PnP identity to the SDK adapter resolver. A diagnostic peer receives SDK reports.
+modules/host/encode	streaming_host_encode::windows_adapter::AdapterLookupError::reason	direct	codecs.windows_adapter.resolve	Each Windows lookup failure returns the SDK explanation with its error kind.
+modules/host/encode	streaming_host_encode::windows_adapter::AdapterLookupError::evidence_incomplete	direct	codecs.windows_adapter.resolve	The error reply identifies incomplete inventory independently from a definite missing or ambiguous device.

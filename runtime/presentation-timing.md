@@ -45,7 +45,7 @@ For a hosted viewer, `stream_stats` uses the remote client’s network report wh
 
 ## Interpreting the VRR budget
 
-The CLI accepts a fixed allowance in whole milliseconds from 1 to 50. For example, `--vrr=1,8ms,9950,120,500,1` enables VRR with an 8 ms allowance, a 99.50% target, 120 seconds of history, 500 µs tolerance and smoothing enabled. A bare number in the second field is still measured in thousandths of a source frame. The [pacing API](../client/include/pacing_provider.h) uses `M7_FIXED_BUFFER_TIME` for a fixed budget and receives the equivalent frame-relative value at the negotiated rate.
+The CLI accepts a fixed allowance in whole milliseconds from 1 to 50. For example, `--vrr=1,8ms,9950,120,500,1` enables VRR with an 8 ms allowance, a 99.50% target, 120 seconds of history, 500 µs tolerance and smoothing enabled. A bare number in the second field is still measured in thousandths of a source frame. The [pacing API](../client/include/pacing_provider.h) uses `STREAMING_FIXED_BUFFER_TIME` for a fixed budget and receives the equivalent frame-relative value at the negotiated rate.
 
 On timed Vulkan FIFO under Wayland, the controller limits the 95th percentile of estimated added delay over five seconds of matched originals. The compact HUD shows the median of those estimates. Individual holds can exceed the allowance. A higher allowance can therefore produce the same displayed median for a smooth stream.
 

@@ -1,5 +1,5 @@
-#ifndef VIBESHINE_FFMPEG_DMABUF_VULKAN_H
-#define VIBESHINE_FFMPEG_DMABUF_VULKAN_H
+#ifndef STREAMING_FFMPEG_DMABUF_VULKAN_H
+#define STREAMING_FFMPEG_DMABUF_VULKAN_H
 
 #include <stdint.h>
 #include <libavcodec/avcodec.h>

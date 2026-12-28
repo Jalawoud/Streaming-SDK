@@ -5,7 +5,7 @@ mod profiles;
 #[cfg(any(target_os = "linux", windows))]
 use profiles::{READ, WRITE};
 #[cfg(any(target_os = "linux", windows))]
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     client::*,
     interfaces::Services,
     logging::{FailureAction, Logger, Warning},
@@ -103,7 +103,7 @@ impl Protocol for Profiles {
 
 #[cfg(any(target_os = "linux", windows))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let host = vibeshine_sdk::state::worker::private()?;
+    let host = streaming_host_sdk::state::worker::private()?;
     worker::router(Profiles(host))?.publish()?;
     Ok(())
 }

@@ -58,7 +58,7 @@ to prepare `$deps/env.sh`. In that shell, run
 ```bash
 source "$deps/env.sh"
 cargo build --manifest-path modules/Cargo.toml --target aarch64-linux-android \
-  --locked -p vibeshine-encode --no-default-features --features ffmpeg \
+  --locked -p streaming-host-encode --no-default-features --features ffmpeg \
   --example android-encoder
 ```
 
@@ -84,7 +84,7 @@ inside `display.frame`. Call `retire` before closing the endpoint.
 
 ### Provider implementation
 
-Enable the `capture` feature of `vibeshine-display-engine`. Build with Apple
+Enable the `capture` feature of `streaming-host-display-engine`. Build with Apple
 SDK headers for ScreenCaptureKit. Its runtime requirements are macOS 12.3
 or later and the app’s Screen Recording grant. `has_screen_capture_access()`
 checks the existing grant without prompting. The app controls consent.

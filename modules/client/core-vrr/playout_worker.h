@@ -2,26 +2,26 @@
 #include "playout_rpc.h"
 
 extern "C" {
-uint64_t m7_vrr_deadline_v1(const M7WholeTiming *, unsigned, uint64_t, uint64_t, uint64_t, unsigned, unsigned);
-uint64_t m7_vrr_playout_v1(M7Playout *, const M7WholeTiming *, uint64_t);
-uint64_t m7_vrr_playout_v2(M7FifoClock *, const M7WholeTiming *, uint64_t, uint64_t);
-uint64_t m7_vrr_playout_v3(M7FifoClock *, M7FifoBuffer *, const M7WholeTiming *,
+uint64_t streaming_vrr_deadline_v1(const StreamingWholeTiming *, unsigned, uint64_t, uint64_t, uint64_t, unsigned, unsigned);
+uint64_t streaming_vrr_playout_v1(StreamingPlayout *, const StreamingWholeTiming *, uint64_t);
+uint64_t streaming_vrr_playout_v2(StreamingFifoClock *, const StreamingWholeTiming *, uint64_t, uint64_t);
+uint64_t streaming_vrr_playout_v3(StreamingFifoClock *, StreamingFifoBuffer *, const StreamingWholeTiming *,
                            uint64_t, uint64_t, uint64_t, unsigned, unsigned);
-uint64_t m7_vrr_playout_v4(M7AdaptiveFifo *, const M7WholeTiming *, uint64_t, uint64_t, unsigned, unsigned);
-uint64_t m7_vrr_playout_v5(M7AdaptiveFifo *, M7FifoControl *, const M7WholeTiming *, const M7FifoWindow *, uint64_t);
-uint64_t m7_vrr_playout_v6(M7AdaptiveFifo *, M7FifoControl *, const M7WholeTiming *, const M7FifoWindow *, uint64_t, uint64_t);
-uint64_t m7_vrr_playout_v6_smooth(M7AdaptiveFifo *, M7FifoControl *, const M7WholeTiming *, const M7FifoWindow *, uint64_t, uint64_t);
+uint64_t streaming_vrr_playout_v4(StreamingAdaptiveFifo *, const StreamingWholeTiming *, uint64_t, uint64_t, unsigned, unsigned);
+uint64_t streaming_vrr_playout_v5(StreamingAdaptiveFifo *, StreamingFifoControl *, const StreamingWholeTiming *, const StreamingFifoWindow *, uint64_t);
+uint64_t streaming_vrr_playout_v6(StreamingAdaptiveFifo *, StreamingFifoControl *, const StreamingWholeTiming *, const StreamingFifoWindow *, uint64_t, uint64_t);
+uint64_t streaming_vrr_playout_v6_smooth(StreamingAdaptiveFifo *, StreamingFifoControl *, const StreamingWholeTiming *, const StreamingFifoWindow *, uint64_t, uint64_t);
 }
 
 struct PlayoutApi {
-  decltype(&m7_vrr_deadline_v1) deadline = m7_vrr_deadline_v1;
-  decltype(&m7_vrr_playout_v1) cursor = m7_vrr_playout_v1;
-  decltype(&m7_vrr_playout_v2) fifo = m7_vrr_playout_v2;
-  decltype(&m7_vrr_playout_v3) buffered = m7_vrr_playout_v3;
-  decltype(&m7_vrr_playout_v4) adaptive = m7_vrr_playout_v4;
-  decltype(&m7_vrr_playout_v5) predictive = m7_vrr_playout_v5;
-  decltype(&m7_vrr_playout_v6) at_age = m7_vrr_playout_v6;
-  decltype(&m7_vrr_playout_v6_smooth) smooth = m7_vrr_playout_v6_smooth;
+  decltype(&streaming_vrr_deadline_v1) deadline = streaming_vrr_deadline_v1;
+  decltype(&streaming_vrr_playout_v1) cursor = streaming_vrr_playout_v1;
+  decltype(&streaming_vrr_playout_v2) fifo = streaming_vrr_playout_v2;
+  decltype(&streaming_vrr_playout_v3) buffered = streaming_vrr_playout_v3;
+  decltype(&streaming_vrr_playout_v4) adaptive = streaming_vrr_playout_v4;
+  decltype(&streaming_vrr_playout_v5) predictive = streaming_vrr_playout_v5;
+  decltype(&streaming_vrr_playout_v6) at_age = streaming_vrr_playout_v6;
+  decltype(&streaming_vrr_playout_v6_smooth) smooth = streaming_vrr_playout_v6_smooth;
 
   bool complete() const {
     return deadline && cursor && fifo && buffered && adaptive && predictive && at_age && smooth;
@@ -39,7 +39,7 @@ static bool dispatch_playout(const PlayoutApi &api, const PlayoutRequest &q, Pla
   r = {};
   switch (q.op) {
     case PlayoutOp::Deadline:
-      if (!w->refresh || q.kind > M7_SLOT_RELEASE) return false;
+      if (!w->refresh || q.kind > STREAMING_SLOT_RELEASE) return false;
       r.due = api.deadline(s, q.kind, q.target, q.now, q.motion, w->refresh, w->tolerance);
       return true;
     case PlayoutOp::Cursor:

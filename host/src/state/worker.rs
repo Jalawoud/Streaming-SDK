@@ -18,15 +18,15 @@ use std::sync::Mutex;
 const MAX_FRAME: usize = 4 * MAX_BATCH_BYTES + 256 * 1024;
 
 /// Advertised on the private capability channel for serving workers.
-pub const PRIVATE_RPC_ENV: &str = "VIBESHINE_PRIVATE_RPC";
+pub const PRIVATE_RPC_ENV: &str = "STREAMING_PRIVATE_RPC";
 /// This broker understands deferred RPC. Grants are checked separately.
-pub const DEFERRED_RPC_ENV: &str = "VIBESHINE_DEFERRED_RPC";
+pub const DEFERRED_RPC_ENV: &str = "STREAMING_DEFERRED_RPC";
 /// Windows launcher handoff. Decimal inherited handle for reading broker replies.
 #[cfg(windows)]
-pub const PRIVATE_READ_ENV: &str = "VIBESHINE_WORKER_READ";
+pub const PRIVATE_READ_ENV: &str = "STREAMING_WORKER_READ";
 /// Windows launcher handoff. Decimal inherited handle for writing broker requests.
 #[cfg(windows)]
-pub const PRIVATE_WRITE_ENV: &str = "VIBESHINE_WORKER_WRITE";
+pub const PRIVATE_WRITE_ENV: &str = "STREAMING_WORKER_WRITE";
 
 /// Transport shared by the private service, settings and state connection.
 #[cfg(target_os = "linux")]
@@ -47,11 +47,11 @@ pub fn private() -> StateResult<&'static StateConnection<PrivateChannel>> {
 }
 
 /// A host using `serve_run` advertises completion before finalization.
-pub const COMPLETION_ENV: &str = "VIBESHINE_WORKER_COMPLETION";
+pub const COMPLETION_ENV: &str = "STREAMING_WORKER_COMPLETION";
 /// A host supporting provider decisions on invoked replies sets this to `1`.
-pub const INTERFACE_OUTCOMES_ENV: &str = "VIBESHINE_WORKER_INTERFACE_OUTCOMES";
+pub const INTERFACE_OUTCOMES_ENV: &str = "STREAMING_WORKER_INTERFACE_OUTCOMES";
 /// A host supporting settings on stdio sets this to `1` for its worker.
-pub const STDIO_SETTINGS_ENV: &str = "VIBESHINE_STDIO_SETTINGS";
+pub const STDIO_SETTINGS_ENV: &str = "STREAMING_STDIO_SETTINGS";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

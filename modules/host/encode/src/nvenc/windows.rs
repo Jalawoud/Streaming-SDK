@@ -6,12 +6,12 @@ use crate::d3d11::{
     readback::Readback,
 };
 use std::ffi::c_void;
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     ColorInfo, ColorRange, ColorSpace, ControlResult, CpuFrame, CpuPlane, EncoderConfig,
     EncoderFrame, FrameKind, NativeFormat, NativeFrame, PixelFormat, RtxHdrSettings,
 };
-use vibeshine_sdk::logging::{FailureAction, Logger};
-use vibeshine_sdk::outcome::Decision;
+use streaming_host_sdk::logging::{FailureAction, Logger};
+use streaming_host_sdk::outcome::Decision;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
 };

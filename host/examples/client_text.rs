@@ -1,7 +1,7 @@
 //! A standalone paired text endpoint. The host checks device permission,
 //! connection scope and the operator's separate service grant. The worker
 //! never receives the clipboard bytes or a desktop handle.
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     client::{
         Check, DevicePolicy, MAX_BODY, Manifest, Protocol, Route, Rule, Scope, Source, Target,
     },
@@ -59,7 +59,7 @@ impl Protocol for Notes {
                 scope: Scope::Connected,
                 max_body,
                 target: Target::Service {
-                    interface: Requirement::new("vibeshine.desktop-text", 1, 0),
+                    interface: Requirement::new("streaming.desktop-text", 1, 0),
                     operation: method.into(),
                 },
             });
@@ -69,6 +69,6 @@ impl Protocol for Notes {
 }
 
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
-    vibeshine_sdk::client::worker::router(Notes)?.publish()?;
+    streaming_host_sdk::client::worker::router(Notes)?.publish()?;
     Ok(())
 }

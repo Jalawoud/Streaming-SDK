@@ -8,7 +8,7 @@ use std::{
 
 // Keep in sync with the descriptor in plugins/src/plugins/packaged.rs.
 pub(super) const MODULE: streaming_updates::Module = streaming_updates::Module {
-    id: "client.launcher-input",
+    id: "client.launcher.input",
     contract: "launcher-input/1",
     target: streaming_updates::TARGET,
     bundled: "1.0.0",

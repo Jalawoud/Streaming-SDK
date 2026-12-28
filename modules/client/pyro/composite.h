@@ -3,7 +3,7 @@
 #include "composite.frag.h"
 #include <cmath>
 
-namespace tsuki_vk {
+namespace streaming_vk {
 
 // The video and composition passes all draw an oversized full-screen triangle
 // into a dynamic rendering attachment. Only the overlay pass needs blending.
@@ -81,7 +81,7 @@ struct Composite {
   // One group per retired command buffer (two real, one speculative).
   // A separate set of groups is reserved for the optional placed picture
   // exposed to plugins before their layers are applied.
-  static constexpr unsigned groups = 6, perGroup = M7_MAX_DRAWS + 1;
+  static constexpr unsigned groups = 6, perGroup = STREAMING_MAX_DRAWS + 1;
   VkDevice device{};
   VkDescriptorPool pool{};
   VkDescriptorSetLayout bindings{};
@@ -146,7 +146,7 @@ struct Composite {
               const Slot &slot, unsigned slotIndex, VkImageView picture,
               const float *source, const float *destination,
               const VkImageView *layers, unsigned count, const float *areas) {
-    require(slotIndex < groups && count <= M7_MAX_DRAWS, "invalid Vulkan composite inputs");
+    require(slotIndex < groups && count <= STREAMING_MAX_DRAWS, "invalid Vulkan composite inputs");
     auto *group = sets + slotIndex * perGroup;
     VkDescriptorBufferInfo buffer{slot.hud, 0, VK_WHOLE_SIZE};
     for (unsigned i = 0; i <= count; ++i) {
@@ -207,4 +207,4 @@ struct Composite {
   }
 };
 
-} // namespace tsuki_vk
+} // namespace streaming_vk

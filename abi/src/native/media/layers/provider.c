@@ -7,12 +7,12 @@ struct State {
     uint32_t reports;
 };
 
-static void *start(const M7OpenV1 *info) {
+static void *start(const StreamingOpenV1 *info) {
     if (info->width != 2 || info->height != 2 || info->format != 1) return NULL;
     return calloc(1, sizeof(struct State));
 }
 
-static int32_t filter(void *ctx, uint8_t *pixels, size_t len, const M7FrameMeta *meta) {
+static int32_t filter(void *ctx, uint8_t *pixels, size_t len, const StreamingFrameMeta *meta) {
     if (len != 6) return -1;
     struct State *s = ctx;
     s->frame = meta->tags[0];
@@ -21,7 +21,7 @@ static int32_t filter(void *ctx, uint8_t *pixels, size_t len, const M7FrameMeta 
     return 0;
 }
 
-static void viewport(void *ctx, M7ViewportV1 *out) {
+static void viewport(void *ctx, StreamingViewportV1 *out) {
     out->source[2] = ((struct State *)ctx)->frame == 9 ? 1.5f : 0.5f;
 }
 
@@ -36,7 +36,7 @@ static int32_t redraw(void *ctx, uint64_t now) {
     return now > 1 ? -1 : (int32_t)now;
 }
 #else
-static int32_t schedule(void *ctx, const M7FrameMeta *meta, uint32_t interval,
+static int32_t schedule(void *ctx, const StreamingFrameMeta *meta, uint32_t interval,
                         uint32_t *offsets, uint32_t capacity) {
     (void)ctx;
     if (capacity < 2 || interval < 4) return 0;
@@ -54,7 +54,7 @@ static int32_t schedule(void *ctx, const M7FrameMeta *meta, uint32_t interval,
 }
 
 #ifndef UNPAIRED
-static int32_t extra(void *ctx, uint8_t *pixels, size_t len, const M7FrameMeta *meta,
+static int32_t extra(void *ctx, uint8_t *pixels, size_t len, const StreamingFrameMeta *meta,
                      uint64_t now, uint32_t index) {
     (void)ctx;
     if (len != 6 || pixels[0] != 43 || index > 1) return -1;
@@ -67,19 +67,19 @@ static int32_t extra(void *ctx, uint8_t *pixels, size_t len, const M7FrameMeta *
 #endif
 #endif
 
-M7_MEDIA_EXPORT const M7MediaV1 *m7_get_media_v1(void) {
-    static const M7VideoLayerV2 provider = {
+STREAMING_MEDIA_EXPORT const StreamingMediaV1 *streaming_get_media_v1(void) {
+    static const StreamingVideoLayerV2 provider = {
         .base = {
-            .version = M7_MEDIA_ABI,
+            .version = STREAMING_MEDIA_ABI,
 #if defined(SHORT) || defined(LEGACY)
-            .size = sizeof(M7MediaV1),
+            .size = sizeof(StreamingMediaV1),
 #else
-            .size = sizeof(M7VideoLayerV2),
+            .size = sizeof(StreamingVideoLayerV2),
 #endif
             .id = "core.video-filter.test",
             .contract = "video-filter/1",
 #ifndef LEGACY
-            .capabilities = M7_ROLE_V2,
+            .capabilities = STREAMING_ROLE_V2,
 #endif
             .open = start,
             .close = free,

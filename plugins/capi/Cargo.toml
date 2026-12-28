@@ -1,11 +1,11 @@
 [package]
-name = "streaming-plugins-c"
+name = "streaming-client-plugins-c"
 version = "1.0.0"
 edition = "2024"
 publish = false
 
 [lib]
-name = "streaming_plugins"
+name = "streaming_client_plugins"
 crate-type = ["cdylib", "staticlib", "rlib"]
 # The C shim shares its library name with the Rust dependency, which
 # confuses rustdoc when testing it separately. It has no Rust examples.
@@ -15,7 +15,7 @@ doctest = false
 
 [dependencies]
 serde_json = "1.0.154"
-manager = { package = "streaming-plugins", path = ".." }
+manager = { package = "streaming-client-plugins", path = ".." }
 
 [dev-dependencies]
 tempfile = "3.27.0"

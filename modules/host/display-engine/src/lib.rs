@@ -5,10 +5,10 @@
 pub mod macos;
 
 #[cfg(all(feature = "capture", target_os = "linux"))]
-pub use vibeshine_virtual_screen as capture;
+pub use streaming_host_virtual_screen as capture;
 
 use serde::Deserialize;
-use vibeshine_sdk::settings::{Component, Field, FieldKind, Schema};
+use streaming_host_sdk::settings::{Component, Field, FieldKind, Schema};
 
 #[cfg(target_os = "linux")]
 pub mod linux;
@@ -16,7 +16,7 @@ pub mod linux;
 #[cfg(any(target_os = "windows", test))]
 pub mod windows;
 
-pub const MODULE_ID: &str = "vibeshine.display-engine";
+pub const MODULE_ID: &str = "streaming.display-engine";
 
 pub fn schema() -> Schema {
     Schema {

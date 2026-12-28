@@ -132,7 +132,7 @@ Failed cleanup keeps the resource fenced. Windows hosts may call
   the current active flag and slot mask. Check again before each use.
 - `record` submits one trusted SessionEvent to the installed monitor.
   `snapshot` reads it. The read-only service requires its own current grant
-  on vibeshine.session major 1.
+  on streaming.session major 1.
 - `audit` reads bounded call history. No service payload is retained.
 - Set `share_network` at open to share the audited network host across
   the graph and signed encoder. Loading a graph file also enables sharing.

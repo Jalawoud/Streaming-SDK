@@ -6,25 +6,25 @@
 enum { FRAMES = 120 };
 
 static int replay(const char *data, const char *package, int providers, uint64_t *targets) {
-    M7PluginManager *manager = m7_plugins_create("org.example.pacer", "1.0.0", data, package);
+    StreamingPluginManager *manager = streaming_plugins_create("org.example.pacer", "1.0.0", data, package);
     if (!manager) return 0;
-    M7PluginPacing *stack = NULL;
-    if (m7_plugins_selected(manager, "video-pacing/1") == providers)
-        stack = m7_plugins_pacing_load(manager);
-    m7_plugins_destroy(manager);
+    StreamingPluginPacing *stack = NULL;
+    if (streaming_plugins_selected(manager, "video-pacing/1") == providers)
+        stack = streaming_plugins_pacing_load(manager);
+    streaming_plugins_destroy(manager);
     if (!stack) return 0;
 
-    const M7PacingV1 *api = m7_plugins_pacing_table(stack);
+    const StreamingPacingV1 *api = streaming_plugins_pacing_table(stack);
     const int32_t settings[] = {1, 1000, 9950, 120, 500, 1};
-    Policy *policy = m7_pacing_compatible(api) ? api->open(60, 120, 1, 1, 1, 0, settings) : NULL;
+    Policy *policy = streaming_pacing_compatible(api) ? api->open(60, 120, 1, 1, 1, 0, settings) : NULL;
     if (!policy) {
-        m7_plugins_pacing_free(stack);
+        streaming_plugins_pacing_free(stack);
         return 0;
     }
     for (uint32_t i = 0; i < FRAMES; ++i) {
         const uint64_t arrival = 2000000 + i * 1000000ull / 60;
         const uint64_t now = arrival + 1200;
-        const M7FrameMeta meta = {{i + 1, i * 1500, 1, 0}, arrival - 300, arrival, arrival + 100, 0, 0, 0};
+        const StreamingFrameMeta meta = {{i + 1, i * 1500, 1, 0}, arrival - 300, arrival, arrival + 100, 0, 0, 0};
         int latched = 0;
         targets[i] = api->plan(policy, &meta, now, now + 10, &latched);
         // Supply identical presentation feedback in both runs to isolate the effect.
@@ -33,7 +33,7 @@ static int replay(const char *data, const char *package, int providers, uint64_t
         api->displayed(policy, i + 1, now + 500, now + 550);
     }
     api->close(policy);
-    m7_plugins_pacing_free(stack);
+    streaming_plugins_pacing_free(stack);
     return 1;
 }
 
@@ -41,7 +41,7 @@ int main(int argc, char **argv) {
     if (argc != 4) return 1;
     uint64_t base[FRAMES], wrapped[FRAMES];
     if (!replay(argv[1], argv[2], 1, base) || !replay(argv[1], argv[3], 2, wrapped)) {
-        fprintf(stderr, "Could not load pacing providers: %s\n", m7_plugins_error());
+        fprintf(stderr, "Could not load pacing providers: %s\n", streaming_plugins_error());
         return 2;
     }
     unsigned scheduled = 0;

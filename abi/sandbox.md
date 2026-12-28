@@ -99,7 +99,7 @@ remains blocked while the preceding worker is being reaped.
 ## Linux device and media grants
 
 Device selectors belong to `resources`. Register the corresponding
-`vibeshine.worker` major 1 operations in host policy and include the exact
+`streaming.worker` major 1 operations in host policy and include the exact
 selectors and operations in the approval. A grant cannot create a missing
 channel. The SDK rechecks the selected render node and installed libraries
 during launch.
@@ -115,7 +115,7 @@ A software encoder channel configuration can look like this.
 
 ```json
 {
-  "policy":{"rules":[{"operation":{"interface":"vibeshine.worker","major":1,"operation":"encoder"},"access":"ordinary"}]},
+  "policy":{"rules":[{"operation":{"interface":"streaming.worker","major":1,"operation":"encoder"},"access":"ordinary"}]},
   "resources":{"encoder_channel":{"timeout_ms":5000}}
 }
 ```

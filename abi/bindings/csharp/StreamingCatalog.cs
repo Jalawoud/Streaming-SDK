@@ -229,7 +229,7 @@ public static class StreamingCatalog
     public const string METHOD_CLIPBOARD_READ = "read";
     public const string METHOD_CLIPBOARD_WRITE = "write";
     public const string DOMAIN_CODECS = "codecs";
-    public const string SHARE_CODECS_HOST_ENCODE = "host.encode";
+    public const string SHARE_CODECS_HOST_VIDEO_ENCODER = "host.video.encoder";
     public const string METHOD_CODECS_AV1_ACCESS_UNIT_IS_FRAMED = "av1_access_unit_is_framed";
     public const string METHOD_CODECS_PYROWAVE_INSTALLED_LIBRARY = "pyrowave.installed_library";
     public const string METHOD_CODECS_PYROWAVE_SUPPORTS_DMABUF_SIZE = "pyrowave.supports_dmabuf_size";
@@ -1112,7 +1112,7 @@ public static class StreamingCatalog
     public const string METHOD_REPORTING_REASON_ALL = "reason.all";
     public const string METHOD_REPORTING_REASON_GET = "reason.get";
     public const string METHOD_REPORTING_REPORT = "report";
-    public const string METHOD_REPORTING_DRIVER_LINUX_VIBESHINE_DRM = "driver.linux_vibeshine_drm";
+    public const string METHOD_REPORTING_DRIVER_LINUX_STREAMING_DRM = "driver.linux_streaming_drm";
     public const string METHOD_REPORTING_DRIVER_NEW = "driver.new";
     public const string METHOD_REPORTING_DRIVER_VALID_ID = "driver.valid_id";
     public const string METHOD_REPORTING_DRIVER_VALID_LIST = "driver.valid_list";

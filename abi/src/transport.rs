@@ -4,7 +4,7 @@ use crate::common::*;
 use serde::Deserialize;
 use serde_json::json as object;
 use std::cell::RefCell;
-use stream_compat::{
+use streaming_compat::{
     Video,
     controller::{self, HapticsPcm},
     fec,

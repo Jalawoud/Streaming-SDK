@@ -40,10 +40,10 @@ def check(root, args):
         raise RuntimeError("the standalone host may only use the binding and embedded C runtime")
     local = {p["name"] for p in packages.values() if p["source"] is None}
     expected = {binary["name"], "streaming-host-plugins", "streaming-host-services",
-                "vibeshine-sdk", "vibeshine-network-reporting", "vibeshine-display-engine",
-                "vibeshine-sdk-security", "vibeshine-sdk-sandbox", "vibeshine-worker-windows",
-                "streaming-abi", "streaming-sdk", "streaming-updates", "tsuki-sdk",
-                "vibeshine-portable", "vibeshine-portable-session", "stream-compat"}
+                "streaming-host-sdk", "streaming-host-network-reporting", "streaming-host-display-engine",
+                "streaming-security", "streaming-sandbox", "streaming-worker-windows",
+                "streaming-abi", "streaming-sdk", "streaming-updates", "streaming-client-sdk",
+                "streaming-portable", "streaming-portable-session", "streaming-compat"}
     if local != expected:
         raise RuntimeError(f"unexpected host dependency graph {local}")
     print("Standalone host source packages", sorted(local), flush=True)

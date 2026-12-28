@@ -11,7 +11,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     audio::AudioHooks,
     encoder::{self, EncoderFrame, EncoderHooks, NativeFormat, NativeSync},
     lifecycle::{Cancellation, ProviderContext},
@@ -29,7 +29,7 @@ type Instance = Arc<Mutex<Option<Host>>>;
 /// listener's instance on a media thread.
 ///
 /// ```no_run
-/// use vibeshine_portable_session::{bindings::{Host, TrustedLibrary}, media::Observers};
+/// use streaming_portable_session::{bindings::{Host, TrustedLibrary}, media::Observers};
 /// let path = std::path::PathBuf::from("/opt/trusted/observer.so");
 /// let observers = Observers::new(move || {
 ///     // SAFETY: this host protects and trusts the installed v1 implementation.

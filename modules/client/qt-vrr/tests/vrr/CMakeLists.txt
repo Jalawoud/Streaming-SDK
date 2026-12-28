@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(m7_vrr_tests LANGUAGES CXX)
+project(streaming_vrr_tests LANGUAGES CXX)
 
 # Headless validation only. The plugin does not link Qt or the simulators.
 find_package(PkgConfig REQUIRED)
@@ -21,7 +21,7 @@ set(native "${root}/..")
 set(vrr "${root}/app/streaming/video/ffmpeg-renderers/pacer/vrr")
 add_library(timing STATIC "${vrr}/vrrtimingcontroller.cpp" "${vrr}/vrrtargetwaiter.cpp"
     "${root}/app/streaming/vrrratepolicy.cpp")
-target_compile_definitions(timing PUBLIC M7_QT_REPLAY_PRESETS)
+target_compile_definitions(timing PUBLIC STREAMING_QT_REPLAY_PRESETS)
 target_link_libraries(timing PUBLIC PkgConfig::PACER_DEPS Threads::Threads)
 function(suite name)
     add_executable(${name} ${name}.cpp ${ARGN})
@@ -58,9 +58,9 @@ target_link_libraries(vrrqueuesim PRIVATE replay)
 add_test(NAME vrrqueuesim COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/contracts.py" queues $<TARGET_FILE:vrrqueuesim>)
 
-# Exercise the actual M7 provider bindings in addition to the controller tests.
+# Exercise the actual the client provider bindings in addition to the controller tests.
 add_library(adapter STATIC "${native}/pacing.cpp")
-# Do not link or inherit the historical worker's presets for M7 playback.
+# Do not link or inherit the historical worker's presets for the client playback.
 target_sources(adapter PRIVATE "${vrr}/vrrtimingcontroller.cpp")
 target_link_libraries(adapter PUBLIC PkgConfig::PACER_DEPS Threads::Threads)
 add_executable(pacing_sweep "${native}/tests/pacing_sweep.cpp")

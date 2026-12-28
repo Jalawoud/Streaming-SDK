@@ -9,7 +9,7 @@ use std::{
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
-use vibeshine_sdk::{library::LibraryEntryKind, logging::Logger};
+use streaming_host_sdk::{library::LibraryEntryKind, logging::Logger};
 const APPINFO_MAGIC: u32 = 0x0756_4429;
 const MAX_APPINFO_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_APPINFO_STRING_TABLE_BYTES: u64 = 16 * 1024 * 1024;
@@ -413,7 +413,7 @@ mod tests {
     }
     fn fixture() -> PathBuf {
         let path = std::env::temp_dir().join(format!(
-            "vibeshine-steam-meta-{}-{}",
+            "streaming-steam-meta-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -471,7 +471,7 @@ mod tests {
     }
     #[test]
     fn public_provider_keeps_appinfo_application_importable() {
-        use vibeshine_sdk::{
+        use streaming_host_sdk::{
             library::{LibraryCoverage, LibraryProvider},
             outcome::Decision,
         };

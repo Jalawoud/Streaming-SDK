@@ -2,12 +2,12 @@
 //! requests. Only this module selects the platform credential store.
 use crate::Error;
 use std::sync::Arc;
-use vibeshine_sdk::state::ProtectedStateStore;
+use streaming_host_sdk::state::ProtectedStateStore;
 #[cfg(any(target_os = "linux", windows))]
 use {
     crate::{Database, database::Store},
     std::path::Path,
-    vibeshine_sdk::state::{StateResult, StateStore},
+    streaming_host_sdk::state::{StateResult, StateStore},
 };
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]

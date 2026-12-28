@@ -3,11 +3,11 @@
 
 use super::{self as d3d11};
 use std::{ptr, thread, time::Duration};
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     CpuFrame, CpuPlane, EncoderError, EncoderErrorKind, EncoderResult, NativeFormat, NativeFrame,
     PixelFormat,
 };
-use vibeshine_sdk::logging::Logger;
+use streaming_host_sdk::logging::Logger;
 use windows::Win32::Graphics::{Direct3D11::*, Dxgi::Common::*};
 
 pub(crate) struct Readback {
@@ -17,7 +17,7 @@ pub(crate) struct Readback {
 }
 
 impl Readback {
-    #[cfg(vibeshine_ffmpeg)]
+    #[cfg(streaming_ffmpeg)]
     pub fn open(adapter: Option<&str>, vendor: u32) -> EncoderResult<Self> {
         let (device, context) = d3d11::open(adapter, vendor).map_err(|error| {
             EncoderError::new(
@@ -39,18 +39,18 @@ impl Readback {
         }
     }
 
-    #[cfg(vibeshine_ffmpeg)]
+    #[cfg(streaming_ffmpeg)]
     pub fn device(&self) -> *mut std::ffi::c_void {
         use windows::core::Interface;
         self.device.as_raw()
     }
 
-    #[cfg(vibeshine_ffmpeg)]
+    #[cfg(streaming_ffmpeg)]
     pub fn probe_image(&self, cpu: CpuFrame) -> EncoderResult<d3d11::probe::ProbeImage> {
         d3d11::probe::ProbeImage::new(&self.device, cpu)
     }
 
-    #[cfg(vibeshine_ffmpeg)]
+    #[cfg(streaming_ffmpeg)]
     pub fn graphics(&self) -> (ID3D11Device, ID3D11DeviceContext) {
         (self.device.clone(), self.context.clone())
     }
@@ -94,7 +94,7 @@ impl Readback {
         copy_frame(frame, format, &map).map(Some)
     }
 
-    #[cfg(vibeshine_ffmpeg)]
+    #[cfg(streaming_ffmpeg)]
     pub fn copy_video_surface(
         &self,
         frame: &NativeFrame,
@@ -119,7 +119,7 @@ impl Readback {
         Ok(Some(texture))
     }
 
-    #[cfg(vibeshine_ffmpeg)]
+    #[cfg(streaming_ffmpeg)]
     pub fn allocate_video_surface(
         &self,
         width: u32,

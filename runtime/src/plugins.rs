@@ -19,7 +19,7 @@ pub(crate) mod sdk_worker;
 mod windows_pipe;
 pub(crate) use crate::application::manager;
 use distribution::LAUNCH_PROVIDERS;
-pub(crate) use streaming_plugins::{
+pub(crate) use streaming_client_plugins::{
     ActivePlugin, Descriptor, Filter, LumaLut, Selected, Selection, client_protocol, manifest,
     packaged, stream_supports_face_maps,
 };

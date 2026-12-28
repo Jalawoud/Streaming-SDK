@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 test "$(bindgen --version)" = "bindgen 0.73.2"
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
-bindgen include/vibeshine.h --allowlist-type 'vs_.*' --allowlist-var 'VS_.*' \
+bindgen include/streaming_portable.h --allowlist-type 'vs_.*' --allowlist-var 'VS_.*' \
   --ignore-functions --with-derive-default --no-layout-tests --no-doc-comments \
   --rust-target 1.85 --rust-edition 2024 --output "$tmp"
 # Macro constants have no intrinsic type in C. Match their Rust use sites.

@@ -16,8 +16,8 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
-pub use vibeshine_sdk::interfaces::{InterfaceError, Requirement};
-pub use vibeshine_sdk::privileges::{
+pub use streaming_host_sdk::interfaces::{InterfaceError, Requirement};
+pub use streaming_host_sdk::privileges::{
     EffectiveGrants, Level, NativeApproval, Operation, Request, WORKER_INTERFACE, WORKER_MAJOR,
 };
 
@@ -452,13 +452,13 @@ impl Caller<'_> {
 pub struct SettingsTarget<'a> {
     pub owner: &'a str,
     pub minimum: Level,
-    pub edits: vibeshine_sdk::settings::PeerEdits,
+    pub edits: streaming_host_sdk::settings::PeerEdits,
 }
 
 impl SettingsTarget<'_> {
     /// Apply the live field classification to the entire call path.
     pub fn access(&self) -> Option<Access> {
-        use vibeshine_sdk::settings::PeerEdits;
+        use streaming_host_sdk::settings::PeerEdits;
         match (self.minimum, self.edits) {
             (_, PeerEdits::Deny) => None,
             (Level::Root, _) => Some(Access::RootOnly),
@@ -479,7 +479,7 @@ impl Caller<'_> {
         operation: &str,
         target: SettingsTarget<'_>,
     ) -> bool {
-        use vibeshine_sdk::settings::peer;
+        use streaming_host_sdk::settings::peer;
         if target.owner.is_empty() || target.owner == owner || peer::field(operation).is_none() {
             return false;
         }

@@ -3,10 +3,10 @@
 use crate::{Manager, Result, Slot, packaged::Arranged};
 use std::ffi::{c_char, c_int, c_void};
 
-/// M7GetPacingV1 in pacing_provider.h. Returns an opaque M7PacingV1 pointer,
+/// StreamingGetPacingV1 in pacing_provider.h. Returns an opaque StreamingPacingV1 pointer,
 /// just like [`PacingPlugin::table`].
 pub type PacingEntry = unsafe extern "C" fn() -> *const c_void;
-/// M7ConfigurePacingV1 in provider_settings.h.
+/// StreamingConfigurePacingV1 in provider_settings.h.
 pub type ConfigurePacing = unsafe extern "C" fn(*const crate::native::KeyValue) -> c_int;
 
 /// Process-local adapter to a player-owned isolated worker. The plugin
@@ -117,7 +117,7 @@ mod loader {
 
     /// Pins the selected libraries. Keep this on the presenter thread.
     pub struct PacingPlugin {
-        // M7PacingV1::open has no context. Reserve the loader even while
+        // StreamingPacingV1::open has no context. Reserve the loader even while
         // configuring providers, when native code may re-enter the host.
         #[cfg(any(windows, target_os = "linux"))]
         _bindings: Vec<crate::native::ApiBindings>,
@@ -323,7 +323,7 @@ mod loader {
                 .collect()
         }
 
-        /// Borrow the M7PacingV1 table from pacing_provider.h. Use one live
+        /// Borrow the StreamingPacingV1 table from pacing_provider.h. Use one live
         /// policy at a time. Recheck optional functions after open, when a
         /// provider may have declined this mode.
         pub fn table(&self) -> *const c_void {

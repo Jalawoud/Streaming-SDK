@@ -26,7 +26,7 @@ Set `STREAMING_VECTORS` to an absolute path to the SDK conformance TSV before
 running CTest to exercise the same byte-for-byte fixtures in both state tests.
 
 ```java
-import com.vibeshine.streaming.Endpoint;
+import org.streaming.sdk.Endpoint;
 
 try (Endpoint state = Endpoint.open("state")) {
     String files = state.callJson("files.list", "{\"area\":\"temporary\"}");
@@ -34,7 +34,7 @@ try (Endpoint state = Endpoint.open("state")) {
 ```
 
 ```kotlin
-import com.vibeshine.streaming.*
+import org.streaming.sdk.*
 
 val reply = withEndpoint("bridge", peer = { _, input -> input.reversedArray() }) {
     it("invoke", byteArrayOf(0, -1, 42))

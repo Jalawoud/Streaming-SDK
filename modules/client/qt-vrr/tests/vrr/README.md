@@ -26,7 +26,7 @@ Assertions remain enabled in Release builds.
   latch selection, bounded depth and rejection of duplicate identities.
 * Replay validation includes the historical release revisions, the current
   eight-gap RTP smoothing mode, scheduled Composition (23) and direct DXGI
-  (24). The incoming-timing fixture follows the M7 host-score window.
+  (24). The incoming-timing fixture follows the client host-score window.
 * `tst_scheduledbuffer` exercises independent readiness, score debt, missing
   measurements, overload, continuity, fractional release and committed phase.
   `pacing_sweep` runs nine recovery legs with Reduce Judder off and on. Every
@@ -81,6 +81,6 @@ Assertions remain enabled in Release builds.
 
 The full Qt application, platform workers and trace recorder remain in
 Moonlight Qt. Run its `tests/vrr/run_trace_contracts.py` separately for those
-components. To check the M7 renderer adapter, including decoder ordering,
+components. To check the client renderer adapter, including decoder ordering,
 also run `scripts/test-pacing-adapter.sh`. Modeled flips cannot establish
 physical display timing.

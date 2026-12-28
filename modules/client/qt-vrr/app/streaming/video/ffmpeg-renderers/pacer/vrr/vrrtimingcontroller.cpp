@@ -1228,7 +1228,7 @@ VrrTimingDecision VrrTimingController::schedule(const PacedFrame& frame,
         m_Parameters.playoutVrr18IntervalFeedback == Vrr18ScheduledRecovery &&
         !rebased && !futureProjection && !cadence.phaseDiscontinuity &&
         cadence.eligible && cadence.usedRtpTimestamp && cadence.frameDelta == 1 && m_HaveLastSubmission;
-    const auto queueHorizonUs = saturatingAdd(nowUs, M7_VRR_QUEUE_HORIZON_US);
+    const auto queueHorizonUs = saturatingAdd(nowUs, STREAMING_VRR_QUEUE_HORIZON_US);
     const bool reserveLimited = scheduledBudget && originalTargetUs > queueHorizonUs &&
         originalTargetUs - queueHorizonUs <= playoutDelayUs;
     if (reserveLimited) {
@@ -2757,7 +2757,7 @@ void VrrTimingController::notePreparationDuration(
 void VrrTimingController::noteGpuService(uint64_t durationUs, uint64_t observedUs)
 {
     if (!m_Parameters.gpuReserveRecovery() || !scheduledNearRefresh() || !observedUs) return;
-    if (observedUs < m_ServiceObservedUs || observedUs - m_ServiceObservedUs >= M7_VRR_FEEDBACK_STALE_US) {
+    if (observedUs < m_ServiceObservedUs || observedUs - m_ServiceObservedUs >= STREAMING_VRR_FEEDBACK_STALE_US) {
         m_ServiceCount = m_ServiceNext = m_SaturatedServices = 0;
         m_ServiceSpreadUs = 0;
     }
@@ -3097,7 +3097,7 @@ void VrrTimingController::noteSubmission(bool submitted, bool cancelled,
         // Upload still needs the full submission lead near refresh, but
         // the display can only advance within its actual refresh headroom.
         const auto submissionLeadUs = scheduledRecovery && scheduledRelease ?
-            m7_vrr_submission_lead_us(m_DisplayPeriodUs) : 0;
+            streaming_vrr_submission_lead_us(m_DisplayPeriodUs) : 0;
         const bool taperRelease = m_Parameters.playoutIntervalReleaseTauUs && belowCeiling;
         uint64_t intervalHoldUs = taperRelease && m_Parameters.playoutIntervalTaperHoldUs ?
             m_Parameters.playoutIntervalTaperHoldUs : m_Parameters.playoutMeanMissHoldUs;
@@ -3322,8 +3322,8 @@ void VrrTimingController::noteSubmission(bool submitted, bool cancelled,
                 const auto horizonUs = saturatingAdd(outputUs, saturatingAdd(m_SourcePeriodUs, m_SourcePeriodUs));
                 if (m_Pending.blockedDecodeReadyUs > horizonUs) {
                     m_ScheduledDecodeOverrunUs = std::min(m_Pending.blockedDecodeReadyUs - horizonUs,
-                        m7_vrr_submission_lead_us(m_DisplayPeriodUs));
-                    m_ScheduledDecodeUntilUs = saturatingAdd(submissionUs, M7_VRR_FEEDBACK_STALE_US);
+                        streaming_vrr_submission_lead_us(m_DisplayPeriodUs));
+                    m_ScheduledDecodeUntilUs = saturatingAdd(submissionUs, STREAMING_VRR_FEEDBACK_STALE_US);
                 }
             }
             if (m_Pending.cadenceEligible) {
@@ -3706,7 +3706,7 @@ uint64_t VrrTimingController::nearRefreshRecoveryUs(uint64_t nowUs, uint64_t nom
     const auto marginUs = std::min(protectedUs, m_ConfiguredStreamPeriodUs) - m_DisplayPeriodUs;
     const auto guardUs = marginUs * 5 / 8;
     const auto toleranceUs = intervalQualityToleranceUs(m_Parameters);
-    const auto leadUs = m7_vrr_submission_lead_us(m_DisplayPeriodUs);
+    const auto leadUs = streaming_vrr_submission_lead_us(m_DisplayPeriodUs);
     // Allow the fitted cadence to dip during a burst. At lower rates
     // intervene only if a matched flip missed the last accepted deadline
     // by more than an upload lead. Never extrapolate a slow frame.
@@ -3943,13 +3943,13 @@ bool VrrTimingController::canRecoverScheduledFrame(const PacedFrame& frame, uint
     // Retired Vulkan query pairs can also prove sustained overload. They
     // cannot establish the completion time of a queued successor.
     if (m_SaturatedServices >= kPlayoutQueueFrames && nowUs >= m_ServiceObservedUs &&
-            nowUs - m_ServiceObservedUs < M7_VRR_FEEDBACK_STALE_US &&
+            nowUs - m_ServiceObservedUs < STREAMING_VRR_FEEDBACK_STALE_US &&
             m_GpuReadinessSamples.empty()) return false;
     if (m_GpuReadinessSamples.size() < kPlayoutQueueFrames) return true;
     auto sample = m_GpuReadinessSamples.rbegin();
     for (size_t i = 0; i < kPlayoutQueueFrames; ++i, ++sample) {
         if (sample->waitUs < m_SourcePeriodUs || sample->completionUs > nowUs ||
-                nowUs - sample->completionUs >= M7_VRR_FEEDBACK_STALE_US) return true;
+                nowUs - sample->completionUs >= STREAMING_VRR_FEEDBACK_STALE_US) return true;
     }
 
     // A queued successor can still be decoding. Restore the floor check
@@ -4877,7 +4877,7 @@ void VrrTimingController::updatePlayoutHistory(
             // A paired release can look free when the previous scheduled
             // floor masks GPU jitter. Protect existing delay only.
             if (m_HaveScheduledDeadline && nowUs >= m_ServiceObservedUs &&
-                    nowUs - m_ServiceObservedUs < M7_VRR_FEEDBACK_STALE_US)
+                    nowUs - m_ServiceObservedUs < STREAMING_VRR_FEEDBACK_STALE_US)
                 requestedDemandUs = std::max(requestedDemandUs,
                     std::min(m_AppliedPlayoutDelayUs, m_ServiceSpreadUs));
             m_UnclampedRequestedPlayoutDelayUs = requestedDemandUs;

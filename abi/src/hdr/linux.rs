@@ -7,7 +7,7 @@ use std::{
     num::NonZeroUsize,
     sync::mpsc::{self, Receiver},
 };
-use vibeshine_encode_truehdr::linux::{
+use streaming_host_encode_truehdr::linux::{
     GpuBuffer, GpuProcessor, OpenFailure, ProcessingFailure, runtime_root,
 };
 

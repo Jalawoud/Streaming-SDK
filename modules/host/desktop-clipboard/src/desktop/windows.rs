@@ -9,7 +9,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vibeshine_sdk::stream::ProviderResult;
+use streaming_host_sdk::stream::ProviderResult;
 use windows_sys::Win32::{
     Foundation::{GlobalFree, HWND},
     System::{

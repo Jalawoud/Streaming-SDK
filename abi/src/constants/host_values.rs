@@ -15,7 +15,7 @@ pub(super) fn add(out: &mut Values<'_>) -> Result<()> {
     worker_identifiers(out)?;
     values!(
         out,
-        "vibeshine_sdk::drivers",
+        "streaming_host_sdk::drivers",
         host::drivers,
         LINUX_VIBESHINE_DRM
     );
@@ -23,7 +23,7 @@ pub(super) fn add(out: &mut Values<'_>) -> Result<()> {
     {
         values!(
             out,
-            "vibeshine_sdk::encoder::worker",
+            "streaming_host_sdk::encoder::worker",
             host::encoder::worker,
             INTERFACE,
             MAJOR,
@@ -35,20 +35,20 @@ pub(super) fn add(out: &mut Values<'_>) -> Result<()> {
         );
         values!(
             out,
-            "vibeshine_sdk::frame_processor",
+            "streaming_host_sdk::frame_processor",
             host::frame_processor,
             OPERATION
         );
     }
     values!(
         out,
-        "vibeshine_sdk::interfaces",
+        "streaming_host_sdk::interfaces",
         host::interfaces,
         MAX_PAYLOAD
     );
     values!(
         out,
-        "vibeshine_sdk::interfaces::capture_observer",
+        "streaming_host_sdk::interfaces::capture_observer",
         host::interfaces::capture_observer,
         INTERFACE,
         MAJOR,
@@ -56,31 +56,31 @@ pub(super) fn add(out: &mut Values<'_>) -> Result<()> {
     );
     values!(
         out,
-        "vibeshine_sdk::interfaces::catalog",
+        "streaming_host_sdk::interfaces::catalog",
         host::interfaces::catalog,
         PAGE_SIZE
     );
     out.put(
-        "vibeshine_sdk::interfaces::catalog::LIST",
+        "streaming_host_sdk::interfaces::catalog::LIST",
         method(host::interfaces::catalog::LIST),
     )?;
     values!(
         out,
-        "vibeshine_sdk::interfaces::display",
+        "streaming_host_sdk::interfaces::display",
         host::interfaces::display,
         ID
     );
     out.put(
-        "vibeshine_sdk::interfaces::display::PREPARE",
+        "streaming_host_sdk::interfaces::display::PREPARE",
         method(host::interfaces::display::PREPARE),
     )?;
     out.put(
-        "vibeshine_sdk::interfaces::display::RELEASE",
+        "streaming_host_sdk::interfaces::display::RELEASE",
         method(host::interfaces::display::RELEASE),
     )?;
     values!(
         out,
-        "vibeshine_sdk::interfaces::extensions",
+        "streaming_host_sdk::interfaces::extensions",
         host::interfaces::extensions,
         EVENTS,
         HOOKS,
@@ -91,33 +91,33 @@ pub(super) fn add(out: &mut Values<'_>) -> Result<()> {
     );
     values!(
         out,
-        "vibeshine_sdk::privileges",
+        "streaming_host_sdk::privileges",
         host::privileges,
         WORKER_INTERFACE,
         WORKER_MAJOR
     );
     values!(
         out,
-        "vibeshine_sdk::rtsp",
+        "streaming_host_sdk::rtsp",
         host::rtsp,
         MAX_BODY_BYTES,
         MAX_HEADER_BYTES
     );
     values!(
         out,
-        "vibeshine_sdk::settings",
+        "streaming_host_sdk::settings",
         host::settings,
         MAX_SAFE_INTEGER
     );
     values!(
         out,
-        "vibeshine_sdk::settings::peer",
+        "streaming_host_sdk::settings::peer",
         host::settings::peer,
         PREFIX
     );
     values!(
         out,
-        "vibeshine_sdk::state",
+        "streaming_host_sdk::state",
         host::state,
         MAX_BATCH_BYTES,
         MAX_BATCH_ITEMS,
@@ -126,13 +126,13 @@ pub(super) fn add(out: &mut Values<'_>) -> Result<()> {
     );
     values!(
         out,
-        "vibeshine_sdk::stream",
+        "streaming_host_sdk::stream",
         host::stream,
         GAMEPAD_HAPTICS_BYTES
     );
     values!(
         out,
-        "vibeshine_sdk::stream::KeyboardText",
+        "streaming_host_sdk::stream::KeyboardText",
         host::stream::KeyboardText,
         MAX_BYTES
     );
@@ -140,34 +140,39 @@ pub(super) fn add(out: &mut Values<'_>) -> Result<()> {
     {
         values!(
             out,
-            "vibeshine_sdk::stream::dmabuf",
+            "streaming_host_sdk::stream::dmabuf",
             host::stream::dmabuf,
             MAX_GAMMA_LUT_ENTRIES
         );
         values!(
             out,
-            "vibeshine_sdk::stream::dmabuf::GammaLut",
+            "streaming_host_sdk::stream::dmabuf::GammaLut",
             host::stream::dmabuf::GammaLut,
             MAX_WIRE_BYTES
         );
     }
     values!(
         out,
-        "vibeshine_sdk::lifecycle",
+        "streaming_host_sdk::lifecycle",
         host::lifecycle,
         CLEANUP_GRACE
     );
-    values!(out, "vibeshine::policy", services, POLICY_VERSION);
     values!(
         out,
-        "vibeshine::plugin_cleanup",
+        "streaming_host_services::policy",
+        services,
+        POLICY_VERSION
+    );
+    values!(
+        out,
+        "streaming_host_services::plugin_cleanup",
         services::plugin_cleanup,
         CLEANUP_GRACE
     );
     // The services crate compiles the exact source of the layers crate.
     values!(
         out,
-        "streaming_layers::plugin_cleanup",
+        "streaming_host_layers::plugin_cleanup",
         services::plugin_cleanup,
         CLEANUP_GRACE
     );
@@ -195,21 +200,21 @@ pub(super) fn add(out: &mut Values<'_>) -> Result<()> {
         );
     }
     out.put(
-        "vibeshine_network_reporting::registry::ReasonCode::ALL",
+        "streaming_host_network_reporting::registry::ReasonCode::ALL",
         reporting_sdk::ReasonCode::ALL
             .iter()
             .map(|item| item.as_str())
             .collect::<Vec<_>>(),
     )?;
     out.put(
-        "vibeshine_sdk_security::callbacks::Callback::SESSION",
+        "streaming_security::callbacks::Callback::SESSION",
         Callback::SESSION
             .into_iter()
             .map(crate::security::callback_name)
             .collect::<Result<Vec<_>>>()?,
     )?;
     out.put(
-        "vibeshine_sdk_security::callbacks::Callback::STREAM",
+        "streaming_security::callbacks::Callback::STREAM",
         Callback::STREAM
             .into_iter()
             .map(crate::security::callback_name)
@@ -219,69 +224,75 @@ pub(super) fn add(out: &mut Values<'_>) -> Result<()> {
 }
 
 fn plans(out: &mut Values<'_>) -> Result<()> {
-    out.put("vibeshine_sdk::session::CURRENT", method(session::CURRENT))?;
-    out.put("vibeshine_sdk::session::EVENT", session::EVENT.name())?;
     out.put(
-        "vibeshine_sdk::session::FRAME_PLAN",
+        "streaming_host_sdk::session::CURRENT",
+        method(session::CURRENT),
+    )?;
+    out.put("streaming_host_sdk::session::EVENT", session::EVENT.name())?;
+    out.put(
+        "streaming_host_sdk::session::FRAME_PLAN",
         session::FRAME_PLAN.name(),
     )?;
-    out.put("vibeshine_sdk::session::PREPARE", session::PREPARE.name())?;
+    out.put(
+        "streaming_host_sdk::session::PREPARE",
+        session::PREPARE.name(),
+    )?;
     values!(
         out,
-        "vibeshine_sdk::session::screens",
+        "streaming_host_sdk::session::screens",
         session::screens,
         MAX_SCREENS
     );
     values!(
         out,
-        "vibeshine_sdk::session::worker",
+        "streaming_host_sdk::session::worker",
         session::worker,
         MOONLIGHT
     );
     out.put(
-        "vibeshine_sdk::session::desktop::Resource::MANAGED",
+        "streaming_host_sdk::session::desktop::Resource::MANAGED",
         session::desktop::Resource::MANAGED
             .iter()
             .map(|slot| slot.name())
             .collect::<Vec<_>>(),
     )?;
     out.put(
-        "vibeshine_sdk::session::processing::AUDIO_PLAN",
+        "streaming_host_sdk::session::processing::AUDIO_PLAN",
         processing::AUDIO_PLAN.name(),
     )?;
     out.put(
-        "vibeshine_sdk::session::processing::GAMEPAD_PLAN",
+        "streaming_host_sdk::session::processing::GAMEPAD_PLAN",
         processing::GAMEPAD_PLAN.name(),
     )?;
     out.put(
-        "vibeshine_sdk::session::processing::INPUT_PLAN",
+        "streaming_host_sdk::session::processing::INPUT_PLAN",
         processing::INPUT_PLAN.name(),
     )?;
     out.put(
-        "vibeshine_sdk::session::processing::LAUNCH_PLAN",
+        "streaming_host_sdk::session::processing::LAUNCH_PLAN",
         processing::LAUNCH_PLAN.name(),
     )?;
     values!(
         out,
-        "vibeshine_sdk::session::color::ColorMatrix",
+        "streaming_host_sdk::session::color::ColorMatrix",
         session::ColorMatrix,
         IDENTITY
     );
     values!(
         out,
-        "vibeshine_sdk::session::processing::audio::AudioPlan",
+        "streaming_host_sdk::session::processing::audio::AudioPlan",
         processing::AudioPlan,
         IDENTITY
     );
     values!(
         out,
-        "vibeshine_sdk::session::processing::gamepad::GamepadPlan",
+        "streaming_host_sdk::session::processing::gamepad::GamepadPlan",
         processing::GamepadPlan,
         IDENTITY
     );
     values!(
         out,
-        "vibeshine_sdk::session::processing::input::InputPlan",
+        "streaming_host_sdk::session::processing::input::InputPlan",
         processing::InputPlan,
         IDENTITY
     );
@@ -292,7 +303,7 @@ fn protocol(out: &mut Values<'_>) -> Result<()> {
     use host::client::{self, hooks};
     values!(
         out,
-        "vibeshine_sdk::client",
+        "streaming_host_sdk::client",
         client,
         CALLER,
         CHUNK,
@@ -301,7 +312,7 @@ fn protocol(out: &mut Values<'_>) -> Result<()> {
     );
     values!(
         out,
-        "vibeshine_sdk::client::access::operations",
+        "streaming_host_sdk::client::access::operations",
         client::operations,
         ASSET,
         CANCEL,
@@ -323,7 +334,7 @@ fn protocol(out: &mut Values<'_>) -> Result<()> {
     );
     values!(
         out,
-        "vibeshine_sdk::client::routes",
+        "streaming_host_sdk::client::routes",
         client,
         MAX_BODY,
         MAX_CATALOG_FIELDS,
@@ -332,12 +343,12 @@ fn protocol(out: &mut Values<'_>) -> Result<()> {
         MAX_ROUTES
     );
     out.put(
-        "vibeshine_sdk::client::routes::SEGMENT",
+        "streaming_host_sdk::client::routes::SEGMENT",
         method(client::SEGMENT),
     )?;
     macro_rules! operations {
         ($($operation:ident),+) => {
-            $(out.put(concat!("vibeshine_sdk::client::", stringify!($operation)),
+            $(out.put(concat!("streaming_host_sdk::client::", stringify!($operation)),
                 method(client::$operation.method))?;)+
         };
     }
@@ -346,7 +357,7 @@ fn protocol(out: &mut Values<'_>) -> Result<()> {
     );
     macro_rules! points {
         ($($point:ident),+) => {
-            $(out.put(concat!("vibeshine_sdk::client::hooks::", stringify!($point)), hooks::$point.name())?;)+
+            $(out.put(concat!("streaming_host_sdk::client::hooks::", stringify!($point)), hooks::$point.name())?;)+
         };
     }
     points!(
@@ -368,7 +379,7 @@ fn protocol(out: &mut Values<'_>) -> Result<()> {
         AFTER_PAIR
     );
     out.put(
-        "vibeshine_sdk::client::hooks::Stage::ALL",
+        "streaming_host_sdk::client::hooks::Stage::ALL",
         hooks::Stage::ALL,
     )
 }
@@ -378,31 +389,31 @@ fn protocol(out: &mut Values<'_>) -> Result<()> {
 fn worker_identifiers(out: &mut Values<'_>) -> Result<()> {
     values!(
         out,
-        "vibeshine_sdk::interfaces::capture_observer",
+        "streaming_host_sdk::interfaces::capture_observer",
         host::interfaces::capture_observer,
         ERROR_REPLIES_ENV
     );
     values!(
         out,
-        "vibeshine_sdk::interfaces::worker::context",
+        "streaming_host_sdk::interfaces::worker::context",
         host::interfaces::worker,
         SCOPED_CALLS_ENV
     );
     values!(
         out,
-        "vibeshine_sdk::privileges",
+        "streaming_host_sdk::privileges",
         host::privileges,
         EFFECTIVE_GRANTS_ENV
     );
     values!(
         out,
-        "vibeshine_sdk::privileges::native",
+        "streaming_host_sdk::privileges::native",
         host::privileges,
         NATIVE_APPROVAL_ENV
     );
     values!(
         out,
-        "vibeshine_sdk::state::worker",
+        "streaming_host_sdk::state::worker",
         host::state::worker,
         COMPLETION_ENV,
         DEFERRED_RPC_ENV,
@@ -413,7 +424,7 @@ fn worker_identifiers(out: &mut Values<'_>) -> Result<()> {
     #[cfg(any(target_os = "linux", windows))]
     values!(
         out,
-        "vibeshine_sdk::network::streaming",
+        "streaming_host_sdk::network::streaming",
         host::network::streaming,
         RECEIVE_ENV,
         SCOPED_NETWORK_ENV,
@@ -423,14 +434,14 @@ fn worker_identifiers(out: &mut Values<'_>) -> Result<()> {
     {
         values!(
             out,
-            "vibeshine_sdk::network::streaming",
+            "streaming_host_sdk::network::streaming",
             host::network::streaming,
             STREAMING_READ_ENV,
             STREAMING_WRITE_ENV
         );
         values!(
             out,
-            "vibeshine_sdk::state::worker",
+            "streaming_host_sdk::state::worker",
             host::state::worker,
             PRIVATE_READ_ENV,
             PRIVATE_WRITE_ENV

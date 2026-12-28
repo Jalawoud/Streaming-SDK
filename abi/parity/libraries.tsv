@@ -1,26 +1,26 @@
-modules/host/remote-sessions	vibeshine_remote_sessions::Catalog::controls	adapter	libraries.remote.catalog	Return the SDK's controls for the host facts before inserting any optional running tile.
-modules/host/remote-sessions	vibeshine_remote_sessions::Catalog::leading_controls	direct	libraries.remote.leading_controls	Compute the insertion boundary on caller-supplied entries with the SDK catalog.
-modules/host/remote-sessions	vibeshine_remote_sessions::Catalog::running_tile	adapter	libraries.remote.catalog	Use facts.running and occupied IDs to create the permitted collision-free resume entry.
-modules/host/remote-sessions	vibeshine_remote_sessions::Control::available	direct	libraries.remote.control	Evaluate hidden controls and reconnect against the selected control.
-modules/host/remote-sessions	vibeshine_remote_sessions::Control::entry	direct	libraries.remote.control	Return the canonical public entry for the selected control.
-modules/host/remote-sessions	vibeshine_remote_sessions::Control::from_id	direct	libraries.remote.control	Resolve by.id including ranked and cached aliases, with null for an unknown number.
-modules/host/remote-sessions	vibeshine_remote_sessions::Control::from_uuid	direct	libraries.remote.control	Resolve by.uuid using the SDK case-insensitive decoder or return null.
-modules/host/remote-sessions	vibeshine_remote_sessions::Control::id	data	libraries.remote.control	The control's canonical id selects its manifest action and is returned as entry.id.
-modules/host/remote-sessions	vibeshine_remote_sessions::Control::system_key	direct	libraries.remote.control	Return the launcher visibility key or null for a non-launcher.
-modules/host/remote-sessions	vibeshine_remote_sessions::Control::uuid	data	libraries.remote.control	The SDK constructs entry.uuid from the selected control's UUID.
-modules/host/remote-sessions	vibeshine_remote_sessions::legacy_session_uuids	direct	libraries.remote.legacy_session_uuids	Return the SDK migration list independently of current menu visibility.
-modules/host/remote-sessions	vibeshine_remote_sessions::reserved_title	direct	libraries.remote.reserved_title	Use the SDK's leading whitespace and case rules on a supplied title.
-modules/host/apollo-compat	vibeshine_apollo::catalog::special	direct	libraries.apollo.special	Check membership in the synthetic ID set, which excludes desktop.
-modules/host/apollo-compat	vibeshine_apollo::catalog::tile_png	direct	libraries.apollo.tile_png	Copy the fixed built-in PNG, encoding a missing image as zero bytes.
-modules/host/apollo-compat	vibeshine_apollo::detect	adapter	libraries.apollo.detect	Resolve request fields from the provided map for the SDK's path-specific detector.
-modules/host/apollo-compat	vibeshine_apollo::is_uuid	direct	libraries.apollo.is_uuid	Return the SDK UUID syntax predicate on a string.
-modules/host/apollo-compat	vibeshine_apollo::launch::Pacing::rules	adapter	libraries.apollo.rules	Construct Pacing from all three fields and serialize its ordered rate rules unchanged.
-modules/host/apollo-compat	vibeshine_apollo::launch::parse_mode	direct	libraries.apollo.parse_mode	Return the parsed display mode in millihertz, or null on invalid input.
-modules/host/apollo-compat	vibeshine_apollo::permissions::Grants::allows	direct	libraries.apollo.grants	Return the SDK any-bit test for the given mask as allows.
-modules/host/apollo-compat	vibeshine_apollo::permissions::Grants::catalog	direct	libraries.apollo.grants	Return effective catalog access from the supplied grant bits.
-modules/host/apollo-compat	vibeshine_apollo::permissions::Grants::view	direct	libraries.apollo.grants	Return effective viewing access including the SDK launch implication.
-modules/host/apollo-compat	vibeshine_apollo::schema	direct	libraries.apollo.schema	Return the complete built-in Apollo settings declaration.
-modules/host/steam-library	vibeshine_steam_library::SteamProvider::new	lifecycle	libraries.@open	Construct and retain a SteamProvider for trusted explicit roots until close, used by discover and artwork.
-modules/host/steam-library	vibeshine_steam_library::default_roots	direct	libraries.steam.default_roots	Follow the SDK's per-platform current-user checks when the host opts into default roots.
-modules/host/steam-library	vibeshine_steam_library::discover	adapter	libraries.steam.scan	Serialize all Game fields and the completeness flag, retaining the first scan warning inline.
-modules/host/steam-library	vibeshine_steam_library::launch::launch_command	direct	libraries.steam.launch_command	Use the re-exported canonical app ID projection, preserving null for invalid or unsupported IDs.
+modules/host/remote-sessions	streaming_host_remote_sessions::Catalog::controls	adapter	libraries.remote.catalog	Return the SDK's controls for the host facts before inserting any optional running tile.
+modules/host/remote-sessions	streaming_host_remote_sessions::Catalog::leading_controls	direct	libraries.remote.leading_controls	Compute the insertion boundary on caller-supplied entries with the SDK catalog.
+modules/host/remote-sessions	streaming_host_remote_sessions::Catalog::running_tile	adapter	libraries.remote.catalog	Use facts.running and occupied IDs to create the permitted collision-free resume entry.
+modules/host/remote-sessions	streaming_host_remote_sessions::Control::available	direct	libraries.remote.control	Evaluate hidden controls and reconnect against the selected control.
+modules/host/remote-sessions	streaming_host_remote_sessions::Control::entry	direct	libraries.remote.control	Return the canonical public entry for the selected control.
+modules/host/remote-sessions	streaming_host_remote_sessions::Control::from_id	direct	libraries.remote.control	Resolve by.id including ranked and cached aliases, with null for an unknown number.
+modules/host/remote-sessions	streaming_host_remote_sessions::Control::from_uuid	direct	libraries.remote.control	Resolve by.uuid using the SDK case-insensitive decoder or return null.
+modules/host/remote-sessions	streaming_host_remote_sessions::Control::id	data	libraries.remote.control	The control's canonical id selects its manifest action and is returned as entry.id.
+modules/host/remote-sessions	streaming_host_remote_sessions::Control::system_key	direct	libraries.remote.control	Return the launcher visibility key or null for a non-launcher.
+modules/host/remote-sessions	streaming_host_remote_sessions::Control::uuid	data	libraries.remote.control	The SDK constructs entry.uuid from the selected control's UUID.
+modules/host/remote-sessions	streaming_host_remote_sessions::legacy_session_uuids	direct	libraries.remote.legacy_session_uuids	Return the SDK migration list independently of current menu visibility.
+modules/host/remote-sessions	streaming_host_remote_sessions::reserved_title	direct	libraries.remote.reserved_title	Use the SDK's leading whitespace and case rules on a supplied title.
+modules/host/apollo-compat	streaming_host_apollo::catalog::special	direct	libraries.apollo.special	Check membership in the synthetic ID set, which excludes desktop.
+modules/host/apollo-compat	streaming_host_apollo::catalog::tile_png	direct	libraries.apollo.tile_png	Copy the fixed built-in PNG, encoding a missing image as zero bytes.
+modules/host/apollo-compat	streaming_host_apollo::detect	adapter	libraries.apollo.detect	Resolve request fields from the provided map for the SDK's path-specific detector.
+modules/host/apollo-compat	streaming_host_apollo::is_uuid	direct	libraries.apollo.is_uuid	Return the SDK UUID syntax predicate on a string.
+modules/host/apollo-compat	streaming_host_apollo::launch::Pacing::rules	adapter	libraries.apollo.rules	Construct Pacing from all three fields and serialize its ordered rate rules unchanged.
+modules/host/apollo-compat	streaming_host_apollo::launch::parse_mode	direct	libraries.apollo.parse_mode	Return the parsed display mode in millihertz, or null on invalid input.
+modules/host/apollo-compat	streaming_host_apollo::permissions::Grants::allows	direct	libraries.apollo.grants	Return the SDK any-bit test for the given mask as allows.
+modules/host/apollo-compat	streaming_host_apollo::permissions::Grants::catalog	direct	libraries.apollo.grants	Return effective catalog access from the supplied grant bits.
+modules/host/apollo-compat	streaming_host_apollo::permissions::Grants::view	direct	libraries.apollo.grants	Return effective viewing access including the SDK launch implication.
+modules/host/apollo-compat	streaming_host_apollo::schema	direct	libraries.apollo.schema	Return the complete built-in Apollo settings declaration.
+modules/host/steam-library	streaming_host_steam_library::SteamProvider::new	lifecycle	libraries.@open	Construct and retain a SteamProvider for trusted explicit roots until close, used by discover and artwork.
+modules/host/steam-library	streaming_host_steam_library::default_roots	direct	libraries.steam.default_roots	Follow the SDK's per-platform current-user checks when the host opts into default roots.
+modules/host/steam-library	streaming_host_steam_library::discover	adapter	libraries.steam.scan	Serialize all Game fields and the completeness flag, retaining the first scan warning inline.
+modules/host/steam-library	streaming_host_steam_library::launch::launch_command	direct	libraries.steam.launch_command	Use the re-exported canonical app ID projection, preserving null for invalid or unsupported IDs.

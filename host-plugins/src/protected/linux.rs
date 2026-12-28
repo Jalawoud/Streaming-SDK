@@ -14,7 +14,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use vibeshine_sdk::state::worker::{StateConnection, serve_granted};
+use streaming_host_sdk::state::worker::{StateConnection, serve_granted};
 
 const STORAGE: &str = "/var/lib/vibeshine-protected";
 const RUNTIME: &str = "/run/vibeshine-protected";
@@ -47,9 +47,9 @@ fn authenticated(socket: &Path) -> Result<StateConnection<UnixStream>, Error> {
 struct Broker(PathBuf);
 
 impl ProtectedStateStore for Broker {
-    fn get_secret(&self, key: &str) -> vibeshine_sdk::state::StateResult<Option<Vec<u8>>> {
+    fn get_secret(&self, key: &str) -> streaming_host_sdk::state::StateResult<Option<Vec<u8>>> {
         authenticated(&self.0)
-            .map_err(|_| vibeshine_sdk::state::StateError::Unavailable)?
+            .map_err(|_| streaming_host_sdk::state::StateError::Unavailable)?
             .get_secret(key)
     }
     fn compare_exchange_secret(
@@ -57,9 +57,9 @@ impl ProtectedStateStore for Broker {
         key: &str,
         expected: Option<&[u8]>,
         value: Option<&[u8]>,
-    ) -> vibeshine_sdk::state::StateResult<()> {
+    ) -> streaming_host_sdk::state::StateResult<()> {
         authenticated(&self.0)
-            .map_err(|_| vibeshine_sdk::state::StateError::Unavailable)?
+            .map_err(|_| streaming_host_sdk::state::StateError::Unavailable)?
             .compare_exchange_secret(key, expected, value)
     }
 }

@@ -1,4 +1,4 @@
-//! Native host and plugin support for the Vibeshine v1 C ABI.
+//! Native host and plugin support for the Streaming v1 C ABI.
 //!
 //! The public header is the source of truth. The runtime owns validation,
 //! instance lifetime and dispatch. Admission and grants belong to the host.

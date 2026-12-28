@@ -2,7 +2,7 @@
 
 The SDK can turn controller input into a USB device on the streaming host. A client can keep its existing controller transport. Only the host needs a USB receiver. The same USB/IP protocol library can also be used directly in either application.
 
-Applications use the [C API](../../abi/README.md) or a language binding. Enable `viewer-modules` or `host-modules` on `streaming-abi` for [`keymap`](../../abi/keymap.md#sdl-snapshots) and [`usbip`](../../abi/usbip.md). The [`devices`](../../abi/devices.md) endpoint requires `host-modules`. Rust applications use [`streaming-sdk`](../../abi/bindings/rust/README.md) with the same domains and methods.
+Applications use the [C API](../../abi/README.md) or a language binding. Enable `client-modules` or `host-modules` on `streaming-abi` for [`keymap`](../../abi/keymap.md#sdl-snapshots) and [`usbip`](../../abi/usbip.md). The [`devices`](../../abi/devices.md) endpoint requires `host-modules`. Rust applications use [`streaming-sdk`](../../abi/bindings/rust/README.md) with the same domains and methods.
 
 ## Client with its own SDL loop
 
@@ -67,7 +67,7 @@ DualShock 4, DualSense, Switch Pro and Steam Controller expose native motion. Th
 
 Open [`devices`](../../abi/devices.md#session-provider) with a trusted peer per session. For Moonlight, call `decode` with kind `12` and the body as a JSON byte array in `data`. Use `provider.open`, `provider.apply` and `provider.feedback` for the authorized session. Check each apply and feedback decision, route feedback to its originating slot and call `provider.close` on revocation or disconnect.
 
-The Rust provider examples below use `vibeshine-input-devices` from `sdk/modules/host/input-devices`. For Moonlight, the implementation calls `decode(0x0c, &body)`. An existing input loop can also construct SDK `InputEvent` values directly. Confirm the current controller grant after any input transforms.
+The Rust provider examples below use `streaming-host-input-devices` from `sdk/modules/host/input-devices`. For Moonlight, the implementation calls `decode(0x0c, &body)`. An existing input loop can also construct SDK `InputEvent` values directly. Confirm the current controller grant after any input transforms.
 
 On macOS, wrap the existing desktop input provider with `usbip::with_macusbip(desktop, logger)`. Create one provider per connection. Apply authorized events, poll feedback and call `InputProvider::cleanup` on revocation or disconnect. Forward feedback only to its originating session and slot. A new attachment is pending until the receiver polls its interrupt endpoint. A missing receiver degrades controller input independently of desktop input.
 
@@ -78,8 +78,8 @@ For local SDL input without a Moonlight connection:
 ```rust
 use streaming_usbip::macos::MacUsbIp;
 use streaming_input::sdl::SdlModel;
-use vibeshine_input_devices::usbip::{GamepadDevice, GamepadProfile};
-use vibeshine_sdk::stream::GamepadCapabilities;
+use streaming_host_input_devices::usbip::{GamepadDevice, GamepadProfile};
+use streaming_host_sdk::stream::GamepadCapabilities;
 
 // Allocate a fresh bus ID and a distinct six-byte device address per attachment.
 let model = SdlModel::from_sdl3(type_id, vendor, product);
@@ -105,7 +105,7 @@ An error or a five-second timeout during detach is reported to the caller. Emerg
 Run this in an idle macOS login session from the SDK checkout. It creates a controller for about eight seconds and sends synthetic button, stick and trigger input. It reports feedback and checks that the receiver read the device. For independent verification, observe the input in a separate gamepad application, request rumble and check for a nonzero motor response.
 
 ```sh
-cargo run --manifest-path modules/Cargo.toml -p vibeshine-input-devices \
+cargo run --manifest-path modules/Cargo.toml -p streaming-host-input-devices \
   --example usbip_gamepad -- "/Applications/USBIP Client.app"
 ```
 

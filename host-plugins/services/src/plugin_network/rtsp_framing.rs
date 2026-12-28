@@ -1,7 +1,7 @@
 use std::io::{self, BufRead, Read, Write};
 use std::str::FromStr;
 
-use vibeshine_sdk::rtsp::{
+use streaming_host_sdk::rtsp::{
     Header, MAX_BODY_BYTES, MAX_HEADER_BYTES, RtspRequest, RtspResponse, is_token,
 };
 

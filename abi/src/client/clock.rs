@@ -24,7 +24,7 @@ impl Endpoint for Clock {
             "capture_clock" => {
                 let host: u64 = parse(input)?;
                 let mut clock = CaptureClock::default();
-                // SAFETY: M7CaptureClock layout matches capture_clock.h and the
+                // SAFETY: StreamingCaptureClock layout matches capture_clock.h and the
                 // runtime locks its tracker while writing the borrowed output.
                 let ready = unsafe { ml_capture_clock(host, &mut clock) };
                 json((ready != 0).then_some(clock))

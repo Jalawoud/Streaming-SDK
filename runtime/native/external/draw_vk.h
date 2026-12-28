@@ -19,7 +19,7 @@ class VulkanUpload {
     VkDeviceMemory memory{};
     void *mapped{};
     size_t capacity{};
-  } uploads[M7_VULKAN_DRAW_SLOTS][2]{}, download{};
+  } uploads[STREAMING_VULKAN_DRAW_SLOTS][2]{}, download{};
 
   struct Input {
     VkImage image{};
@@ -132,7 +132,7 @@ class VulkanUpload {
   }
 
   bool open(const void *resource) {
-    auto *api = static_cast<const M7VulkanDeviceV1 *>(resource);
+    auto *api = static_cast<const StreamingVulkanDeviceV1 *>(resource);
     if (device || !api || api->size < sizeof(*api) || !api->get_proc ||
         !api->device || !api->physical || !api->instance) return false;
     // Memory properties are queried at instance scope, not through
@@ -145,50 +145,50 @@ class VulkanUpload {
     if (query) query(api->physical, &properties);
     dlclose(loader);
     if (!query) return false;
-#define M7_RESOLVE(member, command) \
+#define STREAMING_RESOLVE(member, command) \
     member = reinterpret_cast<PFN_##command>(api->get_proc(api->device, #command)); \
     if (!member) return false
-    M7_RESOLVE(create, vkCreateBuffer);
-    M7_RESOLVE(destroy, vkDestroyBuffer);
-    M7_RESOLVE(requirements, vkGetBufferMemoryRequirements);
-    M7_RESOLVE(allocate, vkAllocateMemory);
-    M7_RESOLVE(release, vkFreeMemory);
-    M7_RESOLVE(bind, vkBindBufferMemory);
-    M7_RESOLVE(map, vkMapMemory);
-    M7_RESOLVE(unmap, vkUnmapMemory);
-    M7_RESOLVE(copy, vkCmdCopyBufferToImage);
-    M7_RESOLVE(readImage, vkCmdCopyImageToBuffer);
-    M7_RESOLVE(barrier, vkCmdPipelineBarrier);
-#undef M7_RESOLVE
+    STREAMING_RESOLVE(create, vkCreateBuffer);
+    STREAMING_RESOLVE(destroy, vkDestroyBuffer);
+    STREAMING_RESOLVE(requirements, vkGetBufferMemoryRequirements);
+    STREAMING_RESOLVE(allocate, vkAllocateMemory);
+    STREAMING_RESOLVE(release, vkFreeMemory);
+    STREAMING_RESOLVE(bind, vkBindBufferMemory);
+    STREAMING_RESOLVE(map, vkMapMemory);
+    STREAMING_RESOLVE(unmap, vkUnmapMemory);
+    STREAMING_RESOLVE(copy, vkCmdCopyBufferToImage);
+    STREAMING_RESOLVE(readImage, vkCmdCopyImageToBuffer);
+    STREAMING_RESOLVE(barrier, vkCmdPipelineBarrier);
+#undef STREAMING_RESOLVE
     device = api->device;
     return true;
   }
 
-  uint32_t format(const M7DrawFrameV1 &frame) const {
-    auto *target = static_cast<const M7VulkanImageV1 *>(frame.target);
+  uint32_t format(const StreamingDrawFrameV1 &frame) const {
+    auto *target = static_cast<const StreamingVulkanImageV1 *>(frame.target);
     if (!target || target->size < sizeof(*target) || !target->image) return 2;
     return encoding(target->format);
   }
 
-  bool prepare_read(const M7DrawFrameV1 &frame) {
+  bool prepare_read(const StreamingDrawFrameV1 &frame) {
     count = 0;
-    auto *recording = static_cast<const M7VulkanFrameV1 *>(frame.context);
+    auto *recording = static_cast<const StreamingVulkanFrameV1 *>(frame.context);
     if (!device || !recording || recording->size < sizeof(*recording) ||
-        !recording->command || recording->slot >= M7_VULKAN_DRAW_SLOTS ||
+        !recording->command || recording->slot >= STREAMING_VULKAN_DRAW_SLOTS ||
         !drawing::pixels(frame.width, frame.height) || format(frame) > 1) return false;
     if (!frame.image_count) return true;
-    if (recording->size != sizeof(M7VulkanBrokerFrame) || !frame.images ||
-        frame.image_size < sizeof(M7ImageV1) || frame.image_count > drawing::MaxImages)
+    if (recording->size != sizeof(StreamingVulkanBrokerFrame) || !frame.images ||
+        frame.image_size < sizeof(StreamingImageV1) || frame.image_count > drawing::MaxImages)
       return false;
-    auto *broker = static_cast<const M7VulkanBrokerFrame *>(frame.context);
+    auto *broker = static_cast<const StreamingVulkanBrokerFrame *>(frame.context);
     if (!broker->owner || !broker->submit) return false;
 
     size_t total = 0;
-    const size_t available = LIMIT - sizeof(drawing::Frame) - sizeof(M7LayerV1)
+    const size_t available = LIMIT - sizeof(drawing::Frame) - sizeof(StreamingLayerV1)
                              - sizeof(drawing::Image) * frame.image_count;
     for (uint32_t i = 0; i < frame.image_count; ++i) {
-      const auto *image = m7_image(&frame, i);
-      auto *src = static_cast<const M7VulkanImageV1 *>(image->texture ? image->texture : image->view);
+      const auto *image = streaming_image(&frame, i);
+      auto *src = static_cast<const StreamingVulkanImageV1 *>(image->texture ? image->texture : image->view);
       const size_t bytes = drawing::pixels(image->width, image->height);
       if (!src || src->size < sizeof(*src) || !src->image || encoding(src->format) > 1 ||
           !bytes || bytes > available - total) return false;
@@ -220,7 +220,7 @@ class VulkanUpload {
     return true;
   }
 
-  bool read(size_t index, const M7ImageV1 &image, uint8_t *dest, size_t bytes, uint32_t &type) {
+  bool read(size_t index, const StreamingImageV1 &image, uint8_t *dest, size_t bytes, uint32_t &type) {
     if (index >= count || !dest) return false;
     const auto &src = images[index];
     if (src.width != image.width || src.height != image.height ||
@@ -231,11 +231,11 @@ class VulkanUpload {
     return true;
   }
 
-  bool upload(const M7DrawFrameV1 &frame, const uint8_t *rgba, size_t bytes, bool layer = true) {
-    auto *recording = static_cast<const M7VulkanFrameV1 *>(frame.context);
-    auto *target = static_cast<const M7VulkanImageV1 *>(frame.target);
+  bool upload(const StreamingDrawFrameV1 &frame, const uint8_t *rgba, size_t bytes, bool layer = true) {
+    auto *recording = static_cast<const StreamingVulkanFrameV1 *>(frame.context);
+    auto *target = static_cast<const StreamingVulkanImageV1 *>(frame.target);
     if (!device || !recording || recording->size < sizeof(*recording) ||
-        !recording->command || recording->slot >= M7_VULKAN_DRAW_SLOTS ||
+        !recording->command || recording->slot >= STREAMING_VULKAN_DRAW_SLOTS ||
         format(frame) > 1 || !rgba || !bytes ||
         bytes != drawing::pixels(frame.width, frame.height)) return false;
     auto &slot = uploads[recording->slot][layer];
@@ -253,10 +253,10 @@ class VulkanUpload {
 namespace external {
 struct VulkanUpload {
   bool open(const void *) { return false; }
-  uint32_t format(const M7DrawFrameV1 &) const { return 2; }
-  bool prepare_read(const M7DrawFrameV1 &) { return false; }
-  bool read(size_t, const M7ImageV1 &, uint8_t *, size_t, uint32_t &) { return false; }
-  bool upload(const M7DrawFrameV1 &, const uint8_t *, size_t, bool = true) { return false; }
+  uint32_t format(const StreamingDrawFrameV1 &) const { return 2; }
+  bool prepare_read(const StreamingDrawFrameV1 &) { return false; }
+  bool read(size_t, const StreamingImageV1 &, uint8_t *, size_t, uint32_t &) { return false; }
+  bool upload(const StreamingDrawFrameV1 &, const uint8_t *, size_t, bool = true) { return false; }
 };
 } // namespace external
 #endif

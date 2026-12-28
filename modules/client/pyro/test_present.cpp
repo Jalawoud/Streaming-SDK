@@ -111,7 +111,7 @@ static void decodeQueueTest() {
     calls.push_back(c);
     return VK_SUCCESS;
   };
-  M7Display d;
+  StreamingDisplay d;
   d.queue = VkQueue(1);
   d.window = reinterpret_cast<SDL_Window *>(&d);
   d.playout = true;
@@ -160,26 +160,26 @@ static void decodeQueueTest() {
 
 // Exercise the overlap gate without requiring two Vulkan queue families.
 static void overlapTest() {
-  M7Display d;
+  StreamingDisplay d;
   d.playout = true;
   d.timedFifo = true;
   d.queue = reinterpret_cast<VkQueue>(&d.slots[0]);
-  require(!m7_display_can_overlap_decode(&d), "missing compute queue");
+  require(!streaming_display_can_overlap_decode(&d), "missing compute queue");
   d.compute = d.queue;
-  require(!m7_display_can_overlap_decode(&d), "graphics owns the same queue");
+  require(!streaming_display_can_overlap_decode(&d), "graphics owns the same queue");
   d.compute = reinterpret_cast<VkQueue>(&d.slots[1]);
-  require(m7_display_can_overlap_decode(&d), "separate compute queue unavailable");
+  require(streaming_display_can_overlap_decode(&d), "separate compute queue unavailable");
   d.historyRead = true;
-  require(!m7_display_can_overlap_decode(&d), "history release uses graphics");
+  require(!streaming_display_can_overlap_decode(&d), "history release uses graphics");
   d.historyRead = false;
   d.slots[d.current].decodePending = true;
-  require(!m7_display_can_overlap_decode(&d), "overwriting an undrawn picture");
+  require(!streaming_display_can_overlap_decode(&d), "overwriting an undrawn picture");
   d.slots[d.current].decodePending = false;
-  d.input = M7_INPUT_FILTER;
-  require(!m7_display_can_overlap_decode(&d), "planar provider needs synchronous decode");
-  d.input = M7_INPUT_DIRECT;
+  d.input = STREAMING_INPUT_FILTER;
+  require(!streaming_display_can_overlap_decode(&d), "planar provider needs synchronous decode");
+  d.input = STREAMING_INPUT_DIRECT;
   d.timedFifo = false;
-  require(!m7_display_can_overlap_decode(&d), "FIFO clock unavailable");
+  require(!streaming_display_can_overlap_decode(&d), "FIFO clock unavailable");
 }
 
 static void metadataTest() {
@@ -190,8 +190,8 @@ static void metadataTest() {
   static int updates;
   // Regular tracking spans at most two intervening originals.
   // A sparse comparison also needs the span since the previous search.
-  M7Display d;
-  M7FrameMeta frame{{UINT32_MAX - 1, UINT32_MAX - 1000, 1, 1}};
+  StreamingDisplay d;
+  StreamingFrameMeta frame{{UINT32_MAX - 1, UINT32_MAX - 1000, 1, 1}};
   auto advance = [&](float phase, unsigned ticks) {
     Settings settings{};
     settings.phase = phase;
@@ -242,7 +242,7 @@ static void metadataTest() {
   frame.lost_packets = 0;
   advance(0, 1500);
   advance(.8f, 1500);
-  m7_display_reset_motion(&d);
+  streaming_display_reset_motion(&d);
   require(!advance(.8f, 1500).intervalRatio, "suspended motion history");
   d.setMetadata = [](VkDevice, uint32_t count, const VkSwapchainKHR *,
                      const VkHdrMetadataEXT *metadata) {
@@ -250,7 +250,7 @@ static void metadataTest() {
     sent = *metadata;
     ++updates;
   };
-  M7Hdr host{{{35400, 14600}, {8500, 39850}, {6550, 2300}},
+  StreamingHdr host{{{35400, 14600}, {8500, 39850}, {6550, 2300}},
              {15635, 16450},
              1000,
              50,
@@ -259,7 +259,7 @@ static void metadataTest() {
              470};
   const VkSurfaceFormatKHR sdr{VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
   const VkSurfaceFormatKHR pq{VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT};
-  m7_display_hdr(&d, &host);
+  streaming_display_hdr(&d, &host);
   d.selectSurface({pq, sdr}, true);
   require(!d.hdr && d.format.format == sdr.format, "SDR output forced to HDR");
   d.hdr = true;
@@ -283,24 +283,24 @@ static void metadataTest() {
           "mastering units, order or duplicate update");
   host.rgb[1][0] = 60000;
   host.fall = 900;
-  m7_display_hdr(&d, &host);
+  streaming_display_hdr(&d, &host);
   d.updateMetadata();
   require(!sent.displayPrimaryRed.x && !sent.whitePoint.y &&
               sent.maxLuminance == 1000 && !sent.maxFrameAverageLightLevel,
           "invalid gamut or content light levels");
   host.peak = 1;
   host.black = 10000;
-  m7_display_hdr(&d, &host);
+  streaming_display_hdr(&d, &host);
   d.updateMetadata();
   require(!sent.maxLuminance && !sent.minLuminance, "invalid black level");
-  m7_display_hdr(&d, nullptr);
+  streaming_display_hdr(&d, nullptr);
   d.updateMetadata();
   require(updates == 4 && !sent.maxLuminance && !sent.maxContentLightLevel,
           "stale HDR metadata after SDR transition");
 }
 
 template <class T = uint32_t>
-static std::vector<T> readback(M7Display &d, int plane = -1) {
+static std::vector<T> readback(StreamingDisplay &d, int plane = -1) {
   std::vector<T> pixels(d.extent.width * d.extent.height);
   VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
   ci.size = pixels.size() * sizeof(T);
@@ -368,8 +368,8 @@ static std::vector<uint8_t> unit(std::ifstream &in) {
 static void motionTest(const char *file, bool ten, bool full) {
   constexpr int w = 3840, h = 2160;
   const int profile = 0x10000 << (int(ten) * 2 + int(full));
-  std::unique_ptr<M7Display> d(
-      m7_display_open(nullptr, profile, w, h, ten, 1, 1, 0, nullptr));
+  std::unique_ptr<StreamingDisplay> d(
+      streaming_display_open(nullptr, profile, w, h, ten, 1, 1, 0, nullptr));
   if (!d)
     throw SDL_GetError();
   std::ifstream in(file, std::ios::binary);
@@ -379,24 +379,24 @@ static void motionTest(const char *file, bool ten, bool full) {
   std::vector<int> expected;
   auto sample = [&](int i, float phase) {
     auto &wire = clips[i];
-    if (m7_display_decode(d.get(), wire.data(), wire.size(), nullptr, 0, 0) !=
+    if (streaming_display_decode(d.get(), wire.data(), wire.size(), nullptr, 0, 0) !=
         1)
       throw SDL_GetError();
     if (d->measurePixels && ten && expected.size() >= 2) {
       uint32_t changed = 0;
-      require(m7_display_changed_pixels(d.get(), &changed) == w*h, "missing retired pixel count");
+      require(streaming_display_changed_pixels(d.get(), &changed) == w*h, "missing retired pixel count");
       const int reference = expected[expected.size()-2];
       // At 4K the one-pixel HUD scales to 2x2 and can mask four edits.
       if (reference >= 0) std::printf("GPU %u vs readback %d\n",changed,reference);
       if (reference >= 0)
         require(changed >= uint32_t(reference) && changed <= uint32_t(reference+4),
                 "GPU edit count differs from RGB10 readback");
-      require(!m7_display_changed_pixels(d.get(), &changed), "duplicate retired count");
+      require(!streaming_display_changed_pixels(d.get(), &changed), "duplicate retired count");
     }
     expected.push_back(phase ? -1 : 0);
     const uint32_t white = 0xffffffff;
-    if (m7_display_draw(d.get(), ten, phase, &white, 1, 1, 1, 1, nullptr, -1) ||
-        m7_display_present(d.get()))
+    if (streaming_display_draw(d.get(), ten, phase, &white, 1, 1, 1, 1, nullptr, -1) ||
+        streaming_display_present(d.get()))
       throw SDL_GetError();
     VK(vkDeviceWaitIdle(d->device));
     return readback(*d);
@@ -445,37 +445,37 @@ static void motionTest(const char *file, bool ten, bool full) {
   };
   const bool trace = SDL_getenv("SOOKI_FRAME_TIMING") && !std::strcmp(SDL_getenv("SOOKI_FRAME_TIMING"), "1");
   uint64_t serial = 0;
-  if (trace) m7_display_trace(d.get(), traceClock, 0);
+  if (trace) streaming_display_trace(d.get(), traceClock, 0);
   // Emergency projections with no extra decode. The next normal
   // interpolation must still use the preceding real image as its history.
   sample(0, 0);
   for (int i = 1; i < 5; ++i) {
     auto real = sample(i, i < 3 ? .75f : 0);
-    if (trace) m7_display_trace(d.get(), traceClock, ++serial);
+    if (trace) streaming_display_trace(d.get(), traceClock, ++serial);
     if (d->tickMask) {
       uint64_t draw;
-      require(m7_display_gpu_time(d.get(), &draw) && draw &&
-                  (m7_display_projection_time(d.get()) != 0) == (i >= 3),
+      require(streaming_display_gpu_time(d.get(), &draw) && draw &&
+                  (streaming_display_projection_time(d.get()) != 0) == (i >= 3),
               "retired projection timing must preserve the real frame");
     }
     auto slot = d->current;
     const bool fullInterval = i >= 2;
-    require(!m7_display_replace_step(d.get(), 2) &&
-                !m7_display_predict(d.get(), 1.8f) &&
-                (fullInterval ? m7_display_replace(d.get())
-                              : m7_display_predict(d.get(), 1.75f)) == 1 &&
-                !m7_display_present(d.get()) && slot == d->current &&
-                !m7_display_replace(d.get()) && !m7_display_predict(d.get(), 1.75f),
+    require(!streaming_display_replace_step(d.get(), 2) &&
+                !streaming_display_predict(d.get(), 1.8f) &&
+                (fullInterval ? streaming_display_replace(d.get())
+                              : streaming_display_predict(d.get(), 1.75f)) == 1 &&
+                !streaming_display_present(d.get()) && slot == d->current &&
+                !streaming_display_replace(d.get()) && !streaming_display_predict(d.get(), 1.75f),
             "only one first prediction is allowed per pair");
     for (unsigned step = 1; step <= (fullInterval ? 6u : 1u); ++step) {
       if (step > 1)
-        require(!m7_display_replace_step(d.get(), step + 1) &&
-                    m7_display_replace_step(d.get(), step) == 1 &&
-                    !m7_display_present(d.get()) && slot == d->current &&
-                    !m7_display_replace_step(d.get(), step),
+        require(!streaming_display_replace_step(d.get(), step + 1) &&
+                    streaming_display_replace_step(d.get(), step) == 1 &&
+                    !streaming_display_present(d.get()) && slot == d->current &&
+                    !streaming_display_replace_step(d.get(), step),
                 "projection skipped or duplicated a step");
       if (trace) {
-        m7_display_trace(d.get(), traceClock, ++serial);
+        streaming_display_trace(d.get(), traceClock, ++serial);
         if (d->tickMask)
           require(d->slots[slot ^ 1].recordedQueries == 4 + 2*step, "projection timestamp overwritten");
       }
@@ -503,7 +503,7 @@ static void motionTest(const char *file, bool ten, bool full) {
       require(i < 3 ? matches*100 >= total*95 : matches == total,
               "wrong prediction, real history, hold or cut");
     }
-    require(!m7_display_replace_step(d.get(), fullInterval ? 7 : 2),
+    require(!streaming_display_replace_step(d.get(), fullInterval ? 7 : 2),
             "projection exceeded history limit");
   }
   // Exercise a non-identity LUT with a color input and full desaturation.
@@ -511,7 +511,7 @@ static void motionTest(const char *file, bool ten, bool full) {
   d.reset();
   uint32_t luma[1024];
   std::fill_n(luma, 1024, ten ? 356 : 89);
-  d.reset(m7_display_open(nullptr, profile, w, h, ten, 1, 1, 100, luma));
+  d.reset(streaming_display_open(nullptr, profile, w, h, ten, 1, 1, 100, luma));
   if (!d)
     throw SDL_GetError();
   sample(0, 0);
@@ -528,8 +528,8 @@ static void motionTest(const char *file, bool ten, bool full) {
 // Use the Deck workload (1440p 10-bit 4:2:0 to a 4K RGB10 target). Query
 // completed GPU work separately from readback and host-side fence waits.
 static void projectionTest(const char *file) {
-  std::unique_ptr<M7Display> d(
-      m7_display_open(nullptr, 0x40000, 2560, 1440, 1, 1, 1, 0, nullptr));
+  std::unique_ptr<StreamingDisplay> d(
+      streaming_display_open(nullptr, 0x40000, 2560, 1440, 1, 1, 1, 0, nullptr));
   if (!d) throw SDL_GetError();
   require(d->tickMask, "GPU timestamps required");
   require(d->fallback.image && d->speculative && d->rendered, "projection setup incomplete");
@@ -539,7 +539,7 @@ static void projectionTest(const char *file) {
   d->primeProjection();
   require(!d->prepared && !d->motionPrepared && !d->hasHistory && !d->canPredict &&
               !d->slots[0].recordedQueries && !d->slots[1].recordedQueries &&
-              !m7_display_project(d.get(), 1, 2.f), "warmup entered real history");
+              !streaming_display_project(d.get(), 1, 2.f), "warmup entered real history");
   d->targets.resize(2);
   for (auto &t : d->targets)
     d->createImage(t, d->extent, d->format.format,
@@ -552,16 +552,16 @@ static void projectionTest(const char *file) {
   std::vector<int64_t> spanDelta;
   auto draw = [&](unsigned i, float phase = 0.f) {
     const auto &wire = clips[i];
-    if (m7_display_decode(d.get(), wire.data(), wire.size(), nullptr, 0, 0) != 1 ||
-        m7_display_draw(d.get(), 1, phase, nullptr, 0, 0, 0, 0, nullptr, -1) ||
-        m7_display_present(d.get()))
+    if (streaming_display_decode(d.get(), wire.data(), wire.size(), nullptr, 0, 0) != 1 ||
+        streaming_display_draw(d.get(), 1, phase, nullptr, 0, 0, 0, 0, nullptr, -1) ||
+        streaming_display_present(d.get()))
       throw SDL_GetError();
     VK(vkDeviceWaitIdle(d->device));
-    if (auto us = m7_display_projection_time(d.get())) {
+    if (auto us = streaming_display_projection_time(d.get())) {
       uint64_t drawUs = 0;
-      auto decodeUs = m7_display_gpu_time(d.get(), &drawUs);
+      auto decodeUs = streaming_display_gpu_time(d.get(), &drawUs);
       require(drawUs && decodeUs, "missing original timings");
-      auto elapsed = m7_display_original_time(d.get());
+      auto elapsed = streaming_display_original_time(d.get());
       require(elapsed && elapsed >= decodeUs, "invalid original GPU span");
       spanDelta.push_back(int64_t(elapsed) - int64_t(decodeUs + drawUs));
       original.push_back(elapsed);
@@ -572,12 +572,12 @@ static void projectionTest(const char *file) {
   // decoded picture. Check the fixed panel and lettering separately.
   draw(21);
   const auto next = readback(*d);
-  m7_display_reset_motion(d.get());
+  streaming_display_reset_motion(d.get());
   draw(19);
   draw(20);
   const auto current = readback(*d);
   auto replace = [&]() {
-    require(m7_display_replace(d.get()) == 1 && !m7_display_present(d.get()),
+    require(streaming_display_replace(d.get()) == 1 && !streaming_display_present(d.get()),
             "whole-frame replacement unavailable");
     VK(vkDeviceWaitIdle(d->device));
   };
@@ -629,13 +629,13 @@ static void projectionTest(const char *file) {
   require(fixed > 20000 && !altered, "projection moved fixed UI");
   // Render the same pair offscreen. Rejection must leave the visible image
   // intact and acceptance must produce exactly the direct projection.
-  m7_display_reset_motion(d.get());
+  streaming_display_reset_motion(d.get());
   draw(19);
   draw(20);
   const VkImage preallocated = d->fallback.image;
   require(preallocated && d->speculative && d->rendered, "late fallback allocation");
-  require(m7_display_prepare_projection(d.get()) == 1 &&
-          !m7_display_prepare_projection(d.get()), "duplicate preparation");
+  require(streaming_display_prepare_projection(d.get()) == 1 &&
+          !streaming_display_prepare_projection(d.get()), "duplicate preparation");
   require(d->fallback.image == preallocated, "first projection reallocated fallback");
   VK(vkDeviceWaitIdle(d->device));
   require(readback(*d) == current, "preparation changed visible image");
@@ -643,19 +643,19 @@ static void projectionTest(const char *file) {
   require(readback(*d) == actual, "offscreen replacement differs from direct");
   draw(19);
   draw(20);
-  require(m7_display_prepare_projection(d.get()) == 1, "second preparation");
+  require(streaming_display_prepare_projection(d.get()) == 1, "second preparation");
   draw(21);
   require(!d->prepared && readback(*d) == next, "real picture lost to prediction");
   draw(19);
   draw(20);
-  require(m7_display_prepare_motion(d.get()) == 1 &&
-              !m7_display_prepare_motion(d.get()) && !m7_display_prepare_projection(d.get()),
+  require(streaming_display_prepare_motion(d.get()) == 1 &&
+              !streaming_display_prepare_motion(d.get()) && !streaming_display_prepare_projection(d.get()),
           "motion preparation must not be repeated");
   draw(21);
   require(!d->motionPrepared && readback(*d) == next, "motion search displaced the real picture");
   draw(22);
   uint64_t finish = 0;
-  require(m7_display_motion_time(d.get(), &finish) && !finish && !m7_display_projection_time(d.get()),
+  require(streaming_display_motion_time(d.get(), &finish) && !finish && !streaming_display_projection_time(d.get()),
           "discarded motion search was counted as a projection");
 
   // Clips 20..23 pan by (15,10), (9,6), then (15,10). At constant
@@ -666,7 +666,7 @@ static void projectionTest(const char *file) {
     draw(last + 1);
     const auto reference = readback(*d);
     auto pair = [&] {
-      m7_display_reset_motion(d.get());
+      streaming_display_reset_motion(d.get());
       draw(last - 1);
       draw(last);
     };
@@ -675,20 +675,20 @@ static void projectionTest(const char *file) {
     replace();
     const auto whole = readback(*d);
     pair();
-    require(m7_display_project(d.get(), 1, phase) == 1 && !m7_display_present(d.get()),
+    require(streaming_display_project(d.get(), 1, phase) == 1 && !streaming_display_present(d.get()),
             "variable projection unavailable");
     VK(vkDeviceWaitIdle(d->device));
     const auto corrected = readback(*d);
     pair();
-    require(m7_display_prepare_projection(d.get(), phase) == 1 &&
-                !m7_display_project(d.get(), 1, 2.f) &&
-                m7_display_project(d.get(), 1, phase) == 1 && !m7_display_present(d.get()),
+    require(streaming_display_prepare_projection(d.get(), phase) == 1 &&
+                !streaming_display_project(d.get(), 1, 2.f) &&
+                streaming_display_project(d.get(), 1, phase) == 1 && !streaming_display_present(d.get()),
             "speculative image lost its motion timestamp");
     VK(vkDeviceWaitIdle(d->device));
     require(readback(*d) == corrected, "offscreen retiming differs from direct");
     pair();
-    require(m7_display_prepare_motion(d.get()) == 1 &&
-                m7_display_project(d.get(), 1, phase) == 1 && !m7_display_present(d.get()),
+    require(streaming_display_prepare_motion(d.get()) == 1 &&
+                streaming_display_project(d.get(), 1, phase) == 1 && !streaming_display_present(d.get()),
             "staged motion lost the requested phase");
     VK(vkDeviceWaitIdle(d->device));
     require(readback(*d) == corrected, "staged motion differs from direct projection");
@@ -696,8 +696,8 @@ static void projectionTest(const char *file) {
     require(readback(*d) == reference, "staged motion damaged the next original");
     draw(last);
     uint64_t finish = 0;
-    const auto motion = m7_display_motion_time(d.get(), &finish);
-    require(motion && finish && motion + finish == m7_display_projection_time(d.get()),
+    const auto motion = streaming_display_motion_time(d.get(), &finish);
+    require(motion && finish && motion + finish == streaming_display_projection_time(d.get()),
             "staged projection timing lost a pass");
     std::printf("4K staged phase %.4f: motion %llu us, finish %llu us\n", phase,
                 static_cast<unsigned long long>(motion), static_cast<unsigned long long>(finish));
@@ -713,8 +713,8 @@ static void projectionTest(const char *file) {
     std::vector<uint64_t> durations[2];
     for (unsigned i = 0; i < 80; ++i) {
       pair();
-      require(m7_display_project(d.get(), 1, (i % 2) ? phase : 2.f) == 1 &&
-                  !m7_display_present(d.get()), "projection benchmark failed");
+      require(streaming_display_project(d.get(), 1, (i % 2) ? phase : 2.f) == 1 &&
+                  !streaming_display_present(d.get()), "projection benchmark failed");
       VK(vkDeviceWaitIdle(d->device));
       uint64_t ticks[2];
       VK(vkGetQueryPoolResults(d->device, d->slots[d->current ^ 1].timestamps, 4, 2,
@@ -734,7 +734,7 @@ static void projectionTest(const char *file) {
   // output lands exactly three output pixels left and two up from 21.
   draw(22);
   const auto untouched = readback(*d);
-  m7_display_reset_motion(d.get());
+  streaming_display_reset_motion(d.get());
   draw(20);
   draw(21, 13.f / 15.f);
   auto shifted = next;
@@ -757,22 +757,22 @@ static void projectionTest(const char *file) {
   const int distance[] = {7, 18, 30, 43, 69, 90};
   unsigned changedFixed = 0;
   for (bool stage : {false, true}) {
-    m7_display_reset_motion(d.get());
+    streaming_display_reset_motion(d.get());
     draw(19);
     draw(20);
     if (stage) {
-      require(m7_display_prepare_motion(d.get()) == 1, "stall search unavailable");
+      require(streaming_display_prepare_motion(d.get()) == 1, "stall search unavailable");
       VK(vkDeviceWaitIdle(d->device));
     }
     for (unsigned step = 1; step <= 6; ++step) {
       int k = distance[step-1];
       float phase = 1.f + 2.f*k/15.f;
       if (stage && step != 3) {
-        require(m7_display_prepare_stall(d.get(), step, phase) == 1 &&
-                !m7_display_prepare_stall(d.get(), step, phase) &&
-                !m7_display_project(d.get(), step, phase + .01f), "stall phase lost");
+        require(streaming_display_prepare_stall(d.get(), step, phase) == 1 &&
+                !streaming_display_prepare_stall(d.get(), step, phase) &&
+                !streaming_display_project(d.get(), step, phase + .01f), "stall phase lost");
       }
-      require(m7_display_project(d.get(), step, phase) == 1 && !m7_display_present(d.get()),
+      require(streaming_display_project(d.get(), step, phase) == 1 && !streaming_display_present(d.get()),
               "stall projection unavailable");
       VK(vkDeviceWaitIdle(d->device));
       auto reference = current;
@@ -795,7 +795,7 @@ static void projectionTest(const char *file) {
   draw(19);
   draw(20);
   replace();
-  require(m7_display_prepare_stall(d.get(), 2, 3.25f) == 1, "return preparation unavailable");
+  require(streaming_display_prepare_stall(d.get(), 2, 3.25f) == 1, "return preparation unavailable");
   draw(21);
   require(!d->prepared && !d->projectedSteps && readback(*d) == next,
           "late header could not cancel a stall picture");
@@ -806,21 +806,21 @@ static void projectionTest(const char *file) {
 static void diagonalTest(const char *file, bool ten, bool full) {
   constexpr int w = 2560, h = 1440;
   const int profile = 0x10000 << (int(ten) * 2 + int(full));
-  std::unique_ptr<M7Display> d(
-      m7_display_open(nullptr, profile, w, h, ten, 1, 1, 0, nullptr));
+  std::unique_ptr<StreamingDisplay> d(
+      streaming_display_open(nullptr, profile, w, h, ten, 1, 1, 0, nullptr));
   if (!d)
     throw SDL_GetError();
   std::ifstream in(file, std::ios::binary);
   std::vector<std::vector<uint8_t>> clips;
   for (int i = 0; i < 24; ++i)
     clips.push_back(unit(in));
-  auto sample = [&](int i, float phase, const M7FrameMeta *frame = nullptr) {
+  auto sample = [&](int i, float phase, const StreamingFrameMeta *frame = nullptr) {
     auto &wire = clips[i];
-    if (m7_display_decode(d.get(), wire.data(), wire.size(), nullptr, 0, 0) !=
+    if (streaming_display_decode(d.get(), wire.data(), wire.size(), nullptr, 0, 0) !=
             1 ||
-        m7_display_draw_frame(d.get(), ten, phase, nullptr, 0, 0, 0, 0, nullptr,
+        streaming_display_draw_frame(d.get(), ten, phase, nullptr, 0, 0, 0, 0, nullptr,
                               -1, frame) ||
-        m7_display_present(d.get()))
+        streaming_display_present(d.get()))
       throw SDL_GetError();
     VK(vkDeviceWaitIdle(d->device));
     return readback(*d);
@@ -861,7 +861,7 @@ static void diagonalTest(const char *file, bool ten, bool full) {
   const float phases[] = {0, .8f, 1.2f, 2.f / 3, 1.2f};
   const unsigned gaps[] = {0, 900, 1500, 900, 1500};
   for (bool uneven : {false, true}) {
-    M7FrameMeta frame{{1, UINT32_MAX - 1100, 1, unsigned(ten)}};
+    StreamingFrameMeta frame{{1, UINT32_MAX - 1100, 1, unsigned(ten)}};
     sample(0, 0, &frame);
     for (int i = 1; i < 5; ++i) {
       ++frame.tags[0];
@@ -884,8 +884,8 @@ static void diagonalTest(const char *file, bool ten, bool full) {
                                {12, 900, 2.f / 3, -3 - 2 * w},
                                {9, 1500, .8f, -3 - 2 * w}};
   for (auto test : cases) {
-    m7_display_reset_motion(d.get());
-    M7FrameMeta frame{{0, 0, 1, unsigned(ten)}};
+    streaming_display_reset_motion(d.get());
+    StreamingFrameMeta frame{{0, 0, 1, unsigned(ten)}};
     auto draw = [&](int i, float phase, unsigned ticks) {
       ++frame.tags[0];
       frame.tags[1] += ticks;
@@ -908,8 +908,8 @@ static void diagonalTest(const char *file, bool ten, bool full) {
   for (auto pan : {SparsePan{1, 900, 1500}, SparsePan{8, 900, 1500},
                    SparsePan{8, 1590, 1590}, SparsePan{8, 1410, 1590}}) {
     const int start = pan.start;
-    m7_display_reset_motion(d.get());
-    M7FrameMeta frame{{1, UINT32_MAX - 1900, 1, unsigned(ten)}};
+    streaming_display_reset_motion(d.get());
+    StreamingFrameMeta frame{{1, UINT32_MAX - 1900, 1, unsigned(ten)}};
     sample(start, 0, &frame);
     for (int i = 1; i <= 3; ++i) {
       ++frame.tags[0];
@@ -923,8 +923,8 @@ static void diagonalTest(const char *file, bool ten, bool full) {
   // seed the search. The longer pans move by 30 x 20 and 39 x 26.
   for (int i : {6, 7}) {
     const float steps = i == 6 ? 10.f : 13.f;
-    M7FrameMeta frame{{100, 0, 1, unsigned(ten)}};
-    m7_display_reset_motion(d.get());
+    StreamingFrameMeta frame{{100, 0, 1, unsigned(ten)}};
+    streaming_display_reset_motion(d.get());
     sample(5, 0, &frame);
     ++frame.tags[0];
     frame.tags[1] = 2400;
@@ -934,8 +934,8 @@ static void diagonalTest(const char *file, bool ten, bool full) {
   // A short gap can also hide a sharp turn. Reuse the decoded pair
   // above but precede it with a distinct measured displacement.
   for (int i : {6, 7}) {
-    m7_display_reset_motion(d.get());
-    M7FrameMeta frame{{1, 1500, 1, unsigned(ten)}};
+    streaming_display_reset_motion(d.get());
+    StreamingFrameMeta frame{{1, 1500, 1, unsigned(ten)}};
     auto draw = [&](int index, float phase) {
       ++frame.tags[0];
       frame.tags[1] += 1500;
@@ -952,8 +952,8 @@ static void diagonalTest(const char *file, bool ten, bool full) {
   original.clear();
   for (int i = 0; i < 5; ++i)
     original.push_back(sample(19 + i, 0));
-  m7_display_reset_motion(d.get());
-  M7FrameMeta frame{{1, 0, 1, unsigned(ten)}};
+  streaming_display_reset_motion(d.get());
+  StreamingFrameMeta frame{{1, 0, 1, unsigned(ten)}};
   sample(19, 0, &frame);
   int candidates = 0, copied = 0, dimSamples = 0, dimMatches = 0;
   auto green = [](uint32_t v) { return int((v >> 10) & 1023); };
@@ -994,7 +994,7 @@ static void diagonalTest(const char *file, bool ten, bool full) {
   // loses half its contrast with bilinear filtering. Compare the
   // projected amplitude to the actual decoded original on this GPU.
   if (full) {
-    m7_display_reset_motion(d.get());
+    streaming_display_reset_motion(d.get());
     sample(19, 0);
     const auto corrected = sample(20, .9f);
     int64_t base = 0, moved = 0, cross = 0;
@@ -1017,8 +1017,8 @@ static void diagonalTest(const char *file, bool ten, bool full) {
   // jitter. Skip one correction before probing the next pair.
   const auto last = sample(18, 0);
   auto panError = [&](bool jitter) {
-    m7_display_reset_motion(d.get());
-    M7FrameMeta frame{{1, 0, 1, unsigned(ten)}};
+    streaming_display_reset_motion(d.get());
+    StreamingFrameMeta frame{{1, 0, 1, unsigned(ten)}};
     sample(13, 0, &frame);
     const unsigned intervals[] = {1300, 1750, 1300, 1500, 1500};
     const float phases[] = {1.1f, .9f, 1.1f, 0, .875f};
@@ -1045,8 +1045,8 @@ static void diagonalTest(const char *file, bool ten, bool full) {
   // Two equal 15 x 10 steps on opposite sides of a stationary panel.
   // Different timestamps must not retime the pan next to its edges.
   for (float phase : {.8f, 1.2f}) {
-    m7_display_reset_motion(d.get());
-    M7FrameMeta frame{{1, 1500, 1, unsigned(ten)}};
+    streaming_display_reset_motion(d.get());
+    StreamingFrameMeta frame{{1, 1500, 1, unsigned(ten)}};
     sample(0, 0, &frame);
     ++frame.tags[0];
     frame.tags[1] += 900;
@@ -1071,26 +1071,26 @@ static void diagonalTest(const char *file, bool ten, bool full) {
 static void ramps(const char *file, bool ten, bool full) {
   constexpr int w = 1280, h = 720;
   const int profile = 0x10000 << (int(ten) * 2 + int(full));
-  std::unique_ptr<M7Display> d(
-      m7_display_open(nullptr, profile, w, h, ten, 1, 0, 0, nullptr));
+  std::unique_ptr<StreamingDisplay> d(
+      streaming_display_open(nullptr, profile, w, h, ten, 1, 0, 0, nullptr));
   if (!d)
     throw SDL_GetError();
   std::ifstream in(file, std::ios::binary);
   for (int frame = 0; frame < 5; ++frame) {
     auto wire = unit(in);
     const auto len = uint32_t(wire.size());
-    M7PyroPacket bad[] = {{len - 4, M7_PYRO_RECORD_START}, {4, M7_PYRO_LOST}};
-    require(m7_display_decode(d.get(), wire.data(), len, bad, 2, 2) ==
-                M7_PYRO_SKIP_FRAME,
+    StreamingPyroPacket bad[] = {{len - 4, STREAMING_PYRO_RECORD_START}, {4, STREAMING_PYRO_LOST}};
+    require(streaming_display_decode(d.get(), wire.data(), len, bad, 2, 2) ==
+                STREAMING_PYRO_SKIP_FRAME,
             "critical loss");
-    M7PyroPacket packet{len, M7_PYRO_RECORD_START};
-    if (m7_display_decode(d.get(), wire.data(), len, &packet, 1, 1) != 1)
+    StreamingPyroPacket packet{len, STREAMING_PYRO_RECORD_START};
+    if (streaming_display_decode(d.get(), wire.data(), len, &packet, 1, 1) != 1)
       throw SDL_GetError();
     // White, transparent (nonzero RGB), and a translucent glyph edge.
     const uint32_t hud[] = {0xffffffff, 0x00ffffff, 0x80ffffff};
     uint8_t graph[] = {10, 20};
-    if (m7_display_draw(d.get(), ten, 0, hud, 3, 1, 3, 1, graph, 2) ||
-        m7_display_present(d.get()))
+    if (streaming_display_draw(d.get(), ten, 0, hud, 3, 1, 3, 1, graph, 2) ||
+        streaming_display_present(d.get()))
       throw SDL_GetError();
     VK(vkDeviceWaitIdle(d->device));
     auto pixels = readback(*d);
@@ -1098,9 +1098,9 @@ static void ramps(const char *file, bool ten, bool full) {
             "HUD overlay missing");
     if (!frame) {
       // Compare with the same video, not an adjacent pixel of the ramp.
-      if (m7_display_decode(d.get(), wire.data(), len, &packet, 1, 1) != 1 ||
-          m7_display_draw(d.get(), ten, 0, nullptr, 0, 0, 0, 0, nullptr, -1) ||
-          m7_display_present(d.get()))
+      if (streaming_display_decode(d.get(), wire.data(), len, &packet, 1, 1) != 1 ||
+          streaming_display_draw(d.get(), ten, 0, nullptr, 0, 0, 0, 0, nullptr, -1) ||
+          streaming_display_present(d.get()))
         throw SDL_GetError();
       VK(vkDeviceWaitIdle(d->device));
       auto video = readback(*d);
@@ -1127,14 +1127,14 @@ static void ramps(const char *file, bool ten, bool full) {
 // Decode the withheld third picture separately. A perfect phase argument
 // cannot show whether the shader actually moved the pixels that far.
 static void swapMotionTest(const char *file) {
-  std::unique_ptr<M7Display> d(
-      m7_display_open(nullptr, 0x40000, 3840, 2160, 1, 1, 1, 0, nullptr));
+  std::unique_ptr<StreamingDisplay> d(
+      streaming_display_open(nullptr, 0x40000, 3840, 2160, 1, 1, 1, 0, nullptr));
   if (!d) throw SDL_GetError();
   std::ifstream in(file, std::ios::binary);
   auto draw = [&](const auto &wire) {
-    if (m7_display_decode(d.get(), wire.data(), wire.size(), nullptr, 0, 0) != 1 ||
-        m7_display_draw(d.get(), 1, 0, nullptr, 0, 0, 0, 0, nullptr, -1) ||
-        m7_display_present(d.get()))
+    if (streaming_display_decode(d.get(), wire.data(), wire.size(), nullptr, 0, 0) != 1 ||
+        streaming_display_draw(d.get(), 1, 0, nullptr, 0, 0, 0, 0, nullptr, -1) ||
+        streaming_display_present(d.get()))
       throw SDL_GetError();
     VK(vkDeviceWaitIdle(d->device));
   };
@@ -1143,13 +1143,13 @@ static void swapMotionTest(const char *file) {
     auto first = unit(in), second = unit(in), withheld = unit(in);
     draw(withheld);
     auto reference = readback(*d);
-    m7_display_reset_motion(d.get());
+    streaming_display_reset_motion(d.get());
     draw(first);
     draw(second);
     auto base = readback(*d);
     const float phase = 1.f + (i%2 ? 9144.f/13400 : 13611.f/10067);
-    require(m7_display_prepare_motion(d.get()) == 1 &&
-                m7_display_project(d.get(), 1, phase) == 1 && !m7_display_present(d.get()),
+    require(streaming_display_prepare_motion(d.get()) == 1 &&
+                streaming_display_project(d.get(), 1, phase) == 1 && !streaming_display_present(d.get()),
             "staged 4K swap unavailable");
     VK(vkDeviceWaitIdle(d->device));
     auto image = readback(*d);
@@ -1192,12 +1192,12 @@ static void planarTest() {
     constexpr int width = 258, height = 258;
     const int pixels = width * height;
     const int samples = full ? 3 * pixels : pixels + pixels / 2;
-    std::unique_ptr<M7Display> d(m7_display_open_input(
-        nullptr, profile, width, height, ten, 1, 0, 0, nullptr, 0, 0, M7_INPUT_DECODER));
+    std::unique_ptr<StreamingDisplay> d(streaming_display_open_input(
+        nullptr, profile, width, height, ten, 1, 0, 0, nullptr, 0, 0, STREAMING_INPUT_DECODER));
     if (!d) throw SDL_GetError();
     require(!d->codec, "a replacement decoder must not open the built-in codec");
     std::vector<uint8_t> planes(samples * (ten ? 2 : 1));
-    require(m7_display_upload(d.get(), planes.data(), planes.size() - 1) < 0,
+    require(streaming_display_upload(d.get(), planes.data(), planes.size() - 1) < 0,
             "short provider frame admitted");
     for (int level : {16, 235, 126, 60, 196}) {
       for (int i = 0; i < samples; ++i) {
@@ -1209,9 +1209,9 @@ static void planarTest() {
           planes[i] = uint8_t(v);
         }
       }
-      if (m7_display_upload(d.get(), planes.data(), planes.size()) != 1 ||
-          m7_display_draw(d.get(), ten, 0, nullptr, 0, 0, 0, 0, nullptr, -1) ||
-          m7_display_present(d.get()))
+      if (streaming_display_upload(d.get(), planes.data(), planes.size()) != 1 ||
+          streaming_display_draw(d.get(), ten, 0, nullptr, 0, 0, 0, 0, nullptr, -1) ||
+          streaming_display_present(d.get()))
         throw SDL_GetError();
       VK(vkDeviceWaitIdle(d->device));
       const auto rgb = readback(*d);
@@ -1231,8 +1231,8 @@ static void toneTest() {
   ToneMap tone;
   tone_init(&tone);
   constexpr int w = 256, n = w * w;
-  std::unique_ptr<M7Display> d(m7_display_open_input(
-      nullptr, 0x80000, w, w, 0, 1, 0, 0, nullptr, 0, 0, M7_INPUT_DECODER));
+  std::unique_ptr<StreamingDisplay> d(streaming_display_open_input(
+      nullptr, 0x80000, w, w, 0, 1, 0, 0, nullptr, 0, 0, STREAMING_INPUT_DECODER));
   require(bool(d), SDL_GetError());
   std::vector<uint16_t> planes(3 * n);
   auto render = [&](int flags, int y, int u, int v, uint32_t want) {
@@ -1240,10 +1240,10 @@ static void toneTest() {
     std::fill_n(planes.data() + n, n, u);
     std::fill_n(planes.data() + 2*n, n, v);
     const uint32_t blue = 0xff0000ff;
-    if (m7_display_upload(d.get(), reinterpret_cast<const uint8_t *>(planes.data()),
+    if (streaming_display_upload(d.get(), reinterpret_cast<const uint8_t *>(planes.data()),
                           planes.size() * sizeof(uint16_t)) != 1 ||
-        m7_display_draw(d.get(), flags, 0, &blue, 1, 1, 1, 0, nullptr, -1) ||
-        m7_display_present(d.get()))
+        streaming_display_draw(d.get(), flags, 0, &blue, 1, 1, 1, 0, nullptr, -1) ||
+        streaming_display_present(d.get()))
       throw SDL_GetError();
     VK(vkDeviceWaitIdle(d->device));
     const auto rgb = readback(*d);
@@ -1264,10 +1264,10 @@ static void toneTest() {
 
 // Simulate a plugin recording transfer commands on the presenter's device.
 // Both source and target keep GENERAL layout throughout the callback.
-static void pluginCopy(const M7DrawFrameV1 *frame, const M7ImageV1 &image) {
-  const auto &context = *static_cast<const M7VulkanFrameV1 *>(frame->context);
-  const auto &target = *static_cast<const M7VulkanImageV1 *>(frame->target);
-  const auto &source = *static_cast<const M7VulkanImageV1 *>(image.view);
+static void pluginCopy(const StreamingDrawFrameV1 *frame, const StreamingImageV1 &image) {
+  const auto &context = *static_cast<const StreamingVulkanFrameV1 *>(frame->context);
+  const auto &target = *static_cast<const StreamingVulkanImageV1 *>(frame->target);
+  const auto &source = *static_cast<const StreamingVulkanImageV1 *>(image.view);
   VkImageBlit blit{};
   blit.srcSubresource = blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
   blit.srcOffsets[1] = {int(image.width), int(image.height), 1};
@@ -1277,32 +1277,32 @@ static void pluginCopy(const M7DrawFrameV1 *frame, const M7ImageV1 &image) {
 }
 
 static void pluginTest(bool hdr, bool split = false) {
-  std::unique_ptr<M7Display> d(m7_display_open_input(nullptr, 0x40000, 256, 256,
-      hdr, 1, 0, 0, nullptr, 0, 0, M7_INPUT_DECODER));
+  std::unique_ptr<StreamingDisplay> d(streaming_display_open_input(nullptr, 0x40000, 256, 256,
+      hdr, 1, 0, 0, nullptr, 0, 0, STREAMING_INPUT_DECODER));
   require(bool(d), SDL_GetError());
-  auto *device = static_cast<M7VulkanDeviceV1 *>(m7_display_draw_device(d.get()));
+  auto *device = static_cast<StreamingVulkanDeviceV1 *>(streaming_display_draw_device(d.get()));
   require(device && device->device == d->device && device->get_proc, "missing Vulkan draw device");
   SourceInput source{};
   source.name = "core.video-source.test";
   source.context = &hdr;
-  source.read = [](void *context, uint64_t, M7SourceImageV1 *out) {
+  source.read = [](void *context, uint64_t, StreamingSourceImageV1 *out) {
     static const uint8_t green[] = {0, 128, 0, 128};
     static const uint8_t dark[] = {0, 8, 0, 128};
-    *out = {sizeof(*out), 1, 1, M7_SOURCE_RGBA8, 4,
+    *out = {sizeof(*out), 1, 1, STREAMING_SOURCE_RGBA8, 4,
             *static_cast<bool *>(context) ? dark : green, nullptr, 1};
     return 1;
   };
   LayerInput layer{};
   layer.id = "core.video-draw.test";
-  layer.flags = M7_DRAW_PICTURE;
-  layer.run = [](void *, const M7DrawFrameV1 *frame, M7LayerV1 *state) {
-    auto *src = m7_find_image(frame, M7_IMAGE_SOURCE, "core.video-source.test");
-    auto *picture = m7_find_image(frame, M7_IMAGE_PICTURE, nullptr);
+  layer.flags = STREAMING_DRAW_PICTURE;
+  layer.run = [](void *, const StreamingDrawFrameV1 *frame, StreamingLayerV1 *state) {
+    auto *src = streaming_find_image(frame, STREAMING_IMAGE_SOURCE, "core.video-source.test");
+    auto *picture = streaming_find_image(frame, STREAMING_IMAGE_PICTURE, nullptr);
     if (!src || !picture || picture->content[2] != .5f ||
         bool(frame->fresh) != (frame->id == 1)) return -1;
     if (!frame->fresh) return 0; // Retain both the surface and its input region.
     pluginCopy(frame, *src);
-    *state = {sizeof(*state), M7_LAYER_POINTER, {0, 0, 1, .5f}};
+    *state = {sizeof(*state), STREAMING_LAYER_POINTER, {0, 0, 1, .5f}};
     return 1;
   };
   DrawInputs in{};
@@ -1310,17 +1310,17 @@ static void pluginTest(bool hdr, bool split = false) {
   in.layer = &layer;
   in.source = &source;
   in.view = {{.5f, 0, .5f, 1}, {0, 0, .5f, 1}};
-  in.effect.flags = M7_DRAW_PREVIOUS;
+  in.effect.flags = STREAMING_DRAW_PREVIOUS;
   in.effect.context = &split;
-  in.effect.run = [](void *context, const M7DrawFrameV1 *frame) {
+  in.effect.run = [](void *context, const StreamingDrawFrameV1 *frame) {
     if (*static_cast<bool *>(context)) {
-      auto &bridge = *static_cast<const M7VulkanBrokerFrame *>(frame->context);
+      auto &bridge = *static_cast<const StreamingVulkanBrokerFrame *>(frame->context);
       if (bridge.base.size != sizeof(bridge) || !bridge.submit(bridge.owner, bridge.base.command))
         return -1;
     }
-    auto *picture = m7_find_image(frame, M7_IMAGE_PICTURE, nullptr);
-    auto *previous = m7_find_image(frame, M7_IMAGE_PREVIOUS, nullptr);
-    const auto expected = m7_generated(frame->frame) ? 1 : frame->id - 1;
+    auto *picture = streaming_find_image(frame, STREAMING_IMAGE_PICTURE, nullptr);
+    auto *previous = streaming_find_image(frame, STREAMING_IMAGE_PREVIOUS, nullptr);
+    const auto expected = streaming_generated(frame->frame) ? 1 : frame->id - 1;
     if (!picture || picture->id != frame->id ||
         (expected ? !previous || previous->id != expected : previous != nullptr))
       return -1;
@@ -1337,17 +1337,17 @@ static void pluginTest(bool hdr, bool split = false) {
     if (id == 1)
       for (int row = 0; row < 256; ++row)
         std::fill_n(planes.begin() + row * 256 + 128, 128, 940);
-    if (m7_display_upload(d.get(), reinterpret_cast<const uint8_t *>(planes.data()),
+    if (streaming_display_upload(d.get(), reinterpret_cast<const uint8_t *>(planes.data()),
                           planes.size() * sizeof(uint16_t)) != 1)
       throw SDL_GetError();
     const uint32_t blue = 0xff0000ff;
-    M7FrameMeta meta{{id, id * 1500, 1, 0}};
+    StreamingFrameMeta meta{{id, id * 1500, 1, 0}};
     in.ran = 0;
-    if (id < 4) m7_display_set_draw(d.get(), &in, id, id * 16667);
-    int result = m7_display_draw_frame(d.get(), hdr, 0, &blue, 1, 1, 1, id, nullptr, -1, &meta);
-    m7_display_set_draw(d.get(), nullptr, 0, 0);
+    if (id < 4) streaming_display_set_draw(d.get(), &in, id, id * 16667);
+    int result = streaming_display_draw_frame(d.get(), hdr, 0, &blue, 1, 1, 1, id, nullptr, -1, &meta);
+    streaming_display_set_draw(d.get(), nullptr, 0, 0);
     require(!result, SDL_GetError());
-    m7_display_finish_draw(d.get());
+    streaming_display_finish_draw(d.get());
     auto pixels = readback(*d);
     auto check = [&](int x, int y, int r, int g, int b) {
       uint32_t p = pixels[y*256 + x];
@@ -1366,7 +1366,7 @@ static void pluginTest(bool hdr, bool split = false) {
       continue;
     }
     require(in.ran && source.result == 1 && in.effect.result == 1 &&
-            layer.result == int(id == 1) && layer.shown == M7_LAYER_POINTER &&
+            layer.result == int(id == 1) && layer.shown == STREAMING_LAYER_POINTER &&
             layer.area[3] == .5f, "Vulkan plugin callback failed");
     // Dark sRGB green (8/128) at 203 nits, converted to BT.2020 PQ
     // and premultiplied again. SDR uses the original full green.
@@ -1382,10 +1382,10 @@ static void pluginTest(bool hdr, bool split = false) {
       if (id == 1) {
         // A redraw has its own ID but must not advance the source history.
         in.ran = 0;
-        m7_display_set_draw(d.get(), &in, 99, 25000);
-        int redrawn = m7_display_redraw(d.get());
-        m7_display_set_draw(d.get(), nullptr, 0, 0);
-        m7_display_finish_draw(d.get());
+        streaming_display_set_draw(d.get(), &in, 99, 25000);
+        int redrawn = streaming_display_redraw(d.get());
+        streaming_display_set_draw(d.get(), nullptr, 0, 0);
+        streaming_display_finish_draw(d.get());
         require(!redrawn && in.ran && in.effect.result == 1 && layer.result == 0 &&
                 readback(*d) == pixels, "redraw changed the picture");
       }
@@ -1403,15 +1403,15 @@ static void pluginTest(bool hdr, bool split = false) {
 static void filteredTest(const char *file, bool ten, bool full) {
   constexpr int w = 1280, h = 720, y = w * h;
   const int profile = 0x10000 << (int(ten) * 2 + int(full));
-  std::unique_ptr<M7Display> d(m7_display_open_input(
-      nullptr, profile, w, h, ten, 1, 0, 0, nullptr, 0, 0, M7_INPUT_FILTER));
+  std::unique_ptr<StreamingDisplay> d(streaming_display_open_input(
+      nullptr, profile, w, h, ten, 1, 0, 0, nullptr, 0, 0, STREAMING_INPUT_FILTER));
   if (!d) throw SDL_GetError();
   std::vector<uint8_t> planes((full ? 3*y : y + y/2) * (ten ? 2 : 1));
   std::ifstream in(file, std::ios::binary);
   for (int frame = 0; frame < 5; ++frame) {
     auto wire = unit(in);
-    M7PyroPacket packet{uint32_t(wire.size()), M7_PYRO_RECORD_START};
-    if (m7_display_readback(d.get(), wire.data(), wire.size(), &packet, 1, 1,
+    StreamingPyroPacket packet{uint32_t(wire.size()), STREAMING_PYRO_RECORD_START};
+    if (streaming_display_readback(d.get(), wire.data(), wire.size(), &packet, 1, 1,
                             planes.data(), planes.size()) != int(planes.size()))
       throw SDL_GetError();
     if (ten) {
@@ -1422,9 +1422,9 @@ static void filteredTest(const char *file, bool ten, bool full) {
         planes[2*i+1] = 0;
       }
     } else std::fill_n(planes.data(), y/2, 16);
-    if (m7_display_upload(d.get(), planes.data(), planes.size()) != 1 ||
-        m7_display_draw(d.get(), ten, 0, nullptr, 0, 0, 0, 0, nullptr, -1) ||
-        m7_display_present(d.get()))
+    if (streaming_display_upload(d.get(), planes.data(), planes.size()) != 1 ||
+        streaming_display_draw(d.get(), ten, 0, nullptr, 0, 0, 0, 0, nullptr, -1) ||
+        streaming_display_present(d.get()))
       throw SDL_GetError();
     VK(vkDeviceWaitIdle(d->device));
     const auto rgb = readback(*d);
@@ -1505,15 +1505,15 @@ int main(int argc, char **argv) try {
             "expected hdr or sdr");
     require(SDL_Init(SDL_INIT_VIDEO) == 0, SDL_GetError());
     window =
-        SDL_CreateWindow("Tsuki GPU test", 0, 0, W, H,
+        SDL_CreateWindow("Streaming GPU test", 0, 0, W, H,
                          SDL_WINDOW_ALLOW_HIGHDPI |
                              SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_VULKAN);
     require(window, "window");
   }
   const bool pq = !window || !std::strcmp(argv[3], "hdr");
   const bool repair = std::getenv("SOOKI_BENCH_REPAIR") != nullptr;
-  std::unique_ptr<M7Display> d(
-      m7_display_open(window, subsampled ? 0x40000 : 0x80000, W, H, pq, 1, repair, 0, nullptr, 0,
+  std::unique_ptr<StreamingDisplay> d(
+      streaming_display_open(window, subsampled ? 0x40000 : 0x80000, W, H, pq, 1, repair, 0, nullptr, 0,
                       paced || std::getenv("SOOKI_BENCH_DECK_HOLD") ? 116 : 0));
   std::printf("3840x2160 %s RGB10, %s, FSR %s\n", subsampled ? "420" : "444",
               moving ? "alternating motion" : "repeated unit",
@@ -1522,8 +1522,8 @@ int main(int argc, char **argv) try {
     throw SDL_GetError();
   require(d->extent.width == W && d->extent.height == H,
           "expected real 4K target");
-  require(m7_display_decode(d.get(), nullptr, 0, nullptr, 0, 0) ==
-              M7_PYRO_SKIP_FRAME,
+  require(streaming_display_decode(d.get(), nullptr, 0, nullptr, 0, 0) ==
+              STREAMING_PYRO_SKIP_FRAME,
           "invalid frame did not skip");
   using Clock = std::chrono::steady_clock;
   std::vector<uint64_t> decode, draw, totalUs;
@@ -1538,19 +1538,19 @@ int main(int argc, char **argv) try {
     if (paced && i >= 0)
       std::this_thread::sleep_until(start + std::chrono::microseconds(i * 1000000LL / 116));
     const auto &wire = moving && (i & 1) ? other : bytes;
-    if (m7_display_decode(d.get(), wire.data(), wire.size(), nullptr, 0, 0) !=
+    if (streaming_display_decode(d.get(), wire.data(), wire.size(), nullptr, 0, 0) !=
         1)
       throw SDL_GetError();
     if (i >= 0 && d->decodeUs) {
       decode.push_back(d->decodeUs);
       draw.push_back(d->drawUs);
-      totalUs.push_back(m7_display_original_time(d.get()));
+      totalUs.push_back(streaming_display_original_time(d.get()));
     }
     uint32_t hud = 0xffffffff;
-    if (m7_display_draw(d.get(), pq, repair && i > -12 ? .75f : 0.f, &hud,
+    if (streaming_display_draw(d.get(), pq, repair && i > -12 ? .75f : 0.f, &hud,
                         i < 0 ? 1 : 0, i < 0 ? 1 : 0, 1, 1, nullptr, -1))
       throw SDL_GetError();
-    if (m7_display_present(d.get()))
+    if (streaming_display_present(d.get()))
       throw SDL_GetError();
   }
   VK(vkDeviceWaitIdle(d->device));
@@ -1601,17 +1601,17 @@ int main(int argc, char **argv) try {
     return 0;
   }
   d.reset();
-  std::unique_ptr<Provider, decltype(&m7_pyro_close)> ref(
-      m7_pyro_open_v2(0x80000, W, H), m7_pyro_close);
+  std::unique_ptr<Provider, decltype(&streaming_pyro_close)> ref(
+      streaming_pyro_open_v2(0x80000, W, H), streaming_pyro_close);
   std::vector<uint16_t> yuv(3 * N);
-  require(ref && m7_pyro_decode(ref.get(), bytes.data(), bytes.size(),
+  require(ref && streaming_pyro_decode(ref.get(), bytes.data(), bytes.size(),
                                 reinterpret_cast<uint8_t *>(yuv.data()),
                                 6 * N) == 6 * N,
           "reference decode failed");
   int rounds = std::min(90, n);
   start = Clock::now();
   for (int i = 0; i < rounds; i++)
-    require(m7_pyro_decode(ref.get(), bytes.data(), bytes.size(),
+    require(streaming_pyro_decode(ref.get(), bytes.data(), bytes.size(),
                            reinterpret_cast<uint8_t *>(yuv.data()),
                            6 * N) == 6 * N,
             "readback failed");

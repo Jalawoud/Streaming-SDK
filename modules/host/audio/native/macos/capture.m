@@ -100,7 +100,7 @@ static int16_t sampleAt(const AudioBuffer *buffer, size_t index, BOOL floating) 
     config.height = 2;
     config.minimumFrameInterval = CMTimeMake(1, 1);
     SCStream *stream = [[streamClass alloc] initWithFilter:filter configuration:config delegate:self];
-    dispatch_queue_t queue = dispatch_queue_create("org.vibeshine.desktop-audio", DISPATCH_QUEUE_SERIAL);
+    dispatch_queue_t queue = dispatch_queue_create("org.streaming.desktop-audio", DISPATCH_QUEUE_SERIAL);
     if (![stream addStreamOutput:self type:SCStreamOutputTypeAudio
               sampleHandlerQueue:queue error:NULL]) return VSCouldNotAttach;
     _stream = stream;

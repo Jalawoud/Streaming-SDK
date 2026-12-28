@@ -27,7 +27,7 @@ The [standalone Qt test](tests/test_adapter.cpp) doubles as a local companion fi
 ## Plugin management with an existing player
 
 Include [`client/qt/plugins.pri`](plugins.pri) in a Qt 6 project. It needs only
-Qt Core. Ship the SDK’s `streaming-plugin-manager` executable with the app and
+Qt Core. Ship the SDK’s `streaming-client-plugin-manager` executable with the app and
 pass its absolute path. The app keeps its own streaming loop.
 
 ```cpp
@@ -61,11 +61,11 @@ profiles and the offline collection. Run from the SDK root with a default Cargo
 target directory, or substitute your helper path in the last command.
 
 ```sh
-cargo build --manifest-path plugins/Cargo.toml --locked --bin streaming-plugin-manager
+cargo build --manifest-path plugins/Cargo.toml --locked --bin streaming-client-plugin-manager
 sdk="$PWD"
 build=$(mktemp -d)
 (cd "$build" && qmake6 "$sdk/client/qt/tests/plugins.pro" && make && \
-    ./plugins "$sdk/plugins/target/debug/streaming-plugin-manager")
+    ./plugins "$sdk/plugins/target/debug/streaming-client-plugin-manager")
 ```
 
 ## Optional launcher components
@@ -83,7 +83,7 @@ Pass the absolute companion path to `PadDevices devices(backend)` and use
 first so a failed poll can switch back to the bundled provider. Use the
 default constructor for recovery tools that must start without a companion.
 
-The companion resolves `client.launcher-input` through the
+The companion resolves `client.launcher.input` through the
 [SDK module store](../../modules/README.md). A native publisher controls
 gamepad enumeration, family detection, stick thresholds and action mapping
 through [launcher-input/1](launcher_input.h). The GUI owns focus, button edge
@@ -104,7 +104,7 @@ python3 -B client/qt/tests/test-launcher-input.py /absolute/path/to/tsuki
 ```
 
 Use `modules/publish.py` with the resulting `libstreaming_launcher_input.so`,
-module ID `client.launcher-input`, contract `launcher-input/1`, the exact target
+module ID `client.launcher.input`, contract `launcher-input/1`, the exact target
 reported by `modules list` and a version newer than the bundled version and
 all previous releases. The test builds its own private feed and exercises
 remapping, rollback, handoff, corruption and failed provider recovery.

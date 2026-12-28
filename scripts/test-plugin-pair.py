@@ -69,7 +69,7 @@ def verify(args, work, cleanup):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", type=Path, required=True, help="standalone-plugin-host executable")
-    parser.add_argument("--library", type=Path, required=True, help="streaming_plugins C library")
+    parser.add_argument("--library", type=Path, required=True, help="streaming_client_plugins C library")
     parser.add_argument("--android-runner", help="runner for an Android ARM64 viewer")
     parser.set_defaults(sdk=ROOT)
     with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:

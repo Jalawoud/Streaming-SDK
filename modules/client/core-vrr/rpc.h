@@ -49,9 +49,9 @@ struct Open {
   uint32_t video_driver; // 0 unknown, 1 X11, 2 Wayland. Never a display address.
 };
 struct Plan {
-  M7FrameMeta frame;
+  StreamingFrameMeta frame;
   uint64_t decoded, now;
-  M7TimingProposalV1 proposal;
+  StreamingTimingProposalV1 proposal;
 };
 struct Deadline { uint64_t target; int32_t latch, can_recover; uint64_t slot; };
 #ifdef _WIN32
@@ -59,12 +59,12 @@ struct Deadline { uint64_t target; int32_t latch, can_recover; uint64_t slot; };
 // after drawing and has a separate, optional schedule. Preserve both clocks.
 struct RepairPlan {
   RepairRequest repair;
-  M7FrameMeta frame;
+  StreamingFrameMeta frame;
   uint64_t decoded, now, refresh;
 };
 struct RepairDeadline { RepairDecision repair; Deadline deadline; };
 #endif
-struct Clock { M7CaptureClock sample; uint64_t valid; };
+struct Clock { StreamingCaptureClock sample; uint64_t valid; };
 struct Commit {
   uint64_t id, submitted, scheduled;
   int32_t success, latch;
@@ -78,17 +78,17 @@ struct Times { uint64_t a, b, c; };
 struct Ready { uint64_t id, decoded, ready, lead, observed; };
 struct Sample { uint64_t now; Clock clock; uint64_t window; };
 struct Captured {
-  M7CaptureStats stats;
-  M7CaptureWindow window;
+  StreamingCaptureStats stats;
+  StreamingCaptureWindow window;
   int32_t valid;
 };
-struct Score { M7PacingScore stats; int32_t valid; };
+struct Score { StreamingPacingScore stats; int32_t valid; };
 struct Hud {
   uint64_t applied, extra;
   Score score;
-  M7RepaintStats repaint;
+  StreamingRepaintStats repaint;
 };
-struct Counters { M7PolicyStats stats; Hud hud; };
+struct Counters { StreamingPolicyStats stats; Hud hud; };
 struct Snapshot { Counters counters; char text[1024]; };
 #ifdef _WIN32
 // Both the DXGI timing feed and HUD read policy and capture statistics
@@ -98,5 +98,5 @@ struct PanelReply { Snapshot snapshot; Captured capture; Ack graph; };
 #endif
 struct History { uint64_t now, capacity; };
 constexpr unsigned MaxPoints = 241; // TimingGraphHistory::SnapshotPoints
-struct Points { uint32_t count; M7GraphFrame frames[MaxPoints]; };
+struct Points { uint32_t count; StreamingGraphFrame frames[MaxPoints]; };
 }

@@ -8,7 +8,7 @@ typedef struct {
   int supported, opens, resets, closes;
 } AddonTest;
 static AddonTest *addon;
-static const M7PacingV1 *vrr;
+static const StreamingPacingV1 *vrr;
 static const char *vrr_path, *cushion_path, *addon_path;
 static const int32_t settings[] = {1, 1000, 9950, 120, 500, 1};
 static char error[256];
@@ -16,43 +16,43 @@ static char error[256];
 // Exercise both loader branches without depending on a particular OS sandbox.
 // Worker protocol and process isolation are checked by the integrated backend.
 static int isolated, broker_opens, broker_closes;
-static const M7PacingV1 *broker_table(void) { return vrr; }
-static void *m7_pacing_broker_load(const void *path) {
+static const StreamingPacingV1 *broker_table(void) { return vrr; }
+static void *streaming_pacing_broker_load(const void *path) {
   assert(isolated && path);
   ++broker_opens;
   return isolated == 1 ? &broker_opens : NULL;
 }
-static void m7_pacing_broker_unload(void *handle) {
+static void streaming_pacing_broker_unload(void *handle) {
   assert(handle == &broker_opens);
   ++broker_closes;
 }
-static void *m7_pacing_broker_symbol(void *handle, const char *name) {
+static void *streaming_pacing_broker_symbol(void *handle, const char *name) {
   assert(handle == &broker_opens);
-  if (!strcmp(name, "m7_get_pacing_v1")) return (void *)broker_table;
-  if (!strcmp(name, "m7_vrr_deadline_v1")) return &broker_closes;
+  if (!strcmp(name, "streaming_get_pacing_v1")) return (void *)broker_table;
+  if (!strcmp(name, "streaming_vrr_deadline_v1")) return &broker_closes;
   return NULL;
 }
 
 static const PacingBroker broker = {
-  m7_pacing_broker_load, m7_pacing_broker_symbol, m7_pacing_broker_unload
+  streaming_pacing_broker_load, streaming_pacing_broker_symbol, streaming_pacing_broker_unload
 };
 
 static PacingStack *load(const char *front, uint32_t next, const char *back, uint32_t back_answers) {
   const PacingLayer layers[] = {{"front", "1.0.0", front, NULL, next, 1}, {"core.vrr", "1.9.7", back, NULL, 0, back_answers}};
   return ml_pacing_load_with_broker(layers, 2, error, sizeof(error), NULL, isolated ? &broker : NULL);
 }
-static Policy *start(const M7PacingV1 *api) { return api->open(60, 120, 1, 1, 1, 0, settings); }
+static Policy *start(const StreamingPacingV1 *api) { return api->open(60, 120, 1, 1, 1, 0, settings); }
 
 // One picture through both. What the presenter would see has to differ by
 // extra in the target and by nothing else.
-static uint64_t step(const M7PacingV1 *a, Policy *p, const M7PacingV1 *b, Policy *q, uint32_t i, uint64_t extra) {
+static uint64_t step(const StreamingPacingV1 *a, Policy *p, const StreamingPacingV1 *b, Policy *q, uint32_t i, uint64_t extra) {
   const uint64_t slot = 2000000 + i * 1000000ull / 60, arrive = slot + (i % 7 ? 0 : 5500), now = arrive + 1200;
-  const M7FrameMeta m = {{i, 1500 * i, 1, 0}, arrive - 300, arrive, arrive + 100, 0, 0, 0};
+  const StreamingFrameMeta m = {{i, 1500 * i, 1, 0}, arrive - 300, arrive, arrive + 100, 0, 0, 0};
   int latch[2] = {0};
   const uint64_t alone = a->plan(p, &m, now, now + 10, &latch[0]), both = b->plan(q, &m, now, now + 10, &latch[1]);
   assert(both == (alone ? alone + extra : 0) && latch[0] == latch[1]);
   assert(a->timed_slot(p) == b->timed_slot(q) && a->queue_horizon(p, now) == b->queue_horizon(q, now));
-  const M7PacingV1 *api[2] = {a, b};
+  const StreamingPacingV1 *api[2] = {a, b};
   Policy *own[2] = {p, q};
   for (int k = 0; k < 2; ++k) {
     const uint64_t shown = now + 220 > alone ? now + 220 : alone;
@@ -64,20 +64,20 @@ static uint64_t step(const M7PacingV1 *a, Policy *p, const M7PacingV1 *b, Policy
   return now;
 }
 static void compare(const PacingStack *stack, uint64_t extra) {
-  const M7PacingV1 *both = ml_pacing_table(stack);
+  const StreamingPacingV1 *both = ml_pacing_table(stack);
   Policy *p = start(vrr), *q = start(both);
-  assert(p && q && m7_pacing_compatible(both));
+  assert(p && q && streaming_pacing_compatible(both));
   uint64_t now = 0;
   for (uint32_t i = 0; i < 900; ++i) {
     if (i == 450) { vrr->reset(p); both->reset(q); }
     now = step(vrr, p, both, q, i, extra);
   }
-  M7PolicyStats stats[2] = {{0}};
+  StreamingPolicyStats stats[2] = {{0}};
   char text[2][512] = {{0}};
   vrr->snapshot(p, now, &stats[0], text[0], sizeof(text[0]));
   both->snapshot(q, now, &stats[1], text[1], sizeof(text[1]));
   assert(!memcmp(&stats[0], &stats[1], sizeof(stats[0])) && !strcmp(text[0], text[1]));
-  static M7GraphFrame points[2][64];
+  static StreamingGraphFrame points[2][64];
   assert(vrr->points(p, now, points[0], 64) == both->points(q, now, points[1], 64));
   assert(!memcmp(points[0], points[1], sizeof(points[0])));
   assert(!both->capture_graph == !vrr->capture_graph && both->draw_graph == vrr->draw_graph);
@@ -91,9 +91,9 @@ int main(int argc, char **argv) {
   // The same handles the loader gets, so its plugins stay loaded here.
   void *module = module_open(vrr_path), *other = module_open(addon_path);
   assert(module && other);
-  vrr = ((M7GetPacingV1)module_find(module, "m7_get_pacing_v1"))();
+  vrr = ((StreamingGetPacingV1)module_find(module, "streaming_get_pacing_v1"))();
   addon = (AddonTest *)module_find(other, "addon");
-  assert(!module_find(module, "m7_support_v1")); // core.vrr knows nothing of this
+  assert(!module_find(module, "streaming_support_v1")); // core.vrr knows nothing of this
 
   // Alone, its own table is used and nothing stands in between.
   const PacingLayer only = {"core.vrr", "1.9.7", vrr_path, NULL, 0, 1};
@@ -108,14 +108,14 @@ int main(int argc, char **argv) {
   assert(!ml_pacing_load(&only, 1, error, sizeof(error)) && *error);
   compare(s, 1000);
   // A time that FSR chose stays. Another one gets the cushion.
-  const M7PacingV1 *both = ml_pacing_table(s);
+  const StreamingPacingV1 *both = ml_pacing_table(s);
   Policy *p = start(vrr), *q = start(both);
   assert(q && !start(both));
   for (uint32_t i = 0; i < 200; ++i) step(vrr, p, both, q, i, 1000);
   for (uint32_t i = 200; i < 260; ++i) {
     const uint64_t now = 2001200 + i * 1000000ull / 60;
-    const M7FrameMeta m = {{i, 1500 * i, 1, 0}, now - 1500, now - 1200, now - 1100, 0, 0, 0};
-    const M7TimingProposalV1 fsr = {sizeof(fsr), M7_TIMING_CADENCE, now + (i % 3 ? 4000 : 900000), 16667, 0};
+    const StreamingFrameMeta m = {{i, 1500 * i, 1, 0}, now - 1500, now - 1200, now - 1100, 0, 0, 0};
+    const StreamingTimingProposalV1 fsr = {sizeof(fsr), STREAMING_TIMING_CADENCE, now + (i % 3 ? 4000 : 900000), 16667, 0};
     int latch[2];
     const uint64_t alone = vrr->plan_with_proposal(p, &m, now, now, &latch[0], &fsr);
     const uint64_t target = both->plan_with_proposal(q, &m, now, now, &latch[1], &fsr);
@@ -139,7 +139,7 @@ int main(int argc, char **argv) {
   *addon = (AddonTest){.plan = 1, .capture_stats = 1};
   s = load(addon_path, 2, vrr_path, 1);
   assert(s && !ml_pacing_supports_proposals(s) && ml_pacing_planner(s) == 0);
-  assert(!m7_pacing_has_capture_window(ml_pacing_table(s)) && m7_pacing_has_recovery(ml_pacing_table(s)));
+  assert(!streaming_pacing_has_capture_window(ml_pacing_table(s)) && streaming_pacing_has_recovery(ml_pacing_table(s)));
   compare(s, 7);
   ml_pacing_free(s);
 
@@ -148,10 +148,10 @@ int main(int argc, char **argv) {
     *addon = (AddonTest){.refuse_support = k, .refuse_open = !k, .plan = 1};
     s = load(addon_path, 2, vrr_path, 1);
     assert(s && !ml_pacing_off(s) && !ml_pacing_supports_proposals(s));
-    assert(ml_pacing_lookup(s, "m7_get_pacing_v1") == (void *)module_find(other, "m7_get_pacing_v1"));
+    assert(ml_pacing_lookup(s, "streaming_get_pacing_v1") == (void *)module_find(other, "streaming_get_pacing_v1"));
     compare(s, 0);
     assert(ml_pacing_off(s) == 1 && ml_pacing_supports_proposals(s) && ml_pacing_planner(s) == 1);
-    assert(ml_pacing_lookup(s, "m7_get_pacing_v1") == (void *)module_find(module, "m7_get_pacing_v1"));
+    assert(ml_pacing_lookup(s, "streaming_get_pacing_v1") == (void *)module_find(module, "streaming_get_pacing_v1"));
     assert(addon->opens == !k && !addon->closes && !addon->resets);
     ml_pacing_free(s);
   }
@@ -163,7 +163,7 @@ int main(int argc, char **argv) {
   compare(s, 0);
   ml_pacing_free(s);
   s = load(vrr_path, 2, vrr_path, 1); // claims support in its binding alone
-  assert(s && ml_pacing_off(s) == 1 && strstr(error, "m7_support_v1"));
+  assert(s && ml_pacing_off(s) == 1 && strstr(error, "streaming_support_v1"));
   ml_pacing_free(s);
   s = load("/nowhere.so", 2, vrr_path, 1);
   assert(s && ml_pacing_off(s) == 1 && strstr(error, "could not load"));
@@ -180,12 +180,12 @@ int main(int argc, char **argv) {
   PacingLayer worker = only;
   worker.path = "/nowhere.so";
   s = ml_pacing_load_with_broker(&worker, 1, error, sizeof(error), NULL, &broker);
-  assert(s && !*error && ml_pacing_lookup(s, "m7_vrr_deadline_v1") == &broker_closes);
-  assert(!ml_pacing_lookup(s, "m7_support_v1"));
+  assert(s && !*error && ml_pacing_lookup(s, "streaming_vrr_deadline_v1") == &broker_closes);
+  assert(!ml_pacing_lookup(s, "streaming_support_v1"));
   ml_pacing_free(s);
   assert(broker_opens == 1 && broker_closes == 1);
   // A missing configuration export cannot leave a disabled table active.
-  const M7SettingV1 config[] = {{"graph_line_width", "2"}, {NULL, NULL}};
+  const StreamingSettingV1 config[] = {{"graph_line_width", "2"}, {NULL, NULL}};
   worker.settings = config;
   assert(!ml_pacing_load_with_broker(&worker, 1, error, sizeof(error), NULL, &broker) && strstr(error, "settings"));
   assert(broker_opens == 2 && broker_closes == 2);

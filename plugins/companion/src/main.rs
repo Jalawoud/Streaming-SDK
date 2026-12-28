@@ -5,7 +5,7 @@ extern crate streaming_abi as _;
 use serde_json::{Value, json};
 use streaming_sdk::{Endpoint, catalog};
 
-const USAGE: &str = "Usage: streaming-plugin-manager --app-id ID --app-version VERSION
+const USAGE: &str = "Usage: streaming-client-plugin-manager --app-id ID --app-version VERSION
     [--private-data ABSOLUTE-DIRECTORY] [--bundled-plugins ABSOLUTE-DIRECTORY]
     plugins manage COMMAND [ARGS] | plugins list | plugins verify DIR TRUSTED-PUBLIC.pem
     | modules list | modules ACTION ID

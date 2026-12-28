@@ -224,7 +224,7 @@ int32_t streaming_pointer_output_v1(const StreamingPointerRequest *r, StreamingP
     let pin = obj!({"repository":root,"key":hex::encode(key.verifying_key().to_bytes())});
     fs::write(
         pins,
-        json(obj!({"host.pointer":pin,"host.desktop-input":pin})).unwrap(),
+        json(obj!({"host.input.pointer":pin,"host.input.desktop":pin})).unwrap(),
     )
     .unwrap();
     let digest = hex::encode(Sha256::digest(&bytes));

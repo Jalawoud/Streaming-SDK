@@ -365,7 +365,7 @@ fn shared_storage_uses_live_manager_and_rejects_conflicting_sources() {
 #[test]
 fn sealed_graph_must_already_authorize_both_listener_and_participant() {
     let participant = object!({"interface":"acme.session","major":1,"operation":"prepare"});
-    let grant = object!({"interface":"vibeshine.hooks","major":1,"operation":"session.prepare.v1"});
+    let grant = object!({"interface":"streaming.hooks","major":1,"operation":"session.prepare.v1"});
     let share = |grants: Value| {
         let callback = Peer::new(|m, b| {
             assert_eq!(m, "provider.call");

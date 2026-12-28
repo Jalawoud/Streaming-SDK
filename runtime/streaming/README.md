@@ -19,14 +19,14 @@ A codec bit by itself cannot identify the layout. Mismatched bitstream revisions
 
 ## Implementation and tests
 
-The built-in session calls [offer selection](src/offer.rs), [video reception](src/video.rs) and [controller helpers](src/controller.rs) directly. The `stream-compat` crate has no native media dependencies. Its [public C interface](../../client/include/stream_compat.h) lets callers drive the receiver without launching a viewer. Frame data and packet maps are borrowed for the callback. Use one serialized receiver per stream and destroy it when the session ends.
+The built-in session calls [offer selection](src/offer.rs), [video reception](src/video.rs) and [controller helpers](src/controller.rs) directly. The `streaming-compat` crate has no native media dependencies. Its [public C interface](../../client/include/stream_compat.h) lets callers drive the receiver without launching a viewer. Frame data and packet maps are borrowed for the callback. Use one serialized receiver per stream and destroy it when the session ends.
 
-From the SDK root, run `cargo test --manifest-path runtime/Cargo.toml --locked -p stream-compat` for [protocol fixtures](tests/compat.rs). To exercise the [standalone C consumer](tests/public_api.c) on Linux, run
+From the SDK root, run `cargo test --manifest-path runtime/Cargo.toml --locked -p streaming-compat` for [protocol fixtures](tests/compat.rs). To exercise the [standalone C consumer](tests/public_api.c) on Linux, run
 
 ```sh
-cargo build --manifest-path runtime/Cargo.toml --locked -p stream-compat
+cargo build --manifest-path runtime/Cargo.toml --locked -p streaming-compat
 cc -std=c11 -Iclient/include runtime/streaming/tests/public_api.c \
-    "${CARGO_TARGET_DIR:-runtime/target}/debug/libstream_compat.a" \
+    "${CARGO_TARGET_DIR:-runtime/target}/debug/libstreaming_compat.a" \
     -ldl -lpthread -lm -o "${CARGO_TARGET_DIR:-runtime/target}/debug/check-stream-compat"
 "${CARGO_TARGET_DIR:-runtime/target}/debug/check-stream-compat"
 ```

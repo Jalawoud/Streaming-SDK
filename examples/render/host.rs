@@ -1,4 +1,4 @@
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     audio::AudioHooks,
     launch::Contract,
     lifecycle::ProviderContext,

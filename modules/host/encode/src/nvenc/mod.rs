@@ -28,15 +28,15 @@ use platform::Device;
 use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::time::{Duration, Instant};
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     AccessUnit, Codec, ColorSpace, ControlResult, CpuFrame, CpuPlane, DrainResult,
     EncoderCandidate, EncoderConfig, EncoderControl, EncoderError as Error,
     EncoderErrorKind as Kind, EncoderFrame, EncoderProvider, EncoderResult as Result,
     EncoderSession, FrameKind, HdrMetadata, PixelFormat, RtxHdrSettings, SubmitResult,
 };
-use vibeshine_sdk::lifecycle::{Cancellation, CleanupFailure, CleanupResult, ProviderContext};
-use vibeshine_sdk::logging::{FailureAction, Logger};
-use vibeshine_sdk::outcome::{Decision, Disposition};
+use streaming_host_sdk::lifecycle::{Cancellation, CleanupFailure, CleanupResult, ProviderContext};
+use streaming_host_sdk::logging::{FailureAction, Logger};
+use streaming_host_sdk::outcome::{Decision, Disposition};
 
 const ID: &str = "nvenc";
 const FORCE_IDR: u32 = 2;
@@ -133,7 +133,9 @@ fn inputs() -> Vec<FrameKind> {
             PixelFormat::Rgba16Float,
         ]
         .map(|format| {
-            FrameKind::Native(vibeshine_sdk::encoder::NativeFormat::D3d11Texture(format))
+            FrameKind::Native(streaming_host_sdk::encoder::NativeFormat::D3d11Texture(
+                format,
+            ))
         }),
     );
     inputs
@@ -179,7 +181,7 @@ impl EncoderProvider for NvencProvider {
         config: &EncoderConfig,
         context: &ProviderContext,
     ) -> Result<Box<dyn EncoderSession>> {
-        vibeshine_priority::raise_current_thread();
+        streaming_host_priority::raise_current_thread();
         Session::open(candidate, config, context)
             .map(|session| {
                 #[cfg(target_os = "windows")]
@@ -342,7 +344,7 @@ impl Session {
         }
         #[cfg(target_os = "windows")]
         {
-            use vibeshine_sdk::encoder::NativeFormat;
+            use streaming_host_sdk::encoder::NativeFormat;
             let converts_rgb = matches!(config.input, FrameKind::Native(NativeFormat::D3d11Texture(chosen))
                 if crate::d3d11::convert::is_rgb(chosen));
             if !(matches!(expected, PixelFormat::Nv12 | PixelFormat::P010)
@@ -538,7 +540,7 @@ impl Session {
                 "NVENC did not produce the required keyframe and codec headers",
             ));
         }
-        #[cfg(all(target_os = "windows", vibeshine_ffmpeg))]
+        #[cfg(all(target_os = "windows", streaming_ffmpeg))]
         if matches!(config.codec, Codec::Hevc | Codec::Av1)
             && !crate::ffmpeg::windows_probe_decodes(config, &packet.bytes)
         {
@@ -633,7 +635,7 @@ impl Session {
                     error.warn_action(
                         &self.logger,
                         "encoder.open",
-                        vibeshine_sdk::logging::FailureAction::Degrade,
+                        streaming_host_sdk::logging::FailureAction::Degrade,
                         "NVENC could not enable Windows completion events",
                         "Encoding continues with synchronous output retrieval.",
                     );
@@ -732,7 +734,7 @@ impl Session {
                 .map(Some),
             #[cfg(target_os = "windows")]
             EncoderFrame::Native(frame) => {
-                use vibeshine_sdk::encoder::NativeFormat;
+                use streaming_host_sdk::encoder::NativeFormat;
                 if matches!(frame.format, NativeFormat::D3d11Texture(pixel)
                     if crate::d3d11::convert::is_rgb(pixel))
                 {
@@ -1222,7 +1224,7 @@ impl Session {
             EncoderControl::SetRtxHdr(settings) => {
                 #[cfg(target_os = "linux")]
                 {
-                    use vibeshine_sdk::encoder::TuningValue;
+                    use streaming_host_sdk::encoder::TuningValue;
                     settings.validate()?;
                     if !platform::supports_rtx_hdr(&self.params) {
                         if settings.enabled {
@@ -1302,7 +1304,7 @@ impl Session {
 
 fn hdr_picture(codec: Codec, hdr: &HdrMetadata) -> (MASTERING_DISPLAY_INFO, CONTENT_LIGHT_LEVEL) {
     let av1 = codec == Codec::Av1;
-    let point = |point: vibeshine_sdk::encoder::Chromaticity| {
+    let point = |point: streaming_host_sdk::encoder::Chromaticity| {
         let scale = |value: u16| {
             if av1 {
                 ((u64::from(value) * 65_536 + 25_000) / 50_000).min(u64::from(u16::MAX)) as u16
@@ -1350,7 +1352,7 @@ impl EncoderSession for Session {
                 #[cfg(target_os = "windows")]
                 let converts_rgb = matches!(
                     frame.kind(),
-                    FrameKind::Native(vibeshine_sdk::encoder::NativeFormat::D3d11Texture(pixel))
+                    FrameKind::Native(streaming_host_sdk::encoder::NativeFormat::D3d11Texture(pixel))
                         if crate::d3d11::convert::is_rgb(pixel)
                 );
                 #[cfg(not(target_os = "windows"))]
@@ -1583,8 +1585,10 @@ impl Drop for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vibeshine_sdk::encoder::{BitDepth, Chroma, ColorInfo, ColorRange, ColorSpace, FrameRate};
-    use vibeshine_sdk::lifecycle::ProviderScope;
+    use streaming_host_sdk::encoder::{
+        BitDepth, Chroma, ColorInfo, ColorRange, ColorSpace, FrameRate,
+    };
+    use streaming_host_sdk::lifecycle::ProviderScope;
 
     fn settings(codec: Codec, pixel: PixelFormat, bit_depth: BitDepth) -> EncoderConfig {
         EncoderConfig {
@@ -1611,7 +1615,7 @@ mod tests {
             max_reference_frames: 1,
             intra_refresh: false,
             low_latency: true,
-            adapter: std::env::var("VIBESHINE_TEST_NVENC_ADAPTER").ok(),
+            adapter: std::env::var("STREAMING_TEST_NVENC_ADAPTER").ok(),
             input: FrameKind::Cpu(pixel),
             pyrowave: None,
             tuning: Default::default(),
@@ -1671,7 +1675,7 @@ mod tests {
             }
             assert!(matches!(session.drain().unwrap(), DrainResult::Complete));
             session.cleanup().unwrap();
-            if let Some(dir) = std::env::var_os("VIBESHINE_TEST_NVENC_OUTPUT") {
+            if let Some(dir) = std::env::var_os("STREAMING_TEST_NVENC_OUTPUT") {
                 std::fs::write(std::path::Path::new(&dir).join(extension), all_output)
                     .expect("save encoded output");
             }
@@ -1708,7 +1712,7 @@ mod tests {
     #[ignore = "requires Windows, a GPU with NVENC, and Canary's NVIDIA TrueHDR runtime"]
     fn live_windows_truehdr_produces_hevc_main10() {
         use std::time::{Duration, Instant};
-        use vibeshine_sdk::encoder::{NativeFormat, RtxHdrSettings};
+        use streaming_host_sdk::encoder::{NativeFormat, RtxHdrSettings};
 
         let scope = ProviderScope::new(Logger::stderr("nvenc-truehdr-qualification"));
         let mut config = settings(Codec::Hevc, PixelFormat::P010, BitDepth::Ten);
@@ -1754,7 +1758,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(25));
         };
         assert!(unit.keyframe && crate::bitstream::key_headers(Codec::Hevc, &unit.bytes));
-        if let Some(directory) = std::env::var_os("VIBESHINE_TEST_NVENC_OUTPUT") {
+        if let Some(directory) = std::env::var_os("STREAMING_TEST_NVENC_OUTPUT") {
             std::fs::write(
                 std::path::Path::new(&directory).join("truehdr-main10.hevc"),
                 unit.bytes,

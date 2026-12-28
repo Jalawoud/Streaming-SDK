@@ -1,6 +1,6 @@
 # Portable v1 plugins
 
-The `portable` domain owns one [portable plugin](../host/portable/include/vibeshine.h).
+The `portable` domain owns one [portable plugin](../host/portable/include/streaming_portable.h).
 Use [session](session.md) for supervised session policy, plan merging and transforms.
 Native code runs with the process's authority. Bind only trusted code and resources.
 The embedding host binds plugin identity, authorizes every operation, and closes

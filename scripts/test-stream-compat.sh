@@ -11,6 +11,6 @@ export CARGO_TARGET_DIR="$tmp/build"
 cargo test --offline
 cargo build --locked --offline
 cc -std=c11 -Werror -Wall -Wextra -Iinclude tests/public_api.c \
-    "$tmp/build/debug/libstream_compat.a" -ldl -lpthread -lm -o "$tmp/check"
+    "$tmp/build/debug/libstreaming_compat.a" -ldl -lpthread -lm -o "$tmp/check"
 "$tmp/check"
 printf '%s\n' 'Standalone build and public C API passed.'

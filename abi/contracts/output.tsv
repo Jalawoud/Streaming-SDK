@@ -1,19 +1,19 @@
 @open	json	empty	Host output context with optional target and immutable monitor bounds.
-@share.module_pointer	empty	empty	Share the host.pointer update descriptor with updates on Linux or Windows.
-@share.module_desktop	empty	empty	Share the host.desktop-input update descriptor with updates on Linux or Windows.
-@share.module_vhf	empty	empty	Share the host.vhf update descriptor with updates on Windows.
+@share.module_pointer	empty	empty	Share the host.input.pointer update descriptor with updates on Linux or Windows.
+@share.module_desktop	empty	empty	Share the host.input.desktop update descriptor with updates on Linux or Windows.
+@share.module_vhf	empty	empty	Share the host.input.controller update descriptor with updates on Windows.
 phase.ends	json	json	Test whether a named phase ends a contact.
 sample.tilt_axes	json	json	Project rotation and tilt in degrees onto signed axes or return null.
 pointer.request	json	json	Build a pointer-output/1 record from a mouse, touch or pen sample.
 pointer.bundled	json	json	Convert one sample through the bundled implementation without selecting a provider.
-pointer.select	empty	json	Authorize and pin host.pointer for this endpoint, reporting fallback.
+pointer.select	empty	json	Authorize and pin host.input.pointer for this endpoint, reporting fallback.
 pointer.is_updated	empty	json	Check whether the endpoint has a signed replacement pointer converter.
 pointer.convert	json	json	Convert one sample through the pinned provider into Linux events or a Windows record.
 desktop.event	json	json	Build a desktop-input/1 key, button, motion or wheel record without sending it.
-desktop.select	empty	json	Authorize and pin host.desktop-input for this endpoint, reporting fallback.
+desktop.select	empty	json	Authorize and pin host.input.desktop for this endpoint, reporting fallback.
 desktop.send	json	json	Authorize and send one event, returning null only after full acknowledgement.
 desktop.submit	json	json	Windows only. Authorize direct bundled submission and return the accepted count.
-vhf.select	empty	json	Windows only. Authorize and pin host.vhf, reporting fallback.
+vhf.select	empty	json	Windows only. Authorize and pin host.input.controller, reporting fallback.
 vhf.is_updated	empty	json	Windows only. Check for a signed replacement VHF provider.
 vhf.candidate	json	json	Windows only. Authorize an interface index and return opened, error and skip.
 vhf.exchange	json	json	Windows only. Authorize a bounded VHF v2 request and return reply bytes or an error code.

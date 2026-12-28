@@ -4,7 +4,7 @@
 use std::num::NonZeroUsize;
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use std::sync::Arc;
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     ColorInfo, ColorRange, ColorSpace, CpuFrame, CpuPlane, EncoderConfig, EncoderError as Error,
     EncoderErrorKind as Kind, EncoderResult as Result, FrameKind, NativeFormat, NativeFrame,
     NativeResource, NativeSync, PixelFormat,
@@ -77,7 +77,7 @@ pub(crate) fn scrgb_pattern(
     })
 }
 
-#[cfg(any(vibeshine_ffmpeg, test))]
+#[cfg(any(streaming_ffmpeg, test))]
 pub(crate) fn scrgb_luma(range: ColorRange) -> (u16, u16) {
     let (offset, span) = if range == ColorRange::Full {
         (0.0, 1023.0)

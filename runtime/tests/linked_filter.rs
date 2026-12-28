@@ -5,10 +5,12 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
 };
-use streaming_client::{Application, ApplicationPaths, DecoderPolicy, FixtureOptions, Result};
-use streaming_plugins::{
+use streaming_client_plugins::{
     Slot,
     native::{Context, FrameMeta, Open, Table},
+};
+use streaming_client_runtime::{
+    Application, ApplicationPaths, DecoderPolicy, FixtureOptions, Result,
 };
 
 const BINDING: &str = r#"{"id":"core.video-filter.example","name":"Example","contract":"video-filter/1","version":"1.0.0"}"#;

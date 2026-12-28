@@ -60,11 +60,11 @@ def inventory(pins):
 
 def checked(name, data, target):
     require(0 < len(data) <= 128 << 20, "invalid payload size")
-    if name == "core.launcher-ui":
+    if name == "client.launcher.ui":
         magic = b"qres"
-    elif name == "host.ui":
+    elif name == "host.management.console":
         magic = b"WEB01\n"
-    elif name == "host.input":
+    elif name == "host.input.devices":
         require(isinstance(json.loads(data), list) and json.loads(data), "empty keyboard map")
         return
     elif "windows" in target:
@@ -81,10 +81,10 @@ def assemble(pins, directory, previous, stamp):
     expected = inventory(pins)
     paths = {p.stem: p for p in directory.glob("*.bin")}
     # The Qt resource is portable. Bind the same bytes to each supported ABI.
-    if "core.launcher-ui--x86_64-unknown-linux-gnu" in paths:
+    if "client.launcher.ui--x86_64-unknown-linux-gnu" in paths:
         for name in expected:
-            if name.startswith("core.launcher-ui--"):
-                paths[name] = paths["core.launcher-ui--x86_64-unknown-linux-gnu"]
+            if name.startswith("client.launcher.ui--"):
+                paths[name] = paths["client.launcher.ui--x86_64-unknown-linux-gnu"]
     require(paths.keys() == expected.keys(), f"wrong artifacts {paths.keys() ^ expected.keys()}")
     for name, (module, contract, target) in expected.items():
         path = paths[name]

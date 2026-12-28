@@ -3,7 +3,7 @@
 Open `encoder` with one context per provider instance. This API is for trusted native callers. It does not register a provider globally, grant access to client media, or make stream admission decisions.
 
 - `{}` with no peer provides configuration and frame checks.
-- `{"provider":"ffmpeg"}` with no peer selects the SDK's built-in FFmpeg provider. Build with `--features vibeshine-encode`. Availability depends on the libraries and devices on the target.
+- `{"provider":"ffmpeg"}` with no peer selects the SDK's built-in FFmpeg provider. Build with `--features streaming-host-encode`. Availability depends on the libraries and devices on the target.
 - With `--features host-modules`, use `{"provider":"ffmpeg","backends":["software"]}` to restrict FFmpeg to software encoding, including AV1 when available. The [codec guide](codecs.md) lists backend families, native `nvenc`, Windows `amf`, installed `pyrowave` and the startup authorization required by `pyrowave_custom`.
 - `{}` with a peer or `{"provider":"callback"}` with a peer installs a foreign `EncoderProvider`. The callback must remain usable through teardown. To fence a shared resource, set `reuse` to `{"AfterRelease":"device-0"}` or `{"Shared":"device-0"}`. The default is `"Independent"`. Use the same key for every route that uses the resource.
 
@@ -111,11 +111,11 @@ The trusted host opens a separate `encoder` endpoint with `{"provider":"worker",
 Run from the ABI crate with FFmpeg and libx264 available. The [lease fixture](src/encoder/lease_test.c) uses opaque sentinel values to verify D3D11 slot ownership, fence transport and callback boundaries without a GPU driver. When building that fixture on macOS, add `-framework CoreFoundation -framework CoreVideo` to exercise a real CVPixelBuffer. The Python test compares direct and callback-backed encoders in separate worker processes. The [C test](src/encoder/roundtrip.c) requests H.264, checks timing and keyframe status, then emits one access unit. Decoding should yield 49,152 bytes of RGBA.
 
 ```sh
-cargo build --features vibeshine-encode
+cargo build --features streaming-host-encode
 cc -std=c11 -Iinclude src/encoder/lease_test.c -Ltarget/debug -lstreaming_abi -Wl,-rpath,"$PWD/target/debug" -o target/encoder-leases
 target/encoder-leases
 cc -std=c11 -Iinclude src/encoder/roundtrip.c -Ltarget/debug -lstreaming_abi -Wl,-rpath,"$PWD/target/debug" -o target/encoder-test
 target/encoder-test | ffmpeg -v error -f h264 -i - -frames:v 1 -pix_fmt rgba -f rawvideo - | wc -c
 python3 src/encoder/worker_roundtrip.py target/debug/libstreaming_abi.so | ffmpeg -v error -f h264 -i - -frames:v 1 -pix_fmt rgba -f rawvideo - | wc -c
-cargo test --features vibeshine-encode encoder::tests -- --include-ignored
+cargo test --features streaming-host-encode encoder::tests -- --include-ignored
 ```

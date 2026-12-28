@@ -1,14 +1,14 @@
-#include <vibeshine.hpp>
-#include <vibeshine_jni.h>
+#include <streaming_portable.hpp>
+#include <streaming_portable_jni.h>
 
 // C++ host, Kotlin plugin. All headers and symbols come from the packaged AAR.
 extern "C" JNIEXPORT jint JNICALL
-Java_com_vibeshine_check_Check_nativeDeadzone(JNIEnv* env, jclass, jobject plugin) {
+Java_org_streaming_portable_check_Check_nativeDeadzone(JNIEnv* env, jclass, jobject plugin) {
     vs_plugin table{};
     if (vs_java_plugin(env, plugin, &table) != VS_OK) return -1;
     try {
-        auto attached = vibeshine::Host{}.attach_raw(table);
-        vibeshine::StreamInfo stream{};
+        auto attached = streaming::Host{}.attach_raw(table);
+        streaming::StreamInfo stream{};
         stream.session_id = 17;
         stream.generation = 2;
         stream.controller = true;
@@ -24,8 +24,8 @@ Java_com_vibeshine_check_Check_nativeDeadzone(JNIEnv* env, jclass, jobject plugi
 
 // A second host opens the identical library while Kotlin's instance is connected.
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_vibeshine_check_Check_nativeSession(JNIEnv* env, jclass, jbyteArray path) {
-    using namespace vibeshine;
+Java_org_streaming_portable_check_Check_nativeSession(JNIEnv* env, jclass, jbyteArray path) {
+    using namespace streaming;
     try {
         const auto length = env->GetArrayLength(path);
         std::string name(static_cast<size_t>(length), '\0');

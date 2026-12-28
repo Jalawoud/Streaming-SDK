@@ -110,7 +110,7 @@ pub(super) struct Crtc {
     pub mode: ModeInfo,
 }
 
-/// `struct vibeshine_drm_wait_present` from vibeshine_drm_uapi.h.
+/// `struct streaming_drm_wait_present` from streaming_drm_uapi.h.
 #[repr(C)]
 #[derive(Default)]
 struct WaitPresent {
@@ -123,7 +123,7 @@ struct WaitPresent {
     reserved: [u64; 2],
 }
 
-/// `struct vibeshine_drm_frame` as used by GET_FRAME_COLOR in the same header.
+/// `struct streaming_drm_frame` as used by GET_FRAME_COLOR in the same header.
 #[repr(C)]
 #[derive(Default)]
 struct FrameRecord {
@@ -145,7 +145,7 @@ struct FrameRecord {
     hdr_metadata: [u64; 4],
 }
 
-/// `struct vibeshine_drm_wait_frame` from vibeshine_drm_uapi.h.
+/// `struct streaming_drm_wait_frame` from streaming_drm_uapi.h.
 #[repr(C)]
 struct WaitFrame {
     frame: FrameRecord,

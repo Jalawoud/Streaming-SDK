@@ -61,7 +61,7 @@ def _display(Scenario):
                    reason="KScreen did not confirm an owned, active, separate screen at the selected mode",
                    outcome="This connection cannot capture the monitor. Other displays are unchanged.",
                    operation="feature.warning", action="Degrade", audit_id=None)
-    s.peer("display.diagnostic", dict(module="vibeshine.display-engine", record=warning))
+    s.peer("display.diagnostic", dict(module="streaming.display-engine", record=warning))
     s.call("monitor_ready", result=False)
     grant("request_sdr_repair", allowed=True)
     s.error("request_sdr_repair", code=2, diagnostic=b"display session does not own SDR")

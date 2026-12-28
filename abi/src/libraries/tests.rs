@@ -252,7 +252,7 @@ fn local_inventory_and_covers_recover_when_diagnostics_are_dropped() {
     let peer = Peer::new(move |method, bytes| {
         let event: Value = parse(bytes)?;
         if method == "libraries.diagnostic"
-            && event["module"] == "vibeshine.steam-library"
+            && event["module"] == "streaming.steam-library"
             && event["event"]["reason"].is_string()
         {
             count.fetch_add(1, Ordering::Relaxed);
@@ -339,7 +339,7 @@ fn no_implicit_scan_or_command_execution() {
     }
     assert_eq!(
         request(api, "steam.launch_command", value!("42")),
-        value!(vibeshine_steam_library::launch_command("42"))
+        value!(streaming_host_steam_library::launch_command("42"))
     );
     let mut absent = open(br#"{"steam":{"roots":[]}}"#, None).unwrap();
     assert_eq!(

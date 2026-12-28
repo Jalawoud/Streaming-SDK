@@ -41,8 +41,8 @@ def main(backend=None):
         player = ([args.runner.resolve()] if args.runner else []) + [shutil.copy2(backend, root)]
         (root / "portable.dat").touch()
         target = root / "payload"
-        env = dict(os.environ, HOME=temp, XDG_CONFIG_HOME=temp, M7_TEST_OUTPUT=str(target))
-        env.pop("M7_CORE_SANDBOX", None)
+        env = dict(os.environ, HOME=temp, XDG_CONFIG_HOME=temp, STREAMING_TEST_OUTPUT=str(target))
+        env.pop("STREAMING_CORE_SANDBOX", None)
         lib = root / "core-plugins"
         lib.mkdir()
         # Isolate the same public header set a distributor would ship.
@@ -57,7 +57,7 @@ def main(backend=None):
 
         def run(*args, wire=b"", fail=None, **extra):
             r = run_provider([*player, *args], cwd=root, env=dict(env, **extra), input=wire,
-                             outputs=dict(M7_TEST_OUTPUT=target), timeout=10, capture_output=True)
+                             outputs=dict(STREAMING_TEST_OUTPUT=target), timeout=10, capture_output=True)
             if fail:
                 assert r.returncode > 0 and fail in r.stderr, r
                 assert b'"complete":true' not in r.stdout
@@ -66,10 +66,10 @@ def main(backend=None):
             return r.stdout
 
         run("data-stream-v1", "unknown", fail=b"expected audio-output")
-        env["M7_CORE_SANDBOX"] = "off"
+        env["STREAMING_CORE_SANDBOX"] = "off"
         assert b"checked 2 package media providers" in run("plugins", "check-media")
-        run("plugins", "check-media", fail=b"short extended", M7_SHORT_VIEW="1")
-        run("plugins", "check-media", fail=b"missing data callback", M7_NO_SUBMIT="1")
+        run("plugins", "check-media", fail=b"short extended", STREAMING_SHORT_VIEW="1")
+        run("plugins", "check-media", fail=b"missing data callback", STREAMING_NO_SUBMIT="1")
         data = bytes(range(256)) * 1201
         for slot, descriptor, records in [
             ("audio-output", dict(encoding="pcm_f32le", channels=12, rate=192000,
@@ -82,7 +82,7 @@ def main(backend=None):
             target.write_bytes(b"")
             header = json.dumps(descriptor).encode()
             # Check the ready reply before writing anything else.
-            with provider_outputs(env, M7_TEST_OUTPUT=target) as options, \
+            with provider_outputs(env, STREAMING_TEST_OUTPUT=target) as options, \
                  subprocess.Popen([*player, "data-stream-v1", slot], cwd=root, **options,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
                 p.stdin.write(header+b"\n")

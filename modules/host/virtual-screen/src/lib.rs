@@ -18,7 +18,7 @@ use linux::LinuxDeviceCapture;
 #[cfg(target_os = "linux")]
 pub use provider::VirtualScreenCapture;
 #[cfg(target_os = "linux")]
-pub use vibeshine_sdk::stream::dmabuf::{
+pub use streaming_host_sdk::stream::dmabuf::{
     DmaBufFrame as VirtualFrame, DmaBufPlane as FramePlane, FrameColor,
 };
 

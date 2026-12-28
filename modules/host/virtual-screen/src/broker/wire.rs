@@ -6,7 +6,7 @@ use rustix::net::{
 use std::io::{self, ErrorKind, IoSlice, IoSliceMut};
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     logging::{FailureAction, Warning},
     outcome::{Decision, Disposition},
     stream::dmabuf::GammaLut,
@@ -613,7 +613,7 @@ mod tests {
     use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair, sockopt};
     use std::fs::File;
     use std::os::unix::fs::MetadataExt;
-    use vibeshine_sdk::stream::dmabuf::GammaLutSource;
+    use streaming_host_sdk::stream::dmabuf::GammaLutSource;
 
     fn pair() -> (OwnedFd, OwnedFd) {
         socketpair(

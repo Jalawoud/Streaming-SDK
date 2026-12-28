@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-// client.launcher-input, launcher-input/1. All calls are synchronous on the
+// client.launcher.input, launcher-input/1. All calls are synchronous on the
 // launcher's GUI thread. No C++/Qt/SDL objects or exceptions cross this ABI.
 enum StreamingPadFamily {
     STREAMING_PAD_STANDARD, STREAMING_PAD_XBOX, STREAMING_PAD_PLAYSTATION,

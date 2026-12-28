@@ -4,7 +4,7 @@
 
 // Same per-present projection for the pacing plugin and the viewer's
 // fixed V-Sync telemetry. Call only after matching PresentCount.
-static inline uint64_t m7_project_refresh(uint64_t submitted, uint64_t qpc, uint32_t present,
+static inline uint64_t streaming_project_refresh(uint64_t submitted, uint64_t qpc, uint32_t present,
                                           uint32_t sync, uint64_t now, unsigned hz) {
     const uint64_t max_age_us = 100000;
     if (!submitted || hz < 2 || !qpc || qpc > now || now - qpc > max_age_us)
@@ -55,7 +55,7 @@ public:
                  uint64_t now, unsigned hz, uint64_t& radius) {
     auto& frame = pending[id % pending.size()];
     if (frame.id != id) return 0;
-    const auto refresh = m7_project_refresh(frame.at, qpc, present, sync, now, hz);
+    const auto refresh = streaming_project_refresh(frame.at, qpc, present, sync, now, hz);
     if (!refresh) return 0;
 
     // The projection is a point estimate, but the same matched notification

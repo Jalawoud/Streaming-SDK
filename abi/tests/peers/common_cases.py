@@ -104,7 +104,7 @@ def portable(Scenario):
 def codecs(Scenario):
     def manifest(data):
         module = json.loads(data)
-        return (module["id"] == "host.encode" and module["contract"] == "vibe-ffmpeg/1"
+        return (module["id"] == "host.video.encoder" and module["contract"] == "ffmpeg-encoder/1"
                 and module["limit"] > 0 and module["validate"] == "library"
                 and "linux" in module["target"])
 

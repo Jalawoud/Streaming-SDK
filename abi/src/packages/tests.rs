@@ -418,7 +418,7 @@ fn encoder_pin_only_selects_updates() {
     let mut ep = open(&json(json!({"encoder_config":path})).unwrap(), None).unwrap();
     assert_eq!(call(&mut ep, "update.configured", Value::Null), Value::Null);
     assert_eq!(ep.call("module.configured", b"").unwrap_err().code, 3);
-    config["package"]["id"] = json!("vibeshine.encode");
+    config["package"]["id"] = json!("streaming.encode");
     fs::write(path, json(config).unwrap()).unwrap();
     assert!(ep.call("update.configured", b"").is_err());
 }

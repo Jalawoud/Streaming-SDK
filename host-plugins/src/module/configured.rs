@@ -1,7 +1,7 @@
 use super::{UpdateMode, VerifiedModule};
 use crate::Error;
 use std::path::{Path, PathBuf};
-use vibeshine_sdk::drivers::DriverDependency;
+use streaming_host_sdk::drivers::DriverDependency;
 
 /// An operator-approved executable and its pinned publisher material.
 #[derive(serde::Deserialize)]

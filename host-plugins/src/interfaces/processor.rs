@@ -12,7 +12,7 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     frame_processor::{Client, Format, OPERATION},
     logging::{FailureAction, Logger, Warning},
     outcome::Completion,
@@ -172,7 +172,7 @@ mod tests {
 
     fn module(level: &str, op: &str) -> VerifiedModule {
         let manifest = serde_json::json!({"version":2,"drivers":[],"privileges":{"level":level,
-            "required":[{"interface":"vibeshine.worker","major":1,"operation":op}]}});
+            "required":[{"interface":"streaming.worker","major":1,"operation":op}]}});
         let bytes = package_worker(
             b"unexecutable".to_vec(),
             &serde_json::to_vec(&manifest).unwrap(),

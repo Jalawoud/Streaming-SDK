@@ -1,9 +1,9 @@
 use super::*;
-use vibeshine_sdk::outcome::{
+use streaming_host_sdk::outcome::{
     Disposition,
     contract::{self, Effect, Scenario},
 };
-use vibeshine_sdk::stream::InputHooks;
+use streaming_host_sdk::stream::InputHooks;
 
 #[derive(Default)]
 struct State {

@@ -1,5 +1,5 @@
-use vibeshine_network_reporting::{Classification, ReasonCode};
-use vibeshine_sdk::network::Purpose;
+use streaming_host_network_reporting::{Classification, ReasonCode};
+use streaming_host_sdk::network::Purpose;
 
 use crate::{AuditId, PluginNetworkFinding, PluginNetworkOperation, TargetKind};
 

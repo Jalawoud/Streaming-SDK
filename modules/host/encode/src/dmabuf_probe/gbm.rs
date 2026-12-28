@@ -3,7 +3,7 @@ use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::Path;
 use std::ptr;
 
-use vibeshine_sdk::encoder::{BitDepth, EncoderResult};
+use streaming_host_sdk::encoder::{BitDepth, EncoderResult};
 
 use crate::gbm_device::GbmDevice;
 
@@ -67,7 +67,7 @@ pub(super) fn allocate(
             "The offscreen GBM probe requires a DRM render node",
         ));
     }
-    if std::env::var_os("VIBESHINE_RENDER_NODE")
+    if std::env::var_os("STREAMING_RENDER_NODE")
         .is_some_and(|grant| grant != render_node.as_os_str())
     {
         return Err(inconclusive(

@@ -1,8 +1,8 @@
 [package]
-name = "tsuki-sdk"
+name = "streaming-client-sdk"
 version = "0.1.0"
 edition = "2024"
-description = "Tsuki presentation hooks and timing feed contracts"
+description = "Client presentation hooks and timing feed contracts"
 publish = false
 
 [workspace]

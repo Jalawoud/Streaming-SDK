@@ -37,7 +37,7 @@ pub struct Sample {
     pub repair_rtp: u32,
     pub repair_period_us: u32,
 }
-// M7_SYNC_* in presentation_timing.h. Keep the feed and CSV labels identical.
+// STREAMING_SYNC_* in presentation_timing.h. Keep the feed and CSV labels identical.
 pub fn fixed_mode(mode: u32) -> Option<&'static str> {
     match mode {
         1 => Some("dxgi_vsync"),

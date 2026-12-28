@@ -4,8 +4,8 @@ use crate::{common::*, encoder::Installed};
 use host::encoder::{EncoderConfig, EncoderProvider, FrameKind};
 use serde::Deserialize;
 use std::sync::{Arc, OnceLock};
-use vibeshine_encode::FfmpegProvider;
-use vibeshine_encode_pyrowave::PyroWaveProvider;
+use streaming_host_encode::FfmpegProvider;
+use streaming_host_encode_pyrowave::PyroWaveProvider;
 
 impl Installed for FfmpegProvider {
     fn scales(&self, config: &EncoderConfig, _: (u32, u32)) -> bool {
@@ -32,14 +32,14 @@ fn d3d11_rgb(kind: FrameKind) -> bool {
 }
 
 #[cfg(windows)]
-impl Installed for vibeshine_encode::amf::NativeAmf {
+impl Installed for streaming_host_encode::amf::NativeAmf {
     fn scales(&self, config: &EncoderConfig, _: (u32, u32)) -> bool {
         d3d11_rgb(config.input)
     }
 }
 
 #[cfg(all(target_pointer_width = "64", any(target_os = "linux", windows)))]
-impl Installed for vibeshine_encode::NvencProvider {
+impl Installed for streaming_host_encode::NvencProvider {
     fn scales(&self, config: &EncoderConfig, _: (u32, u32)) -> bool {
         #[cfg(target_os = "linux")]
         return config.input == FrameKind::DmaBuf;
@@ -149,9 +149,9 @@ pub(crate) fn provider(
     match name {
         "ffmpeg" => Ok(Box::new(ffmpeg(backends)?)),
         #[cfg(all(target_pointer_width = "64", any(target_os = "linux", windows)))]
-        "nvenc" => Ok(Box::new(vibeshine_encode::NvencProvider)),
+        "nvenc" => Ok(Box::new(streaming_host_encode::NvencProvider)),
         #[cfg(windows)]
-        "amf" => Ok(Box::new(vibeshine_encode::amf::NativeAmf)),
+        "amf" => Ok(Box::new(streaming_host_encode::amf::NativeAmf)),
         #[cfg(any(target_os = "linux", windows))]
         "pyrowave" => Ok(Box::new(PyroWaveProvider::installed())),
         #[cfg(any(target_os = "linux", windows))]
@@ -198,7 +198,7 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
 #[cfg(windows)]
 fn windows_adapter(peer: Option<&Peer>) -> Result<Vec<u8>> {
     use host::logging::Logger;
-    use vibeshine_encode::windows_adapter;
+    use streaming_host_encode::windows_adapter;
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Settings {
@@ -232,11 +232,12 @@ fn windows_adapter(peer: Option<&Peer>) -> Result<Vec<u8>> {
 
 impl Endpoint for Codecs {
     fn share(&self, name: &str) -> Result<Shared> {
-        let module = vibeshine_encode::update_module()
+        let module = streaming_host_encode::update_module()
             .filter(|m| m.id == name)
             .ok_or_else(Error::unsupported)?;
         crate::updates::ModuleGrant::share(module.id, "host", |_| {
-            vibeshine_encode::update_module().ok_or_else(|| "Encoder updates unavailable".into())
+            streaming_host_encode::update_module()
+                .ok_or_else(|| "Encoder updates unavailable".into())
         })
     }
 
@@ -248,7 +249,7 @@ impl Endpoint for Codecs {
                         "Expected a binary keyframe flag of zero or one",
                     ));
                 };
-                json(vibeshine_encode::av1_access_unit_is_framed(
+                json(streaming_host_encode::av1_access_unit_is_framed(
                     bytes,
                     keyframe == 1,
                 ))
@@ -270,7 +271,7 @@ impl Endpoint for Codecs {
                 Err(Error::invalid("Expected empty input"))
             }
             "pyrowave.installed_library" => json(PyroWaveProvider::installed_library()),
-            "update_module" => json(vibeshine_encode::update_module().map(|m| {
+            "update_module" => json(streaming_host_encode::update_module().map(|m| {
                 serde_json::json!({
                     "id": m.id,
                     "target": m.target,

@@ -3,7 +3,7 @@
 #[cfg(any(target_os = "linux", windows))]
 mod example {
     use std::io;
-    use vibeshine_sdk::{
+    use streaming_host_sdk::{
         lifecycle::ProviderContext,
         logging::{FailureAction, Warning},
         outcome::Decision,
@@ -71,7 +71,7 @@ mod example {
                 ("fixture.root", Level::Root)
             }
             _ => {
-                let _ = vibeshine_sdk::logging::worker::logger().log_warning(
+                let _ = streaming_host_sdk::logging::worker::logger().log_warning(
                     "Unexpected qualification approval",
                     "The role or granted operations do not match this fixture",
                     "The worker will exit before publishing an interface.",

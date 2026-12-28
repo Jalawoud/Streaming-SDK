@@ -2,7 +2,7 @@
 #include "draw_provider.h"
 #include <vulkan/vulkan_core.h>
 
-// For M7_DRAW_VULKAN only. The viewer lends its Vulkan 1.3 device during
+// For STREAMING_DRAW_VULKAN only. The viewer lends its Vulkan 1.3 device during
 // open, through close. Load commands via get_proc. No queue operations,
 // submissions, waits, resets or ending the host's command buffer.
 typedef struct {
@@ -11,7 +11,7 @@ typedef struct {
     VkPhysicalDevice physical;
     VkDevice device;
     PFN_vkGetDeviceProcAddr get_proc;
-} M7VulkanDeviceV1; // M7DrawOpenV1.device
+} StreamingVulkanDeviceV1; // StreamingDrawOpenV1.device
 
 // Record commands outside a render pass. Dynamic rendering and synchronization2
 // are enabled. End your render passes. Rebind all state you need. Resources
@@ -19,13 +19,13 @@ typedef struct {
 // objects per slot. A new frame on that slot retires its previous commands.
 // The effect and layer for the same frame can share a command buffer.
 // The host drains outstanding commands before closing a provider.
-enum { M7_VULKAN_DRAW_SLOTS = 3 };
+enum { STREAMING_VULKAN_DRAW_SLOTS = 3 };
 typedef struct {
     uint32_t size, slot;
     VkCommandBuffer command;
-} M7VulkanFrameV1; // M7DrawFrameV1.context
+} StreamingVulkanFrameV1; // StreamingDrawFrameV1.context
 
-// M7DrawFrameV1.target and both M7ImageV1.texture and .view point to these
+// StreamingDrawFrameV1.target and both StreamingImageV1.texture and .view point to these
 // borrowed descriptions. Layout GENERAL on entry AND return. Inputs are
 // readable as sampled images and transfer sources. The output supports
 // colour attachment and transfer writes. Single mip, single layer, top left
@@ -36,4 +36,4 @@ typedef struct {
     VkImage image;
     VkImageView view;
     VkFormat format;
-} M7VulkanImageV1;
+} StreamingVulkanImageV1;

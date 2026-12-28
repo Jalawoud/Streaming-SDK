@@ -4,7 +4,7 @@ use std::{
     io,
     time::{Duration, Instant},
 };
-use vibeshine_sdk::stream::{GAMEPAD_HAPTICS_BYTES, GamepadEffect};
+use streaming_host_sdk::stream::{GAMEPAD_HAPTICS_BYTES, GamepadEffect};
 
 pub(super) struct Pcm {
     samples: [u8; GAMEPAD_HAPTICS_BYTES],

@@ -5,7 +5,7 @@ use std::{
     ptr,
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
-use streaming_plugins::{Manager, Paths, Result, Slot};
+use streaming_client_plugins::{Manager, Paths, Result, Slot};
 
 static CALLS: AtomicUsize = AtomicUsize::new(0);
 unsafe extern "C" fn unavailable() -> *const c_void {

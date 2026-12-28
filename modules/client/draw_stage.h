@@ -20,16 +20,16 @@ typedef struct {
 typedef struct {
   const char *id;
   DrawImage image; // empty while hidden
-  M7LayerV1 state;
+  StreamingLayerV1 state;
   uint64_t raised;
 } DrawLayer;
 typedef struct {
   // stream[] holds stream pictures as they were before any plugin. work holds
   // a copy of the target, for whoever reads and writes the picture at once.
-  DrawImage stream[2], work, source[M7_MAX_SOURCES];
+  DrawImage stream[2], work, source[STREAMING_MAX_SOURCES];
   unsigned latest;
   int previous;
-  DrawLayer layer[M7_MAX_DRAWS];
+  DrawLayer layer[STREAMING_MAX_DRAWS];
   DrawImage spare; // a hidden layer draws here and keeps it once it shows
   int spare_used;
   uint64_t tick;
@@ -57,8 +57,8 @@ static void draw_stage_close(DrawStage *s) {
   for (unsigned i = 0; i < 2; ++i) draw_image_close(&s->stream[i]);
   draw_image_close(&s->work);
   draw_image_close(&s->spare);
-  for (unsigned i = 0; i < M7_MAX_SOURCES; ++i) draw_image_close(&s->source[i]);
-  for (unsigned i = 0; i < M7_MAX_DRAWS; ++i) draw_image_close(&s->layer[i].image);
+  for (unsigned i = 0; i < STREAMING_MAX_SOURCES; ++i) draw_image_close(&s->source[i]);
+  for (unsigned i = 0; i < STREAMING_MAX_DRAWS; ++i) draw_image_close(&s->layer[i].image);
   DRAW_RELEASE(ID3D11VertexShader, s->corner);
   DRAW_RELEASE(ID3D11PixelShader, s->copy);
   DRAW_RELEASE(ID3D11PixelShader, s->to_pq);
@@ -163,19 +163,19 @@ static HRESULT draw_image_copy(DrawImage *i, ID3D11Device *dev, ID3D11DeviceCont
 // Returns 1 with a filled image, 0 if the source has nothing to show, or a
 // negative value to switch it off.
 static int32_t draw_source_read(DrawImage *slot, ID3D11Device *dev, ID3D11DeviceContext *ctx,
-                                SourceInput *in, uint64_t now, M7ImageV1 *out) {
-  M7SourceImageV1 image = {.size = sizeof(image)};
+                                SourceInput *in, uint64_t now, StreamingImageV1 *out) {
+  StreamingSourceImageV1 image = {.size = sizeof(image)};
   int32_t result = in->read(in->context, now, &image);
   if (result <= 0) return result;
-  if (result != 1 || !image.width || !image.height || image.width > M7_MAX_SOURCE_EDGE ||
-      image.height > M7_MAX_SOURCE_EDGE || !image.pixels == !image.view) return -1;
-  *out = (M7ImageV1){.kind = M7_IMAGE_SOURCE, .width = image.width, .height = image.height,
-                     .colour = M7_COLOUR_SRGB, .name = in->name, .id = image.id,
+  if (result != 1 || !image.width || !image.height || image.width > STREAMING_MAX_SOURCE_EDGE ||
+      image.height > STREAMING_MAX_SOURCE_EDGE || !image.pixels == !image.view) return -1;
+  *out = (StreamingImageV1){.kind = STREAMING_IMAGE_SOURCE, .width = image.width, .height = image.height,
+                     .colour = STREAMING_COLOUR_SRGB, .name = in->name, .id = image.id,
                      .content = {0, 0, 1, 1}, .view = image.view};
   if (image.view) return 1;
-  if ((image.format != M7_SOURCE_RGBA8 && image.format != M7_SOURCE_BGRA8) ||
+  if ((image.format != STREAMING_SOURCE_RGBA8 && image.format != STREAMING_SOURCE_BGRA8) ||
       image.stride < image.width * 4) return -1;
-  DXGI_FORMAT format = image.format == M7_SOURCE_RGBA8 ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
+  DXGI_FORMAT format = image.format == STREAMING_SOURCE_RGBA8 ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
   int fresh = !slot->view || slot->id != image.id || slot->width != image.width ||
               slot->height != image.height || slot->format != format;
   // Running out of video memory is not the source's fault. Try again next time.
@@ -222,8 +222,8 @@ static void draw_probe_stop(DrawStage *s, ID3D11DeviceContext *ctx, int started)
 }
 
 // The context is in its default state before and after.
-static void draw_lend(M7DrawFrameV1 *frame, ID3D11DeviceContext *ctx, ID3D11RenderTargetView *target,
-                      const M7ImageV1 *images, uint32_t count) {
+static void draw_lend(StreamingDrawFrameV1 *frame, ID3D11DeviceContext *ctx, ID3D11RenderTargetView *target,
+                      const StreamingImageV1 *images, uint32_t count) {
   const D3D11_VIEWPORT whole = {0, 0, (FLOAT)frame->width, (FLOAT)frame->height, 0, 1};
   ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &target, NULL);
   ID3D11DeviceContext_RSSetViewports(ctx, 1, &whole);
@@ -232,8 +232,8 @@ static void draw_lend(M7DrawFrameV1 *frame, ID3D11DeviceContext *ctx, ID3D11Rend
   frame->image_count = count;
   frame->image_size = sizeof(*images);
 }
-static M7ImageV1 draw_picture_image(const M7DrawFrameV1 *frame, const DrawImage *i, uint32_t kind, uint32_t colour) {
-  M7ImageV1 out = {.kind = kind, .width = i->width, .height = i->height, .colour = colour,
+static StreamingImageV1 draw_picture_image(const StreamingDrawFrameV1 *frame, const DrawImage *i, uint32_t kind, uint32_t colour) {
+  StreamingImageV1 out = {.kind = kind, .width = i->width, .height = i->height, .colour = colour,
                    .id = i->id, .texture = i->texture, .view = i->view};
   memcpy(out.content, frame->picture.destination, sizeof(out.content));
   return out;
@@ -242,15 +242,15 @@ static M7ImageV1 draw_picture_image(const M7DrawFrameV1 *frame, const DrawImage 
 // Keep the slots in step with the plugins. One that is gone frees its surface.
 static DrawLayer *draw_layer_slot(DrawStage *s, const char *id) {
   DrawLayer *empty = NULL;
-  for (unsigned i = 0; i < M7_MAX_DRAWS; ++i) {
+  for (unsigned i = 0; i < STREAMING_MAX_DRAWS; ++i) {
     if (s->layer[i].id == id) return &s->layer[i];
     if (!empty && !s->layer[i].id) empty = &s->layer[i];
   }
-  if (empty) *empty = (DrawLayer){.id = id, .state = {.size = sizeof(M7LayerV1)}};
+  if (empty) *empty = (DrawLayer){.id = id, .state = {.size = sizeof(StreamingLayerV1)}};
   return empty;
 }
-static int draw_visible(const M7LayerV1 *l) { return l->area[2] > 0 && l->area[3] > 0; }
-static int draw_area_ok(M7LayerV1 *l) {
+static int draw_visible(const StreamingLayerV1 *l) { return l->area[2] > 0 && l->area[3] > 0; }
+static int draw_area_ok(StreamingLayerV1 *l) {
   for (int i = 0; i < 4; ++i) if (!isfinite(l->area[i])) return 0;
   for (int i = 0; i < 2; ++i) { // cut off what is outside the window
     float end = fminf(l->area[i] + l->area[i + 2], 1);
@@ -261,7 +261,7 @@ static int draw_area_ok(M7LayerV1 *l) {
 }
 
 static void draw_layer_run(DrawStage *s, ID3D11Device *dev, ID3D11DeviceContext *ctx, LayerInput *in, DrawLayer *slot,
-                           M7DrawFrameV1 *frame, const M7ImageV1 *images, uint32_t count, unsigned turn) {
+                           StreamingDrawFrameV1 *frame, const StreamingImageV1 *images, uint32_t count, unsigned turn) {
   const DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM;
   const int was = slot->image.view != NULL;
   if (was && (slot->image.width != frame->width || slot->image.height != frame->height)) draw_image_close(&slot->image);
@@ -274,7 +274,7 @@ static void draw_layer_run(DrawStage *s, ID3D11Device *dev, ID3D11DeviceContext 
     s->spare_used = 0;
   }
   draw_lend(frame, ctx, frame->fresh ? s->spare.target : slot->image.target, images, count);
-  M7LayerV1 wanted = slot->state;
+  StreamingLayerV1 wanted = slot->state;
   int probe = draw_probe_start(s, ctx, turn, in->id);
   uint64_t start = draw_clock_us();
   in->result = in->run(in->context, frame, &wanted);
@@ -300,7 +300,7 @@ static void draw_layer_run(DrawStage *s, ID3D11Device *dev, ID3D11DeviceContext 
 
 static int draw_level(const DrawLayer *l) {
   const uint32_t flags = l->state.flags;
-  return flags & M7_LAYER_CURSOR ? 3 : flags & (M7_LAYER_POINTER | M7_LAYER_FOCUS) ? 2 : flags & M7_LAYER_BACK ? 0 : 1;
+  return flags & STREAMING_LAYER_CURSOR ? 3 : flags & (STREAMING_LAYER_POINTER | STREAMING_LAYER_FOCUS) ? 2 : flags & STREAMING_LAYER_BACK ? 0 : 1;
 }
 // Bottom to top. Ties go by ID, so the order plugins were loaded in never shows.
 static int draw_below(const DrawLayer *a, const DrawLayer *b) {
@@ -312,11 +312,11 @@ static int draw_below(const DrawLayer *a, const DrawLayer *b) {
 // The caller fills frame except for its images. Returns 1 if anything ran, in
 // which case the context is in its default state and needs rebinding.
 static int draw_stage_run(DrawStage *s, ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11Texture2D *back,
-                          ID3D11RenderTargetView *target, M7DrawFrameV1 *frame, DrawInputs *in) {
+                          ID3D11RenderTargetView *target, StreamingDrawFrameV1 *frame, DrawInputs *in) {
   if (!in || (!in->effect.run && !in->moves && !in->layers) || !draw_stage_open(s, dev)) return 0;
-  const int generated = m7_generated(frame->frame);
+  const int generated = streaming_generated(frame->frame);
   const uint32_t colour = frame->colour;
-  M7ImageV1 images[2 + M7_MAX_SOURCES];
+  StreamingImageV1 images[2 + STREAMING_MAX_SOURCES];
   uint32_t sources = 0;
   unsigned turn = 0;
   ++s->tick;
@@ -325,8 +325,8 @@ static int draw_stage_run(DrawStage *s, ID3D11Device *dev, ID3D11DeviceContext *
 
   ID3D11DeviceContext_ClearState(ctx);
   draw_probe_read(s, ctx, in);
-  M7ImageV1 extra[M7_MAX_SOURCES];
-  for (uint32_t i = 0; i < in->sources && i < M7_MAX_SOURCES; ++i) {
+  StreamingImageV1 extra[STREAMING_MAX_SOURCES];
+  for (uint32_t i = 0; i < in->sources && i < STREAMING_MAX_SOURCES; ++i) {
     in->source[i].result = draw_source_read(&s->source[i], dev, ctx, &in->source[i], frame->now_us, &extra[sources]);
     sources += in->source[i].result == 1;
   }
@@ -337,16 +337,16 @@ static int draw_stage_run(DrawStage *s, ID3D11Device *dev, ID3D11DeviceContext *
   if (effect->run) {
     // A generated picture is not a stream picture. It can look back at the
     // last real one but never replaces it.
-    const int keep = effect->flags & M7_DRAW_PREVIOUS && !generated;
-    const DrawImage *last = effect->flags & M7_DRAW_PREVIOUS && s->previous ? &s->stream[s->latest] : NULL;
+    const int keep = effect->flags & STREAMING_DRAW_PREVIOUS && !generated;
+    const DrawImage *last = effect->flags & STREAMING_DRAW_PREVIOUS && s->previous ? &s->stream[s->latest] : NULL;
     DrawImage *now = keep ? &s->stream[s->latest ^ 1] : &s->work;
     if (SUCCEEDED(draw_image_copy(now, dev, ctx, back))) {
       now->id = frame->id;
       current = now;
       uint32_t count = 0;
-      images[count++] = draw_picture_image(frame, now, M7_IMAGE_PICTURE, colour);
+      images[count++] = draw_picture_image(frame, now, STREAMING_IMAGE_PICTURE, colour);
       if (last && last->width == frame->width && last->height == frame->height)
-        images[count++] = draw_picture_image(frame, last, M7_IMAGE_PREVIOUS, colour);
+        images[count++] = draw_picture_image(frame, last, STREAMING_IMAGE_PREVIOUS, colour);
       memcpy(images + count, extra, sources * sizeof(*extra));
       frame->fresh = 0;
       draw_lend(frame, ctx, target, images, count + sources);
@@ -388,27 +388,27 @@ static int draw_stage_run(DrawStage *s, ID3D11Device *dev, ID3D11DeviceContext *
     frame->picture = in->shown;
   }
 
-  for (unsigned k = 0; k < M7_MAX_DRAWS; ++k) {
+  for (unsigned k = 0; k < STREAMING_MAX_DRAWS; ++k) {
     int used = 0;
     for (uint32_t i = 0; i < in->layers; ++i) used |= in->layer[i].id == s->layer[k].id;
     if (!used && s->layer[k].id) { draw_image_close(&s->layer[k].image); s->layer[k].id = NULL; }
   }
-  DrawLayer *stack[M7_MAX_DRAWS];
-  LayerInput *who[M7_MAX_DRAWS];
+  DrawLayer *stack[STREAMING_MAX_DRAWS];
+  LayerInput *who[STREAMING_MAX_DRAWS];
   uint32_t visible = 0;
-  frame->colour = M7_COLOUR_SRGB;
+  frame->colour = STREAMING_COLOUR_SRGB;
   for (uint32_t i = 0; i < in->layers; ++i) {
     LayerInput *layer = &in->layer[i];
     layer->result = 0; layer->shown = 0; layer->order = 0; layer->area[2] = 0;
     DrawLayer *slot = draw_layer_slot(s, layer->id);
     if (!slot) continue;
     uint32_t count = 0;
-    if (layer->flags & M7_DRAW_PICTURE) {
+    if (layer->flags & STREAMING_DRAW_PICTURE) {
       if (!current && SUCCEEDED(draw_image_copy(&s->work, dev, ctx, back))) {
         s->work.id = frame->id;
         current = &s->work;
       }
-      if (current) images[count++] = draw_picture_image(frame, current, M7_IMAGE_PICTURE, colour);
+      if (current) images[count++] = draw_picture_image(frame, current, STREAMING_IMAGE_PICTURE, colour);
     }
     memcpy(images + count, extra, sources * sizeof(*extra));
     draw_layer_run(s, dev, ctx, layer, slot, frame, images, count + sources, turn++);
@@ -424,7 +424,7 @@ static int draw_stage_run(DrawStage *s, ID3D11Device *dev, ID3D11DeviceContext *
     const float x = floorf(a[0] * w), y = floorf(a[1] * h), x2 = ceilf((a[0] + a[2]) * w), y2 = ceilf((a[1] + a[3]) * h);
     const D3D11_VIEWPORT area = {x, y, x2 - x, y2 - y, 0, 1};
     const float part[4] = {x / w, y / h, (x2 - x) / w, (y2 - y) / h};
-    draw_part(s, ctx, &stack[i]->image, part, target, &area, colour == M7_COLOUR_PQ_BT2020 ? s->to_pq : s->copy, 1);
+    draw_part(s, ctx, &stack[i]->image, part, target, &area, colour == STREAMING_COLOUR_PQ_BT2020 ? s->to_pq : s->copy, 1);
     who[i]->order = i;
     who[i]->shown = stack[i]->state.flags;
     memcpy(who[i]->area, a, sizeof(who[i]->area));

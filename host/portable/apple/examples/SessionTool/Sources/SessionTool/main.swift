@@ -1,4 +1,4 @@
-import Vibeshine
+import StreamingPortable
 
 let plugin = Plugin(prepare: { stream, _ in
     guard stream.controller else { return Reply(StreamPlan()) }

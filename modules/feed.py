@@ -44,13 +44,13 @@ def pins(rows, ids, repo, key, allow_code):
         if any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", part) for part in parts):
             raise ValueError("invalid module coordinates")
         data_only = target == "any" and (name, contract) in {
-            ("host.input", "vk-hid-evdev/1"), ("client.input", "sdl-vk/1"),
-            ("client.redirection", "redirection/1"),
+            ("host.input.devices", "vk-hid-evdev/1"), ("client.input.devices", "sdl-vk/1"),
+            ("client.device.redirection", "redirection/1"),
         }
         if not data_only and not allow_code:
             raise ValueError(f"{name} requires --allow-code to trust this publisher for application code")
         entry = dict(repository=repo("/".join(parts)), key=key)
-        if name in ("host.input", "client.input") and target != "any":
+        if name in ("host.input.devices", "client.input.devices") and target != "any":
             entry["native"] = True
         selected[name] = entry
     if len(ids) != len(selected):

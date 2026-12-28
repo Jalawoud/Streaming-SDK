@@ -3,11 +3,11 @@
 //! This crate exposes condition data and a reporting capability.
 //!
 //! ```compile_fail,E0432
-//! use vibeshine_network_reporting::NetworkHost;
+//! use streaming_host_network_reporting::NetworkHost;
 //! ```
 //!
 //! ```compile_fail,E0432
-//! use vibeshine_network_reporting::NetworkExecutor;
+//! use streaming_host_network_reporting::NetworkExecutor;
 //! ```
 
 #![no_std]

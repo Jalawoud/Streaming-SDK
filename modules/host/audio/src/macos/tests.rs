@@ -1,7 +1,7 @@
 use super::*;
-use vibeshine_sdk::outcome::Disposition;
+use streaming_host_sdk::outcome::Disposition;
 
-#[link(name = "vibeshine_audio_samples", kind = "static")]
+#[link(name = "streaming_host_audio_samples", kind = "static")]
 unsafe extern "C" {
     fn vs_mac_audio_test_receiver(frames: u32) -> *mut c_void;
     fn vs_mac_audio_test_emit(session: *mut c_void, count: u32, rate: u32, planar: i32) -> i32;
@@ -40,7 +40,7 @@ fn emit(audio: &MacDesktopAudio, count: u32, rate: u32, planar: bool) {
 
 #[test]
 fn cancelled_layer_rejects_open_before_accessing_the_desktop() {
-    let mut scope = vibeshine_sdk::lifecycle::ProviderScope::new(dropped_diagnostics());
+    let mut scope = streaming_host_sdk::lifecycle::ProviderScope::new(dropped_diagnostics());
     let provider = MacDesktopAudioProvider {
         duration_ms: 5,
         sink: None,
@@ -58,7 +58,7 @@ fn cancelled_layer_rejects_open_before_accessing_the_desktop() {
 
 #[test]
 fn cancellation_interrupts_a_long_idle_read_and_retires_once() {
-    let mut scope = vibeshine_sdk::lifecycle::ProviderScope::new(dropped_diagnostics());
+    let mut scope = streaming_host_sdk::lifecycle::ProviderScope::new(dropped_diagnostics());
     let mut audio = receiver(240);
     audio.cancellation = scope.context().cancellation();
     scope.started();
@@ -155,7 +155,7 @@ fn splits_real_core_media_buffers_into_stereo_opus_intervals() {
 fn overflow_preserves_capture_clock_and_recovers_despite_dropped_diagnostics() {
     let audio = receiver(240);
     emit(&audio, 240 * 11, 48_000, true);
-    let mut hooks = vibeshine_sdk::audio::AudioHooks::default();
+    let mut hooks = streaming_host_sdk::audio::AudioHooks::default();
     hooks.after(|result| {
         if let Ok(Some(packet)) = result {
             assert_eq!(packet.data.len(), 60);

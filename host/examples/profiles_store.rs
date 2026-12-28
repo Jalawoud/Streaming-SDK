@@ -5,7 +5,7 @@ mod profiles;
 #[cfg(any(target_os = "linux", windows))]
 use profiles::{Preset, READ, WRITE};
 #[cfg(any(target_os = "linux", windows))]
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     interfaces::{InterfaceError, worker::Router},
     logging::{FailureAction, Logger, Warning},
     outcome::Decision,
@@ -64,7 +64,7 @@ fn router(store: &'static dyn StateStore) -> Result<Router<'static>, InterfaceEr
 
 #[cfg(any(target_os = "linux", windows))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    router(vibeshine_sdk::state::worker::private()?)?.publish()?;
+    router(streaming_host_sdk::state::worker::private()?)?.publish()?;
     Ok(())
 }
 

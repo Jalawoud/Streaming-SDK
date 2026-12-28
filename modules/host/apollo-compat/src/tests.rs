@@ -1,8 +1,8 @@
 use super::*;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
-use vibeshine_sdk::logging::Diagnostic;
-use vibeshine_sdk::outcome::Disposition;
+use streaming_host_sdk::logging::Diagnostic;
+use streaming_host_sdk::outcome::Disposition;
 
 fn logger() -> Logger {
     Logger::new(|_| Ok(()))

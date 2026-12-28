@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = 'com.vibeshine.check'
+    namespace = 'org.streaming.portable.check'
     compileSdk = 35
     ndkVersion = providers.gradleProperty('ndkVersion').getOrElse('27.0.12077973')
     defaultConfig {
@@ -21,7 +21,7 @@ android {
     buildFeatures.prefab = true
     // AGP 8.9 sees both the linked Prefab library and the AAR's JNI entry.
     // The check compares the packaged bytes with the original AAR.
-    packaging.jniLibs.pickFirsts += ['**/libvibeshine_jni.so']
+    packaging.jniLibs.pickFirsts += ['**/libstreaming_portable_jni.so']
     buildTypes.release {
         minifyEnabled = true
         proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'check.pro'
@@ -39,5 +39,5 @@ kotlin {
 }
 
 dependencies {
-    implementation 'com.vibeshine:vibeshine:1.0.0'
+    implementation 'org.streaming.portable:streaming:1.0.0'
 }

@@ -21,7 +21,7 @@ def run(Scenario):
         return
     s = Scenario("encoder", dict(provider="callback"))
     incoming = []
-    outgoing = [dict(protocol="vibeshine.interfaces.v3", descriptor=DESCRIPTOR)]
+    outgoing = [dict(protocol="streaming.interfaces.v3", descriptor=DESCRIPTOR)]
 
     def invoke(op, payload=None, answer=OK):
         incoming.append(dict(caller="vibeshine-core", operation=op, payload=_text(payload)))
@@ -55,7 +55,7 @@ def run(Scenario):
         remote.close()
         media.settimeout(2)
         media.sendall(_media(FRAME, PIXELS))
-        with patch.dict(os.environ, VIBESHINE_ENCODER_CHANNEL="1", VIBESHINE_SCOPED_CALLS="0"):
+        with patch.dict(os.environ, STREAMING_ENCODER_CHANNEL="1", STREAMING_SCOPED_CALLS="0"):
             try:
                 _exchange(s, incoming, outgoing, stderr=child)
             finally:

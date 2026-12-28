@@ -1,19 +1,19 @@
 [package]
-name = "vibeshine-sdk-sandbox"
+name = "streaming-sandbox"
 version = "0.1.0"
 edition = "2024"
 publish = false
 description = "Supervised isolated plugin workers for Linux and Windows"
 
 [features]
-security = ["dep:vibeshine-sdk-security"]
+security = ["dep:streaming-security"]
 native = []
 legacy = []
 test-support = []
 
 [dependencies]
-vibeshine-sdk = { path = "..", features = ["worker"] }
-vibeshine-sdk-security = { path = "../security", optional = true }
+streaming-host-sdk = { path = "..", features = ["worker"] }
+streaming-security = { path = "../security", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -21,7 +21,7 @@ serde_json = "1"
 rustix = { version = "1.1", features = ["fs", "process", "net"] }
 
 [target.'cfg(windows)'.dependencies]
-vibeshine-worker-windows = { path = "windows" }
+streaming-worker-windows = { path = "windows" }
 
 [lints.rust]
 unsafe_code = "forbid"

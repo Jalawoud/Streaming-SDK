@@ -67,7 +67,7 @@ struct Host {
 };
 
 struct Worker {
-  const M7MediaV1 *api = nullptr;
+  const StreamingMediaV1 *api = nullptr;
   void *context = nullptr;
   void *extra = nullptr;
 };
@@ -77,30 +77,30 @@ struct Worker {
 // one library are serialized, including those from other threads.
 bool call(void *ctx, uint32_t op, const Bytes &in, Bytes &out, size_t max_reply);
 
-bool draw_table(M7DrawMediaV1 &table, uint64_t callbacks);
-bool draw_open(Host &h, const M7DrawOpenV1 &info);
+bool draw_table(StreamingDrawMediaV1 &table, uint64_t callbacks);
+bool draw_open(Host &h, const StreamingDrawOpenV1 &info);
 void draw_close(Host &h);
-uint64_t draw_callbacks(const M7MediaV1 *api);
-bool draw_open(Worker &w, M7DrawOpenV1 &info);
+uint64_t draw_callbacks(const StreamingMediaV1 *api);
+bool draw_open(Worker &w, StreamingDrawOpenV1 &info);
 void draw_close(Worker &w);
 bool draw_reset(Worker &w);
 bool draw_call(Worker &w, uint32_t op, Reader &in, Bytes &out);
 
-bool audio_table(M7AudioOutputExV2 &table, uint64_t callbacks);
-bool audio_open(Host &h, const M7OpenV1 &info);
+bool audio_table(StreamingAudioOutputExV2 &table, uint64_t callbacks);
+bool audio_open(Host &h, const StreamingOpenV1 &info);
 void audio_close(Host &h);
 void audio_reset(Host &h);
-uint64_t audio_callbacks(const M7MediaV1 *api);
-bool audio_open(Worker &w, M7OpenV1 &info);
+uint64_t audio_callbacks(const StreamingMediaV1 *api);
+bool audio_open(Worker &w, StreamingOpenV1 &info);
 void audio_close(Worker &w);
 bool audio_reset(Worker &w);
 bool audio_call(Worker &w, uint32_t op, Reader &in, Bytes &out);
 
-bool input_table(M7MediaV1 *table, uint64_t callbacks);
-bool input_open(Host &h, const M7OpenV1 &info);
+bool input_table(StreamingMediaV1 *table, uint64_t callbacks);
+bool input_open(Host &h, const StreamingOpenV1 &info);
 void input_close(Host &h);
-uint64_t input_callbacks(const M7MediaV1 *api);
-bool input_open(Worker &w, M7OpenV1 &info);
+uint64_t input_callbacks(const StreamingMediaV1 *api);
+bool input_open(Worker &w, StreamingOpenV1 &info);
 void input_close(Worker &w);
 bool input_reset(Worker &w);
 bool input_call(Worker &w, uint32_t op, Reader &in, Bytes &out);

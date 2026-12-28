@@ -19,13 +19,13 @@ use std::ffi::{c_char, c_void};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::ptr;
 use std::time::{Duration, Instant};
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     BitDepth, ColorInfo, ColorRange, ColorSpace, EncoderConfig, EncoderError, EncoderErrorKind,
     RtxHdrSettings,
 };
-use vibeshine_sdk::session::ColorMatrix;
-use vibeshine_sdk::stream::dmabuf::{DmaBufFrame, FrameColor};
-use vibeshine_sdk::{
+use streaming_host_sdk::session::ColorMatrix;
+use streaming_host_sdk::stream::dmabuf::{DmaBufFrame, FrameColor};
+use streaming_host_sdk::{
     logging::{FailureAction, Logger, Warning},
     outcome::Decision,
 };
@@ -902,9 +902,9 @@ impl DmaBufInput {
             .ok_or("The DMA-BUF fourcc is unsupported for PyroWave GPU conversion")?;
         let backing = presentation_backing(frame)?;
         self.check_format(frame, format)?;
-        vibeshine_sdk::trace::stage("pyrowave.import_begin");
+        streaming_host_sdk::trace::stage("pyrowave.import_begin");
         let image = self.import(frame, backing, format)?;
-        vibeshine_sdk::trace::stage("pyrowave.import_end");
+        streaming_host_sdk::trace::stage("pyrowave.import_end");
         Ok(PreparedImage {
             _owner: encoder,
             image,
@@ -933,7 +933,7 @@ impl DmaBufInput {
         prepared: Option<PreparedImage<'_>>,
         max_bytes: usize,
         config: &EncoderConfig,
-        decision: &mut vibeshine_sdk::outcome::Decision,
+        decision: &mut streaming_host_sdk::outcome::Decision,
     ) -> Result<usize, &'static str> {
         if self.lost {
             return Err("The PyroWave Vulkan device lost its previous frame completion");
@@ -975,7 +975,7 @@ impl DmaBufInput {
             None => self.prepare_import(encoder, &frame)?,
         }
         .into_submission();
-        vibeshine_sdk::trace::stage("pyrowave.source_imported");
+        streaming_host_sdk::trace::stage("pyrowave.source_imported");
         let mut view = ImageView::default();
         // SAFETY: image was imported on this device and is valid until destroyed.
         if unsafe { (self.image_view)(image, COLOR_ASPECT, IMAGE_SAMPLED, &mut view) } != 0 {
@@ -1063,13 +1063,13 @@ impl DmaBufInput {
                 return Err(error);
             }
         };
-        vibeshine_sdk::trace::stage("pyrowave.encode_queued");
+        streaming_host_sdk::trace::stage("pyrowave.encode_queued");
         let readback = if result == 0 {
             encoder.readback_size()
         } else {
             Err("PyroWave GPU conversion or encode failed")
         };
-        vibeshine_sdk::trace::stage("pyrowave.readback_returned");
+        streaming_host_sdk::trace::stage("pyrowave.readback_returned");
         // SAFETY: successful readback has waited on this encoder's submission.
         // Verify its fence also covers release back to the capture producer.
         let frame_retired =
@@ -1108,7 +1108,7 @@ impl DmaBufInput {
             destroy: self.destroy,
             _frame: frame,
         });
-        vibeshine_sdk::trace::stage("pyrowave.release_handoff");
+        streaming_host_sdk::trace::stage("pyrowave.release_handoff");
         if device_lost {
             return Err("The Vulkan device was lost during PyroWave frame retirement");
         }
@@ -1171,7 +1171,7 @@ impl DmaBufInput {
     fn encode_expanded_hdr(
         &mut self,
         encoder: Handle,
-        decision: &mut vibeshine_sdk::outcome::Decision,
+        decision: &mut streaming_host_sdk::outcome::Decision,
         frame: HdrFrame<'_>,
     ) -> Result<i32, &'static str> {
         let HdrFrame {
@@ -1228,11 +1228,11 @@ impl DmaBufInput {
                             (None, None) => (bridge.api.prepare)(bridge.handle, sync, scaling),
                         }
                     };
-                    vibeshine_sdk::trace::stage("pyrowave.hdr_prepared");
+                    streaming_host_sdk::trace::stage("pyrowave.hdr_prepared");
                     match prepared {
                         0 => match active.renderer.run(settings, asynchronous.map(|_| ready)) {
                             Ok(()) => {
-                                vibeshine_sdk::trace::stage("pyrowave.hdr_effect_returned");
+                                streaming_host_sdk::trace::stage("pyrowave.hdr_effect_returned");
                                 let finish =
                                     asynchronous.map_or(bridge.api.finish, |api| api.finish);
                                 let status = unsafe {
@@ -1427,7 +1427,7 @@ pub(super) fn render_node_uuid(
     let app = ApplicationInfo {
         s_type: 0,
         next: ptr::null(),
-        application_name: c"Amaterasu PyroWave".as_ptr(),
+        application_name: c"Streaming PyroWave".as_ptr(),
         application_version: 0,
         engine_name: ptr::null(),
         engine_version: 0,
@@ -1728,7 +1728,7 @@ fn pixel_format(fourcc: u32) -> Option<(u32, bool)> {
 mod tests {
     use super::*;
     use std::mem::{align_of, offset_of, size_of};
-    use vibeshine_sdk::stream::dmabuf::{GammaLut, GammaLutSource};
+    use streaming_host_sdk::stream::dmabuf::{GammaLut, GammaLutSource};
 
     #[test]
     fn pending_planes_prepare_once_and_still_require_success_on_each_fence() {
@@ -1815,13 +1815,13 @@ mod tests {
     #[ignore = "requires NVIDIA TrueHDR and the installed PyroWave runtime"]
     fn actual_dmabuf_desktop_game_transitions_preserve_pq() {
         use crate::session::Session;
-        use vibeshine_sdk::encoder::{
+        use streaming_host_sdk::encoder::{
             ControlResult, EncoderControl, EncoderFrame, EncoderSession, SubmitResult,
         };
-        use vibeshine_sdk::lifecycle::ProviderScope;
+        use streaming_host_sdk::lifecycle::ProviderScope;
 
         let scope = ProviderScope::new(Logger::stderr("pyrowave-focus-test"));
-        let path = std::env::var_os("VIBESHINE_PYROWAVE_LIBRARY").unwrap();
+        let path = std::env::var_os("STREAMING_PYROWAVE_LIBRARY").unwrap();
         let mut session = None;
         let mut samples = Vec::new();
         for (index, (enabled, sdr_brightness)) in [
@@ -1846,7 +1846,7 @@ mod tests {
                 let mut config = dmabuf_config(&frame, Some(settings));
                 config.tuning.insert(
                     crate::PyroWaveProvider::PREPARE_RTX_HDR.into(),
-                    vibeshine_sdk::encoder::TuningValue::Bool(true),
+                    streaming_host_sdk::encoder::TuningValue::Bool(true),
                 );
                 let mut encoder =
                     Session::open(std::path::Path::new(&path), &config, &scope.context()).unwrap();
@@ -1918,11 +1918,11 @@ mod tests {
     #[ignore = "requires NVIDIA TrueHDR and patched PyroWave with direct image views"]
     fn actual_dmabuf_shared_truehdr_matches_staged_frames() {
         use crate::session::Session;
-        use vibeshine_sdk::encoder::{EncoderFrame, EncoderSession, SubmitResult};
-        use vibeshine_sdk::lifecycle::ProviderScope;
+        use streaming_host_sdk::encoder::{EncoderFrame, EncoderSession, SubmitResult};
+        use streaming_host_sdk::lifecycle::ProviderScope;
 
         let scope = ProviderScope::new(Logger::stderr("pyrowave-shared-test"));
-        let path = std::env::var_os("VIBESHINE_PYROWAVE_LIBRARY").unwrap();
+        let path = std::env::var_os("STREAMING_PYROWAVE_LIBRARY").unwrap();
         let settings = RtxHdrSettings {
             enabled: true,
             peak_brightness: 1600,
@@ -2036,7 +2036,7 @@ mod tests {
 
     fn linear_pq_fixture() -> DmaBufFrame {
         use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
-        use vibeshine_sdk::stream::dmabuf::DmaBufPlane;
+        use streaming_host_sdk::stream::dmabuf::DmaBufPlane;
 
         // A same-device GBM import may bypass the external DMA-BUF entirely.
         // Use a foreign, linear allocation like the virtual display's scanout.
@@ -2109,14 +2109,14 @@ mod tests {
     #[ignore = "requires /dev/udmabuf, DMA-BUF fdinfo, a DRM render node and patched PyroWave"]
     fn actual_dmabuf_releases_import_before_next_frame() {
         use crate::session::Session;
-        use vibeshine_sdk::encoder::{EncoderFrame, EncoderSession, SubmitResult};
-        use vibeshine_sdk::lifecycle::ProviderScope;
+        use streaming_host_sdk::encoder::{EncoderFrame, EncoderSession, SubmitResult};
+        use streaming_host_sdk::lifecycle::ProviderScope;
 
         let frame = linear_pq_fixture();
         let mut config = dmabuf_config(&frame, Some(RtxHdrSettings::default()));
         config.color.range = ColorRange::Full;
         let scope = ProviderScope::new(Logger::stderr("pyrowave-retirement-test"));
-        let path = std::env::var_os("VIBESHINE_PYROWAVE_LIBRARY").unwrap();
+        let path = std::env::var_os("STREAMING_PYROWAVE_LIBRARY").unwrap();
         let mut session =
             Session::open(std::path::Path::new(&path), &config, &scope.context()).unwrap();
         let probe = presentation_backing(&frame).unwrap().try_clone().unwrap();
@@ -2201,11 +2201,11 @@ mod tests {
     #[ignore = "requires a DRM render node and the PyroWave gamma shader"]
     fn actual_calibrated_frames_refresh_the_same_encoder_image() {
         use crate::session::Session;
-        use vibeshine_sdk::encoder::{EncoderFrame, EncoderSession, SubmitResult};
-        use vibeshine_sdk::lifecycle::ProviderScope;
+        use streaming_host_sdk::encoder::{EncoderFrame, EncoderSession, SubmitResult};
+        use streaming_host_sdk::lifecycle::ProviderScope;
 
         let scope = ProviderScope::new(Logger::stderr("pyrowave-test"));
-        let path = std::env::var_os("VIBESHINE_PYROWAVE_LIBRARY").unwrap();
+        let path = std::env::var_os("STREAMING_PYROWAVE_LIBRARY").unwrap();
         let mut session = None;
         let mut outputs = Vec::new();
         // Exercise reuse, a changed LUT with the same blob ID, and a frame
@@ -2343,12 +2343,12 @@ mod tests {
     }
 
     fn dmabuf_config(frame: &DmaBufFrame, rtx: Option<RtxHdrSettings>) -> EncoderConfig {
-        use vibeshine_sdk::encoder::{
+        use streaming_host_sdk::encoder::{
             Codec, FrameKind, FrameRate, PyroWaveConfig, PyroWaveFraming,
         };
 
         let render =
-            std::env::var("VIBESHINE_TEST_PYROWAVE_ADAPTER").expect("set a DRM render node");
+            std::env::var("STREAMING_TEST_PYROWAVE_ADAPTER").expect("set a DRM render node");
         let mut config = EncoderConfig::new(
             Codec::PyroWave,
             frame.width,
@@ -2390,11 +2390,11 @@ mod tests {
     ) -> (Vec<u8>, Vec<String>, Decision) {
         use crate::session::Session;
         use std::sync::{Arc, Mutex};
-        use vibeshine_sdk::encoder::{EncoderFrame, EncoderSession, SubmitResult};
-        use vibeshine_sdk::lifecycle::ProviderScope;
-        use vibeshine_sdk::logging::{Diagnostic, Logger};
+        use streaming_host_sdk::encoder::{EncoderFrame, EncoderSession, SubmitResult};
+        use streaming_host_sdk::lifecycle::ProviderScope;
+        use streaming_host_sdk::logging::{Diagnostic, Logger};
 
-        let path = std::env::var_os("VIBESHINE_PYROWAVE_LIBRARY")
+        let path = std::env::var_os("STREAMING_PYROWAVE_LIBRARY")
             .expect("set the Canary PyroWave library");
         let config = dmabuf_config(&frame, rtx);
         let warnings = Arc::new(Mutex::new(Vec::new()));
@@ -2434,7 +2434,7 @@ mod tests {
         }
         if rtx.is_some_and(|settings| settings.enabled)
             && color == FrameColor::Srgb
-            && let Ok(timeline) = std::env::var("VIBESHINE_TEST_PYROWAVE_EXPECT_TIMELINE")
+            && let Ok(timeline) = std::env::var("STREAMING_TEST_PYROWAVE_EXPECT_TIMELINE")
         {
             assert_eq!(session.uses_truehdr_timeline_for_test(), timeline == "1");
         }
@@ -2466,7 +2466,7 @@ mod tests {
     }
 
     fn repeated_frame(source: &DmaBufFrame, sequence: u64, interval_ns: u64) -> DmaBufFrame {
-        use vibeshine_sdk::stream::dmabuf::DmaBufPlane;
+        use streaming_host_sdk::stream::dmabuf::DmaBufPlane;
 
         // Re-submit the immutable surface, not its original capture lease.
         let planes = source
@@ -2495,12 +2495,12 @@ mod tests {
     #[ignore = "requires NVIDIA TrueHDR and patched PyroWave"]
     fn actual_dmabuf_preparation_failure_preserves_play_and_focus() {
         use crate::PyroWaveProvider;
-        use truehdr::{OpenFailure, STARTUP_FAILURE};
-        use vibeshine_sdk::encoder::{
+        use streaming_host_sdk::encoder::{
             ControlResult, EncoderControl, EncoderFrame, EncoderProvider, SubmitResult, TuningValue,
         };
-        use vibeshine_sdk::lifecycle::ProviderScope;
-        use vibeshine_sdk::logging::Diagnostic;
+        use streaming_host_sdk::lifecycle::ProviderScope;
+        use streaming_host_sdk::logging::Diagnostic;
+        use truehdr::{OpenFailure, STARTUP_FAILURE};
 
         let provider = PyroWaveProvider::installed();
         let candidate = PyroWaveProvider::CANDIDATE;
@@ -2563,12 +2563,12 @@ mod tests {
     #[ignore = "requires NVIDIA TrueHDR and patched PyroWave; run in a fresh release process"]
     fn actual_dmabuf_truehdr_first_focus() {
         use crate::PyroWaveProvider;
-        use vibeshine_sdk::encoder::{
+        use streaming_host_sdk::encoder::{
             ControlResult, EncoderControl, EncoderFrame, EncoderProvider, SubmitResult, TuningValue,
         };
-        use vibeshine_sdk::lifecycle::ProviderScope;
+        use streaming_host_sdk::lifecycle::ProviderScope;
 
-        let prepare = std::env::var_os("VIBESHINE_TEST_PYROWAVE_COLD_FOCUS").is_none();
+        let prepare = std::env::var_os("STREAMING_TEST_PYROWAVE_COLD_FOCUS").is_none();
         let scope = ProviderScope::new(Logger::stderr("pyrowave-first-focus"));
         let provider = PyroWaveProvider::installed();
         let desktop = RtxHdrSettings::default();
@@ -2616,11 +2616,13 @@ mod tests {
     #[ignore = "requires NVIDIA TrueHDR and patched PyroWave; run in release mode"]
     fn actual_dmabuf_truehdr_submit_latency() {
         use crate::session::Session;
-        use vibeshine_sdk::encoder::{EncoderFrame, EncoderSession, PyroWaveFraming, SubmitResult};
-        use vibeshine_sdk::lifecycle::ProviderScope;
+        use streaming_host_sdk::encoder::{
+            EncoderFrame, EncoderSession, PyroWaveFraming, SubmitResult,
+        };
+        use streaming_host_sdk::lifecycle::ProviderScope;
 
         let scope = ProviderScope::new(Logger::stderr("pyrowave-latency-test"));
-        let path = std::env::var_os("VIBESHINE_PYROWAVE_LIBRARY").unwrap();
+        let path = std::env::var_os("STREAMING_PYROWAVE_LIBRARY").unwrap();
         for (width, height) in [(2560, 1440), (3840, 2160)] {
             let (source, _allocation) =
                 fixture_dmabuf_size(FrameColor::Srgb, [130; 3], None, (width, height));
@@ -2678,7 +2680,7 @@ mod tests {
 
     #[test]
     fn sdr_plan_fuses_once_and_leaves_hdr_and_untuned_sessions_unchanged() {
-        use vibeshine_sdk::encoder::{Codec, FrameKind, FrameRate};
+        use streaming_host_sdk::encoder::{Codec, FrameKind, FrameRate};
         for depth in [BitDepth::Eight, BitDepth::Ten] {
             for range in [ColorRange::Limited, ColorRange::Full] {
                 let mut config = EncoderConfig::new(
@@ -2746,10 +2748,10 @@ mod tests {
     #[ignore = "requires a Vulkan render node and installed PyroWave runtime, run in release mode"]
     fn actual_dmabuf_downscale_157() {
         use crate::session::Session;
-        use vibeshine_sdk::encoder::{Chroma, EncoderFrame, EncoderSession, SubmitResult};
-        use vibeshine_sdk::lifecycle::ProviderScope;
+        use streaming_host_sdk::encoder::{Chroma, EncoderFrame, EncoderSession, SubmitResult};
+        use streaming_host_sdk::lifecycle::ProviderScope;
         let scope = ProviderScope::new(Logger::stderr("downscale"));
-        let path = std::env::var_os("VIBESHINE_PYROWAVE_LIBRARY").unwrap();
+        let path = std::env::var_os("STREAMING_PYROWAVE_LIBRARY").unwrap();
         const PERIOD: u64 = 1_000_000_000 / 157;
         let samples: u64 = std::env::var("PYRO_SAMPLES")
             .ok()
@@ -2914,10 +2916,10 @@ mod tests {
         (width, height): (u32, u32),
         pixel_at: impl Fn(usize, usize) -> [u8; 3],
     ) -> (DmaBufFrame, GbmAllocation) {
-        use vibeshine_sdk::stream::dmabuf::DmaBufPlane;
+        use streaming_host_sdk::stream::dmabuf::DmaBufPlane;
 
         let render =
-            std::env::var("VIBESHINE_TEST_PYROWAVE_ADAPTER").expect("set a DRM render node");
+            std::env::var("STREAMING_TEST_PYROWAVE_ADAPTER").expect("set a DRM render node");
         let render_fd = rustix::fs::open(
             render.as_str(),
             rustix::fs::OFlags::RDWR | rustix::fs::OFlags::CLOEXEC,
@@ -3064,8 +3066,8 @@ mod tests {
     #[test]
     fn unread_acquire_failure_returns_same_frame_and_warns_once_until_ready() {
         use std::sync::{Arc, Mutex};
-        use vibeshine_sdk::logging::Diagnostic;
-        use vibeshine_sdk::stream::dmabuf::DmaBufPlane;
+        use streaming_host_sdk::logging::Diagnostic;
+        use streaming_host_sdk::stream::dmabuf::DmaBufPlane;
 
         let open_null = || {
             rustix::fs::open(

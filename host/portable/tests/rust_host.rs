@@ -3,7 +3,7 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
-use vibeshine_portable::{bindings::*, ffi};
+use streaming_portable::{bindings::*, ffi};
 
 fn stream() -> Stream {
     Stream {
@@ -33,7 +33,7 @@ fn phases() -> impl Iterator<Item = Phase> {
 #[test]
 #[ignore = "requires an absolute path to a trusted example.session/1 plugin"]
 fn shared_plugin() {
-    let path = std::env::var_os("VIBESHINE_TEST_PORTABLE_PLUGIN").expect("missing trusted fixture");
+    let path = std::env::var_os("STREAMING_TEST_PORTABLE_PLUGIN").expect("missing trusted fixture");
     // SAFETY: the ignored test requires the operator's trusted fixture.
     let fixture = unsafe { TrustedLibrary::new(Path::new(&path)) };
     let open = || Host::load_trusted(fixture).unwrap();

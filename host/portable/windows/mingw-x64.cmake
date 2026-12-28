@@ -4,7 +4,7 @@ set(CMAKE_SYSTEM_PROCESSOR AMD64)
 set(CMAKE_C_COMPILER x86_64-w64-mingw32-gcc)
 set(CMAKE_CXX_COMPILER x86_64-w64-mingw32-g++)
 set(CMAKE_RC_COMPILER x86_64-w64-mingw32-windres)
-set(VIBESHINE_PORTABLE_TARGET x86_64-pc-windows-gnu CACHE STRING "Rust target")
+set(STREAMING_PORTABLE_TARGET x86_64-pc-windows-gnu CACHE STRING "Rust target")
 
 # Keep compiler runtimes in the test images. This avoids needing libstdc++,
 # libgcc and winpthreads beside each third-party module loaded by the SDK.

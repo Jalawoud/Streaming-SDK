@@ -11,12 +11,12 @@ static Policy *open_x11(int fps, int hz, int adaptive, int scheduled, int vsync,
 {
     assert(fps == 60 && hz == 120 && !scheduled);
     assert(adaptive == !!settings[0]);
-    assert(vsync == !adaptive && flags == (vsync ? M7_FIXED_PACING : M7_FIXED_BUFFER_TIME));
+    assert(vsync == !adaptive && flags == (vsync ? STREAMING_FIXED_PACING : STREAMING_FIXED_BUFFER_TIME));
     ++opened;
     return (Policy *)&policy;
 }
 
-static uint64_t plan_x11(Policy *p, const M7FrameMeta *frame, uint64_t decoded,
+static uint64_t plan_x11(Policy *p, const StreamingFrameMeta *frame, uint64_t decoded,
                          uint64_t now, int *latched)
 {
     assert(p == (Policy *)&policy && frame->tags[0] == 12 && decoded == 98000 && now == 100000);
@@ -37,17 +37,17 @@ static void commit_x11(Policy *p, uint64_t id, uint64_t submit, int ok, int latc
     ++committed;
 }
 
-static void snapshot_x11(Policy *p, uint64_t now, M7PolicyStats *out, char *text, size_t cap)
+static void snapshot_x11(Policy *p, uint64_t now, StreamingPolicyStats *out, char *text, size_t cap)
 {
     assert(p == (Policy *)&policy && now == 110000 && !text && !cap);
     out->samples = committed;
 }
 
-static unsigned x11_points(Policy *p, uint64_t now, M7GraphFrame *points, unsigned capacity)
+static unsigned x11_points(Policy *p, uint64_t now, StreamingGraphFrame *points, unsigned capacity)
 {
     assert(p == (Policy *)&policy && now == 110000 && capacity >= 2);
-    points[0] = (M7GraphFrame){.frame=7,.submitted_us=102000,.buffer_us=1};
-    points[1] = (M7GraphFrame){.frame=7,.submitted_us=104000,.buffer_us=3500,
+    points[0] = (StreamingGraphFrame){.frame=7,.submitted_us=102000,.buffer_us=1};
+    points[1] = (StreamingGraphFrame){.frame=7,.submitted_us=104000,.buffer_us=3500,
                                .network_offset_us=-25,.valid=1,.display_kind=1,.display_interval_us=123};
     return 2;
 }
@@ -65,7 +65,7 @@ static void unexpected_display(Policy *p, uint64_t a, uint64_t b, uint64_t c)
 
 int main(void)
 {
-    M7PacingV1 api = *m7_get_pacing_v1();
+    StreamingPacingV1 api = *streaming_get_pacing_v1();
     api.open = open_x11;
     api.close = close_x11;
     api.reset = reset_x11;
@@ -76,7 +76,7 @@ int main(void)
     api.points = x11_points;
     api.feedback = unexpected_feedback;
     api.displayed = unexpected_display;
-    M7FrameMeta frame = {.tags={12, 1500, 1, 0}};
+    StreamingFrameMeta frame = {.tags={12, 1500, 1, 0}};
     for (int adaptive=0; adaptive<=1; ++adaptive) {
         int32_t settings[6] = {adaptive, 1000, 9950, 120, 500, 1};
         assert(!ml_x11_pacing_open(120, 60, 0, 0, settings, 0, NULL));
@@ -87,14 +87,14 @@ int main(void)
         ml_feedback_request(t, 7);
         ml_feedback_commit(t, 7, 104000, 0);
         ml_feedback_poll_stats(t, NULL);
-        M7PolicyStats stats = {0};
-        M7RepaintStats repaint = {0};
-        M7PacingScore score = {0};
+        StreamingPolicyStats stats = {0};
+        StreamingRepaintStats repaint = {0};
+        StreamingPacingScore score = {0};
         int32_t flip = -1;
         assert(!ml_feedback_snapshot(t, 110000, &stats, &flip, &repaint, &score));
         assert(stats.samples == committed && flip == -1 && !score.display && !score.matched);
         assert(!ml_feedback_display_pacing(t).presented);
-        M7GraphFrame point = {.frame=7,.submitted_us=104000};
+        StreamingGraphFrame point = {.frame=7,.submitted_us=104000};
         ml_feedback_annotate(t,110000,&point,1);
         assert(point.buffer_us==3500 && point.network_offset_us==-25 && point.valid==1);
         assert(!point.display_kind && !point.display_interval_us);

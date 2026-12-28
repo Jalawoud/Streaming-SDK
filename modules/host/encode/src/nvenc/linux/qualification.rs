@@ -9,14 +9,14 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::process::{Command, Stdio};
 use std::ptr::null_mut;
 use std::sync::{Arc, Mutex};
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     BitDepth, Chroma, Codec, ColorSpace, EncoderConfig, EncoderControl, EncoderFrame,
     EncoderSession, FrameKind, FrameRate, RtxHdrSettings, SubmitResult,
 };
-use vibeshine_sdk::lifecycle::ProviderScope;
-use vibeshine_sdk::logging::{Diagnostic, FailureAction, Logger};
-use vibeshine_sdk::outcome::Decision;
-use vibeshine_sdk::stream::dmabuf::DmaBufPlane;
+use streaming_host_sdk::lifecycle::ProviderScope;
+use streaming_host_sdk::logging::{Diagnostic, FailureAction, Logger};
+use streaming_host_sdk::outcome::Decision;
+use streaming_host_sdk::stream::dmabuf::DmaBufPlane;
 
 #[path = "qualification/frame_plan.rs"]
 mod frame_plan;
@@ -243,9 +243,9 @@ fn decoded_sample(decoded: &[u8], x: usize, y: usize, ten_bit: bool) -> i32 {
 #[ignore = "requires the selected NVIDIA CUDA render device"]
 fn native_probe_qualifies_the_effective_dmabuf_input() {
     use crate::nvenc::NvencProvider;
-    use vibeshine_sdk::encoder::EncoderProvider;
+    use streaming_host_sdk::encoder::EncoderProvider;
 
-    let node = std::env::var("VIBESHINE_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
+    let node = std::env::var("STREAMING_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
     let routes = Arc::new(Mutex::new(Vec::new()));
     let observed = Arc::clone(&routes);
     let logger = Logger::with_diagnostics(move |event| {
@@ -280,14 +280,14 @@ fn native_probe_qualifies_the_effective_dmabuf_input() {
     );
 }
 
-#[cfg(vibeshine_ffmpeg_cuda)]
+#[cfg(streaming_ffmpeg_cuda)]
 #[test]
 #[ignore = "requires NVIDIA CUDA and FFmpeg NVENC on the selected render device"]
 fn legacy_probe_after_native_dma_buf_rejection_on_another_worker() {
     use crate::{FfmpegProvider, NvencProvider};
-    use vibeshine_sdk::encoder::EncoderProvider;
+    use streaming_host_sdk::encoder::EncoderProvider;
 
-    let node = std::env::var("VIBESHINE_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
+    let node = std::env::var("STREAMING_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
     let mut config = hdr_fixture_config(node);
     config.codec = Codec::H264;
     config.bit_depth = BitDepth::Eight;
@@ -330,10 +330,10 @@ fn legacy_probe_after_native_dma_buf_rejection_on_another_worker() {
 fn p010_matches_canary_gl_sampling_and_clears_cuda_padding() {
     use super::{CU_MEMORYTYPE_DEVICE, CU_MEMORYTYPE_HOST, Copy2d};
     use std::mem::zeroed;
-    use vibeshine_sdk::encoder::ColorRange;
+    use streaming_host_sdk::encoder::ColorRange;
 
-    let node = std::env::var("VIBESHINE_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
-    let source = std::env::var("VIBESHINE_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
+    let node = std::env::var("STREAMING_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
+    let source = std::env::var("STREAMING_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
     let mut config = hdr_fixture_config(node);
     config.color.space = ColorSpace::Bt709;
     config.color.range = ColorRange::Full;
@@ -392,10 +392,10 @@ fn p010_matches_canary_gl_sampling_and_clears_cuda_padding() {
 #[test]
 #[ignore = "requires an NVIDIA CUDA device, a DRM source renderer and FFmpeg"]
 fn gpu_dmabuf_without_cpu_readback() {
-    let node = std::env::var("VIBESHINE_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
-    let source = std::env::var("VIBESHINE_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
+    let node = std::env::var("STREAMING_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
+    let source = std::env::var("STREAMING_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
     let hdr_source =
-        std::env::var("VIBESHINE_NVENC_HDR_SOURCE_NODE").unwrap_or_else(|_| source.clone());
+        std::env::var("STREAMING_NVENC_HDR_SOURCE_NODE").unwrap_or_else(|_| source.clone());
     for (codec, chroma, ten_bit) in [
         (Codec::H264, Chroma::Yuv420, false),
         (Codec::Hevc, Chroma::Yuv420, true),
@@ -464,8 +464,8 @@ fn gpu_dmabuf_without_cpu_readback() {
 #[test]
 #[ignore = "requires an NVIDIA CUDA device, a DRM source renderer and FFmpeg"]
 fn unavailable_gpu_conversion_warns_once_and_keeps_nvenc_running() {
-    let node = std::env::var("VIBESHINE_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
-    let source = std::env::var("VIBESHINE_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
+    let node = std::env::var("STREAMING_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
+    let source = std::env::var("STREAMING_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
     let mut config = EncoderConfig::new(
         Codec::H264,
         WIDTH,
@@ -595,7 +595,10 @@ fn decode_hdr_fixture_frame(
     )
 }
 
-fn collect_warnings() -> (Logger, Arc<Mutex<Vec<vibeshine_sdk::logging::Warning>>>) {
+fn collect_warnings() -> (
+    Logger,
+    Arc<Mutex<Vec<streaming_host_sdk::logging::Warning>>>,
+) {
     let warnings = Arc::new(Mutex::new(Vec::new()));
     let logger = Logger::with_diagnostics({
         let warnings = Arc::clone(&warnings);
@@ -612,10 +615,10 @@ fn collect_warnings() -> (Logger, Arc<Mutex<Vec<vibeshine_sdk::logging::Warning>
 #[test]
 #[ignore = "requires an NVIDIA CUDA device, FFmpeg and an explicitly missing TrueHDR runtime"]
 fn missing_nvidia_truehdr_warns_once_and_keeps_negotiated_pq() {
-    let node = std::env::var("VIBESHINE_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
-    let source = std::env::var("VIBESHINE_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
+    let node = std::env::var("STREAMING_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
+    let source = std::env::var("STREAMING_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
     let missing =
-        std::env::var_os("VIBESHINE_TRUEHDR_RUNTIME").expect("set a missing runtime path");
+        std::env::var_os("STREAMING_TRUEHDR_RUNTIME").expect("set a missing runtime path");
     assert!(!std::path::Path::new(&missing).exists());
     let config = hdr_fixture_config(node);
     let (logger, diagnostics) = collect_warnings();
@@ -628,7 +631,7 @@ fn missing_nvidia_truehdr_warns_once_and_keeps_negotiated_pq() {
     };
     assert_eq!(
         session.control(EncoderControl::SetRtxHdr(enabled)).unwrap(),
-        vibeshine_sdk::encoder::ControlResult::Applied
+        streaming_host_sdk::encoder::ControlResult::Applied
     );
     for sequence in 1..3 {
         let (output, decision) = hdr_fixture_frame(&mut session, &source, sequence);
@@ -672,8 +675,8 @@ fn missing_nvidia_truehdr_warns_once_and_keeps_negotiated_pq() {
 #[test]
 #[ignore = "requires NVIDIA TrueHDR, a CUDA render node and FFmpeg"]
 fn native_nvenc_truehdr_synthesizes_pq_and_supports_live_disable() {
-    let node = std::env::var("VIBESHINE_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
-    let source = std::env::var("VIBESHINE_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
+    let node = std::env::var("STREAMING_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
+    let source = std::env::var("STREAMING_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
     let active = RtxHdrSettings {
         enabled: true,
         peak_brightness: 1400,
@@ -738,8 +741,8 @@ fn native_nvenc_truehdr_synthesizes_pq_and_supports_live_disable() {
 fn native_nvenc_signals_live_synthesized_hdr_and_native_pq_metadata() {
     use std::time::Duration;
 
-    let node = std::env::var("VIBESHINE_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
-    let source = std::env::var("VIBESHINE_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
+    let node = std::env::var("STREAMING_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
+    let source = std::env::var("STREAMING_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
     let active = RtxHdrSettings {
         enabled: true,
         peak_brightness: 1400,
@@ -878,9 +881,9 @@ fn assert_no_hdr_values(frame: &str) {
 #[test]
 #[ignore = "requires an NVIDIA CUDA device, a DRM source renderer and FFmpeg"]
 fn gamma_tracks_the_leased_frame_on_gpu_and_staged_fallback() {
-    use vibeshine_sdk::stream::dmabuf::{GammaLut, GammaLutSource};
-    let node = std::env::var("VIBESHINE_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
-    let source = std::env::var("VIBESHINE_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
+    use streaming_host_sdk::stream::dmabuf::{GammaLut, GammaLutSource};
+    let node = std::env::var("STREAMING_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
+    let source = std::env::var("STREAMING_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
     let config = {
         let mut config = EncoderConfig::new(
             Codec::H264,
@@ -968,9 +971,9 @@ fn gamma_tracks_the_leased_frame_on_gpu_and_staged_fallback() {
 #[test]
 #[ignore = "requires NVIDIA TrueHDR, a CUDA render node and FFmpeg"]
 fn gpu_gamma_is_applied_to_the_sdr_source_before_truehdr() {
-    use vibeshine_sdk::stream::dmabuf::{GammaLut, GammaLutSource};
-    let node = std::env::var("VIBESHINE_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
-    let source = std::env::var("VIBESHINE_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
+    use streaming_host_sdk::stream::dmabuf::{GammaLut, GammaLutSource};
+    let node = std::env::var("STREAMING_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
+    let source = std::env::var("STREAMING_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
     let mut config = hdr_fixture_config(node);
     RtxHdrSettings {
         enabled: true,
@@ -1017,9 +1020,9 @@ fn gpu_gamma_is_applied_to_the_sdr_source_before_truehdr() {
 #[test]
 #[ignore = "requires an NVIDIA CUDA device, a DRM source renderer and FFmpeg"]
 fn independently_decoded_scaled_gamma_matches_canary_texel_centers() {
-    use vibeshine_sdk::stream::dmabuf::{GammaLut, GammaLutSource};
-    let node = std::env::var("VIBESHINE_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
-    let source = std::env::var("VIBESHINE_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
+    use streaming_host_sdk::stream::dmabuf::{GammaLut, GammaLutSource};
+    let node = std::env::var("STREAMING_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
+    let source = std::env::var("STREAMING_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
     let mut config = hdr_fixture_config(node);
     config.codec = Codec::H264;
     config.color.space = ColorSpace::Bt709;
@@ -1086,10 +1089,10 @@ fn independently_decoded_scaled_gamma_matches_canary_texel_centers() {
 #[test]
 #[ignore = "requires an NVIDIA CUDA device, a DRM source renderer and FFmpeg"]
 fn independently_decoded_scaled_neutral_hdr_filters_full_source_pq() {
-    use vibeshine_sdk::encoder::TuningValue;
-    use vibeshine_sdk::stream::dmabuf::{GammaLut, GammaLutSource};
-    let node = std::env::var("VIBESHINE_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
-    let source = std::env::var("VIBESHINE_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
+    use streaming_host_sdk::encoder::TuningValue;
+    use streaming_host_sdk::stream::dmabuf::{GammaLut, GammaLutSource};
+    let node = std::env::var("STREAMING_NVENC_RENDER_NODE").expect("set the NVIDIA render node");
+    let source = std::env::var("STREAMING_NVENC_SOURCE_NODE").unwrap_or_else(|_| node.clone());
     let mut config = hdr_fixture_config(node);
     config
         .tuning

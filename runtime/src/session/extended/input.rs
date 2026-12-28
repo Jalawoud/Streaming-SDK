@@ -1,7 +1,7 @@
 //! Preserve controller ownership and ordering by queueing complete reports.
 //! The network worker sends every member of an admitted batch in order.
 use super::*;
-use stream_compat::controller as pad;
+use streaming_compat::controller as pad;
 fn packet(kind: u32, body: &[u8], group: u8) -> Message {
     Message {
         kind: 0x206,
@@ -214,7 +214,14 @@ unsafe extern "C" {
         p: *const u8,
         n: u16,
     );
-    fn m7_pad_effect(kind: u32, low: u16, high: u16, seq: u32, data: *const u8, len: u16) -> i32;
+    fn streaming_pad_effect(
+        kind: u32,
+        low: u16,
+        high: u16,
+        seq: u32,
+        data: *const u8,
+        len: u16,
+    ) -> i32;
 }
 pub(super) fn feedback(kind: u16, p: &[u8]) {
     if kind == pad::HapticsPcm::PACKET {
@@ -268,7 +275,7 @@ pub(super) fn feedback(kind: u16, p: &[u8]) {
             0x5503 => ml_pad_adaptive(id, p[2], p[3], p[4], p[5..].as_ptr(), p[15..].as_ptr()),
             0x5504 => ml_device_report(id, p[2], p[3..].as_ptr()),
             0x5505 if id == 0 => {
-                m7_pad_effect(
+                streaming_pad_effect(
                     7,
                     p[2].into(),
                     p[3].into(),

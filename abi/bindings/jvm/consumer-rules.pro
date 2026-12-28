@@ -1,3 +1,3 @@
--keep class com.vibeshine.streaming.Endpoint { native <methods>; }
--keep class com.vibeshine.streaming.Endpoint$Adapter { byte[] dispatch(byte[],byte[],int[]); void released(); }
--keep class com.vibeshine.streaming.Endpoint$Presentation { int intercept(); int submit(); }
+-keep class org.streaming.sdk.Endpoint { native <methods>; }
+-keep class org.streaming.sdk.Endpoint$Adapter { byte[] dispatch(byte[],byte[],int[]); void released(); }
+-keep class org.streaming.sdk.Endpoint$Presentation { int intercept(); int submit(); }

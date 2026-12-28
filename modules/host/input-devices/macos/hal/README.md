@@ -55,14 +55,14 @@ rumble, triggers and other feedback continue to work.
 For a standalone check, first build the example from this directory
 
 ```sh
-cargo build --manifest-path ../../../../Cargo.toml -p vibeshine-input-devices --example usbip_gamepad
-cargo run --manifest-path ../../../../Cargo.toml -p vibeshine-input-devices \
+cargo build --manifest-path ../../../../Cargo.toml -p streaming-host-input-devices --example usbip_gamepad
+cargo run --manifest-path ../../../../Cargo.toml -p streaming-host-input-devices \
   --example usbip_gamepad -- --native "/Applications/USBIP Client.app"
 ```
 
 During the example's 15-second window, run `"$out/dualsense-check" --play`
 in a second terminal. For a paired stream, start Tsuki with
-`TSUKI_HAPTICS_PROBE=1` and run that same check on the host during playback.
+`STREAMING_HAPTICS_PROBE=1` and run that same check on the host during playback.
 The diagnostic talks only to CoreAudio. It requires exactly one matching
 primary output and plays separate front, left actuator and right actuator
 signals. Expect left first, both sides nonzero by the end and no simultaneous

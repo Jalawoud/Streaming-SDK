@@ -43,7 +43,7 @@ Use only native slots granted at startup. A keyed mutex requires a separate text
 
 ## Encoder qualification
 
-Pass `encoder.start` an object with `provider`, an encoder `config` object, and optionally `require` for a specific backend. A `"callback"` provider uses the same peer and `encoder.*` callbacks as the encoder domain. The `"ffmpeg"` provider requires the `vibeshine-encode` feature. With `host-modules`, FFmpeg also accepts an optional `backends` array and the other [built-in codecs](codecs.md) are available by provider name. For `pyrowave_custom`, the host must answer `encoder.authorize_pyrowave_library` itself during `encoder.start`. Never route it to a capture plugin.
+Pass `encoder.start` an object with `provider`, an encoder `config` object, and optionally `require` for a specific backend. A `"callback"` provider uses the same peer and `encoder.*` callbacks as the encoder domain. The `"ffmpeg"` provider requires the `streaming-host-encode` feature. With `host-modules`, FFmpeg also accepts an optional `backends` array and the other [built-in codecs](codecs.md) are available by provider name. For `pyrowave_custom`, the host must answer `encoder.authorize_pyrowave_library` itself during `encoder.start`. Never route it to a capture plugin.
 
 Startup uses a host-managed admission request and returns the selected backend. Read `audit` for the last 128 policy records and `stopped` for request rejection. A local provider failure alone cannot terminate a stream.
 

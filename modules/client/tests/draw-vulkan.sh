@@ -12,5 +12,5 @@ trap 'rm -rf "$work"' EXIT
     ./test_present planar
     ./test_present plugins
 )
-M7_PYRO_LIB_DIR="$work" cargo test --manifest-path "$sdk/runtime/Cargo.toml" \
+STREAMING_PYRO_LIB_DIR="$work" cargo test --manifest-path "$sdk/runtime/Cargo.toml" \
     --locked vulkan_draw_loads_sdk_examples -- --ignored --nocapture

@@ -25,7 +25,7 @@ use std::{
 };
 
 pub const OPERATION: &str = "process";
-const PROTOCOL: &str = "vibeshine.frame-processor/1";
+const PROTOCOL: &str = "streaming.frame-processor/1";
 const XRGB: u32 = u32::from_le_bytes(*b"XR24");
 
 /// The host selects this shape once per worker and binds it to approval.

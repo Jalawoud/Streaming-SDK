@@ -31,7 +31,7 @@ pub fn build() {
         // Keep its exported functions separate even for static linkage.
         for op in ["open", "close", "device", "reset", "draw"] {
             draw.define(
-                &format!("m7_gl_{op}"),
+                &format!("streaming_gl_{op}"),
                 format!("streaming_compositor_gl_{op}").as_str(),
             );
         }
@@ -42,11 +42,11 @@ pub fn build() {
                 let module = match std::env::var("STREAMING_DRAW_GL").as_deref() {
                     Err(_) | Ok("gl") => "gl",
                     Ok("gl21") => {
-                        draw.define("M7_GL21", None);
+                        draw.define("STREAMING_GL21", None);
                         "gl"
                     }
                     Ok("gles") => {
-                        draw.define("M7_GLES", None);
+                        draw.define("STREAMING_GLES", None);
                         "glesv2"
                     }
                     _ => panic!("expected STREAMING_DRAW_GL=gl, gl21 or gles"),

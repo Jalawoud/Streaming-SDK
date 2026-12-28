@@ -10,8 +10,8 @@ target, hud = map(Path, sys.argv[1:3])
 target.mkdir(exist_ok=True, parents=True)
 cc, cxx = os.getenv("CC", "cc"), os.getenv("CXX", "c++")
 shared = ["-shared", "-Wl,--no-as-needed"]
-decode = "libstreaming_decode.so"
-render = "libstreaming_render.so"
+decode = "libstreaming_client_decode.so"
+render = "libstreaming_client_render.so"
 
 
 def run(*args, **kwargs):
@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory() as tmp:
         table.write_text("".join(f"{n} streaming_{n}\n" for n in names))
         for obj in codec + presenter:
             run("objcopy", "--redefine-syms", table, obj)
-        options.append("-DM7_STATIC_PYRO")
+        options.append("-DSTREAMING_STATIC_PYRO")
     av = flags("libavcodec", "libavutil", "libswscale")
     sdl = flags("sdl2", "freetype2", "gl")
     run(cc, "-O2", "-fPIC", *options, "-c", sdk/"client/decoder.c", "-o", work/"decoder.o", *av)

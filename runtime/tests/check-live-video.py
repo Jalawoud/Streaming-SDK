@@ -25,7 +25,7 @@ CLIENT = "/test/client"
 STORAGE_ID = os.environ["STREAMING_TEST_CLIENT_ID"]
 CLIENT_NAME = os.environ["STREAMING_TEST_CLIENT_NAME"]
 ENDPOINT = "127.0.0.1:47989"
-HOST_NAME = "Isolated-M7-Source"
+HOST_NAME = "Isolated-the client-Source"
 MARKERS = (0xDD2020, 0x20DD20, 0x2020DD)
 OVERLAY = 0xF020F0
 SAMPLE_X = 90
@@ -212,7 +212,7 @@ def pair(stack, host, client_env, observer_env=None):
 
         prompt = wait_for("ordinary pairing PIN", 6, get_prompt)
         time.sleep(.30)  # Allow the loopback getservercert request to enter the host's PIN wait.
-        admin_post(trust, fingerprint, "/api/pin", {"pin": prompt[1], "name": f"Isolated M7 {label}"}, token)
+        admin_post(trust, fingerprint, "/api/pin", {"pin": prompt[1], "name": f"Isolated the client {label}"}, token)
         check(client.wait(timeout=8) == 0, "Ordinary client pairing failed")
         pairing_files = list((Path(client_env["XDG_CONFIG_HOME"]) / STORAGE_ID).glob("*.pair"))
         check(len(pairing_files) == 1 and pairing_files[0].stat().st_mode & 0o777 == 0o600,
@@ -407,7 +407,7 @@ def check_shared_worker(contents):
     # same isolated SDK worker as transport and video, on distinct channels.
     roles = ("stereo-worker", "video-decoder", "common-c")
     channels = [re.search(rf"core\.{role}: core channel (\d+)", contents) for role in roles]
-    check(contents.count("core.tsuki: shared SDK User worker") == 1
+    check(contents.count("core.client: shared SDK User worker") == 1
           and all(channels) and len({m[1] for m in channels}) == len(roles),
           "Expected one SDK worker with distinct transport, video and audio channels")
     print("[audio] Transport, video and Opus share one SDK User worker")

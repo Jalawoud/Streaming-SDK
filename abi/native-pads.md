@@ -10,7 +10,7 @@ Poll with `media.controllers`. The result contains up to 16 records with the pri
 | `count` | Empty | Records in the last poll, including unrouted entries. Zero before polling and after reset, disable or failed poll |
 | `attached` | Index 0–15 | True for a polled primary or an additional entry the provider routes. False for missing entries |
 | `battery` | Index 0–15 | `[state,percent]` or null when detached or unavailable. Index zero uses the primary callback. Other indices use `battery_at` only if attached |
-| `details` | Empty | Primary device, buttons, capabilities, fingers, contact, motion and sensor fields of M7PadDetailsV2, or null |
+| `details` | Empty | Primary device, buttons, capabilities, fingers, contact, motion and sensor fields of StreamingPadDetailsV2, or null |
 | `surface` | Positive surface index | Additional fingers and contact data for the primary controller, or null. Use 1 for the second surface |
 | `attributes` | Required byte count 1–256 | Raw primary device descriptor of exactly the requested length |
 

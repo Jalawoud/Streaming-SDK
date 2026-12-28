@@ -12,7 +12,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use vibeshine_audio::CheckedAudioStream;
+use streaming_host_audio::CheckedAudioStream;
 
 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod desktop;
@@ -101,7 +101,7 @@ impl Capture {
 enum Active {
     Capture(Capture),
     #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
-    Effect(vibeshine_audio::AudioProcessing),
+    Effect(streaming_host_audio::AudioProcessing),
 }
 struct Sound {
     peer: Peer,

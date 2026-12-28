@@ -15,7 +15,7 @@ def test(root, exe):
     der = subprocess.check_output(["openssl", "pkey", "-in", key, "-pubout", "-outform", "der"])
     config = root / "modules.json"
     config.write_text(json.dumps({n: dict(key=der[-32:].hex(), repository=str(root/n))
-                                  for n in ("client.input", "host.input")}))
+                                  for n in ("client.input.devices", "host.input.devices")}))
     env = dict(os.environ, STREAMING_MODULES=str(config))
 
     def run(action, name, ok=True):
@@ -23,9 +23,9 @@ def test(root, exe):
         assert (result.returncode == 0) == ok and result.returncode >= 0, result
         return result.stdout
 
-    for name, abi, rows in [("client.input", "sdl-vk/1", [[4, 66]]),
-                            ("host.input", "vk-hid-evdev/1", [[65, 5, 48]])]:
-        other = "host.input" if name == "client.input" else "client.input"
+    for name, abi, rows in [("client.input.devices", "sdl-vk/1", [[4, 66]]),
+                            ("host.input.devices", "vk-hid-evdev/1", [[65, 5, 48]])]:
+        other = "host.input.devices" if name == "client.input.devices" else "client.input.devices"
         original = run("export", name)
         assert run("active", name) == original
         source = root / "map.json"

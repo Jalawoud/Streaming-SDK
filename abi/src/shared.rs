@@ -23,7 +23,7 @@ impl Shared {
     }
     /// Only explicit collection services may occur more than once.
     /// The receiving domain must check domain-specific uniqueness.
-    #[cfg(any(test, feature = "host-console", feature = "viewer-modules"))]
+    #[cfg(any(test, feature = "host-console", feature = "client-modules"))]
     pub(crate) fn collection(value: impl Send + Sync + 'static) -> Self {
         Self {
             value: Arc::new(value),

@@ -20,7 +20,7 @@ macro_rules! trace_line {
 mod deadline_swap;
 use deadline_swap::{DeadlineSwap, PairRepair, Preparation, SwapWindow};
 
-// SS_HDR_METADATA in the pinned Limelight.h and M7Hdr in present.h.
+// SS_HDR_METADATA in the pinned Limelight.h and StreamingHdr in present.h.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Mastering {
@@ -57,8 +57,8 @@ impl Mastering {
 
 unsafe extern "C" {
     fn LiGetHdrMetadata(metadata: *mut Mastering) -> bool;
-    fn m7_display_hdr(display: *mut c_void, metadata: *const Mastering);
-    fn m7_display_open_input(
+    fn streaming_display_hdr(display: *mut c_void, metadata: *const Mastering);
+    fn streaming_display_open_input(
         window: *mut c_void,
         profile: i32,
         width: i32,
@@ -72,7 +72,7 @@ unsafe extern "C" {
         fps: i32,
         input: Input,
     ) -> *mut c_void;
-    fn m7_display_readback(
+    fn streaming_display_readback(
         display: *mut c_void,
         bytes: *const u8,
         length: usize,
@@ -82,9 +82,9 @@ unsafe extern "C" {
         planes: *mut u8,
         capacity: usize,
     ) -> i32;
-    fn m7_display_upload(display: *mut c_void, planes: *const u8, length: usize) -> i32;
-    fn m7_display_can_overlap_decode(display: *const c_void) -> i32;
-    fn m7_display_decode(
+    fn streaming_display_upload(display: *mut c_void, planes: *const u8, length: usize) -> i32;
+    fn streaming_display_can_overlap_decode(display: *const c_void) -> i32;
+    fn streaming_display_decode(
         display: *mut c_void,
         bytes: *const u8,
         length: usize,
@@ -92,12 +92,12 @@ unsafe extern "C" {
         count: usize,
         critical: u32,
     ) -> i32;
-    fn m7_display_hud_scale(display: *mut c_void, percent: u32);
-    fn m7_display_draw_device(display: *mut c_void) -> *mut c_void;
-    fn m7_display_set_draw(display: *mut c_void, inputs: *mut DrawInputs, id: u64, now: u64);
-    fn m7_display_finish_draw(display: *mut c_void);
-    fn m7_display_redraw(display: *mut c_void) -> i32;
-    fn m7_display_draw_frame(
+    fn streaming_display_hud_scale(display: *mut c_void, percent: u32);
+    fn streaming_display_draw_device(display: *mut c_void) -> *mut c_void;
+    fn streaming_display_set_draw(display: *mut c_void, inputs: *mut DrawInputs, id: u64, now: u64);
+    fn streaming_display_finish_draw(display: *mut c_void);
+    fn streaming_display_redraw(display: *mut c_void) -> i32;
+    fn streaming_display_draw_frame(
         display: *mut c_void,
         pq: i32,
         fraction: f32,
@@ -143,19 +143,19 @@ unsafe extern "C" {
         sequence: u32,
     );
     fn ml_feedback_preview(tracker: *mut c_void, motion: u64) -> u64;
-    fn m7_display_prepare_projection(display: *mut c_void, phase: f32) -> i32;
-    fn m7_display_prepare_stall(display: *mut c_void, step: u32, phase: f32) -> i32;
-    fn m7_display_prepare_motion(display: *mut c_void) -> i32;
-    fn m7_display_motion_time(display: *const c_void, finish: *mut u64) -> u64;
-    fn m7_display_timed_fifo(display: *const c_void) -> i32;
-    fn m7_display_tag_original(display: *mut c_void, id: u64, decode_call: u64);
-    fn m7_display_retired_ready(
+    fn streaming_display_prepare_projection(display: *mut c_void, phase: f32) -> i32;
+    fn streaming_display_prepare_stall(display: *mut c_void, step: u32, phase: f32) -> i32;
+    fn streaming_display_prepare_motion(display: *mut c_void) -> i32;
+    fn streaming_display_motion_time(display: *const c_void, finish: *mut u64) -> u64;
+    fn streaming_display_timed_fifo(display: *const c_void) -> i32;
+    fn streaming_display_tag_original(display: *mut c_void, id: u64, decode_call: u64);
+    fn streaming_display_retired_ready(
         display: *const c_void,
         id: *mut u64,
         real: *mut u64,
         projection: *mut u64,
     ) -> u64;
-    fn m7_display_start_worker(
+    fn streaming_display_start_worker(
         display: *mut c_void,
         clock: unsafe extern "C" fn() -> u64,
         playout: i32,
@@ -176,39 +176,43 @@ unsafe extern "C" {
         advance_ticks: u32,
         header: extern "C" fn(u32, u32, u64) -> u64,
     );
-    fn m7_display_decode_ready(display: *const c_void, by: u64) -> u64;
-    fn m7_display_interpolation_time(display: *const c_void) -> u64;
+    fn streaming_display_decode_ready(display: *const c_void, by: u64) -> u64;
+    fn streaming_display_interpolation_time(display: *const c_void) -> u64;
     fn ml_feedback_worker_gate(tracker: *mut c_void) -> u64;
-    fn m7_display_enqueue(
+    fn streaming_display_enqueue(
         display: *mut c_void,
         target: u64,
         gate: Option<unsafe extern "C" fn(*mut c_void) -> u64>,
         tracker: *mut c_void,
     ) -> i32;
-    fn m7_display_finish(display: *mut c_void, stamp: *mut u64, target: *mut u64) -> i32;
+    fn streaming_display_finish(display: *mut c_void, stamp: *mut u64, target: *mut u64) -> i32;
     fn ml_feedback_enable_swaps(tracker: *mut c_void);
     fn ml_feedback_trace_next(tracker: *mut c_void, serial: u64);
-    fn m7_display_end_trace(display: *mut c_void);
-    fn m7_display_trace(display: *mut c_void, clock: unsafe extern "C" fn() -> u64, serial: u64);
+    fn streaming_display_end_trace(display: *mut c_void);
+    fn streaming_display_trace(
+        display: *mut c_void,
+        clock: unsafe extern "C" fn() -> u64,
+        serial: u64,
+    );
     fn ml_feedback_request_swap(tracker: *mut c_void, target: u64);
-    fn m7_display_reset_motion(display: *mut c_void);
-    fn m7_display_predict(display: *mut c_void, fraction: f32) -> i32;
-    fn m7_display_project(display: *mut c_void, step: u32, phase: f32) -> i32;
-    fn m7_display_timed(display: *const c_void) -> i32;
-    fn m7_display_present(display: *mut c_void, lead_us: u64) -> i32;
+    fn streaming_display_reset_motion(display: *mut c_void);
+    fn streaming_display_predict(display: *mut c_void, fraction: f32) -> i32;
+    fn streaming_display_project(display: *mut c_void, step: u32, phase: f32) -> i32;
+    fn streaming_display_timed(display: *const c_void) -> i32;
+    fn streaming_display_present(display: *mut c_void, lead_us: u64) -> i32;
     #[cfg(test)]
-    fn m7_display_extent(display: *const c_void, width: *mut u32, height: *mut u32);
-    fn m7_display_gpu_time(display: *mut c_void, draw: *mut u64) -> u64;
-    fn m7_display_original_time(display: *const c_void) -> u64;
-    fn m7_display_projection_time(display: *const c_void) -> u64;
-    fn m7_display_changed_pixels(display: *mut c_void, changed: *mut u32) -> u32;
+    fn streaming_display_extent(display: *const c_void, width: *mut u32, height: *mut u32);
+    fn streaming_display_gpu_time(display: *mut c_void, draw: *mut u64) -> u64;
+    fn streaming_display_original_time(display: *const c_void) -> u64;
+    fn streaming_display_projection_time(display: *const c_void) -> u64;
+    fn streaming_display_changed_pixels(display: *mut c_void, changed: *mut u32) -> u32;
     fn ml_stats_changed_pixels(now: u64, changed: u32, total: u32);
     fn ml_feedback_repair_needed(tracker: *mut c_void) -> i32;
     fn ml_stats_gpu_frame(now: u64, assembled: u64, start: u64, decode_us: u64, draw_us: u64);
-    fn m7_display_close(display: *mut c_void);
+    fn streaming_display_close(display: *mut c_void);
 }
 
-// M7_INPUT_* in present.h. Only the two provider paths allocate staging buffers.
+// STREAMING_INPUT_* in present.h. Only the two provider paths allocate staging buffers.
 #[repr(i32)]
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 enum Input {
@@ -263,7 +267,7 @@ pub(super) struct Display {
 impl Drop for Display {
     fn drop(&mut self) {
         // Destroy the surface before SDL releases its native window and loader.
-        unsafe { m7_display_close(self.ptr.as_ptr()) }
+        unsafe { streaming_display_close(self.ptr.as_ptr()) }
     }
 }
 
@@ -337,7 +341,7 @@ impl Display {
         }
         let window = builder.build()?;
         let ptr = NonNull::new(unsafe {
-            m7_display_open_input(
+            streaming_display_open_input(
                 window.raw().cast(),
                 plane_layout(profile),
                 mode.width as i32,
@@ -384,15 +388,21 @@ impl Display {
         let drawing = if draws.is_empty() {
             None
         } else if let Some(device) =
-            NonNull::new(unsafe { m7_display_draw_device(self.ptr.as_ptr()) })
+            NonNull::new(unsafe { streaming_display_draw_device(self.ptr.as_ptr()) })
         {
-            let mut plugins =
-                Drawing::open_backend(draws, sources, mode, profile, device, M7_DRAW_VULKAN)?;
+            let mut plugins = Drawing::open_backend(
+                draws,
+                sources,
+                mode,
+                profile,
+                device,
+                STREAMING_DRAW_VULKAN,
+            )?;
             // A redraw or viewport callback can fail while an older frame is
             // still on the GPU. Retire the borrowed objects before close.
             let display = self.clone();
             plugins.before_close = Some(Box::new(move || unsafe {
-                m7_display_finish_draw(display.ptr.as_ptr());
+                streaming_display_finish_draw(display.ptr.as_ptr());
             }));
             (!plugins.is_empty()).then_some(plugins)
         } else {
@@ -443,14 +453,15 @@ impl Display {
             if unsafe { ml_feedback_core_slots(tracker.0.as_ptr()) } == 0 {
                 return Err("Core VRR deadline provider unavailable for this profile".into());
             }
-            let images = unsafe { m7_display_timed_fifo(self.ptr.as_ptr()) };
+            let images = unsafe { streaming_display_timed_fifo(self.ptr.as_ptr()) };
             if std::env::var("SOOKI_TIMED_FIFO").as_deref() != Ok("0") {
                 let clock = unsafe { ml_feedback_enable_playout(tracker.0.as_ptr(), images) };
                 playout = clock != 0;
                 predictive = clock == 2;
             }
-            if unsafe { m7_display_start_worker(self.ptr.as_ptr(), ml_frame_clock, playout.into()) }
-                != 0
+            if unsafe {
+                streaming_display_start_worker(self.ptr.as_ptr(), ml_frame_clock, playout.into())
+            } != 0
             {
                 return Err(sdl2::get_error().into());
             }
@@ -541,7 +552,7 @@ impl Display {
             // SAFETY: mapped packets and the negotiated plane slice remain live
             // for this synchronous decode on the presenter's own Vulkan device.
             let n = unsafe {
-                m7_display_readback(
+                streaming_display_readback(
                     self.ptr.as_ptr(),
                     unit.data.as_ptr(),
                     unit.data.len(),
@@ -561,7 +572,7 @@ impl Display {
             }
         } else {
             unsafe {
-                m7_display_decode(
+                streaming_display_decode(
                     self.ptr.as_ptr(),
                     unit.data.as_ptr(),
                     unit.data.len(),
@@ -576,7 +587,7 @@ impl Display {
                 // Copies the current picture's description before the next
                 // swapchain acquire, including a reset on HDR -> SDR.
                 unsafe {
-                    m7_display_hdr(
+                    streaming_display_hdr(
                         self.ptr.as_ptr(),
                         unit.mastering
                             .as_ref()
@@ -591,7 +602,7 @@ impl Display {
     }
 }
 
-const M7_DRAW_VULKAN: u32 = 3;
+const STREAMING_DRAW_VULKAN: u32 = 3;
 
 // Only borrow a plugin table for the synchronous recording call. The WSI
 // worker never executes callbacks or touches plugin-owned memory.
@@ -607,9 +618,9 @@ fn with_drawing(
     drawing.around(|inputs| {
         // SAFETY: Drawing owns all input tables until this closure returns.
         // Clear the borrow before processing results and dropping providers.
-        unsafe { m7_display_set_draw(display, inputs, id, ml_frame_clock()) };
+        unsafe { streaming_display_set_draw(display, inputs, id, ml_frame_clock()) };
         let status = record();
-        unsafe { m7_display_set_draw(display, std::ptr::null_mut(), 0, 0) };
+        unsafe { streaming_display_set_draw(display, std::ptr::null_mut(), 0, 0) };
         status
     })
 }
@@ -819,7 +830,7 @@ impl Presenter {
         {
             let mut stamp = 0;
             let status = unsafe {
-                m7_display_finish(self.display.ptr.as_ptr(), &mut stamp, &mut flight.target)
+                streaming_display_finish(self.display.ptr.as_ptr(), &mut stamp, &mut flight.target)
             };
             flight.finished = Some((stamp, status));
         }
@@ -849,7 +860,7 @@ impl Presenter {
                 if delay > 0 {
                     thread::sleep(Duration::from_micros(delay));
                 }
-                unsafe { m7_display_decode_ready(self.display.ptr.as_ptr(), by) }
+                unsafe { streaming_display_decode_ready(self.display.ptr.as_ptr(), by) }
             },
         )
         .unwrap_or_default()
@@ -871,7 +882,11 @@ impl Presenter {
             // Bind the sample before the worker borrows the renderer. GPU
             // timestamps retire when the decoder reuses this exact slot.
             unsafe {
-                m7_display_tag_original(self.display.ptr.as_ptr(), id, frame.1.decode_submit_us)
+                streaming_display_tag_original(
+                    self.display.ptr.as_ptr(),
+                    id,
+                    frame.1.decode_submit_us,
+                )
             };
         }
         let plan = unsafe {
@@ -881,7 +896,7 @@ impl Presenter {
             self.serial += 1;
             self.anchor = self.serial;
             unsafe {
-                m7_display_trace(self.display.ptr.as_ptr(), ml_frame_clock, self.serial);
+                streaming_display_trace(self.display.ptr.as_ptr(), ml_frame_clock, self.serial);
                 ml_feedback_trace_next(tracker.0.as_ptr(), self.serial);
             }
         }
@@ -904,7 +919,7 @@ impl Presenter {
             && self.drawing.is_none()
             && self.swap.is_none()
             && self.repair.is_none()
-            && unsafe { m7_display_can_overlap_decode(self.display.ptr.as_ptr()) } != 0
+            && unsafe { streaming_display_can_overlap_decode(self.display.ptr.as_ptr()) } != 0
         {
             unsafe { ml_feedback_queue_horizon(ptr) }
         } else {
@@ -916,7 +931,8 @@ impl Presenter {
         } else {
             ml_feedback_worker_gate
         };
-        if unsafe { m7_display_enqueue(self.display.ptr.as_ptr(), 0, Some(gate), ptr) } != 0 {
+        if unsafe { streaming_display_enqueue(self.display.ptr.as_ptr(), 0, Some(gate), ptr) } != 0
+        {
             if horizon > 0 {
                 SUCCESSOR.close();
             }
@@ -1009,7 +1025,7 @@ impl Presenter {
         }
         let display = self.display.ptr.as_ptr();
         match with_drawing(&mut self.drawing, display, u64::MAX, || unsafe {
-            m7_display_project(display, window.step, phase)
+            streaming_display_project(display, window.step, phase)
         }) {
             0 => {
                 log("unavailable", 0, 0, 0, 0);
@@ -1031,7 +1047,7 @@ impl Presenter {
         } else {
             0
         };
-        let timed = unsafe { m7_display_timed(display) } != 0;
+        let timed = unsafe { streaming_display_timed(display) } != 0;
         let release =
             unsafe { ml_feedback_swap_release(tracker.0.as_ptr(), window.handoff, target) };
         let wait = window.present_wait(
@@ -1045,7 +1061,7 @@ impl Presenter {
         }
         if self.trace {
             unsafe {
-                m7_display_trace(display, ml_frame_clock, serial);
+                streaming_display_trace(display, ml_frame_clock, serial);
                 ml_feedback_trace_next(tracker.0.as_ptr(), serial);
             }
         }
@@ -1064,14 +1080,16 @@ impl Presenter {
         let result = if self.core {
             // Same worker and lead as the real path. A replacement must
             // retire before its original planes can be reused for decode.
-            if unsafe { m7_display_enqueue(display, release, None, std::ptr::null_mut()) } != 0 {
+            if unsafe { streaming_display_enqueue(display, release, None, std::ptr::null_mut()) }
+                != 0
+            {
                 return Err(sdl2::get_error().into());
             }
             let (mut stamp, mut deadline) = (0, 0);
-            unsafe { m7_display_finish(display, &mut stamp, &mut deadline) }
+            unsafe { streaming_display_finish(display, &mut stamp, &mut deadline) }
         } else {
             let lead = release.saturating_sub(unsafe { ml_frame_clock() });
-            unsafe { m7_display_present(display, lead) }
+            unsafe { streaming_display_present(display, lead) }
         };
         log(
             if result == 0 { "queued" } else { "failed" },
@@ -1104,7 +1122,7 @@ impl Presenter {
                     .find(|(seq, rtp, _)| (*seq, *rtp) == (frame.1.tags[0], frame.1.tags[1]))
                     .and_then(|(_, _, m)| m.as_ref());
                 unsafe {
-                    m7_display_hdr(
+                    streaming_display_hdr(
                         display,
                         metadata.map_or(std::ptr::null(), std::ptr::from_ref),
                     )
@@ -1112,7 +1130,7 @@ impl Presenter {
             }
             // SAFETY: the SDK copies planes before returning, after retiring
             // this slot's fence. No plugin-owned storage enters the GPU queue.
-            if unsafe { m7_display_upload(display, frame.0.as_ptr(), frame.0.len()) } != 1 {
+            if unsafe { streaming_display_upload(display, frame.0.as_ptr(), frame.0.len()) } != 1 {
                 return Err(format!("Vulkan upload failed: {}", sdl2::get_error()).into());
             }
         }
@@ -1133,9 +1151,9 @@ impl Presenter {
             && frame.1.generated();
         if with_drawing(&mut self.drawing, display, id, || unsafe {
             if redraw {
-                return m7_display_redraw(display);
+                return streaming_display_redraw(display);
             }
-            m7_display_draw_frame(
+            streaming_display_draw_frame(
                 display,
                 self.last_colour,
                 fraction,
@@ -1173,11 +1191,11 @@ impl Drop for Presenter {
     fn drop(&mut self) {
         self.drain();
         if self.drawing.is_some() {
-            unsafe { m7_display_finish_draw(self.display.ptr.as_ptr()) };
+            unsafe { streaming_display_finish_draw(self.display.ptr.as_ptr()) };
             self.drawing = None;
         }
         if self.trace {
-            unsafe { m7_display_end_trace(self.display.ptr.as_ptr()) };
+            unsafe { streaming_display_end_trace(self.display.ptr.as_ptr()) };
         }
     }
 }
@@ -1209,7 +1227,7 @@ impl Renderer for Presenter {
             }
         }
         self.trace = true;
-        unsafe { m7_display_trace(self.display.ptr.as_ptr(), ml_frame_clock, 0) };
+        unsafe { streaming_display_trace(self.display.ptr.as_ptr(), ml_frame_clock, 0) };
         trace_line!(
             "[fsr-v1] session=begin fps={} tolerance={} units=us",
             self.fps,
@@ -1279,15 +1297,16 @@ impl Renderer for Presenter {
         // Keep the queue sample on the CPU clock. GPU execution comes from
         // the last completed slot, without a blocking wait on this picture.
         let mut draw = 0;
-        let decode = unsafe { m7_display_gpu_time(self.display.ptr.as_ptr(), &mut draw) };
+        let decode = unsafe { streaming_display_gpu_time(self.display.ptr.as_ptr(), &mut draw) };
         let mut changed = 0;
         // Same retired slot as the GPU times. No extra wait or image readback.
-        let total = unsafe { m7_display_changed_pixels(self.display.ptr.as_ptr(), &mut changed) };
+        let total =
+            unsafe { streaming_display_changed_pixels(self.display.ptr.as_ptr(), &mut changed) };
         if total != 0 {
             unsafe { ml_stats_changed_pixels(now, changed, total) };
         }
         let mut projection = 0;
-        let elapsed = unsafe { m7_display_original_time(self.display.ptr.as_ptr()) };
+        let elapsed = unsafe { streaming_display_original_time(self.display.ptr.as_ptr()) };
         let mut pacing_draw = draw;
         let (mut id, mut real_service, mut projection_service) = (0, 0, 0);
         if self.playout
@@ -1296,7 +1315,7 @@ impl Renderer for Presenter {
             // Timestamps 0..3 and 0..1 belong to this same retired image.
             // Their difference includes the gap before drawing, not decode.
             let ready = unsafe {
-                m7_display_retired_ready(
+                streaming_display_retired_ready(
                     self.display.ptr.as_ptr(),
                     &mut id,
                     &mut real_service,
@@ -1311,20 +1330,22 @@ impl Renderer for Presenter {
             unsafe { ml_feedback_ready(f.0.as_ptr(), id, ready, post_decode) };
         }
         if let Some(swap) = &mut self.swap {
-            projection = unsafe { m7_display_projection_time(self.display.ptr.as_ptr()) };
+            projection = unsafe { streaming_display_projection_time(self.display.ptr.as_ptr()) };
             if self.playout
                 && let Some(f) = &self.feedback
             {
                 let tracker = f.0.as_ptr();
                 swap.display_lead = unsafe { ml_feedback_ready_lead(tracker) };
                 let mut finish = 0;
-                let motion =
-                    unsafe { m7_display_motion_time(self.display.ptr.as_ptr(), &mut finish) };
+                let motion = unsafe {
+                    streaming_display_motion_time(self.display.ptr.as_ptr(), &mut finish)
+                };
                 if motion != 0 && unsafe { ml_feedback_buffered(tracker) } != 0 {
                     swap.observe_motion(motion, finish);
                 }
             }
-            let interpolation = unsafe { m7_display_interpolation_time(self.display.ptr.as_ptr()) };
+            let interpolation =
+                unsafe { streaming_display_interpolation_time(self.display.ptr.as_ptr()) };
             swap.observe_interpolation(interpolation);
             let ordinary = if interpolation == 0 {
                 real_service.max(elapsed)
@@ -1374,11 +1395,13 @@ impl Renderer for Presenter {
     }
     fn configure_stats(
         &mut self,
-        layout: tsuki_sdk::timing_feed::StatsLayout,
+        layout: streaming_client_sdk::timing_feed::StatsLayout,
         feed: bool,
     ) -> Result<()> {
         self.hud.configure(layout, feed)?;
-        unsafe { m7_display_hud_scale(self.display.ptr.as_ptr(), self.hud.scale_percent().into()) };
+        unsafe {
+            streaming_display_hud_scale(self.display.ptr.as_ptr(), self.hud.scale_percent().into())
+        };
         if feed {
             sdl_hud::Hud::open_tracker(
                 &self.display.window,
@@ -1388,7 +1411,7 @@ impl Renderer for Presenter {
         }
         Ok(())
     }
-    fn timing_snapshot(&self) -> Option<tsuki_sdk::timing_feed::TimingSnapshot> {
+    fn timing_snapshot(&self) -> Option<streaming_client_sdk::timing_feed::TimingSnapshot> {
         if self.flight.is_some() {
             return None;
         }
@@ -1463,7 +1486,7 @@ impl Renderer for Presenter {
                         } else {
                             let display = self.display.ptr.as_ptr();
                             with_drawing(&mut self.drawing, display, u64::MAX, || {
-                                m7_display_prepare_stall(
+                                streaming_display_prepare_stall(
                                     display,
                                     window.step,
                                     window.projection_phase(),
@@ -1502,7 +1525,7 @@ impl Renderer for Presenter {
                     if ml_feedback_swap_refresh(tracker, id, refresh.into()) == 0 {
                         0
                     } else {
-                        m7_display_prepare_motion(self.display.ptr.as_ptr())
+                        streaming_display_prepare_motion(self.display.ptr.as_ptr())
                     }
                 };
                 if status < 0 {
@@ -1533,13 +1556,13 @@ impl Renderer for Presenter {
                             match plan {
                                 Preparation::Picture(_) => {
                                     with_drawing(&mut self.drawing, display, u64::MAX, || {
-                                        m7_display_prepare_projection(
+                                        streaming_display_prepare_projection(
                                             display,
                                             window.projection_phase(),
                                         )
                                     })
                                 }
-                                Preparation::Motion(_) => m7_display_prepare_motion(display),
+                                Preparation::Motion(_) => streaming_display_prepare_motion(display),
                             }
                         }
                     };
@@ -1589,7 +1612,7 @@ impl Renderer for Presenter {
         }
         let display = self.display.ptr.as_ptr();
         match with_drawing(&mut self.drawing, display, u64::MAX, || unsafe {
-            m7_display_predict(display, p.plan.fraction)
+            streaming_display_predict(display, p.plan.fraction)
         }) {
             0 => return Ok(()),
             1 => (),
@@ -1599,7 +1622,7 @@ impl Renderer for Presenter {
         // a reserved ID that cannot collide with an ordinary source sample.
         let tracker = self.feedback.as_ref().expect("matched Wayland flip");
         unsafe { ml_feedback_request(tracker.0.as_ptr(), u64::MAX) };
-        match unsafe { m7_display_present(display, 0) } {
+        match unsafe { streaming_display_present(display, 0) } {
             0 => self.cooldown = 6,
             1 => self.suspend_feedback(),
             _ => {
@@ -1706,7 +1729,7 @@ impl Renderer for Presenter {
         }
         self.hud.reset();
         if let Some(draw) = &mut self.drawing {
-            unsafe { m7_display_finish_draw(self.display.ptr.as_ptr()) };
+            unsafe { streaming_display_finish_draw(self.display.ptr.as_ptr()) };
             draw.reset();
         }
         if let Some(repair) = &mut self.repair {
@@ -1714,7 +1737,7 @@ impl Renderer for Presenter {
         }
         if self.repair.is_some() || self.drawing.is_some() {
             // SAFETY: the presenter owns this live display on the render thread.
-            unsafe { m7_display_reset_motion(self.display.ptr.as_ptr()) };
+            unsafe { streaming_display_reset_motion(self.display.ptr.as_ptr()) };
         }
     }
     fn enable_feedback(&mut self) {
@@ -1805,7 +1828,11 @@ impl Renderer for Presenter {
                     self.serial += 1;
                     self.anchor = self.serial;
                     unsafe {
-                        m7_display_trace(self.display.ptr.as_ptr(), ml_frame_clock, self.serial);
+                        streaming_display_trace(
+                            self.display.ptr.as_ptr(),
+                            ml_frame_clock,
+                            self.serial,
+                        );
                         ml_feedback_trace_next(f.0.as_ptr(), self.serial);
                     }
                 }
@@ -1817,7 +1844,7 @@ impl Renderer for Presenter {
             } else {
                 0
             };
-            let result = unsafe { m7_display_present(self.display.ptr.as_ptr(), lead) };
+            let result = unsafe { streaming_display_present(self.display.ptr.as_ptr(), lead) };
             (target, submit, result)
         };
         if self.trace {
@@ -1961,7 +1988,7 @@ mod tests {
             fps: 60,
         };
         let display = unsafe {
-            m7_display_open_input(
+            streaming_display_open_input(
                 std::ptr::null_mut(),
                 profile.0,
                 256,
@@ -1977,20 +2004,20 @@ mod tests {
             )
         };
         assert!(!display.is_null(), "{}", sdl2::get_error());
-        let device =
-            NonNull::new(unsafe { m7_display_draw_device(display) }).ok_or_else(sdl2::get_error)?;
+        let device = NonNull::new(unsafe { streaming_display_draw_device(display) })
+            .ok_or_else(sdl2::get_error)?;
         let mut drawing = Some(Drawing::open_backend(
             Factories::load(Slot::VideoDraw, Slot::VideoDraw.arranged(root, &[])?)?,
             Factories::load(Slot::VideoSource, Slot::VideoSource.arranged(root, &[])?)?,
             mode,
             profile,
             device,
-            M7_DRAW_VULKAN,
+            STREAMING_DRAW_VULKAN,
         )?);
         let planes = vec![128; profile.size(mode)];
         for id in 1..=4 {
             assert_eq!(
-                unsafe { m7_display_upload(display, planes.as_ptr(), planes.len()) },
+                unsafe { streaming_display_upload(display, planes.as_ptr(), planes.len()) },
                 1
             );
             let frame = FrameMeta {
@@ -1999,7 +2026,7 @@ mod tests {
             };
             assert_eq!(
                 with_drawing(&mut drawing, display, id.into(), || unsafe {
-                    m7_display_draw_frame(
+                    streaming_display_draw_frame(
                         display,
                         0,
                         0.,
@@ -2025,9 +2052,9 @@ mod tests {
             assert_eq!(d.panels.len(), 1);
             assert_eq!(d.panels[0].area, [0.75, 0.75, 0.25, 0.25]);
         }
-        unsafe { m7_display_finish_draw(display) };
+        unsafe { streaming_display_finish_draw(display) };
         drop(drawing);
-        unsafe { m7_display_close(display) };
+        unsafe { streaming_display_close(display) };
         Ok(())
     }
 
@@ -2372,7 +2399,7 @@ mod tests {
                     panic!("replay left the Vulkan path");
                 };
                 let (mut w, mut h) = (0, 0);
-                unsafe { m7_display_extent(display.ptr.as_ptr(), &mut w, &mut h) };
+                unsafe { streaming_display_extent(display.ptr.as_ptr(), &mut w, &mut h) };
                 assert_eq!((w, h), (3840, 2160), "replay requires a true 4K swapchain");
             }
             eprintln!(

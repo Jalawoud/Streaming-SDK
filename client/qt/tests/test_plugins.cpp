@@ -45,7 +45,7 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (args.size() != 1) {
-    qCritical("Usage: plugins /absolute/path/to/streaming-plugin-manager");
+    qCritical("Usage: plugins /absolute/path/to/streaming-client-plugin-manager");
     return 1;
   }
   LauncherPlugins companion(app.applicationFilePath());
@@ -66,7 +66,7 @@ int main(int argc, char **argv) {
   }
   LauncherPlugins::Standalone options{"org.example.viewer", "1.0.0", data.path(), package.path()};
   LauncherPlugins manager(args.first(), options);
-  const QString repo = "tsuki:collection", filter = "tsuki.shadow-lift";
+  const QString repo = "streaming:collection", filter = "tsuki.shadow-lift";
   if (!request(manager, "state") || !manager.loaded() || !manager.installed().isEmpty() ||
       manager.providers().size() != 1 || row(manager.providers(), "core.client-protocol.demo").isEmpty() ||
       !row(manager.available(), filter).value("installable").toBool()) {

@@ -54,7 +54,7 @@ padding. In a live application, keep the endpoint open for the projection
 and run all image submissions and polls on its owner thread.
 
 ```kotlin
-import com.vibeshine.streaming.*
+import org.streaming.sdk.*
 
 fun sampleFrame(): ByteArray = withEndpoint("capture") { source ->
     source("android.open")
@@ -76,7 +76,7 @@ one-frame handoff. A provider working directly with a Rust scope and hooks
 creates its sender and provider together.
 
 ```rust
-let (sender, provider) = vibeshine_sdk::stream::android::capture_session(&scope.context());
+let (sender, provider) = streaming_host_sdk::stream::android::capture_session(&scope.context());
 let mut capture = hooks.wrap(provider);
 ```
 

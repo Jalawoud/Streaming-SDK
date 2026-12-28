@@ -1,4 +1,4 @@
-// Device-free ml-ffmpeg/1 and deliberately invalid HUD edits for ABI tests.
+// Device-free ffmpeg-decoder/1 and deliberately invalid HUD edits for ABI tests.
 #include "../../../client/include/frame_timing.h"
 #include "../../../client/include/pyro/packets.h"
 #include "../../../modules/client/hud_provider.h"
@@ -13,7 +13,7 @@ void ml_decoder_init_v1(uint64_t (*clock)(void)) {
 }
 
 typedef struct {
-    M7FrameMeta meta;
+    StreamingFrameMeta meta;
     int pending, pyro;
     uint64_t frames;
     const char *failure;
@@ -34,7 +34,7 @@ void ml_decoder_surface_counts(const void *p, uint64_t *a, uint64_t *b) {
     *a = *b = ((const Decoder *)p)->frames;
 }
 const char *ml_decoder_last_failure(void *p) { return ((Decoder *)p)->failure; }
-int ml_decoder_send(void *p, const uint8_t *data, int len, const M7FrameMeta *meta) {
+int ml_decoder_send(void *p, const uint8_t *data, int len, const StreamingFrameMeta *meta) {
     Decoder *d = p;
     if (len != 2 || !data[0] || data[1] != 0) return -4;
     d->pending = data[0];
@@ -42,13 +42,13 @@ int ml_decoder_send(void *p, const uint8_t *data, int len, const M7FrameMeta *me
     d->meta.decode_submit_us = now_us();
     return 0;
 }
-int ml_decoder_receive(void *p, uint8_t *data, int len, M7FrameMeta *meta,
-                       const M7PyroPacket *packets, size_t count, uint32_t critical) {
+int ml_decoder_receive(void *p, uint8_t *data, int len, StreamingFrameMeta *meta,
+                       const StreamingPyroPacket *packets, size_t count, uint32_t critical) {
     Decoder *d = p;
     if (!d->pending) return 0;
     int first = d->pending;
     d->pending = 0;
-    if (len != 17 || (d->pyro && (count != 1 || packets[0].flags != M7_PYRO_RECORD_START ||
+    if (len != 17 || (d->pyro && (count != 1 || packets[0].flags != STREAMING_PYRO_RECORD_START ||
                                   packets[0].size != 2 || critical != 1))) return -8;
     *meta = d->meta;
     if (first == 2) {
@@ -70,7 +70,7 @@ size_t ml_hud_layout_v1(uint8_t *out, size_t len) {
 int32_t ml_hud_format_v1(const void *sample, void *content) {
     static int calls;
     (void)sample;
-    M7HudContentV1 *edit = content;
+    StreamingHudContentV1 *edit = content;
     strcpy(edit->policy, "partially changed");
     strcpy(edit->text[0], calls++ ? "unexpected second invocation" : "line\nbreak");
     return 1;

@@ -1,6 +1,6 @@
 # Native stream providers
 
-The `native` domain adapts both roles in [stream_provider.h](../client/include/stream_provider.h) to the common C API. Enable `viewer-managers` and select a trusted [host and session package](../runtime/stream-providers.md). As with [other native providers](native.md), supplied code runs with the application's privileges. Use a trusted application peer. Keep requests, grants and native configuration inside the application.
+The `native` domain adapts both roles in [stream_provider.h](../client/include/stream_provider.h) to the common C API. Enable `client-managers` and select a trusted [host and session package](../runtime/stream-providers.md). As with [other native providers](native.md), supplied code runs with the application's privileges. Use a trusted application peer. Keep requests, grants and native configuration inside the application.
 
 ## Connect
 
@@ -29,7 +29,7 @@ Each successful start gets exactly one stop before close. A failed provider pump
 
 ## Peer calls
 
-The session receives the full `M7StreamIoV1` table. Its callbacks invoke the peer synchronously on this same thread. Return JSON unless the table specifies an empty response.
+The session receives the full `StreamingStreamIoV1` table. Its callbacks invoke the peer synchronously on this same thread. Return JSON unless the table specifies an empty response.
 
 | Event | Input | Response |
 |---|---|---|

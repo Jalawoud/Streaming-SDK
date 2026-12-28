@@ -13,7 +13,7 @@ use std::{
     thread,
     time::Duration,
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     audio::{AudioPacket, AudioProvider, AudioStream},
     lifecycle::CleanupResult,
     logging::{FailureAction, Logger, Warning},

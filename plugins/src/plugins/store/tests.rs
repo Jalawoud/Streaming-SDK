@@ -18,6 +18,22 @@ fn enabled_library() -> State {
     s.enable(LIFT, true).unwrap();
     s
 }
+#[test]
+fn previous_collection_keeps_verified_receipts_only() {
+    let mut old = enabled_library();
+    old.repositories.remove(OFFICIAL);
+    old.installed.get_mut(LIFT).unwrap().repo = "tsuki:collection".into();
+    for receipt in old.receipts.values_mut() {
+        receipt.source.address = "tsuki:collection".into();
+    }
+    let mut state = hydrate(old, CLIENT).unwrap();
+    assert!(state.installed[LIFT].enabled);
+    assert_eq!(state.installed[LIFT].repo, OFFICIAL);
+    state.verify_installed(LIFT).unwrap();
+    state.installed.get_mut(LIFT).unwrap().bytes.clear();
+    assert!(state.verify_installed(LIFT).is_err());
+}
+
 fn strength(value: Value) -> Config {
     Config::from([("strength".into(), value)])
 }
@@ -202,7 +218,7 @@ fn signed_face_map_survives_enable_update_and_restart() {
     m.settings.clear();
     let dir = tempfile::tempdir().unwrap();
     for (serial, buttons) in [(1, [1, 0, 3, 2]), (2, [3, 1, 0, 2])] {
-        let mut bytes = format!("tsuki-module/1\n{}\n{id}\n", m.contract).into_bytes();
+        let mut bytes = format!("streaming-module/1\n{}\n{id}\n", m.contract).into_bytes();
         bytes.extend(buttons);
         m.sha256 = hex::encode(sha256(&bytes));
         m.version = format!("1.0.{serial}");
@@ -385,7 +401,7 @@ fn authenticated_artifact_and_signed_catalog_must_agree_on_identity_and_contract
             advertised.id = "other.module".into();
             bytes.clone()
         } else {
-            let mut b = format!("tsuki-module/1\ncontroller/face-map/1\n{LIFT}\n").into_bytes();
+            let mut b = format!("streaming-module/1\ncontroller/face-map/1\n{LIFT}\n").into_bytes();
             b.extend([1, 0, 2, 3]);
             b
         };

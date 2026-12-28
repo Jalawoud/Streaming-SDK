@@ -25,23 +25,23 @@ class Presenter {
   }
 
  public:
-  bool open(const Host &, const M7DrawOpenV1 &info) {
-    vulkan = info.backend == M7_DRAW_VULKAN;
+  bool open(const Host &, const StreamingDrawOpenV1 &info) {
+    vulkan = info.backend == STREAMING_DRAW_VULKAN;
     if (vulkan) return vk.open(info.device);
-    return info.backend == M7_DRAW_OPENGL && info.device;
+    return info.backend == STREAMING_DRAW_OPENGL && info.device;
   }
 
-  bool prepare(const M7DrawFrameV1 &frame, bool overlay) {
+  bool prepare(const StreamingDrawFrameV1 &frame, bool overlay) {
     layer = overlay;
     index = 0;
     return !vulkan || vk.prepare_read(frame);
   }
 
-  uint32_t format(const M7DrawFrameV1 &frame) const { return vulkan ? vk.format(frame) : 0; }
+  uint32_t format(const StreamingDrawFrameV1 &frame) const { return vulkan ? vk.format(frame) : 0; }
 
-  bool read(const M7ImageV1 &image, uint8_t *rgba, size_t bytes, uint32_t &format) {
+  bool read(const StreamingImageV1 &image, uint8_t *rgba, size_t bytes, uint32_t &format) {
     if (vulkan) return vk.read(index++, image, rgba, bytes, format);
-    if (image.colour != M7_COLOUR_SRGB || bytes != pixels(image.width, image.height) ||
+    if (image.colour != STREAMING_COLOUR_SRGB || bytes != pixels(image.width, image.height) ||
         !dimensions(GLuint(uintptr_t(image.texture)), image.width, image.height)) return false;
     format = 0;
     GLint pbo, alignment, line, x, y;
@@ -64,9 +64,9 @@ class Presenter {
     return glGetError() == GL_NO_ERROR;
   }
 
-  bool upload(const M7DrawFrameV1 &frame, const uint8_t *rgba, size_t bytes) {
+  bool upload(const StreamingDrawFrameV1 &frame, const uint8_t *rgba, size_t bytes) {
     if (vulkan) return vk.upload(frame, rgba, bytes, layer);
-    if (frame.colour != M7_COLOUR_SRGB || bytes != pixels(frame.width, frame.height)) return false;
+    if (frame.colour != STREAMING_COLOUR_SRGB || bytes != pixels(frame.width, frame.height)) return false;
     GLint target = 0, kind = 0, name = 0;
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &target);
     if (!target || GLuint(target) != uintptr_t(frame.target)) return false;

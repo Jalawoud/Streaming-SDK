@@ -14,11 +14,11 @@ use serde::Deserialize;
 use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
-pub use vibeshine_sdk::interfaces::capture_observer::{
+pub use streaming_host_sdk::interfaces::capture_observer::{
     Color, Event, Frame, Observation, Outcome, Source,
 };
-use vibeshine_sdk::logging::{FailureAction, Logger, Warning};
-use vibeshine_sdk::stream::CaptureHooks;
+use streaming_host_sdk::logging::{FailureAction, Logger, Warning};
+use streaming_host_sdk::stream::CaptureHooks;
 
 const MAX_OBSERVERS: usize = 4;
 /// Maximum byte length for an operator-supplied observer configuration.

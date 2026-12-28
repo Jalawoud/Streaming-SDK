@@ -23,13 +23,13 @@ static int on_thread(Thread t) { return pthread_equal(t, current()); }
 #endif
 typedef struct {
   Thread thread;
-  M7FrameMeta packet;
+  StreamingFrameMeta packet;
   int pending, count, resets, measured_decode;
   uint64_t last_output_us;
 } Device;
 
 static int fail(const char *what) {
-  const char *s = getenv("M7_TEST_FAILURE");
+  const char *s = getenv("STREAMING_TEST_FAILURE");
   return s && !strcmp(s, what);
 }
 static int timed_renderer(void) {
@@ -41,19 +41,19 @@ static Device *device(void *d) {
   return p;
 }
 static void report(const char *event, int count, int resets) {
-  const char *path = getenv("M7_TEST_REPORT");
+  const char *path = getenv("STREAMING_TEST_REPORT");
   if (!path) return;
   FILE *f = fixture_append(path, "a");
   if (!f) abort();
   fprintf(f, "%s %s %d %d\n", SLOT, event, count, resets);
   if (fclose(f)) abort();
 }
-static void *start(const M7OpenV1 *info) {
+static void *start(const StreamingOpenV1 *info) {
   if (!info || info->size != sizeof(*info)) return NULL;
-  const char *test = m7_setting(info->settings, "test");
+  const char *test = streaming_setting(info->settings, "test");
   if (!test || strcmp(test, "✓") || info->settings[1].key) return NULL;
   if ((!strcmp(SLOT, "video-render")) != (info->window != NULL)) return NULL;
-  if (!!(info->flags & M7_RENDER_DECODE_OUTPUT) != timed_renderer()) return NULL;
+  if (!!(info->flags & STREAMING_RENDER_DECODE_OUTPUT) != timed_renderer()) return NULL;
   if (!strncmp(SLOT, "video-", 6) && (info->width != 1280 || info->height != 720 ||
       info->fps != 60 || info->format != 1)) return NULL;
   if (!strcmp(SLOT, "audio-output") && (info->rate != 48000 ||
@@ -77,8 +77,8 @@ static void reset(void *d) {
   p->pending = 0;
   ++p->resets;
 }
-static int32_t send_unit(void *d, const uint8_t *data, size_t len, const M7FrameMeta *meta,
-                         uint32_t idr, const M7PyroPacket *packets, size_t n, uint32_t critical) {
+static int32_t send_unit(void *d, const uint8_t *data, size_t len, const StreamingFrameMeta *meta,
+                         uint32_t idr, const StreamingPyroPacket *packets, size_t n, uint32_t critical) {
   Device *p = device(d);
   (void)packets;
   if (!len || !data || (!p->count && !idr) || n || critical || !meta ||
@@ -87,7 +87,7 @@ static int32_t send_unit(void *d, const uint8_t *data, size_t len, const M7Frame
   p->pending = 1;
   return fail("send") ? -6 : 0;
 }
-static int32_t receive(void *d, uint8_t *bytes, size_t len, M7FrameMeta *meta) {
+static int32_t receive(void *d, uint8_t *bytes, size_t len, StreamingFrameMeta *meta) {
   Device *p = device(d);
   if (!p->pending) return 0;
   if (!bytes || len != 1280 * 720 * 3 / 2 || !meta) return -7;
@@ -97,7 +97,7 @@ static int32_t receive(void *d, uint8_t *bytes, size_t len, M7FrameMeta *meta) {
   memset(bytes + 1280 * 720, 128, len - 1280 * 720);
   return fail("receive") ? 2 : 1;
 }
-static int32_t submit(void *d, const uint8_t *bytes, size_t len, const M7FrameMeta *meta,
+static int32_t submit(void *d, const uint8_t *bytes, size_t len, const StreamingFrameMeta *meta,
                       uint64_t id, uint32_t overlay) {
   Device *p = device(d);
   (void)id;
@@ -105,7 +105,7 @@ static int32_t submit(void *d, const uint8_t *bytes, size_t len, const M7FrameMe
   if (!bytes || len != 1280 * 720 * 3 / 2 || !meta ||
       meta->tags[0] != (uint32_t)p->count || !meta->decode_submit_us) return -8;
   if (timed_renderer()) {
-    const M7RenderFrameV1 *frame = (const M7RenderFrameV1 *)meta;
+    const StreamingRenderFrameV1 *frame = (const StreamingRenderFrameV1 *)meta;
     if (frame->decoder_output_us < meta->decode_submit_us ||
         frame->decoder_output_us < p->last_output_us) return -10;
     p->measured_decode |= frame->decoder_output_us > meta->decode_submit_us;
@@ -114,11 +114,11 @@ static int32_t submit(void *d, const uint8_t *bytes, size_t len, const M7FrameMe
   ++p->count;
   return fail("submit") ? -9 : fail("skip") && p->count == 5;
 }
-static int32_t pads(void *d, M7ControllerV1 *out, uint32_t capacity) {
+static int32_t pads(void *d, StreamingControllerV1 *out, uint32_t capacity) {
   Device *p = device(d);
-  if (capacity != 16 || sizeof(M7ControllerV1) != 20) return -1;
+  if (capacity != 16 || sizeof(StreamingControllerV1) != 20) return -1;
   ++p->count;
-  out[0] = (M7ControllerV1){.state = {.buttons = 0x1000, .lt = 40, .ly = -8},
+  out[0] = (StreamingControllerV1){.state = {.buttons = 0x1000, .lt = 40, .ly = -8},
                             .family = fail("bad_family") ? 8u : 1u};
   if (fail("no-pad")) return 0;
   return fail("bad_count") ? 17 : 1;
@@ -139,12 +139,12 @@ static int32_t battery(void *d, uint8_t *state, uint8_t *percent) {
   }
   return 1;
 }
-static int32_t desktop(void *d, const M7DesktopEventV1 *e, M7DesktopReportV1 *out,
+static int32_t desktop(void *d, const StreamingDesktopEventV1 *e, StreamingDesktopReportV1 *out,
                        uint32_t capacity) {
   Device *p = device(d);
   if (!e || !out || capacity != 4 || sizeof(*e) != 48 || !p->resets) return -1;
-  if (e->kind != M7_MOUSE_MOVE) return M7_DESKTOP_DEFAULT;
-  out[0] = (M7DesktopReportV1){.kind = M7_SEND_RELATIVE, .x = e->dx * 2, .y = e->dy};
+  if (e->kind != STREAMING_MOUSE_MOVE) return STREAMING_DESKTOP_DEFAULT;
+  out[0] = (StreamingDesktopReportV1){.kind = STREAMING_SEND_RELATIVE, .x = e->dx * 2, .y = e->dy};
   return 1;
 }
 static int32_t audio(void *d, const int16_t *pcm, uint32_t frames) {
@@ -154,21 +154,21 @@ static int32_t audio(void *d, const int16_t *pcm, uint32_t frames) {
   return 0;
 }
 
-static int32_t repair(void *d, const M7RepairFrameV1 *f, uint32_t *rtp) {
+static int32_t repair(void *d, const StreamingRepairFrameV1 *f, uint32_t *rtp) {
   (void)d; (void)f; (void)rtp;
   abort(); // ABI preflight and disabled settings must never draw.
 }
 
-M7_MEDIA_EXPORT const M7MediaV1 *m7_get_media_v1(void) {
-  static M7RepairMediaV1 provider;
-  M7MediaV1 table = {
-    .version = fail("version") ? 2u : M7_MEDIA_ABI,
-    .size = fail("short") ? 8 : sizeof(M7MediaV1),
+STREAMING_MEDIA_EXPORT const StreamingMediaV1 *streaming_get_media_v1(void) {
+  static StreamingRepairMediaV1 provider;
+  StreamingMediaV1 table = {
+    .version = fail("version") ? 2u : STREAMING_MEDIA_ABI,
+    .size = fail("short") ? 8 : sizeof(StreamingMediaV1),
     .id = fail("id") ? "core.fake" : ID,
     .contract = fail("contract") ? "none/1" : SLOT "/1",
     .open = start, .close = finish, .reset = reset,
   };
-  if (timed_renderer()) table.capabilities |= M7_RENDER_DECODE_OUTPUT;
+  if (timed_renderer()) table.capabilities |= STREAMING_RENDER_DECODE_OUTPUT;
   if (!strcmp(SLOT, "video-decode")) {
     table.send = send_unit;
     if (!fail("missing")) table.receive = receive;
@@ -176,8 +176,8 @@ M7_MEDIA_EXPORT const M7MediaV1 *m7_get_media_v1(void) {
   else if (!strcmp(SLOT, "controller-source")) {
     table.controllers = pads;
     if (!fail("legacy-pad")) {
-      static M7ControllerMediaV1 source;
-      table.capabilities = M7_CONTROLLER_BATTERY;
+      static StreamingControllerMediaV1 source;
+      table.capabilities = STREAMING_CONTROLLER_BATTERY;
       if (!fail("battery-short")) table.size = sizeof(source);
       source.base = table;
       source.battery = fail("battery-missing") ? NULL : battery;

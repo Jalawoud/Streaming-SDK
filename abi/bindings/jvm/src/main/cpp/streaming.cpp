@@ -1,7 +1,7 @@
 #include <jni.h>
 #include "streaming_sdk.h"
 #ifdef STREAMING_CHECK_SIGNATURES
-#include "com_vibeshine_streaming_Endpoint.h"
+#include "org_streaming_sdk_Endpoint.h"
 #endif
 
 #include <atomic>
@@ -178,12 +178,12 @@ int32_t invoke(void *ctx, streaming_bytes method, streaming_bytes input,
 } // namespace
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_vibeshine_streaming_Endpoint_version(JNIEnv *, jclass) {
+Java_org_streaming_sdk_Endpoint_version(JNIEnv *, jclass) {
     return streaming_abi_version();
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_vibeshine_streaming_Endpoint_openNative(JNIEnv *env, jclass, jbyteArray domain,
+Java_org_streaming_sdk_Endpoint_openNative(JNIEnv *env, jclass, jbyteArray domain,
         jbyteArray config, jobject adapter, jlongArray shared,
         jlongArray result, jobjectArray error) {
     constexpr jsize max_services = 65;
@@ -238,7 +238,7 @@ Java_com_vibeshine_streaming_Endpoint_openNative(JNIEnv *env, jclass, jbyteArray
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_vibeshine_streaming_Endpoint_callNative(JNIEnv *env, jclass, jlong handle,
+Java_org_streaming_sdk_Endpoint_callNative(JNIEnv *env, jclass, jlong handle,
         jbyteArray method, jbyteArray input, jobjectArray result) {
     Input name(env, method), payload(env, input);
     if (env->ExceptionCheck()) return STREAMING_FAILED;
@@ -248,12 +248,12 @@ Java_com_vibeshine_streaming_Endpoint_callNative(JNIEnv *env, jclass, jlong hand
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_vibeshine_streaming_Endpoint_closeNative(JNIEnv *, jclass, jlong handle) {
+Java_org_streaming_sdk_Endpoint_closeNative(JNIEnv *, jclass, jlong handle) {
     return streaming_close_v1(reinterpret_cast<streaming_endpoint *>(handle));
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_vibeshine_streaming_Endpoint_shareNative(JNIEnv *env, jclass, jlong handle,
+Java_org_streaming_sdk_Endpoint_shareNative(JNIEnv *env, jclass, jlong handle,
         jbyteArray name, jlongArray result, jobjectArray error) {
     Input slot(env, name);
     if (env->ExceptionCheck()) return STREAMING_FAILED;
@@ -270,12 +270,12 @@ Java_com_vibeshine_streaming_Endpoint_shareNative(JNIEnv *env, jclass, jlong han
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_vibeshine_streaming_Endpoint_releaseSharedNative(JNIEnv *, jclass, jlong service) {
+Java_org_streaming_sdk_Endpoint_releaseSharedNative(JNIEnv *, jclass, jlong service) {
     streaming_release_shared_v1(reinterpret_cast<streaming_shared *>(service));
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_com_vibeshine_streaming_Endpoint_bufferAddressNative(JNIEnv *env, jclass, jobject buffer) {
+Java_org_streaming_sdk_Endpoint_bufferAddressNative(JNIEnv *env, jclass, jobject buffer) {
     return reinterpret_cast<jlong>(env->GetDirectBufferAddress(buffer));
 }
 
@@ -324,21 +324,21 @@ static jint bind_resource(JNIEnv *env, jlong handle, jbyteArray name, jbyteArray
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_vibeshine_streaming_Endpoint_bindNative(JNIEnv *env, jclass, jlong handle,
+Java_org_streaming_sdk_Endpoint_bindNative(JNIEnv *env, jclass, jlong handle,
         jbyteArray name, jbyteArray kind, jbyteArray copy, jlong address, jlong length,
         jobject owner, jobjectArray error) {
     return bind_resource(env, handle, name, kind, copy, address, length, owner, nullptr, error);
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_vibeshine_streaming_Endpoint_bindOwnedNative(JNIEnv *env, jclass, jlong handle,
+Java_org_streaming_sdk_Endpoint_bindOwnedNative(JNIEnv *env, jclass, jlong handle,
         jbyteArray name, jbyteArray kind, jlong address, jlong length,
         jobject owner, jobject on_release, jobjectArray error) {
     return bind_resource(env, handle, name, kind, nullptr, address, length, owner, on_release, error);
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_vibeshine_streaming_Endpoint_viewNative(JNIEnv *env, jclass, jbyteArray name,
+Java_org_streaming_sdk_Endpoint_viewNative(JNIEnv *env, jclass, jbyteArray name,
         jbyteArray kind, jobjectArray bytes, jlongArray native) {
     Input slot(env, name), type(env, kind);
     if (env->ExceptionCheck()) return STREAMING_FAILED;
@@ -357,7 +357,7 @@ Java_com_vibeshine_streaming_Endpoint_viewNative(JNIEnv *env, jclass, jbyteArray
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_vibeshine_streaming_Endpoint_serviceNative(JNIEnv *env, jclass, jbyteArray method,
+Java_org_streaming_sdk_Endpoint_serviceNative(JNIEnv *env, jclass, jbyteArray method,
         jbyteArray input, jobjectArray result) {
     Input name(env, method), payload(env, input);
     if (env->ExceptionCheck()) return STREAMING_FAILED;
@@ -406,7 +406,7 @@ int32_t submit(void *context) {
 } // namespace
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_vibeshine_streaming_Endpoint_presentNative(JNIEnv *env, jclass, jobject adapter) {
+Java_org_streaming_sdk_Endpoint_presentNative(JNIEnv *env, jclass, jobject adapter) {
     jclass type = env->GetObjectClass(adapter);
     if (!type) return STREAMING_PRESENT_FAILED;
     jmethodID hook = env->GetMethodID(type, "intercept", "()I");
@@ -418,7 +418,7 @@ Java_com_vibeshine_streaming_Endpoint_presentNative(JNIEnv *env, jclass, jobject
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_vibeshine_streaming_Endpoint_nextNative(JNIEnv *env, jclass, jobject adapter) {
+Java_org_streaming_sdk_Endpoint_nextNative(JNIEnv *env, jclass, jobject adapter) {
     for (auto *frame = current; frame; frame = frame->previous) {
         if (env->IsSameObject(adapter, frame->adapter)) return frame->next(frame->token);
     }

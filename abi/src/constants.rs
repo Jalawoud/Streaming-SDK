@@ -34,7 +34,7 @@ macro_rules! values {
 }
 
 mod host_values;
-#[cfg(any(feature = "host-console", feature = "viewer-modules"))]
+#[cfg(any(feature = "host-console", feature = "client-modules"))]
 mod modules;
 mod portable;
 #[cfg(test)]
@@ -54,23 +54,28 @@ pub(crate) fn read(input: &[u8]) -> Result<Vec<u8>> {
     };
     host_values::add(&mut out)?;
     portable::add(&mut out)?;
-    #[cfg(any(feature = "host-console", feature = "viewer-modules"))]
+    #[cfg(any(feature = "host-console", feature = "client-modules"))]
     modules::add(&mut out)?;
-    #[cfg(any(feature = "viewer-managers", feature = "client"))]
+    #[cfg(any(feature = "client-managers", feature = "client"))]
     viewer(&mut out)?;
     #[cfg(feature = "client")]
-    values!(out, "streaming_client", streaming_client, RUNTIME_VERSION);
+    values!(
+        out,
+        "streaming_client_runtime",
+        streaming_client_runtime,
+        RUNTIME_VERSION
+    );
     values!(out, "streaming_updates", streaming_updates, TARGET);
     values!(
         out,
-        "tsuki_sdk::timing_feed",
-        tsuki_sdk::timing_feed,
+        "streaming_client_sdk::timing_feed",
+        streaming_client_sdk::timing_feed,
         CONTRACT
     );
     values!(
         out,
-        "stream_compat::controller::HapticsPcm",
-        stream_compat::controller::HapticsPcm,
+        "streaming_compat::controller::HapticsPcm",
+        streaming_compat::controller::HapticsPcm,
         CAPABILITY,
         FRAME_BYTES,
         MAX_FRAMES,
@@ -79,16 +84,16 @@ pub(crate) fn read(input: &[u8]) -> Result<Vec<u8>> {
     );
     values!(
         out,
-        "stream_compat::offer",
-        stream_compat::offer,
+        "streaming_compat::offer",
+        streaming_compat::offer,
         HERMES,
         PYRO_MASK,
         REVISION
     );
     values!(
         out,
-        "stream_compat::video",
-        stream_compat::video,
+        "streaming_compat::video",
+        streaming_compat::video,
         LOST,
         MAX_BYTES,
         MAX_PACKETS,
@@ -97,25 +102,25 @@ pub(crate) fn read(input: &[u8]) -> Result<Vec<u8>> {
     json(out.entries)
 }
 
-#[cfg(any(feature = "viewer-managers", feature = "client"))]
+#[cfg(any(feature = "client-managers", feature = "client"))]
 fn viewer(out: &mut Values<'_>) -> Result<()> {
-    use streaming_plugins::{FaceMap, Slot};
+    use streaming_client_plugins::{FaceMap, Slot};
     values!(
         out,
-        "streaming_plugins::native",
-        streaming_plugins::native,
+        "streaming_client_plugins::native",
+        streaming_client_plugins::native,
         RENDER_DECODE_OUTPUT
     );
     values!(
         out,
-        "streaming_plugins::plugins",
-        streaming_plugins,
+        "streaming_client_plugins::plugins",
+        streaming_client_plugins,
         GRAYSCALE_ID
     );
     values!(
         out,
-        "streaming_plugins::plugins::packaged",
-        streaming_plugins::packaged,
+        "streaming_client_plugins::plugins::packaged",
+        streaming_client_plugins::packaged,
         EFFECT,
         KEYS,
         MOUSE,
@@ -125,27 +130,27 @@ fn viewer(out: &mut Values<'_>) -> Result<()> {
     );
     values!(
         out,
-        "streaming_plugins::plugins::protocol",
-        streaming_plugins::protocol,
+        "streaming_client_plugins::plugins::protocol",
+        streaming_client_plugins::protocol,
         MAX_ARGUMENTS
     );
     values!(
         out,
-        "streaming_plugins::plugins::repository",
-        streaming_plugins::repository,
+        "streaming_client_plugins::plugins::repository",
+        streaming_client_plugins::repository,
         OFFICIAL
     );
     values!(
         out,
-        "streaming_plugins::routes",
-        streaming_plugins::routes,
+        "streaming_client_plugins::routes",
+        streaming_client_plugins::routes,
         MAX_HTTP
     );
     // Recover each destination by applying the provider's own permutation.
     let swap = [0, 1, 2, 3].map(|bit| FaceMap::SWAP.apply(0x1000 << bit).trailing_zeros() - 12);
-    out.put("streaming_plugins::plugins::FaceMap::SWAP", swap)?;
+    out.put("streaming_client_plugins::plugins::FaceMap::SWAP", swap)?;
     out.put(
-        "streaming_plugins::plugins::packaged::Slot::MEDIA",
+        "streaming_client_plugins::plugins::packaged::Slot::MEDIA",
         Slot::MEDIA
             .iter()
             .map(|slot| slot.layout().0)

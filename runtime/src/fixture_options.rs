@@ -12,13 +12,13 @@ use std::{
 /// The default is a length-prefixed 1280x720 H.264 clip at 60 FPS.
 ///
 /// ```
-/// use streaming_client::{DecoderPolicy, FixtureOptions, Mode};
+/// use streaming_client_runtime::{DecoderPolicy, FixtureOptions, Mode};
 /// let options = FixtureOptions {
 ///     mode: Some(Mode::parse("1920x1080x30")?),
 ///     decoder: Some(DecoderPolicy::Software),
 ///     ..Default::default()
 /// };
-/// # streaming_client::Result::Ok(())
+/// # streaming_client_runtime::Result::Ok(())
 /// ```
 #[derive(Default)]
 pub struct FixtureOptions {

@@ -4,9 +4,9 @@ use crate::common::*;
 use crate::updates::ModuleGrant;
 use serde_json::{Value, json};
 use std::{cell::OnceCell, sync::Arc};
-use streaming_seat_helpers::{self as seat, PacingPolicy};
+use streaming_host_seat_helpers::{self as seat, PacingPolicy};
 use streaming_updates::{self as updates, Module};
-use streaming_web_console as web;
+use streaming_host_web_console as web;
 
 #[cfg(test)]
 mod tests;

@@ -1,5 +1,5 @@
-/tsuki-pyro.dll
-/tsuki-pyro.lib
-/tsuki-pyro.exp
+/streaming-client-pyro.dll
+/streaming-client-pyro.lib
+/streaming-client-pyro.exp
 /renderer-test.exe
 /pyro-fixture.exe

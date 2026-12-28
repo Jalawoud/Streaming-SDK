@@ -3,7 +3,7 @@
 use super::packaged::{Provider, Slot};
 use crate::control::Result;
 use std::sync::OnceLock;
-use vibeshine_sdk_security::{Mediator, Operation};
+use streaming_security::{Mediator, Operation};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Command {
@@ -111,7 +111,7 @@ pub(crate) fn isolated() -> bool {
     *ISOLATED.get_or_init(|| {
         cfg!(any(windows, target_os = "linux"))
             && !cfg!(test)
-            && std::env::var_os("M7_CORE_SANDBOX").as_deref() != Some("off".as_ref())
+            && std::env::var_os("STREAMING_CORE_SANDBOX").as_deref() != Some("off".as_ref())
     })
 }
 
@@ -161,7 +161,7 @@ pub(crate) fn callbacks(slot: Slot, provider: &Provider) -> Result<Mediator> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vibeshine_sdk_security::Level;
+    use streaming_security::Level;
 
     #[test]
     fn only_the_selected_host_action_is_available() {

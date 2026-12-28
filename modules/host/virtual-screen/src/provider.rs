@@ -1,8 +1,8 @@
 use crate::{VirtualFrame, VirtualScreenSource, broker::BrokerCapture};
 use std::io;
-use vibeshine_sdk::lifecycle::CleanupResult;
-use vibeshine_sdk::logging::{FailureAction, Logger, Warning};
-use vibeshine_sdk::stream::{CaptureProvider, ProviderResult};
+use streaming_host_sdk::lifecycle::CleanupResult;
+use streaming_host_sdk::logging::{FailureAction, Logger, Warning};
+use streaming_host_sdk::stream::{CaptureProvider, ProviderResult};
 
 /// Acquires the managed connector's latest completed primary-plane scanout.
 /// Frames carry DMA-BUFs for GPU import. A read-only direct lease can keep the
@@ -10,7 +10,7 @@ use vibeshine_sdk::stream::{CaptureProvider, ProviderResult};
 /// A copied frame owns independent storage for its consumer.
 pub struct VirtualScreenCapture {
     broker: Option<BrokerCapture>,
-    stopped: Option<vibeshine_sdk::outcome::Decision>,
+    stopped: Option<streaming_host_sdk::outcome::Decision>,
     logger: Logger,
 }
 
@@ -44,7 +44,7 @@ impl CaptureProvider for VirtualScreenCapture {
 
     fn capture(
         &mut self,
-        decision: &mut vibeshine_sdk::outcome::Decision,
+        decision: &mut streaming_host_sdk::outcome::Decision,
     ) -> ProviderResult<Option<VirtualFrame>> {
         let Some(broker) = &mut self.broker else {
             let error = io::Error::new(io::ErrorKind::NotConnected, "capture has stopped");
@@ -90,7 +90,7 @@ fn warn(
     operation: &str,
     error: &io::Error,
     outcome: &str,
-) -> vibeshine_sdk::outcome::Decision {
+) -> streaming_host_sdk::outcome::Decision {
     // Transport/device messages are generated locally. Preserve their cause
     // while satisfying the SDK's bounded, single-line diagnostics contract.
     let reason: String = error
@@ -105,13 +105,13 @@ fn warn(
     let warning = Warning::new("Virtual Screen capture is unavailable", &reason, outcome)
         .for_operation(operation, FailureAction::FailOperation);
     // A diagnostic sink must not replace the provider error.
-    vibeshine_sdk::outcome::Decision::explained(logger, warning)
+    streaming_host_sdk::outcome::Decision::explained(logger, warning)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vibeshine_sdk::logging::Diagnostic;
+    use streaming_host_sdk::logging::Diagnostic;
 
     #[test]
     fn sdk_warning_has_a_safe_reason_and_the_capture_outcome() {

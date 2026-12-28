@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     library::{
         Artwork, LibraryCoverage, LibraryEntry, LibraryEntryKind, LibraryProvider, LibrarySnapshot,
     },
@@ -415,7 +415,7 @@ pub fn default_roots() -> Vec<PathBuf> {
             .and_then(|s| u64::from_str_radix(s.trim(), 16).ok());
         if user.is_some_and(|id| id != 0)
             && capabilities.is_some_and(|caps| caps & (1 << 21) == 0)
-            && std::env::var_os("VIBESHINE_MACHINE_HOST").is_none()
+            && std::env::var_os("STREAMING_MACHINE_HOST").is_none()
         {
             if let Some(home) = std::env::var_os("HOME")
                 .map(PathBuf::from)
@@ -587,7 +587,7 @@ impl LibraryProvider for SteamProvider {
         max_bytes: usize,
         logger: &Logger,
         decision: &mut Decision,
-    ) -> ProviderResult<Option<vibeshine_sdk::library::ArtworkWithProvenance>> {
+    ) -> ProviderResult<Option<streaming_host_sdk::library::ArtworkWithProvenance>> {
         let parsed = id
             .parse::<u32>()
             .ok()
@@ -694,7 +694,7 @@ mod tests {
 
     fn record_warnings() -> (Logger, std::sync::Arc<std::sync::Mutex<Vec<Warning>>>) {
         use std::sync::{Arc, Mutex};
-        use vibeshine_sdk::logging::Diagnostic;
+        use streaming_host_sdk::logging::Diagnostic;
         let warnings = Arc::new(Mutex::new(Vec::new()));
         let recorded = warnings.clone();
         let logger = Logger::with_diagnostics(move |event| {
@@ -708,7 +708,7 @@ mod tests {
 
     #[test]
     fn unavailable_indexed_library_keeps_per_request_warnings_until_it_recovers() {
-        use vibeshine_sdk::outcome::Disposition;
+        use streaming_host_sdk::outcome::Disposition;
         let fixture = Fixture::new();
         let primary = fixture.library("primary");
         let secondary = fixture.0.join("unavailable");
@@ -779,7 +779,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn absent_index_is_ordinary_but_dangling_index_does_not_look_absent() {
-        use vibeshine_sdk::outcome::Disposition;
+        use streaming_host_sdk::outcome::Disposition;
         let fixture = Fixture::new();
         let root = fixture.library("primary");
         let index = root.join("steamapps/libraryfolders.vdf");
@@ -846,14 +846,14 @@ mod tests {
         assert_eq!(image::load_from_memory(&art.bytes).unwrap().width(), 5);
         assert_eq!(
             decision.disposition(),
-            vibeshine_sdk::outcome::Disposition::Fulfilled
+            streaming_host_sdk::outcome::Disposition::Fulfilled
         );
         assert!(warnings.lock().unwrap().is_empty());
     }
 
     #[test]
     fn verified_override_and_flat_cover_do_not_inspect_lower_ranked_locations() {
-        use vibeshine_sdk::{library::ArtworkProvenance, outcome::Disposition};
+        use streaming_host_sdk::{library::ArtworkProvenance, outcome::Disposition};
         let fixture = Fixture::new();
         let root = fixture.library("primary");
         let grid = root.join("userdata/100/config/grid/42p.png");
@@ -927,7 +927,7 @@ mod tests {
         );
         assert_eq!(
             decision.disposition(),
-            vibeshine_sdk::outcome::Disposition::Changed(FailureAction::UseFallback)
+            streaming_host_sdk::outcome::Disposition::Changed(FailureAction::UseFallback)
         );
         fs::remove_file(user.join("config")).unwrap();
         // No grid is an ordinary cache hit. A grid that is a file blocks
@@ -941,7 +941,7 @@ mod tests {
         );
         assert_eq!(
             decision.disposition(),
-            vibeshine_sdk::outcome::Disposition::Fulfilled
+            streaming_host_sdk::outcome::Disposition::Fulfilled
         );
         fs::write(user.join("config/grid"), "not a directory").unwrap();
         assert!(
@@ -952,7 +952,7 @@ mod tests {
         );
         assert_eq!(
             decision.disposition(),
-            vibeshine_sdk::outcome::Disposition::Changed(FailureAction::UseFallback)
+            streaming_host_sdk::outcome::Disposition::Changed(FailureAction::UseFallback)
         );
         fs::remove_file(user.join("config/grid")).unwrap();
         fs::create_dir_all(user.join("config/grid")).unwrap();
@@ -963,11 +963,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             art.provenance,
-            vibeshine_sdk::library::ArtworkProvenance::UserOverride
+            streaming_host_sdk::library::ArtworkProvenance::UserOverride
         );
         assert_eq!(
             decision.disposition(),
-            vibeshine_sdk::outcome::Disposition::Fulfilled
+            streaming_host_sdk::outcome::Disposition::Fulfilled
         );
     }
 
@@ -1011,12 +1011,12 @@ mod tests {
             .artwork("42", 100_000, &failing_logger, &mut decision)
             .unwrap()
             .unwrap();
-        assert_eq!(cover.mime, vibeshine_sdk::library::ArtworkMime::Jpeg);
+        assert_eq!(cover.mime, streaming_host_sdk::library::ArtworkMime::Jpeg);
         assert_eq!(image::load_from_memory(&cover.bytes).unwrap().width(), 5);
         assert!(decision.validate().is_ok());
         assert_eq!(
             decision.disposition(),
-            vibeshine_sdk::outcome::Disposition::Changed(FailureAction::UseFallback)
+            streaming_host_sdk::outcome::Disposition::Changed(FailureAction::UseFallback)
         );
         fs::remove_file(primary_cache.join("42_library_600x900.png")).unwrap();
         assert!(
@@ -1027,7 +1027,7 @@ mod tests {
         );
         assert_eq!(
             decision.disposition(),
-            vibeshine_sdk::outcome::Disposition::Fulfilled
+            streaming_host_sdk::outcome::Disposition::Fulfilled
         );
     }
 
@@ -1120,7 +1120,7 @@ mod tests {
             assert_eq!(partial.entries.len(), 1);
             assert_eq!(
                 decision.disposition(),
-                vibeshine_sdk::outcome::Disposition::Changed(FailureAction::Degrade)
+                streaming_host_sdk::outcome::Disposition::Changed(FailureAction::Degrade)
             );
         }
         fs::remove_file(&index).unwrap();
@@ -1131,7 +1131,7 @@ mod tests {
             assert!(decision.validate().is_ok());
             assert_eq!(
                 decision.disposition(),
-                vibeshine_sdk::outcome::Disposition::Changed(FailureAction::Degrade)
+                streaming_host_sdk::outcome::Disposition::Changed(FailureAction::Degrade)
             );
         }
         // A standalone secondary root cannot establish the other libraries either.
@@ -1150,7 +1150,7 @@ mod tests {
         assert!(decision.validate().is_ok());
         assert_eq!(
             decision.disposition(),
-            vibeshine_sdk::outcome::Disposition::Fulfilled
+            streaming_host_sdk::outcome::Disposition::Fulfilled
         );
     }
 

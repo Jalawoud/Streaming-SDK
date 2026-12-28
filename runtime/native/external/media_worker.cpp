@@ -19,12 +19,16 @@ struct Role {
   bool inspect(void *library, Reader &in, Bytes &out) {
     std::string id;
     if (!get_string(in, id) || !get_string(in, contract) || in.left()) return false;
-    auto get = reinterpret_cast<M7GetProviderV1>(symbol(library, "m7_get_provider_v1"));
-    auto single = reinterpret_cast<const M7MediaV1 *(*)()>(symbol(library, "m7_get_media_v1"));
+    auto get = reinterpret_cast<StreamingGetProviderV1>(symbol(library, "streaming_get_provider_v1"));
+    auto single = reinterpret_cast<const StreamingMediaV1 *(*)()>(symbol(library, "streaming_get_media_v1"));
+    if (!get && !single) {
+      get = reinterpret_cast<StreamingGetProviderV1>(symbol(library, "m7_get_provider_v1"));
+      single = reinterpret_cast<decltype(single)>(symbol(library, "m7_get_media_v1"));
+    }
     const auto *api = get ? get(contract.c_str()) : single ? single() : nullptr;
-    if (!api || api->version != M7_MEDIA_ABI || api->size < sizeof(*api) ||
+    if (!api || api->version != STREAMING_MEDIA_ABI || api->size < sizeof(*api) ||
         !api->id || !api->contract || api->id != id || api->contract != contract ||
-        !api->open || !api->close || (api->capabilities & M7_LOCAL_FEEDBACK_SOURCE)) return false;
+        !api->open || !api->close || (api->capabilities & STREAMING_LOCAL_FEEDBACK_SOURCE)) return false;
     uint64_t callbacks = 0;
     if (contract == "video-filter/1") callbacks = api->filter && !api->capabilities;
     else if (contract == "video-draw/1") callbacks = draw_callbacks(api);
@@ -38,7 +42,7 @@ struct Role {
   }
 
   bool open(Reader &in) {
-    M7DrawOpenV1 draw{};
+    StreamingDrawOpenV1 draw{};
     auto &info = draw.base;
     if (!in.read(info.flags) || !in.read(info.width) || !in.read(info.height) ||
         !in.read(info.fps) || !in.read(info.format) || !in.read(info.channels) ||
@@ -49,7 +53,7 @@ struct Role {
       auto &pair = values.emplace_back();
       if (!get_string(in, pair.first) || !get_string(in, pair.second)) return false;
     }
-    std::vector<M7SettingV1> settings;
+    std::vector<StreamingSettingV1> settings;
     for (const auto &pair : values)
       settings.push_back({pair.first.c_str(), pair.second.c_str()});
     settings.push_back({nullptr, nullptr});
@@ -91,7 +95,7 @@ struct Role {
     }
     if (op == Reset) return reset();
     if (op == Filter && contract == "video-filter/1") {
-      M7FrameMeta frame;
+      StreamingFrameMeta frame;
       if (!in.read(frame) || !in.left()) return false;
       const auto size = in.left();
       const auto *pixels = in.take(size);

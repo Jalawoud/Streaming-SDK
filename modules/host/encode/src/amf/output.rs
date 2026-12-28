@@ -2,7 +2,7 @@
 //! SubmitInput is busy, and the session can query inline for the low-delay path.
 use std::{ffi::c_void, num::NonZeroUsize, ptr, sync::Arc, time::Instant};
 
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     lifecycle::{Cancellation, Helper, ProviderContext},
     logging::{FailureAction, Logger, Warning},
 };

@@ -1,23 +1,23 @@
-modules/host/display-engine	vibeshine_display_engine::linux::Session::is_wayland	direct	display.status	Read Wayland status on the desktop generation pinned by the session.
-modules/host/display-engine	vibeshine_display_engine::linux::Session::monitor_ready	direct	display.monitor_ready	Reverify the owned output and mode without moving other monitors.
-modules/host/display-engine	vibeshine_display_engine::linux::Session::owned_extension	direct	display.status	Report whether a nonexclusive extension is owned.
-modules/host/display-engine	vibeshine_display_engine::linux::Session::owns_sdr	direct	display.status	Expose the lease-specific SDR permission used before repair.
-modules/host/display-engine	vibeshine_display_engine::linux::Session::placement	lifecycle	display.placement.begin	Use the retained session and its exact capture request when prepared.
-modules/host/display-engine	vibeshine_display_engine::linux::Session::placement_before	lifecycle	display.placement.begin_before	Convert a relative budget to an SDK deadline on the pinned session.
-modules/host/display-engine	vibeshine_display_engine::linux::Session::request_sdr_repair	direct	display.request_sdr_repair	Wake the retained display worker only when the session owns SDR.
-modules/host/display-engine	vibeshine_display_engine::linux::Session::route	direct	display.status	Report owned or existing capture routing from the session.
-modules/host/display-engine	vibeshine_display_engine::linux::Session::used_layout_fallback	direct	display.status	Report whether the SDK preserved peer outputs as a fallback.
-modules/host/display-engine	vibeshine_display_engine::linux::Session::used_refresh_fallback	direct	display.status	Report whether the applied refresh differs from the requested timing.
-modules/host/display-engine	vibeshine_display_engine::linux::placement::Placement::arm	lifecycle	display.placement.arm	Advance a ready watcher after the SDK acknowledges the pre-launch barrier.
-modules/host/display-engine	vibeshine_display_engine::linux::placement::Placement::begin	lifecycle	display.placement.begin	Start a standalone watcher on the selected connector when there is no session.
-modules/host/display-engine	vibeshine_display_engine::linux::placement::Placement::group_identity	direct	display.placement.group_identity	Resolve the approved sentinel generation and revalidate it before watch.
-modules/host/display-engine	vibeshine_display_engine::linux::placement::Placement::watch	lifecycle	display.placement.watch	Pass PID, optional Steam ID, descendant policy and group to the armed watcher.
-modules/host/display-engine	vibeshine_display_engine::linux::prepare	lifecycle	display.prepare	Retain the SDR session and checked decision until retirement, including existing routes.
-modules/host/display-engine	vibeshine_display_engine::linux::prepare_hdr	lifecycle	display.prepare_hdr	Pass the nullable HDR preference to the cancellable display worker.
-modules/host/display-engine	vibeshine_display_engine::linux::prepare_monitor	lifecycle	display.prepare_monitor	Require the SDK private extension route under a specific host grant.
-modules/host/display-engine	vibeshine_display_engine::schema	direct	display.schema	Return the SDK management schema and layout unchanged.
-modules/host/virtual-screen	vibeshine_virtual_screen::broker::serve_capture_broker	adapter	display.capture.serve	Serve a service manager connection with pinned socket and stop handles in the dedicated capture_broker role. Preserve all OS, grant and lease checks.
-modules/host/virtual-screen	vibeshine_virtual_screen::provider::VirtualScreenCapture::open	lifecycle	display.capture.open	Open a broker-verified source, deliver scoped frames and clean up before releasing the session.
-modules/host/virtual-screen	vibeshine_virtual_screen::settings::driver_dependency	direct	display.capture.driver	Return the required driver ID and requirement from the SDK.
-modules/host/virtual-screen	vibeshine_virtual_screen::settings::schema	direct	display.capture.schema	Return the SDK card and Virtual connector fields and layout.
-modules/host/virtual-screen	vibeshine_virtual_screen::settings::selected_source	adapter	display.capture.source	Resolve validated settings and defaults once at open, then expose and reuse that source.
+modules/host/display-engine	streaming_host_display_engine::linux::Session::is_wayland	direct	display.status	Read Wayland status on the desktop generation pinned by the session.
+modules/host/display-engine	streaming_host_display_engine::linux::Session::monitor_ready	direct	display.monitor_ready	Reverify the owned output and mode without moving other monitors.
+modules/host/display-engine	streaming_host_display_engine::linux::Session::owned_extension	direct	display.status	Report whether a nonexclusive extension is owned.
+modules/host/display-engine	streaming_host_display_engine::linux::Session::owns_sdr	direct	display.status	Expose the lease-specific SDR permission used before repair.
+modules/host/display-engine	streaming_host_display_engine::linux::Session::placement	lifecycle	display.placement.begin	Use the retained session and its exact capture request when prepared.
+modules/host/display-engine	streaming_host_display_engine::linux::Session::placement_before	lifecycle	display.placement.begin_before	Convert a relative budget to an SDK deadline on the pinned session.
+modules/host/display-engine	streaming_host_display_engine::linux::Session::request_sdr_repair	direct	display.request_sdr_repair	Wake the retained display worker only when the session owns SDR.
+modules/host/display-engine	streaming_host_display_engine::linux::Session::route	direct	display.status	Report owned or existing capture routing from the session.
+modules/host/display-engine	streaming_host_display_engine::linux::Session::used_layout_fallback	direct	display.status	Report whether the SDK preserved peer outputs as a fallback.
+modules/host/display-engine	streaming_host_display_engine::linux::Session::used_refresh_fallback	direct	display.status	Report whether the applied refresh differs from the requested timing.
+modules/host/display-engine	streaming_host_display_engine::linux::placement::Placement::arm	lifecycle	display.placement.arm	Advance a ready watcher after the SDK acknowledges the pre-launch barrier.
+modules/host/display-engine	streaming_host_display_engine::linux::placement::Placement::begin	lifecycle	display.placement.begin	Start a standalone watcher on the selected connector when there is no session.
+modules/host/display-engine	streaming_host_display_engine::linux::placement::Placement::group_identity	direct	display.placement.group_identity	Resolve the approved sentinel generation and revalidate it before watch.
+modules/host/display-engine	streaming_host_display_engine::linux::placement::Placement::watch	lifecycle	display.placement.watch	Pass PID, optional Steam ID, descendant policy and group to the armed watcher.
+modules/host/display-engine	streaming_host_display_engine::linux::prepare	lifecycle	display.prepare	Retain the SDR session and checked decision until retirement, including existing routes.
+modules/host/display-engine	streaming_host_display_engine::linux::prepare_hdr	lifecycle	display.prepare_hdr	Pass the nullable HDR preference to the cancellable display worker.
+modules/host/display-engine	streaming_host_display_engine::linux::prepare_monitor	lifecycle	display.prepare_monitor	Require the SDK private extension route under a specific host grant.
+modules/host/display-engine	streaming_host_display_engine::schema	direct	display.schema	Return the SDK management schema and layout unchanged.
+modules/host/virtual-screen	streaming_host_virtual_screen::broker::serve_capture_broker	adapter	display.capture.serve	Serve a service manager connection with pinned socket and stop handles in the dedicated capture_broker role. Preserve all OS, grant and lease checks.
+modules/host/virtual-screen	streaming_host_virtual_screen::provider::VirtualScreenCapture::open	lifecycle	display.capture.open	Open a broker-verified source, deliver scoped frames and clean up before releasing the session.
+modules/host/virtual-screen	streaming_host_virtual_screen::settings::driver_dependency	direct	display.capture.driver	Return the required driver ID and requirement from the SDK.
+modules/host/virtual-screen	streaming_host_virtual_screen::settings::schema	direct	display.capture.schema	Return the SDK card and Virtual connector fields and layout.
+modules/host/virtual-screen	streaming_host_virtual_screen::settings::selected_source	adapter	display.capture.source	Resolve validated settings and defaults once at open, then expose and reuse that source.

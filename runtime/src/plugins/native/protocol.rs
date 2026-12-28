@@ -158,8 +158,8 @@ impl HostProvider for Package {
             .map(|m| json!({"width":m.width,"height":m.height,"fps":m.fps}));
         let request = serde_json::to_vec(&json!({
             "viewer":{"max_video_bytes":crate::video::MAX_UNIT_BYTES, "max_pixels":crate::video::MAX_PIXELS,
-                      "frame_version":1,"max_packet_bytes":stream_compat::video::MAX_BYTES,
-                      "max_packets":stream_compat::video::MAX_PACKETS},
+                      "frame_version":1,"max_packet_bytes":streaming_compat::video::MAX_BYTES,
+                      "max_packets":streaming_compat::video::MAX_PACKETS},
             "address":address,"app":app,"host":options.library_host,"resume":options.resume_requested,
             "mode":mode,"bitrate_kbps":options.bitrate_kbps,"profile":options.profile_name,
             "audio":options.stereo || options.channels.is_some() || options.channel_layout.is_some(),"channels":options.channels,"channel_mask":options.channel_layout,

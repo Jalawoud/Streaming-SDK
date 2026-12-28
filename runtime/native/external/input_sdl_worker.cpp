@@ -22,12 +22,12 @@ struct VirtualPad {
 
   static int SDLCALL rumble(void *ctx, uint16_t low, uint16_t high) {
     auto &pad = *static_cast<VirtualPad *>(ctx);
-    *pad.pending = {pad.token, M7_MOTORS, low, high};
+    *pad.pending = {pad.token, STREAMING_MOTORS, low, high};
     return rumble_success();
   }
   static int SDLCALL triggers(void *ctx, uint16_t left, uint16_t right) {
     auto &pad = *static_cast<VirtualPad *>(ctx);
-    *pad.pending = {pad.token, M7_TRIGGERS, left, right};
+    *pad.pending = {pad.token, STREAMING_TRIGGERS, left, right};
     return rumble_success();
   }
 

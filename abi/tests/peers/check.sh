@@ -52,7 +52,7 @@ cc -std=c11 -Wall -Wextra -Werror -pedantic -I"$abi/../client/include" -x c - -o
 #include "provider_extensions.h"
 #include <stdio.h>
 int main(void) {
-    printf("%zu %zu\n", sizeof(M7VideoLayerV2), sizeof(M7PadSourceExV2));
+    printf("%zu %zu\n", sizeof(StreamingVideoLayerV2), sizeof(StreamingPadSourceExV2));
     return 0;
 }
 C
@@ -75,7 +75,7 @@ if [[ ${STREAMING_WORKER_SCENARIO:-0} == 1 ]]; then
     # The private provider links only the worker SDK. Every application
     # consuming this fixture must still use the shared C library under test.
     CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked --manifest-path "$abi/../host/Cargo.toml" \
-        -p vibeshine-sdk --lib --features worker --target-dir "$scratch/worker-build" \
+        -p streaming-host-sdk --lib --features worker --target-dir "$scratch/worker-build" \
         --message-format=json > "$scratch/artifacts.jsonl"
     python3 -B "$suite/build_workers.py" "$scratch/artifacts.jsonl"
     LLVM_PROFILE_FILE="$scratch/app-setup-%p-%m.profraw" \

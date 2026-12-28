@@ -73,19 +73,19 @@ impl ApiBindings {
             return Ok(Self::default());
         };
         let mut bound = Self::bind(&lib, p)?;
-        if !lib.symbol(c"m7_bind_apis_v1").is_null() || !p.provides.is_empty() {
+        if !lib.symbol(c"streaming_bind_apis_v1").is_null() || !p.provides.is_empty() {
             bound._consumer = Some(lib);
         }
         Ok(bound)
     }
 
     fn get(lib: &Library, name: &CString, version: &CString) -> Result<*const Api> {
-        let symbol = lib.symbol(c"m7_get_api_v1");
+        let symbol = lib.symbol(c"streaming_get_api_v1");
         if symbol.is_null() {
-            return Err("missing m7_get_api_v1".into());
+            return Err("missing streaming_get_api_v1".into());
         }
         let major = semver::Version::parse(version.to_str()?)?.major;
-        // SAFETY: trusted package agrees to the static M7ApiV1 prefix.
+        // SAFETY: trusted package agrees to the static StreamingApiV1 prefix.
         unsafe {
             let get: Get = std::mem::transmute(symbol);
             let table = get(name.as_ptr(), version.as_ptr());
@@ -108,7 +108,7 @@ impl ApiBindings {
                 &CString::new(v.as_str())?,
             )?;
         }
-        let symbol = lib.symbol(c"m7_bind_apis_v1");
+        let symbol = lib.symbol(c"streaming_bind_apis_v1");
         if symbol.is_null() {
             return Ok(Self::default());
         }
@@ -190,8 +190,8 @@ fn native_imports_are_direct_versioned_and_separate_from_core() -> Result<()> {
         "video-source.api",
         r#"
         #include "plugin_api.h"
-        const M7ApiV1 *m7_get_api_v1(const char *name, const char *version) {
-            static const M7ApiV1 api = {2, sizeof(M7ApiV1)};
+        const StreamingApiV1 *streaming_get_api_v1(const char *name, const char *version) {
+            static const StreamingApiV1 api = {2, sizeof(StreamingApiV1)};
             return !strcmp(name, "timing") && !strcmp(version, "2.1.0") ? &api : 0;
         }
     "#,
@@ -200,14 +200,14 @@ fn native_imports_are_direct_versioned_and_separate_from_core() -> Result<()> {
         "video-filter.probe",
         r#"
         #include "plugin_api.h"
-        int32_t m7_bind_apis_v1(const char *contract, const M7CoreV1 *core, const M7ImportV1 *imports, uint32_t count) {
+        int32_t streaming_bind_apis_v1(const char *contract, const StreamingCoreV1 *core, const StreamingImportV1 *imports, uint32_t count) {
             if (!core || core->version != 1 || !core->frame_clock_us || strcmp(contract, "video-filter/1")) return -1;
             core->frame_clock_us();
             if (!count) return 0;
             const char *source = "https://github.com/example/api";
             return count != 1 || strcmp(imports->release, "1.4.0") ||
-                !m7_find_api(imports,count,source,"timing",2,sizeof(M7ApiV1)) ||
-                m7_find_api(imports,count,source,"timing",3,sizeof(M7ApiV1));
+                !streaming_find_api(imports,count,source,"timing",2,sizeof(StreamingApiV1)) ||
+                streaming_find_api(imports,count,source,"timing",3,sizeof(StreamingApiV1));
         }
     "#,
     )?;
@@ -239,7 +239,7 @@ fn native_imports_are_direct_versioned_and_separate_from_core() -> Result<()> {
 #[test]
 fn opening_grant_without_inspection_cannot_load_a_library() -> Result<()> {
     fn open_only(slot: Slot, p: &Provider) -> Result<Dispatch> {
-        use vibeshine_sdk_security::{Mediator, Operation};
+        use streaming_security::{Mediator, Operation};
         let grants = Mediator::callbacks(
             p.id(),
             [Operation {

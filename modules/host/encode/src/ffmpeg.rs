@@ -1,5 +1,5 @@
 mod backend;
-#[cfg(vibeshine_ffmpeg_cuda)]
+#[cfg(streaming_ffmpeg_cuda)]
 mod cuda_input;
 #[cfg(target_os = "macos")]
 mod cv;
@@ -11,7 +11,7 @@ mod input;
 pub(crate) use ffi::windows_probe_decodes;
 #[cfg(target_os = "linux")]
 mod probe_linux;
-#[cfg(all(target_os = "linux", vibeshine_ffmpeg_vaapi_dma))]
+#[cfg(all(target_os = "linux", streaming_ffmpeg_vaapi_dma))]
 mod vaapi_device;
 
 use crate::FfmpegProvider;
@@ -22,15 +22,15 @@ use ffi::{NativeEncoder, State};
 use input::Pixels;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     AccessUnit, BitDepth, Codec, ColorInfo, ColorSpace, ControlResult, CpuFrame, DrainResult,
     EncoderCandidate, EncoderConfig, EncoderControl, EncoderError, EncoderErrorKind, EncoderFrame,
     EncoderProvider, EncoderResult, EncoderSession, FrameKind, HdrMetadata, PixelFormat,
     RtxHdrSettings, SubmitResult,
 };
-use vibeshine_sdk::lifecycle::{CleanupResult, ProviderContext};
-use vibeshine_sdk::logging::{FailureAction, Logger, Warning};
-use vibeshine_sdk::outcome::{Decision, Disposition};
+use streaming_host_sdk::lifecycle::{CleanupResult, ProviderContext};
+use streaming_host_sdk::logging::{FailureAction, Logger, Warning};
+use streaming_host_sdk::outcome::{Decision, Disposition};
 
 const MAX_IN_FLIGHT: usize = 128;
 const RTX_HDR_SOURCE_REQUIREMENT: &str =
@@ -160,7 +160,7 @@ impl EncoderProvider for FfmpegProvider {
         config: &EncoderConfig,
         context: &ProviderContext,
     ) -> EncoderResult<Box<dyn EncoderSession>> {
-        vibeshine_priority::raise_current_thread();
+        streaming_host_priority::raise_current_thread();
         self.backend(candidate)
             .and_then(|backend| Session::open(backend, config, context))
             .map(|session| Box::new(session) as Box<dyn EncoderSession>)
@@ -182,10 +182,10 @@ struct Session {
     #[cfg(target_os = "linux")]
     acquire_fences: crate::linux_frame::AcquireFenceReadiness,
     #[cfg(target_os = "linux")]
-    sdr_plan: Option<vibeshine_sdk::session::ColorMatrix>,
+    sdr_plan: Option<streaming_host_sdk::session::ColorMatrix>,
     #[cfg(target_os = "linux")]
     planar_bypass: Option<Decision>,
-    #[cfg(vibeshine_ffmpeg_cuda)]
+    #[cfg(streaming_ffmpeg_cuda)]
     legacy_cuda: Option<cuda_input::LegacyCuda>,
     native: Option<NativeEncoder>,
     #[cfg(target_os = "linux")]
@@ -214,9 +214,9 @@ struct Session {
     force_key: bool,
     output_lookahead: usize,
     hdr: Option<HdrMetadata>,
-    #[cfg(any(vibeshine_ffmpeg_cuda, target_os = "windows"))]
+    #[cfg(any(streaming_ffmpeg_cuda, target_os = "windows"))]
     synthesized_hdr: crate::rtx_hdr_metadata::SynthesizedHdr,
-    #[cfg(any(vibeshine_ffmpeg_cuda, target_os = "windows"))]
+    #[cfg(any(streaming_ffmpeg_cuda, target_os = "windows"))]
     last_picture_hdr: PictureHdr,
     rtx_hdr_requested: bool,
     rtx_hdr_warning_seen: bool,
@@ -237,7 +237,7 @@ impl Session {
         if config.color.space == ColorSpace::Bt2020Pq && config.bit_depth != BitDepth::Ten {
             return Err(unsupported("HDR output requires a ten-bit encoder"));
         }
-        if config.chroma == vibeshine_sdk::encoder::Chroma::Yuv420
+        if config.chroma == streaming_host_sdk::encoder::Chroma::Yuv420
             && (!config.width.is_multiple_of(2) || !config.height.is_multiple_of(2))
         {
             return Err(unsupported(
@@ -368,9 +368,11 @@ impl Session {
                     let requires_gpu = config.color.space == ColorSpace::Bt2020Pq
                         || matches!(
                             config.input,
-                            FrameKind::Native(vibeshine_sdk::encoder::NativeFormat::D3d11Texture(
-                                PixelFormat::Rgba16Float
-                            ))
+                            FrameKind::Native(
+                                streaming_host_sdk::encoder::NativeFormat::D3d11Texture(
+                                    PixelFormat::Rgba16Float
+                                )
+                            )
                         );
                     if requires_gpu {
                         return Err(
@@ -425,7 +427,7 @@ impl Session {
             sdr_plan: crate::linux_frame::sdr_plan(config),
             #[cfg(target_os = "linux")]
             planar_bypass: None,
-            #[cfg(vibeshine_ffmpeg_cuda)]
+            #[cfg(streaming_ffmpeg_cuda)]
             legacy_cuda: (backend == Backend::Nvenc && config.input == FrameKind::DmaBuf)
                 .then(|| cuda_input::LegacyCuda::new(config, rtx_hdr)),
             native: Some(native),
@@ -455,9 +457,9 @@ impl Session {
             force_key: true,
             output_lookahead,
             hdr: config.color.hdr,
-            #[cfg(any(vibeshine_ffmpeg_cuda, target_os = "windows"))]
+            #[cfg(any(streaming_ffmpeg_cuda, target_os = "windows"))]
             synthesized_hdr: crate::rtx_hdr_metadata::SynthesizedHdr::new(rtx_hdr),
-            #[cfg(any(vibeshine_ffmpeg_cuda, target_os = "windows"))]
+            #[cfg(any(streaming_ffmpeg_cuda, target_os = "windows"))]
             last_picture_hdr: PictureHdr::default(),
             rtx_hdr_requested,
             rtx_hdr_warning_seen: false,
@@ -475,7 +477,7 @@ impl Session {
         staging: &mut Option<Decision>,
     ) -> EncoderResult<Option<WindowsRgb>> {
         use crate::d3d11::convert::{Converter, is_rgb};
-        use vibeshine_sdk::encoder::NativeFormat;
+        use streaming_host_sdk::encoder::NativeFormat;
 
         let FrameKind::Native(NativeFormat::D3d11Texture(format)) = config.input else {
             return Ok(None);
@@ -493,7 +495,7 @@ impl Session {
             ));
         };
         let (device, context) = device.graphics();
-        use vibeshine_sdk::encoder::Chroma;
+        use streaming_host_sdk::encoder::Chroma;
         let route = match (config.chroma, config.bit_depth) {
             (Chroma::Yuv420, BitDepth::Eight) => {
                 Converter::new(device, context, config, PixelFormat::Nv12)
@@ -540,7 +542,7 @@ impl Session {
         encoder: &mut NativeEncoder,
         staging: &mut Option<Decision>,
     ) -> bool {
-        use vibeshine_sdk::encoder::NativeFormat;
+        use streaming_host_sdk::encoder::NativeFormat;
 
         let output_format = match config.bit_depth {
             BitDepth::Eight => PixelFormat::Nv12,
@@ -549,7 +551,7 @@ impl Session {
         if !matches!(
             backend,
             Backend::Amd | Backend::MediaFoundation | Backend::QuickSync
-        ) || config.chroma != vibeshine_sdk::encoder::Chroma::Yuv420
+        ) || config.chroma != streaming_host_sdk::encoder::Chroma::Yuv420
             || config.input != FrameKind::Native(NativeFormat::D3d11Texture(output_format))
         {
             return false;
@@ -591,7 +593,7 @@ impl Session {
         if matches!(self.config.input, FrameKind::Native(_)) {
             return self.probe_native(context);
         }
-        #[cfg(all(target_os = "freebsd", vibeshine_ffmpeg_dma))]
+        #[cfg(all(target_os = "freebsd", streaming_ffmpeg_dma))]
         if self.config.input == FrameKind::DmaBuf {
             let image = crate::dmabuf_probe::ProbeImage::new(
                 backend::freebsd_render_node(&self.config)?,
@@ -669,7 +671,7 @@ impl Session {
         target_os = "linux",
         target_os = "macos",
         target_os = "windows",
-        all(target_os = "freebsd", vibeshine_ffmpeg_dma)
+        all(target_os = "freebsd", streaming_ffmpeg_dma)
     ))]
     fn probe_input_frames(
         &mut self,
@@ -725,7 +727,7 @@ impl Session {
         target_os = "linux",
         target_os = "macos",
         target_os = "windows",
-        all(target_os = "freebsd", vibeshine_ffmpeg_dma)
+        all(target_os = "freebsd", streaming_ffmpeg_dma)
     ))]
     fn qualify_native_output(&mut self, unit: &AccessUnit) -> EncoderResult<bool> {
         if !unit.keyframe || unit.sequence != 0 || unit.timestamp_ns != 0 {
@@ -747,8 +749,8 @@ impl Session {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     fn probe_native_image(
         &self,
-    ) -> EncoderResult<impl Fn(u64) -> vibeshine_sdk::encoder::NativeFrame + use<>> {
-        use vibeshine_sdk::encoder::NativeFormat;
+    ) -> EncoderResult<impl Fn(u64) -> streaming_host_sdk::encoder::NativeFrame + use<>> {
+        use streaming_host_sdk::encoder::NativeFormat;
 
         let config = &self.config;
         let image = match config.input {
@@ -841,7 +843,7 @@ impl Session {
         self.native()?.submit(&pixels, pts, keyframe, hdr)
     }
 
-    #[cfg(any(vibeshine_ffmpeg_cuda, target_os = "windows"))]
+    #[cfg(any(streaming_ffmpeg_cuda, target_os = "windows"))]
     fn picture_hdr(&mut self, source: Option<HdrMetadata>, sdr_to_pq: bool) -> PictureHdr {
         let synthesized = sdr_to_pq && self.rtx_hdr_requested;
         let metadata = if synthesized {
@@ -855,7 +857,7 @@ impl Session {
         }
     }
 
-    #[cfg(any(vibeshine_ffmpeg_cuda, target_os = "windows"))]
+    #[cfg(any(streaming_ffmpeg_cuda, target_os = "windows"))]
     fn request_picture_keyframe(&self, picture: PictureHdr) -> bool {
         self.force_key
             || ((picture.synthesized || self.last_picture_hdr.synthesized)
@@ -866,7 +868,7 @@ impl Session {
     #[cfg(target_os = "linux")]
     fn read_dma_buf(
         &mut self,
-        frame: &vibeshine_sdk::stream::dmabuf::DmaBufFrame,
+        frame: &streaming_host_sdk::stream::dmabuf::DmaBufFrame,
         color: Option<ColorInfo>,
         decision: &mut Decision,
     ) -> EncoderResult<CpuFrame> {
@@ -980,12 +982,12 @@ impl Session {
         #[cfg(any(
             target_os = "linux",
             target_os = "macos",
-            all(target_os = "freebsd", vibeshine_ffmpeg_dma)
+            all(target_os = "freebsd", streaming_ffmpeg_dma)
         ))]
         let hdr = frame.color();
         let (state, picture) = match frame {
             EncoderFrame::Cpu(ref cpu) => (self.submit_cpu(cpu)?, PictureHdr::default()),
-            #[cfg(vibeshine_ffmpeg_cuda)]
+            #[cfg(streaming_ffmpeg_cuda)]
             EncoderFrame::DmaBuf(ref dma_buf) if self.legacy_cuda.is_some() => {
                 self.submit_legacy_cuda(dma_buf, hdr, require_hardware_input, decision)?
             }
@@ -1000,12 +1002,12 @@ impl Session {
                 )?,
                 PictureHdr::default(),
             ),
-            #[cfg(all(target_os = "freebsd", vibeshine_ffmpeg_dma))]
+            #[cfg(all(target_os = "freebsd", streaming_ffmpeg_dma))]
             EncoderFrame::DmaBuf(ref dma_buf) => (
                 self.submit_freebsd_dmabuf(dma_buf, hdr)?,
                 PictureHdr::default(),
             ),
-            #[cfg(all(target_os = "freebsd", not(vibeshine_ffmpeg_dma)))]
+            #[cfg(all(target_os = "freebsd", not(streaming_ffmpeg_dma)))]
             EncoderFrame::DmaBuf(_) => {
                 return Err(unsupported(
                     "The FreeBSD FFmpeg build lacks direct DMA-BUF intake",
@@ -1090,7 +1092,7 @@ impl Session {
     #[cfg(target_os = "windows")]
     fn convert_windows_rgb(
         &mut self,
-        frame: &vibeshine_sdk::encoder::NativeFrame,
+        frame: &streaming_host_sdk::encoder::NativeFrame,
         decision: &mut Decision,
     ) -> EncoderResult<Option<GpuSubmission>> {
         let route = self
@@ -1120,7 +1122,7 @@ impl Session {
     #[cfg(target_os = "windows")]
     fn windows_gpu_submission(
         &mut self,
-        frame: &vibeshine_sdk::encoder::NativeFrame,
+        frame: &streaming_host_sdk::encoder::NativeFrame,
         texture: windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
         sdr_to_pq: bool,
     ) -> GpuSubmission {
@@ -1196,7 +1198,7 @@ impl Session {
                 synthesized_hdr: hdr.metadata.filter(|_| hdr.synthesized),
             },
         );
-        #[cfg(any(vibeshine_ffmpeg_cuda, target_os = "windows"))]
+        #[cfg(any(streaming_ffmpeg_cuda, target_os = "windows"))]
         {
             self.last_picture_hdr = hdr;
         }
@@ -1205,10 +1207,10 @@ impl Session {
         SubmitResult::Accepted
     }
 
-    #[cfg(all(target_os = "freebsd", vibeshine_ffmpeg_dma))]
+    #[cfg(all(target_os = "freebsd", streaming_ffmpeg_dma))]
     fn submit_freebsd_dmabuf(
         &mut self,
-        frame: &vibeshine_sdk::stream::dmabuf::DmaBufFrame,
+        frame: &streaming_host_sdk::stream::dmabuf::DmaBufFrame,
         source: Option<ColorInfo>,
     ) -> EncoderResult<State<()>> {
         let fourcc = frame.fourcc.to_le_bytes();
@@ -1253,19 +1255,19 @@ impl Session {
     #[cfg(target_os = "linux")]
     fn submit_dma_buf(
         &mut self,
-        frame: &vibeshine_sdk::stream::dmabuf::DmaBufFrame,
+        frame: &streaming_host_sdk::stream::dmabuf::DmaBufFrame,
         source: Option<ColorInfo>,
         require_hardware_input: bool,
         decision: &mut Decision,
         read_capture: fn(
             &mut Self,
-            &vibeshine_sdk::stream::dmabuf::DmaBufFrame,
+            &streaming_host_sdk::stream::dmabuf::DmaBufFrame,
             Option<ColorInfo>,
             &mut Decision,
         ) -> EncoderResult<CpuFrame>,
     ) -> EncoderResult<State<()>> {
-        let direct = (self.backend == Backend::Vaapi && cfg!(vibeshine_ffmpeg_vaapi_dma))
-            || (self.backend == Backend::Vulkan && cfg!(vibeshine_ffmpeg_vulkan_dma));
+        let direct = (self.backend == Backend::Vaapi && cfg!(streaming_ffmpeg_vaapi_dma))
+            || (self.backend == Backend::Vulkan && cfg!(streaming_ffmpeg_vulkan_dma));
         if self.backend == Backend::Vulkan && frame.gamma_lut.is_some() {
             if require_hardware_input {
                 return Err(unsupported(
@@ -1294,7 +1296,7 @@ impl Session {
             );
         }
         if self.backend == Backend::Vaapi && frame.gamma_lut.is_some() {
-            #[cfg(vibeshine_ffmpeg_vaapi_dma)]
+            #[cfg(streaming_ffmpeg_vaapi_dma)]
             if let Some(state) =
                 self.submit_calibrated_vaapi(frame, source, require_hardware_input, decision)?
             {
@@ -1317,7 +1319,7 @@ impl Session {
             let owned = read_capture(self, frame, source, decision)?;
             return self.submit_cpu(&owned);
         }
-        #[cfg(vibeshine_ffmpeg_dma)]
+        #[cfg(streaming_ffmpeg_dma)]
         if direct {
             if let Some(source) = source {
                 self.check_color(source)?;
@@ -1355,10 +1357,10 @@ impl Session {
         self.submit_cpu(&owned)
     }
 
-    #[cfg(all(target_os = "linux", vibeshine_ffmpeg_vaapi_dma))]
+    #[cfg(all(target_os = "linux", streaming_ffmpeg_vaapi_dma))]
     fn submit_calibrated_vaapi(
         &mut self,
-        frame: &vibeshine_sdk::stream::dmabuf::DmaBufFrame,
+        frame: &streaming_host_sdk::stream::dmabuf::DmaBufFrame,
         source: Option<ColorInfo>,
         require_hardware_input: bool,
         decision: &mut Decision,
@@ -1594,7 +1596,7 @@ impl EncoderSession for Session {
         decision: &mut Decision,
     ) -> EncoderResult<ControlResult> {
         let result: EncoderResult<ControlResult> = (|| {
-            #[cfg(vibeshine_ffmpeg_cuda)]
+            #[cfg(streaming_ffmpeg_cuda)]
             if let EncoderControl::SetRtxHdr(settings) = control
                 && self.apply_legacy_cuda_rtx_hdr(settings)?
             {
@@ -1717,9 +1719,9 @@ impl EncoderSession for Session {
         } else {
             Ok(())
         };
-        #[cfg(vibeshine_ffmpeg_cuda)]
+        #[cfg(streaming_ffmpeg_cuda)]
         self.retire_legacy_cuda();
-        #[cfg(vibeshine_ffmpeg_dma)]
+        #[cfg(streaming_ffmpeg_dma)]
         let dma_result = self
             .native
             .as_mut()
@@ -1736,9 +1738,9 @@ impl EncoderSession for Session {
                 "The encoder is released and the stream can close or start a replacement",
             );
         }
-        #[cfg(vibeshine_ffmpeg_dma)]
+        #[cfg(streaming_ffmpeg_dma)]
         return dma_result;
-        #[cfg(not(vibeshine_ffmpeg_dma))]
+        #[cfg(not(streaming_ffmpeg_dma))]
         Ok(())
     }
 }
@@ -1749,6 +1751,6 @@ mod tests;
 #[cfg(all(
     test,
     target_os = "linux",
-    any(vibeshine_ffmpeg_dma, vibeshine_ffmpeg_cuda)
+    any(streaming_ffmpeg_dma, streaming_ffmpeg_cuda)
 ))]
 mod dmabuf_tests;

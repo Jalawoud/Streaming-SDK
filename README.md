@@ -1,5 +1,7 @@
 # Streaming SDK
 
+See the [naming and migration guide](NAMING.md) for package names, release IDs and plugin compatibility.
+
 Licensed under the [GNU General Public License, version 3 only](LICENSE.md).
 
 The [C API](abi/README.md) is the common application interface for the host, client, workers and plugin managers. The runtime is written in Rust. C++, Rust, Python, Go, C#, Java, Kotlin, Swift and Objective-C call its versioned C symbols. Start with the [same request in C and Rust](abi/README.md#try-the-same-request-in-c-and-rust) or browse the [operation catalog](abi/catalog.md).
@@ -13,10 +15,10 @@ See [plugin dependencies and authority](plugins.md) for GitHub sources, public A
 | Add plugin management to an existing host | [Host plugin manager](host-plugins/README.md) and [host with its own streaming loop](examples/host-plugins) |
 | Add plugin management to an existing client | [Plugin manager](plugins/README.md) and [viewer with its own streaming loop](examples/plugin-only) |
 | Complete client, embedded playback or backend CLI | [Client runtime](runtime/README.md) and [standalone player](examples/client) |
-| Host permissions, paired routes, session hooks, capture or encoding | [Amaterasu host SDK](host/README.md) and [Rust examples](host/examples) |
+| Host permissions, paired routes, session hooks, capture or encoding | [Streaming host SDK](host/README.md) and [Rust examples](host/examples) |
 | Client rendering, filters, input, sessions, timing or launcher UI | [Client SDK](client/README.md) and [native examples](client/examples) |
 
-The Rust workspaces have independent manifests and lockfiles. The host crate retains its `vibeshine-sdk` name for compatibility. The host plugin manager can run in Amaterasu or another host with its own streaming loop. A viewer plugin runs in the consuming client. Paired extensions should document their wire format and test both ends together.
+The Rust workspaces have independent manifests and lockfiles. The host plugin manager can run in Amaterasu or another host with its own streaming loop. A viewer plugin runs in the consuming client. Paired extensions should document their wire format and test both ends together.
 
 ## Keep your own streaming loop
 

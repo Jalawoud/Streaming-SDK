@@ -529,7 +529,7 @@ pub trait EncoderSession {
     /// Return the next access unit in coding order, or `None` when no output
     /// is ready. Each unit preserves its accepted frame's presentation timing.
     /// Every accepted frame must eventually produce exactly one access unit;
-    /// report an error if the session cannot produce it. The Vibeshine host
+    /// report an error if the session cannot produce it. The host
     /// currently allows at most 256 outstanding accepted frames and requires
     /// output progress within two seconds once `output_due` is true. A full host
     /// queue and an active drain also use a two-second timeout. Elapsed time

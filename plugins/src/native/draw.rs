@@ -2,11 +2,11 @@
 use super::*;
 use crate::packaged::{EFFECT, PLACE, VIEW};
 
-/// M7LayerV1 is written in place by the plugin and read by draw_stage.h.
+/// StreamingLayerV1 is written in place by the plugin and read by draw_stage.h.
 pub type LayerFn = unsafe extern "C" fn(Context, *const c_void, *mut c_void) -> i32;
 pub type EffectFn = unsafe extern "C" fn(Context, *const c_void) -> i32;
 pub type SourceFn = unsafe extern "C" fn(Context, u64, *mut c_void) -> i32;
-const PREVIOUS: u32 = 4096; // M7_DRAW_PREVIOUS
+const PREVIOUS: u32 = 4096; // STREAMING_DRAW_PREVIOUS
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -47,7 +47,7 @@ pub(super) unsafe fn load(table: *const Table, slot: Slot) -> Result<Callbacks> 
                 return Err("draws nothing. Set layer, effect or viewport".into());
             }
             if draw.effect.is_none() && unsafe { (*table).capabilities } & PREVIOUS != 0 {
-                return Err("M7_DRAW_PREVIOUS is for effects".into());
+                return Err("STREAMING_DRAW_PREVIOUS is for effects".into());
             }
             out.draw = Some(draw);
         }

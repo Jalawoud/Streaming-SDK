@@ -52,7 +52,7 @@ fn build_worker(root: &Path, windows: bool) {
             "--locked",
             "--offline",
             "-p",
-            "tsuki-core-worker",
+            "streaming-client-core-worker",
             "--features",
             features,
             "--target",
@@ -64,9 +64,9 @@ fn build_worker(root: &Path, windows: bool) {
         .expect("build SDK worker");
     assert!(status.success(), "could not build the isolated core worker");
     let exe = if windows {
-        "tsuki-core-worker.exe"
+        "streaming-client-core-worker.exe"
     } else {
-        "tsuki-core-worker"
+        "streaming-client-core-worker"
     };
     let bridge = if windows {
         "core.vrr.dll"
@@ -74,11 +74,11 @@ fn build_worker(root: &Path, windows: bool) {
         "core.vrr.so"
     };
     println!(
-        "cargo:rustc-env=TSUKI_VRR_BRIDGE={}",
+        "cargo:rustc-env=STREAMING_VRR_BRIDGE={}",
         output.join(&target).join("release").join(bridge).display()
     );
     println!(
-        "cargo:rustc-env=TSUKI_CORE_IMAGE={}",
+        "cargo:rustc-env=STREAMING_CORE_IMAGE={}",
         output.join(&target).join("release").join(exe).display()
     );
 }
@@ -117,9 +117,9 @@ fn build_linux_media(root: &Path) {
         cpp.file(format!("native/external/{part}_host.cpp"));
         worker.arg(format!("native/external/{part}_worker.cpp"));
     }
-    cpp.compile("tsuki_media_broker");
+    cpp.compile("streaming_media_broker");
     println!("cargo:rustc-link-lib=GL");
-    let exe = root.join("tsuki-media-worker");
+    let exe = root.join("streaming-media-worker");
     let status = worker
         .args([
             "-rdynamic",
@@ -135,7 +135,7 @@ fn build_linux_media(root: &Path) {
         .status()
         .expect("build SDK media worker");
     assert!(status.success(), "could not build isolated media adapter");
-    println!("cargo:rustc-env=TSUKI_MEDIA_IMAGE={}", exe.display());
+    println!("cargo:rustc-env=STREAMING_MEDIA_IMAGE={}", exe.display());
 }
 
 fn main() {
@@ -205,7 +205,7 @@ fn main() {
 
     let mut bridge = cc::Build::new();
     bridge
-        .define("M7_SESSION_HOOKS", None)
+        .define("STREAMING_SESSION_HOOKS", None)
         .include(source.join("src"))
         .include(source.join("enet/include"))
         .include("streaming/include")
@@ -220,14 +220,14 @@ fn main() {
         } else {
             build_linux_media(&root);
         }
-        let shader = root.join("m7_repair_shader.h");
+        let shader = root.join("streaming_repair_shader.h");
         let generated = Command::new("cmake")
             .arg(if windows {
-                "-DM7_WINDOWS=1"
+                "-DSTREAMING_WINDOWS=1"
             } else {
-                "-DM7_WINDOWS=0"
+                "-DSTREAMING_WINDOWS=0"
             })
-            .arg(format!("-DM7_OUTPUT={}", shader.display()))
+            .arg(format!("-DSTREAMING_OUTPUT={}", shader.display()))
             .args(["-P", "../modules/client/core-repair/shader.cmake"])
             .status()
             .expect("generate the trusted repair shader");
@@ -336,25 +336,27 @@ fn main() {
         }
     }
     if windows {
-        bridge.define("M7_DXGI_BROKER", None).file("native/dxgi.c");
+        bridge
+            .define("STREAMING_DXGI_BROKER", None)
+            .file("native/dxgi.c");
         for module in ["sdl2", "libswscale"] {
             bridge.includes(pkg_config::probe_library(module).unwrap().include_paths);
         }
     }
-    println!("cargo:rerun-if-env-changed=M7_PYRO_LIB_DIR");
+    println!("cargo:rerun-if-env-changed=STREAMING_PYRO_LIB_DIR");
     println!("cargo:rustc-check-cfg=cfg(linux_pyrowave)");
     let pyro = if linux { linux_pyrowave(&root) } else { None };
     if let Some(dir) = &pyro {
         assert!(
-            dir.is_absolute() && dir.join("libm7pyro.a").is_file(),
-            "M7_PYRO_LIB_DIR must point at the built Linux PyroWave archive"
+            dir.is_absolute() && dir.join("libstreaming_client_pyro.a").is_file(),
+            "STREAMING_PYRO_LIB_DIR must point at the built Linux PyroWave archive"
         );
         println!(
             "cargo:rerun-if-changed={}",
-            dir.join("libm7pyro.a").display()
+            dir.join("libstreaming_client_pyro.a").display()
         );
         println!("cargo:rustc-cfg=linux_pyrowave");
-        bridge.define("M7_STATIC_PYRO", None);
+        bridge.define("STREAMING_STATIC_PYRO", None);
     }
     let wayland = linux && add_wayland_feedback(&mut bridge, &root);
     for module in ["libavcodec", "libavutil", "libswscale"] {
@@ -366,7 +368,9 @@ fn main() {
             bridge.include(dir);
         }
     }
-    bridge.warnings_into_errors(true).compile("tsuki_native");
+    bridge
+        .warnings_into_errors(true)
+        .compile("streaming_native");
     if let Some(transport) = &shared_transport {
         let target = transport.parent().unwrap();
         println!("cargo:rerun-if-changed=../modules/build-media.py");
@@ -376,18 +380,18 @@ fn main() {
             .arg(target)
             .arg("native/sdl_hud.c");
         if let Some(dir) = pyro {
-            media.arg(dir.join("libm7pyro.a"));
+            media.arg(dir.join("libstreaming_client_pyro.a"));
         }
         assert!(media.status().expect("build media modules").success());
         println!("cargo:rustc-link-search=native={}", target.display());
-        println!("cargo:rustc-link-lib=dylib=streaming_render");
-        println!("cargo:rustc-link-lib=dylib=streaming_decode");
+        println!("cargo:rustc-link-lib=dylib=streaming_client_render");
+        println!("cargo:rustc-link-lib=dylib=streaming_client_decode");
         for symbol in include_str!("../modules/client-exports.txt").lines() {
             println!("cargo:rustc-link-arg=-Wl,--export-dynamic-symbol={symbol}");
         }
     } else if let Some(dir) = pyro {
         println!("cargo:rustc-link-search=native={}", dir.display());
-        println!("cargo:rustc-link-lib=static=m7pyro");
+        println!("cargo:rustc-link-lib=static=streaming_client_pyro");
         println!("cargo:rustc-link-lib=stdc++");
     }
     if wayland {
@@ -514,9 +518,9 @@ fn add_wayland_feedback(bridge: &mut cc::Build, root: &Path) -> bool {
 }
 
 // The client ships the decoder. A packaging build can still supply its own
-// archive or set M7_PYRO_LIB_DIR to the empty string for a standard-only build.
+// archive or set STREAMING_PYRO_LIB_DIR to the empty string for a standard-only build.
 fn linux_pyrowave(out: &Path) -> Option<PathBuf> {
-    if let Some(dir) = env::var_os("M7_PYRO_LIB_DIR") {
+    if let Some(dir) = env::var_os("STREAMING_PYRO_LIB_DIR") {
         return (!dir.is_empty()).then(|| PathBuf::from(dir));
     }
     println!("cargo:rerun-if-env-changed=MOONLIGHT_QT");
@@ -538,7 +542,7 @@ fn linux_pyrowave(out: &Path) -> Option<PathBuf> {
             .any(|tool| Command::new(tool).arg("--version").output().is_err())
     {
         println!(
-            "cargo:warning=Building standard codecs only. Native Linux PyroWave needs the bundled codec sources, qmake6, glslangValidator and make, or a prebuilt M7_PYRO_LIB_DIR."
+            "cargo:warning=Building standard codecs only. Native Linux PyroWave needs the bundled codec sources, qmake6, glslangValidator and make, or a prebuilt STREAMING_PYRO_LIB_DIR."
         );
         return None;
     }
@@ -570,7 +574,7 @@ fn linux_pyrowave(out: &Path) -> Option<PathBuf> {
         .clamp(1, 10);
     let status = Command::new("make")
         .current_dir(&build)
-        .args([&format!("-j{jobs}"), "libm7pyro.a"])
+        .args([&format!("-j{jobs}"), "libstreaming_client_pyro.a"])
         .status()
         .expect("build PyroWave");
     assert!(

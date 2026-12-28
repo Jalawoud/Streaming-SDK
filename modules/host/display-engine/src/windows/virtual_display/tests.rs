@@ -3,7 +3,7 @@ use std::{
     io,
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     lifecycle::contract::{self, Scenario},
     logging::Diagnostic,
     outcome::Disposition,

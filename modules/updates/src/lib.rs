@@ -192,8 +192,8 @@ impl<'a> Store<'a> {
         if !path.is_absolute() || !coordinate(m.target) || !coordinate(m.id) {
             return Err("expected absolute module configuration and safe module ID".into());
         }
-        if m.id == "client.decode"
-            && m.contract == "ml-ffmpeg/1"
+        if m.id == "client.video.decoder"
+            && m.contract == "ffmpeg-decoder/1"
             && std::env::var_os("STREAMING_MODULAR_CLIENT").is_some()
         {
             return Ok(None);
@@ -201,11 +201,13 @@ impl<'a> Store<'a> {
         let Some(source) = source else {
             return Ok(None);
         };
-        if matches!(m.id, "host.input" | "client.input") && (m.target != "any") != source.native {
+        if matches!(m.id, "host.input.devices" | "client.input.devices")
+            && (m.target != "any") != source.native
+        {
             return Ok(None);
         }
-        if m.id == "host.encode"
-            && m.contract == "vibe-ffmpeg/1"
+        if m.id == "host.video.encoder"
+            && m.contract == "ffmpeg-encoder/1"
             && std::env::var_os("STREAMING_MODULAR_HOST").is_some()
         {
             return Ok(None);

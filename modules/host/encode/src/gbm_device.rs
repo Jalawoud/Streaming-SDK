@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use std::os::fd::AsRawFd;
 use std::path::Path;
 
-use vibeshine_sdk::encoder::{EncoderError, EncoderErrorKind, EncoderResult};
+use streaming_host_sdk::encoder::{EncoderError, EncoderErrorKind, EncoderResult};
 
 type Handle = *mut c_void;
 

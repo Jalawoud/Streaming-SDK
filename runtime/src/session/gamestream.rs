@@ -232,7 +232,9 @@ impl HostProvider for Host {
                         hex::encode(&server.addresses[3]),
                         u8::from(server.paired_session_control)
                     );
-                    if std::env::var_os("TSUKI_LIBRARY_FEATURES").as_deref() == Some("1".as_ref()) {
+                    if std::env::var_os("STREAMING_LIBRARY_FEATURES").as_deref()
+                        == Some("1".as_ref())
+                    {
                         launch::project(endpoint, &server, context);
                     }
                     if let Some(fields) = &server.fields {
@@ -366,7 +368,7 @@ impl HostProvider for Host {
         let host = if destination.as_ref().is_some_and(|d| {
             matches!(
                 d.plan.target,
-                moonlight_launch_sdk::Target::PairedPort { .. }
+                streaming_client_launch_sdk::Target::PairedPort { .. }
             )
         }) {
             Paired::open(endpoint)?
@@ -671,7 +673,7 @@ impl SessionProvider for Session {
                 protocol.transport().requires_transport(),
                 audio_route.pad.force || pads.haptics_pcm,
                 std::env::var_os("MOONLIGHT_CAPTURE_TIMING").as_deref() == Some("1".as_ref()),
-                std::env::var_os("M7_EXTENDED_GAMESTREAM").as_deref() == Some("1".as_ref()),
+                std::env::var_os("STREAMING_EXTENDED_GAMESTREAM").as_deref() == Some("1".as_ref()),
                 !announce.is_empty(),
             ],
             audio_route.speaker_mask != 0,
@@ -1122,13 +1124,13 @@ impl ConnectRequest<'_> {
             fps: self.fps.try_into()?,
             bitrate: self.bitrate.try_into()?,
             pace: self.pace.try_into()?,
-            link: std::env::var("M7_LINK_MBPS")
+            link: std::env::var("STREAMING_LINK_MBPS")
                 .ok()
                 .map(|v| v.parse())
                 .transpose()?
                 .unwrap_or(0),
             legacy_offer: self.legacy_pyrowave,
-            legacy: std::env::var_os("M7_PYROWAVE_LEGACY").as_deref() == Some("1".as_ref()),
+            legacy: std::env::var_os("STREAMING_PYROWAVE_LEGACY").as_deref() == Some("1".as_ref()),
             key: self.key,
             iv: self.iv,
             attributes: self.attributes,

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Each public header must work without include paths from a Tsuki checkout.
+# Each public header must work without include paths from an application checkout.
 set -eu
 cd "$(dirname "$0")"
 if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != --draw ]; }; then

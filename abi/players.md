@@ -1,6 +1,6 @@
 # Standalone player modules
 
-Enable `viewer-modules` and open `players` with `{}`. One endpoint can own
+Enable `client-modules` and open `players` with `{}`. One endpoint can own
 one HUD, decoder and launcher input session. Run everything on its opening
 thread, using the launcher's GUI thread for gamepad input. Close the relevant
 session before reopening it. Endpoint close also releases active sessions.
@@ -24,10 +24,10 @@ export these grants with `streaming_share_v1` and pass them to an
 
 | Export | Module |
 | --- | --- |
-| `client_hud` | `client.hud` |
-| `client_launcher_input` | `client.launcher-input` |
-| `client_redirection` | `client.redirection` |
-| `client_decode` | `client.decode` on nonmodular Linux |
+| `client_hud` | `client.video.hud` |
+| `client_launcher_input` | `client.launcher.input` |
+| `client_redirection` | `client.device.redirection` |
+| `client_decode` | `client.video.decoder` on nonmodular Linux |
 
 The grants retain the built-in descriptor and validator independently of
 the player handle. They convey no device, clipboard or session permissions.
@@ -49,7 +49,7 @@ are required. This example supplies live counters and compact fields.
  "policy":"VRR","latency":"Submit estimate"}
 ```
 
-Counter names match [M7StreamStats](../modules/client/stream_stats.h).
+Counter names match [StreamingStreamStats](../modules/client/stream_stats.h).
 Missing counters default to zero. Supply up to 16 nonempty, single-line
 `rows` of at most 255 UTF-8 bytes each, or omit them for the SDK's usual
 text. Optional `combine_drops` combines network and pacing drops in that
@@ -66,7 +66,7 @@ with empty input to release the library.
 ## Decoder
 
 Call `decoder.updated` with `{}`. A true reply means the signed
-[ml-ffmpeg/1](../modules/decode/src/lib.rs) table is available. On false
+[ffmpeg-decoder/1](../modules/decode/src/lib.rs) table is available. On false
 or a selection failure, the application should use its bundled decoder.
 The modular launcher keeps ownership of its private decoder. The integrated
 player's Linux FFmpeg choice and linked PyroWave route remain unchanged.
@@ -101,7 +101,7 @@ change either one.
    returns `status` equal to `skipped`, `meta` and `reason`, then LF and
    no pixels. Short output and other native failures return errors.
    Empty means the decoder has no frame available now. The
-   `ml-ffmpeg/1` table has no end-of-file drain operation, so a clip
+   `ffmpeg-decoder/1` table has no end-of-file drain operation, so a clip
    with reordered pictures may retain its last frames.
 4. With empty input, `decoder.counts` reads acquired and released surfaces,
    `decoder.failure` copies the provider's last error or returns null,

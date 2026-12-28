@@ -219,8 +219,8 @@ def exercise(root, server, service, offer, answers, exe):
                SDL_MAC_BACKGROUND_APP="1",
                LIBGL_ALWAYS_SOFTWARE="1", SDL_AUDIODRIVER="dummy", MOONLIGHT_CAPTURE_TIMING="1")
     # Only session setup loads the native session-hooks fixture.
-    env.pop("M7_CORE_SANDBOX", None)
-    hooks_env = dict(env, M7_CORE_SANDBOX="off")
+    env.pop("STREAMING_CORE_SANDBOX", None)
+    hooks_env = dict(env, STREAMING_CORE_SANDBOX="off")
     lib = root / "core-plugins"
     lib.mkdir()
     for slot in ("session-hooks", "client-protocol"):
@@ -433,14 +433,14 @@ def callbacks(root, exe):
                         f'-DRESULT="{events}"', NATIVE / "provider_extensions.c",
                         "-o", module], check=True)
         subprocess.run([harness, module], check=True)
-        modes = {"video-filter": ["M7_TEST_REDRAW"], "controller-source": ["M7_TEST_NO_BATTERY", "M7_TEST_LEGACY_PAD"],
-                 "audio-output": ["M7_TEST_CLOCK_ONLY", "M7_TEST_PULSE_ONLY"]}
+        modes = {"video-filter": ["STREAMING_TEST_REDRAW"], "controller-source": ["STREAMING_TEST_NO_BATTERY", "STREAMING_TEST_LEGACY_PAD"],
+                 "audio-output": ["STREAMING_TEST_CLOCK_ONLY", "STREAMING_TEST_PULSE_ONLY"]}
         for mode in modes.get(slot, []):
             subprocess.run([harness, module], env=dict(os.environ, **{mode: "1"}), check=True)
     # Also validate the very same artifacts through the shipped module loader.
     (lib / "core.client-protocol.test.json").write_text(json.dumps(dict(extensions=declarations())))
     native = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(root / "config"),
-                  M7_CORE_SANDBOX="off")
+                  STREAMING_CORE_SANDBOX="off")
 
     def check_loader(error=None, **options):
         env = dict(native, **options)
@@ -452,17 +452,17 @@ def callbacks(root, exe):
             assert run.returncode == 0 and "checked 5 package media providers" in run.stdout, run.stdout
 
     check_loader()
-    check_loader(M7_TEST_REDRAW="1", M7_TEST_PULSE_ONLY="1", M7_TEST_NO_BATTERY="1")
-    check_loader(M7_TEST_CLOCK_ONLY="1")
+    check_loader(STREAMING_TEST_REDRAW="1", STREAMING_TEST_PULSE_ONLY="1", STREAMING_TEST_NO_BATTERY="1")
+    check_loader(STREAMING_TEST_CLOCK_ONLY="1")
     for slot in ("audio-output", "controller-source", "video-filter"):
-        check_loader("unsupported media role version", M7_TEST_STALE=slot)
-    check_loader("invalid layer schedule callbacks", M7_TEST_BAD_LAYER="1")
+        check_loader("unsupported media role version", STREAMING_TEST_STALE=slot)
+    check_loader("invalid layer schedule callbacks", STREAMING_TEST_BAD_LAYER="1")
     # Poll the real controller adapter with optional and malformed readings.
-    for options in ({}, {"M7_TEST_NO_BATTERY": "1"}, {"M7_TEST_BAD_BATTERY": "1"},
-                    {"M7_TEST_BAD_ATTRIBUTES": "1"}):
+    for options in ({}, {"STREAMING_TEST_NO_BATTERY": "1"}, {"STREAMING_TEST_BAD_BATTERY": "1"},
+                    {"STREAMING_TEST_BAD_ATTRIBUTES": "1"}):
         run = run_provider([exe, "input-status"], cwd=root, text=True, env=dict(native, **options),
-                           outputs=dict(M7_TEST_EVENTS=events), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        if "M7_TEST_BAD_ATTRIBUTES" in options:
+                           outputs=dict(STREAMING_TEST_EVENTS=events), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if "STREAMING_TEST_BAD_ATTRIBUTES" in options:
             assert run.returncode > 0 and "invalid device attribute length" in run.stdout, run.stdout
         else:
             assert run.returncode == 0 and "package controller" in run.stdout, run.stdout

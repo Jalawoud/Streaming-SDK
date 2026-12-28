@@ -1,4 +1,4 @@
-use stream_compat::{
+use streaming_compat::{
     Video, controller,
     offer::{Framing, HERMES, Request},
     video::{Frame, LOST, RECORD_START},

@@ -38,12 +38,12 @@ static Sweep sweep(bool impaired, bool smooth) {
             while(!events.empty() && events.front().second<=output) {
                 ml_pace_displayed(p,events.front().first,events.front().second,output);events.pop_front();
             }
-            M7FrameMeta f={{uint32_t(seq),uint32_t(0xffff0000ULL+slot*9/100),1,0},arrival-200,arrival,submit,0,0};
+            StreamingFrameMeta f={{uint32_t(seq),uint32_t(0xffff0000ULL+slot*9/100),1,0},arrival-200,arrival,submit,0,0};
             int latch=0; const auto target=ml_pace_plan(p,&f,output,output+10,&latch);
             ml_pace_prepared(p,output+10,prep); available=prep+50;
             ml_pace_commit(p,++seq,available,1,0,target);
             lastFlip=std::max({target,available+100,lastFlip+8333});events.emplace_back(seq,lastFlip);
-            M7PolicyStats s{};ml_pace_snapshot(p,available,&s,nullptr,0);
+            StreamingPolicyStats s{};ml_pace_snapshot(p,available,&s,nullptr,0);
             assert(s.active && s.goal_ppm==995000 && s.applied_us<=s.cap_us);
             if(age<20000000) r.early=s.applied_us;
             else if(age<70000000) r.peak=std::max(r.peak,s.applied_us);
@@ -75,7 +75,7 @@ static void reduceJudder(bool enabled, uint64_t flipCost) {
             ml_pace_displayed(p,events.front().first,events.front().second,output);
             events.pop_front();
         }
-        M7FrameMeta f={{i,rtp,1,0},arrival-200,arrival,arrival+40,0,0};
+        StreamingFrameMeta f={{i,rtp,1,0},arrival-200,arrival,arrival+40,0,0};
         int latch=0;
         const auto target=ml_pace_plan(p,&f,output,output+10,&latch);
         ml_pace_prepared(p,output+10,output+250);
@@ -88,7 +88,7 @@ static void reduceJudder(bool enabled, uint64_t flipCost) {
         deadlines.observe(i,uint32_t((target*9+50)/100));
         flips.observe(i,uint32_t((previousFlip*9+50)/100));
         if (i>=7000) {
-            M7PolicyStats s{}; ml_pace_snapshot(p,submitted,&s,nullptr,0);
+            StreamingPolicyStats s{}; ml_pace_snapshot(p,submitted,&s,nullptr,0);
             assert(s.tolerance_us==500 && s.goal_ppm==995000 && s.applied_us==0);
             assert(s.extra_us<=(enabled ? 500u : 0u));
         }
@@ -115,12 +115,12 @@ static void scheduledRecovery(unsigned fps, bool smooth, bool pressure) {
     auto *p=ml_pace_open(116,120,1,1,1,0,settings); assert(p);
     HandoffReference handoffs;
     uint64_t slot=10000000, initial=0;
-    M7PolicyStats s{};
+    StreamingPolicyStats s{};
     for (unsigned i=0; i<fps*60; ++i) {
         slot+=1000000 / int(fps) + (i%2 ? 1500 : -1500);
         const auto variation=pressure && i%10==1 ? 7000 : i%3==1 ? 2400 : 0;
         const uint64_t arrival=slot+variation+3000, output=arrival+4000, prepared=output+300;
-        M7FrameMeta f={{i,uint32_t(slot*9/100),1,0},arrival-3000,arrival,arrival+100,0,0};
+        StreamingFrameMeta f={{i,uint32_t(slot*9/100),1,0},arrival-3000,arrival,arrival+100,0,0};
         int latch=0;
         const auto target=ml_pace_plan(p,&f,output,output+25,&latch);
         ml_pace_prepared(p,output,prepared);
@@ -134,7 +134,7 @@ static void scheduledRecovery(unsigned fps, bool smooth, bool pressure) {
     std::printf("Scheduled %u FPS, judder %d, pressure %d: %llu -> %llu us, %.3f%%\n",
                 fps,smooth,pressure,(unsigned long long)initial,(unsigned long long)s.applied_us,
                 s.quality_ppm/10000.);
-    M7PacingScore score{};
+    StreamingPacingScore score{};
     assert(ml_pace_score(p,0,&score));
     assert(score.eligible==handoffs.pairs.size() && score.failed==handoffs.misses && s.quality_ppm==handoffs.ppm());
     assert(s.evaluated_us>50000000 && handoffs.ppm()>=995000);
@@ -156,13 +156,13 @@ static void nearRefresh(bool smooth, unsigned reportDelayUs, bool lowLatency, bo
     // between submit and decode, 280 us wake delay and 1390 us to flip.
     PresentationTiming timing{};
     timing.fixed.period_us = refresh;
-    timing.early_flips = M7_EARLY_FLIPS;
+    timing.early_flips = STREAMING_EARLY_FLIPS;
     timing.early_after_hold = earlyAfterHold;
     std::deque<std::pair<uint64_t, uint64_t>> events;
     std::array<uint64_t, 12> history{};
     uint64_t previous = 0, available = 0, peak = 0, steady = 0, tail = 0, burstSpan = 0;
     unsigned spikes = 0, rounded = 0, ceiling = 0, windows = 0;
-    M7PolicyStats stats{};
+    StreamingPolicyStats stats{};
     for (unsigned i = 0; i < resume + 20 * fps; ++i) {
         // Every half second, 4, 8 or 12 fast gaps followed by equally
         // many slower ones. Each pair of runs still averages 116 FPS.
@@ -182,27 +182,27 @@ static void nearRefresh(bool smooth, unsigned reportDelayUs, bool lowLatency, bo
             const auto e = events.front();
             events.pop_front();
             ml_pace_displayed(p, e.first, e.second, decoded);
-            const bool matched = m7_fixed_match(&timing.fixed, e.first, e.first, e.second, decoded);
+            const bool matched = streaming_fixed_match(&timing.fixed, e.first, e.first, e.second, decoded);
             assert(matched);
             timing.last_flip = e.second;
         }
-        M7FrameMeta frame = {
+        StreamingFrameMeta frame = {
             {i, uint32_t(0xffff0000ULL + (at * 9 + 50) / 100), 1, 0}, slot, arrival, start, 0, 0, 0};
         int latch = 0;
         const auto target = ml_pace_plan(p, &frame, decoded, decoded + 25, &latch);
-        assert(target >= decoded + 25 && target <= ready + M7_VRR_QUEUE_HORIZON_US);
+        assert(target >= decoded + 25 && target <= ready + STREAMING_VRR_QUEUE_HORIZON_US);
         ml_pace_prepared(p, decoded, ready);
-        m7_vrr_observe_source(&timing.source, frame.tags);
-        const auto wait = m7_vrr_wait_us(&timing, target, ready, second / fps, start - arrival);
+        streaming_vrr_observe_source(&timing.source, frame.tags);
+        const auto wait = streaming_vrr_wait_us(&timing, target, ready, second / fps, start - arrival);
         // Exercise both the late timer and the precise handoff. An
         // on-time enqueue can otherwise look like a slower GPU in the
         // next frame's estimate, particularly with delayed feedback.
-        const auto fine = fineWait ? m7_vrr_fine_wait_us(&timing, target, wait) : 0;
+        const auto fine = fineWait ? streaming_vrr_fine_wait_us(&timing, target, wait) : 0;
         constexpr uint64_t setup = 10;
         const auto overrun = wait > setup + fine && fine < 280 ? 280 - fine : 0;
         const auto submitted = ready + std::max(wait, setup) + overrun;
         ml_pace_commit(p, i + 1, submitted, 1, latch, target);
-        m7_fixed_submit(&timing.fixed, i + 1, i + 1, decoded, submitted, 0);
+        streaming_fixed_submit(&timing.fixed, i + 1, i + 1, decoded, submitted, 0);
         timing.last_submit = submitted;
         available = submitted + 780;
         // Delay the third flip of each eight-gap burst. The next five
@@ -261,7 +261,7 @@ static void lateFlipRecovery(bool smooth, unsigned lateUs, unsigned releaseFrame
             assert(previous <= decoded);
             ml_pace_displayed(p, i, previous, decoded);
         }
-        M7FrameMeta frame = {{i, 1500 * i, 1, 0}, slot, slot + 3000, slot + 3100, 0, 0, 0};
+        StreamingFrameMeta frame = {{i, 1500 * i, 1, 0}, slot, slot + 3000, slot + 3100, 0, 0, 0};
         int latch = 0;
         const auto target = ml_pace_plan(p, &frame, decoded, decoded + 25, &latch);
         const auto ready = decoded + 300;

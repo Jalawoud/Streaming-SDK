@@ -11,18 +11,18 @@ use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 #[test]
 fn launch_environment_is_explicit_and_unambiguous() {
-    let var = ("VIBESHINE_EFFECTIVE_GRANTS".to_owned(), "{}".to_owned());
+    let var = ("STREAMING_EFFECTIVE_GRANTS".to_owned(), "{}".to_owned());
     let build =
         |vars: &[(String, String)]| environment(vars, Some(std::path::Path::new("C:/Local")));
     let block = build(std::slice::from_ref(&var)).unwrap();
     let text = String::from_utf16(&block).unwrap();
     assert!(text.starts_with("LOCALAPPDATA=C:/Local\0SystemRoot="));
-    assert!(text.ends_with("\0VIBESHINE_EFFECTIVE_GRANTS={}\0\0"));
+    assert!(text.ends_with("\0STREAMING_EFFECTIVE_GRANTS={}\0\0"));
     assert_eq!(text.matches('\0').count(), 4);
     for pair in [
         ("PATH", "x"),
-        ("VIBESHINE_X=Y", "x"),
-        ("VIBESHINE_X", "x\0TEMP=y"),
+        ("STREAMING_X=Y", "x"),
+        ("STREAMING_X", "x\0TEMP=y"),
     ] {
         assert!(build(&[(pair.0.into(), pair.1.into())]).is_err());
     }
@@ -38,17 +38,17 @@ fn process_needs_the_exact_container_identity() {
 
 #[test]
 fn native_launch_omits_local_profile_and_inherited_environment() {
-    let block = environment(&[("VIBESHINE_TEST".into(), "1".into())], None).unwrap();
+    let block = environment(&[("STREAMING_TEST".into(), "1".into())], None).unwrap();
     let text = String::from_utf16(&block).unwrap();
     assert!(text.starts_with("SystemRoot="));
-    assert!(text.ends_with("\0VIBESHINE_TEST=1\0\0"));
+    assert!(text.ends_with("\0STREAMING_TEST=1\0\0"));
     assert_eq!(text.matches('\0').count(), 3);
     assert!(environment(&[("LOCALAPPDATA".into(), "x".into())], None).is_err());
     assert!(environment(&[("PATH".into(), "x".into())], None).is_err());
 }
 
-const CHILD: &str = "VIBESHINE_APPCONTAINER_TEST";
-const NATIVE_CHILD: &str = "VIBESHINE_NATIVE_TEST";
+const CHILD: &str = "STREAMING_APPCONTAINER_TEST";
+const NATIVE_CHILD: &str = "STREAMING_NATIVE_TEST";
 
 #[test]
 fn check_native_child_when_relaunched() {
@@ -121,7 +121,7 @@ fn check_child_when_relaunched() {
         return;
     }
     let directory = std::env::current_exe().unwrap();
-    if std::env::var_os("VIBESHINE_TEST_SIDECAR").is_some() {
+    if std::env::var_os("STREAMING_TEST_SIDECAR").is_some() {
         let plugins = directory.with_file_name("core-plugins");
         assert_eq!(
             fs::read(plugins.join("provider.dll")).unwrap(),
@@ -289,7 +289,7 @@ fn locked_package_dlls_survive_until_worker_exit() -> io::Result<()> {
         Some(&package),
         &[
             (CHILD.into(), "1".into()),
-            ("VIBESHINE_TEST_SIDECAR".into(), "1".into()),
+            ("STREAMING_TEST_SIDECAR".into(), "1".into()),
         ],
         reader.into(),
         writer.into(),

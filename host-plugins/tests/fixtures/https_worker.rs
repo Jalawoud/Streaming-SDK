@@ -5,7 +5,7 @@ mod https_client;
 #[cfg(any(target_os = "linux", windows))]
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use std::{net::TcpStream, time::Duration};
-    use vibeshine_sdk::{
+    use streaming_host_sdk::{
         Worker,
         network::{
             Purpose,

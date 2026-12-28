@@ -14,7 +14,7 @@ static int send_frame(const char *json) {
 }
 
 static int scoped(void) {
-    if (!send_frame("{\"protocol\":\"vibeshine.interfaces.v4\",\"descriptor\":{"
+    if (!send_frame("{\"protocol\":\"streaming.interfaces.v4\",\"descriptor\":{"
                     "\"id\":\"example.echo\",\"major\":1,\"minor\":0,\"operations\":[\"echo\"]}}"))
         return 1;
 
@@ -65,5 +65,5 @@ static int direct(void) {
 }
 
 int main(void) {
-    return getenv("VIBESHINE_SCOPED_CALLS") ? scoped() : direct();
+    return getenv("STREAMING_SCOPED_CALLS") ? scoped() : direct();
 }

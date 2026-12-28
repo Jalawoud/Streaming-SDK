@@ -2,7 +2,7 @@
 
 [viewer.c](viewer.c) owns the frame loop. It uses the public
 [`plugin_manager.h`](../../client/include/plugin_manager.h) and links
-`streaming_plugins`. The app keeps its transport, decoder, clock and frame sink.
+`streaming_client_plugins`. The app keeps its transport, decoder, clock and frame sink.
 The SDK discovers providers, validates settings, resolves saved choices, loads
 the selected libraries, runs the filter chain and closes each provider.
 
@@ -12,12 +12,12 @@ From the SDK root, with Cargo, the SDK's OpenSSL build prerequisites, a C11
 compiler, Python 3.9+ and FFmpeg with `-fps_mode` support, run
 
 ```sh
-cargo build --manifest-path plugins/Cargo.toml --locked -p streaming-plugins-c
+cargo build --manifest-path plugins/Cargo.toml --locked -p streaming-client-plugins-c
 python3 examples/plugin-only/check.py --library plugins/target/debug/libstreaming_plugins.so
 ```
 
 Pass the actual library path if using a custom Cargo target directory. Use
-`libstreaming_plugins.dylib` on macOS or `streaming_plugins.dll` with MinGW GCC
+`libstreaming_plugins.dylib` on macOS or `streaming_client_plugins.dll` with MinGW GCC
 and the Windows GNU Rust toolchain. Set `CC` to select a compiler. To try this
 from another project, copy just this example directory and pass
 `--sdk /absolute/path/to/Streaming-SDK` to the copied `check.py`.
@@ -32,8 +32,8 @@ incompatible ABI rejection and cleanup on truncated input. [contracts.c](contrac
 checks preflight, renderer metadata opt-in and recovery on the first fresh frame
 after a failing filter. Settings changes leave an open stream unchanged.
 
-Build with `--workspace` in place of `-p streaming-plugins-c` and pass
-`--helper plugins/target/debug/streaming-plugin-manager` to also check
+Build with `--workspace` in place of `-p streaming-client-plugins-c` and pass
+`--helper plugins/target/debug/streaming-client-plugin-manager` to also check
 edits from a separate [Python launcher](../../client/examples/providers/settings.py).
 See the [management guide](../../plugins/README.md) for the other contracts.
 
@@ -43,13 +43,13 @@ See the [management guide](../../plugins/README.md) for the other contracts.
    absolute directories. Use a private writable location for settings and a
    trusted package directory for native libraries and bindings. Native code
    runs with the privileges of your app.
-2. Use `m7_plugins_request` for management. The sample passes its remaining
+2. Use `streaming_plugins_request` for management. The sample passes its remaining
    command-line arguments through and prints the returned JSON. A UI can use
    `state` to populate settings and choices, `save-settings` with the returned
    revision to save changes, and `choose` to resolve conflicts. Release each
-   reply with `m7_plugins_free`. Keep these operations off the render thread.
+   reply with `streaming_plugins_free`. Keep these operations off the render thread.
 3. Open `video-filter/1` once with the stream parameters. After each decode,
-   call `m7_plugins_filter` on the writable packed frame. Empty selections
+   call `streaming_plugins_filter` on the writable packed frame. Empty selections
    pass through. Discard the frame on error. Close the session at stream end.
    Open a new session to adopt changes. Destroy the manager when done.
 
@@ -70,7 +70,7 @@ same functions directly.
 Build the same viewer with `-DWITH_OWNER`. Its
 [adapter](owner.h) takes the existing `brighten` function and registers it
 as `core.video-filter.viewer`. The application passes its per-stream
-`Viewer` object to `m7_plugins_open_for`. The usual SDK settings page
+`Viewer` object to `streaming_plugins_open_for`. The usual SDK settings page
 controls gain and the enable switch. The decoder and frame sink stay the same.
 
 `check.py` builds both variants. It loads an ordinary
@@ -85,7 +85,7 @@ SDK has selected a fallback.
 ## Optional pacing
 
 [owner_pacing.c](owner_pacing.c) registers a policy already linked into a
-64-bit presenter. It owns its clock and supplies the normal `M7PacingV1`
+64-bit presenter. It owns its clock and supplies the normal `StreamingPacingV1`
 table. After building the plugin manager, run
 
 ```sh
@@ -128,8 +128,8 @@ guest library search path. This checks the CPU integration only.
 
 ## Keep the viewer's viewport
 
-Use `m7_draw_open_for` to lend a live view object to your linked draw
+Use `streaming_draw_open_for` to lend a live view object to your linked draw
 and source providers. The [viewer crop adapter](owner_view.h) reads the
-app's existing state. Its `M7OwnerOpenV1` request carries the selected GPU
+app's existing state. Its `StreamingOwnerOpenV1` request carries the selected GPU
 device and backend too. The `--draw` checks compare the crop plus a packaged
 effect against the same picture produced by the packaged Zoom provider.

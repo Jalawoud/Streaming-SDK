@@ -143,7 +143,7 @@ for each selected provider (`filter` or `renderer`).
   Return empty bytes. Do not retain frame pointers after callbacks.
 
 Both frame callbacks can borrow the read-only `metadata` view of kind
-`native.frame.meta` ([M7FrameMeta](../client/include/frame_timing.h)) when supplied.
+`native.frame.meta` ([StreamingFrameMeta](../client/include/frame_timing.h)) when supplied.
 Render submissions also lend `id` and `overlay` byte views (little-endian u64
 and u32). Renderer callbacks can borrow `window` of kind `video.window` when
 SDL supplied a window. All views expire when the callback returns. This simple

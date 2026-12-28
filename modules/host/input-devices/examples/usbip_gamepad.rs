@@ -3,10 +3,8 @@
 //! --pcm tests composite USB audio instead. Both count actuator frames.
 #[cfg(target_os = "macos")]
 fn main() {
-    use streaming_input::sdl::SdlGamepad;
-    use streaming_usbip::macos::MacUsbIp;
-    use vibeshine_input_devices::{Packet, decode, usbip::UsbIpGamepads};
-    use vibeshine_sdk::{
+    use streaming_host_input_devices::{Packet, decode, usbip::UsbIpGamepads};
+    use streaming_host_sdk::{
         logging::Logger,
         outcome::Decision,
         stream::{
@@ -14,6 +12,8 @@ fn main() {
             ProviderResult,
         },
     };
+    use streaming_input::sdl::SdlGamepad;
+    use streaming_usbip::macos::MacUsbIp;
     struct ControllerOnly;
     impl InputProvider for ControllerOnly {
         fn apply(&mut self, _: InputEvent, _: &mut Decision) -> ProviderResult<()> {

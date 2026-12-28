@@ -1,5 +1,0 @@
-module CVibeshine [system] {
-    header "shim.h"
-    link "vibeshine_portable"
-    export *
-}

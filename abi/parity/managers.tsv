@@ -57,32 +57,32 @@ host-plugins	streaming_host_plugins::settings::Manager::snapshot	direct	managers
 host-plugins	streaming_host_plugins::settings::Manager::stage	adapter	extensions.@open	The extensions endpoint creates a byte stage with manager.stage() for its stage.register and stage.open routes.
 host-plugins	streaming_host_plugins::settings::Manager::updates	adapter	managers.@open	Manager.updates constructs the queue with the manager records and permissions.
 host-plugins	streaming_host_plugins::settings::Manager::updates_with_https	callback	managers.@open	Opt-in HTTPS transports through updates.https. The SDK verifies releases and applies policy.
-plugins	streaming_plugins::Manager::choose	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, choose. Return the complete protocol envelope.
-plugins	streaming_plugins::Manager::id	direct	managers.identity	Report the resolved application identity, semantic version and prepared paths.
-plugins	streaming_plugins::Manager::install	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, install. Return the complete protocol envelope.
-plugins	streaming_plugins::Manager::managed	adapter	managers.managed	Resolve the admitted managed selection and expose active revisions, effective luma tables and face destinations.
-plugins	streaming_plugins::Manager::new	lifecycle	managers.@open	Open the private host database and initialize the settings manager, or initialize a client with app identity and prepared paths.
-plugins	streaming_plugins::Manager::paths	direct	managers.identity	Report the resolved application identity, semantic version and prepared paths.
-plugins	streaming_plugins::Manager::preferences	adapter	native.arrange	The native manager arranges the requested contract using Manager::preferences().
-plugins	streaming_plugins::Manager::preview_repository	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, preview. Return the complete protocol envelope.
-plugins	streaming_plugins::Manager::refresh_repository	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, refresh. Return the complete protocol envelope.
-plugins	streaming_plugins::Manager::remove_repository	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, remove-repo. Return the complete protocol envelope.
-plugins	streaming_plugins::Manager::request	direct	managers.request	Execute the viewer manager argument array with no CLI progress printing.
-plugins	streaming_plugins::Manager::run_command	direct	managers.run_command	Dispatch companion CLI arguments with stdout and boolean handled result.
-plugins	streaming_plugins::Manager::run_preflight	callback	managers.run_preflight	Require a trusted peer attestation of native package safety before executing SDK preflight.
-plugins	streaming_plugins::Manager::save_settings	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, save-settings. Return the complete protocol envelope.
-plugins	streaming_plugins::Manager::set_enabled	adapter	managers.request	Use enable or disable with the viewer plugin ID, returning the manager envelope.
-plugins	streaming_plugins::Manager::state	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, state. Return the complete protocol envelope.
-plugins	streaming_plugins::Manager::trust_repository	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, trust. Return the complete protocol envelope.
-plugins	streaming_plugins::Manager::uninstall	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, uninstall. Return the complete protocol envelope.
-plugins	streaming_plugins::Manager::update	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, update. Return the complete protocol envelope.
-plugins	streaming_plugins::Manager::version	direct	managers.identity	Report the resolved application identity, semantic version and prepared paths.
-plugins	streaming_plugins::Manager::with_builtins	adapter	managers.@open	Client builtins carry owned metadata and settings corresponding to the static descriptor and field factory.
-plugins	streaming_plugins::incident::emit	direct	managers.incident	Route validated warn or error events to the SDK incident sink.
-plugins	streaming_plugins::incident::warn	direct	managers.incident	Route validated warn or error events to the SDK incident sink.
-plugins	streaming_plugins::plugins::protocol::Problem::code	direct	managers.request	Include stable SDK problem code and message on a failed management command.
-plugins	streaming_plugins::plugins::protocol::Problem::message	direct	managers.request	Include stable SDK problem code and message on a failed management command.
-plugins	streaming_plugins::plugins::protocol::progress	adapter	managers.protocol.run	Launcher dispatch enables the SDK progress reporter with its event limit. In-process request suppresses stdout.
-plugins	streaming_plugins::plugins::protocol::request	direct	managers.request	Execute the viewer manager argument array with no CLI progress printing.
-plugins	streaming_plugins::plugins::protocol::run	direct	managers.protocol.run	Dispatch the management command with SDK JSON Lines progress and final result on stdout.
-plugins	streaming_plugins::Manager::with_owned_builtins	adapter	managers.@open	Client builtins carry owned metadata and settings corresponding to the static descriptor and field factory.
+plugins	streaming_client_plugins::Manager::choose	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, choose. Return the complete protocol envelope.
+plugins	streaming_client_plugins::Manager::id	direct	managers.identity	Report the resolved application identity, semantic version and prepared paths.
+plugins	streaming_client_plugins::Manager::install	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, install. Return the complete protocol envelope.
+plugins	streaming_client_plugins::Manager::managed	adapter	managers.managed	Resolve the admitted managed selection and expose active revisions, effective luma tables and face destinations.
+plugins	streaming_client_plugins::Manager::new	lifecycle	managers.@open	Open the private host database and initialize the settings manager, or initialize a client with app identity and prepared paths.
+plugins	streaming_client_plugins::Manager::paths	direct	managers.identity	Report the resolved application identity, semantic version and prepared paths.
+plugins	streaming_client_plugins::Manager::preferences	adapter	native.arrange	The native manager arranges the requested contract using Manager::preferences().
+plugins	streaming_client_plugins::Manager::preview_repository	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, preview. Return the complete protocol envelope.
+plugins	streaming_client_plugins::Manager::refresh_repository	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, refresh. Return the complete protocol envelope.
+plugins	streaming_client_plugins::Manager::remove_repository	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, remove-repo. Return the complete protocol envelope.
+plugins	streaming_client_plugins::Manager::request	direct	managers.request	Execute the viewer manager argument array with no CLI progress printing.
+plugins	streaming_client_plugins::Manager::run_command	direct	managers.run_command	Dispatch companion CLI arguments with stdout and boolean handled result.
+plugins	streaming_client_plugins::Manager::run_preflight	callback	managers.run_preflight	Require a trusted peer attestation of native package safety before executing SDK preflight.
+plugins	streaming_client_plugins::Manager::save_settings	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, save-settings. Return the complete protocol envelope.
+plugins	streaming_client_plugins::Manager::set_enabled	adapter	managers.request	Use enable or disable with the viewer plugin ID, returning the manager envelope.
+plugins	streaming_client_plugins::Manager::state	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, state. Return the complete protocol envelope.
+plugins	streaming_client_plugins::Manager::trust_repository	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, trust. Return the complete protocol envelope.
+plugins	streaming_client_plugins::Manager::uninstall	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, uninstall. Return the complete protocol envelope.
+plugins	streaming_client_plugins::Manager::update	adapter	managers.request	Call the same Manager::request command used by the SDK convenience method, update. Return the complete protocol envelope.
+plugins	streaming_client_plugins::Manager::version	direct	managers.identity	Report the resolved application identity, semantic version and prepared paths.
+plugins	streaming_client_plugins::Manager::with_builtins	adapter	managers.@open	Client builtins carry owned metadata and settings corresponding to the static descriptor and field factory.
+plugins	streaming_client_plugins::incident::emit	direct	managers.incident	Route validated warn or error events to the SDK incident sink.
+plugins	streaming_client_plugins::incident::warn	direct	managers.incident	Route validated warn or error events to the SDK incident sink.
+plugins	streaming_client_plugins::plugins::protocol::Problem::code	direct	managers.request	Include stable SDK problem code and message on a failed management command.
+plugins	streaming_client_plugins::plugins::protocol::Problem::message	direct	managers.request	Include stable SDK problem code and message on a failed management command.
+plugins	streaming_client_plugins::plugins::protocol::progress	adapter	managers.protocol.run	Launcher dispatch enables the SDK progress reporter with its event limit. In-process request suppresses stdout.
+plugins	streaming_client_plugins::plugins::protocol::request	direct	managers.request	Execute the viewer manager argument array with no CLI progress printing.
+plugins	streaming_client_plugins::plugins::protocol::run	direct	managers.protocol.run	Dispatch the management command with SDK JSON Lines progress and final result on stdout.
+plugins	streaming_client_plugins::Manager::with_owned_builtins	adapter	managers.@open	Client builtins carry owned metadata and settings corresponding to the static descriptor and field factory.

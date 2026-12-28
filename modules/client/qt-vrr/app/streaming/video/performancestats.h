@@ -10,10 +10,10 @@ namespace PerformanceStats {
 struct ScoreText {
     char heading[96], counts[112], history[112], raw[128];
 
-    ScoreText(const M7PacingScore& s, const M7PolicyStats& plan)
+    ScoreText(const StreamingPacingScore& s, const StreamingPolicyStats& plan)
     {
         char percent[16];
-        m7_pacing_percent(percent,&plan,&s);
+        streaming_pacing_percent(percent,&plan,&s);
         std::snprintf(heading, sizeof(heading), "Smoothness: %s | Goal: %.2f%%",
                       percent, plan.goal_ppm / 10000.0);
         std::snprintf(counts, sizeof(counts), "%s: Failed %llu/%llu eligible | %llu unavoidable excluded",
@@ -32,8 +32,8 @@ struct ScoreText {
     }
 };
 
-inline std::string formatVrr(const M7PolicyStats& plan, const M7PacingScore* score,
-                             const M7DisplayHud* displayHud, int32_t flipDelayUs)
+inline std::string formatVrr(const StreamingPolicyStats& plan, const StreamingPacingScore* score,
+                             const StreamingDisplayHud* displayHud, int32_t flipDelayUs)
 {
     // Timed Vulkan can see asynchronous GPU completion. Other presenters
     // supply the effective plan after preparation and display constraints.
@@ -50,13 +50,13 @@ inline std::string formatVrr(const M7PolicyStats& plan, const M7PacingScore* sco
         if (displayHud->limit_us || displayHud->submit_median_us)
             flipDelayUs = displayHud->submit_median_us ? int32_t(displayHud->submit_median_us) : -1;
         if (displayHud->recent) {
-            M7PacingScore shortWindow{};
+            StreamingPacingScore shortWindow{};
             shortWindow.window_us = 5000000;
             shortWindow.eligible = displayHud->recent;
             shortWindow.failed = displayHud->missed;
             auto recentPlan = plan;
-            m7_publish_score(&recentPlan,&shortWindow,displayHud->severity);
-            m7_pacing_percent(recent,&recentPlan,&shortWindow);
+            streaming_publish_score(&recentPlan,&shortWindow,displayHud->severity);
+            streaming_pacing_percent(recent,&recentPlan,&shortWindow);
         }
     }
     if (flipDelayUs >= 0) std::snprintf(flip,sizeof flip,"%.2f ms",flipDelayUs/1000.);
@@ -73,7 +73,7 @@ inline std::string formatVrr(const M7PolicyStats& plan, const M7PacingScore* sco
                       static_cast<unsigned long long>(score->unavoidable));
     }
     char percent[16];
-    m7_pacing_percent(percent,&plan,score);
+    streaming_pacing_percent(percent,&plan,score);
     std::snprintf(text,sizeof text,
         "VRR buffer: %s | Smooth VRR: %s | Smoothness 5s: %s\n"
         "Smoothness%s: %s | Goal: %.2f%%%s\n"

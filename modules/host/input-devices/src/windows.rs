@@ -4,14 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::{Arc, Mutex, Weak};
 
-use vibeshine_sdk::lifecycle::{CleanupFailure, CleanupResult, ResourceClaim, ResourceReuse};
-use vibeshine_sdk::logging::{FailureAction, Logger, Warning};
-use vibeshine_sdk::outcome::Decision;
-use vibeshine_sdk::stream::{InputEvent, InputProvider, ProviderResult};
+use streaming_host_sdk::lifecycle::{CleanupFailure, CleanupResult, ResourceClaim, ResourceReuse};
+use streaming_host_sdk::logging::{FailureAction, Logger, Warning};
+use streaming_host_sdk::outcome::Decision;
+use streaming_host_sdk::stream::{InputEvent, InputProvider, ProviderResult};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 use super::KEYS;
-use streaming_device_output::desktop::{Desktop, Event};
+use streaming_host_device_output::desktop::{Desktop, Event};
 
 // SendInput targets one desktop. The host owns its single SDK claim.
 // Within that claim we track independent device presses. The last device
@@ -293,7 +293,7 @@ fn button(usage: u16) -> Option<VIRTUAL_KEY> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vibeshine_sdk::outcome::Disposition;
+    use streaming_host_sdk::outcome::Disposition;
 
     #[test]
     #[ignore = "requires a disposable interactive Windows desktop"]

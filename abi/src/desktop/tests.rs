@@ -95,14 +95,14 @@ fn supervised_layers_do_not_forward_denied_requests() {
     assert_eq!(call(d, "session.prepare", info)["rumble_percent"], 55);
     call(d, "layers.close", b"");
 }
-#[cfg(feature = "vibeshine-encode")]
+#[cfg(feature = "streaming-host-encode")]
 #[test]
 #[ignore = "requires FFmpeg with libx264"]
 fn qualified_video_round_trip() {
     qualified("qualify", 7);
     qualified("qualify.with", 8);
 }
-#[cfg(feature = "vibeshine-encode")]
+#[cfg(feature = "streaming-host-encode")]
 fn qualified(method: &str, expected: u64) {
     use host::encoder::{Codec, FrameKind, FrameRate, PixelFormat};
     let mut d = open(

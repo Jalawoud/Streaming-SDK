@@ -7,15 +7,15 @@ on:
         required: true
         type: choice
         options:
-          - client.input
-          - client.input-policy
-          - client.hud
-          - host.pointer
-          - host.input
-          - client.decode
-          - host.encode
-          - client.vrr
-          - client.frame-repair
+          - client.input.devices
+          - client.input.policy
+          - client.video.hud
+          - host.input.pointer
+          - host.input.devices
+          - client.video.decoder
+          - host.video.encoder
+          - client.video.pacing
+          - client.video.repair
 permissions:
   contents: read
 jobs:
@@ -27,31 +27,31 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - if: inputs.module == 'host.encode' || inputs.module == 'client.decode'
+      - if: inputs.module == 'host.video.encoder' || inputs.module == 'client.video.decoder'
         run: sudo apt-get update && sudo apt-get install -y libavcodec-dev libswscale-dev libva-dev libvulkan-dev libffmpeg-nvenc-dev
-      - if: inputs.module == 'client.vrr' || inputs.module == 'client.frame-repair'
+      - if: inputs.module == 'client.video.pacing' || inputs.module == 'client.video.repair'
         run: sudo apt-get update && sudo apt-get install -y libavutil-dev libsdl2-dev libgl-dev
       - working-directory: modules
         run: |
           mkdir dist
           case "$MODULE" in
-            client.input|host.input)
+            client.input.devices|host.input.devices)
               cargo run --locked -p streaming-input --features updates --example input-map -- export "$MODULE" > "dist/$MODULE.json"
-              if [[ "$MODULE" == client.input ]]; then
-                python3 pack-input.py dist/client.input.bin --keys dist/client.input.json
+              if [[ "$MODULE" == client.input.devices ]]; then
+                python3 pack-input.py dist/client.input.devices.bin --keys dist/client.input.devices.json
               fi ;;
-            client.input-policy)
-              rustc --edition=2024 --crate-type=cdylib -O input/provider.rs -o dist/client.input-policy.so ;;
-            client.hud)
-              cc -std=c11 -O2 -fPIC -shared hud/compact.c -o dist/client.hud.so ;;
-            host.pointer)
-              cargo build --locked --release -p streaming-device-output --example pointer_output
-              cp target/release/examples/libpointer_output.so dist/host.pointer.so ;;
-            client.decode|host.encode)
+            client.input.policy)
+              rustc --edition=2024 --crate-type=cdylib -O input/provider.rs -o dist/client.input.policy.so ;;
+            client.video.hud)
+              cc -std=c11 -O2 -fPIC -shared hud/compact.c -o dist/client.video.hud.so ;;
+            host.input.pointer)
+              cargo build --locked --release -p streaming-host-device-output --example pointer_output
+              cp target/release/examples/libpointer_output.so dist/host.input.pointer.so ;;
+            client.video.decoder|host.video.encoder)
               bash build-codecs.sh "$MODULE" dist ;;
-            client.vrr|client.frame-repair)
+            client.video.pacing|client.video.repair)
               source=client/core-vrr
-              if [[ "$MODULE" != client.vrr ]]; then source=client/core-repair; fi
+              if [[ "$MODULE" != client.video.pacing ]]; then source=client/core-repair; fi
               cmake -S "$source" -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
               cmake --build build --parallel 2
               cp build/core.*.so dist/ ;;

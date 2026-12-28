@@ -23,7 +23,7 @@
 #include <memory>
 #include <vector>
 
-namespace tsuki_vk {
+namespace streaming_vk {
 void require(bool ok, const char *why) {
   if (!ok)
     throw why;
@@ -79,7 +79,7 @@ struct Settings {
   float steps, periods;
 };
 static_assert(sizeof(Settings) == 56);
-static_assert(sizeof(M7Hdr) == 26);
+static_assert(sizeof(StreamingHdr) == 26);
 
 // The two plane slots always hold originals. The grid can be older because
 // an uncorrected picture skips both motion passes. Never use a different
@@ -89,7 +89,7 @@ struct MotionHistory {
   uint32_t fieldSequence{}, fieldTicks{}, fieldRtp{};
   bool valid{};
 
-  void advance(const M7FrameMeta *frame, Settings &settings) {
+  void advance(const StreamingFrameMeta *frame, Settings &settings) {
     if (!frame || !frame->tags[2] || frame->lost_packets) {
       *this = {};
       return;
@@ -182,13 +182,13 @@ void begin(VkCommandBuffer cmd) {
   info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   VK(vkBeginCommandBuffer(cmd, &info));
 }
-} // namespace tsuki_vk
-using namespace tsuki_vk;
+} // namespace streaming_vk
+using namespace streaming_vk;
 
 #include "composite.h"
 #include "draw_vulkan_stage.h"
 
-struct M7Display {
+struct StreamingDisplay {
   std::unique_ptr<PluginStage> plugins;
   PluginPass pass{};
   float hudScale = 1.f;
@@ -241,7 +241,7 @@ struct M7Display {
   float tickNs{};
   uint64_t tickMask{}, decodeUs{}, drawUs{}, projectionUs{}, originalUs{};
   Provider *codec{};
-  int input = M7_INPUT_DIRECT;
+  int input = STREAMING_INPUT_DIRECT;
 
   // PyroWave borrows these structures for the entire device lifetime.
   VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -249,7 +249,7 @@ struct M7Display {
   VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
   std::vector<const char *> deviceExtensions;
   PFN_vkSetHdrMetadataEXT setMetadata{};
-  M7Hdr mastering{}, applied{};
+  StreamingHdr mastering{}, applied{};
   PresentTiming timing;
   float priority = 1.f;
   VkDeviceQueueCreateInfo qci[2]{};
@@ -282,16 +282,16 @@ struct M7Display {
       vkDestroySwapchainKHR(device, chain, nullptr);
     chain = {};
   }
-  ~M7Display() {
+  ~StreamingDisplay() {
     worker.stop();
     if (timing.timed)
       std::fprintf(stderr, "[vulkan] %llu adaptive present timestamps\n",
                    (unsigned long long)timing.timed);
     if (device) {
-      if (timing.traceClock) m7_display_end_trace(this);
+      if (timing.traceClock) streaming_display_end_trace(this);
       else vkDeviceWaitIdle(device);
       if (plugins) plugins->composite.destroy();
-      m7_pyro_close(codec);
+      streaming_pyro_close(codec);
       vkDestroyFence(device, rendered, nullptr);
       vkDestroyCommandPool(device, pool, nullptr);
       vkDestroyCommandPool(device, computePool, nullptr);
@@ -513,13 +513,13 @@ struct M7Display {
     info.instance_create_info = &ici;
     info.device_create_info = &dci;
     const bool asyncDecode = dci.queueCreateInfoCount == 2;
-    if (input != M7_INPUT_DECODER) {
-      codec = m7_shared_open(info, width, height, full, ten, asyncDecode);
+    if (input != STREAMING_INPUT_DECODER) {
+      codec = streaming_shared_open(info, width, height, full, ten, asyncDecode);
       require(codec, "PyroWave shared device initialization failed");
     }
     if (asyncDecode)
       vkGetDeviceQueue(device, qci[1].queueFamilyIndex, 0, &compute);
-    if (input != M7_INPUT_DIRECT)
+    if (input != STREAMING_INPUT_DIRECT)
       std::fprintf(stderr, "[vulkan] planar upload (%s)\n",
                    codec ? "CPU filters, synchronous readback" : "planar decoder");
     else
@@ -932,7 +932,7 @@ struct M7Display {
       createImage(s.planes[i], {p.width, p.height}, p.view_format,
                   VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                       VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-                      (input == M7_INPUT_DIRECT ? 0 : VK_IMAGE_USAGE_TRANSFER_DST_BIT) |
+                      (input == STREAMING_INPUT_DIRECT ? 0 : VK_IMAGE_USAGE_TRANSFER_DST_BIT) |
                       (window ? 0 : VK_IMAGE_USAGE_TRANSFER_SRC_BIT), compute != VK_NULL_HANDLE);
       p.image = s.planes[i].image;
       imgs[i] = {sampler, s.planes[i].view,
@@ -942,7 +942,7 @@ struct M7Display {
     bi.size = (lutWords + counterOffset + (measurePixels ? counterWords : 0)) * sizeof(uint32_t);
     bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     const auto hudSize = bi.size;
-    if (input != M7_INPUT_DIRECT) {
+    if (input != STREAMING_INPUT_DIRECT) {
       bi.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
       for (int i = 0; i < 3; ++i) {
         const auto &p = s.buffers.planes[i];
@@ -1014,7 +1014,7 @@ struct M7Display {
     for (unsigned i=2; i<s.recordedQueries; i+=2) {
       auto id = s.traceIds[i/2-1];
       if (!id) continue;
-      m7_fsr_log("[fsr-v1] id=%" PRIu64 " gpu_start=%" PRIu64 " gpu_end=%" PRIu64
+      streaming_fsr_log("[fsr-v1] id=%" PRIu64 " gpu_start=%" PRIu64 " gpu_end=%" PRIu64
                    " decode_start=%" PRIu64 " decode_end=%" PRIu64 " gpu_ns=%.0f"
                    " calibration_us=%" PRIu64 " deviation_ns=%" PRIu64 " sampled=%" PRIu64 "\n",
                    id, at(i), at(i+1), i==2 ? at(0) : 0, i==2 ? at(1) : 0,
@@ -1049,7 +1049,7 @@ struct M7Display {
                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
     }
   }
-  int decode(const uint8_t *bytes, size_t length, const M7PyroPacket *packets,
+  int decode(const uint8_t *bytes, size_t length, const StreamingPyroPacket *packets,
              size_t count, uint32_t critical) {
     prepared = motionPrepared = canPredict = false;
     projectedSteps = 0;
@@ -1115,7 +1115,7 @@ struct M7Display {
       vkCmdWriteTimestamp2(s.decode, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
                            s.timestamps, 0);
     }
-    const bool planar = input != M7_INPUT_DIRECT;
+    const bool planar = input != STREAMING_INPUT_DIRECT;
     const auto layout = planar ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
     const auto stages = planar ? VK_PIPELINE_STAGE_2_COPY_BIT :
         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
@@ -1135,10 +1135,10 @@ struct M7Display {
     if (planar) {
       upload(s, bytes, length);
     } else {
-      int status = m7_shared_decode(codec, bytes, length, packets, count,
+      int status = streaming_shared_decode(codec, bytes, length, packets, count,
                                    critical, s.decode, s.buffers);
       if (status != 1) {
-        SDL_SetError("%s", m7_pyro_last_failure(codec));
+        SDL_SetError("%s", streaming_pyro_last_failure(codec));
         return status;
       }
     }
@@ -1335,7 +1335,7 @@ struct M7Display {
   }
   void draw(int pq, float fraction, const uint32_t *pixels, int w, int h,
             int stride, uint64_t revision, const uint8_t *graph, int count,
-            const M7FrameMeta *frame) {
+            const StreamingFrameMeta *frame) {
     Slot &s = slots[current];
     require(fraction == 0 || (smoothing && hasHistory && fraction >= .5f &&
                               fraction <= 1.25f),
@@ -1580,7 +1580,7 @@ struct M7Display {
     p.pImageIndices = &index;
     auto result = timing.present(device, queue, p, leadUs, deadline, clock, submitted);
     if (timing.traceClock && traceId) {
-      m7_fsr_log("[fsr-v1] id=%" PRIu64 " decode_queue=%" PRIu64
+      streaming_fsr_log("[fsr-v1] id=%" PRIu64 " decode_queue=%" PRIu64
                    " acquire=%" PRIu64 " acquired=%" PRIu64 " draw_queue=%" PRIu64
                    " vk_enter=%" PRIu64 " vk_leave=%" PRIu64 " vk_result=%d lead=%" PRIu64
                    " wsi_ns=%" PRIu64 " wsi_domain=%d wsi_error_ns=%" PRIu64 " image=%u"
@@ -1609,33 +1609,33 @@ template <class F> static int protect(F run) {
     return SDL_SetError("Vulkan presenter exception");
   }
 }
-M7Display *m7_display_open(SDL_Window *window, int profile, int width,
+StreamingDisplay *streaming_display_open(SDL_Window *window, int profile, int width,
                            int height, int hdr, int vsync, int smoothing,
                            uint32_t desaturate, const uint32_t *luma,
                            int timedImages, int fps) {
-  return m7_display_open_input(window, profile, width, height, hdr, vsync,
+  return streaming_display_open_input(window, profile, width, height, hdr, vsync,
                                 smoothing, desaturate, luma, timedImages, fps,
-                                M7_INPUT_DIRECT);
+                                STREAMING_INPUT_DIRECT);
 }
-M7Display *m7_display_open_input(SDL_Window *window, int profile, int width,
+StreamingDisplay *streaming_display_open_input(SDL_Window *window, int profile, int width,
                                  int height, int hdr, int vsync, int smoothing,
                                  uint32_t desaturate, const uint32_t *luma,
                                  int timedImages, int fps, int input) {
-  M7Display *out = nullptr;
+  StreamingDisplay *out = nullptr;
   protect([&]() {
     require(profile == 0x10000 || profile == 0x20000 || profile == 0x40000 ||
                 profile == 0x80000,
             "invalid PyroWave profile");
     require(!hdr || profile >= 0x40000, "HDR requires ten bits");
     require(desaturate <= 100, "invalid grayscale strength");
-    require(input >= M7_INPUT_DIRECT && input <= M7_INPUT_DECODER, "invalid plane source");
+    require(input >= STREAMING_INPUT_DIRECT && input <= STREAMING_INPUT_DECODER, "invalid plane source");
     const bool full = profile == 0x20000 || profile == 0x80000;
     require(width >= 256 && height >= 256 && width <= 8192 && height <= 8192 &&
             width * height <= 3840 * 2160 && (full || !((width | height) & 1)),
             "invalid PyroWave dimensions");
-    const char *optIn = input == M7_INPUT_DIRECT ? SDL_getenv("SOOKI_PYRO_ASYNC_COMPUTE") : nullptr;
+    const char *optIn = input == STREAMING_INPUT_DIRECT ? SDL_getenv("SOOKI_PYRO_ASYNC_COMPUTE") : nullptr;
     for (;;) {
-      auto d = std::make_unique<M7Display>();
+      auto d = std::make_unique<StreamingDisplay>();
       d->window = window;
       d->input = input;
       d->ten = profile >= 0x40000;
@@ -1683,55 +1683,55 @@ M7Display *m7_display_open_input(SDL_Window *window, int profile, int width,
   });
   return out;
 }
-int m7_display_readback(M7Display *d, const uint8_t *bytes, size_t length,
-                        const M7PyroPacket *packets, size_t count, uint32_t critical,
+int streaming_display_readback(StreamingDisplay *d, const uint8_t *bytes, size_t length,
+                        const StreamingPyroPacket *packets, size_t count, uint32_t critical,
                         uint8_t *planes, size_t capacity) {
-  if (!d || d->input != M7_INPUT_FILTER)
+  if (!d || d->input != STREAMING_INPUT_FILTER)
     return SDL_SetError("not a filter display");
-  int r = m7_pyro_decode_v2(d->codec, bytes, length, packets, count, critical, planes, capacity);
-  if (r <= 0) SDL_SetError("%s", m7_pyro_last_failure(d->codec));
+  int r = streaming_pyro_decode_v2(d->codec, bytes, length, packets, count, critical, planes, capacity);
+  if (r <= 0) SDL_SetError("%s", streaming_pyro_last_failure(d->codec));
   return r;
 }
-int m7_display_upload(M7Display *d, const uint8_t *planes, size_t length) {
-  if (!d || d->input == M7_INPUT_DIRECT)
+int streaming_display_upload(StreamingDisplay *d, const uint8_t *planes, size_t length) {
+  if (!d || d->input == STREAMING_INPUT_DIRECT)
     return SDL_SetError("not a planar display");
   return protect([&]() { return d->decode(planes, length, nullptr, 0, 0); });
 }
 // During a timed present the worker owns the swapchain and graphics
 // queue. Only an independent decode on the separate compute queue can
 // overlap it. A history release would submit to graphics as well.
-int m7_display_can_overlap_decode(const M7Display *d) {
-  return d->input == M7_INPUT_DIRECT && d->playout && d->timedFifo && d->compute && d->compute != d->queue &&
+int streaming_display_can_overlap_decode(const StreamingDisplay *d) {
+  return d->input == STREAMING_INPUT_DIRECT && d->playout && d->timedFifo && d->compute && d->compute != d->queue &&
          !d->historyRead && !d->reading && !d->slots[d->current].decodePending;
 }
-int m7_display_decode(M7Display *d, const uint8_t *bytes, size_t length,
-                      const M7PyroPacket *packets, size_t count,
+int streaming_display_decode(StreamingDisplay *d, const uint8_t *bytes, size_t length,
+                      const StreamingPyroPacket *packets, size_t count,
                       uint32_t critical) {
-  if (!d || d->input != M7_INPUT_DIRECT)
+  if (!d || d->input != STREAMING_INPUT_DIRECT)
     return SDL_SetError("not a direct display");
   return protect(
       [&]() { return d->decode(bytes, length, packets, count, critical); });
 }
-void m7_display_hud_scale(M7Display *d, unsigned percent) {
+void streaming_display_hud_scale(StreamingDisplay *d, unsigned percent) {
   if (d && percent >= 75 && percent <= 175)
     d->hudScale = percent / 100.f;
 }
-int m7_display_draw(M7Display *d, int pq, float fraction,
+int streaming_display_draw(StreamingDisplay *d, int pq, float fraction,
                     const uint32_t *pixels, int w, int h, int stride,
                     uint64_t revision, const uint8_t *graph, int count) {
-  return m7_display_draw_frame(d, pq, fraction, pixels, w, h, stride, revision,
+  return streaming_display_draw_frame(d, pq, fraction, pixels, w, h, stride, revision,
                                graph, count, nullptr);
 }
-int m7_display_draw_frame(M7Display *d, int pq, float fraction,
+int streaming_display_draw_frame(StreamingDisplay *d, int pq, float fraction,
                           const uint32_t *pixels, int w, int h, int stride,
                           uint64_t revision, const uint8_t *graph, int count,
-                          const M7FrameMeta *frame) {
+                          const StreamingFrameMeta *frame) {
   return protect([&]() {
     d->draw(pq, fraction, pixels, w, h, stride, revision, graph, count, frame);
     return 0;
   });
 }
-void *m7_display_draw_device(M7Display *d) {
+void *streaming_display_draw_device(StreamingDisplay *d) {
   if (protect([&]() {
       if (!d->plugins) {
         d->plugins = std::make_unique<PluginStage>();
@@ -1743,16 +1743,16 @@ void *m7_display_draw_device(M7Display *d) {
     })) return nullptr;
   return &d->plugins->deviceInfo;
 }
-void m7_display_set_draw(M7Display *d, void *inputs, uint64_t id, uint64_t now) {
+void streaming_display_set_draw(StreamingDisplay *d, void *inputs, uint64_t id, uint64_t now) {
   d->pass = {static_cast<DrawInputs *>(inputs), id, now, nullptr};
 }
-void m7_display_finish_draw(M7Display *d) {
+void streaming_display_finish_draw(StreamingDisplay *d) {
   if (d->plugins) vkDeviceWaitIdle(d->device);
 }
-int m7_display_redraw(M7Display *d) {
+int streaming_display_redraw(StreamingDisplay *d) {
   return protect([&] { return d->redraw(); });
 }
-void m7_display_reset_motion(M7Display *d) {
+void streaming_display_reset_motion(StreamingDisplay *d) {
   if (d->plugins) {
     d->plugins->hasPrevious = false;
     ++d->plugins->epoch;
@@ -1765,41 +1765,41 @@ void m7_display_reset_motion(M7Display *d) {
   d->projectedSteps = 0;
   // Leave the device layout and any in-flight reads intact.
 }
-int m7_display_predict(M7Display *d, float fraction) {
+int streaming_display_predict(StreamingDisplay *d, float fraction) {
   return protect([&]() { return d->predict(fraction); });
 }
-int m7_display_replace(M7Display *d) {
-  return m7_display_replace_step(d, 1);
+int streaming_display_replace(StreamingDisplay *d) {
+  return streaming_display_replace_step(d, 1);
 }
-int m7_display_replace_step(M7Display *d, unsigned step) {
-  return m7_display_project(d, step, 1.f + step);
+int streaming_display_replace_step(StreamingDisplay *d, unsigned step) {
+  return streaming_display_project(d, step, 1.f + step);
 }
-int m7_display_project(M7Display *d, unsigned step, float phase) {
+int streaming_display_project(StreamingDisplay *d, unsigned step, float phase) {
   return protect([&]() { return step ? d->predict(phase, step) : 0; });
 }
-int m7_display_prepare_projection(M7Display *d, float phase) {
+int streaming_display_prepare_projection(StreamingDisplay *d, float phase) {
   return protect([&] { return d->prepareProjection(phase); });
 }
-int m7_display_prepare_stall(M7Display *d, unsigned step, float phase) {
+int streaming_display_prepare_stall(StreamingDisplay *d, unsigned step, float phase) {
   return protect([&] { return step ? d->prepareProjection(phase, false, step) : 0; });
 }
-int m7_display_prepare_motion(M7Display *d) {
+int streaming_display_prepare_motion(StreamingDisplay *d) {
   // Only the final pixel pass uses phase. Search and resolve are pair-relative.
   return protect([&] { return d->prepareProjection(2.f, true); });
 }
-uint64_t m7_display_motion_time(const M7Display *d, uint64_t *finish) {
+uint64_t streaming_display_motion_time(const StreamingDisplay *d, uint64_t *finish) {
   *finish = d->finishUs;
   return d->motionUs;
 }
-int m7_display_timed_fifo(const M7Display *d) {
+int streaming_display_timed_fifo(const StreamingDisplay *d) {
   return d->timedFifo ? int(d->targets.size()) : 0;
 }
-int m7_display_start_worker(M7Display *d, uint64_t (*clock)(), int playout) {
+int streaming_display_start_worker(StreamingDisplay *d, uint64_t (*clock)(), int playout) {
   return protect([&] {
     d->playout = playout != 0;
     d->serviceClock = d->playout ? clock : nullptr;
     d->worker.start(clock, [](void *p, uint64_t deadline, uint64_t (*now)(), uint64_t &stamp) {
-      auto *display = static_cast<M7Display *>(p);
+      auto *display = static_cast<StreamingDisplay *>(p);
       if (display->playout && display->timedFifo)
         return display->present(0, deadline, now, &stamp);
       // Single-flight compatibility path, also used if a recreated swapchain
@@ -1814,29 +1814,29 @@ int m7_display_start_worker(M7Display *d, uint64_t (*clock)(), int playout) {
     return 0;
   });
 }
-int m7_display_enqueue(M7Display *d, uint64_t target, uint64_t (*gate)(void *), void *tracker) {
+int streaming_display_enqueue(StreamingDisplay *d, uint64_t target, uint64_t (*gate)(void *), void *tracker) {
   return d->worker.enqueue(target, gate, tracker) ? 0 : SDL_SetError("Vulkan handoff still pending");
 }
-int m7_display_finish(M7Display *d, uint64_t *stamp, uint64_t *target) {
+int streaming_display_finish(StreamingDisplay *d, uint64_t *stamp, uint64_t *target) {
   int status = d->worker.finish(*stamp, *target);
   return status < 0 ? SDL_SetError("Vulkan presentation worker failed") : status;
 }
-int m7_display_timed(const M7Display *d) {
+int streaming_display_timed(const StreamingDisplay *d) {
   return d->timing.available;
 }
-void m7_display_tag_original(M7Display *d, uint64_t id, uint64_t decodeCall) {
+void streaming_display_tag_original(StreamingDisplay *d, uint64_t id, uint64_t decodeCall) {
   auto &s = d->slots[d->current ^ 1];
   s.originalId = id;
   s.decodeCall = decodeCall;
 }
-uint64_t m7_display_retired_ready(const M7Display *d, uint64_t *id, uint64_t *real,
+uint64_t streaming_display_retired_ready(const StreamingDisplay *d, uint64_t *id, uint64_t *real,
                                   uint64_t *projection) {
   *id = d->retiredId;
   *real = d->realService;
   *projection = d->projectionService;
   return d->retiredReady;
 }
-void m7_display_end_trace(M7Display *d) {
+void streaming_display_end_trace(StreamingDisplay *d) {
   // The display outlives Playback. Retire the last two GPU slots before
   // its diagnostic writer closes, without waiting during frame delivery.
   if (d->timing.traceClock && vkDeviceWaitIdle(d->device) == VK_SUCCESS) {
@@ -1849,7 +1849,7 @@ void m7_display_end_trace(M7Display *d) {
   }
   d->timing.traceClock = nullptr;
 }
-void m7_display_trace(M7Display *d, uint64_t (*clock)(), uint64_t serial) {
+void streaming_display_trace(StreamingDisplay *d, uint64_t (*clock)(), uint64_t serial) {
   d->timing.traceClock = clock;
   d->traceId = serial;
   // The next compute submission may precede this image's presentation.
@@ -1858,28 +1858,28 @@ void m7_display_trace(M7Display *d, uint64_t (*clock)(), uint64_t serial) {
   if (serial && s.recordedQueries >= 4 && s.recordedQueries <= 16)
     s.traceIds[s.recordedQueries/2-2] = serial;
 }
-int m7_display_present(M7Display *d, uint64_t leadUs) {
+int streaming_display_present(StreamingDisplay *d, uint64_t leadUs) {
   return protect([&]() { return d->present(leadUs); });
 }
-void m7_display_close(M7Display *d) { delete d; }
+void streaming_display_close(StreamingDisplay *d) { delete d; }
 
-void m7_display_hdr(M7Display *d, const M7Hdr *metadata) {
-  d->mastering = metadata ? *metadata : M7Hdr{};
+void streaming_display_hdr(StreamingDisplay *d, const StreamingHdr *metadata) {
+  d->mastering = metadata ? *metadata : StreamingHdr{};
 }
 
-void m7_display_extent(const M7Display *d, uint32_t *width, uint32_t *height) {
+void streaming_display_extent(const StreamingDisplay *d, uint32_t *width, uint32_t *height) {
   *width = d->extent.width;
   *height = d->extent.height;
 }
 
-uint64_t m7_display_gpu_time(M7Display *d, uint64_t *draw) {
+uint64_t streaming_display_gpu_time(StreamingDisplay *d, uint64_t *draw) {
   *draw = d->drawUs;
   return d->decodeUs;
 }
-uint64_t m7_display_original_time(const M7Display *d) {
+uint64_t streaming_display_original_time(const StreamingDisplay *d) {
   return d->originalUs;
 }
-uint64_t m7_display_decode_ready(const M7Display *d, uint64_t by) {
+uint64_t streaming_display_decode_ready(const StreamingDisplay *d, uint64_t by) {
   const auto fence = d->slots[d->current].decoded;
   if (!d->serviceClock || !fence) return 0;
   const uint64_t now = d->serviceClock();
@@ -1889,13 +1889,13 @@ uint64_t m7_display_decode_ready(const M7Display *d, uint64_t by) {
   const auto result = vkWaitForFences(d->device, 1, &fence, VK_TRUE, (by-now)*1000);
   return result == VK_SUCCESS ? d->serviceClock() : 0;
 }
-uint64_t m7_display_interpolation_time(const M7Display *d) {
+uint64_t streaming_display_interpolation_time(const StreamingDisplay *d) {
   return d->interpolationUs;
 }
-uint64_t m7_display_projection_time(const M7Display *d) {
+uint64_t streaming_display_projection_time(const StreamingDisplay *d) {
   return d->projectionUs;
 }
-uint32_t m7_display_changed_pixels(M7Display *d, uint32_t *changed) {
+uint32_t streaming_display_changed_pixels(StreamingDisplay *d, uint32_t *changed) {
   *changed = d->changedPixels;
   auto total = d->retiredPixels;
   d->retiredPixels = 0;

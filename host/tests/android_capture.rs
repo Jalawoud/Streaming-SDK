@@ -1,4 +1,4 @@
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     encoder::{
         ColorInfo, ColorRange, ColorSpace, CpuPlane, EncoderError, EncoderErrorKind, EncoderFrame,
         PixelFormat,

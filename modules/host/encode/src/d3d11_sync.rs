@@ -1,6 +1,6 @@
 //! D3D11 synchronization decisions shared by the Windows adapter and tests.
 
-use vibeshine_sdk::encoder::NativeSync;
+use streaming_host_sdk::encoder::NativeSync;
 
 pub(crate) fn synchronization_matches(sync: NativeSync, actual_keyed: bool) -> bool {
     matches!(sync, NativeSync::WindowsKeyedMutex { .. }) == actual_keyed
@@ -35,7 +35,7 @@ pub(crate) fn retire_keyed<T>(hresult: i32, resources: T, retain: impl FnOnce(T)
 mod tests {
     use super::*;
     use std::{num::NonZeroUsize, sync::Arc};
-    use vibeshine_sdk::encoder::NativeResource;
+    use streaming_host_sdk::encoder::NativeResource;
 
     #[test]
     fn keyed_textures_require_keyed_synchronization_even_with_a_declared_fence() {

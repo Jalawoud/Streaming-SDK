@@ -2,7 +2,7 @@
 
 use super::header;
 use std::{fmt, mem::size_of};
-use vibeshine_sdk::logging::{FailureAction, Logger, Warning};
+use streaming_host_sdk::logging::{FailureAction, Logger, Warning};
 use windows::Win32::{
     Devices::Display::*,
     Foundation::{

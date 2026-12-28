@@ -501,7 +501,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "stream-compat"
+name = "streaming-compat"
 version = "0.1.0"
 
 [[package]]
@@ -513,24 +513,24 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
- "stream-compat",
+ "streaming-compat",
  "streaming-host-services",
  "streaming-updates",
- "tsuki-sdk",
- "vibeshine-network-reporting",
- "vibeshine-portable",
- "vibeshine-portable-session",
- "vibeshine-sdk",
- "vibeshine-sdk-sandbox",
- "vibeshine-sdk-security",
+ "streaming-client-sdk",
+ "streaming-host-network-reporting",
+ "streaming-portable",
+ "streaming-portable-session",
+ "streaming-host-sdk",
+ "streaming-sandbox",
+ "streaming-security",
 ]
 
 [[package]]
 name = "streaming-host-services"
 version = "0.1.0"
 dependencies = [
- "vibeshine-network-reporting",
- "vibeshine-sdk",
+ "streaming-host-network-reporting",
+ "streaming-host-sdk",
 ]
 
 [[package]]
@@ -597,7 +597,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "tsuki-sdk"
+name = "streaming-client-sdk"
 version = "0.1.0"
 dependencies = [
  "semver",
@@ -664,23 +664,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
-name = "vibeshine-network-reporting"
+name = "streaming-host-network-reporting"
 version = "0.1.0"
 
 [[package]]
-name = "vibeshine-portable"
+name = "streaming-portable"
 version = "1.0.0"
 
 [[package]]
-name = "vibeshine-portable-session"
+name = "streaming-portable-session"
 version = "1.0.0"
 dependencies = [
- "vibeshine-portable",
- "vibeshine-sdk",
+ "streaming-portable",
+ "streaming-host-sdk",
 ]
 
 [[package]]
-name = "vibeshine-sdk"
+name = "streaming-host-sdk"
 version = "0.7.0"
 dependencies = [
  "rustix",
@@ -691,30 +691,30 @@ dependencies = [
 ]
 
 [[package]]
-name = "vibeshine-sdk-sandbox"
+name = "streaming-sandbox"
 version = "0.1.0"
 dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "vibeshine-sdk",
- "vibeshine-sdk-security",
- "vibeshine-worker-windows",
+ "streaming-host-sdk",
+ "streaming-security",
+ "streaming-worker-windows",
 ]
 
 [[package]]
-name = "vibeshine-sdk-security"
+name = "streaming-security"
 version = "0.1.0"
 dependencies = [
  "serde",
- "vibeshine-sdk",
+ "streaming-host-sdk",
 ]
 
 [[package]]
-name = "vibeshine-worker-windows"
+name = "streaming-worker-windows"
 version = "0.1.0"
 dependencies = [
- "vibeshine-sdk",
+ "streaming-host-sdk",
  "windows-sys 0.61.2",
 ]
 

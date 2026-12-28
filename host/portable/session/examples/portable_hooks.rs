@@ -1,17 +1,17 @@
 //! Reuse an SDK 0.7 session provider unchanged. The small outer wrapper
 //! implements the same test-only phase query as the other language examples.
 
-use vibeshine_portable_session::{
-    bindings::{Completion, Error, Phase, Plan, Plugin, Reply, Request, Services, Status, Stream},
-    export::Hooks,
-    export_plugin,
-};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     lifecycle::ProviderContext,
     logging::Logger,
     outcome::Decision,
     session::{SessionHooks, StreamInfo, StreamPlan},
     stream::ProviderResult,
+};
+use streaming_portable_session::{
+    bindings::{Completion, Error, Phase, Plan, Plugin, Reply, Request, Services, Status, Stream},
+    export::Hooks,
+    export_plugin,
 };
 
 struct Controller;

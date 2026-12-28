@@ -1,7 +1,7 @@
 //! Standalone dialect. No host crate, console bundle, privileged resource,
 //! ambient file access or assumed plugin identity. Profiles are volatile.
 use std::{collections::BTreeMap, sync::Mutex};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     client::*,
     logging::{FailureAction, Logger, Warning},
     outcome::Decision,
@@ -679,6 +679,6 @@ impl Protocol for Workshop {
 }
 
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
-    vibeshine_sdk::client::worker::router(Workshop::default())?.publish()?;
+    streaming_host_sdk::client::worker::router(Workshop::default())?.publish()?;
     Ok(())
 }

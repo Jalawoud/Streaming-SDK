@@ -1,4 +1,4 @@
-modules/host/encode-truehdr	vibeshine_encode_truehdr::windows::TrueHdr::new	lifecycle	hdr.windows_open	Constructs the explicit NVIDIA effect with the approved device registration held by the endpoint.
-modules/host/encode-truehdr	vibeshine_encode_truehdr::windows::TrueHdr::prepare	callback	hdr.windows_prepare	Uses the NVIDIA model and returns its fallback reason or a borrowed same-device scRGB texture.
-modules/host/encode-truehdr	vibeshine_encode_truehdr::windows::WindowsHdr::for_adapter	lifecycle	hdr.windows_open	Selects the SDK effect for the adapter and host provider setting.
-modules/host/encode-truehdr	vibeshine_encode_truehdr::windows::WindowsHdr::prepare	callback	hdr.windows_prepare	Invokes the adapter-selected effect and pins the source and output until the host confirms completion.
+modules/host/encode-truehdr	streaming_host_encode_truehdr::windows::TrueHdr::new	lifecycle	hdr.windows_open	Constructs the explicit NVIDIA effect with the approved device registration held by the endpoint.
+modules/host/encode-truehdr	streaming_host_encode_truehdr::windows::TrueHdr::prepare	callback	hdr.windows_prepare	Uses the NVIDIA model and returns its fallback reason or a borrowed same-device scRGB texture.
+modules/host/encode-truehdr	streaming_host_encode_truehdr::windows::WindowsHdr::for_adapter	lifecycle	hdr.windows_open	Selects the SDK effect for the adapter and host provider setting.
+modules/host/encode-truehdr	streaming_host_encode_truehdr::windows::WindowsHdr::prepare	callback	hdr.windows_prepare	Invokes the adapter-selected effect and pins the source and output until the host confirms completion.

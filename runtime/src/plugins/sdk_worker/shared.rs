@@ -10,7 +10,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use vibeshine_sdk_sandbox::{Local, Sandbox, WorkerProcess};
+use streaming_sandbox::{Local, Sandbox, WorkerProcess};
 
 #[path = "shared/transport.rs"]
 mod transport;
@@ -30,8 +30,8 @@ pub(crate) fn shutdown() {
 impl Core {
     fn start() -> Result<Arc<Self>> {
         Self::spawn(Sandbox::new(
-            "core.tsuki",
-            include_bytes!(env!("TSUKI_CORE_IMAGE")),
+            "core.client",
+            include_bytes!(env!("STREAMING_CORE_IMAGE")),
         ))
     }
 
@@ -145,10 +145,10 @@ impl Channel {
             })
             .ok_or("invalid external pacing library")?;
         let library = crate::plugins::external::snapshot(path)?;
-        let mut sandbox = Sandbox::new(id, include_bytes!(env!("TSUKI_CORE_IMAGE")));
-        sandbox.resources.client_plugin = Some(vibeshine_sdk_sandbox::ClientPlugin {
+        let mut sandbox = Sandbox::new(id, include_bytes!(env!("STREAMING_CORE_IMAGE")));
+        sandbox.resources.client_plugin = Some(streaming_sandbox::ClientPlugin {
             library: &library,
-            stock_vrr: Some(include_bytes!(env!("TSUKI_VRR_BRIDGE"))),
+            stock_vrr: Some(include_bytes!(env!("STREAMING_VRR_BRIDGE"))),
             media: false,
             stats: false,
             #[cfg(windows)]
@@ -171,7 +171,7 @@ impl Channel {
         if id == 1 {
             core.process.lock().unwrap().confirm();
             if shared {
-                eprintln!("[plugins] core.tsuki: shared SDK User worker, no additional grants");
+                eprintln!("[plugins] core.client: shared SDK User worker, no additional grants");
             }
         }
         eprintln!("[plugins] {owner}: core channel {id}");

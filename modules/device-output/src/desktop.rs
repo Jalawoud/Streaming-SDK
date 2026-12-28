@@ -5,7 +5,7 @@
 use std::io;
 
 pub const DESKTOP: streaming_updates::Module = streaming_updates::Module {
-    id: "host.desktop-input",
+    id: "host.input.desktop",
     contract: "desktop-input/1",
     ..super::POINTER
 };

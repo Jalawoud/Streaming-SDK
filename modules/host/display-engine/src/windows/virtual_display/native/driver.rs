@@ -189,7 +189,7 @@ impl Driver {
         let title = name
             .map(str::trim)
             .filter(|name| !name.is_empty())
-            .unwrap_or("Vibeshine Virtual Screen");
+            .unwrap_or("Streaming Virtual Screen");
         for (byte, ch) in request[56..87].iter_mut().zip(title.chars()) {
             *byte = if ch.is_ascii_graphic() || ch == ' ' {
                 ch as u8
@@ -650,7 +650,7 @@ mod tests {
         assert_ne!(&stable[96..], &repeated[96..]);
         let regular = Driver::create_request(first, mode, None);
         assert_eq!(read32(&regular, 88), 1);
-        assert_eq!(&regular[56..80], b"Vibeshine Virtual Screen");
+        assert_eq!(&regular[56..80], b"Streaming Virtual Screen");
     }
 
     #[test]

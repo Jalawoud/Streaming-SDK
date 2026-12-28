@@ -16,7 +16,7 @@ pub(super) struct PointerMode(MEMORY_MAPPED_VIEW_ADDRESS);
 #[cfg(windows)]
 impl PointerMode {
     pub(super) fn open(id: [u8; 8]) -> Option<Self> {
-        let name: Vec<_> = format!("Local\\Amaterasu.Pointer.v1.{}\0", hex::encode(id))
+        let name: Vec<_> = format!("Local\\Streaming.Pointer.v1.{}\0", hex::encode(id))
             .encode_utf16()
             .collect();
         // SAFETY: terminated name, read-only, non-inheritable. A missing

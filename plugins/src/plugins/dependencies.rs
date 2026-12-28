@@ -1,7 +1,7 @@
 //! Share dependency identities, version checks and release pins with the SDK.
-//! Tsuki checks legacy managed IDs in Manifest::validate and resolves the
+//! The client checks legacy managed IDs in Manifest::validate and resolves the
 //! user's operation choices separately from package metadata.
-pub(super) use vibeshine_sdk::plugins::{
+pub(super) use streaming_host_sdk::plugins::{
     Links, Lock, Pin, Required, Status, canonical, matches, release_redirect, repository, unique,
 };
 

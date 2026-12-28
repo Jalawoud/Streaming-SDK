@@ -5,18 +5,18 @@ fn main() -> streaming_updates::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [action, id] = args.as_slice() else {
         return Err(
-            "expected export|active|status|check|update|rollback client.input|host.input".into(),
+            "expected export|active|status|check|update|rollback client.input.devices|host.input.devices".into(),
         );
     };
     let module = match id.as_str() {
-        "client.input" => &CLIENT,
-        "host.input" => &HOST,
+        "client.input.devices" => &CLIENT,
+        "host.input.devices" => &HOST,
         _ => return Err("unknown input module".into()),
     };
     let json = match (action.as_str(), id.as_str()) {
-        ("export", "client.input") => serde_json::to_string(&bundled_client())?,
+        ("export", "client.input.devices") => serde_json::to_string(&bundled_client())?,
         ("export", _) => serde_json::to_string(BUNDLED_KEYS)?,
-        ("active", "client.input") => {
+        ("active", "client.input.devices") => {
             let keys: Vec<_> = (0..512).filter_map(|s| vk(s).map(|v| (s, v))).collect();
             serde_json::to_string(&keys)?
         }

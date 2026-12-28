@@ -141,14 +141,14 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
     }
     let diagnostics = peer.clone().filter(|_| c.diagnostics);
     if c.ffmpeg {
-        #[cfg(not(feature = "vibeshine-encode"))]
+        #[cfg(not(feature = "streaming-host-encode"))]
         return Err(Error::unsupported());
-        #[cfg(feature = "vibeshine-encode")]
+        #[cfg(feature = "streaming-host-encode")]
         {
             ids.insert("ffmpeg".to_owned());
             registry.add_builtin(
                 "ffmpeg",
-                Arc::new(vibeshine_encode::FfmpegProvider::default()),
+                Arc::new(streaming_host_encode::FfmpegProvider::default()),
                 logger(&diagnostics, "encoder.ffmpeg"),
             );
         }

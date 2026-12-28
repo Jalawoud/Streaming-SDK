@@ -1,6 +1,5 @@
 use std::{io, path::PathBuf, sync::mpsc};
-use vibeshine_portable_session::{Listener, bindings::*};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     encoder,
     lifecycle::ProviderScope,
     logging::{self, Logger},
@@ -10,6 +9,7 @@ use vibeshine_sdk::{
     },
     session::{Phase as SdkPhase, SessionEvent, SessionHooks, StreamInfo, StreamPlan},
 };
+use streaming_portable_session::{Listener, bindings::*};
 
 fn info(app_id: u32) -> StreamInfo {
     StreamInfo {
@@ -37,17 +37,17 @@ fn info(app_id: u32) -> StreamInfo {
 fn rejection_is_independent_of_rollback_and_its_sink() {
     for (variable, status, receipt) in [
         (
-            "VIBESHINE_TEST_PORTABLE_REJECTED",
+            "STREAMING_TEST_PORTABLE_REJECTED",
             Status::Incompatible,
             Some(8702),
         ),
         (
-            "VIBESHINE_TEST_PORTABLE_MEDIA_ONLY",
+            "STREAMING_TEST_PORTABLE_MEDIA_ONLY",
             Status::Unsupported,
             Some(8702),
         ),
         (
-            "VIBESHINE_TEST_PORTABLE_DEPENDENCY",
+            "STREAMING_TEST_PORTABLE_DEPENDENCY",
             Status::Incompatible,
             None,
         ),
@@ -76,7 +76,7 @@ fn rejection_is_independent_of_rollback_and_its_sink() {
 #[test]
 #[ignore = "requires tests/outcomes.c compiled as a trusted shared library"]
 fn native_session_outcomes_recover_with_a_broken_log_sink() {
-    let path = PathBuf::from(std::env::var_os("VIBESHINE_TEST_PORTABLE_OUTCOMES").unwrap());
+    let path = PathBuf::from(std::env::var_os("STREAMING_TEST_PORTABLE_OUTCOMES").unwrap());
     // SAFETY: the test harness supplies the trusted SDK outcome fixture.
     #[allow(unsafe_code)]
     let fixture = unsafe { TrustedLibrary::new(&path) };

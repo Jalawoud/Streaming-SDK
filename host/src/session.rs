@@ -280,7 +280,7 @@ pub struct SessionSnapshot {
 /// Available only when the host has installed a monitor for this graph.
 #[cfg(feature = "interfaces")]
 pub const CURRENT: crate::interfaces::Method<(), SessionSnapshot> =
-    crate::interfaces::Method::new("vibeshine.session", 1, 0, "current");
+    crate::interfaces::Method::new("streaming.session", 1, 0, "current");
 
 #[cfg(test)]
 mod tests {

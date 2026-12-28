@@ -47,13 +47,13 @@ def check_library(apk, raw_apk, abi, name):
 def verify(aar_path, apk_path):
     with zipfile.ZipFile(aar_path) as aar, zipfile.ZipFile(apk_path) as apk, apk_path.open("rb") as raw:
         with zipfile.ZipFile(io.BytesIO(aar.read("classes.jar"))) as classes:
-            for cls in ("Host", "Plugin", "Vibeshine", "AndroidMedia", "Bridge"):
-                classes.getinfo(f"com/vibeshine/sdk/{cls}.class")
-        for header in ("vibeshine.h", "vibeshine.hpp", "vibeshine_jni.h"):
-            aar.getinfo(f"prefab/modules/vibeshine_jni/include/{header}")
+            for cls in ("Host", "Plugin", "Streaming", "AndroidMedia", "Bridge"):
+                classes.getinfo(f"org/streaming/portable/sdk/{cls}.class")
+        for header in ("streaming_portable.h", "streaming_portable.hpp", "streaming_portable_jni.h"):
+            aar.getinfo(f"prefab/modules/streaming_portable_jni/include/{header}")
         for abi in ABIS:
-            runtime = check_library(apk, raw, abi, "libvibeshine_jni.so")
-            require(runtime == aar.read(f"jni/{abi}/libvibeshine_jni.so"),
+            runtime = check_library(apk, raw, abi, "libstreaming_portable_jni.so")
+            require(runtime == aar.read(f"jni/{abi}/libstreaming_portable_jni.so"),
                     f"The {abi} APK ships a different JNI library")
             check_library(apk, raw, abi, "libcheck_sdk.so")
             check_library(apk, raw, abi, "libcheck_plugin.so")
@@ -62,7 +62,7 @@ def verify(aar_path, apk_path):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--aar", type=Path, default=CHECK.parent / "build/outputs/aar/vibeshine-release.aar")
+    parser.add_argument("--aar", type=Path, default=CHECK.parent / "build/outputs/aar/streaming-release.aar")
     parser.add_argument("--apk", type=Path, default=CHECK / "build/outputs/apk/release/check-release-unsigned.apk")
     args = parser.parse_args()
     verify(args.aar, args.apk)

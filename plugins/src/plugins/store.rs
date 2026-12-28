@@ -638,8 +638,30 @@ pub(super) fn change_picks<T>(
 fn hydrate(mut state: State, version: &str) -> Result<State> {
     state.client_version = version.to_owned();
     // Never let a saved record substitute a key or payload for the pinned collection.
-    if state.repositories.contains_key(OFFICIAL) {
+    const PREVIOUS: &str = "tsuki:collection";
+    if state.repositories.contains_key(OFFICIAL) || state.repositories.contains_key(PREVIOUS) {
         return Err(Problem::CorruptState.into());
+    }
+    // Only the local address changed. Keep the exact catalog, signer, artifact,
+    // receipt references and configuration for normal verification below.
+    for item in state
+        .installed
+        .values_mut()
+        .filter(|item| item.repo == PREVIOUS)
+    {
+        item.repo = OFFICIAL.into();
+    }
+    for receipt in state.receipts.values_mut() {
+        if receipt.source.address == PREVIOUS {
+            receipt.source.address = OFFICIAL.into();
+        }
+    }
+    if let Some(ids) = state.previews.remove(PREVIOUS) {
+        state
+            .previews
+            .entry(OFFICIAL.into())
+            .or_default()
+            .extend(ids);
     }
     state
         .repositories

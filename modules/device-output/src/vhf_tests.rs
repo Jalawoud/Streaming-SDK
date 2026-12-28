@@ -114,7 +114,7 @@ void streaming_vhf_close_v1(uintptr_t handle) {
     fs::write(
         &config,
         format!(
-            r#"{{"host.vhf":{{"repository":{:?},"key":"{}"}}}}"#,
+            r#"{{"host.input.controller":{{"repository":{:?},"key":"{}"}}}}"#,
             temp.join("feed"),
             key
         ),

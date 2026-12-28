@@ -19,7 +19,7 @@ use std::{
 };
 
 const CONTROL: &str = "/run/vibeshine/vkms-control.sock";
-const SHARED_CONTROL: &str = "/run/vibeshine-virtual-screen/control.sock";
+const SHARED_CONTROL: &str = "/run/streaming-host-virtual-screen/control.sock";
 const DEVICE: &str = "/sys/devices/faux/vibeshine/drm";
 
 fn trusted_directories(path: &Path) -> io::Result<()> {

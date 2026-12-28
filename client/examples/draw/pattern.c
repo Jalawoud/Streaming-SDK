@@ -6,7 +6,7 @@
 enum { EDGE = 64 };
 typedef struct { uint32_t pixels[EDGE * EDGE]; } Pattern;
 
-static void *start(const M7OpenV1 *info) {
+static void *start(const StreamingOpenV1 *info) {
   (void)info;
   Pattern *p = (Pattern *)calloc(1, sizeof(*p));
   if (!p) return NULL;
@@ -14,19 +14,19 @@ static void *start(const M7OpenV1 *info) {
     p->pixels[i] = i / EDGE < EDGE / 2 ? 0xff00c000 : 0xffc00000;
   return p;
 }
-static int32_t read_image(void *context, uint64_t now, M7SourceImageV1 *out) {
+static int32_t read_image(void *context, uint64_t now, StreamingSourceImageV1 *out) {
   Pattern *p = (Pattern *)context;
   (void)now;
   out->width = out->height = EDGE;
-  out->format = M7_SOURCE_RGBA8;
+  out->format = STREAMING_SOURCE_RGBA8;
   out->stride = EDGE * 4;
   out->pixels = (const uint8_t *)p->pixels;
   out->id = 1;
   return 1;
 }
-M7_MEDIA_EXPORT const M7MediaV1 *m7_get_media_v1(void) {
-  static const M7SourceMediaV1 table = {
-    .base = {.version = M7_MEDIA_ABI, .size = sizeof(table), .id = "core.video-source.pattern",
+STREAMING_MEDIA_EXPORT const StreamingMediaV1 *streaming_get_media_v1(void) {
+  static const StreamingSourceMediaV1 table = {
+    .base = {.version = STREAMING_MEDIA_ABI, .size = sizeof(table), .id = "core.video-source.pattern",
              .contract = "video-source/1", .open = start, .close = free},
     .read = read_image,
   };

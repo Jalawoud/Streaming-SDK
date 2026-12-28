@@ -28,7 +28,7 @@ def main():
     parser.add_argument("--legacy", type=Path, required=True,
                         help="test_component_portable_session executable")
     parser.add_argument("--v2", type=Path, required=True,
-                        help="vibeshine_core library test executable")
+                        help="streaming_core library test executable")
     parser.add_argument("--events", action="store_true",
                         help="require the example.session/1 phase readback in addition to input")
     parser.add_argument("--media", type=Path,
@@ -40,7 +40,7 @@ def main():
     for fixture in options.fixtures:
         path = fixture.resolve(strict=True)
         before = digest(path)
-        key = "VIBESHINE_TEST_PORTABLE_PLUGIN"
+        key = "STREAMING_TEST_PORTABLE_PLUGIN"
         cases = ["PortableSession.SharedPlugin"]
         if options.events:
             cases.append("PortableSession.SharedPluginEvents")
@@ -63,7 +63,7 @@ def main():
     if options.media:
         path = options.media.resolve(strict=True)
         before = digest(path)
-        key = "VIBESHINE_TEST_PORTABLE_MEDIA"
+        key = "STREAMING_TEST_PORTABLE_MEDIA"
         case = "PortableSession.SharedMediaPlugin"
         check([legacy, "--gtest_color=no", f"--gtest_filter={case}"], key, path,
               [f"[       OK ] {case} "])

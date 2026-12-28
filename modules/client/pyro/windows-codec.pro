@@ -1,7 +1,7 @@
 # Shared codec, packet framing and compression for the Windows DLL and its
 # standalone encoder fixture. The SDK carries the shaders and Vulkan headers.
 TEMPLATE = lib
-TARGET = m7pyrocodec
+TARGET = streaming_client_pyro_codec
 CONFIG -= qt debug_and_release debug_and_release_target build_all
 CONFIG += staticlib release c++17 warn_off
 DEFINES += NDEBUG

@@ -901,10 +901,10 @@ dependencies = [
  "sha2",
  "socket2",
  "streaming-host-services",
- "vibeshine-display-engine",
- "vibeshine-sdk",
- "vibeshine-sdk-sandbox",
- "vibeshine-sdk-security",
+ "streaming-host-display-engine",
+ "streaming-host-sdk",
+ "streaming-sandbox",
+ "streaming-security",
  "webpki-roots",
  "zeroize",
 ]
@@ -921,8 +921,8 @@ dependencies = [
 name = "streaming-host-services"
 version = "0.1.0"
 dependencies = [
- "vibeshine-network-reporting",
- "vibeshine-sdk",
+ "streaming-host-network-reporting",
+ "streaming-host-sdk",
 ]
 
 [[package]]
@@ -1060,24 +1060,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
-name = "vibeshine-display-engine"
+name = "streaming-host-display-engine"
 version = "0.1.0"
 dependencies = [
  "cc",
  "rustix",
  "serde",
  "serde_json",
- "vibeshine-sdk",
+ "streaming-host-sdk",
  "windows",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
-name = "vibeshine-network-reporting"
+name = "streaming-host-network-reporting"
 version = "0.1.0"
 
 [[package]]
-name = "vibeshine-sdk"
+name = "streaming-host-sdk"
 version = "0.7.0"
 dependencies = [
  "rustix",
@@ -1088,30 +1088,30 @@ dependencies = [
 ]
 
 [[package]]
-name = "vibeshine-sdk-sandbox"
+name = "streaming-sandbox"
 version = "0.1.0"
 dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "vibeshine-sdk",
- "vibeshine-sdk-security",
- "vibeshine-worker-windows",
+ "streaming-host-sdk",
+ "streaming-security",
+ "streaming-worker-windows",
 ]
 
 [[package]]
-name = "vibeshine-sdk-security"
+name = "streaming-security"
 version = "0.1.0"
 dependencies = [
  "serde",
- "vibeshine-sdk",
+ "streaming-host-sdk",
 ]
 
 [[package]]
-name = "vibeshine-worker-windows"
+name = "streaming-worker-windows"
 version = "0.1.0"
 dependencies = [
- "vibeshine-sdk",
+ "streaming-host-sdk",
  "windows-sys 0.61.2",
 ]
 

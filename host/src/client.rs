@@ -43,7 +43,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const INTERFACE: &str = "vibeshine.client-protocol";
+pub const INTERFACE: &str = "streaming.client-protocol";
 pub const MAJOR: u16 = 2;
 pub const CALLER: &str = "builtin:moonlight";
 

@@ -80,9 +80,9 @@ impl Discovery {
         Self {
             game,
             state: if game == 0 {
-                "VIBESHINE_SERVER_FREE"
+                "STREAMING_SERVER_FREE"
             } else {
-                "VIBESHINE_SERVER_BUSY"
+                "STREAMING_SERVER_BUSY"
             }
             .into(),
             fields: Vec::new(),

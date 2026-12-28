@@ -6,7 +6,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
-use vibeshine_sdk_sandbox::{ClientPlugin, Local, Sandbox, WorkerProcess};
+use streaming_sandbox::{ClientPlugin, Local, Sandbox, WorkerProcess};
 
 #[cfg(target_os = "linux")]
 #[path = "external/linux.rs"]
@@ -63,14 +63,14 @@ impl External {
             })
             .ok_or("invalid external media library name")?;
         let library = snapshot(path)?;
-        let mut sandbox = Sandbox::new(id, include_bytes!(env!("TSUKI_MEDIA_IMAGE")));
+        let mut sandbox = Sandbox::new(id, include_bytes!(env!("STREAMING_MEDIA_IMAGE")));
         sandbox.resources.client_plugin = Some(ClientPlugin {
             library: &library,
             stock_vrr: None,
             media: true,
             stats: std::env::args_os().any(|arg| arg == "--stats"),
             #[cfg(windows)]
-            sdl_proxy: Some(include_bytes!(env!("TSUKI_SDL_PROXY_IMAGE"))),
+            sdl_proxy: Some(include_bytes!(env!("STREAMING_SDL_PROXY_IMAGE"))),
         });
         let (socket, process) = Endpoint::spawn(sandbox)?;
         eprintln!("[plugins] {id}: independent SDK User media worker, no additional grants");

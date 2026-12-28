@@ -1,6 +1,6 @@
 # USB/IP over application streams
 
-Open `usbip` with `{}` and a trusted peer. Enable `viewer-modules` or
+Open `usbip` with `{}` and a trusted peer. Enable `client-modules` or
 `host-modules`. Use one handle and one peer context per session on a worker thread.
 The application supplies the streams, authentication, encryption, timeouts and
 device grants. In this default mode the endpoint opens no sockets and attaches no OS devices.

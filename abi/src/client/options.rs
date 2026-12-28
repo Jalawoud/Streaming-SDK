@@ -1,5 +1,7 @@
 use super::*;
-use streaming_client::{DecoderPolicy, FixtureOptions, Mode, PostProcess, Stream, VaapiDevice};
+use streaming_client_runtime::{
+    DecoderPolicy, FixtureOptions, Mode, PostProcess, Stream, VaapiDevice,
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -100,7 +102,7 @@ pub(super) struct Options {
 
 impl Options {
     pub(super) fn stream(self, peer: Option<&Peer>) -> Result<Stream> {
-        use streaming_client::{
+        use streaming_client_runtime::{
             ControllerOptions, DesktopOptions, Presentation, SignedFaceMap, Ullm,
             timing_feed::StatsLayout,
         };
@@ -115,7 +117,7 @@ impl Options {
             let callback = peer
                 .ok_or_else(|| Error::invalid("haptics requires peer"))?
                 .clone();
-            let out = streaming_client::HapticsOutput::new(move |pcm| {
+            let out = streaming_client_runtime::HapticsOutput::new(move |pcm| {
                 let mut bytes = Vec::with_capacity(6 + pcm.samples.len());
                 bytes.extend_from_slice(&pcm.controller.to_le_bytes());
                 bytes.extend_from_slice(&pcm.sequence.to_le_bytes());
@@ -208,7 +210,7 @@ impl Options {
 }
 
 pub(super) fn presentation(input: &[u8]) -> Result<Vec<u8>> {
-    use streaming_client::{Presentation, Ullm, WindowMode};
+    use streaming_client_runtime::{Presentation, Ullm, WindowMode};
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Policy {

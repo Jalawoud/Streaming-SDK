@@ -1,7 +1,7 @@
 use super::*;
 use crate::settings::tests::TempDb;
 use std::sync::{Arc, Mutex};
-use vibeshine_sdk::stream::{CaptureHooks, VideoHooks};
+use streaming_host_sdk::stream::{CaptureHooks, VideoHooks};
 
 struct Camera {
     frame: u32,

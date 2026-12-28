@@ -3,22 +3,23 @@
 use super::*;
 use std::fs;
 
-const PEM: &str = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAqaWcIDRGQg6bTqTfYS6BVQnvtjca0ihsiASWxBKW3U8=\n-----END PUBLIC KEY-----\n";
+const PEM: &str = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAxFW403XWbIvbElrQ8B3XMTajNbqS6bE6AmJeP8jXfdI=\n-----END PUBLIC KEY-----\n";
 const ENCODER: [u8; 64] = [
-    251, 17, 215, 72, 161, 67, 5, 204, 3, 151, 174, 207, 19, 218, 45, 162, 123, 245, 87, 248, 144,
-    185, 24, 98, 27, 222, 4, 35, 203, 70, 29, 185, 109, 241, 174, 224, 63, 137, 117, 192, 208, 213,
-    22, 12, 58, 202, 2, 187, 13, 3, 32, 173, 222, 191, 121, 126, 0, 238, 123, 199, 117, 32, 126, 2,
+    93, 151, 27, 237, 209, 183, 32, 114, 40, 147, 243, 234, 21, 97, 154, 81, 24, 48, 250, 248, 17,
+    112, 186, 74, 239, 210, 187, 224, 4, 33, 25, 77, 177, 130, 141, 13, 14, 63, 70, 214, 121, 8,
+    120, 216, 164, 165, 110, 144, 192, 253, 119, 108, 238, 162, 249, 70, 192, 214, 0, 102, 145,
+    246, 35, 13,
 ];
 const PROCESS: [u8; 64] = [
-    218, 223, 46, 130, 163, 106, 249, 56, 19, 62, 114, 212, 198, 224, 160, 117, 164, 87, 90, 85, 2,
-    107, 96, 34, 14, 247, 227, 67, 14, 20, 156, 116, 86, 109, 85, 203, 110, 182, 130, 62, 115, 118,
-    154, 223, 160, 51, 247, 96, 0, 121, 244, 78, 0, 10, 144, 208, 195, 143, 62, 59, 123, 24, 46,
-    11,
+    0, 127, 199, 42, 148, 86, 166, 148, 5, 116, 200, 49, 15, 128, 119, 176, 93, 172, 138, 58, 89,
+    49, 73, 145, 209, 83, 152, 52, 176, 231, 199, 150, 43, 13, 201, 141, 91, 226, 100, 250, 157, 8,
+    187, 153, 224, 122, 126, 160, 137, 142, 247, 136, 69, 186, 219, 89, 252, 69, 197, 204, 82, 190,
+    112, 3,
 ];
 fn fixture(root: &std::path::Path, op: &str, sig: &[u8; 64]) -> Value {
     let package = object!({"id":"fixture.test","pinned_key":"publisher.pem","signature":"worker.sig","executable":"worker"});
     let manifest = object!({"version":2,"drivers":[],"privileges":{"level":"user","required":[
-        {"interface":"vibeshine.worker","major":1,"operation":op}
+        {"interface":"streaming.worker","major":1,"operation":op}
     ]}});
     let bytes =
         streaming_host_plugins::package_worker(b"fixture".to_vec(), &json(manifest).unwrap())

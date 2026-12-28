@@ -1,6 +1,6 @@
 use super::*;
 use std::{ffi::c_void, os::windows::ffi::OsStrExt, time::Instant};
-use vibeshine_sdk::logging::Diagnostic;
+use streaming_host_sdk::logging::Diagnostic;
 
 #[test]
 fn invalid_render_endpoint_explains_failure_even_if_diagnostics_fail() {
@@ -68,12 +68,12 @@ impl Drop for Playback {
 }
 
 #[test]
-#[ignore = "requires libopus-0.dll and VIBESHINE_TEST_WASAPI_WAVE on an isolated render endpoint"]
+#[ignore = "requires libopus-0.dll and STREAMING_TEST_WASAPI_WAVE on an isolated render endpoint"]
 fn windows_loopback_decodes_left_and_right_tones_at_both_durations() {
     let _endpoint = LOOPBACK.lock().unwrap();
     // Use a 48 kHz stereo WAV at least 3 seconds long, with a 440 Hz left
     // tone and an 880 Hz right tone.
-    let wav = std::env::var_os("VIBESHINE_TEST_WASAPI_WAVE").expect("stereo test WAV filename");
+    let wav = std::env::var_os("STREAMING_TEST_WASAPI_WAVE").expect("stereo test WAV filename");
     for duration_ms in [5, 10] {
         let provider = WindowsDesktopAudioProvider {
             duration_ms,
@@ -97,16 +97,16 @@ fn windows_loopback_decodes_left_and_right_tones_at_both_durations() {
 }
 
 #[test]
-#[ignore = "requires libopus-0.dll and VIBESHINE_TEST_WASAPI_WAVE on an isolated render endpoint"]
+#[ignore = "requires libopus-0.dll and STREAMING_TEST_WASAPI_WAVE on an isolated render endpoint"]
 fn windows_loopback_withdraws_plan_during_playback() {
     let _endpoint = LOOPBACK.lock().unwrap();
-    let wav = std::env::var_os("VIBESHINE_TEST_WASAPI_WAVE").expect("stereo test WAV filename");
+    let wav = std::env::var_os("STREAMING_TEST_WASAPI_WAVE").expect("stereo test WAV filename");
     for duration_ms in [5, 10] {
         let active = Arc::new(AtomicBool::new(true));
         let lease = active.clone();
         let logger = Logger::stderr("wasapi-test");
         let effect = AudioProcessing::new(
-            vibeshine_sdk::session::processing::AudioPlan::new(25, 100).unwrap(),
+            streaming_host_sdk::session::processing::AudioPlan::new(25, 100).unwrap(),
             move || lease.load(Ordering::Acquire),
             logger.clone(),
         );
@@ -218,8 +218,8 @@ fn tone_magnitude(samples: &[i16], channel: usize, frequency: f32) -> f32 {
 #[ignore = "requires two reserved Windows desktops, libopus and a short local notification WAV"]
 fn paired_session_loopback() {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let wav = std::env::var_os("VIBESHINE_TEST_WASAPI_WAVE").expect("notification WAV");
-    let start = std::env::var("VIBESHINE_TEST_START_MS")
+    let wav = std::env::var_os("STREAMING_TEST_WASAPI_WAVE").expect("notification WAV");
+    let start = std::env::var("STREAMING_TEST_START_MS")
         .unwrap()
         .parse::<u64>()
         .unwrap();

@@ -33,8 +33,8 @@ use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     time::{Duration, Instant},
 };
-use vibeshine_encode_truehdr::{Outcome, WindowsHdr, WindowsTuning};
-use vibeshine_sdk::{
+use streaming_host_encode_truehdr::{Outcome, WindowsHdr, WindowsTuning};
+use streaming_host_sdk::{
     encoder::{
         BitDepth, Chroma, EncoderConfig, EncoderError, EncoderErrorKind, NativeFormat, NativeFrame,
         NativeSync, RtxHdrSettings,
@@ -195,7 +195,7 @@ impl Rtx {
         &mut self,
         reason: &'static str,
         logger: &Logger,
-        decision: &mut vibeshine_sdk::outcome::Decision,
+        decision: &mut streaming_host_sdk::outcome::Decision,
     ) {
         // Keep the model owner alive until its queued work has retired.
         self.disabled_reason = Some(reason);
@@ -208,7 +208,7 @@ impl Rtx {
         source: &ID3D11Texture2D,
         tuning: WindowsTuning,
         logger: &Logger,
-        decision: &mut vibeshine_sdk::outcome::Decision,
+        decision: &mut streaming_host_sdk::outcome::Decision,
     ) -> (ID3D11Texture2D, Transfer, f32) {
         let outcome = match (&mut self.feature, self.disabled_reason) {
             (_, Some(reason)) => Outcome::Fallback(reason),
@@ -306,7 +306,7 @@ impl D3d11Color {
         frame: NativeFrame,
         budget: usize,
         config: &EncoderConfig,
-        decision: &mut vibeshine_sdk::outcome::Decision,
+        decision: &mut streaming_host_sdk::outcome::Decision,
     ) -> Result<Option<NativeFrame>> {
         let NativeFormat::D3d11Texture(pixel) = frame.format else {
             return Err("D3D11 color conversion requires a shared Windows texture");

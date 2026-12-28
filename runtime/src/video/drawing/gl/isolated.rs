@@ -1,5 +1,5 @@
 //! Linux, run alone with SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1
-//! TSUKI_TEST_PLUGINS=/absolute/path/to/tsuki-plugins/build/out and
+//! STREAMING_TEST_PLUGINS=/absolute/path/to/tsuki-plugins/build/out and
 //! cargo test --lib isolated_draw_plugins -- --ignored --nocapture --test-threads=1.
 //! All provider code runs in SDK workers. Only SDL and the compositor run here.
 use super::*;
@@ -36,7 +36,7 @@ fn screen(
 }
 
 fn record(name: &str, pixels: &[u8]) -> Result<()> {
-    if let Some(path) = std::env::var_os("TSUKI_DRAW_RECORD") {
+    if let Some(path) = std::env::var_os("STREAMING_DRAW_RECORD") {
         use std::io::Write;
         let mut file = std::fs::File::create(PathBuf::from(path).join(format!("{name}.ppm")))?;
         write!(file, "P6\n{W} {H}\n255\n")?;
@@ -213,8 +213,9 @@ fn overlay(canvas: &mut Canvas<Window>, root: &Path, menu: bool) -> Result<()> {
 #[test]
 #[ignore = "requires Linux SDK sandbox, desktop GL 3.3 and the external tsuki-plugins fixture"]
 fn isolated_draw_plugins() -> Result<()> {
-    let root =
-        PathBuf::from(std::env::var_os("TSUKI_TEST_PLUGINS").ok_or("set TSUKI_TEST_PLUGINS")?);
+    let root = PathBuf::from(
+        std::env::var_os("STREAMING_TEST_PLUGINS").ok_or("set STREAMING_TEST_PLUGINS")?,
+    );
     let sdl = sdl2::init()?;
     let video = sdl.video()?;
     let window = video

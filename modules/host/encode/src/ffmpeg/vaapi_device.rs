@@ -6,7 +6,7 @@ use std::{
     os::unix::fs::{FileTypeExt, MetadataExt},
     path::{Path, PathBuf},
 };
-use vibeshine_sdk::encoder::{EncoderError, EncoderErrorKind, EncoderResult};
+use streaming_host_sdk::encoder::{EncoderError, EncoderErrorKind, EncoderResult};
 
 pub(super) fn default_render_node() -> EncoderResult<String> {
     choose_render_node(Path::new("/sys/class/drm"), Path::new("/dev/dri"), |path| {

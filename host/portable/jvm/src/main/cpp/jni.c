@@ -1,7 +1,7 @@
 #define VS_JNI_IMPLEMENTATION
-#include <vibeshine_jni.h>
+#include <streaming_portable_jni.h>
 #ifdef VS_VERIFY_JNI_SIGNATURES
-#include "com_vibeshine_sdk_Bridge.h"
+#include "org_streaming_portable_sdk_Bridge.h"
 #endif
 #include <stdbool.h>
 #include <stdlib.h>
@@ -357,14 +357,14 @@ JNIEXPORT vs_status vs_java_plugin(JNIEnv *env, jobject plugin, vs_plugin *out) 
     if (!env || !plugin || !out || (*env)->ExceptionCheck(env)) return VS_INVALID;
     vs_status status = VS_UNAVAILABLE;
     if ((*env)->PushLocalFrame(env, 12) == JNI_OK) {
-        jclass api = (*env)->FindClass(env, "com/vibeshine/sdk/Plugin");
+        jclass api = (*env)->FindClass(env, "org/streaming/portable/sdk/Plugin");
         if (api && !(*env)->IsInstanceOf(env, plugin, api))
             status = VS_INVALID;
         else if (api) {
-            jclass type = (*env)->FindClass(env, "com/vibeshine/sdk/Bridge");
+            jclass type = (*env)->FindClass(env, "org/streaming/portable/sdk/Bridge");
             jmethodID ctor =
                 type ? (*env)->GetMethodID(env, type, "<init>",
-                                           "(Lcom/vibeshine/sdk/Plugin;Lcom/vibeshine/sdk/Services;)V")
+                                           "(Lorg/streaming/portable/sdk/Plugin;Lorg/streaming/portable/sdk/Services;)V")
                      : NULL;
             jobject bridge = ctor ? (*env)->NewObject(env, type, ctor, plugin, NULL) : NULL;
             if (bridge) status = plugin_table(env, bridge, out);
@@ -375,7 +375,7 @@ JNIEXPORT vs_status vs_java_plugin(JNIEnv *env, jobject plugin, vs_plugin *out) 
     return status;
 }
 
-JNIEXPORT jint JNICALL Java_com_vibeshine_sdk_Bridge_version(JNIEnv *env, jclass type) {
+JNIEXPORT jint JNICALL Java_org_streaming_portable_sdk_Bridge_version(JNIEnv *env, jclass type) {
     (void)env;
     (void)type;
     return (jint)vs_abi_version();
@@ -386,7 +386,7 @@ static void publish_handle(JNIEnv *env, jlongArray handle, vs_host *host) {
     (*env)->SetLongArrayRegion(env, handle, 0, 2, value);
 }
 
-JNIEXPORT jint JNICALL Java_com_vibeshine_sdk_Bridge_attach(JNIEnv *env, jclass type, jobject bridge,
+JNIEXPORT jint JNICALL Java_org_streaming_portable_sdk_Bridge_attach(JNIEnv *env, jclass type, jobject bridge,
                                                             jlongArray handle) {
     (void)type;
     vs_host *host = NULL;
@@ -404,7 +404,7 @@ JNIEXPORT jint JNICALL Java_com_vibeshine_sdk_Bridge_attach(JNIEnv *env, jclass 
     return status;
 }
 
-JNIEXPORT jint JNICALL Java_com_vibeshine_sdk_Bridge_open(JNIEnv *env, jclass type, jbyteArray path,
+JNIEXPORT jint JNICALL Java_org_streaming_portable_sdk_Bridge_open(JNIEnv *env, jclass type, jbyteArray path,
                                                           jlongArray handle, jlongArray meta,
                                                           jobjectArray body) {
     (void)type;
@@ -427,7 +427,7 @@ JNIEXPORT jint JNICALL Java_com_vibeshine_sdk_Bridge_open(JNIEnv *env, jclass ty
     return status;
 }
 
-JNIEXPORT void JNICALL Java_com_vibeshine_sdk_Bridge_dispatch(JNIEnv *env, jclass type, jlong handle,
+JNIEXPORT void JNICALL Java_org_streaming_portable_sdk_Bridge_dispatch(JNIEnv *env, jclass type, jlong handle,
                                                               jlongArray stream, jint phase, jobject bridge,
                                                               jlongArray meta, jobjectArray body) {
     (void)type;
@@ -451,7 +451,7 @@ JNIEXPORT void JNICALL Java_com_vibeshine_sdk_Bridge_dispatch(JNIEnv *env, jclas
     send_reply(env, meta, body, status, &outcome, phase ? NULL : &plan, NULL, 0);
 }
 
-JNIEXPORT void JNICALL Java_com_vibeshine_sdk_Bridge_invoke(JNIEnv *env, jclass type, jlong target,
+JNIEXPORT void JNICALL Java_org_streaming_portable_sdk_Bridge_invoke(JNIEnv *env, jclass type, jlong target,
                                                             jboolean service, jbyteArray id, jlong major,
                                                             jbyteArray operation, jbyteArray data,
                                                             jlongArray meta, jobjectArray body) {
@@ -487,7 +487,7 @@ JNIEXPORT void JNICALL Java_com_vibeshine_sdk_Bridge_invoke(JNIEnv *env, jclass 
     free(buffer);
 }
 
-JNIEXPORT void JNICALL Java_com_vibeshine_sdk_Bridge_observe(JNIEnv *env, jclass type, jlong handle,
+JNIEXPORT void JNICALL Java_org_streaming_portable_sdk_Bridge_observe(JNIEnv *env, jclass type, jlong handle,
                                                              jlongArray stream, jlongArray descriptor,
                                                              jobjectArray buffers, jlongArray meta,
                                                              jobjectArray body) {
@@ -531,7 +531,7 @@ done:
     send_reply(env, meta, body, status, &outcome, NULL, NULL, 0);
 }
 
-JNIEXPORT void JNICALL Java_com_vibeshine_sdk_Bridge_release(JNIEnv *env, jclass type, jlong handle,
+JNIEXPORT void JNICALL Java_org_streaming_portable_sdk_Bridge_release(JNIEnv *env, jclass type, jlong handle,
                                                              jlongArray meta, jobjectArray body) {
     (void)type;
     vs_outcome outcome = {0};

@@ -1,5 +1,5 @@
 import Foundation
-import Vibeshine
+import StreamingPortable
 
 // This state belongs to a single registration, even when one image is loaded twice.
 private final class Controller: @unchecked Sendable {
@@ -20,11 +20,11 @@ private final class Controller: @unchecked Sendable {
             invoke: { [self] request in
                 guard request.interfaceID == "example.session", request.major == 1,
                       request.operation == "phase" else {
-                    throw VibeshineError(.unsupported, reason: "Expected the session phase operation",
+                    throw StreamingError(.unsupported, reason: "Expected the session phase operation",
                                          effect: "No session data was returned")
                 }
                 guard request.data.isEmpty else {
-                    throw VibeshineError(.invalid, reason: "A phase query requires an empty request",
+                    throw StreamingError(.invalid, reason: "A phase query requires an empty request",
                                          effect: "No phase was returned")
                 }
                 lock.lock()
@@ -34,7 +34,7 @@ private final class Controller: @unchecked Sendable {
     }
 }
 
-@_cdecl("vibeshine_plugin_v1")
+@_cdecl("streaming_plugin_v1")
 public func makePlugin(
     abi: UInt32, size: Int, table: UnsafeMutablePointer<Plugin.Table>?
 ) -> Int32 {

@@ -1,6 +1,6 @@
-//! Both native presenters populate M7TimingSnapshot from presentation_timing.h.
-use tsuki_sdk::timing_feed::FixedRefresh;
-use tsuki_sdk::timing_feed::{
+//! Both native presenters populate StreamingTimingSnapshot from presentation_timing.h.
+use streaming_client_sdk::timing_feed::FixedRefresh;
+use streaming_client_sdk::timing_feed::{
     CONTRACT, CaptureEndpoint, CaptureLatency, GraphFrame, Quantiles, StreamStats, TimingSnapshot,
     VrrPolicy,
 };

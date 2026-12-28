@@ -4,7 +4,7 @@ use super::{Action, Database, Decision, Error, Origin, Review, Status, apply};
 use data_encoding::HEXLOWER;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, sync::Arc};
-use vibeshine_sdk::privileges::Level;
+use streaming_host_sdk::privileges::Level;
 
 /// Pins supplied by the local operator to this host instance. The default
 /// permits no native third-party code. These are identifiers, not secrets.
@@ -77,7 +77,7 @@ pub(super) fn scope(role: &str) -> Result<String, Error> {
     #[cfg(windows)]
     let identity = format!(
         "elevated Windows account {}",
-        vibeshine_sdk_sandbox::windows::account()?
+        streaming_sandbox::windows::account()?
     );
     Ok(format!("{PREFIX}{identity} · {role}"))
 }
@@ -90,7 +90,7 @@ fn require_elevated() -> Result<(), Error> {
         );
     }
     #[cfg(windows)]
-    vibeshine_sdk_sandbox::windows::native_account()?;
+    streaming_sandbox::windows::native_account()?;
     Ok(())
 }
 
@@ -116,7 +116,7 @@ pub fn approve_root(db: &Database, decision: Decision) -> Result<RootApproval, E
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vibeshine_sdk::privileges::{Operation, Request};
+    use streaming_host_sdk::privileges::{Operation, Request};
 
     #[test]
     fn startup_pins_are_explicit_canonical_distinct_and_leave_serve_arguments_alone() {

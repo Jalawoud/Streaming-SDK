@@ -69,8 +69,8 @@ On an idle Linux host with FFmpeg and the NVIDIA render node selected, run
 the following command from the checkout. Set the node to match the adapter.
 
 ```sh
-VIBESHINE_NVENC_RENDER_NODE=/dev/dri/renderD128 \
-  codex-project-build cargo test --locked --release -p vibeshine-encode \
+STREAMING_NVENC_RENDER_NODE=/dev/dri/renderD128 \
+  codex-project-build cargo test --locked --release -p streaming-host-encode \
   --lib qualification::frame_plan -- --ignored --nocapture --test-threads=1
 ```
 

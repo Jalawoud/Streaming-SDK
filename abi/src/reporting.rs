@@ -118,7 +118,7 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
 
 impl Endpoint for Reporting {
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
-        if matches!(method, "reason.all" | "driver.linux_vibeshine_drm") && !input.is_empty() {
+        if matches!(method, "reason.all" | "driver.linux_streaming_drm") && !input.is_empty() {
             return Err(Error::invalid("expected empty input"));
         }
         match method {
@@ -135,7 +135,7 @@ impl Endpoint for Reporting {
                 .as_ref()
                 .ok_or_else(Error::unsupported)?
                 .report(parse(input)?),
-            "driver.linux_vibeshine_drm" => json(LINUX_VIBESHINE_DRM),
+            "driver.linux_streaming_drm" => json(LINUX_VIBESHINE_DRM),
             "driver.new" => {
                 let request: Dependency = parse(input)?;
                 json(DriverDependency::new(&request.id, request.requirement))
@@ -262,7 +262,7 @@ mod tests {
     fn invalid_parameters_do_not_poison_lookup() {
         assert!(open(br#"{"origin":"plugin"}"#, None).is_err());
         let mut endpoint = open(b"{}", None).unwrap();
-        for method in ["reason.all", "driver.linux_vibeshine_drm"] {
+        for method in ["reason.all", "driver.linux_streaming_drm"] {
             assert_eq!(endpoint.call(method, b"extra").unwrap_err().code, 1);
             assert!(endpoint.call(method, b"").is_ok());
         }
@@ -280,7 +280,7 @@ mod tests {
     #[test]
     fn driver_contract_is_declarative_and_validates_lists() {
         let mut endpoint = open(b"{}", None).unwrap();
-        let id: String = parse(&endpoint.call("driver.linux_vibeshine_drm", b"").unwrap()).unwrap();
+        let id: String = parse(&endpoint.call("driver.linux_streaming_drm", b"").unwrap()).unwrap();
         assert_eq!(id, LINUX_VIBESHINE_DRM);
         let declaration = json(object!({"id":id,"requirement":"optional"})).unwrap();
         let result = endpoint.call("driver.new", &declaration).unwrap();

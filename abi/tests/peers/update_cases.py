@@ -9,16 +9,16 @@ from tempfile import TemporaryDirectory
 
 # Fixed signatures for the two fixture payloads. No signing key or network
 # service is needed by the consumer suite.
-KEY = "d9209ec614a8ccfa18dcc4628c2daa473f69a2cafcbcb6bfcf43ac6412317ae8"
+KEY = "2afb8d7fc1114be30bbee355bbc1405d0f28b00059d390cd8aca77d3f64716e3"
 SIGNED = {
-    "host.ui": ("5aec85c8682e37e18894bdebffca91745d08b196e02b2936c4bcd042ed18253a"
-                "be9d9e8eb2e658e5ff61ff95b9357ab72a79086059289c6e6b22ed8d849bdb0b"),
-    "demo": ("dba42c983c1ee3a858afc677170449b9f5fa164b6d62d003fe10bea784337872"
-             "585d3ee32e908228810ddb4c738f44e8b38843ed3bbb6f1dd26bdf76b7450700"),
+    "host.management.console": ("ecb58d84d5bd92c3dc6cc317696b721f4cc3933902f454f2fd23a9959d56ed75"
+                "9e7d37cbefe76e3f65e6617174dce86079effd52d11cbc8d13b4ba681db25d05"),
+    "demo": ("fcab6e6a894a80eacc76ab9b0aa6d6e15022fbe40d0b5b4004e67f5b0d586a70"
+             "88150dcec710f0dd70d8dec48cee9eb7bbfe9ed3ac9f722370696f75b36b4906"),
 }
 TARGET = "x86_64-unknown-linux-gnu"
-WEB = dict(id="host.ui", contract="web-console/1", target="any", bundled="0.1.0", limit=32 << 20)
-SEAT = dict(id="host.multiuser", contract="managed-seat/1", target=TARGET,
+WEB = dict(id="host.management.console", contract="web-console/1", target="any", bundled="0.1.0", limit=32 << 20)
+SEAT = dict(id="host.session.seats", contract="managed-seat/1", target=TARGET,
             bundled="0.1.0", limit=64 << 20)
 DEMO = dict(id="demo", contract="demo/1", target=TARGET, bundled="1.0.0", limit=1024)
 LIBRARY = b"\x7fELF\x00\xff"
@@ -119,7 +119,7 @@ def releases(Scenario, root):
                                 for name in SIGNED}))
     os.environ["STREAMING_MODULES"] = str(pins)
     store = root / "pins.installed"
-    web = store / "host.ui/any"
+    web = store / "host.management.console/any"
     web.mkdir(parents=True)
     data = web_package()
     (web / (sha256(data).hexdigest() + ".json")).write_bytes(data)

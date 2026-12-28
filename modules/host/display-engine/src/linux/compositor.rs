@@ -848,7 +848,7 @@ mod tests {
     }
 
     #[test]
-    fn recommended_scale_matches_vibeshine_for_common_modes() {
+    fn recommended_scale_matches_streaming_for_common_modes() {
         for (width, height, expected) in [
             (1920, 1080, 1.25),
             (2560, 1440, 1.75),

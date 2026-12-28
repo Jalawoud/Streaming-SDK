@@ -19,7 +19,7 @@ For every probe, read and write, the adapter first checks the operation against
 the grant. It then sends `clipboard.authorize` a request like this one.
 
 ```json
-{"service":"vibeshine.desktop-text","provider":"peer","caller":"example.host","device_handle":"device-1","operation":"write","probe":false,"bytes":5}
+{"service":"streaming.desktop-text","provider":"peer","caller":"example.host","device_handle":"device-1","operation":"write","probe":false,"bytes":5}
 ```
 
 Return JSON `true` only after checking the live operator grant, pairing, route,

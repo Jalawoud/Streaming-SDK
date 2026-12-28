@@ -27,8 +27,8 @@ def prepare(abi):
         public = subprocess.check_output(
             ["openssl", "pkey", "-in", key, "-pubout", "-outform", "der"]
         )[-32:].hex()
-        sources = {"client.decode": abi / "src/players/fixture.c",
-                   "client.launcher-input": abi.parent / "client/qt/tests/launcher_input_fixture.c"}
+        sources = {"client.video.decoder": abi / "src/players/fixture.c",
+                   "client.launcher.input": abi.parent / "client/qt/tests/launcher_input_fixture.c"}
         pins = {m: dict(repository=str(work / m), key=public, native=True) for m in sources}
         PINS.write_text(json.dumps(pins))
         os.environ["STREAMING_MODULES"] = str(PINS.resolve())
@@ -60,7 +60,7 @@ def run(Scenario):
 
 
 def decoder(s):
-    module = dict(id="client.decode", contract="ml-ffmpeg/1", target=TARGET)
+    module = dict(id="client.video.decoder", contract="ffmpeg-decoder/1", target=TARGET)
     update = dict(module, operation="decoder.updated", request=dict(clock=None))
     s.peer("players.authorize", update, True)
     s.call("decoder.updated", {}, True)
@@ -142,7 +142,7 @@ def decoder(s):
 
 
 def launcher(s):
-    approval = dict(id="client.launcher-input", contract="launcher-input/1", target=TARGET,
+    approval = dict(id="client.launcher.input", contract="launcher-input/1", target=TARGET,
                     operation="launcher.open", request=dict(selected=True, bundled=None))
     selected = dict(source="selected", reason=None)
     idle = dict(selected, samples=[dict(id=42, family=3, buttons=0)])

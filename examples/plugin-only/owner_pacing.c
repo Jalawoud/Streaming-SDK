@@ -23,7 +23,7 @@ static Policy *start(int fps, int refresh, int adaptive, int scheduled, int vsyn
 }
 static void finish(Policy *p) { free(p); }
 static void reset(Policy *p) { p->last = 0; }
-static uint64_t plan(Policy *p, const M7FrameMeta *frame, uint64_t decoded, uint64_t now, int *latched) {
+static uint64_t plan(Policy *p, const StreamingFrameMeta *frame, uint64_t decoded, uint64_t now, int *latched) {
     (void)frame; (void)decoded;
     *latched = 1;
     return p->last = now + p->lead;
@@ -41,20 +41,20 @@ static void feedback(Policy *p, uint64_t a, uint64_t b, uint32_t c, uint32_t d, 
 static void displayed(Policy *p, uint64_t a, uint64_t b, uint64_t c) {
     (void)p; (void)a; (void)b; (void)c;
 }
-static void reader(Policy *p, M7CaptureClockReader r) { (void)p; (void)r; }
-static void stats(Policy *p, uint64_t n, M7CaptureStats *out) {
+static void reader(Policy *p, StreamingCaptureClockReader r) { (void)p; (void)r; }
+static void stats(Policy *p, uint64_t n, StreamingCaptureStats *out) {
     (void)p; (void)n; memset(out, 0, sizeof(*out));
 }
-static void snapshot(Policy *p, uint64_t n, M7PolicyStats *out, char *text, size_t size) {
+static void snapshot(Policy *p, uint64_t n, StreamingPolicyStats *out, char *text, size_t size) {
     (void)p; (void)n; memset(out, 0, sizeof(*out)); if (size) text[0] = 0;
 }
-static unsigned points(Policy *p, uint64_t n, M7GraphFrame *out, unsigned count) {
+static unsigned points(Policy *p, uint64_t n, StreamingGraphFrame *out, unsigned count) {
     (void)p; (void)n; (void)out; (void)count; return 0;
 }
 static const void *graph(Policy *p, uint64_t n) { (void)p; (void)n; return NULL; }
-static int draw(const void *g, const M7GraphCanvas *c) { (void)g; (void)c; return 0; }
+static int draw(const void *g, const StreamingGraphCanvas *c) { (void)g; (void)c; return 0; }
 
-static const M7PacingV1 policy = {
+static const StreamingPacingV1 policy = {
     .version = 1, .size = sizeof(policy), .open = start, .close = finish, .reset = reset,
     .plan = plan, .prepared = prepared, .commit = commit, .feedback = feedback,
     .displayed = displayed, .disjoint = reset, .capture_reader = reader, .capture_stats = stats,
@@ -62,11 +62,11 @@ static const M7PacingV1 policy = {
 };
 
 #ifdef REPLACEMENT
-M7_MEDIA_EXPORT const M7PacingV1 *m7_get_pacing_v1(void) { return &policy; }
+STREAMING_MEDIA_EXPORT const StreamingPacingV1 *streaming_get_pacing_v1(void) { return &policy; }
 #else
 
 #define CHECK(test) do { if (!(test)) { \
-    fprintf(stderr, "line %d: %s (%s)\n", __LINE__, #test, m7_plugins_error()); return 1; \
+    fprintf(stderr, "line %d: %s (%s)\n", __LINE__, #test, streaming_plugins_error()); return 1; \
 } } while (0)
 
 #define PACING "video-pacing/1"
@@ -76,20 +76,20 @@ static const char binding[] =
     "\"label\":\"Lead\",\"min\":1,\"max\":8000,\"default\":250}]}";
 
 static unsigned queries, configurations;
-static const M7PacingV1 *get(void) { ++queries; return &policy; }
-static int configure(const M7SettingV1 *settings) {
-    const char *lead = m7_setting(settings, "lead_us");
+static const StreamingPacingV1 *get(void) { ++queries; return &policy; }
+static int configure(const StreamingSettingV1 *settings) {
+    const char *lead = streaming_setting(settings, "lead_us");
     if (!lead) return -1;
     delay_us = strtoull(lead, NULL, 10);
     ++configurations;
     return 0;
 }
 
-static const M7PacingV1 *bad_table(void) {
-    static const M7PacingV1 short_table = {.version = 1, .size = 8};
+static const StreamingPacingV1 *bad_table(void) {
+    static const StreamingPacingV1 short_table = {.version = 1, .size = 8};
     return &short_table;
 }
-static int decline(const M7SettingV1 *settings) { (void)settings; return -1; }
+static int decline(const StreamingSettingV1 *settings) { (void)settings; return -1; }
 
 int main(int argc, char **argv) {
     CHECK(argc >= 3);
@@ -98,41 +98,41 @@ int main(int argc, char **argv) {
         // An incomplete policy and rejected settings must each release the
         // stack reservation. The valid load below then succeeds in-process.
         for (int i = 0; i < 2; ++i) {
-            M7PluginManager *bad = m7_plugins_create(id, "1.0.0", argv[1], argv[2]);
-            CHECK(bad && !m7_plugins_register_pacing(bad, binding, i ? get : bad_table,
+            StreamingPluginManager *bad = streaming_plugins_create(id, "1.0.0", argv[1], argv[2]);
+            CHECK(bad && !streaming_plugins_register_pacing(bad, binding, i ? get : bad_table,
                                                      i ? decline : configure));
-            CHECK(!m7_plugins_pacing_load(bad));
-            m7_plugins_destroy(bad);
+            CHECK(!streaming_plugins_pacing_load(bad));
+            streaming_plugins_destroy(bad);
         }
         queries = configurations = 0;
         argc = 3;
     }
-    M7PluginManager *m = m7_plugins_create(id, "1.0.0", argv[1], argv[2]);
+    StreamingPluginManager *m = streaming_plugins_create(id, "1.0.0", argv[1], argv[2]);
     CHECK(m);
-    CHECK(m7_plugins_register_pacing(m, binding, NULL, configure) == -1);
-    CHECK(m7_plugins_register_pacing(m, binding, get, NULL) == -1);
-    CHECK(m7_plugins_register_pacing(m, "{}", get, configure) == -1);
-    CHECK(!m7_plugins_register_pacing(m, binding, get, configure));
-    CHECK(m7_plugins_register_pacing(m, binding, get, configure) == -1);
-    int32_t count = m7_plugins_selected(m, PACING);
+    CHECK(streaming_plugins_register_pacing(m, binding, NULL, configure) == -1);
+    CHECK(streaming_plugins_register_pacing(m, binding, get, NULL) == -1);
+    CHECK(streaming_plugins_register_pacing(m, "{}", get, configure) == -1);
+    CHECK(!streaming_plugins_register_pacing(m, binding, get, configure));
+    CHECK(streaming_plugins_register_pacing(m, binding, get, configure) == -1);
+    int32_t count = streaming_plugins_selected(m, PACING);
     CHECK(count >= 1 && !queries && !configurations);
     if (argc > 3) {
-        char *reply = m7_plugins_request(m, argc - 3, (const char *const *)(argv + 3));
+        char *reply = streaming_plugins_request(m, argc - 3, (const char *const *)(argv + 3));
         CHECK(reply && !queries && !configurations);
         puts(reply);
-        m7_plugins_free(reply);
-        m7_plugins_destroy(m);
+        streaming_plugins_free(reply);
+        streaming_plugins_destroy(m);
         return 0;
     }
-    M7PluginPacing *stack = m7_plugins_pacing_load(m);
-    CHECK(stack && !m7_plugins_pacing_load(m));
-    m7_plugins_destroy(m);
-    const M7PacingV1 *api = m7_plugins_pacing_table(stack);
-    CHECK(m7_pacing_compatible(api));
+    StreamingPluginPacing *stack = streaming_plugins_pacing_load(m);
+    CHECK(stack && !streaming_plugins_pacing_load(m));
+    streaming_plugins_destroy(m);
+    const StreamingPacingV1 *api = streaming_plugins_pacing_table(stack);
+    CHECK(streaming_pacing_compatible(api));
     Policy *p = api->open(60, 120, 0, 1, 1, 0, NULL);
-    CHECK(p && m7_pacing_has_timed_slot(api));
+    CHECK(p && streaming_pacing_has_timed_slot(api));
     if (queries) CHECK(!api->open(60, 120, 0, 1, 1, 0, NULL));
-    M7FrameMeta frame = {.tags = {1}};
+    StreamingFrameMeta frame = {.tags = {1}};
     int latched = 0;
     uint64_t target = api->plan(p, &frame, 900, 1000, &latched);
     CHECK(latched && queries == configurations);
@@ -140,7 +140,7 @@ int main(int argc, char **argv) {
     api->reset(p);
     CHECK(!api->timed_slot(p));
     api->close(p);
-    m7_plugins_pacing_free(stack);
+    streaming_plugins_pacing_free(stack);
     return 0;
 }
 #endif

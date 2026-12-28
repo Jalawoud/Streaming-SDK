@@ -10,7 +10,7 @@
 using namespace external;
 static uint32_t period_frames;
 static int32_t submit_result;
-static M7AudioClockV1 clock_value;
+static StreamingAudioClockV1 clock_value;
 static std::atomic<unsigned> renders;
 static std::atomic<bool> short_period;
 static std::atomic<bool> unplug;
@@ -43,15 +43,15 @@ bool external::call(void *, uint32_t op, const Bytes &in, Bytes &out, size_t lim
 
 int main() {
   Host h;
-  M7AudioOutputExV2 table{};
+  StreamingAudioOutputExV2 table{};
   auto &base = table.output.base;
   assert(!audio_table(table, 0));
   assert(!audio_table(table, audio::Samples | audio::Position));
   assert(audio_table(table, audio::Samples));
-  base.capabilities = M7_ROLE_V2;
+  base.capabilities = STREAMING_ROLE_V2;
   assert(!audio_table(table, audio::Samples));
   assert(audio_table(table, audio::Samples | audio::Position));
-  M7OpenV1 info{};
+  StreamingOpenV1 info{};
   info.channels = 2;
   info.rate = 48000;
   period_frames = 4801;
@@ -67,7 +67,7 @@ int main() {
   assert(base.audio(&h, pcm, 1) == 1);
   submit_result = 2;
   assert(base.audio(&h, pcm, 1) < 0);
-  M7AudioClockV1 clock{};
+  StreamingAudioClockV1 clock{};
   clock_value = {12, 100, 48000, 1};
   assert(table.output.clock(&h, 99, &clock) == 0 && !clock.position);
   assert(table.output.clock(&h, 101, &clock) == 1 && clock.position == 12);

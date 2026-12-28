@@ -346,7 +346,7 @@ impl Profile {
         // SAFETY: load only from System32. Both symbols must match userenv.h
         // and stay pinned through profile deletion on the reaper thread.
         unsafe {
-            let name = wide(&format!("VibeshineSDK.Worker.{nonce:032x}"));
+            let name = wide(&format!("StreamingSDK.Worker.{nonce:032x}"));
             let library = SystemLibrary::load(w!("userenv.dll"))?;
             let create: CreateProfile =
                 std::mem::transmute(library.symbol(c"CreateAppContainerProfile")?);

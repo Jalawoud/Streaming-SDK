@@ -1,22 +1,22 @@
 [package]
-name = "streaming-plugin-manager"
+name = "streaming-client-plugin-manager"
 version = "1.0.0"
 edition = "2024"
 description = "Desktop companion for the Streaming SDK viewer plugin manager"
 publish = false
 
 [features]
-player-modules = ["streaming-abi/viewer-modules"]
+client-modules = ["streaming-abi/client-modules"]
 
 [dependencies]
 serde_json = "1"
-streaming-abi = { path = "../../abi", default-features = false, features = ["viewer-managers"] }
+streaming-abi = { path = "../../abi", default-features = false, features = ["client-managers"] }
 streaming-sdk = { path = "../../abi/bindings/rust", features = ["embedded"] }
 
 # Compare command output with the original implementation using the same profile.
 [dev-dependencies]
 hex = "0.4.3"
 openssl = "0.10.82"
-streaming-plugins = { path = ".." }
+streaming-client-plugins = { path = ".." }
 streaming-updates = { path = "../../modules/updates" }
 tempfile = "3.27.0"

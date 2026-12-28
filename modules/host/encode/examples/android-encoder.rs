@@ -1,8 +1,8 @@
 //! Test an Android ImageReader layout using synthetic pixels. Android uses
 //! MediaCodec. Other targets let developers check the handoff with libx264.
 use std::time::{Duration, Instant};
-use vibeshine_encode::FfmpegProvider;
-use vibeshine_sdk::{
+use streaming_host_encode::FfmpegProvider;
+use streaming_host_sdk::{
     encoder::{
         Codec, DrainResult, EncoderConfig, EncoderProvider, EncoderSession, FrameKind, FrameRate,
         PixelFormat, SubmitResult,

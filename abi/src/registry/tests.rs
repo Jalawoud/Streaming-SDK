@@ -98,7 +98,7 @@ fn negotiated_control_and_async_output() {
     assert!(get(e, "enforcement").is_null());
 }
 
-#[cfg(feature = "vibeshine-encode")]
+#[cfg(feature = "streaming-host-encode")]
 #[test]
 #[ignore = "requires FFmpeg built with libx264"]
 fn host_registry_returns_real_h264_units() {

@@ -2,16 +2,16 @@
 import PackageDescription
 
 let package = Package(
-    name: "Vibeshine",
+    name: "StreamingPortable",
     platforms: [.macOS(.v12)],
     products: [
-        .library(name: "Vibeshine", targets: ["Vibeshine"]),
+        .library(name: "StreamingPortable", targets: ["StreamingPortable"]),
         .library(name: "SwiftController", type: .dynamic, targets: ["SwiftController"]),
     ],
     targets: [
-        .systemLibrary(name: "CVibeshine"),
-        .target(name: "Vibeshine", dependencies: ["CVibeshine"]),
-        .target(name: "SwiftController", dependencies: ["Vibeshine"], path: "Examples/SwiftController"),
-        .testTarget(name: "VibeshineTests", dependencies: ["Vibeshine", "CVibeshine"]),
+        .systemLibrary(name: "CStreamingPortable"),
+        .target(name: "StreamingPortable", dependencies: ["CStreamingPortable"]),
+        .target(name: "SwiftController", dependencies: ["StreamingPortable"], path: "Examples/SwiftController"),
+        .testTarget(name: "StreamingPortableTests", dependencies: ["StreamingPortable", "CStreamingPortable"]),
     ]
 )

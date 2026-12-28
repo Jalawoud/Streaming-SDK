@@ -129,7 +129,7 @@ impl<'a> Plane<'a> {
     ///
     /// ```compile_fail
     /// use std::num::NonZeroUsize;
-    /// use vibeshine_portable::bindings::{Plane, PixelFormat};
+    /// use streaming_portable::bindings::{Plane, PixelFormat};
     /// let _ = Plane::cv_pixel_buffer(&(), NonZeroUsize::MIN, PixelFormat::Rgba8, (1, 1));
     /// ```
     pub unsafe fn cv_pixel_buffer<T: ?Sized>(
@@ -220,7 +220,7 @@ impl fmt::Debug for Plane<'_> {
 /// storage. Complete every read synchronously before returning.
 ///
 /// ```compile_fail
-/// use vibeshine_portable::bindings::Media;
+/// use streaming_portable::bindings::Media;
 /// fn retain(packet: Media<'_>) -> Media<'static> { packet }
 /// ```
 #[derive(Clone, Copy)]

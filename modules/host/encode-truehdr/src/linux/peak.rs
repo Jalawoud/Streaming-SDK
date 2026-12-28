@@ -7,9 +7,9 @@ use std::ffi::c_void;
 use std::ptr;
 
 use libloading::Library;
-use vibeshine_sdk::encoder::RtxHdrSettings;
-use vibeshine_sdk::lifecycle::CleanupFailure;
-use vibeshine_sdk::logging::Logger;
+use streaming_host_sdk::encoder::RtxHdrSettings;
+use streaming_host_sdk::lifecycle::CleanupFailure;
+use streaming_host_sdk::logging::Logger;
 
 const LUT_LEN: usize = 1024;
 const LUT_BYTES: usize = size_of::<[u32; LUT_LEN]>();

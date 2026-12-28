@@ -128,12 +128,12 @@ bool sdl_snapshot(void *ctx, Snapshot &state, bool allow_input) {
   return true;
 }
 
-void sdl_feedback(void *ctx, const Feedback &reply, const M7FeedbackV1 &requested) {
+void sdl_feedback(void *ctx, const Feedback &reply, const StreamingFeedbackV1 &requested) {
   if (!ctx) return;
   auto &devices = *static_cast<Devices *>(ctx);
-  const bool reset = requested.kind == M7_FEEDBACK_RESET;
-  const bool motors = requested.kind == M7_MOTORS || requested.kind == M7_LOCAL_MOTORS;
-  const bool triggers = requested.kind == M7_TRIGGERS;
+  const bool reset = requested.kind == STREAMING_FEEDBACK_RESET;
+  const bool motors = requested.kind == STREAMING_MOTORS || requested.kind == STREAMING_LOCAL_MOTORS;
+  const bool triggers = requested.kind == STREAMING_TRIGGERS;
   if (!reset && !motors && !triggers) return;
 
   // SDL may suppress a redundant zero command. A stop or reset must take
@@ -142,10 +142,10 @@ void sdl_feedback(void *ctx, const Feedback &reply, const M7FeedbackV1 &requeste
     for (auto &dev : devices.slots) dev.stop(reset || motors, reset || triggers);
     return;
   }
-  if (!devices.active || !reply.token || reply.kind != (motors ? M7_MOTORS : M7_TRIGGERS) ||
+  if (!devices.active || !reply.token || reply.kind != (motors ? STREAMING_MOTORS : STREAMING_TRIGGERS) ||
       reply.low != requested.low || reply.high != requested.high) return;
   uint32_t duration = 30000;
-  if (requested.kind == M7_LOCAL_MOTORS) {
+  if (requested.kind == STREAMING_LOCAL_MOTORS) {
     if (!requested.duration_ms || requested.duration_ms > 250) return;
     duration = requested.duration_ms;
   }

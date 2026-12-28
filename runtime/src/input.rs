@@ -22,7 +22,7 @@ pub struct Pad {
     rx: i16,
     ry: i16,
 }
-pub use streaming_plugins::FaceMap;
+pub use streaming_client_plugins::FaceMap;
 /// Gamepad behavior for one session. Windows defaults to Xbox emulation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(not(windows), derive(Default))]
@@ -213,7 +213,7 @@ impl Sample {
         let mut pads = LaunchPads {
             connected: u16::from(intent.force || self.primary.is_some()),
             playstation: u16::from(self.family == Family::PlayStation),
-            haptics_pcm: self.feedback.caps & stream_compat::controller::HapticsPcm::CAPABILITY
+            haptics_pcm: self.feedback.caps & streaming_compat::controller::HapticsPcm::CAPABILITY
                 != 0,
         };
         for (i, pad) in self.additional.iter().enumerate() {
@@ -646,7 +646,7 @@ mod session_pads {
         #[cfg(windows)]
         fn ml_pad_read(p: *mut Pad) -> u32;
         #[cfg(any(target_os = "linux", windows))]
-        fn m7_external_input_focus(enabled: i32);
+        fn streaming_external_input_focus(enabled: i32);
         fn ml_pad_attribute_size(family: u8, caps: u16) -> i32;
         fn ml_pad_arrive(
             family: i32,
@@ -921,7 +921,7 @@ mod session_pads {
                 // Apply focus to the snapshot before it reaches an isolated
                 // provider, in addition to gating the returned reports below.
                 // SAFETY: one boolean consumed on the current viewer thread.
-                unsafe { m7_external_input_focus(i32::from(self.background || focused)) };
+                unsafe { streaming_external_input_focus(i32::from(self.background || focused)) };
             }
             let (mut sample, selected) = self.read()?;
             if selected != self.selected {
@@ -1166,7 +1166,7 @@ mod session_pads {
             sample.contribute(focused, buttons);
             if let Some(output) = &mut self.haptics {
                 if sample.family == Family::PlayStation {
-                    sample.feedback.caps |= stream_compat::controller::HapticsPcm::CAPABILITY;
+                    sample.feedback.caps |= streaming_compat::controller::HapticsPcm::CAPABILITY;
                 }
                 output.drain();
             }

@@ -11,7 +11,7 @@
     "access": {
       "private_state": true,
       "grants": [
-        { "interface": "vibeshine.session", "major": 1, "operation": "current" }
+        { "interface": "streaming.session", "major": 1, "operation": "current" }
       ]
     }
   }],

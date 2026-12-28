@@ -3,7 +3,7 @@ use crate::common::*;
 use serde::Deserialize;
 use serde_json::{Value, json as object};
 use std::path::PathBuf;
-use streaming_plugins::{
+use streaming_client_plugins::{
     self as sdk, Manager, Operation, Paths, Problem, Slot,
     manifest::{self, Config, Issue, Manifest},
     packaged::{self, Provider, Selection, Sharing},

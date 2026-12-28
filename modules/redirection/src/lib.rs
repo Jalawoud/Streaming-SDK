@@ -1,7 +1,7 @@
 //! Resource redirection. Every capability requires its own local grant.
 //! A module update cannot authorize access to a clipboard or a peripheral.
 #[cfg(feature = "host")]
-pub use vibeshine_desktop_clipboard as clipboard;
+pub use streaming_host_desktop_clipboard as clipboard;
 
 #[cfg(feature = "client")]
 pub mod client {
@@ -23,7 +23,7 @@ pub mod client {
     }
 
     pub const MODULE: Module = Module {
-        id: "client.redirection",
+        id: "client.device.redirection",
         target: "any",
         contract: "redirection/1",
         bundled: env!("CARGO_PKG_VERSION"),

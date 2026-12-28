@@ -3,7 +3,7 @@ use crate::common::*;
 use host::encoder::RtxHdrSettings;
 use serde::Deserialize;
 use serde_json::json;
-use vibeshine_encode_truehdr::{WindowsTuning, use_auto_hdr};
+use streaming_host_encode_truehdr::{WindowsTuning, use_auto_hdr};
 
 #[cfg(target_os = "linux")]
 mod linux;

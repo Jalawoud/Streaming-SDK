@@ -5,7 +5,7 @@ use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     interfaces::{
         Method,
         extensions::Hook,
@@ -122,7 +122,7 @@ fn builtin_op_checks_decisions_and_recovers_on_the_same_thread() {
         })
         .unwrap();
     let caller = session.builtin("test", &grants).unwrap();
-    vibeshine_sdk::outcome::contract::verify(|scenario| {
+    streaming_host_sdk::outcome::contract::verify(|scenario| {
         let name = format!("{scenario:?}");
         let reply = RUN.call_reported(&caller, &name);
         let reply = match reply {
@@ -291,10 +291,10 @@ fn builtin_registration_requires_matching_identity_version_and_a_complete_layer_
         );
     }
     for reserved in [
-        "vibeshine.events",
-        "vibeshine.session",
-        "vibeshine.hooks",
-        "vibeshine.catalog",
+        "streaming.events",
+        "streaming.session",
+        "streaming.hooks",
+        "streaming.catalog",
     ] {
         assert!(
             session

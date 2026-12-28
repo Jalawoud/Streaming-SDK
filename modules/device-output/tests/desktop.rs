@@ -3,7 +3,7 @@
 #![cfg(all(feature = "host", target_os = "linux"))]
 
 use std::{env, path::Path, process::Command};
-use streaming_device_output::{
+use streaming_host_device_output::{
     DESKTOP,
     desktop::{Desktop, Event},
 };

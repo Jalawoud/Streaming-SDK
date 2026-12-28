@@ -86,7 +86,7 @@ fn request(input: &[u8]) -> Option<Vec<u8>> {
     })
 }
 
-// Same M7PresentMode values as the DXGI broker. Return the initial mode
+// Same StreamingPresentMode values as the DXGI broker. Return the initial mode
 // and the mode to use only if opening Composition actually fails.
 fn dxgi_mode(bytes: &[u8]) -> Option<Vec<u8>> {
     let &[

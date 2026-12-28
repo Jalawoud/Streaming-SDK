@@ -8,9 +8,9 @@ use std::io::Write;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::process::{Command, Stdio};
 use std::ptr;
-use vibeshine_sdk::encoder::{ColorRange, FrameRate};
-use vibeshine_sdk::lifecycle::ProviderScope;
-use vibeshine_sdk::stream::dmabuf::{DmaBufFrame, DmaBufPlane, FrameColor};
+use streaming_host_sdk::encoder::{ColorRange, FrameRate};
+use streaming_host_sdk::lifecycle::ProviderScope;
+use streaming_host_sdk::stream::dmabuf::{DmaBufFrame, DmaBufPlane, FrameColor};
 
 fn acquire_fence(dma_buf: &OwnedFd) -> OwnedFd {
     #[repr(C)]
@@ -215,7 +215,7 @@ fn picture(adapter: &str, width: u32, height: u32, depth: BitDepth, cuda: bool) 
 
 #[test]
 #[ignore = "requires a render node and FFmpeg H.264 decode"]
-#[cfg(vibeshine_ffmpeg_dma)]
+#[cfg(streaming_ffmpeg_dma)]
 fn qualify_gpu_dmabuf() {
     let (adapter, backend) = selected_dma_backend();
     for geometry in [(320, 180), (256, 256)] {
@@ -231,12 +231,12 @@ fn qualify_gpu_dmabuf() {
     }
 }
 
-#[cfg(vibeshine_ffmpeg_dma)]
+#[cfg(streaming_ffmpeg_dma)]
 fn selected_dma_backend() -> (String, Backend) {
-    let adapter = std::env::var("VIBESHINE_FFMPEG_ADAPTER").expect("select a render node");
-    let backend = match std::env::var("VIBESHINE_FFMPEG_QUALIFY").as_deref() {
-        Ok("vaapi") if cfg!(vibeshine_ffmpeg_vaapi_dma) => Backend::Vaapi,
-        Ok("vulkan") if cfg!(vibeshine_ffmpeg_vulkan_dma) => Backend::Vulkan,
+    let adapter = std::env::var("STREAMING_FFMPEG_ADAPTER").expect("select a render node");
+    let backend = match std::env::var("STREAMING_FFMPEG_QUALIFY").as_deref() {
+        Ok("vaapi") if cfg!(streaming_ffmpeg_vaapi_dma) => Backend::Vaapi,
+        Ok("vulkan") if cfg!(streaming_ffmpeg_vulkan_dma) => Backend::Vulkan,
         _ => panic!("select vaapi or vulkan"),
     };
     (adapter, backend)
@@ -244,7 +244,7 @@ fn selected_dma_backend() -> (String, Backend) {
 
 #[test]
 #[ignore = "requires a VA-API or Vulkan Video render node with H.264 encoding"]
-#[cfg(vibeshine_ffmpeg_dma)]
+#[cfg(streaming_ffmpeg_dma)]
 fn qualify_gpu_dmabuf_backpressure_preserves_input() {
     let (adapter, backend) = selected_dma_backend();
     let (width, height) = (320, 180);
@@ -349,9 +349,9 @@ fn qualify_gpu_dmabuf_backpressure_preserves_input() {
 
 #[test]
 #[ignore = "requires a 10-bit capable VA-API render device and FFmpeg HEVC decode"]
-#[cfg(vibeshine_ffmpeg_vaapi_dma)]
+#[cfg(streaming_ffmpeg_vaapi_dma)]
 fn qualify_vaapi_hdr_dmabuf() {
-    let adapter = std::env::var("VIBESHINE_FFMPEG_ADAPTER").expect("select a render node");
+    let adapter = std::env::var("STREAMING_FFMPEG_ADAPTER").expect("select a render node");
     verify_picture(
         &adapter,
         &adapter,
@@ -365,9 +365,9 @@ fn qualify_vaapi_hdr_dmabuf() {
 
 #[test]
 #[ignore = "requires writable VA-API NV12/P010 planes and FFmpeg H.264/HEVC decode"]
-#[cfg(vibeshine_ffmpeg_vaapi_dma)]
+#[cfg(streaming_ffmpeg_vaapi_dma)]
 fn qualify_vaapi_dmabuf_applies_capture_gamma() {
-    let adapter = std::env::var("VIBESHINE_FFMPEG_ADAPTER").expect("select a render node");
+    let adapter = std::env::var("STREAMING_FFMPEG_ADAPTER").expect("select a render node");
     for (codec, depth) in [(Codec::H264, BitDepth::Eight), (Codec::Hevc, BitDepth::Ten)] {
         verify_picture(
             &adapter,
@@ -384,7 +384,7 @@ fn qualify_vaapi_dmabuf_applies_capture_gamma() {
 #[test]
 #[ignore = "requires an EGL/GBM render device and an independent FFmpeg decoder"]
 fn qualify_software_dmabuf_applies_capture_gamma() {
-    let adapter = std::env::var("VIBESHINE_FFMPEG_ADAPTER").expect("select a render node");
+    let adapter = std::env::var("STREAMING_FFMPEG_ADAPTER").expect("select a render node");
     for (codec, depth) in [(Codec::H264, BitDepth::Eight), (Codec::Hevc, BitDepth::Ten)] {
         verify_picture(
             &adapter,
@@ -400,11 +400,11 @@ fn qualify_software_dmabuf_applies_capture_gamma() {
 
 #[test]
 #[ignore = "requires NVIDIA CUDA/EGL hardware encoding and an independent FFmpeg decoder"]
-#[cfg(vibeshine_ffmpeg_cuda)]
+#[cfg(streaming_ffmpeg_cuda)]
 fn qualify_legacy_nvenc_dmabuf() {
-    let adapter = std::env::var("VIBESHINE_FFMPEG_ADAPTER").expect("select an NVIDIA render node");
+    let adapter = std::env::var("STREAMING_FFMPEG_ADAPTER").expect("select an NVIDIA render node");
     let source =
-        std::env::var("VIBESHINE_FFMPEG_SOURCE_ADAPTER").unwrap_or_else(|_| adapter.clone());
+        std::env::var("STREAMING_FFMPEG_SOURCE_ADAPTER").unwrap_or_else(|_| adapter.clone());
     for (width, height, calibrated) in [(320, 180, false), (256, 256, false), (320, 180, true)] {
         for (codec, depth) in [(Codec::H264, BitDepth::Eight), (Codec::Hevc, BitDepth::Ten)] {
             verify_picture(
@@ -431,15 +431,15 @@ fn qualify_legacy_nvenc_dmabuf() {
 
 #[test]
 #[ignore = "requires NVIDIA CUDA/EGL hardware encoding and independent FFprobe decoding"]
-#[cfg(vibeshine_ffmpeg_cuda)]
+#[cfg(streaming_ffmpeg_cuda)]
 fn qualify_legacy_nvenc_synthesized_hdr_metadata() {
-    let adapter = std::env::var("VIBESHINE_FFMPEG_ADAPTER").expect("select an NVIDIA render node");
+    let adapter = std::env::var("STREAMING_FFMPEG_ADAPTER").expect("select an NVIDIA render node");
     for (codec, format) in [(Codec::Hevc, "hevc"), (Codec::Av1, "obu")] {
         verify_legacy_nvenc_synthesized_hdr(&adapter, codec, format);
     }
 }
 
-#[cfg(vibeshine_ffmpeg_cuda)]
+#[cfg(streaming_ffmpeg_cuda)]
 fn verify_legacy_nvenc_synthesized_hdr(adapter: &str, codec: Codec, format: &str) {
     let mut config = EncoderConfig::new(
         codec,
@@ -657,7 +657,7 @@ fn verify_picture(
     if backend == Backend::Vaapi && !calibrated && depth == BitDepth::Ten {
         config.tuning.insert(
             "vaapi_strict_rc_buffer".into(),
-            vibeshine_sdk::encoder::TuningValue::Bool(true),
+            streaming_host_sdk::encoder::TuningValue::Bool(true),
         );
     }
     let lifetime = ProviderScope::new(Logger::stderr("ffmpeg-dmabuf-test"));
@@ -671,7 +671,7 @@ fn verify_picture(
         backend == Backend::Nvenc,
     );
     if calibrated {
-        use vibeshine_sdk::stream::dmabuf::{GammaLut, GammaLutSource};
+        use streaming_host_sdk::stream::dmabuf::{GammaLut, GammaLutSource};
         let last = if depth == BitDepth::Eight { 255 } else { 1023 };
         let mut entries = (0..=last)
             .map(|index| {

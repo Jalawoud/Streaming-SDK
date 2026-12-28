@@ -7,7 +7,7 @@ use super::{Descriptor, InterfaceError, Method, Services};
 pub type Position = (String, u16);
 pub const PAGE_SIZE: usize = 3;
 pub const LIST: Method<Option<Position>, Vec<Descriptor>> =
-    Method::new("vibeshine.catalog", 1, 0, "list");
+    Method::new("streaming.catalog", 1, 0, "list");
 
 /// Iterate over the caller's visible interfaces in ID and major order.
 /// Requires a grant on [`LIST`]. The first error ends iteration. Discovery

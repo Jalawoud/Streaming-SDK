@@ -37,7 +37,7 @@ def client(Scenario, root):
     s.call("plugins.identity", result=config)
 
     # Use only the bundled offline collection and the pristine built-in page.
-    collection, plugin = "tsuki:collection", "tsuki.shadow-lift"
+    collection, plugin = "streaming:collection", "tsuki.shadow-lift"
     revision = "11fa1237af5919580baab9addb6a6b6c449351d6f7152351eca86749bb3cb9a2"
 
     def grayscale(state):
@@ -55,7 +55,7 @@ def client(Scenario, root):
             return len(rows) == 1 and rows[0]["id"] == plugin and rows[0]["enabled"] is enabled
         return check
 
-    fingerprint = "35fd4662cf8668baeb904bcb4dc9ce4f9d2836fa150bec70e2d47a24586609b2"
+    fingerprint = "215e4230c3f0c6cb049d535b3246dcd2d34d655351dafc9c2e6100035bae94f1"
 
     def protected(message):
         return b"built-in collection" in message
@@ -144,7 +144,7 @@ def players(Scenario):
     s.call("hud.close", result=None)
     s.error("hud.format", sample, diagnostic=b"open HUD first")
 
-    decoder = dict(id="client.decode", contract="ml-ffmpeg/1",
+    decoder = dict(id="client.video.decoder", contract="ffmpeg-decoder/1",
                    target="x86_64-unknown-linux-gnu", operation="decoder.updated",
                    request={"clock": None})
     denied = b"application denied player module operation"
@@ -156,7 +156,7 @@ def players(Scenario):
             diagnostic=b"select an updated decoder first")
     s.call("decoder.close", result=None)
     s.call("decoder.clock", result=clock_reading)
-    s.peer("players.authorize", dict(id="client.launcher-input", contract="launcher-input/1",
+    s.peer("players.authorize", dict(id="client.launcher.input", contract="launcher-input/1",
            target=decoder["target"], operation="launcher.open",
            request=dict(selected=True, bundled=None)), False)
     s.error("launcher.open", {}, 2, denied)

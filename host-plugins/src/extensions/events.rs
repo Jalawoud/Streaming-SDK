@@ -4,14 +4,14 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use vibeshine::{
-    plugin_cleanup::worker_logger,
-    stream_layers::{LayerError, SessionLayer},
-};
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     logging::{FailureAction, Logger, Warning},
     outcome::Decision,
     session::{Phase, SessionEvent, SessionHooks, StreamInfo, StreamPlan},
+};
+use streaming_host_services::{
+    plugin_cleanup::worker_logger,
+    stream_layers::{LayerError, SessionLayer},
 };
 
 const PREPARE_BUDGET: Duration = Duration::from_millis(100);

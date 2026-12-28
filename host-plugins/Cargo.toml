@@ -10,7 +10,7 @@ members = ["services", "reporting", "capi"]
 resolver = "3"
 
 [workspace.dependencies]
-vibeshine-sdk = { version = "=0.7.0", path = "../host" }
+streaming-host-sdk = { version = "=0.7.0", path = "../host" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -21,8 +21,8 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values("vibesh
 disallowed_methods = "deny"
 
 [features]
-# Amaterasu's platform stores include the same desktop Keychain backend.
-amaterasu-protected-state = ["macos-keychain"]
+# The host platform stores include the same desktop Keychain backend.
+protected-state = ["macos-keychain"]
 macos-keychain = [
     "dep:core-foundation",
     "dep:libc",
@@ -32,12 +32,12 @@ macos-keychain = [
 ]
 
 [dependencies]
-vibeshine-sdk-security = { path = "../host/security" }
-vibeshine-sdk-sandbox = { path = "../host/sandbox", features = ["native", "security", "legacy"] }
-vibeshine-display-engine = { path = "../modules/host/display-engine" }
+streaming-security = { path = "../host/security" }
+streaming-sandbox = { path = "../host/sandbox", features = ["native", "security", "legacy"] }
+streaming-host-display-engine = { path = "../modules/host/display-engine" }
 getrandom = { version = "0.3", features = ["std"] }
-vibeshine = { package = "streaming-host-services", path = "services" }
-vibeshine-sdk = { workspace = true, features = ["worker"] }
+streaming-host-services = { path = "services" }
+streaming-host-sdk = { workspace = true, features = ["worker"] }
 rusqlite = { version = "0.39", features = ["bundled", "fallible_uint"] }
 sha2 = "0.10"
 semver = "1"
@@ -67,8 +67,8 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 webpki-roots = "1"
 
 [dev-dependencies]
-vibeshine-sdk-sandbox = { path = "../host/sandbox", features = ["test-support"] }
-vibeshine-sdk = { workspace = true, features = ["lifecycle-tests"] }
+streaming-sandbox = { path = "../host/sandbox", features = ["test-support"] }
+streaming-host-sdk = { workspace = true, features = ["lifecycle-tests"] }
 getrandom = { version = "0.3", features = ["std"] }
 
 [[test]]

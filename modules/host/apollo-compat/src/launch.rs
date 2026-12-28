@@ -1,5 +1,5 @@
 use super::*;
-use vibeshine_sdk::settings::Values;
+use streaming_host_sdk::settings::Values;
 
 pub fn parse_mode(value: &str) -> Option<DisplayMode> {
     let mut parts = value.split('x');

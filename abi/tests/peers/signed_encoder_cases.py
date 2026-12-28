@@ -14,7 +14,7 @@ from encoder_cases import CATALOG, CODED, COMPLETE, INPUT, OK, OUTPUT, PENDING, 
 
 ROOT = Path("signed-workers")
 DOUBLE = dict(interface="example.math", major=1, operation="double")
-ENCODER = dict(interface="vibeshine.worker", major=1, operation="encoder")
+ENCODER = dict(interface="streaming.worker", major=1, operation="encoder")
 OBSERVE = dict(ENCODER, operation="observe")
 PROCESS = dict(ENCODER, operation="process")
 BLOCKED = b"worker is pending operator approval"

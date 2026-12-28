@@ -1,7 +1,7 @@
 //! A standalone signed hook. This sample requests encrypted discovery
 //! independently of the selected client protocol. Only install it on a
 //! host where plain HTTP discovery is intentionally unavailable.
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     client::{
         hooks::{Advice, Event, Listener, Requirement, Stage},
         operations, worker,

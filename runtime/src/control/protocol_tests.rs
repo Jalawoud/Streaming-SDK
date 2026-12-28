@@ -288,7 +288,7 @@ fn worker_quit_rechecks_generation_and_addresses_only_the_isolated_session() -> 
     );
     for generation in [stale, active] {
         let (peer, host) = Peer::paired()?;
-        let route = moonlight_launch_sdk::SessionControl {
+        let route = streaming_client_launch_sdk::SessionControl {
             status: "isolated/status",
             cancel: "isolated/cancel",
         };

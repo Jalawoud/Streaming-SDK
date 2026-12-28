@@ -1,7 +1,7 @@
 use super::*;
-use vibeshine_sdk::client::{self, DisplayMode};
-use vibeshine_sdk::outcome::{Completion, Disposition};
-use vibeshine_sdk::{encoder::EncoderFrame, stream::CaptureProvider};
+use streaming_host_sdk::client::{self, DisplayMode};
+use streaming_host_sdk::outcome::{Completion, Disposition};
+use streaming_host_sdk::{encoder::EncoderFrame, stream::CaptureProvider};
 
 fn catalog() -> Catalog {
     Catalog {
@@ -41,7 +41,7 @@ fn usage_preserves_each_transport_phase_for_a_shared_client() {
 }
 
 #[test]
-fn vibeshine_identities_match_cached_and_ranked_wire_tiles() {
+fn streaming_identities_match_cached_and_ranked_wire_tiles() {
     use Control::*;
     for (index, control) in [
         Resume,

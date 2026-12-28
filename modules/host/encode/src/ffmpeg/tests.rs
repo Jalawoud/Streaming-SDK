@@ -1,12 +1,12 @@
 use super::*;
-use vibeshine_sdk::encoder::{Chroma, FrameRate};
-use vibeshine_sdk::lifecycle::ProviderScope;
+use streaming_host_sdk::encoder::{Chroma, FrameRate};
+use streaming_host_sdk::lifecycle::ProviderScope;
 
 #[cfg_attr(target_os = "android", ignore = "requires FFmpeg with libx264")]
 #[test]
 fn software_provider_lifecycle() {
-    use vibeshine::stream_layers::VideoLayer;
-    use vibeshine_sdk::{
+    use streaming_host_layers::stream_layers::VideoLayer;
+    use streaming_host_sdk::{
         lifecycle::{
             CleanupResult,
             contract::{self, Fixture},
@@ -23,7 +23,7 @@ fn software_provider_lifecycle() {
         fn encode(
             &mut self,
             frame: EncoderFrame,
-            decision: &mut vibeshine_sdk::outcome::Decision,
+            decision: &mut streaming_host_sdk::outcome::Decision,
         ) -> ProviderResult<Option<AccessUnit>> {
             self.fixture.operate()?;
             assert!(matches!(
@@ -32,7 +32,7 @@ fn software_provider_lifecycle() {
             ));
             for _ in 0..100 {
                 if let Some(unit) = self.session.poll()? {
-                    *decision = vibeshine_sdk::outcome::Decision::fulfilled();
+                    *decision = streaming_host_sdk::outcome::Decision::fulfilled();
                     return Ok(Some(unit));
                 }
                 if matches!(self.session.drain()?, DrainResult::Complete) {
@@ -40,7 +40,7 @@ fn software_provider_lifecycle() {
                 }
             }
             let output = self.session.poll()?;
-            *decision = vibeshine_sdk::outcome::Decision::fulfilled();
+            *decision = streaming_host_sdk::outcome::Decision::fulfilled();
             Ok(output)
         }
         fn cleanup(&mut self) -> CleanupResult {
@@ -77,7 +77,7 @@ fn software_provider_lifecycle() {
                 timestamp_ns: 1234,
                 color: None,
                 bytes: vec![0; 128 * 96 * 4],
-                planes: vec![vibeshine_sdk::encoder::CpuPlane {
+                planes: vec![streaming_host_sdk::encoder::CpuPlane {
                     offset: 0,
                     stride: 128 * 4,
                 }],
@@ -151,10 +151,10 @@ fn provider_deferred_work_is_due_below_lookahead() {
 
 #[test]
 #[ignore = "requires the selected Linux FFmpeg hardware encoder and a DRM render device"]
-#[cfg(all(target_os = "linux", any(vibeshine_ffmpeg_cuda, vibeshine_ffmpeg_dma)))]
+#[cfg(all(target_os = "linux", any(streaming_ffmpeg_cuda, streaming_ffmpeg_dma)))]
 fn qualify_linux_ffmpeg_dmabuf_probe() {
-    let candidate = std::env::var("VIBESHINE_FFMPEG_QUALIFY").expect("select a FFmpeg backend");
-    let (codec, depth, color) = match std::env::var("VIBESHINE_FFMPEG_QUALIFY_CODEC")
+    let candidate = std::env::var("STREAMING_FFMPEG_QUALIFY").expect("select a FFmpeg backend");
+    let (codec, depth, color) = match std::env::var("STREAMING_FFMPEG_QUALIFY_CODEC")
         .as_deref()
         .unwrap_or("h264")
     {
@@ -174,7 +174,7 @@ fn qualify_linux_ffmpeg_dmabuf_probe() {
         6_000_000,
         FrameKind::DmaBuf,
     );
-    config.adapter = std::env::var("VIBESHINE_FFMPEG_ADAPTER").ok();
+    config.adapter = std::env::var("STREAMING_FFMPEG_ADAPTER").ok();
     config.bit_depth = depth;
     config.color.space = color;
     let mut scope = ProviderScope::new(Logger::stderr("ffmpeg-linux-dmabuf-probe"));
@@ -217,7 +217,7 @@ fn software_dmabuf_probe_does_not_qualify_cpu_pixels_as_capture_input() {
 #[cfg(target_os = "linux")]
 fn calibrated_dmabuf_does_not_skip_the_gamma_conversion() {
     use std::fs::File;
-    use vibeshine_sdk::stream::dmabuf::{
+    use streaming_host_sdk::stream::dmabuf::{
         DmaBufFrame, DmaBufPlane, FrameColor, GammaLut, GammaLutSource,
     };
 
@@ -281,21 +281,21 @@ fn calibrated_dmabuf_does_not_skip_the_gamma_conversion() {
 
 #[test]
 #[ignore = "requires a native FreeBSD Vulkan Video encode device with PRIME import and GBM"]
-#[cfg(all(target_os = "freebsd", vibeshine_ffmpeg_vulkan_dma))]
+#[cfg(all(target_os = "freebsd", streaming_ffmpeg_vulkan_dma))]
 fn qualify_freebsd_vulkan_dmabuf() {
     qualify_freebsd_dmabuf("vulkan");
 }
 
 #[test]
 #[ignore = "requires a native FreeBSD VA-API encode device with PRIME import, VPP, and GBM"]
-#[cfg(all(target_os = "freebsd", vibeshine_ffmpeg_vaapi_dma))]
+#[cfg(all(target_os = "freebsd", streaming_ffmpeg_vaapi_dma))]
 fn qualify_freebsd_vaapi_dmabuf() {
     qualify_freebsd_dmabuf("vaapi");
 }
 
-#[cfg(all(target_os = "freebsd", vibeshine_ffmpeg_dma))]
+#[cfg(all(target_os = "freebsd", streaming_ffmpeg_dma))]
 fn qualify_freebsd_dmabuf(candidate: &str) {
-    let adapter = std::env::var("VIBESHINE_FFMPEG_ADAPTER").expect("select a render node");
+    let adapter = std::env::var("STREAMING_FFMPEG_ADAPTER").expect("select a render node");
     let provider = FfmpegProvider::default();
     for (codec, depth, space) in [
         (Codec::H264, BitDepth::Eight, ColorSpace::Bt709),
@@ -326,18 +326,18 @@ fn qualify_freebsd_dmabuf(candidate: &str) {
 }
 
 #[test]
-#[cfg(all(target_os = "freebsd", vibeshine_ffmpeg_vulkan_dma))]
+#[cfg(all(target_os = "freebsd", streaming_ffmpeg_vulkan_dma))]
 fn freebsd_vulkan_dmabuf_probe_rejects_missing_render_node() {
     freebsd_dmabuf_probe_rejects_missing_render_node("vulkan");
 }
 
 #[test]
-#[cfg(all(target_os = "freebsd", vibeshine_ffmpeg_vaapi_dma))]
+#[cfg(all(target_os = "freebsd", streaming_ffmpeg_vaapi_dma))]
 fn freebsd_vaapi_dmabuf_probe_rejects_missing_render_node() {
     freebsd_dmabuf_probe_rejects_missing_render_node("vaapi");
 }
 
-#[cfg(all(target_os = "freebsd", vibeshine_ffmpeg_dma))]
+#[cfg(all(target_os = "freebsd", streaming_ffmpeg_dma))]
 fn freebsd_dmabuf_probe_rejects_missing_render_node(candidate: &str) {
     let mut config = EncoderConfig::new(
         Codec::H264,
@@ -377,7 +377,7 @@ fn freebsd_dmabuf_probe_rejects_missing_render_node(candidate: &str) {
 #[cfg(target_os = "linux")]
 fn capture_fence_failure_keeps_ffmpeg_frame_unread_and_probe_inconclusive() {
     use std::{fs::File, io::Write, os::fd::AsRawFd};
-    use vibeshine_sdk::stream::dmabuf::{DmaBufFrame, DmaBufPlane, FrameColor};
+    use streaming_host_sdk::stream::dmabuf::{DmaBufFrame, DmaBufPlane, FrameColor};
 
     let scope = ProviderScope::new(Logger::stderr("ffmpeg-fence-test"));
     let config = EncoderConfig::new(
@@ -441,8 +441,8 @@ fn capture_fence_failure_keeps_ffmpeg_frame_unread_and_probe_inconclusive() {
 #[cfg(target_os = "linux")]
 fn staged_dma_buf_conversion_carries_the_fallback_on_each_affected_frame() {
     use std::fs::File;
-    use vibeshine_sdk::logging::Diagnostic;
-    use vibeshine_sdk::stream::dmabuf::{DmaBufFrame, DmaBufPlane, FrameColor};
+    use streaming_host_sdk::logging::Diagnostic;
+    use streaming_host_sdk::stream::dmabuf::{DmaBufFrame, DmaBufPlane, FrameColor};
 
     let (send, warnings) = std::sync::mpsc::channel();
     let logger = Logger::with_diagnostics(move |event| {
@@ -583,7 +583,7 @@ fn invalidation_fallback_reports_the_keyframe_it_requests() {
 #[cfg(target_os = "linux")]
 fn linux_dmabuf_rejects_a_readable_non_sync_file() {
     use std::{fs::File, io::Write};
-    use vibeshine_sdk::stream::dmabuf::{DmaBufFrame, DmaBufPlane, FrameColor};
+    use streaming_host_sdk::stream::dmabuf::{DmaBufFrame, DmaBufPlane, FrameColor};
 
     let (reader, mut writer) = std::io::pipe().unwrap();
     writer.write_all(&[1]).unwrap();
@@ -610,10 +610,10 @@ fn linux_dmabuf_rejects_a_readable_non_sync_file() {
 }
 
 #[test]
-#[cfg(all(target_os = "freebsd", vibeshine_ffmpeg_dma))]
+#[cfg(all(target_os = "freebsd", streaming_ffmpeg_dma))]
 fn freebsd_dmabuf_requires_a_successful_native_acquire_sync_file() {
     use std::{fs::File, io::Write, os::unix::net::UnixStream};
-    use vibeshine_sdk::stream::dmabuf::{DmaBufFrame, DmaBufPlane, FrameColor};
+    use streaming_host_sdk::stream::dmabuf::{DmaBufFrame, DmaBufPlane, FrameColor};
 
     let mut frame = DmaBufFrame {
         width: 2,
@@ -991,7 +991,7 @@ fn mediacodec_reports_an_unavailable_binder_without_entering_the_ndk() {
 #[test]
 #[ignore = "requires a device with an H.264 MediaCodec encoder and an FFmpeg H.264 decoder"]
 fn mediacodec_h264_probe_and_recovery_controls() {
-    use vibeshine_sdk::encoder::check_control_reply;
+    use streaming_host_sdk::encoder::check_control_reply;
     let mut scope = ProviderScope::new(Logger::stderr("mediacodec-test"));
     let provider = FfmpegProvider::for_backends(&["mediacodec"]);
     let config = EncoderConfig::new(
@@ -1052,8 +1052,8 @@ fn videotoolbox_uses_the_registered_hardware_pixel_format() {
 #[cfg_attr(target_os = "android", ignore = "requires FFmpeg with libx264")]
 #[test]
 fn the_rtx_hdr_warning_is_limited_to_input_that_needs_conversion() {
-    use vibeshine_sdk::encoder::TuningValue;
-    use vibeshine_sdk::logging::{Diagnostic, FailureAction};
+    use streaming_host_sdk::encoder::TuningValue;
+    use streaming_host_sdk::logging::{Diagnostic, FailureAction};
 
     let (send, warnings) = std::sync::mpsc::channel();
     let logger = Logger::with_diagnostics(move |event| {
@@ -1123,7 +1123,7 @@ fn the_rtx_hdr_warning_is_limited_to_input_that_needs_conversion() {
 
 #[test]
 fn legacy_nvenc_preserves_profile_and_entropy_mode() {
-    use vibeshine_sdk::encoder::TuningValue;
+    use streaming_host_sdk::encoder::TuningValue;
 
     let mut config = EncoderConfig::new(
         Codec::H264,
@@ -1154,8 +1154,8 @@ fn legacy_nvenc_preserves_profile_and_entropy_mode() {
 
 #[test]
 fn ffmpeg_amf_preanalysis_dependencies_and_rate_fallback_are_explicit() {
-    use vibeshine_sdk::encoder::TuningValue;
-    use vibeshine_sdk::logging::Diagnostic;
+    use streaming_host_sdk::encoder::TuningValue;
+    use streaming_host_sdk::logging::Diagnostic;
 
     let (send, warnings) = std::sync::mpsc::channel();
     let logger = Logger::with_diagnostics(move |event| {
@@ -1262,9 +1262,9 @@ fn restores_missing_avc_and_hevc_color_signaling_before_packet_output() {
         config.color = ColorInfo {
             space,
             range: if depth == BitDepth::Ten {
-                vibeshine_sdk::encoder::ColorRange::Full
+                streaming_host_sdk::encoder::ColorRange::Full
             } else {
-                vibeshine_sdk::encoder::ColorRange::Limited
+                streaming_host_sdk::encoder::ColorRange::Limited
             },
             hdr: None,
         };
@@ -1316,7 +1316,7 @@ fn restores_missing_avc_and_hevc_color_signaling_before_packet_output() {
 
         config.tuning.insert(
             "force_video_header_replace".into(),
-            vibeshine_sdk::encoder::TuningValue::Bool(true),
+            streaming_host_sdk::encoder::TuningValue::Bool(true),
         );
         FfmpegProvider::default()
             .probe("software", &config, &context)
@@ -1327,9 +1327,9 @@ fn restores_missing_avc_and_hevc_color_signaling_before_packet_output() {
 #[test]
 #[ignore = "requires the explicitly selected hardware and driver"]
 fn qualify_hardware_route() {
-    let candidate = std::env::var("VIBESHINE_FFMPEG_QUALIFY")
-        .expect("set VIBESHINE_FFMPEG_QUALIFY to the FFmpeg backend ID");
-    let codec = match std::env::var("VIBESHINE_FFMPEG_QUALIFY_CODEC")
+    let candidate = std::env::var("STREAMING_FFMPEG_QUALIFY")
+        .expect("set STREAMING_FFMPEG_QUALIFY to the FFmpeg backend ID");
+    let codec = match std::env::var("STREAMING_FFMPEG_QUALIFY_CODEC")
         .as_deref()
         .unwrap_or("h264")
     {
@@ -1338,7 +1338,7 @@ fn qualify_hardware_route() {
         "av1" => Codec::Av1,
         _ => panic!("codec must be h264, hevc or av1"),
     };
-    let size = std::env::var("VIBESHINE_FFMPEG_QUALIFY_SIZE").unwrap_or_else(|_| "1280x720".into());
+    let size = std::env::var("STREAMING_FFMPEG_QUALIFY_SIZE").unwrap_or_else(|_| "1280x720".into());
     let (width, height) = size.split_once('x').expect("size must be WIDTHxHEIGHT");
     let width = width.parse().expect("parse capture width");
     let height = height.parse().expect("parse capture height");
@@ -1356,7 +1356,7 @@ fn qualify_hardware_route() {
         12_000_000,
         FrameKind::Cpu(PixelFormat::Rgba8),
     );
-    config.adapter = std::env::var("VIBESHINE_FFMPEG_ADAPTER").ok();
+    config.adapter = std::env::var("STREAMING_FFMPEG_ADAPTER").ok();
     provider
         .probe(&candidate, &config, &scope.context())
         .unwrap();
@@ -1367,9 +1367,9 @@ fn qualify_hardware_route() {
 #[test]
 #[ignore = "requires a Quick Sync Windows adapter with the requested codec and chroma modes"]
 fn qualify_quicksync_d3d11_gpu_rgb() {
-    use vibeshine_sdk::encoder::NativeFormat;
+    use streaming_host_sdk::encoder::NativeFormat;
 
-    let adapter = std::env::var("VIBESHINE_FFMPEG_ADAPTER").expect("select a DXGI adapter");
+    let adapter = std::env::var("STREAMING_FFMPEG_ADAPTER").expect("select a DXGI adapter");
     let scope = ProviderScope::new(Logger::stderr("ffmpeg-quicksync-test"));
     let context = scope.context();
     for (depth, chroma, input, color) in [

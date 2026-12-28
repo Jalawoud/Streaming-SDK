@@ -4,7 +4,7 @@ use host::{
     logging::{FailureAction, Warning},
     session::processing::AudioPlan,
 };
-use vibeshine_audio::AudioProcessing;
+use streaming_host_audio::AudioProcessing;
 
 pub(super) fn effect(
     peer: &Peer,
@@ -112,7 +112,7 @@ pub(super) fn start(peer: &Peer, context: &ProviderContext, input: &[u8]) -> Res
     };
     #[cfg(target_os = "linux")]
     if sink.is_none()
-        && std::env::var_os("VIBESHINE_AUDIO_MONITOR_SOURCE")
+        && std::env::var_os("STREAMING_AUDIO_MONITOR_SOURCE")
             .is_some_and(|value| value != "@DEFAULT_MONITOR@")
     {
         return Err(Error::failed("approve the overridden output sink by name"));
@@ -125,7 +125,7 @@ pub(super) fn start(peer: &Peer, context: &ProviderContext, input: &[u8]) -> Res
     Ok(Completion::run(|decision| {
         #[cfg(target_os = "linux")]
         {
-            use vibeshine_audio::{LinuxDesktopAudio, LinuxDesktopAudioProvider};
+            use streaming_host_audio::{LinuxDesktopAudio, LinuxDesktopAudioProvider};
             if processing.is_some() {
                 return LinuxDesktopAudioProvider { duration_ms, sink }
                     .open_with_processing(decision, processing);
@@ -151,16 +151,17 @@ pub(super) fn start(peer: &Peer, context: &ProviderContext, input: &[u8]) -> Res
         }
         #[cfg(windows)]
         {
-            vibeshine_audio::WindowsDesktopAudioProvider { duration_ms, sink }.open_with_processing(
-                context.logger(),
-                decision,
-                approval.require_session_audio,
-                processing,
-            )
+            streaming_host_audio::WindowsDesktopAudioProvider { duration_ms, sink }
+                .open_with_processing(
+                    context.logger(),
+                    decision,
+                    approval.require_session_audio,
+                    processing,
+                )
         }
         #[cfg(target_os = "macos")]
         {
-            vibeshine_audio::MacDesktopAudioProvider { duration_ms, sink }
+            streaming_host_audio::MacDesktopAudioProvider { duration_ms, sink }
                 .open_with_context(context, decision)
         }
     }))
@@ -174,5 +175,5 @@ pub(super) fn inspect(peer: &Peer, input: &[u8]) -> Result<Vec<u8>> {
     if !parse::<bool>(&peer.invoke("sound.authorize_inspection", b"{}")?)? {
         return Err(Error::failed("desktop audio inspection denied"));
     }
-    json(vibeshine_audio::WindowsDesktopAudioProvider::inspect_desktop_endpoint()?)
+    json(streaming_host_audio::WindowsDesktopAudioProvider::inspect_desktop_endpoint()?)
 }

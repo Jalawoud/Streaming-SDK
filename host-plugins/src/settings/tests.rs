@@ -2,7 +2,7 @@ use super::*;
 use crate::database::MAX_EXTERNAL_SETTINGS;
 use ed25519_dalek::{Signer, SigningKey, pkcs8::EncodePublicKey};
 use std::path::PathBuf;
-use vibeshine_sdk::settings::{Choice, Component, Field, FieldKind};
+use streaming_host_sdk::settings::{Choice, Component, Field, FieldKind};
 
 pub(crate) struct TempDb(PathBuf);
 
@@ -11,7 +11,7 @@ impl TempDb {
         let mut nonce = [0; 16];
         getrandom::fill(&mut nonce).unwrap();
         Self(std::env::temp_dir().join(format!(
-            "vibeshine-settings-{}.sqlite",
+            "streaming-settings-{}.sqlite",
             data_encoding::HEXLOWER.encode(&nonce)
         )))
     }
@@ -183,7 +183,7 @@ fn a_retired_choice_requires_an_explicit_repair() {
 
 #[test]
 fn a_corrupt_external_registration_leaves_other_plugins_visible() {
-    use vibeshine_sdk::state::StateStore;
+    use streaming_host_sdk::state::StateStore;
 
     let file = TempDb::new();
     let db = file.open();
@@ -422,7 +422,7 @@ fn matching_module_ids_have_independent_publisher_settings_after_restart() {
 #[test]
 fn builtin_api_exposes_only_granted_settings_and_keeps_operator_edits() {
     use crate::interfaces::{SessionInterfaces, WorkerAccount};
-    use vibeshine_sdk::{
+    use streaming_host_sdk::{
         interfaces::{InterfaceError, Method, worker::Router},
         settings::peer::{Reply, Setting},
     };
@@ -483,7 +483,7 @@ fn builtin_api_exposes_only_granted_settings_and_keeps_operator_edits() {
 #[cfg(any(target_os = "linux", windows))]
 #[test]
 fn private_read_after_restart_does_not_publish_a_peer_api() {
-    use vibeshine_sdk::{interfaces::InterfaceError, settings::peer::Change};
+    use streaming_host_sdk::{interfaces::InterfaceError, settings::peer::Change};
     let file = TempDb::new();
     let db = file.open();
     let module = verified("capture");

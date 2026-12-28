@@ -54,7 +54,7 @@ pub struct Manifest {
     pub settings: Vec<Setting>,
 }
 
-pub use moonlight_launch_sdk::{Config, Setting};
+pub use streaming_client_launch_sdk::{Config, Setting};
 
 fn default_icon() -> String {
     "extension".into()

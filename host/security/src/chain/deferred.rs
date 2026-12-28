@@ -2,7 +2,7 @@
 //! job on the trusted side. Its payload must include the exact resource.
 use super::*;
 use std::num::NonZeroUsize;
-use vibeshine_sdk::interfaces::DeferredId;
+use streaming_host_sdk::interfaces::DeferredId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeferredState {

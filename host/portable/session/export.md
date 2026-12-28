@@ -17,16 +17,16 @@ and `Streaming-SDK` in sibling directories.
 crate-type = ["cdylib"]
 
 [dependencies]
-vibeshine-sdk = { path = "../Streaming-SDK/host" }
-vibeshine-portable-session = { path = "../Streaming-SDK/host/portable/session" }
+streaming-host-sdk = { path = "../Streaming-SDK/host" }
+streaming-portable-session = { path = "../Streaming-SDK/host/portable/session" }
 ```
 
 In the plugin library, wrap your existing factory. Create one instance per
 call. Bind the logger to a fixed plugin identifier.
 
 ```rust
-use vibeshine_portable_session::{export::Hooks, export_plugin};
-use vibeshine_sdk::logging::Logger;
+use streaming_portable_session::{export::Hooks, export_plugin};
+use streaming_host_sdk::logging::Logger;
 
 export_plugin!(|| Hooks::start(
     Logger::stderr("studio.controller"),
@@ -44,15 +44,15 @@ From the SDK root, build the [controller example](examples/portable_hooks.rs)
 and run the adapter's tests.
 
 ```sh
-cargo build --locked -p vibeshine-portable-session --release --example portable_hooks
-cargo test --locked -p vibeshine-portable-session --test export
+cargo build --locked -p streaming-portable-session --release --example portable_hooks
+cargo test --locked -p streaming-portable-session --test export
 ```
 
 On Linux the resulting shared library is
 `target/release/examples/libportable_hooks.so` under Cargo's target directory.
 The example adds the conformance suite's optional `example.session/1`
 phase query around the existing session provider. The [C host](../tests/conformance.c)
-can load it directly. Both Vibeshine hosts can apply the same 4,096 stick
+can load it directly. Both Streaming hosts can apply the same 4,096 stick
 deadzone, inverted right Y axis and 50% rumble setting.
 
 ## Callback ownership

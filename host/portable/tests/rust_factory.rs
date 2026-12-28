@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
-use vibeshine_portable::{bindings::*, export_plugin, ffi::*};
+use streaming_portable::{bindings::*, export_plugin, ffi::*};
 
 struct Controller(u16);
 
@@ -19,9 +19,9 @@ export_plugin!(|| Ok(Controller(0)));
 fn linked_factory_creates_independent_instances() {
     let mut warning = None;
     // SAFETY: the SDK macro exports a linked, owned v1 instance each time.
-    let mut first = unsafe { Host::create(vibeshine_plugin_v1) }.unwrap();
+    let mut first = unsafe { Host::create(streaming_plugin_v1) }.unwrap();
     let mut second =
-        unsafe { Host::create_with(vibeshine_plugin_v1, |d| warning = Some(d)) }.unwrap();
+        unsafe { Host::create_with(streaming_plugin_v1, |d| warning = Some(d)) }.unwrap();
     assert_eq!(warning, None);
     let stream = Stream::default();
     assert_eq!(

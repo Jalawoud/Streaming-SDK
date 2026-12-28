@@ -2,7 +2,7 @@
 use super::*;
 use serde::Serialize;
 use std::collections::BTreeMap;
-use streaming_plugins::routes::{Call, Route, Scope};
+use streaming_client_plugins::routes::{Call, Route, Scope};
 
 pub(super) struct Transfer {
     pub input: io::StdinLock<'static>,

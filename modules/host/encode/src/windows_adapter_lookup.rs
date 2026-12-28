@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, LazyLock},
     time::Duration,
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     encoder::{EncoderError, EncoderErrorKind},
     logging::{FailureAction, Logger},
 };

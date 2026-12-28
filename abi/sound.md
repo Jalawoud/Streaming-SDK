@@ -30,7 +30,7 @@ reply or callback failure never authorizes capture. Use `cleanup` when
 authorization ends. Each subsequent open requires fresh approval.
 
 - Linux captures only an output monitor. Use the sink name without the
-  `.monitor` suffix. If `VIBESHINE_AUDIO_MONITOR_SOURCE` overrides the default
+  `.monitor` suffix. If `STREAMING_AUDIO_MONITOR_SOURCE` overrides the default
   monitor, approve a named sink explicitly. The host owns the environment.
 - Windows requires `require_session_audio` (boolean) in every approval.
   A named sink is a WASAPI render endpoint ID. `desktop.inspect` takes no input

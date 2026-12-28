@@ -88,7 +88,7 @@ mod linux_tests {
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     };
-    use vibeshine_virtual_screen::{FrameColor, FramePlane, VirtualFrame};
+    use streaming_host_virtual_screen::{FrameColor, FramePlane, VirtualFrame};
 
     const EXISTING: &[u8] =
         br#"{"manage":false,"exclusive":false,"width":1600,"height":900,"refresh_millihz":59940}"#;
@@ -384,7 +384,7 @@ done
                 Failed => {
                     *d = explained(FailureAction::FailOperation);
                     return Err(std::io::Error::from(
-                        vibeshine_virtual_screen::CaptureDenial::LeaseEnded,
+                        streaming_host_virtual_screen::CaptureDenial::LeaseEnded,
                     )
                     .into());
                 }

@@ -1,6 +1,6 @@
 use super::bindings::*;
 use super::{Error, Kind, Result};
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     BitDepth, Chroma, Codec, ColorRange, ColorSpace, EncoderConfig, PixelFormat, TuningValue,
 };
 

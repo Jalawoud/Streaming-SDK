@@ -163,8 +163,8 @@ def _sessions(Scenario, root):
     path.write_text(json.dumps(graph))
     visible = dict(desc, operations=["inc"])
     builtins = {"catalog": ["list"], "events": ["read.score", "publish.score"], "hooks": ["compute"]}
-    catalog = [visible] + [dict(id="vibeshine." + name, major=1, minor=0,
-               client_crate="vibeshine-sdk", operations=ops) for name, ops in builtins.items()]
+    catalog = [visible] + [dict(id="streaming." + name, major=1, minor=0,
+               client_crate="streaming-host-sdk", operations=ops) for name, ops in builtins.items()]
     grants = [dict(interface=d["id"], major=1, operation=op)
               for d in catalog for op in d["operations"]]
     session = dict(path=str(path), caller="hostapp", grants=grants,

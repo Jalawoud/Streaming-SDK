@@ -16,9 +16,8 @@ use std::{
     sync::LazyLock,
     time::{Duration, Instant},
 };
-use vibeshine::NetworkHost;
-use vibeshine_sdk::trace::Outcome;
-use vibeshine_sdk::{
+use streaming_host_sdk::trace::Outcome;
+use streaming_host_sdk::{
     encoder::{
         AccessUnit, ControlResult, DrainResult, EncoderCandidate, EncoderConfig, EncoderControl,
         EncoderError, EncoderErrorKind, EncoderFrame, EncoderProvider, EncoderResult,
@@ -33,6 +32,7 @@ use vibeshine_sdk::{
     logging::{FailureAction, Logger, Warning},
     outcome::{Decision, Disposition, Violation, report_violation},
 };
+use streaming_host_services::NetworkHost;
 
 const START_TIMEOUT: Duration = Duration::from_secs(2);
 // Leave time for a 250 ms retirement before the enclosing layer deadline.
@@ -257,7 +257,7 @@ struct Connection {
     control: TimedStream,
     client: Client,
     worker: WorkerProcess,
-    call: Option<vibeshine_sdk_security::Call>,
+    call: Option<streaming_security::Call>,
     logger: Logger,
     minor: u16,
     handoff: bool,

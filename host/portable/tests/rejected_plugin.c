@@ -1,7 +1,7 @@
 /* Test-only v1 registration. It reports an impossible byte count, while
  * writing exactly the available bytes. Rollback must consume one context
  * and report its own warning without changing the startup error. */
-#include "vibeshine.h"
+#include "streaming_portable.h"
 #include <stdlib.h>
 
 static vs_status cleanup(void *context, vs_outcome *outcome) {
@@ -23,7 +23,7 @@ static vs_status observe(void *context, const vs_stream *stream,
     return VS_OK;
 }
 
-VS_EXPORT vs_status vibeshine_plugin_v1(uint32_t abi, size_t size, vs_plugin *plugin) {
+VS_EXPORT vs_status streaming_plugin_v1(uint32_t abi, size_t size, vs_plugin *plugin) {
     if (abi != VS_ABI_VERSION || size < sizeof(*plugin)) return VS_INCOMPATIBLE;
     if (!plugin) return VS_INVALID;
     void *context = malloc(1);

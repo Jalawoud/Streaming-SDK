@@ -12,7 +12,7 @@ use std::{
     io,
     time::{Duration, Instant},
 };
-use vibeshine_virtual_screen::{CaptureDenial, VirtualFrame, VirtualScreenCapture};
+use streaming_host_virtual_screen::{CaptureDenial, VirtualFrame, VirtualScreenCapture};
 
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
@@ -45,7 +45,7 @@ fn serve_capture_broker() -> Result<Vec<u8>> {
         crate::encoder::media::duplicate(fd)
             .map_err(|_| Error::invalid("cannot duplicate capture broker descriptor"))
     };
-    vibeshine_virtual_screen::serve_capture_broker(copy(socket)?, copy(stop)?)?;
+    streaming_host_virtual_screen::serve_capture_broker(copy(socket)?, copy(stop)?)?;
     Ok(Vec::new())
 }
 

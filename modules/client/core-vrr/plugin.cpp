@@ -1,20 +1,20 @@
 #include "../pacing.h"
 #include "../provider_settings.h"
 #if defined(_WIN32)
-#define M7_EXPORT __declspec(dllexport)
+#define STREAMING_EXPORT __declspec(dllexport)
 #else
-#define M7_EXPORT __attribute__((visibility("default")))
+#define STREAMING_EXPORT __attribute__((visibility("default")))
 #endif
-extern "C" M7_EXPORT int m7_configure_pacing_v1(const M7SettingV1 *settings) {
-  const char *width = m7_setting(settings, "graph_line_width");
+extern "C" STREAMING_EXPORT int streaming_configure_pacing_v1(const StreamingSettingV1 *settings) {
+  const char *width = streaming_setting(settings, "graph_line_width");
   if (!width || width[0] < '1' || width[0] > '4' || width[1]) return -1;
   ml_pace_graph_width(width[0] - '0');
   return 0;
 }
 
-extern "C" M7_EXPORT const M7PacingV1 *m7_get_pacing_v1() {
-  static const M7PacingV1 api = {
-    1, sizeof(M7PacingV1), ml_pace_open, ml_pace_close, ml_pace_reset,
+extern "C" STREAMING_EXPORT const StreamingPacingV1 *streaming_get_pacing_v1() {
+  static const StreamingPacingV1 api = {
+    1, sizeof(StreamingPacingV1), ml_pace_open, ml_pace_close, ml_pace_reset,
     ml_pace_plan, ml_pace_prepared, ml_pace_commit, ml_pace_feedback,
     ml_pace_displayed, ml_pace_disjoint, ml_pace_capture_reader,
     ml_pace_capture_stats, ml_pace_snapshot, ml_pace_points,
@@ -34,48 +34,48 @@ extern "C" M7_EXPORT const M7PacingV1 *m7_get_pacing_v1() {
 // protocol and never gets pipelined callbacks with a different ABI.
 // The host uses these clocks only for whole-frame FSR. Ordinary VRR can
 // pipeline its plan() deadlines without advancing a separate source cursor.
-extern "C" M7_EXPORT uint64_t m7_vrr_playout_v1(M7Playout *clock,
-    const M7WholeTiming *s, uint64_t now) {
-  return m7_playout_advance(clock, s, now);
+extern "C" STREAMING_EXPORT uint64_t streaming_vrr_playout_v1(StreamingPlayout *clock,
+    const StreamingWholeTiming *s, uint64_t now) {
+  return streaming_playout_advance(clock, s, now);
 }
 
-extern "C" M7_EXPORT uint64_t m7_vrr_playout_v2(M7FifoClock *clock,
-    const M7WholeTiming *s, uint64_t now, uint64_t hold) {
-  return m7_fifo_advance(clock, s, now, hold);
+extern "C" STREAMING_EXPORT uint64_t streaming_vrr_playout_v2(StreamingFifoClock *clock,
+    const StreamingWholeTiming *s, uint64_t now, uint64_t hold) {
+  return streaming_fifo_advance(clock, s, now, hold);
 }
 
-extern "C" M7_EXPORT uint64_t m7_vrr_playout_v3(M7FifoClock *clock, M7FifoBuffer *buffer,
-    const M7WholeTiming *s, uint64_t now, uint64_t hold, uint64_t extra,
+extern "C" STREAMING_EXPORT uint64_t streaming_vrr_playout_v3(StreamingFifoClock *clock, StreamingFifoBuffer *buffer,
+    const StreamingWholeTiming *s, uint64_t now, uint64_t hold, uint64_t extra,
     unsigned refresh, unsigned tolerance) {
-  return m7_buffered_advance(clock, buffer, s, now, hold, extra, refresh, tolerance);
+  return streaming_buffered_advance(clock, buffer, s, now, hold, extra, refresh, tolerance);
 }
 
 // Shared by original-only and repair sessions on deep timed surfaces.
-extern "C" M7_EXPORT uint64_t m7_vrr_playout_v4(M7AdaptiveFifo *clock, const M7WholeTiming *s,
+extern "C" STREAMING_EXPORT uint64_t streaming_vrr_playout_v4(StreamingAdaptiveFifo *clock, const StreamingWholeTiming *s,
     uint64_t now, uint64_t limit, unsigned refresh, unsigned tolerance) {
-  return m7_adaptive_advance(clock, s, now, limit, refresh, tolerance);
+  return streaming_adaptive_advance(clock, s, now, limit, refresh, tolerance);
 }
 
-extern "C" M7_EXPORT uint64_t m7_vrr_playout_v5(M7AdaptiveFifo *clock, M7FifoControl *control,
-    const M7WholeTiming *s, const M7FifoWindow *window, uint64_t now) {
-  return m7_predictive_advance(clock, control, s, window, now);
+extern "C" STREAMING_EXPORT uint64_t streaming_vrr_playout_v5(StreamingAdaptiveFifo *clock, StreamingFifoControl *control,
+    const StreamingWholeTiming *s, const StreamingFifoWindow *window, uint64_t now) {
+  return streaming_predictive_advance(clock, control, s, window, now);
 }
 
-extern "C" M7_EXPORT uint64_t m7_vrr_playout_v6(M7AdaptiveFifo *clock, M7FifoControl *control,
-    const M7WholeTiming *s, const M7FifoWindow *window, uint64_t now, uint64_t age) {
-  return m7_predictive_at_age(clock, control, s, window, now, age);
+extern "C" STREAMING_EXPORT uint64_t streaming_vrr_playout_v6(StreamingAdaptiveFifo *clock, StreamingFifoControl *control,
+    const StreamingWholeTiming *s, const StreamingFifoWindow *window, uint64_t now, uint64_t age) {
+  return streaming_predictive_at_age(clock, control, s, window, now, age);
 }
 
 // Optional companion to v6. Older hosts retain the original planner.
-extern "C" M7_EXPORT uint64_t m7_vrr_playout_v6_smooth(M7AdaptiveFifo *clock, M7FifoControl *control,
-    const M7WholeTiming *s, const M7FifoWindow *window, uint64_t now, uint64_t age) {
-  return m7_predictive_smooth(clock, control, s, window, now, age);
+extern "C" STREAMING_EXPORT uint64_t streaming_vrr_playout_v6_smooth(StreamingAdaptiveFifo *clock, StreamingFifoControl *control,
+    const StreamingWholeTiming *s, const StreamingFifoWindow *window, uint64_t now, uint64_t age) {
+  return streaming_predictive_smooth(clock, control, s, window, now, age);
 }
 
 // Project the source timeline from the last original. All content types
 // use the same clock, including a real picture after a run of projections.
 // Do not train the ordinary display-delay estimate on those projections.
-static uint64_t slot(const M7WholeTiming &s, uint64_t motion,
+static uint64_t slot(const StreamingWholeTiming &s, uint64_t motion,
                      unsigned refresh, unsigned tolerance) {
   const auto &c = s.clock;
   uint64_t anchor = s.handoff + motion;
@@ -95,7 +95,7 @@ static uint64_t slot(const M7WholeTiming &s, uint64_t motion,
     const int64_t slew = tolerance / 4;
     anchor -= std::clamp(change/2, -slew, slew);
   }
-  if (!c.previous || c.samples != M7_WHOLE_WARMUP) return anchor;
+  if (!c.previous || c.samples != STREAMING_WHOLE_WARMUP) return anchor;
   // Outside that range correct the observed display phase within the reserve.
   const int64_t limit = std::min<uint64_t>(refresh/4, 4*tolerance);
   const int64_t phase = std::clamp<int64_t>(c.phase, -limit,
@@ -103,20 +103,20 @@ static uint64_t slot(const M7WholeTiming &s, uint64_t motion,
   return anchor + phase;
 }
 
-extern "C" M7_EXPORT uint64_t m7_vrr_deadline_v1(const M7WholeTiming *s,
+extern "C" STREAMING_EXPORT uint64_t streaming_vrr_deadline_v1(const StreamingWholeTiming *s,
     unsigned kind, uint64_t target, uint64_t now, uint64_t motion,
     unsigned refresh, unsigned tolerance) {
   // Admission must be reproducible before feedback arrives. Only the
   // final release, after the gate, can consume this interval's phase.
-  if (kind == M7_SLOT_PREVIEW)
+  if (kind == STREAMING_SLOT_PREVIEW)
     return s->handoff && motion >= refresh ? s->handoff + motion : 0;
-  if (kind == M7_SLOT_RELEASE)
+  if (kind == STREAMING_SLOT_RELEASE)
     return s->handoff && target > s->handoff
         ? slot(*s, target - s->handoff, refresh, tolerance) : target;
-  if (kind != M7_SLOT_REAL || !s->next.valid || !s->receive ||
+  if (kind != STREAMING_SLOT_REAL || !s->next.valid || !s->receive ||
       s->assembled < s->receive || s->assembled > now ||
-      now - s->receive >= M7_REPAIR_AGE_US) return target;
-  const uint64_t expiry = s->receive + M7_REPAIR_AGE_US;
+      now - s->receive >= STREAMING_REPAIR_AGE_US) return target;
+  const uint64_t expiry = s->receive + STREAMING_REPAIR_AGE_US;
   const uint64_t buffered = s->assembled + s->reserve;
   const uint32_t step = s->next.seq - s->sent.seq;
   const uint32_t ticks = s->next.rtp - s->sent.rtp;
@@ -132,7 +132,7 @@ extern "C" M7_EXPORT uint64_t m7_vrr_deadline_v1(const M7WholeTiming *s,
   // Stop accumulating positive phase debt as the queue fills. Keep
   // half a refresh before packet expiry for the next real decode.
   if (desired > nominal) {
-    const auto ceiling = expiry - std::min<unsigned>(refresh/2, M7_REPAIR_AGE_US);
+    const auto ceiling = expiry - std::min<unsigned>(refresh/2, STREAMING_REPAIR_AGE_US);
     desired = std::min(desired, std::max(nominal, ceiling));
   }
   if (desired > buffered + band) desired -= tolerance/8;

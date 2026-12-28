@@ -4,11 +4,11 @@
 #[cfg(target_os = "windows")]
 pub mod amf;
 #[cfg(feature = "pyrowave")]
-pub use vibeshine_encode_pyrowave as pyrowave;
+pub use streaming_host_encode_pyrowave as pyrowave;
 #[cfg(target_os = "windows")]
 mod amf_gate;
 #[cfg(any(
-    vibeshine_ffmpeg,
+    streaming_ffmpeg,
     all(
         feature = "native-nvenc",
         target_pointer_width = "64",
@@ -28,31 +28,31 @@ mod d3d11_sync;
     all(
         target_os = "linux",
         any(
-            vibeshine_ffmpeg,
-            vibeshine_ffmpeg_cuda,
-            vibeshine_ffmpeg_vaapi_dma,
-            vibeshine_ffmpeg_vulkan_dma,
+            streaming_ffmpeg,
+            streaming_ffmpeg_cuda,
+            streaming_ffmpeg_vaapi_dma,
+            streaming_ffmpeg_vulkan_dma,
             all(feature = "native-nvenc", target_pointer_width = "64")
         )
     ),
-    all(target_os = "freebsd", vibeshine_ffmpeg_dma)
+    all(target_os = "freebsd", streaming_ffmpeg_dma)
 ))]
 mod dmabuf_probe;
 #[cfg(any(
     all(
         target_os = "linux",
         any(
-            vibeshine_ffmpeg,
+            streaming_ffmpeg,
             all(feature = "native-nvenc", target_pointer_width = "64")
         )
     ),
-    all(target_os = "freebsd", vibeshine_ffmpeg_dma)
+    all(target_os = "freebsd", streaming_ffmpeg_dma)
 ))]
 mod gbm_device;
 #[cfg(all(
     target_os = "linux",
     any(
-        vibeshine_ffmpeg_cuda,
+        streaming_ffmpeg_cuda,
         all(feature = "native-nvenc", target_pointer_width = "64")
     )
 ))]
@@ -61,7 +61,7 @@ mod linux_cuda;
 #[cfg(all(
     target_os = "linux",
     any(
-        vibeshine_ffmpeg,
+        streaming_ffmpeg,
         all(feature = "native-nvenc", target_pointer_width = "64")
     )
 ))]
@@ -81,10 +81,10 @@ pub mod windows_adapter;
 ))]
 pub use nvenc::NvencProvider;
 
-#[cfg(vibeshine_ffmpeg)]
+#[cfg(streaming_ffmpeg)]
 mod ffmpeg;
 #[cfg(any(
-    vibeshine_ffmpeg,
+    streaming_ffmpeg,
     all(
         feature = "native-nvenc",
         target_pointer_width = "64",
@@ -96,8 +96,8 @@ mod hdr_bitstream;
 mod rgb;
 #[cfg(any(
     test,
-    all(target_os = "linux", vibeshine_ffmpeg_cuda),
-    all(target_os = "windows", vibeshine_ffmpeg),
+    all(target_os = "linux", streaming_ffmpeg_cuda),
+    all(target_os = "windows", streaming_ffmpeg),
     all(
         feature = "native-nvenc",
         target_pointer_width = "64",
@@ -107,7 +107,7 @@ mod rgb;
 mod rtx_hdr_metadata;
 #[cfg(all(
     test,
-    any(target_os = "windows", all(target_os = "macos", vibeshine_ffmpeg))
+    any(target_os = "windows", all(target_os = "macos", streaming_ffmpeg))
 ))]
 mod test_decode;
 #[cfg(all(test, target_os = "windows"))]
@@ -132,21 +132,23 @@ impl FfmpegProvider {
     }
 }
 
-#[cfg(not(vibeshine_ffmpeg))]
-impl vibeshine_sdk::encoder::EncoderProvider for FfmpegProvider {
+#[cfg(not(streaming_ffmpeg))]
+impl streaming_host_sdk::encoder::EncoderProvider for FfmpegProvider {
     fn enumerate(
         &self,
-    ) -> vibeshine_sdk::encoder::EncoderResult<Vec<vibeshine_sdk::encoder::EncoderCandidate>> {
+    ) -> streaming_host_sdk::encoder::EncoderResult<
+        Vec<streaming_host_sdk::encoder::EncoderCandidate>,
+    > {
         Ok(Vec::new())
     }
 
     fn probe(
         &self,
         candidate: &str,
-        _config: &vibeshine_sdk::encoder::EncoderConfig,
-        context: &vibeshine_sdk::lifecycle::ProviderContext,
-    ) -> vibeshine_sdk::encoder::EncoderResult<()> {
-        use vibeshine_sdk::encoder::{EncoderError, EncoderErrorKind};
+        _config: &streaming_host_sdk::encoder::EncoderConfig,
+        context: &streaming_host_sdk::lifecycle::ProviderContext,
+    ) -> streaming_host_sdk::encoder::EncoderResult<()> {
+        use streaming_host_sdk::encoder::{EncoderError, EncoderErrorKind};
         let reason = if self.includes(candidate) {
             "The FFmpeg encoder libraries are unavailable in this build"
         } else {
@@ -165,19 +167,20 @@ impl vibeshine_sdk::encoder::EncoderProvider for FfmpegProvider {
     fn open(
         &self,
         candidate: &str,
-        config: &vibeshine_sdk::encoder::EncoderConfig,
-        context: &vibeshine_sdk::lifecycle::ProviderContext,
-    ) -> vibeshine_sdk::encoder::EncoderResult<Box<dyn vibeshine_sdk::encoder::EncoderSession>>
-    {
+        config: &streaming_host_sdk::encoder::EncoderConfig,
+        context: &streaming_host_sdk::lifecycle::ProviderContext,
+    ) -> streaming_host_sdk::encoder::EncoderResult<
+        Box<dyn streaming_host_sdk::encoder::EncoderSession>,
+    > {
         self.probe(candidate, config, context)?;
         unreachable!("unavailable FFmpeg always refuses the operation")
     }
 }
 
-#[cfg(all(feature = "updates", target_os = "linux", vibeshine_ffmpeg))]
+#[cfg(all(feature = "updates", target_os = "linux", streaming_ffmpeg))]
 pub const MODULE: streaming_updates::Module = streaming_updates::Module {
-    id: "host.encode",
-    contract: "vibe-ffmpeg/1",
+    id: "host.video.encoder",
+    contract: "ffmpeg-encoder/1",
     target: streaming_updates::TARGET,
     bundled: env!("CARGO_PKG_VERSION"),
     limit: 32 << 20,
@@ -186,11 +189,11 @@ pub const MODULE: streaming_updates::Module = streaming_updates::Module {
 
 #[cfg(feature = "updates")]
 pub fn update_module() -> Option<streaming_updates::Module<'static>> {
-    #[cfg(all(target_os = "linux", vibeshine_ffmpeg))]
+    #[cfg(all(target_os = "linux", streaming_ffmpeg))]
     {
         Some(MODULE)
     }
-    #[cfg(not(all(target_os = "linux", vibeshine_ffmpeg)))]
+    #[cfg(not(all(target_os = "linux", streaming_ffmpeg)))]
     {
         None
     }

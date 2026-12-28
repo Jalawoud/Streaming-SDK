@@ -26,7 +26,7 @@ extern void ml_audio_packet(const char *data, int length);
 
 extern void ml_local_format(int, int, int, int, int, uint32_t, const uint8_t *, size_t);
 extern void ml_local_packet(const uint8_t *, int);
-#if defined(__linux__) && defined(M7_STATIC_PYRO)
+#if defined(__linux__) && defined(STREAMING_STATIC_PYRO)
 #include <stdatomic.h>
 // Direct-submit runs only after reassembly. A single atomic at frame start
 // lets the viewer cancel optional work even while the new frame is in flight.
@@ -95,8 +95,8 @@ static int submit(PDECODE_UNIT unit) {
   // Model capture -> first packet of THIS picture, not a sum of window averages.
   uint64_t lead = unit->frameHostProcessingLatency * 100ULL + rtt * 500ULL;
   if (unit->frameHostProcessingLatency && rtt && lead < 5000000) modeled_lead_us = (uint32_t)lead;
-  extern void m7_rtt(uint32_t, uint32_t);
-  m7_rtt(rtt, variance);
+  extern void streaming_rtt(uint32_t, uint32_t);
+  streaming_rtt(rtt, variance);
   ml_stats_input(after,unit->frameNumber,unit->rtpTimestamp,1,unit->frameHostProcessingLatency,rtt,variance,
                  unit->fullLength>0 ? (uint32_t)unit->fullLength : 0,unit->receiveTimeUs,unit->enqueueTimeUs);
 #endif
@@ -143,7 +143,7 @@ static void submit_audio(char *data, int length) {
 }
 
 int ml_copy_unit(const void *opaque, uint8_t *out, size_t len,
-                 M7PyroPacket *packets, size_t count) {
+                 StreamingPyroPacket *packets, size_t count) {
   const DECODE_UNIT *unit = opaque;
   size_t offset = 0;
   (void)packets;
@@ -159,14 +159,14 @@ int ml_copy_unit(const void *opaque, uint8_t *out, size_t len,
 }
 
 #if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
-extern int m7_pad_effect(uint32_t, uint16_t, uint16_t, uint32_t, const uint8_t*, uint16_t);
-extern uint32_t m7_input_motors(uint32_t kind, uint16_t low, uint16_t high);
+extern int streaming_pad_effect(uint32_t, uint16_t, uint16_t, uint32_t, const uint8_t*, uint16_t);
+extern uint32_t streaming_input_motors(uint32_t kind, uint16_t low, uint16_t high);
 static void route_motors(uint32_t kind, uint16_t low, uint16_t high,
                          void (*linked)(uint16_t, uint16_t, uint16_t)) {
-  const uint32_t mapped = m7_input_motors(kind, low, high);
+  const uint32_t mapped = streaming_input_motors(kind, low, high);
   low = (uint16_t)mapped;
   high = (uint16_t)(mapped >> 16);
-  if (!m7_pad_effect(kind, low, high, 0, NULL, 0)) linked(0, low, high);
+  if (!streaming_pad_effect(kind, low, high, 0, NULL, 0)) linked(0, low, high);
 }
 void ml_motors(uint16_t pad, uint16_t low, uint16_t high) {
   if (!pad) route_motors(1, low, high, ml_pad_rumble);
@@ -176,14 +176,14 @@ void ml_triggers(uint16_t pad, uint16_t low, uint16_t high) {
 }
 void ml_waveform(uint16_t pad, uint32_t seq, const uint8_t* pcm, uint16_t frames) {
   if (!pad && frames <= ML_HAPTICS_MAX_FRAMES &&
-      !m7_pad_effect(3, 0, 0, seq, pcm, frames * ML_HAPTICS_FRAME_BYTES))
+      !streaming_pad_effect(3, 0, 0, seq, pcm, frames * ML_HAPTICS_FRAME_BYTES))
     ml_pad_haptics(pad, seq, pcm, frames);
 }
 void ml_device_report(uint16_t pad, uint8_t length, const uint8_t* data) {
-  if (!pad) m7_pad_effect(4, 0, 0, 0, data, length);
+  if (!pad) streaming_pad_effect(4, 0, 0, 0, data, length);
 }
 void ml_motion_rate(uint16_t pad, uint8_t type, uint16_t rate) {
-  if (!pad && !m7_pad_effect(6, type, rate, 0, NULL, 0)) ml_pad_request_motion(pad, type, rate);
+  if (!pad && !streaming_pad_effect(6, type, rate, 0, NULL, 0)) ml_pad_request_motion(pad, type, rate);
 }
 #endif
 
@@ -220,7 +220,7 @@ int ml_stock_connect(const char *address, const char *version,
   if (channels == 0 || channels > AUDIO_CONFIGURATION_MAX_CHANNEL_COUNT) return -1;
   config.audioConfiguration = MAKE_AUDIO_CONFIGURATION(channels, surround >> 16);
   expected_format = fmt;
-#if defined(__linux__) && defined(M7_STATIC_PYRO)
+#if defined(__linux__) && defined(STREAMING_STATIC_PYRO)
   atomic_store_explicit(&video_started, 0, memory_order_relaxed);
 #endif
   config.supportedVideoFormats = fmt;

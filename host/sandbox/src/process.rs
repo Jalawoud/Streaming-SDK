@@ -23,13 +23,13 @@ use std::{
 };
 #[cfg(all(test, target_os = "linux"))]
 use std::{path::Path, process::Command};
-use vibeshine_sdk::lifecycle::{CLEANUP_GRACE, CleanupFailure, ResourceClaim, warn_within};
+use streaming_host_sdk::lifecycle::{CLEANUP_GRACE, CleanupFailure, ResourceClaim, warn_within};
 #[cfg(all(test, target_os = "linux"))]
-use vibeshine_sdk::logging::worker::forward;
-use vibeshine_sdk::logging::worker::forward_with_stages;
-use vibeshine_sdk::trace::{Outcome, Trace};
+use streaming_host_sdk::logging::worker::forward;
+use streaming_host_sdk::logging::worker::forward_with_stages;
+use streaming_host_sdk::trace::{Outcome, Trace};
 #[cfg(windows)]
-use vibeshine_worker_windows::Child;
+use streaming_worker_windows::Child;
 
 type Reap = (Child, ResourceClaim, Vec<(&'static str, JoinHandle<()>)>);
 
@@ -494,7 +494,7 @@ fn supervise<A: Supervision>(
 mod tests {
     use super::*;
     use std::sync::Condvar;
-    use vibeshine_sdk::logging::{Failure, FailureAction};
+    use streaming_host_sdk::logging::{Failure, FailureAction};
 
     #[test]
     fn final_handoff_reaps_an_exited_child_while_diagnostic_sink_is_blocked() {

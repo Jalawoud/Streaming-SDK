@@ -3533,7 +3533,7 @@ void testScheduledDecodeProtection()
         probe.playoutDelayUs = 500;
         probe.trajectory.carryUs = 3 * period;
         const auto normal = period + probe.playoutDelayUs;
-        const auto limit = m7_vrr_submission_lead_us(controller.displayPeriodUs());
+        const auto limit = streaming_vrr_submission_lead_us(controller.displayPeriodUs());
         // Waiting to submit a decode cannot earn the same protection as GPU work.
         const auto extra = mode == Decode::Exact ? limit :
             mode == Decode::ShortOverrun ? 300 - decoderQueueUs : 0;
@@ -3542,7 +3542,7 @@ void testScheduledDecodeProtection()
         expect(controller.protectedQueueDelayUs(accepted) == controller.playoutDelayUs() +
                    std::min(controller.trajectoryStats().carryUs, period + extra),
                "the queue and ready frame must apply the same age allowance");
-        const auto expires = accepted + M7_VRR_FEEDBACK_STALE_US;
+        const auto expires = accepted + STREAMING_VRR_FEEDBACK_STALE_US;
         expect(controller.protectedQueueDelayUs(expires - 1, &probe) == normal + extra &&
                    controller.protectedQueueDelayUs(expires, &probe) == normal,
                "decode protection must expire even without fresh samples");

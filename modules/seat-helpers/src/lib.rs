@@ -13,7 +13,7 @@ use std::{
 use streaming_updates::{Module, Result, TARGET};
 
 pub const MODULE: Module = Module {
-    id: "host.multiuser",
+    id: "host.session.seats",
     contract: "managed-seat/1",
     bundled: env!("CARGO_PKG_VERSION"),
     target: TARGET,

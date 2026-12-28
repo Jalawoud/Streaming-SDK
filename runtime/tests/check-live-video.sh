@@ -62,7 +62,7 @@ if [[ $# == 1 && "$1" == --vaapi-recovery ]]; then
         echo "Missing Intel render node: $render_node" >&2
         exit 2
     fi
-    test_bin=$(CARGO_TARGET_DIR="$target" cargo test --manifest-path runtime/Cargo.toml -p streaming-client --lib --locked --offline \
+    test_bin=$(CARGO_TARGET_DIR="$target" cargo test --manifest-path runtime/Cargo.toml -p streaming-client-runtime --lib --locked --offline \
         --no-run --message-format=json | /usr/bin/python3 -I -c '
 import json
 import sys

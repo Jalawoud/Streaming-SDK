@@ -6,7 +6,7 @@
     target_os = "linux"
 ))]
 
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     encoder::{BitDepth, Chroma, Codec},
     lifecycle::{ProviderContext, ProviderScope},
     logging::Logger,
@@ -78,7 +78,7 @@ fn capture_hook_preserves_idle() {
 #[cfg(not(target_os = "linux"))]
 #[test]
 fn capture_hook_preserves_cpu_pixels_and_timestamp() {
-    use vibeshine_sdk::stream::{BlackFrames, CaptureProvider};
+    use streaming_host_sdk::stream::{BlackFrames, CaptureProvider};
     let mut source = BlackFrames::new(64, 32, || 77);
     let input = Completion::run(|d| source.capture(d));
     input.decision.check_result(input.result.is_ok()).unwrap();
@@ -94,7 +94,7 @@ fn capture_hook_preserves_cpu_pixels_and_timestamp() {
 #[cfg(target_os = "android")]
 #[test]
 fn image_reader_plane_crosses_the_android_capture_hook() {
-    use vibeshine_sdk::stream::android::Rgba8888;
+    use streaming_host_sdk::stream::android::Rgba8888;
     let image = Rgba8888 {
         width: 64,
         height: 32,
@@ -117,7 +117,7 @@ fn image_reader_plane_crosses_the_android_capture_hook() {
 mod macos {
     use super::*;
     use std::{ffi::c_void, num::NonZeroUsize, ptr, sync::Arc};
-    use vibeshine_sdk::encoder::{NativeFormat, NativeFrame, NativeResource, PixelFormat};
+    use streaming_host_sdk::encoder::{NativeFormat, NativeFrame, NativeResource, PixelFormat};
 
     #[link(name = "CoreVideo", kind = "framework")]
     unsafe extern "C" {

@@ -1,5 +1,5 @@
 [package]
-name = "vibeshine-sdk-security"
+name = "streaming-security"
 version = "0.1.0"
 edition = "2024"
 publish = false
@@ -7,7 +7,7 @@ description = "Host-side authorization for versioned plugin operations"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-vibeshine-sdk = { path = "..", features = ["interfaces"] }
+streaming-host-sdk = { path = "..", features = ["interfaces"] }
 
 [lints.rust]
 unsafe_code = "forbid"

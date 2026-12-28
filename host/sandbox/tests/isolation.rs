@@ -7,7 +7,7 @@ use std::{
     thread,
     time::Duration,
 };
-use vibeshine_sdk_sandbox::{Error, Sandbox, Supervision, WorkerAccount};
+use streaming_sandbox::{Error, Sandbox, Supervision, WorkerAccount};
 
 #[test]
 fn isolated_stdio_works_without_any_broker_or_device() -> Result<(), Error> {

@@ -9,25 +9,25 @@ static const float area[4] = {0.3f, 0.2f, 0.4f, 0.6f};
 // session-hooks/1, would need a lock here.
 static struct { int open, row, on[ROWS], changed; } menu;
 
-static void *open_input(const M7OpenV1 *info) { (void)info; return &menu; }
+static void *open_input(const StreamingOpenV1 *info) { (void)info; return &menu; }
 static void close_input(void *context) { (void)context; menu.open = 0; }
 static void lose_input(void *context) { (void)context; }
-static int32_t input(void *context, const M7DesktopEventV1 *e, M7DesktopReportV1 *out, uint32_t capacity) {
+static int32_t input(void *context, const StreamingDesktopEventV1 *e, StreamingDesktopReportV1 *out, uint32_t capacity) {
   (void)context; (void)out; (void)capacity;
-  const int down = e->kind == M7_KEY_DOWN;
-  if ((down || e->kind == M7_KEY_UP) && e->code == KEY_F8) {
+  const int down = e->kind == STREAMING_KEY_DOWN;
+  if ((down || e->kind == STREAMING_KEY_UP) && e->code == KEY_F8) {
     if (down) { menu.open = !menu.open; menu.changed = 1; }
     return 0;
   }
-  if (!(e->flags & M7_INPUT_LAYER)) return M7_DESKTOP_DEFAULT;
+  if (!(e->flags & STREAMING_INPUT_LAYER)) return STREAMING_DESKTOP_DEFAULT;
   int pick = down && e->code == KEY_ENTER;
   if (down && e->code == KEY_ESCAPE) menu.open = 0;
   if (down && e->code == KEY_DOWN) menu.row = (menu.row + 1) % ROWS;
   if (down && e->code == KEY_UP) menu.row = (menu.row + ROWS - 1) % ROWS;
-  if ((e->kind == M7_MOUSE_MOVE || e->kind == M7_MOUSE_DOWN) && e->flags & M7_ABSOLUTE_POINTER && e->height) {
+  if ((e->kind == STREAMING_MOUSE_MOVE || e->kind == STREAMING_MOUSE_DOWN) && e->flags & STREAMING_ABSOLUTE_POINTER && e->height) {
     const int row = (int)(((float)e->y / e->height - area[1]) / area[3] * ROWS);
     if (row >= 0 && row < ROWS) menu.row = row;
-    pick = e->kind == M7_MOUSE_DOWN;
+    pick = e->kind == STREAMING_MOUSE_DOWN;
   }
   if (pick) menu.on[menu.row] ^= 1;
   menu.changed = 1;
@@ -42,7 +42,7 @@ static void finish(void *context) {
   quad_close(&p->quad);
   free(p);
 }
-static void *start(const M7OpenV1 *info) {
+static void *start(const StreamingOpenV1 *info) {
   DrawDevice *device = lent_device(info);
   Menu *p = device ? (Menu *)calloc(1, sizeof(*p)) : NULL;
   if (!p) return NULL;
@@ -53,11 +53,11 @@ static void *start(const M7OpenV1 *info) {
   finish(p);
   return NULL;
 }
-static int32_t layer(void *context, const M7DrawFrameV1 *frame, M7LayerV1 *out) {
+static int32_t layer(void *context, const StreamingDrawFrameV1 *frame, StreamingLayerV1 *out) {
   Menu *p = (Menu *)context;
   memcpy(out->area, area, sizeof(area));
   if (!menu.open) out->area[2] = 0;
-  out->flags = M7_LAYER_POINTER | M7_LAYER_FOCUS;
+  out->flags = STREAMING_LAYER_POINTER | STREAMING_LAYER_FOCUS;
   const int stale = menu.changed || frame->fresh;
   menu.changed = 0;
   if (!menu.open || !stale) return 0;
@@ -72,14 +72,14 @@ static int32_t layer(void *context, const M7DrawFrameV1 *frame, M7LayerV1 *out) 
 }
 static int32_t redraw(void *context, uint64_t now) { (void)context; (void)now; return menu.changed; }
 
-M7_MEDIA_EXPORT const M7MediaV1 *m7_get_provider_v1(const char *contract) {
-  static const M7DrawMediaV1 drawing = {
-    .base = {.version = M7_MEDIA_ABI, .size = sizeof(drawing), .id = "core.video-draw.menu",
+STREAMING_MEDIA_EXPORT const StreamingMediaV1 *streaming_get_provider_v1(const char *contract) {
+  static const StreamingDrawMediaV1 drawing = {
+    .base = {.version = STREAMING_MEDIA_ABI, .size = sizeof(drawing), .id = "core.video-draw.menu",
              .contract = "video-draw/1", .open = start, .close = finish},
     .layer = layer, .redraw = redraw,
   };
-  static const M7MediaV1 keys = {
-    .version = M7_MEDIA_ABI, .size = sizeof(keys), .id = "core.desktop-input.menu",
+  static const StreamingMediaV1 keys = {
+    .version = STREAMING_MEDIA_ABI, .size = sizeof(keys), .id = "core.desktop-input.menu",
     .contract = "desktop-input/1", .open = open_input, .close = close_input, .reset = lose_input, .desktop = input,
   };
   if (!strcmp(contract, drawing.base.contract)) return &drawing.base;

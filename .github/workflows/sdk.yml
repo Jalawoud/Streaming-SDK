@@ -15,6 +15,7 @@ jobs:
       - run: cargo test --manifest-path client/Cargo.toml --locked
       - run: cargo run --manifest-path host/examples/standalone/Cargo.toml --locked
       - run: cargo run --manifest-path host/examples/standalone/Cargo.toml --locked --example android
+      - run: python3 scripts/check-names.py
       - run: sh client/test-headers.sh
   host-plugins:
     strategy:
@@ -77,8 +78,8 @@ jobs:
       - run: python3 -B test-input.py target/debug/examples/input-map
       - run: cargo build --locked -p streaming-input --features updates --example input-policy
       - run: python3 -B input/test-policy.py target/debug/examples/input-policy
-      - run: bash build-codecs.sh host.encode "$RUNNER_TEMP"
-      - run: bash build-codecs.sh client.decode "$RUNNER_TEMP"
+      - run: bash build-codecs.sh host.video.encoder "$RUNNER_TEMP"
+      - run: bash build-codecs.sh client.video.decoder "$RUNNER_TEMP"
       - run: |
           for name in core-vrr core-repair; do
             cmake -S "client/$name" -B "$RUNNER_TEMP/$name" -DCMAKE_BUILD_TYPE=Release
@@ -100,23 +101,23 @@ jobs:
         run: |
           cargo test --workspace --locked --manifest-path plugins/Cargo.toml
           cargo build --workspace --locked --manifest-path plugins/Cargo.toml
-          cargo tree --locked --manifest-path plugins/Cargo.toml -p streaming-plugins -p streaming-plugins-c -e normal --prefix none \
+          cargo tree --locked --manifest-path plugins/Cargo.toml -p streaming-client-plugins -p streaming-client-plugins-c -e normal --prefix none \
             | cut -d' ' -f1 > "$RUNNER_TEMP/plugin-deps"
-          if grep -Ex '(streaming-(client|input|decode|redirection)|stream-compat|tsuki-sdk|sdl2(-sys)?|ffmpeg.*|cpal)' "$RUNNER_TEMP/plugin-deps"; then
+          if grep -Ex '(streaming-(client-runtime|input|decode|redirection)|streaming-compat|streaming-client-sdk|sdl2(-sys)?|ffmpeg.*|cpal)' "$RUNNER_TEMP/plugin-deps"; then
             echo 'The standalone plugin manager pulled in player dependencies'
             exit 1
           fi
           # The CLI links the common C ABI's base types and packet library.
           # Neither the player nor the playback backends belong in the companion.
-          cargo tree --locked --manifest-path plugins/Cargo.toml -p streaming-plugin-manager -e normal --prefix none \
+          cargo tree --locked --manifest-path plugins/Cargo.toml -p streaming-client-plugin-manager -e normal --prefix none \
             | cut -d' ' -f1 > "$RUNNER_TEMP/companion-deps"
-          if grep -Ex '(streaming-(client|input|decode|redirection)|sdl2(-sys)?|ffmpeg.*|cpal)' "$RUNNER_TEMP/companion-deps"; then
+          if grep -Ex '(streaming-(client-runtime|input|decode|redirection)|sdl2(-sys)?|ffmpeg.*|cpal)' "$RUNNER_TEMP/companion-deps"; then
             echo 'The desktop companion pulled in playback dependencies'
             exit 1
           fi
           lib="$PWD/plugins/target/debug/libstreaming_plugins.so"
           python3 -B examples/plugin-only/check_pacing.py --library "$lib"
-          helper="$PWD/plugins/target/debug/streaming-plugin-manager"
+          helper="$PWD/plugins/target/debug/streaming-client-plugin-manager"
           cargo build --manifest-path examples/host-plugins/Cargo.toml --locked
           python3 -B scripts/test-plugin-pair.py --host examples/host-plugins/target/debug/standalone-plugin-host --library "$lib"
           for profile in gl gl21 gles; do
@@ -188,7 +189,7 @@ jobs:
       - name: Package an independent player and roll back each shared module
         run: |
           cargo fetch --manifest-path modules/Cargo.toml --locked
-          M7_PYRO_LIB_DIR='' python3 -B modules/distribution.py build client examples/client \
+          STREAMING_PYRO_LIB_DIR='' python3 -B modules/distribution.py build client examples/client \
             "$RUNNER_TEMP/player" --target-dir "$RUNNER_TEMP/modular" --debug
           "$RUNNER_TEMP/player/standalone-client" --help | grep '^Usage: standalone-client '
           python3 -B modules/test-distribution.py "$RUNNER_TEMP/player"
@@ -211,7 +212,7 @@ jobs:
           lib="$PWD/plugins/target/debug/libstreaming_plugins.dylib"
           python3 -B examples/plugin-only/check_pacing.py --library "$lib"
           python3 -B examples/plugin-only/check.py --library "$lib" --draw gl21 \
-            --helper plugins/target/debug/streaming-plugin-manager
+            --helper plugins/target/debug/streaming-client-plugin-manager
           sh modules/client/tests/plugin-draw.sh "$lib" gl21
           cargo test --manifest-path host/Cargo.toml --workspace --all-features --locked
           cargo run --manifest-path host/examples/standalone/Cargo.toml --locked
@@ -257,9 +258,9 @@ jobs:
           set -e
           cargo test --manifest-path plugins/Cargo.toml --workspace --locked
           cargo build --manifest-path plugins/Cargo.toml --workspace --locked
-          python -B examples/plugin-only/check_pacing.py --library plugins/target/debug/streaming_plugins.dll
-          python -B examples/plugin-only/check.py --library plugins/target/debug/streaming_plugins.dll \
-            --helper plugins/target/debug/streaming-plugin-manager.exe --draw d3d11
+          python -B examples/plugin-only/check_pacing.py --library plugins/target/debug/streaming_client_plugins.dll
+          python -B examples/plugin-only/check.py --library plugins/target/debug/streaming_client_plugins.dll \
+            --helper plugins/target/debug/streaming-client-plugin-manager.exe --draw d3d11
           cargo test --manifest-path host/Cargo.toml --workspace --all-features --locked
           cargo run --manifest-path host/examples/standalone/Cargo.toml --locked
           # This optional test opens an installed Sunshine virtual display driver.
@@ -290,7 +291,7 @@ jobs:
           bash runtime/android/build-deps.sh "$RUNNER_TEMP/native"
           source "$RUNNER_TEMP/native/env.sh"
           cargo test --target aarch64-linux-android --manifest-path plugins/Cargo.toml --workspace --locked --no-run
-          cargo build --target aarch64-linux-android --manifest-path plugins/Cargo.toml --locked -p streaming-plugins-c
+          cargo build --target aarch64-linux-android --manifest-path plugins/Cargo.toml --locked -p streaming-client-plugins-c
           "$CC_aarch64_linux_android" -std=c11 -Wall -Wextra -Werror -Iclient/include examples/plugin-only/viewer.c \
             -L"$CARGO_TARGET_DIR/aarch64-linux-android/debug" -lstreaming_plugins -o "$RUNNER_TEMP/plugin-viewer"
           for source in viewer owner_pacing contracts; do
@@ -300,7 +301,7 @@ jobs:
           done
           cargo build --target aarch64-linux-android --manifest-path host/examples/standalone/Cargo.toml --locked --bins --examples
           cargo build --target aarch64-linux-android --manifest-path modules/Cargo.toml --locked \
-            -p vibeshine-encode --no-default-features --features ffmpeg --example android-encoder
+            -p streaming-host-encode --no-default-features --features ffmpeg --example android-encoder
           cargo test --target aarch64-linux-android --manifest-path host/Cargo.toml --locked --workspace --all-features --no-run
           cargo test --target aarch64-linux-android --manifest-path runtime/Cargo.toml --locked --workspace --no-run
           cargo build --target aarch64-linux-android --manifest-path examples/client/Cargo.toml --locked --release

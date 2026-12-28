@@ -4,15 +4,15 @@
 #include <GL/gl.h>
 #include "draw_provider.h"
 
-static void *start(const M7OpenV1 *info) {
-  const M7DrawOpenV1 *open = (const M7DrawOpenV1 *)info;
-  return info->size >= sizeof(*open) && open->backend == M7_DRAW_OPENGL ? open->device : NULL;
+static void *start(const StreamingOpenV1 *info) {
+  const StreamingDrawOpenV1 *open = (const StreamingDrawOpenV1 *)info;
+  return info->size >= sizeof(*open) && open->backend == STREAMING_DRAW_OPENGL ? open->device : NULL;
 }
 static void finish(void *p) { (void)p; }
-static int32_t layer(void *p, const M7DrawFrameV1 *frame, M7LayerV1 *out) {
-  const M7ImageV1 *image = m7_find_image(frame, M7_IMAGE_SOURCE, "core.video-source.pattern");
+static int32_t layer(void *p, const StreamingDrawFrameV1 *frame, StreamingLayerV1 *out) {
+  const StreamingImageV1 *image = streaming_find_image(frame, STREAMING_IMAGE_SOURCE, "core.video-source.pattern");
   if (!image || p != frame->context || !frame->target || !image->view) return -1;
-  *out = (M7LayerV1){sizeof(*out), M7_LAYER_POINTER | M7_LAYER_FOCUS, {.5f, 0, .5f, 1}};
+  *out = (StreamingLayerV1){sizeof(*out), STREAMING_LAYER_POINTER | STREAMING_LAYER_FOCUS, {.5f, 0, .5f, 1}};
   GLuint src = 0;
   glGenFramebuffers(1, &src);
   glBindFramebuffer(GL_READ_FRAMEBUFFER, src);
@@ -22,9 +22,9 @@ static int32_t layer(void *p, const M7DrawFrameV1 *frame, M7LayerV1 *out) {
   glDeleteFramebuffers(1, &src);
   return 1;
 }
-M7_MEDIA_EXPORT const M7MediaV1 *m7_get_media_v1(void) {
-  static const M7DrawMediaV1 api = {
-    .base = {.version = M7_MEDIA_ABI, .size = sizeof(api), .id = "core.video-draw.panel",
+STREAMING_MEDIA_EXPORT const StreamingMediaV1 *streaming_get_media_v1(void) {
+  static const StreamingDrawMediaV1 api = {
+    .base = {.version = STREAMING_MEDIA_ABI, .size = sizeof(api), .id = "core.video-draw.panel",
              .contract = "video-draw/1", .open = start, .close = finish},
     .layer = layer,
   };

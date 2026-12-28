@@ -14,10 +14,10 @@ typedef struct {
   uint32_t serial;
 } Session;
 
-void *m7_fsr_session(void) { return calloc(1, sizeof(Session)); }
-void m7_fsr_destroy(void *session) { free(session); }
+void *streaming_fsr_session(void) { return calloc(1, sizeof(Session)); }
+void streaming_fsr_destroy(void *session) { free(session); }
 
-int m7_fsr_request(void *session, const void *bytes, size_t len, void *out, size_t capacity) {
+int streaming_fsr_request(void *session, const void *bytes, size_t len, void *out, size_t capacity) {
   Session *s = session;
   RepairRequest request;
   if (!s || len != sizeof(request) || capacity != sizeof(RepairDecision)) return 0;
@@ -32,7 +32,7 @@ int m7_fsr_request(void *session, const void *bytes, size_t len, void *out, size
   return ++s->serial != 0;
 }
 
-#ifndef M7_EMBEDDED
+#ifndef STREAMING_EMBEDDED
 int main(void) {
 #ifdef _WIN32
   if (_setmode(_fileno(stdin), _O_BINARY) == -1 ||
@@ -42,7 +42,7 @@ int main(void) {
   RepairRequest request;
   RepairDecision reply;
   while (fread(&request, sizeof(request), 1, stdin) == 1) {
-    if (!m7_fsr_request(&session, &request, sizeof(request), &reply, sizeof(reply)) ||
+    if (!streaming_fsr_request(&session, &request, sizeof(request), &reply, sizeof(reply)) ||
         fwrite(&reply, sizeof(reply), 1, stdout) != 1 || fflush(stdout)) return 1;
   }
   return feof(stdin) ? 0 : 1;

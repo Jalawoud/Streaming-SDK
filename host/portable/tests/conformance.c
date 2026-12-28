@@ -1,5 +1,5 @@
 /* Exercise the public ABI as an external C host. Keep checks active in release builds. */
-#include "vibeshine.h"
+#include "streaming_portable.h"
 
 #include <stdio.h>
 #include <stdlib.h>

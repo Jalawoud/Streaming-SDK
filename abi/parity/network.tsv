@@ -1,51 +1,51 @@
-host-plugins/services	vibeshine::plugin_network::PluginNetwork::connect_tcp_with	callback	network.connect_tcp_with	Host transport factory runs only inside SDK authorization closure
-host-plugins/services	vibeshine::plugin_network::PluginNetwork::connect_udp_with	callback	network.connect_udp_with	Host datagram factory runs only inside SDK authorization closure
-host-plugins/services	vibeshine::plugin_network::PluginNetwork::listen_persistent_tcp	direct	network.listen_persistent_tcp	Exact bind and source admission with persistent service read deadlines
-host-plugins/services	vibeshine::plugin_network::PluginNetwork::serve_governed_rtsp	direct	admission.exchange.listen	Governed exchange listener is bound to admission authority and grants
-host-plugins/services	vibeshine::plugin_network::PluginNetwork::upgrade_tcp	direct	network.upgrade_tcp.*	Requires explicit host approval before SDK switches idle deadlines
-host-plugins/services	vibeshine::plugin_network::PluginNetwork::worker_transport	adapter	network.worker.serve	Host worker transport polls each receive without blocking other handles on the shared channel
-host-plugins/services	vibeshine::plugin_network::PluginNetworkGrants::allow_rtsp	data	network.@open	Trusted loader supplies exact RTSP binds and peer IPs
-host-plugins/services	vibeshine::plugin_network::PluginNetworkGrants::allow_rtsp_lan	callback	network.@open	Opt-in RTSP LAN admission resolves local interface through network.netmask
-host-plugins/services	vibeshine::plugin_network::PluginNetworkGrants::allow_tcp_connect	data	network.@open	Trusted loader supplies exact TCP destinations
-host-plugins/services	vibeshine::plugin_network::PluginNetworkGrants::allow_tcp_lan	callback	network.@open	SDK checks selected private client networks with live host interface mask
-host-plugins/services	vibeshine::plugin_network::PluginNetworkGrants::allow_tcp_listen	data	network.@open	Trusted loader supplies exact TCP binds and peer IPs
-host-plugins/services	vibeshine::plugin_network::PluginNetworkGrants::allow_udp_connect	data	network.@open	Trusted loader supplies exact UDP destinations
-host-plugins/services	vibeshine::plugin_network::rtsp_service::GovernedRtspServer::serve_exchange	callback	admission.exchange.serve	Process one authenticated exchange through the admission authority
-host-plugins/services	vibeshine::plugin_network::rtsp_service::GovernedRtspServer::with_logger	adapter	admission.exchange.listen	Attach the scoped admission logger to the governed server
-host-plugins/services	vibeshine::plugin_network::rtsp_service::RtspExchangeCodec::open	callback	admission.exchange.serve	Read and authenticate bounded envelope with admission.open
-host-plugins/services	vibeshine::plugin_network::rtsp_service::RtspExchangeCodec::seal	callback	admission.exchange.serve	Host admission.seal writes the authenticated response
-host-plugins/services	vibeshine::plugin_network::rtsp_service::RtspRefusal::preparation_deadline	adapter	admission.exchange.serve	Host preparation steps supply an SDK preparation deadline refusal
-host	vibeshine_sdk::network::Network::connect_tcp	direct	network.connect_tcp	Open approved literal peer using host-bound identity
-host	vibeshine_sdk::network::Network::connect_udp	direct	network.connect_udp	Open host-owned datagram connection to approved literal peer
-host	vibeshine_sdk::network::Network::serve_rtsp	direct	network.serve_rtsp	Bind approved structured RTSP listener
-host	vibeshine_sdk::network::PollingTcpServer::try_accept	direct	network.try_accept.*	Poll an admitted listener, preserving idle and audited failures
-host	vibeshine_sdk::network::Purpose::as_str	data	network.audit	Return the trimmed SDK purpose text recorded in host evidence
-host	vibeshine_sdk::network::Purpose::new	direct	network.connect_tcp	Validate caller purpose before authorization
-host	vibeshine_sdk::network::TcpConnection::tcp_transport_mut	adapter	network.upgrade_tcp.*	SDK recognizes the accepted transport via its downcast before upgrade, Rust Any never crosses the ABI
-host	vibeshine_sdk::network::TcpServer::accept	direct	network.accept.*	Wait for one accepted TCP stream and expose the authorized peer
-host	vibeshine_sdk::network::TcpServer::into_polling	lifecycle	network.into_polling.*	Consume the granted listener and replace it with its polling form
-host	vibeshine_sdk::network::TcpServer::local_addr	data	network.listen_tcp	Return actual local address including an ephemeral port
-host	vibeshine_sdk::network::TcpServiceNetwork::listen_tcp	direct	network.listen_tcp	Open a host-owned TCP listener for an exact grant
-host	vibeshine_sdk::network::UdpConnection::local_addr	data	network.connect_udp	Include bound UDP address in handle result
-host	vibeshine_sdk::network::UdpConnection::recv	direct	network.recv.*	Receive raw datagram bytes including zero-length replies
-host	vibeshine_sdk::network::UdpConnection::send	direct	network.send.*	Return actual UDP send byte count
-host	vibeshine_sdk::network::streaming::StreamingSender::connect	direct	network.connect_udp	In worker mode open the inherited channel for approved UDP or TCP
-host	vibeshine_sdk::network::streaming::StreamingSender::recv	direct	network.recv.*	In worker mode read with SDK deadline and preserve TCP EOF
-host	vibeshine_sdk::network::streaming::StreamingSender::send	direct	network.send.*	In worker mode submit raw data with SDK packet framing
-host	vibeshine_sdk::network::streaming::StreamingSender::try_recv	direct	network.try_recv.*	In worker mode expose WouldBlock separately from empty data
-host	vibeshine_sdk::network::streaming::serve	adapter	network.worker.serve	The Linux serve helper delegates to serve_split with one Unix channel used for both directions
-host	vibeshine_sdk::network::streaming::serve_split	callback	network.worker.serve	Host callbacks supply paired byte streams to SDK framing and admission
-host	vibeshine_sdk::rtsp::Header::name	data	network.serve_next.*	Export ordered RTSP request header names
-host	vibeshine_sdk::rtsp::Header::new	direct	network.rtsp.header	Validate request header syntax independently of reply framing
-host	vibeshine_sdk::rtsp::Header::value	data	network.serve_next.*	Export ordered RTSP request header values
-host	vibeshine_sdk::rtsp::RtspConnection::peer_addr	data	network.try_accept.*	Include peer address in accepted RTSP connection metadata
-host	vibeshine_sdk::rtsp::RtspConnection::serve_next	callback	network.serve_next.*	Synchronous reply callback preserves host framing, EOF and failures
-host	vibeshine_sdk::rtsp::RtspRequest::header	callback	network.serve_next.*	Scoped header service performs case-insensitive lookup on the current request
-host	vibeshine_sdk::rtsp::RtspResponse::body	data	network.rtsp.response	Return SDK-validated reply bytes
-host	vibeshine_sdk::rtsp::RtspResponse::headers	data	network.rtsp.response	Export SDK-validated ordered reply headers
-host	vibeshine_sdk::rtsp::RtspResponse::ok	direct	network.rtsp.response	Construct a structured successful reply
-host	vibeshine_sdk::rtsp::RtspResponse::with_body	direct	network.rtsp.response	Enforce reserved headers and SDK byte limits
-host	vibeshine_sdk::rtsp::RtspResponse::with_header	direct	network.rtsp.response	Enforce SDK body bounds
-host	vibeshine_sdk::rtsp::RtspServer::local_addr	data	network.serve_rtsp	Return the actual bound RTSP listener address
-host	vibeshine_sdk::rtsp::RtspServer::try_accept	direct	network.try_accept.*	Preserve host peer authorization and idle outcome
-host	vibeshine_sdk::rtsp::is_token	direct	network.rtsp.is_token	Validate method or header token with SDK grammar
+host-plugins/services	streaming_host_services::plugin_network::PluginNetwork::connect_tcp_with	callback	network.connect_tcp_with	Host transport factory runs only inside SDK authorization closure
+host-plugins/services	streaming_host_services::plugin_network::PluginNetwork::connect_udp_with	callback	network.connect_udp_with	Host datagram factory runs only inside SDK authorization closure
+host-plugins/services	streaming_host_services::plugin_network::PluginNetwork::listen_persistent_tcp	direct	network.listen_persistent_tcp	Exact bind and source admission with persistent service read deadlines
+host-plugins/services	streaming_host_services::plugin_network::PluginNetwork::serve_governed_rtsp	direct	admission.exchange.listen	Governed exchange listener is bound to admission authority and grants
+host-plugins/services	streaming_host_services::plugin_network::PluginNetwork::upgrade_tcp	direct	network.upgrade_tcp.*	Requires explicit host approval before SDK switches idle deadlines
+host-plugins/services	streaming_host_services::plugin_network::PluginNetwork::worker_transport	adapter	network.worker.serve	Host worker transport polls each receive without blocking other handles on the shared channel
+host-plugins/services	streaming_host_services::plugin_network::PluginNetworkGrants::allow_rtsp	data	network.@open	Trusted loader supplies exact RTSP binds and peer IPs
+host-plugins/services	streaming_host_services::plugin_network::PluginNetworkGrants::allow_rtsp_lan	callback	network.@open	Opt-in RTSP LAN admission resolves local interface through network.netmask
+host-plugins/services	streaming_host_services::plugin_network::PluginNetworkGrants::allow_tcp_connect	data	network.@open	Trusted loader supplies exact TCP destinations
+host-plugins/services	streaming_host_services::plugin_network::PluginNetworkGrants::allow_tcp_lan	callback	network.@open	SDK checks selected private client networks with live host interface mask
+host-plugins/services	streaming_host_services::plugin_network::PluginNetworkGrants::allow_tcp_listen	data	network.@open	Trusted loader supplies exact TCP binds and peer IPs
+host-plugins/services	streaming_host_services::plugin_network::PluginNetworkGrants::allow_udp_connect	data	network.@open	Trusted loader supplies exact UDP destinations
+host-plugins/services	streaming_host_services::plugin_network::rtsp_service::GovernedRtspServer::serve_exchange	callback	admission.exchange.serve	Process one authenticated exchange through the admission authority
+host-plugins/services	streaming_host_services::plugin_network::rtsp_service::GovernedRtspServer::with_logger	adapter	admission.exchange.listen	Attach the scoped admission logger to the governed server
+host-plugins/services	streaming_host_services::plugin_network::rtsp_service::RtspExchangeCodec::open	callback	admission.exchange.serve	Read and authenticate bounded envelope with admission.open
+host-plugins/services	streaming_host_services::plugin_network::rtsp_service::RtspExchangeCodec::seal	callback	admission.exchange.serve	Host admission.seal writes the authenticated response
+host-plugins/services	streaming_host_services::plugin_network::rtsp_service::RtspRefusal::preparation_deadline	adapter	admission.exchange.serve	Host preparation steps supply an SDK preparation deadline refusal
+host	streaming_host_sdk::network::Network::connect_tcp	direct	network.connect_tcp	Open approved literal peer using host-bound identity
+host	streaming_host_sdk::network::Network::connect_udp	direct	network.connect_udp	Open host-owned datagram connection to approved literal peer
+host	streaming_host_sdk::network::Network::serve_rtsp	direct	network.serve_rtsp	Bind approved structured RTSP listener
+host	streaming_host_sdk::network::PollingTcpServer::try_accept	direct	network.try_accept.*	Poll an admitted listener, preserving idle and audited failures
+host	streaming_host_sdk::network::Purpose::as_str	data	network.audit	Return the trimmed SDK purpose text recorded in host evidence
+host	streaming_host_sdk::network::Purpose::new	direct	network.connect_tcp	Validate caller purpose before authorization
+host	streaming_host_sdk::network::TcpConnection::tcp_transport_mut	adapter	network.upgrade_tcp.*	SDK recognizes the accepted transport via its downcast before upgrade, Rust Any never crosses the ABI
+host	streaming_host_sdk::network::TcpServer::accept	direct	network.accept.*	Wait for one accepted TCP stream and expose the authorized peer
+host	streaming_host_sdk::network::TcpServer::into_polling	lifecycle	network.into_polling.*	Consume the granted listener and replace it with its polling form
+host	streaming_host_sdk::network::TcpServer::local_addr	data	network.listen_tcp	Return actual local address including an ephemeral port
+host	streaming_host_sdk::network::TcpServiceNetwork::listen_tcp	direct	network.listen_tcp	Open a host-owned TCP listener for an exact grant
+host	streaming_host_sdk::network::UdpConnection::local_addr	data	network.connect_udp	Include bound UDP address in handle result
+host	streaming_host_sdk::network::UdpConnection::recv	direct	network.recv.*	Receive raw datagram bytes including zero-length replies
+host	streaming_host_sdk::network::UdpConnection::send	direct	network.send.*	Return actual UDP send byte count
+host	streaming_host_sdk::network::streaming::StreamingSender::connect	direct	network.connect_udp	In worker mode open the inherited channel for approved UDP or TCP
+host	streaming_host_sdk::network::streaming::StreamingSender::recv	direct	network.recv.*	In worker mode read with SDK deadline and preserve TCP EOF
+host	streaming_host_sdk::network::streaming::StreamingSender::send	direct	network.send.*	In worker mode submit raw data with SDK packet framing
+host	streaming_host_sdk::network::streaming::StreamingSender::try_recv	direct	network.try_recv.*	In worker mode expose WouldBlock separately from empty data
+host	streaming_host_sdk::network::streaming::serve	adapter	network.worker.serve	The Linux serve helper delegates to serve_split with one Unix channel used for both directions
+host	streaming_host_sdk::network::streaming::serve_split	callback	network.worker.serve	Host callbacks supply paired byte streams to SDK framing and admission
+host	streaming_host_sdk::rtsp::Header::name	data	network.serve_next.*	Export ordered RTSP request header names
+host	streaming_host_sdk::rtsp::Header::new	direct	network.rtsp.header	Validate request header syntax independently of reply framing
+host	streaming_host_sdk::rtsp::Header::value	data	network.serve_next.*	Export ordered RTSP request header values
+host	streaming_host_sdk::rtsp::RtspConnection::peer_addr	data	network.try_accept.*	Include peer address in accepted RTSP connection metadata
+host	streaming_host_sdk::rtsp::RtspConnection::serve_next	callback	network.serve_next.*	Synchronous reply callback preserves host framing, EOF and failures
+host	streaming_host_sdk::rtsp::RtspRequest::header	callback	network.serve_next.*	Scoped header service performs case-insensitive lookup on the current request
+host	streaming_host_sdk::rtsp::RtspResponse::body	data	network.rtsp.response	Return SDK-validated reply bytes
+host	streaming_host_sdk::rtsp::RtspResponse::headers	data	network.rtsp.response	Export SDK-validated ordered reply headers
+host	streaming_host_sdk::rtsp::RtspResponse::ok	direct	network.rtsp.response	Construct a structured successful reply
+host	streaming_host_sdk::rtsp::RtspResponse::with_body	direct	network.rtsp.response	Enforce reserved headers and SDK byte limits
+host	streaming_host_sdk::rtsp::RtspResponse::with_header	direct	network.rtsp.response	Enforce SDK body bounds
+host	streaming_host_sdk::rtsp::RtspServer::local_addr	data	network.serve_rtsp	Return the actual bound RTSP listener address
+host	streaming_host_sdk::rtsp::RtspServer::try_accept	direct	network.try_accept.*	Preserve host peer authorization and idle outcome
+host	streaming_host_sdk::rtsp::is_token	direct	network.rtsp.is_token	Validate method or header token with SDK grammar

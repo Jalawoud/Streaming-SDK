@@ -20,15 +20,15 @@ use std::{
     time::Instant,
 };
 #[cfg(not(target_os = "android"))]
-use vibeshine_sdk::state::worker::{INTERFACE_OUTCOMES_ENV, STDIO_SETTINGS_ENV};
-use vibeshine_sdk::{
+use streaming_host_sdk::state::worker::{INTERFACE_OUTCOMES_ENV, STDIO_SETTINGS_ENV};
+use streaming_host_sdk::{
     interfaces::{InterfaceError, Requirement, Services},
     privileges::{EFFECTIVE_GRANTS_ENV, EffectiveGrants, NATIVE_APPROVAL_ENV, NativeApproval},
     settings::{Component, Error, Field, FieldKind, Schema},
     state::{StateStore, worker::WorkerState},
 };
 #[cfg(target_os = "linux")]
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     interfaces::{
         capture_observer::{self, Event, Observation, Source},
         worker,
@@ -67,21 +67,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("observer") => {
             capture_observer::publish_with_context(|context| {
                 let log = context.logger().clone();
-                Ok(move |_, decision: &mut vibeshine_sdk::outcome::Decision| {
-                    *decision = vibeshine_sdk::outcome::Decision::explained(
-                        &log,
-                        vibeshine_sdk::logging::Warning::new(
-                            "Skipped a notification",
-                            "The observer is still handling another call",
-                            "No observation was produced.",
-                        )
-                        .for_operation(
-                            "observe",
-                            vibeshine_sdk::logging::FailureAction::FailOperation,
-                        ),
-                    );
-                    Err(InterfaceError::Busy)
-                })
+                Ok(
+                    move |_, decision: &mut streaming_host_sdk::outcome::Decision| {
+                        *decision = streaming_host_sdk::outcome::Decision::explained(
+                            &log,
+                            streaming_host_sdk::logging::Warning::new(
+                                "Skipped a notification",
+                                "The observer is still handling another call",
+                                "No observation was produced.",
+                            )
+                            .for_operation(
+                                "observe",
+                                streaming_host_sdk::logging::FailureAction::FailOperation,
+                            ),
+                        );
+                        Err(InterfaceError::Busy)
+                    },
+                )
             })?;
         }
         Some(mode @ ("state" | "state-with-private-settings")) => {
@@ -217,7 +219,7 @@ fn typed_reply_survives_stalled_diagnostics() -> io::Result<()> {
     let mut child = command
         .arg("observer")
         .env(capture_observer::ERROR_REPLIES_ENV, "1")
-        .env("VIBESHINE_STRUCTURED_WARNINGS", "1")
+        .env("STREAMING_STRUCTURED_WARNINGS", "1")
         .stderr(OwnedFd::from(stderr))
         .spawn()?;
     let reply = worker::read_descriptor(&mut rpc).and_then(|_| {
@@ -257,7 +259,7 @@ fn answer_legacy_get(mut requests: impl Read, mut replies: impl Write) -> io::Re
 #[cfg(target_os = "android")]
 fn app_state_connection() -> io::Result<()> {
     use std::os::unix::net::UnixStream;
-    use vibeshine_sdk::state::worker::StateConnection;
+    use streaming_host_sdk::state::worker::StateConnection;
 
     let (host, app) = UnixStream::pair()?;
     for stream in [&host, &app] {
@@ -279,7 +281,7 @@ fn old_host_receives_only_supported_state_requests(private_settings: bool) -> io
         .env_remove(EFFECTIVE_GRANTS_ENV)
         .env_remove(STDIO_SETTINGS_ENV)
         .env_remove(INTERFACE_OUTCOMES_ENV)
-        .env_remove("VIBESHINE_SETTINGS_CHANNEL");
+        .env_remove("STREAMING_SETTINGS_CHANNEL");
     command.arg(if private_settings {
         "state-with-private-settings"
     } else {
@@ -350,7 +352,7 @@ fn serve_private_settings(
         1
     );
     command
-        .env("VIBESHINE_SETTINGS_CHANNEL", "1")
+        .env("STREAMING_SETTINGS_CHANNEL", "1")
         .stderr(OwnedFd::from(stderr));
     let requests = broker.try_clone()?;
     let server = thread::spawn(move || {

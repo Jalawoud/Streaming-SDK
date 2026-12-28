@@ -7,16 +7,16 @@ typedef struct {
   int offset, ten;
 } Levels;
 
-static void *start(const M7OpenV1 *info) {
+static void *start(const StreamingOpenV1 *info) {
   if (!info || info->size < sizeof(*info)) return NULL;
-  const char *enabled = m7_setting(info->settings, "enabled");
-  const char *direction = m7_setting(info->settings, "direction");
-  const char *strength = m7_setting(info->settings, "strength");
+  const char *enabled = streaming_setting(info->settings, "enabled");
+  const char *direction = streaming_setting(info->settings, "direction");
+  const char *strength = streaming_setting(info->settings, "strength");
   if (!enabled || !direction || !strength) return NULL;
   Levels *p = (Levels *)calloc(1, sizeof(*p));
   if (!p) return NULL;
   p->pixels = (size_t)info->width * info->height;
-  p->ten = (info->format & M7_FORMAT_TEN_BIT) != 0;
+  p->ten = (info->format & STREAMING_FORMAT_TEN_BIT) != 0;
   if (!strcmp(enabled, "true")) {
     p->offset = ((p->ten ? 1023 : 255) * atoi(strength) + 50) / 100;
     if (!strcmp(direction, "Darker")) p->offset = -p->offset;
@@ -24,7 +24,7 @@ static void *start(const M7OpenV1 *info) {
   return p;
 }
 
-static int32_t apply(void *context, uint8_t *bytes, size_t length, const M7FrameMeta *meta) {
+static int32_t apply(void *context, uint8_t *bytes, size_t length, const StreamingFrameMeta *meta) {
   const Levels *p = (const Levels *)context;
   (void)meta;
   if (length < p->pixels * (p->ten ? 2 : 1)) return -1;
@@ -41,9 +41,9 @@ static int32_t apply(void *context, uint8_t *bytes, size_t length, const M7Frame
   return 0;
 }
 
-M7_MEDIA_EXPORT const M7MediaV1 *m7_get_media_v1(void) {
-  static const M7MediaV1 provider = {
-    .version = M7_MEDIA_ABI, .size = sizeof(M7MediaV1),
+STREAMING_MEDIA_EXPORT const StreamingMediaV1 *streaming_get_media_v1(void) {
+  static const StreamingMediaV1 provider = {
+    .version = STREAMING_MEDIA_ABI, .size = sizeof(StreamingMediaV1),
     .id = "core.video-filter.levels", .contract = "video-filter/1",
     .open = start, .close = free, .filter = apply,
   };

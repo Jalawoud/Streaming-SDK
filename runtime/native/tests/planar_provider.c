@@ -5,7 +5,7 @@
 #include <string.h>
 
 typedef struct {
-    M7FrameMeta frame;
+    StreamingFrameMeta frame;
     uint8_t code;
     int pending;
     uint32_t count;
@@ -13,23 +13,23 @@ typedef struct {
     int ten, hdr;
 } State;
 
-static void *start(const M7OpenV1 *info) {
-    const char *format = getenv("M7_EXPECT_FORMAT"), *hdr = getenv("M7_EXPECT_HDR");
+static void *start(const StreamingOpenV1 *info) {
+    const char *format = getenv("STREAMING_EXPECT_FORMAT"), *hdr = getenv("STREAMING_EXPECT_HDR");
     if (!info || info->width != 256 || info->height != 256 || !format || !hdr ||
         info->format != strtoul(format, NULL, 0) ||
-        !!(info->flags & M7_VIDEO_HDR) != (hdr[0] == '1'))
+        !!(info->flags & STREAMING_VIDEO_HDR) != (hdr[0] == '1'))
         return NULL;
     State *s = calloc(1, sizeof(*s));
     if (!s) return NULL;
-    s->ten = !!(info->format & M7_FORMAT_TEN_BIT);
-    s->hdr = !!(info->flags & M7_VIDEO_HDR);
+    s->ten = !!(info->format & STREAMING_FORMAT_TEN_BIT);
+    s->hdr = !!(info->flags & STREAMING_VIDEO_HDR);
     s->y = info->width * info->height * (s->ten ? 2 : 1);
-    s->bytes = info->format & M7_FORMAT_444 ? s->y * 3 : s->y * 3 / 2;
+    s->bytes = info->format & STREAMING_FORMAT_444 ? s->y * 3 : s->y * 3 / 2;
     return s;
 }
 static void reset(void *p) { ((State *)p)->pending = 0; }
-static int32_t packet(void *p, const uint8_t *bytes, size_t n, const M7FrameMeta *m,
-                      uint32_t idr, const M7PyroPacket *map, size_t count, uint32_t critical) {
+static int32_t packet(void *p, const uint8_t *bytes, size_t n, const StreamingFrameMeta *m,
+                      uint32_t idr, const StreamingPyroPacket *map, size_t count, uint32_t critical) {
     (void)map;
     State *s = p;
     if (n != 5 || !idr || !m || count || critical || s->pending) return -1;
@@ -38,7 +38,7 @@ static int32_t packet(void *p, const uint8_t *bytes, size_t n, const M7FrameMeta
     s->pending = 1;
     return 0;
 }
-static int32_t receive(void *p, uint8_t *bytes, size_t len, M7FrameMeta *m) {
+static int32_t receive(void *p, uint8_t *bytes, size_t len, StreamingFrameMeta *m) {
     State *s = p;
     if (!s->pending) return 0;
     if (len != s->bytes) return -1;
@@ -56,13 +56,13 @@ static int32_t receive(void *p, uint8_t *bytes, size_t len, M7FrameMeta *m) {
     s->pending = 0;
     return 1;
 }
-static int32_t filter(void *p, uint8_t *bytes, size_t len, const M7FrameMeta *m) {
+static int32_t filter(void *p, uint8_t *bytes, size_t len, const StreamingFrameMeta *m) {
     State *s = p;
     if (len != s->bytes || !m->decode_submit_us || m->tags[3] != (uint32_t)s->hdr) return -1;
     ++bytes[0];
     return 0;
 }
-static int32_t submit(void *p, const uint8_t *bytes, size_t len, const M7FrameMeta *m,
+static int32_t submit(void *p, const uint8_t *bytes, size_t len, const StreamingFrameMeta *m,
                       uint64_t id, uint32_t overlay) {
     State *s = p;
     (void)overlay;
@@ -72,12 +72,12 @@ static int32_t submit(void *p, const uint8_t *bytes, size_t len, const M7FrameMe
     s->count++;
     return 0;
 }
-#define PROVIDER(slot) .version=M7_MEDIA_ABI, .size=sizeof(M7MediaV1), \
+#define PROVIDER(slot) .version=STREAMING_MEDIA_ABI, .size=sizeof(StreamingMediaV1), \
     .contract=slot "/1", .id="core." slot ".planar", .open=start, .close=free, .reset=reset
-M7_MEDIA_EXPORT const M7MediaV1 *m7_get_provider_v1(const char *contract) {
-    static const M7MediaV1 decode = {PROVIDER("video-decode"), .send=packet, .receive=receive};
-    static const M7MediaV1 effect = {PROVIDER("video-filter"), .filter=filter};
-    static const M7MediaV1 render = {PROVIDER("video-render"), .submit=submit};
+STREAMING_MEDIA_EXPORT const StreamingMediaV1 *streaming_get_provider_v1(const char *contract) {
+    static const StreamingMediaV1 decode = {PROVIDER("video-decode"), .send=packet, .receive=receive};
+    static const StreamingMediaV1 effect = {PROVIDER("video-filter"), .filter=filter};
+    static const StreamingMediaV1 render = {PROVIDER("video-render"), .submit=submit};
     if (!strcmp(contract, decode.contract)) return &decode;
     if (!strcmp(contract, effect.contract)) return &effect;
     if (!strcmp(contract, render.contract)) return &render;

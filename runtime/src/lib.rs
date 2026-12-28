@@ -27,7 +27,7 @@ pub use hosts::*;
 #[allow(unsafe_code)]
 mod desktop;
 mod diagnostics;
-pub(crate) use streaming_plugins::incident;
+pub(crate) use streaming_client_plugins::incident;
 #[allow(unsafe_code)]
 #[cfg_attr(not(streaming_media), allow(dead_code))]
 mod input;
@@ -55,7 +55,7 @@ use std::{
 };
 
 pub const RUNTIME_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub use tsuki_sdk::{PresentHook, Submission, timing_feed, with_present_hook};
+pub use streaming_client_sdk::{PresentHook, Submission, timing_feed, with_present_hook};
 
 const USAGE: &str = "Usage: {program} <command>\n\
     modules list | modules status|check|update|rollback ID\n\
@@ -175,13 +175,15 @@ fn backend_main() -> ExitCode {
     }
 }
 
-fn stats_layout(path: &str) -> control::Result<tsuki_sdk::timing_feed::StatsLayout> {
+fn stats_layout(path: &str) -> control::Result<streaming_client_sdk::timing_feed::StatsLayout> {
     use std::io::Read;
     let mut bytes = Vec::new();
     std::fs::File::open(path)?
         .take(4097)
         .read_to_end(&mut bytes)?;
-    Ok(tsuki_sdk::timing_feed::StatsLayout::parse(&bytes)?)
+    Ok(streaming_client_sdk::timing_feed::StatsLayout::parse(
+        &bytes,
+    )?)
 }
 
 fn usage() -> String {

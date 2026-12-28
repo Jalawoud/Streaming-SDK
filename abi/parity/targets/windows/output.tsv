@@ -1,8 +1,8 @@
-modules/device-output	streaming_device_output::desktop::submit	direct	output.desktop.submit	Authorize direct bundled Windows submission and preserve the accepted event count.
-modules/device-output	streaming_device_output::vhf::Provider::selected	lifecycle	output.vhf.select	Authorize VHF provider selection and pin the signed library until port closure.
-modules/device-output	streaming_device_output::vhf::Provider::is_updated	direct	output.vhf.is_updated	Query the selected VHF provider for a loaded replacement.
-modules/device-output	streaming_device_output::vhf::Provider::candidate	lifecycle	output.vhf.candidate	Authorize an index and retain a device, preserving enumeration end and skip semantics.
-modules/device-output	streaming_device_output::vhf::Device::exchange	direct	output.vhf.exchange	Approve exact function and bytes, returning only the written prefix or the SDK error.
-modules/device-output	streaming_device_output::vhf::open	adapter	output.vhf.candidate	The default provider opens a bundled VHF interface into an endpoint-owned device.
-modules/device-output	streaming_device_output::vhf::close	lifecycle	output.vhf.close	Dropping the active bundled device invokes its paired closer exactly once.
-modules/device-output	streaming_device_output::vhf::exchange	adapter	output.vhf.exchange	The default device invokes the bundled synchronous VHF API with bounded buffers.
+modules/device-output	streaming_host_device_output::desktop::submit	direct	output.desktop.submit	Authorize direct bundled Windows submission and preserve the accepted event count.
+modules/device-output	streaming_host_device_output::vhf::Provider::selected	lifecycle	output.vhf.select	Authorize VHF provider selection and pin the signed library until port closure.
+modules/device-output	streaming_host_device_output::vhf::Provider::is_updated	direct	output.vhf.is_updated	Query the selected VHF provider for a loaded replacement.
+modules/device-output	streaming_host_device_output::vhf::Provider::candidate	lifecycle	output.vhf.candidate	Authorize an index and retain a device, preserving enumeration end and skip semantics.
+modules/device-output	streaming_host_device_output::vhf::Device::exchange	direct	output.vhf.exchange	Approve exact function and bytes, returning only the written prefix or the SDK error.
+modules/device-output	streaming_host_device_output::vhf::open	adapter	output.vhf.candidate	The default provider opens a bundled VHF interface into an endpoint-owned device.
+modules/device-output	streaming_host_device_output::vhf::close	lifecycle	output.vhf.close	Dropping the active bundled device invokes its paired closer exactly once.
+modules/device-output	streaming_host_device_output::vhf::exchange	adapter	output.vhf.exchange	The default device invokes the bundled synchronous VHF API with bounded buffers.

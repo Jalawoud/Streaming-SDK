@@ -10,11 +10,11 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use vibeshine_sdk::{
+use streaming_host_sdk::{
     interfaces::{InterfaceError, Requirement, worker::CallId},
     settings::peer,
 };
-use vibeshine_sdk_security::{
+use streaming_security::{
     Access as Floor, Call, CallChain, CallSlot, Decision, Exchange, Level, Principal,
     WORKER_INTERFACE, WORKER_MAJOR,
 };
@@ -161,7 +161,7 @@ impl SessionInterfaces {
             operation: channel.into(),
         };
         let entry = Grant {
-            interface: "vibeshine.media".into(),
+            interface: "streaming.media".into(),
             ..effect.clone()
         };
         let host = Principal::configured("builtin:media", std::slice::from_ref(&entry));

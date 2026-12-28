@@ -271,7 +271,7 @@ fn descriptors_are_duplicated_and_malformed_planes_rejected() {
     source.metadata().unwrap();
 }
 
-#[cfg(feature = "vibeshine-encode")]
+#[cfg(feature = "streaming-host-encode")]
 #[test]
 #[ignore = "requires FFmpeg built with libx264"]
 fn ffmpeg_encodes_a_real_h264_access_unit() {

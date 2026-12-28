@@ -1,6 +1,6 @@
 //! Convert packed SDR D3D11 readback to encoder-ready NV12 or P010.
 
-use vibeshine_sdk::encoder::{
+use streaming_host_sdk::encoder::{
     BitDepth, Chroma, ColorInfo, ColorRange, ColorSpace, CpuFrame, CpuPlane, EncoderConfig,
     EncoderError as Error, EncoderErrorKind as Kind, EncoderResult as Result, PixelFormat,
 };
@@ -170,7 +170,7 @@ pub(crate) fn convert(frame: &CpuFrame, config: &EncoderConfig) -> Result<CpuFra
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vibeshine_sdk::encoder::{Codec, FrameKind, FrameRate};
+    use streaming_host_sdk::encoder::{Codec, FrameKind, FrameRate};
 
     fn fixture() -> (CpuFrame, EncoderConfig) {
         let frame = CpuFrame {
