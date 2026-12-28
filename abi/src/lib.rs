@@ -3,6 +3,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 mod common;
 mod constants;
+mod present;
 #[cfg(any(feature = "client-managers", feature = "client"))]
 mod registration;
 mod resources;
@@ -234,6 +235,17 @@ impl Endpoint for Bridge {
         }
     }
 }
+macro_rules! contract_table {
+    (keymap) => {
+        include_str!(concat!(env!("OUT_DIR"), "/keymap.tsv"))
+    };
+    (managers) => {
+        include_str!(concat!(env!("OUT_DIR"), "/managers.tsv"))
+    };
+    ($name:ident) => {
+        include_str!(concat!("../contracts/", stringify!($name), ".tsv"))
+    };
+}
 macro_rules! endpoints {
     ($($(#[$attr:meta])* $name:ident),* $(,)?) => {
         $($(#[$attr])* mod $name;)*
@@ -241,9 +253,7 @@ macro_rules! endpoints {
         fn contract(name: &str) -> Option<&'static str> {
             match name {
                 "bridge" => Some(include_str!("../contracts/bridge.tsv")),
-                $($(#[$attr])* stringify!($name) => Some(include_str!(
-                    concat!("../contracts/", stringify!($name), ".tsv")
-                )),)*
+                $($(#[$attr])* stringify!($name) => Some(contract_table!($name)),)*
                 _ => None,
             }
         }
@@ -287,27 +297,45 @@ endpoints!(
     devices,
     #[cfg(feature = "host-modules")]
     scheduling,
+    #[cfg(feature = "host-api")]
     admission,
+    #[cfg(feature = "host-api")]
     desktop,
+    #[cfg(feature = "host-api")]
     registry,
+    #[cfg(feature = "host-api")]
     hooks,
     transport,
+    #[cfg(feature = "host-api")]
     reporting,
+    #[cfg(feature = "host-api")]
     session,
+    #[cfg(feature = "host-api")]
     portable,
+    #[cfg(feature = "host-api")]
     diagnostics,
     updates,
+    #[cfg(feature = "client-api")]
     viewer,
+    #[cfg(feature = "host-api")]
     interfaces,
+    #[cfg(feature = "host-api")]
     application,
+    #[cfg(feature = "host-api")]
     audio,
+    #[cfg(feature = "host-api")]
     capture,
+    #[cfg(feature = "host-api")]
     encoder,
+    #[cfg(feature = "host-api")]
     network,
+    #[cfg(feature = "host-api")]
     protocol,
+    #[cfg(feature = "host-api")]
     security,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(all(feature = "host-api", any(target_os = "linux", windows)))]
     sandbox,
+    #[cfg(feature = "host-api")]
     state,
     #[cfg(all(feature = "host-managers", any(target_os = "linux", windows)))]
     broker,

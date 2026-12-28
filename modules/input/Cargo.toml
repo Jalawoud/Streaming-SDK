@@ -4,28 +4,12 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-[dependencies]
-libloading = { version = "0.8.9", optional = true }
-streaming-updates = { path = "../updates", optional = true }
-serde_json = { version = "1", optional = true }
+# Only the offline map export example needs both implementations.
+[dev-dependencies]
+streaming-client-input = { path = "../client/input" }
+streaming-host-input = { path = "../host/input" }
+streaming-updates = { path = "../updates" }
+serde_json = "1"
 
-[features]
-updates = ["dep:streaming-updates", "dep:serde_json", "dep:libloading"]
-
-[[example]]
-name = "input-map"
-required-features = ["updates"]
-
-[[example]]
-name = "input-policy"
-required-features = ["updates"]
-
-# Only the native policy loader has an unsafe boundary.
-[lints.rust]
-unsafe_code = "deny"
-unsafe_op_in_unsafe_fn = "deny"
-unused_must_use = "deny"
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values("vibeshine_invariants"))'] }
-
-[lints.clippy]
-disallowed_methods = "deny"
+[lints]
+workspace = true

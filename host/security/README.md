@@ -1,6 +1,6 @@
 # Optional host security
 
-Applications use the [C API](../../abi/README.md) or a language binding. The base build includes [`security`](../../abi/security.md) for authorization and, on Linux and Windows, [`sandbox`](../../abi/sandbox.md) for worker supervision. In Rust, use [`streaming-sdk`](../../abi/bindings/rust/README.md) and open these domains with `Endpoint::open_with` when you need callbacks.
+Applications use the [C API](../../abi/README.md) or a language binding. The ABI feature `host-api` includes [`security`](../../abi/security.md) for authorization and, on Linux and Windows, [`sandbox`](../../abi/sandbox.md) for worker supervision. In Rust, use [`streaming-sdk`](../../abi/bindings/rust/README.md) and open these domains with `Endpoint::open_with` when you need callbacks.
 
 Keep both handles in the trusted host. For one verified deployment, open `security` with host rules, call `available` to review a request and `activate` with the operator's approvals. Use `dispatch` to check the operation and scope before the host callback runs. Call `revoke` to withdraw access. For an isolated worker, follow the [sandbox launch sequence](../../abi/sandbox.md#isolated-launch), including the resource review before activation.
 
@@ -21,6 +21,11 @@ With the SDK checked out at `sdk/`, use these paths for the implementation crate
 streaming-security = { path = "sdk/host/security" }
 streaming-sandbox = { path = "sdk/host/sandbox", features = ["security"] }
 ```
+
+The client runtime and plugin manager set `default-features = false` on
+`streaming-security`. Both roles use the same grant checks, revocation,
+delegation and worker contracts. The default `host-policies` feature also
+provides route effects, service callbacks, peer settings and session policy.
 
 ## Authorize a call
 

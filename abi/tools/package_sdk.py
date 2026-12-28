@@ -46,13 +46,14 @@ def copy_sources(output):
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, dest)
 
-    copy(ROOT, "*.md", "include/*.h", "contracts/*.tsv", "parity/**/*.tsv",
+    copy(ROOT, "*.md", "include/*.h", "contracts/*.tsv", "contracts/roles/*.tsv", "parity/**/*.tsv",
          "tests/*.c", "tests/vectors.tsv")
     for binding, patterns in BINDINGS.items():
         copy(ROOT / "bindings" / binding, "README.md", *patterns)
     for directory in INCLUDES:
         copy(ROOT.parent / directory, "**/*.h")
-    copy(ROOT.parent, "host/portable/include/streaming_portable.hpp", "client/include/STREAM-COMPAT-LICENSE.txt")
+    copy(ROOT.parent, "BOUNDARIES.md", "modules/client/input/input_policy.h",
+         "host/portable/include/streaming_portable.hpp", "client/include/STREAM-COMPAT-LICENSE.txt")
     # Keep notices next to their original paths. Avoid collecting files from
     # local build directories or downloaded dependency trees.
     for notice in ("COPYING", "LICENSE.md", "LICENSE-MIT"):
@@ -123,7 +124,23 @@ def verify(library, abi):
             if domain not in contracts:
                 raise ValueError(f"unknown linked domain: {domain}")
             table = abi / "contracts" / f"{domain}.tsv"
-            if bridge.call("catalog", domain.encode()) != table.read_bytes():
+            expected = table.read_bytes()
+            roles = table.parent / "roles" / table.name
+            if roles.exists():
+                # The same Cargo features also expose these single-role domains.
+                linked = {"shared"} | {feature for feature, marker in (
+                    ("host-modules", "devices"), ("client-modules", "players"),
+                    ("host-managers", "packages"), ("client-managers", "repository"),
+                ) if marker in domains}
+                rows = []
+                for row, declaration in zip(expected.splitlines(True), roles.read_text().splitlines(), strict=True):
+                    method, role = declaration.split("\t")
+                    if method.encode() != row.split(b"\t", 1)[0]:
+                        raise ValueError(f"role mismatch for {domain}.{method}")
+                    if role in linked:
+                        rows.append(row)
+                expected = b"".join(rows)
+            if bridge.call("catalog", domain.encode()) != expected:
                 raise ValueError(f"stale linked contract: {domain}")
     return sorted(domains)
 

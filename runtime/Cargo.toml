@@ -10,7 +10,7 @@ multiseat = ["dep:streaming-client-multiseat"]
 
 [dependencies]
 qrcode = { version = "0.14.1", default-features = false }
-streaming-security = { path = "../host/security" }
+streaming-security = { path = "../host/security", default-features = false }
 streaming-client-launch-sdk = { path = "launch-sdk" }
 streaming-client-multiseat = { path = "multiseat", optional = true }
 streaming-client-hud = { path = "../modules/hud" }
@@ -18,7 +18,8 @@ streaming-client-plugins = { path = "../plugins", features = ["client-modules"] 
 streaming-redirection = { path = "../modules/redirection", features = ["client"] }
 streaming-usbip = { path = "../modules/usbip" }
 streaming-client-decode = { path = "../modules/decode" }
-streaming-input = { path = "../modules/input", features = ["updates"] }
+streaming-input = { path = "../modules/input" }
+streaming-client-input = { path = "../modules/client/input" }
 streaming-client-sdk = { path = "../client" }
 streaming-compat = { path = "streaming" }
 ctrlc = "3.5.4"

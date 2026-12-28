@@ -36,12 +36,12 @@ jobs:
           mkdir dist
           case "$MODULE" in
             client.input.devices|host.input.devices)
-              cargo run --locked -p streaming-input --features updates --example input-map -- export "$MODULE" > "dist/$MODULE.json"
+              cargo run --locked -p streaming-input --example input-map -- export "$MODULE" > "dist/$MODULE.json"
               if [[ "$MODULE" == client.input.devices ]]; then
                 python3 pack-input.py dist/client.input.devices.bin --keys dist/client.input.devices.json
               fi ;;
             client.input.policy)
-              rustc --edition=2024 --crate-type=cdylib -O input/provider.rs -o dist/client.input.policy.so ;;
+              rustc --edition=2024 --crate-type=cdylib -O client/input/provider.rs -o dist/client.input.policy.so ;;
             client.video.hud)
               cc -std=c11 -O2 -fPIC -shared hud/compact.c -o dist/client.video.hud.so ;;
             host.input.pointer)

@@ -1,4 +1,4 @@
-//! Select the signed playback policy once for all input threads. The host
+//! Select the signed playback policy once for all input threads. The player
 //! remains responsible for device ownership, focus, stop events and grants.
 mod abi;
 mod bundled;

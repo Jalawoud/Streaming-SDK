@@ -1,5 +1,6 @@
 //! Export the complete bundled maps, inspect the active maps or manage updates.
-use streaming_input::{BUNDLED_KEYS, CLIENT, HOST, KEYS, bundled_client, vk};
+use streaming_client_input::{CLIENT, bundled_client, vk};
+use streaming_host_input::{BUNDLED_KEYS, HOST, KEYS};
 
 fn main() -> streaming_updates::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();

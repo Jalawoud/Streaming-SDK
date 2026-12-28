@@ -37,6 +37,10 @@ if [[ -n "${objc[0]:-}" ]]; then
     if [[ -n ${STREAMING_PROFILE_DIR:-} ]]; then
         source ../../tools/coverage/profile.sh objc suite
     fi
-    "$scratch/objc"
+    if [[ ${STREAMING_TEST_STATE:-1} == 0 ]]; then
+        "$scratch/objc" --bridge-only
+    else
+        "$scratch/objc"
+    fi
     echo "Objective-C conformance passed"
 fi

@@ -15,7 +15,7 @@ cargo build --locked --manifest-path sdk/abi/Cargo.toml --no-default-features --
 
 - `client-modules` provides the [decoder, HUD and launcher input](../abi/players.md).
 - `host-modules` provides the [built-in host providers](host/README.md).
-- Either enables [keyboard maps and SDL conversions](../abi/keymap.md) and [USB/IP](../abi/usbip.md).
+- Each role enables its own [keyboard map](../abi/keymap.md) and grants. Both use the same [SDL controller conversions](input/README.md) and [USB/IP](usbip/README.md).
 - For the [complete player](../examples/client/README.md), enable `client`. Add `client-managers` or `host-managers` for the corresponding [plugin manager](../abi/managers.md).
 
 In C, include [streaming_sdk.h](../abi/include/streaming_sdk.h) and
@@ -75,7 +75,7 @@ account running the application.
 
 | ID | Changes independently | When it takes effect |
 | --- | --- | --- |
-| [`client.input.policy`](input/README.md) | Playback shortcuts, mouse emulation and feedback policy | Next player process |
+| [`client.input.policy`](client/input/README.md) | Playback shortcuts, mouse emulation and feedback policy | Next player process |
 | [`client.launcher.input`](../client/qt/README.md) | Qt navigation, controller mapping and polling | Next launcher start |
 | `client.launcher.ui` | Versioned Qt resource, including the application's UI defaults | Next launcher start |
 | [`client.video.hud`](hud/README.md) | Statistics layout and live text on built-in renderers | Next renderer open |
@@ -318,7 +318,7 @@ Run from this directory. For private distribution libraries use `distribution.py
 For input, use `pack-input.py` with any combination of `--keys`, `--desktop` (`core.sdl-desktop`), `--controller` (`core.sdl-gamepad`) and Windows `--xinput` (`core.xinput`). Each release is a complete selection. Missing parts use the built-in implementation. Sign the result as `client.input.devices` with the `client-input/1` contract and the target triple. For a data-only client redirection policy use `{"clipboard_max_bytes":65535}`, contract `redirection/1` and target `any`. Zero disables paste.
 
 ```sh
-cargo run --locked -p streaming-input --features updates --example input-map -- export client.input.devices > client.input.devices.json
+cargo run --locked -p streaming-input --example input-map -- export client.input.devices > client.input.devices.json
 python3 pack-input.py client.input.devices.bin --keys client.input.devices.json
 # Separate bridge builds for ordinary clients and hosts
 bash build-codecs.sh host.video.encoder out
@@ -342,7 +342,7 @@ Publish the digest file before replacing `latest.json`. The signing tool uses Op
 
 ```sh
 cargo test --workspace --all-features --locked
-cargo build --locked -p streaming-input --features updates --example input-map
+cargo build --locked -p streaming-input --example input-map
 python3 -B test-input.py target/debug/examples/input-map
 python3 -B smoke.py /path/to/tsuki /path/to/vibeshine-core ../runtime/assets/sweep-720p.h264au out
 ```

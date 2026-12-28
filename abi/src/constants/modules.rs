@@ -1,7 +1,7 @@
 use super::*;
 
 fn descriptor(module: streaming_updates::Module<'_>) -> Value {
-    object!({
+    serde_json::json!({
         "id": module.id, "target": module.target, "contract": module.contract,
         "bundled": module.bundled, "limit": module.limit
     })
@@ -18,29 +18,33 @@ pub(super) fn add(out: &mut Values<'_>) -> Result<()> {
 #[cfg(any(feature = "host-modules", feature = "client-modules"))]
 fn media(out: &mut Values<'_>) -> Result<()> {
     values!(out, "streaming_usbip", streaming_usbip, MAX_TRANSFER);
-    // Live selection is deliberately available only via keymap.keys. Loading
-    // a constants table must never choose an update for the current process.
-    out.put("streaming_input::host::KEYS", streaming_input::BUNDLED_KEYS)?;
-    out.put(
-        "streaming_input::managed::CLIENT",
-        descriptor(streaming_input::CLIENT),
-    )?;
-    out.put(
-        "streaming_input::managed::HOST",
-        descriptor(streaming_input::HOST),
-    )?;
-    out.put(
-        "streaming_input::package::PACKAGE",
-        descriptor(streaming_input::package::PACKAGE),
-    )?;
-    out.put(
-        "streaming_input::policy::MODULE",
-        descriptor(streaming_input::policy::MODULE),
-    )?;
     #[cfg(feature = "host-modules")]
-    host_modules(out)?;
+    {
+        // Reading constants must never activate a signed keyboard selection.
+        out.put(
+            "streaming_host_input::host::KEYS",
+            streaming_host_input::BUNDLED_KEYS,
+        )?;
+        out.put(
+            "streaming_host_input::managed::HOST",
+            descriptor(streaming_host_input::HOST),
+        )?;
+        host_modules(out)?;
+    }
     #[cfg(feature = "client-modules")]
     {
+        out.put(
+            "streaming_client_input::managed::CLIENT",
+            descriptor(streaming_client_input::CLIENT),
+        )?;
+        out.put(
+            "streaming_client_input::package::PACKAGE",
+            descriptor(streaming_client_input::package::PACKAGE),
+        )?;
+        out.put(
+            "streaming_client_input::policy::MODULE",
+            descriptor(streaming_client_input::policy::MODULE),
+        )?;
         out.put(
             "streaming_client_decode::MODULE",
             descriptor(streaming_client_decode::MODULE),
@@ -203,7 +207,7 @@ fn console(out: &mut Values<'_>) -> Result<()> {
     let p = streaming_host_seat_helpers::PacingPolicy::BUNDLED;
     out.put(
         "streaming_host_seat_helpers::policy::PacingPolicy::BUNDLED",
-        object!({
+        serde_json::json!({
             "overload_samples": p.overload_samples, "contention_samples": p.contention_samples,
             "recovery_samples": p.recovery_samples, "overload_floor": p.overload_floor,
             "contention_floor": p.contention_floor, "recovery_multiplier": p.recovery_multiplier,

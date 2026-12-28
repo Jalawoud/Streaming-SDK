@@ -42,7 +42,7 @@ To link a shared library, build `streaming-abi` for your target and include
 can load the same library. The following command builds the base profile.
 
 ```sh
-cargo build --manifest-path abi/Cargo.toml --locked --no-default-features
+cargo build --manifest-path abi/Cargo.toml --locked --no-default-features --features host-api
 ```
 
 | Host task | Endpoint | Additional features on `streaming-abi` |
@@ -514,7 +514,7 @@ checks legacy and reported calls, grants, ownership and recovery using local
 pipes. It runs only trusted examples and supplies no sandbox.
 
 ```sh
-cargo build --manifest-path ../abi/Cargo.toml --locked --no-default-features
+cargo build --manifest-path ../abi/Cargo.toml --locked --no-default-features --features host-api
 python3 -B ../abi/tests/worker_examples/check.py --library ../abi/target/debug/libstreaming_abi.so \
   --provider target/debug/example-display-provider --consumer target/debug/example-display-consumer
 ```

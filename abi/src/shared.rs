@@ -49,6 +49,7 @@ pub(crate) fn with_shared<T>(services: &[Shared], f: impl FnOnce() -> T) -> T {
     let _restore = Restore(SERVICES.replace(services.to_vec()));
     f()
 }
+#[cfg(any(feature = "host-api", feature = "host-console"))]
 pub(crate) fn shared_count() -> usize {
     SERVICES.with_borrow(Vec::len)
 }

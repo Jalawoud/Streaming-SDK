@@ -1,5 +1,5 @@
 //! Hardware-free probe for the same table consumed by the player.
-use streaming_input::policy::{self, Frame, MODULE};
+use streaming_client_input::policy::{self, Frame, MODULE};
 
 fn main() -> streaming_updates::Result<()> {
     let action = std::env::args().nth(1).unwrap_or_default();

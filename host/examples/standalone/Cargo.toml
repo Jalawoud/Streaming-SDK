@@ -8,5 +8,5 @@ publish = false
 
 [dependencies]
 serde_json = "1"
-streaming-abi = { path = "../../../abi", default-features = false }
+streaming-abi = { path = "../../../abi", default-features = false, features = ["host-api"] }
 streaming-sdk = { path = "../../../abi/bindings/rust", features = ["embedded"] }

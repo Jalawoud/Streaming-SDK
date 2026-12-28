@@ -9,7 +9,6 @@ use streaming_client_sdk::{
 
 mod actions;
 mod plugins;
-mod scoped;
 #[cfg(test)]
 mod tests;
 

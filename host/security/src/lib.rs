@@ -1,8 +1,11 @@
 #![doc = include_str!("../README.md")]
+#[cfg(feature = "host-policies")]
 pub mod callbacks;
 mod chain;
+#[cfg(feature = "host-policies")]
 pub mod client;
 mod combinations;
+#[cfg(feature = "host-policies")]
 pub mod session;
 pub use chain::{
     Call, CallChain, CallSlot, Deferred, DeferredQueue, DeferredState, Exchange, Hop, Principal,
@@ -414,11 +417,13 @@ impl Lease {
 
 /// How a trusted host assembled a caller's routes. A signed activation
 /// narrows the configured grants. Never choose this from request data.
+#[cfg(feature = "host-policies")]
 pub enum Caller<'a> {
     Configured,
     Reviewed(&'a Mediator),
 }
 
+#[cfg(feature = "host-policies")]
 impl Caller<'_> {
     /// Apply the route, owner and activation checks before any layer runs.
     /// None is discovery only. The reserved worker interface is never RPC.
@@ -449,12 +454,14 @@ impl Caller<'_> {
 
 /// Authority over a particular provider's settings, supplied by the host.
 /// A configured provider can require a higher floor than its owning plugin.
+#[cfg(feature = "host-policies")]
 pub struct SettingsTarget<'a> {
     pub owner: &'a str,
     pub minimum: Level,
     pub edits: streaming_host_sdk::settings::PeerEdits,
 }
 
+#[cfg(feature = "host-policies")]
 impl SettingsTarget<'_> {
     /// Apply the live field classification to the entire call path.
     pub fn access(&self) -> Option<Access> {
@@ -468,6 +475,7 @@ impl SettingsTarget<'_> {
     }
 }
 
+#[cfg(feature = "host-policies")]
 impl Caller<'_> {
     /// Consent and classification only narrow a caller's exact field grant.
     /// Use the live provider bound to the requested interface and major.

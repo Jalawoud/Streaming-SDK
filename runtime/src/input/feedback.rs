@@ -6,8 +6,8 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
+use streaming_client_input::policy;
 use streaming_compat::controller::HapticsPcm;
-use streaming_input::policy;
 
 #[derive(Default)]
 struct Mailbox {

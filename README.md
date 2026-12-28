@@ -1,6 +1,6 @@
 # Streaming SDK
 
-See the [naming and migration guide](NAMING.md) for package names, release IDs and plugin compatibility.
+Choose a [client, host or combined build](BOUNDARIES.md). See the [naming and migration guide](NAMING.md) for package names, release IDs and plugin compatibility.
 
 Licensed under the [GNU General Public License, version 3 only](LICENSE.md).
 

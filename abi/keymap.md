@@ -7,6 +7,11 @@ stops. These methods never inject events or open devices. Resolving a
 selection can extract a package or load trusted native code. Inputs and
 outputs are JSON unless marked empty or binary.
 
+Both roles provide `sdl.*`. Only `host-modules` exposes `keys`, `bundled_keys`
+and the `host_input` grant. Only `client-modules` exposes `client`,
+`bundled_client`, `vk`, `package.*`, `policy.*` and the client grants.
+Use `bridge.catalog` to check the linked methods.
+
 Configure [trusted module sources](updates.md) before the first managed
 lookup. The SDK pins each selection on first use for the process, so key
 releases match key presses. Endpoint close leaves those selections in place.
@@ -68,7 +73,7 @@ Clearing its bit in the u16 mask produces a neutral disconnect.
 Call `policy.prepare` with empty input before feedback starts. Its empty
 reply means selection completed, including bundled fallback. The signed
 `client.input.policy` library supplies the static, concurrent
-[`streaming_input_policy_v1` table](../modules/input/input_policy.h).
+[`streaming_input_policy_v1` table](../modules/client/input/input_policy.h).
 The SDK retains the library and checks the table header and all seven
 callbacks. Only the configured native policy publisher can supply that code.
 

@@ -3,10 +3,11 @@
 use crate::common::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use streaming_input::{
-    self as sdk, package, policy,
-    sdl::{SdlGamepad, SdlModel},
-};
+#[cfg(feature = "client-modules")]
+mod playback;
+#[cfg(feature = "host-modules")]
+use streaming_host_input as host_input;
+use streaming_input::sdl::{SdlGamepad, SdlModel};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -81,73 +82,6 @@ struct Body {
     active_mask: u16,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Frame {
-    held_ns: Option<u64>,
-    buttons: u32,
-    mapped: u32,
-    lx: i16,
-    ly: i16,
-    enabled: bool,
-    mouse: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Button {
-    which: u8,
-    swap: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Wheel {
-    value: i32,
-    reverse: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Motors {
-    kind: u32,
-    low: u16,
-    high: u16,
-    duration_ms: u16,
-}
-
-fn provider(input: &[u8], raw: bool) -> Result<Vec<u8>> {
-    let id: String = parse(input)?;
-    if !streaming_client_sdk::launch::identifier(&id) {
-        return Err(Error::invalid("invalid input provider identifier"));
-    }
-    let selected = package::provider(&id);
-    if raw {
-        return Ok(selected.map_or_else(Vec::new, |file| file.bytes.clone()));
-    }
-    match selected {
-        Some(file) => {
-            let path = file
-                .path
-                .to_str()
-                .ok_or_else(|| Error::failed("non-UTF-8 input provider path"))?;
-            json(json!({"version":file.version,"path":path,"size":file.bytes.len()}))
-        }
-        None => json(()),
-    }
-}
-
-fn waveform(input: &[u8]) -> Result<Vec<u8>> {
-    let (sequence, samples) = input
-        .split_first_chunk()
-        .ok_or_else(|| Error::invalid("missing waveform sequence"))?;
-    if !samples.len().is_multiple_of(4) || samples.len() / 4 > usize::from(u16::MAX) {
-        return Err(Error::invalid("expected at most 65535 stereo S16 frames"));
-    }
-    let mut scratch = vec![0; samples.len()];
-    Ok(policy::waveform(u32::from_le_bytes(*sequence), samples, &mut scratch).to_vec())
-}
-
 fn empty(input: &[u8]) -> Result<()> {
     if !input.is_empty() {
         return Err(Error::invalid("expected empty input"));
@@ -157,44 +91,32 @@ fn empty(input: &[u8]) -> Result<()> {
 
 impl Endpoint for Keymap {
     fn share(&self, name: &str) -> Result<Shared> {
+        #[cfg(feature = "host-modules")]
         use crate::updates::ModuleGrant;
         match name {
-            "host_input" => ModuleGrant::share(sdk::HOST.id, "host", |_| Ok(sdk::HOST)),
-            "client_input" => ModuleGrant::share(sdk::CLIENT.id, "client", |_| Ok(sdk::CLIENT)),
-            "client_input_package" => {
-                ModuleGrant::share(package::PACKAGE.id, "client", |_| Ok(package::PACKAGE))
+            #[cfg(feature = "host-modules")]
+            "host_input" => {
+                ModuleGrant::share(host_input::HOST.id, "host", |_| Ok(host_input::HOST))
             }
-            "client_input_policy" => {
-                ModuleGrant::share(policy::MODULE.id, "client", |_| Ok(policy::MODULE))
-            }
+            #[cfg(feature = "client-modules")]
+            _ => playback::share(name),
+            #[cfg(not(feature = "client-modules"))]
             _ => Err(Error::unsupported()),
         }
     }
 
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         match method {
-            "bundled_client" => {
-                empty(input)?;
-                json(sdk::bundled_client())
-            }
-            "client" => {
-                empty(input)?;
-                let keys: Vec<_> = (0..512)
-                    .filter_map(|s| sdk::vk(s).map(|vk| (s, vk)))
-                    .collect();
-                json(keys)
-            }
+            #[cfg(feature = "host-modules")]
             "bundled_keys" => {
                 empty(input)?;
-                json(sdk::BUNDLED_KEYS)
+                json(host_input::BUNDLED_KEYS)
             }
+            #[cfg(feature = "host-modules")]
             "keys" => {
                 empty(input)?;
-                json(&*sdk::KEYS)
+                json(&*host_input::KEYS)
             }
-            "vk" => json(sdk::vk(parse(input)?)),
-            "package.provider" => provider(input, false),
-            "package.provider_bytes" => provider(input, true),
             "sdl.model" => {
                 let Identity {
                     sdl,
@@ -223,46 +145,9 @@ impl Endpoint for Keymap {
                     .map(Vec::from)
                     .ok_or_else(|| Error::invalid("controller slot must be 0 through 15"))
             }
-            "policy.prepare" => {
-                empty(input)?;
-                policy::prepare();
-                Ok(Vec::new())
-            }
-            "policy.disconnect" => json(policy::disconnect(parse(input)?)),
-            "policy.controller" => {
-                let frame: Frame = parse(input)?;
-                let m = policy::controller(policy::Frame {
-                    held_ns: frame.held_ns.unwrap_or(u64::MAX),
-                    buttons: frame.buttons,
-                    mapped: frame.mapped,
-                    lx: frame.lx,
-                    ly: frame.ly,
-                    enabled: frame.enabled.into(),
-                    mouse: frame.mouse.into(),
-                });
-                json(json!({"x":m.x,"y":m.y,"hold":m.hold!=0,"mouse":m.mouse!=0,
-                            "left":m.left!=0,"right":m.right!=0,"stats":m.stats!=0}))
-            }
-            "policy.shortcut" => json(policy::shortcut(parse(input)?)),
-            "policy.button" => {
-                let Button { which, swap } = parse(input)?;
-                json(policy::button(which, swap))
-            }
-            "policy.wheel" => {
-                let Wheel { value, reverse } = parse(input)?;
-                json(policy::wheel(value, reverse))
-            }
-            "policy.motors" => {
-                let Motors {
-                    kind,
-                    low,
-                    high,
-                    duration_ms,
-                } = parse(input)?;
-                let m = policy::motors(kind, low, high, duration_ms);
-                json(json!({"low":m.low,"high":m.high,"duration_ms":m.duration_ms}))
-            }
-            "policy.waveform" => waveform(input),
+            #[cfg(feature = "client-modules")]
+            _ => playback::call(method, input),
+            #[cfg(not(feature = "client-modules"))]
             _ => Err(Error::unsupported()),
         }
     }

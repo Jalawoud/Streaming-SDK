@@ -43,7 +43,7 @@ use streaming_host_sdk::stream::{GamepadEffect, GamepadFeedback, InputProvider, 
 
 #[cfg(target_os = "linux")]
 use gamepad::Gamepad;
-use streaming_input::KEYS;
+use streaming_host_input::KEYS;
 #[cfg(target_os = "linux")]
 use uinput::Device;
 

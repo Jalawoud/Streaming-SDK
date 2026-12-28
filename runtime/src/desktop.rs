@@ -20,7 +20,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Instant,
 };
-use streaming_input::policy;
+use streaming_client_input::policy;
 #[derive(Clone, Copy, Default)]
 pub struct Intent {
     pub absolute: bool,
@@ -782,7 +782,7 @@ mod tests {
         }
         assert_eq!(log, [true, true, false]);
         assert!(keys.is_empty());
-        assert_eq!(streaming_input::vk(Scancode::A as u32), Some(65));
+        assert_eq!(streaming_client_input::vk(Scancode::A as u32), Some(65));
     }
     #[cfg(target_os = "linux")]
     fn mapper(

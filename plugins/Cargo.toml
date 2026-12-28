@@ -15,17 +15,17 @@ resolver = "3"
 owned-descriptors = []
 test-support = []
 # Distribution commands for the player's additional linked components.
-client-modules = ["dep:streaming-input", "dep:streaming-redirection", "dep:streaming-client-decode", "dep:streaming-client-hud"]
+client-modules = ["dep:streaming-client-input", "dep:streaming-redirection", "dep:streaming-client-decode", "dep:streaming-client-hud"]
 
 [dependencies]
 streaming-client-launch-sdk = { path = "../runtime/launch-sdk" }
-streaming-host-sdk = { path = "../host", features = ["interfaces"] }
-streaming-security = { path = "../host/security" }
+streaming-client-sdk = { path = "../client" }
+streaming-security = { path = "../host/security", default-features = false }
 zip = { version = "2.6.1", default-features = false, features = ["deflate-flate2", "flate2"] }
 flate2 = "1"
 streaming-client-hud = { path = "../modules/hud", optional = true }
 streaming-updates = { path = "../modules/updates" }
-streaming-input = { path = "../modules/input", features = ["updates"], optional = true }
+streaming-client-input = { path = "../modules/client/input", optional = true }
 streaming-redirection = { path = "../modules/redirection", features = ["client"], optional = true }
 streaming-client-decode = { path = "../modules/decode", optional = true }
 hex = "0.4.3"

@@ -49,11 +49,27 @@ impl Drop for Foreign {
 pub(crate) struct Resource(Arc<Pinned>);
 struct Pinned {
     kind: String,
+    // Native domains read the pinned pointer. A bridge-only build still owns the lease.
+    #[cfg_attr(
+        not(any(
+            feature = "host-api",
+            feature = "client-modules",
+            feature = "client-managers",
+            feature = "client"
+        )),
+        allow(dead_code)
+    )]
     address: NonZeroUsize,
     len: usize,
     _owner: Box<dyn Send + Sync>,
 }
 impl Resource {
+    #[cfg(any(
+        feature = "host-api",
+        feature = "client-modules",
+        feature = "client-managers",
+        feature = "client"
+    ))]
     pub fn address(&self) -> NonZeroUsize {
         self.0.address
     }

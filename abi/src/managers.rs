@@ -147,6 +147,27 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+    #[test]
+    fn catalog_tracks_the_linked_managers() {
+        let table = crate::contract("managers").unwrap();
+        let advertised = |name| {
+            table
+                .lines()
+                .any(|row| row.split('\t').next() == Some(name))
+        };
+        for method in [
+            "catalog",
+            "operation.open",
+            "updates.status",
+            "@share.manager",
+        ] {
+            assert_eq!(advertised(method), cfg!(feature = "host-managers"));
+        }
+        for method in ["identity", "state", "run_command", "@share.viewer"] {
+            assert_eq!(advertised(method), cfg!(feature = "client-managers"));
+        }
+    }
+
     fn invoke(m: &mut dyn Endpoint, method: &str, v: Value) -> Result<Value> {
         parse(&m.call(method, &json(v)?)?)
     }

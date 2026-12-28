@@ -10,7 +10,8 @@ test-devices = []
 [dependencies]
 streaming-usbip = { path = "../../usbip" }
 getrandom = "0.4"
-streaming-input = { path = "../../input", features = ["updates"] }
+streaming-input = { path = "../../input" }
+streaming-host-input = { path = "../input" }
 streaming-host-sdk = { workspace = true, features = ["interfaces"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

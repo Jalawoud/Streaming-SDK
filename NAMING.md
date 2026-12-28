@@ -13,6 +13,9 @@ identity across upgrades to retain pairing profiles and settings.
 | Client plugin manager | `streaming-client-plugins` | [plugins](plugins) |
 | Host provider SDK | `streaming-host-sdk` | [host](host) |
 | Host plugin manager | `streaming-host-plugins` | [host-plugins](host-plugins) |
+| Client keyboard, device packages and playback policy | `streaming-client-input` | [modules/client/input](modules/client/input) |
+| Host keyboard mapping | `streaming-host-input` | [modules/host/input](modules/host/input) |
+| SDL controller snapshots and report conversion | `streaming-input` | [modules/input](modules/input) |
 | Portable plugin bridge | `streaming-portable` | [host/portable](host/portable) |
 
 Role-specific crates use `streaming-client-*` or `streaming-host-*`. Shared
@@ -20,6 +23,19 @@ crates use `streaming-*`, including `streaming-compat`, `streaming-input`,
 `streaming-security` and `streaming-updates`. Rust imports use underscores.
 Use `client-managers` and `client-modules` for the corresponding client ABI
 features. See [feature selection](modules/README.md#use-in-a-fork).
+
+## Migrating input and ABI builds
+
+Replace the old `streaming-input` feature `updates` with a dependency on
+`streaming-client-input` or `streaming-host-input`. Both include signed map
+selection. The Rust import paths and `bridge.constants` prefixes now use
+`streaming_client_input` and `streaming_host_input` respectively.
+`streaming_input::sdl` stays shared. The playback policy header is now
+[`modules/client/input/input_policy.h`](modules/client/input/input_policy.h).
+
+For the former `streaming-abi --no-default-features` surface, add
+`--features base`. See [role selection](BOUNDARIES.md) to build just one side.
+Default and all-feature builds still support both roles.
 
 ## Modules and providers
 

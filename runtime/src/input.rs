@@ -2,7 +2,7 @@
 #[cfg(test)]
 use std::time::Duration;
 use std::time::Instant;
-use streaming_input::policy;
+use streaming_client_input::policy;
 #[cfg(sdl_controllers)]
 mod feedback;
 #[cfg(sdl_controllers)]

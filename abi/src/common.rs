@@ -71,6 +71,7 @@ impl Peer {
 pub(crate) use crate::resources::*;
 
 impl Peer {
+    #[cfg(feature = "host-api")]
     pub fn prefixed(&self, prefix: &str) -> Self {
         let inner = self.0.clone();
         let prefix = prefix.to_owned();
@@ -86,6 +87,7 @@ impl Peer {
         scoped(views, None, || (self.0)(method, input))
     }
 
+    #[cfg(feature = "host-api")]
     pub fn invoke_scoped(
         &self,
         method: &str,

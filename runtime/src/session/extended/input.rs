@@ -234,7 +234,7 @@ pub(super) fn feedback(kind: u16, p: &[u8]) {
             let mut scratch =
                 [0; pad::HapticsPcm::MAX_FRAMES as usize * pad::HapticsPcm::FRAME_BYTES];
             let packet = pad::HapticsPcm {
-                samples: streaming_input::policy::waveform(
+                samples: streaming_client_input::policy::waveform(
                     packet.sequence,
                     packet.samples,
                     &mut scratch,

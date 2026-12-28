@@ -6,5 +6,5 @@ publish = false
 
 [dependencies]
 example-display-client = { path = "../display-client" }
-streaming-abi = { path = "../../../../abi", default-features = false }
+streaming-abi = { path = "../../../../abi", default-features = false, features = ["host-api"] }
 streaming-sdk = { path = "../../../../abi/bindings/rust", features = ["embedded"] }

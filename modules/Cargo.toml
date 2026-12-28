@@ -1,6 +1,6 @@
 [workspace]
-members = ["host/*", "decode", "input", "updates", "redirection", "usbip", "device-output", "hud", "seat-helpers", "web-console"]
-default-members = ["input", "updates"]
+members = ["host/*", "client/input", "decode", "input", "updates", "redirection", "usbip", "device-output", "hud", "seat-helpers", "web-console"]
+default-members = ["client/input", "host/input", "input", "updates"]
 resolver = "3"
 
 [workspace.dependencies]

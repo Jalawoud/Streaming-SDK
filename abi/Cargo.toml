@@ -9,15 +9,25 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 
 [features]
 default = ["managers", "multiseat"]
+# Keep role selection additive. Select base for both sets of low-level APIs.
+base = ["host-api", "client-api"]
+host-api = [
+    "dep:host", "dep:services", "dep:reporting_sdk", "dep:security_sdk",
+    "dep:sandbox", "dep:portable_sdk", "dep:portable_session", "dep:getrandom",
+]
+client-api = ["dep:streaming-client-sdk"]
 # Make launch policy optional without pulling the player into host-only builds.
 multiseat = ["streaming-client-runtime?/multiseat"]
-client = ["dep:streaming-client-runtime", "dep:streaming-client-plugins"]
+client = ["client-api", "dep:streaming-client-runtime", "dep:streaming-client-plugins"]
 managers = ["host-managers", "client-managers"]
-host-managers = ["dep:streaming-host-plugins", "dep:rusqlite", "streaming-host-plugins/protected-state"]
-client-managers = ["dep:roxmltree", "dep:streaming-client-plugins", "streaming-client-plugins/owned-descriptors"]
+host-managers = ["host-api", "dep:streaming-host-plugins", "dep:rusqlite", "streaming-host-plugins/protected-state"]
+client-managers = ["client-api", "dep:roxmltree", "dep:streaming-client-plugins", "streaming-client-plugins/owned-descriptors"]
 
 compositor = ["client-managers", "dep:provider-c", "dep:pkg-config"]
 client-modules = [
+    "dep:getrandom",
+    "client-api",
+    "dep:streaming-client-input",
     "streaming-client-plugins?/client-modules",
     "dep:libloading",
     "dep:streaming-input",
@@ -29,6 +39,8 @@ client-modules = [
 ]
 host-console = ["dep:streaming-host-seat-helpers", "dep:streaming-host-web-console"]
 host-modules = [
+    "host-api",
+    "dep:streaming-host-input",
     "host-console",
     "dep:windows",
     "dep:streaming-input",
@@ -63,7 +75,9 @@ provider-c = { package = "streaming-client-plugins-c", path = "../plugins/capi",
 streaming-client-decode = { path = "../modules/decode", optional = true }
 streaming-host-device-output = { path = "../modules/device-output", optional = true }
 streaming-client-hud = { path = "../modules/hud", optional = true }
-streaming-input = { path = "../modules/input", optional = true, features = ["updates"] }
+streaming-input = { path = "../modules/input", optional = true }
+streaming-client-input = { path = "../modules/client/input", optional = true }
+streaming-host-input = { path = "../modules/host/input", optional = true }
 streaming-redirection = { path = "../modules/redirection", optional = true }
 streaming-host-seat-helpers = { path = "../modules/seat-helpers", optional = true }
 streaming-usbip = { path = "../modules/usbip", optional = true }
@@ -82,17 +96,17 @@ rusqlite = { version = "0.39", features = ["bundled", "fallible_uint", "hooks"],
 roxmltree = { version = "0.21.2", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-host = { package = "streaming-host-sdk", path = "../host", features = ["worker"] }
-services = { package = "streaming-host-services", path = "../host-plugins/services" }
-getrandom = "0.4"
-reporting_sdk = { package = "streaming-host-network-reporting", path = "../host-plugins/reporting" }
+host = { optional = true, package = "streaming-host-sdk", path = "../host", features = ["worker"] }
+services = { optional = true, package = "streaming-host-services", path = "../host-plugins/services" }
+getrandom = { version = "0.4", optional = true }
+reporting_sdk = { optional = true, package = "streaming-host-network-reporting", path = "../host-plugins/reporting" }
 streaming-compat = { path = "../runtime/streaming" }
 streaming-updates = { path = "../modules/updates" }
-streaming-client-sdk = { path = "../client" }
-portable_session = { package = "streaming-portable-session", path = "../host/portable/session" }
-portable_sdk = { package = "streaming-portable", path = "../host/portable" }
-security_sdk = { package = "streaming-security", path = "../host/security" }
-sandbox = { package = "streaming-sandbox", path = "../host/sandbox", features = ["native","security"] }
+streaming-client-sdk = { optional = true, path = "../client" }
+portable_session = { optional = true, package = "streaming-portable-session", path = "../host/portable/session" }
+portable_sdk = { optional = true, package = "streaming-portable", path = "../host/portable" }
+security_sdk = { optional = true, package = "streaming-security", path = "../host/security" }
+sandbox = { optional = true, package = "streaming-sandbox", path = "../host/sandbox", features = ["native","security"] }
 streaming-client-runtime = { path = "../runtime", optional = true, default-features = false }
 streaming-host-plugins = { path = "../host-plugins", optional = true }
 streaming-client-plugins = { path = "../plugins", optional = true }

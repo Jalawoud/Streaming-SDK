@@ -80,7 +80,7 @@ def client(target, scratch):
         suffix = ".so" if platform == LINUX else ".dylib" if platform in MAC else ".dll"
         policy = scratch / ("input_policy-" + platform + suffix)
         run("rustc", "--edition=2024", "--crate-type=cdylib", "--target", platform,
-            "-O", *rust_flags(platform), "sdk/modules/input/provider.rs", "-o", policy)
+            "-O", *rust_flags(platform), "sdk/modules/client/input/provider.rs", "-o", policy)
         yield "client.input.policy", platform, policy
         if platform not in MAC:
             yield "client.video.repair", platform, video(
@@ -109,7 +109,7 @@ def host(target, scratch):
         console = scratch / "console.web"
         run(sys.executable, "-B", MODULES / "web-console/pack.py", web / "dist", console)
         yield "host.management.console", "any", console
-        binary = cargo_example(target, "streaming-input", "input-map", "--features", "updates")
+        binary = cargo_example(target, "streaming-input", "input-map")
         keyboard = scratch / "host.input.devices.json"
         keyboard.write_bytes(subprocess.check_output([binary, "export", "host.input.devices"]))
         yield "host.input.devices", "any", keyboard

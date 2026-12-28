@@ -195,7 +195,9 @@ impl<'a> Application<&'a str> {
         }
         let mut plugins = self.plugin_manager(paths)?;
         configure(&mut plugins)?;
-        if crate::plugins::authority::isolated() && !streaming_input::policy::prepare_bundled() {
+        if crate::plugins::authority::isolated()
+            && !streaming_client_input::policy::prepare_bundled()
+        {
             return Err("native input policy is already active".into());
         }
         // Publish only after validation and registration. A failed attempt

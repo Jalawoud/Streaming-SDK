@@ -5,6 +5,11 @@ edition = "2024"
 publish = false
 description = "Host-side authorization for versioned plugin operations"
 
+[features]
+default = ["host-policies"]
+# Host routing, service callbacks, peer settings and session effects.
+host-policies = []
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 streaming-host-sdk = { path = "..", features = ["interfaces"] }

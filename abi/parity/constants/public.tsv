@@ -246,12 +246,12 @@ modules/host/remote-sessions	streaming_host_remote_sessions::Control::SYSTEM_APP
 modules/host/remote-sessions	streaming_host_remote_sessions::MODULE_ID	direct	bridge.constants	SDK string identifier.
 modules/host/virtual-screen	streaming_host_virtual_screen::settings::MODULE_ID	direct	bridge.constants	SDK string identifier.
 modules/hud	streaming_client_hud::MODULE	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
-modules/input	streaming_input::host::KEYS	data	bridge.constants	Compiled array in declared order.
-modules/input	streaming_input::managed::CLIENT	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
-modules/input	streaming_input::managed::HOST	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
-modules/input	streaming_input::managed::KEYS	data	keymap.keys	Resolve the selected signed keyboard map only on demand. Constant discovery must not pin an update.
-modules/input	streaming_input::package::PACKAGE	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
-modules/input	streaming_input::policy::MODULE	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
+modules/host/input	streaming_host_input::host::KEYS	data	bridge.constants	Compiled array in declared order.
+modules/client/input	streaming_client_input::managed::CLIENT	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
+modules/host/input	streaming_host_input::managed::HOST	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
+modules/host/input	streaming_host_input::managed::KEYS	data	keymap.keys	Resolve the selected signed keyboard map only on demand. Constant discovery must not pin an update.
+modules/client/input	streaming_client_input::package::PACKAGE	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
+modules/client/input	streaming_client_input::policy::MODULE	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
 modules/redirection	streaming_redirection::client::MODULE	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
 modules/seat-helpers	streaming_host_seat_helpers::MODULE	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
 modules/seat-helpers	streaming_host_seat_helpers::policy::PacingPolicy::BUNDLED	adapter	bridge.constants	Bundled seat pacing thresholds and multipliers.

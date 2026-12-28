@@ -67,7 +67,7 @@ def prepare_host(src, staging):
         shutil.copy2(src/"updates/channels.json", staging/"updates/channels.json")
     if local:
         trees.append("vibeshine_sdk")
-    for name in ("host", "host-plugins", "client"):
+    for name in ("host", "host-plugins"):
         if (src/sdk_root/name).is_dir():
             trees.append(sdk_root/name)
     # The embedded C API links streaming-compat, but needs neither the SDL

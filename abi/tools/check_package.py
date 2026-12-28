@@ -38,15 +38,23 @@ def check(kit, build, full_linux):
         run("cmake", "-S", f"abi/bindings/{binding}", "-B", out, f"-DCMAKE_LIBRARY_PATH={lib}",
             "-DBUILD_TESTING=ON", *options)
         run("cmake", "--build", out, "--config", "Debug")
-        run("ctest", "--test-dir", out, "-C", "Debug", "--output-on-failure", "--no-tests=error")
+        exclude = ("-E", "^cpp_state$") if binding == "cpp" and "state" not in manifest["domains"] else ()
+        run("ctest", "--test-dir", out, "-C", "Debug", "--output-on-failure", "--no-tests=error", *exclude)
 
-    selection = () if "logs" in manifest["domains"] else (
-        "--test", "bridge", "--test", "extensions", "--test", "state", "--test", "layout")
+    selection = []
+    # The full Rust suite exercises viewer timing and host reporting together.
+    # Single-role kits run the integration tests for each linked domain.
+    if not {"logs", "viewer"}.issubset(manifest["domains"]):
+        selection = ["--test", "bridge", "--test", "extensions", "--test", "layout"]
+        for domain in ("state", "logs"):
+            if domain in manifest["domains"]:
+                selection.extend(["--test", domain])
     run("cargo", "test", "--locked", "--manifest-path", "abi/bindings/rust/Cargo.toml", *selection)
     cmake("cpp")
     run(sys.executable, "-B", "-m", "unittest", "test_streaming_sdk", cwd=kit / "abi/bindings/python")
     if sys.platform == "darwin" or full_linux:
-        run("bash", "abi/bindings/apple/test.sh", lib)
+        run("bash", "abi/bindings/apple/test.sh", lib,
+            STREAMING_TEST_STATE="1" if "state" in manifest["domains"] else "0")
     if full_linux:
         run("cc", "-std=c11", "-pthread", "-Iabi/include", "abi/tests/abi.c",
             f"-L{lib}", "-lstreaming_abi", "-o", build / "c")

@@ -2,7 +2,7 @@
 //! registrations or process environment are consulted during discovery.
 use crate::common::{Error, Result, json};
 use serde::Serialize;
-use serde_json::{Value, json as object};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 struct Values<'a> {
@@ -33,9 +33,11 @@ macro_rules! values {
     }};
 }
 
+#[cfg(feature = "host-api")]
 mod host_values;
 #[cfg(any(feature = "host-console", feature = "client-modules"))]
 mod modules;
+#[cfg(feature = "host-api")]
 mod portable;
 #[cfg(test)]
 mod tests;
@@ -52,7 +54,9 @@ pub(crate) fn read(input: &[u8]) -> Result<Vec<u8>> {
         prefix,
         entries: BTreeMap::new(),
     };
+    #[cfg(feature = "host-api")]
     host_values::add(&mut out)?;
+    #[cfg(feature = "host-api")]
     portable::add(&mut out)?;
     #[cfg(any(feature = "host-console", feature = "client-modules"))]
     modules::add(&mut out)?;
@@ -66,6 +70,7 @@ pub(crate) fn read(input: &[u8]) -> Result<Vec<u8>> {
         RUNTIME_VERSION
     );
     values!(out, "streaming_updates", streaming_updates, TARGET);
+    #[cfg(feature = "client-api")]
     values!(
         out,
         "streaming_client_sdk::timing_feed",

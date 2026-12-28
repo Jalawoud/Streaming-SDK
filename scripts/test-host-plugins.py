@@ -19,12 +19,12 @@ def check(root, args):
     # Include the C provider and the standalone Rust binding. The SDL player,
     # optional platform codecs and application trees must remain unnecessary.
     for folder in ("host", "host-plugins", "modules/host/layers/src",
-                   "modules/host/display-engine", "modules/updates", "client/src",
+                   "modules/host/display-engine", "modules/updates",
                    "runtime/streaming", "abi/src", "abi/include", "abi/contracts",
                    "abi/bindings/rust", "examples/host-plugins"):
         shutil.copytree(ROOT / folder, root / folder,
                         ignore=shutil.ignore_patterns("target", "node_modules", "__pycache__", ".git"))
-    for source in ("abi/Cargo.toml", "abi/build.rs", "client/Cargo.toml"):
+    for source in ("abi/Cargo.toml", "abi/build.rs"):
         shutil.copy2(ROOT / source, root / source)
     shutil.copy2(ROOT / "modules/Cargo.toml", root / "modules/Cargo.toml")
     example = root / "examples/host-plugins"
@@ -42,7 +42,7 @@ def check(root, args):
     expected = {binary["name"], "streaming-host-plugins", "streaming-host-services",
                 "streaming-host-sdk", "streaming-host-network-reporting", "streaming-host-display-engine",
                 "streaming-security", "streaming-sandbox", "streaming-worker-windows",
-                "streaming-abi", "streaming-sdk", "streaming-updates", "streaming-client-sdk",
+                "streaming-abi", "streaming-sdk", "streaming-updates",
                 "streaming-portable", "streaming-portable-session", "streaming-compat"}
     if local != expected:
         raise RuntimeError(f"unexpected host dependency graph {local}")

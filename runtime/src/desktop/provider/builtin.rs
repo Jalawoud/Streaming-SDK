@@ -5,7 +5,7 @@ use crate::plugins::{
     authority,
     sdk_worker::{Builtin, desktop as wire},
 };
-use streaming_input::policy;
+use streaming_client_input::policy;
 
 // The SDK also accepts signed SDL key maps covering extended scancodes.
 const KEY_COUNT: usize = 512;
@@ -27,7 +27,7 @@ impl Mapping {
         let mut map = Self::decode(&reply).ok_or("invalid desktop mapping")?;
         // Resolve signed data before input starts. The map replaces all keys,
         // including scancodes absent from the signed snapshot.
-        map.override_keys(streaming_input::vk_override);
+        map.override_keys(streaming_client_input::vk_override);
         Ok(map)
     }
 

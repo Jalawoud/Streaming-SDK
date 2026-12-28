@@ -87,6 +87,8 @@ final class EndpointTests: XCTestCase {
     }
 
     func testState() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["STREAMING_TEST_STATE"] == "0",
+                      "Host state domain is not linked")
         try StreamingEndpoint.withEndpoint("state", config: Data("{}".utf8)) { state in
             let write = Data(#"{"area":"temporary","name":"x","data":[0,255,42]}"#.utf8)
             let read = Data(#"{"area":"temporary","name":"x"}"#.utf8)

@@ -6,7 +6,7 @@ Start with the [common C API and language bindings](../abi/README.md). Choose th
 | --- | --- | --- |
 | Keep your own playback loop | `client-managers` | [Plugin management](../plugins/README.md), [client negotiation](../abi/negotiation.md) and [native providers](../abi/native.md) |
 | Let the SDK run playback | `client` | [Client API](../abi/client.md) and [standalone player](../examples/client/README.md) |
-| Wrap a presenter or read timing data | No optional features | [Viewer hooks and timing](../abi/viewer.md) and [presentation diagnostics](../runtime/presentation-timing.md) |
+| Wrap a presenter or read timing data | `client-api` | [Viewer hooks and timing](../abi/viewer.md) and [presentation diagnostics](../runtime/presentation-timing.md) |
 
 Use the [transport operations](../abi/transport.md) to handle video packets and controller messages in your own streaming loop. See the [catalog](../abi/catalog.md) for method names and payload formats.
 

@@ -128,6 +128,7 @@ fn scope_and_liveness_are_checked_at_dispatch_and_lease_acquisition() {
     assert!(!fresh.active());
 }
 
+#[cfg(feature = "host-policies")]
 #[test]
 fn host_routes_can_only_narrow_the_verified_callers_authority() {
     let policy = policy();
@@ -199,6 +200,7 @@ fn withdrawal_during_a_policy_callback_precedes_the_effect() {
     assert!(issue().dispatch("seat-1", &read, |_| panic!()).is_err());
 }
 
+#[cfg(feature = "host-policies")]
 #[test]
 fn peer_edits_need_consent_the_exact_field_and_sufficient_clearance() {
     use streaming_host_sdk::settings::{PeerEdits, peer::Setting};
@@ -261,6 +263,7 @@ fn peer_edits_need_consent_the_exact_field_and_sufficient_clearance() {
     assert!(!allows(&user, Level::User, PeerEdits::Allow));
 }
 
+#[cfg(feature = "host-policies")]
 #[test]
 fn callback_permissions_survive_append_and_can_close_between_handlers() {
     use callbacks::{Callback, Callbacks};
@@ -293,6 +296,7 @@ fn callback_permissions_survive_append_and_can_close_between_handlers() {
     assert!(!input.permits(Callback::Input));
 }
 
+#[cfg(feature = "host-policies")]
 #[test]
 fn route_effects_and_observations_are_separate() {
     use client::permits_action;

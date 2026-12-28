@@ -660,6 +660,61 @@ dependencies = [
 ]
 
 [[package]]
+name = "streaming-client-hud"
+version = "0.1.0"
+dependencies = [
+ "libloading",
+ "streaming-client-sdk",
+ "streaming-updates",
+]
+
+[[package]]
+name = "streaming-client-input"
+version = "0.1.0"
+dependencies = [
+ "libloading",
+ "serde_json",
+ "streaming-updates",
+]
+
+[[package]]
+name = "streaming-client-sdk"
+version = "0.1.0"
+dependencies = [
+ "semver",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "streaming-host-apollo"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "streaming-host-sdk",
+]
+
+[[package]]
+name = "streaming-host-audio"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "libloading",
+ "streaming-host-layers",
+ "streaming-host-sdk",
+ "windows",
+]
+
+[[package]]
+name = "streaming-host-desktop-clipboard"
+version = "0.1.0"
+dependencies = [
+ "streaming-host-sdk",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "streaming-host-device-output"
 version = "0.1.0"
 dependencies = [
@@ -670,21 +725,82 @@ dependencies = [
 ]
 
 [[package]]
-name = "streaming-client-hud"
+name = "streaming-host-display-engine"
 version = "0.1.0"
 dependencies = [
- "libloading",
- "streaming-updates",
- "streaming-client-sdk",
+ "cc",
+ "rustix",
+ "serde",
+ "serde_json",
+ "streaming-host-sdk",
+ "streaming-host-virtual-screen",
+ "windows",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
-name = "streaming-input"
+name = "streaming-host-encode"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "libc",
+ "libloading",
+ "pkg-config",
+ "rustix",
+ "streaming-host-encode-pyrowave",
+ "streaming-host-encode-truehdr",
+ "streaming-host-layers",
+ "streaming-host-priority",
+ "streaming-host-sdk",
+ "streaming-updates",
+ "windows",
+]
+
+[[package]]
+name = "streaming-host-encode-pyrowave"
 version = "0.1.0"
 dependencies = [
  "libloading",
+ "rustix",
+ "streaming-host-encode-truehdr",
+ "streaming-host-layers",
+ "streaming-host-priority",
+ "streaming-host-sdk",
+ "windows",
+]
+
+[[package]]
+name = "streaming-host-encode-truehdr"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "libloading",
+ "streaming-host-sdk",
+ "windows",
+]
+
+[[package]]
+name = "streaming-host-input"
+version = "0.1.0"
+dependencies = [
  "serde_json",
  "streaming-updates",
+]
+
+[[package]]
+name = "streaming-host-input-devices"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "libc",
+ "rustix",
+ "streaming-host-device-output",
+ "streaming-host-input",
+ "streaming-host-layers",
+ "streaming-host-sdk",
+ "streaming-input",
+ "streaming-usbip",
+ "windows",
 ]
 
 [[package]]
@@ -695,13 +811,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "streaming-redirection"
+name = "streaming-host-priority"
 version = "0.1.0"
 dependencies = [
+ "libc",
+ "rustix",
+]
+
+[[package]]
+name = "streaming-host-remote-sessions"
+version = "0.1.0"
+dependencies = [
+ "streaming-host-sdk",
+]
+
+[[package]]
+name = "streaming-host-sdk"
+version = "0.7.0"
+dependencies = [
+ "rustix",
+ "semver",
  "serde",
  "serde_json",
- "streaming-updates",
- "streaming-host-desktop-clipboard",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -714,6 +846,56 @@ dependencies = [
  "sha2",
  "streaming-updates",
  "tempfile",
+]
+
+[[package]]
+name = "streaming-host-steam-library"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "libc",
+ "streaming-host-sdk",
+]
+
+[[package]]
+name = "streaming-host-virtual-screen"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "libc",
+ "pkg-config",
+ "rustix",
+ "serde",
+ "serde_json",
+ "streaming-host-layers",
+ "streaming-host-sdk",
+]
+
+[[package]]
+name = "streaming-host-web-console"
+version = "0.1.0"
+dependencies = [
+ "streaming-updates",
+]
+
+[[package]]
+name = "streaming-input"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "streaming-client-input",
+ "streaming-host-input",
+ "streaming-updates",
+]
+
+[[package]]
+name = "streaming-redirection"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "streaming-host-desktop-clipboard",
+ "streaming-updates",
 ]
 
 [[package]]
@@ -735,13 +917,6 @@ name = "streaming-usbip"
 version = "0.1.0"
 dependencies = [
  "rustix",
-]
-
-[[package]]
-name = "streaming-host-web-console"
-version = "0.1.0"
-dependencies = [
- "streaming-updates",
 ]
 
 [[package]]
@@ -783,15 +958,6 @@ dependencies = [
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "streaming-client-sdk"
-version = "0.1.0"
-dependencies = [
- "semver",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -851,153 +1017,6 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
-
-[[package]]
-name = "streaming-host-apollo"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "streaming-host-sdk",
-]
-
-[[package]]
-name = "streaming-host-audio"
-version = "0.1.0"
-dependencies = [
- "cc",
- "libloading",
- "streaming-host-layers",
- "streaming-host-sdk",
- "windows",
-]
-
-[[package]]
-name = "streaming-host-desktop-clipboard"
-version = "0.1.0"
-dependencies = [
- "streaming-host-sdk",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "streaming-host-display-engine"
-version = "0.1.0"
-dependencies = [
- "cc",
- "rustix",
- "serde",
- "serde_json",
- "streaming-host-sdk",
- "streaming-host-virtual-screen",
- "windows",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "streaming-host-encode"
-version = "0.1.0"
-dependencies = [
- "cc",
- "libc",
- "libloading",
- "pkg-config",
- "rustix",
- "streaming-host-layers",
- "streaming-updates",
- "streaming-host-encode-pyrowave",
- "streaming-host-encode-truehdr",
- "streaming-host-priority",
- "streaming-host-sdk",
- "windows",
-]
-
-[[package]]
-name = "streaming-host-encode-pyrowave"
-version = "0.1.0"
-dependencies = [
- "libloading",
- "rustix",
- "streaming-host-layers",
- "streaming-host-encode-truehdr",
- "streaming-host-priority",
- "streaming-host-sdk",
- "windows",
-]
-
-[[package]]
-name = "streaming-host-encode-truehdr"
-version = "0.1.0"
-dependencies = [
- "cc",
- "libloading",
- "streaming-host-sdk",
- "windows",
-]
-
-[[package]]
-name = "streaming-host-input-devices"
-version = "0.1.0"
-dependencies = [
- "getrandom 0.4.3",
- "libc",
- "rustix",
- "streaming-host-device-output",
- "streaming-input",
- "streaming-host-layers",
- "streaming-usbip",
- "streaming-host-sdk",
- "windows",
-]
-
-[[package]]
-name = "streaming-host-priority"
-version = "0.1.0"
-dependencies = [
- "libc",
- "rustix",
-]
-
-[[package]]
-name = "streaming-host-remote-sessions"
-version = "0.1.0"
-dependencies = [
- "streaming-host-sdk",
-]
-
-[[package]]
-name = "streaming-host-sdk"
-version = "0.7.0"
-dependencies = [
- "rustix",
- "semver",
- "serde",
- "serde_json",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "streaming-host-steam-library"
-version = "0.1.0"
-dependencies = [
- "image",
- "libc",
- "streaming-host-sdk",
-]
-
-[[package]]
-name = "streaming-host-virtual-screen"
-version = "0.1.0"
-dependencies = [
- "cc",
- "libc",
- "pkg-config",
- "rustix",
- "serde",
- "serde_json",
- "streaming-host-layers",
- "streaming-host-sdk",
-]
 
 [[package]]
 name = "wasi"

@@ -4,7 +4,7 @@ use host::session::{self, processing};
 use security_sdk::callbacks::Callback;
 
 fn method<I, O>(declaration: Method<I, O>) -> Value {
-    object!({
+    serde_json::json!({
         "interface": declaration.interface, "major": declaration.major,
         "min_minor": declaration.min_minor, "operation": declaration.operation
     })

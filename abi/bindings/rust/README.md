@@ -62,7 +62,7 @@ The default `json` feature includes [typed worker methods](src/interfaces.rs)
 over the [interfaces](../../interfaces.md), [state](../../state.md) and
 [diagnostics](../../diagnostics.md) domains. The C implementation owns stdio,
 scope and diagnostic delivery. Use `Worker::run` for a one-shot consumer and
-`publish` for a dedicated provider. Each binary can embed the base ABI.
+`publish` for a dedicated provider. Enable `host-api` on `streaming-abi` for embedded workers.
 A shared client crate depends on `streaming-sdk` and leaves linking to the
 executable.
 

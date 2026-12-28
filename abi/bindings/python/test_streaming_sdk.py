@@ -35,6 +35,10 @@ class SDKTests(unittest.TestCase):
     def setUpClass(cls):
         cls.sdk = SDK(os.environ["STREAMING_ABI_LIBRARY"])
 
+    def require_domain(self, name):
+        if name not in self.sdk.domains():
+            self.skipTest(f"{name} domain not linked")
+
 
 class ShutdownTests(unittest.TestCase):
     def test_worker_owned_handle_during_interpreter_shutdown(self):
@@ -181,6 +185,7 @@ class ResourceTests(SDKTests):
             self.assertEqual(endpoint.call("resource", b"blob"), b"0")
 
     def test_provider_owns_opaque_resource_after_unbind(self):
+        self.require_domain("diagnostics")
         releases = []
         with self.sdk.open("diagnostics") as endpoint:
             owner = c.create_string_buffer(1)
@@ -231,6 +236,7 @@ class ResourceTests(SDKTests):
             unraisable.assert_not_called()
 
     def test_worker_releases_pin_after_close(self):
+        self.require_domain("desktop")
         finish = threading.Event()
         released = threading.Event()
         threads = []
@@ -482,6 +488,7 @@ class PresentTests(SDKTests):
 
 class StateTests(SDKTests):
     def test_temporary_files(self):
+        self.require_domain("state")
         with self.sdk.open("state", {}) as state:
             path = {"area": "temporary", "name": "x"}
             data = [0, 255, 42]

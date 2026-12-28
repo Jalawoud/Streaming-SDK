@@ -276,9 +276,9 @@ fn selected(
     let name = release_id(id);
     #[cfg(feature = "client-modules")]
     if name == "client.input.devices"
-        && streaming_updates::configured(&streaming_input::package::PACKAGE)?
+        && streaming_updates::configured(&streaming_client_input::package::PACKAGE)?
     {
-        return Ok(streaming_input::package::provider(id).cloned());
+        return Ok(streaming_client_input::package::provider(id).cloned());
     }
     if name == "client.video.decoder" && !cfg!(target_os = "linux")
         || matches!(
@@ -348,7 +348,7 @@ fn module_operation<T>(
         };
         for module in [
             streaming_redirection::client::MODULE,
-            streaming_input::policy::MODULE,
+            streaming_client_input::policy::MODULE,
             streaming_client_hud::MODULE,
             launcher_input,
         ] {
@@ -362,11 +362,11 @@ fn module_operation<T>(
                 return run(&module);
             }
         }
-        if list || id == streaming_input::package::PACKAGE.id {
-            let input = if streaming_updates::configured(&streaming_input::CLIENT)? {
-                streaming_input::CLIENT
+        if list || id == streaming_client_input::package::PACKAGE.id {
+            let input = if streaming_updates::configured(&streaming_client_input::CLIENT)? {
+                streaming_client_input::CLIENT
             } else {
-                streaming_input::package::PACKAGE
+                streaming_client_input::package::PACKAGE
             };
             if !list {
                 return run(&input);

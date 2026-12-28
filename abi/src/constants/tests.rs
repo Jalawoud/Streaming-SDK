@@ -12,59 +12,68 @@ fn bridge_reads_protocol_identifiers_and_public_values() {
         bridge.call("constants", &[]).unwrap(),
         json(&values).unwrap()
     );
-    assert_eq!(
-        values["streaming_host_sdk::state::MAX_BATCH_ITEMS"],
-        host::state::MAX_BATCH_ITEMS
-    );
-    assert_eq!(
-        values["streaming_host_sdk::client::PAGE"]["operation"],
-        host::client::PAGE.method.operation
-    );
-    assert_eq!(
-        values["streaming_host_sdk::client::routes::SEGMENT"]["operation"],
-        host::client::SEGMENT.operation
-    );
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    assert_eq!(
-        values["streaming_host_sdk::stream::dmabuf::GammaLut::MAX_WIRE_BYTES"],
-        host::stream::dmabuf::GammaLut::MAX_WIRE_BYTES
-    );
-    assert_eq!(
-        values["streaming_host_sdk::client::hooks::BEFORE_AUTH"],
-        host::client::hooks::BEFORE_AUTH.name()
-    );
-    assert_eq!(
-        values["streaming_portable::ffi::VS_APP_RETIRING"],
-        portable_sdk::ffi::VS_APP_RETIRING
-    );
+    #[cfg(feature = "host-api")]
+    {
+        assert_eq!(
+            values["streaming_host_sdk::state::MAX_BATCH_ITEMS"],
+            host::state::MAX_BATCH_ITEMS
+        );
+        assert_eq!(
+            values["streaming_host_sdk::client::PAGE"]["operation"],
+            host::client::PAGE.method.operation
+        );
+        assert_eq!(
+            values["streaming_host_sdk::client::routes::SEGMENT"]["operation"],
+            host::client::SEGMENT.operation
+        );
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        assert_eq!(
+            values["streaming_host_sdk::stream::dmabuf::GammaLut::MAX_WIRE_BYTES"],
+            host::stream::dmabuf::GammaLut::MAX_WIRE_BYTES
+        );
+        assert_eq!(
+            values["streaming_host_sdk::client::hooks::BEFORE_AUTH"],
+            host::client::hooks::BEFORE_AUTH.name()
+        );
+        assert_eq!(
+            values["streaming_portable::ffi::VS_APP_RETIRING"],
+            portable_sdk::ffi::VS_APP_RETIRING
+        );
+    }
     assert_eq!(
         values["streaming_compat::controller::HapticsPcm::PACKET"],
         streaming_compat::controller::HapticsPcm::PACKET
     );
-    assert_eq!(
-        values["streaming_security::callbacks::Callback::SESSION"],
-        object!(["session.prepare", "session.event"])
-    );
-    assert_eq!(
-        values["streaming_host_sdk::privileges::EFFECTIVE_GRANTS_ENV"],
-        host::privileges::EFFECTIVE_GRANTS_ENV
-    );
+    #[cfg(feature = "host-api")]
+    {
+        assert_eq!(
+            values["streaming_security::callbacks::Callback::SESSION"],
+            serde_json::json!(["session.prepare", "session.event"])
+        );
+        assert_eq!(
+            values["streaming_host_sdk::privileges::EFFECTIVE_GRANTS_ENV"],
+            host::privileges::EFFECTIVE_GRANTS_ENV
+        );
+    }
     for (_, name) in values.iter().filter(|(key, _)| key.ends_with("_ENV")) {
         assert!(name.as_str().is_some_and(|s| s.starts_with("STREAMING_")));
     }
-    assert!(!values.contains_key("streaming_input::managed::KEYS"));
+    assert!(!values.contains_key("streaming_host_input::managed::KEYS"));
 }
 
 #[test]
 fn constant_prefix_must_be_plain_utf8() {
-    let prefix = "streaming_host_sdk::client::access::operations::";
-    let group = query(prefix.as_bytes());
-    assert!(!group.is_empty());
-    assert!(group.keys().all(|key| key.starts_with(prefix)));
-    assert_eq!(
-        group[&format!("{prefix}VIEW")],
-        host::client::operations::VIEW
-    );
+    #[cfg(feature = "host-api")]
+    {
+        let prefix = "streaming_host_sdk::client::access::operations::";
+        let group = query(prefix.as_bytes());
+        assert!(!group.is_empty());
+        assert!(group.keys().all(|key| key.starts_with(prefix)));
+        assert_eq!(
+            group[&format!("{prefix}VIEW")],
+            host::client::operations::VIEW
+        );
+    }
     assert_eq!(query(b"streaming_updates::TARGET").len(), 1);
     assert!(query(b"unavailable::feature").is_empty());
     for bad in [b"abc\0def".as_slice(), b"*.VIEW", b"\xff"] {
@@ -74,6 +83,22 @@ fn constant_prefix_must_be_plain_utf8() {
 
 #[test]
 fn feature_gates_and_module_metadata_are_faithful() {
+    assert_eq!(
+        query(b"streaming_host_sdk::").is_empty(),
+        !cfg!(feature = "host-api")
+    );
+    assert_eq!(
+        query(b"streaming_client_sdk::").is_empty(),
+        !cfg!(feature = "client-api")
+    );
+    assert_eq!(
+        query(b"streaming_host_input::").is_empty(),
+        !cfg!(feature = "host-modules")
+    );
+    assert_eq!(
+        query(b"streaming_client_input::").is_empty(),
+        !cfg!(feature = "client-modules")
+    );
     let group = query(b"streaming_host_apollo::permissions::");
     assert_eq!(group.is_empty(), !cfg!(feature = "host-modules"));
     #[cfg(feature = "host-modules")]
@@ -104,7 +129,7 @@ fn feature_gates_and_module_metadata_are_faithful() {
     #[cfg(any(feature = "client-managers", feature = "client"))]
     assert_eq!(
         viewer["streaming_client_plugins::plugins::FaceMap::SWAP"],
-        object!([1, 0, 3, 2])
+        serde_json::json!([1, 0, 3, 2])
     );
 }
 

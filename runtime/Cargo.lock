@@ -545,24 +545,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "streaming-client-launch-sdk"
-version = "1.0.0"
-dependencies = [
- "serde",
- "serde_json",
- "streaming-host-sdk",
-]
-
-[[package]]
-name = "streaming-client-multiseat"
-version = "1.0.0"
-dependencies = [
- "streaming-client-launch-sdk",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "nix"
 version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1039,46 +1021,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "streaming-compat"
-version = "0.1.0"
-
-[[package]]
-name = "streaming-client-runtime"
+name = "streaming-client-core-worker"
 version = "1.0.0"
 dependencies = [
  "cc",
- "cmake",
- "ctrlc",
- "hex",
- "httparse",
- "libc",
- "mdns-sd",
- "streaming-client-launch-sdk",
- "streaming-client-multiseat",
- "openssl",
+ "opusic-sys",
  "pkg-config",
- "qrcode",
- "roxmltree",
- "rustix",
- "sdl2",
- "semver",
- "serde",
- "serde_json",
- "socket2",
- "streaming-compat",
- "streaming-client-decode",
- "streaming-client-hud",
- "streaming-input",
- "streaming-client-plugins",
- "streaming-redirection",
- "streaming-usbip",
- "tempfile",
- "streaming-client-sdk",
- "streaming-sandbox",
- "streaming-security",
- "windows",
+ "streaming-client-multiseat",
  "windows-sys 0.61.2",
- "zip",
 ]
 
 [[package]]
@@ -1094,17 +1044,35 @@ name = "streaming-client-hud"
 version = "0.1.0"
 dependencies = [
  "libloading",
- "streaming-updates",
  "streaming-client-sdk",
+ "streaming-updates",
 ]
 
 [[package]]
-name = "streaming-input"
+name = "streaming-client-input"
 version = "0.1.0"
 dependencies = [
  "libloading",
  "serde_json",
  "streaming-updates",
+]
+
+[[package]]
+name = "streaming-client-launch-sdk"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "streaming-client-sdk",
+]
+
+[[package]]
+name = "streaming-client-multiseat"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "streaming-client-launch-sdk",
 ]
 
 [[package]]
@@ -1115,7 +1083,6 @@ dependencies = [
  "flate2",
  "hex",
  "libc",
- "streaming-client-launch-sdk",
  "openssl",
  "roxmltree",
  "rustix",
@@ -1124,16 +1091,85 @@ dependencies = [
  "serde_json",
  "streaming-client-decode",
  "streaming-client-hud",
- "streaming-input",
+ "streaming-client-input",
+ "streaming-client-launch-sdk",
+ "streaming-client-sdk",
  "streaming-redirection",
+ "streaming-security",
  "streaming-updates",
  "tempfile",
  "ureq",
- "streaming-host-sdk",
- "streaming-security",
  "windows-sys 0.61.2",
  "zip",
 ]
+
+[[package]]
+name = "streaming-client-runtime"
+version = "1.0.0"
+dependencies = [
+ "cc",
+ "cmake",
+ "ctrlc",
+ "hex",
+ "httparse",
+ "libc",
+ "mdns-sd",
+ "openssl",
+ "pkg-config",
+ "qrcode",
+ "roxmltree",
+ "rustix",
+ "sdl2",
+ "semver",
+ "serde",
+ "serde_json",
+ "socket2",
+ "streaming-client-decode",
+ "streaming-client-hud",
+ "streaming-client-input",
+ "streaming-client-launch-sdk",
+ "streaming-client-multiseat",
+ "streaming-client-plugins",
+ "streaming-client-sdk",
+ "streaming-compat",
+ "streaming-input",
+ "streaming-redirection",
+ "streaming-sandbox",
+ "streaming-security",
+ "streaming-usbip",
+ "tempfile",
+ "windows",
+ "windows-sys 0.61.2",
+ "zip",
+]
+
+[[package]]
+name = "streaming-client-sdk"
+version = "0.1.0"
+dependencies = [
+ "semver",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "streaming-compat"
+version = "0.1.0"
+
+[[package]]
+name = "streaming-host-sdk"
+version = "0.7.0"
+dependencies = [
+ "rustix",
+ "semver",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "streaming-input"
+version = "0.1.0"
 
 [[package]]
 name = "streaming-redirection"
@@ -1142,6 +1178,25 @@ dependencies = [
  "serde",
  "serde_json",
  "streaming-updates",
+]
+
+[[package]]
+name = "streaming-sandbox"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+ "streaming-host-sdk",
+ "streaming-worker-windows",
+]
+
+[[package]]
+name = "streaming-security"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "streaming-host-sdk",
 ]
 
 [[package]]
@@ -1163,6 +1218,14 @@ name = "streaming-usbip"
 version = "0.1.0"
 dependencies = [
  "rustix",
+]
+
+[[package]]
+name = "streaming-worker-windows"
+version = "0.1.0"
+dependencies = [
+ "streaming-host-sdk",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1224,26 +1287,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "streaming-client-core-worker"
-version = "1.0.0"
-dependencies = [
- "cc",
- "streaming-client-multiseat",
- "opusic-sys",
- "pkg-config",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "streaming-client-sdk"
-version = "0.1.0"
-dependencies = [
- "semver",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -1316,44 +1359,6 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
-
-[[package]]
-name = "streaming-host-sdk"
-version = "0.7.0"
-dependencies = [
- "rustix",
- "semver",
- "serde",
- "serde_json",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "streaming-sandbox"
-version = "0.1.0"
-dependencies = [
- "rustix",
- "serde",
- "serde_json",
- "streaming-host-sdk",
- "streaming-worker-windows",
-]
-
-[[package]]
-name = "streaming-security"
-version = "0.1.0"
-dependencies = [
- "serde",
- "streaming-host-sdk",
-]
-
-[[package]]
-name = "streaming-worker-windows"
-version = "0.1.0"
-dependencies = [
- "streaming-host-sdk",
- "windows-sys 0.61.2",
-]
 
 [[package]]
 name = "walkdir"

@@ -1,14 +1,16 @@
-modules/input	streaming_input::bundled_client	direct	keymap.bundled_client	Serialize the compiled SDL scancode and virtual-key pairs from bundled_client.
-modules/input	streaming_input::managed::vk	direct	keymap.vk	Use the package, managed map or bundled lookup in SDK order. Preserve an unmapped scancode as null.
-modules/input	streaming_input::package::provider	adapter	keymap.package.provider	Use the SDK's pinned package member by ID. Return metadata here and the same member's bytes via package.provider_bytes.
-modules/input	streaming_input::policy::button	direct	keymap.policy.button	Pass the SDL button number and swap flag through the policy. Ignored events return null.
-modules/input	streaming_input::policy::controller	adapter	keymap.policy.controller	Build a Frame with the SDK hold sentinel and translate Motion flags to booleans after policy validation.
-modules/input	streaming_input::policy::disconnect	direct	keymap.policy.disconnect	Return the policy decision for one device's raw buttons.
-modules/input	streaming_input::policy::motors	adapter	keymap.policy.motors	Return the SDK's motor strengths and duration after stop handling, channel guards and duration caps.
-modules/input	streaming_input::policy::prepare	lifecycle	keymap.policy.prepare	Force process-wide selection of the signed C policy table or bundled fallback.
-modules/input	streaming_input::policy::shortcut	direct	keymap.policy.shortcut	Return the policy's allowed ASCII action for an SDL keycode or null for an unbound key.
-modules/input	streaming_input::policy::waveform	adapter	keymap.policy.waveform	Pass sequence and validated PCM with private scratch space. Copy the SDK's selected slice, preserving silence and passthrough.
-modules/input	streaming_input::policy::wheel	direct	keymap.policy.wheel	Pass the signed delta and reverse flag to the active policy.
+modules/client/input	streaming_client_input::bundled_client	direct	keymap.bundled_client	Serialize the compiled SDL scancode and virtual-key pairs from bundled_client.
+modules/client/input	streaming_client_input::managed::vk	direct	keymap.vk	Use the package, managed map or bundled lookup in SDK order. Preserve an unmapped scancode as null.
+modules/client/input	streaming_client_input::managed::vk_override	adapter	keymap.vk	Resolve signed overrides through vk. Missing entries in a selected map stay unmapped. Only an absent map uses bundled keys.
+modules/client/input	streaming_client_input::package::provider	adapter	keymap.package.provider	Use the SDK's pinned package member by ID. Return metadata here and the same member's bytes via package.provider_bytes.
+modules/client/input	streaming_client_input::policy::button	direct	keymap.policy.button	Pass the SDL button number and swap flag through the policy. Ignored events return null.
+modules/client/input	streaming_client_input::policy::controller	adapter	keymap.policy.controller	Build a Frame with the SDK hold sentinel and translate Motion flags to booleans after policy validation.
+modules/client/input	streaming_client_input::policy::disconnect	direct	keymap.policy.disconnect	Return the policy decision for one device's raw buttons.
+modules/client/input	streaming_client_input::policy::motors	adapter	keymap.policy.motors	Return the SDK's motor strengths and duration after stop handling, channel guards and duration caps.
+modules/client/input	streaming_client_input::policy::prepare	lifecycle	keymap.policy.prepare	Force process-wide selection of the signed C policy table or bundled fallback.
+modules/client/input	streaming_client_input::policy::prepare_bundled	lifecycle	client.initialize	Isolated player initialization pins the bundled policy and rejects startup if a native policy is already active.
+modules/client/input	streaming_client_input::policy::shortcut	direct	keymap.policy.shortcut	Return the policy's allowed ASCII action for an SDL keycode or null for an unbound key.
+modules/client/input	streaming_client_input::policy::waveform	adapter	keymap.policy.waveform	Pass sequence and validated PCM with private scratch space. Copy the SDK's selected slice, preserving silence and passthrough.
+modules/client/input	streaming_client_input::policy::wheel	direct	keymap.policy.wheel	Pass the signed delta and reverse flag to the active policy.
 modules/input	streaming_input::sdl::SdlGamepad::moonlight	adapter	keymap.sdl.moonlight	Convert an SDL snapshot with SDK button mapping, axis inversion and trigger scaling.
 modules/input	streaming_input::sdl::SdlGamepad::moonlight_body	adapter	keymap.sdl.moonlight_body	Return the SDK packet body including neutral disconnects and report invalid slots as invalid input.
 modules/input	streaming_input::sdl::SdlModel::from_sdl2	adapter	keymap.sdl.model	Dispatch sdl=2 to SDL2 type and USB ID refinement and serialize the resulting model.

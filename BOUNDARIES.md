@@ -1,0 +1,63 @@
+# Client and host builds
+
+Choose features on `streaming-abi`, the implementation behind every language
+binding. Cargo combines features across dependencies. Set
+`default-features = false` on **each** dependency on this crate for a
+single-role application. Check the final executable's graph after linking.
+
+| Application | Features with `--no-default-features` |
+| --- | --- |
+| Transport or signed updates only | None |
+| Viewer hooks and timing | `client-api` |
+| Client with its own playback loop | `client-managers,client-modules` |
+| SDK playback and client plugin management | `client,client-managers` |
+| Host services and worker interfaces | `host-api` |
+| Host plugin management with its own device backends | `host-managers` |
+| Host plugin management and SDK backends | `host-managers,host-modules` |
+| Low-level client and host APIs together | `base` |
+
+The `client` feature can run playback with its own internal modules. Enable
+`client-modules` to call the standalone player and keymap operations directly.
+`host-console` can also be enabled independently. The default build includes
+both plugin managers. Use `--all-features` for the full SDK on the target.
+
+## What belongs where
+
+| Area | Client | Host | Shared |
+| --- | --- | --- | --- |
+| Input | SDL scancodes to virtual keys, signed device packages, playback shortcuts and feedback | Virtual keys to HID and evdev, device injection and virtual controllers | SDL controller samples, model recognition and packet conversion |
+| Media | Decoder, rendering, filters, timing, HUD and audio output | Capture, display, encoder, audio capture and scheduling | Stream negotiation, packet formats and controller messages |
+| Devices | Redirection preferences and local input | Desktop clipboard and device output | USB/IP framing over application-owned streams |
+| Extensions | Client plugin manager, launcher and player | Host plugin manager, services, reporting, portable host adapter and sessions | Provider declarations, launch data, permission checks and supervised worker contracts |
+| Distribution | Viewer assets and client module grants | Host module grants, console and seats | Signature verification, selection and rollback |
+
+Use separate crates for implementations with distinct dependencies. The
+redirection crate already selects its implementations with `client` and
+`host` features. USB/IP import and export describe the direction of a
+device transfer. Either application can be on either end of that transfer.
+
+The shared [worker supervisor](host/sandbox) and [permission mediator](host/security)
+use lifecycle, logging, interface and privilege types from `streaming-host-sdk`.
+A client with sandboxed plugins therefore still sees that provider crate in
+its Cargo tree. Its host-only route, callback and session policies are disabled
+in `streaming-security`. The client and host provider SDKs expose the same
+[launch and plugin declarations](host/shared) from one source.
+
+## Check a build
+
+Use [`bridge.domains` and `bridge.catalog`](abi/bridge.md) to query the loaded
+library. The generated binding names cover the combined SDK. A client-only
+keymap advertises `vk`, a host-only keymap advertises `keys`, and either
+advertises `sdl.model`. The manager catalog follows the same role selection.
+Release IDs and signed contracts are unchanged by this split.
+
+From the SDK root, run the dependency check on all Cargo targets, optionally
+including application workspaces. It examines normal and build dependencies.
+Tests and the offline map exporter may intentionally use both implementations.
+
+```sh
+python3 scripts/check-boundaries.py
+python3 scripts/check-boundaries.py --client ../my-player --host ../my-server
+cargo test --locked --manifest-path abi/Cargo.toml --no-default-features --features client-managers,client-modules
+cargo test --locked --manifest-path abi/Cargo.toml --no-default-features --features host-managers,host-modules
+```

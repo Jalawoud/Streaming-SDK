@@ -1,6 +1,6 @@
 //! Caller-owned frames and errors stay in the embedding language. The SDK
 //! supplies the same one-shot continuation as the native presentation path.
-use super::{PresentHook, Submission, with_present_hook};
+// Every v1 library exports this callback, even when the viewer domain is absent.
 use std::{
     cell::Cell,
     ffi::c_void,
@@ -9,28 +9,20 @@ use std::{
 };
 
 const ACCEPTED: i32 = 1;
+#[cfg(test)]
 const SKIPPED: i32 = 0;
 const INVALID: i32 = -2;
 const USED: i32 = -3;
 const PANIC: i32 = -4;
-type Status = Result<Submission, i32>;
+type Pending = Cell<Option<(Next, *mut c_void)>>;
 type Next = unsafe extern "C" fn(*mut c_void) -> i32;
 type Hook = unsafe extern "C" fn(*mut c_void, Next, *mut c_void) -> i32;
 
-fn decode(value: i32) -> Status {
-    match value {
-        ACCEPTED => Ok(Submission::Accepted),
-        SKIPPED => Ok(Submission::Skipped),
-        code if code < 0 => Err(code),
-        _ => Err(INVALID),
-    }
-}
-
-fn guarded(operation: impl FnOnce() -> Status) -> i32 {
+fn guarded(operation: impl FnOnce() -> i32) -> i32 {
     match catch_unwind(AssertUnwindSafe(operation)) {
-        Ok(Ok(Submission::Accepted)) => ACCEPTED,
-        Ok(Ok(Submission::Skipped)) => SKIPPED,
-        Ok(Err(code)) => code,
+        // Negative errors pass through. Zero skips the frame, one accepts it.
+        Ok(code) if code <= ACCEPTED => code,
+        Ok(_) => INVALID,
         Err(payload) => {
             // A custom payload's destructor may panic at the FFI boundary.
             std::mem::forget(payload);
@@ -39,32 +31,19 @@ fn guarded(operation: impl FnOnce() -> Status) -> i32 {
     }
 }
 
-unsafe extern "C" fn advance<N: FnOnce(()) -> Status>(token: *mut c_void) -> i32 {
+unsafe extern "C" fn advance(token: *mut c_void) -> i32 {
     let _scope = crate::resources::suspend();
     if token.is_null() {
         return INVALID;
     }
     // SAFETY: The hook borrows this exact cell for its synchronous callback.
     // Take the continuation before entry, so even recursive calls observe USED.
-    let pending = unsafe { &*token.cast::<Cell<Option<N>>>() };
-    guarded(|| pending.take().ok_or(USED)?(()))
-}
-
-struct Scoped {
-    hook: Hook,
-    context: *mut c_void,
-}
-impl PresentHook<(), i32> for Scoped {
-    fn submit(&mut self, (): (), next: impl FnOnce(()) -> Status) -> Status {
-        fn invoke<N: FnOnce(()) -> Status>(hook: Hook, context: *mut c_void, next: N) -> Status {
-            let pending = Cell::new(Some(next));
-            let token = ptr::from_ref(&pending).cast_mut().cast();
-            // SAFETY: The C caller keeps the context alive and confines
-            // advance and token to the callback on this thread.
-            decode(unsafe { hook(context, advance::<N>, token) })
-        }
-        invoke(self.hook, self.context, next)
-    }
+    let pending = unsafe { &*token.cast::<Pending>() };
+    guarded(|| match pending.take() {
+        // SAFETY: The caller lends the downstream callback until the hook returns.
+        Some((next, context)) => unsafe { next(context) },
+        None => USED,
+    })
 }
 
 /// Dispatch one scoped presentation hook on the calling thread.
@@ -83,19 +62,11 @@ pub unsafe extern "C" fn streaming_present_v1(
     let (Some(hook), Some(downstream)) = (hook, downstream) else {
         return INVALID;
     };
-    guarded(|| {
-        let sink = |()| {
-            // SAFETY: The caller lends this callback and context for the call.
-            decode(unsafe { downstream(downstream_context) })
-        };
-        with_present_hook(
-            sink,
-            Scoped {
-                hook,
-                context: hook_context,
-            },
-        )(())
-    })
+    let pending: Pending = Cell::new(Some((downstream, downstream_context)));
+    let token = ptr::from_ref(&pending).cast_mut().cast();
+    // SAFETY: The caller confines the continuation and token to this thread
+    // and this synchronous callback, including any recursive call.
+    guarded(|| unsafe { hook(hook_context, advance, token) })
 }
 
 #[cfg(test)]

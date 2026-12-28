@@ -7,7 +7,7 @@ are local to this endpoint. See the [contract table](contracts/bridge.tsv) and
 | Method | Request | Reply |
 | --- | --- | --- |
 | `domains` | Empty | A JSON array of domain names in this build |
-| `catalog` | Domain name as unquoted UTF-8 | The UTF-8 contract table in declaration order, including optional operations |
+| `catalog` | Domain name as unquoted UTF-8 | The UTF-8 contract table in declaration order, filtered by linked role for `managers` and `keymap` |
 | `constants` | Empty or a UTF-8 path prefix | A JSON object of [public values](constants.md) |
 | `echo` | Any bytes | The original bytes |
 | `set`, `get` | Bytes for `set`, empty for `get` | `set` replaces the stored bytes and returns empty, `get` copies the current bytes |

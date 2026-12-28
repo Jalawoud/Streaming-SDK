@@ -12,7 +12,7 @@ symbols too. Its optional Serde support converts JSON at the boundary.
 ## Try the same request in C and Rust
 
 Build from this directory with the [native dependencies](../runtime/README.md)
-for the selected features. A base build with `--no-default-features` also
+for the selected features. A minimal build with `--no-default-features` also
 supports this example.
 
 ```sh
@@ -72,9 +72,15 @@ and [public constants](constants.md).
 
 ## Choose a build
 
-| Cargo selection | What it adds to the base host and stream operations |
+See [client and host builds](../BOUNDARIES.md) for dependency checks and
+the difference between embedded playback and direct module access.
+
+| Cargo selection | Linked operations |
 | --- | --- |
-| `--no-default-features` | Base operations, portable plugins, session and worker interfaces, transport and viewer primitives |
+| `--no-default-features` | Bridge, transport and updates |
+| `--no-default-features --features client-api` | Shared operations plus viewer primitives |
+| `--no-default-features --features host-api` | Shared operations plus host services, portable plugins, session and worker interfaces |
+| `--no-default-features --features base` | Both low-level APIs, equivalent to the previous no-default build |
 | Default | Host and viewer plugin management |
 | `--no-default-features --features host-console` | Verified web assets and managed seat packages |
 | `--no-default-features --features host-managers,host-modules` | Host plugin services, packaged providers, device and encoder backends |

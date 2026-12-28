@@ -22,7 +22,7 @@ pub struct Setting {
     pub choices: Vec<String>,
 }
 
-pub use streaming_host_sdk::launch::{Contract, Feature};
+pub use streaming_client_sdk::launch::{Contract, Feature};
 
 /// Per-invocation facts supplied by the client, never by server advertisements
 /// or stored plugin settings. This is a policy input, not an authorization.

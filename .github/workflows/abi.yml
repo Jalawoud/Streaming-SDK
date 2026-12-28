@@ -36,15 +36,21 @@ jobs:
           python3 -B bindings/rust/tools/timing_types.py --check
           cargo install --locked --version 0.73.2 bindgen-cli
           sh bindings/rust/generate.sh --check
-      - name: Validate host-only and combined SDK
+      - name: Validate client, host and combined SDK builds
         run: |
           cargo fmt -- --check
           cargo fmt --manifest-path bindings/rust/Cargo.toml -- --check
           cargo package --locked --manifest-path ../host/Cargo.toml -p streaming-host-sdk --features worker
           cargo test --locked --no-default-features --features host-console
-          cargo check --locked --all-targets --no-default-features --features host-managers,host-modules
-          cargo check --locked --all-targets --no-default-features --features client-managers,client-modules
+          cargo test --locked --no-default-features --features host-managers,host-modules
+          cargo test --locked --no-default-features --features client-managers,client-modules
           cargo test --locked --no-default-features
+          cargo test --locked --no-default-features --features base
+          for role in client host; do
+            cargo build --locked --no-default-features --features "$role-managers,$role-modules"
+            python3 -B tools/package_sdk.py --library target/debug/libstreaming_abi.so --output "$RUNNER_TEMP/$role-kit"
+            python3 -B tools/check_package.py "$RUNNER_TEMP/$role-kit"
+          done
           # The player embeds an offline worker from the runtime workspace.
           cargo fetch --manifest-path ../runtime/Cargo.toml --locked
           cargo clippy --locked --all-features --all-targets -- -D warnings
@@ -92,7 +98,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: cargo build --locked --lib --no-default-features
+      - run: cargo build --locked --lib --no-default-features --features base
       - name: Package the Windows DLL and import library
         if: runner.os == 'Windows'
         shell: pwsh

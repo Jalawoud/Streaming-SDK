@@ -79,6 +79,6 @@ guarantee a configured provider or permission to call it.
 Two values depend on runtime selection. [`keymap.keys`](keymap.md)
 resolves the active signed host key map. Querying `bridge.constants`
 leaves selection untouched and exposes the bundled table under
-`streaming_input::host::KEYS`. [`portable.capabilities`](portable.md)
+`streaming_host_input::host::KEYS`. [`portable.capabilities`](portable.md)
 reports the active plugin's observation support, which can override the
 `Plugin::OBSERVE_MEDIA` trait default.
