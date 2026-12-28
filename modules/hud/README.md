@@ -17,7 +17,7 @@ The module runs with the player's privileges. Only trust a native publisher.
 ## Build and select a release
 
 From the SDK root, compile [the compact presentation](compact.c) for Linux.
-Get the contract, target and bundled version from `moonlight-7 modules list`.
+Get the contract, target and bundled version from `tsuki modules list`.
 Use a newer version than the bundled and previously installed versions.
 
 ```sh
@@ -31,10 +31,10 @@ Configure [the signed source](../README.md#install-a-single-update) for
 CLI and the player. Use an application-controlled directory for the selection.
 
 ```sh
-moonlight-7 modules check client.hud
-moonlight-7 modules update client.hud
-moonlight-7 demo-video --stats
-moonlight-7 modules rollback client.hud
+tsuki modules check client.hud
+tsuki modules update client.hud
+tsuki demo-video --stats
+tsuki modules rollback client.hud
 ```
 
 Selection happens when opening the renderer. An active session retains its
@@ -44,5 +44,5 @@ restores packaged text for that session while retaining its validated layout.
 
 Run `bash scripts/check-sdl-hud.sh` to verify live-sample formatting and both
 SDL and Vulkan pixel paths in memory. On Linux, run
-`python3 -B runtime/tests/test-hud-update.py /path/to/moonlight-7` to sign
+`python3 -B runtime/tests/test-hud-update.py /path/to/tsuki` to sign
 a temporary provider and check selection and rollback against the same player.

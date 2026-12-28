@@ -794,7 +794,7 @@ mod tests {
         let bundle = tempfile::tempdir().unwrap();
         let first = manager("com.example.one", &data, &bundle);
         let second = manager("com.example.two", &data, &bundle);
-        let id = "moonlight.shadow-lift";
+        let id = "tsuki.shadow-lift";
         EVENTS_LEFT.set(9);
         let install = ["install", repository::OFFICIAL, id];
         let reply = request(&first, &install).unwrap();
@@ -863,7 +863,7 @@ mod tests {
 
     #[test]
     fn snapshot_projects_only_wire_metadata_and_verifies_disabled_installations() {
-        const ID: &str = "moonlight.shadow-lift";
+        const ID: &str = "tsuki.shadow-lift";
         let mut s = sample();
         let before = rows(&s);
         assert_eq!(before["repositories"][0]["official"], true);
@@ -917,15 +917,15 @@ mod tests {
     #[test]
     fn snapshot_separates_installability_from_enable_conflicts() {
         let mut s = sample();
-        s.install(repository::OFFICIAL, "moonlight.shadow-lift", false)
+        s.install(repository::OFFICIAL, "tsuki.shadow-lift", false)
             .unwrap();
-        s.enable("moonlight.shadow-lift", true).unwrap();
+        s.enable("tsuki.shadow-lift", true).unwrap();
         let inventory = rows(&s);
         let other = inventory["available"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|m| m["id"] == "moonlight.evening")
+            .find(|m| m["id"] == "tsuki.evening")
             .unwrap();
         assert_eq!(other["installable"], true);
         assert_eq!(other["compatible"], false);

@@ -181,7 +181,7 @@ call modules\client\pyro\build.cmd
 call modules\client\pyro\test-renderer.cmd
 ```
 
-Copy `modules\client\pyro\moonlight7-pyro.dll` beside the executable for PyroWave playback.
+Copy `modules\client\pyro\tsuki-pyro.dll` beside the executable for PyroWave playback.
 
 Run the graphical checks in a signed-in desktop session. The draw test builds its own plugin DLLs and checks 8-bit and 10-bit rendering, direct plane uploads, redraws, HUD ordering and resize.
 

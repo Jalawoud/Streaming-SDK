@@ -78,7 +78,7 @@ pub fn core(manager: &Manager) -> impl Iterator<Item = Descriptor<String>> {
 }
 
 pub const GRAYSCALE_ID: &str = "core.grayscale";
-const MAGIC: &str = "moonlight7-module/1";
+const MAGIC: &str = "tsuki-module/1";
 const LUT_CONTRACT: &str = "post-process/luma-lut/1";
 const PAD_CONTRACT: &str = "controller/face-map/1";
 const TABLE_BYTES: usize = 256 + 1024 * 2;
@@ -605,7 +605,7 @@ mod tests {
         let mut bad_range = good.clone();
         *bad_range.last_mut().unwrap() = 4;
         for bytes in [
-            payload("moonlight7-module/2", LUT_CONTRACT, "x"),
+            payload("tsuki-module/2", LUT_CONTRACT, "x"),
             payload(MAGIC, "video-decode/1", "x"),
             payload(MAGIC, LUT_CONTRACT, "core.grayscale"),
             payload(MAGIC, LUT_CONTRACT, "x\tbroken"),

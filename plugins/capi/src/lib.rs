@@ -631,8 +631,8 @@ mod tests {
                 assert!(!json.is_null(), "{}", error());
                 m7_plugins_free(json);
             };
-            let id = c"moonlight.southpaw";
-            apply(&[c"install", c"moonlight:collection", id]);
+            let id = c"tsuki.southpaw";
+            apply(&[c"install", c"tsuki:collection", id]);
             apply(&[c"enable", id]);
             let active = m7_plugins_face_map(m);
             assert!(!active.is_null(), "{}", error());
@@ -685,8 +685,8 @@ mod tests {
             );
             let install = [
                 c"install".as_ptr(),
-                c"moonlight:collection".as_ptr(),
-                c"moonlight.shadow-lift".as_ptr(),
+                c"tsuki:collection".as_ptr(),
+                c"tsuki.shadow-lift".as_ptr(),
             ];
             let reply = m7_plugins_request(a, 3, install.as_ptr());
             assert!(!reply.is_null(), "{}", error());

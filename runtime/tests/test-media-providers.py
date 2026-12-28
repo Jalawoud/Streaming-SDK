@@ -107,8 +107,8 @@ def test(package, backend, runtime):
                                      cwd=package, env=env, encoding="utf-8")
     assert "enabled=false" in edited and "strength=9" in edited
     assert video() == [baseline, baseline]
-    manage("install", "moonlight:collection", "moonlight.shadow-lift")
-    manage("enable", "moonlight.shadow-lift")
+    manage("install", "tsuki:collection", "tsuki.shadow-lift")
+    manage("enable", "tsuki.shadow-lift")
     signed, adjusted = video("--managed-plugins")
     assert signed == baseline and adjusted not in (baseline, lighter, darker)
     subprocess.check_output([*frontend, "--reset"], cwd=package, env=env)

@@ -123,7 +123,7 @@ A data-only key for the old keyboard maps cannot authorize executable input upda
 
 ### Client provider updates
 
-Run your packaged client with `modules list`, for example `moonlight-7 modules list` in Tsuki. Each row gives the ID, contract, target and bundled version to use with `publish.py`. Every [provider slot](https://github.com/Nonary/Tsuki/blob/main/docs/core-plugins.md) supports versioned package bindings. This includes launcher resources, protocol data, session hooks, host and session providers, pacing, decode, rendering, filters, repair, video sources, drawing, controllers, desktop input, audio and data output. A binding that shares a library follows the library owner's update. A binding without a valid version needs a package revision first.
+Run your packaged client with `modules list`, for example `tsuki modules list` in Tsuki. Each row gives the ID, contract, target and bundled version to use with `publish.py`. Every [provider slot](https://github.com/Nonary/Tsuki/blob/main/docs/core-plugins.md) supports versioned package bindings. This includes launcher resources, protocol data, session hooks, host and session providers, pacing, decode, rendering, filters, repair, video sources, drawing, controllers, desktop input, audio and data output. A binding that shares a library follows the library owner's update. A binding without a valid version needs a package revision first.
 
 For a linked default in a regular build, publish a [native provider](../client/include) implementing the listed C contract and exact ID. The original implementation stays in the executable for fallback. Install both GameStream host and session replacements before first activation. Thereafter update either independently while preserving their shared protocol. Use a Qt RCC for the launcher and JSON for client protocol data. Keep the existing settings schema and permissions. Use `plugins check-media` to verify the installed native tables.
 
@@ -141,7 +141,7 @@ python3 -B sdk/modules/distribution.py build host . out/host --target-dir target
 out/host/vibeshine-core modules list
 # Tsuki
 python3 -B sdk/modules/distribution.py build client . out/client --target-dir target/modular
-out/client/moonlight-7 modules list
+out/client/tsuki modules list
 ```
 
 For Amaterasu the builder stages the Rust binding, ABI sources, contracts
@@ -189,7 +189,7 @@ Only the local operator or distributor can provision a source. A browser
 request, community plugin or release manifest cannot add a module or pin.
 
 GitHub builds use **Stable** by default. Change the channel in the UI or
-with `moonlight-7 modules updater channel nightly` (on the host use
+with `tsuki modules updater channel nightly` (on the host use
 `vibeshine-core`). Choices are `stable` and `nightly`.
 Each channel keeps separate selections and rollback history. Components
 switch when next opened. A custom `STREAMING_MODULES` file overrides
@@ -202,7 +202,7 @@ application. From the SDK root, create a new configuration in an existing
 private directory. Pass only the module IDs that this publisher may update.
 
 ```sh
-python3 -B modules/feed.py /opt/tsuki/moonlight-7 publisher.pub.pem \
+python3 -B modules/feed.py /opt/tsuki/tsuki publisher.pub.pem \
   https://updates.example.org/core /private/tsuki/modules.json client.redirection
 python3 -B modules/feed.py /opt/amaterasu/vibeshine-core publisher.pub.pem \
   https://updates.example.org/core /private/amaterasu/modules.json host.ui host.pointer --allow-code
@@ -251,13 +251,13 @@ Both application CLIs expose the same JSON interface. Substitute
 `vibeshine-core` and an appropriate host ID for Amaterasu.
 
 ```sh
-moonlight-7 modules updater status
-moonlight-7 modules updater policy check
-moonlight-7 modules updater tick
-moonlight-7 modules updater check
-moonlight-7 modules updater update client.hud
-moonlight-7 modules updater rollback client.hud
-moonlight-7 modules updater policy off
+tsuki modules updater status
+tsuki modules updater policy check
+tsuki modules updater tick
+tsuki modules updater check
+tsuki modules updater update client.hud
+tsuki modules updater rollback client.hud
+tsuki modules updater policy off
 ```
 
 Omit the ID on `check` or `update` to operate on every configured module.
@@ -298,10 +298,10 @@ An absolute local repository path also works. Each repository serves `latest.jso
 
 ```sh
 export STREAMING_MODULES=/absolute/private/path/modules.json
-moonlight-7 modules check client.input
-moonlight-7 modules update client.input
-moonlight-7 modules status client.input
-moonlight-7 modules rollback client.input
+tsuki modules check client.input
+tsuki modules update client.input
+tsuki modules status client.input
+tsuki modules rollback client.input
 vibeshine-core modules update host.encode
 ```
 
@@ -340,7 +340,7 @@ Publish the digest file before replacing `latest.json`. The signing tool uses Op
 cargo test --workspace --all-features --locked
 cargo build --locked -p streaming-input --features updates --example input-map
 python3 -B test-input.py target/debug/examples/input-map
-python3 -B smoke.py /path/to/moonlight-7 /path/to/vibeshine-core ../runtime/assets/sweep-720p.h264au out
+python3 -B smoke.py /path/to/tsuki /path/to/vibeshine-core ../runtime/assets/sweep-720p.h264au out
 ```
 
 To test only the client, omit the host executable, for example `python3 -B smoke.py ../examples/client/target/debug/standalone-client ../runtime/assets/sweep-720p.h264au out`. Use an ordinary Cargo build for this test. Client-only checks use the decoder, pacing and repair artifacts. The combined command uses all four Linux artifacts built above, glibc loader diagnostics, temporary keys and a local repository. It checks actual library loads, H.264 encoding, video playback fixtures, rejection of invalid releases, rollback and unchanged executable hashes.

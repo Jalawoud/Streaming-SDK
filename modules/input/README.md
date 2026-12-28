@@ -15,11 +15,11 @@ rustc --edition=2024 --crate-type=cdylib -O input/provider.rs -o client.input-po
 python3 publish.py out/feed/client.input-policy /private/policy.pem client.input-policy.so client.input-policy client-input-policy/1 x86_64-unknown-linux-gnu 0.1.1
 ```
 
-Use the exact target and bundled version shown by `moonlight-7 modules list`.
+Use the exact target and bundled version shown by `tsuki modules list`.
 Configure the new ID with a dedicated native publisher pin in the existing
 [SDK module configuration](../README.md#install-a-single-update). Use
-`moonlight-7 modules update client.input-policy` and start a new player
-process. Use `moonlight-7 modules rollback client.input-policy` to revert.
+`tsuki modules update client.input-policy` and start a new player
+process. Use `tsuki modules rollback client.input-policy` to revert.
 The player holds one immutable policy table across all input threads and
 keeps the bundled implementation on verification or loader failure.
 
@@ -36,5 +36,5 @@ same signed selection as the player without opening a device.
 
 ```sh
 cargo build --locked -p streaming-input --features updates --example input-policy
-python3 -B input/test-policy.py target/debug/examples/input-policy /path/to/moonlight-7
+python3 -B input/test-policy.py target/debug/examples/input-policy /path/to/tsuki
 ```

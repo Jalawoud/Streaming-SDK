@@ -1551,7 +1551,7 @@ mod tests {
             .unwrap_err();
         assert!(shared.to_string().contains(owner));
         assert!(manager.module("status", "core.video-filter").is_err());
-        assert!(manager.module("status", "moonlight.shadow-lift").is_err());
+        assert!(manager.module("status", "tsuki.shadow-lift").is_err());
     }
 
     #[test]

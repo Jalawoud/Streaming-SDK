@@ -52,7 +52,7 @@ fn registered() -> &'static (Application<String>, PluginManager) {
     if APP.get().is_none() {
         static TEST: std::sync::LazyLock<(Application<String>, PluginManager)> =
             std::sync::LazyLock::new(|| {
-                let app = Application::new("Test client", "moonlight-7");
+                let app = Application::new("Test client", "tsuki");
                 (
                     app.map(|s| String::from(*s)),
                     app.plugin_manager(ApplicationPaths::default()).unwrap(),

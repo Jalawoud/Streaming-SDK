@@ -474,7 +474,7 @@ impl Pending {
         else {
             return Err("invalid pending pairing identity".into());
         };
-        if *version != "moonlight-7-pending-v1"
+        if *version != "tsuki-pending-v1"
             || *address != endpoint.0.to_string()
             || *saved_id != host_id
             || (!fingerprint.is_empty() && *saved_fingerprint != hex::encode(fingerprint))
@@ -518,7 +518,7 @@ impl Pending {
         write_private(path, replace, |file| {
             writeln!(
                 file,
-                "moonlight-7-pending-v1\n{}\n{host_id}\n{}\n{}\n{}\n{}\n{}",
+                "tsuki-pending-v1\n{}\n{host_id}\n{}\n{}\n{}\n{}\n{}",
                 endpoint.0,
                 hex::encode(fingerprint),
                 self.identity.id,
@@ -563,7 +563,7 @@ impl Paired {
         let [version, host_id, port, id, cert, key, host_cert] = values.as_slice() else {
             return Err("invalid pairing profile".into());
         };
-        if *version != "moonlight-7-profile-v1" {
+        if *version != "tsuki-profile-v1" {
             return Err("invalid pairing profile version or client ID".into());
         }
         Ok(Self {
@@ -579,7 +579,7 @@ impl Paired {
         write_private(&path, false, |file| {
             writeln!(
                 file,
-                "moonlight-7-profile-v1\n{}\n{}\n{}\n{}\n{}\n{}",
+                "tsuki-profile-v1\n{}\n{}\n{}\n{}\n{}\n{}",
                 self.host_id,
                 self.https_port,
                 self.identity.id,

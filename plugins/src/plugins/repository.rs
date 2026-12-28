@@ -20,11 +20,11 @@ use transport::{canonical, get};
 
 include!("../../assets/plugin-collection/embedded.rs");
 
-pub const OFFICIAL: &str = "moonlight:collection";
+pub const OFFICIAL: &str = "tsuki:collection";
 const INDEX_LIMIT: usize = 512 * 1024;
 const CATALOG_LIMIT: usize = 256 * 1024;
 const MODULE_LIMIT: usize = 2560; // v1 operation tables + header
-const ROTATION_DOMAIN: &[u8] = b"moonlight7-repository-key-rotation/v1\0";
+const ROTATION_DOMAIN: &[u8] = b"tsuki-repository-key-rotation/v1\0";
 const MAX_ROTATIONS: usize = 16;
 
 #[derive(Deserialize)]

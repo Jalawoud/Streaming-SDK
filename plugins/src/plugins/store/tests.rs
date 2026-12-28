@@ -6,8 +6,8 @@ use openssl::{
 use serde_json::{Value, json};
 
 const CLIENT: &str = "1.0.0";
-const LIFT: &str = "moonlight.shadow-lift";
-const EVENING: &str = "moonlight.evening";
+const LIFT: &str = "tsuki.shadow-lift";
+const EVENING: &str = "tsuki.evening";
 const TEST_REPO: &str = "https://publisher.test/";
 
 fn enabled_library() -> State {
@@ -156,7 +156,7 @@ fn signed_repo(
         None => (raw.clone(), json!([])),
         Some(old) => {
             let transition = [
-                b"moonlight7-repository-key-rotation/v1\0".as_slice(),
+                b"tsuki-repository-key-rotation/v1\0".as_slice(),
                 raw.as_slice(),
             ]
             .concat();
@@ -199,7 +199,7 @@ fn signed_face_map_survives_enable_update_and_restart() {
     m.settings.clear();
     let dir = tempfile::tempdir().unwrap();
     for (serial, buttons) in [(1, [1, 0, 3, 2]), (2, [3, 1, 0, 2])] {
-        let mut bytes = format!("moonlight7-module/1\n{}\n{id}\n", m.contract).into_bytes();
+        let mut bytes = format!("tsuki-module/1\n{}\n{id}\n", m.contract).into_bytes();
         bytes.extend(buttons);
         m.sha256 = hex::encode(sha256(&bytes));
         m.version = format!("1.0.{serial}");
@@ -314,7 +314,7 @@ fn rotation_and_catalog_pruning_do_not_invalidate_old_installations() {
     );
     assert_problem(s.verify_installed(LIFT), Problem::DamagedPackage);
 
-    let mut next = m;
+    let mut next = m.clone();
     next.version = "1.1.0".into();
     // A new signed revision cannot silently discard existing overrides or switch
     // off a working filter to hide a missing dependency.
@@ -349,7 +349,7 @@ fn rotation_and_catalog_pruning_do_not_invalidate_old_installations() {
             }),
             problem,
         );
-        assert_eq!(s.installed[LIFT].manifest.version, "1.0.0");
+        assert_eq!(s.installed[LIFT].manifest.version, m.version);
         assert!(s.selected(false).is_ok() && s.installed[LIFT].enabled);
     }
     s.repositories.insert(
@@ -380,7 +380,7 @@ fn authenticated_artifact_and_signed_catalog_must_agree_on_identity_and_contract
             bytes.clone()
         } else {
             let mut b =
-                format!("moonlight7-module/1\ncontroller/face-map/1\n{LIFT}\n").into_bytes();
+                format!("tsuki-module/1\ncontroller/face-map/1\n{LIFT}\n").into_bytes();
             b.extend([1, 0, 2, 3]);
             b
         };
@@ -497,10 +497,10 @@ fn admission_receipt_is_not_a_license_to_roll_back_or_fork_catalogs() {
     s.enable(LIFT, true).unwrap();
     // These are individually valid signed receipts. Same signer is not enough.
     for (serial, version, problem) in [
-        (8, "1.0.0", Problem::DamagedPackage),
+        (8, "1.0.1", Problem::DamagedPackage),
         (9, "1.1.0", Problem::DamagedPackage),
         (10, "0.9.9", Problem::NoUpdate),
-        (10, "1.0.0+other-build", Problem::NoUpdate),
+        (10, "1.0.1+other-build", Problem::NoUpdate),
     ] {
         let mut next = m.clone();
         next.version = version.into();

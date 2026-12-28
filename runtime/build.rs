@@ -201,7 +201,7 @@ fn main() {
     }
     bridge
         .warnings_into_errors(true)
-        .compile("moonlight_7_native");
+        .compile("tsuki_native");
     if let Some(transport) = &shared_transport {
         let target = transport.parent().unwrap();
         println!("cargo:rerun-if-changed=../modules/build-media.py");

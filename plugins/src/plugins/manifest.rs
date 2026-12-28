@@ -390,7 +390,7 @@ mod tests {
     fn lut(id: &str) -> Manifest {
         serde_json::from_value(json!({
             "id":id, "name":"Shadow Lift", "description":"Lift dim midtones.",
-            "publisher":"Moonlight 7", "version":"1.2.0-rc.1", "icon":"brightness_5",
+            "publisher":"Tsuki", "version":"1.2.0-rc.1", "icon":"brightness_5",
             "category":"Video", "contract":LUT_CONTRACT, "sha256":"ab".repeat(32)
         }))
         .unwrap()
@@ -416,7 +416,7 @@ mod tests {
     fn ids_are_portable_and_cannot_claim_providers_or_windows_devices() {
         for id in [
             "a",
-            "moonlight7.shadow-lift",
+            "tsuki.shadow-lift",
             "computer.pad",
             "lpt10",
             "corelike",

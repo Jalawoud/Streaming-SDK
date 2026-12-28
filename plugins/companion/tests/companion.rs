@@ -6,7 +6,7 @@ use streaming_plugins::{Manager, Paths, Result, repository::OFFICIAL};
 const TOOL: &str = env!("CARGO_BIN_EXE_streaming-plugin-manager");
 const ID: &str = "org.example.companion";
 const VERSION: &str = "1.0.0";
-const FILTER: &str = "moonlight.shadow-lift";
+const FILTER: &str = "tsuki.shadow-lift";
 
 #[test]
 fn cli_reuses_library_and_requires_an_explicit_identity() -> Result<()> {
