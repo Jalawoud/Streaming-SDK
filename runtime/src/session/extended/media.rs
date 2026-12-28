@@ -334,6 +334,7 @@ fn deliver(f: Frame, source_us: u64, hdr: bool, full_range: bool) -> bool {
         );
     }
     StreamIo::ingest(f.data.len(), f.independent, f.packets.len(), || {
+        let (hdr, _metadata) = super::HDR.lock().unwrap().resolve(hdr);
         Some(crate::video::AccessUnit {
             data: f.data,
             pyro_packets: f.packets,
@@ -349,7 +350,7 @@ fn deliver(f: Frame, source_us: u64, hdr: bool, full_range: bool) -> bool {
             hdr,
             full_range,
             #[cfg(linux_pyrowave)]
-            mastering: if hdr { super::mastering() } else { None },
+            mastering: _metadata.map(crate::video::Mastering::from_wire),
             arrived: Instant::now(),
         })
     })

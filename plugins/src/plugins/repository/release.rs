@@ -26,6 +26,7 @@ pub struct Import {
     pub source: Source,
     pub label: String,
     pub pin: String,
+    pub(in crate::plugins) previews: bool,
     proof: Option<String>,
     payload: Payload,
 }
@@ -170,7 +171,7 @@ fn github(
         .collect();
     if let Some(index) = r.assets.iter().find(|a| a.name == "index.json") {
         let data = fetch(&format!("{base}/assets/{}", index.id), INDEX_LIMIT, true)?;
-        Import::open(Payload::Assets(r.assets), &data, Some(root), label)
+        Import::open(Payload::Assets(r.assets), &data, Some(root), label, pre)
     } else {
         let named: Vec<_> = zips
             .iter()
@@ -182,13 +183,13 @@ fn github(
             _ => return Err(Problem::MissingZip.into()),
         };
         let data = fetch(&format!("{base}/assets/{}", zip.id), ZIP_LIMIT, true)?;
-        Import::zip(data, Some(root), label)
+        Import::zip(data, Some(root), label, pre)
     }
 }
 
 pub fn load(input: &str, channel: &str) -> Result<Import> {
     match channel {
-        "zip" => {
+        "zip" | "zip-prerelease" => {
             let path = Path::new(input);
             if !path.is_absolute()
                 || !path
@@ -205,7 +206,7 @@ pub fn load(input: &str, channel: &str) -> Result<Import> {
             if data.len() > ZIP_LIMIT {
                 return Err(Problem::Limit.into());
             }
-            Import::zip(data, None, "Local ZIP".into())
+            Import::zip(data, None, "Local ZIP".into(), channel == "zip-prerelease")
         }
         "stable" | "prerelease" => github(input, channel == "prerelease", transport::github),
         _ => Err(Problem::InvalidRequest.into()),
@@ -213,16 +214,22 @@ pub fn load(input: &str, channel: &str) -> Result<Import> {
 }
 
 impl Import {
-    fn zip(data: Vec<u8>, repo: Option<String>, label: String) -> Result<Self> {
+    fn zip(data: Vec<u8>, repo: Option<String>, label: String, previews: bool) -> Result<Self> {
         let index = {
             let mut zip = zip::ZipArchive::new(Cursor::new(data.as_slice()))
                 .map_err(|_| Problem::InvalidPackage)?;
             entry(&mut zip, "index.json", INDEX_LIMIT)?
         };
-        Self::open(Payload::Zip(data), &index, repo, label)
+        Self::open(Payload::Zip(data), &index, repo, label, previews)
     }
 
-    fn open(payload: Payload, index: &[u8], repo: Option<String>, label: String) -> Result<Self> {
+    fn open(
+        payload: Payload,
+        index: &[u8],
+        repo: Option<String>,
+        label: String,
+        previews: bool,
+    ) -> Result<Self> {
         let (mut source, proof) = source(String::new(), index)?;
         if source.catalog.plugins.is_empty() {
             return Err(Problem::BadCatalog.into());
@@ -231,19 +238,31 @@ impl Import {
             || format!("zip:{}", source.fingerprint),
             |url| format!("release:{url}"),
         );
+        // A review of the stable entries cannot authorize pre-releases in
+        // the same signed archive, even if its bytes and label are unchanged.
         let pin = hex::encode(sha256(&serde_json::to_vec(&(
             &source.address,
             &label,
+            previews,
             index,
         ))?));
         Ok(Self {
             source,
             label,
             pin,
+            previews,
             proof,
             payload,
         })
     }
+    pub(in crate::plugins) fn candidates(&self) -> impl Iterator<Item = &Manifest> {
+        let catalog = &self.source.catalog;
+        catalog
+            .plugins
+            .iter()
+            .filter(move |m| catalog.candidate(&m.id, self.previews) == Some(*m))
+    }
+
     pub fn install(
         self,
         state: &mut crate::plugins::store::State,
@@ -252,6 +271,9 @@ impl Import {
     ) -> Result<()> {
         if self.pin != pin {
             return Err(Problem::ReleaseChanged.into());
+        }
+        if self.source.catalog.candidate(id, self.previews).is_none() {
+            return Err(Problem::NotAvailable.into());
         }
         let address = self.source.address.clone();
         let source = match state.repositories.get(&address) {
@@ -262,6 +284,9 @@ impl Import {
         let cache = self.payload.cache(&source.catalog)?;
         state.repositories.insert(address.clone(), source);
         state.release_files.insert(address.clone(), cache);
+        // Save the explicit review choice for this plugin only, in the same
+        // transaction as verification and installation. Ignore any older choice.
+        state.set_channel(&address, id, self.previews)?;
         state.install(&address, id, update)
     }
 }
@@ -276,6 +301,144 @@ pub fn imported(address: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Put the preview first and use different operation bytes. Looking up an
+    // artifact by the first occurrence of the ID must fail this test.
+    fn signed_zip(versions: &[&str]) -> Result<Vec<u8>> {
+        use openssl::sign::Signer;
+        use std::io::Write;
+        let key = PKey::generate_ed25519()?;
+        let sign = |data: &[u8]| Signer::new_without_digest(&key)?.sign_oneshot_to_vec(data);
+        let mut catalog = official()?.catalog;
+        let template = catalog.plugins.remove(0);
+        let (payload, _) = embedded_artifact(&template.sha256).unwrap();
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        catalog.plugins.clear();
+        for (i, version) in versions.iter().enumerate() {
+            let mut bytes = payload.to_vec();
+            let last = bytes.len() - 2;
+            bytes[last] ^= i as u8;
+            let hash = hex::encode(sha256(&bytes));
+            zip.start_file(format!("artifacts/{hash}.m7"), options)?;
+            zip.write_all(&bytes)?;
+            zip.start_file(format!("artifacts/{hash}.sig"), options)?;
+            zip.write_all(&sign(&bytes)?)?;
+            let mut entry = template.clone();
+            entry.version = (*version).into();
+            entry.sha256 = hash;
+            catalog.plugins.push(entry);
+        }
+        let text = serde_json::to_string(&catalog)?;
+        zip.start_file("index.json", options)?;
+        zip.write_all(&serde_json::to_vec(&serde_json::json!({
+            "key": hex::encode(key.raw_public_key()?),
+            "signature": hex::encode(sign(text.as_bytes())?),
+            "catalog": text
+        }))?)?;
+        Ok(zip.finish()?.into_inner())
+    }
+
+    #[test]
+    fn zip_review_pins_the_channel_and_updates_by_selected_digest() -> Result<()> {
+        use std::fs;
+        let data = tempfile::tempdir()?;
+        let file = data.path().join("signed.zip");
+        let input = file.to_str().unwrap();
+        let manager = crate::Manager::new(
+            "test.channel",
+            "1.0.0",
+            crate::Paths {
+                private_data: Some(data.path().into()),
+                bundled_plugins: Some(data.path().into()),
+            },
+        )?;
+        let review = |channel| -> Result<serde_json::Value> {
+            let reply = manager.request(&["preview", input, channel])?;
+            Ok(serde_json::from_slice::<serde_json::Value>(&reply)?["preview"].take())
+        };
+        fs::write(&file, signed_zip(&["2.0.0-rc.1"])?)?;
+        assert_eq!(
+            review("zip").unwrap_err().downcast_ref::<Problem>(),
+            Some(&Problem::MissingRelease)
+        );
+        assert_eq!(
+            review("zip-prerelease")?["items"][0]["channel"],
+            "pre-release"
+        );
+
+        fs::write(&file, signed_zip(&["2.0.0-rc.1", "1.0.0"])?)?;
+        let stable = review("zip")?;
+        let opt_in = review("zip-prerelease")?;
+        for (response, version) in [(&stable, "1.0.0"), (&opt_in, "2.0.0-rc.1")] {
+            assert_eq!(response["pluginCount"], 1);
+            assert_eq!(response["items"].as_array().unwrap().len(), 1);
+            assert_eq!(response["items"][0]["version"], version);
+        }
+        let id = stable["items"][0]["id"].as_str().unwrap();
+        let pin = stable["pin"].as_str().unwrap();
+        let address = stable["address"].as_str().unwrap();
+        let install = |channel, pin| manager.request(&["install-release", input, channel, pin, id]);
+        assert_eq!(
+            install("zip-prerelease", pin)
+                .unwrap_err()
+                .downcast_ref::<Problem>(),
+            Some(&Problem::ReleaseChanged)
+        );
+        assert!(manager.state()?["installed"].as_array().unwrap().is_empty());
+        install("zip", pin)?;
+        assert_eq!(manager.state()?["installed"][0]["version"], "1.0.0");
+        install("zip-prerelease", opt_in["pin"].as_str().unwrap())?;
+        let state = manager.state()?;
+        assert_eq!(state["installed"][0]["version"], "2.0.0-rc.1");
+        assert_eq!(state["installed"][0]["channel"], "pre-release");
+        assert_eq!(state["installed"][0]["packageStatus"], "verified");
+        // The previous opt-in must not override a new stable review.
+        manager.uninstall(id)?;
+        install("zip", pin)?;
+        assert_eq!(manager.state()?["installed"][0]["channel"], "stable");
+        fs::remove_file(&file)?;
+        manager.request(&["channel", id, address, "pre-release"])?;
+        assert_eq!(manager.update(id)?["installed"][0]["version"], "2.0.0-rc.1");
+        Ok(())
+    }
+
+    #[test]
+    fn github_zip_respects_signed_versions_and_stable_promotions() -> Result<()> {
+        for (stable, expected) in [("1.0.0", "2.0.0-rc.1"), ("2.0.0", "2.0.0")] {
+            let archive = signed_zip(&["2.0.0-rc.1", stable])?;
+            for (previews, version) in [(false, stable), (true, expected)] {
+                let import = github(
+                    "https://github.com/example/demo",
+                    previews,
+                    |_, _, binary| {
+                        if binary {
+                            return Ok(archive.clone());
+                        }
+                        Ok(serde_json::to_vec(&serde_json::json!([{
+                            "draft":false,"prerelease":previews,"published_at":"2026-02-01",
+                            "tag_name":"v2","assets":[{"name":"tsuki.zip","id":5}]
+                        }]))?)
+                    },
+                )?;
+                assert_eq!(
+                    import
+                        .candidates()
+                        .map(|m| m.version.as_str())
+                        .collect::<Vec<_>>(),
+                    [version]
+                );
+                let id = import.candidates().next().unwrap().id.clone();
+                let pin = import.pin.clone();
+                let mut state = crate::plugins::store::State::default();
+                import.install(&mut state, &pin, &id)?;
+                assert_eq!(state.installed[&id].manifest.version, version);
+                state.verify_installed(&id)?;
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn github_review_uses_only_the_selected_release_and_tsuki_zip() {
         use std::io::Write;

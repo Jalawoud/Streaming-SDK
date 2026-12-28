@@ -368,3 +368,18 @@ fn encrypted_launch_owns_one_session_and_can_restart() {
         }
     }
 }
+
+#[test]
+fn host_color_controls_picture_tags_independently_of_output_depth() {
+    let mut mode = super::PictureColor::default();
+    assert_eq!(mode.resolve(true), (true, None));
+    mode.update(&[0; 27]);
+    assert_eq!(mode.resolve(true), (false, None));
+    mode.update(&[1]);
+    assert_eq!(mode.resolve(true), (true, Some([0; 26])));
+    assert_eq!(mode.resolve(false), (false, None));
+    mode.update(&[1, 42, 13]);
+    assert_eq!(mode.resolve(true).1.unwrap()[..2], [42, 13]);
+    mode.update(&[0]);
+    assert_eq!(mode.resolve(true), (false, None));
+}

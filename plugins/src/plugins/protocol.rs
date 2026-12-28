@@ -143,6 +143,7 @@ enum Command<'a> {
     InstallNative(&'a str, &'a str),
     Install(&'a str, &'a str),
     Update(&'a str),
+    Channel(&'a str, &'a str, bool),
     Enable(&'a str, bool),
     Configure(&'a str, Config),
     SaveSettings(&'a str, &'a str, Config),
@@ -213,6 +214,9 @@ fn parse<'a>(args: &[&'a str]) -> Result<Command<'a>> {
         ["install-native", binding, library] => InstallNative(binding, library),
         ["install", a, i] => Install(address(a)?, id(i)?),
         ["update", i] => Update(id(i)?),
+        ["channel", i, a, name @ ("stable" | "pre-release")] => {
+            Channel(id(i)?, address(a)?, *name == "pre-release")
+        }
         ["enable", i] => Enable(id(i)?, true),
         ["disable", i] => Enable(id(i)?, false),
         ["configure", i, text] => {
@@ -274,7 +278,13 @@ fn repository_row(source: &Source, preview: bool) -> RepositoryRow<'_> {
             "Trusted"
         },
         serial: source.catalog.serial,
-        plugin_count: source.catalog.plugins.len(),
+        plugin_count: source
+            .catalog
+            .plugins
+            .iter()
+            .map(|m| &m.id)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
     }
 }
 #[derive(Serialize)]
@@ -294,6 +304,7 @@ struct PluginRow<'a> {
     reason: String,
     status: &'static str,
     package_status: &'static str,
+    channel: &'static str,
     update_available: bool,
     latest_version: &'a str,
     update_compatible: bool,
@@ -366,12 +377,10 @@ fn snapshot<'a>(
         if source.is_none() && !item.local() {
             return Err(Problem::CorruptState.into());
         }
-        let latest = source.and_then(|s| {
-            s.catalog
-                .plugins
-                .iter()
-                .find(|candidate| candidate.id == *key && newer(&candidate.version, &m.version))
-        });
+        let previews = s.previews(&item.repo, key);
+        let latest = source
+            .and_then(|source| source.catalog.candidate(key, previews))
+            .filter(|candidate| newer(&candidate.version, &m.version));
         let verified = s.verify_installed(key).is_ok();
         let config_valid = m.validate_config(&item.config).is_ok();
         let (reason_code, reason) = if !verified {
@@ -443,6 +452,13 @@ fn snapshot<'a>(
             } else {
                 "verified"
             },
+            channel: if item.local() {
+                ""
+            } else if previews {
+                "pre-release"
+            } else {
+                "stable"
+            },
             update_available: latest.is_some(),
             latest_version: latest.map_or(m.version.as_str(), |c| c.version.as_str()),
             update_compatible: latest.is_some() && update_reason.is_empty(),
@@ -457,6 +473,12 @@ fn snapshot<'a>(
             if s.installed.contains_key(&m.id) {
                 continue;
             }
+            let previews = s.previews(&source.address, &m.id);
+            let chosen = source.catalog.candidate(&m.id, previews);
+            // Keep preview-only plugins discoverable, but require opt-in before install.
+            if chosen.is_some_and(|c| c != m) {
+                continue;
+            }
             let issue = s.issue_detail(m);
             let compatible = issue.is_none();
             let (reason_code, reason) = issue
@@ -469,7 +491,7 @@ fn snapshot<'a>(
                 repo: &source.address,
                 repo_name: &source.catalog.name,
                 enabled: false,
-                installable: s.platform_detail(m).is_none(),
+                installable: chosen.is_some() && s.platform_detail(m).is_none(),
                 configurable: false,
                 conflicting_preference: m.conflicting_preference(),
                 compatible,
@@ -481,6 +503,7 @@ fn snapshot<'a>(
                     "Incompatible"
                 },
                 package_status: "not_installed",
+                channel: if previews { "pre-release" } else { "stable" },
                 update_available: false,
                 latest_version: &m.version,
                 update_compatible: false,
@@ -552,13 +575,24 @@ fn execute(manager: &Manager, command: Command) -> Result<Vec<u8>> {
             let mut preview = json!(repository_row(&release.source, true));
             preview["pin"] = json!(release.pin);
             preview["label"] = json!(release.label);
+            preview["channel"] = json!(if release.previews {
+                "pre-release"
+            } else {
+                "stable"
+            });
             let items = release
-                .source
-                .catalog
-                .plugins
-                .iter()
-                .map(|m| json!({"id":m.id,"name":m.name,"version":m.version}))
+                .candidates()
+                .map(|m| {
+                    json!({
+                        "id":m.id,"name":m.name,"version":m.version,
+                        "channel": if m.is_preview() { "pre-release" } else { "stable" }
+                    })
+                })
                 .collect::<Vec<_>>();
+            if items.is_empty() {
+                return Err(Problem::MissingRelease.into());
+            }
+            preview["pluginCount"] = json!(items.len());
             preview["items"] = json!(items);
             line(
                 &json!({"ok":true,"code":"ok","message":"Review the publisher and selected plugin.","preview":preview}),
@@ -617,6 +651,7 @@ fn execute(manager: &Manager, command: Command) -> Result<Vec<u8>> {
             }
             s.repositories.remove(a).ok_or(Problem::UnknownRepo)?;
             s.release_files.remove(a);
+            s.forget_source(a);
             Ok(())
         }),
         #[cfg(target_os = "linux")]
@@ -630,6 +665,9 @@ fn execute(manager: &Manager, command: Command) -> Result<Vec<u8>> {
             "Plugin installed. It is off until you enable it.",
             |s| s.install(a, i, false),
         ),
+        Command::Channel(i, a, previews) => mutate(manager, "Plugin update channel saved.", |s| {
+            s.set_channel(a, i, previews)
+        }),
         Command::Update(i) => mutate(manager, "Plugin updated. Your settings were kept.", |s| {
             let repo = s
                 .installed

@@ -286,6 +286,7 @@ impl Display {
         pacing: &wayland_pacing::Request,
         smoothing: bool,
         filters: &Filters,
+        initially_hidden: bool,
     ) -> Result<Rc<Self>> {
         let sdl = sdl2::init()?;
         let video = sdl.video()?;
@@ -328,6 +329,9 @@ impl Display {
             .allow_highdpi()
             .position_centered()
             .resizable();
+        if initially_hidden {
+            builder.hidden();
+        }
         if presentation.window != WindowMode::Windowed {
             builder.fullscreen_desktop();
         }
@@ -2244,6 +2248,8 @@ mod tests {
                     )?);
             }
         }
+        let handoff = std::env::var_os("SOOKI_TEST_CONNECT_MS").is_some();
+        config.hide_until_connected = handoff;
         with_output(false, &signal, &preference, config, |player| {
             if let Some(dir) = std::env::var_os("SOOKI_TEST_TRACE_DIR") {
                 player.start_trace(std::path::Path::new(&dir), "Wayland replay".into());
@@ -2269,6 +2275,12 @@ mod tests {
                     assert!(!player.quit_requested(&signal));
                     thread::sleep(Duration::from_millis(5));
                 }
+            }
+            if handoff {
+                let hidden = sdl2::sys::SDL_WindowFlags::SDL_WINDOW_HIDDEN as u32;
+                assert_ne!(player.window.window_flags() & hidden, 0);
+                player.reveal();
+                assert_eq!(player.window.window_flags() & hidden, 0);
             }
             player.enable_input_overlap();
             let start = Instant::now();

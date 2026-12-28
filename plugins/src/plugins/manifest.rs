@@ -115,6 +115,19 @@ fn strings(values: &[String], max: usize, valid: impl Fn(&str) -> bool) -> bool 
 }
 
 impl Catalog {
+    // Catalog validation admits at most one release per (plugin, track).
+    // Compare signed SemVer versions regardless of their order in the catalog.
+    pub(super) fn candidate(&self, id: &str, previews: bool) -> Option<&Manifest> {
+        self.plugins
+            .iter()
+            .filter(|m| m.id == id && (previews || !m.is_preview()))
+            .max_by(|a, b| {
+                Version::parse(&a.version)
+                    .unwrap()
+                    .cmp_precedence(&Version::parse(&b.version).unwrap())
+            })
+    }
+
     pub fn validate(&self) -> Result<()> {
         let mut ids = BTreeSet::new();
         if self.schema != 1
@@ -126,7 +139,9 @@ impl Catalog {
         }
         for plugin in &self.plugins {
             plugin.validate()?;
-            if plugin.contract == "sandbox/video-filter/1" || !ids.insert(&plugin.id) {
+            if plugin.contract == "sandbox/video-filter/1"
+                || !ids.insert((&plugin.id, plugin.is_preview()))
+            {
                 return Err(Problem::BadCatalog.into());
             }
         }
@@ -190,6 +205,9 @@ impl Manifest {
     pub(super) fn satisfies(&self, key: &str, range: &str) -> bool {
         self.id == key
             || self.links.identifies(key) && dependencies::matches(range, Some(&self.version))
+    }
+    pub(super) fn is_preview(&self) -> bool {
+        Version::parse(&self.version).is_ok_and(|v| !v.pre.is_empty())
     }
 
     /// Syntactic validity of signed metadata, independent of this host. No

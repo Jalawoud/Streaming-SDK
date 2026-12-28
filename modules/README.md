@@ -193,8 +193,8 @@ Only the local operator or distributor can provision a source. A browser
 request, community plugin or release manifest cannot add a module or pin.
 
 GitHub builds use **Stable** by default. Change the channel in the UI or
-with `tsuki modules updater channel nightly` (on the host use
-`vibeshine-core`). Choices are `stable` and `nightly`.
+with `tsuki modules updater channel pre-release` (on the host use
+`vibeshine-core`). Choices are `stable` and `pre-release`.
 Each channel keeps separate selections and rollback history. Components
 switch when next opened. A custom `STREAMING_MODULES` file overrides
 the built-in sources. See [publishing and promotion](release/README.md).

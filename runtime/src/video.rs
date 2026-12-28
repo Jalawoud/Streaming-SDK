@@ -1435,8 +1435,15 @@ pub fn with_output<T>(
             .repair
             .map(|factory| smoothing::Smoothing::vulkan(factory, mode, profile, repair_tolerance))
             .transpose()?;
-        let display =
-            vulkan::Display::open(mode, profile, policy, &pacing, repair.is_some(), &filters)?;
+        let display = vulkan::Display::open(
+            mode,
+            profile,
+            policy,
+            &pacing,
+            repair.is_some(),
+            &filters,
+            config.hide_until_connected,
+        )?;
         return display.playback(
             mode,
             profile,

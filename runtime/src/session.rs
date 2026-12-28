@@ -29,7 +29,7 @@ use std::{
 
 const FIRST_VIDEO_BUDGET: Duration = Duration::from_secs(10);
 fn defer_viewer(launcher: bool) -> bool {
-    launcher && cfg!(any(windows, target_os = "macos"))
+    launcher && cfg!(any(windows, target_os = "macos", target_os = "linux"))
 }
 
 // Cocoa creates the SDL window before host admission. Keep the launcher
@@ -235,7 +235,7 @@ impl Options {
             providers,
             #[cfg(linux_pyrowave)]
             verify_rgb: self.verify_rgb,
-            // Linux also uses the launcher pipe for lifetime management alone.
+            // The launcher keeps the progress screen until the viewer takes focus.
             hide_until_connected: defer_viewer(self.launcher_handoff),
             placement: self.placement.clone(),
             #[cfg(sdl_presenter)]
@@ -906,7 +906,7 @@ mod tests {
             let output = options.video_output(Default::default(), Default::default());
             assert_eq!(
                 output.hide_until_connected,
-                cfg!(any(windows, target_os = "macos")) && launcher_handoff
+                cfg!(any(windows, target_os = "macos", target_os = "linux")) && launcher_handoff
             );
         }
     }

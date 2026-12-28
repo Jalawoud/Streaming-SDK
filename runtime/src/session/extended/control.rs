@@ -202,10 +202,7 @@ pub(super) fn run(
                 return Ok(());
             }
             0x10e if !p.is_empty() => {
-                let mut metadata = [0; 26];
-                let len = (p.len() - 1).min(26);
-                metadata[..len].copy_from_slice(&p[1..1 + len]);
-                *HDR.lock().unwrap() = (p[0] != 0).then_some(metadata);
+                HDR.lock().unwrap().update(p);
             }
             0x5511 if capture => {
                 if p.len() == 24 {

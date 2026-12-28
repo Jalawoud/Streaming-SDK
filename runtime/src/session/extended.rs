@@ -51,7 +51,37 @@ static LIVE: Mutex<Option<Running>> = Mutex::new(None);
 static OUT: Mutex<Option<mpsc::SyncSender<Vec<Message>>>> = Mutex::new(None);
 static RTT: AtomicU32 = AtomicU32::new(0);
 static VAR: AtomicU32 = AtomicU32::new(0);
-static HDR: Mutex<Option<[u8; 26]>> = Mutex::new(None);
+// The negotiated profile describes output capability. An authenticated
+// mode update describes the actual pictures, including SDR on a ten-bit link.
+#[derive(Clone, Copy, Default)]
+enum PictureColor {
+    #[default]
+    Unannounced,
+    Sdr,
+    Pq([u8; 26]),
+}
+impl PictureColor {
+    fn update(&mut self, payload: &[u8]) {
+        match payload {
+            [0, ..] => *self = Self::Sdr,
+            [1, fields @ ..] => {
+                let mut metadata = [0; 26];
+                let len = fields.len().min(metadata.len());
+                metadata[..len].copy_from_slice(&fields[..len]);
+                *self = Self::Pq(metadata);
+            }
+            _ => {}
+        }
+    }
+    fn resolve(self, requested: bool) -> (bool, Option<[u8; 26]>) {
+        match self {
+            Self::Pq(metadata) if requested => (true, Some(metadata)),
+            Self::Unannounced => (requested, None),
+            _ => (false, None),
+        }
+    }
+}
+static HDR: Mutex<PictureColor> = Mutex::new(PictureColor::Unannounced);
 struct Message {
     kind: u16,
     body: Vec<u8>,
@@ -70,7 +100,7 @@ impl Drop for Running {
                 eprintln!("stream worker panicked during cleanup");
             }
         }
-        *HDR.lock().unwrap() = None;
+        *HDR.lock().unwrap() = PictureColor::Unannounced;
         FEATURES.store(0, Ordering::Release);
         unsafe {
             ml_capture_clock_reset();
@@ -182,10 +212,5 @@ pub(super) fn message(kind: u16, body: &[u8], group: u8, delivery: u8) -> bool {
     }
     post(kind, body.to_vec(), group, delivery)
 }
-#[cfg(linux_pyrowave)]
-pub(crate) fn mastering() -> Option<crate::video::Mastering> {
-    HDR.lock().ok()?.map(crate::video::Mastering::from_wire)
-}
-
 #[cfg(test)]
 mod tests;
