@@ -81,6 +81,15 @@ fn cli_reuses_library_and_requires_an_explicit_identity() -> Result<()> {
         Ok(last)
     };
     assert_eq!(run(&["state"])?["state"], manager.state()?);
+    // The full command, including the reviewed pin, must fit through the ABI.
+    let reply = run(&[
+        "install-release",
+        "relative.zip",
+        "zip",
+        &"0".repeat(64),
+        FILTER,
+    ])?;
+    assert_eq!(reply["code"], "invalid_package");
     assert_eq!(run(&["install", OFFICIAL, FILTER])?["ok"], true);
     let enabled = manager.set_enabled(FILTER, true)?;
     assert_eq!(run(&["state"])?["state"], enabled);

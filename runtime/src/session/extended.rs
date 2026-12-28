@@ -37,13 +37,12 @@ pub(super) struct Start<'a> {
     pub surround: u32,
     pub attributes: &'a [Attribute],
 }
-pub(super) fn route(version: &str, profile: Profile, extension: bool) -> bool {
+pub(super) fn sunshine(version: &str) -> bool {
     version
         .split('.')
         .nth(3)
         .and_then(|v| v.parse::<i32>().ok())
         .is_some_and(|n| n < 0)
-        && (extension || profile.0 >= 0x10000)
 }
 static STOP: AtomicBool = AtomicBool::new(false);
 static FEATURES: AtomicU32 = AtomicU32::new(0);
@@ -107,7 +106,10 @@ pub(super) fn stop() {
 unsafe extern "C" {
     fn ml_capture_clock_reset();
 }
-pub(super) fn start(req: Start<'_>) -> Result<()> {
+pub(super) fn start(
+    worker: &mut crate::plugins::sdk_worker::Builtin,
+    req: Start<'_>,
+) -> Result<()> {
     if active() {
         return Err("a session already owns the transport".into());
     }
@@ -122,18 +124,18 @@ pub(super) fn start(req: Start<'_>) -> Result<()> {
         ml_capture_clock_reset();
     }
     gamestream::ml_stage(4, 0);
-    let n = rtsp::negotiate(&req)?;
+    let n = rtsp::negotiate(worker, &req)?;
     FEATURES.store(n.features, Ordering::Release);
     gamestream::ml_stage(8, 0);
     let (tx, rx) = mpsc::sync_channel(256);
     let (ready, connected) = mpsc::sync_channel(1);
     let peer = SocketAddr::new(req.peer.ip(), n.control);
-    let (token, capture, key) = (n.token, n.capture, req.key);
+    let (token, capture, delivery, key) = (n.token, n.capture, n.delivery, req.key);
     live.workers.push(
         thread::Builder::new()
             .name("session-control".into())
             .spawn(move || {
-                if let Err(e) = control::run(peer, token, key, capture, rx, ready) {
+                if let Err(e) = control::run(peer, token, key, capture, delivery, rx, ready) {
                     failed(&e.to_string());
                 }
             })?,

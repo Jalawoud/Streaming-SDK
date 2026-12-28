@@ -40,7 +40,9 @@ pub struct Installed {
     pub enabled: bool,
     pub config: Config,
     // Address of an install-time signed catalog in the local receipt table.
-    receipt: String,
+    pub(super) receipt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) local_binding: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -60,6 +62,8 @@ pub struct State {
     schema: u32,
     pub repositories: BTreeMap<String, Source>,
     pub installed: BTreeMap<String, Installed>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) release_files: BTreeMap<String, repository::release::Cache>,
     // Shared among all packages admitted from a given catalog revision. Keep this
     // evidence even when refresh removes/updates the package or rotates the key.
     receipts: BTreeMap<String, Receipt>,
@@ -72,12 +76,35 @@ impl Default for State {
             schema: SCHEMA,
             repositories: BTreeMap::new(),
             installed: BTreeMap::new(),
+            release_files: BTreeMap::new(),
             receipts: BTreeMap::new(),
         }
     }
 }
 
+impl Installed {
+    pub(super) fn local(&self) -> bool {
+        self.repo == "local:sandbox"
+            && self.local_binding.is_some()
+            && self.manifest.contract == "sandbox/video-filter/1"
+    }
+}
+
 impl State {
+    #[cfg(target_os = "linux")]
+    pub(super) fn install_native(&mut self, binding: &Path, library: &Path) -> Result<()> {
+        if self.installed.len() >= MAX_PACKAGES {
+            return Err(Problem::Limit.into());
+        }
+        let item = super::local::import(binding, library)?;
+        let id = item.manifest.id.clone();
+        if self.installed.contains_key(&id) {
+            return Err(Problem::AlreadyInstalled.into());
+        }
+        self.installed.insert(id, item);
+        Ok(())
+    }
+
     fn validate_shape(&self) -> Result<()> {
         if self.schema != SCHEMA {
             return Err(Problem::CorruptState.into());
@@ -101,7 +128,7 @@ impl State {
         for (id, pkg) in &self.installed {
             if *id != pkg.manifest.id
                 || pkg.manifest.validate().is_err()
-                || !self.repositories.contains_key(&pkg.repo)
+                || (!pkg.local() && !self.repositories.contains_key(&pkg.repo))
             {
                 return Err(Problem::CorruptState.into());
             }
@@ -110,6 +137,13 @@ impl State {
     }
 
     fn checked(&self, id: &str, pkg: &Installed) -> Result<Verified> {
+        #[cfg(target_os = "linux")]
+        if pkg.local() && pkg.manifest.id == id {
+            return Ok(Verified {
+                id: id.to_owned(),
+                operation: Operation::Native(super::local::checked(pkg)?),
+            });
+        }
         let source = self
             .repositories
             .get(&pkg.repo)
@@ -135,6 +169,7 @@ impl State {
         if !receipt
             .valid
             .get_or_init(|| signed.validate_receipt().is_ok())
+            || pkg.local_binding.is_some()
             || current.address != pkg.repo
             || pkg.key != signed.key
             || !current.admits_receipt(signed)
@@ -184,20 +219,25 @@ impl State {
             let mut issue = manifest::relationship_detail(m, &others)?;
             if issue.code == "dependency"
                 && let Some(id) = m
-                    .dependencies
-                    .iter()
-                    .find(|dep| !others.iter().any(|p| p.id == **dep))
+                    .links
+                    .required()
+                    .map(|(key, _)| key)
+                    .find(|dep| !others.iter().any(|p| p.identifies(dep)))
             {
-                let (verb, name) = if let Some(p) = self.installed.get(id) {
-                    ("Enable", &p.manifest.name)
-                } else {
-                    let known = self
-                        .repositories
-                        .values()
-                        .flat_map(|s| &s.catalog.plugins)
-                        .find(|p| &p.id == id);
-                    ("Install and enable", known.map(|p| &p.name).unwrap_or(id))
-                };
+                let (verb, name) =
+                    if let Some(p) = self.installed.values().find(|p| p.manifest.identifies(id)) {
+                        ("Enable", p.manifest.name.as_str())
+                    } else {
+                        let known = self
+                            .repositories
+                            .values()
+                            .flat_map(|s| &s.catalog.plugins)
+                            .find(|p| p.identifies(id));
+                        (
+                            "Install and enable",
+                            known.map(|p| p.name.as_str()).unwrap_or(id),
+                        )
+                    };
                 issue.message = format!("{verb} {name} first; {} requires it.", m.name);
             }
             Some(issue)
@@ -210,6 +250,24 @@ impl State {
     }
 
     pub fn install(&mut self, repo: &str, id: &str, update: bool) -> Result<()> {
+        if repository::release::imported(repo) {
+            let hash = &self
+                .repositories
+                .get(repo)
+                .ok_or(Problem::UnknownRepo)?
+                .catalog
+                .plugins
+                .iter()
+                .find(|p| p.id == id)
+                .ok_or(Problem::NotAvailable)?
+                .sha256;
+            let data = self
+                .release_files
+                .get(repo)
+                .ok_or(Problem::Reimport)?
+                .artifact(repo, hash)?;
+            return self.install_with(repo, id, update, |_, _| Ok(data));
+        }
         self.install_with(repo, id, update, repository::artifact)
     }
 
@@ -270,6 +328,7 @@ impl State {
             bytes: hex::encode(bytes),
             signature: hex::encode(sig),
             receipt: receipt_id.clone(),
+            local_binding: None,
             enabled,
             config,
         };
@@ -284,7 +343,7 @@ impl State {
         // before changing the user's working installation or dropping its receipt.
         if enabled {
             self.resolve_enabled(
-                Some((id, &pkg, &receipt)),
+                Some((id, &pkg, Some(&receipt))),
                 super::stream_supports_face_maps(),
             )?;
         }
@@ -298,7 +357,13 @@ impl State {
     fn dependent_on(&self, id: &str) -> bool {
         self.installed.iter().any(|(other, p)| {
             p.enabled
-                && p.manifest.dependencies.iter().any(|dep| dep == id)
+                && p.manifest.links.required().any(|(dep, _)| {
+                    dep == id
+                        || self
+                            .installed
+                            .get(id)
+                            .is_some_and(|target| target.manifest.identifies(dep))
+                })
                 && self.checked(other, p).is_ok()
         })
     }
@@ -306,11 +371,7 @@ impl State {
     pub fn enable(&mut self, id: &str, on: bool) -> Result<()> {
         let pkg = self.installed.get(id).ok_or(Problem::NotInstalled)?;
         if on {
-            let receipt = self
-                .receipts
-                .get(&pkg.receipt)
-                .ok_or(Problem::DamagedPackage)?;
-            self.resolve_enabled(Some((id, pkg, receipt)), super::stream_supports_face_maps())?;
+            self.resolve_enabled(Some((id, pkg, None)), super::stream_supports_face_maps())?;
         } else if pkg.enabled && self.dependent_on(id) {
             return Err(Problem::InUse.into());
         }
@@ -346,27 +407,27 @@ impl State {
 
     fn resolve_enabled(
         &self,
-        replacement: Option<(&str, &Installed, &Receipt)>,
+        replacement: Option<(&str, &Installed, Option<&Receipt>)>,
         allow_pad: bool,
     ) -> Result<Selected> {
         let mut candidates = Vec::new();
         for (id, p) in &self.installed {
             if p.enabled && !replacement.is_some_and(|(k, _, _)| id == k) {
-                let receipt = self
-                    .receipts
-                    .get(&p.receipt)
-                    .ok_or(Problem::DamagedPackage)?;
-                candidates.push((id.as_str(), p, receipt));
+                candidates.push((id.as_str(), p, None));
             }
         }
         candidates.extend(replacement);
         let mut selected = Selected::default();
         for &(id, p, receipt) in &candidates {
-            let source = self
-                .repositories
-                .get(&p.repo)
-                .ok_or(Problem::DamagedPackage)?;
-            let v = Self::verify_against(id, p, source, receipt)?;
+            let v = if let Some(receipt) = receipt {
+                let source = self
+                    .repositories
+                    .get(&p.repo)
+                    .ok_or(Problem::DamagedPackage)?;
+                Self::verify_against(id, p, source, receipt)?
+            } else {
+                self.checked(id, p)?
+            };
             if self.platform_detail(&p.manifest).is_some() {
                 return Err(Problem::Incompatible.into());
             }
@@ -386,6 +447,14 @@ impl State {
                 .validate_config(&p.config)
                 .map_err(|_| Problem::BadConfig)?;
             match v.operation {
+                #[cfg(target_os = "linux")]
+                Operation::Native(image) => {
+                    if selected.filter.is_some() {
+                        return Err(Problem::Conflict.into());
+                    }
+                    let config = manifest::effective_config(&p.manifest, &p.config);
+                    selected.filter = Some(Filter::Native(v.id, image, config));
+                }
                 Operation::Luma(mut lut) => {
                     if selected.filter.is_some() {
                         return Err(Problem::Conflict.into());

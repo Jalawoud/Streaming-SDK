@@ -125,11 +125,13 @@ A data-only key for the old keyboard maps cannot authorize executable input upda
 
 Run your packaged client with `modules list`, for example `tsuki modules list` in Tsuki. Each row gives the ID, contract, target and bundled version to use with `publish.py`. Every [provider slot](https://github.com/Nonary/Tsuki/blob/main/docs/core-plugins.md) supports versioned package bindings. This includes launcher resources, protocol data, session hooks, host and session providers, pacing, decode, rendering, filters, repair, video sources, drawing, controllers, desktop input, audio and data output. A binding that shares a library follows the library owner's update. A binding without a valid version needs a package revision first.
 
-For a linked default in a regular build, publish a [native provider](../client/include) implementing the listed C contract and exact ID. The original implementation stays in the executable for fallback. Install both GameStream host and session replacements before first activation. Thereafter update either independently while preserving their shared protocol. Use a Qt RCC for the launcher and JSON for client protocol data. Keep the existing settings schema and permissions. Use `plugins check-media` to verify the installed native tables.
+For a linked default in a regular build, publish a [native provider](../client/include) implementing the listed C contract and exact ID. The original implementation stays in the executable for fallback. Install both GameStream host and session replacements before first activation. Thereafter update either independently while preserving their shared protocol. Use a Qt RCC for the launcher and JSON for client protocol data. Keep the existing settings schema and permissions. On Linux and Windows, [stock policies](../runtime/README.md) use an isolated worker by default. Updates marked `requires_native_mode` stay staged while isolation is active. Run `plugins check-media` in each mode to verify the embedded policies and the trusted native tables separately.
 
 ### Linux modular packages
 
-Ordinary Cargo builds keep their load-time libraries linked. Their individual FFmpeg bridge and map contracts continue to work. A Linux distribution adds the combined host and client libraries listed above. Install CMake, Python 3, SDL2, OpenGL, FreeType, a C++ compiler and the normal codec dependencies. Linux PyroWave builds use the [bundled codec sources](../runtime/vendor/README.md) and the [native toolchain](../runtime/README.md). Build a precompiled archive with `STREAMING_SHARED=1` for modular linking, or let the client build it from source. Set `M7_PYRO_LIB_DIR` to an empty string for a standard-only package.
+Ordinary Cargo builds keep their load-time libraries linked. Their individual FFmpeg bridge and map contracts continue to work. A Linux distribution adds the combined host and client libraries listed above. Its bootstrap selects signed `distribution/2` transport, decode and render libraries before the client starts. Those libraries form part of the trusted runtime in both modes.
+
+Install CMake, Python 3, SDL2, OpenGL, FreeType, a C++ compiler and the normal codec dependencies. Linux PyroWave builds use the [bundled codec sources](../runtime/vendor/README.md) and the [native toolchain](../runtime/README.md). Build a precompiled archive with `STREAMING_SHARED=1` for modular linking, or let the client build it from source. Set `M7_PYRO_LIB_DIR` to an empty string for a standard-only package.
 
 Start with a recursive app checkout, the app's usual native build dependencies and pinned sources, Rust, binutils, glibc and patchelf. From the app root, fetch dependencies once, then choose the matching build command. The output directory must be new. Package the whole directory alongside the app's ordinary assets and core plugins.
 
@@ -139,7 +141,8 @@ cargo fetch --locked --manifest-path sdk/modules/Cargo.toml
 # Amaterasu
 python3 -B sdk/modules/distribution.py build host . out/host --target-dir target/modular
 out/host/vibeshine-core modules list
-# Tsuki
+# Tsuki builds the embedded worker offline.
+cargo fetch --locked --manifest-path sdk/runtime/Cargo.toml
 python3 -B sdk/modules/distribution.py build client . out/client --target-dir target/modular
 out/client/tsuki modules list
 ```
@@ -160,6 +163,7 @@ Try the standalone player from the SDK root on Linux. These commands build and t
 
 ```sh
 cargo fetch --locked --manifest-path examples/client/Cargo.toml
+cargo fetch --locked --manifest-path runtime/Cargo.toml
 cargo fetch --locked --manifest-path modules/Cargo.toml
 python3 -B modules/distribution.py build client examples/client out/player --target-dir target/modular
 out/player/standalone-client modules list

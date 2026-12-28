@@ -135,6 +135,16 @@ pub(super) fn start(live: &mut Running, req: Start<'_>, n: rtsp::Negotiated) -> 
                         break;
                     };
                     let stamp = now();
+                    #[cfg(any(windows, target_os = "linux"))]
+                    if last.elapsed() > Duration::from_secs(9)
+                        && let Some(at) = crate::session::INGRESS
+                            .lock()
+                            .unwrap()
+                            .as_ref()
+                            .and_then(|q| q.local_picture)
+                    {
+                        last = last.max(at);
+                    }
                     if last.elapsed() > Duration::from_secs(10) {
                         failed("no valid video for ten seconds");
                         break;

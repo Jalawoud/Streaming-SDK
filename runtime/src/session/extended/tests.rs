@@ -11,6 +11,12 @@ use std::{
 
 #[test]
 fn plain_and_enhanced_are_exclusive() {
+    let route = |version, profile, enhanced| {
+        gamestream::TransportPlan::prepare(version, profile, [enhanced; 7], false, false)
+            .unwrap()
+            .extended
+            .is_some()
+    };
     assert!(!route("7.1.431.1", Profile::H264, true));
     assert!(!route("7.1.431.-1", Profile::H264, false));
     assert!(route("7.1.431.-1", Profile::H264, true));
@@ -90,6 +96,10 @@ fn envelope(mut stream: std::net::TcpStream, sequence: u32, verb: &str, port: u1
         ] {
             assert_eq!(msg.matches(attr).count(), usize::from(host.records));
         }
+        assert_eq!(
+            msg.contains("a=x-ml-video.deliveryReports:1 "),
+            host.sdp.contains("deliveryReports:1")
+        );
         assert_eq!(
             msg.contains("a=x-ss-pyrowave.packetSize:976 "),
             host.helios()
@@ -290,7 +300,7 @@ fn encrypted_launch_owns_one_session_and_can_restart() {
         },
         Host {
             codecs: 0x800000,
-            sdp: "",
+            sdp: "a=x-ss-video.deliveryReports:1\r\n",
             format: 3,
             records: false,
         },
@@ -324,7 +334,12 @@ fn encrypted_launch_owns_one_session_and_can_restart() {
             surround: 0x30002,
             attributes: &[],
         };
-        let result = start(req);
+        let mut worker =
+            gamestream::TransportPlan::prepare("7.1.431.-1", req.profile, [false; 7], false, false)
+                .unwrap()
+                .extended
+                .unwrap();
+        let result = start(&mut worker, req);
         let until = Instant::now() + Duration::from_secs(2);
         while result.is_ok()
             && INGRESS.lock().unwrap().as_ref().unwrap().empty()

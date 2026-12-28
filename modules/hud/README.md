@@ -9,6 +9,11 @@ provider owns its own output.
 Use [the C interface](../client/hud_provider.h) to build a native module.
 The layout callback writes a validated `stats-layout/1` document. The formatting
 callback receives an immutable sample plus a copy of the current renderer text.
+For a hosted viewer the bundled loss and latency rows use the remote client’s
+delivery report. A formatter can read `M7HostedHudSampleV1.remote` when
+`sample->size >= sizeof(M7HostedHudSampleV1)`. The original sample’s
+`stats` still measures the local stream. After three seconds without a report
+the formatter gets the original sample and the rows return to local metrics.
 Keep measurements and their endpoints together. The renderer owns the timing
 history, graph rasterization, graphics resources, refresh rate and output
 surface. Neither callback receives a graphics device or a presentation hook.

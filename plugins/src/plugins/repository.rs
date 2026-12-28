@@ -13,6 +13,7 @@ use openssl::{
 };
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
+pub mod release;
 mod releases;
 mod transport;
 use releases::{LEDGER, Release};
@@ -133,7 +134,7 @@ impl Source {
             if !self.official_release(ledger, usage) {
                 return Err(Problem::KeyChanged.into());
             }
-        } else if canonical(&self.address)? != self.address {
+        } else if !release::imported(&self.address) && canonical(&self.address)? != self.address {
             return Err(Problem::BadAddress.into());
         }
         if self.rotations.len() > MAX_ROTATIONS {
@@ -245,11 +246,19 @@ fn trust_with(address: &str, fingerprint: &str, fetch: &Fetch<'_>) -> Result<Sou
     Ok(source)
 }
 pub fn refresh(old: &Source) -> Result<Source> {
+    if release::imported(&old.address) {
+        return Err(Problem::Reimport.into());
+    }
     refresh_with(old, &get)
 }
 fn refresh_with(old: &Source, fetch: &Fetch<'_>) -> Result<Source> {
     old.validate()?;
-    let (mut next, proof) = load(&old.address, fetch)?;
+    let (next, proof) = load(&old.address, fetch)?;
+    validate_refresh(old, next, proof)
+}
+
+fn validate_refresh(old: &Source, mut next: Source, proof: Option<String>) -> Result<Source> {
+    old.validate()?;
     next.initial_key.clone_from(&old.initial_key);
     next.rotations.clone_from(&old.rotations);
     if old.key != next.key {
@@ -288,6 +297,9 @@ fn refresh_with(old: &Source, fetch: &Fetch<'_>) -> Result<Source> {
 }
 
 pub fn artifact(source: &Source, m: &Manifest) -> Result<(Vec<u8>, Vec<u8>)> {
+    if release::imported(&source.address) {
+        return Err(Problem::Reimport.into());
+    }
     artifact_with(source, m, &get)
 }
 fn artifact_with(source: &Source, m: &Manifest, fetch: &Fetch<'_>) -> Result<(Vec<u8>, Vec<u8>)> {
@@ -303,7 +315,18 @@ fn artifact_with(source: &Source, m: &Manifest, fetch: &Fetch<'_>) -> Result<(Ve
         let (b, s) = embedded_artifact(hash).ok_or(Problem::NotAvailable)?;
         (b.to_vec(), s.to_vec())
     } else {
-        let prefix = format!("{}artifacts/{hash}", source.address);
+        // Release assets share a flat namespace. Ordinary signed repositories
+        // retain the existing artifacts/ layout and no redirects.
+        let flat = source
+            .address
+            .strip_suffix("/releases/latest/download/")
+            .and_then(super::dependencies::canonical)
+            .is_some();
+        let prefix = if flat {
+            format!("{}{hash}", source.address)
+        } else {
+            format!("{}artifacts/{hash}", source.address)
+        };
         let bytes = fetch(&format!("{prefix}.m7"), MODULE_LIMIT)?;
         if bytes.len() > MODULE_LIMIT {
             return Err(Problem::Limit.into());

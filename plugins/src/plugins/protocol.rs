@@ -16,6 +16,10 @@ use std::{
     io::{self, Write},
 };
 
+/// Longest management request, including the action name. A release install
+/// supplies its source, channel, reviewed pin and plugin ID.
+pub const MAX_ARGUMENTS: usize = 5;
+
 /// Errors at admission / persistence boundaries. UI codes are stable even if
 /// the underlying transport, verifier, or storage implementation changes.
 macro_rules! problems {
@@ -29,6 +33,10 @@ macro_rules! problems {
     }
 }
 problems! {
+    MissingRelease => ("missing_release", "No published release was found for this channel. Try the other channel."),
+    MissingZip => ("missing_zip", "No unique Tsuki ZIP was found. Download the plugin ZIP from the release and choose it locally."),
+    ReleaseChanged => ("release_changed", "The release changed. Review the package again before installing."),
+    Reimport => ("reimport", "Open Install from ZIP or GitHub again to select a plugin or a new version."),
     InvalidRequest => ("invalid_request", "That plugin action is not available. Reopen the plugin manager and try again."),
     BadAddress => ("bad_address", "Enter a secure HTTPS repository address without a password, query, or fragment."),
     Offline => ("offline", "The repository could not be reached. Check the address and your connection, then try again."),
@@ -125,10 +133,14 @@ pub fn progress(phase: &str, percent: i32) {
 
 enum Command<'a> {
     State,
+    ReviewRelease(&'a str, &'a str),
+    InstallRelease(&'a str, &'a str, &'a str, &'a str),
     Preview(&'a str),
     Trust(&'a str, &'a str),
     Refresh(&'a str),
     RemoveRepo(&'a str),
+    #[cfg(target_os = "linux")]
+    InstallNative(&'a str, &'a str),
     Install(&'a str, &'a str),
     Update(&'a str),
     Enable(&'a str, bool),
@@ -180,6 +192,10 @@ fn parse<'a>(args: &[&'a str]) -> Result<Command<'a>> {
     use Command::*;
     Ok(match args {
         ["state"] => State,
+        ["preview", input, channel] => ReviewRelease(address(input)?, channel),
+        ["install-release", input, channel, pin, plugin] if pin.len() == 64 => {
+            InstallRelease(address(input)?, channel, pin, id(plugin)?)
+        }
         ["preview", a] => Preview(address(a)?),
         ["trust", a, fp] => {
             if fp.len() != 64
@@ -193,6 +209,8 @@ fn parse<'a>(args: &[&'a str]) -> Result<Command<'a>> {
         }
         ["refresh", a] => Refresh(address(a)?),
         ["remove-repo", a] => RemoveRepo(address(a)?),
+        #[cfg(target_os = "linux")]
+        ["install-native", binding, library] => InstallNative(binding, library),
         ["install", a, i] => Install(address(a)?, id(i)?),
         ["update", i] => Update(id(i)?),
         ["enable", i] => Enable(id(i)?, true),
@@ -264,6 +282,7 @@ fn repository_row(source: &Source, preview: bool) -> RepositoryRow<'_> {
 struct PluginRow<'a> {
     #[serde(flatten)]
     manifest: &'a Manifest,
+    dependency_status: Vec<super::dependencies::Status>,
     repo: &'a str,
     repo_name: &'a str,
     enabled: bool,
@@ -288,7 +307,7 @@ struct Snapshot<'a> {
     installed: Vec<PluginRow<'a>>,
     available: Vec<PluginRow<'a>>,
     repositories: Vec<RepositoryRow<'a>>,
-    providers: Vec<&'a super::Descriptor<String>>,
+    providers: Vec<packaged::Row<'a>>,
     /// Plugins that want the same thing. Answer with `choose`.
     choices: Vec<super::claims::Choice>,
     settings: settings::Catalog<'a>,
@@ -297,6 +316,36 @@ fn newer(candidate: &str, installed: &str) -> bool {
     matches!((semver::Version::parse(candidate),semver::Version::parse(installed)),
         (Ok(c),Ok(i)) if c.cmp_precedence(&i).is_gt())
 }
+fn dependencies(state: &State, m: &Manifest) -> Vec<super::dependencies::Status> {
+    m.links
+        .all()
+        .filter(|(url, _, _)| super::dependencies::canonical(url).is_some())
+        .map(|(url, req, optional)| {
+            let mut providers = state
+                .installed
+                .values()
+                .filter(|p| p.manifest.identifies(url));
+            let item = providers.next();
+            let status = match item {
+                None => "missing",
+                Some(_) if providers.next().is_some() => "ambiguous",
+                Some(p) if state.verify_installed(&p.manifest.id).is_err() => "damaged",
+                Some(p) if !p.manifest.satisfies(url, req) => "incompatible",
+                Some(p) if !p.enabled => "disabled",
+                Some(_) => "ready",
+            };
+            super::dependencies::Status::new(
+                url,
+                req,
+                optional,
+                status,
+                item.map(|p| p.manifest.id.as_str()),
+                item.map(|p| p.manifest.version.as_str()),
+            )
+        })
+        .collect()
+}
+
 fn snapshot<'a>(
     s: &'a State,
     providers: &'a [packaged::Provider],
@@ -313,15 +362,16 @@ fn snapshot<'a>(
     let empty = Config::new();
     for (key, item) in &s.installed {
         let m = &item.manifest;
-        let source = s
-            .repositories
-            .get(&item.repo)
-            .ok_or(Problem::CorruptState)?;
-        let latest = source
-            .catalog
-            .plugins
-            .iter()
-            .find(|candidate| candidate.id == *key && newer(&candidate.version, &m.version));
+        let source = s.repositories.get(&item.repo);
+        if source.is_none() && !item.local() {
+            return Err(Problem::CorruptState.into());
+        }
+        let latest = source.and_then(|s| {
+            s.catalog
+                .plugins
+                .iter()
+                .find(|candidate| candidate.id == *key && newer(&candidate.version, &m.version))
+        });
         let verified = s.verify_installed(key).is_ok();
         let config_valid = m.validate_config(&item.config).is_ok();
         let (reason_code, reason) = if !verified {
@@ -365,8 +415,9 @@ fn snapshot<'a>(
         }
         installed.push(PluginRow {
             manifest: m,
-            repo: &source.address,
-            repo_name: &source.catalog.name,
+            dependency_status: dependencies(s, m),
+            repo: &item.repo,
+            repo_name: source.map_or("Unsigned local plugin", |s| s.catalog.name.as_str()),
             enabled: item.enabled,
             installable: false,
             conflicting_preference: m.conflicting_preference(),
@@ -385,7 +436,13 @@ fn snapshot<'a>(
             } else {
                 "Disabled"
             },
-            package_status: if verified { "verified" } else { "damaged" },
+            package_status: if !verified {
+                "damaged"
+            } else if item.local() {
+                "local"
+            } else {
+                "verified"
+            },
             update_available: latest.is_some(),
             latest_version: latest.map_or(m.version.as_str(), |c| c.version.as_str()),
             update_compatible: latest.is_some() && update_reason.is_empty(),
@@ -408,6 +465,7 @@ fn snapshot<'a>(
             available.push(PluginRow {
                 revision: None,
                 manifest: m,
+                dependency_status: dependencies(s, m),
                 repo: &source.address,
                 repo_name: &source.catalog.name,
                 enabled: false,
@@ -435,7 +493,7 @@ fn snapshot<'a>(
         installed,
         available,
         repositories,
-        providers: providers.iter().map(|p| &p.descriptor).collect(),
+        providers: packaged::report(providers, prefs, picks),
         choices: packaged::choices(providers, prefs, picks),
         settings: settings::Catalog {
             contract: settings::CONTRACT,
@@ -488,6 +546,31 @@ fn mutate(
 fn execute(manager: &Manager, command: Command) -> Result<Vec<u8>> {
     match command {
         Command::State => state_reply(manager, &store::read(manager)?, "Plugin library loaded."),
+        Command::ReviewRelease(input, channel) => {
+            progress("synchronizing", -1);
+            let release = repository::release::load(input, channel)?;
+            let mut preview = json!(repository_row(&release.source, true));
+            preview["pin"] = json!(release.pin);
+            preview["label"] = json!(release.label);
+            let items = release
+                .source
+                .catalog
+                .plugins
+                .iter()
+                .map(|m| json!({"id":m.id,"name":m.name,"version":m.version}))
+                .collect::<Vec<_>>();
+            preview["items"] = json!(items);
+            line(
+                &json!({"ok":true,"code":"ok","message":"Review the publisher and selected plugin.","preview":preview}),
+            )
+        }
+        Command::InstallRelease(input, channel, pin, id) => {
+            progress("synchronizing", -1);
+            let release = repository::release::load(input, channel)?;
+            mutate(manager, "Plugin installed. Review it in Installed.", |s| {
+                release.install(s, pin, id)
+            })
+        }
         Command::Preview(a) => {
             progress("synchronizing", -1);
             let source = repository::preview(a)?;
@@ -533,8 +616,15 @@ fn execute(manager: &Manager, command: Command) -> Result<Vec<u8>> {
                 return Err(Problem::RepoInUse.into());
             }
             s.repositories.remove(a).ok_or(Problem::UnknownRepo)?;
+            s.release_files.remove(a);
             Ok(())
         }),
+        #[cfg(target_os = "linux")]
+        Command::InstallNative(binding, library) => mutate(
+            manager,
+            "Unsigned plugin installed. It is off until you enable it.",
+            |s| s.install_native(binding.as_ref(), library.as_ref()),
+        ),
         Command::Install(a, i) => mutate(
             manager,
             "Plugin installed. It is off until you enable it.",
@@ -786,6 +876,68 @@ mod tests {
     fn state(manager: &Manager) -> Value {
         let bytes = request(manager, &["state"]).unwrap();
         serde_json::from_slice::<Value>(&bytes).unwrap()["state"].take()
+    }
+
+    #[test]
+    fn zip_cache_is_private_to_its_manager_and_removed_with_the_source() {
+        use std::{fs, io::Write, path::Path};
+        let data = tempfile::tempdir().unwrap();
+        let bundle = tempfile::tempdir().unwrap();
+        let app = || manager("com.example.viewer", &data, &bundle);
+        let file = data.path().join("signed operation.zip");
+        let collection = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/plugin-collection");
+        {
+            let mut zip = zip::ZipWriter::new(fs::File::create(&file).unwrap());
+            let artifacts = fs::read_dir(collection.join("artifacts"))
+                .unwrap()
+                .map(|f| f.unwrap().path());
+            for input in std::iter::once(collection.join("index.json")).chain(artifacts) {
+                let entry = input
+                    .strip_prefix(&collection)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .replace('\\', "/");
+                zip.start_file(
+                    entry,
+                    zip::write::SimpleFileOptions::default()
+                        .compression_method(zip::CompressionMethod::Deflated),
+                )
+                .unwrap();
+                zip.write_all(&fs::read(&input).unwrap()).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        let input = file.to_str().unwrap();
+        let preview: Value =
+            serde_json::from_slice(&request(&app(), &["preview", input, "zip"]).unwrap()).unwrap();
+        let review = &preview["preview"];
+        let pin = review["pin"].as_str().unwrap();
+        let address = review["address"].as_str().unwrap();
+        let id = "tsuki.shadow-lift";
+        request(&app(), &["install-release", input, "zip", pin, id]).unwrap();
+        fs::remove_file(&file).unwrap();
+        let foreign = manager("com.example.other", &data, &bundle);
+        assert!(store::read(&foreign).unwrap().release_files.is_empty());
+        assert!(
+            store::read(&app())
+                .unwrap()
+                .release_files
+                .contains_key(address)
+        );
+        assert_eq!(
+            classify(&request(&app(), &["refresh", address]).unwrap_err()),
+            Problem::Reimport
+        );
+        assert_eq!(
+            classify(&request(&app(), &["remove-repo", address]).unwrap_err()),
+            Problem::RepoInUse
+        );
+        request(&app(), &["uninstall", id]).unwrap();
+        request(&app(), &["remove-repo", address]).unwrap();
+        let cleaned = store::read(&app()).unwrap();
+        assert!(cleaned.release_files.is_empty());
+        assert!(!cleaned.repositories.contains_key(address));
     }
 
     #[test]
