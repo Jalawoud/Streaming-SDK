@@ -559,10 +559,9 @@ struct M7Display {
         reserveFallback();
       }
     }
-    if (window) {
-      // Map the native surface while the transport connects. Otherwise
-      // fullscreen activation and desktop effects cost the first video frames.
-      // No history, timestamp samples or presentation feedback for this clear.
+    // A Wayland present can attach a buffer even to a hidden SDL window.
+    // Only warm a visible surface. Launcher handoff waits for actual video.
+    if (window && !(SDL_GetWindowFlags(window) & SDL_WINDOW_HIDDEN)) {
       beginDraw(slots[0]);
       if (fallback.image)
         render(slots[0].draw, fallback, extent, VK_NULL_HANDLE);
