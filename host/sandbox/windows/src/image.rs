@@ -1,7 +1,7 @@
 //! Stage the verified executable once, lock it and compare the entire image.
 //! AppContainers get read and execute access only. Native images live under
 //! Program Files with an administrator-only protected DACL.
-use super::{SystemLibrary, check, cleanup_warning, wide};
+use super::{Package, SystemLibrary, check, cleanup_warning, wide};
 use std::{
     ffi::OsString,
     fs::{self, File, OpenOptions},
@@ -187,12 +187,88 @@ pub fn open_data_file(path: &Path, read: bool, write: bool) -> io::Result<(File,
     Ok((file, (u64::from(info.dwVolumeSerialNumber), index)))
 }
 
+/// Accept a canonicalized drive path from an application package. Keep
+/// the same local-drive, parent lock and leaf checks as a normal path.
+/// Other verbatim namespaces, including UNC paths, remain unsupported.
+fn package_path(path: &Path) -> io::Result<&Path> {
+    let mut parts = path.components();
+    match parts.next() {
+        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::VerbatimDisk(_)) => {
+            let raw = path.to_str().ok_or(io::ErrorKind::PermissionDenied)?;
+            Ok(Path::new(
+                raw.strip_prefix(r"\\?\")
+                    .ok_or(io::ErrorKind::PermissionDenied)?,
+            ))
+        }
+        _ => Ok(path),
+    }
+}
+
+pub fn open_package_file(path: &Path) -> io::Result<File> {
+    open_data_file(package_path(path)?, true, false).map(|(file, _)| file)
+}
+
+/// Pin the package's local directory chain throughout enumeration. Each
+/// selected file still passes through open_package_file before staging.
+pub fn read_package_dir(path: &Path) -> io::Result<Vec<OsString>> {
+    let path = package_path(path)?;
+    let _locks = lock_local_parents(path)?;
+    let mut names = Vec::new();
+    for entry in fs::read_dir(path)? {
+        if names.len() >= 4096 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "oversized package directory",
+            ));
+        }
+        names.push(entry?.file_name());
+    }
+    Ok(names)
+}
+
+/// Select the same runtime already loaded by the trusted player, including
+/// developer builds using an SDK directory. Never search for or load a DLL
+/// on the plugin's behalf. Static players may ship SDL2 beside the adapter.
+pub fn desktop_sdl() -> io::Result<PathBuf> {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleExW};
+    let mut handle = null_mut();
+    // SAFETY: the UTF-16 constant is terminated. On success the retained
+    // reference prevents unloading until after we have copied its path.
+    if unsafe { GetModuleHandleExW(0, windows_sys::core::w!("SDL2.dll"), &mut handle) } == 0 {
+        return Ok(std::env::current_exe()?.with_file_name("SDL2.dll"));
+    }
+    let library = SystemLibrary(handle);
+    let mut path = vec![0u16; 32768];
+    // SAFETY: module remains loaded and the slice has the declared capacity.
+    let n = unsafe { GetModuleFileNameW(library.0, path.as_mut_ptr(), path.len() as u32) } as usize;
+    if n == 0 || n >= path.len() {
+        return Err(io::Error::other("desktop SDL runtime path unavailable"));
+    }
+    Ok(OsString::from_wide(&path[..n]).into())
+}
+
+/// Fixed package layout. No filename or directory is chosen by plugin code.
+pub struct ClientFiles {
+    pub provider: Vec<u8>,
+    pub stock_vrr: Option<Vec<u8>>,
+    /// The trusted adapter exports SDL calls through this proxy. Its real
+    /// SDL runtime can be a standalone SDL2 or a desktop compatibility build.
+    pub sdl: Option<SdlFiles>,
+    pub stats: bool,
+}
+
+pub struct SdlFiles {
+    pub proxy: Vec<u8>,
+    pub real: Vec<u8>,
+    pub sdl3: Option<Vec<u8>>,
+}
+
 pub(super) struct Image {
     directory: PathBuf,
     _parents: Vec<File>,
     lock: Option<File>,
-    file: Option<File>,
-    created: bool,
+    directories: Vec<(PathBuf, Option<File>)>,
+    files: Vec<(PathBuf, Option<File>)>,
 }
 
 impl Image {
@@ -201,6 +277,7 @@ impl Image {
         user: &str,
         package: &str,
         app_data: &Path,
+        files: Package<'_>,
     ) -> io::Result<Self> {
         let parent = fs::canonicalize(app_data)?;
         let parent_lock = lock_directory(&parent)?;
@@ -208,7 +285,25 @@ impl Image {
         let acl = format!(
             "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{user})(A;OICI;FRFX;;;{package})(A;OICI;RC;;;OW)"
         );
-        Self::create(bytes, directory, vec![parent_lock], &acl)
+        let mut image = Self::create(bytes, directory, vec![parent_lock], &acl)?;
+        if let Package::Scene { files, .. } = files {
+            image.stage_scene(files, &acl)?;
+        } else if let Package::Plugin(Some(package)) = files {
+            let plugins = image.directory.join("core-plugins");
+            image.subdirectory(&plugins, &acl)?;
+            image.stage(plugins.join("provider.dll"), &package.provider)?;
+            if let Some(bridge) = &package.stock_vrr {
+                image.stage(plugins.join("core.vrr.dll"), bridge)?;
+            }
+            if let Some(sdl) = &package.sdl {
+                image.stage(image.directory.join("SDL2.dll"), &sdl.proxy)?;
+                image.stage(image.directory.join("SDL2_real.dll"), &sdl.real)?;
+                if let Some(sdl3) = &sdl.sdl3 {
+                    image.stage(image.directory.join("SDL3.dll"), sdl3)?;
+                }
+            }
+        }
+        Ok(image)
     }
 
     /// Use the machine's default Program Files location. Reject network
@@ -236,18 +331,62 @@ impl Image {
             directory,
             _parents: parents,
             lock: None,
-            file: None,
-            created: false,
+            directories: Vec::new(),
+            files: Vec::new(),
         };
         image.lock = Some(lock_directory(&image.directory)?);
-        let path = image.directory.join("worker.exe");
+        image.stage(image.directory.join("worker.exe"), bytes)?;
+        Ok(image)
+    }
+
+    fn subdirectory(&mut self, path: &Path, acl: &str) -> io::Result<()> {
+        make_directory(path, acl)?;
+        self.directories.push((path.to_owned(), None));
+        self.directories.last_mut().unwrap().1 = Some(lock_directory(path)?);
+        Ok(())
+    }
+
+    fn stage_scene(&mut self, files: &[(PathBuf, Vec<u8>)], acl: &str) -> io::Result<()> {
+        let mut remaining: usize = 512 << 20;
+        let mut names = std::collections::BTreeSet::from([String::from("worker.exe")]);
+        let mut directories = std::collections::BTreeSet::new();
+        if files.is_empty() || files.len() > 4096 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        for (name, data) in files {
+            let key = scene_name(name)?;
+            if !names.insert(key) {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
+            remaining = remaining
+                .checked_sub(data.len())
+                .ok_or(io::ErrorKind::InvalidInput)?;
+            let mut current = self.directory.clone();
+            for part in name.parent().unwrap().components() {
+                current.push(part);
+                if directories.insert(current.clone()) {
+                    if directories.len() > 1024 {
+                        return Err(io::ErrorKind::InvalidInput.into());
+                    }
+                    self.subdirectory(&current, acl)?;
+                }
+            }
+            self.stage(self.directory.join(name), data)?;
+        }
+        Ok(())
+    }
+
+    fn stage(&mut self, path: PathBuf, bytes: &[u8]) -> io::Result<()> {
+        if bytes.is_empty() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         {
             let mut writer = OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .share_mode(0)
                 .open(&path)?;
-            image.created = true;
+            self.files.push((path.clone(), None));
             writer.write_all(bytes)?;
         }
         // A write handle would prevent mapping this executable. Re-open it
@@ -272,8 +411,8 @@ impl Image {
                 return Err(io::ErrorKind::InvalidData.into());
             }
         }
-        image.file = Some(file);
-        Ok(image)
+        self.files.last_mut().unwrap().1 = Some(file);
+        Ok(())
     }
 
     pub(super) fn path(&self) -> Vec<u16> {
@@ -286,11 +425,54 @@ impl Image {
     }
 }
 
+// Accept a portable subset of relative names. Reject device aliases,
+// drive-relative names, UNC paths, streams and parent/current components
+// before joining the name to the private, locked staging directory.
+pub(super) fn scene_name(path: &Path) -> io::Result<String> {
+    let invalid = io::ErrorKind::InvalidInput;
+    let raw = path.to_str().ok_or(invalid)?;
+    if raw.len() > 240 {
+        return Err(invalid.into());
+    }
+    for part in raw.split(['/', '\\']) {
+        if part.is_empty()
+            || part.ends_with(['.', ' '])
+            || !part
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-_+ .".contains(&c))
+        {
+            return Err(invalid.into());
+        }
+        let base = part
+            .split('.')
+            .next()
+            .unwrap()
+            .trim_end()
+            .to_ascii_uppercase();
+        if matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            || (base.len() == 4
+                && base.as_bytes()[3].is_ascii_digit()
+                && (base.starts_with("COM") || base.starts_with("LPT")))
+        {
+            return Err(invalid.into());
+        }
+    }
+    Ok(raw.replace('\\', "/").to_ascii_lowercase())
+}
+
 impl Drop for Image {
     fn drop(&mut self) {
-        drop(self.file.take());
-        if self.created && fs::remove_file(self.directory.join("worker.exe")).is_err() {
-            cleanup_warning("Windows could not remove the staged worker image");
+        for (path, lock) in self.files.drain(..).rev() {
+            drop(lock);
+            if fs::remove_file(path).is_err() {
+                cleanup_warning("Windows could not remove a staged worker file");
+            }
+        }
+        for (path, lock) in self.directories.drain(..).rev() {
+            drop(lock);
+            if fs::remove_dir(path).is_err() {
+                cleanup_warning("Windows could not remove a staged worker directory");
+            }
         }
         drop(self.lock.take());
         // Remove only our empty directory. Never follow unknown children.

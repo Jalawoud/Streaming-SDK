@@ -251,6 +251,7 @@ fn opening_grant_without_inspection_cannot_load_a_library() -> Result<()> {
         Ok(Dispatch {
             grants,
             repair: None,
+            external: None,
         })
     }
     // This selection deliberately lacks any path. The policy denial must

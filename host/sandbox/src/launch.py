@@ -32,6 +32,8 @@ if args[0] == "--account":
             sys.exit("worker retained supplementary groups")
     if os.getresuid() != (uid,) * 3 or os.getresgid() != (gid,) * 3:
         sys.exit("worker account setup failed")
+if args[0] == "--client-plugin":
+    args = client_plugin(args[1], args[2:])
 if args[0] == "--processor":
     # A frame processor receives exactly one approved render device and its
     # VA-API runtime. It cannot request custom libraries or a fallback device.

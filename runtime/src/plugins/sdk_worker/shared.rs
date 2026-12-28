@@ -29,6 +29,13 @@ pub(crate) fn shutdown() {
 
 impl Core {
     fn start() -> Result<Arc<Self>> {
+        Self::spawn(Sandbox::new(
+            "core.tsuki",
+            include_bytes!(env!("TSUKI_CORE_IMAGE")),
+        ))
+    }
+
+    fn spawn(sandbox: Sandbox<'_>) -> Result<Arc<Self>> {
         let (transport, requests, responses) = transport::Transport::pipes()?;
         #[cfg(target_os = "linux")]
         let (requests, responses) = (requests.into(), responses.into());
@@ -41,7 +48,7 @@ impl Core {
                 requests.as_handle().try_clone_to_owned()?,
             )
         };
-        let process = Sandbox::new("core.tsuki", include_bytes!(env!("TSUKI_CORE_IMAGE")))
+        let process = sandbox
             .spawn(requests, responses)
             .map_err(|e| format!("cannot start SDK User core sandbox: {e}"))?;
         #[cfg(windows)]
@@ -121,6 +128,38 @@ impl Channel {
             }
             Arc::clone(slot.as_ref().unwrap())
         };
+        Self::attach(core, owner, true)
+    }
+
+    // This private process is never placed in CORE. The package cannot see
+    // any other role's data, even when it faults or exits during inspection.
+    pub(super) fn external_pacing(path: &std::path::Path) -> Result<Self> {
+        let id = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| {
+                s.starts_with("core.vrr.")
+                    && s.len() <= 64
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
+            })
+            .ok_or("invalid external pacing library")?;
+        let library = crate::plugins::external::snapshot(path)?;
+        let mut sandbox = Sandbox::new(id, include_bytes!(env!("TSUKI_CORE_IMAGE")));
+        sandbox.resources.client_plugin = Some(vibeshine_sdk_sandbox::ClientPlugin {
+            library: &library,
+            stock_vrr: Some(include_bytes!(env!("TSUKI_VRR_BRIDGE"))),
+            media: false,
+            stats: false,
+            #[cfg(windows)]
+            sdl_proxy: None,
+        });
+        let channel = Self::attach(Core::spawn(sandbox)?, "external.video-pacing", false)?;
+        eprintln!("[plugins] {id}: independent SDK User pacing worker, no additional grants");
+        Ok(channel)
+    }
+
+    fn attach(core: Arc<Core>, owner: &str, shared: bool) -> Result<Self> {
         let id = core.id()?;
         let lane = lane(owner);
         let mut frame = vec![0; HEADER];
@@ -131,7 +170,9 @@ impl Channel {
         }
         if id == 1 {
             core.process.lock().unwrap().confirm();
-            eprintln!("[plugins] core.tsuki: shared SDK User worker, no additional grants");
+            if shared {
+                eprintln!("[plugins] core.tsuki: shared SDK User worker, no additional grants");
+            }
         }
         eprintln!("[plugins] {owner}: core channel {id}");
         Ok(Self {

@@ -75,6 +75,8 @@ pub(crate) fn spawn<A: Supervision>(
             "\n",
             include_str!("process_filter.py"),
             "\n",
+            include_str!("client_plugin.py"),
+            "\n",
             include_str!("launch.py")
         ),
     ]);
@@ -83,6 +85,15 @@ pub(crate) fn spawn<A: Supervision>(
         &account.uid.to_string(),
         &account.gid.to_string(),
     ]);
+    if let Some(package) = &resources.client_plugin {
+        launch.arg("--client-plugin").arg(if package.media {
+            "media"
+        } else if package.stock_vrr.is_some() {
+            "timing"
+        } else {
+            "library"
+        });
+    }
     if let Some(node) = resources.processor {
         launch.arg("--processor").arg(node);
     }
@@ -159,6 +170,22 @@ pub(crate) fn spawn<A: Supervision>(
     }
     let (host, diagnostics) = UnixStream::pair()?;
     send_fd(&host, b"I", image.as_fd())?;
+    if let Some(package) = &resources.client_plugin {
+        send_fd(&host, b"P", sealed_image(package.library)?.as_fd())?;
+        if let Some(bridge) = package.stock_vrr {
+            send_fd(&host, b"V", sealed_image(bridge)?.as_fd())?;
+        }
+        if package.media {
+            // Expose the single public HUD flag to existing overlay APIs,
+            // without mounting procfs or revealing backend arguments.
+            let args: &[u8] = if package.stats {
+                b"tsuki\0--stats\0"
+            } else {
+                b"tsuki\0"
+            };
+            send_fd(&host, b"C", sealed_image(args)?.as_fd())?;
+        }
+    }
     let mut media = None;
     if let Some(network) = resources.network.take() {
         let (broker, endpoint) = UnixStream::pair()?;

@@ -1,0 +1,36 @@
+#pragma once
+#include "media.h"
+
+namespace external::drawing {
+
+// This part of the wire protocol carries only fixed-width values followed
+// by tightly packed 4-byte pixels (RGBA8 on GL, native DXGI on D3D). Never serialize
+// M7DrawFrameV1, M7ImageV1, or any GL object names, even as placeholders.
+enum : uint64_t { Layer = 1, Effect = 2, Viewport = 4, Redraw = 8 };
+enum : uint32_t { PaintLayer = 10, PaintEffect, GetViewport, GetRedraw };
+constexpr size_t MaxImages = 2 + 8; // picture, history, and M7_MAX_SOURCES
+
+struct Frame {
+  M7FrameMeta meta;
+  M7ViewportV1 picture;
+  uint64_t id, target_us, now_us;
+  uint32_t epoch, width, height, colour, fresh, count, format, reserved;
+};
+
+struct Image {
+  uint64_t id;
+  uint32_t kind, width, height, colour;
+  float content[4];
+  uint32_t format;
+  char name[68]; // provider ids are limited to 64 bytes
+};
+
+static_assert(sizeof(Frame) == 144 && sizeof(Image) == 112 && sizeof(M7LayerV1) == 24);
+
+inline size_t pixels(uint32_t width, uint32_t height) {
+  if (!width || !height || width > 8192 || height > 8192) return 0;
+  const size_t bytes = size_t(width) * height * 4;
+  return bytes <= LIMIT - sizeof(int32_t) - sizeof(M7LayerV1) ? bytes : 0;
+}
+
+} // namespace external::drawing

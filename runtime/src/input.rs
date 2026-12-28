@@ -645,6 +645,8 @@ mod session_pads {
         fn ml_pad_is_foreground() -> i32;
         #[cfg(windows)]
         fn ml_pad_read(p: *mut Pad) -> u32;
+        #[cfg(any(target_os = "linux", windows))]
+        fn m7_external_input_focus(enabled: i32);
         fn ml_pad_attribute_size(family: u8, caps: u16) -> i32;
         fn ml_pad_arrive(
             family: i32,
@@ -908,6 +910,19 @@ mod session_pads {
             Ok(result)
         }
         fn sample(&mut self) -> Result<Sample> {
+            // A separate OS viewer window can own focus on Windows; keep the
+            // process-wide foreground check alongside the SDL window flag.
+            #[cfg(windows)]
+            let focused = unsafe { ml_pad_is_foreground() != 0 };
+            #[cfg(not(windows))]
+            let focused = self.focused;
+            #[cfg(any(target_os = "linux", windows))]
+            if matches!(self.devices, Devices::Package(_)) {
+                // Apply focus to the snapshot before it reaches an isolated
+                // provider, in addition to gating the returned reports below.
+                // SAFETY: one boolean consumed on the current viewer thread.
+                unsafe { m7_external_input_focus(i32::from(self.background || focused)) };
+            }
             let (mut sample, selected) = self.read()?;
             if selected != self.selected {
                 println!(
@@ -919,12 +934,6 @@ mod session_pads {
             if let Devices::Local(Some(pads)) = &mut self.devices {
                 sample.feedback = pads.feedback();
             }
-            // A separate OS viewer window can own focus on Windows; keep the
-            // process-wide foreground check alongside the SDL window flag.
-            #[cfg(windows)]
-            let focused = unsafe { ml_pad_is_foreground() != 0 };
-            #[cfg(not(windows))]
-            let focused = self.focused;
             sample.forward = self.background || focused;
             if self.forwarding != Some(sample.forward) {
                 self.forwarding = Some(sample.forward);

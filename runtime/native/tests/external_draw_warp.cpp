@@ -1,0 +1,165 @@
+// No package code runs in this test process. These two tables belong to
+// the viewer's IPC adapters. Their shared DLL executes in an AppContainer.
+#include "../external/draw_d3d.h"
+#include <cstdio>
+
+extern "C" void *m7_external_open(void *, const M7OpenV1 *);
+
+namespace {
+using namespace external::drawing;
+using d3d::ComPtr;
+constexpr UINT W = 960, H = 540;
+constexpr UINT SW = W / 2, SH = H / 2;
+
+struct Instance {
+  const M7MediaV1 *api;
+  void *ctx;
+  ~Instance() { if (ctx) api->close(ctx); }
+};
+
+struct Screen {
+  ComPtr<ID3D11Device> device;
+  ComPtr<ID3D11DeviceContext> context;
+  ComPtr<ID3D11Texture2D> texture;
+  ComPtr<ID3D11RenderTargetView> view;
+  d3d::Readback readback;
+  std::vector<uint32_t> pixels = std::vector<uint32_t>(W * H);
+
+  bool open() {
+    auto d = d3d::descriptor(W, H, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET);
+    return SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                      D3D11_SDK_VERSION, &device, nullptr, &context)) &&
+           SUCCEEDED(device->CreateTexture2D(&d, nullptr, &texture)) &&
+           SUCCEEDED(device->CreateRenderTargetView(texture.Get(), nullptr, &view));
+  }
+
+  bool read() {
+    return readback.copy(device.Get(), context.Get(), texture.Get(), W, H,
+                         reinterpret_cast<uint8_t *>(pixels.data()), pixels.size() * 4);
+  }
+};
+} // namespace
+
+// mode: 0 = picture effect, 1 = controller menu, 2 = graph overlay.
+// On failure report the exact check instead of accepting a successful open.
+extern "C" int m7_test_external_draw(unsigned mode, const M7MediaV1 *draw, void *draw_channel,
+                                     const M7MediaV1 *aux, void *aux_channel) try {
+  Screen screen;
+  if (!screen.open()) return __LINE__;
+  const M7SettingV1 settings[] = {{"enabled", "true"}, {"upscaler", "FSR1"},
+      {"chips", "true"}, {"incoming_frametime", "true"}, {"position", "Right"},
+      {"shortcut", "Start+Select+L1+R1"}, {nullptr, nullptr}};
+  M7DrawOpenV1 open{};
+  open.base.size = sizeof(open);
+  open.base.settings = settings;
+  open.base.width = SW;
+  open.base.height = SH;
+  open.base.fps = 60;
+  open.base.format = 1;
+  open.device = screen.device.Get();
+  open.backend = M7_DRAW_D3D11;
+  Instance picture{draw, m7_external_open(draw_channel, &open.base)};
+  if (!picture.ctx || draw->size < sizeof(M7DrawMediaV1)) return __LINE__;
+  auto *api = reinterpret_cast<const M7DrawMediaV1 *>(draw);
+  open.base.size = sizeof(open.base);
+  open.base.settings = nullptr;
+  Instance other{aux, m7_external_open(aux_channel, &open.base)};
+  if (!other.ctx) return __LINE__;
+
+  M7FrameMeta meta{};
+  M7DrawFrameV1 frame{};
+  frame.size = sizeof(frame);
+  frame.width = W;
+  frame.height = H;
+  frame.frame = &meta;
+  frame.context = screen.context.Get();
+  frame.target = screen.view.Get();
+  frame.picture = {{0, 0, 1, 1}, {0, 0, 1, 1}};
+  auto advance = [&]() {
+    ++frame.id;
+    frame.now_us = 16667 * frame.id;
+    meta.tags[0] = uint32_t(frame.id);
+    meta.tags[1] = meta.tags[0] * 1500;
+    meta.tags[2] = 1;
+    meta.decode_submit_us = frame.now_us;
+  };
+
+  if (!mode) {
+    if (!api->effect || !aux->filter) return __LINE__;
+    // Exercise both crossings: a green input picture has to be replaced
+    // with a two-tone image from the planar filter in the same worker.
+    const float green[4] = {0, 1, 0, 1};
+    screen.context->ClearRenderTargetView(screen.view.Get(), green);
+    M7ImageV1 image{};
+    image.width = W;
+    image.height = H;
+    image.texture = screen.texture.Get();
+    frame.images = &image;
+    frame.image_count = 1;
+    frame.image_size = sizeof(image);
+    std::vector<uint8_t> yuv(SW * SH * 3 / 2, 128);
+    for (unsigned pass = 0; pass < 2; ++pass) {
+      advance();
+      image.id = frame.id;
+      for (UINT i = 0; i < SW * SH; ++i) yuv[i] = ((i % SW < SW / 2) != bool(pass)) ? 60 : 191;
+      if (aux->filter(other.ctx, yuv.data(), yuv.size(), &meta)) return __LINE__;
+      if (api->effect(picture.ctx, &frame) != 1 || !screen.read()) return __LINE__;
+      auto left = screen.pixels[H / 2 * W + W / 4], right = screen.pixels[H / 2 * W + W * 3 / 4];
+      std::fprintf(stderr, "WARP scaler %u: left=%08x right=%08x\n", pass, left, right);
+      for (unsigned shift : {0u, 8u, 16u}) {
+        unsigned dark = ((pass ? right : left) >> shift) & 255;
+        unsigned bright = ((pass ? left : right) >> shift) & 255;
+        if (dark < 40 || dark > 65 || bright < 190 || bright > 220) return __LINE__;
+      }
+    }
+    return 0;
+  }
+
+  if (!api->layer || aux->size < sizeof(M7MapperV1)) return __LINE__;
+  auto *keys = reinterpret_cast<const M7MapperV1 *>(aux);
+  if (!keys->map) return __LINE__;
+  M7LayerV1 layer{};
+  layer.size = sizeof(layer);
+  frame.fresh = 1;
+  advance();
+  if (api->layer(picture.ctx, &frame, &layer) != 0 || layer.area[2] > 0) return __LINE__;
+  for (bool show : {true, false}) {
+    M7FocusedEventV1 key{};
+    key.base.width = W;
+    key.base.height = H;
+    key.base.flags = M7_INPUT_WATCH;
+    key.base.modifiers = 7; // Ctrl+Alt+Shift
+    key.base.code = mode == 1 ? 18 : 22; // SDL O, S
+    M7InputReportV1 reports[16]{};
+    for (unsigned kind : {M7_KEY_DOWN, M7_KEY_UP}) {
+      key.base.kind = kind;
+      if (keys->map(other.ctx, &key, reports, 16) == -1) return __LINE__;
+    }
+    auto deadline = GetTickCount64() + 5000;
+    for (;;) {
+      advance();
+      const int result = api->layer(picture.ctx, &frame, &layer);
+      if (result < 0) return __LINE__;
+      if (!show && layer.area[2] == 0) break;
+      if (show && result == 1 && layer.area[2] > 0) {
+        if (!screen.read()) return __LINE__;
+        unsigned opaque = 0, bright = 0;
+        for (uint32_t pixel : screen.pixels) {
+          opaque += (pixel >> 24) != 0;
+          bright += (pixel & 255) > 120 && ((pixel >> 16) & 255) > 120;
+        }
+        std::fprintf(stderr, "WARP %s: %u nontransparent, %u bright pixels\n",
+                     mode == 1 ? "menu" : "graphs", opaque, bright);
+        if (opaque < 10000 || bright < 100) return __LINE__;
+        if (mode == 1 && !(layer.flags & M7_LAYER_FOCUS)) return __LINE__;
+        frame.fresh = 0;
+        break;
+      }
+      if (GetTickCount64() > deadline) return __LINE__;
+      Sleep(20);
+    }
+  }
+  return 0;
+} catch (...) {
+  return __LINE__;
+}

@@ -1,0 +1,27 @@
+#pragma once
+#include "media.h"
+
+namespace external {
+enum Operation : uint32_t { Inspect, Open, Close, Reset, Release, Filter };
+
+inline bool is_input(const std::string &contract) {
+  return contract == "controller-source/1" || contract == "desktop-input/1" ||
+         contract == "session-hooks/1";
+}
+
+inline bool put_string(Bytes &out, const char *text) {
+  if (!text) return false;
+  size_t n = std::strlen(text);
+  if (n > 65536 || out.size() + sizeof(uint32_t) + n > LIMIT) return false;
+  append(out, uint32_t(n));
+  append(out, text, n);
+  return true;
+}
+
+inline bool get_string(Reader &in, std::string &text) {
+  uint32_t size;
+  if (!in.read(size) || size > 65536 || size > in.left()) return false;
+  text.resize(size);
+  return in.read(text.data(), size) && text.find('\0') == std::string::npos;
+}
+} // namespace external

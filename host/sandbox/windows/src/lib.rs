@@ -7,7 +7,9 @@
 mod identity;
 mod image;
 pub use identity::{account, native_account};
-pub use image::open_data_file;
+pub use image::{
+    ClientFiles, SdlFiles, desktop_sdl, open_data_file, open_package_file, read_package_dir,
+};
 
 use std::{
     collections::BTreeMap,
@@ -242,26 +244,86 @@ pub fn spawn_checked(
     extra: &[OwnedHandle],
     ready: impl FnOnce() -> bool,
 ) -> io::Result<Child> {
+    spawn_package_checked(bytes, None, vars, stdin, stdout, stderr, extra, ready)
+}
+
+/// The AppContainer receives only fixed-name, locked copies next to the
+/// adapter executable. No host plugin directory, search path or command line
+/// is made available to the worker.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_package_checked(
+    bytes: &[u8],
+    files: Option<&ClientFiles>,
+    vars: &[(String, String)],
+    stdin: OwnedHandle,
+    stdout: OwnedHandle,
+    stderr: OwnedHandle,
+    extra: &[OwnedHandle],
+    ready: impl FnOnce() -> bool,
+) -> io::Result<Child> {
+    prepare_container(bytes, vars, Package::Plugin(files))?
+        .start(stdin, stdout, stderr, extra, ready)
+}
+
+/// Launch the offscreen Qt adapter with only the selected resource bundle
+/// and its runtime dependencies. No host display or API handles are inherited.
+/// The caller owns the verified adapter bytes and the reviewed file list.
+pub fn spawn_scene_checked(
+    bytes: &[u8],
+    files: &[(std::path::PathBuf, Vec<u8>)],
+    smoke: bool,
+    stdin: OwnedHandle,
+    stdout: OwnedHandle,
+    stderr: OwnedHandle,
+) -> io::Result<Child> {
+    prepare_container(bytes, &[], Package::Scene { files, smoke })?.start(
+        stdin,
+        stdout,
+        stderr,
+        &[],
+        || true,
+    )
+}
+
+enum Package<'a> {
+    Plugin(Option<&'a ClientFiles>),
+    Scene {
+        files: &'a [(std::path::PathBuf, Vec<u8>)],
+        smoke: bool,
+    },
+}
+
+fn prepare_container(
+    bytes: &[u8],
+    vars: &[(String, String)],
+    files: Package<'_>,
+) -> io::Result<Launch> {
+    let command = match files {
+        Package::Scene { smoke: false, .. } => "worker.exe --isolated-scene",
+        Package::Scene { smoke: true, .. } => "worker.exe --isolated-scene --smoke",
+        Package::Plugin(Some(f)) if f.stats => "worker.exe --stats",
+        Package::Plugin(_) => "worker.exe",
+    };
     let local = image::local_folder().map_err(stage("local application data"))?;
     let env = environment(vars, Some(&local)).map_err(stage("worker environment"))?;
     let user = account().map_err(stage("user token"))?;
     let (profile, sid) = identity::Profile::create().map_err(stage("AppContainer profile"))?;
     let package = sid.text().map_err(stage("AppContainer SID"))?;
-    let image =
-        image::Image::new(bytes, &user, &package, &local).map_err(stage("locked worker image"))?;
+    let image = image::Image::new(bytes, &user, &package, &local, files)
+        .map_err(stage("locked worker image"))?;
     let limited = identity::limited_user().map_err(stage("limited user"))?;
-    Launch {
+    Ok(Launch {
         env,
         image,
         profile: Some(profile),
+        command,
         identity: Identity::Container {
             user,
             sid,
             package,
             limited,
         },
-    }
-    .start(stdin, stdout, stderr, extra, ready)
+    })
 }
 
 /// Launch only an independently approved, verified full-trust provider.
@@ -284,6 +346,7 @@ pub fn spawn_native_checked(
         image,
         identity: Identity::Native(host),
         profile: None,
+        command: "worker.exe",
     }
     .start(stdin, stdout, stderr, extra, ready)
 }
@@ -303,6 +366,7 @@ struct Launch {
     image: image::Image,
     identity: Identity,
     profile: Option<identity::Profile>,
+    command: &'static str,
 }
 
 impl Launch {
@@ -374,7 +438,7 @@ impl Launch {
             lpAttributeList: attrs.list(),
         };
         let mut info = PROCESS_INFORMATION::default();
-        let mut command = wide("worker.exe");
+        let mut command = wide(self.command);
         let (process, thread) = unsafe {
             // SAFETY: only the declared pipes are inherited. All strings are
             // NUL-terminated and env is a double-NUL terminated Unicode block.

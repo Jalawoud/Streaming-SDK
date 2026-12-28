@@ -1276,7 +1276,7 @@ static void pluginCopy(const M7DrawFrameV1 *frame, const M7ImageV1 &image) {
                  target.image, VK_IMAGE_LAYOUT_GENERAL, 1, &blit, VK_FILTER_NEAREST);
 }
 
-static void pluginTest(bool hdr) {
+static void pluginTest(bool hdr, bool split = false) {
   std::unique_ptr<M7Display> d(m7_display_open_input(nullptr, 0x40000, 256, 256,
       hdr, 1, 0, 0, nullptr, 0, 0, M7_INPUT_DECODER));
   require(bool(d), SDL_GetError());
@@ -1311,7 +1311,13 @@ static void pluginTest(bool hdr) {
   in.source = &source;
   in.view = {{.5f, 0, .5f, 1}, {0, 0, .5f, 1}};
   in.effect.flags = M7_DRAW_PREVIOUS;
-  in.effect.run = [](void *, const M7DrawFrameV1 *frame) {
+  in.effect.context = &split;
+  in.effect.run = [](void *context, const M7DrawFrameV1 *frame) {
+    if (*static_cast<bool *>(context)) {
+      auto &bridge = *static_cast<const M7VulkanBrokerFrame *>(frame->context);
+      if (bridge.base.size != sizeof(bridge) || !bridge.submit(bridge.owner, bridge.base.command))
+        return -1;
+    }
     auto *picture = m7_find_image(frame, M7_IMAGE_PICTURE, nullptr);
     auto *previous = m7_find_image(frame, M7_IMAGE_PREVIOUS, nullptr);
     const auto expected = m7_generated(frame->frame) ? 1 : frame->id - 1;
@@ -1441,6 +1447,8 @@ int main(int argc, char **argv) try {
   if (argc == 2 && !std::strcmp(argv[1], "plugins")) {
     pluginTest(false);
     pluginTest(true);
+    pluginTest(false, true);
+    pluginTest(true, true);
     return 0;
   }
   if (argc == 2 && !std::strcmp(argv[1], "planar")) {

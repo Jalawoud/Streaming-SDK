@@ -434,6 +434,26 @@ pub(crate) struct FocusedEvent {
     now_us: u64,
     viewport: Viewport,
 }
+#[cfg(all(test, target_os = "linux"))]
+impl FocusedEvent {
+    pub(crate) fn shortcut(code: Scancode, down: bool, width: u32, height: u32) -> Self {
+        Self {
+            base: DesktopEvent {
+                kind: if down { 1 } else { 2 },
+                flags: WATCH,
+                modifiers: 7,
+                code: code as u32,
+                width,
+                height,
+                ..DesktopEvent::default()
+            },
+            pressure: 0.,
+            contacts_supported: 0,
+            now_us: 0,
+            viewport: Viewport::default(),
+        }
+    }
+}
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
 pub(crate) struct InputReport {

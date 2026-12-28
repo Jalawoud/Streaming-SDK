@@ -1,5 +1,6 @@
 //! One SDK User process per client session. Video and audio run on
-//! independent ordered threads. No package code is loaded here.
+//! independent ordered threads. An isolated external pacing channel uses
+//! a separate instance of this image with only that provider mounted.
 #![deny(unsafe_op_in_unsafe_fn)]
 extern crate opusic_sys;
 #[allow(dead_code)]
@@ -21,6 +22,7 @@ type Request = unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut u8, usiz
 type Destroy = unsafe extern "C" fn(*mut c_void);
 unsafe extern "C" {
     fn m7_vrr_session() -> *mut c_void;
+    fn m7_vrr_external_session() -> *mut c_void;
     fn m7_vrr_destroy(p: *mut c_void);
     fn m7_vrr_request(p: *mut c_void, data: *const u8, len: usize, out: *mut u8, cap: usize)
     -> i32;
@@ -54,9 +56,15 @@ enum Role {
 }
 impl Role {
     fn open(name: &str) -> Option<Self> {
-        // SAFETY: only statically linked constructors. State lives on one
-        // lane until close, rejection or EOF.
+        // SAFETY: each constructor returns its own session or null. State
+        // lives on one lane until close, rejection or EOF.
         Some(match name {
+            "external.video-pacing" => Self::Pacing(Policy(
+                // SAFETY: only private pacing processes have a mounted provider.
+                NonNull::new(unsafe { m7_vrr_external_session() })?,
+                m7_vrr_request,
+                m7_vrr_destroy,
+            )),
             "core.vrr" => Self::Pacing(Policy(
                 NonNull::new(unsafe { m7_vrr_session() })?,
                 m7_vrr_request,

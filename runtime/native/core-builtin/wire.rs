@@ -22,6 +22,7 @@ pub fn lane(owner: &str) -> u8 {
         | "core.dxgi-render"
         | "core.grayscale"
         | "core.vrr"
+        | "external.video-pacing"
         | "core.video-repair.fsr3" => VIDEO,
         _ => CONTROL,
     }

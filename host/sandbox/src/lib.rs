@@ -20,9 +20,12 @@ mod process;
 pub use process::WorkerProcess;
 #[cfg(windows)]
 pub mod windows {
-    pub use vibeshine_worker_windows::account;
     #[cfg(feature = "native")]
     pub use vibeshine_worker_windows::native_account;
+    pub use vibeshine_worker_windows::{
+        Child as SceneChild, account, open_data_file, open_package_file, read_package_dir,
+        spawn_scene_checked,
+    };
 }
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -149,10 +152,26 @@ pub struct NetworkChannel {
     pub retire: Box<dyn FnOnce() -> Option<std::io::ErrorKind> + Send>,
 }
 
+/// A snapshot for a client-side ABI adapter. Only these bytes cross the
+/// boundary. No user-controlled mount points or loader paths are accepted.
+pub struct ClientPlugin<'a> {
+    pub library: &'a [u8],
+    /// Optional host-built timing bridge. Never a second external provider.
+    pub stock_vrr: Option<&'a [u8]>,
+    /// Include the software rendering and SDL runtime for media providers.
+    pub media: bool,
+    /// A presentation preference, never the player's full command line.
+    pub stats: bool,
+    /// The host-built SDL facade exporting the worker's broker callbacks.
+    #[cfg(windows)]
+    pub sdl_proxy: Option<&'a [u8]>,
+}
+
 /// Optional endpoints supplied by a trusted host. A grant alone never creates
 /// a resource. Device endpoints are available only in the Linux launcher.
 #[derive(Default)]
 pub struct Resources<'a> {
+    pub client_plugin: Option<ClientPlugin<'a>>,
     /// Legacy host-supplied channel on Linux. On Windows only named peers
     /// can provision this channel, after the launcher filters the approval.
     pub network: Option<NetworkChannel>,
@@ -382,6 +401,32 @@ impl Resources<'_> {
         #[cfg(windows)]
         if self.network.is_some() {
             return Err("Windows network access requires named peers".into());
+        }
+        if let Some(package) = &self.client_plugin {
+            if !activation.is_some_and(|a| a.level() == Level::User)
+                || package.library.is_empty()
+                || package.library.len() > 64 << 20
+                || package
+                    .stock_vrr
+                    .is_some_and(|v| v.is_empty() || v.len() > 64 << 20)
+                || (package.media && package.stock_vrr.is_some())
+                || self.gpu.is_some()
+                || self.encoder.is_some()
+                || self.network.is_some()
+                || self.named_network.is_some()
+                || self.files.is_some()
+                || self.settings.is_some()
+                || self.services.is_some()
+                || self.state.is_some()
+            {
+                return Err(
+                    "client adapters require a bounded User package without extra grants".into(),
+                );
+            }
+            #[cfg(target_os = "linux")]
+            if self.processor.is_some() || self.encoder_channel.is_some() {
+                return Err("client adapters cannot use a hardware channel".into());
+            }
         }
         if let Some(named) = self.named_network.take() {
             if self.network.is_some() {

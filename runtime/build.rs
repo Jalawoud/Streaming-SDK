@@ -5,6 +5,9 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[path = "native/external/build_windows.rs"]
+mod build_windows;
+
 const COMMON: &str = "94c65fd364d17b223f00a8763c9a5d94a66cb8dd";
 const ENET: &str = "98dbb897ac4a7208038e0782cddedf89dcf0723a";
 const NANORS: &str = "a9b1636f9c98dbfdd0daeaf6982ccd24d1c30f29";
@@ -65,10 +68,74 @@ fn build_worker(root: &Path, windows: bool) {
     } else {
         "tsuki-core-worker"
     };
+    let bridge = if windows {
+        "core.vrr.dll"
+    } else {
+        "core.vrr.so"
+    };
+    println!(
+        "cargo:rustc-env=TSUKI_VRR_BRIDGE={}",
+        output.join(&target).join("release").join(bridge).display()
+    );
     println!(
         "cargo:rustc-env=TSUKI_CORE_IMAGE={}",
         output.join(&target).join("release").join(exe).display()
     );
+}
+
+// Compile the private native adapter as a separate image. Only the proxy
+// callback tables are linked into the viewer; dlopen runs in the worker.
+fn build_linux_media(root: &Path) {
+    let parts = ["media", "input", "input_sdl", "audio", "draw"];
+    let mut cpp = cc::Build::new();
+    cpp.cpp(true)
+        .std("c++17")
+        .flag_if_supported("-O2")
+        .include("../client/include")
+        .include("native")
+        .includes(
+            pkg_config::Config::new()
+                .atleast_version("2.24.0")
+                .probe("sdl2")
+                .expect("SDL 2.24 or newer for virtual controller support")
+                .include_paths,
+        );
+    let mut worker = cpp.get_compiler().to_command();
+    for pkg in ["sdl2", "egl", "gl"] {
+        let module = pkg_config::Config::new()
+            .cargo_metadata(false)
+            .probe(pkg)
+            .expect("media adapter development files");
+        for path in module.link_paths {
+            worker.arg("-L").arg(path);
+        }
+        for path in module.include_paths {
+            worker.arg("-I").arg(path);
+        }
+    }
+    for part in parts {
+        cpp.file(format!("native/external/{part}_host.cpp"));
+        worker.arg(format!("native/external/{part}_worker.cpp"));
+    }
+    cpp.compile("tsuki_media_broker");
+    println!("cargo:rustc-link-lib=GL");
+    let exe = root.join("tsuki-media-worker");
+    let status = worker
+        .args([
+            "-rdynamic",
+            "-Wl,-z,relro,-z,now",
+            "-lSDL2",
+            "-ldl",
+            "-pthread",
+            "-lGL",
+            "-lEGL",
+            "-o",
+        ])
+        .arg(&exe)
+        .status()
+        .expect("build SDK media worker");
+    assert!(status.success(), "could not build isolated media adapter");
+    println!("cargo:rustc-env=TSUKI_MEDIA_IMAGE={}", exe.display());
 }
 
 fn main() {
@@ -148,6 +215,11 @@ fn main() {
         .file("native/wayland_feedback.c");
     if windows || linux {
         build_worker(&root, windows);
+        if windows {
+            build_windows::build(&root);
+        } else {
+            build_linux_media(&root);
+        }
         let shader = root.join("m7_repair_shader.h");
         let generated = Command::new("cmake")
             .arg(if windows {

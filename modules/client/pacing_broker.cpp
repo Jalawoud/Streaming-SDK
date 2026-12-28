@@ -13,6 +13,7 @@
 #include <mutex>
 #include <type_traits>
 #ifdef __linux__
+#include <dlfcn.h>
 #include "core-vrr/playout_rpc.h"
 #elif defined(_WIN32)
 #include "dxgi_planning.h"
@@ -25,6 +26,9 @@ using namespace VrrRpc;
 // presenter owns the stack. Only draw_graph can run on another thread.
 struct Connection {
   void *worker = nullptr;
+  bool external = false;
+  Ack capabilities = 0;
+  M7PacingV1 callbacks{};
   // Only value notifications may wait. Every query (including teardown)
   // drains this bounded prefix in order on the same policy instance.
   unsigned char pending[MaxPending]{};
@@ -135,6 +139,19 @@ bool proxy_playout(const PlayoutRequest &in, PlayoutReply &out) {
 #endif
 
 int configure(const M7SettingV1 *settings) {
+  if (connection.external) {
+    PluginSettings values{};
+    for (auto *p = settings; p && p->key; ++p) {
+      if (!p->value || values.count == 32) return -1;
+      auto &field = values.entries[values.count++];
+      const auto k = std::strlen(p->key), v = std::strlen(p->value);
+      if (!k || k >= sizeof(field.key) || v >= sizeof(field.value)) return -1;
+      std::memcpy(field.key, p->key, k);
+      std::memcpy(field.value, p->value, v);
+    }
+    Ack ok;
+    return exchange(Op::PluginSettings, values, ok) && ok == 1 ? 0 : -1;
+  }
   const char *value = m7_setting(settings, "graph_line_width");
   if (!value || *value < '1' || *value > '4' || value[1]) return -1;
   Ack ok;
@@ -144,7 +161,15 @@ int configure(const M7SettingV1 *settings) {
 Policy *open(int fps, int refresh, int adaptive, int scheduled, int vsync, int options,
              const int32_t *settings) {
   if (connection.open) return nullptr;
-  Open in{fps, refresh, adaptive, scheduled, vsync, options, settings != nullptr, {}};
+  Open in{fps, refresh, adaptive, scheduled, vsync, options, settings != nullptr, {}, 0};
+#ifdef __linux__
+  if (connection.external) {
+    auto current = reinterpret_cast<const char *(*)()>(dlsym(RTLD_DEFAULT, "SDL_GetCurrentVideoDriver"));
+    const auto *driver = current ? current() : nullptr;
+    if (driver && !std::strcmp(driver, "x11")) in.video_driver = 1;
+    if (driver && !std::strcmp(driver, "wayland")) in.video_driver = 2;
+  }
+#endif
   if (settings) std::copy_n(settings, 6, in.settings);
   Ack ok;
   if (!exchange(Op::Open, in, ok) || ok != 1) return nullptr;
@@ -399,7 +424,7 @@ const M7PacingV1 *query() {
     displayed, disjoint, reader, capture, snapshot, points, graph, draw, capture_window,
     plan_with_proposal, service, horizon, repaint, repair, effective, score, ready, interval, slot
   };
-  return &api;
+  return connection.external ? &connection.callbacks : &api;
 }
 }
 
@@ -412,6 +437,33 @@ extern "C" void *m7_pacing_broker_load(const void *path) {
     m7_pacing_broker_unload(&connection);
     return nullptr;
   }
+  return &connection;
+}
+
+extern "C" void *m7_pacing_broker_load_external(const void *path) {
+  if (!path || connection.worker) return nullptr;
+  connection.worker = m7_sdk_start("external.video-pacing", path);
+  if (!connection.worker) return nullptr;
+  Ack version;
+  if (!exchange(Op::Hello, Version, version) || version != Version ||
+      !exchange(Op::Capabilities, Ack{}, connection.capabilities)) {
+    m7_pacing_broker_unload(&connection);
+    return nullptr;
+  }
+  auto &table = connection.callbacks;
+  table = *query();
+  const auto bits = connection.capabilities;
+  if (!(bits & Window)) table.capture_stats_with_window = nullptr;
+  if (!(bits & Proposal)) table.plan_with_proposal = nullptr;
+  if (!(bits & Recovery)) { table.gpu_service = nullptr; table.queue_horizon = nullptr; }
+  if (!(bits & Repaint)) table.repaint_stats = nullptr;
+  if (!(bits & Comparison)) table.repair_needed = nullptr;
+  if (!(bits & Effective)) table.effective_plan = nullptr;
+  if (!(bits & ScoreAvailable)) table.score = nullptr;
+  if (!(bits & TimedReady)) table.timed_ready = nullptr;
+  if (!(bits & Interval)) table.intended_interval = nullptr;
+  if (!(bits & TimedSlot)) table.timed_slot = nullptr;
+  connection.external = true;
   return &connection;
 }
 
@@ -442,7 +494,8 @@ extern "C" int m7_pacing_panel(const M7PacingV1 *api, Policy *policy, uint64_t n
 }
 
 extern "C" void m7_pacing_bind_batch(M7DxgiBatch *batch, const M7PacingV1 *api, Policy *policy) {
-  if (api == query() && policy == reinterpret_cast<Policy *>(&connection)) {
+  // Combined repair/pacing RPC is for two roles sharing one stock process.
+  if (!connection.external && api == query() && policy == reinterpret_cast<Policy *>(&connection)) {
     batch->input.base.size = sizeof(*batch);
     batch->run = plan_repair;
   }
@@ -458,10 +511,14 @@ extern "C" void m7_pacing_broker_unload(void *handle) {
 extern "C" void *m7_pacing_broker_symbol(void *handle, const char *name) {
   if (handle != &connection || !connection.worker || !name) return nullptr;
   if (!std::strcmp(name, "m7_get_pacing_v1")) return reinterpret_cast<void *>(query);
-  if (!std::strcmp(name, "m7_configure_pacing_v1")) return reinterpret_cast<void *>(configure);
+  if (!std::strcmp(name, "m7_configure_pacing_v1"))
+    return !connection.external || (connection.capabilities & Configure)
+        ? reinterpret_cast<void *>(configure) : nullptr;
 #ifdef __linux__
-  if (!std::strcmp(name, "m7_vrr_last_interval_v1")) return reinterpret_cast<void *>(interval);
-  return playout_symbol(name);
+  if (!std::strcmp(name, "m7_vrr_last_interval_v1"))
+    return !connection.external || (connection.capabilities & Interval)
+        ? reinterpret_cast<void *>(interval) : nullptr;
+  return !connection.external || (connection.capabilities & Playout) ? playout_symbol(name) : nullptr;
 #else
   return nullptr;
 #endif

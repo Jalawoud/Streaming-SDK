@@ -9,13 +9,13 @@
 // The receiver chooses both lengths. No addresses, file handles, C++ objects,
 // graphics resources or worker-supplied buffer sizes cross this boundary.
 namespace VrrRpc {
-constexpr uint32_t Version = 0x56525204;
+constexpr uint32_t Version = 0x56525205;
 constexpr size_t MaxPending = 1024;
 enum class Op : uint32_t {
   Hello, Configure, Open, Close, Reset, Plan, Prepared, Commit, Feedback,
   Displayed, Disjoint, Reader, Capture, Snapshot, Points, Graph, Draw,
   Service, Horizon, Repaint, Repair, Effective, Score, Ready, Interval,
-  Counters, Playout, PlanRepair, Panel,
+  Counters, Playout, PlanRepair, Panel, Capabilities, PluginSettings,
 };
 struct Header {
   uint32_t version;
@@ -31,9 +31,22 @@ template<class T> struct Packet {
   T value;
 };
 using Ack = uint32_t;
+// A standalone pacing library can implement just the original /1 table.
+// The host retains only known callbacks, never a plugin address.
+enum Capability : uint32_t {
+  Window = 1, Proposal = 2, Recovery = 4, Repaint = 8, Comparison = 16,
+  Effective = 32, ScoreAvailable = 64, TimedReady = 128, Interval = 256,
+  TimedSlot = 512, Configure = 1024, Playout = 2048,
+};
+// Mirror the portable settings limit and UTF-8 byte bounds.
+struct PluginSettings {
+  uint32_t count;
+  struct Entry { char key[65], value[129]; } entries[32];
+};
 struct Open {
   int32_t fps, refresh, adaptive, scheduled, vsync, options, configured;
   int32_t settings[6];
+  uint32_t video_driver; // 0 unknown, 1 X11, 2 Wayland. Never a display address.
 };
 struct Plan {
   M7FrameMeta frame;

@@ -1257,6 +1257,37 @@ struct M7Display {
     begin(s.draw);
     return true;
   }
+  // An isolated effect can only receive pixels. Finish the commands that
+  // produced those pixels before calling its worker. No swapchain image has
+  // been touched yet: retain the acquire wait for the final composite. Only
+  // this first submission consumes a pending decoder signal.
+  void submitReadback(Slot &s, VkCommandBuffer cmd) {
+    const bool prediction = cmd == speculative;
+    require(prediction || cmd == s.draw, "invalid draw readback command");
+    require(!prediction || !s.decodePending, "prediction while decode pending");
+    auto fence = prediction ? rendered : s.fence;
+    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    const VkPipelineStageFlags wait = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    if (s.decodePending) {
+      submit.waitSemaphoreCount = 1;
+      submit.pWaitSemaphores = &s.planesReady;
+      submit.pWaitDstStageMask = &wait;
+    }
+    submit.commandBufferCount = 1;
+    submit.pCommandBuffers = &cmd;
+    VK(vkEndCommandBuffer(cmd));
+    VK(vkResetFences(device, 1, &fence));
+    VK(vkQueueSubmit(queue, 1, &submit, fence));
+    s.decodePending = false;
+    const auto result = vkWaitForFences(device, 1, &fence, VK_TRUE, timeout);
+    if (result != VK_SUCCESS) {
+      // Release no staging resources while their transfers are in flight.
+      vkDeviceWaitIdle(device);
+      VK(result);
+    }
+    // Later effects, layers and the composite bind their own resources.
+    begin(cmd);
+  }
   void submitDraw(Slot &s, unsigned endQuery, bool copy = false) {
     auto &target = targets[index];
     auto cmd = s.draw;

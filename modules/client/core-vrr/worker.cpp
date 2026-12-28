@@ -11,13 +11,26 @@
 #include <vector>
 #include <type_traits>
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <string>
 #include <fcntl.h>
 #include <io.h>
 #include "../repair_planning.h"
 extern "C" int m7_fsr_request(void *, const void *, size_t, void *, size_t);
 #elif defined(__linux__)
+#include <dlfcn.h>
 #include "playout_rpc.h"
 #include "playout_worker.h"
+
+// Some Linux policies use SDL's current backend to defer to Wayland. Expose
+// just the host-selected driver name, without importing SDL or a display.
+static uint32_t driver;
+extern "C" const char *SDL_GetCurrentVideoDriver() {
+  return driver == 1 ? "x11" : driver == 2 ? "wayland" : nullptr;
+}
 #endif
 
 // The vendored PacedFrame deleter references FFmpeg even for timestamp-only
@@ -42,6 +55,34 @@ int read_clock(uint64_t, M7CaptureClock *out) {
   return correlation.valid != 0;
 }
 
+// Only a dedicated worker with a staged package can use this entry point.
+// Neither descriptors nor command-line paths select what the worker opens.
+#ifdef _WIN32
+using Module = HMODULE;
+Module load_package() {
+  wchar_t path[32768];
+  DWORD len = GetModuleFileNameW(nullptr, path, sizeof(path) / sizeof(*path));
+  if (!len || len == sizeof(path) / sizeof(*path)) return nullptr;
+  std::wstring image(path, len);
+  const auto slash = image.find_last_of(L"\\/");
+  if (slash == std::wstring::npos) return nullptr;
+  const auto library = image.substr(0, slash + 1) + L"core-plugins\\provider.dll";
+  return LoadLibraryExW(library.c_str(), nullptr,
+      LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+}
+template<class T> T resolve(Module module, const char *name) {
+  return reinterpret_cast<T>(GetProcAddress(module, name));
+}
+#else
+using Module = void *;
+Module load_package() {
+  return dlopen("/core-plugins/provider.so", RTLD_NOW | RTLD_LOCAL);
+}
+template<class T> T resolve(Module module, const char *name) {
+  return reinterpret_cast<T>(dlsym(module, name));
+}
+#endif
+
 struct Worker {
   const unsigned char *input = nullptr;
   void *output = nullptr;
@@ -62,6 +103,55 @@ struct Worker {
   }
 
   const M7PacingV1 *api = m7_get_pacing_v1();
+  // The private process owns this module for its entire lifetime. Even
+  // constructors and the first table query run after SDK confinement.
+  Module package = nullptr;
+  M7ConfigurePacingV1 configure = nullptr;
+#ifdef __linux__
+  PlayoutApi playout;
+#endif
+  bool load() {
+    package = load_package();
+    if (!package) return false;
+    const auto get = resolve<M7GetPacingV1>(package, "m7_get_pacing_v1");
+    if (!get || !m7_pacing_compatible(api = get())) return false;
+    configure = resolve<M7ConfigurePacingV1>(package, "m7_configure_pacing_v1");
+#ifdef __linux__
+    playout = {
+      resolve<decltype(playout.deadline)>(package, "m7_vrr_deadline_v1"),
+      resolve<decltype(playout.cursor)>(package, "m7_vrr_playout_v1"),
+      resolve<decltype(playout.fifo)>(package, "m7_vrr_playout_v2"),
+      resolve<decltype(playout.buffered)>(package, "m7_vrr_playout_v3"),
+      resolve<decltype(playout.adaptive)>(package, "m7_vrr_playout_v4"),
+      resolve<decltype(playout.predictive)>(package, "m7_vrr_playout_v5"),
+      resolve<decltype(playout.at_age)>(package, "m7_vrr_playout_v6"),
+      resolve<decltype(playout.smooth)>(package, "m7_vrr_playout_v6_smooth"),
+    };
+#endif
+    return true;
+  }
+
+  Ack capabilities() const {
+    Ack result = 0;
+    if (configure) result |= Configure;
+    if (m7_pacing_has_capture_window(api)) result |= Window;
+    if (m7_pacing_has_proposal(api)) result |= Proposal;
+    if (m7_pacing_has_recovery(api)) result |= Recovery;
+    if (m7_pacing_has_repaint_stats(api)) result |= Repaint;
+    if (m7_pacing_has_comparison(api)) result |= Comparison;
+    if (api->size >= offsetof(M7PacingV1, effective_plan) + sizeof(api->effective_plan)
+        && api->effective_plan) result |= Effective;
+    if (api->size >= offsetof(M7PacingV1, score) + sizeof(api->score)
+        && api->score) result |= ScoreAvailable;
+    if (m7_pacing_has_timed_ready(api)) result |= TimedReady;
+    if (m7_pacing_has_intended_interval(api)) result |= Interval;
+    if (m7_pacing_has_timed_slot(api)) result |= TimedSlot;
+#ifdef __linux__
+    if (playout.complete()) result |= Playout;
+#endif
+    return result;
+  }
+
   Policy *policy = nullptr;
   Ack width = 2;
   const void *picture = nullptr;
@@ -79,27 +169,35 @@ struct Worker {
     api->snapshot(policy, now, &out.stats, text, size);
     M7PolicyStats effective{};
     effective.applied_us = UINT64_MAX;
-    api->effective_plan(policy, &effective);
+    m7_pacing_effective_plan(api, policy, &effective);
     out.hud.applied = effective.applied_us;
     out.hud.extra = effective.extra_us;
     // Adaptive snapshots have already advanced the score window to now.
     // Do not advance it speculatively on fixed-refresh or inactive paths.
     if (want_score || (out.stats.active && out.stats.goal_ppm))
-      out.hud.score.valid = api->score(policy, now, &out.hud.score.stats);
+      out.hud.score.valid = m7_pacing_score(api, policy, now, &out.hud.score.stats);
     out.hud.repaint.score_valid = UINT32_MAX;
-    api->repaint_stats(policy, &out.hud.repaint);
+    if (m7_pacing_has_repaint_stats(api)) api->repaint_stats(policy, &out.hud.repaint);
   }
 
   void capture(uint64_t now, const Clock &clock, bool window, Captured &out) {
     correlation = clock;
-    out.valid = api->capture_stats_with_window(policy, now, &out.stats, window ? &out.window : nullptr);
+    if (m7_pacing_has_capture_window(api))
+      out.valid = api->capture_stats_with_window(policy, now, &out.stats, window ? &out.window : nullptr);
+    else
+      api->capture_stats(policy, now, &out.stats);
   }
 
   void plan(const M7FrameMeta &frame, uint64_t decoded, uint64_t now,
             const M7TimingProposalV1 *proposal, Deadline &out) {
-    out.target = api->plan_with_proposal(policy, &frame, decoded, now, &out.latch, proposal);
-    out.slot = api->timed_slot(policy);
-    out.can_recover = ml_pace_can_recover(policy);
+    if (m7_pacing_has_proposal(api) && (proposal || !package))
+      out.target = api->plan_with_proposal(policy, &frame, decoded, now, &out.latch, proposal);
+    else
+      out.target = api->plan(policy, &frame, decoded, now, &out.latch);
+    if (m7_pacing_has_timed_slot(api)) out.slot = api->timed_slot(policy);
+    // ml_pace_can_recover inspects a private stock Policy. A package owns
+    // its own opaque handle, even when its open wraps the stock policy.
+    out.can_recover = package ? m7_pacing_has_recovery(api) : ml_pace_can_recover(policy);
   }
 
   bool dispatch(Header h, [[maybe_unused]] void *repair = nullptr) {
@@ -107,9 +205,27 @@ struct Worker {
     switch (h.op) {
       case Op::Hello:
         return transact<Ack, Ack>(h, [this](Ack version, Ack &out) {
-          if (version != Version || !m7_pacing_compatible(api) || !m7_pacing_has_timed_slot(api))
+          if (version != Version || !m7_pacing_compatible(api) || (!package && !m7_pacing_has_timed_slot(api)))
             return false;
           out = Version;
+          return true;
+        });
+      case Op::Capabilities:
+        return transact<Ack, Ack>(h, [this](Ack, Ack &out) {
+          if (!package) return false;
+          out = capabilities();
+          return true;
+        });
+      case Op::PluginSettings:
+        return transact<PluginSettings, Ack>(h, [this](const PluginSettings &in, Ack &out) {
+          if (policy || !configure || in.count > 32) return false;
+          M7SettingV1 fields[33]{};
+          for (unsigned i = 0; i < in.count; ++i) {
+            const auto &field = in.entries[i];
+            if (!field.key[0] || field.key[64] || field.value[128]) return false;
+            fields[i] = {field.key, field.value};
+          }
+          out = configure(fields) == 0;
           return true;
         });
       case Op::Configure:
@@ -126,7 +242,10 @@ struct Worker {
           // open. Reapply this channel's setting even after a previous close.
           char value[] = {char('0' + width), 0};
           M7SettingV1 settings[] = {{"graph_line_width", value}, {}};
-          if (m7_configure_pacing_v1(settings)) return false;
+          if (!package && m7_configure_pacing_v1(settings)) return false;
+#ifdef __linux__
+          driver = in.video_driver;
+#endif
           policy = api->open(in.fps, in.refresh, in.adaptive, in.scheduled, in.vsync, in.options,
                              in.configured ? in.settings : nullptr);
           out = policy != nullptr;
@@ -134,7 +253,9 @@ struct Worker {
         });
 #ifdef __linux__
       case Op::Playout:
-        return transact<PlayoutRequest, PlayoutReply>(h, dispatch_playout);
+        return transact<PlayoutRequest, PlayoutReply>(h, [this](const auto &in, auto &out) {
+          return dispatch_playout(playout, in, out);
+        });
 #endif
       default:
         if (!policy) return false;
@@ -172,7 +293,7 @@ struct Worker {
         return transact<Commit, Ack>(h, [this](const Commit &in, Ack &) {
           correlation = in.clock;
           api->commit(policy, in.id, in.submitted, in.success, in.latch, in.scheduled);
-          const auto us = api->intended_interval(policy);
+          const auto us = m7_pacing_has_intended_interval(api) ? api->intended_interval(policy) : 0;
           interval = us <= 1000000 ? uint32_t(us) : 0;
           return true;
         });
@@ -242,43 +363,51 @@ struct Worker {
           return capture_commands(api, picture, out);
         });
       case Op::Service:
+        if (package && !(capabilities() & Recovery)) return false;
         return transact<Times, Ack>(h, [this](Times t, Ack &) {
           api->gpu_service(policy, t.a, t.b, t.c);
           return true;
         });
       case Op::Horizon:
+        if (package && !(capabilities() & Recovery)) return false;
         return transact<uint64_t, uint64_t>(h, [this](uint64_t now, uint64_t &out) {
           out = api->queue_horizon(policy, now);
           return true;
         });
       case Op::Repaint:
+        if (package && !(capabilities() & Repaint)) return false;
         return transact<Ack, M7RepaintStats>(h, [this](Ack, M7RepaintStats &out) {
           out.score_valid = UINT32_MAX; // Unchanged means use the presenter's fallback.
           api->repaint_stats(policy, &out);
           return true;
         });
       case Op::Repair:
+        if (package && !(capabilities() & Comparison)) return false;
         return transact<Ack, Ack>(h, [this](Ack, Ack &out) {
           out = api->repair_needed(policy);
           return true;
         });
       case Op::Effective:
+        if (package && !(capabilities() & Effective)) return false;
         return transact<Ack, M7PolicyStats>(h, [this](Ack, M7PolicyStats &out) {
           out.applied_us = UINT64_MAX;
           api->effective_plan(policy, &out);
           return true;
         });
       case Op::Score:
+        if (package && !(capabilities() & ScoreAvailable)) return false;
         return transact<uint64_t, Score>(h, [this](uint64_t now, Score &out) {
           out.valid = api->score(policy, now, &out.stats);
           return true;
         });
       case Op::Ready:
+        if (package && !(capabilities() & TimedReady)) return false;
         return transact<Ready, Ack>(h, [this](const Ready &in, Ack &) {
           api->timed_ready(policy, in.id, in.decoded, in.ready, in.lead, in.observed);
           return true;
         });
       case Op::Interval:
+        if (package && !(capabilities() & Interval)) return false;
         return transact<Ack, uint64_t>(h, [this](Ack, uint64_t &out) {
           out = api->intended_interval(policy);
           return true;
@@ -294,6 +423,12 @@ struct Worker {
 // them in order before producing the one reply the presenter actually needs.
 extern "C" void *m7_vrr_session() {
   return new (std::nothrow) Worker;
+}
+extern "C" void *m7_vrr_external_session() {
+  auto *worker = new (std::nothrow) Worker;
+  if (worker && worker->load()) return worker;
+  delete worker;
+  return nullptr;
 }
 extern "C" void m7_vrr_destroy(void *session) { delete static_cast<Worker *>(session); }
 static int request(void *session, void *repair, const unsigned char *bytes, size_t len,

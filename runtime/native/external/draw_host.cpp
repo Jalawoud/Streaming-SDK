@@ -1,0 +1,139 @@
+// Presenter-side callbacks. The worker cannot address a GPU object. Even a
+// successful draw can replace only this callback's designated surface.
+#include "draw_wire.h"
+#include <cmath>
+#include <memory>
+#ifdef _WIN32
+#include "draw_d3d_host.h"
+#else
+#include "draw_gl_host.h"
+#endif
+
+namespace external {
+namespace {
+using namespace drawing;
+
+struct Session {
+  Presenter presenter;
+  Bytes request, response;
+};
+
+bool pack_image(Session &s, const M7ImageV1 &image) {
+  auto &in = s.request;
+  const size_t n = pixels(image.width, image.height);
+  if (!n || image.kind > M7_IMAGE_SOURCE || image.colour > M7_COLOUR_PQ_BT2020 ||
+      sizeof(Image) + n > LIMIT - in.size()) return false;
+  Image data{};
+  data.id = image.id;
+  data.kind = image.kind;
+  data.width = image.width;
+  data.height = image.height;
+  data.colour = image.colour;
+  memcpy(data.content, image.content, sizeof(data.content));
+  if (image.name) {
+    const size_t len = strlen(image.name);
+    if (len > 64) return false;
+    memcpy(data.name, image.name, len);
+  }
+  const size_t start = in.size();
+  in.resize(start + sizeof(data) + n);
+  if (!s.presenter.read(image, in.data() + start + sizeof(data), n, data.format)) return false;
+  memcpy(in.data() + start, &data, sizeof(data));
+  return true;
+}
+
+bool valid(const M7LayerV1 &layer) {
+  if (layer.size != sizeof(layer) ||
+      (layer.flags & ~(M7_LAYER_POINTER | M7_LAYER_FOCUS | M7_LAYER_CURSOR | M7_LAYER_BACK)))
+    return false;
+  for (float v : layer.area)
+    if (!std::isfinite(v) || std::abs(v) > 2.f) return false;
+  return true;
+}
+
+int32_t paint(void *ctx, const M7DrawFrameV1 *frame, M7LayerV1 *layer) try {
+  auto &s = *static_cast<Session *>(static_cast<Host *>(ctx)->extra);
+  const size_t n = pixels(frame->width, frame->height);
+  if (!n || !frame->frame || frame->colour > M7_COLOUR_PQ_BT2020 ||
+      frame->image_count > MaxImages || (frame->image_count &&
+      (!frame->images || frame->image_size < sizeof(M7ImageV1)))) return -1;
+  auto &in = s.request;
+  in.clear();
+#ifndef _WIN32
+  if (!s.presenter.prepare(*frame, layer != nullptr)) return -1;
+#endif
+  append(in, Frame{*frame->frame, frame->picture, frame->id, frame->target_us, frame->now_us,
+                   frame->epoch, frame->width, frame->height, frame->colour, frame->fresh,
+                   frame->image_count, s.presenter.format(*frame), 0});
+  if (layer) append(in, *layer);
+  for (uint32_t i = 0; i < frame->image_count; ++i)
+    if (!pack_image(s, *m7_image(frame, i))) return -1;
+  auto &out = s.response;
+  out.clear();
+  if (!call(ctx, layer ? PaintLayer : PaintEffect, in, out,
+            sizeof(int32_t) + (layer ? sizeof(*layer) : 0) + n)) return -1;
+  Reader reader(out);
+  int32_t changed;
+  M7LayerV1 next{};
+  if (!reader.read(changed) || (changed != 0 && changed != 1) ||
+      (layer && (!reader.read(next) || !valid(next))) ||
+      reader.left() != (changed ? n : 0)) return -1;
+  if (changed && !s.presenter.upload(*frame, reader.take(n), n)) return -1;
+  if (layer) *layer = next;
+  return changed;
+} catch (...) {
+  return -1;
+}
+
+int32_t effect(void *ctx, const M7DrawFrameV1 *frame) {
+  return paint(ctx, frame, nullptr);
+}
+
+int32_t redraw(void *ctx, uint64_t now) try {
+  Bytes in, out;
+  append(in, now);
+  int32_t status;
+  if (!call(ctx, GetRedraw, in, out, sizeof(status)) || out.size() != sizeof(status) ||
+      !Reader(out).read(status) || (status != 0 && status != 1)) return -1;
+  return status;
+} catch (...) {
+  return -1;
+}
+
+void viewport(void *ctx, M7ViewportV1 *area) try {
+  Bytes in, out;
+  append(in, *area);
+  // An empty viewport disables this provider through the normal host check.
+  *area = {};
+  if (call(ctx, GetViewport, in, out, sizeof(*area)) && out.size() == sizeof(*area))
+    Reader(out).read(*area);
+} catch (...) {
+  *area = {};
+}
+
+} // namespace
+
+bool draw_table(M7DrawMediaV1 &table, uint64_t callbacks) {
+  using namespace drawing;
+  if (!(callbacks & (Layer | Effect | Viewport)) || (callbacks & ~(Layer | Effect | Viewport | Redraw)))
+    return false;
+  table.base.size = sizeof(table);
+  table.layer = callbacks & Layer ? paint : nullptr;
+  table.effect = callbacks & Effect ? effect : nullptr;
+  table.viewport = callbacks & Viewport ? viewport : nullptr;
+  table.redraw = callbacks & Redraw ? redraw : nullptr;
+  return true;
+}
+
+bool draw_open(Host &h, const M7DrawOpenV1 &info) {
+  auto s = std::make_unique<Session>();
+  if (!s->presenter.open(h, info)) return false;
+  h.extra = s.release();
+  return true;
+}
+
+void draw_close(Host &h) {
+  delete static_cast<Session *>(h.extra);
+  h.extra = nullptr;
+}
+} // namespace external

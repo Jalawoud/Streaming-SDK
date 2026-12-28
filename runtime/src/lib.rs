@@ -20,6 +20,8 @@ pub use fixture_options::FixtureOptions;
 mod browse;
 mod control;
 mod hosts;
+#[cfg(any(windows, test))]
+mod launcher_worker;
 mod plugins;
 pub use hosts::*;
 #[allow(unsafe_code)]
@@ -209,6 +211,10 @@ fn run() -> control::Result<()> {
         [] | ["--help" | "-h"] => println!("{}", usage()),
         #[cfg(target_os = "linux")]
         ["--native-filter-worker"] => plugins::sandbox::worker::serve()?,
+        #[cfg(windows)]
+        ["--isolated-launcher" | "--isolated-launcher-smoke", id] => {
+            launcher_worker::run(id, args[0] == "--isolated-launcher-smoke")?;
+        }
         ["plugins", "launcher-layout"] => {
             use std::io::{Read, Write};
             let mut request = Vec::new();

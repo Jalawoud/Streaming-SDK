@@ -1,0 +1,117 @@
+// Standalone callback and boundary test from the SDK root (Bash):
+// g++ -std=c++17 -Wall -Wextra -Werror -Iruntime/native -Iclient/include runtime/native/tests/external_input.cpp runtime/native/external/input{,_sdl}_{host,worker}.cpp $(pkg-config --cflags --libs sdl2) -o /tmp/tsuki-check-input
+// /tmp/tsuki-check-input
+#define SDL_MAIN_HANDLED
+#include "external/input_wire.h"
+#include <cassert>
+
+using namespace external;
+using namespace external::input;
+
+namespace {
+// Fake transport for trusted test callbacks. No shared library or device.
+Worker worker{};
+bool truncate_reply = false;
+unsigned observations = 0;
+bool refused = false;
+}
+
+bool external::call(void *, uint32_t op, const Bytes &request, Bytes &reply, size_t max_reply) {
+  Reader in(request);
+  if (op == Arrival && !observations) assert(request.size() == sizeof(M7ArrivalV1));
+  if (!input_call(worker, op, in, reply) || in.left()) return false;
+  assert(reply.size() <= max_reply);
+  if (truncate_reply && !reply.empty()) reply.pop_back();
+  return true;
+}
+
+int main() {
+  M7SessionHooksExV1 plugin{};
+  auto &api = plugin.hooks.base;
+  api.contract = "session-hooks/1";
+  api.size = sizeof(plugin);
+  api.capabilities = M7_EXTENDED_FACTS;
+  plugin.hooks.arrival = [](void *, const M7ArrivalV1 *arrival, const uint8_t *unit) {
+    assert(arrival->bytes == 4 && !unit);
+    ++observations;
+  };
+  plugin.hooks.poll = [](void *, uint64_t, M7ProposalV1 *proposal, uint8_t *, uint32_t size) {
+    assert(!size);
+    proposal->tag = 43;
+    return int32_t(M7_HOOK_REQUEST);
+  };
+  assert(!input_callbacks(&api)); // Requires a matching result handler.
+  plugin.hooks.result = [](void *, uint32_t tag, int32_t accepted, const uint8_t *body, size_t n) {
+    assert(tag == 43 && !accepted && !body && n == 0);
+    refused = true;
+  };
+  plugin.hooks.message = [](void *, uint32_t, const uint8_t *, size_t) { assert(false); };
+  plugin.hooks.connected = [](void *, const uint8_t *, size_t) { assert(false); };
+  plugin.prepare = [](void *, const uint8_t *, size_t) -> int32_t { assert(false); };
+  plugin.counters = [](void *, const M7CountersV1 *totals) {
+    assert(totals->decoded == 8);
+    ++observations;
+  };
+
+  M7SessionHooksExV1 proxy{};
+  auto &host = proxy.hooks.base;
+  host.contract = api.contract;
+  host.capabilities = api.capabilities;
+  worker.api = &api;
+  assert(!input_table(&host, 0));
+  assert(!input_table(&host, bit(Controllers)));
+  assert(!input_table(&host, bit(Arrival) | bit(Map)));
+  assert(input_table(&host, input_callbacks(&api)));
+  assert(!proxy.hooks.message && !proxy.hooks.connected && !proxy.prepare);
+  const uint8_t payload[4] = {1, 2, 3, 4};
+  M7ArrivalV1 arrival{};
+  arrival.bytes = sizeof(payload);
+  proxy.hooks.arrival(nullptr, &arrival, payload);
+  M7CountersV1 totals{};
+  totals.decoded = 8;
+  proxy.counters(nullptr, &totals);
+  M7ProposalV1 proposal{};
+  uint8_t buffer[16]{};
+  assert(proxy.hooks.poll(nullptr, 100, &proposal, buffer, sizeof(buffer)) == M7_HOOK_IDLE);
+  assert(observations == 2 && refused && !proposal.tag);
+  Bytes reply;
+  assert(!call(nullptr, Arrival, {1}, reply, 0));
+  assert(!call(nullptr, 64, {}, reply, 0));
+
+  M7MapperV1 mapper{};
+  mapper.base.contract = "desktop-input/1";
+  mapper.base.capabilities = M7_EXTENDED_ROLE;
+  mapper.base.size = sizeof(mapper);
+  mapper.base.reset = [](void *) {};
+  mapper.map = [](void *, const M7FocusedEventV1 *event, M7InputReportV1 *out, uint32_t capacity) {
+    if (!capacity) return int32_t(M7_DESKTOP_DEFAULT);
+    out->base.kind = M7_LOCAL_ACTION;
+    out->base.x = M7_LOCAL_STATS;
+    return int32_t(event->base.width);
+  };
+  M7MapperV1 desktop{};
+  desktop.base.contract = mapper.base.contract;
+  desktop.base.capabilities = mapper.base.capabilities;
+  worker.api = &mapper.base;
+  assert(!input_table(&desktop.base, bit(Desktop)));
+  assert(input_table(&desktop.base, input_callbacks(worker.api)));
+  M7FocusedEventV1 event{};
+  event.base.kind = M7_FOCUSED_POLL;
+  M7InputReportV1 report{};
+  assert(desktop.map(nullptr, &event, &report, 0) == M7_DESKTOP_DEFAULT);
+  event.base.width = 2;
+  assert(desktop.map(nullptr, &event, &report, 1) == -1 && !report.base.kind);
+  event.base.width = 1;
+  truncate_reply = true;
+  assert(desktop.map(nullptr, &event, &report, 1) == -1 && !report.base.kind);
+  truncate_reply = false;
+  assert(desktop.map(nullptr, &event, &report, 1) == 1 && report.base.kind == M7_LOCAL_ACTION);
+  assert(!call(nullptr, Arrival, {}, reply, 0));
+
+  M7PadSourceV2 pad{};
+  pad.controller.base.contract = "controller-source/1";
+  pad.controller.base.capabilities = M7_ROLE_V2;
+  assert(!input_table(&pad.controller.base, bit(Controllers) | bit(BatteryAt)));
+  assert(!input_table(&pad.controller.base, bit(Controllers) | bit(Battery)));
+  assert(input_table(&pad.controller.base, bit(Controllers) | bit(BatteryAt) | bit(Attached)));
+}

@@ -226,9 +226,10 @@ PacingStack *ml_pacing_load_with_broker(const PacingLayer *layers, uint32_t coun
     snprintf(error, size, "%s", loaded ? "a pacing stack is already loaded" : "invalid pacing layers");
     return NULL;
   }
-  // Only the stock role has a worker implementation. Do not hand raw
-  // tables to an optional wrapper or accept an alias for this provider.
-  if (broker && (count != 1 || !layers[0].id || strcmp(layers[0].id, "core.vrr") || layers[0].next)) {
+  // The host selects a dedicated broker for a standalone external provider.
+  // Never exchange support callbacks or raw tables between processes.
+  if (broker && (count != 1 || !layers[0].id || layers[0].next ||
+                 (strcmp(layers[0].id, "core.vrr") && strncmp(layers[0].id, "core.vrr.", 9)))) {
     snprintf(error, size, "no SDK worker for this video-pacing/1 selection");
     return NULL;
   }

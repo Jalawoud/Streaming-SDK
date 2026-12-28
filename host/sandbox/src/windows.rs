@@ -10,6 +10,48 @@ use vibeshine_sdk::{
     privileges::{EFFECTIVE_GRANTS_ENV, NATIVE_APPROVAL_ENV},
 };
 
+// Stage only the desktop runtime's known SDL binaries, never an
+// installation tree or an arbitrary package-selected dependency path.
+fn client_files(plugin: ClientPlugin<'_>) -> Result<vibeshine_worker_windows::ClientFiles, Error> {
+    use std::io::Read;
+    use vibeshine_worker_windows::{ClientFiles, SdlFiles, open_package_file};
+
+    let sdl = if plugin.media {
+        let proxy = plugin.sdl_proxy.ok_or("missing media adapter")?;
+        if proxy.is_empty() || proxy.len() > 64 << 20 {
+            return Err("invalid media adapter size".into());
+        }
+        let sdl = vibeshine_worker_windows::desktop_sdl()?;
+        let read = |name, optional| -> Result<Option<Vec<u8>>, Error> {
+            let path = sdl.with_file_name(name);
+            let file = match open_package_file(&path) {
+                Ok(owned) => owned,
+                Err(e) if optional && e.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(format!("opening desktop runtime {name}: {e}").into()),
+            };
+            let mut bytes = Vec::new();
+            file.take((64 << 20) + 1).read_to_end(&mut bytes)?;
+            if bytes.is_empty() || bytes.len() > 64 << 20 {
+                return Err("invalid desktop runtime size".into());
+            }
+            Ok(Some(bytes))
+        };
+        Some(SdlFiles {
+            proxy: proxy.to_vec(),
+            real: read("SDL2.dll", false)?.ok_or("SDL2 runtime unavailable")?,
+            sdl3: read("SDL3.dll", true)?,
+        })
+    } else {
+        None
+    };
+    Ok(ClientFiles {
+        provider: plugin.library.to_vec(),
+        stock_vrr: plugin.stock_vrr.map(<[u8]>::to_vec),
+        sdl,
+        stats: plugin.stats,
+    })
+}
+
 pub(crate) fn spawn<A: Supervision>(
     module: Image<'_>,
     account: Option<WorkerAccount>,
@@ -106,7 +148,23 @@ pub(crate) fn spawn<A: Supervision>(
     let permit = activation.clone();
     let image = module.artifact.to_vec();
     let logger = module.logger.clone();
+    let package = resources.client_plugin.map(client_files).transpose()?;
     let (mut process, watch) = start(module, trace, Some(activation.clone()), host, move || {
+        if let Some(package) = package {
+            if native {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            return vibeshine_worker_windows::spawn_package_checked(
+                &image,
+                Some(&package),
+                &env,
+                input.into(),
+                output.into(),
+                diagnostics.into(),
+                &extra,
+                || permit.refresh(),
+            );
+        }
         let spawn = if native {
             #[cfg(feature = "native")]
             {

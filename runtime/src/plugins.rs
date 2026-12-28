@@ -3,6 +3,8 @@
 pub(crate) mod authority;
 #[path = "../launch-providers.rs"]
 mod distribution;
+#[cfg(any(target_os = "linux", windows))]
+pub(crate) mod external;
 pub(crate) mod launch;
 #[allow(unsafe_code)]
 pub(crate) mod native;
@@ -12,6 +14,9 @@ pub(crate) mod recommendations;
 pub(crate) mod sandbox;
 #[allow(unsafe_code)]
 pub(crate) mod sdk_worker;
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod windows_pipe;
 pub(crate) use crate::application::manager;
 use distribution::LAUNCH_PROVIDERS;
 pub(crate) use streaming_plugins::{

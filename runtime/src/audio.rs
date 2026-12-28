@@ -362,7 +362,9 @@ struct SinkProcess(Child);
 impl SinkProcess {
     fn wait_clean(&mut self) -> Result<()> {
         let start = Instant::now();
-        while start.elapsed() < IPC_TIMEOUT {
+        loop {
+            // Observe a completed process even if the host scheduled this
+            // thread late during shutdown. Never extend the wait budget.
             if let Some(status) = self.0.try_wait()? {
                 return if status.success() {
                     Ok(())
@@ -370,9 +372,12 @@ impl SinkProcess {
                     Err(format!("audio subprocess exited ({status})").into())
                 };
             }
-            thread::sleep(Duration::from_millis(5));
+            let remaining = IPC_TIMEOUT.saturating_sub(start.elapsed());
+            if remaining.is_zero() {
+                return Err("audio subprocess did not exit after closing its device".into());
+            }
+            thread::sleep(remaining.min(Duration::from_millis(5)));
         }
-        Err("audio subprocess did not exit after closing its device".into())
     }
 }
 
@@ -400,6 +405,18 @@ fn read_ack(socket: &mut UnixStream) -> Result<()> {
 }
 
 fn play(state: &State, receiver: Receiver<Packet>) -> Result<Totals> {
+    // Start the disposable sink alongside transport negotiation. A new
+    // sandbox can take longer than the eight-packet ingress queue to start.
+    // Keep audio callbacks nonblocking and preserve the normal latency bound.
+    let (mut socket, endpoint) = UnixStream::pair()?;
+    socket.set_read_timeout(Some(SINK_START_TIMEOUT))?;
+    socket.set_write_timeout(Some(IPC_TIMEOUT))?;
+    let mut child = SinkProcess(
+        Command::new(std::env::current_exe()?)
+            .arg("--audio-worker")
+            .stdin(Stdio::from(OwnedFd::from(endpoint)))
+            .spawn()?,
+    );
     let frame_size = loop {
         if state.stop.load(Ordering::Acquire) {
             return Ok(Totals::default());
@@ -414,15 +431,6 @@ fn play(state: &State, receiver: Receiver<Packet>) -> Result<Totals> {
     };
     println!("[audio] negotiated stereo Opus, 48000 Hz, {frame_size} samples per channel");
     let mut decoder = Decoder::stereo(frame_size.into())?;
-    let (mut socket, endpoint) = UnixStream::pair()?;
-    socket.set_read_timeout(Some(SINK_START_TIMEOUT))?;
-    socket.set_write_timeout(Some(IPC_TIMEOUT))?;
-    let mut child = SinkProcess(
-        Command::new(std::env::current_exe()?)
-            .arg("--audio-worker")
-            .stdin(Stdio::from(OwnedFd::from(endpoint)))
-            .spawn()?,
-    );
     socket.write_all(&frame_size.to_le_bytes())?;
     read_ack(&mut socket).map_err(|error| format!("audio subprocess open failed: {error}"))?;
     socket.set_read_timeout(Some(IPC_TIMEOUT))?;
@@ -480,6 +488,12 @@ pub fn sink_process() -> Result<()> {
         return Err(std::io::Error::last_os_error().into());
     }
     let mut socket = UnixStream::from(std::io::stdin().as_fd().try_clone_to_owned()?);
+    use crate::plugins::native::{Audio, Factory};
+    // Inspect the isolated provider while waiting for the negotiated packet
+    // size. Keep the actual audio device closed until the format is valid.
+    let prepared = crate::plugins::authority::isolated()
+        .then(|| Factory::<Audio>::select(&mut crate::plugins::preferences()))
+        .transpose()?;
     let mut header = [0; 2];
     socket.read_exact(&mut header)?;
     let frame_size = u16::from_le_bytes(header) as usize;
@@ -488,7 +502,11 @@ pub fn sink_process() -> Result<()> {
     }
 
     let mut packet = vec![0; 4 + frame_size * 4];
-    let mut device = crate::local_audio::output(
+    let mut device = crate::local_audio::open_output(
+        match prepared {
+            Some(selected) => selected,
+            None => Factory::<Audio>::select(&mut crate::plugins::preferences())?,
+        },
         crate::local_audio::Format {
             channels: CHANNELS as u32,
             rate: RATE as u32,

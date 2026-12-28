@@ -93,7 +93,7 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install -y libavcodec-dev libavformat-dev libswscale-dev libavutil-dev libssl-dev \
-            libsdl2-dev libgl-dev libopus-dev libfreetype-dev libasound2-dev libwayland-dev \
+            libsdl2-dev libgl-dev libegl-dev binutils libopus-dev libfreetype-dev libasound2-dev libwayland-dev \
             ffmpeg openssl libgles-dev libvulkan-dev libgl1-mesa-dri mesa-vulkan-drivers qt6-base-dev glslang-tools glslc xvfb xauth patchelf \
             bubblewrap libseccomp2
       - name: Test plugin management without the player
@@ -137,6 +137,7 @@ jobs:
           ./adapter
       - run: cargo fetch --manifest-path runtime/Cargo.toml --locked
       - run: cargo test --manifest-path runtime/Cargo.toml --workspace --locked
+      - run: cargo test --manifest-path runtime/Cargo.toml --locked --lib isolated_filter_adjusts_luma_and_rejects_incorrect_identity -- --ignored
       - run: cargo test --manifest-path runtime/Cargo.toml --locked sdl_draw_source_pixels_and_input -- --ignored
         env:
           SDL_VIDEODRIVER: offscreen
@@ -173,6 +174,8 @@ jobs:
           bash scripts/check-sdl-hud.sh
           bash scripts/check-wayland-feedback-lifecycle.sh
           bash scripts/test-dualsense-feedback.sh
+          bash scripts/test-external-audio.sh
+          bash scripts/test-external-input.sh
           bash scripts/test-qt-pacer.sh
           bash scripts/test-pacing-adapter.sh "$PWD/plugins/target/debug/libstreaming_plugins.so"
           bash scripts/test-vrr-buffer.sh -j2

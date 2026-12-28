@@ -426,8 +426,7 @@ impl Capture {
             },
         );
     }
-    /// Watchers, then the panel under the pointer, then whoever claimed it.
-    fn map(&mut self, e: &Event) -> bool {
+    fn offer_watchers(&mut self, e: &Event) -> bool {
         for i in self
             .mappers
             .running()
@@ -437,6 +436,13 @@ impl Capture {
             if self.offer(i, e, WATCH) {
                 return true;
             }
+        }
+        false
+    }
+    /// Watchers, then the panel under the pointer, then whoever claimed it.
+    fn map(&mut self, e: &Event) -> bool {
+        if self.offer_watchers(e) {
+            return true;
         }
         if let Some(name) = self.panel(e) {
             let half = self
@@ -695,6 +701,16 @@ impl Capture {
                 repeat,
                 ..
             } if self.link.live() && self.input_focused() && mods(keymod) & 7 == 7 => {
+                // A sandboxed SDL event watcher cannot see local shortcuts.
+                // Mirror the two overlay notifications for focused observers
+                // only. Their reports are ignored and the host keeps routing.
+                if self.acquired
+                    && !repeat
+                    && matches!(k, Keycode::O | Keycode::S)
+                    && crate::plugins::authority::isolated()
+                {
+                    self.offer_watchers(e);
+                }
                 let session = matches!(k, Keycode::Q | Keycode::E | Keycode::F | Keycode::S);
                 let action = if session {
                     None

@@ -1,6 +1,6 @@
 #pragma once
 #include "../draw_inputs.h"
-#include "../../../client/include/draw_vulkan.h"
+#include "draw_readback.h"
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -173,7 +173,7 @@ struct PluginStage {
   template<class Display>
   void run(Display &d, const PluginPass &pass, VkCommandBuffer cmd,
            Image &target, VkPipeline video, const Settings &settings,
-           const Slot &slot, unsigned index) {
+           Slot &slot, unsigned index) {
     auto &in = *pass.inputs;
     require(in.layers <= M7_MAX_DRAWS && in.sources <= M7_MAX_SOURCES,
             "invalid Vulkan plugin count");
@@ -182,7 +182,28 @@ struct PluginStage {
     in.shown = fit(in.view, d.extent);
     const M7ViewportV1 full{{0, 0, 1, 1}, {0, 0, 1, 1}};
     const M7FrameMeta generated{};
-    M7VulkanFrameV1 context{sizeof(context), index, cmd};
+    // For the trusted isolation adapter only. Normal Vulkan callbacks
+    // retain the existing frame prefix and record on the current buffer.
+    struct Readback {
+      Display &display;
+      Slot &slot;
+      VkCommandBuffer cmd;
+      bool failed = false;
+    } readback{d, slot, cmd};
+    M7VulkanBrokerFrame context{{sizeof(context), index, cmd}, &readback,
+        [](void *opaque, VkCommandBuffer command) {
+          auto &r = *static_cast<Readback *>(opaque);
+          if (r.failed || command != r.cmd) return false;
+          try {
+            r.display.submitReadback(r.slot, command);
+            return true;
+          } catch (...) {
+            // Do not throw across the plugin callback. Fail recording
+            // immediately on return, before any more commands are appended.
+            r.failed = true;
+            return false;
+          }
+        }};
     M7DrawFrameV1 frame{};
     frame.size = sizeof(frame);
     frame.epoch = epoch;
@@ -239,6 +260,7 @@ struct PluginStage {
       barrier(cmd, effect, discard, general);
       frame.target = &effect.info;
       fx.result = invoke(fx.cpu_us, [&] { return fx.run(fx.context, &frame); });
+      require(!readback.failed, "Vulkan effect readback failed");
       if (fx.result == 1) {
         barrier(cmd, effect, general, general);
         picture = &effect;
@@ -295,6 +317,7 @@ struct PluginStage {
       frame.target = &s.info;
       auto state = l->state;
       input.result = invoke(input.cpu_us, [&] { return input.run(input.context, &frame, &state); });
+      require(!readback.failed, "Vulkan layer readback failed");
       barrier(cmd, s, general, sampled);
       if (!area(state.area)) input.result = -1;
       if (input.result < 0 || input.result > 1) {

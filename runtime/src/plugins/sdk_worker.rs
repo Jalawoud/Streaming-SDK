@@ -145,11 +145,34 @@ mod isolation {
         path: *const c_void,
     ) -> *mut c_void {
         use crate::plugins::packaged::Slot;
-        if !authority::isolated() || owner.is_null() || path.is_null() {
+        if owner.is_null() || path.is_null() {
             return ptr::null_mut();
         }
         // SAFETY: only the built-in, trusted C bridges supply these constants and paths.
-        let (id, slot) = match unsafe { CStr::from_ptr(owner) }.to_bytes() {
+        let role = unsafe { CStr::from_ptr(owner) }.to_bytes();
+        if role == b"external.video-pacing" {
+            if !(authority::isolated() || cfg!(test))
+                || !authority::active().is_ok_and(|command| command.permits(Slot::Pacing))
+            {
+                return ptr::null_mut();
+            }
+            // SAFETY: the pacing broker borrows the validated path for this call.
+            let library = unsafe { library_path(path) };
+            if !library.is_absolute() {
+                return ptr::null_mut();
+            }
+            return match Channel::external_pacing(&library) {
+                Ok(channel) => Box::into_raw(Box::new(Mutex::new(channel))).cast(),
+                Err(e) => {
+                    eprintln!("[plugins] external pacing worker unavailable: {e}");
+                    ptr::null_mut()
+                }
+            };
+        }
+        if !authority::isolated() {
+            return ptr::null_mut();
+        }
+        let (id, slot) = match role {
             b"core.vrr" => ("core.vrr", Slot::Pacing),
             b"core.video-repair.fsr3" => ("core.video-repair.fsr3", Slot::VideoRepair),
             _ => return ptr::null_mut(),

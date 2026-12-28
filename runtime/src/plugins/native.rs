@@ -3,6 +3,8 @@
 //! Handles stay on one thread. The session adapter alone transfers exclusive
 //! ownership of a negotiated session to its worker, as required by its ABI.
 pub(crate) mod draw;
+#[cfg(any(windows, target_os = "linux"))]
+mod external;
 pub(crate) mod extra;
 pub(crate) mod hooks;
 pub(crate) mod protocol;
@@ -50,15 +52,23 @@ unsafe extern "C" {
 }
 
 fn dispatch(slot: Slot, provider: &Provider) -> Result<abi::Dispatch> {
-    let grants = authority::callbacks(slot, provider)?;
     // Linked callbacks belong to the application itself. Registration
     // rejects file references, imports and exports on such providers.
     if provider.is_linked() || !authority::isolated() {
         return Ok(abi::Dispatch {
-            grants,
+            grants: authority::callbacks(slot, provider)?,
             repair: None,
+            external: None,
         });
     }
+    isolated(slot, provider)
+}
+
+// The isolated entry point is also used by integration fixtures to force the
+// same path in test builds, which otherwise default to trusted in-process code.
+fn isolated(slot: Slot, provider: &Provider) -> Result<abi::Dispatch> {
+    #[cfg(any(windows, target_os = "linux"))]
+    let grants = authority::callbacks(slot, provider)?;
     #[cfg(any(windows, target_os = "linux"))]
     if slot == Slot::VideoRepair
         && provider.id() == "core.video-repair.fsr3"
@@ -80,11 +90,34 @@ fn dispatch(slot: Slot, provider: &Provider) -> Result<abi::Dispatch> {
         }
         return Ok(abi::Dispatch {
             grants,
+            external: None,
             repair: Some(abi::RepairBroker {
                 table: m7_repair_broker,
                 open: m7_repair_open,
                 path,
             }),
+        });
+    }
+    #[cfg(any(windows, target_os = "linux"))]
+    if matches!(
+        slot,
+        Slot::VideoFilter
+            | Slot::VideoDraw
+            | Slot::Controllers
+            | Slot::Desktop
+            | Slot::SessionHooks
+            | Slot::Audio
+    ) && !provider.requires_native_api()
+    {
+        let broker = external::bridge(
+            provider.id(),
+            &provider.descriptor.contract,
+            provider.path(),
+        )?;
+        return Ok(abi::Dispatch {
+            grants,
+            repair: None,
+            external: Some(broker),
         });
     }
     Err(format!(

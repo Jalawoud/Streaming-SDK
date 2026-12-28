@@ -13,7 +13,23 @@ uint64_t m7_vrr_playout_v6(M7AdaptiveFifo *, M7FifoControl *, const M7WholeTimin
 uint64_t m7_vrr_playout_v6_smooth(M7AdaptiveFifo *, M7FifoControl *, const M7WholeTiming *, const M7FifoWindow *, uint64_t, uint64_t);
 }
 
-static bool dispatch_playout(const PlayoutRequest &q, PlayoutReply &r) {
+struct PlayoutApi {
+  decltype(&m7_vrr_deadline_v1) deadline = m7_vrr_deadline_v1;
+  decltype(&m7_vrr_playout_v1) cursor = m7_vrr_playout_v1;
+  decltype(&m7_vrr_playout_v2) fifo = m7_vrr_playout_v2;
+  decltype(&m7_vrr_playout_v3) buffered = m7_vrr_playout_v3;
+  decltype(&m7_vrr_playout_v4) adaptive = m7_vrr_playout_v4;
+  decltype(&m7_vrr_playout_v5) predictive = m7_vrr_playout_v5;
+  decltype(&m7_vrr_playout_v6) at_age = m7_vrr_playout_v6;
+  decltype(&m7_vrr_playout_v6_smooth) smooth = m7_vrr_playout_v6_smooth;
+
+  bool complete() const {
+    return deadline && cursor && fifo && buffered && adaptive && predictive && at_age && smooth;
+  }
+};
+
+static bool dispatch_playout(const PlayoutApi &api, const PlayoutRequest &q, PlayoutReply &r) {
+  if (!api.complete()) return false;
   const auto *s = &q.timing;
   const auto *w = &q.window;
   auto fifo = q.fifo;
@@ -24,32 +40,32 @@ static bool dispatch_playout(const PlayoutRequest &q, PlayoutReply &r) {
   switch (q.op) {
     case PlayoutOp::Deadline:
       if (!w->refresh || q.kind > M7_SLOT_RELEASE) return false;
-      r.due = m7_vrr_deadline_v1(s, q.kind, q.target, q.now, q.motion, w->refresh, w->tolerance);
+      r.due = api.deadline(s, q.kind, q.target, q.now, q.motion, w->refresh, w->tolerance);
       return true;
     case PlayoutOp::Cursor:
-      r.due = m7_vrr_playout_v1(&fifo.cursor, s, q.now);
+      r.due = api.cursor(&fifo.cursor, s, q.now);
       break;
     case PlayoutOp::Fifo:
-      r.due = m7_vrr_playout_v2(&fifo, s, q.now, q.hold);
+      r.due = api.fifo(&fifo, s, q.now, q.hold);
       break;
     case PlayoutOp::Buffered:
-      r.due = m7_vrr_playout_v3(&fifo, &buffer, s, q.now, q.hold, q.extra, w->refresh, w->tolerance);
+      r.due = api.buffered(&fifo, &buffer, s, q.now, q.hold, q.extra, w->refresh, w->tolerance);
       r.reset = buffer.epoch != q.buffer.epoch || buffer.block != q.buffer.block ||
                 buffer.peak != q.buffer.peak || buffer.second != q.buffer.second ||
                 buffer.previous != q.buffer.previous;
       r.offset = buffer.offset;
       break;
     case PlayoutOp::Adaptive:
-      r.due = m7_vrr_playout_v4(&clock, s, q.now, w->limit, w->refresh, w->tolerance);
+      r.due = api.adaptive(&clock, s, q.now, w->limit, w->refresh, w->tolerance);
       break;
     case PlayoutOp::Predictive:
-      r.due = m7_vrr_playout_v5(&clock, &control, s, w, q.now);
+      r.due = api.predictive(&clock, &control, s, w, q.now);
       break;
     case PlayoutOp::AtAge:
-      r.due = m7_vrr_playout_v6(&clock, &control, s, w, q.now, q.age);
+      r.due = api.at_age(&clock, &control, s, w, q.now, q.age);
       break;
     case PlayoutOp::Smooth:
-      r.due = m7_vrr_playout_v6_smooth(&clock, &control, s, w, q.now, q.age);
+      r.due = api.smooth(&clock, &control, s, w, q.now, q.age);
       break;
     default:
       return false;

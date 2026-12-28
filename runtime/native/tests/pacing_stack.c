@@ -190,13 +190,19 @@ int main(int argc, char **argv) {
   assert(!ml_pacing_load_with_broker(&worker, 1, error, sizeof(error), NULL, &broker) && strstr(error, "settings"));
   assert(broker_opens == 2 && broker_closes == 2);
   assert(!load(addon_path, 2, vrr_path, 1) && strstr(error, "no SDK worker"));
-  worker.id = "core.vrr.addon";
+  worker.id = "other";
   assert(!ml_pacing_load_with_broker(&worker, 1, error, sizeof(error), NULL, &broker) && strstr(error, "no SDK worker"));
   assert(broker_opens == 2);
+  worker.id = "core.vrr.addon";
+  worker.settings = NULL;
+  s = ml_pacing_load_with_broker(&worker, 1, error, sizeof(error), NULL, &broker);
+  assert(s && !*error && ml_pacing_table(s) == vrr);
+  ml_pacing_free(s);
+  assert(broker_opens == 3 && broker_closes == 3);
   // Even with a real library available, failed worker launch stays failed.
   isolated = 2;
   assert(!ml_pacing_load_with_broker(&only, 1, error, sizeof(error), NULL, &broker) && strstr(error, "SDK pacing worker"));
-  assert(broker_opens == 3 && broker_closes == 2);
+  assert(broker_opens == 4 && broker_closes == 3);
 
   // Left loaded, or the leak check reports what core.vrr's libraries keep.
   puts("pacing stack: core.vrr unchanged behind other plugins, refusals and broken plugins OK");

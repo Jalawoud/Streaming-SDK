@@ -1,0 +1,238 @@
+//! Linux, run alone with SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1
+//! TSUKI_TEST_PLUGINS=/absolute/path/to/tsuki-plugins/build/out and
+//! cargo test --lib isolated_draw_plugins -- --ignored --nocapture --test-threads=1.
+//! All provider code runs in SDK workers. Only SDL and the compositor run here.
+use super::*;
+use crate::{
+    desktop::provider::{FocusedEvent, InputReport},
+    plugins::{
+        native::{Desktop, Stream, VideoFilter, hooks},
+        packaged::Slot,
+    },
+};
+use sdl2::keyboard::Scancode;
+use std::path::PathBuf;
+
+const W: u32 = 960;
+const H: u32 = 540;
+const MODE: Mode = Mode {
+    width: W / 2,
+    height: H / 2,
+    fps: 60,
+};
+
+fn screen(
+    canvas: &mut Canvas<Window>,
+    drawing: &mut GlDrawing,
+    frame: &FrameMeta,
+) -> Result<Vec<u8>> {
+    canvas.set_draw_color(Color::RGB(0, 128, 0));
+    canvas.clear();
+    assert!(drawing.draw(frame, frame.tags[0].into(), 0));
+    assert_eq!(drawing.plugins.draws.running().count(), 1);
+    let pixels = canvas.read_pixels(None, PixelFormatEnum::RGB24)?;
+    canvas.present();
+    Ok(pixels)
+}
+
+fn record(name: &str, pixels: &[u8]) -> Result<()> {
+    if let Some(path) = std::env::var_os("TSUKI_DRAW_RECORD") {
+        use std::io::Write;
+        let mut file = std::fs::File::create(PathBuf::from(path).join(format!("{name}.ppm")))?;
+        write!(file, "P6\n{W} {H}\n255\n")?;
+        file.write_all(pixels)?;
+    }
+    Ok(())
+}
+
+fn open(canvas: &Canvas<Window>, root: &Path) -> Result<GlDrawing> {
+    GlDrawing::open(
+        canvas,
+        Factories::<VideoDraw>::isolated_fixture(Slot::VideoDraw, root)?,
+        Factories::default(),
+        MODE,
+        Profile::H264,
+    )?
+    .ok_or_else(|| "worker declined the OpenGL presenter".into())
+}
+
+fn scaler(canvas: &mut Canvas<Window>, root: &Path) -> Result<()> {
+    let mut filter = Factories::<VideoFilter>::isolated_fixture(Slot::VideoFilter, root)?
+        .filter(MODE, Profile::H264)?;
+    assert_eq!(filter.running().count(), 1);
+    let mut drawing = open(canvas, root)?;
+    let mut yuv = vec![128; Profile::H264.size(MODE)];
+    for n in 1..=2 {
+        let meta = FrameMeta {
+            tags: [n, n * 1500, 1, 0],
+            ..Default::default()
+        };
+        for row in yuv[..MODE.pixels()]
+            .as_chunks_mut::<{ MODE.width as usize }>()
+            .0
+        {
+            let (left, right) = row.split_at_mut(MODE.width as usize / 2);
+            left.fill(if n == 1 { 60 } else { 191 });
+            right.fill(if n == 1 { 191 } else { 60 });
+        }
+        // The input arrives via video-filter/1. The effect must find the
+        // matching frame in the same worker, upscale it and replace green.
+        filter[0].filter(&mut yuv, &meta)?;
+        let pixels = screen(canvas, &mut drawing, &meta)?;
+        let sample = |x| {
+            let i = ((H / 2 * W + x) * 3) as usize;
+            &pixels[i..i + 3]
+        };
+        let (left, right) = (sample(W / 4), sample(W * 3 / 4));
+        eprintln!(
+            "scaler frame {n}, {}x{} -> {W}x{H}, left {left:?}, right {right:?}",
+            MODE.width, MODE.height
+        );
+        let (dark, bright) = if n == 1 { (left, right) } else { (right, left) };
+        assert!(dark.iter().all(|v| (44..=58).contains(v)));
+        assert!(bright.iter().all(|v| (197..=211).contains(v)));
+        if n == 1 {
+            record("scaler", &pixels)?;
+        }
+    }
+    Ok(())
+}
+
+fn overlay(canvas: &mut Canvas<Window>, root: &Path, menu: bool) -> Result<()> {
+    let mut drawing = open(canvas, root)?;
+    let mut keys = Factories::<Desktop>::isolated_fixture(Slot::Desktop, root)?.desktop()?;
+    assert_eq!(keys.running().count(), 1);
+    assert!(keys[0].watches() && keys[0].extended());
+    let mut hooks = if menu {
+        None
+    } else {
+        Some(Plugins::<Stream>::isolated_hooks(root, MODE)?)
+    };
+    let mut meta = FrameMeta {
+        tags: [1, 1500, 1, 0],
+        ..Default::default()
+    };
+    let background = screen(canvas, &mut drawing, &meta)?;
+    assert!(
+        background
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .all(|p| *p == [0, 128, 0])
+    );
+    let (name, key) = if menu {
+        ("controllers", Scancode::O)
+    } else {
+        ("graphs", Scancode::S)
+    };
+    for visible in [true, false] {
+        for down in [true, false] {
+            let event = FocusedEvent::shortcut(key, down, W, H);
+            assert_eq!(keys[0].map(&event, &mut [InputReport::default(); 16]), -2);
+        }
+        let deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            meta.tags[0] += 1;
+            meta.tags[1] += 1500;
+            if let Some(hooks) = &mut hooks {
+                assert_eq!(hooks.running().count(), 1);
+                let at = u64::from(meta.tags[0]) * 16_667;
+                let a = hooks::Arrival {
+                    frame: meta.tags[0],
+                    rtp: meta.tags[1],
+                    bytes: 32,
+                    idr: 0,
+                    rtt_ms: 12,
+                    variance_ms: 1,
+                    first_us: at,
+                    assembled_us: at + 100,
+                };
+                hooks[0].dispatch(hooks::Event::Arrival(a, vec![0; 32]));
+                hooks[0].counters(|| hooks::Counters {
+                    wire_bytes: u64::from(meta.tags[0]) * 1000,
+                    ..Default::default()
+                });
+            }
+            let pixels = screen(canvas, &mut drawing, &meta)?;
+            let changed = pixels
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .filter(|p| **p != [0, 128, 0])
+                .count();
+            if (visible && changed > 10_000) || (!visible && changed == 0) {
+                let panels = &drawing.plugins.panels;
+                assert_eq!(panels.len(), usize::from(menu && visible));
+                if visible {
+                    if menu {
+                        assert!(panels[0].pointer && panels[0].focus);
+                    } else {
+                        // Default graph position is on the right.
+                        assert!(
+                            pixels
+                                .as_chunks::<{ W as usize * 3 }>()
+                                .0
+                                .iter()
+                                .all(|line| {
+                                    line[..W as usize / 4 * 3]
+                                        .as_chunks::<3>()
+                                        .0
+                                        .iter()
+                                        .all(|p| *p == [0, 128, 0])
+                                })
+                        );
+                    }
+                    assert!(
+                        pixels
+                            .as_chunks::<3>()
+                            .0
+                            .iter()
+                            .filter(|p| p[0] > 120 && p[2] > 120)
+                            .count()
+                            > 100,
+                        "{name} returned a blank surface"
+                    );
+                    record(name, &pixels)?;
+                }
+                eprintln!(
+                    "{name} visible={visible}, {changed} pixels differ from plain picture, {} focused panels",
+                    panels.len()
+                );
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{name} failed to switch to visible={visible}, {changed} pixels changed"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Linux SDK sandbox, desktop GL 3.3 and the external tsuki-plugins fixture"]
+fn isolated_draw_plugins() -> Result<()> {
+    let root =
+        PathBuf::from(std::env::var_os("TSUKI_TEST_PLUGINS").ok_or("set TSUKI_TEST_PLUGINS")?);
+    let sdl = sdl2::init()?;
+    let video = sdl.video()?;
+    let window = video
+        .window("isolated SDK draws", W, H)
+        .hidden()
+        .opengl()
+        .build()?;
+    let index = sdl2::render::drivers()
+        .position(|d| d.name == "opengl")
+        .ok_or("no GL driver")?;
+    let mut canvas = window
+        .into_canvas()
+        .index(index as u32)
+        .accelerated()
+        .build()?;
+    canvas.present();
+    scaler(&mut canvas, &root.join("scaler/core-plugins"))?;
+    overlay(&mut canvas, &root.join("controllers/core-plugins"), true)?;
+    overlay(&mut canvas, &root.join("graphs/core-plugins"), false)?;
+    Ok(())
+}

@@ -1,6 +1,9 @@
 //! OpenGL draw stage. The SDL renderer owns the current context and the swap.
 use super::*;
 
+#[cfg(all(test, target_os = "linux"))]
+mod isolated;
+
 unsafe extern "C" {
     fn m7_gl_open(renderer: *mut sdl2::sys::SDL_Renderer) -> *mut c_void;
     fn m7_gl_device(stage: *mut c_void) -> *mut c_void;

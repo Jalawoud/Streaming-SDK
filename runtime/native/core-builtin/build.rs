@@ -48,11 +48,45 @@ fn main() {
             .cpp_link_stdlib_static(true);
     }
     timing.compile("core_vrr");
-    if windows_gnu {
-        println!("cargo:rustc-link-lib=static:-bundle=winpthread");
-    }
     cc::Build::new()
         .define("M7_EMBEDDED", None)
         .file("../../../modules/client/core-repair/worker.c")
         .compile("core_repair");
+    if std::env::var("CARGO_CFG_TARGET_OS").unwrap() == "linux" || windows_gnu {
+        // A wrapper can use the ordinary sibling core.vrr.so ABI in its own
+        // sandbox. Build the same policy with the worker's timestamp-only
+        // frame deleter, so no FFmpeg, SDL, device or display grants are needed.
+        let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+        // Cargo may put the hash beside or below the crate name in build/.
+        let release = out
+            .ancestors()
+            .find(|path| path.ends_with("build"))
+            .and_then(|path| path.parent())
+            .expect("Cargo profile output directory");
+        let mut link = timing.get_compiler().to_command();
+        link.args(["-shared", "-Wl,-u,m7_get_pacing_v1", "-o"])
+            .arg(release.join(if windows_gnu {
+                "core.vrr.dll"
+            } else {
+                "core.vrr.so"
+            }))
+            .arg(out.join("libcore_vrr.a"));
+        if windows_gnu {
+            link.arg(out.join("libcore_repair.a")).args([
+                "-static",
+                "-static-libgcc",
+                "-static-libstdc++",
+                "-lwinpthread",
+            ]);
+        } else {
+            link.args(["-Wl,-z,defs", "-ldl"]);
+            println!("cargo:rustc-link-lib=dl");
+            println!("cargo:rustc-link-arg=-Wl,--export-dynamic-symbol=SDL_GetCurrentVideoDriver");
+        }
+        let status = link.status().expect("build sandbox pacing dependency");
+        assert!(status.success(), "could not build sandbox core.vrr");
+    }
+    if windows_gnu {
+        println!("cargo:rustc-link-lib=static:-bundle=winpthread");
+    }
 }

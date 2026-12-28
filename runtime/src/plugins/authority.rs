@@ -1,5 +1,5 @@
 //! Authorize host dispatch independently of the execution mode. The SDK
-//! sandbox is the process boundary. Only explicit native mode permits DLLs.
+//! sandbox is the process boundary. Only native mode loads package code in the player.
 use super::packaged::{Provider, Slot};
 use crate::control::Result;
 use std::sync::OnceLock;

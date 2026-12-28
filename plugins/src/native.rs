@@ -406,6 +406,17 @@ pub type Authorize = fn(Slot, &Provider) -> Result<Dispatch>;
 pub struct Dispatch {
     pub grants: vibeshine_sdk_security::Mediator,
     pub repair: Option<RepairBroker>,
+    pub external: Option<ExternalBroker>,
+}
+
+/// A host-built callback table for an external worker. The player owns the
+/// table, strings, IPC channel and context for the complete module lifetime.
+/// Package code and package pointers must stay on the other side of IPC.
+pub struct ExternalBroker {
+    pub table: *const Table,
+    pub context: Context,
+    pub open: unsafe extern "C" fn(Context, *const Open) -> Context,
+    pub owner: Box<dyn std::any::Any>,
 }
 
 /// The presenter owns this static device bridge. The isolated policy never
@@ -422,6 +433,7 @@ pub struct RepairBroker {
 pub struct Module {
     grants: Option<vibeshine_sdk_security::Mediator>,
     repair: Option<RepairBroker>,
+    external: Option<ExternalBroker>,
     pub slot: Slot,
     pub claims: Vec<String>,
     version: Option<CString>,
@@ -435,18 +447,27 @@ pub struct Module {
 
 impl Module {
     fn load(slot: Slot, provider: Provider, authorize: Option<Authorize>) -> Result<Box<Self>> {
-        let (grants, repair) = match authorize {
+        let (grants, repair, external) = match authorize {
             Some(check) => {
                 let decision = check(slot, &provider)?;
                 if !decision.grants.allows(slot.interface(), 1, "inspect") {
                     return Err("permission to inspect this media provider is required".into());
                 }
-                (Some(decision.grants), decision.repair)
+                (Some(decision.grants), decision.repair, decision.external)
             }
-            None => (None, None),
+            None => (None, None, None),
         };
         let d = &provider.descriptor;
-        let (library, api, extensions) = if let Some(broker) = &repair {
+        let (library, api, extensions) = if let Some(broker) = &external {
+            if repair.is_some() || provider.entry.is_some() || provider.requires_native_api() {
+                return Err("isolated providers cannot exchange native API tables".into());
+            }
+            // SAFETY: the caller owns this table and all callbacks through
+            // close. Only the host adapter can supply callback addresses.
+            let (api, extensions) =
+                unsafe { Library::validate(slot, broker.table, ptr::null_mut(), None, None)? };
+            (None, api, extensions)
+        } else if let Some(broker) = &repair {
             if slot != Slot::VideoRepair
                 || provider.entry.is_some()
                 || provider.requires_native_api()
@@ -490,6 +511,7 @@ impl Module {
             slot,
             grants,
             repair,
+            external,
             _bindings: bindings,
             claims: provider.declared_claims(),
             version: provider.descriptor.version.map(CString::new).transpose()?,
@@ -586,8 +608,8 @@ impl Factory {
     }
 
     /// # Safety
-    /// As for [Self::prepare]. Any broker table must be static and conform
-    /// to the repair ABI and its open callback must accept the provided path.
+    /// As for [Self::prepare]. Each broker must retain its table through
+    /// close, match this slot's ABI and accept the supplied open arguments.
     pub unsafe fn prepare_with(
         slot: Slot,
         Selection {
@@ -813,7 +835,7 @@ impl Module {
         }
         // Never append the application's stream pointer to an external
         // provider's open request, even when it decorates the linked owner.
-        if self.library.is_some() || self.repair.is_some() {
+        if self.library.is_some() || self.repair.is_some() || self.external.is_some() {
             info.owner = ptr::null_mut();
         }
         let lends = matches!(
@@ -834,9 +856,12 @@ impl Module {
             // borrows the device reads it after the common prefix when size permits it.
             let args = ptr::addr_of!(info).cast();
             NonNull::new(unsafe {
-                match &self.repair {
-                    Some(broker) => (broker.open)(broker.path.as_ptr().cast(), args),
-                    None => self.api.open.unwrap()(args),
+                if let Some(broker) = &self.external {
+                    (broker.open)(broker.context, args)
+                } else if let Some(broker) = &self.repair {
+                    (broker.open)(broker.path.as_ptr().cast(), args)
+                } else {
+                    self.api.open.unwrap()(args)
                 }
             })
         })?

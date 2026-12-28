@@ -121,6 +121,24 @@ fn check_child_when_relaunched() {
         return;
     }
     let directory = std::env::current_exe().unwrap();
+    if std::env::var_os("VIBESHINE_TEST_SIDECAR").is_some() {
+        let plugins = directory.with_file_name("core-plugins");
+        assert_eq!(
+            fs::read(plugins.join("provider.dll")).unwrap(),
+            b"selected isolated provider"
+        );
+        assert_eq!(
+            fs::read(plugins.join("core.vrr.dll")).unwrap(),
+            b"timing bridge"
+        );
+        assert!(
+            fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(plugins.join("extra.dll"))
+                .is_err()
+        );
+    }
     let sibling = directory.with_file_name("sibling.dll");
     assert!(
         fs::OpenOptions::new()
@@ -213,5 +231,93 @@ fn revocation_during_staging_never_resumes_the_child() -> io::Result<()> {
     }
     assert_eq!(failure.kind(), io::ErrorKind::PermissionDenied);
     assert_eq!(output.read(&mut [0u8])?, 0);
+    Ok(())
+}
+
+#[test]
+fn scene_names_are_relative_and_case_folded() {
+    use std::path::Path;
+    for rejected in [
+        r"C:\stuff",
+        r"C:relative",
+        r"\root",
+        r"\\share\folder",
+        "private:stream",
+        r".\here",
+        "qml/../user",
+        "qml//a",
+        "plugins.",
+        "qml /x",
+        "x/AUX.ini",
+        "com1.DLL",
+        "NUL",
+        "LPT9.xml",
+        "x?",
+        "x*",
+        "",
+    ] {
+        assert!(
+            image::scene_name(Path::new(rejected)).is_err(),
+            "{rejected}"
+        );
+    }
+    assert_eq!(
+        image::scene_name(Path::new(r"qml\QtQuick\Controls\qmldir")).unwrap(),
+        "qml/qtquick/controls/qmldir"
+    );
+    assert_eq!(
+        image::scene_name(Path::new("Qt6Core.dll")).unwrap(),
+        image::scene_name(Path::new("QT6CORE.DLL")).unwrap()
+    );
+}
+
+#[test]
+#[ignore = "requires native Windows 10 or later with AppContainer support"]
+fn locked_package_dlls_survive_until_worker_exit() -> io::Result<()> {
+    let bytes = fs::read(std::env::current_exe()?)?;
+    let package = ClientFiles {
+        provider: b"selected isolated provider".to_vec(),
+        stock_vrr: Some(b"timing bridge".to_vec()),
+        sdl: None,
+        stats: false,
+    };
+    let (reader, mut input) = io::pipe()?;
+    let (mut output, writer) = io::pipe()?;
+    let (_errors, diagnostics) = io::pipe()?;
+    let mut child = spawn_package_checked(
+        &bytes,
+        Some(&package),
+        &[
+            (CHILD.into(), "1".into()),
+            ("VIBESHINE_TEST_SIDECAR".into(), "1".into()),
+        ],
+        reader.into(),
+        writer.into(),
+        diagnostics.into(),
+        &[],
+        || true,
+    )?;
+    let path = child._image.path();
+    let exe = std::path::PathBuf::from(std::ffi::OsString::from_wide(&path[..path.len() - 1]));
+    let plugins = exe.with_file_name("core-plugins");
+    for file in ["provider.dll", "core.vrr.dll"] {
+        assert!(
+            fs::OpenOptions::new()
+                .write(true)
+                .open(plugins.join(file))
+                .is_err()
+        );
+    }
+    input.write_all(b"Q")?;
+    drop(input);
+    let status = child.wait()?;
+    drop(child);
+    let mut received = String::new();
+    output.read_to_string(&mut received)?;
+    assert!(
+        status.success() && received.contains("owned pipe confirmed"),
+        "{received}"
+    );
+    assert!(!exe.parent().unwrap().try_exists()?);
     Ok(())
 }

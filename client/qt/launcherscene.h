@@ -76,9 +76,9 @@ inline QVariantMap requestLauncherLayout(const QString &program) {
   return launcherLayout(backend.read(40));
 }
 
-// Accept a trusted package directory and an optional companion executable.
-// Without an absolute companion path only the bundled scene is eligible.
-inline LauncherUi loadLauncherUi(const QDir &directory, const QString &backend = {}, bool isolated = false) {
+// Validate the binding without registering any files from the package. A host
+// with an offscreen renderer can start the external scene in its own sandbox.
+inline QString launcherBindingId(const QDir &directory) {
   if (!directory.isAbsolute()) return {};
   QFile binding(directory.filePath("launcher-ui.json"));
   if (!binding.open(QIODevice::ReadOnly)) return {};
@@ -93,17 +93,31 @@ inline LauncherUi loadLauncherUi(const QDir &directory, const QString &backend =
       id.size() > 64 || !allowed.match(id).hasMatch() ||
       name.trimmed().isEmpty() || name.toUtf8().size() > 128) return {};
   for (auto ch : name) if (ch.category() == QChar::Other_Control) return {};
+  return id;
+}
+
+// A service invocation must keep its grant and any CLI arguments inside
+// the trusted display process, independently of the elected user scene.
+inline LauncherUi loadCompiledLauncherUi(const QString &backend) {
+  if (!QFile::exists(":/Main.qml")) return {};
+  const auto id = QStringLiteral("core.launcher-ui");
+  const auto layout = requestLauncherLayout(backend);
+  if (layout.isEmpty()) {
+    qCritical("The isolated launcher worker did not supply a valid layout.");
+    return {};
+  }
+  qInfo().noquote() << "[launcher] isolated" << id << "(launcher-ui/1)";
+  return {QUrl(QStringLiteral("qrc:/Main.qml")), id, layout};
+}
+
+// Without an absolute companion path only the bundled scene is eligible.
+inline LauncherUi loadLauncherUi(const QDir &directory, const QString &backend = {}, bool isolated = false) {
+  const auto id = launcherBindingId(directory);
+  if (id.isEmpty()) return {};
   if (isolated) {
-    // Never register external resources in SDK mode. An alternate UI must
-    // first have an isolated implementation of its display contract.
-    if (id != "core.launcher-ui" || !QFile::exists(":/Main.qml")) return {};
-    const auto layout = requestLauncherLayout(backend);
-    if (layout.isEmpty()) {
-      qCritical("The isolated launcher worker did not supply a valid layout.");
-      return {};
-    }
-    qInfo().noquote() << "[launcher] isolated" << id << "(launcher-ui/1)";
-    return {QUrl(QStringLiteral("qrc:/Main.qml")), id, layout};
+    // Only the compiled scene can run in this process with isolation enabled.
+    if (id != "core.launcher-ui") return {};
+    return loadCompiledLauncherUi(backend);
   }
   const auto bundled = directory.filePath(id + ".rcc");
   auto load = [](const QString &path) {
