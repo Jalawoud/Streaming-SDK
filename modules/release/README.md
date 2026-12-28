@@ -1,32 +1,35 @@
 # GitHub module releases
 
-Each app commits its own trusted public keys, contracts and targets in
-`updates/channels.json`. The SDK reads those pins from the application binary.
-Each channel has a dedicated GitHub environment named `modules-<channel>`,
-restricted to the main branch. Its `MODULE_SIGNING_KEY` secret is a hex-encoded
-32-byte Ed25519 seed. Keep the recovery copy encrypted outside the repository.
-A change of key requires distributing new application pins.
+[Amaterasu-Modules](https://github.com/Nonary/Amaterasu-Modules) and
+[Tsuki-Modules](https://github.com/Nonary/Tsuki-Modules) host the updater feeds.
+Each workflow checks out the application and its pinned SDK at the same source
+revision in every job. Application releases are independent of module releases.
 
-Use **Actions → Core module releases → Run workflow** on main to publish
-manually. The same workflow runs every four hours. A new main revision
-triggers unsigned platform builds in read-only jobs. Only the publisher
-receives the matching key. It checks the inventory and file types and
-uploads SHA-256 named payloads before updating the signed `latest.json`.
-Unchanged modules retain their versions, including across promotions.
+* **Nightly** checks main daily. A new application revision triggers read-only
+  platform builds. The publisher checks the exact inventory and formats. Only
+  a changed SHA-256 or contract advances a module version. Identical rebuilds
+  leave the entire catalog alone. There are no per-build snapshot assets.
+* **Stable** starts with a signed empty catalog. The app keeps its bundled
+  modules until a maintainer chooses a tested Nightly. In the module repository
+  open **Actions → Core module releases → Run workflow** on main. Select
+  **stable** and enter the numeric Nightly ID from the release. Promotion checks
+  the current signed Nightly, contracts and payload hashes and signs those exact
+  bytes for Stable. An outdated ID fails. No timer promotes a build.
+* **Verify** rebuilds main on new runners and compares each target with the
+  signed Nightly without publishing or accessing signing keys. Run it while
+  main matches the Nightly source to check reproducibility. Compiler, linker
+  and dependency changes can legitimately affect output bytes.
 
-The rolling GitHub Releases are `modules-canary`, `modules-pre-release` and
-`modules-stable`. The tag identifies the feed. Use the signed catalog for
-its actual source revision. Each Canary publication also archives its signed
-catalog as `snapshot-<unix-seconds>.json`. On every run, including when main
-has no changes, the promotion jobs choose the newest snapshot published at
-least 7 or 14 full days ago. Both ages start at Canary publication. The jobs
-verify Canary signatures and payload digests and sign the same bytes and
-versions for the destination. Until a snapshot qualifies the channel has a
-signed empty index and the application continues using bundled components.
+The tags are `modules-nightly` and `modules-stable`. Their Git commits belong
+to the distribution repository. The signed `latest.json` records the application
+source commit. Each app embeds the corresponding repository, public keys,
+contracts and targets in `updates/channels.json`. Each distribution repository
+uses separate main-only GitHub environments named after the tags. Provision a
+distinct `MODULE_SIGNING_KEY` (hex-encoded 32-byte Ed25519 seed) in each.
+Store recovery copies encrypted outside Git. Changing a key requires new app
+pins. Internal signatures are independent of platform code signing.
 
-Rerun a failed job on current main. Avoid changing or deleting release assets
-by hand. To pause distribution of new versions, disable the workflow in the
-application repository. Disabling the workflow leaves existing feeds readable.
-Private Rust ABI modules require a matching distribution baseline and use
-the [separate distribution publisher](../README.md). For local validation,
-run `python3 -B modules/release/test_release.py` with Python and cryptography.
+Disable the distribution workflow to pause new versions. Existing assets
+remain readable. Run `python3 -B modules/release/test_release.py` from the SDK
+with Python and cryptography for offline checks. Private Rust ABI modules use
+the [separate distribution publisher](../README.md).

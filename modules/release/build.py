@@ -1,6 +1,7 @@
 """Build unsigned core modules from an application release checkout. Run at its root."""
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -14,17 +15,37 @@ MINGW = "x86_64-pc-windows-gnu"
 MAC = ("aarch64-apple-darwin", "x86_64-apple-darwin")
 
 
+# Keep the Qt resource timestamps independent of checkout time. Use a fixed
+# epoch even across different commits when all of the inputs are identical.
+EPOCH = "1000000000"
+
+
+def rust_flags(target):
+    if target == WINDOWS:
+        return ["-C", "link-arg=/Brepro"]
+    if target == MINGW:
+        return ["-C", "link-arg=-Wl,--no-insert-timestamp"]
+    if target in MAC:
+        # Without an install name, ld embeds the random temporary output path.
+        return ["-C", "link-arg=-Wl,-install_name,@rpath/client.input-policy.dylib",
+                "-C", "link-arg=-Wl,-no_uuid"]
+    return []
+
+
 def run(*args, **kwargs):
     subprocess.run(args, check=True, **kwargs)
 
 
 def cargo_example(target, crate, name, *flags, manifest=MODULES / "Cargo.toml"):
     # Use Cargo's actual artifact, including when a CI cache changes the target directory.
+    env = os.environ.copy()
+    if target == WINDOWS:
+        env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS"] = " ".join(rust_flags(target))
     results = subprocess.check_output([
         "cargo", "build", "--manifest-path", manifest, "--release", "--locked",
         "--target", target, "-p", crate, "--example", name, *flags,
         "--message-format=json-render-diagnostics",
-    ], text=True)
+    ], text=True, env=env)
     extension = ".dll" if target == WINDOWS else ".so"
     artifact, = [Path(path) for record in map(json.loads, results.splitlines())
                  if record["reason"] == "compiler-artifact" and record["target"]["name"] == name
@@ -37,9 +58,11 @@ def video(source, file, target, scratch):
     build = scratch / f"{source}-{target}"
     flags = []
     if target == WINDOWS:
-        flags = ["-G", "Visual Studio 17 2022", "-A", "x64", "-DCMAKE_C_STANDARD=11"]
+        flags = ["-G", "Visual Studio 17 2022", "-A", "x64", "-DCMAKE_C_STANDARD=11",
+                 "-DCMAKE_SHARED_LINKER_FLAGS=/Brepro"]
     elif target == MINGW:
-        flags = ["-G", "Ninja", "-DCMAKE_C_COMPILER=gcc", "-DCMAKE_C_STANDARD=11"]
+        flags = ["-G", "Ninja", "-DCMAKE_C_COMPILER=gcc", "-DCMAKE_C_STANDARD=11",
+                 "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--no-insert-timestamp"]
     run("cmake", "-S", MODULES / "client" / source, "-B", build,
         "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF", *flags)
     run("cmake", "--build", build, "--config", "Release", "--parallel", "2")
@@ -57,7 +80,7 @@ def tsuki(target, scratch):
         suffix = ".so" if platform == LINUX else ".dylib" if platform in MAC else ".dll"
         policy = scratch / ("input_policy-" + platform + suffix)
         run("rustc", "--edition=2024", "--crate-type=cdylib", "--target", platform,
-            "-O", MODULES / "input/provider.rs", "-o", policy)
+            "-O", *rust_flags(platform), "sdk/modules/input/provider.rs", "-o", policy)
         yield "client.input-policy", platform, policy
         if platform not in MAC:
             yield "client.frame-repair", platform, video(
@@ -103,6 +126,7 @@ def main():
     parser.add_argument("app", choices=["Tsuki", "Amaterasu"])
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
+    os.environ.update(SOURCE_DATE_EPOCH=EPOCH, QT_RCC_SOURCE_DATE_OVERRIDE=EPOCH, TZ="UTC")
     version = subprocess.check_output(["rustc", "-vV"], text=True)
     target, = [line.removeprefix("host: ") for line in version.splitlines() if line.startswith("host: ")]
     if target not in (LINUX, WINDOWS) and not (args.app == "Tsuki" and target in MAC):

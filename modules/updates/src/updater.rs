@@ -71,7 +71,19 @@ impl Issue {
 impl Schedule {
     fn read(file: &Path) -> Result<Self> {
         match File::open(file) {
-            Ok(f) => Ok(serde_json::from_slice(&read(f, 1 << 20)?)?),
+            Ok(f) => {
+                let mut schedule: Self = serde_json::from_slice(&read(f, 1 << 20)?)?;
+                // Retired development feeds. Never move Pre-Release users to a faster track.
+                match schedule.channel.as_deref() {
+                    Some("canary") => schedule.channel = Some("nightly".into()),
+                    Some("pre-release") => schedule.channel = Some("stable".into()),
+                    _ => return Ok(schedule),
+                }
+                schedule.results.clear();
+                schedule.last_check = None;
+                schedule.next_check = None;
+                Ok(schedule)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e.into()),
         }

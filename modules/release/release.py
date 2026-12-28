@@ -12,10 +12,7 @@ import time
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
-DAYS = {"canary": 0, "pre-release": 7, "stable": 14}
-NAMES = {"canary": "Canary", "pre-release": "Pre-Release", "stable": "Stable"}
-DAY = 86400
-HISTORY = re.compile(r"snapshot-([1-9][0-9]*)\.json")
+NAMES = {"nightly": "Nightly", "stable": "Stable"}
 
 
 def require(condition, message):
@@ -105,18 +102,6 @@ def assemble(pins, directory, previous, stamp):
     return modules, blobs
 
 
-def stamp_of(asset):
-    return int(datetime.fromisoformat(asset["created_at"].replace("Z", "+00:00")).timestamp())
-
-
-def eligible(assets, channel, now):
-    # Never trust the commit or tag date. Age starts when the signed Canary
-    # snapshot was published, after all payloads and the live catalog.
-    choices = [(int(m[1]), a) for a in assets.values() if (m := HISTORY.fullmatch(a["name"]))
-               and a["state"] == "uploaded" and stamp_of(a) <= now - DAYS[channel] * DAY]
-    return max(choices, default=(0, None), key=lambda pair: pair[0])
-
-
 def gh(*args, data=None):
     return subprocess.run(["gh", *args], input=data, check=True, stdout=subprocess.PIPE).stdout
 
@@ -154,10 +139,10 @@ class Release:
     def refresh(self):
         self.assets = {a["name"]: a for a in self.github.pages(f"releases/{self.release['id']}/assets")}
 
-    def create(self, channel, sha):
+    def create(self, channel):
         if self.release is None:
             self.release = self.github.api("releases", "POST", tag_name=self.tag,
-                target_commitish=sha, name="Core modules · " + NAMES[channel],
+                target_commitish="main", name="Core modules · " + NAMES[channel],
                 prerelease=channel != "stable", make_latest="false",
                 body="Signed core modules. The updater verifies the catalog before use.")
 
@@ -191,54 +176,70 @@ class Release:
         return catalog(pins, channel, self.github.read(self.assets["latest.json"]))
 
 
-def publish(github, pins, channel, sha, key, directory, now):
+def promote(nightly, pins, stamp):
+    index, modules = nightly.current(pins, "nightly")
+    require(modules and str(index["stamp"]) == stamp, "expected the selected live Nightly")
+    require(modules.keys() == inventory(pins).keys(), "unexpected Nightly inventory")
+    blobs = {}
+    for name, (module, contract, target) in inventory(pins).items():
+        meta = modules[name]
+        require((meta["id"], meta["contract"], meta["target"]) == (module, contract, target),
+                "unexpected Nightly contract")
+        sha256 = meta["sha256"]
+        if sha256 not in blobs:
+            blobs[sha256] = nightly.github.read(nightly.assets[sha256])
+        data = blobs[sha256]
+        require(len(data) == meta["size"] and digest(data) == sha256, "Nightly digest mismatch")
+        checked(module, data, target)
+    return index, modules, blobs
+
+
+def publish(github, pins, action, sha, key, directory, now, requested=""):
+    channel = "stable" if action in ("stable", "bootstrap") else "nightly"
+    app = github.repo.removesuffix("-Modules")
     releases = github.pages("releases")
-    canary = Release(github, "canary", releases)
-    dest = canary if channel == "canary" else Release(github, channel, releases)
+    dest = Release(github, channel, releases)
     old, previous = dest.current(pins, channel)
     old_stamp = old.get("stamp", 0)
-    if channel == "canary":
-        require(github.api("commits/main")["sha"] == sha, "superseded checkout")
-        if old.get("source") == sha:
-            dest.upload(f"snapshot-{old_stamp}.json", encode(sign(key, old)))
-            print("Canary already covers this revision.")
+    if action == "bootstrap":
+        if old:
             return
-        require(now > old_stamp, "clock moved backwards")
+        stamp, source, modules, blobs = 0, None, {}, {}
+    elif action == "nightly":
         stamp, source = now, sha
         modules, blobs = assemble(pins, directory, previous, stamp)
-    else:
-        stamp, candidate = eligible(canary.assets, channel, now)
-        if old and stamp <= old_stamp:
-            print("No newer eligible Canary snapshot.")
+        if modules == previous:
+            print("No module changes. Keeping the live catalog and all versions.")
             return
-        source, modules, blobs = None, {}, {}
-        if candidate:
-            index, modules = catalog(pins, "canary", github.read(candidate))
-            source = index["source"]
-            require(index["stamp"] == stamp and stamp <= now - DAYS[channel] * DAY,
-                    "invalid Canary publication date")
-            for name, meta in modules.items():
-                sha256 = meta["sha256"]
-                if sha256 not in blobs:
-                    data = github.read(canary.assets[sha256])
-                    require(len(data) == meta["size"] and digest(data) == sha256, "Canary digest mismatch")
-                    checked(meta["id"], data, meta["target"])
-                    blobs[sha256] = data
-    require(not source or re.fullmatch("[a-f0-9]{40}", source), "invalid source commit")
+        require(old.get("source") != sha, "different binaries for the same source revision")
+        require(now > old_stamp, "clock moved backwards")
+    else:
+        require(action == "stable" and requested, "manual promotion needs a Nightly ID")
+        index, modules, blobs = promote(Release(github, "nightly", releases), pins, requested)
+        stamp, source = index["stamp"], index["source"]
+        require(stamp > old_stamp, "Nightly is already promoted or older than Stable")
+        # A module may have changed and reverted between Stable promotions.
+        for name, meta in modules.items():
+            prior = previous.get(name, {})
+            if prior.get("sha256") == meta["sha256"] and prior["contract"] == meta["contract"]:
+                meta["version"] = prior["version"]
+        if modules == previous:
+            print("Stable already contains these modules.")
+            return
+    require(source is None if not modules else re.fullmatch(r"[a-f0-9]{40}", source),
+            "invalid source commit")
     index = dict(repository=github.repo, channel=channel, source=source, stamp=stamp,
                  modules={name: sign(key, meta) for name, meta in modules.items()})
     signed = encode(sign(key, index))
     require(len(signed) <= 256 * 1024, "catalog exceeds SDK limit")
     require(catalog(pins, channel, signed) == (index, modules), "signing key or catalog mismatch")
-    dest.create(channel, sha)
+    dest.create(channel)
     for name, data in blobs.items():
         dest.upload(name, data)
     dest.upload("latest.json", signed, replace=True)
-    if channel == "canary":
-        dest.upload(f"snapshot-{stamp}.json", signed)
-    when = datetime.fromtimestamp(stamp, timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if stamp else ""
-    description = (f"Canary build {when} · [{source[:10]}](https://github.com/{github.repo}/commit/{source})"
-                   if source else f"Waiting for the first Canary build to reach {DAYS[channel]} days.")
+    when = datetime.fromtimestamp(stamp, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    description = (f"Nightly `{stamp}` · {when} · [{source[:10]}](https://github.com/{app}/commit/{source})"
+                   if source else "Waiting for the first manual Stable promotion.")
     body = (f"{description}\n\nThis feed contains signed core modules for the built-in updater. "
             "Select the channel in the application. It verifies each payload before use.\n\n"
             + "\n".join(f"- `{name}` · {meta['version']}" for name, meta in sorted(modules.items())))
@@ -248,25 +249,38 @@ def publish(github, pins, channel, sha, key, directory, now):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["plan", *DAYS])
-    args = parser.parse_args()
+    parser.add_argument("action", choices=["plan", "verify", "bootstrap", *NAMES])
+    action = parser.parse_args().action
     raw = os.environ.pop("MODULE_SIGNING_KEY", "")
     pins = json.loads(Path("updates/channels.json").read_text())
     repo = os.environ["GITHUB_REPOSITORY"]
-    sha = os.environ["GITHUB_SHA"]
-    require(pins["repository"] == repo and os.environ["GITHUB_REF"] == "refs/heads/main",
+    app = os.environ["APP_REPOSITORY"]
+    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    require(pins["repository"] == repo == app + "-Modules" and os.environ["GITHUB_REF"] == "refs/heads/main",
             "release repository or branch mismatch")
     github = GitHub(repo)
-    if args.action == "plan":
-        release = Release(github, "canary", github.pages("releases"))
-        index, _ = release.current(pins, "canary")
-        build = (index.get("source") != sha or
-                 f"snapshot-{index.get('stamp')}.json" not in release.assets)
+    if action in ("plan", "verify"):
+        release = Release(github, "nightly", github.pages("releases"))
+        index, previous = release.current(pins, "nightly")
+        if action == "verify":
+            rebuilt, _ = assemble(pins, Path("dist"), previous, 0)
+            different = sorted(k for k in previous.keys() | rebuilt.keys()
+                               if previous.get(k) != rebuilt.get(k))
+            require(not different, f"Nightly differs for {different}")
+            print(f"All {len(rebuilt)} targets match signed Nightly {index['stamp']}.")
+            return
+        stable = Release(github, "stable", github.pages("releases"))
         with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-            print("build=" + str(build).lower(), file=out)
+            print("sha=" + sha, file=out)
+            print("bootstrap=" + str("latest.json" not in stable.assets).lower(), file=out)
+            print("build=" + str(index.get("source") != sha).lower(), file=out)
         return
+    if action == "stable":
+        require(os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch", "manual promotion only")
+    require(GitHub(app).api("commits/main")["sha"] == sha, "superseded checkout")
     key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(raw))
-    publish(github, pins, args.action, sha, key, Path("dist"), int(time.time()))
+    publish(github, pins, action, sha, key, Path("dist"), int(time.time()),
+            os.environ.get("NIGHTLY_ID", ""))
 
 
 if __name__ == "__main__":

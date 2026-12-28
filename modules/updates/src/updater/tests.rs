@@ -117,3 +117,18 @@ fn due_time_and_operator_changes_are_durable_and_scoped() -> Result<()> {
     assert_eq!(restored["modules"][0]["changed"], true);
     Ok(())
 }
+
+#[test]
+fn retired_feeds_keep_policy_and_discard_old_offers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("schedule.json");
+    for (old, new) in [("canary", "nightly"), ("pre-release", "stable")] {
+        let state = json!({"channel":old, "mode":"check", "last_check":1, "next_check":2,
+            "results":{"old":{"available":"2.0.0","error":null}}});
+        fs::write(&file, state.to_string()).unwrap();
+        let schedule = Schedule::read(&file).unwrap();
+        assert_eq!(schedule.channel.as_deref(), Some(new));
+        assert!(schedule.mode == Mode::Check && schedule.due(0, INTERVAL));
+        assert!(schedule.results.is_empty() && schedule.last_check.is_none());
+    }
+}

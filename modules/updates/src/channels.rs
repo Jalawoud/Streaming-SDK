@@ -10,7 +10,7 @@ use std::{
 };
 
 static PINS: OnceLock<(Pins, PathBuf)> = OnceLock::new();
-pub(crate) const NAMES: [&str; 3] = ["stable", "pre-release", "canary"];
+pub(crate) const NAMES: [&str; 2] = ["stable", "nightly"];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,7 +36,7 @@ pub fn register_channels(document: &str, path: PathBuf) -> Result<()> {
     if !path.is_absolute()
         || super::github::canonical(&uri).is_none()
         || super::github::repository(&uri) != uri
-        || pins.keys.len() != 3
+        || pins.keys.len() != NAMES.len()
         || NAMES.iter().any(|name| {
             !pins
                 .keys
@@ -48,7 +48,7 @@ pub fn register_channels(document: &str, path: PathBuf) -> Result<()> {
             .values()
             .collect::<std::collections::BTreeSet<_>>()
             .len()
-            != 3
+            != NAMES.len()
     {
         return Err("invalid embedded release channels".into());
     }
