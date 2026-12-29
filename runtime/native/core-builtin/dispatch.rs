@@ -17,6 +17,8 @@ pub(crate) mod launcher;
 #[cfg(feature = "multiseat")]
 #[path = "multiseat.rs"]
 pub(crate) mod multiseat;
+#[path = "preferences.rs"]
+mod preferences;
 #[path = "renderer.rs"]
 pub(crate) mod renderer;
 #[path = "session.rs"]
@@ -34,6 +36,9 @@ pub(crate) const MAGIC: &[u8; 8] = b"STCORE03";
 pub(crate) fn handler(owner: &str) -> Option<Handler> {
     Some(match owner {
         "core.launcher-ui" => launcher::request,
+        "core.launcher-input" => preferences::launcher_input,
+        "core.input-policy" => preferences::input_policy,
+        "core.hud" => preferences::hud,
         "core.video-decoder" => decoder::request,
         "core.grayscale" => grayscale::request,
         "core.sdl-render" => renderer::sdl,

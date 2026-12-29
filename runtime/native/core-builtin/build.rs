@@ -1,5 +1,5 @@
-// Link the stock timing policies into the only executable admitted to the
-// shared sandbox. No package-supplied library or executable joins this image.
+// The bundled image can share timing channels. Signed role builds use the
+// same wire protocol and run separately with no package libraries.
 fn main() {
     if std::env::var_os("CARGO_FEATURE_WORKER_IMAGE").is_none() {
         return;

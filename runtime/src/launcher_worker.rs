@@ -175,6 +175,8 @@ impl Package<'_> {
             "qml/QtQuick/Controls/Basic/impl",
             "qml/QtQuick/Templates",
             "qml/QtQuick/Layouts",
+            "qml/QtQuick/Dialogs",
+            "qml/QtQuick/Dialogs/quickimpl",
             "qml/QtQuick/Effects",
             "qml/QtQuick/Shapes",
         ] {
@@ -217,8 +219,14 @@ pub(super) fn run(id: &str, smoke: bool) -> Result<()> {
     );
     let root = launcher.parent().ok_or("missing launcher directory")?;
     let core = root.join("core-plugins");
-    binding(&snapshot(&core.join("launcher-ui.json"), 4096)?, id)?;
-    let scene = snapshot(&core.join(format!("{id}.rcc")), 64 << 20)?;
+    let scene = if id == "core.launcher-ui" {
+        crate::plugins::manager()
+            .isolated_scene()?
+            .ok_or("no signed launcher selection")?
+    } else {
+        binding(&snapshot(&core.join("launcher-ui.json"), 4096)?, id)?;
+        snapshot(&core.join(format!("{id}.rcc")), 64 << 20)?
+    };
     let worker = snapshot(&launcher, 128 << 20)?;
     let mut package = Package {
         root,
@@ -226,7 +234,9 @@ pub(super) fn run(id: &str, smoke: bool) -> Result<()> {
         remaining: 512 << 20,
     };
     package.add(Path::new("scene.rcc"), scene)?;
-    package.helper(&id[PREFIX.len()..])?;
+    if let Some(suffix) = id.strip_prefix(PREFIX) {
+        package.helper(suffix)?;
+    }
     package.qt()?;
 
     let mut child = streaming_sandbox::windows::spawn_scene_checked(

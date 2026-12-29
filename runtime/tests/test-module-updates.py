@@ -79,7 +79,7 @@ def check(tmp, backend, launcher=None):
 
     for name, abi, target, _ in entries:
         slot = abi.split("/")[0]
-        if name == "client.video.decoder" or name in policies:
+        if name == "client.video.decoder" or name in policies or abi == "client-worker/3":
             # These use dedicated ABIs with their own signed provider tests.
             continue
         # Signed update coordinates are independent of the native provider IDs.

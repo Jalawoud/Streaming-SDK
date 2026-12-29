@@ -7,6 +7,10 @@ pub extern "C" fn disconnect(buttons: u32) -> u8 {
 }
 
 pub extern "C" fn controller(frame: Frame) -> Motion {
+    controller_with(frame, 6000, 3500, 750)
+}
+
+pub fn controller_with(frame: Frame, dead_zone: u16, divisor: i16, hold_ms: u16) -> Motion {
     const STATS: u32 = 0x0020 | 0x0100 | 0x0200 | 0x4000; // Back+LB+RB+X
     let mut out = Motion::default();
     if frame.buttons & STATS == STATS {
@@ -18,10 +22,18 @@ pub extern "C" fn controller(frame: Frame) -> Motion {
     }
     // Forward Start as a normal button. Toggle only on release after a long hold.
     out.hold = u8::from(frame.mapped & 0x10 != 0);
-    let toggle = out.hold == 0 && frame.held_ns != u64::MAX && frame.held_ns > 750_000_000;
+    let toggle = out.hold == 0
+        && frame.held_ns != u64::MAX
+        && frame.held_ns > u64::from(hold_ms) * 1_000_000;
     out.mouse = frame.mouse ^ u8::from(toggle);
     if out.mouse != 0 {
-        let delta = |v: i16| if v.unsigned_abs() > 6000 { v / 3500 } else { 0 };
+        let delta = |v: i16| {
+            if v.unsigned_abs() > dead_zone {
+                v / divisor
+            } else {
+                0
+            }
+        };
         out.x = delta(frame.lx);
         out.y = -delta(frame.ly);
         out.left = u8::from(frame.mapped & 0x1000 != 0);

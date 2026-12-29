@@ -185,6 +185,7 @@ fn module_for<'a>(
     };
     match slot {
         Slot::LauncherUi => {
+            module.limit = 64 << 20;
             module.validate = |bytes| {
                 if bytes.starts_with(b"qres") {
                     Ok(())
@@ -323,7 +324,7 @@ fn module_operation<T>(
     let mut modules = Vec::new();
     let mut bindings = Vec::new();
     let run = |module: &streaming_updates::Module<'_>| {
-        let native_only = manager.requires_native_mode(module.contract);
+        let native_only = manager.requires_native_mode(module.id, module.contract);
         streaming_updates::execute(module, action)
             .map(|outcome| ModuleResult::Action(outcome, native_only))
     };
@@ -335,6 +336,13 @@ fn module_operation<T>(
         Ok(ModuleResult::LauncherPath(path))
     };
     let list = action == "list" && id.is_empty();
+    for worker in manager.workers() {
+        if list {
+            modules.push(streaming_updates::Module { ..worker.module });
+        } else if id == worker.module.id {
+            return run(&worker.module);
+        }
+    }
     #[cfg(feature = "client-modules")]
     if !manager.builtins.is_empty() || manager.linked_defaults.iter().any(|p| p.slot.is_none()) {
         const LAUNCHER_INPUT: &str = "client.launcher.input";
@@ -449,7 +457,37 @@ impl Manager {
         self
     }
 
-    fn requires_native_mode(&self, contract: &str) -> bool {
+    /// Supply verified bytes only to the restricted display worker. Never
+    /// return an executable resource path to the trusted QML engine.
+    pub fn isolated_scene(&self) -> Result<Option<Vec<u8>>> {
+        if !self.bundled_providers_only || self.worker_updates.is_none() {
+            return Ok(None);
+        }
+        let slot = Slot::LauncherUi;
+        let Some(root) = slot.directory(self)? else {
+            return Ok(None);
+        };
+        let Some(binding) = slot.resolve(&root)? else {
+            return Ok(None);
+        };
+        let d = binding.descriptor;
+        let Some(version) = d.version else {
+            return Ok(None);
+        };
+        if d.id != "core.launcher-ui" || d.contract != "launcher-ui/1" {
+            return Ok(None);
+        }
+        let module = module_for(slot, "client.launcher.ui", "launcher-ui/1", &version);
+        Ok(streaming_updates::selected(&module)?.map(|installed| installed.bytes))
+    }
+
+    fn requires_native_mode(&self, id: &str, contract: &str) -> bool {
+        if self.worker_updates.is_some()
+            && id == "client.launcher.ui"
+            && contract == "launcher-ui/1"
+        {
+            return false;
+        }
         self.bundled_providers_only
             && (matches!(
                 contract,
@@ -468,10 +506,9 @@ impl Manager {
                 .and_then(serde_json::Value::as_array_mut)
         {
             for entry in modules {
-                if entry["contract"]
-                    .as_str()
-                    .is_some_and(|c| self.requires_native_mode(c))
-                {
+                if entry["contract"].as_str().is_some_and(|c| {
+                    self.requires_native_mode(entry["id"].as_str().unwrap_or_default(), c)
+                }) {
                     entry["requires_native_mode"] = true.into();
                 }
             }
@@ -648,6 +685,23 @@ impl Manager {
         argument: Option<&str>,
     ) -> Result<serde_json::Value> {
         match module_operation(self, "list", "", |modules| {
+            // Do not offer inactive native counterparts on the stock sandbox
+            // channel, or collect worker images for a native-mode process.
+            // Explicit operator pins retain their full maintenance inventory.
+            if self.worker_updates.is_some() && std::env::var_os("STREAMING_MODULES").is_none() {
+                let active: Vec<_> = modules
+                    .iter()
+                    .filter(|m| {
+                        if self.bundled_providers_only {
+                            !self.requires_native_mode(m.id, m.contract)
+                        } else {
+                            m.contract != "client-worker/3"
+                        }
+                    })
+                    .map(|m| streaming_updates::Module { ..*m })
+                    .collect();
+                return streaming_updates::updater::run("client", &active, action, argument);
+            }
             streaming_updates::updater::run("client", modules, action, argument)
         })? {
             ModuleResult::List(report) => Ok(self.annotate_update_report(report)),
@@ -2259,9 +2313,9 @@ mod tests {
         fs::write(p.0.path().join("core.launcher-ui.rcc"), b"qres")?;
         let isolated = manager.clone().with_bundled_providers_only(true);
         assert!(!Slot::Pacing.updates_enabled(&isolated));
-        assert!(!isolated.requires_native_mode("client-protocol/1"));
-        assert!(!isolated.requires_native_mode("sdl-vk/1"));
-        assert!(isolated.requires_native_mode("client-input/1"));
+        assert!(!isolated.requires_native_mode("", "client-protocol/1"));
+        assert!(!isolated.requires_native_mode("", "sdl-vk/1"));
+        assert!(isolated.requires_native_mode("", "client-input/1"));
         assert!(isolated.module("launcher-path", "core.launcher-ui")?["path"].is_null());
         let report = isolated.module("list", "")?;
         let modules = report["modules"].as_array().unwrap();

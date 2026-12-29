@@ -85,6 +85,26 @@ pub fn disconnect(buttons: u32) -> bool {
         != 0
 }
 
+/// Validated once per capture. No worker round trip on the sampling thread.
+#[derive(Clone, Copy)]
+pub struct MotionPolicy(u16, i16, u16);
+
+impl MotionPolicy {
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        let &[a, b, c, d, e, f] = bytes else {
+            return None;
+        };
+        let dead = u16::from_le_bytes([a, b]);
+        let divisor = i16::from_le_bytes([c, d]);
+        let hold = u16::from_le_bytes([e, f]);
+        (dead <= 30000 && (512..=16384).contains(&divisor) && (250..=3000).contains(&hold))
+            .then_some(Self(dead, divisor, hold))
+    }
+    pub fn apply(self, frame: Frame) -> Motion {
+        bundled::controller_with(frame, self.0, self.1, self.2)
+    }
+}
+
 pub fn controller(frame: Frame) -> Motion {
     let Some(route) = active().and_then(|t| t.controller) else {
         return bundled::controller(frame);

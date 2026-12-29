@@ -153,7 +153,10 @@ impl<'a> Application<&'a str> {
 
     fn plugin_manager(self, paths: ApplicationPaths) -> Result<PluginManager> {
         self.validate()?;
-        Ok(PluginManager::new(self.id, self.version, paths)?
+        let manager = PluginManager::new(self.id, self.version, paths)?;
+        #[cfg(any(windows, target_os = "linux"))]
+        let manager = manager.with_worker_updates(cfg!(feature = "multiseat"));
+        Ok(manager
             .with_bundled_providers_only(crate::plugins::authority::isolated())
             .with_builtins(crate::plugins::compiled()))
     }

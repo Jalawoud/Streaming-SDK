@@ -60,6 +60,17 @@ class Publisher(unittest.TestCase):
         self.assets[tag][name] = dict(data=data, size=len(data), name=name,
                                       state='uploaded', created_at=timestamp)
 
+    def test_worker_role_and_platform(self):
+        linux = "x86_64-unknown-linux-gnu"
+        worker = b"STCORE03\ncore.vrr\n\x7fELF"
+        r.checked("client.worker.vrr", worker, linux)
+        with self.assertRaisesRegex(ValueError, "role"):
+            r.checked("client.worker.hud", worker, linux)
+        with self.assertRaisesRegex(ValueError, "payload"):
+            r.checked("client.worker.vrr", worker, "x86_64-pc-windows-gnu")
+        with self.assertRaisesRegex(ValueError, "size"):
+            r.checked("client.worker.vrr", worker + bytes(16 << 20), linux)
+
     def run_job(self, action, offset=0, requested=''):
         channel = 'stable' if action == 'bootstrap' else action
         r.publish(self, self.pins, action, self.sha, self.keys[channel],
