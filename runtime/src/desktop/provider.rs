@@ -178,15 +178,21 @@ impl Capture {
             modifiers,
         } = *report;
         match kind {
-            1 => self.link.use_active(|h| {
-                Held::transition(&mut h.keys, x as u8, y != 0, || {
-                    h.output.key(x as u8, y != 0, modifiers as i8)
-                })
-            }),
+            1 => {
+                let source = x as u8;
+                let mut target = source;
+                if y != 0
+                    && let Some(hooks) = crate::HOOKS.get()
+                {
+                    hooks
+                        .key_transform
+                        .apply(&source, &mut target, |_, k| *k != 0);
+                }
+                self.link
+                    .use_active(|h| h.key(source, target, y != 0, modifiers as i8))
+            }
             2 => self.click(x as u8, y != 0),
-            3 => self
-                .link
-                .use_active(|h| h.output.relative(short(x), short(y))),
+            3 => self.relative(short(x), short(y)),
             4 => self.position(x, y),
             5 => self.scroll(x, y),
             _ => unreachable!("validated desktop report"),
@@ -343,8 +349,8 @@ mod tests {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Viewport {
-    source: [f32; 4],
-    destination: [f32; 4],
+    pub(crate) source: [f32; 4],
+    pub(crate) destination: [f32; 4],
 }
 impl Default for Viewport {
     fn default() -> Self {

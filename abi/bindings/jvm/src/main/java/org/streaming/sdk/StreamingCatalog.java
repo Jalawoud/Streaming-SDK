@@ -251,6 +251,12 @@ public final class StreamingCatalog {
     public static final String METHOD_CONSOLE_SEAT_UPDATER_MODULE = "seat.updater_module";
     public static final String METHOD_CONSOLE_SEAT_COMMAND = "seat.command";
     public static final String METHOD_CONSOLE_SEAT_EXECUTE = "seat.execute";
+    public static final String DOMAIN_COOPERATIVE = "cooperative";
+    public static final String METHOD_COOPERATIVE_COLLECT = "collect";
+    public static final String METHOD_COOPERATIVE_TRANSFORM = "transform";
+    public static final String METHOD_COOPERATIVE_FIRST = "first";
+    public static final String METHOD_COOPERATIVE_CONSTRAIN = "constrain";
+    public static final String METHOD_COOPERATIVE_REVOKE = "revoke";
     public static final String DOMAIN_DESKTOP = "desktop";
     public static final String SHARE_DESKTOP_DESKTOP_SLOT = "desktop.slot";
     public static final String SHARE_DESKTOP_DESKTOP_SERVICE = "desktop.service";

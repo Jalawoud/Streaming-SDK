@@ -502,16 +502,17 @@ pub fn sink_process() -> Result<()> {
     }
 
     let mut packet = vec![0; 4 + frame_size * 4];
+    let format = crate::local_audio::Format {
+        channels: CHANNELS as u32,
+        rate: RATE as u32,
+        speaker_mask: 3,
+    };
     let mut device = crate::local_audio::open_output(
         match prepared {
             Some(selected) => selected,
             None => Factory::<Audio>::select(&mut crate::plugins::preferences())?,
         },
-        crate::local_audio::Format {
-            channels: CHANNELS as u32,
-            rate: RATE as u32,
-            speaker_mask: 3,
-        },
+        format,
         || Ok(Box::new(Device::open()?)),
     )?;
     socket.write_all(&ACK)?;
@@ -549,6 +550,7 @@ pub fn sink_process() -> Result<()> {
                 } else {
                     totals.decoded += 1;
                 }
+                format.process(&mut pcm);
                 if device.submit(&pcm[..frame_size * 2])? {
                     totals.submitted += 1;
                     report = device.report();

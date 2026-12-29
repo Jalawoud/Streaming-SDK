@@ -152,8 +152,9 @@ def host(target, scratch):
     if target == WINDOWS:
         yield "host.input.desktop", target, cargo_example(target, "streaming-host-device-output", "desktop_input")
         yield "host.input.controller", target, cargo_example(target, "streaming-host-device-output", "vhf_port")
-        yield "host.video.capture", target, cargo_example(target, "vibeshine-windows-capture",
-                                                    "windows_capture", manifest="Cargo.toml")
+        yield "host.video.capture", target, cargo_example(
+            target, "streaming-host-windows-capture", "windows_capture",
+            manifest=MODULES.parent / "host-runtime/Cargo.toml")
 
 
 def main():

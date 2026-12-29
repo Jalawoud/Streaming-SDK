@@ -44,6 +44,20 @@ pub(crate) struct Format {
     pub speaker_mask: u64,
 }
 
+impl Format {
+    pub(crate) fn process(self, pcm: &mut Vec<i16>) {
+        if let Some(hooks) = crate::HOOKS.get() {
+            hooks.audio(
+                crate::participation::PcmFormat {
+                    channels: self.channels,
+                    rate: self.rate,
+                    speaker_mask: self.speaker_mask,
+                },
+                pcm,
+            );
+        }
+    }
+}
 unsafe extern "C" {
     fn ml_audio_channel_limit() -> u32;
 }
@@ -841,6 +855,9 @@ fn serve(ch: u8, pcm_only: bool, mut input: impl Read, mut stdout: impl Write) -
                 }
                 bad_decode = false;
                 peak = peak.max(pcm.iter().map(|v| v.unsigned_abs()).max().unwrap_or(0));
+                if !muted {
+                    format.process(&mut pcm);
+                }
                 if !muted && device.submit(&pcm)? {
                     submitted += 1;
                     if reports {

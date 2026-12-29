@@ -230,6 +230,18 @@ pub fn discontinuity() {
     }
 }
 pub fn arrival(seq: u32, rtp: u32, idr: bool, first_us: u64, assembled_us: u64, body: &[u8]) {
+    if let Some(hooks) = crate::HOOKS.get() {
+        hooks.transport_observe.publish(
+            &(),
+            &crate::participation::Arrival {
+                frame: seq,
+                rtp,
+                bytes: body.len(),
+                first_us,
+                assembled_us,
+            },
+        );
+    }
     measure(|m| m.totals.assembled += 1);
     post(|a| {
         let times = RTT.load(Ordering::Relaxed);
@@ -275,6 +287,17 @@ pub fn decoded(frame: u32, rtp: u32, submitted_us: u64) {
     })
 }
 pub fn submitted(id: u64, tags: [u32; 4], accepted: bool) {
+    if let Some(hooks) = crate::HOOKS.get() {
+        hooks.pacing_observe.publish(
+            &(),
+            &crate::participation::Timing::Submitted {
+                id,
+                frame: tags[0],
+                rtp: tags[1],
+                accepted,
+            },
+        );
+    }
     post(|a| {
         a.sample(Event::Presentation(Presentation {
             id,
@@ -295,6 +318,17 @@ extern "C" fn streaming_presentation(
     present_refresh: u32,
     sync_refresh: u32,
 ) {
+    if let Some(hooks) = crate::HOOKS.get() {
+        hooks.pacing_observe.publish(
+            &(),
+            &crate::participation::Timing::Feedback {
+                id,
+                kind,
+                time_us,
+                observed_us,
+            },
+        );
+    }
     post(|a| {
         a.sample(Event::Presentation(Presentation {
             id,

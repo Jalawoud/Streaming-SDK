@@ -1,5 +1,7 @@
 # Streaming host SDK
 
+See [cooperative hooks](../cooperative.md) for encoder, launch and plugin-owned extension points.
+
 For applications, start with the [shared C API and bindings](../abi/README.md).
 Rust hosts use [`streaming-sdk`](../abi/bindings/rust/README.md) over the same
 C entry points. To keep your existing stream loop, see the
@@ -86,6 +88,12 @@ The host controls device access and chooses the capture backend. The signed Linu
 worker's private channels and DMA-BUF transport require a Linux host.
 
 ## Embed the optional host runtime
+
+For a complete desktop service, start with
+[`streaming-host-runtime`](../host-runtime/README.md). It manages discovery,
+pairing, console requests, streaming, worker lifetimes and shutdown. Its
+[standalone executable](../host-runtime/src/main.rs) uses SDK defaults.
+Hosts with their own service loop can use the components below independently.
 
 Applications can use the [security mediator](../abi/security.md) and
 [worker sandbox](../abi/sandbox.md) separately or together. The mediator
@@ -604,6 +612,8 @@ Use `session::worker::add_plan` with a method from `session::processing`. Regist
 * `INPUT_PLAN` accepts `InputPlan::new(percent)` from 1 to 200 for relative motion.
 * `GAMEPAD_PLAN` accepts `GamepadPlan::new(slots, deadzone, rumble, haptics)`. Use a nonzero bit mask for local slots 0 through 15. The maximum deadzone is 32767. Feedback limits are percentages up to 100.
 * `LAUNCH_PLAN` accepts `LaunchPlan::for_stream(stream, keep_visible, disable_renderer_vsync)` for a fresh direct game launch. The host preserves explicit settings.
+
+The host combines all approved endpoint plans using [per-operation rules](../cooperative.md#streaming-integration). Each contributor retains its own grant and PLAY lifetime.
 
 Plans carry no raw media, events, handles or arbitrary launch options. The host checks each operation separately and stops using live settings on grant loss. Already queued media and running processes can retain prior effects. Existing `StreamPlan` workers need no changes.
 

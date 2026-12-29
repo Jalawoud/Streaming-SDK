@@ -67,7 +67,7 @@ def prepare_host(src, staging):
         shutil.copy2(src/"updates/channels.json", staging/"updates/channels.json")
     if local:
         trees.append("vibeshine_sdk")
-    for name in ("host", "host-plugins"):
+    for name in ("host", "host-plugins", "host-runtime"):
         if (src/sdk_root/name).is_dir():
             trees.append(sdk_root/name)
     # The embedded C API links streaming-compat, but needs neither the SDL
@@ -142,8 +142,10 @@ def stage_host(src, build, profile, cargo):
     env = dict(os.environ, CARGO_TARGET_DIR=str(build.parent/"cargo"), RUSTFLAGS="-C prefer-dynamic",
                CARGO_PROFILE_RELEASE_LTO="false")
     flags = ["--release"] if profile == "release" else []
-    # Materialize the platform archive for functions inlined into the final binary.
-    result = output(*cargo, "build", *flags, "--offline", "-p", "vibeshine-core",
+    # Select the core through the application's dependency graph so the archive
+    # and final executable use the same lockfile and Cargo feature selection.
+    core = "streaming-host-core" if (staging/"sdk/host-runtime/Cargo.toml").is_file() else "vibeshine-core"
+    result = output(*cargo, "build", *flags, "--offline", "-p", core,
                     "--message-format=json-render-diagnostics", cwd=staging, env=env)
     directories = [Path(msg["out_dir"]) for msg in map(json.loads, result.splitlines())
                    if msg.get("reason") == "build-script-executed" and "#aws-lc-sys@" in msg["package_id"]]

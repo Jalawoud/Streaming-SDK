@@ -100,7 +100,11 @@ pub(super) fn retire(provider: &mut Instance<Controllers>) {
 #[unsafe(no_mangle)]
 extern "C" fn streaming_input_motors(kind: u32, low: u16, high: u16) -> u32 {
     let motors = policy::motors(kind, low, high, 0);
-    u32::from(motors.low) | (u32::from(motors.high) << 16)
+    let initial = [motors.low, motors.high];
+    let values = crate::HOOKS
+        .get()
+        .map_or(initial, |h| h.motors(kind, initial));
+    u32::from(values[0]) | (u32::from(values[1]) << 16)
 }
 
 // Returns 1 when the package owns the primary output, including while
@@ -172,7 +176,8 @@ pub(super) fn local(
     duration: u16,
 ) {
     let mapped = policy::motors(5, low, high, duration);
-    let (low, high) = (mapped.low, mapped.high);
+    let initial = [mapped.low, mapped.high];
+    let [low, high] = crate::HOOKS.get().map_or(initial, |h| h.motors(5, initial));
     let left = Duration::from_millis(mapped.duration_ms.into())
         .saturating_sub(received.elapsed())
         .as_millis() as u16;

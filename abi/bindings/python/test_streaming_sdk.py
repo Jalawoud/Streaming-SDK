@@ -5,6 +5,7 @@ from contextlib import ExitStack
 from copy import copy
 import ctypes as c
 import gc
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -444,6 +445,36 @@ class SharedTests(SDKTests):
             self.assertEqual(pool.submit(open_on_worker).result(), b"again")
         with self.assertRaisesRegex(RuntimeError, "closed"):
             self.sdk.open("bridge", services=[store])
+
+
+class CooperativeTests(SDKTests):
+    def test_plugin_owned_track_edits(self):
+        self.require_domain(catalog.DOMAIN_COOPERATIVE)
+
+        def peer(method, data):
+            request = json.loads(data)
+            if method.startswith("cooperative.accept."):
+                return bytes([len(request["candidate"]) <= 24])
+            if method == "cooperative.call.speaker":
+                return json.dumps("host " + request["value"]).encode()
+            if method == "cooperative.call.upper":
+                return json.dumps(request["value"].upper()).encode()
+            raise ValueError(method)
+
+        config = {"participants": [
+            {"name": "upper"},
+            {"name": "speaker", "priority": 1, "key": "main"},
+        ]}
+        with self.sdk.open(catalog.DOMAIN_COOPERATIVE, config, peer=peer) as point:
+            def render(key, text):
+                return point.call_json(catalog.METHOD_COOPERATIVE_TRANSFORM,
+                                       {"key": key, "value": text})
+
+            self.assertEqual(render("main", "hello"), "HOST HELLO")
+            self.assertEqual(render("other", "hello"), "HELLO")
+            self.assertEqual(render("main", "a" * 22), "A" * 22)
+            point.call_json(catalog.METHOD_COOPERATIVE_REVOKE, "speaker")
+            self.assertEqual(render("main", "hello"), "HELLO")
 
 
 class PresentTests(SDKTests):

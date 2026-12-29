@@ -54,6 +54,25 @@ use std::{
     },
 };
 
+pub use streaming_client_sdk::{cooperative, participation};
+static HOOKS: std::sync::OnceLock<participation::ViewerHooks> = std::sync::OnceLock::new();
+/// Install the trusted application's linked contributors once at startup.
+/// Run the same registration before dispatching an audio worker entry point.
+pub fn install_viewer_hooks(hooks: participation::ViewerHooks) -> Result<()> {
+    HOOKS
+        .set(hooks)
+        .map_err(|_| "viewer hooks already installed".into())
+}
+/// Resolve contributions for a shell-owned surface. The shell owns activation.
+pub fn ui_elements(surface: &str) -> Vec<participation::Element> {
+    HOOKS.get().map_or_else(Vec::new, |h| h.elements(surface))
+}
+
+/// Dispatch a shell-selected action after checking it is still advertised.
+pub fn activate_ui_element(surface: &str, id: &str) -> bool {
+    HOOKS.get().is_some_and(|hooks| hooks.activate(surface, id))
+}
+
 pub const RUNTIME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub use streaming_client_sdk::{PresentHook, Submission, timing_feed, with_present_hook};
 

@@ -1,0 +1,3 @@
+*.sdp text eol=crlf
+# Preserve the exact trailing spaces emitted by the reference client.
+crates/core/tests/fixtures/moonlight-pyrowave10.sdp whitespace=-blank-at-eol

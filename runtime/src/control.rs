@@ -363,6 +363,23 @@ pub struct App {
     pub details: Option<Vec<u8>>,
 }
 
+/// Presentation only. Launch preflight still uses the original pinned catalog.
+pub(crate) fn visible_apps(apps: Vec<App>) -> Vec<App> {
+    let Some(hooks) = crate::HOOKS.get() else {
+        return apps;
+    };
+    let mut shown: Vec<_> = apps
+        .into_iter()
+        .filter_map(|mut app| {
+            let listing = hooks.listing(app.id, app.title)?;
+            app.title = listing.title;
+            Some((listing.order, app))
+        })
+        .collect();
+    shown.sort_by_key(|(order, _)| *order);
+    shown.into_iter().map(|(_, app)| app).collect()
+}
+
 pub struct Launch {
     #[cfg(any(windows, target_os = "linux"))]
     pub(crate) local: Option<crate::video::local::Channel>,
@@ -755,7 +772,7 @@ impl Paired {
 
     pub fn library(&self, details: bool) -> Result<(Server, Vec<App>)> {
         let (snapshot, apps) = self.launch_library(details)?;
-        Ok((snapshot.server, apps))
+        Ok((snapshot.server, visible_apps(apps)))
     }
 
     pub(crate) fn launch_library(&self, details: bool) -> Result<(LaunchServer, Vec<App>)> {

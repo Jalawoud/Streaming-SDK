@@ -4,8 +4,7 @@ use streaming_host_sdk::{logging::Logger, session::processing::AudioPlan};
 /// Created by the host when opening a desktop stream. The authorization
 /// callback sees no PCM, cannot select a device and must never block.
 pub struct AudioProcessing {
-    levels: [i32; 2],
-    active: Option<Box<dyn Fn() -> bool + Send>>,
+    active: Option<Box<dyn Fn() -> Option<AudioPlan> + Send>>,
     logger: Logger,
 }
 
@@ -15,8 +14,13 @@ impl AudioProcessing {
         active: impl Fn() -> bool + Send + 'static,
         logger: Logger,
     ) -> Self {
+        Self::from_live_plans(move || active().then_some(plan), logger)
+    }
+    pub fn from_live_plans(
+        active: impl Fn() -> Option<AudioPlan> + Send + 'static,
+        logger: Logger,
+    ) -> Self {
         Self {
-            levels: plan.percentages().map(i32::from),
             active: Some(Box::new(active)),
             logger,
         }
@@ -28,7 +32,7 @@ impl AudioProcessing {
         let Some(active) = &self.active else {
             return;
         };
-        if !active() {
+        let Some(plan) = active() else {
             self.active = None;
             let _ = self.logger.log_warning(
                 "Desktop audio effect stopped",
@@ -36,8 +40,8 @@ impl AudioProcessing {
                 "The stream returns to the original channel levels",
             );
             return;
-        }
-        let [left, right] = self.levels;
+        };
+        let [left, right] = plan.percentages().map(i32::from);
         for [l, r] in pcm {
             *l = (i32::from(*l) * left / 100) as i16;
             *r = (i32::from(*r) * right / 100) as i16;

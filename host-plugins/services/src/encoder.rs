@@ -224,10 +224,13 @@ impl EncoderSelection {
     }
 }
 
+use streaming_host_sdk::participation::Region;
+type RegionSource = dyn Fn(&EncoderFrame) -> Vec<Region> + Send + Sync;
 type ColorSupport = dyn Fn(&str, &EncoderConfig) -> bool + Send + Sync;
 
 #[derive(Clone, Default)]
 pub struct EncoderRegistry {
+    regions: Option<Arc<RegionSource>>,
     providers: Vec<Provider>,
     backend_order: Vec<String>,
     bitrate_ceiling: Option<BitrateCeiling>,
@@ -242,6 +245,14 @@ struct BitrateCeiling {
 }
 
 impl EncoderRegistry {
+    /// Attach a stream-local source. The caller validates all coordinates.
+    pub fn set_region_source(
+        &mut self,
+        source: impl Fn(&EncoderFrame) -> Vec<Region> + Send + Sync + 'static,
+    ) {
+        self.regions = Some(Arc::new(source));
+    }
+
     pub fn add(
         &mut self,
         id: impl Into<String>,
@@ -1009,6 +1020,10 @@ impl CheckedSession {
 }
 
 impl EncoderSession for CheckedSession {
+    fn set_regions(&mut self, sequence: u64, regions: &[Region]) {
+        self.session.set_regions(sequence, regions)
+    }
+
     fn submit_reported(
         &mut self,
         frame: EncoderFrame,
@@ -1518,9 +1533,13 @@ impl SessionState {
                 );
             })?;
         }
+        let regions = self.registry.regions.as_ref().map(|f| f(&frame));
         let backend = self.active()?;
         let provider_logger = backend.route.provider.logger.clone();
         match backend.call("encoder.submit", move |backend| {
+            if let Some(regions) = regions {
+                backend.set_regions(frame.sequence(), &regions);
+            }
             encode(backend, frame, &provider_logger)
         }) {
             Ok(Tick {

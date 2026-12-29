@@ -4,6 +4,7 @@
 pub mod actions;
 #[path = "../../host/shared/launch.rs"]
 pub mod launch;
+pub mod participation;
 
 /// Acceptance records a handoff. Display feedback belongs to the presenter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +74,8 @@ mod tests {
 
 pub mod timing_feed;
 
+#[path = "../../host/shared/cooperative.rs"]
+pub mod cooperative;
 /// GitHub dependencies and per-operation ownership.
 #[path = "../../host/shared/plugins.rs"]
 pub mod plugins;

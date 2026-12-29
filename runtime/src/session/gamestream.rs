@@ -244,7 +244,7 @@ impl HostProvider for Host {
                         println!("run {run}");
                     }
                 }
-                for app in apps {
+                for app in control::visible_apps(apps) {
                     let extra = app
                         .details
                         .map(|data| format!(" {}", hex::encode(data)))
@@ -514,6 +514,24 @@ impl SessionProvider for Session {
         } else {
             u8::from(server.codecs & requested_profile.scm() != 0)
         };
+        // Never turn an invalid user request into a valid one. Resolve only
+        // approved rates, before the normal worker selection and broker check.
+        if let Some(hooks) = crate::HOOKS.get() {
+            let (step, max) = if pyro {
+                (5000, 3_000_000)
+            } else {
+                (500, 500_000)
+            };
+            let rate = options.bitrate_kbps.unwrap_or(8000);
+            if options.bitrate_kbps.is_none()
+                || ((step..=max).contains(&rate) && rate.is_multiple_of(step))
+            {
+                let requested = hooks.bitrate_kbps(app_id, step, rate);
+                if requested < rate {
+                    options.bitrate_kbps = Some(requested);
+                }
+            }
+        }
         let offer = Offer {
             eligible,
             pyro,

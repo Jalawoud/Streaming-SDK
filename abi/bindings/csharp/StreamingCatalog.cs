@@ -251,6 +251,12 @@ public static class StreamingCatalog
     public const string METHOD_CONSOLE_SEAT_UPDATER_MODULE = "seat.updater_module";
     public const string METHOD_CONSOLE_SEAT_COMMAND = "seat.command";
     public const string METHOD_CONSOLE_SEAT_EXECUTE = "seat.execute";
+    public const string DOMAIN_COOPERATIVE = "cooperative";
+    public const string METHOD_COOPERATIVE_COLLECT = "collect";
+    public const string METHOD_COOPERATIVE_TRANSFORM = "transform";
+    public const string METHOD_COOPERATIVE_FIRST = "first";
+    public const string METHOD_COOPERATIVE_CONSTRAIN = "constrain";
+    public const string METHOD_COOPERATIVE_REVOKE = "revoke";
     public const string DOMAIN_DESKTOP = "desktop";
     public const string SHARE_DESKTOP_DESKTOP_SLOT = "desktop.slot";
     public const string SHARE_DESKTOP_DESKTOP_SERVICE = "desktop.service";

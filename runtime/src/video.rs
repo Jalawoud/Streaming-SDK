@@ -1067,6 +1067,29 @@ struct Frame(
 );
 
 impl Frame {
+    fn info(&self) -> crate::participation::Picture {
+        crate::participation::Picture {
+            width: self.3.width,
+            height: self.3.height,
+            format: self.2.0,
+            hdr: self.2.1,
+            frame: self.1.tags[0],
+            rtp: self.1.tags[1],
+        }
+    }
+    fn participate(&mut self, hooks: &crate::participation::ViewerHooks) {
+        if self.0.len() != self.2.size(self.3) {
+            return;
+        }
+        let info = self.info();
+        hooks.picture(info, &mut self.0, |view| {
+            let layer = crate::desktop::provider::Viewport {
+                source: view.source,
+                destination: view.destination,
+            };
+            self.5 = stack(self.5, Some(layer));
+        });
+    }
     fn trace_sample(&self, id: u64) -> crate::diagnostics::Sample {
         crate::diagnostics::Sample {
             decoded_us: self.4,
@@ -1947,6 +1970,7 @@ pub struct Stats {
 // Keep one real picture. A later decode cancels all outstanding proposals.
 const MAX_PROPOSALS: usize = 4;
 struct Spare {
+    cooperative: bool,
     start: Instant,
     source: Frame,
     keep_for_redraw: bool,
@@ -2080,7 +2104,10 @@ impl Playback<'_> {
         self.renderer.vrr_active()
     }
     pub fn queue_horizon_us(&self) -> u64 {
-        self.renderer.queue_horizon_us()
+        let current = self.renderer.queue_horizon_us();
+        crate::HOOKS
+            .get()
+            .map_or(current, |h| h.horizon_us(current))
     }
     pub fn ullm_rate_limit_hz(&self) -> Option<i32> {
         self.renderer.ullm_rate_limit_hz()
@@ -2349,6 +2376,9 @@ impl Playback<'_> {
             let direct = (frame.2.0 & 0xc0000 != 0
                 && self.deferred.is_none()
                 && self.post.is_empty()
+                && !crate::HOOKS
+                    .get()
+                    .is_some_and(|h| h.needs_pixels(&frame.info()))
                 && self.digest.is_none()
                 && self.processed_digest.is_none()
                 && self.oracle.is_none()
@@ -2453,6 +2483,9 @@ impl Playback<'_> {
                 ));
             }
             layer.apply(frame)?;
+        }
+        if let Some(hooks) = crate::HOOKS.get() {
+            frame.participate(hooks);
         }
         Ok(())
     }
@@ -2559,7 +2592,12 @@ impl Playback<'_> {
             feed.poll(|| self.renderer.timing_snapshot());
         }
         let accepted = outcome == Submission::Accepted;
-        let accepted_at = (accepted && !self.post.is_empty()).then(Instant::now);
+        let accepted_at = (accepted
+            && (!self.post.is_empty()
+                || crate::HOOKS
+                    .get()
+                    .is_some_and(|h| !h.frame_proposal.is_empty())))
+        .then(Instant::now);
         for layer in &mut self.post {
             layer.submitted(false, accepted);
         }
@@ -2571,15 +2609,28 @@ impl Playback<'_> {
             let renderer_redraw =
                 self.renderer.can_redraw() && !self.post.iter().any(|layer| layer.can_redraw());
             if let Some(start) = accepted_at
-                && let Some(layer) = self.post.last_mut()
                 && let Some(frame) = self.frames.last()
                 && !frame.0.is_empty()
             {
                 let interval = 1_000_000 / frame.3.fps.max(1) as u32;
                 let mut offsets = [0; MAX_PROPOSALS];
-                let count = layer.schedule(&frame.1, interval, &mut offsets)?;
+                let mut count = match self.post.last_mut() {
+                    Some(layer) => layer.schedule(&frame.1, interval, &mut offsets)?,
+                    None => 0,
+                };
+                let cooperative = count == 0
+                    && interval > 1
+                    && frame.0.len() == frame.2.size(frame.3)
+                    && crate::HOOKS
+                        .get()
+                        .is_some_and(|h| h.frame_proposal.active(&frame.info()));
+                if cooperative {
+                    offsets[0] = interval / 2;
+                    count = 1;
+                }
                 if count > 0 {
                     self.spare = Some(Spare {
+                        cooperative,
                         start,
                         source: self.frames.pop().unwrap(),
                         id: frame_id,
@@ -2691,7 +2742,7 @@ impl Playback<'_> {
             if self.deferred.is_none()
                 && Instant::now() < deadline
                 && self.renderer.handoff_ready()?
-                && let Some(layer) = self.post.last_mut()
+                && (s.cooperative || !self.post.is_empty())
             {
                 // Never feed a synthetic result into a later slot or redraw.
                 let base = &mut s.source;
@@ -2702,7 +2753,24 @@ impl Playback<'_> {
                     copy = Frame(base.0.clone(), base.1, base.2, base.3, 0, base.5);
                     &mut copy
                 };
-                if layer.extra(frame, unsafe { ml_frame_clock() }, index as u32)? {
+                let supplied = if s.cooperative {
+                    if let Some(pixels) = crate::HOOKS.get().and_then(|h| {
+                        h.frame_proposal
+                            .first(&frame.info(), &frame.0, |new| new.len() == frame.0.len())
+                    }) {
+                        frame.0 = pixels;
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    self.post.last_mut().expect("scheduled layer").extra(
+                        frame,
+                        unsafe { ml_frame_clock() },
+                        index as u32,
+                    )?
+                };
+                if supplied {
                     frame.1 = FrameMeta::default();
                     frame.4 = 0;
                     let accepted = if Instant::now() < deadline && self.renderer.handoff_ready()? {
@@ -2716,7 +2784,11 @@ impl Playback<'_> {
                     } else {
                         false
                     };
-                    layer.submitted(true, accepted);
+                    if !s.cooperative
+                        && let Some(layer) = self.post.last_mut()
+                    {
+                        layer.submitted(true, accepted);
+                    }
                     extra_viewport = accepted.then_some(frame.5);
                 }
             }
@@ -2751,6 +2823,9 @@ impl Playback<'_> {
                     let mut frame = Frame(base.0.clone(), base.1, base.2, base.3, 0, base.5);
                     for layer in layers.iter_mut() {
                         layer.apply(&mut frame)?;
+                    }
+                    if let Some(hooks) = crate::HOOKS.get() {
+                        frame.participate(hooks);
                     }
                     frame.1 = FrameMeta::default();
                     let outcome = self.renderer.submit(&frame, *id, None)?;

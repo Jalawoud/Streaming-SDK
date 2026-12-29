@@ -502,6 +502,11 @@ impl OutputReadiness {
 /// decoder, including any codec headers required alongside the first keyframe.
 /// Log user-visible failures and degradations with the scoped SDK logger.
 pub trait EncoderSession {
+    /// Optional per-frame quality hints, supplied once before the first
+    /// submit attempt. An empty slice clears prior hints. Providers that
+    /// queue work must copy the hints and associate them with this sequence.
+    fn set_regions(&mut self, _sequence: u64, _regions: &[crate::participation::Region]) {}
+
     fn submit(&mut self, frame: EncoderFrame) -> EncoderResult<SubmitResult> {
         self.submit_reported(frame, &mut Default::default())
     }

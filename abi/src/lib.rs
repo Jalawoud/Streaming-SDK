@@ -305,6 +305,8 @@ endpoints!(
     registry,
     #[cfg(feature = "host-api")]
     hooks,
+    #[cfg(any(feature = "host-api", feature = "client-api"))]
+    cooperative,
     transport,
     #[cfg(feature = "host-api")]
     reporting,

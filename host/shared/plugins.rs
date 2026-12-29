@@ -201,7 +201,7 @@ pub enum Mode {
     Stackable,
 }
 
-/// One signed plugin declaration. Each claim names a host-defined operation.
+/// One signed plugin declaration. Each claim names an operation defined by its owner.
 /// API versions are independent of the release version of their provider.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -369,6 +369,23 @@ impl Plan {
         }
         Ok(plan)
     }
+    /// Bind contributors in resolved order. For plugin-owned operations
+    /// require a resolved direct dependency on the publisher. This helper
+    /// does not confer a grant. Apply package and per-operation policy first.
+    pub fn bindings<K>(
+        &self,
+        operation: &str,
+        publisher: Option<&str>,
+    ) -> impl Iterator<Item = crate::cooperative::Binding<K>> {
+        self.claims
+            .get(operation)
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter(move |(_, id)| publisher.is_none_or(|owner| self.depends_on(id, owner)))
+            .map(|(index, id)| crate::cooperative::Binding::new(id).priority(-(index as i32)))
+    }
+
     pub fn depends_on(&self, consumer: &str, provider: &str) -> bool {
         self.imports
             .get(consumer)

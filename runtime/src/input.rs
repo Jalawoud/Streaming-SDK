@@ -172,6 +172,30 @@ pub struct Sample {
     forward: bool,
 }
 
+impl Pad {
+    fn cooperate(&mut self, slot: u8, hooks: &crate::participation::ViewerHooks) {
+        let mut value = crate::participation::Controller {
+            buttons: self.buttons,
+            lt: self.lt,
+            rt: self.rt,
+            lx: self.lx,
+            ly: self.ly,
+            rx: self.rx,
+            ry: self.ry,
+        };
+        hooks.controller(slot, &mut value);
+        *self = Self {
+            buttons: value.buttons,
+            lt: value.lt,
+            rt: value.rt,
+            lx: value.lx,
+            ly: value.ly,
+            rx: value.rx,
+            ry: value.ry,
+        };
+    }
+}
+
 impl Sample {
     fn contribute(&mut self, focused: bool, buttons: u32) {
         if focused && buttons != 0 {
@@ -327,7 +351,7 @@ impl<S: Source, T: Sink> Route<S, T> {
         self.poll_at(Instant::now())
     }
     fn poll_at(&mut self, now: Instant) -> bool {
-        let sample = self.source.sample();
+        let mut sample = self.source.sample();
         if sample.disconnect {
             self.stop();
             return true;
@@ -416,6 +440,21 @@ impl<S: Source, T: Sink> Route<S, T> {
             self.release_mouse();
         }
         self.stats_held = false;
+        // Process only real, focused reports after the reserved local chords.
+        // Implicit neutral releases and placeholders must bypass every effect.
+        if sample.forward
+            && !self.mouse_mode
+            && let Some(hooks) = crate::HOOKS.get()
+        {
+            if let Some(p) = &mut state {
+                p.cooperate(0, hooks);
+            }
+            for (index, pad) in sample.additional.iter_mut().enumerate() {
+                if let Some(p) = pad {
+                    p.state.cooperate(index as u8 + 1, hooks);
+                }
+            }
+        }
         // Once a game has seen player one, keep the same virtual device for
         // this stream. A physical reconnect should resume input, not make the
         // host remove and recreate the controller the game was using.

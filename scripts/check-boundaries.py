@@ -62,7 +62,7 @@ def main():
     apps = parser.parse_args()
     for role, directories in (
         ("client", ["client", "plugins", "runtime", "examples/client"]),
-        ("host", ["host", "host-plugins", "host/examples/standalone", "examples/host-plugins"]),
+        ("host", ["host", "host-runtime", "host-plugins", "host/examples/standalone", "examples/host-plugins"]),
     ):
         for directory in directories:
             check(ROOT / directory, role, "--workspace", "--all-features")
@@ -83,6 +83,9 @@ def main():
             forbidden = ("libloading",) if name == "streaming-host-input" else ()
             check(modules, role, "-p", name, "--all-features", required=(name,), forbidden=forbidden)
 
+    check(ROOT / "host-runtime", "host", "-p", "streaming-host-runtime", "--no-default-features",
+          required=("streaming-host-core", "streaming-host-module-state"),
+          forbidden=("streaming-host-apollo", "streaming-host-remote-sessions", "streaming-host-multiuser"))
     check(ROOT / "runtime/streaming", "shared")
     check(ROOT / "abi/bindings/rust", "shared", "--all-features")
     check(ROOT / "host/portable", "host", "--all-features")

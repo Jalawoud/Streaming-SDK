@@ -1,5 +1,7 @@
 # Streaming client SDK
 
+See [cooperative hooks](../cooperative.md) for filters, observers, constraints and plugin-owned APIs.
+
 Start with the [common C API and language bindings](../abi/README.md). Choose the features you need when building `streaming-abi`. Call `domains` on a `bridge` endpoint to see which components the loaded library includes.
 
 | Application | Features with `--no-default-features` | Entry point |

@@ -45,3 +45,7 @@ pub use state::worker::WorkerState as Worker;
 #[cfg(feature = "interfaces")]
 #[path = "../shared/plugins.rs"]
 pub mod plugins;
+
+#[path = "../shared/cooperative.rs"]
+pub mod cooperative;
+pub mod participation;

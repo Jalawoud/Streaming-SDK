@@ -86,7 +86,7 @@ impl Playout {
         if muted && let Some((_, device)) = self.device.as_mut() {
             device.clear();
         }
-        for (format, pcm) in self.queue.try_iter().take(8) {
+        for (format, mut pcm) in self.queue.try_iter().take(8) {
             if muted {
                 continue;
             }
@@ -94,6 +94,7 @@ impl Playout {
                 self.device.take();
                 self.device = Some((format, crate::local_audio::sdl_output(format)?));
             }
+            format.process(&mut pcm);
             self.device.as_mut().unwrap().1.submit(&pcm)?;
         }
         Ok(())

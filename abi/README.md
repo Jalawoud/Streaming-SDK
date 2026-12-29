@@ -103,7 +103,7 @@ binding sources, contracts and guides in a standalone application SDK.
 | Applications | [Launch](application.md), [libraries](libraries.md), [console](console.md), [desktop](desktop.md), [display](display.md), [clipboard](clipboard.md) |
 | Streaming | [Session](session.md), [capture](capture.md), [audio](audio.md), [sound providers](sound.md), [encoder](encoder.md), [registry](registry.md), [codecs](codecs.md), [HDR](hdr.md), [scheduling](scheduling.md) |
 | Input and devices | [Keymaps](keymap.md), [devices](devices.md), [output](output.md), [USB/IP](usbip.md) |
-| Extension services | [Hooks](hooks.md), [interfaces](interfaces.md), [protocol](protocol.md), [network](network.md), [state](state.md), [portable plugins](portable.md) |
+| Extension services | [Cooperative plugin APIs](cooperative.md), [Hooks](hooks.md), [interfaces](interfaces.md), [protocol](protocol.md), [network](network.md), [state](state.md), [portable plugins](portable.md) |
 | Viewer | [Client](client.md), [players](players.md), [timing and presentation](viewer.md), [transport](transport.md), [native providers](native.md), [negotiation](negotiation.md) |
 | Management | [Managers](managers.md), [extensions](extensions.md), [broker](broker.md), [packages](packages.md), [repository](repository.md) |
 | Observability | [Diagnostics](diagnostics.md), [reporting](reporting.md), [logs](logs.md) |
