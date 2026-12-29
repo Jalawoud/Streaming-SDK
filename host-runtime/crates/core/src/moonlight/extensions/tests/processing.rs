@@ -571,3 +571,92 @@ fn signed_endpoint_plans_keep_launch_optional_and_bound_to_the_reviewed_scope() 
     assert_ne!(review.scope, f.review.scope);
     assert_eq!(review.artifact, f.review.artifact);
 }
+
+#[test]
+#[ignore = "build the signed SDK session_processing example and set VIBESHINE_TEST_PROCESSING_WORKER"]
+fn signed_endpoint_plans_apply_channel_curves_and_withdraw_together() {
+    use super::processing_perf::{effects, stick};
+    let f = Signed::configured(
+        &["input_plan", "gamepad_plan", "audio_plan"],
+        &[44],
+        1,
+        None,
+        &[],
+    );
+    let (stream, mut watch) = f.begin(44, None, &settings());
+    assert_eq!(states(&stream), [true, true, true, false]);
+    watch.activate();
+    watch.connected();
+    let logger = Logger::stderr("processing");
+    let scope = ProviderScope::new(logger.clone());
+    let (mut input, mut feedback) = stream.input(
+        &scope.context(),
+        #[cfg(windows)]
+        None,
+    );
+    let mut audio = stream.audio_processing(&logger).unwrap();
+    for active in [true, false] {
+        if !active {
+            f.revoke();
+        }
+        let original = [[0, 4000], [-4001, 12000], [i16::MIN, i16::MAX]];
+        let mut pcm = original;
+        audio.apply(&mut pcm);
+        assert_eq!(
+            pcm,
+            if active {
+                [[0, 4000], [-4000, 6000], [-11192, 11191]]
+            } else {
+                original
+            }
+        );
+        let mut expected = stick(0, false);
+        if active && let InputEvent::GamepadState { right_x, .. } = &mut expected {
+            *right_x = 0;
+        }
+        let motion = InputEvent::PointerMove { dx: 12, dy: -12 };
+        for (source, target) in [
+            (
+                motion.clone(),
+                if active {
+                    InputEvent::PointerMove { dx: 6, dy: -15 }
+                } else {
+                    motion
+                },
+            ),
+            (stick(0, false), expected),
+            (stick(1, false), stick(1, false)),
+        ] {
+            let mut decision = Decision::default();
+            input
+                .run(source, &mut decision, Result::is_ok, |event, d| {
+                    assert_eq!(event, target);
+                    d.fulfill(Ok(()))
+                })
+                .unwrap();
+            assert_eq!(decision, Decision::fulfilled());
+        }
+        let mut decision = Decision::default();
+        let result = feedback
+            .run((), &mut decision, Result::is_ok, |(), d| {
+                d.fulfill(Ok(effects(false)))
+            })
+            .unwrap();
+        let mut expected = effects(false);
+        if active {
+            expected[0].effect = GamepadEffect::Rumble {
+                low: 1000,
+                high: 500,
+            };
+            if let GamepadEffect::HapticsPcm(samples) = &mut expected[1].effect {
+                for frame in samples.chunks_exact_mut(4) {
+                    frame[2..].copy_from_slice(&(-500i16).to_le_bytes());
+                }
+            } else {
+                panic!("missing PCM fixture")
+            }
+        }
+        assert_eq!(result, expected);
+        assert_eq!(decision, Decision::fulfilled());
+    }
+}

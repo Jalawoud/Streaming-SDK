@@ -78,6 +78,10 @@ def constants(sdk, spawn):
         [42, 33, 5, 311, 61, 47, [70, 81], 155], [128, 64, 16],
         dict(selected=4, lifecycle="ready", starting=1, stopping=1, retained=1, streaming=1), 9,
     ]
+    assert checks["transforms"] == {
+        "axes": [50, 125], "haptic_frames": 240, "motors": [1000, 500],
+        "pcm": [[6000, -6000], [-2000, 3000]], "sticks": [301, 0, 0, -17001],
+    }
     values = response["constants"]
     expected = symbols()
     assert values.keys() == expected, sorted(values.keys() ^ expected)

@@ -1,6 +1,7 @@
 // Host-owned video callbacks. A worker never names a window, source texture,
 // output allocation, decoder clock or graphics API object in the viewer.
 #include "video_wire.h"
+#include "planes.h"
 #include "repair_host.h"
 #include <SDL.h>
 #include <algorithm>
@@ -172,6 +173,16 @@ int32_t schedule(void *ctx, const StreamingFrameMeta *frame, uint32_t interval,
   return -1;
 }
 
+bool generated(void *target, const uint8_t *data, size_t length) {
+  if (!length) return true; // declined
+  auto &picture = *static_cast<Picture *>(target);
+  if (length == 1) {
+    if (data[0] != duplicate) return false;
+  } else if (!planes::apply(picture.pixels, picture.size, data, length)) return false;
+  picture.received = 1;
+  return true;
+}
+
 int32_t extra(void *ctx, uint8_t *pixels, size_t size, const StreamingFrameMeta *frame,
               uint64_t now, uint32_t index) try {
   if (!pixels || !frame || size != state(ctx).bytes || index >= max_slots) return -1;
@@ -182,7 +193,7 @@ int32_t extra(void *ctx, uint8_t *pixels, size_t size, const StreamingFrameMeta 
   append(in, index);
   Picture target{pixels, size};
   return transfer(ctx, Extra, {in.data(), in.size()}, {pixels, size}, &target,
-                  Picture::copy, size) ? target.received : -1;
+                  generated, size) ? target.received : -1;
 } catch (...) {
   return -1;
 }

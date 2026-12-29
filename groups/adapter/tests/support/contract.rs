@@ -292,3 +292,61 @@ fn schemas_limits_and_reported_choices() -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[test]
+fn typed_calls_preserve_decisions_and_check_lifetime() -> Result<(), Error> {
+    const CHOICE: Method<&str, u8> = Method::new(ID, 1, 0, "check");
+    const BAD_REPLY: Method<&str, bool> = Method::new(ID, 1, 0, "check");
+    let fixture = Fixture::new()?;
+    fs::write(fixture.path("marker.inc"), "0")?;
+    compile(fixture.directory.path(), "contract")?;
+    let members = [
+        fixture.install("meter", &[], None),
+        fixture.install("contract", &[], None),
+    ];
+    for shared in [false, true] {
+        let group = fixture.launch(&members, shared)?;
+        let mut first = group.submit_method(CHOICE, &"fallback", TIMEOUT)?;
+        let second = group.submit_method(CHOICE, &"degraded", TIMEOUT)?;
+        let first_reply = loop {
+            if let Some(reply) = first.try_take() {
+                break reply?;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert!(first.try_take().is_none());
+        for (reply, action) in [
+            (first_reply, FailureAction::UseFallback),
+            (second.wait()?, FailureAction::Degrade),
+        ] {
+            assert_eq!(reply.result?, 42);
+            assert_eq!(reply.decision.disposition(), Disposition::Changed(action));
+            assert_eq!(
+                reply.decision.explanation().unwrap().reason,
+                "The optional sample expired"
+            );
+        }
+
+        // A provider's reported failure and a caller-side schema error are distinct.
+        let failed = group.submit_method(DOUBLE, &101, TIMEOUT)?.wait()?;
+        assert!(failed.result.is_err());
+        failed.decision.check_result(false)?;
+        assert_eq!(
+            failed.decision.explanation().unwrap().outcome,
+            "No result was produced"
+        );
+        assert!(matches!(
+            group.submit_method(BAD_REPLY, &"fallback", TIMEOUT)?.wait(),
+            Err(InterfaceError::InvalidPayload)
+        ));
+        group.submit_method(CHOICE, &"instances", TIMEOUT)?.cancel();
+        let pending = group.submit_method(CHOICE, &"instances", TIMEOUT)?;
+        group.revoke("contract")?;
+        assert!(matches!(pending.wait(), Err(InterfaceError::Unavailable)));
+        assert!(group.submit_method(CHOICE, &"instances", TIMEOUT).is_err());
+        println!(
+            "PASS typed wait, poll, decision, schema, cancellation and revocation shared={shared}"
+        );
+    }
+    Ok(())
+}

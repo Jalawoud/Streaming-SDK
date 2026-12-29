@@ -42,6 +42,7 @@ pub(super) fn run() -> Result<()> {
         "interfaces": authority::interfaces(),
         "diagnostics": authority::diagnostics()?,
         "session": session::sample()?,
+        "transforms": session::transforms(),
         "state": state::sample(),
         "media": media::sample(),
         "stream": stream::sample(),

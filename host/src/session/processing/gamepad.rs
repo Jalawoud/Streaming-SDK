@@ -22,6 +22,12 @@ struct Wire {
     stick_deadzone: u16,
     rumble_percent: u8,
     haptics_percent: u8,
+    #[cfg_attr(feature = "json", serde(skip_serializing_if = "Option::is_none"))]
+    right_deadzone: Option<u16>,
+    #[cfg_attr(feature = "json", serde(skip_serializing_if = "Option::is_none"))]
+    high_percent: Option<u8>,
+    #[cfg_attr(feature = "json", serde(skip_serializing_if = "Option::is_none"))]
+    right_haptics_percent: Option<u8>,
 }
 
 impl GamepadPlan {
@@ -30,6 +36,9 @@ impl GamepadPlan {
         stick_deadzone: 0,
         rumble_percent: 100,
         haptics_percent: 100,
+        right_deadzone: None,
+        high_percent: None,
+        right_haptics_percent: None,
     });
 
     /// Bit n selects client slot n (0..=15) within this stream. At least one
@@ -46,8 +55,51 @@ impl GamepadPlan {
             stick_deadzone,
             rumble_percent,
             haptics_percent,
+            ..Self::IDENTITY.0
         })
         .ok()
+    }
+
+    /// Independent left/right sticks, low/high motors, and left/right PCM.
+    pub fn channels(
+        slots: u16,
+        deadzones: [u16; 2],
+        motors: [u8; 2],
+        pcm: [u8; 2],
+    ) -> Option<Self> {
+        Self::try_from(Wire {
+            slots,
+            stick_deadzone: deadzones[0],
+            rumble_percent: motors[0],
+            haptics_percent: pcm[0],
+            right_deadzone: (deadzones[0] != deadzones[1]).then_some(deadzones[1]),
+            high_percent: (motors[0] != motors[1]).then_some(motors[1]),
+            right_haptics_percent: (pcm[0] != pcm[1]).then_some(pcm[1]),
+        })
+        .ok()
+    }
+
+    pub fn deadzones(self) -> [u16; 2] {
+        [
+            self.0.stick_deadzone,
+            self.0.right_deadzone.unwrap_or(self.0.stick_deadzone),
+        ]
+    }
+
+    pub fn motors(self) -> [u8; 2] {
+        [
+            self.0.rumble_percent,
+            self.0.high_percent.unwrap_or(self.0.rumble_percent),
+        ]
+    }
+
+    pub fn haptics(self) -> [u8; 2] {
+        [
+            self.0.haptics_percent,
+            self.0
+                .right_haptics_percent
+                .unwrap_or(self.0.haptics_percent),
+        ]
     }
 
     pub fn slots(self) -> u16 {
@@ -83,9 +135,13 @@ impl TryFrom<Wire> for GamepadPlan {
     fn try_from(wire: Wire) -> Result<Self, Self::Error> {
         if wire.slots == 0 {
             Err("The controller plan must select a client slot")
-        } else if wire.stick_deadzone > 32767 {
+        } else if wire.stick_deadzone > 32767 || wire.right_deadzone.is_some_and(|v| v > 32767) {
             Err("The controller deadzone exceeds 32767")
-        } else if wire.rumble_percent > 100 || wire.haptics_percent > 100 {
+        } else if wire.rumble_percent > 100
+            || wire.haptics_percent > 100
+            || wire.high_percent.is_some_and(|v| v > 100)
+            || wire.right_haptics_percent.is_some_and(|v| v > 100)
+        {
             Err("Controller feedback amplitude exceeds 100 percent")
         } else {
             Ok(Self(wire))
@@ -126,6 +182,9 @@ mod tests {
             ("rumble_percent", 101),
             ("haptics_percent", 101),
             ("provider", 2),
+            ("high_percent", 101),
+            ("right_haptics_percent", 101),
+            ("right_deadzone", 32768),
         ] {
             let mut body = json.clone();
             body[field] = invalid.into();

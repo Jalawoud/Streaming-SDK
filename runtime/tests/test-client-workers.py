@@ -23,6 +23,8 @@ CASES = (
     "isolated_stock_policies",
     "isolated_stock_repair",
     "isolated_viewer_menu_and_meter_same_binary",
+    "isolated_viewer_menu_pair",
+    "isolated_viewer_picture",
     "sdk_host_activity_matches_native",
     "sdk_host_commands_match_native",
     "sdk_input_worker_matches_native",
@@ -62,6 +64,8 @@ def main():
     suite(["isolated_focused_delivery", "isolated_provider_callbacks"], env)
     suite(["isolated_snapshot_optional_controller_hooks"], env)
     suite(["isolated_snapshot_standard_controller_hook"], env)
+    suite(["isolated_snapshot_mapping_native_parity_and_generation_cutoff"], env)
+    suite(["isolated_snapshot_async_scope_revocation_and_worker_recovery"], env)
     suite(["isolated_legacy_controller_output_and_payload"], dict(env, SDL_JOYSTICK_HIDAPI="0"))
     suite(["isolated_viewer_audio"], env)
     suite(["isolated_pcm_device"], env)

@@ -32,7 +32,7 @@ void streaming_test_callback_close(ID3D11Device *dev) {
 }
 
 enum { SIDE = 64 };
-int streaming_test_callback_source(void *ctx, StreamingSourceFn read, int headless) {
+int streaming_test_callback_source(void *ctx, StreamingSourceFn read, int mode) {
   StreamingSourceImageV1 image = {.size = sizeof(image)};
   const uint64_t deadline = GetTickCount64() + 3000;
   for (;;) {
@@ -41,9 +41,16 @@ int streaming_test_callback_source(void *ctx, StreamingSourceFn read, int headle
     if (status != 0 || GetTickCount64() >= deadline) return __LINE__;
     Sleep(2);
   }
+  if (mode < 0) {
+    if (image.width != SIDE || image.height != SIDE || image.pixels || !image.view ||
+        image.id != STREAMING_DRAW_D3D11) return __LINE__;
+    D3D11_SHADER_RESOURCE_VIEW_DESC desc;
+    ID3D11ShaderResourceView_GetDesc((ID3D11ShaderResourceView *)image.view, &desc);
+    return desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM ? 0 : __LINE__;
+  }
   if (image.width != SIDE || image.height != SIDE || !image.pixels || image.view ||
       image.stride < SIDE*4 || image.format != STREAMING_SOURCE_RGBA8 ||
-      image.id != (headless ? STREAMING_DRAW_PIXELS : STREAMING_DRAW_D3D11)) return __LINE__;
+      image.id != (mode ? STREAMING_DRAW_PIXELS : STREAMING_DRAW_D3D11)) return __LINE__;
   for (unsigned y = 0; y < SIDE; ++y) for (unsigned x = 0; x < SIDE*4; ++x)
     if (image.pixels[y*image.stride + x] != 255) return __LINE__;
   fprintf(stderr, "[dxgi] independent source backend=%u all 64x64 RGBA8 codes checked\n", (unsigned)image.id);

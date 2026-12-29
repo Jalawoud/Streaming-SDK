@@ -1,6 +1,7 @@
 // Private software surfaces and media callbacks in the library's SDK worker.
 // Preserve the existing media table layout, even for older short v1 tables.
 #include "video_wire.h"
+#include "planes.h"
 #include "repair_worker.h"
 #include <memory>
 #ifndef STREAMING_MEDIA_HEADLESS
@@ -98,6 +99,7 @@ struct Window {
 // A source may return pixels or a view of a texture on the worker's own
 // private graphics device. Normalize row orientation before leaving it.
 struct Source {
+  bool pixels_only = true;
 #ifdef STREAMING_MEDIA_HEADLESS
   bool current() const { return true; }
   bool open(StreamingDrawOpenV1 &info) {
@@ -107,12 +109,22 @@ struct Source {
   }
 #else
   drawing::Canvas canvas;
-  bool current() { return canvas.current(); }
-#ifdef _WIN32
+#ifndef _WIN32
+  bool current() {
+    if (!pixels_only) return canvas.current();
+    // A previous role from the same package may have left its EGL context
+    // current on the dispatcher. A CPU source must not inherit that context.
+    return eglGetCurrentContext() == EGL_NO_CONTEXT ||
+           eglMakeCurrent(eglGetCurrentDisplay(), EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+  }
+#else
+  bool current() { return pixels_only || canvas.current(); }
   drawing::d3d::Readback readback;
   ID3D11Device *device = nullptr;
 #endif
   bool open(StreamingDrawOpenV1 &info) {
+    pixels_only = info.backend == STREAMING_DRAW_PIXELS;
+    if (pixels_only) return !info.device && current();
     if (!canvas.open(info, false)) return false;
 #ifdef _WIN32
     device = static_cast<ID3D11Device *>(info.device);
@@ -161,7 +173,11 @@ struct Source {
     glPixelStorei(GL_PACK_ROW_LENGTH, 0);
     glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
     glPixelStorei(GL_PACK_SKIP_ROWS, 0);
-    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, dest);
+    if (canvas.uses_es()) {
+      if (!drawing::read_es(GLuint(name), width, height, dest)) return false;
+    } else {
+      glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, dest);
+    }
     if (glGetError() != GL_NO_ERROR) return false;
     for (size_t y = 0; y < v.height / 2; ++y)
       std::swap_ranges(dest + y * pitch, dest + (y + 1) * pitch, dest + (v.height - 1 - y) * pitch);
@@ -185,6 +201,7 @@ struct Source {
     if (result == 0) return true;
     const auto bytes = drawing::pixels(v.width, v.height);
     if (result != 1 || !bytes || !!v.view == !!v.pixels) return false;
+    if (pixels_only && v.view) return false;
     append(out, v.id);
     // Source IDs must change with the pixels. Reusing this confirmed
     // picture avoids a redundant texture readback and full IPC transfer.
@@ -262,8 +279,15 @@ bool layer(Worker &w, uint32_t op, Reader &in, Bytes &out) {
       const auto *pixels = in.take(size);
       out.assign(pixels, pixels + size);
       const auto result = t->extra(w.context, out.data(), size, &frame, now, index);
-      if (!result) out.clear();
-      return result == 0 || result == 1;
+      if (!result) {
+        out.clear();
+        return true;
+      }
+      if (result != 1) return false;
+      planes::compact(pixels, out);
+      // A generated duplicate is distinct from the empty declined reply.
+      if (out.empty()) out.push_back(duplicate);
+      return true;
     }
     case Submitted: {
       uint32_t generated, accepted;

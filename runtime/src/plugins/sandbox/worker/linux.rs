@@ -19,12 +19,14 @@ use std::{
 use streaming_client_plugins::native::{KeyValue, with_settings};
 
 unsafe extern "C" {
+    fn streaming_worker_clock_origin(clock_us: unsafe extern "C" fn() -> u64) -> u64;
     fn streaming_worker_open(
         image: *const c_char,
         id: *const c_char,
         settings: *const KeyValue,
         mode: *const u32,
         node: *const c_char,
+        origin: u64,
     ) -> i32;
     fn streaming_worker_filter(data: *mut u8, len: usize, meta: *const FrameMeta) -> i32;
     fn streaming_worker_close();
@@ -145,6 +147,8 @@ pub(super) fn open(
             u32::from(profile.1),
         ],
         gpu,
+        // SAFETY: samples the process-lifetime player clock synchronously.
+        unsafe { streaming_worker_clock_origin(crate::session::wire::ml_frame_clock) },
     ))?;
     let (socket, worker) = frame_sockets(bytes)?;
     let mut command = Command::new(std::env::current_exe()?);
@@ -195,6 +199,7 @@ pub(super) fn open(
         1 => Err("could not establish native plugin restrictions".into()),
         2 => Err("native plugin or dependency could not be loaded in the sandbox".into()),
         3 => Err("incompatible native filter ABI or identity".into()),
+        5 => Err("native filter rejected core API binding".into()),
         _ => Err("native filter rejected the session".into()),
     }
 }
@@ -234,7 +239,7 @@ pub(crate) fn serve() -> Result<()> {
         return Err("missing plugin worker transport".into());
     }
     let mut socket = unsafe { UnixStream::from_raw_fd(0) };
-    let (id, config, params, pci): (String, Config, [u32; 5], String) =
+    let (id, config, params, pci, origin): (String, Config, [u32; 5], String, u64) =
         serde_json::from_slice(&read(&mut socket, 64 * 1024)?)?;
     let [width, height, fps, format, hdr] = params;
     let mode = Mode::parse(&format!("{width}x{height}x{fps}"))?;
@@ -267,6 +272,7 @@ pub(crate) fn serve() -> Result<()> {
             settings,
             params.as_ptr(),
             node.as_ref().map_or(std::ptr::null(), |n| n.as_ptr()),
+            origin,
         )
     })?;
     socket.write_all(&[status.unsigned_abs() as u8])?;

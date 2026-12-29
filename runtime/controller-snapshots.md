@@ -203,6 +203,16 @@ gcc -std=c11 -Wall -Wextra -Werror \
   an approval in the trusted test broker. Separate profile tests check the
   unique-serial rule and approval binding to the selected provider revision.
   Known battery levels in these automated tests are fixtures.
+* The `controller RGB` lines compare Amaterasu's extended 0x5502 packet
+  with the stock feedback callback. Both direct and isolated runs must show
+  colors 0c2238 and 412b15 on separate virtual pads and reset both to zero.
+  The hotplug test checks ordering, hidden devices, focus and stale output.
+  RGB stays in the trusted owner. The mapper never receives lightbar commands.
+* On Linux and Windows, the SDL2-compat power check requires an exact open
+  joystick match with the already loaded SDL3 backend. An unavailable backend
+  falls back to SDL2 levels. A reported unknown charge stays unknown. The
+  `input::sdl::power::` tests use synthetic percentages and reject mismatched
+  devices. A matching joystick alone does not establish a battery reading.
 * The `controller dual` lines compare a dedicated C mapper on a virtual
   controller with two touch surfaces. A left-pad first finger and right-pad
   second finger have distinct coordinates and pressures. Both add buttons

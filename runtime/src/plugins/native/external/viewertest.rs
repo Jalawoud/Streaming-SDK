@@ -16,6 +16,7 @@ use streaming_client_plugins::{
 };
 mod audio;
 mod bridge;
+mod picture;
 mod surface;
 
 fn open<R>(manager: &Manager, slot: Slot, id: &str, sandbox: bool) -> Result<Instance<R>> {
@@ -444,6 +445,7 @@ fn build_examples(root: &Path) -> Result<()> {
         ("beacon", "video-filter"),
         ("quiet", "session-hooks"),
         ("center", "session-hooks"),
+        ("light", "session-hooks"),
     ] {
         let package = root.join(name).join("core-plugins");
         fs::create_dir_all(&package)?;

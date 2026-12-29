@@ -206,7 +206,35 @@ fn run(root: &Path, sandbox: bool, disk: bool) -> Result<()> {
     }
     assert!(snapshot(&mut quiet).is_err());
     check(&viewer, &data, &centered)?;
+    center.step(101000, "trim", true);
+    check(&viewer, &data, &centered)?;
+    let surround = Format {
+        channels: 6,
+        speaker_mask: 63,
+        ..FORMAT
+    };
+    let mut surround_packet = packet(&original);
+    surround_packet[..4].copy_from_slice(&1i32.to_le_bytes());
+    let mut expected = packet(&[15000, -4000, i16::MIN, 13106, -27, 10]);
+    expected[..4].copy_from_slice(&1i32.to_le_bytes());
+    assert_eq!(
+        viewer.pcm(surround, &surround_packet, &mut scratch),
+        expected
+    );
+    let other = Format {
+        speaker_mask: 0x60f,
+        ..surround
+    };
+    assert_eq!(
+        viewer.pcm(other, &surround_packet, &mut scratch),
+        surround_packet
+    );
     center.scope.answer("revoke");
+    assert_eq!(
+        viewer.pcm(surround, &surround_packet, &mut scratch),
+        surround_packet
+    );
+    eprintln!("isolated={sandbox}: verified independent 5.1 trim, alternate layout and revocation");
     check(&viewer, &data, &original)?;
     assert!(center.scope.request(&center.stop, 90, SILENCE).is_err());
     eprintln!(

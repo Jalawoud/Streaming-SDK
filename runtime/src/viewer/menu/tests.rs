@@ -244,3 +244,58 @@ fn finite_registry_and_fresh_playback_never_reuse_an_alias() {
     assert_eq!(apply(&mut next, SNAPSHOT)["menu"], json!([]));
     assert!(next.request(&stop, 1, &old).is_err());
 }
+
+#[test]
+fn batches_are_atomic_private_and_dispatch_one_reviewed_action_at_a_time() {
+    let viewer = Arc::default();
+    let stop = Cancellation::default();
+    let mut producer = approved(&viewer, "publisher", PRODUCER);
+    let mut read = approved(&viewer, "renderer", RENDERER);
+    let offer = br#"{"op":"contributions","items":[["a","First"],["b","Second"]]}"#;
+    assert!(read.request(&stop, 2, offer).is_err());
+    assert_eq!(apply(&mut producer, offer)["published"], true);
+    let original = apply(&mut read, SNAPSHOT);
+    for bad in [
+        r#"[]"#,
+        r#"[["a","One"],["a","Two"]]"#,
+        r#"[["a","One"],["b","One"]]"#,
+        r#"[["a","Good"],["b","Bad\ntext"]]"#,
+        r#"[["a","One"],["b","Two"],["c","Three"],["d","Four"],["e","Five"]]"#,
+    ] {
+        let msg = format!(r#"{{"op":"contributions","items":{bad}}}"#);
+        assert!(producer.request(&stop, 2, msg.as_bytes()).is_err());
+    }
+    assert_eq!(apply(&mut read, SNAPSHOT), original);
+    let mut other = approved(&viewer, "other", PRODUCER);
+    let mut third = approved(&viewer, "third", PRODUCER);
+    let four =
+        br#"{"op":"contributions","items":[["a","One"],["b","Two"],["c","Three"],["d","Four"]]}"#;
+    apply(&mut other, four);
+    apply(&mut third, offer);
+    assert!(producer.request(&stop, 2, four).is_err());
+    let full = apply(&mut read, SNAPSHOT);
+    assert_eq!(full["menu"].as_array().unwrap().len(), 8);
+    assert_eq!(full["menu"][0], original["menu"][0]);
+    let mut renderers = Vec::new();
+    for i in [1, 0] {
+        let mut renderer = approved(&viewer, &format!("reader{i}"), RENDERER);
+        let selected = selection(&apply(&mut renderer, SNAPSHOT)["menu"][i]);
+        review(&mut renderer, &stop, &selected);
+        renderer.answer("2 allow");
+        assert!(renderer.complete(&stop).unwrap().1.is_some());
+        renderers.push(renderer);
+    }
+    assert_eq!(apply(&mut producer, SNAPSHOT)["menu_action"], "b");
+    assert_eq!(apply(&mut producer, SNAPSHOT)["menu_action"], "a");
+    assert!(apply(&mut producer, SNAPSHOT).get("menu_action").is_none());
+    assert!(apply(&mut third, SNAPSHOT).get("menu_action").is_none());
+    apply(&mut producer, HIDE);
+    assert!(
+        !apply(&mut read, SNAPSHOT)["menu"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["owner"] == "core.session-hooks.publisher")
+    );
+    drop(other);
+}

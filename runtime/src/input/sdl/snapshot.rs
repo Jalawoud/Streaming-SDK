@@ -2,7 +2,7 @@
 //! allocates slots and applies remote feedback. A plugin can map one state per
 //! visible device and optionally veto an authorized scalar effect. It cannot
 //! address a device, manufacture a motor command or select a sensor rate.
-use super::{Controller, JoystickLock, Mapping, Pads, battery, identity, sys};
+use super::{Controller, JoystickLock, Mapping, Pads, identity, sys};
 use crate::{
     control::Result,
     input::{
@@ -21,6 +21,7 @@ const TRIGGERS: u16 = 4;
 const TOUCH: u16 = 8;
 const ACCEL: u16 = 16;
 const POWER: u16 = 64;
+const RGB: u16 = 128; // LI_CCAP_RGB_LED. Trusted transport only.
 const SECOND: u16 = 256;
 
 #[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
@@ -33,6 +34,7 @@ struct Mailbox {
     stops: [bool; 2],
     motors: [Option<[u16; 2]>; 2],
     motion: [Option<u16>; 2],
+    light: Option<[u8; 3]>,
 }
 
 static FEEDBACK: Mutex<Option<[Mailbox; LIMIT]>> = Mutex::new(None);
@@ -61,6 +63,10 @@ extern "C" fn streaming_controller_effect(slot: u16, kind: u32, low: u16, high: 
             } else {
                 pad.motors[i] = Some([low, high]);
             }
+        }
+        7 if pad.capabilities & RGB != 0 && high <= 255 => {
+            let [red, green] = low.to_le_bytes();
+            pad.light = Some([red, green, high as u8]);
         }
         6 if matches!(low, 1 | 2) && pad.capabilities & (ACCEL << (low - 1)) != 0 => {
             pad.motion[low as usize - 1] = Some(high.min(1000));
@@ -296,6 +302,16 @@ impl Broker {
                 binding.stop(device);
                 continue;
             }
+            if let Some([red, green, blue]) = command.light {
+                let handle = device.handle.as_ptr();
+                // SAFETY: the focused owner matched both token and live SDL
+                // instance. The mapper cannot see or redirect this request.
+                unsafe {
+                    if sys::SDL_GameControllerGetAttached(handle) == sys::SDL_bool::SDL_TRUE {
+                        sys::SDL_GameControllerSetLED(handle, red, green, blue);
+                    }
+                }
+            }
             let (approved, token) = (binding.telemetry, binding.token);
             let mut immediate = |kind, values| {
                 if approved && let Some(mapper) = &mut self.mapper {
@@ -469,10 +485,10 @@ impl Broker {
                 .controls
                 .sticks(&mut p.lx, &mut p.ly, &mut p.rx, &mut p.ry);
         }
-        if self.mapper.is_none() {
-            // A customized layout must retain the stock, player-one-only
-            // DualSense PCM, speaker and LED backend. No plugin receives a
-            // device or PCM endpoint. Never call it under the joystick lock.
+        {
+            // Retain the trusted player-one PCM, speaker and adaptive-trigger
+            // endpoint even with a mapper. No device or PCM endpoint crosses
+            // the worker boundary. Never call it under the joystick lock.
             let primary = self.slots[0].filter(|_| focused).and_then(|binding| {
                 self.pads
                     .controllers
@@ -494,7 +510,9 @@ impl Broker {
                 )
             };
             sample.feedback.caps |= caps;
-            if let Some(device) = primary {
+            if self.mapper.is_none()
+                && let Some(device) = primary
+            {
                 sample.feedback.buttons = device.supported_buttons;
             }
         }
@@ -522,6 +540,7 @@ impl Broker {
                 let mut projected = [PadSnapshot::default(); LIMIT];
                 for (output, p) in projected.iter_mut().zip(snapshots) {
                     *output = *p;
+                    output.capabilities &= !RGB;
                     let approved = focused
                         && self.slots[usize::from(p.slot)]
                             .is_some_and(|s| s.token == p.token && s.telemetry);
@@ -632,6 +651,9 @@ fn capture(
     };
     // SAFETY: trusted code holds the joystick lock and has a live reference.
     unsafe {
+        if sys::SDL_GameControllerHasLED(handle) == SDL_TRUE {
+            report.capabilities |= RGB;
+        }
         if sys::SDL_GameControllerHasRumble(handle) == SDL_TRUE {
             report.capabilities |= MOTORS;
         }
@@ -651,11 +673,7 @@ fn capture(
                 }
             }
         }
-        if enabled
-            && let Some((state, percent)) = battery(sys::SDL_JoystickCurrentPowerLevel(
-                sys::SDL_GameControllerGetJoystick(handle),
-            ))
-            .filter(|(state, _)| *state != 0)
+        if enabled && let Some((state, percent)) = device.battery().filter(|(state, _)| *state != 0)
         {
             report.capabilities |= POWER;
             report.battery_state = state;

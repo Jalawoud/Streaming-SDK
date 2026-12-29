@@ -25,7 +25,7 @@ typedef struct {
     SDL_GLContext context;
     GLuint program, vao;
     GLuint effect_program, planes[3];
-    GLint effect_size, effect_settings, effect_range;
+    GLint effect_source, effect_size, effect_settings, effect_range;
     unsigned plane_width, plane_height;
     GLint crop;
     int width, height;
@@ -191,6 +191,18 @@ static void shader(GLuint program, GLenum kind, const char *body) {
     glDeleteShader(id);
 }
 
+static void triangle(void) {
+#ifdef STREAMING_GL21
+    glBegin(GL_TRIANGLES);
+    glVertex2f(0, 0);
+    glVertex2f(2, 0);
+    glVertex2f(0, 2);
+    glEnd();
+#else
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+#endif
+}
+
 #include "effect_gl.h"
 
 void *streaming_gl_open(SDL_Renderer *renderer) {
@@ -286,15 +298,7 @@ static void blit(const Stage *s, GLuint texture, const float part[4]) {
 #endif
     glUseProgram(s->program);
     glUniform4f(s->crop, part[0], 1.f - part[1] - part[3], part[2], part[3]);
-#ifdef STREAMING_GL21
-    glBegin(GL_TRIANGLES);
-    glVertex2f(0, 0);
-    glVertex2f(2, 0);
-    glVertex2f(0, 2);
-    glEnd();
-#else
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-#endif
+    triangle();
 }
 
 static void *handle(GLuint name) { return (void *)(uintptr_t)name; }

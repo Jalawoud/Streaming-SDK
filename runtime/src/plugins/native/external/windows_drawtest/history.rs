@@ -106,9 +106,11 @@ fn isolated_d3d11_callback_history() -> Result<()> {
         )?;
         assert_eq!(sources.running().count(), 1);
         let (src, read) = sources[0].callback();
+        // Use -1 for the direct SRV, 0 for its worker copy and 1 for CPU-only.
         // SAFETY: the C helper polls this callback on the owning thread
         // while both the source and its device remain alive.
-        let line = unsafe { streaming_test_callback_source(src, read, i32::from(headless)) };
+        let source_mode = if sandbox { i32::from(headless) } else { -1 };
+        let line = unsafe { streaming_test_callback_source(src, read, source_mode) };
         assert_eq!(line, 0, "source check failed at dxgi_callbacks.h:{line}");
         if headless {
             let error = super::bridge(DRAW, "video-draw/1", &image)

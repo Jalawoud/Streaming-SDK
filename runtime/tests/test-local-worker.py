@@ -135,6 +135,32 @@ def run(player, root):
     manage("disable", OWNER)
     playback(False, disabled=True)
     assert not manage("uninstall", OWNER)["installed"]
+    if not WINDOWS:
+        # The Linux legacy library worker has no dependency imports. Its
+        # core clock must still use the same epoch as frame metadata.
+        env.pop("STREAMING_PLUGIN_GPU")
+        library = root / "highlight.so"
+        binding.write_text(json.dumps(dict(manifest, contract="video-filter/1")))
+        for refuse in (False, True):
+            subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "-shared", "-fPIC", *(["-DREFUSE_BIND"] if refuse else []),
+                            "-I", SDK / "client/include", SDK / "plugins/tests/fixtures/local_clock.c",
+                            "-o", library], check=True)
+            manage("install-native", binding, library)
+            manage("enable", OWNER)
+            result = subprocess.run([exe, "video-fixture", clip, "--mode=256x256x60",
+                                     "--profile=h264", "--managed-plugins"], cwd=root,
+                                    env=env, text=True, capture_output=True, timeout=30)
+            if refuse:
+                assert result.returncode != 0 and "rejected core API binding" in result.stderr, result
+            else:
+                assert result.returncode == 0, result
+                hashes = re.findall(r"SHA-256: ([0-9a-f]{64})", result.stdout)
+                assert hashes == [hashlib.sha256(b"".join(frames(v))).hexdigest()
+                                  for v in (False, True)], result
+            manage("disable", OWNER)
+            manage("uninstall", OWNER)
+        print("PASS confined library core clock, five exact frame edits, rejected bind")
     print("PASS admission, mandatory isolation, metadata, settings restart, partial reply discarded")
 
 

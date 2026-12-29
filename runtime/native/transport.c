@@ -183,6 +183,12 @@ static void route_motors(uint16_t pad, uint32_t kind, uint16_t low, uint16_t hig
   if (streaming_controller_effect(pad, kind, low, high) || pad) return;
   if (!streaming_pad_effect(kind, low, high, 0, NULL, 0)) linked(0, low, high);
 }
+// Keep RGB in the same token-bound queue as motors. Non-brokered
+// controller owners retain their original player-one callback.
+void ml_controller_light(uint16_t pad, uint8_t red, uint8_t green, uint8_t blue) {
+  if (pad < 16 && !streaming_controller_effect(pad, 7, (uint16_t)(red | (green << 8)), blue))
+    ml_pad_light(pad, red, green, blue);
+}
 void ml_motors(uint16_t pad, uint16_t low, uint16_t high) {
   route_motors(pad, 1, low, high, ml_pad_rumble);
 }
@@ -252,7 +258,7 @@ int ml_stock_connect(const char *address, const char *version,
 #if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
   listener.rumble = ml_motors;
   listener.rumbleTriggers = ml_triggers;
-  listener.setControllerLED = ml_pad_light;
+  listener.setControllerLED = ml_controller_light;
   listener.setMotionEventState = ml_motion_rate;
   listener.setAdaptiveTriggers = ml_pad_adaptive;
 #endif

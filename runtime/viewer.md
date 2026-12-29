@@ -24,7 +24,7 @@ statistics overlay could use the following projection.
 ```
 
 The first snapshot needs operator consent for the listed read scopes, optional menu participation,
-audio controls and visibility control. The trusted launcher identifies the requesting hook and shows the worker image digest
+video sampling, audio controls and visibility control. The trusted launcher identifies the requesting hook and shows the worker image digest
 prefix when available. The decision belongs to that hook and playback. Denial leaves the data
 unavailable for that activation. Each persistent write, reconnect, local disconnect and remote
 end request requires a separate host confirmation. A manifest declaration or another plugin's
@@ -45,9 +45,11 @@ can be outstanding across the playback child. Other hooks keep running. Review t
 | --- | --- | --- |
 | `{"op":"snapshot"}` | One or more snapshot scopes, including `audio.mix` | Version 1 plus only the approved fields below |
 | `{"op":"controller","deadzone":10,"rumble":40}` | `controller.deadzone` for deadzone, `feedback.attenuate` for rumble | `accepted: true` after the launcher confirms the exact limits |
+| `{"op":"trim","speaker_mask":63,"gains":[50,50,100,40,60,60]}` | `audio.mix` | Apply local speaker trims to exactly this layout after access approval |
 | `{"op":"mix","gain":50,"balance":0,"mono":false,"ceiling":12000}` | `audio.mix` | Install a playback-local instruction after access approval. Returns `accepted: true` |
-| `{"op":"contribute","id":"dot","label":"Toggle dot"}` | `ui.menu.contribute` | Replace this hook's row, returning `published: true` |
-| `{"op":"withdraw"}` | `ui.menu.contribute` | Remove this hook's row and invalidate outstanding selections |
+| `{"op":"contribute","id":"dot","label":"Toggle dot"}` | `ui.menu.contribute` | Replace this hook's entire list with one row, returning `published: true` |
+| `{"op":"contributions","items":[["dot","Toggle dot"],["reset","Reset position"]]}` | `ui.menu.contribute` | Replace this hook's list atomically with one to four distinct ID and label pairs |
+| `{"op":"withdraw"}` | `ui.menu.contribute` | Remove this hook's rows and invalidate outstanding selections |
 | `{"op":"activate","revision":"…"}` | `ui.menu.read`, `ui.menu.activate` | After confirmation, `queued: true` for one private selection |
 | `{"op":"visibility","revision":4,"visible":true}` | `visibility.read`, `visibility.change` | New snapshot. Refetch after a stale revision |
 | `{"op":"set","handle":1,"revision":"…","value":175}` | `fields.read`, `fields.change` | `saved` and `confirmed_live` booleans |
@@ -65,6 +67,28 @@ The private launcher pipe uses a per-child nonce, one current ticket and a secon
 approval for stream actions. A closing launcher revokes outstanding review. Bare playback without
 an installed trusted reviewer cannot approve `viewer/1`. Existing ordinary local shortcuts
 continue to work.
+
+## Observe decoded game video
+
+Request `video.samples` on a matching private hook and poll `snapshot`. The launcher
+asks for access to potentially private video during this playback. No other scope
+grants video. The first approved request creates a fresh slot. Each subsequent
+snapshot consumes at most one `picture`, omitted when no fresh sample is available.
+The latest sample replaces the last one and expires after one second. Worker
+retirement, launcher withdrawal or a new activation ends access.
+
+A picture contains `sequence`, `width` (64), `height` (36), `bits` (8 or 10),
+`hdr` and `yuv`. The last field is a row-major JSON array of 2,304 interleaved Y,
+U, V triples at the original code depth, sampled at cell centers. The viewer
+takes up to 20 samples per second before local filters and overlays. It skips
+busy readers, never requests GPU readback and only samples complete CPU planar
+frames. A direct GPU presentation may have no eligible pictures. A plugin needing
+every CPU frame can use the separately selected `video-filter/1` role instead.
+
+Video and audio share four private media slots per playback, one per approved
+hook. The isolated hook cannot share an overlay process, declare transport
+message channels or use authenticated connected requests. See the
+[Light meter example](../client/examples/viewer/README.md#light-meter).
 
 ## Process decoded game audio
 
@@ -89,6 +113,11 @@ worker, declare transport message channels or make authenticated connected reque
   preserve their channel mapping and use only gain and ceiling. The absolute sample
   `ceiling` is 0–32,768. Values truncate toward zero. For identity use gain 100,
   balance 0, mono false and ceiling 32768. A mix-only hook receives no sample data.
+  The optional `trim` instruction runs after this hook's mix, only on a matching
+  16-bit speaker mask with the same channel count. Specify one even percentage
+  from 0 through 100 per set bit, lowest bit first, up to eight speakers.
+  Each new trim replaces that hook's previous trim. All 100s clear it.
+  Resetting the mix and clearing the trim are independent operations.
 
 Up to four approved hooks per playback can contribute. The viewer applies the current
 instructions in approval order on its decoder thread. Observers always see the same
@@ -107,11 +136,16 @@ the named `menu` surface. Linked embedders retain their existing `ViewerHooks` A
 There is no dependency on a particular menu renderer. The toolkit and presentation stay
 inside the renderer package. Each side starts with an approved `snapshot`.
 
-* **Contributor.** Request `ui.menu.contribute` and poll every 10–500 ms. Publish one label
+* **Contributor.** Request `ui.menu.contribute` and poll every 10–500 ms. Publish each label
   using a local launch identifier. A label is 1–96 UTF-8 bytes, with no surrounding spaces.
   Use letters, numbers, spaces or the punctuation `-_.+!?,()`. Keep polling snapshots.
   The `published` flag becomes false after withdrawal or a two-second lapse. Publish
   again only when a new row is needed. Each publication replaces the previous one.
+  Hooks that observe video samples, audio samples or controller activity cannot publish
+  labels to other plugins. Use a separate contributor without private sample access.
+  The eight-row limit is shared. Invalid or over-capacity batches leave the existing
+  rows intact. A snapshot renews all your rows and delivers at most one action,
+  oldest first. Replacing or withdrawing rows cancels their outstanding actions.
 * **Action recipient.** Add `ui.menu.action` to receive an optional `menu_action` with
   your own local identifier on the next snapshot. Without it the row is informational.
   The event has no payload, caller-provided command or general dispatch path.

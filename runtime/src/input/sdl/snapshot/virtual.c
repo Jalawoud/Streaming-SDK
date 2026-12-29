@@ -5,7 +5,7 @@
 typedef struct {
     SDL_Joystick *stick;
     SDL_JoystickID id;
-    Uint32 motors, triggers;
+    Uint32 motors, triggers, light;
     bool sensors;
 } Device;
 
@@ -17,6 +17,10 @@ static bool rumble(void *data, Uint16 low, Uint16 high) {
 }
 static bool triggers(void *data, Uint16 low, Uint16 high) {
     ((Device *)data)->triggers = ((Uint32)low << 16) | high;
+    return true;
+}
+static bool light(void *data, Uint8 red, Uint8 green, Uint8 blue) {
+    ((Device *)data)->light = ((Uint32)red << 16) | ((Uint32)green << 8) | blue;
     return true;
 }
 static bool sensors(void *data, bool enabled) {
@@ -44,6 +48,7 @@ static bool attach(Device *d, unsigned index, bool dual) {
     desc.sensors = motion;
     desc.nsensors = 2;
     desc.userdata = d;
+    desc.SetLED = light;
     desc.Rumble = rumble;
     desc.RumbleTriggers = triggers;
     desc.SetSensorsEnabled = sensors;
@@ -80,6 +85,7 @@ Uint32 virtual_pad(unsigned index, unsigned action) {
                     SDL_SetJoystickVirtualAxis(d->stick, SDL_GAMEPAD_AXIS_RIGHTX, 16384);
     case 12: return SDL_SetJoystickVirtualAxis(d->stick, SDL_GAMEPAD_AXIS_LEFTX, -3277) &&
                     SDL_SetJoystickVirtualAxis(d->stick, SDL_GAMEPAD_AXIS_RIGHTX, -24576);
+    case 13: return d->light;
     default: return 0;
     }
 }

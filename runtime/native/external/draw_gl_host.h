@@ -3,6 +3,7 @@
 #define GL_GLEXT_PROTOTYPES
 #include <GL/gl.h>
 #include <GL/glext.h>
+#include "draw_gl_read.h"
 
 namespace external::drawing {
 
@@ -11,13 +12,27 @@ namespace external::drawing {
 // before returning even when a readback fails.
 class Presenter {
   VulkanUpload vk;
-  bool vulkan = false;
+  bool vulkan = false, es = false, legacy = false;
   bool layer = false;
   size_t index = 0;
 
-  static bool dimensions(GLuint name, uint32_t w, uint32_t h) {
+  bool dimensions(GLuint name, uint32_t w, uint32_t h) {
     if (!glIsTexture(name)) return false;
     glBindTexture(GL_TEXTURE_2D, name);
+    if (es) {
+      // Texture level queries are core from ES 3.1. On ES 3.0 validate
+      // the trusted compositor's rectangle by probing its far corner with
+      // a zero-area update. ES rejects offsets beyond the texture extent,
+      // and no pixel is read or written. Both transfers specify w and h.
+      GLint major = 0, minor = 0;
+      glGetIntegerv(GL_MAJOR_VERSION, &major);
+      glGetIntegerv(GL_MINOR_VERSION, &minor);
+      if (major < 3) return false;
+      if (major == 3 && minor == 0) {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, w, h, 0, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        return glGetError() == GL_NO_ERROR;
+      }
+    }
     GLint width = 0, height = 0;
     glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &width);
     glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &height);
@@ -28,7 +43,9 @@ class Presenter {
   bool open(const Host &, const StreamingDrawOpenV1 &info) {
     vulkan = info.backend == STREAMING_DRAW_VULKAN;
     if (vulkan) return vk.open(info.device);
-    return info.backend == STREAMING_DRAW_OPENGL && info.device;
+    es = info.backend == STREAMING_DRAW_GLES;
+    legacy = info.backend == STREAMING_DRAW_GL21;
+    return (es || legacy || info.backend == STREAMING_DRAW_OPENGL) && info.device;
   }
 
   bool prepare(const StreamingDrawFrameV1 &frame, bool overlay) {
@@ -41,7 +58,8 @@ class Presenter {
 
   bool read(const StreamingImageV1 &image, uint8_t *rgba, size_t bytes, uint32_t &format) {
     if (vulkan) return vk.read(index++, image, rgba, bytes, format);
-    if (image.colour != STREAMING_COLOUR_SRGB || bytes != pixels(image.width, image.height) ||
+    if (image.colour != STREAMING_COLOUR_SRGB || uintptr_t(image.texture) > UINT32_MAX ||
+        bytes != pixels(image.width, image.height) ||
         !dimensions(GLuint(uintptr_t(image.texture)), image.width, image.height)) return false;
     format = 0;
     GLint pbo, alignment, line, x, y;
@@ -55,25 +73,29 @@ class Presenter {
     glPixelStorei(GL_PACK_ROW_LENGTH, 0);
     glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
     glPixelStorei(GL_PACK_SKIP_ROWS, 0);
-    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    bool complete = true;
+    if (es) complete = read_es(GLuint(uintptr_t(image.texture)), image.width, image.height, rgba);
+    else glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     glPixelStorei(GL_PACK_SKIP_ROWS, y);
     glPixelStorei(GL_PACK_SKIP_PIXELS, x);
     glPixelStorei(GL_PACK_ROW_LENGTH, line);
     glPixelStorei(GL_PACK_ALIGNMENT, alignment);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo);
-    return glGetError() == GL_NO_ERROR;
+    return glGetError() == GL_NO_ERROR && complete;
   }
 
   bool upload(const StreamingDrawFrameV1 &frame, const uint8_t *rgba, size_t bytes) {
     if (vulkan) return vk.upload(frame, rgba, bytes, layer);
     if (frame.colour != STREAMING_COLOUR_SRGB || bytes != pixels(frame.width, frame.height)) return false;
     GLint target = 0, kind = 0, name = 0;
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &target);
+    glGetIntegerv(legacy ? GL_FRAMEBUFFER_BINDING_EXT : GL_DRAW_FRAMEBUFFER_BINDING, &target);
     if (!target || GLuint(target) != uintptr_t(frame.target)) return false;
-    glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                                          GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &kind);
-    glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                                          GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &name);
+    auto attachment = [this](GLenum field, GLint *value) {
+      if (legacy) glGetFramebufferAttachmentParameterivEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, field, value);
+      else glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, field, value);
+    };
+    attachment(GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &kind);
+    attachment(GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &name);
     if (kind != GL_TEXTURE || !dimensions(name, frame.width, frame.height)) return false;
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, frame.width, frame.height, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     return glGetError() == GL_NO_ERROR;

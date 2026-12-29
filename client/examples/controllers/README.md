@@ -75,11 +75,16 @@ the saved approval changes while the mapper is active, reconnect to apply
 the new layout.
 
 The public data uses acceleration in m/s², angular velocity in degrees per
-second and normalized touch coordinates and pressure. SDL2 power levels are
-coarse estimates of 5, 20, 50 or 90%. Wired controllers can report an
-unknown percentage of 255. Never interpret missing power data as an empty
-battery. Hardware support and the transport's negotiated capabilities still
-matter.
+second and normalized touch coordinates and pressure. On Linux and Windows,
+SDL2-compat can supply device-reported charge state and percentage from
+the same open SDL3 joystick. Native SDL2 levels fall back to estimates of
+5, 20, 50 or 90%. A percentage of 255 means unknown. Never interpret missing
+power data as an empty battery. Check the power capability before reading it.
+
+The trusted owner routes RGB feedback to the corresponding visible player.
+The primary controller retains its negotiated DualSense speaker, waveform
+and adaptive trigger backend with a mapper selected. No raw endpoint,
+lightbar or trigger report enters the mapper.
 
 Existing V1 and V2 tables can keep polling the virtual SDL mirror in a
 worker. Their optional secondary routing, battery, primary details,

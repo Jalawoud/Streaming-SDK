@@ -53,6 +53,28 @@ python3 scripts/test-plugin-groups.py --adapter /absolute/path/to/streaming-peer
 4. Approve calls per interface, major and method. For a topic such as `example.status`, grant `streaming.events` v1 `publish.example.status` and `read.example.status` separately. Choose `boolean`, `integer`, `string` or `json` and a retention depth of 1–64. A read without a cursor returns the latest visible event. A cursor returns the next retained event. Resynchronize after gaps. Reset cursors on restart.
 5. Keep system handles, files, durable settings, sensitive actions and validation with the owner. Messages never substitute for a device, network, session or file grant. Keep all worker calls off audio, input, render and pacing threads.
 
+### Keep a typed call across an asynchronous boundary
+
+The [C panel](adapter/examples/panel.c) builds a local `MeterV1` function table inside each callback. Only a percentage and the resulting pixel count cross the connection. With an absent, incompatible or unapproved meter the panel displays the percentage. If an approved scale operation fails, the panel displays the percentage and reports a fallback. Keep both the function pointer and the host context local to that invocation.
+
+In the trusted application, choose the version and reply type once and queue the operation on a control thread. For example, given a reviewed, live `group` and a selected `show` entry, the following submits one request.
+
+```rust
+use std::time::Duration;
+use streaming_plugin_groups::{Group, InterfaceError, Method};
+
+fn display(group: &Group) -> Result<(u8, bool), InterfaceError> {
+    const SHOW: Method<u8, u8> = Method::new("example.panel", 1, 0, "show");
+    let pending = group.submit_method(SHOW, &21, Duration::from_secs(2))?;
+    // Perform other control work here before joining the same request.
+    let report = pending.wait()?;
+    let changed = report.decision.explanation().is_some();
+    Ok((report.result?, changed))
+}
+```
+
+For an event loop, retain a mutable handle and use `try_take()` on later ticks. It returns a report at most once. A provider failure has a decision and a failed `result`. A route rejection, expiry or wrong output type fails the outer call. Cancel or drop an outstanding handle to stop delivery and future effects. [Worker tests](tests/workers.rs) check that cancelled queued publications leave the subscriber's previous value intact and a later publication still arrives.
+
 ### Connect a live control provider
 
 A trusted application can attach one independently activated provider to one dedicated, grant-free peer. Review an additional group field like this one. Replace the example digest with the verified source image hash.
@@ -160,6 +182,20 @@ and selected game only when you intend to start playback.
 tsuki plugins peers-v1 limits "$review" APPROVED_RECEIPT transport stream \
   'Transport,kbps=500..40000@23750,horizon_us=-' ADDRESS APP-ID --bitrate=30000
 ```
+
+For independent contributors, append `and FILE APPROVED_RECEIPT AXES`
+before `preview` or `stream` for each additional review, up to eight
+workers total. The following command combines two separate deployments.
+
+```sh
+tsuki plugins peers-v1 limits "$review" RATE_RECEIPT transport and "$other" QUEUE_RECEIPT pacing preview 30000 500 3000
+```
+
+Each worker sees only its own axes and gets its own isolated invocation.
+Multiple proposals appear in an array in operator order. Use the entire
+quoted confirmation returned by the preview, including the `+` separators.
+A failed review or changed proposal cancels the entire attempt. For
+overlapping axes the first compatible constraints take precedence.
 
 The launcher checks the deployment again for every attempt. A new value
 or a changed receipt stops the attempt before host selection. The worker

@@ -354,10 +354,10 @@ client.manager	client.local-import	install-native(3)
 client.manager	client.manager	channel(4) choose(3) configure(3) disable(2) enable(2) install(3) install-release(5) preview(2) preview(3) refresh(2) remove-repo(2)
 client.manager	client.manager	save-settings(4) state(1) trust(3) uninstall(2) update(2)
 client.operator	data.operation	data-stream-v1
-client.proposal	client.audio.mix	Mix
+client.proposal	client.audio.mix	Mix Trim
 client.proposal	client.controller-proposal	Controller
 client.proposal	client.menu-activate	Activate
-client.proposal	client.menu-contribute	Contribute Withdraw
+client.proposal	client.menu-contribute	Contribute Contributions Withdraw
 client.proposal	client.viewer-disconnect	Disconnect
 client.proposal	client.viewer-end	End
 client.proposal	client.viewer-reconnect	Reconnect
@@ -368,6 +368,7 @@ client.proposal	client.viewer-visibility	Visibility
 client.scope	client.scope	Audio AudioFixture CheckMedia CheckPacing Data Host Input Stream Video
 client.viewer	client.audio.mix	audio.mix
 client.viewer	client.audio.samples	audio.samples
+client.viewer	client.video.samples	video.samples
 client.viewer	client.controller.activity	controller.activity
 client.viewer	client.controller.deadzone	controller.deadzone
 client.viewer	client.feedback.attenuate	feedback.attenuate
@@ -436,13 +437,14 @@ enum.desktop_provider	client.desktop	STREAMING_ABSOLUTE_POINTER STREAMING_DESKTO
 enum.desktop_provider	client.desktop	STREAMING_MOUSE_DOWN STREAMING_MOUSE_MOVE STREAMING_MOUSE_UP STREAMING_MOUSE_WHEEL STREAMING_REVERSE_SCROLL STREAMING_SEND_ABSOLUTE
 enum.desktop_provider	client.desktop	STREAMING_SEND_BUTTON STREAMING_SEND_KEY STREAMING_SEND_RELATIVE STREAMING_SEND_SCROLL STREAMING_SWAP_BUTTONS STREAMING_TOUCH_DOWN
 enum.desktop_provider	client.desktop	STREAMING_TOUCH_MOVE STREAMING_TOUCH_UP STREAMING_TRACKPAD
-enum.draw_provider	client.draw	STREAMING_COLOUR_PQ_BT2020 STREAMING_COLOUR_SRGB STREAMING_DRAW_PICTURE STREAMING_DRAW_PIXELS STREAMING_DRAW_PLANNING STREAMING_DRAW_PREVIOUS
+enum.draw_provider	client.draw	STREAMING_COLOUR_PQ_BT2020 STREAMING_COLOUR_SRGB STREAMING_DRAW_PICTURE STREAMING_DRAW_PLANNING STREAMING_DRAW_PREVIOUS
 enum.draw_provider	client.draw	STREAMING_IMAGE_PICTURE STREAMING_IMAGE_PREVIOUS STREAMING_IMAGE_SOURCE STREAMING_LAYER_BACK STREAMING_LAYER_CURSOR STREAMING_LAYER_FOCUS
 enum.draw_provider	client.draw	STREAMING_LAYER_POINTER
 enum.draw_provider	client.draw-d3d11	STREAMING_DRAW_D3D11
 enum.draw_provider	client.draw-gl21	STREAMING_DRAW_GL21
 enum.draw_provider	client.draw-gles	STREAMING_DRAW_GLES
 enum.draw_provider	client.draw-opengl	STREAMING_DRAW_OPENGL
+enum.draw_provider	client.draw-pixels	STREAMING_DRAW_PIXELS
 enum.draw_provider	client.draw-vulkan	STREAMING_DRAW_VULKAN
 enum.draw_provider	client.effect	STREAMING_DRAW_PLAN STREAMING_SCALE_LINEAR STREAMING_SCALE_SHARP_BILINEAR
 enum.draw_provider	client.source	STREAMING_SOURCE_BGRA8 STREAMING_SOURCE_RGBA8
@@ -1445,6 +1447,8 @@ rust.base	group.operator	streaming_plugin_groups::command::command
 rust.base	group.pending	streaming_plugin_groups::broker::Group::call streaming_plugin_groups::broker::Group::message_port
 rust.base	group.pending	streaming_plugin_groups::broker::Group::submit streaming_plugin_groups::broker::Pending::cancel
 rust.base	group.pending	streaming_plugin_groups::broker::Pending::try_take streaming_plugin_groups::broker::Pending::wait
+rust.base	group.pending	streaming_plugin_groups::broker::Group::submit_method streaming_plugin_groups::broker::TypedPending::cancel
+rust.base	group.pending	streaming_plugin_groups::broker::TypedPending::try_take streaming_plugin_groups::broker::TypedPending::wait
 rust.base	group.review	streaming_plugin_groups::broker::port::MessagePort::active streaming_plugin_groups::broker::port::MessagePort::descriptor
 rust.base	group.review	streaming_plugin_groups::broker::port::MessagePort::identity streaming_plugin_groups::broker::port::MessagePort::revoke
 rust.base	group.review	streaming_plugin_groups::broker::port::MessagePort::submit streaming_plugin_groups::review::Proposal::receipt
@@ -1531,6 +1535,8 @@ rust.base	local.calibration	streaming_host_sdk::frame_processor::Format::validat
 rust.base	local.calibration	streaming_host_sdk::stream::dmabuf::GammaLut::from_le_bytes streaming_host_sdk::stream::dmabuf::GammaLut::new
 rust.base	local.calibration	streaming_host_sdk::stream::dmabuf::GammaLut::sample streaming_host_sdk::stream::dmabuf::GammaLut::source
 rust.base	local.calibration	streaming_host_sdk::stream::dmabuf::GammaLut::to_le_bytes
+rust.base	local.capture	streaming_host_sdk::stream::InputEvent::adjust_stick_pair
+rust.base	local.capture	streaming_host_sdk::stream::GamepadEffect::attenuate_channels
 rust.base	local.capture	streaming_host_sdk::stream::GamepadEffect::attenuate streaming_host_sdk::stream::InputEvent::adjust_sticks
 rust.base	local.capture	streaming_host_sdk::stream::InputEvent::controller_slot streaming_host_sdk::stream::KeyboardText::as_str
 rust.base	local.capture	streaming_host_sdk::stream::KeyboardText::new
@@ -1656,13 +1662,22 @@ rust.base	local.session	streaming_host_sdk::session::Workload::owns streaming_ho
 rust.base	local.session	streaming_host_sdk::session::color::ColorMatrix::clear_tuning streaming_host_sdk::session::color::ColorMatrix::compose
 rust.base	local.session	streaming_host_sdk::session::color::ColorMatrix::from_tuning streaming_host_sdk::session::color::ColorMatrix::new
 rust.base	local.session	streaming_host_sdk::session::color::ColorMatrix::rows streaming_host_sdk::session::color::ColorMatrix::write_tuning
+rust.base	local.session	streaming_host_sdk::session::processing::audio::AudioPlan::apply
+rust.base	local.session	streaming_host_sdk::session::processing::audio::AudioPlan::intersect
+rust.base	local.session	streaming_host_sdk::session::processing::audio::AudioPlan::with_compression
 rust.base	local.session	streaming_host_sdk::session::processing::audio::AudioPlan::new streaming_host_sdk::session::processing::audio::AudioPlan::percentages
+rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::channels
+rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::deadzones
+rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::haptics
+rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::motors
 rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::applies_to
 rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::haptics_percent
 rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::new
 rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::rumble_percent
 rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::slots
 rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::stick_deadzone streaming_host_sdk::session::processing::input::InputPlan::new
+rust.base	local.session	streaming_host_sdk::session::processing::input::InputPlan::axes
+rust.base	local.session	streaming_host_sdk::session::processing::input::InputPlan::percentages
 rust.base	local.session	streaming_host_sdk::session::processing::input::InputPlan::pointer_percent streaming_host_sdk::session::processing::launch::LaunchPlan::app_id
 rust.base	local.session	streaming_host_sdk::session::processing::launch::LaunchPlan::disable_renderer_vsync
 rust.base	local.session	streaming_host_sdk::session::processing::launch::LaunchPlan::for_stream

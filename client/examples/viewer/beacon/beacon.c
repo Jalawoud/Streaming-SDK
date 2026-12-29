@@ -3,6 +3,9 @@
 #include "../filter.h"
 
 static atomic_uint visible = 1;
+#ifdef BEACON_MENU_PAIR
+static atomic_uint shade = 235;
+#endif
 static int publish, withdraw;
 static uint64_t sample_us, selected_us;
 
@@ -11,6 +14,9 @@ static void *connect_hook(const StreamingOpenV1 *info) {
   publish = withdraw = 0;
   sample_us = selected_us = 0;
   atomic_store(&visible, 1);
+#ifdef BEACON_MENU_PAIR
+  atomic_store(&shade, 235);
+#endif
   return &publish;
 }
 static int32_t poll_hook(void *p, uint64_t now, StreamingProposalV1 *request,
@@ -23,8 +29,13 @@ static int32_t poll_hook(void *p, uint64_t now, StreamingProposalV1 *request,
   }
   if (publish && (!selected_us || sample_us - selected_us >= 2000000)) {
     publish = 0;
+#ifdef BEACON_MENU_PAIR
+    return propose(request, out, capacity, 2,
+                   "{\"op\":\"contributions\",\"items\":[[\"dot\",\"Toggle dot\"],[\"shade\",\"Toggle shade\"]]}");
+#else
     return propose(request, out, capacity, 2,
                    "{\"op\":\"contribute\",\"id\":\"dot\",\"label\":\"Toggle dot\"}");
+#endif
   }
   return propose(request, out, capacity, 1, "{\"op\":\"snapshot\"}");
 }
@@ -33,6 +44,9 @@ static void result(void *p, uint32_t tag, int32_t accepted, const uint8_t *data,
   if (tag != 1 || !accepted) return;
   View root = reply(data,n);
   publish = same(field(root, "published"), "false");
+#ifdef BEACON_MENU_PAIR
+  if (same(field(root, "menu_action"), "\"shade\"")) atomic_fetch_xor(&shade, 235 ^ 96);
+#endif
   if (same(field(root, "menu_action"), "\"dot\"")) {
     atomic_fetch_xor(&visible, 1);
     // Hide the selection during the viewer's two-second review cooldown.
@@ -46,13 +60,18 @@ static int32_t draw(void *p, uint8_t *pixels, size_t size, const StreamingFrameM
   if (continue_picture(pic, pixels, size, meta)) return -1;
   if (!atomic_load(&visible) || pic->height < 5 || pic->width < 5 ||
       pic->height > size / pic->bytes / pic->width) return 0;
+#ifdef BEACON_MENU_PAIR
+  const unsigned value = atomic_load(&shade);
+#else
+  const unsigned value = 235;
+#endif
   for (unsigned y = 0; y < 5; ++y) {
     for (unsigned x = 0; x < 5; ++x) {
       if ((x == 0 || x == 4) && (y == 0 || y == 4)) continue;
       const size_t pos = (size_t)(pic->height/2 + y - 2)*pic->width + pic->width/2 + x - 2;
       uint8_t *dst = pixels + pos*pic->bytes;
-      if (pic->bytes == 1) *dst = 235;
-      else { dst[0] = 172; dst[1] = 3; }
+      if (pic->bytes == 1) *dst = (uint8_t)value;
+      else { dst[0] = (uint8_t)(value << 2); dst[1] = (uint8_t)(value >> 6); }
     }
   }
   return 0;

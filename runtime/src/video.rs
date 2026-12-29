@@ -2547,6 +2547,8 @@ impl Playback<'_> {
     }
 
     fn filter(&mut self, id: u64, frame: &mut Frame) -> Result<()> {
+        // Only decoded planar input, before any overlay or local transformation.
+        self.viewer.observe_picture(frame.3, frame.2, &frame.0);
         let first = self.post.iter().position(|layer| layer.can_redraw());
         for (i, layer) in self.post.iter_mut().enumerate() {
             if first == Some(i) && !frame.0.is_empty() {

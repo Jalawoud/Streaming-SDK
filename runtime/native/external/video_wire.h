@@ -4,7 +4,7 @@
 
 namespace external::video {
 // All operations are relative to an inspected role, never selected by a peer.
-// The base Filter response can be unchanged, a checked span or a full picture.
+// The base Filter response can be unchanged, checked spans or a full picture.
 enum Operation : uint32_t {
   Send = 10, Receive, Present, GetViewport, Schedule, Extra, Submitted, Redraw,
   GetSource, Repair, ChooseDecoder
@@ -14,6 +14,9 @@ constexpr uint64_t layers = bit(GetViewport) | bit(Schedule) | bit(Extra) |
                             bit(Submitted) | bit(Redraw);
 constexpr size_t max_unit = STREAMING_PYRO_MAX_PACKETS * 1024;
 constexpr uint32_t max_slots = 64;
+// The smallest complete YUV image has at least three bytes. Extra may
+// accept unchanged pixels with a single byte or decline with zero bytes.
+constexpr uint8_t duplicate = 1;
 inline bool valid_offer(uint32_t classes) {
   return classes && !(classes & ~(STREAMING_DECODE_SOFTWARE | STREAMING_DECODE_HARDWARE));
 }

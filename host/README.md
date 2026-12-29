@@ -611,10 +611,12 @@ Build [session_processing](examples/session_processing.rs) with `cargo build --l
 
 Use `session::worker::add_plan` with a method from `session::processing`. Register just the hooks you need on a single `Router`, then call `publish()`. The callback receives `StreamInfo`, provider context and the decision. Return `decision.fulfill(Ok(Some(plan)))` to contribute or `decision.fulfill(Ok(None))` to abstain. Constructors and JSON decoding enforce the same limits.
 
-* `AUDIO_PLAN` accepts `AudioPlan::new(left, right)` in percent from 0 to 100 before Opus encoding.
-* `INPUT_PLAN` accepts `InputPlan::new(percent)` from 1 to 200 for relative motion.
-* `GAMEPAD_PLAN` accepts `GamepadPlan::new(slots, deadzone, rumble, haptics)`. Use a nonzero bit mask for local slots 0 through 15. The maximum deadzone is 32767. Feedback limits are percentages up to 100.
+* `AUDIO_PLAN` accepts `AudioPlan::new(left, right)` in percent from 0 to 100 before Opus encoding. Optionally call `with_compression(threshold, retain)` to attenuate peaks after gain. The host keeps the first 0–32767 magnitude units and 0–100 percent of the excess, with the original sign. For overlapping plans it takes each minimum independently.
+* `INPUT_PLAN` accepts `InputPlan::new(percent)` from 1 to 200 for relative motion. Use `InputPlan::axes(horizontal, vertical)` for separate axes. Each axis combines sensitivity percentages independently and retains fractional movement until the sensitivity changes.
+* `GAMEPAD_PLAN` accepts `GamepadPlan::new(slots, deadzone, rumble, haptics)`. Use a nonzero bit mask for local slots 0 through 15. The maximum deadzone is 32767. Feedback limits are percentages up to 100. Use `GamepadPlan::channels(slots, [left, right], [low, high], [pcm_left, pcm_right])` to set individual stick deadzones, motor limits and stereo haptic limits. The host chooses the largest deadzone and lowest feedback percentage per channel for each authorized slot.
 * `LAUNCH_PLAN` accepts `LaunchPlan::for_stream(stream, keep_visible, disable_renderer_vsync)` for a fresh direct game launch. The host preserves explicit settings.
+
+The example also demonstrates these optional fields for application 44. To try it, explicitly select that application in the test graph and review the changed scope. Older hosts reject plans containing unrecognized fields, so use the original constructors for those hosts.
 
 The host combines all approved endpoint plans using [per-operation rules](../cooperative.md#streaming-integration). Each contributor retains its own grant and PLAY lifetime.
 

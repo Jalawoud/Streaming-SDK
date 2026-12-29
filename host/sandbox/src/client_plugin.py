@@ -37,6 +37,10 @@ def client_runtime():
     manifest = "/usr/share/glvnd/egl_vendor.d/50_mesa.json"
     if mesa and Path(manifest).is_file():
         names.append("libEGL_mesa.so.0")
+        # ES providers link the GLVND ES dispatch library instead of libGL.
+        # The only EGL vendor remains the same private software Mesa.
+        if "libGLESv2.so.2" in cache:
+            names.append("libGLESv2.so.2")
         args += ["--ro-bind", manifest, manifest]
         # Some distributions split the loader shim from Mesa's Gallium DSO.
         drivers = [mesa.parent / "dri", Path("/usr/lib/dri"),

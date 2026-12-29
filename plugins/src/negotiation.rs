@@ -83,6 +83,8 @@ pub enum ViewerGrant {
     Pacing,
     #[serde(rename = "metrics.audio")]
     Audio,
+    #[serde(rename = "video.samples")]
+    VideoSamples,
     #[serde(rename = "audio.samples")]
     AudioSamples,
     #[serde(rename = "audio.mix")]
@@ -191,7 +193,8 @@ impl Plan {
         self.viewer.iter().any(|grant| {
             matches!(
                 grant,
-                ViewerGrant::AudioSamples
+                ViewerGrant::VideoSamples
+                    | ViewerGrant::AudioSamples
                     | ViewerGrant::AudioMix
                     | ViewerGrant::ControllerActivity
                     | ViewerGrant::ControllerDeadzone
@@ -220,6 +223,11 @@ impl Plan {
         let mut flags = 63u32; // native feature bits, even when inactive
         if self.channels.len() > 16 * files
             || self.private_viewer() && !self.channels.is_empty()
+            // Labels reach other menu readers. Approval to observe private
+            // samples never grants permission to publish their contents.
+            || (self.viewer.contains(&ViewerGrant::MenuContribute)
+                && self.viewer.iter().any(|g| matches!(g,
+                    ViewerGrant::VideoSamples | ViewerGrant::AudioSamples | ViewerGrant::ControllerActivity)))
             || (self.poll_ms != 0 && self.poll_us != 0)
             || (!self.viewer.is_empty() && self.poll_interval().as_micros() < 10_000)
             || (self.viewer.contains(&ViewerGrant::Navigation)
@@ -416,6 +424,16 @@ mod tests {
     use super::*;
     use serde_json::json;
     #[test]
+    fn private_sample_observers_cannot_publish_to_other_menu_readers() {
+        for scope in ["video.samples", "audio.samples", "controller.activity"] {
+            let plan: Plan =
+                serde_json::from_value(json!({"viewer":[scope,"ui.menu.contribute"],"poll_ms":50}))
+                    .unwrap();
+            assert!(plan.validate(std::iter::empty(), &[], 1).is_err());
+        }
+    }
+
+    #[test]
     fn local_device_grants_require_private_hooks_and_polling() {
         let outbound: Plan = serde_json::from_value(json!({
             "poll_ms":20,
@@ -429,6 +447,7 @@ mod tests {
         assert_eq!(offered.messages.len(), 1);
         assert!(offered.messages[0].send);
         for name in [
+            "video.samples",
             "audio.samples",
             "audio.mix",
             "controller.activity",

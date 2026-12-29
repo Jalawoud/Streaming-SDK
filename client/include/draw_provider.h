@@ -149,8 +149,8 @@ typedef struct {
 
 // The trusted presenter can sample the original video planes directly when
 // scaling, before drawing overlays. No frame, source, device handle, shader or
-// API pointer crosses the worker boundary. Available on Linux GL 3.3 / Vulkan
-// and Windows D3D11. The presenter chooses output dimensions and precision.
+// API pointer crosses the worker boundary. Available on SDL GL 3.3, GL 2.1,
+// ES 3.0, Linux Vulkan and Windows D3D11. The presenter chooses dimensions and precision.
 enum { STREAMING_SCALE_LINEAR = 0, STREAMING_SCALE_SHARP_BILINEAR = 1 };
 typedef struct {
   uint32_t size;   // provided by the viewer, leave unchanged

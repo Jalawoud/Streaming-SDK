@@ -71,6 +71,23 @@ struct Role {
     if (!in.read(info.flags) || !in.read(info.width) || !in.read(info.height) ||
         !in.read(info.fps) || !in.read(info.format) || !in.read(info.channels) ||
         !in.read(info.rate)) return false;
+    if ((contract == "video-draw/1" && worker.api->capabilities != STREAMING_DRAW_PLAN) ||
+        contract == "video-source/1") {
+      Reader peek = in;
+      uint32_t tag;
+      if (peek.read(tag)) {
+#ifndef _WIN32
+        if (tag == DrawGL21 || tag == DrawGLES) {
+          in = peek;
+          draw.backend = tag == DrawGL21 ? STREAMING_DRAW_GL21 : STREAMING_DRAW_GLES;
+        }
+#endif
+        if (contract == "video-source/1" && tag == SourcePixels) {
+          in = peek;
+          draw.backend = STREAMING_DRAW_PIXELS;
+        }
+      }
+    }
     uint32_t tolerance = 0;
     if (contract == "video-repair/1" && !in.read(tolerance)) return false;
     std::vector<std::pair<std::string, std::string>> values;

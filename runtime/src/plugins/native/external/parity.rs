@@ -508,8 +508,18 @@ fn filter_test(root: &Path, sandbox: bool, idle: bool) -> Result<()> {
     let mut offsets = [0; 4];
     assert_eq!(layer.schedule(&frame, 16666, &mut offsets)?, 2);
     assert_eq!(offsets[..2], [1200, 7600]);
-    assert!(layer.generate(&mut pixels, &frame, 900, 1)?);
-    assert_eq!(pixels.last(), Some(&73));
+    for (id, accepted, body) in [(0, true, 4096 + 12), (1, true, 1), (106, false, 0)] {
+        frame.tags[0] = id;
+        Factories::<VideoDraw>::take_draw_traffic();
+        assert_eq!(layer.generate(&mut pixels, &frame, 900, 1)?, accepted);
+        let (_, _, rx) = Factories::<VideoDraw>::take_draw_traffic();
+        assert_eq!(rx, if sandbox { body + 9 } else { 0 });
+        assert_eq!(pixels.last(), Some(&73));
+        if sandbox {
+            assert_eq!(pixels[0], 13); // refused writes never reach the host
+        }
+    }
+    eprintln!("sandbox={sandbox} generated sparse, duplicate and declined frames passed");
     frame.tags[0] = 99;
     assert!(layer.schedule(&frame, 16666, &mut offsets).is_err());
     eprintln!(
@@ -521,6 +531,7 @@ fn filter_test(root: &Path, sandbox: bool, idle: bool) -> Result<()> {
         (102, 4096 + 12),
         (103, 4096 + 12),
         (104, pixels.len()),
+        (105, 12 + 3 * (8 + 4096)),
     ] {
         frame.tags[0] = id;
         let size = expected.len();
@@ -528,6 +539,11 @@ fn filter_test(root: &Path, sandbox: bool, idle: bool) -> Result<()> {
             102 => expected[size / 2] ^= 17,
             103 => expected[size - 1] ^= 61,
             104 => expected.fill(42),
+            105 => {
+                expected[0] ^= 7;
+                expected[size / 2] ^= 17;
+                expected[size - 1] ^= 61;
+            }
             _ => (),
         }
         Factories::<VideoDraw>::take_draw_traffic();
@@ -537,6 +553,9 @@ fn filter_test(root: &Path, sandbox: bool, idle: bool) -> Result<()> {
         assert_eq!(rx, if sandbox { body + 9 } else { 0 });
     }
     eprintln!("sandbox={sandbox} unchanged, middle, tail and full planar update passed");
+    eprintln!(
+        "sandbox={sandbox} disjoint planar update passed (12324-byte isolated body for 98304 pixel bytes)"
+    );
     frame.tags[0] = 0;
     // Compare steady-state cost and measured transfer volume, excluding startup.
     let mut timings = Vec::with_capacity(200);
@@ -595,16 +614,8 @@ fn source_test(root: &Path, sandbox: bool) -> Result<()> {
             }
             if result == 1 && v.id as u32 == now as u32 + 42 {
                 let opened = (v.id >> 32) as u32;
-                if sandbox {
-                    // The worker creates its own context, except on a
-                    // Windows window station without graphics access.
-                    #[cfg(target_os = "linux")]
-                    assert_eq!(opened, 2);
-                    #[cfg(windows)]
-                    assert!(matches!(opened, 1 | DRAW_PIXELS));
-                } else {
-                    assert_eq!(opened, DRAW_PIXELS);
-                }
+                // Even on a graphical station an explicit CPU open gets no device.
+                assert_eq!(opened, DRAW_PIXELS);
                 assert_eq!(*backend.get_or_insert(opened), opened);
                 let rgba = now == 18;
                 assert_eq!(

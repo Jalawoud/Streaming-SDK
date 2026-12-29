@@ -37,7 +37,7 @@ fn packet(channels: usize, data: &[i16]) -> Vec<u8> {
 fn pcm_permissions_and_leases_are_independent() {
     let viewer = Arc::new(Viewer::default());
     let mut metrics = access(&viewer, &[Grant::Audio], true);
-    assert!(metrics.pcm_slot.is_none());
+    assert!(metrics.media_slot.is_none());
     let observer = access(&viewer, &[Grant::AudioSamples], true);
     let mixer = access(&viewer, &[Grant::AudioMix], true);
     assert!(observer.mix(50, 0, false, 32768).is_err());
@@ -57,7 +57,7 @@ fn pcm_permissions_and_leases_are_independent() {
     let fourth = access(&viewer, &[Grant::AudioMix], true);
     let extra = access(&viewer, &[Grant::AudioMix], false);
     assert!(extra.mix(0, 0, false, 0).is_err());
-    assert!(extra.pcm_slot.is_none());
+    assert!(extra.media_slot.is_none());
     assert!(metrics.snapshot().is_ok());
     drop((third, fourth, mixer));
     assert!(std::ptr::eq(
@@ -114,7 +114,7 @@ fn pcm_cannot_amplify_or_rewrite_layout_and_can_reset() {
 fn pcm_observation_drops_contention_and_expired_or_revoked_blocks() {
     let viewer = Arc::new(Viewer::default());
     let scope = access(&viewer, &[Grant::AudioSamples], true);
-    let observer = scope.pcm_lease().unwrap().observer.as_ref().unwrap();
+    let observer = scope.media_lease().unwrap().observer.as_ref().unwrap();
     let format = Format {
         channels: 16,
         rate: 48_000,
@@ -141,4 +141,34 @@ fn pcm_observation_drops_contention_and_expired_or_revoked_blocks() {
     scope.answer("revoke");
     assert!(scope.pcm_snapshot().is_none());
     assert!(scratch.is_empty());
+}
+
+#[test]
+fn speaker_trim_is_scoped_and_resettable() {
+    let viewer = Arc::new(Viewer::default());
+    let mut reader = access(&viewer, &[Grant::AudioSamples], true);
+    let mut mixer = access(&viewer, &[Grant::AudioMix], true);
+    let stop = Cancellation::default();
+    let trim = br#"{"op":"trim","speaker_mask":255,"gains":[0,2,20,50,80,90,98,100]}"#;
+    assert!(reader.request(&stop, 10, trim).is_err());
+    assert!(mixer.request(&stop, 11, trim).unwrap().is_some());
+    let format = Format {
+        channels: 8,
+        speaker_mask: 255,
+        ..STEREO
+    };
+    let original = packet(8, &[-100; 8]);
+    let mut scratch = Vec::new();
+    assert_eq!(
+        viewer.pcm(format, &original, &mut scratch),
+        packet(8, &[0, -2, -20, -50, -80, -90, -98, -100])
+    );
+    assert!(mixer.pcm_snapshot().is_none());
+    assert_eq!(reader.pcm_snapshot().unwrap().pcm, [-100; 8]);
+    let reset = br#"{"op":"trim","speaker_mask":3,"gains":[100,100]}"#;
+    assert!(mixer.request(&stop, 12, reset).unwrap().is_some());
+    assert!(std::ptr::eq(
+        viewer.pcm(format, &original, &mut scratch),
+        original.as_slice()
+    ));
 }

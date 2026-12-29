@@ -17,15 +17,22 @@ impl Bindings {
             // A reopen or resume creates new accumulators. Neither axis
             // shares subpixel motion with another provider or session.
             let mut remainder = [0; 2];
+            let mut previous = None;
+            let combine =
+                |a: u16, b: u16| ((u32::from(a) * u32::from(b) + 50) / 100).clamp(1, 200) as u16;
             input.push_named("vibeshine.input-plan", move |mut event, next, _| {
                 if let InputEvent::PointerMove { dx, dy } = &mut event
-                    && let Some(percent) =
-                        pointer.live().map(|p| p.pointer_percent()).reduce(|a, b| {
-                            ((u32::from(a) * u32::from(b) + 50) / 100).clamp(1, 200) as u16
-                        })
+                    && let Some(percent) = pointer
+                        .live()
+                        .map(InputPlan::percentages)
+                        .reduce(|[x, y], [a, b]| [combine(x, a), combine(y, b)])
                 {
-                    *dx = scale(*dx, percent, &mut remainder[0]);
-                    *dy = scale(*dy, percent, &mut remainder[1]);
+                    // Never carry fractional motion from a withdrawn sensitivity.
+                    if previous.replace(percent) != Some(percent) {
+                        remainder = [0; 2];
+                    }
+                    *dx = scale(*dx, percent[0], &mut remainder[0]);
+                    *dy = scale(*dy, percent[1], &mut remainder[1]);
                 }
                 next.call(event)
             });
@@ -49,7 +56,7 @@ impl Bindings {
         // compound or cancel any existing v1 attenuation.
         let sticks = gamepad
             .clone()
-            .filter(|g| g.live().any(|p| p.stick_deadzone() > 0));
+            .filter(|g| g.live().any(|p| p.deadzones() != [0; 2]));
         if deadzone != 0 || left || right || sticks.is_some() {
             let approvals = approvals.clone();
             input.push_named("vibeshine.gamepad-plan", move |mut event, next, _| {
@@ -67,8 +74,11 @@ impl Bindings {
                         .into_iter()
                         .flat_map(|g| g.live())
                         .filter(|p| p.applies_to(pad) && active_mask & (1 << pad) != 0)
-                        .fold(deadzone, |v, p| v.max(p.stick_deadzone()));
-                    event.adjust_sticks(
+                        .fold([deadzone; 2], |[x, y], p| {
+                            let [l, r] = p.deadzones();
+                            [x.max(l), y.max(r)]
+                        });
+                    event.adjust_stick_pair(
                         threshold,
                         left && approvals.active(Field::Left),
                         right && approvals.active(Field::Right),
@@ -80,7 +90,7 @@ impl Bindings {
 
         let limits = gamepad.filter(|g| {
             g.live()
-                .any(|p| p.rumble_percent() < 100 || p.haptics_percent() < 100)
+                .any(|p| p.motors() != [100; 2] || p.haptics() != [100; 2])
         });
         if rumble < 100 || pcm < 100 || limits.is_some() {
             let approvals = approvals.clone();
@@ -102,10 +112,11 @@ impl Bindings {
                         .iter()
                         .flat_map(|g| g.live())
                         .filter(|p| p.applies_to(message.pad))
-                        .fold((rumble, pcm), |(r, h), p| {
-                            (r.min(p.rumble_percent()), h.min(p.haptics_percent()))
+                        .fold(([rumble; 2], [pcm; 2]), |(r, h), p| {
+                            let cap = |[a, b]: [u8; 2], [c, d]: [u8; 2]| [a.min(c), b.min(d)];
+                            (cap(r, p.motors()), cap(h, p.haptics()))
                         });
-                    message.effect.attenuate(motors, samples);
+                    message.effect.attenuate_channels(motors, samples);
                 }
                 Ok(messages)
             });

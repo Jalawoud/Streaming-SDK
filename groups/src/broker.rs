@@ -700,6 +700,21 @@ impl Group {
         )
     }
 
+    /// Queue a versioned call without blocking on the peer. The method fixes
+    /// both payload types before submission. Use the returned handle to see
+    /// the provider's decision, including a fallback or failed operation.
+    /// Serialization and polling belong on the application control thread.
+    pub fn submit_method<I: serde::Serialize, O: serde::de::DeserializeOwned>(
+        &self,
+        method: Method<I, O>,
+        input: &I,
+        timeout: Duration,
+    ) -> Answer<TypedPending<O>> {
+        let payload = worker::encode(input)?;
+        let pending = self.submit(&method.requirement(), method.operation, &payload, timeout)?;
+        Ok(TypedPending(pending, std::marker::PhantomData))
+    }
+
     /// Blocking management call. Never use on input, sound, render or pacing threads.
     pub fn call<I: serde::Serialize, O: serde::de::DeserializeOwned>(
         &self,
@@ -707,11 +722,7 @@ impl Group {
         input: &I,
         timeout: Duration,
     ) -> Answer<O> {
-        let payload = worker::encode(input)?;
-        let result = self
-            .submit(&method.requirement(), method.operation, &payload, timeout)?
-            .wait()?;
-        serde_json::from_str(&result.result?).map_err(|_| Fault::InvalidPayload)
+        self.submit_method(method, input, timeout)?.wait()?.result
     }
 
     /// Revokes the entire shared trust unit, if any. Re-inspect the pinned
@@ -793,5 +804,40 @@ impl Drop for Pending {
         if !self.consumed {
             self.ticket.cancelled.store(true, Ordering::Release);
         }
+    }
+}
+
+/// One typed application call with the original deadline and cancellation
+/// ticket. A provider error retains its decision. Malformed or mismatched
+/// output is a local interface error and must not trigger an automatic retry.
+#[must_use = "dropping an outstanding call cancels delivery"]
+pub struct TypedPending<O>(Pending, std::marker::PhantomData<fn() -> O>);
+
+impl<O: serde::de::DeserializeOwned> TypedPending<O> {
+    fn decode(report: ReportedCall<String>) -> ReportedCall<O> {
+        let report = report?;
+        let result = match report.result {
+            Ok(payload) => Ok(serde_json::from_str(&payload).map_err(|_| Fault::InvalidPayload)?),
+            Err(error) => Err(error),
+        };
+        Ok(Completion {
+            result,
+            decision: report.decision,
+        })
+    }
+
+    /// Deliver at most once. Returns None before completion or after delivery.
+    pub fn try_take(&mut self) -> Option<ReportedCall<O>> {
+        self.0.try_take().map(Self::decode)
+    }
+
+    /// Wait only through the remaining deadline, even after polling.
+    pub fn wait(self) -> ReportedCall<O> {
+        Self::decode(self.0.wait())
+    }
+
+    /// Stop delivery and later broker effects, as when dropping the handle.
+    pub fn cancel(self) {
+        self.0.cancel();
     }
 }

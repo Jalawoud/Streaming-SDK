@@ -484,9 +484,9 @@ impl Renderer for SdlRenderer<'_> {
         if let Some(sample) = &mut self.trace_sample {
             *sample = frame.trace_sample(id);
         }
-        #[cfg(all(target_os = "linux", sdl_presenter))]
+        #[cfg(sdl_presenter)]
         let planned = self.drawing.as_mut().is_some_and(|d| d.effect(frame));
-        #[cfg(not(all(target_os = "linux", sdl_presenter)))]
+        #[cfg(not(sdl_presenter))]
         let planned = false;
         if !planned {
             self.texture

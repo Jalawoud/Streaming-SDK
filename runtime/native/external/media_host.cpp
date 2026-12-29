@@ -363,6 +363,20 @@ extern "C" void *streaming_external_open(void *broker, const StreamingOpenV1 *in
     if (info->size < sizeof(StreamingRepairOpenV1)) return nullptr;
     append(in, reinterpret_cast<const StreamingRepairOpenV1 *>(info)->interval_tolerance_us);
   }
+  if ((h.contract == "video-draw/1" && h.capabilities != STREAMING_DRAW_PLAN) ||
+      (h.contract == "video-source/1" && info->size >= sizeof(StreamingDrawOpenV1))) {
+    if (info->size < sizeof(StreamingDrawOpenV1)) return nullptr;
+    const auto &draw = *reinterpret_cast<const StreamingDrawOpenV1 *>(info);
+    const auto backend = draw.backend;
+    if (backend == STREAMING_DRAW_PIXELS) {
+      if (h.contract != "video-source/1" || draw.device) return nullptr;
+      append(in, SourcePixels);
+    }
+#ifndef _WIN32
+    if (backend == STREAMING_DRAW_GL21) append(in, DrawGL21);
+    if (backend == STREAMING_DRAW_GLES) append(in, DrawGLES);
+#endif
+  }
   for (auto p = info->settings; p && p->key; ++p) {
     if (!put_string(in, p->key) || !put_string(in, p->value)) return nullptr;
   }

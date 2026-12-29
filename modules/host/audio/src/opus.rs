@@ -234,4 +234,77 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    #[cfg_attr(windows, ignore = "requires libopus-0.dll beside the test executable")]
+    fn channel_curve_matches_a_reference_encoder_through_withdrawal() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        use streaming_host_sdk::{logging::Logger, session::processing::AudioPlan};
+        for samples in [240, 480] {
+            let active = Arc::new(AtomicBool::new(true));
+            let live = active.clone();
+            let effect = AudioProcessing::new(
+                AudioPlan::IDENTITY.with_compression(4000, 25).unwrap(),
+                move || live.load(Ordering::Acquire),
+                Logger::stderr("audio-test"),
+            );
+            let mut encoder = Encoder::new(Some(effect)).unwrap();
+            let mut reference = Encoder::new(None).unwrap();
+            let mut packets = Vec::new();
+            for index in 0..80 {
+                if index == 40 {
+                    active.store(false, Ordering::Release);
+                }
+                let mut pcm: Vec<i16> = (0..samples * CHANNELS)
+                    .map(|n| {
+                        let channel = n % 2;
+                        let sample = index * samples + n / 2;
+                        let phase = std::f64::consts::TAU * sample as f64 / 48000.0;
+                        let (hz, amplitude) = if channel == 0 {
+                            (440.0, 24000.0)
+                        } else {
+                            (880.0, 3000.0)
+                        };
+                        ((phase * hz).sin() * amplitude) as i16
+                    })
+                    .collect();
+                let mut expected = pcm.clone();
+                if index < 40 {
+                    for sample in &mut expected {
+                        let v = i32::from(*sample);
+                        *sample = match v {
+                            4001.. => (4000 + (v - 4000) / 4) as i16,
+                            ..=-4001 => (-4000 + (v + 4000) / 4) as i16,
+                            _ => *sample,
+                        };
+                    }
+                }
+                let packet = encoder.encode(&mut pcm).unwrap();
+                assert_eq!(packet, reference.encode(&mut expected).unwrap());
+                packets.push(packet);
+            }
+            let decoded = decode(samples, &packets);
+            let rms = |start, channel| {
+                let frames = decoded.as_chunks::<2>().0;
+                let window = &frames[start * samples..(start + 30) * samples];
+                (window
+                    .iter()
+                    .map(|frame| f64::from(frame[channel]).powi(2))
+                    .sum::<f64>()
+                    / window.len() as f64)
+                    .sqrt()
+            };
+            let ratio = |channel| rms(10usize, channel) / rms(50usize, channel);
+            eprintln!(
+                "samples={samples} compressed vs restored RMS ratios left={} right={}",
+                ratio(0usize),
+                ratio(1usize)
+            );
+            assert!((0.34..0.49).contains(&ratio(0)));
+            assert!((0.9..1.1).contains(&ratio(1)));
+        }
+    }
 }

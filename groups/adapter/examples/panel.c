@@ -3,6 +3,42 @@
 #include "helpers.h"
 #include <stdlib.h>
 
+/* The consuming library owns this table. Its function and context never
+ * cross a process boundary. Rebind inside every callback, even for peers
+ * explicitly approved to share one process. */
+typedef struct MeterV1 {
+    const StreamingPeerHostV1 *host;
+    StreamingPeerStatus (*scale)(const StreamingPeerHostV1 *, int percent, int *pixels);
+} MeterV1;
+
+static StreamingPeerMethod scale_method(void) {
+    return (StreamingPeerMethod){TEXT("example.meter"), TEXT("double"), 1, 1};
+}
+
+static StreamingPeerStatus scale(const StreamingPeerHostV1 *host, int percent, int *pixels) {
+    if (!pixels || percent < 0 || percent > 100) return STREAMING_PEER_INVALID;
+    char digits[4];
+    int len = snprintf(digits, sizeof digits, "%d", percent);
+    if (len <= 0 || (size_t)len >= sizeof digits) return STREAMING_PEER_INVALID;
+    StreamingPeerBytes request = {(const uint8_t *)digits, (size_t)len};
+    uint8_t data[3];
+    StreamingPeerBuffer scaled = {data, sizeof data, 0};
+    StreamingPeerStatus rc = host->invoke(scale_method(), request, &scaled, NULL);
+    if (rc != STREAMING_PEER_OK) return rc;
+    int value = number((StreamingPeerBytes){data, scaled.size}, 200);
+    if (value < 0) return STREAMING_PEER_INVALID;
+    *pixels = value;
+    return STREAMING_PEER_OK;
+}
+
+static MeterV1 bind_meter(const StreamingPeerHostV1 *host) {
+    StreamingPeerMethod method = scale_method();
+    uint16_t minor = 0;
+    if (host->resolve(method, &minor) != STREAMING_PEER_OK || minor < method.min_minor)
+        return (MeterV1){0};
+    return (MeterV1){host, scale};
+}
+
 static StreamingPeerStatus open_panel(void **instance) {
     *instance = calloc(1, sizeof(uint64_t));
     return *instance ? STREAMING_PEER_OK : STREAMING_PEER_FAILED;
@@ -11,19 +47,14 @@ static StreamingPeerStatus open_panel(void **instance) {
 static StreamingPeerStatus invoke(void *instance, const StreamingPeerHostV1 *host,
                                   StreamingPeerBytes operation, StreamingPeerBytes input,
                                   StreamingPeerBuffer *out, StreamingPeerOutcome *why) {
-    StreamingPeerMethod method = {TEXT("example.meter"), TEXT("double"), 1, 1};
     if (matches(operation, "show")) {
         int n = number(input, 100);
         if (n < 0) return invalid(why);
-        uint16_t minor = 0;
-        if (host->resolve(method, &minor) != STREAMING_PEER_OK || minor < method.min_minor)
-            return emit(out, why, n);
-        uint8_t data[3];
-        StreamingPeerBuffer scaled = {data, sizeof data, 0};
-        if (host->invoke(method, input, &scaled, NULL) == STREAMING_PEER_OK) {
-            int value = number((StreamingPeerBytes){data, scaled.size}, 200);
-            if (value >= 0) return emit(out, why, value);
-        }
+        MeterV1 meter = bind_meter(host);
+        if (!meter.scale) return emit(out, why, n);
+        int pixels;
+        if (meter.scale(meter.host, n, &pixels) == STREAMING_PEER_OK)
+            return emit(out, why, pixels);
         StreamingPeerStatus result = emit(out, why, n);
         if (result == STREAMING_PEER_OK) {
             why->action = STREAMING_PEER_FALLBACK;
@@ -37,6 +68,7 @@ static StreamingPeerStatus invoke(void *instance, const StreamingPeerHostV1 *hos
     if (matches(operation, "recall")) return recall(host, out, why);
     if (matches(operation, "forward")) {
         /* Asking a peer to read must retain the panel's file restrictions. */
+        StreamingPeerMethod method = scale_method();
         method.operation = TEXT("read");
         if (host->invoke(method, input, out, NULL) == STREAMING_PEER_OK) {
             why->action = STREAMING_PEER_FULFILLED;

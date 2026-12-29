@@ -94,7 +94,7 @@ pub(super) fn call(method: &str, input: &[u8]) -> Result<Vec<u8>> {
                 .controller_slot()
                 .is_some_and(|pad| plan.applies_to(pad))
             {
-                event.adjust_sticks(plan.stick_deadzone(), false, false)
+                event.adjust_stick_pair(plan.deadzones(), false, false)
             }
             json(event)
         }
@@ -103,7 +103,7 @@ pub(super) fn call(method: &str, input: &[u8]) -> Result<Vec<u8>> {
             if plan.applies_to(event.pad) {
                 event
                     .effect
-                    .attenuate(plan.rumble_percent(), plan.haptics_percent())
+                    .attenuate_channels(plan.motors(), plan.haptics())
             }
             json(event)
         }
@@ -125,5 +125,35 @@ pub(super) fn call(method: &str, input: &[u8]) -> Result<Vec<u8>> {
             )
         }
         _ => Err(Error::unsupported()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn independent_channel_limits_reach_json_gamepad_transforms() {
+        let plan = json!({"slots":1, "stick_deadzone":0, "right_deadzone":17000,
+            "rumble_percent":100, "high_percent":25, "haptics_percent":100, "right_haptics_percent":10});
+        let transform = |method, event: Value| -> Value {
+            let body = serde_json::to_vec(&json!([plan, event])).unwrap();
+            serde_json::from_slice(&call(method, &body).unwrap()).unwrap()
+        };
+        let state = json!({"GamepadState":{"pad":0,"active_mask":1,"buttons":17,
+            "left_trigger":9,"right_trigger":7, "left_x":900,"left_y":-1000,
+            "right_x":15000,"right_y":-23000}});
+        let mut adjusted = state.clone();
+        adjusted["GamepadState"]["right_x"] = json!(0);
+        assert_eq!(transform("gamepad.input", state), adjusted);
+        for pad in [0, 1] {
+            let effect = json!({"pad":pad,"effect":{"Rumble":{"low":1000,"high":2000}}});
+            let mut expected = effect.clone();
+            if pad == 0 {
+                expected["effect"]["Rumble"]["high"] = json!(500);
+            }
+            assert_eq!(transform("gamepad.feedback", effect), expected);
+        }
     }
 }

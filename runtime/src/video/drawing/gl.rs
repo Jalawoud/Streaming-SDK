@@ -9,9 +9,7 @@ mod history;
 mod isolated;
 
 unsafe extern "C" {
-    #[cfg(target_os = "linux")]
     fn streaming_gl_prepare_effect(stage: *mut c_void) -> i32;
-    #[cfg(target_os = "linux")]
     fn streaming_gl_effect(
         stage: *mut c_void,
         plan: *const EffectPlan,
@@ -77,11 +75,8 @@ impl GlDrawing {
             .ok_or("No current OpenGL context")?;
         let mut plugins = Drawing::open_backend(draws, sources, mode, profile, device, backend)?;
         if plugins.draws.effect_plan().is_some() {
-            #[cfg(target_os = "linux")]
-            // SAFETY: SDL owns this live desktop GL 3.3 stage on this thread.
+            // SAFETY: SDL owns this live GL stage on this thread.
             let supported = unsafe { streaming_gl_prepare_effect(stage.0.as_ptr()) == 1 };
-            #[cfg(not(target_os = "linux"))]
-            let supported = false;
             if !supported {
                 plugins.drop_plans("presenter does not support effect plans");
             }
@@ -94,7 +89,6 @@ impl GlDrawing {
 
     /// Render directly from the negotiated IYUV frame, replacing the SDL
     /// upload. Frame storage, the GL program and output all stay local.
-    #[cfg(target_os = "linux")]
     pub fn effect(&mut self, frame: &Frame) -> bool {
         let Some((_, plan)) = self.plugins.draws.effect_plan() else {
             return false;

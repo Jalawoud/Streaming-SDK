@@ -4,6 +4,7 @@
 #include <EGL/eglext.h>
 #include <GL/gl.h>
 #include <GL/glext.h>
+#include "draw_gl_read.h"
 #include <algorithm>
 #include <cstdlib>
 #include <string>
@@ -16,6 +17,7 @@ namespace external::drawing {
 // after closing the last context, not when removing a single overlay.
 class Canvas {
   inline static unsigned users = 0;
+  bool es = false;
   EGLDisplay display = EGL_NO_DISPLAY;
   EGLContext context = EGL_NO_CONTEXT;
 
@@ -50,6 +52,8 @@ class Canvas {
   Target overlay, effect;
 
  public:
+  bool uses_es() const { return es; }
+
   bool current() {
     return context != EGL_NO_CONTEXT &&
            (eglGetCurrentContext() == context || eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context));
@@ -68,16 +72,24 @@ class Canvas {
     if (d == EGL_NO_DISPLAY || !eglInitialize(d, nullptr, nullptr)) return false;
     display = d;
     ++users;
-    const EGLint format[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_NONE};
+    es = info.backend == STREAMING_DRAW_GLES;
+    const bool legacy = info.backend == STREAMING_DRAW_GL21;
+    const EGLint format[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE,
+                             es ? EGL_OPENGL_ES3_BIT : EGL_OPENGL_BIT, EGL_NONE};
     EGLConfig cfg;
     EGLint count;
-    if (!eglBindAPI(EGL_OPENGL_API) || !eglChooseConfig(d, format, &cfg, 1, &count) || !count) return false;
-    const EGLint attrs[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 3,
-                            EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT, EGL_NONE};
-    context = eglCreateContext(d, cfg, EGL_NO_CONTEXT, attrs);
+    if (!eglBindAPI(es ? EGL_OPENGL_ES_API : EGL_OPENGL_API) ||
+        !eglChooseConfig(d, format, &cfg, 1, &count) || !count) return false;
+    // Compatibility provides GLSL 1.20 and immediate mode. The worker
+    // itself needs sampler objects and level queries, including for chains.
+    const EGLint desktop[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 3,
+                             EGL_CONTEXT_OPENGL_PROFILE_MASK, legacy ? EGL_CONTEXT_OPENGL_COMPATIBILITY_PROFILE_BIT
+                                                                    : EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT, EGL_NONE};
+    const EGLint mobile[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 1, EGL_NONE};
+    context = eglCreateContext(d, cfg, EGL_NO_CONTEXT, es ? mobile : desktop);
     if (!current()) return false;
     info.device = context;
-    info.backend = STREAMING_DRAW_OPENGL;
+    if (!legacy && !es) info.backend = STREAMING_DRAW_OPENGL;
     return true;
   }
 
@@ -119,7 +131,11 @@ class Canvas {
     // Match the presenter's GL contract between callbacks. Layers retain
     // their private pixels while an overlay is visible, including on redraw.
     for (GLenum cap : {GL_BLEND, GL_SCISSOR_TEST, GL_DEPTH_TEST, GL_STENCIL_TEST, GL_CULL_FACE,
-                       GL_RASTERIZER_DISCARD, GL_FRAMEBUFFER_SRGB, GL_COLOR_LOGIC_OP}) glDisable(cap);
+                       GL_RASTERIZER_DISCARD}) glDisable(cap);
+    if (!es) {
+      glDisable(GL_FRAMEBUFFER_SRGB);
+      glDisable(GL_COLOR_LOGIC_OP);
+    }
     for (int i = 2; i >= 0; --i) {
       glActiveTexture(GL_TEXTURE0 + i);
       glBindTexture(GL_TEXTURE_2D, 0);

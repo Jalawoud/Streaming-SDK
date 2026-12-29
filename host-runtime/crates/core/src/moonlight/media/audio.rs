@@ -471,13 +471,7 @@ impl crate::moonlight::extensions::Bindings {
             return None;
         }
         Some(streaming_host_audio::AudioProcessing::from_live_plans(
-            move || {
-                lease
-                    .live()
-                    .map(|p| p.percentages())
-                    .reduce(|[a, b], [c, d]| [a.min(c), b.min(d)])
-                    .and_then(|[l, r]| AudioPlan::new(l, r))
-            },
+            move || lease.live().reduce(AudioPlan::intersect),
             logger.clone(),
         ))
     }

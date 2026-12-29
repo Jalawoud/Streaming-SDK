@@ -1,4 +1,4 @@
-//! One optional, plain-text contribution per approved hook. Only hook control
+//! Bounded plain-text contributions per approved hook. Only hook control
 //! threads enter this registry. A renderer can propose, never attest, a click.
 use super::*;
 use std::sync::Weak;
@@ -51,21 +51,27 @@ impl Scope {
         }))
     }
 
-    pub(super) fn menu_publish(&self, item: Option<(&str, &str)>) -> Result<Vec<u8>> {
+    pub(super) fn menu_publish(&self, items: &[(&str, &str)]) -> Result<Vec<u8>> {
         if self.read != Some(true) || !self.grants.contains(&Grant::MenuContribute) {
             return Err("menu contribution unavailable".into());
         }
         let source = Arc::downgrade(&self.lifetime);
         let mut rows = self.viewer.menu.lock().map_err(|_| "menu unavailable")?;
-        rows.retain(|r| r.active() && !r.source.ptr_eq(&source));
-        if let Some((id, label)) = item {
-            if rows.len() == LIMIT {
-                return Err("menu full".into());
-            }
+        rows.retain(Row::active);
+        // Neither a capacity refusal nor a malformed batch may displace an
+        // existing contribution. Replace the complete set under one lock.
+        let others = rows.iter().filter(|r| !r.source.ptr_eq(&source)).count();
+        if others + items.len() > LIMIT {
+            return Err("menu full".into());
+        }
+        let current = self.menu_guard()?;
+        let last = Instant::now();
+        rows.retain(|r| !r.source.ptr_eq(&source));
+        for &(id, label) in items {
             rows.push(Row {
-                source,
-                current: self.menu_guard()?,
-                last: Instant::now(),
+                source: source.clone(),
+                current: current.clone(),
+                last,
                 owner: self.id.clone(),
                 digest: self.digest,
                 id: id.to_owned(),
@@ -76,7 +82,7 @@ impl Scope {
             });
         }
         Ok(serde_json::to_vec(
-            &json!({"version":1,"published":item.is_some()}),
+            &json!({"version":1,"published":!items.is_empty()}),
         )?)
     }
 
@@ -85,17 +91,29 @@ impl Scope {
     pub(super) fn menu_poll(&self) -> Result<(bool, Option<String>)> {
         let source = Arc::downgrade(&self.lifetime);
         let mut rows = self.viewer.menu.lock().map_err(|_| "menu unavailable")?;
-        let Some(row) = rows
+        let now = Instant::now();
+        let mut published = false;
+        let mut oldest = None;
+        for row in rows
             .iter_mut()
-            .find(|r| r.source.ptr_eq(&source) && r.active())
-        else {
-            return Ok((false, None));
-        };
-        row.last = Instant::now();
-        let delivery = row.queued.take().filter(|(at, current)| {
-            self.grants.contains(&Grant::MenuAction) && at.elapsed() < LEASE && current()
+            .filter(|r| r.source.ptr_eq(&source) && r.active())
+        {
+            row.last = now;
+            published = true;
+            if let Some((at, current)) = &row.queued {
+                if !self.grants.contains(&Grant::MenuAction) || at.elapsed() >= LEASE || !current()
+                {
+                    row.queued = None;
+                } else if oldest.as_ref().is_none_or(|(time, _)| at < time) {
+                    oldest = Some((*at, row));
+                }
+            }
+        }
+        let action = oldest.and_then(|(_, row)| {
+            let (_, current) = row.queued.take()?;
+            (current() && row.active()).then(|| row.id.clone())
         });
-        Ok((true, delivery.map(|_| row.id.clone())))
+        Ok((published, action))
     }
 
     // A read-only renderer gets no activation capability. Even two approved

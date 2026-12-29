@@ -74,6 +74,10 @@ host	streaming_host_sdk::interfaces::worker::router::Router::with_client_crate	d
 host	streaming_host_sdk::interfaces::extensions::HookRef::fold_confirmed	adapter	interfaces.hook.broadcast	Reduce confirmed successful replies only. Full reply diagnostics stay available to the owner.
 groups	streaming_plugin_groups::broker::Group::call	owner	interfaces.call_reported	The embedding application calls the versioned broker and receives the result under the approved session.
 groups	streaming_plugin_groups::broker::Group::submit	owner	interfaces.invoke_reported_raw	The application queues a request under a bounded deadline. Workers never receive a group handle.
+groups	streaming_plugin_groups::broker::Group::submit_method	owner	interfaces.call_reported	Queue a typed application request on the same selected route and deadline as raw submission.
+groups	streaming_plugin_groups::broker::TypedPending::cancel	owner	interfaces.invoke_reported_raw	Cancel the originating application ticket and withhold further delivery.
+groups	streaming_plugin_groups::broker::TypedPending::try_take	owner	interfaces.call_reported	Poll once for a typed provider reply and its decision on the application control thread.
+groups	streaming_plugin_groups::broker::TypedPending::wait	owner	interfaces.call_reported	Wait within the original application deadline for the typed provider reply and decision.
 groups	streaming_plugin_groups::broker::Pending::cancel	owner	interfaces.invoke_reported_raw	The owning application drops its pending call and invalidates queued processing.
 groups	streaming_plugin_groups::broker::Pending::try_take	owner	interfaces.invoke_reported_raw	Application poll for the group result without blocking the caller.
 groups	streaming_plugin_groups::broker::Pending::wait	owner	interfaces.invoke_reported_raw	Application wait for the bounded result. Keep this off media threads.

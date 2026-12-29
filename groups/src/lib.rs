@@ -12,7 +12,7 @@ mod transport;
 mod unit_key;
 
 pub use broker::{
-    Group, Pending,
+    Group, Pending, TypedPending,
     port::{MessageIdentity, MessagePort},
 };
 pub use command::command;

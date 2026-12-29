@@ -202,7 +202,7 @@ unsafe extern "C" {
     fn ml_motors(pad: u16, lo: u16, hi: u16);
     fn ml_triggers(pad: u16, lo: u16, hi: u16);
     fn ml_motion_rate(pad: u16, kind: u8, rate: u16);
-    fn ml_pad_light(pad: u16, r: u8, g: u8, b: u8);
+    fn ml_controller_light(pad: u16, r: u8, g: u8, b: u8);
     fn ml_pad_output(pad: u16, mask: u16, levels: *const u8);
     fn ml_pad_adaptive(pad: u16, flags: u8, l: u8, r: u8, left: *const u8, right: *const u8);
     fn ml_device_report(pad: u16, n: u8, raw: *const u8);
@@ -226,6 +226,11 @@ unsafe extern "C" {
         len: u16,
     ) -> i32;
 }
+#[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
+pub(crate) fn test_lightbar_packet(bytes: &[u8]) {
+    feedback(0x5502, bytes);
+}
+
 pub(super) fn feedback(kind: u16, p: &[u8]) {
     if kind == pad::HapticsPcm::PACKET {
         #[cfg(sdl_controllers)]
@@ -274,7 +279,7 @@ pub(super) fn feedback(kind: u16, p: &[u8]) {
             0x10b => ml_motors(id, u16at(6), u16at(8)),
             0x5500 => ml_triggers(id, u16at(2), u16at(4)),
             0x5501 => ml_motion_rate(id, p[4], u16at(2)),
-            0x5502 => ml_pad_light(id, p[2], p[3], p[4]),
+            0x5502 => ml_controller_light(id, p[2], p[3], p[4]),
             0x5503 => ml_pad_adaptive(id, p[2], p[3], p[4], p[5..].as_ptr(), p[15..].as_ptr()),
             0x5504 => ml_device_report(id, p[2], p[3..].as_ptr()),
             0x5505 if id == 0 => {

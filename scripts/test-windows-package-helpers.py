@@ -45,6 +45,10 @@ def exercise(args, app, source, scratch):
             raise RuntimeError(f"{app} {case} unexpected collector output {proc!r}")
         print(f"PASS {app} {case}  {message}")
 
+    if app == "Tsuki" and args.sdl2_compat:
+        pair = {"SDL2.dll": args.sdl2_compat, "UI/SDL3.dll": args.sdl3}
+        check("ui-only", pair, "Missing backend dependency: SDL3.dll (SDL2-compat)")
+        check("matching-pair", {**pair, "SDL3.dll": args.sdl3}, missing)
     check("optional", {}, missing)
     check("peer", {PEER: args.peer}, missing)
     check("state", {STATE: args.state}, missing if app == "Amaterasu"
@@ -62,7 +66,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("compiler", "amaterasu", "tsuki", "peer", "state"):
         parser.add_argument("--" + key, type=Path, required=True)
+    parser.add_argument("--sdl2-compat", type=Path)
+    parser.add_argument("--sdl3", type=Path)
     args = parser.parse_args()
+    if bool(args.sdl2_compat) != bool(args.sdl3):
+        parser.error("supply --sdl2-compat and --sdl3 together")
     if os.name != "nt":
         parser.error("runs on x64 Windows with the release C# compiler")
     for file in (args.peer, args.state):

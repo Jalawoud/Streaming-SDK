@@ -62,3 +62,14 @@ host/portable/session	streaming_portable_session::media::Observers::raw_video	ca
 host/portable/session	streaming_portable_session::media::Observers::with_logger	adapter	session.prepare	The monitor owner uses the host-selected streaming.session.media logger.
 host/portable/session	streaming_portable_session::stream	adapter	session.native	Convert prepared negotiated fields for native observation including codec and generation.
 host	streaming_host_sdk::session::worker::add_capture_observer	owner	session.event	The worker registers session.capture_observe.v1 to receive approved attempt metadata only.
+host	streaming_host_sdk::session::processing::audio::AudioPlan::apply	adapter	sound.processing.apply	Evaluate stereo gain and optional bounded compression on the active block before encoding.
+host	streaming_host_sdk::session::processing::audio::AudioPlan::intersect	owner	session.publish	Only the host combines independently leased audio proposals for the current PLAY.
+host	streaming_host_sdk::session::processing::audio::AudioPlan::with_compression	data	session.audio_plan	Decode threshold and retained excess percentage before returning the two channel gains.
+host	streaming_host_sdk::session::processing::input::InputPlan::axes	data	session.input_plan	Validate each axis separately when decoding relative motion sensitivity.
+host	streaming_host_sdk::session::processing::input::InputPlan::percentages	owner	session.publish	A signed input plan supplies both percentages to the host's relative motion filter.
+host	streaming_host_sdk::session::processing::gamepad::GamepadPlan::channels	data	session.publish	The plan reply supplies independent bounded stick, motor and haptic values under the selected slot mask.
+host	streaming_host_sdk::session::processing::gamepad::GamepadPlan::deadzones	direct	session.gamepad.input	Select separate thresholds for the two sticks.
+host	streaming_host_sdk::session::processing::gamepad::GamepadPlan::motors	direct	session.gamepad.feedback	Select the two rumble limits for the addressed controller.
+host	streaming_host_sdk::session::processing::gamepad::GamepadPlan::haptics	direct	session.gamepad.feedback	Select stereo limits for the addressed haptic packet.
+host	streaming_host_sdk::stream::InputEvent::adjust_stick_pair	direct	session.gamepad.input	Filter stick pairs without changing buttons, triggers or slot identity.
+host	streaming_host_sdk::stream::GamepadEffect::attenuate_channels	direct	session.gamepad.feedback	Reduce low and high motors or stereo PCM within the selected slot.

@@ -27,9 +27,18 @@ pub enum Proposal {
         mono: bool,
         ceiling: u16,
     },
+    /// One percentage per set speaker bit, in ascending order.
+    Trim {
+        speaker_mask: u16,
+        gains: Vec<u8>,
+    },
     Contribute {
         id: String,
         label: String,
+    },
+    /// Atomically replace this hook's menu rows, in display order.
+    Contributions {
+        items: Vec<(String, String)>,
     },
     Withdraw {},
     Activate {
@@ -54,6 +63,16 @@ pub enum Proposal {
     End {},
 }
 
+fn valid_item(id: &str, label: &str) -> bool {
+    streaming_client_sdk::launch::identifier(id)
+        && !label.is_empty()
+        && label.len() <= 96
+        && label.trim() == label
+        && label
+            .chars()
+            .all(|c| c.is_alphanumeric() || " -_.+!?,()".contains(c))
+}
+
 impl Proposal {
     pub fn parse(input: &[u8]) -> Option<Self> {
         if input.len() > REQUEST_LIMIT {
@@ -74,14 +93,24 @@ impl Proposal {
                 ceiling,
                 ..
             } if *gain > 100 || !(-100..=100).contains(balance) || *ceiling > 32768 => None,
-            Self::Contribute { id, label }
-                if !streaming_client_sdk::launch::identifier(id)
-                    || label.is_empty()
-                    || label.len() > 96
-                    || label.trim() != label
-                    || !label
-                        .chars()
-                        .all(|c| c.is_alphanumeric() || " -_.+!?,()".contains(c)) =>
+            Self::Trim {
+                speaker_mask,
+                gains,
+            } if !(1..=8).contains(&gains.len())
+                || gains.len() != speaker_mask.count_ones() as usize
+                || gains.iter().any(|n| *n > 100 || n % 2 != 0) =>
+            {
+                None
+            }
+            Self::Contribute { id, label } if !valid_item(id, label) => None,
+            Self::Contributions { items }
+                if !(1..=4).contains(&items.len())
+                    || items.iter().enumerate().any(|(i, (id, label))| {
+                        !valid_item(id, label)
+                            || items[..i]
+                                .iter()
+                                .any(|(other, text)| other == id || text == label)
+                    }) =>
             {
                 None
             }
@@ -153,6 +182,11 @@ mod tests {
             r#"{"op":"controller","deadzone":-1}"#,
             r#"{"op":"controller","deadzone":2.5}"#,
             r#"{"op":"controller","rumble":80,"slot":2}"#,
+            r#"{"op":"trim","speaker_mask":0,"gains":[]}"#,
+            r#"{"op":"trim","speaker_mask":3,"gains":[100]}"#,
+            r#"{"op":"trim","speaker_mask":1,"gains":[102]}"#,
+            r#"{"op":"trim","speaker_mask":1,"gains":[99]}"#,
+            r#"{"op":"trim","speaker_mask":511,"gains":[10,10,10,10,10,10,10,10,10]}"#,
             r#"{"op":"mix","gain":101,"balance":0,"mono":false,"ceiling":32768}"#,
             r#"{"op":"mix","gain":100,"balance":-101,"mono":false,"ceiling":32768}"#,
             r#"{"op":"mix","gain":100,"balance":0,"mono":false,"ceiling":32769}"#,

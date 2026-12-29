@@ -5,6 +5,8 @@ use sdl2::sys::{self, SDL_GameControllerAxis as Axis, SDL_GameControllerButton a
 use std::{ffi::CStr, ptr::NonNull};
 use streaming_input::sdl::{SdlGamepad, SdlModel};
 
+#[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
+mod power;
 #[cfg(any(target_os = "linux", windows))]
 pub(super) mod snapshot;
 
@@ -287,6 +289,20 @@ impl Controller {
     fn read(&self, map: &Mapping) -> Pad {
         map.apply(self.raw_sample())
     }
+    #[cfg(sdl_controllers)]
+    fn battery(&self) -> Option<(u8, u8)> {
+        // SAFETY: this controller owns the live handle and its joystick.
+        let stick = unsafe { sys::SDL_GameControllerGetJoystick(self.handle.as_ptr()) };
+        if stick.is_null() {
+            return None;
+        }
+        #[cfg(any(target_os = "linux", windows))]
+        if let Some(reading) = power::sample(self.id, stick.cast()) {
+            return Some(reading);
+        }
+        battery(unsafe { sys::SDL_JoystickCurrentPowerLevel(stick) })
+    }
+
     fn raw_sample(&self) -> SdlGamepad {
         let handle = self.handle.as_ptr();
         let mut sample = SdlGamepad::default();
@@ -694,9 +710,7 @@ impl Pads {
         if let Some(pad) = selected {
             result.buttons = pad.supported_buttons;
             result.motion = std::array::from_fn(|i| pad.sensors[i].read(handle, i));
-            result.battery = battery(unsafe {
-                sys::SDL_JoystickCurrentPowerLevel(sys::SDL_GameControllerGetJoystick(handle))
-            });
+            result.battery = pad.battery();
         }
         #[cfg(target_os = "linux")]
         if let Some(poll) = &mut self.poll {

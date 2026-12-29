@@ -56,6 +56,7 @@ static int32_t filter(void *p, uint8_t *bytes, size_t n, const StreamingFrameMet
     if (m->tags[0] == 101) return 0;
     if (m->tags[0] == 102) { bytes[n/2] ^= 17; return 0; }
     if (m->tags[0] == 103) { bytes[n-1] ^= 61; return 0; }
+    if (m->tags[0] == 105) { bytes[0] ^= 7; bytes[n/2] ^= 17; bytes[n-1] ^= 61; return 0; }
     if (m->tags[0] == 104) { memset(bytes, 42, n); return 0; }
 #endif
     bytes[0] += 10 + ((State *)p)->seen;
@@ -75,6 +76,9 @@ static int32_t schedule(void *p, const StreamingFrameMeta *m, uint32_t interval,
 }
 static int32_t extra(void *p, uint8_t *data, size_t size, const StreamingFrameMeta *m, uint64_t now, uint32_t index) {
     if (!p || !m || !size || now != 900 || index > 1) return -1;
+#ifdef STREAMING_FAILURE_FIXTURE
+    if (m->tags[0] == 106) { data[0] ^= 63; return 0; }
+#endif
     data[size - 1] = (uint8_t)(72 + index);
     return 1;
 }

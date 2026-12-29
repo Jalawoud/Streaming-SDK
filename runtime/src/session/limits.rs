@@ -84,35 +84,64 @@ impl Advice {
         )
     }
 
-    fn bind(self, axes: Axes) -> Result<Box<ViewerHooks>> {
+    fn append(self, axes: Axes, hooks: &mut ViewerHooks, index: usize) -> Result<()> {
         if self.kbps.is_some() != (axes != Axes::Pacing)
             || self.horizon_us.is_some() != (axes != Axes::Transport)
         {
             return Err("constraint reply did not match the approved axes".into());
         }
-        let mut hooks = Box::<ViewerHooks>::default();
+
         if let Some(rate) = self.kbps {
             let limit = rate.limits(500, 3_000_000)?;
             hooks
                 .transport_constraints
-                .constrain(Binding::new("approved-rate"), move |_, _| Some(limit))
+                .constrain(
+                    Binding::new(format!("approved-rate-{index}")),
+                    move |_, _| Some(limit),
+                )
                 .map_err(|_| "could not bind transport constraint")?;
         }
         if let Some(queue) = self.horizon_us {
             let limit = queue.limits(0, 25_000)?;
             hooks
                 .pacing_constraints
-                .constrain(Binding::new("approved-horizon"), move |_, _| Some(limit))
+                .constrain(
+                    Binding::new(format!("approved-horizon-{index}")),
+                    move |_, _| Some(limit),
+                )
                 .map_err(|_| "could not bind pacing constraint")?;
         }
-        Ok(hooks)
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Plan {
+    hooks: Box<ViewerHooks>,
+    proposals: Vec<Advice>,
+    confirmation: String,
+}
+
+impl Plan {
+    fn collect(items: impl IntoIterator<Item = Result<(Axes, Advice)>>) -> Result<Self> {
+        let mut plan = Self::default();
+        for (index, item) in items.into_iter().enumerate() {
+            let (axes, advice) = item?;
+            advice.append(axes, &mut plan.hooks, index)?;
+            plan.proposals.push(advice);
+            if index != 0 {
+                plan.confirmation.push('+');
+            }
+            plan.confirmation.push_str(&advice.confirmation(axes));
+        }
+        Ok(plan)
     }
 
-    fn activate(self, axes: Axes, confirmed: &str, options: &mut Options) -> Result<()> {
-        if confirmed != self.confirmation(axes) {
+    fn activate(self, confirmed: &str, options: &mut Options) -> Result<()> {
+        if confirmed != self.confirmation {
             return Err("stream constraints changed or were not confirmed".into());
         }
-        options.constraints = Some(self.bind(axes)?);
+        options.constraints = Some(self.hooks);
         Ok(())
     }
 }
@@ -140,9 +169,40 @@ impl<'a> Review<'a> {
             Duration::from_millis(750),
         )
     }
+}
 
-    pub(crate) fn approve(self, confirmed: &str, options: &mut Options) -> Result<()> {
-        self.fetch()?.activate(self.axes, confirmed, options)
+// Each review runs in a separate, short-lived process. The operator chooses
+// precedence. No peer learns the number, identity or proposals of the others.
+pub(crate) struct Reviews<'a>(Vec<Review<'a>>);
+impl<'a> Reviews<'a> {
+    pub(crate) fn parse<'b>(args: &'b [&'a str]) -> Result<(Self, &'b [&'a str])> {
+        let mut reviews = Vec::new();
+        let mut next = args;
+        loop {
+            let [file, receipt, scope, rest @ ..] = next else {
+                return Err("expected FILE APPROVED_RECEIPT AXES".into());
+            };
+            if reviews.len() >= 8 {
+                return Err("at most eight constraint workers per attempt".into());
+            }
+            reviews.push(Review::new(file, receipt, scope)?);
+            match rest {
+                ["and", more @ ..] => next = more,
+                _ => return Ok((Self(reviews), rest)),
+            }
+        }
+    }
+
+    fn collect(&self) -> Result<Plan> {
+        Plan::collect(
+            self.0
+                .iter()
+                .map(|review| Ok((review.axes, review.fetch()?))),
+        )
+    }
+
+    pub(crate) fn approve(&self, confirmed: &str, options: &mut Options) -> Result<()> {
+        self.collect()?.activate(confirmed, options)
     }
 
     pub(crate) fn preview(self, kbps: &str, step: &str, horizon: &str) -> Result<()> {
@@ -159,11 +219,20 @@ impl<'a> Review<'a> {
         if !(step..=ceiling).contains(&kbps) || !kbps.is_multiple_of(step) || horizon > 25_000 {
             return Err("invalid stream constraint preview inputs".into());
         }
-        let advice = self.fetch()?;
-        let hooks = advice.bind(self.axes)?;
+        let Plan {
+            hooks,
+            proposals,
+            confirmation,
+        } = self.collect()?;
+        // Preserve the single-worker preview wire format.
+        let proposed = if proposals.len() == 1 {
+            serde_json::to_value(proposals[0])?
+        } else {
+            serde_json::to_value(proposals)?
+        };
         let preview = serde_json::json!({
-            "proposed": advice,
-            "confirmation": advice.confirmation(self.axes),
+            "proposed": proposed,
+            "confirmation": confirmation,
             "effective_kbps": hooks.bitrate_kbps(0, step, kbps),
             "effective_horizon_us": hooks.horizon_us(horizon),
         });
@@ -176,11 +245,11 @@ impl<'a> Review<'a> {
 pub(crate) fn queue_fixture() -> Result<Box<ViewerHooks>> {
     use std::env::var;
     let mut options = Options::default();
-    Review::new(
+    Reviews(vec![Review::new(
         &var("LIMITS_TEST_PATH")?,
         &var("LIMITS_TEST_RECEIPT")?,
         "pacing",
-    )?
+    )?])
     .approve(&var("LIMITS_TEST_CONFIRMATION")?, &mut options)?;
     options
         .constraints
@@ -212,22 +281,22 @@ mod tests {
         let advice = proposal();
         let confirmed = advice.confirmation(Axes::Both);
         assert!(
-            advice
-                .activate(Axes::Transport, &confirmed, &mut options)
+            Plan::collect([Ok((Axes::Transport, advice))])
+                .and_then(|p| p.activate(&confirmed, &mut options))
                 .is_err()
         );
         let mut changed = advice;
         changed.kbps.as_mut().unwrap().preferred = Some(21_000);
         assert!(
-            changed
-                .activate(Axes::Both, &confirmed, &mut options)
+            Plan::collect([Ok((Axes::Both, changed))])
+                .and_then(|p| p.activate(&confirmed, &mut options))
                 .is_err()
         );
         assert!(options.constraints.is_none());
         for axes in [Axes::Transport, Axes::Pacing] {
-            assert!(advice.bind(axes).is_err());
+            assert!(Plan::collect([Ok((axes, advice))]).is_err());
         }
-        advice.activate(Axes::Both, &confirmed, &mut options)?;
+        Plan::collect([Ok((Axes::Both, advice))])?.activate(&confirmed, &mut options)?;
         let hooks = options.constraints.as_ref().unwrap();
         for (step, rate, want) in [
             (500, 80_000, 23_500),
@@ -238,6 +307,42 @@ mod tests {
         }
         assert_eq!(hooks.horizon_us(3000), 20_000);
         assert!(Options::default().constraints.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn independent_constraints_intersect_and_activate_atomically() -> Result<()> {
+        let mut options = Options::default();
+        let first = proposal();
+        let rate = |min, max| Advice {
+            kbps: Some(Range {
+                min,
+                max,
+                preferred: None,
+            }),
+            horizon_us: None,
+        };
+        let second = rate(10_000, 15_000);
+        let conflict = rate(30_000, 35_000);
+        let collect = || {
+            Plan::collect([
+                Ok((Axes::Both, first)),
+                Ok((Axes::Transport, second)),
+                Ok((Axes::Transport, conflict)),
+            ])
+        };
+        assert!(
+            collect()?
+                .activate(&first.confirmation(Axes::Both), &mut options)
+                .is_err()
+        );
+        assert!(options.constraints.is_none());
+        assert!(Plan::collect([Ok((Axes::Both, first)), Err("worker lost".into())]).is_err());
+        let confirmed = collect()?.confirmation;
+        collect()?.activate(&confirmed, &mut options)?;
+        let hooks = options.constraints.unwrap();
+        assert_eq!(hooks.bitrate_kbps(1, 500, 80_000), 15_000);
+        assert_eq!(hooks.horizon_us(3000), 20_000);
         Ok(())
     }
 
@@ -254,7 +359,10 @@ mod tests {
             r#"{}"#,
         ] {
             if let Ok(advice) = serde_json::from_str::<Advice>(value) {
-                assert!(advice.bind(Axes::Both).is_err(), "{value}");
+                assert!(
+                    Plan::collect([Ok((Axes::Both, advice))]).is_err(),
+                    "{value}"
+                );
             }
         }
     }

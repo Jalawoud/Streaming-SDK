@@ -521,6 +521,24 @@ mod suite {
             "PASS real isolated A/B, OS denial, read, scope, state, authenticated call chain, optional version, two-way scoped typed topics, loss and cross-session isolation"
         );
 
+        // Cancel a typed method while its destination is occupied. A later
+        // call on the same FIFO is the barrier proving the queue has drained.
+        let slow = Method::<(), bool>::new(A, 1, 0, "slow");
+        let barrier = other.submit_method(slow, &(), WAIT)?;
+        wait_started(&other);
+        let mut publish = other.submit_method(PUBLISH, &51, WAIT)?;
+        assert!(publish.try_take().is_none());
+        publish.cancel();
+        drop(other.submit_method(PUBLISH, &52, WAIT)?);
+        assert!(barrier.wait()?.result?);
+        assert_eq!(call(&other, A, "who"), "application");
+        assert_eq!(other.call(LATEST, &(), WAIT)?, Some(77));
+        assert!(other.call(PUBLISH, &53, WAIT)?);
+        assert_eq!(other.call(LATEST, &(), WAIT)?, Some(53));
+        println!(
+            "PASS typed cancellation and drop suppressed queued publications without retiring the peer"
+        );
+
         assert_eq!(call(&other, B, "schedule"), true);
         release(&other, true, None);
         assert_eq!(call(&g, B, "schedule"), true);

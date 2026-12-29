@@ -166,3 +166,76 @@ pub(super) fn run(root: &Path, sandbox: bool) -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires SDK worker isolation and a C11 compiler"]
+fn isolated_viewer_menu_pair() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    build_examples(root.path())?;
+    let binary = root.path().join("beacon/core-plugins").join(format!(
+        "core.video-filter.beacon.{}",
+        std::env::consts::DLL_EXTENSION
+    ));
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../client/examples/viewer");
+    assert!(
+        crate::fixture_compiler()?
+            .current_dir(source)
+            .args([
+                "-std=c11",
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-DBEACON_MENU_PAIR",
+                "-shared",
+                "-fPIC",
+                "-I../../include",
+                "beacon/beacon.c",
+                "-o"
+            ])
+            .arg(&binary)
+            .status()?
+            .success()
+    );
+    eprintln!(
+        "Beacon pair SHA256 {}",
+        hex::encode(openssl::sha::sha256(&fs::read(&binary)?))
+    );
+    for sandbox in [false, true] {
+        let (_tmp, manager) = packages(root.path(), [("beacon", true), ("palette", true)])?;
+        let state = Arc::new(Viewer::default());
+        let mut layers = filters(&manager, sandbox, 2)?;
+        let mut producer = Hook::open(&manager, &state, "core.session-hooks.beacon", sandbox)?;
+        let mut menu = Hook::open(&manager, &state, "core.session-hooks.palette", sandbox)?;
+        let mut keys = open::<Desktop>(
+            &manager,
+            Slot::Desktop,
+            "core.desktop-input.palette",
+            sandbox,
+        )?;
+        if sandbox {
+            assert!(!Arc::ptr_eq(&channel(&menu), &channel(&producer)));
+        }
+        producer.step(1000, "snapshot", true);
+        producer.step(51000, "contributions", true);
+        menu.step(120000, "snapshot", true);
+        let first = render(&mut layers)?;
+        assert_eq!(dot(&first), 21);
+        command(&mut keys, Scancode::F4);
+        menu.step(170000, "snapshot", true);
+        let next = render(&mut layers)?;
+        assert_ne!(&first[512..832], &next[512..832]);
+        command(&mut keys, Scancode::F5);
+        menu.step(220000, "activate", true);
+        assert_eq!(menu.ticket, 2);
+        assert_eq!(dot(&render(&mut layers)?), 21);
+        producer.step(270000, "snapshot", true);
+        let updated = render(&mut layers)?;
+        assert_eq!(dot(&updated), 0);
+        assert_eq!(updated.iter().filter(|&&v| v == 96).count(), 21);
+        eprintln!(
+            "paired menu isolated={sandbox} second choice changed 21 dot pixels from 235 to 96"
+        );
+    }
+    Ok(())
+}

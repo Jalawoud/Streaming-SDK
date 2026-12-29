@@ -109,8 +109,8 @@ const USAGE: &str = "Usage: {program} <command>\n\
     plugins list\n\
     plugins peers-v1 inspect FILE | plugins peers-v1 run FILE APPROVED_RECEIPT (Linux, Windows)\n\
     plugins peers-v1 library FILE APPROVED_RECEIPT (approved display rows on stdin)\n\
-    plugins peers-v1 limits FILE APPROVED_RECEIPT AXES preview KBPS STEP HORIZON_US\n\
-    plugins peers-v1 limits FILE APPROVED_RECEIPT AXES stream CONFIRMATION ADDRESS APP-ID [STREAM OPTIONS]\n\
+    plugins peers-v1 limits FILE APPROVED_RECEIPT AXES [and FILE APPROVED_RECEIPT AXES]... preview KBPS STEP HORIZON_US\n\
+    plugins peers-v1 limits FILE APPROVED_RECEIPT AXES [and FILE APPROVED_RECEIPT AXES]... stream CONFIRMATION ADDRESS APP-ID [STREAM OPTIONS]\n\
         AXES = transport, pacing or both. Linux and Windows only.\n\
     plugins peers-v1 stream FILE APPROVED_RECEIPT ADDRESS APP-ID [STREAM OPTIONS] (Linux, Windows)\n\
     plugins verify DIR TRUSTED-PUBLIC.pem\n\
@@ -253,23 +253,14 @@ fn run() -> control::Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     #[cfg(any(windows, target_os = "linux"))]
-    #[derive(Clone, Copy)]
     enum Approval<'a> {
         Group(&'a Path, &'a str),
-        Limits(session::limits::Review<'a>, &'a str),
+        Limits(session::limits::Reviews<'a>, &'a str),
     }
     #[cfg(any(windows, target_os = "linux"))]
     let (args, approved) = match args.as_slice() {
-        [
-            "plugins",
-            "peers-v1",
-            "limits",
-            file,
-            receipt,
-            scope,
-            rest @ ..,
-        ] => {
-            let review = session::limits::Review::new(file, receipt, scope)?;
+        ["plugins", "peers-v1", "limits", args @ ..] => {
+            let (review, rest) = session::limits::Reviews::parse(args)?;
             match rest {
                 ["preview", rate, step, horizon] => return review.preview(rate, step, horizon),
                 ["stream", confirmed, address, app, flags @ ..] => {
@@ -388,7 +379,7 @@ fn run() -> control::Result<()> {
                         None => Stream::cli(flags)?,
                     };
                     #[cfg(any(windows, target_os = "linux"))]
-                    match approved {
+                    match &approved {
                         // A retry requires the same approved deployment and
                         // a fresh broker. No port or proposal survives it.
                         Some(Approval::Group(file, receipt)) => {

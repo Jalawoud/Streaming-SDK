@@ -453,6 +453,25 @@ fn main() {
     // MinGW resolves these import libraries from left to right. Both
     // the native bridge and common-c must precede them in test executables.
     if windows {
+        // On x64 MinGW the native bridge can pull in only part of the
+        // Winsock archive before Rust std is linked. A second import block
+        // then has unresolved slots even though the test executable links.
+        // Resolve the std socket entries in the first pass as well.
+        if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu")
+            && env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64")
+        {
+            for symbol in [
+                "WSADuplicateSocketW",
+                "WSAPoll",
+                "WSARecv",
+                "WSARecvFrom",
+                "WSASend",
+                "WSASendTo",
+                "WSASocketW",
+            ] {
+                println!("cargo:rustc-link-arg=-Wl,--undefined=__imp_{symbol}");
+            }
+        }
         for lib in [
             "ws2_32",
             "winmm",

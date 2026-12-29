@@ -417,6 +417,7 @@ impl Drop for Virtual {
 }
 
 unsafe extern "C" {
+    fn ml_controller_light(pad: u16, r: u8, g: u8, b: u8);
     fn ml_motors(pad: u16, lo: u16, hi: u16);
     fn ml_triggers(pad: u16, lo: u16, hi: u16);
     fn ml_motion_rate(pad: u16, kind: u8, rate: u16);
@@ -469,6 +470,23 @@ fn isolated_snapshot_local_motors_preserve_remote_priority() -> Result<()> {
             }
         };
         wait(&mut owner, 0, 0)?;
+        // Amaterasu encodes 0x5502 as a little-endian slot and three
+        // color bytes. Check the extended decoder and the stock callback.
+        use crate::session::extended::input::test_lightbar_packet;
+        test_lightbar_packet(&[0, 0, 12, 34, 56]);
+        test_lightbar_packet(&[0, 0, 9, 9]);
+        test_lightbar_packet(&[16, 0, 9, 9, 9]);
+        unsafe { ml_controller_light(1, 65, 43, 21) };
+        owner.read(true, true)?;
+        assert_eq!(devices.send(0, 13), 0x0c2238);
+        assert_eq!(devices.send(1, 13), 0x412b15);
+        // Clear between modes so a cached value cannot satisfy both.
+        test_lightbar_packet(&[0, 0, 0, 0, 0]);
+        test_lightbar_packet(&[1, 0, 0, 0, 0]);
+        owner.read(true, true)?;
+        assert_eq!(devices.send(0, 13), 0);
+        assert_eq!(devices.send(1, 13), 0);
+        println!("controller RGB isolated={isolated} extended=0c2238 stock=412b15 reset=0,0");
         owner.local([431, 1909], 200);
         wait(&mut owner, 431, 1909)?;
         assert!(owner.slots[0].unwrap().local);
@@ -625,10 +643,16 @@ fn isolated_snapshot_two_identical_sdl_controllers_and_hotplug() -> Result<()> {
     assert_eq!(sample.primary.unwrap().buttons, 0x1000);
     let second = sample.additional[0].unwrap();
     assert_eq!((second.family, second.state.buttons), (2, 0x2000));
+    assert_ne!(sample.feedback.caps & RGB, 0);
+    assert_ne!(second.snapshot.unwrap().capabilities & RGB, 0);
     let token = second.snapshot.unwrap().token;
     assert_ne!(sample.feedback.details.unwrap().device, token);
     let hardware = {
         let _lock = JoystickLock::acquire();
+        for pad in &broker.pads.controllers {
+            let stick = unsafe { sys::SDL_GameControllerGetJoystick(pad.handle.as_ptr()) };
+            assert!(super::super::power::sample(pad.id, stick.cast()).is_some());
+        }
         broker
             .pads
             .controllers
@@ -645,11 +669,15 @@ fn isolated_snapshot_two_identical_sdl_controllers_and_hotplug() -> Result<()> {
         ml_motion_rate(1, 1, 250);
         ml_motion_rate(1, 2, 250);
         ml_motion_rate(0, 3, 250);
+        ml_controller_light(1, 11, 22, 33);
+        ml_controller_light(16, 255, 255, 255);
         ml_motors(1, 123, 456);
         ml_triggers(1, 333, 777);
         ml_motors(16, 9, 9);
     }
     read(&mut broker)?;
+    assert_eq!(devices.send(1, 13), 0x0b1621);
+    assert_eq!(devices.send(0, 13), 0);
     assert_eq!(devices.send(1, 4), (123 << 16) | 456);
     assert_eq!(devices.send(1, 5), (333 << 16) | 777);
     assert_eq!(devices.send(1, 6), 1);
@@ -688,15 +716,23 @@ fn isolated_snapshot_two_identical_sdl_controllers_and_hotplug() -> Result<()> {
     for axis in 4..=6 {
         assert_eq!(devices.send(1, axis), 0);
     }
-    unsafe { ml_motors(1, 99, 100) };
+    unsafe {
+        ml_motors(1, 99, 100);
+        ml_controller_light(1, 4, 5, 6);
+    }
     read(&mut broker)?;
+    assert_eq!(devices.send(1, 13), 0x0b1621);
     assert_eq!(devices.send(1, 4), 0);
-    unsafe { ml_motors(1, 888, 777) };
+    unsafe {
+        ml_motors(1, 888, 777);
+        ml_controller_light(1, 6, 5, 4);
+    }
     assert_eq!(devices.send(1, 0), 1);
     assert!(read(&mut broker)?.additional[0].is_none());
     assert_eq!(devices.send(1, 1), 1);
     let reattached = read(&mut broker)?.additional[0].unwrap();
     assert_ne!(reattached.snapshot.unwrap().token, token);
+    assert_eq!(devices.send(1, 13), 0);
     assert_eq!(devices.send(1, 4), 0);
     assert_eq!(devices.send(0, 4), 0);
     drop(broker);
@@ -710,8 +746,14 @@ fn isolated_snapshot_two_identical_sdl_controllers_and_hotplug() -> Result<()> {
     let visible = read(&mut broker)?;
     assert_eq!(visible.primary.unwrap().buttons, 0x2000);
     assert!(visible.additional.iter().all(Option::is_none));
-    unsafe { ml_motors(0, 17, 29) };
+    unsafe {
+        ml_motors(0, 17, 29);
+        ml_controller_light(0, 9, 8, 7);
+    }
     read(&mut broker)?;
+    assert_eq!(devices.send(1, 13), 0x090807);
+    assert_eq!(devices.send(0, 13), 0);
+    println!("controller RGB matched visible attachments, ignored background and stale output");
     assert_eq!(devices.send(0, 4), 0);
     assert_eq!(devices.send(1, 4), (17 << 16) | 29);
     drop(broker);

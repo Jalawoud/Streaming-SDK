@@ -77,7 +77,8 @@ def main():
     if args.callbacks:
         extra = ["isolated_source_formats", "sdk_video_worker_matches_native"]
         if sys.platform == "linux":
-            extra.extend(["isolated_gl_picture_history_and_layers", "isolated_vulkan_pq_halves"])
+            extra.extend(["isolated_gl_picture_history_and_layers", "isolated_vulkan_pq_halves",
+                          "isolated_draw_profile_limits", "isolated_draw_profile_pixels"])
         else:
             extra.append("isolated_d3d11_callback_history")
         filters.extend(extra)

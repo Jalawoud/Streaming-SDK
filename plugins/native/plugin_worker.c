@@ -3,6 +3,8 @@
 #define _GNU_SOURCE
 #include "plugin_sandbox.h"
 #include "media_provider.h"
+#include "plugin_api.h"
+#include <time.h>
 #include <dlfcn.h>
 #include <linux/audit.h>
 #include <linux/filter.h>
@@ -56,11 +58,34 @@ static int limit(int resource, rlim_t amount) {
   return setrlimit(resource, &lim);
 }
 
+// Sample the player's epoch in the parent. Only an integer crosses the
+// socket. Use the same unadjusted monotonic source as the common transport.
+static uint64_t monotonic_us(void) {
+  struct timespec ts;
+  if (clock_gettime(CLOCK_MONOTONIC_RAW, &ts)) return 0;
+  return (uint64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+}
+
+uint64_t streaming_worker_clock_origin(uint64_t (*clock_us)(void)) {
+  uint64_t before = monotonic_us();
+  uint64_t elapsed = clock_us();
+  uint64_t after = monotonic_us();
+  if (!before || after < before) return 0;
+  uint64_t sample = before + (after - before) / 2;
+  return sample > elapsed ? sample - elapsed : 0;
+}
+
+static uint64_t clock_origin;
+static uint64_t frame_clock_us(void) {
+  uint64_t now = monotonic_us();
+  return now > clock_origin ? now - clock_origin : 1;
+}
+
 // Child owns precisely one instance. Cache nothing in the parent.
 static const StreamingMediaV1 *table;
 static void *instance;
 int streaming_worker_open(const char *image, const char *id, const StreamingSettingV1 *settings,
-                   const uint32_t *mode, const char *node) {
+                   const uint32_t *mode, const char *node, uint64_t origin) {
   if (prctl(PR_SET_DUMPABLE, 0) || limit(RLIMIT_CORE, 0) ||
       limit(RLIMIT_FSIZE, 0) || limit(RLIMIT_NOFILE, 64) ||
       limit(RLIMIT_AS, 1024ull * 1024 * 1024) || confine(node)) return -1;
@@ -75,6 +100,15 @@ int streaming_worker_open(const char *image, const char *id, const StreamingSett
       || !table->id || strcmp(table->id, id) || !table->contract
       || strcmp(table->contract, "video-filter/1") || !table->open || !table->close
       || !table->filter || table->capabilities) return -3;
+  // Local filters have no dependency manifest. Honor the core-only bind
+  // contract after confinement and validation, before the first open.
+  StreamingBindApisV1 bind = (StreamingBindApisV1)dlsym(lib, "streaming_bind_apis_v1");
+  if (bind) {
+    if (!origin || monotonic_us() < origin) return -5;
+    clock_origin = origin;
+    const StreamingCoreV1 core = {1, sizeof(core), frame_clock_us};
+    if (bind("video-filter/1", &core, NULL, 0)) return -5;
+  }
   StreamingOpenV1 info = {.size=sizeof(info), .width=mode[0], .height=mode[1],
                    .fps=mode[2], .format=mode[3], .flags=mode[4], .settings=settings};
   instance = table->open(&info);

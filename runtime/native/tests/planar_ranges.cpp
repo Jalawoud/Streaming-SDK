@@ -45,5 +45,47 @@ int main() {
   rejected(planes::tag, 65536, 4096, 4096);
   rejected(planes::tag, UINT32_MAX, UINT32_MAX, 1);
   rejected(planes::tag, 0, 57344, 57344);
+  // Odd tail, first and last plane edits, and a fragmented picture over
+  // the descriptor count limit. Compare every destination byte.
+  for (const size_t size : {98305u, 3110400u, 49766400u}) {
+    const Bytes base(size, 17);
+    auto desired = base;
+    desired.front() ^= 3;
+    desired[size / 2] ^= 4;
+    desired.back() ^= 5;
+    Bytes packet = desired, output = base;
+    planes::compact(base.data(), packet);
+    assert(packet.size() <= sizeof(planes::Range) + 3 * (planes::block + sizeof(planes::Run)));
+    assert(planes::apply(output.data(), size, packet.data(), packet.size()));
+    assert(output == desired);
+    std::printf("sparse first/middle/last picture=%zu reply=%zu\n", size, packet.size());
+    for (size_t pos = 0; pos < size; pos += 2 * planes::block) desired[pos] ^= 127;
+    packet = desired;
+    output = base;
+    planes::compact(base.data(), packet);
+    assert(planes::apply(output.data(), size, packet.data(), packet.size()));
+    assert(output == desired);
+  }
+  auto malformed = [](uint32_t count, uint32_t bytes, planes::Run last) {
+    Bytes base(65536, 19), pixels = base, packet;
+    append(packet, planes::Range{planes::list_tag, count, bytes});
+    append(packet, planes::Run{4096, 8192});
+    append(packet, last);
+    packet.resize(packet.size() + 12288, 77);
+    assert(!planes::apply(pixels.data(), pixels.size(), packet.data(), packet.size()));
+    assert(pixels == base);
+  };
+  malformed(0, 12288, {16384, 4096});
+  malformed(1, 12288, {16384, 4096});
+  malformed(65, 12288, {16384, 4096});
+  malformed(2, 12287, {16384, 4096});
+  malformed(2, 12288, {8192, 4096});
+  malformed(2, 12288, {12288, 4096});
+  malformed(2, 12288, {16385, 4096});
+  malformed(2, 12288, {16384, 8192});
+  malformed(2, 12288, {16384, 4095});
+  malformed(2, 12288, {65536, 4096});
+  malformed(2, 12288, {UINT32_MAX, 4096});
+  malformed(2, 12288, {16384, 0});
   std::puts("planar range round trips and rejected responses passed");
 }

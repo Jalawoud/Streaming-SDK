@@ -112,6 +112,14 @@ In a dedicated worker with SDK-owned stdin/stdout, open with `{"worker":true}` a
 
 Plan callbacks receive StreamInfo. Return a completion with the [typed plan](../host/src/session/processing.rs) or, for processing operations, a null value to abstain.
 
+### Optional per-channel fields
+
+The signed processing worker can use these fields in a plan reply. Omit them for older hosts, which reject unknown fields. The existing permission, application and slot checks apply.
+
+* An audio plan may add `"compression":[4000,25]`. Each signed PCM16 sample keeps its sign and the first 4000 magnitude units after gain, plus 25 percent of the excess. The threshold range is 0–32767 and the retained percentage range is 0–100. The standalone `audio_plan` validator still returns only the base gains.
+* An input plan may add `"vertical_percent":125` to override the vertical sensitivity, in the same range of 1–200. The standalone `input_plan` validator returns the horizontal percentage.
+* A gamepad plan may add `"right_deadzone":17000`, `"high_percent":25` and `"right_haptics_percent":10`. The other channels use the existing stick deadzone, rumble percentage and haptics percentage respectively. Both standalone gamepad transforms honor these fields.
+
 ## Standalone JSON operations
 
 | Method | Input and result |

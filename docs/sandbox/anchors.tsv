@@ -126,7 +126,12 @@ draw-d3d-backend	runtime/native/external/draw_d3d_worker.h	info.backend = STREAM
 draw-d3d-host	runtime/native/external/draw_host.cpp	#ifdef _WIN32 #include "draw_d3d_host.h"	Present the Direct3D overlay only on a Windows host
 draw-d3d-worker	runtime/native/external/draw_worker.cpp	#ifdef _WIN32 #include "draw_d3d_worker.h"	Select the Windows drawing worker
 draw-gl-backend	runtime/native/external/draw_gl_worker.h	info.backend = STREAMING_DRAW_OPENGL	Use a separate OpenGL context in the worker
+draw-gl-compat	runtime/native/external/draw_gl_worker.h	info.backend == STREAMING_DRAW_GL21	Provide a private software compatibility context for GL 2.1 providers
+draw-gl-es	runtime/native/external/draw_gl_worker.h	info.backend == STREAMING_DRAW_GLES	Provide a private software ES context
+draw-gl-profile	runtime/native/external/media_worker.cpp	tag == DrawGL21 || tag == DrawGLES	Accept only a recognized alternative GL profile on draw open
+draw-gl-source	runtime/native/external/video_worker.cpp	drawing::read_es(GLuint(name), width, height, dest)	Read a worker-owned ES texture through a local framebuffer
 draw-gl-worker	runtime/native/external/draw_worker.cpp	#else #include "draw_gl_worker.h"	Select the OpenGL worker outside Windows
+draw-source-pixels	runtime/native/external/video_worker.cpp	if (pixels_only && v.view) return false;	Reject device-backed results on an explicit CPU-only Linux source open
 draw-vulkan-host	runtime/native/external/draw_vk.h	#if defined(__linux__) && __has_include(<vulkan/vulkan_core.h>)	Build the Vulkan upload bridge for Linux with Vulkan headers
 drm-id	abi/src/reporting.rs	"driver.linux_streaming_drm" =>	Return the public driver identifier
 drm-observer-platform	host-plugins/src/lib.rs	#[cfg(target_os = "linux")] pub mod observers	Gate this specific observer configuration by platform
@@ -250,7 +255,7 @@ library-display	runtime/src/library_view.rs	fn decorate(	Apply checked aliases, 
 library-project	runtime/src/library_view.rs	pub fn project_library(	Review scoped library projection before invoking a dedicated worker
 library-scope	runtime/src/library_view.rs	fn rows(	Select at most 64 public titles and replace identifiers with local slots
 limit-admit	runtime/src/session/limits.rs	fn fetch(	Inspect the deployment, restrict authority and call the one-shot provider
-limit-bind	runtime/src/session/limits.rs	fn bind(	Check requested axes and install the approved constraints
+limit-bind	runtime/src/session/limits.rs	fn append(	Check requested axes and install the approved constraints
 limit-confirm	runtime/src/session/limits.rs	fn activate(	Compare exact approved axes and values against the preview
 limit-method	runtime/src/session/limits.rs	const PROPOSE:	Select the independent limits proposal method
 limit-preview	runtime/src/session/limits.rs	fn preview(	Show the chosen axes, limits and effective constrained values
@@ -317,11 +322,14 @@ panel-forward	groups/adapter/examples/panel.c	method.operation = TEXT("read")	Re
 panel-read	groups/adapter/examples/panel.c	host->read_event(STATUS_TOPIC	Read the permitted event or advance the instance-local cursor
 panel-show	groups/adapter/examples/panel.c	host->resolve(	Check the optional meter version and keep the independent fallback
 pcm-apply	runtime/src/viewer/pcm.rs	fn pcm<	Apply the live plans locally without waiting for hook callbacks
-pcm-grant	runtime/src/viewer/pcm.rs	fn grant_pcm(	Assign one of four active session slots after approval
+pcm-grant	runtime/src/viewer/pcm.rs	fn grant_media(	Assign one of four active media slots after approval
 pcm-native	runtime/src/audio.rs	viewer.pcm(	Apply approved plans to the decoded stream
 pcm-observe	runtime/src/viewer/pcm.rs	fn pcm_snapshot(	Take only the latest approved block and recheck the lease
 pcm-output	runtime/src/local_audio.rs	viewer.pcm(	Apply approved plans before local output
+pcm-trim	runtime/src/viewer/pcm.rs	fn trim(	Set independent speaker attenuation for one exact layout
 pcm-plan	runtime/src/viewer/pcm.rs	fn mix(	Write bounded gain and balance to this hook’s own plan
+picture-observe	runtime/src/viewer/pcm/picture.rs	fn picture_snapshot(	Recheck a private media lease and consume the latest decoded picture once
+picture-source	runtime/src/video.rs	self.viewer.observe_picture(	Sample decoded CPU input before applying local filters or overlays
 peer	abi/src/common.rs	fn invoke_with(	Invoke the endpoint's own reverse callback
 peer-approval	runtime/src/plugins/native/protocol/peer.rs	fn approve(	Pin one already-connected TCP stream to the approved endpoint
 peer-call	runtime/src/plugins/native/protocol.rs	if let Some(call) = self.host.module().extensions.protocol.call_connected	Dispatch a permitted command with the approved connection

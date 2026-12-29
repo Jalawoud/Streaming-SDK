@@ -25,26 +25,54 @@ static int32_t redraw(void *p, uint64_t now_us) {
     return now_us == 33334;
 }
 
-typedef struct { uint32_t backend, pixels[SIDE * SIDE]; } Source;
+typedef struct {
+    uint32_t backend, pixels[SIDE * SIDE];
+    ID3D11ShaderResourceView *view;
+} Source;
+static void source_close(void *p) {
+    Source *src = p;
+    if (src->view) ID3D11ShaderResourceView_Release(src->view);
+    free(src);
+}
 static void *source_open(const StreamingOpenV1 *info) {
     const StreamingDrawOpenV1 *open = (const StreamingDrawOpenV1 *)info;
     if (!valid(info)) return NULL;
     if (open->backend == STREAMING_DRAW_PIXELS) {
         if (open->device) return NULL;
     } else if (!start(info)) return NULL;
-    Source *src = malloc(sizeof(*src));
+    Source *src = calloc(1, sizeof(*src));
     if (src) {
         src->backend = open->backend;
         memset(src->pixels, 255, sizeof(src->pixels));
+        if (open->device) {
+            ID3D11Device *dev = open->device;
+            ID3D11Texture2D *texture = NULL;
+            D3D11_TEXTURE2D_DESC desc = {.Width=SIDE, .Height=SIDE, .MipLevels=1, .ArraySize=1,
+                .Format=DXGI_FORMAT_R8G8B8A8_UNORM, .SampleDesc={1,0},
+                .Usage=D3D11_USAGE_IMMUTABLE, .BindFlags=D3D11_BIND_SHADER_RESOURCE};
+            D3D11_SUBRESOURCE_DATA init = {.pSysMem=src->pixels, .SysMemPitch=4*SIDE};
+            HRESULT hr = ID3D11Device_CreateTexture2D(dev, &desc, &init, &texture);
+            if (SUCCEEDED(hr)) {
+                hr = ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)texture, NULL, &src->view);
+                ID3D11Texture2D_Release(texture);
+            }
+            if (FAILED(hr)) { source_close(src); return NULL; }
+        }
     }
     return src;
 }
 static int32_t read_image(void *p, uint64_t now, StreamingSourceImageV1 *out) {
     const Source *src = p;
-    (void)now;
     if (!out || out->size < sizeof(*out)) return -1;
     *out = (StreamingSourceImageV1){sizeof(*out), SIDE, SIDE, STREAMING_SOURCE_RGBA8,
         4 * SIDE, (const uint8_t *)src->pixels, NULL, src->backend};
+    // The first probe exercises the private SRV. Subsequent compositor
+    // callbacks supply the same white pixels through the row interface.
+    if (now == 1 && src->view) {
+        out->pixels = NULL;
+        out->stride = 0;
+        out->view = src->view;
+    }
     return 1;
 }
 
@@ -96,7 +124,7 @@ STREAMING_MEDIA_EXPORT const StreamingMediaV1 *streaming_get_provider_v1(const c
     };
     static const StreamingSourceMediaV1 src = {
         .base = {.version = STREAMING_MEDIA_ABI, .size = sizeof(src), .id = "core.video-source.dxhistory",
-            .contract = "video-source/1", .open = source_open, .close = free},
+            .contract = "video-source/1", .open = source_open, .close = source_close},
         .read = read_image,
     };
     if (!strcmp(contract, src.base.contract)) return &src.base;

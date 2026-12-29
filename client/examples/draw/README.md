@@ -44,10 +44,10 @@ The SDK User worker receives no image, context, texture, window or device.
 The client checks the claim, activation and permission when it uses the
 cached record. Steady playback sends no frame requests to this provider.
 
-Supported built-in presenters are Linux desktop GL 3.3 (8-bit IYUV),
-Linux PyroWave Vulkan and Windows DXGI D3D11. Software GL, Vulkan CPU
-devices and WARP provide software results. GL 2.1, GLES and the SDL
-software renderer skip the plan. A replacement renderer implements its
+Supported presenters include the SDK's SDL OpenGL stage (8-bit IYUV on
+desktop GL 3.3, GL 2.1 and ES 3.0), Linux PyroWave Vulkan and Windows
+DXGI D3D11. Software GL, Vulkan CPU devices and WARP provide software
+results. The SDL software renderer skips the plan. A replacement renderer implements its
 own sampling. Standalone SDK hosts can query the [C and language
 bindings](../../../abi/native.md#rendering) before drawing the source.
 
@@ -90,6 +90,33 @@ independently. Losing the presenter's sampling pass disables the group.
 An application providing a macOS core context can build these examples
 with `-DSTREAMING_GL_CORE` for `STREAMING_DRAW_OPENGL`. Zoom and Pattern work without any
 graphics API. For a Vulkan layer, see the [inset example](vulkan/README.md).
+
+### Independent callbacks on Linux
+
+A custom GL 2.1 or ES 3 presenter can select the matching draw backend
+when opening an independent plugin. Build the same example with
+`-DSTREAMING_GL21 -lGL` or `-DSTREAMING_GLES -lGLESv2` respectively.
+These flags select a provider ABI. They do not change the presenter's
+context. The regular Tsuki desktop GL presenter uses the first row above.
+
+Each isolated worker uses a private software Mesa context compatible
+with GLSL 1.20 or ES 3.00. The worker runtime needs desktop GL 3.3
+compatibility or ES 3.1 respectively. Only copied RGBA pixels cross
+the callback boundary. A `video-source/1` worker can supply a texture in its
+own context. The worker validates and reads the texture into top-down
+RGBA8 and reuses an unchanged image by ID. With the explicit Linux or Windows
+`STREAMING_DRAW_PIXELS` source backend, open receives a null device,
+the worker creates no graphics context for this source and rejects texture results.
+The desktop window, display server, host device
+and all GL object names remain private. A missing profile or loader
+fails the callback. It never activates an unrestricted provider.
+
+For accelerated scaling, debanding and dithering, prefer an effect plan.
+The presenter executes its own fixed shader without sending pixels to
+a worker. Run `python3 modules/client/tests/effect-plan.py --callbacks`
+from the SDK root with Linux SDL2, Mesa, GL, GLES and Vulkan development
+files. The extra profile tests use offscreen Linux contexts. They do
+not qualify sandbox enforcement on macOS or Android.
 
 ## Linux package
 
@@ -171,6 +198,17 @@ noninteractive window station, the isolated dispatcher accepts the same
 library's CPU source and refuses its graphics callback during inspection.
 An interactive dispatcher must complete the worker pixel checks as well.
 Neither path creates a display window or switches stations.
+
+For a full Windows comparison run both commands in a signed-in desktop session.
+Check for the isolated backend 7 padded-row result and the independent backend 1
+texture readback in each run. The plugin creates a private texture on WARP.
+The viewer validates every copied texel on the selected adapter. A headless
+preflight refusal only verifies the CPU path.
+
+```powershell
+python.exe -B modules/client/tests/effect-plan.py --callbacks --decode
+python.exe -B modules/client/tests/effect-plan.py --callbacks --decode --software
+```
 
 ### Windows migration from decoded video to cooperative plans
 

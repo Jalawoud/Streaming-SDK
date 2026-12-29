@@ -84,7 +84,7 @@ pub(crate) struct Viewer {
     #[cfg(any(sdl_controllers, test))]
     pub(crate) navigation: navigation::Navigation,
     audio: Mutex<History<AudioMetrics>>,
-    audio_hooks: pcm::Audio,
+    media_hooks: pcm::Media,
     pacing: Mutex<History<PacingDetail>>,
 }
 
@@ -156,7 +156,7 @@ pub(crate) struct Scope {
     read: Option<bool>,
     fields: fields::Fields,
     audio_cursor: u64,
-    pcm_slot: Option<usize>,
+    media_slot: Option<usize>,
     pacing_cursor: u64,
     pending: Option<Pending>,
     last_action: Option<Instant>,
@@ -185,7 +185,7 @@ impl Scope {
             read: None,
             fields: fields::Fields::new(requests),
             audio_cursor: 0,
-            pcm_slot: None,
+            media_slot: None,
             pacing_cursor: 0,
             pending: None,
             digest,
@@ -212,6 +212,7 @@ impl Scope {
                         | Grant::Change
                         | Grant::Pacing
                         | Grant::Audio
+                        | Grant::VideoSamples
                         | Grant::AudioSamples
                         | Grant::AudioMix
                         | Grant::FieldRead
@@ -288,6 +289,9 @@ impl Scope {
                 state.serialize_entry("audio", &samples)?;
             }
         }
+        if let Some(picture) = self.picture_snapshot() {
+            state.serialize_entry("picture", &picture)?;
+        }
         if let Some(samples) = self.pcm_snapshot() {
             state.serialize_entry("samples", &samples)?;
         }
@@ -328,9 +332,22 @@ impl Scope {
                 }
             },
             Proposal::Contribute { id, label } => {
-                return self.menu_publish(Some((id, label))).map(Some);
+                return self.menu_publish(&[(id, label)]).map(Some);
             }
-            Proposal::Withdraw {} => return self.menu_publish(None).map(Some),
+            Proposal::Contributions { items } => {
+                let rows: Vec<_> = items
+                    .iter()
+                    .map(|(id, label)| (id.as_str(), label.as_str()))
+                    .collect();
+                return self.menu_publish(&rows).map(Some);
+            }
+            Proposal::Withdraw {} => return self.menu_publish(&[]).map(Some),
+            Proposal::Trim {
+                speaker_mask,
+                gains,
+            } => {
+                return self.trim(*speaker_mask, gains).map(Some);
+            }
             Proposal::Mix {
                 gain,
                 balance,
@@ -428,7 +445,7 @@ impl Scope {
         let reply = if access {
             let observe = controller::SUPPORTED && self.grants.contains(&Grant::ControllerActivity);
             let accepted =
-                accepted && (!observe || self.controller_lease().is_some()) && self.grant_pcm();
+                accepted && (!observe || self.controller_lease().is_some()) && self.grant_media();
             self.read = Some(accepted);
             if accepted {
                 if observe && let Some(lease) = &self.controller {

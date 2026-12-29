@@ -10,11 +10,11 @@ On Windows with MinGW GCC, run these commands from the SDK root in an MSYS shell
 
 ```sh
 src=client/examples/viewer
-for name in controls meter beacon palette quiet center; do
+for name in controls meter beacon palette quiet center light; do
   case $name in
     controls) role=desktop-input;;
     meter|beacon|palette) role=video-filter;;
-    quiet|center) role=session-hooks;;
+    quiet|center|light) role=session-hooks;;
   esac
   out=/tmp/viewer-packages/$name/core-plugins
   mkdir -p "$out"
@@ -29,6 +29,15 @@ test profile. Enable the matching media, session-hook and client-protocol roles 
 package in a launcher with a trusted [review dialog](../../../runtime/viewer.md).
 Use a disposable game for the remote-end demonstration.
 
+## Light meter
+
+Select the light session hook and matching client protocol and approve
+`video.samples` for this playback. The [meter](light/light.c) computes average
+luma from each incoming 64 × 36 preview. Its next local snapshot tag equals
+that value plus one. Run `cargo test --manifest-path runtime/Cargo.toml --locked --lib isolated_viewer_picture -- --ignored --test-threads=1 --nocapture`
+to observe the same binary in both modes with synthetic pictures and scripted
+approval. It requires no filter, audio or network permissions.
+
 ## Quiet and Center
 
 Enable local GameStream playback. Each example has a separate session hook and matching
@@ -38,7 +47,7 @@ client protocol. No custom audio output is needed.
   an observed peak exceeds 16,000, it proposes half gain and an absolute ceiling of
   12,000 for future blocks. A peak below 8,000 restores its neutral plan. It cannot
   anticipate the initial loud sound. Its short snapshots can miss transients.
-* **Center** requests only mix control and folds stereo to mono. It receives no audio
+* **Center** requests only mix control and folds stereo to mono. For 5.1 layout 63 it keeps the center channel at full volume and attenuates the other channels. It receives no audio
   data. A later cancellation of Quiet leaves Center's contribution active.
 
 Try each by itself and then both together. Approval order determines the order of the
@@ -88,3 +97,11 @@ synthetic keyboard inputs, generated frames and a simulated review decision.
 ```sh
 cargo test --manifest-path runtime/Cargo.toml --lib isolated_viewer_menu_and_meter_same_binary -- --ignored --test-threads=1
 ```
+
+### Several actions from one hook
+
+Compile Beacon with `-DBEACON_MENU_PAIR` to publish Toggle dot and Toggle shade together.
+Palette cycles with F4 and requests confirmation with F5. Each hook keeps its own local IDs.
+The optional second action changes only the brightness of the center dot. Run
+`isolated_viewer_menu_pair` in the runtime test suite to compare the same binary in
+both modes. The default build still uses the single-item request for older viewers.

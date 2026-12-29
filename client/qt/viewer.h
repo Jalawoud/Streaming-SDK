@@ -136,6 +136,7 @@ class ViewerSession {
         else if (key == "controller.activity")
           list << tr("read player one's stick movement in 5% steps while this viewer has focus");
         else if (key == "metrics.audio") list << tr("read audio buffer measurements");
+        else if (key == "video.samples") list << tr("read 64 x 36 snapshots of incoming video up to 20 times per second, which may show private content");
         else if (key == "audio.samples") list << tr("read short samples of decoded game audio, which may include voices");
         else if (key == "audio.mix") list << tr("reduce or mute game audio, adjust stereo balance and blend channels to mono");
         else if (key == "metrics.pacing") list << tr("read frame pacing measurements");

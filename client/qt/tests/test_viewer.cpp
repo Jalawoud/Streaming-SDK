@@ -48,6 +48,10 @@ int companion(const QStringList &args) {
   if (scenario == "access") ask = {{"op","access"},{"scopes",QJsonArray{"visibility.read","metrics.audio"}}};
   if (scenario == "audio-access")
     ask = {{"op","access"},{"scopes",QJsonArray{"audio.samples","audio.mix"}}};
+  if (scenario == "video-access")
+    ask = {{"op","access"},{"scopes",QJsonArray{"video.samples"}}};
+  if (scenario == "bad-video-scope")
+    ask = {{"op","access"},{"scopes",QJsonArray{"video.capture"}}};
   if (scenario == "bad-audio-scope")
     ask = {{"op","access"},{"scopes",QJsonArray{"audio.device"}}};
   if (scenario == "navigation") ask = {{"op","access"},{"scopes",QJsonArray{"navigation.menu"}}};
@@ -105,7 +109,7 @@ int companion(const QStringList &args) {
     print("ui-viewer-ask " + key + ' ' + QJsonDocument(request).toJson(QJsonDocument::Compact));
     return readLine() == "viewer 2 deny" ? 0 : 22;
   }
-  if (scenario == "audio-access") return 0;
+  if (scenario == "audio-access" || scenario == "video-access") return 0;
   if (scenario == "controller-activity") return 0;
   if (scenario == "access" || scenario == "navigation" || scenario == "set" || scenario == "fields" || scenario == "menu-access") return 0;
   print("ui-viewer-commit " + key + " 2"); // wrong outstanding ticket
@@ -125,7 +129,7 @@ private slots:
   void effects_data() {
     QTest::addColumn<QByteArray>("scenario");
     for (const auto *s : {"access", "navigation", "fields", "set", "bad-field", "settings", "reconnect", "disconnect", "end", "deny",
-                          "audio-access", "bad-audio-scope",
+                          "audio-access", "bad-audio-scope", "video-access", "bad-video-scope",
                           "controller-activity", "controller", "bad-controller-target", "bad-controller-rumble",
                           "bad-controller-radius", "bad-controller-float", "bad-controller-access",
                           "menu-access", "selection", "bad-ui-scope", "bad-menu-image", "bad-menu-label", "bad-menu-direction", "bad-menu-command",
@@ -157,6 +161,7 @@ private slots:
           QVERIFY(text.contains("player one") && text.contains("rumble"));
         }
         if (scenario == "access") QVERIFY(!text.contains("voices") && !text.contains("mute game audio"));
+        if (scenario == "video-access") QVERIFY(text.contains("64 x 36") && text.contains("private content"));
         if (scenario == "audio-access") QVERIFY(text.contains("voices") && text.contains("mute game audio"));
         if (scenario == "menu-access") {
           QVERIFY(text.contains("share a text row") && text.contains("receive confirmed selections"));

@@ -1,4 +1,4 @@
-//! Session-local decoded audio. An approved hook owns one slot until the
+//! Session-local decoded media. An approved hook owns one slot until the
 //! viewer closes. Only the hook thread can publish plans or read samples.
 //! The decoder never waits for a poll, device callback or user prompt.
 use super::*;
@@ -11,8 +11,10 @@ const WORDS: usize = 2048;
 #[cfg(test)]
 mod tests;
 
+mod picture;
+
 #[derive(Default)]
-pub(super) struct Audio {
+pub(super) struct Media {
     slots: [OnceLock<Lease>; SLOTS],
 }
 
@@ -21,7 +23,9 @@ struct Lease {
     generation: u64,
     revoked: Arc<AtomicBool>,
     plan: AtomicU64,
+    trim: AtomicU64,
     observer: Option<Box<Observer>>,
+    picture: Option<Box<picture::Observer>>,
 }
 
 struct Observer {
@@ -108,15 +112,16 @@ impl Lease {
 }
 
 impl Scope {
-    pub(super) fn grant_pcm(&mut self) -> bool {
+    pub(super) fn grant_media(&mut self) -> bool {
         let samples = self.grants.contains(&Grant::AudioSamples);
-        if !samples && !self.grants.contains(&Grant::AudioMix) {
+        let picture = self.grants.contains(&Grant::VideoSamples);
+        if !picture && !samples && !self.grants.contains(&Grant::AudioMix) {
             return true;
         }
         let Some(launcher) = &self.launcher else {
             return false;
         };
-        if !launcher.active() || !(self.current)() || self.pcm_slot.is_some() {
+        if !launcher.active() || !(self.current)() || self.media_slot.is_some() {
             return false;
         }
         let mut lease = Lease {
@@ -124,12 +129,14 @@ impl Scope {
             generation: fields::generation(),
             revoked: launcher.revoked.clone(),
             plan: AtomicU64::new(0),
+            trim: AtomicU64::new(0),
             observer: samples.then(|| Box::new(Observer::new())),
+            picture: picture.then(Box::default),
         };
-        for (index, slot) in self.viewer.audio_hooks.slots.iter().enumerate() {
+        for (index, slot) in self.viewer.media_hooks.slots.iter().enumerate() {
             match slot.set(lease) {
                 Ok(()) => {
-                    self.pcm_slot = Some(index);
+                    self.media_slot = Some(index);
                     return true;
                 }
                 Err(value) => lease = value,
@@ -138,23 +145,46 @@ impl Scope {
         false
     }
 
-    fn pcm_lease(&self) -> Option<&Lease> {
-        self.viewer.audio_hooks.slots[self.pcm_slot?]
+    fn media_lease(&self) -> Option<&Lease> {
+        self.viewer.media_hooks.slots[self.media_slot?]
             .get()
             .filter(|v| v.active())
     }
 
     pub(super) fn pcm_snapshot(&self) -> Option<Samples> {
-        let lease = self.pcm_lease()?;
+        let lease = self.media_lease()?;
         let samples = lease.observer.as_ref()?.take()?;
         lease.active().then_some(samples)
+    }
+
+    pub(super) fn trim(&self, speaker_mask: u16, gains: &[u8]) -> Result<Vec<u8>> {
+        if self.read != Some(true) || !self.grants.contains(&Grant::AudioMix) {
+            return Err("no approved audio mix scope".into());
+        }
+        let lease = self.media_lease().ok_or("audio mix inactive")?;
+        // The closed parser enforces one to eight gains in 2% steps. Pack the
+        // exact layout and all coefficients together so a decoder cannot see
+        // stale weights paired with a newly selected layout.
+        let mut value = u64::from(speaker_mask);
+        for (i, gain) in gains.iter().enumerate() {
+            value |= u64::from(gain / 2) << (16 + 6 * i);
+        }
+        lease.trim.store(
+            if gains.iter().all(|n| *n == 100) {
+                0
+            } else {
+                value
+            },
+            Ordering::Release,
+        );
+        Ok(br#"{"version":1,"accepted":true}"#.to_vec())
     }
 
     pub(super) fn mix(&self, gain: u8, balance: i8, mono: bool, ceiling: u16) -> Result<Vec<u8>> {
         if self.read != Some(true) || !self.grants.contains(&Grant::AudioMix) {
             return Err("no approved audio mix scope".into());
         }
-        let lease = self.pcm_lease().ok_or("audio mix inactive")?;
+        let lease = self.media_lease().ok_or("audio mix inactive")?;
         // The closed proposal parser bounds every scalar. One release store
         // publishes the whole instruction, including an explicit reset.
         let word = if (gain, balance, mono, ceiling) == (100, 0, false, 32768) {
@@ -204,7 +234,7 @@ impl Viewer {
         packet: &'a [u8],
         scratch: &'a mut Vec<u8>,
     ) -> &'a [u8] {
-        if self.audio_hooks.slots[0].get().is_none() {
+        if self.media_hooks.slots[0].get().is_none() {
             return packet;
         }
         let Some((header, bytes)) = packet.split_first_chunk::<4>() else {
@@ -220,7 +250,7 @@ impl Viewer {
             return packet;
         }
         let mut changed = false;
-        for slot in &self.audio_hooks.slots {
+        for slot in &self.media_hooks.slots {
             let Some(lease) = slot.get() else { break };
             if !lease.active() {
                 continue;
@@ -229,7 +259,11 @@ impl Viewer {
                 observer.publish(format, bytes);
             }
             let plan = lease.plan.load(Ordering::Acquire);
-            if plan == 0 {
+            let trim = lease.trim.load(Ordering::Acquire);
+            let matches_layout = trim != 0
+                && u64::from(trim as u16) == format.speaker_mask
+                && format.speaker_mask.count_ones() as usize == channels;
+            if plan == 0 && !matches_layout {
                 continue;
             }
             if !changed {
@@ -237,7 +271,19 @@ impl Viewer {
                 scratch.extend_from_slice(packet);
                 changed = true;
             }
-            apply(&mut scratch[4..], channels, plan);
+            if plan != 0 {
+                apply(&mut scratch[4..], channels, plan);
+            }
+            if matches_layout {
+                for frame in scratch[4..].chunks_exact_mut(channels * 2) {
+                    let mut gains = trim >> 16;
+                    for sample in frame.as_chunks_mut::<2>().0 {
+                        let value = i32::from(i16::from_le_bytes(*sample));
+                        *sample = ((value * (gains & 63) as i32 / 50) as i16).to_le_bytes();
+                        gains >>= 6;
+                    }
+                }
+            }
         }
         if changed { scratch } else { packet }
     }

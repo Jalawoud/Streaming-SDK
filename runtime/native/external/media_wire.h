@@ -10,6 +10,10 @@ inline bool is_input(const std::string &contract) {
          contract == "session-hooks/1";
 }
 
+// Optional draw/source Open tag before the settings list. No value is a
+// possible key length. Older workers reject these requests at get_string.
+constexpr uint32_t DrawGL21 = 0x474c3231, DrawGLES = 0x474c4553, SourcePixels = 0x5049584c;
+
 inline bool put_string(Bytes &out, const char *text) {
   if (!text) return false;
   size_t n = std::strlen(text);

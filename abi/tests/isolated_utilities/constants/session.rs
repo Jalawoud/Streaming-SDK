@@ -168,3 +168,82 @@ pub(super) fn sample() -> Result<Value> {
     let current = parse(&endpoint.call("workload.generation", b"")?);
     Ok(json!([plans(), matrix(), screens(&mut endpoint)?, current]))
 }
+
+/// Compare private in-memory transformations in the same trusted and
+/// isolated worker binary. No device or live stream is opened here.
+pub(super) fn transforms() -> Value {
+    use streaming_host_sdk::stream::{GAMEPAD_HAPTICS_BYTES, GamepadEffect, InputEvent};
+    let base = AudioPlan::new(80, 100)
+        .unwrap()
+        .with_compression(4000, 60)
+        .unwrap();
+    let cap = AudioPlan::new(100, 75)
+        .unwrap()
+        .with_compression(6000, 25)
+        .unwrap();
+    let mut samples = [[15000, -16000], [-2500, 4000]];
+    base.intersect(cap).apply(&mut samples);
+    assert_eq!(samples, [[6000, -6000], [-2000, 3000]]);
+    assert!(base.with_compression(32768, 0).is_none());
+    let axes = InputPlan::axes(50, 125).unwrap().percentages();
+    assert!(InputPlan::axes(100, 201).is_none());
+    let plan = GamepadPlan::channels(1, [300, 17000], [100, 25], [100, 10]).unwrap();
+    assert!(GamepadPlan::channels(1, [0, 0], [100, 101], [100, 10]).is_none());
+    let mut event = InputEvent::GamepadState {
+        pad: 0,
+        active_mask: 1,
+        buttons: 7,
+        left_trigger: 90,
+        right_trigger: 30,
+        left_x: 301,
+        left_y: -300,
+        right_x: 17000,
+        right_y: -17001,
+    };
+    event.adjust_stick_pair(plan.deadzones(), false, false);
+    let InputEvent::GamepadState {
+        pad: 0,
+        active_mask: 1,
+        buttons: 7,
+        left_trigger: 90,
+        right_trigger: 30,
+        left_x,
+        left_y,
+        right_x,
+        right_y,
+    } = event
+    else {
+        panic!("altered controller identity or controls")
+    };
+    let mut rumble = GamepadEffect::Rumble {
+        low: 1000,
+        high: 2000,
+    };
+    let mut block = Box::new([0; GAMEPAD_HAPTICS_BYTES]);
+    for frame in block.chunks_exact_mut(4) {
+        frame[..2].copy_from_slice(&5000i16.to_le_bytes());
+        frame[2..].copy_from_slice(&(-5000i16).to_le_bytes());
+    }
+    let mut feedback = GamepadEffect::HapticsPcm(block);
+    for effect in [&mut rumble, &mut feedback] {
+        effect.attenuate_channels(plan.motors(), plan.haptics());
+    }
+    let GamepadEffect::Rumble { low, high } = rumble else {
+        unreachable!()
+    };
+    let GamepadEffect::HapticsPcm(block) = feedback else {
+        unreachable!()
+    };
+    let stereo = block
+        .chunks_exact(4)
+        .map(|frame| {
+            [
+                i16::from_le_bytes([frame[0], frame[1]]),
+                i16::from_le_bytes([frame[2], frame[3]]),
+            ]
+        })
+        .inspect(|pair| assert_eq!(*pair, [5000, -500]))
+        .count();
+    json!({"axes": axes, "haptic_frames": stereo, "motors":[low,high], "pcm":samples,
+           "sticks":[left_x,left_y,right_x,right_y]})
+}

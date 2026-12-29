@@ -6,7 +6,7 @@
 // be released before SDL destroys that context. No swap or readback here.
 void *streaming_gl_open(SDL_Renderer *renderer);
 void *streaming_gl_device(void *stage);
-// GL 3.3. Upload and draw the original IYUV planes before repair and overlays.
+// GL 3.3, GL 2.1 and ES 3.0. Upload and draw the original IYUV planes before repair and overlays.
 int streaming_gl_prepare_effect(void *stage);
 int streaming_gl_effect(void *stage, const StreamingEffectPlanV1 *plan,
                         const uint8_t *bytes, size_t length, unsigned w, unsigned h, int full);

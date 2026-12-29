@@ -41,11 +41,7 @@ impl AudioProcessing {
             );
             return;
         };
-        let [left, right] = plan.percentages().map(i32::from);
-        for [l, r] in pcm {
-            *l = (i32::from(*l) * left / 100) as i16;
-            *r = (i32::from(*r) * right / 100) as i16;
-        }
+        plan.apply(pcm);
     }
 }
 

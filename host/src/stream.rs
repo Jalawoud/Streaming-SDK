@@ -156,6 +156,16 @@ impl InputEvent {
     /// Adjust the two sticks in a complete controller-state message. This
     /// leaves triggers, buttons, controller selection and other input intact.
     pub fn adjust_sticks(&mut self, deadzone: u16, invert_left_y: bool, invert_right_y: bool) {
+        self.adjust_stick_pair([deadzone; 2], invert_left_y, invert_right_y)
+    }
+
+    /// Independent controller deadzones for a complete state report.
+    pub fn adjust_stick_pair(
+        &mut self,
+        deadzones: [u16; 2],
+        invert_left_y: bool,
+        invert_right_y: bool,
+    ) {
         if let Self::GamepadState {
             left_x,
             left_y,
@@ -164,9 +174,14 @@ impl InputEvent {
             ..
         } = self
         {
-            for value in [left_x, &mut *left_y, right_x, &mut *right_y] {
-                if value.unsigned_abs() <= deadzone {
-                    *value = 0;
+            for (stick, deadzone) in [[left_x, &mut *left_y], [right_x, &mut *right_y]]
+                .into_iter()
+                .zip(deadzones)
+            {
+                for value in stick {
+                    if value.unsigned_abs() <= deadzone {
+                        *value = 0;
+                    }
                 }
             }
             if invert_left_y {
@@ -324,16 +339,22 @@ impl GamepadEffect {
     /// Attenuate rumble and signed stereo PCM independently. Values above
     /// 100 leave the original signal intact. Other feedback is unchanged.
     pub fn attenuate(&mut self, rumble_percent: u8, haptics_percent: u8) {
+        self.attenuate_channels([rumble_percent; 2], [haptics_percent; 2])
+    }
+
+    /// Cap low/high motors and left/right haptic samples separately.
+    pub fn attenuate_channels(&mut self, motors: [u8; 2], channels: [u8; 2]) {
         match self {
-            Self::Rumble { low, high } if rumble_percent < 100 => {
-                for motor in [low, high] {
-                    *motor = (u32::from(*motor) * u32::from(rumble_percent) / 100) as u16;
+            Self::Rumble { low, high } => {
+                for (motor, percent) in [low, high].into_iter().zip(motors) {
+                    *motor = (u32::from(*motor) * u32::from(percent.min(100)) / 100) as u16;
                 }
             }
-            Self::HapticsPcm(pcm) if haptics_percent < 100 => {
-                for sample in pcm.as_chunks_mut::<2>().0 {
+            Self::HapticsPcm(pcm) if channels.iter().any(|&v| v < 100) => {
+                for (index, sample) in pcm.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                     let original = i16::from_le_bytes(*sample);
-                    let scaled = i32::from(original) * i32::from(haptics_percent) / 100;
+                    let scaled =
+                        i32::from(original) * i32::from(channels[index % 2].min(100)) / 100;
                     *sample = (scaled as i16).to_le_bytes();
                 }
             }

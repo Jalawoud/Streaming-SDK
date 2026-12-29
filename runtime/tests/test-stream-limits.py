@@ -84,6 +84,25 @@ def test(root, player, worker, queue):
                  "--test-threads=1"], env=fixture, cwd=root, text=True, timeout=45)
             assert "PASS reviewed 20000 us" in output and "1 passed" in output, output
             print(output)
+    second = root / "pacing"
+    subprocess.run([sys.executable, "-B", PREPARE, "--limits", worker, second],
+                   cwd=root, env=env, check=True, timeout=30, stdout=subprocess.DEVNULL)
+    other = second / "review.json"
+    other_receipt = run("inspect", other)["receipt"]
+    assert receipt != other_receipt
+    pair = (*command, "transport", "and", other, other_receipt, "pacing")
+    preview_pair = ("preview", "30000", "500", "3000")
+    combined = run(*pair, *preview_pair)
+    assert [set(p) for p in combined["proposed"]] == [{"kbps"}, {"horizon_us"}]
+    assert combined["effective_kbps"] == 23500 and combined["effective_horizon_us"] == 20000
+    single = run(*command, "transport", *preview_pair)
+    pacing = run("limits", other, other_receipt, "pacing", *preview_pair)
+    assert combined["confirmation"] == single["confirmation"] + "+" + pacing["confirmation"]
+    error = run(*pair, "stream", single["confirmation"], "invalid", "0", decline=True)
+    assert "stream constraints changed or were not confirmed" in error, error
+    run(*command, "transport", "and", other, receipt, "pacing", *preview_pair, decline=True)
+    run(*command, "transport", *(("and", review, receipt, "pacing") * 8), *preview_pair, decline=True)
+    print("PASS independent transport and pacing deployments, omitted approval, swapped receipt, worker cap")
     preview = ("transport", "preview", "30000", "500", "0")
     run("limits", review, "0" * 64, *preview, decline=True)
     for bad in [("file", "30000", "500", "0"), ("pacing", "30001", "500", "0"),

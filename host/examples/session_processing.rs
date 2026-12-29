@@ -12,19 +12,37 @@ fn main() -> std::io::Result<()> {
     add_plan(
         &mut router,
         AUDIO_PLAN.method(ID, 1, 0, "audio"),
-        |_, _, d| d.fulfill(Ok(AudioPlan::new(50, 100))),
+        |info, _, d| {
+            d.fulfill(Ok(if info.app_id == 44 {
+                AudioPlan::IDENTITY.with_compression(4000, 25)
+            } else {
+                AudioPlan::new(50, 100)
+            }))
+        },
     )
     .map_err(std::io::Error::other)?;
     add_plan(
         &mut router,
         INPUT_PLAN.method(ID, 1, 0, "input"),
-        |_, _, d| d.fulfill(Ok(InputPlan::new(75))),
+        |info, _, d| {
+            d.fulfill(Ok(if info.app_id == 44 {
+                InputPlan::axes(50, 125)
+            } else {
+                InputPlan::new(75)
+            }))
+        },
     )
     .map_err(std::io::Error::other)?;
     add_plan(
         &mut router,
         GAMEPAD_PLAN.method(ID, 1, 0, "gamepad"),
-        |_, _, d| d.fulfill(Ok(GamepadPlan::new(1, 2400, 60, 50))),
+        |info, _, d| {
+            d.fulfill(Ok(if info.app_id == 44 {
+                GamepadPlan::channels(1, [0, 17000], [100, 25], [100, 10])
+            } else {
+                GamepadPlan::new(1, 2400, 60, 50)
+            }))
+        },
     )
     .map_err(std::io::Error::other)?;
     add_plan(

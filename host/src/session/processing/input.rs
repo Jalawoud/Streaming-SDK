@@ -10,18 +10,39 @@
 )]
 pub struct InputPlan {
     pointer_percent: u16,
+    #[cfg_attr(feature = "json", serde(skip_serializing_if = "Option::is_none"))]
+    vertical_percent: Option<u16>,
 }
 
 impl InputPlan {
     pub const IDENTITY: Self = Self {
         pointer_percent: 100,
+        vertical_percent: None,
     };
 
     /// Only 1 through 200 percent are valid. A worker cannot disable the mouse.
     pub fn new(pointer_percent: u16) -> Option<Self> {
-        (1..=200)
-            .contains(&pointer_percent)
-            .then_some(Self { pointer_percent })
+        (1..=200).contains(&pointer_percent).then_some(Self {
+            pointer_percent,
+            vertical_percent: None,
+        })
+    }
+
+    /// Split the horizontal and vertical response without rotating or
+    /// synthesizing motion. Both axes retain the same 1..=200 percent bound.
+    pub fn axes(horizontal: u16, vertical: u16) -> Option<Self> {
+        let mut plan = Self::new(horizontal)?;
+        if vertical != horizontal {
+            plan.vertical_percent = Some(Self::new(vertical)?.pointer_percent);
+        }
+        Some(plan)
+    }
+
+    pub fn percentages(self) -> [u16; 2] {
+        [
+            self.pointer_percent,
+            self.vertical_percent.unwrap_or(self.pointer_percent),
+        ]
     }
 
     pub fn pointer_percent(self) -> u16 {
@@ -40,6 +61,7 @@ impl Default for InputPlan {
 #[serde(deny_unknown_fields)]
 struct Wire {
     pointer_percent: u16,
+    vertical_percent: Option<u16>,
 }
 
 #[cfg(feature = "json")]
@@ -47,7 +69,11 @@ impl TryFrom<Wire> for InputPlan {
     type Error = &'static str;
 
     fn try_from(wire: Wire) -> Result<Self, Self::Error> {
-        Self::new(wire.pointer_percent).ok_or("Relative mouse sensitivity must be 1 to 200 percent")
+        Self::axes(
+            wire.pointer_percent,
+            wire.vertical_percent.unwrap_or(wire.pointer_percent),
+        )
+        .ok_or("Relative mouse sensitivity must be 1 to 200 percent")
     }
 }
 
@@ -72,7 +98,10 @@ mod tests {
         let plan = InputPlan::new(75).unwrap();
         let bytes = serde_json::to_vec(&plan).unwrap();
         assert_eq!(serde_json::from_slice::<InputPlan>(&bytes).unwrap(), plan);
+        assert_eq!(InputPlan::axes(50, 125).unwrap().percentages(), [50, 125]);
         for wire in [
+            r#"{"pointer_percent":100,"vertical_percent":0}"#,
+            r#"{"pointer_percent":100,"vertical_percent":201}"#,
             r#"{"pointer_percent":100,"key":1}"#,
             r#"{"pointer_percent":0}"#,
             r#"{"pointer_percent":201}"#,
