@@ -5,12 +5,19 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from distribution import digest, release
 
 
-def test(source, tmp, binary=None):
+def test(source, tmp, binary=None, peer_app=None):
+    adapter = Path("libexec/streaming-peer-worker")
+    if peer_app:
+        installed = source/adapter
+        assert installed.is_file() and not installed.is_symlink() and os.access(installed, os.X_OK)
+        assert installed.stat().st_nlink == 1, "install a separate adapter image"
+        installed_digest = digest(installed)
     package = tmp/"package"
     shutil.copytree(source, package)
     entries = json.loads((package/"components.json").read_text())
@@ -49,6 +56,10 @@ def test(source, tmp, binary=None):
         # The embedded C API must work without a separately installed SDK.
         # Its updater sees both bootstrap libraries and linked host modules.
         assert "libstreaming_abi.so" not in startup.stderr
+        # Ensure both SDK and runtime resolve the same private AWS-LC image.
+        crypto, = package.glob("libaws_lc_*_crypto.so*")
+        assert crypto.is_file() and not crypto.is_symlink()
+        assert startup.stderr.count("calling init: "+str(crypto)) == 1
         inventory = json.loads(run("updater", "status").stdout)["modules"]
         assert sorted(m["id"] for m in inventory) == sorted(listed), inventory
         assert not any(m["changed"] for m in inventory), inventory
@@ -85,13 +96,23 @@ def test(source, tmp, binary=None):
         run("list")
         assert snapshot() == baseline
         print(name, "loaded and rolled back", flush=True)
+    if peer_app:
+        # Run only the qualification fixture's two libraries, using this
+        # package's adapter and CLI with a fresh profile and no device grants.
+        assert digest(package/adapter) == installed_digest
+        fixture = Path(__file__).resolve().parents[1]/"scripts/test-plugin-groups.py"
+        subprocess.run([sys.executable, "-B", fixture, "--app", f"{peer_app}={exe}",
+                        "--adapter", package/adapter], env=env, check=True)
+        assert snapshot() == baseline and digest(package/adapter) == installed_digest
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("package", type=Path, nargs="+")
     parser.add_argument("--bin", help="client launcher filename if the package includes other executables")
+    parser.add_argument("--peer-worker", metavar="APP_ID",
+                        help="require the packaged peer adapter and exercise it with this application ID")
     args = parser.parse_args()
     for source in args.package:
         with tempfile.TemporaryDirectory() as directory:
-            test(source, Path(directory), args.bin)
+            test(source, Path(directory), args.bin, args.peer_worker)

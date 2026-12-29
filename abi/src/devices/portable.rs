@@ -1,41 +1,11 @@
+pub(super) use super::values::Profile;
 use super::*;
-use crate::keymap::{Model, Sample};
+use crate::keymap::Sample;
 use sdk::{
-    dualsense_report::{self, DualSenseReport},
-    snapshot::{self, Snapshot},
-    usbip::{GamepadDevice, GamepadProfile, PadHandle},
+    dualsense_report::DualSenseReport,
+    usbip::{GamepadDevice, PadHandle},
 };
 use streaming_usbip::Device;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Packet {
-    kind: u32,
-    data: Vec<u8>,
-}
-
-#[derive(Deserialize, Serialize, Default)]
-#[serde(remote = "Snapshot", deny_unknown_fields, default)]
-struct State {
-    buttons: u32,
-    lt: u8,
-    rt: u8,
-    x: i16,
-    y: i16,
-    rx: i16,
-    ry: i16,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(transparent)]
-struct SampleState(#[serde(with = "State")] Snapshot);
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Update {
-    snapshot: SampleState,
-    event: InputEvent,
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,21 +15,6 @@ struct Report {
     #[serde(default)]
     capabilities: GamepadCapabilities,
 }
-
-#[derive(Deserialize, Serialize)]
-#[serde(remote = "GamepadProfile")]
-enum ProfileName {
-    XboxOne,
-    XboxSeries,
-    DualShock4,
-    DualSense,
-    SwitchPro,
-    Steam,
-}
-
-#[derive(Clone, Copy, Deserialize, Serialize)]
-#[serde(transparent)]
-pub(super) struct Profile(#[serde(with = "ProfileName")] pub(super) GamepadProfile);
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -168,33 +123,6 @@ impl Devices {
 
     pub(super) fn portable(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         match method {
-            "decode" => {
-                let Packet { kind, data } = parse(input)?;
-                use sdk::Packet::*;
-                json(match sdk::decode(kind, &data) {
-                    Event(e) => object!({"packet":"event","event":e}),
-                    Unsupported => object!({"packet":"unsupported"}),
-                    Ignored => object!({"packet":"ignored"}),
-                    Invalid => object!({"packet":"invalid"}),
-                })
-            }
-            "snapshot.hat" => json(parse::<SampleState>(input)?.0.hat()),
-            "snapshot.updated" => {
-                let update: Update =
-                    parse(input).map_err(|_| Error::invalid("invalid snapshot update"))?;
-                json(update.snapshot.0.updated(update.event)?.map(SampleState))
-            }
-            "snapshot.buttons" => {
-                empty(input)?;
-                json(snapshot::BUTTONS)
-            }
-            "report.descriptor" => {
-                empty(input)?;
-                Ok(dualsense_report::DESCRIPTOR.to_vec())
-            }
-            "report.accepts_sensor_command" => {
-                json(dualsense_report::accepts_sensor_command(input))
-            }
             "report.open" => {
                 let c: Report = parse(input)?;
                 if c.pad >= 16 || self.report.is_some() {
@@ -225,10 +153,6 @@ impl Devices {
                 self.report = None;
                 Ok(vec![])
             }
-            "profile.from_family" => json(Profile(GamepadProfile::from_family(parse(input)?))),
-            "profile.from_sdl" => json(Profile(GamepadProfile::from_sdl(
-                parse::<Model>(input)?.into(),
-            ))),
             "pad.open" => {
                 if self.pad.is_some() {
                     return Err(Error::invalid("close the current pad first"));
@@ -246,7 +170,7 @@ impl Devices {
                 .as_mut()
                 .ok_or_else(|| Error::invalid("open a pad first"))?
                 .call(method, input),
-            _ => Err(Error::unsupported()),
+            _ => values::call(method, input),
         }
     }
 }

@@ -2,6 +2,7 @@ QT += core network
 CONFIG += c++17
 INCLUDEPATH += $$quote($$PWD/..)
 HEADERS += $$PWD/discovery.h
+HEADERS *= $$PWD/closingprocesses.h
 !isEmpty(MDNS_PREFIX) {
     INCLUDEPATH += $$quote($$MDNS_PREFIX/include) $$quote($$MDNS_PREFIX/include/qmdnsengine)
     LIBS += $$quote($$MDNS_PREFIX/lib/libqmdnsengine.a)

@@ -1,5 +1,6 @@
 """Cross-binding checks for stream lifetimes and client protocol delivery."""
 import json
+import os
 from struct import pack
 
 
@@ -104,12 +105,18 @@ def media(s):
     edited = b"\0\xff\0\xff"
     coded = {"Output": {"sequence": 2, "timestamp_ns": 123, "keyframe": True,
                         "after_reference_invalidation": False, "pyrowave": None}}
-    # This session has no native surface registration. A CPU
-    # image is valid for the encoder but cannot masquerade as a capture lease.
-    s.error("stream.capture", packet(header, pixels), diagnostic=b"Linux capture requires DMA-BUF")
-    s.error("native", {"width": 1, "height": 1, "sequence": 2, "timestamp_ns": 123,
-                       "surface": {"storage": "dmabuf", "fourcc": 875713112, "modifier": 0,
-                                   "planes": [{"resource": "source", "stride": 4, "offset": 0}]}},
+    # Windows accepts CPU capture, Linux requires a DMA-BUF. This session
+    # has no native surface grant on either system.
+    if os.name == "nt":
+        s.peer("session.capture", (header, pixels), packet(header, edited))
+        s.peer("session.capture.output", (header, edited), b"captured")
+        s.call("stream.capture", packet(header, pixels), b"captured")
+        surface = dict(storage="d3d11", resource="source", format=1, subresource=0)
+    else:
+        s.error("stream.capture", packet(header, pixels), diagnostic=b"Linux capture requires DMA-BUF")
+        surface = dict(storage="dmabuf", fourcc=875713112, modifier=0,
+                       planes=[dict(resource="source", stride=4, offset=0)])
+    s.error("native", {"width": 1, "height": 1, "sequence": 2, "timestamp_ns": 123, "surface": surface},
             diagnostic=b"missing resource or wrong kind")
     s.peer("session.encoder.input", (header, pixels), packet(header, edited))
     s.peer("session.encoder.submit", (header, edited), packet(coded, b"\0\0\1e"))

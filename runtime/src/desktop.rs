@@ -117,10 +117,26 @@ impl Output {
 struct Held {
     output: Output,
     contacts: [bool; 2],
-    keys: BTreeSet<u8>,
+    keys: BTreeMap<u8, u8>,
     buttons: BTreeSet<u8>,
 }
 impl Held {
+    fn key(&mut self, source: u8, target: u8, down: bool, modifiers: i8) {
+        if down {
+            if !self.keys.contains_key(&source)
+                && (self.keys.values().any(|&k| k == target)
+                    || self.output.key(target, true, modifiers))
+            {
+                self.keys.insert(source, target);
+            }
+        } else if let Some(&held) = self.keys.get(&source)
+            && (self.keys.iter().any(|(&s, &t)| s != source && t == held)
+                || self.output.key(held, false, modifiers))
+        {
+            self.keys.remove(&source);
+        }
+    }
+
     fn transition(set: &mut BTreeSet<u8>, code: u8, down: bool, send: impl FnOnce() -> bool) {
         if set.contains(&code) != down && send() {
             if down {
@@ -132,7 +148,18 @@ impl Held {
     }
     fn release(&mut self) {
         self.cancel_contacts();
-        self.keys.retain(|&k| !self.output.key(k, false, 0));
+        let mut released = BTreeSet::new();
+        self.keys.retain(|_, key| {
+            if released.contains(key) {
+                return false;
+            }
+            if self.output.key(*key, false, 0) {
+                released.insert(*key);
+                false
+            } else {
+                true
+            }
+        });
         self.buttons.retain(|&b| !self.output.button(b, false));
     }
 }
@@ -236,6 +263,7 @@ const LAYER: u32 = 1 << 5;
 #[derive(Clone, Default, PartialEq, Debug)]
 pub(crate) struct Panel {
     pub name: String,
+    pub image: Option<[u8; 32]>,
     pub area: [f32; 4],
     pub pointer: bool,
     pub focus: bool,
@@ -574,6 +602,11 @@ impl Capture {
             self.panels = panels.to_vec();
         }
     }
+
+    #[cfg(sdl_controllers)]
+    pub(crate) fn focused_panel(&self) -> Option<&Panel> {
+        self.panels.iter().find(|p| p.focus)
+    }
     fn position(&self, x: i32, y: i32) {
         let (w, h) = self.w.size();
         if w == 0 || h == 0 {
@@ -599,7 +632,28 @@ impl Capture {
         self.link
             .use_active(|s| Held::transition(&mut s.buttons, b, d, || s.output.button(b, d)))
     }
+    fn relative(&self, x: i16, y: i16) {
+        let mut delta = [x, y];
+        if let Some(hooks) = crate::HOOKS.get() {
+            hooks.input_transform.apply(
+                &crate::participation::Pointer::Motion,
+                &mut delta,
+                |_, _| true,
+            );
+        }
+        self.link
+            .use_active(|h| h.output.relative(delta[0], delta[1]));
+    }
     fn scroll(&self, x: i32, y: i32) {
+        let mut delta = [short(x), short(y)];
+        if let Some(hooks) = crate::HOOKS.get() {
+            hooks.input_transform.apply(
+                &crate::participation::Pointer::Scroll,
+                &mut delta,
+                |_, _| true,
+            );
+        }
+        let [x, y] = delta;
         self.link.use_active(|h| {
             (h.output.send)(Message::Scroll {
                 x: x.clamp(-127, 127) as i8,
@@ -746,6 +800,28 @@ impl Capture {
             )
         {
             return false;
+        }
+        if let KeyDown {
+            scancode: Some(s),
+            keymod,
+            repeat,
+            ..
+        } = *e
+            && self.link.live()
+            && self.input_focused()
+            && let Some(hooks) = crate::HOOKS.get()
+        {
+            let chord = crate::participation::Shortcut {
+                scancode: s as i32,
+                modifiers: mods(keymod),
+            };
+            if self.ignore.contains(&chord.scancode) {
+                return true;
+            }
+            if !repeat && hooks.input_shortcut.first(&chord, &(), |_| true).is_some() {
+                self.ignore.insert(chord.scancode);
+                return true;
+            }
         }
         if self.map(e) {
             return true;
@@ -991,6 +1067,7 @@ mod tests {
         check(&mut c, key(Scancode::D, true), "watch? macro layout", 1);
         let open = [Panel {
             name: ".menu".into(),
+            image: None,
             area: [0.25, 0.25, 0.5, 0.5],
             pointer: true,
             focus: true,
@@ -1059,4 +1136,31 @@ mod tests {
         l.use_active(|_| count += 1);
         assert_eq!(count, 1)
     }
+}
+
+#[test]
+fn remapped_keys_release_the_held_destination_once() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let link = Link::new(
+        move |event| {
+            if let Message::Key { code, down, .. } = event {
+                tx.send((code, down)).unwrap();
+            }
+            true
+        },
+        || false,
+    );
+    let _live = link.open();
+    link.use_active(|h| {
+        h.key(65, 67, true, 0);
+        h.key(66, 67, true, 0);
+        h.key(65, 65, false, 0);
+        h.key(66, 66, false, 0);
+        h.key(65, 69, true, 0);
+        h.release();
+    });
+    assert_eq!(
+        rx.try_iter().collect::<Vec<_>>(),
+        [(67, true), (67, false), (69, true), (69, false)]
+    );
 }

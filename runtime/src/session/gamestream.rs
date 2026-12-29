@@ -244,7 +244,7 @@ impl HostProvider for Host {
                         println!("run {run}");
                     }
                 }
-                for app in apps {
+                for app in control::visible_apps(apps) {
                     let extra = app
                         .details
                         .map(|data| format!(" {}", hex::encode(data)))
@@ -449,7 +449,12 @@ impl HostProvider for Host {
         protocol.select_app(app.identity.clone())?;
         let hooks = preferences
             .arrange(crate::plugins::packaged::Slot::SessionHooks)?
-            .plugins;
+            .plugins
+            .into_iter()
+            // Dedicated control hooks never observe this transport, its
+            // invocation, messages, projections or connected privileges.
+            .filter(|selection| selection.provider.control_peer.is_none())
+            .collect();
         let protocol = Arc::new(protocol);
         let host = Arc::new(host);
         println!("selected authenticated app {}: {:?}", app.id, app.title);
@@ -514,6 +519,24 @@ impl SessionProvider for Session {
         } else {
             u8::from(server.codecs & requested_profile.scm() != 0)
         };
+        // Never turn an invalid user request into a valid one. Resolve only
+        // approved rates, before the normal worker selection and broker check.
+        if let Some((hooks, extra)) = crate::viewer_constraints(options.constraints.as_deref()) {
+            let (step, max) = if pyro {
+                (5000, 3_000_000)
+            } else {
+                (500, 500_000)
+            };
+            let rate = options.bitrate_kbps.unwrap_or(8000);
+            if options.bitrate_kbps.is_none()
+                || ((step..=max).contains(&rate) && rate.is_multiple_of(step))
+            {
+                let requested = hooks.bitrate_kbps_with(app_id, step, rate, extra);
+                if requested < rate {
+                    options.bitrate_kbps = Some(requested);
+                }
+            }
+        }
         let offer = Offer {
             eligible,
             pyro,
@@ -561,10 +584,14 @@ impl SessionProvider for Session {
             interrupt: Some(interrupt_transport),
         })
     }
-    fn open_outputs(&mut self, options: &Options) -> Option<Box<dyn provider::Outputs>> {
+    fn open_outputs(
+        &mut self,
+        options: &Options,
+        viewer: Arc<crate::viewer::Viewer>,
+    ) -> Option<Box<dyn provider::Outputs>> {
         let requested = self.sink == Sink::Mapped;
         let local = if requested {
-            match crate::local_audio::Worker::start(self.audio_route.speaker_mask) {
+            match crate::local_audio::Worker::start(self.audio_route.speaker_mask, viewer.clone()) {
                 Ok(w) => Some(w),
                 Err(e) => {
                     crate::incident::warn(
@@ -585,7 +612,7 @@ impl SessionProvider for Session {
         };
         #[cfg(legacy_stereo)]
         let stereo = if self.sink == Sink::Stereo {
-            match audio::Worker::start() {
+            match audio::Worker::start(viewer) {
                 Ok(worker) => Some(worker),
                 Err(error) => {
                     crate::incident::warn(
@@ -689,6 +716,7 @@ impl SessionProvider for Session {
             host.clone(),
             app_id,
             server.fields.as_deref(),
+            progress.viewer.clone(),
         )?;
         let mut lease = host.prepare(protocol, cancellation)?;
         if let Some(l) = lease.as_mut()

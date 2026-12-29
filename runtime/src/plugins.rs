@@ -9,7 +9,7 @@ pub(crate) mod launch;
 #[allow(unsafe_code)]
 pub(crate) mod native;
 pub(crate) mod recommendations;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[allow(unsafe_code)]
 pub(crate) mod sandbox;
 #[allow(unsafe_code)]

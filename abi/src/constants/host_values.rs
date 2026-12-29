@@ -19,8 +19,14 @@ pub(super) fn add(out: &mut Values<'_>) -> Result<()> {
         host::drivers,
         LINUX_VIBESHINE_DRM
     );
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     {
+        values!(
+            out,
+            "streaming_host_sdk::cpu_processor",
+            host::cpu_processor,
+            OPERATION
+        );
         values!(
             out,
             "streaming_host_sdk::encoder::worker",
@@ -30,9 +36,11 @@ pub(super) fn add(out: &mut Values<'_>) -> Result<()> {
             CONTROL_OUTCOME_MINOR,
             GAMMA_LUT_MINOR,
             OUTPUT_DUE_MINOR,
+            REGION_HINTS_MINOR,
             RTX_HDR_CONTROL_MINOR,
             STARTUP_HANDOFF_MINOR
         );
+        #[cfg(target_os = "linux")]
         values!(
             out,
             "streaming_host_sdk::frame_processor",
@@ -261,6 +269,18 @@ fn plans(out: &mut Values<'_>) -> Result<()> {
         processing::AUDIO_PLAN.name(),
     )?;
     out.put(
+        "streaming_host_sdk::session::processing::CAPTURE_OBSERVE",
+        processing::CAPTURE_OBSERVE.name(),
+    )?;
+    out.put(
+        "streaming_host_sdk::session::processing::ENCODER_OBSERVE",
+        processing::ENCODER_OBSERVE.name(),
+    )?;
+    out.put(
+        "streaming_host_sdk::session::processing::ENCODER_PLAN",
+        processing::ENCODER_PLAN.name(),
+    )?;
+    out.put(
         "streaming_host_sdk::session::processing::GAMEPAD_PLAN",
         processing::GAMEPAD_PLAN.name(),
     )?;
@@ -426,12 +446,20 @@ fn worker_identifiers(out: &mut Values<'_>) -> Result<()> {
         out,
         "streaming_host_sdk::network::streaming",
         host::network::streaming,
+        MAX_CHUNK,
         RECEIVE_ENV,
         SCOPED_NETWORK_ENV,
         STREAMING_ENV
     );
     #[cfg(windows)]
     {
+        values!(
+            out,
+            "streaming_host_sdk::encoder::worker::windows_media",
+            host::encoder::worker,
+            MEDIA_READ_ENV,
+            MEDIA_WRITE_ENV
+        );
         values!(
             out,
             "streaming_host_sdk::network::streaming",

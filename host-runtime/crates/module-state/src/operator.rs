@@ -14,7 +14,7 @@ const USAGE: &str = concat!(
     "list-permissions DATABASE | ",
     "decide-permissions DATABASE DECISION.json | ",
     "approve-root DATABASE DECISION.json --accept-full-trust | ",
-    "review-encoder DATABASE CONFIG.json (Linux playback) | ",
+    "review-encoder DATABASE CONFIG.json (Linux or Windows x64 playback) | ",
     "review-interfaces DATABASE SESSION.json | ",
     "{review-worker|review-protected} DATABASE MODULE_ID PINNED_PUBLIC_KEY.pem SIGNATURE WORKER | ",
     "package-worker WORKER [MANIFEST.json] OUTPUT | ",
@@ -202,7 +202,7 @@ pub fn run_operator() -> Result<(), Error> {
         [mode, database, decision] if mode == "decide-permissions" => {
             print_json(&decide(database, decision, "permissions.decide_local")?)?;
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
         [mode, database, config] if mode == "review-encoder" => {
             let mut packages = open("packages", json!({"database":database_path(database)?}))?;
             print_json(&packages.call("encoder.review", &serde_json::to_vec(config)?)?)?;

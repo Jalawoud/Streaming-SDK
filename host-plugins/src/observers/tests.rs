@@ -296,3 +296,64 @@ fn observers_preserve_host_frames_and_outcomes_even_when_logging_fails() {
         },
     );
 }
+
+#[test]
+fn queued_metadata_preserves_order_and_capture_never_waits_for_worker_acknowledgement() {
+    use streaming_host_sdk::outcome::Decision;
+    let (send, events) = mpsc::channel();
+    let (release, incoming) = mpsc::channel();
+    let (end, stopped) = mpsc::channel::<()>();
+    let caller = std::thread::current().id();
+    let observers = CaptureObservers {
+        hooks: vec![Some(Hook {
+            module: "slow".into(),
+            observe: Box::new(move |event, _| {
+                let _keep_until_dropped = &end;
+                send.send((event.attempt, event.event, std::thread::current().id()))
+                    .unwrap();
+                if event.attempt == 2 && event.event == Event::Before {
+                    incoming.recv_timeout(Duration::from_secs(2)).unwrap();
+                }
+                Ok(())
+            }),
+        })],
+    };
+    let mut hooks = CaptureHooks::default();
+    observers.append_queued(
+        &mut hooks,
+        SOURCE,
+        |frame: &Frame| *frame,
+        Logger::stderr("test"),
+    );
+    let capture = |hooks: &mut CaptureHooks<Frame>| {
+        assert!(
+            hooks
+                .run((), &mut Decision::default(), Result::is_ok, |(), d| d
+                    .fulfill(Ok(None)))
+                .unwrap()
+                .is_none()
+        );
+    };
+    let next = || {
+        let (attempt, event, thread) = events.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_ne!(thread, caller);
+        (attempt, event)
+    };
+    capture(&mut hooks);
+    assert_eq!(next(), (1, Event::Before));
+    assert_eq!(next(), (1, Event::After(Outcome::NoFrame)));
+    capture(&mut hooks);
+    assert_eq!(next(), (2, Event::Before));
+    // Saturate the queue while the receiver is still blocked. Dropping
+    // the source must cancel queued observations without a synchronous join.
+    for _ in 0..256 {
+        capture(&mut hooks);
+    }
+    drop(hooks);
+    release.send(()).unwrap();
+    assert_eq!(
+        stopped.recv_timeout(Duration::from_secs(2)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+    assert!(events.try_recv().is_err());
+}

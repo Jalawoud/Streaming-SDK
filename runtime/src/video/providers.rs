@@ -20,7 +20,7 @@ pub(crate) struct Providers {
     pub(super) draws: Factories<VideoDraw>,
     #[cfg(streaming_media)]
     pub(super) sources: Factories<VideoSource>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub(super) isolated: Option<(
         crate::plugins::sandbox::local::Image,
         crate::plugins::manifest::Config,
@@ -35,10 +35,10 @@ pub(crate) struct Providers {
 impl Providers {
     pub fn select(prefs: &mut Preferences, selected: Option<Filter>) -> Result<Self> {
         let mut post: Vec<Box<dyn PostProcess>> = Vec::new();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         let mut isolated = None;
         match selected {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             Some(Filter::Native(_, image, config)) => isolated = Some((image, config)),
             Some(Filter::Grayscale) => post.push(Box::new(Grayscale::from_preferences(prefs)?)),
             Some(Filter::Signed(id, lut)) => {
@@ -122,7 +122,7 @@ impl Providers {
             draws,
             #[cfg(streaming_media)]
             sources,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             isolated,
             post,
             #[cfg(streaming_media)]
@@ -142,7 +142,7 @@ impl Providers {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 impl PostProcess for Option<crate::plugins::sandbox::worker::Filter> {
     fn apply(&mut self, frame: &mut Frame) -> Result<()> {
         if let Some(worker) = self
@@ -217,7 +217,7 @@ impl PostProcess for Plugins<VideoFilter> {
 }
 
 pub(super) struct PackageRenderer {
-    session: Instance<VideoRenderer>,
+    session: crate::plugins::native::RenderSession,
     trace_sample: Option<crate::diagnostics::Sample>,
     overlay: bool,
 }

@@ -2,6 +2,7 @@
 // clock reader and the HUD canvas. The worker sees only bounded value records.
 #include "pacing_broker.h"
 #include "provider_settings.h"
+#include "provider_clock.h"
 #include "sdk_worker.h"
 #include "core-vrr/rpc.h"
 #include "core-vrr/graph_rpc.h"
@@ -12,6 +13,7 @@
 #include <cstring>
 #include <mutex>
 #include <type_traits>
+#include <vector>
 #ifdef __linux__
 #include <dlfcn.h>
 #include "core-vrr/playout_rpc.h"
@@ -40,6 +42,8 @@ struct Connection {
   uint64_t slot = 0;
   bool pending_commit = false;
   uint32_t committed_interval = 0;
+  uint64_t latest_id = 0, latest_submit = 0;
+  StreamingPacingDetailV1 detail{};
   bool can_recover = true;
   bool query_horizon = false;
   bool have_hud = false;
@@ -91,6 +95,8 @@ bool exchange_locked(Op op, const Input &in, Output &out, [[maybe_unused]] void 
   }
   if (op == Op::Reset || op == Op::Close) connection.committed_interval = 0;
   if (op == Op::Reset || op == Op::Close || op == Op::Disjoint) {
+    connection.detail = {};
+    connection.latest_id = connection.latest_submit = 0;
     connection.can_recover = true;
     connection.query_horizon = false;
   }
@@ -138,17 +144,22 @@ bool proxy_playout(const PlayoutRequest &in, PlayoutReply &out) {
 #include "core-vrr/playout_host.h"
 #endif
 
+bool copy_settings(PluginSettings &values, const StreamingSettingV1 *settings) {
+  for (auto *p = settings; p && p->key; ++p) {
+    if (!p->value || values.count == 32) return false;
+    auto &field = values.entries[values.count++];
+    const auto k = std::strlen(p->key), v = std::strlen(p->value);
+    if (!k || k >= sizeof(field.key) || v >= sizeof(field.value)) return false;
+    std::memcpy(field.key, p->key, k);
+    std::memcpy(field.value, p->value, v);
+  }
+  return true;
+}
+
 int configure(const StreamingSettingV1 *settings) {
   if (connection.external) {
     PluginSettings values{};
-    for (auto *p = settings; p && p->key; ++p) {
-      if (!p->value || values.count == 32) return -1;
-      auto &field = values.entries[values.count++];
-      const auto k = std::strlen(p->key), v = std::strlen(p->value);
-      if (!k || k >= sizeof(field.key) || v >= sizeof(field.value)) return -1;
-      std::memcpy(field.key, p->key, k);
-      std::memcpy(field.value, p->value, v);
-    }
+    if (!copy_settings(values, settings)) return -1;
     Ack ok;
     return exchange(Op::PluginSettings, values, ok) && ok == 1 ? 0 : -1;
   }
@@ -212,7 +223,18 @@ uint64_t plan_frame(const StreamingFrameMeta *frame, uint64_t decoded, uint64_t 
   if (proposal && proposal->size >= sizeof(*proposal)) in.proposal = *proposal;
   std::lock_guard<std::mutex> lock(channel);
   Deadline out{};
-  const bool ok = exchange_locked(Op::Plan, in, out, nullptr, work);
+  bool ok;
+  if (connection.capabilities & Detail) {
+    DetailDeadline result{};
+    ok = exchange_locked(Op::PlanDetail, in, result, nullptr, work);
+    out = result.deadline;
+    const auto &m = result.detail;
+    // A timing plugin cannot attribute a measurement to a different frame.
+    connection.detail = ok && m.id == connection.latest_id && m.submitted_us == connection.latest_submit
+        ? m : StreamingPacingDetailV1{};
+  } else {
+    ok = exchange_locked(Op::Plan, in, out, nullptr, work);
+  }
   return apply_plan(ok, out, now,
       in.proposal.flags & STREAMING_TIMING_RECONSTRUCTED ? 0 : in.frame.capture_host_us, latched);
 }
@@ -255,6 +277,8 @@ Clock sample(uint64_t host) {
 }
 
 void commit(Policy *, uint64_t id, uint64_t submitted, int ok, int latch, uint64_t scheduled) {
+  connection.latest_id = ok ? id : 0;
+  connection.latest_submit = ok ? submitted : 0;
   const auto clock = ok && connection.capture ? sample(connection.capture) : Clock{};
   notify(Op::Commit, Commit{id, submitted, scheduled, ok, latch, clock});
 }
@@ -420,11 +444,38 @@ uint64_t slot(Policy *) {
   return connection.failed ? 0 : connection.slot;
 }
 
+// Piggyback this bounded event on the next existing request. A full or busy
+// channel leaves the already validated preference for the next stream.
+int32_t apply_setting(Policy *, const char *key, const char *value) {
+  std::unique_lock<std::mutex> guard(channel, std::try_to_lock);
+  PluginSettings::Entry field{};
+  if (!guard || !key || !value || !connection.worker || connection.failed ||
+      connection.used + sizeof(Header) + sizeof(field) > MaxPending) return 0;
+  const auto k = std::strlen(key), n = std::strlen(value);
+  if (!k || k >= sizeof(field.key) || n >= sizeof(field.value)) return 0;
+  std::memcpy(field.key, key, k);
+  std::memcpy(field.value, value, n);
+  const Header h{Version, Op::ApplySetting, sizeof(field), sizeof(Ack), 0, 0};
+  auto *p = connection.pending + connection.used;
+  std::memcpy(p, &h, sizeof(h));
+  std::memcpy(p + sizeof(h), &field, sizeof(field));
+  connection.used += sizeof(h) + sizeof(field);
+  return 1;
+}
+
+int32_t detail(Policy *, StreamingPacingDetailV1 *out) {
+  // Plan and commit execute on this same thread. The HUD never reads these.
+  if (!connection.detail.submitted_us) return 0;
+  *out = connection.detail;
+  connection.detail = {};
+  return 1;
+}
+
 const StreamingPacingV1 *query() {
   static const StreamingPacingV1 api{
     1, sizeof(StreamingPacingV1), open, close, reset, plan, prepared, commit, feedback,
     displayed, disjoint, reader, capture, snapshot, points, graph, draw, capture_window,
-    plan_with_proposal, service, horizon, repaint, repair, effective, score, ready, interval, slot
+    plan_with_proposal, service, horizon, repaint, repair, effective, score, ready, interval, slot, nullptr, nullptr
   };
   return connection.external ? &connection.callbacks : &api;
 }
@@ -465,8 +516,63 @@ extern "C" void *streaming_pacing_broker_load_external(const void *path) {
   if (!(bits & TimedReady)) table.timed_ready = nullptr;
   if (!(bits & Interval)) table.intended_interval = nullptr;
   if (!(bits & TimedSlot)) table.timed_slot = nullptr;
+  if (bits & Detail) table.detail = detail;
+  if (bits & LiveSetting) table.apply_setting = apply_setting;
   connection.external = true;
   return &connection;
+}
+
+// Bind declarations only during initialization. The worker resolves table
+// symbols in its own image and samples the frame clock without per-frame IPC.
+static bool bind_image(void *worker, const uint8_t *bytes, size_t length, uint64_t (*clock)()) try {
+  if (!worker || !clock || !bytes || length < 8 || length > MaxApiBindings) return false;
+  const uint64_t origin = external::apis::sample_origin(clock);
+  const Header h{Version, Op::ApiBindings, uint32_t(sizeof(origin) + length), sizeof(Ack), 0, 0};
+  std::vector<uint8_t> request(sizeof(h) + h.request);
+  std::memcpy(request.data(), &h, sizeof(h));
+  std::memcpy(request.data() + sizeof(h), &origin, sizeof(origin));
+  std::memcpy(request.data() + sizeof(h) + sizeof(origin), bytes, length);
+  Packet<Ack> reply{};
+  return !streaming_sdk_call(worker, request.data(), request.size(), &reply, sizeof(reply)) &&
+         !std::memcmp(&h, &reply.header, sizeof(h)) && reply.value == 1;
+} catch (...) {
+  return false;
+}
+
+extern "C" int streaming_pacing_broker_bind(void *handle, const uint8_t *bytes, size_t length,
+                                             uint64_t (*clock)()) {
+  std::lock_guard<std::mutex> lock(channel);
+  if (handle != &connection || !connection.external || connection.failed || connection.open) return 0;
+  return bind_image(connection.worker, bytes, length, clock);
+}
+
+// Resolve each declaration once in a fresh process. This broker never runs
+// from plan(), and never opens a handle to the downstream package.
+extern "C" int streaming_pacing_adjustment(const void *path, const char *id, const char *version,
+    const StreamingSettingV1 *settings, const uint8_t *bindings, size_t bytes,
+    uint64_t (*clock)(), StreamingPacingAdjustmentV1 *out) {
+  static_assert(STREAMING_PACING_HORIZON_US == STREAMING_VRR_QUEUE_HORIZON_US);
+  Packet<AdjustmentRequest> request{};
+  auto &in = request.value;
+  if (!path || !id || !out || !*id || std::strlen(id) >= sizeof(in.id) ||
+      (version && std::strlen(version) >= sizeof(in.version)) || !copy_settings(in.settings, settings))
+    return 0;
+  std::memcpy(in.id, id, std::strlen(id));
+  if (version) std::memcpy(in.version, version, std::strlen(version));
+  Packet<StreamingPacingAdjustmentV1> answer{};
+  request.header = {Version, Op::Adjustment, sizeof(in), sizeof(answer.value), 0, 0};
+  static_assert(sizeof(request) == sizeof(Header) + sizeof(in));
+  static_assert(sizeof(answer) == sizeof(Header) + sizeof(answer.value));
+  auto *worker = streaming_sdk_start("external.video-pacing", path);
+  if (!worker) return 0;
+  const int status = bind_image(worker, bindings, bytes, clock)
+      ? streaming_sdk_call(worker, &request, sizeof(request), &answer, sizeof(answer)) : -1;
+  streaming_sdk_stop(worker);
+  if (status || std::memcmp(&answer.header, &request.header, sizeof(Header)) ||
+      answer.value.size != sizeof(*out) || answer.value.delay_us > STREAMING_PACING_MAX_DELAY_US)
+    return 0;
+  *out = answer.value;
+  return 1;
 }
 
 #ifdef _WIN32

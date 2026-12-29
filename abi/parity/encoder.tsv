@@ -64,3 +64,5 @@ host	streaming_host_sdk::encoder::worker::Client::with_logger	lifecycle	encoder.
 host	streaming_host_sdk::encoder::worker::publish	direct	encoder.worker_publish	Publishes the selected provider using the host-supplied private encoder channel.
 host	streaming_host_sdk::encoder::worker::supports_startup_handoff	direct	encoder.worker_descriptor	Returns the SDK handoff capability after descriptor validation.
 host	streaming_host_sdk::encoder::worker::validate_descriptor	direct	encoder.worker_descriptor	Checks interface version and required operations before accepting worker metadata.
+host	streaming_host_sdk::encoder::EncoderSession::set_regions	owner	encoder.submit	The host selects validated per-frame regions before submission. Backend support is optional and the common submit method carries no region pointers.
+host	streaming_host_sdk::encoder::worker::Client::submit_reported_with_regions	adapter	encoder.submit	Attach validated region hints only when the selected worker advertises support.

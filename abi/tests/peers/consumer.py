@@ -45,7 +45,7 @@ class Slot(c.Structure):
 
 
 def bind_resources(endpoint):
-    host = c.CDLL("./libpeer_fixture.so")
+    host = c.CDLL(str(Path("peer_fixture.dll" if os.name == "nt" else "libpeer_fixture.so").resolve()))
     host.peer_slot.argtypes = [c.c_size_t]
     host.peer_slot.restype = c.POINTER(Slot)
     i = 0
@@ -56,6 +56,10 @@ def bind_resources(endpoint):
         i += 1
 
 
+if os.name == "nt":
+    # Keep the search handles alive until the consumer releases its last owner.
+    dll_dirs = [os.add_dll_directory(p) for p in
+                os.environ.get("STREAMING_PEER_DLL_DIRS", "").split(os.pathsep) if p]
 sdk = SDK(os.environ["STREAMING_ABI_LIBRARY"])
 sequence = iter(range(sys.maxsize))
 control = os.getenv("STREAMING_TEST_CONTROL_METHOD")

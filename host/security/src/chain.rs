@@ -4,13 +4,14 @@ use super::{
     Access, Binding, Decision, InterfaceError, Level, Mediator, Operation, WORKER_INTERFACE,
 };
 use std::{
+    collections::BTreeMap,
     sync::{
         Arc,
         atomic::{AtomicU8, Ordering},
     },
     time::Instant,
 };
-use streaming_host_sdk::settings::peer;
+use streaming_host_sdk::{privileges::FileAction, settings::peer};
 
 const MAX_DEPTH: usize = 32;
 const OPEN: u8 = 0;
@@ -25,7 +26,11 @@ pub use deferred::{Deferred, DeferredQueue, DeferredState};
 pub struct Principal(Arc<Identity>);
 
 enum Identity {
-    Reviewed(Mediator, Option<Box<dyn Fn() -> bool + Send + Sync>>),
+    Reviewed(
+        Mediator,
+        Option<Box<dyn Fn() -> bool + Send + Sync>>,
+        BTreeMap<Operation, String>,
+    ),
     Configured(Binding, Vec<Operation>),
 }
 
@@ -40,7 +45,11 @@ impl std::fmt::Debug for Principal {
 
 impl Principal {
     pub fn reviewed(approval: &Mediator) -> Self {
-        Self(Arc::new(Identity::Reviewed(approval.clone(), None)))
+        Self(Arc::new(Identity::Reviewed(
+            approval.clone(),
+            None,
+            BTreeMap::new(),
+        )))
     }
 
     /// Bind the durable permission check for this exact activation. Ordinary
@@ -52,7 +61,38 @@ impl Principal {
         Self(Arc::new(Identity::Reviewed(
             approval.clone(),
             Some(Box::new(refresh)),
+            BTreeMap::new(),
         )))
+    }
+
+    /// Bind an approved file operation to the trusted broker's pinned resource
+    /// before publishing the principal. Use FileSet::operation_scope or an
+    /// equivalent opaque identity including the actual file ID and mode.
+    /// Never use the worker's alias or a caller-supplied path as the scope.
+    pub fn with_file_scope(
+        mut self,
+        operation: &Operation,
+        scope: &str,
+    ) -> Result<Self, InterfaceError> {
+        if !is_file(operation) || scope.is_empty() || scope.len() > 8192 || !self.grants(operation)
+        {
+            return Err(InterfaceError::Denied);
+        }
+        let Some(Identity::Reviewed(approval, _, scopes)) = Arc::get_mut(&mut self.0) else {
+            return Err(InterfaceError::Denied);
+        };
+        if !approval.active() || scopes.contains_key(operation) {
+            return Err(InterfaceError::Denied);
+        }
+        scopes.insert(operation.clone(), scope.to_owned());
+        Ok(self)
+    }
+
+    fn file_scope(&self, operation: &Operation) -> Option<&str> {
+        match self.0.as_ref() {
+            Identity::Reviewed(_, _, scopes) => scopes.get(operation).map(String::as_str),
+            Identity::Configured(..) => None,
+        }
     }
 
     pub fn configured(owner: &str, routes: &[Operation]) -> Self {
@@ -68,7 +108,7 @@ impl Principal {
 
     pub fn binding(&self) -> &Binding {
         match self.0.as_ref() {
-            Identity::Reviewed(m, _) => m.binding(),
+            Identity::Reviewed(m, ..) => m.binding(),
             Identity::Configured(binding, _) => binding,
         }
     }
@@ -83,19 +123,23 @@ impl Principal {
 
     fn review(&self) -> Option<&Mediator> {
         match self.0.as_ref() {
-            Identity::Reviewed(m, _) => Some(m),
+            Identity::Reviewed(m, ..) => Some(m),
             Identity::Configured(..) => None,
         }
     }
 
     fn grants(&self, op: &Operation) -> bool {
         match self.0.as_ref() {
-            Identity::Reviewed(m, _) => m.grants().allows(&op.interface, op.major, &op.operation),
+            Identity::Reviewed(m, ..) => m.grants().allows(&op.interface, op.major, &op.operation),
             Identity::Configured(_, routes) => {
                 op.interface != WORKER_INTERFACE && routes.contains(op)
             }
         }
     }
+}
+
+fn is_file(operation: &Operation) -> bool {
+    operation.interface == WORKER_INTERFACE && FileAction::parse(&operation.operation).is_some()
 }
 
 /// Read-only audit metadata. An entry describes the operation that reached
@@ -165,6 +209,7 @@ impl Call {
             || actor.review().is_none()
             || actor.binding().scope != scope
             || !actor.grants(effect)
+            || is_file(effect)
             || effect.operation.starts_with(peer::PREFIX)
             || !chain.origin().grants(chain.hops[1].entry.as_ref().unwrap())
         {
@@ -309,6 +354,14 @@ impl CallChain {
             || (sensitive && !delegated && !self.hops.iter().all(|hop| permits(&hop.principal)))
         {
             Decision::Unapproved
+        } else if is_file(op)
+            && actor.file_scope(op).is_none_or(|resource| {
+                self.hops
+                    .iter()
+                    .any(|hop| hop.principal.file_scope(op) != Some(resource))
+            })
+        {
+            Decision::WrongScope
         } else {
             Decision::Granted
         };

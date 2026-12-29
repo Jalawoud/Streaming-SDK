@@ -129,7 +129,7 @@ crate::plugins::builtin!(
 );
 
 impl Worker {
-    pub fn start() -> Result<Self> {
+    pub fn start(viewer: Arc<crate::viewer::Viewer>) -> Result<Self> {
         let (packets, receiver) = mpsc::sync_channel(PACKETS);
         let state = Arc::new(State::default());
         let mut slot = INGRESS.lock().expect("audio ingress lock");
@@ -140,7 +140,7 @@ impl Worker {
         let thread =
             thread::Builder::new()
                 .name("stereo-audio".into())
-                .spawn(move || match play(&worker_state, receiver) {
+                .spawn(move || match play(&worker_state, receiver, &viewer) {
                     Ok(result) => Some(result),
                     Err(error) => {
                         worker_state.stop.store(true, Ordering::Release);
@@ -394,8 +394,8 @@ impl Drop for SinkProcess {
 fn read_ack(socket: &mut UnixStream) -> Result<()> {
     let mut ack = [0];
     socket.read_exact(&mut ack)?;
-    if ack == [2] {
-        crate::local_audio::read_report(socket)?;
+    if ack == [2] || ack == [3] {
+        crate::local_audio::read_report(socket, ack == [3])?;
         return Ok(());
     }
     if ack != ACK {
@@ -404,7 +404,11 @@ fn read_ack(socket: &mut UnixStream) -> Result<()> {
     Ok(())
 }
 
-fn play(state: &State, receiver: Receiver<Packet>) -> Result<Totals> {
+fn play(
+    state: &State,
+    receiver: Receiver<Packet>,
+    viewer: &crate::viewer::Viewer,
+) -> Result<Totals> {
     // Start the disposable sink alongside transport negotiation. A new
     // sandbox can take longer than the eight-packet ingress queue to start.
     // Keep audio callbacks nonblocking and preserve the normal latency bound.
@@ -435,18 +439,25 @@ fn play(state: &State, receiver: Receiver<Packet>) -> Result<Totals> {
     read_ack(&mut socket).map_err(|error| format!("audio subprocess open failed: {error}"))?;
     socket.set_read_timeout(Some(IPC_TIMEOUT))?;
     state.sink_ready.store(true, Ordering::Release);
+    let format = crate::local_audio::Format {
+        channels: CHANNELS as u32,
+        rate: RATE as u32,
+        speaker_mask: 3,
+    };
+    let mut scratch = Vec::new();
     while !state.stop.load(Ordering::Acquire) {
         if let Some(status) = child.0.try_wait()? {
             return Err(format!("audio subprocess exited ({status})").into());
         }
         match receiver.recv_timeout(POLL) {
             Ok(packet) => {
-                let data = decoder.packet(&packet.bytes[..packet.len])?;
+                let pcm = decoder.packet(&packet.bytes[..packet.len])?;
+                let data = viewer.pcm(format, &pcm, &mut scratch);
                 // The high bit marks packet loss concealment. PCM replies
                 // are bounded to 960 stereo samples plus the frame count.
                 let header = data.len() as u16 | if packet.len == 0 { 0x8000 } else { 0 };
                 socket.write_all(&header.to_le_bytes())?;
-                socket.write_all(&data)?;
+                socket.write_all(data)?;
             }
             Err(RecvTimeoutError::Timeout) => socket.write_all(&HEARTBEAT.to_le_bytes())?,
             Err(RecvTimeoutError::Disconnected) => break,
@@ -502,16 +513,17 @@ pub fn sink_process() -> Result<()> {
     }
 
     let mut packet = vec![0; 4 + frame_size * 4];
+    let format = crate::local_audio::Format {
+        channels: CHANNELS as u32,
+        rate: RATE as u32,
+        speaker_mask: 3,
+    };
     let mut device = crate::local_audio::open_output(
         match prepared {
             Some(selected) => selected,
             None => Factory::<Audio>::select(&mut crate::plugins::preferences())?,
         },
-        crate::local_audio::Format {
-            channels: CHANNELS as u32,
-            rate: RATE as u32,
-            speaker_mask: 3,
-        },
+        format,
         || Ok(Box::new(Device::open()?)),
     )?;
     socket.write_all(&ACK)?;
@@ -549,6 +561,7 @@ pub fn sink_process() -> Result<()> {
                 } else {
                     totals.decoded += 1;
                 }
+                format.process(&mut pcm);
                 if device.submit(&pcm[..frame_size * 2])? {
                     totals.submitted += 1;
                     report = device.report();
@@ -564,8 +577,8 @@ pub fn sink_process() -> Result<()> {
             }
         }
         if let Some(r) = report {
-            socket.write_all(&[2])?;
-            crate::local_audio::write_report(&mut socket, r)?;
+            socket.write_all(&[if device.metered() { 3 } else { 2 }])?;
+            crate::local_audio::write_report(&mut socket, r, device.metered())?;
         } else {
             socket.write_all(&ACK)?;
         }
@@ -574,7 +587,7 @@ pub fn sink_process() -> Result<()> {
 }
 
 pub fn fixture(signal: &AtomicBool) -> Result<()> {
-    let mut worker = Worker::start()?;
+    let mut worker = Worker::start(Arc::default())?;
     println!("Audio fixture: 440 Hz left / 880 Hz right, then reversed");
     ml_audio_format(240);
     let starting = Instant::now();

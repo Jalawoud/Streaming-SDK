@@ -3,12 +3,17 @@ import json
 import os
 from pathlib import Path
 
-from encoder_cases import CATALOG, CODED, COMPLETE, INPUT, OK, OUTPUT, PENDING, ROUTE, completion
+from encoder_cases import (CATALOG, CODED, COMPLETE, FRAME, INPUT, OK, OUTPUT, PENDING,
+                           PIXELS, ROUTE, completion, packet)
 
 
 ENCODER = dict(interface="streaming.worker", major=1, operation="encoder")
-DESCRIPTOR = dict(id="streaming.encoder", major=1, minor=5, client_crate="streaming-host-sdk",
+DESCRIPTOR = dict(id="streaming.encoder", major=1, minor=6, client_crate="streaming-host-sdk",
                   operations="enumerate probe open submit poll control drain handoff".split())
+REGION = dict(x=1, y=2, width=8, height=6, qp_delta=-4)
+HINTED = packet(dict(frame=FRAME, regions=[REGION]), PIXELS)
+# The synthetic encoder marks only the unit whose hint arrived intact.
+MARKED = CODED[:-1] + b"\x04"
 
 
 def run(Scenario):
@@ -50,12 +55,17 @@ def run(Scenario):
         s.call("encoder.handoff", result=OK)
         s.call("encoder.open", ROUTE, OK)
         s.call("encoder.control", "RequestKeyframe", completion("Applied"))
-        s.call("encoder.submit", INPUT, completion(True))
+        s.error("encoder.submit", packet(dict(frame=FRAME, regions=[REGION] * 17), PIXELS),
+                diagnostic=b"At most 16 encoder regions are allowed")
+        invalid = dict(REGION, width=16)
+        s.error("encoder.submit", packet(dict(frame=FRAME, regions=[invalid]), PIXELS),
+                diagnostic=b"Invalid encoder region shape or quantizer delta")
+        s.call("encoder.submit", HINTED if close == "encoder.shutdown" else INPUT, completion(True))
         if close == "encoder.shutdown":
             s.call("encoder.submit", INPUT, completion(False))
             s.call("encoder.poll", result=PENDING)
             s.call("encoder.output_due", result={"Ok": True})
-            s.call("encoder.poll", result=(OUTPUT, CODED))
+            s.call("encoder.poll", result=(OUTPUT, MARKED))
             s.call("encoder.poll", result=PENDING)
             s.call("encoder.output_due", result={"Ok": False})
         else:

@@ -2,9 +2,25 @@
 use super::*;
 
 #[cfg(all(test, target_os = "linux"))]
+mod effects;
+#[cfg(all(test, target_os = "linux"))]
+mod history;
+#[cfg(all(test, target_os = "linux"))]
 mod isolated;
 
 unsafe extern "C" {
+    #[cfg(target_os = "linux")]
+    fn streaming_gl_prepare_effect(stage: *mut c_void) -> i32;
+    #[cfg(target_os = "linux")]
+    fn streaming_gl_effect(
+        stage: *mut c_void,
+        plan: *const EffectPlan,
+        bytes: *const u8,
+        len: usize,
+        width: u32,
+        height: u32,
+        full_range: i32,
+    ) -> i32;
     fn streaming_gl_open(renderer: *mut sdl2::sys::SDL_Renderer) -> *mut c_void;
     fn streaming_gl_device(stage: *mut c_void) -> *mut c_void;
     fn streaming_gl_draw(
@@ -59,11 +75,49 @@ impl GlDrawing {
         );
         let device = NonNull::new(unsafe { streaming_gl_device(stage.0.as_ptr()) })
             .ok_or("No current OpenGL context")?;
-        let plugins = Drawing::open_backend(draws, sources, mode, profile, device, backend)?;
+        let mut plugins = Drawing::open_backend(draws, sources, mode, profile, device, backend)?;
+        if plugins.draws.effect_plan().is_some() {
+            #[cfg(target_os = "linux")]
+            // SAFETY: SDL owns this live desktop GL 3.3 stage on this thread.
+            let supported = unsafe { streaming_gl_prepare_effect(stage.0.as_ptr()) == 1 };
+            #[cfg(not(target_os = "linux"))]
+            let supported = false;
+            if !supported {
+                plugins.drop_plans("presenter does not support effect plans");
+            }
+        }
         if plugins.is_empty() {
             return Ok(None);
         }
         Ok(Some(Self { plugins, stage }))
+    }
+
+    /// Render directly from the negotiated IYUV frame, replacing the SDL
+    /// upload. Frame storage, the GL program and output all stay local.
+    #[cfg(target_os = "linux")]
+    pub fn effect(&mut self, frame: &Frame) -> bool {
+        let Some((_, plan)) = self.plugins.draws.effect_plan() else {
+            return false;
+        };
+        // SAFETY: a valid GL stage with a current SDL context. The adapter
+        // checks the complete byte layout before reading any input plane.
+        let ok = !frame.2.ten()
+            && !frame.2.full()
+            && unsafe {
+                streaming_gl_effect(
+                    self.stage.0.as_ptr(),
+                    &plan,
+                    frame.0.as_ptr(),
+                    frame.0.len(),
+                    frame.3.width,
+                    frame.3.height,
+                    i32::from(frame.1.tags[2] & 2 != 0),
+                ) == 1
+            };
+        if !ok {
+            self.plugins.drop_plans("effect plan failed on OpenGL");
+        }
+        ok
     }
 
     pub fn reset(&mut self) {
@@ -190,6 +244,7 @@ mod tests {
                 drawing.plugins.panels,
                 [Panel {
                     name: ".panel".into(),
+                    image: None,
                     area: [0.5, 0., 0.5, 1.],
                     pointer: true,
                     focus: true,

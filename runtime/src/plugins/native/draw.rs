@@ -7,8 +7,9 @@ use crate::{
 };
 
 use streaming_client_plugins::native::draw::Draw;
-pub(crate) use streaming_client_plugins::native::draw::{EffectFn, LayerFn, SourceFn};
+pub(crate) use streaming_client_plugins::native::draw::{EffectFn, EffectPlan, LayerFn, SourceFn};
 const PREVIOUS: u32 = 4096;
+pub(super) const PLAN: u32 = 8192; // STREAMING_DRAW_PLAN
 #[cfg(any(streaming_media, test))]
 const IMAGES: u32 = 2048 | PREVIOUS;
 
@@ -74,6 +75,15 @@ impl Factories<VideoSource> {
 
 #[cfg(any(streaming_media, test))]
 impl Plugins<VideoDraw> {
+    /// Recheck every contribution before each presentation, without IPC.
+    pub fn effect_plan(&self) -> Option<(usize, EffectPlan)> {
+        #[cfg(any(windows, target_os = "linux"))]
+        let active = external::current_activation;
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let active = |_: &abi::Module| true;
+        self.0.selected_effect_plan(active)
+    }
+
     /// Whoever changes the picture, and the images it needs. Those include the
     /// ones for plugins behind it, which it may call.
     pub fn effect(&self) -> Option<(usize, EffectFn, u32)> {
@@ -115,6 +125,9 @@ impl Plugins<VideoDraw> {
 #[cfg(any(streaming_media, test))]
 impl Instance<VideoDraw> {
     fn table(&self) -> &Draw {
+        if self.module().api.capabilities & PLAN == 0 {
+            self.consume_setting();
+        }
         self.module().extensions.draw.draw.as_ref().unwrap()
     }
     pub fn context(&self) -> Context {
@@ -131,6 +144,12 @@ impl Instance<VideoDraw> {
     }
     pub fn can_redraw(&self) -> bool {
         self.table().redraw.is_some()
+    }
+    pub(crate) fn overlay_image(&self) -> Option<[u8; 32]> {
+        #[cfg(any(target_os = "linux", windows))]
+        return super::external::image_digest(self.module());
+        #[cfg(not(any(target_os = "linux", windows)))]
+        None
     }
     pub fn redraw(&mut self, now: u64) -> Result<bool> {
         let Some(f) = self.table().redraw else {

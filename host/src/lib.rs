@@ -4,6 +4,8 @@ pub mod application;
 pub mod audio;
 #[cfg(feature = "interfaces")]
 pub mod client;
+#[cfg(all(feature = "worker", any(target_os = "linux", windows)))]
+pub mod cpu_processor;
 pub mod drivers;
 pub mod encoder;
 pub mod frame_limiter;
@@ -45,3 +47,7 @@ pub use state::worker::WorkerState as Worker;
 #[cfg(feature = "interfaces")]
 #[path = "../shared/plugins.rs"]
 pub mod plugins;
+
+#[path = "../shared/cooperative.rs"]
+pub mod cooperative;
+pub mod participation;

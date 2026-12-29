@@ -1,0 +1,7 @@
+{
+  "contract": "video-filter/1", "id": "core.video-filter.meter", "version": "1.0.0",
+  "name": "Latency meter", "liveSettings": ["brightness"],
+  "settings": [
+    {"key": "brightness", "label": "Bar brightness", "kind": "integer", "min": 32, "max": 235, "default": 205}
+  ]
+}

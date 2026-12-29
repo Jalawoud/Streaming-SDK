@@ -4,7 +4,11 @@
 use crate::{
     control::Result,
     plugins::{
-        native::{Audio, Factory, Instance, extra::LocalFeedback, hooks::Clock},
+        native::{
+            Audio, Factory, Instance,
+            extra::{AudioMetrics, LocalFeedback},
+            hooks::Clock,
+        },
         sdk_worker::Builtin,
     },
 };
@@ -34,6 +38,7 @@ use process::Sink;
 pub(crate) struct WorkerReport {
     pub clock: Clock,
     pub feedback: LocalFeedback,
+    pub metrics: AudioMetrics,
 }
 // No device or codec limits in the provider-facing format. The producing
 // adapter validates its own mapping, format, and memory requirements.
@@ -44,6 +49,20 @@ pub(crate) struct Format {
     pub speaker_mask: u64,
 }
 
+impl Format {
+    pub(crate) fn process(self, pcm: &mut Vec<i16>) {
+        if let Some(hooks) = crate::HOOKS.get() {
+            hooks.audio(
+                crate::participation::PcmFormat {
+                    channels: self.channels,
+                    rate: self.rate,
+                    speaker_mask: self.speaker_mask,
+                },
+                pcm,
+            );
+        }
+    }
+}
 unsafe extern "C" {
     fn ml_audio_channel_limit() -> u32;
 }
@@ -232,7 +251,7 @@ pub struct Worker {
 crate::plugins::builtin!(Worker, "opus-sdl", "Opus audio output", "audio-output/1");
 
 impl Worker {
-    pub fn start(speaker_mask: u16) -> Result<Self> {
+    pub fn start(speaker_mask: u16, viewer: Arc<crate::viewer::Viewer>) -> Result<Self> {
         let ch = speaker_mask.count_ones();
         let mut slot = IN.lock().map_err(|_| "audio ingress unavailable")?;
         if slot.is_some() {
@@ -250,14 +269,17 @@ impl Worker {
                 let r = (|| -> std::io::Result<u64> {
                     let mut byte = [0];
                     out.read_exact(&mut byte)?;
-                    if byte != [1] && byte != [2] {
+                    if !matches!(byte, [1..=3]) {
                         return Err(std::io::Error::other("invalid sink handshake"));
                     }
                     let _ = ready.send(true);
                     let mut current = None;
+                    let mut muted = false;
+                    let mut scratch = Vec::new();
                     for msg in rx {
                         match msg {
                             Msg::Packet(format, data) => {
+                                let layout = format.format;
                                 if current
                                     .as_ref()
                                     .is_none_or(|prev| !Arc::ptr_eq(prev, &format))
@@ -268,20 +290,27 @@ impl Worker {
                                     format.write(&mut input)?;
                                     current = Some(format);
                                 }
-                                let data = decoder.packet(&data).map_err(std::io::Error::other)?;
+                                let packet =
+                                    decoder.packet(&data).map_err(std::io::Error::other)?;
+                                let data = if muted {
+                                    packet.as_ref()
+                                } else {
+                                    viewer.pcm(layout, &packet, &mut scratch)
+                                };
                                 if data.len() < usize::from(LARGE_PACKET) {
                                     input.write_all(&(data.len() as u16).to_le_bytes())?;
                                 } else {
                                     input.write_all(&LARGE_PACKET.to_le_bytes())?;
                                     input.write_all(&(data.len() as u32).to_le_bytes())?;
                                 }
-                                input.write_all(&data)?;
+                                input.write_all(data)?;
                                 input.flush()?;
-                                if byte == [2] {
-                                    read_report(&mut out)?;
+                                if byte != [1] {
+                                    read_report(&mut out, byte == [3])?;
                                 }
                             }
                             Msg::Mute(on) => {
+                                muted = on;
                                 input.write_all(&if on { MUTE } else { UNMUTE }.to_le_bytes())?;
                                 input.flush()?;
                             }
@@ -368,6 +397,9 @@ pub(crate) trait Output {
     fn reports(&self) -> bool {
         false
     }
+    fn metered(&self) -> bool {
+        false
+    }
     fn report(&mut self) -> Option<WorkerReport> {
         None
     }
@@ -389,10 +421,14 @@ impl Output for PackageOutput {
     fn reports(&self) -> bool {
         self.device.reports()
     }
+    fn metered(&self) -> bool {
+        self.device.module().extensions.extra.metrics.is_some()
+    }
     fn report(&mut self) -> Option<WorkerReport> {
         self.reports().then(|| WorkerReport {
             clock: self.device.clock().unwrap_or_default(),
             feedback: self.device.local_feedback().unwrap_or_default(),
+            metrics: self.device.buffer_metrics().unwrap_or_default(),
         })
     }
     fn layout(&mut self, speaker_mask: u64) {
@@ -423,10 +459,17 @@ pub(crate) fn open_output(
     linked: impl FnOnce() -> Result<Box<dyn Output>>,
 ) -> Result<Box<dyn Output>> {
     match provider {
-        Some(factory) => Ok(Box::new(PackageOutput {
-            device: factory.audio(format)?,
-            format,
-        })),
+        Some(factory) => {
+            let mut output = PackageOutput {
+                device: factory.audio(format)?,
+                format,
+            };
+            // Only this decoded-playback path immediately consumes its
+            // report. Protocol sinks poll the clock independently.
+            #[cfg(any(target_os = "linux", windows))]
+            output.device.batch_playback_reports();
+            Ok(Box::new(output))
+        }
         None => linked(),
     }
 }
@@ -521,9 +564,14 @@ fn viewer_timestamp(stamp: u64) -> u64 {
     }
 }
 
-// Explicit byte order and no native struct padding on the subprocess pipe.
-pub(crate) fn write_report(out: &mut impl Write, r: WorkerReport) -> std::io::Result<()> {
-    let mut bytes = [0; 38];
+// The existing 38-byte v2 clock/feedback reply is unchanged for all older
+// providers. A v3 reply adds exactly seven u32 values, no extra round trip.
+pub(crate) fn write_report(
+    out: &mut impl Write,
+    r: WorkerReport,
+    metered: bool,
+) -> std::io::Result<()> {
+    let mut bytes = [0; 38 + 28];
     bytes[..8].copy_from_slice(&r.clock.position.to_le_bytes());
     bytes[8..16].copy_from_slice(&r.clock.time_us.to_le_bytes());
     bytes[16..20].copy_from_slice(&r.clock.rate.to_le_bytes());
@@ -532,14 +580,29 @@ pub(crate) fn write_report(out: &mut impl Write, r: WorkerReport) -> std::io::Re
     bytes[26..28].copy_from_slice(&r.feedback.high.to_le_bytes());
     bytes[28..30].copy_from_slice(&r.feedback.duration_ms.to_le_bytes());
     if r.feedback.duration_ms != 0 {
-        bytes[30..].copy_from_slice(&shared_clock().to_le_bytes());
+        bytes[30..38].copy_from_slice(&shared_clock().to_le_bytes());
+    }
+    if !metered {
+        return out.write_all(&bytes[..38]);
+    }
+    let m = r.metrics;
+    for (dst, value) in bytes[38..].as_chunks_mut::<4>().0.iter_mut().zip([
+        m.sequence,
+        m.buffered_us,
+        m.target_us,
+        m.interval_us,
+        m.request_us,
+        m.underruns,
+        m.refused,
+    ]) {
+        dst.copy_from_slice(&value.to_le_bytes());
     }
     out.write_all(&bytes)
 }
 
-pub(crate) fn read_report(input: &mut impl Read) -> std::io::Result<()> {
-    let mut bytes = [0; 38];
-    input.read_exact(&mut bytes)?;
+pub(crate) fn read_report(input: &mut impl Read, metered: bool) -> std::io::Result<()> {
+    let mut bytes = [0; 38 + 28];
+    input.read_exact(&mut bytes[..if metered { 66 } else { 38 }])?;
     let mut r = WorkerReport::default();
     r.clock.position = u64::from_le_bytes(bytes[..8].try_into().unwrap());
     r.clock.time_us = viewer_timestamp(u64::from_le_bytes(bytes[8..16].try_into().unwrap()));
@@ -550,13 +613,36 @@ pub(crate) fn read_report(input: &mut impl Read) -> std::io::Result<()> {
     let duration = u16::from_le_bytes(bytes[28..30].try_into().unwrap());
     if (1..=250).contains(&duration) {
         // Expire motor commands even when the worker pipe was stalled.
-        let sent = u64::from_le_bytes(bytes[30..].try_into().unwrap());
+        let sent = u64::from_le_bytes(bytes[30..38].try_into().unwrap());
         if let Some(age) = shared_clock().checked_sub(sent) {
             r.feedback.duration_ms = u64::from(duration).saturating_sub(age / 1000) as u16;
         }
     }
     crate::session::wire::audio(r.clock);
     crate::session::wire::offer_feedback(r.feedback);
+    if metered {
+        let [
+            sequence,
+            buffered_us,
+            target_us,
+            interval_us,
+            request_us,
+            underruns,
+            refused,
+        ] = std::array::from_fn(|i| u32::from_le_bytes(bytes[38..].as_chunks::<4>().0[i]));
+        let sample = AudioMetrics {
+            sequence,
+            buffered_us,
+            target_us,
+            interval_us,
+            request_us,
+            underruns,
+            refused,
+        };
+        if sample.valid() {
+            crate::session::wire::audio_metrics(sample);
+        }
+    }
     Ok(())
 }
 
@@ -726,8 +812,15 @@ fn serve(ch: u8, pcm_only: bool, mut input: impl Read, mut stdout: impl Write) -
     let mut configured = false;
     let mut device = output(format, || sdl_output(format))?;
     let reports = device.reports();
+    let metered = device.metered();
     let mut reply = None;
-    stdout.write_all(&[if reports { 2 } else { 1 }])?;
+    stdout.write_all(&[if metered {
+        3
+    } else if reports {
+        2
+    } else {
+        1
+    }])?;
     stdout.flush()?;
     let mut muted = false;
     let mut packet = Vec::new();
@@ -738,7 +831,7 @@ fn serve(ch: u8, pcm_only: bool, mut input: impl Read, mut stdout: impl Write) -
     let mut bad_decode = false;
     loop {
         if let Some(report) = reply.take() {
-            write_report(&mut stdout, report)?;
+            write_report(&mut stdout, report, metered)?;
             stdout.flush()?;
         }
         let mut tag = [0; 2];
@@ -779,7 +872,7 @@ fn serve(ch: u8, pcm_only: bool, mut input: impl Read, mut stdout: impl Write) -
                 if (actual.channels, actual.rate) != (format.channels, format.rate) {
                     drop(device);
                     device = output(actual, || sdl_output(actual))?;
-                    if reports != device.reports() {
+                    if reports != device.reports() || metered != device.metered() {
                         return Err("audio worker provider capabilities changed".into());
                     }
                 } else if reconfigure {
@@ -841,6 +934,9 @@ fn serve(ch: u8, pcm_only: bool, mut input: impl Read, mut stdout: impl Write) -
                 }
                 bad_decode = false;
                 peak = peak.max(pcm.iter().map(|v| v.unsigned_abs()).max().unwrap_or(0));
+                if !muted {
+                    format.process(&mut pcm);
+                }
                 if !muted && device.submit(&pcm)? {
                     submitted += 1;
                     if reports {
@@ -850,6 +946,48 @@ fn serve(ch: u8, pcm_only: bool, mut input: impl Read, mut stdout: impl Write) -
             }
         }
     }
+}
+
+#[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
+pub(crate) fn test_pcm_queue(packets: &[Vec<u8>]) -> Result<()> {
+    // The test child selects and verifies SDL's disk driver before entering
+    // the real sink. Let its 20 ms prefill play before issuing DRAIN.
+    struct Playback;
+    impl Read for Playback {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            thread::sleep(Duration::from_millis(500));
+            Ok(0)
+        }
+    }
+    let mut wire = Vec::new();
+    OpusConfig {
+        format: Format {
+            channels: 2,
+            rate: 48000,
+            speaker_mask: 3,
+        },
+        streams: 1,
+        coupled: 1,
+        samples: 240,
+        map: vec![0, 1],
+    }
+    .write(&mut wire)?;
+    for packet in packets {
+        assert_eq!(packet.len(), 964);
+        wire.extend_from_slice(&(packet.len() as u16).to_le_bytes());
+        wire.extend_from_slice(packet);
+    }
+    let mut ack = Vec::new();
+    let drain = DRAIN.to_le_bytes();
+    serve(
+        2,
+        true,
+        wire.as_slice().chain(Playback).chain(drain.as_slice()),
+        &mut ack,
+    )?;
+    assert_eq!(ack[0], 1);
+    assert_eq!(&ack[1..], (packets.len() as u64).to_le_bytes());
+    Ok(())
 }
 
 // Backward-compatible stereo callbacks for transports using the original ABI.
@@ -872,7 +1010,7 @@ fn stereo_format(samples: c_int) {
 }
 
 pub fn fixture(signal: &std::sync::atomic::AtomicBool) -> Result<()> {
-    let mut worker = Worker::start(preset(2)?)?;
+    let mut worker = Worker::start(preset(2)?, Arc::default())?;
     stereo_format(240);
     crate::audio_fixture::generate(signal, |packet| {
         ml_local_packet(packet.as_ptr(), packet.len() as c_int);

@@ -1,11 +1,12 @@
 //! Select trusted application providers and admit signed repository operations
 //! before a session. Only trusted packages can supply in-process providers.
-//! Repository operations carry data only. Locally installed Linux filters
+//! Repository operations carry data only. Locally installed filters
 //! have a separate admission path and run exclusively in isolated workers.
 pub(crate) mod claims;
 pub mod client_protocol;
 mod dependencies;
-#[cfg(target_os = "linux")]
+pub(crate) mod live;
+#[cfg(any(target_os = "linux", windows))]
 pub mod local;
 pub mod manifest;
 pub mod packaged;
@@ -98,7 +99,7 @@ pub struct Verified {
     pub operation: Operation,
 }
 pub enum Operation {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     Native(local::Image),
     Luma(Box<LumaLut>),
     Face(FaceMap),
@@ -106,7 +107,7 @@ pub enum Operation {
 impl Operation {
     pub fn contract(&self) -> &'static str {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             Self::Native(_) => local::CONTRACT,
             Self::Luma(_) => LUT_CONTRACT,
             Self::Face(_) => PAD_CONTRACT,
@@ -198,11 +199,6 @@ fn require_ed25519(key: &PKey<Public>) -> Result<()> {
 }
 fn verify_with(dir: &Path, key: &PKey<Public>) -> Result<Verified> {
     let path = dir.join("module.stream");
-    // Only consult the previous filename when the canonical file is absent.
-    let path = match std::fs::symlink_metadata(&path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => dir.join("module.m7"),
-        _ => path,
-    };
     let bytes = bounded_file(&path, TABLE_BYTES + 256)?;
     let signature = bounded_file(&dir.join("module.sig"), 64)?;
     verify_bytes(&bytes, &signature, key)
@@ -272,7 +268,7 @@ pub fn parse_lut(data: &[u8]) -> Result<LumaLut> {
 }
 
 pub enum Filter {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     Native(String, local::Image, manifest::Config),
     Grayscale,
     Signed(String, Box<LumaLut>),
@@ -429,7 +425,7 @@ impl Selected {
     /// repository catalog or launcher preferences.
     fn ids(&self) -> impl Iterator<Item = &str> {
         let video = match &self.filter {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             Some(Filter::Native(id, ..)) => Some(id.as_str()),
             Some(Filter::Signed(id, _)) => Some(id.as_str()),
             _ => None,

@@ -206,6 +206,33 @@ pub struct AssetRequest {
 /// JSON arrays of bytes need up to four payload bytes per input byte.
 pub const CHUNK: usize = 12 * 1024;
 
+/// A small protocol extension can implement only its declared routes.
+/// Install it via Pairing::with_client_extension. The same adapter works
+/// with the worker router and keeps the host's normal manifest checks.
+pub fn extend<F>(manifest: Manifest, handle: F) -> impl Protocol
+where
+    F: Fn(&ActionRequest, &Logger, &mut Decision) -> Action + Send + Sync + 'static,
+{
+    struct Extension<F>(Manifest, F);
+    impl<F> Protocol for Extension<F>
+    where
+        F: Fn(&ActionRequest, &Logger, &mut Decision) -> Action + Send + Sync + 'static,
+    {
+        fn manifest(&self) -> Manifest {
+            self.0.clone()
+        }
+        fn action(
+            &self,
+            request: &ActionRequest,
+            logger: &Logger,
+            decision: &mut Decision,
+        ) -> Action {
+            (self.1)(request, logger, decision)
+        }
+    }
+    Extension(manifest, handle)
+}
+
 /// A provider implements pure, bounded decisions. Settle the supplied
 /// decision on each path. Use the scoped logger when degrading an operation.
 /// All callbacks may run on different requests or be interleaved with layers.

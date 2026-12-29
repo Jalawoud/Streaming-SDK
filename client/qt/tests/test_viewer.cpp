@@ -1,0 +1,208 @@
+#include <qt/client.h>
+#include <QtTest>
+#include <cstdio>
+
+// Run the actual QProcess launcher against a deterministic, local companion.
+// No sockets, live games or installed profiles are used.
+using StreamingQt::ClientBridge;
+namespace {
+QByteArray readLine() {
+  char data[128];
+  return std::fgets(data, sizeof(data), stdin) ? QByteArray(data).trimmed() : QByteArray();
+}
+void print(const QByteArray &line) {
+  std::puts(line.constData());
+  std::fflush(stdout);
+}
+int companion(const QStringList &args) {
+  const auto scenario = qgetenv("VIEWER_CASE");
+  QFile trace(qEnvironmentVariable("VIEWER_TRACE"));
+  if (!trace.open(QFile::ReadWrite | QFile::Append)) return 11;
+  if (!trace.seek(0)) return 21;
+  const bool after = trace.readAll().contains("stream ");
+  trace.write(args.join(' ').toUtf8() + '\n');
+  trace.close();
+  if (args.first() == "ui-library-v3") {
+    const bool stale = after && scenario == "stale";
+    const QByteArray stamp(64, stale ? 'b' : 'a');
+    const auto id = after && scenario == "another" ? "62" : "61";
+    const auto game = after && scenario == "gone" ? "0" : "3";
+    print(QByteArray("host ") + id + " 5043 0\nmeta " + game + " 47984 1 0    \nrun " +
+          stamp + "\n3 1 41");
+    return 0;
+  }
+  if (args.first() == "ui-quit-session-v1")
+    return args.mid(1) == QStringList{"192.0.2.4", "3", "61"} ? 0 : 12;
+  if (args.first() != "stream") return 13;
+  if (after) {
+    print("live media connection started");
+    return args.contains("--resume") && args.contains("--bitrate=23500") &&
+           !args.contains("--launch") && !args.contains("--bitrate=20000") ? 0 : 14;
+  }
+  print("ui-viewer-ready\nlive media connection started");
+  const auto greeting = readLine();
+  if (!greeting.startsWith("viewer hello ") || greeting.size() != 45) return 15;
+  const auto key = greeting.right(32);
+  QJsonObject ask{{"op", "end"}};
+  if (scenario == "disconnect") ask["op"] = "disconnect";
+  if (scenario == "access") ask = {{"op","access"},{"scopes",QJsonArray{"visibility.read","metrics.audio"}}};
+  if (scenario == "audio-access")
+    ask = {{"op","access"},{"scopes",QJsonArray{"audio.samples","audio.mix"}}};
+  if (scenario == "bad-audio-scope")
+    ask = {{"op","access"},{"scopes",QJsonArray{"audio.device"}}};
+  if (scenario == "navigation") ask = {{"op","access"},{"scopes",QJsonArray{"navigation.menu"}}};
+  if (scenario == "controller-activity")
+    ask = {{"op","access"},{"scopes",QJsonArray{"controller.activity"}}};
+  if (scenario == "controller" || scenario.startsWith("bad-controller")) {
+    ask = {{"op","controller"},{"deadzone",10},{"rumble",40}};
+    if (scenario == "bad-controller-target") ask["slot"] = 2;
+    if (scenario == "bad-controller-rumble") ask["rumble"] = 101;
+    if (scenario == "bad-controller-radius") ask["deadzone"] = 26;
+    if (scenario == "bad-controller-float") ask["rumble"] = 3.5;
+    if (scenario == "bad-controller-access")
+      ask = {{"op","access"},{"scopes",QJsonArray{"feedback.attenuate"}}};
+  }
+  if (scenario == "menu-access")
+    ask = {{"op","access"},{"scopes",QJsonArray{"ui.menu.contribute","ui.menu.action","ui.menu.read","ui.menu.activate"}}};
+  if (scenario == "bad-ui-scope")
+    ask = {{"op","access"},{"scopes",QJsonArray{"ui.menu.activate"}}};
+  if (scenario == "selection" || scenario.startsWith("bad-menu")) {
+    ask = {{"op","activate"},{"owner","core.session-hooks.sample"},{"image",QString(64,'b')},{"label","Toggle dot"}};
+    if (scenario == "bad-menu-image") ask["image"] = "123";
+    if (scenario == "bad-menu-label") ask["label"] = "Clickable\nEnd the game";
+    if (scenario == "bad-menu-direction") ask["label"] = QString("Spoof") + QChar(0x202e);
+    if (scenario == "bad-menu-command") ask["command"] = "end";
+  }
+  if (scenario == "fields")
+    ask = {{"op","access"},{"scopes",QJsonArray{"stream.read","fields.read"}},
+           {"fields",QJsonArray{QJsonObject{{"contract","video-filter/1"},{"key","brightness"}}}}};
+  if (scenario == "bad-read")
+    ask = {{"op","access"},{"scopes",QJsonArray{"fields.read"}},
+           {"fields",QJsonArray{QJsonObject{{"contract","video-filter/1"},{"key","bright\nness"}}}}};
+  if (scenario == "bad-scope")
+    ask = {{"op","access"},{"scopes",QJsonArray{"visibility.change"}}};
+  if (scenario == "set" || scenario == "bad-field")
+    ask = {{"op","set"},{"owner","core.video-filter.meter"},{"key","brightness"},
+           {"value",scenario == "set" ? QJsonValue(175) : QJsonValue("malformed\nlabel")}};
+  if (scenario == "reconnect" || scenario == "settings" || scenario == "invalid" || scenario == "write-error")
+    ask = {{"op", scenario == "settings" ? "settings" : "reconnect"},
+           {"patch", QJsonObject{{"video", QJsonObject{{"kbps", scenario == "invalid" ? -1 : 23500}}}}}};
+  QJsonObject request{{"ticket", "1"}, {"id","core.session-hooks.example"},
+                      {"digest", QString(64,'a')}, {"proposal",ask}};
+  auto json = QJsonDocument(request).toJson(QJsonDocument::Compact);
+  print("ui-viewer-ask invalid " + json); // another process/session
+  print("ui-viewer-ask " + key + ' ' + json);
+  auto reply = readLine();
+  if (scenario == "deny" || scenario == "invalid" || scenario.startsWith("bad-")) {
+    print("ui-viewer-commit " + key + " 1"); // no authorization
+    return reply == "viewer 1 deny" ? 0 : 16;
+  }
+  if (reply != "viewer 1 allow") return 17;
+  if (scenario == "selection" || scenario == "controller") {
+    // Selection is only an answer. No later stream commit for that ticket.
+    print("ui-viewer-commit " + key + " 1");
+    request["ticket"] = "2";
+    print("ui-viewer-ask " + key + ' ' + QJsonDocument(request).toJson(QJsonDocument::Compact));
+    return readLine() == "viewer 2 deny" ? 0 : 22;
+  }
+  if (scenario == "audio-access") return 0;
+  if (scenario == "controller-activity") return 0;
+  if (scenario == "access" || scenario == "navigation" || scenario == "set" || scenario == "fields" || scenario == "menu-access") return 0;
+  print("ui-viewer-commit " + key + " 2"); // wrong outstanding ticket
+  if (scenario == "abandoned") return 0;
+  print("ui-viewer-commit " + key + " 1");
+  const auto applied = readLine();
+  if (scenario == "write-error") return applied == "viewer 1 deny" ? 0 : 18;
+  if (applied != "viewer 1 applied") return 19;
+  if (scenario == "settings") return 0;
+  return readLine().isEmpty() ? 0 : 20;
+}
+} // namespace
+
+class ViewerTest : public QObject {
+  Q_OBJECT
+private slots:
+  void effects_data() {
+    QTest::addColumn<QByteArray>("scenario");
+    for (const auto *s : {"access", "navigation", "fields", "set", "bad-field", "settings", "reconnect", "disconnect", "end", "deny",
+                          "audio-access", "bad-audio-scope",
+                          "controller-activity", "controller", "bad-controller-target", "bad-controller-rumble",
+                          "bad-controller-radius", "bad-controller-float", "bad-controller-access",
+                          "menu-access", "selection", "bad-ui-scope", "bad-menu-image", "bad-menu-label", "bad-menu-direction", "bad-menu-command",
+                          "bad-read", "bad-scope", "invalid", "write-error", "abandoned", "another", "gone", "stale"})
+      QTest::newRow(s) << QByteArray(s);
+  }
+
+  void effects() {
+    QFETCH(QByteArray,scenario);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    qputenv("VIEWER_TRACE", dir.filePath("trace").toUtf8());
+    qputenv("VIEWER_CASE", scenario);
+    const QString endpoint = "192.0.2.4";
+    int prompts = 0, writes = 0;
+    ClientBridge bridge(QCoreApplication::applicationFilePath(), dir.path());
+    bridge.installViewerHost({
+      [&](const QString &text, StreamingQt::ViewerHost::Decision done) {
+        ++prompts;
+        QVERIFY(text.contains("core.session-hooks.example"));
+        if (scenario == "end") QVERIFY(text.contains("end the game"));
+        if (scenario == "disconnect") QVERIFY(text.contains("keep running"));
+        if (scenario == "settings" || scenario == "reconnect") QVERIFY(text.contains("23500"));
+        if (scenario == "fields") QVERIFY(text.contains("bitrate") && text.contains("video-filter/1 / brightness"));
+        if (scenario == "navigation") QVERIFY(text.contains("Start+Y") && text.contains("menu has focus"));
+        if (scenario == "controller-activity") QVERIFY(text.contains("stick movement") && text.contains("5%"));
+        if (scenario == "controller") {
+          QVERIFY(text.contains("10%") && text.contains("40%"));
+          QVERIFY(text.contains("player one") && text.contains("rumble"));
+        }
+        if (scenario == "access") QVERIFY(!text.contains("voices") && !text.contains("mute game audio"));
+        if (scenario == "audio-access") QVERIFY(text.contains("voices") && text.contains("mute game audio"));
+        if (scenario == "menu-access") {
+          QVERIFY(text.contains("share a text row") && text.contains("receive confirmed selections"));
+          QVERIFY(text.contains("read menu labels") && text.contains("request confirmation"));
+        }
+        if (scenario == "selection") {
+          QVERIFY(text.contains("core.session-hooks.sample") && text.contains("Toggle dot"));
+          QVERIFY(text.contains(QString(16, 'a')) && text.contains(QString(16, 'b')));
+        }
+        if (scenario == "set") QVERIFY(text.contains("core.video-filter.meter") && text.contains("brightness = 175"));
+        done(scenario != "deny" && prompts == 1);
+      }, {},
+      [&](const QString &ep, const QString &app, const QJsonObject &patch) {
+        ++writes;
+        return ep == endpoint && app == "3" && patch["video"].toObject()["kbps"] == 23500
+            && scenario != "write-error";
+      }});
+    QSignalSpy done(&bridge, &ClientBridge::done), logs(&bridge, &ClientBridge::videoOutput);
+    QVERIFY(bridge.run("ui-library-v3", endpoint, {}));
+    QVERIFY(done.wait());
+    QVERIFY(done.takeFirst().first().toBool());
+    QVERIFY(bridge.run("stream", endpoint, {"3", "--resume","--bitrate=20000"}));
+    QVERIFY(done.wait());
+    QCOMPARE(done.takeFirst().first().toBool(),
+             scenario != "another" && scenario != "gone" && scenario != "stale");
+    QCOMPARE(prompts, scenario == "invalid" || scenario.startsWith("bad-") ? 0 :
+             scenario == "selection" || scenario == "controller" ? 2 : 1);
+    QCOMPARE(writes, scenario == "settings" || scenario == "reconnect" || scenario == "write-error" ? 1 : 0);
+    QFile trace(dir.filePath("trace"));
+    QVERIFY(trace.open(QFile::ReadOnly));
+    auto commands = trace.readAll();
+    QCOMPARE(commands.count("ui-quit-session-v1 "), scenario == "end" ? 1 : 0);
+    QCOMPARE(commands.count("stream "), scenario == "reconnect" ? 2 : 1);
+    QCOMPARE(commands.count("ui-library-v3 "),
+             scenario == "reconnect" || scenario == "end" || scenario == "another" ||
+             scenario == "gone" || scenario == "stale" ? 2 : 1);
+    for (const auto &log : logs) QVERIFY(!log.at(1).toByteArray().contains("ui-viewer-"));
+  }
+};
+
+int main(int argc,char **argv) {
+  QCoreApplication app(argc,argv);
+  const auto args = app.arguments().mid(1);
+  if (!args.isEmpty() && !qgetenv("VIEWER_TRACE").isEmpty()) return companion(args);
+  ViewerTest test;
+  return QTest::qExec(&test,argc,argv);
+}
+
+#include "test_viewer.moc"

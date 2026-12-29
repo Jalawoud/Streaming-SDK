@@ -9,17 +9,39 @@ single-role application. Check the final executable's graph after linking.
 | --- | --- |
 | Transport or signed updates only | None |
 | Viewer hooks and timing | `client-api` |
+| Viewer hooks, timing and local playback decisions | `client-values` |
 | Client with its own playback loop | `client-managers,client-modules` |
 | SDK playback and client plugin management | `client,client-managers` |
 | Host services and worker interfaces | `host-api` |
+| Local severity parsing without log storage | `host-log-values` |
+| Host protocol metadata and keyboard tables without device backends | `host-protocol-values` |
+| Host module metadata and keyboard tables | `host-values` |
+| Host API and local device, display and codec conversions | `host-api,host-values` |
 | Host plugin management with its own device backends | `host-managers` |
 | Host plugin management and SDK backends | `host-managers,host-modules` |
 | Low-level client and host APIs together | `base` |
 
-The `client` feature can run playback with its own internal modules. Enable
+The `client-values` feature compiles the [read-only player model](abi/client.md#read-only-client-decisions)
+without the native player, decoder stack or plugin manager. The `client`
+feature always selects the full playback path and can run playback with
+its own internal modules. Enable
 `client-modules` to call the standalone player and keymap operations directly.
 `host-console` can also be enabled independently. The default build includes
 both plugin managers. Use `--all-features` for the full SDK on the target.
+
+`host-protocol-values` exposes Apollo and remote session metadata through
+`bridge.constants`, plus [host keyboard snapshots and SDL conversions](abi/keymap.md).
+Combine it with `host-api` for the [read-only catalog projections](abi/libraries.md).
+Dispatch, Steam policy and provider callbacks require `host-modules`.
+Use it in workers that have no access to a desktop. The `host-values`
+superset adds descriptors from the original native provider crates, which
+can link platform libraries. Its encoder update descriptor follows the same
+platform and FFmpeg build checks as the full host. Neither selection by
+itself registers provider domains or the `host_input` update grant.
+Combining `host-api` and `host-values` adds [local conversions](abi/README.md#local-host-conversions)
+in four domains. Their native operations, callbacks and service exports
+remain behind `host-modules`. The [isolated utility test](abi/tests/isolated_client/README.md)
+exercises the reduced build against the same contract tables.
 
 ## Application runtimes
 
@@ -30,6 +52,8 @@ A Rust host executable calls `streaming_host_runtime::Application::run` and
 supplies its identity, console assets, service unit and update policy.
 The runtime consumes the host side of the ABI. Enabling a host ABI feature
 alone leaves service startup under the caller's control.
+
+On Linux and Windows both runtimes expose [explicit isolated groups](groups/README.md). The common broker depends on the minimal sandbox and permission crates. A separately installed adapter loads only reviewed libraries. Neither runtime needs the other application's media stack to run these peers.
 
 ## What belongs where
 

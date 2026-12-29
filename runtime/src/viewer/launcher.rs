@@ -1,0 +1,180 @@
+//! This pipe is owned by the paired launcher and its single playback child.
+//! Worker stdio belongs to its own supervisor. Authorizations are never
+//! accepted through plugin payloads. EOF still means local disconnect.
+use super::*;
+use std::{
+    io::{BufRead, Read},
+    sync::{OnceLock, atomic::AtomicBool, mpsc},
+};
+
+static CURRENT: OnceLock<Arc<Launcher>> = OnceLock::new();
+const EXPIRY: Duration = Duration::from_secs(30);
+
+pub(super) fn current() -> Option<Arc<Launcher>> {
+    CURRENT.get().cloned()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Response {
+    Allow,
+    Deny,
+    Applied,
+}
+
+struct Slot {
+    ticket: u64,
+    reply: mpsc::SyncSender<Response>,
+}
+
+#[derive(Default)]
+pub(super) struct Launcher {
+    next: AtomicU64,
+    nonce: OnceLock<String>,
+    pub(super) revoked: Arc<AtomicBool>,
+    slot: Mutex<Option<Slot>>,
+    #[cfg(test)]
+    lines: Mutex<Vec<String>>,
+}
+
+impl Launcher {
+    pub(super) fn active(&self) -> bool {
+        self.nonce.get().is_some() && !self.revoked.load(Ordering::Acquire)
+    }
+
+    fn send(&self, op: &str, body: &str) {
+        if let Some(nonce) = self.nonce.get() {
+            let line = format!("ui-viewer-{op} {nonce} {body}");
+            #[cfg(test)]
+            self.lines.lock().unwrap().push(line.clone());
+            println!("{line}");
+        }
+    }
+
+    pub(super) fn ask(
+        self: &Arc<Self>,
+        id: &str,
+        digest: Option<&str>,
+        proposal: Value,
+    ) -> Result<Question> {
+        let mut slot = self.slot.lock().map_err(|_| "viewer unavailable")?;
+        if !self.active() || slot.is_some() {
+            return Err("viewer busy".into());
+        }
+        let ticket = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+        let (reply, answer) = mpsc::sync_channel(1);
+        *slot = Some(Slot { ticket, reply });
+        drop(slot);
+        let body = json!({"ticket":ticket.to_string(),"id":id,"digest":digest,"proposal":proposal});
+        self.send("ask", &body.to_string());
+        Ok(Question {
+            owner: self.clone(),
+            ticket,
+            answer,
+            at: Instant::now(),
+            committing: false,
+        })
+    }
+
+    pub(super) fn receive(&self, line: &str) -> bool {
+        let Some(body) = line.strip_prefix("viewer ") else {
+            return false;
+        };
+        if body == "revoke" {
+            self.revoke();
+            return true;
+        }
+        if let Some(nonce) = body.strip_prefix("hello ") {
+            return nonce.len() == 32
+                && nonce.bytes().all(|b| b.is_ascii_hexdigit())
+                && self.nonce.set(nonce.to_owned()).is_ok();
+        }
+        let Some((ticket, command)) = body.split_once(' ') else {
+            return false;
+        };
+        let Ok(ticket) = ticket.parse::<u64>() else {
+            return false;
+        };
+        let reply = match command {
+            "allow" => Response::Allow,
+            "deny" => Response::Deny,
+            "applied" => Response::Applied,
+            _ => return false,
+        };
+        if let Ok(guard) = self.slot.lock()
+            && let Some(slot) = guard.as_ref().filter(|s| s.ticket == ticket)
+        {
+            let _ = slot.reply.try_send(reply);
+        }
+        true // Ignore an answer arriving after cancellation or timeout.
+    }
+
+    fn revoke(&self) {
+        self.revoked.store(true, Ordering::Release);
+        if let Ok(mut slot) = self.slot.lock() {
+            slot.take();
+        }
+    }
+}
+
+pub(super) struct Question {
+    owner: Arc<Launcher>,
+    ticket: u64,
+    answer: mpsc::Receiver<Response>,
+    at: Instant,
+    committing: bool,
+}
+
+impl Question {
+    pub(super) fn poll(&mut self, access: bool) -> Option<bool> {
+        if self.at.elapsed() >= EXPIRY || !self.owner.active() {
+            return Some(false);
+        }
+        match self.answer.try_recv() {
+            Ok(Response::Allow) if !self.committing && access => Some(true),
+            Ok(Response::Allow) if !self.committing => {
+                self.committing = true;
+                self.owner.send("commit", &self.ticket.to_string());
+                None
+            }
+            Ok(Response::Applied) if self.committing => Some(true),
+            Err(mpsc::TryRecvError::Empty) => None,
+            _ => Some(false),
+        }
+    }
+}
+
+impl Drop for Question {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = self.owner.slot.lock()
+            && slot.as_ref().is_some_and(|s| s.ticket == self.ticket)
+        {
+            slot.take();
+        }
+    }
+}
+
+pub(crate) fn listen(stop: Arc<AtomicBool>) -> Result<()> {
+    let owner = Arc::new(Launcher::default());
+    CURRENT
+        .set(owner.clone())
+        .map_err(|_| "launcher already connected")?;
+    std::thread::Builder::new()
+        .name("launcher-lifetime".into())
+        .spawn(move || {
+            let mut input = std::io::stdin().lock();
+            println!("ui-viewer-ready");
+            loop {
+                let mut line = String::new();
+                if !matches!(input.by_ref().take(64).read_line(&mut line), Ok(1..=63))
+                    || !line
+                        .strip_suffix('\n')
+                        .is_some_and(|s| owner.receive(s.trim_end_matches('\r')))
+                {
+                    break;
+                }
+            }
+            owner.revoke();
+            stop.store(true, Ordering::Release);
+        })?;
+    Ok(())
+}

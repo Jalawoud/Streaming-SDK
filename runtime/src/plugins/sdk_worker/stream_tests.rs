@@ -1,6 +1,9 @@
 use super::*;
 use crate::session::{HOST_MODULE, SESSION_MODULE, TRANSPORT_MODULE};
 
+#[cfg(any(windows, target_os = "linux"))]
+mod host_commands;
+
 fn check_stream_roles(
     mut check: impl FnMut(&'static str, &[(&[u8], usize)]) -> Result<()>,
 ) -> Result<()> {

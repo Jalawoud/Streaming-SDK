@@ -4,6 +4,8 @@
 #include "endpoint.h"
 #include "launcherplugins.h"
 #include "library.h"
+#include "libraryview.h"
+#include "viewer.h"
 #include "calibrationbridge.h"
 #include <QCoreApplication>
 #include <QDir>
@@ -11,6 +13,7 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QUdpSocket>
+#include <QTimer>
 #include <QUrl>
 #include <utility>
 
@@ -26,11 +29,18 @@ class ClientBridge : public QObject {
   const bool provider = hasHostProvider(executable);
   LauncherPlugins pluginManager;
   QProcess child, exporter, poller;
+  QTimer commandDeadline;
+  ViewerHost viewerHost;
+  ViewerSession viewer;
+  ViewerFollowup continuation;
   CalibrationBridge calibrationWorker;
   QString checking;
   QString task;
   QByteArray output, stderrTail;
   LibrarySnapshot library;
+  LibraryView libraryView;
+  QString viewSelection;
+  bool viewFailed = false;
   QString endpointOfLibrary, launching;
   QString serviceEndpoint, serviceIdentity, serviceTile;
   QByteArray serviceGrant;
@@ -87,9 +97,37 @@ class ClientBridge : public QObject {
     pendingPlugins = std::move(next);
   }
   bool logsVideo() const { return task == "stream" || task == "demo-video"; }
+  void finishLibraryView(bool ok) {
+    commandDeadline.stop();
+    const auto games = libraryView.finish(library.games, ok && !viewFailed ? output : QByteArray());
+    output.clear();
+    const auto selected = std::exchange(viewSelection, {});
+    emit snapshot(library.name, games, selected);
+    emit done(true); // The authenticated library already succeeded.
+  }
+  bool startLibraryView(const QString &selected) {
+    if (!serviceEndpoint.isEmpty() || continuation.clock.isValid()) return false;
+    const auto rows = libraryView.prepare(endpointOfLibrary, library.identity, library.games);
+    if (rows.isEmpty()) return false;
+    viewSelection = selected;
+    viewFailed = false;
+    output.clear();
+    commandDeadline.start(5000);
+    child.start(executable, libraryView.command());
+    if (libraryView.pending()) {
+      if (child.write(rows) != rows.size()) viewFailed = true;
+      child.closeWriteChannel();
+    }
+    return true;
+  }
   void readOutput() {
     const auto bytes = child.readAllStandardOutput();
-    if (logsVideo()) emit videoOutput("stdout", bytes);
+    if (libraryView.pending() && (viewFailed || output.size() + bytes.size() > LibraryView::limit)) {
+      viewFailed = true;
+      if (child.state() != QProcess::NotRunning) child.kill();
+      return;
+    }
+    if (task == "demo-video") emit videoOutput("stdout", bytes);
     output += bytes;
     if (task != "stream")
       return;
@@ -105,6 +143,11 @@ class ClientBridge : public QObject {
       }
       const auto line = output.left(end).trimmed();
       output.remove(0, end + 1);
+      if (line.startsWith("ui-viewer-")) {
+        viewer.receive(line, viewerHost, child, continuation);
+        continue;
+      }
+      emit videoOutput("stdout", line + '\n');
       if (!connected && line.startsWith("ui-plugins "))
         readPluginReport(line.mid(11));
       if (!connected && line.startsWith("ui-fields ")) {
@@ -120,6 +163,7 @@ class ClientBridge : public QObject {
         exitRequested = true;
       if (!connected && line == "live media connection started") {
         connected = true;
+        viewer.connected(child);
         setActivePlugins(pendingPlugins);
         emit appConnected(launching);
         emit streamConnected();
@@ -132,6 +176,7 @@ class ClientBridge : public QObject {
   }
   void readError(bool finished = false) {
     const auto bytes = child.readAllStandardError();
+    if (libraryView.pending()) return;
     if (logsVideo()) emit videoOutput("stderr", bytes);
     stderrTail += bytes;
     while (!stderrTail.isEmpty()) {
@@ -230,12 +275,20 @@ public:
       if (e == QProcess::FailedToStart)
         emit exported(false, exporter.errorString());
     });
+    commandDeadline.setSingleShot(true);
+    connect(&commandDeadline, &QTimer::timeout, this, [this] {
+      if (libraryView.pending()) viewFailed = true;
+      if ((task == "test-network" || libraryView.pending()) && child.state() != QProcess::NotRunning)
+        child.kill();
+    });
     connect(&child, &QProcess::readyReadStandardOutput, this,
             &ClientBridge::readOutput);
     connect(&child, &QProcess::readyReadStandardError, this,
             [this] { readError(); });
     connect(&child, &QProcess::errorOccurred, this, [this](auto e) {
       if (e == QProcess::FailedToStart) {
+        if (libraryView.pending()) return finishLibraryView(false);
+        commandDeadline.stop();
         viewing.reset();
         if (logsVideo()) emit videoFinished("failed to start: " + child.errorString().toUtf8());
         emit message(child.errorString());
@@ -245,11 +298,19 @@ public:
     connect(
         &child, &QProcess::finished, this,
         [this](int code, QProcess::ExitStatus st) {
+          commandDeadline.stop();
           readOutput();
           readError(true);
+          if (libraryView.pending()) return finishLibraryView(!code && st == QProcess::NormalExit);
           if (logsVideo())
             emit videoFinished(QByteArray(st == QProcess::NormalExit ? "normal exit, code=" : "crash exit, code=") + QByteArray::number(code));
           bool ok = !code && st == QProcess::NormalExit;
+          // Expose only the fixed connectivity command's bounded public
+          // result. Private diagnostics and stderr never enter a scene.
+          if (task == "test-network" && ok) {
+            if (output.isEmpty() || output.size() > 512) ok = false;
+            else emit connectivityResult(QString::fromUtf8(output).trimmed());
+          }
           if (task == "ui-operation-v1") {
             const auto doc = QJsonDocument::fromJson(output);
             ok = ok && !cancelled && doc.isObject();
@@ -278,6 +339,7 @@ public:
               }
               library = std::move(next);
               const auto selected = !serviceEndpoint.isEmpty() ? QString{} : libraryLoaded(endpointOfLibrary);
+              if (startLibraryView(selected)) return;
               emit snapshot(library.name, library.games, selected);
             } else
               emit message(tr("Invalid authenticated library response."));
@@ -287,13 +349,43 @@ public:
             emit message(
                 tr("Stopped waiting for pairing. Do not enter the old PIN."));
           viewing.reset();
-          if (task == "stream") setActivePlugins({});
+          if (task == "stream") {
+            viewer.stop(viewerHost, child);
+            setActivePlugins({});
+            if (continuation.clock.isValid()) {
+              if (ok && !exitRequested && continuation.live() &&
+                  run("refresh-library", continuation.endpoint, {})) return;
+              continuation = {};
+              ok = false;
+            }
+          } else if (task == "refresh-library" && continuation.clock.isValid()) {
+            const auto next = std::exchange(continuation, {});
+            if (ok && next.live() && next.identity == library.identity &&
+                next.endpoint == endpointOfLibrary && next.app == library.info["game"].toString() &&
+                (next.run.isEmpty() || next.run == library.runStamp)) {
+              if (next.patch.isEmpty()) {
+                if (run("ui-quit-session-v1", next.endpoint, {next.app})) return;
+              } else if (runChecked("stream", next.endpoint, next.resume, {}, next.patch)) return;
+            }
+            emit message(tr("Could not verify the current remote game. No remote action was taken."));
+            ok = false;
+          }
           emit done(ok);
         });
   }
+  // Trusted application only. Never register these operations with a scene.
+  void installViewerHost(ViewerHost host) { viewerHost = std::move(host); }
+  void revokeViewerAccess() {
+    continuation = {};
+    viewer.stop(viewerHost, child);
+  }
   // Set once by the trusted launcher before loading a UI provider.
+  bool configureLibraryView(const QStringList &args) {
+    return task.isEmpty() && serviceEndpoint.isEmpty() && validEndpoint(args.value(2)) &&
+           libraryView.configure(args);
+  }
   bool configureService(const QVariantMap &request, const QByteArray &grant) {
-    if (!acceptsLaunchRows || provider || !serviceEndpoint.isEmpty()) return false;
+    if (!acceptsLaunchRows || provider || !serviceEndpoint.isEmpty() || libraryView.enabled()) return false;
     if (grant.isEmpty()) return false;
     serviceGrant = grant;
     serviceEndpoint = request.value("serviceEndpoint").toString();
@@ -302,6 +394,20 @@ public:
     return !serviceEndpoint.isEmpty() && !serviceIdentity.isEmpty() && !serviceTile.isEmpty();
   }
   Q_INVOKABLE bool viewerConnected() const { return connected; }
+  bool providerEndpoints() const { return provider; }
+  // Read only the two public status flags from a completed stock probe.
+  // This is an unauthenticated observation and cannot establish authority.
+  bool probeStatus(bool &playing, bool &paired) const {
+    if (task != "probe" || !idle() || output.size() > 8192) return false;
+    static const QRegularExpression summary(
+        R"re(\Aunverified host: "(?:[^"\\]|\\.)*", ID "(?:[^"\\]|\\.)*", state "(?:[^"\\]|\\.)*", app ([0-9]{1,10}), version "(?:[^"\\]|\\.)*", HTTPS port [0-9]{1,5}, paired (true|false)\z)re");
+    const auto parts = summary.match(QString::fromUtf8(output).trimmed());
+    if (!parts.hasMatch()) return false;
+    bool valid;
+    playing = parts.captured(1).toUInt(&valid) != 0;
+    paired = parts.captured(2) == "true";
+    return valid;
+  }
   QStringList activePluginIds() const { return activePlugins.ids; }
   QStringList activePluginNames() const { return activePlugins.names; }
   QVariantMap activePluginRevisions() const { return activePlugins.revisions; }
@@ -332,6 +438,9 @@ public:
   }
 
 protected:
+  QString companionPath() const { return executable; }
+  QString libraryEndpoint() const { return endpointOfLibrary; }
+  virtual bool prepareStream(const QString &, QStringList &) const { return true; }
   // Storage belongs to the embedding application. A missing identity cannot
   // authorize a restore, and calibration reports success only after a save.
   virtual QString restoreIdentity() const { return {}; }
@@ -350,15 +459,17 @@ protected:
       return {};
     return ip.toString() + "-" + QString::number(port);
   }
-  static bool wakeMac(QString mac) {
+  static QByteArray wakePacket(QString mac) {
     static const QRegularExpression pattern(
-        "^(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$");
-    if (!pattern.match(mac).hasMatch())
-      return false;
-    auto bytes = QByteArray::fromHex(mac.remove(':').toLatin1());
-    if (bytes == QByteArray(6, '\0') || (bytes.at(0) & 1))
-      return false;
-    auto packet = QByteArray(6, char(0xff)) + bytes.repeated(16);
+        QStringLiteral(R"(\A(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\z)"));
+    if (!pattern.match(mac).hasMatch()) return {};
+    const auto bytes = QByteArray::fromHex(mac.remove(':').toLatin1());
+    if (bytes == QByteArray(6, '\0') || (bytes.at(0) & 1)) return {};
+    return QByteArray(6, char(0xff)) + bytes.repeated(16);
+  }
+  static bool wakeMac(const QString &mac) {
+    const auto packet = wakePacket(mac);
+    if (packet.isEmpty()) return false;
     QUdpSocket sock;
     return sock.writeDatagram(packet, QHostAddress::Broadcast, 9) ==
            packet.size();
@@ -377,6 +488,7 @@ public:
   }
   Q_INVOKABLE QString libraryIdentity() const { return library.identity; }
   Q_INVOKABLE void disconnectLocal() {
+    revokeViewerAccess();
     if (task == "stream" && child.state() != QProcess::NotRunning)
       child.closeWriteChannel();
   }
@@ -420,6 +532,11 @@ public:
   }
   Q_INVOKABLE bool runWithFields(QString cmd, QString endpoint, QStringList args,
                                  QVariantMap invocation) {
+    return runChecked(cmd, endpoint, args, invocation, {});
+  }
+private:
+  bool runChecked(QString cmd, QString endpoint, QStringList args,
+                  QVariantMap invocation, const QJsonObject &approved) {
     if (cmd != "stream" && !invocation.isEmpty()) return false;
     // The demo is local-only: no host, pairing, library, or endpoint setting.
     if (!serviceEndpoint.isEmpty()) {
@@ -491,12 +608,31 @@ public:
       if (library.identity.isEmpty() || endpoint != endpointOfLibrary ||
           args.isEmpty())
         return false;
+      if (!prepareStream(endpoint, args)) return false;
+      if (!approved.isEmpty()) {
+        auto flags = args.mid(1);
+        if (!StreamSettings::applyArgs(flags, approved)) return false;
+        args = QStringList{args.first()} + flags;
+      }
       if (invocation.contains("run")) return false;
       for (const auto &arg : args)
         if (arg.startsWith("--invocation=")) return false;
       bool useRun = true;
       std::unique_ptr<QLockFile> marker;
       if (!library.launch.prepare(launchContext(), library.identity, args, useRun, marker)) return false;
+      ViewerFollowup context;
+      if (useRun && serviceEndpoint.isEmpty() && invocation.isEmpty() &&
+          (args.value(1) == "--resume" || args.value(1) == "--launch") &&
+          std::any_of(library.games.cbegin(), library.games.cend(), [&](const QVariant &game) {
+            return game.toMap().value("appid").toString() == args.first();
+          })) {
+        context.endpoint = endpoint;
+        context.app = args.first();
+        context.identity = library.identity;
+        if (args.at(1) == "--resume") context.run = library.runStamp;
+        context.resume = args;
+        context.resume[1] = "--resume";
+      }
       if (useRun && !library.runStamp.isEmpty() && args.first() == library.info.value("game").toString())
         invocation["run"] = library.runStamp;
       if (!invocation.isEmpty()) {
@@ -504,6 +640,7 @@ public:
         if (data.size() > 16370) return false;
         args.append("--invocation=" + QString::fromLatin1(data));
       }
+      viewer.start(std::move(context));
       emit videoStarting();
       viewing = std::move(marker);
       launching = args.first();
@@ -536,11 +673,13 @@ public:
         env.remove("STREAMING_LIBRARY_FEATURES");
       child.setProcessEnvironment(env);
     }
+    if (command == "test-network") commandDeadline.start(30000);
     child.start(executable, QStringList{command, endpoint} + args);
     return true;
   }
 signals:
   void endpointUsed(QString endpoint);
+  void connectivityResult(QString summary);
   void appConnected(QString id);
   // These signals carry only stream/demo output. Other commands may contain
   // pairing credentials or private library data and must never be logged.

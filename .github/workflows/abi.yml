@@ -32,6 +32,8 @@ jobs:
           python3 -B tools/binding_catalog.py --check
           python3 -B tools/check_bindings.py
           python3 -B tools/native_inventory.py --check
+          python3 -B ../scripts/check-sandbox-tests.py
+          python3 -B ../scripts/check-sandbox.py --check
           python3 -B tools/coverage/test_entries.py
           python3 -B bindings/rust/tools/timing_types.py --check
           cargo install --locked --version 0.73.2 bindgen-cli
@@ -69,6 +71,8 @@ jobs:
           python3 -B tools/inventory.py --target-dir "$RUNNER_TEMP/sdk-doc" --require-all \
             --library target/debug/libstreaming_abi.so > "$RUNNER_TEMP/sdk-inventory.json"
           python3 -B tools/catalog.py --strict --check --inventory "$RUNNER_TEMP/sdk-inventory.json"
+          python3 -B ../scripts/check-sandbox.py --inventory "$RUNNER_TEMP/sdk-inventory.json" \
+            --out-dir "$RUNNER_TEMP/sandbox-review"
       - name: Test bindings against the same library
         run: |
           export GNUSTEP_OBJC_INCLUDE=/usr/include/GNUstep

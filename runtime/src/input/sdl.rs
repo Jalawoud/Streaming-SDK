@@ -5,13 +5,24 @@ use sdl2::sys::{self, SDL_GameControllerAxis as Axis, SDL_GameControllerButton a
 use std::{ffi::CStr, ptr::NonNull};
 use streaming_input::sdl::{SdlGamepad, SdlModel};
 
+#[cfg(any(target_os = "linux", windows))]
+pub(super) mod snapshot;
+
 #[cfg(sdl_controllers)]
 unsafe extern "C" {
+    #[cfg(any(target_os = "linux", windows))]
     fn ml_pad_feedback_select(
         handle: *mut sys::SDL_GameController,
         is_dualsense: i32,
         capabilities: *mut u16,
         owner: *mut u64,
+    );
+    fn ml_pad_feedback_select_scaled(
+        handle: *mut sys::SDL_GameController,
+        is_dualsense: i32,
+        capabilities: *mut u16,
+        owner: *mut u64,
+        percent: u8,
     );
     fn ml_pad_feedback_remove(handle: *mut sys::SDL_GameController);
     fn ml_pad_feedback_reset();
@@ -48,10 +59,19 @@ struct Sensor {
 #[cfg(sdl_controllers)]
 impl Sensor {
     fn read(&mut self, handle: *mut sys::SDL_GameController, i: usize) -> Option<[f32; 3]> {
+        let rate = unsafe { ml_pad_motion_rate(i as u8 + 1) };
+        self.read_at(handle, i, rate)
+    }
+
+    fn read_at(
+        &mut self,
+        handle: *mut sys::SDL_GameController,
+        i: usize,
+        rate: u16,
+    ) -> Option<[f32; 3]> {
         use std::time::{Duration, Instant};
         use sys::{SDL_SensorType::*, SDL_bool::*};
         let kind = [SDL_SENSOR_ACCEL, SDL_SENSOR_GYRO][i];
-        let rate = unsafe { ml_pad_motion_rate(i as u8 + 1) };
         if rate != self.rate {
             self.rate = rate;
             self.next = None;
@@ -77,6 +97,7 @@ impl Sensor {
             // Match M6's millisecond decimation and axis units.
             self.next = Some(now + Duration::from_millis(1000u64.div_ceil(rate.into())));
             let mut value = [0.0f32; 3];
+            self.value = None;
             if unsafe { sys::SDL_GameControllerGetSensorData(handle, kind, value.as_mut_ptr(), 3) }
                 == 0
             {
@@ -108,7 +129,7 @@ fn battery(level: sys::SDL_JoystickPowerLevel) -> Option<(u8, u8)> {
 
 const DUALSENSE: &str = "SDL DualSense";
 
-fn identity(model: SdlModel) -> (Family, &'static str) {
+pub(super) fn identity(model: SdlModel) -> (Family, &'static str) {
     use SdlModel::*;
     match model {
         Xbox360 | XboxOne | XboxSeries => (Family::Xbox, "SDL Xbox"),
@@ -264,6 +285,9 @@ impl Controller {
         }
     }
     fn read(&self, map: &Mapping) -> Pad {
+        map.apply(self.raw_sample())
+    }
+    fn raw_sample(&self) -> SdlGamepad {
         let handle = self.handle.as_ptr();
         let mut sample = SdlGamepad::default();
         // SAFETY: the handle remains open and SDL's joystick lock keeps the sample coherent.
@@ -279,8 +303,30 @@ impl Controller {
             axis(Axis::SDL_CONTROLLER_AXIS_TRIGGERLEFT),
             axis(Axis::SDL_CONTROLLER_AXIS_TRIGGERRIGHT),
         ];
-        map.apply(sample)
+        sample
     }
+    #[cfg(target_os = "linux")]
+    fn raw_surface(&mut self, missing: bool) -> Option<(bool, Touchpad)> {
+        if self.model != SdlModel::DualSense {
+            return None;
+        }
+        // evdev may appear before its associated hidraw node is readable.
+        let now = std::time::Instant::now();
+        if self.raw_touch.is_none() && missing && self.retry_touch.is_none_or(|next| now >= next) {
+            self.raw_touch = linux_touch::Reader::open(self.handle);
+            if self.raw_touch.is_none() && self.retry_touch.is_none() {
+                eprintln!("[input] DualSense touch unavailable, retrying while connected");
+            }
+            self.retry_touch = Some(now + std::time::Duration::from_secs(1));
+        }
+        let reading = self.raw_touch.as_mut()?.sample(self.id);
+        if reading.is_none() {
+            self.raw_touch = None;
+            self.retry_touch = None;
+        }
+        reading
+    }
+
     fn touchpad(&self, index: i32) -> Option<Touchpad> {
         let handle = self.handle.as_ptr();
         if unsafe { sys::SDL_GameControllerGetNumTouchpads(handle) } <= index {
@@ -345,6 +391,7 @@ impl Drop for JoystickLock {
 }
 
 pub struct Pads {
+    pub(super) controls: crate::viewer::controller::Cursor,
     controllers: Vec<Controller>,
     mapping: Option<Mapping>,
     #[cfg(target_os = "linux")]
@@ -399,6 +446,7 @@ impl Pads {
             // The viewer drains events; polling below still reads the state.
         }
         Ok(Self {
+            controls: Default::default(),
             controllers: Vec::new(),
             mapping: None,
             #[cfg(target_os = "linux")]
@@ -412,6 +460,29 @@ impl Pads {
         self.read_matching(|_| true)
     }
 
+    #[cfg(sdl_controllers)]
+    pub(super) fn viewer_read(
+        &mut self,
+        focused: bool,
+    ) -> crate::control::Result<(Sample, Option<&'static str>)> {
+        let (mut sample, selected) = self.read()?;
+        // A pending poll may return the previous frame. Do not refresh its
+        // timestamp or deliver that frame to a newly approved observer.
+        if !focused || !self.updating() {
+            self.controls.observe(
+                sample
+                    .primary
+                    .filter(|_| focused)
+                    .map(|p| [p.lx, p.ly, p.rx, p.ry]),
+            );
+        }
+        if focused && let Some(p) = &mut sample.primary {
+            self.controls
+                .sticks(&mut p.lx, &mut p.ly, &mut p.rx, &mut p.ry);
+        }
+        Ok((sample, selected))
+    }
+
     pub(super) fn updating(&self) -> bool {
         #[cfg(target_os = "linux")]
         if let Some(poll) = &self.poll {
@@ -420,29 +491,12 @@ impl Pads {
         false
     }
 
-    fn read_matching(
+    // Caller holds the joystick lock. Retire handles after releasing it.
+    fn discover(
         &mut self,
         matches: impl Fn(sys::SDL_JoystickID) -> bool,
-    ) -> crate::control::Result<(Sample, Option<&'static str>)> {
-        // SAFETY: the subsystem is live; update cached state and discover
-        // hotplug explicitly. Lock device indexes across enumeration and open.
-        #[cfg(target_os = "linux")]
-        if let Some(poll) = &mut self.poll {
-            match poll.ready() {
-                Some(false) => return Ok(poll.previous),
-                Some(true) => (),
-                None => self.poll = None,
-            }
-        }
-        #[cfg(target_os = "linux")]
-        if self.poll.is_none() {
-            unsafe { sys::SDL_GameControllerUpdate() };
-        }
-        #[cfg(not(target_os = "linux"))]
-        unsafe {
-            sys::SDL_GameControllerUpdate()
-        };
-        let mut lock = JoystickLock::acquire();
+        #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] allow_async: bool,
+    ) -> Vec<Controller> {
         // Retiring feedback can join the PCM worker, which may be using SDL.
         let retired: Vec<_> = self
             .controllers
@@ -461,7 +515,8 @@ impl Pads {
             }
             if let Some(handle) = NonNull::new(unsafe { sys::SDL_GameControllerOpen(index) }) {
                 #[cfg(target_os = "linux")]
-                if self.poll.is_none()
+                if allow_async
+                    && self.poll.is_none()
                     && unsafe {
                         sys::SDL_GameControllerGetVendor(handle.as_ptr()) == 0x28de
                             && sys::SDL_GameControllerGetProduct(handle.as_ptr()) == 0x1205
@@ -504,6 +559,33 @@ impl Pads {
                 });
             }
         }
+        retired
+    }
+
+    fn read_matching(
+        &mut self,
+        matches: impl Fn(sys::SDL_JoystickID) -> bool,
+    ) -> crate::control::Result<(Sample, Option<&'static str>)> {
+        // SAFETY: the subsystem is live; update cached state and discover
+        // hotplug explicitly. Lock device indexes across enumeration and open.
+        #[cfg(target_os = "linux")]
+        if let Some(poll) = &mut self.poll {
+            match poll.ready() {
+                Some(false) => return Ok(poll.previous),
+                Some(true) => (),
+                None => self.poll = None,
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if self.poll.is_none() {
+            unsafe { sys::SDL_GameControllerUpdate() };
+        }
+        #[cfg(not(target_os = "linux"))]
+        unsafe {
+            sys::SDL_GameControllerUpdate()
+        };
+        let mut lock = JoystickLock::acquire();
+        let retired = self.discover(matches, true);
         if self.controllers.is_empty() {
             self.mapping = None;
         } else if self.mapping.as_ref().is_none_or(|map| {
@@ -537,8 +619,10 @@ impl Pads {
         if let Some(map) = &self.mapping {
             for (index, pad) in self.controllers.iter_mut().enumerate() {
                 let (family, label) = identity(pad.model);
-                sample.add(pad.read(map), family, index == map.primary);
+                let state = pad.read(map);
+                sample.add(state, family, index == map.primary);
                 if index != map.primary {
+                    sample.local_shortcuts(index, state.buttons);
                     continue;
                 }
                 sample.touchpad = match family {
@@ -551,31 +635,10 @@ impl Pads {
                     None
                 };
                 #[cfg(target_os = "linux")]
-                if pad.model == SdlModel::DualSense {
-                    // evdev can appear before its sibling hidraw node is readable.
-                    let now = std::time::Instant::now();
-                    if pad.raw_touch.is_none()
-                        && sample.touchpad.is_none()
-                        && pad.retry_touch.is_none_or(|next| now >= next)
-                    {
-                        pad.raw_touch = linux_touch::Reader::open(pad.handle);
-                        if pad.raw_touch.is_none() && pad.retry_touch.is_none() {
-                            eprintln!(
-                                "[input] DualSense touch unavailable, retrying while connected"
-                            );
-                        }
-                        pad.retry_touch = Some(now + std::time::Duration::from_secs(1));
-                    }
-                    if let Some(reader) = &mut pad.raw_touch {
-                        if let Some((click, surface)) = reader.sample(pad.id) {
-                            sample.touchpad = Some(surface);
-                            if click {
-                                sample.primary.get_or_insert_default().buttons |= TOUCHPAD_CLICK;
-                            }
-                        } else {
-                            pad.raw_touch = None;
-                            pad.retry_touch = None;
-                        }
+                if let Some((click, surface)) = pad.raw_surface(sample.touchpad.is_none()) {
+                    sample.touchpad = Some(surface);
+                    if click {
+                        sample.primary.get_or_insert_default().buttons |= TOUCHPAD_CLICK;
                     }
                 }
                 selected = Some(label);
@@ -594,8 +657,13 @@ impl Pads {
         Ok((sample, selected))
     }
 
-    #[cfg(sdl_controllers)]
+    #[cfg(all(sdl_controllers, test, target_os = "linux"))]
     pub fn feedback(&mut self) -> super::Feedback {
+        self.feedback_scaled(100)
+    }
+
+    #[cfg(sdl_controllers)]
+    pub fn feedback_scaled(&mut self, percent: u8) -> super::Feedback {
         #[cfg(target_os = "linux")]
         if let Some(poll) = &self.poll
             && poll.pending
@@ -615,11 +683,12 @@ impl Pads {
         // The viewer alone owns the handle. Never open endpoints while holding
         // the joystick lock (the PCM backend may call back into SDL).
         unsafe {
-            ml_pad_feedback_select(
+            ml_pad_feedback_select_scaled(
                 handle,
                 dualsense.into(),
                 &mut result.caps,
                 &mut result.speaker_owner,
+                percent,
             );
         }
         if let Some(pad) = selected {

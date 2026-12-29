@@ -1,4 +1,5 @@
 """Open trusted linked providers through each binding's native resource API."""
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -15,6 +16,7 @@ def native_resources(Scenario):
         package.mkdir()
         private.mkdir()
         _present(Scenario, str(package), str(private))
+        _rgba(Scenario, str(package), str(private))
     _portable(Scenario)
     _encoder(Scenario)
     s = Scenario("diagnostics")
@@ -29,6 +31,24 @@ def native_resources(Scenario):
         reason="Output busy", audit_id=None))
     s.call("lifecycle.warn_within", ["Output busy", 3_000_000_000], None)
     s.call("lifecycle.finish", result="finished")
+    s.run(subset=True, resources=True)
+
+
+def _rgba(Scenario, package, private):
+    config = dict(id="org.example.rgba", version="1.0.0", bundled_plugins=package)
+    s = Scenario("native", dict(config, private_data=private))
+    contract = "video-render/1"
+    binding = dict(id="core.video-render.rgba", name="RGBA", contract=contract, version="1.0.0")
+    s.call("register.media", dict(binding=binding, entry="rgba"), None)
+    video = dict(contract=contract, width=2, height=2, fps=60, format=1, flags=65552)
+    s.peer("native.authorize", dict(config, contract=contract), True)
+    s.call("media.open", video, 1)
+    data = b'{"id":42,"decoder_output_us":99}\nabcdef'
+    s.error("media.submit", data, diagnostic=b"renderer target mismatch")
+    s.error("media.submit_rgba", data[:-1], diagnostic=b"incorrect renderer frame size")
+    s.call("media.submit_rgba", data, b"aef\xffbef\xffcef\xffdef\xff")
+    s.call("media.submit_rgba", b'{"id":42,"overlay":1,"decoder_output_us":99}\nabcdef', b"")
+    s.call("media.close", result=None)
     s.run(subset=True, resources=True)
 
 
@@ -98,6 +118,8 @@ def _present(Scenario, package, private):
     s.call("media.close", result=None)
 
     authorize("video-repair")
+    _schedule(s)
+    authorize("video-repair")
     s.call("media.open", dict(contract="video-repair/1", width=16, height=16,
                               format=1, flags=8, fps=60, detail=500), 1)
     s.error("media.repair", "frame", diagnostic=b"missing resource or wrong kind")
@@ -111,13 +133,47 @@ def _present(Scenario, package, private):
     authorize("video-pacing")
     s.call("pacing.load", result=None)
     s.call("pacing.open", [60, 120, 1, 1, 1, 0, 1, 1000, 9950, 120, 500, 1], None)
-    s.call("pacing.planner", result=None)
+    if os.name == "nt":
+        s.error("pacing.planner", code=3, diagnostic=b"unsupported operation")
+    else:
+        s.call("pacing.planner", result=None)
     s.call("pacing.plan", [{}, [1000, 1111]], [10111, 1])
     s.call("pacing.graph", ["canvas", 0], 0)
     s.call("pacing.graph", ["canvas", 1], 1)
     s.call("pacing.close", result=None)
     s.call("pacing.unload", result=None)
     s.run(subset=True, resources=True)
+
+
+def _schedule(s):
+    # Windows lends four different, inert pointers to the linked callback.
+    # Linux supplies a scalar Vulkan schedule with no surface or device.
+    windows = os.name == "nt"
+    options = dict(contract="video-repair/1", width=32, height=16, format=1, fps=60, detail=500)
+    plan = dict(id=9007199254740993, epoch=42, now_us=4000, previous_target_us=2000,
+                decoded_us=3800, refresh_us=8333, overlap_us=301)
+    if windows:
+        options.update(flags=0, device="renderer")
+        plan.update(context="immediate", back="back", target="view", scheduled=True)
+    else:
+        options.update(flags=8)
+        plan.update(adaptive=True, predict=True, gpu_decode_us=450, gpu_draw_us=870, handoff_us=2900)
+    s.call("media.open", options, 1)
+    s.call("media.repair.capabilities", result=dict(
+        backend="d3d11" if windows else "vulkan", vulkan_fsr=True, deadline_swap=False))
+    s.error("media.repair.plan", plan, diagnostic=b"frame repair requires original frame metadata")
+    answer = dict(reconstructed=False, rtp=0, target_us=10001, source_period_us=16667,
+                  earliest_us=0 if windows else 4800, fraction=0.,
+                  stall=None if windows else dict(wait_us=10000, fraction=1.625))
+    s.call("media.metadata", dict(tags=[17, 0, 1, 0], reassembled_us=100), None)
+    if windows:
+        s.error("media.repair.plan", dict(plan, back="view"),
+                diagnostic=b"missing resource or wrong kind")
+    s.call("media.repair.plan", plan, answer)
+    s.call("media.metadata", dict(tags=[17, 0xffffffff, 1, 0], reassembled_us=100), None)
+    s.call("media.repair.plan", plan, dict(answer, reconstructed=True, target_us=10002,
+                                             fraction=0. if windows else 1.125))
+    s.call("media.close", result=None)
 
 
 def _portable(Scenario):
@@ -129,6 +185,16 @@ def _portable(Scenario):
     flags = dict(prepare=True, event=True, invoke=True, observe=True)
     done = dict(action="fulfilled", value=None)
     s.call("attach", result=dict(result=dict(done, value=flags), rollback=None))
+    if os.name == "nt":
+        # Windows requires a real shared NT handle. A name alone must fail.
+        surface = dict(storage="d3d11", format=1, subresource=0, resource="unbound")
+        media = dict(sequence=1, timestamp_ns=2, width=2, height=3, surface=surface)
+        s.error("observe_native", dict(stream=stream, media=media),
+                diagnostic=b"missing resource or wrong kind")
+        s.peer("portable.close", reply=done)
+        s.call("close", result=done)
+        s.run(subset=True)
+        return
     plane = dict(resource="plane", offset=7, stride=8, acquire_fence="ready")
     surface = dict(storage="dmabuf", fourcc=1, modifier=2**64-1)
     frame = dict(sequence=1, timestamp_ns=2, width=2, height=3)

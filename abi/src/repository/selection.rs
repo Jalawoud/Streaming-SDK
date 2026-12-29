@@ -31,7 +31,7 @@ struct Request {
 pub(crate) fn project(s: sdk::Selected, active: Vec<sdk::ActivePlugin>) -> Result<Vec<u8>> {
     let filter = match s.filter {
         None => None,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         Some(sdk::Filter::Native(..)) => {
             // A data-only ABI response cannot execute or export an isolated image.
             return Err(Error::failed("local filters require the player sandbox"));
@@ -87,7 +87,7 @@ pub(super) fn accept(input: &[u8]) -> Result<Vec<u8>> {
 
 #[cfg(all(
     test,
-    target_os = "linux",
+    any(target_os = "linux", windows),
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 #[test]
@@ -102,19 +102,46 @@ fn isolated_filter_cannot_be_exported_or_silently_ignored() -> Result<()> {
         },
     ))?;
     let binding = dir.path().join("levels.json");
-    let library = dir.path().join("levels.so");
-    std::fs::write(&binding, json(object!({
-        "id":"core.video-filter.levels","name":"Levels","contract":"video-filter/1","version":"1.0.0"
-    }))?).map_err(Error::failed)?;
     // The data-only API should never try to execute even a structurally valid image.
-    let mut header = [0_u8; 64];
-    header[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    header[16] = 3;
-    header[18] = if cfg!(target_arch = "x86_64") {
-        62
-    } else {
-        183
+    #[cfg(windows)]
+    let (filename, contract, header) = {
+        let mut pe = [0u8; 64 + 24 + 240 + 40];
+        pe[..2].copy_from_slice(b"MZ");
+        pe[60] = 64;
+        pe[64..68].copy_from_slice(b"PE\0\0");
+        let machine: u16 = if cfg!(target_arch = "x86_64") {
+            0x8664
+        } else {
+            0xaa64
+        };
+        pe[68..70].copy_from_slice(&machine.to_le_bytes());
+        pe[70] = 1;
+        pe[84] = 240;
+        pe[86] = 2;
+        pe[88..90].copy_from_slice(&0x20bu16.to_le_bytes());
+        pe[156] = 3;
+        ("levels.worker", "video-filter-worker/1", pe)
     };
+    #[cfg(target_os = "linux")]
+    let (filename, contract, header) = {
+        let mut header = [0_u8; 64];
+        header[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        header[16] = 3;
+        header[18] = if cfg!(target_arch = "x86_64") {
+            62
+        } else {
+            183
+        };
+        ("levels.so", "video-filter/1", header)
+    };
+    let library = dir.path().join(filename);
+    std::fs::write(
+        &binding,
+        json(object!({
+            "id":"core.video-filter.levels","name":"Levels","contract":contract,"version":"1.0.0"
+        }))?,
+    )
+    .map_err(Error::failed)?;
     std::fs::write(&library, header).map_err(Error::failed)?;
     backend(manager.request(&[
         "install-native",

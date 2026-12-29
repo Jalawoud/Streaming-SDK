@@ -1,0 +1,58 @@
+[package]
+name = "streaming-peer-worker"
+version = "1.0.0"
+edition = "2024"
+description = "Isolated adapter for one approved native peer or one shared trust unit"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[features]
+default = ["worker-loader"]
+worker-loader = ["dep:libloading", "dep:libc", "dep:windows-sys"]
+trusted-embedding = ["serde_json/raw_value"]
+
+[[bin]]
+name = "streaming-peer-worker"
+path = "src/main.rs"
+required-features = ["worker-loader"]
+
+[[test]]
+name = "isolated"
+path = "tests/isolated.rs"
+required-features = ["worker-loader"]
+
+[dependencies]
+streaming-host-sdk = { path = "../../host", features = ["worker"] }
+libloading = { version = "0.8.9", optional = true }
+serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { version = "0.2", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader"], optional = true }
+
+[dev-dependencies]
+streaming-plugin-groups = { path = ".." }
+sha2 = "0.10"
+tempfile = "3"
+
+[target.'cfg(any(target_os = "linux", windows))'.dev-dependencies]
+streaming-host-plugins = { path = "../../host-plugins" }
+streaming-sandbox = { path = "../../host/sandbox", features = ["security"] }
+streaming-security = { path = "../../host/security" }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_WindowsProgramming"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+strip = "symbols"

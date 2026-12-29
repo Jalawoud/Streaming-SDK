@@ -260,3 +260,66 @@ fn only_the_live_exchange_on_the_bound_channel_can_supply_a_parent() {
     assert!(slot.resolve(Some(1)).is_err());
     assert!(slot.resolve(Some(2)).is_ok());
 }
+
+#[test]
+fn a_file_alias_is_bound_to_the_pinned_resource_on_every_hop() {
+    use streaming_host_sdk::privileges::FileAction;
+    let read = FileAction::Read.operation("profile").unwrap();
+    let write = FileAction::Write.operation("profile").unwrap();
+    let entry = operation("apply");
+    let mut policy = Policy::default();
+    let grants = [read.clone(), entry.clone()];
+    for op in &grants {
+        policy.register(op.clone(), Access::Ordinary).unwrap();
+    }
+    let a = activate(&policy, "a", Level::User, &grants);
+    let b = activate(&policy, "b", Level::User, &grants);
+    let status_only = activate(&policy, "other", Level::User, std::slice::from_ref(&entry));
+    let pinned = |approval, id| {
+        Principal::reviewed(approval)
+            .with_file_scope(&read, id)
+            .unwrap()
+    };
+    assert!(Principal::reviewed(&a).with_file_scope(&read, "").is_err());
+    assert!(
+        Principal::reviewed(&a)
+            .with_file_scope(&write, "x")
+            .is_err()
+    );
+    assert!(
+        Principal::reviewed(&a)
+            .with_file_scope(&entry, "x")
+            .is_err()
+    );
+    assert!(
+        Principal::reviewed(&status_only)
+            .with_file_scope(&read, "x")
+            .is_err()
+    );
+    assert!(pinned(&a, "x").with_file_scope(&read, "y").is_err());
+    let shared = Principal::reviewed(&a);
+    assert!(shared.clone().with_file_scope(&read, "x").is_err());
+    let check = |chain: &CallChain| chain.check("session-a", &read, Access::Ordinary);
+    assert_eq!(check(&CallChain::start(shared)), Decision::WrongScope);
+    let source = CallChain::start(pinned(&a, "x"));
+    assert_eq!(check(&source), Decision::Granted);
+    for recipient in [pinned(&b, "y"), Principal::reviewed(&b)] {
+        let mut call = source.enter(&entry, recipient, None).unwrap();
+        assert_eq!(check(call.chain()), Decision::WrongScope);
+        assert_eq!(
+            call.delegate("session-a", &read),
+            Err(InterfaceError::Denied)
+        );
+    }
+    let call = source.enter(&entry, pinned(&b, "x"), None).unwrap();
+    assert_eq!(check(call.chain()), Decision::Granted);
+    let via = call.chain().contributed(&entry, pinned(&b, "y")).unwrap();
+    assert_eq!(check(&via), Decision::WrongScope);
+    let no_file = CallChain::start(Principal::reviewed(&status_only))
+        .enter(&entry, pinned(&b, "x"), None)
+        .unwrap();
+    assert_eq!(check(no_file.chain()), Decision::Unapproved);
+    let queued = call.chain().clone();
+    a.revoke();
+    assert_eq!(check(&queued), Decision::Revoked);
+}

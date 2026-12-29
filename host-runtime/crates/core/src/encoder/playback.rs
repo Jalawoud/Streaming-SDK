@@ -2,8 +2,12 @@
 //! session hooks. Discovery, probe and open each enforce current permissions.
 use super::*;
 
+#[cfg(test)]
+mod cpu;
+
 /// Only the verified SDR capture path can fuse a host plan into conversion.
 /// CPU frame plans have already run at capture and must not be reapplied.
+#[cfg(target_os = "linux")]
 pub(super) fn supports_color_matrix(route: &str, config: &EncoderConfig) -> bool {
     config.input == FrameKind::DmaBuf
         && !matches!(
@@ -80,8 +84,58 @@ impl EncoderModule {
     pub(crate) fn playback_source(&self) -> Option<&Path> {
         self.playback.as_ref().map(|r| r.source.as_path())
     }
+
+    /// An approved, provider-qualified preference may request CPU capture first for SDR.
+    /// Pending or unavailable packages leave ordinary hardware priority intact.
+    #[cfg(windows)]
+    pub(crate) fn cpu_capture_registry(
+        &self,
+        settings: &Settings,
+        preferred: Option<&str>,
+        active: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Option<EncoderRegistry> {
+        use std::sync::atomic::Ordering;
+        use streaming_host_module_state::permissions::Status;
+        let registration = self.playback.as_ref()?;
+        let (owner, candidate) = settings
+            .option("encoder")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .or(preferred)?
+            .split_once('/')?;
+        if owner != registration.id
+            || !streaming_host_sdk::encoder::valid_backend_id(candidate)
+            || !matches!(
+                registration.provider.review().ok()?.status,
+                Status::Approved
+            )
+        {
+            return None;
+        }
+        let provider = registration
+            .provider
+            .playback_attempt_for_capture(move || {
+                if !active.load(Ordering::Acquire) {
+                    return false;
+                }
+                if !crate::capture::desktop::eligible_input_desktop() {
+                    active.store(false, Ordering::Release);
+                    return false;
+                }
+                active.load(Ordering::Acquire)
+            })?;
+        let mut registry = EncoderRegistry::default();
+        registry.add_configured(
+            registration.id.clone(),
+            provider,
+            registration.provider.logger(),
+        );
+        register_builtin(&mut registry);
+        Some(registry)
+    }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn playback_pins_one_reviewed_package_until_restart() {
     use ed25519_dalek::{Signer, SigningKey, pkcs8::EncodePublicKey};

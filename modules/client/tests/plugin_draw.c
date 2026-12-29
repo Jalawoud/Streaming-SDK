@@ -87,12 +87,14 @@ static void pixel(int x, int y, int r, int g, int b) {
 }
 
 int main(int argc, char **argv) {
-    assert(argc == 4);
+    assert(argc == 6);
     StreamingOpenV1 info = {.size = sizeof(info), .width = W, .height = H, .fps = 60, .format = 1};
     StreamingPluginManager *manager = streaming_plugins_create("draw-test", "1.0.0", argv[1], argv[2]);
     assert(manager);
     StreamingPluginDraw *draw = streaming_draw_open(manager, &info, NULL);
     assert(draw && !streaming_draw_count(draw));
+    StreamingEffectPlanV1 plan = {.size = sizeof(plan)};
+    assert(!streaming_draw_effect_plan(draw, &plan));
     assert(!streaming_draw_sdl(draw, NULL, 0, 0, 0) && !streaming_draw_redraw(draw, 0));
     streaming_draw_reset(draw);
     streaming_draw_close(draw);
@@ -108,6 +110,45 @@ int main(int argc, char **argv) {
     assert(window);
     SDL_Renderer *renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
     assert(renderer);
+    manager = streaming_plugins_create("draw-test", "1.0.0", argv[1], argv[4]);
+    assert(manager);
+    draw = streaming_draw_open(manager, &info, renderer);
+    assert(draw && streaming_draw_count(draw) == 1);
+    assert(streaming_draw_effect_plan(draw, &plan) == 1);
+    assert(plan.size == sizeof(plan) && plan.scale == STREAMING_SCALE_SHARP_BILINEAR &&
+           plan.deband == 8 && plan.dither == 2);
+    plan.size = 1;
+    assert(streaming_draw_effect_plan(draw, &plan) == -1);
+    plan.size = sizeof(plan);
+    streaming_draw_close(draw);
+    streaming_plugins_destroy(manager);
+
+    manager = streaming_plugins_create("draw-test", "1.0.0", argv[1], argv[5]);
+    assert(manager);
+    draw = streaming_draw_open(manager, &info, renderer);
+    assert(draw && streaming_draw_count(draw) == 2);
+    assert(streaming_draw_effect_plan(draw, &plan) == 1);
+    assert(plan.scale == STREAMING_SCALE_SHARP_BILINEAR && plan.deband == 8 && plan.dither == 2);
+    streaming_draw_close(draw);
+    StreamingDrawOpenV1 args = {.base = info};
+    args.base.size = sizeof(args);
+    StreamingPluginSession *s = streaming_plugins_open(manager, "video-draw/1", &args.base);
+    assert(s);
+    int32_t front = streaming_plugins_claim(s, "picture.effect", 0);
+    int32_t next = streaming_plugins_claim(s, "picture.effect", 1);
+    assert(front >= 0 && next >= 0 && front != next);
+    assert(streaming_plugins_effect_plan(s, front, &plan) == 1);
+    assert(plan.scale == STREAMING_SCALE_SHARP_BILINEAR && plan.deband == 8 && plan.dither == 2);
+    assert(streaming_plugins_effect_plan(s, next, &plan) == 0);
+    assert(streaming_plugins_disable(s, front) == 1);
+    assert(streaming_plugins_effect_plan(s, front, &plan) == 0);
+    assert(streaming_plugins_effect_plan(s, next, &plan) == 1);
+    assert(plan.scale == STREAMING_SCALE_LINEAR && plan.deband == 8 && plan.dither == 2);
+    assert(streaming_plugins_disable(s, next) == 0);
+    assert(streaming_plugins_effect_plan(s, next, &plan) == 0);
+    streaming_plugins_close(s);
+    streaming_plugins_destroy(manager);
+
     SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
     assert(!SDL_RenderClear(renderer));
     manager = streaming_plugins_create("draw-test", "1.0.0", argv[1], argv[3]);
@@ -117,6 +158,7 @@ int main(int argc, char **argv) {
     draw = streaming_draw_open(manager, &info, renderer);
     if (!draw) fprintf(stderr, "%s\n", streaming_plugins_error());
     assert(draw && streaming_draw_count(draw) == 4 && streaming_draw_redraw(draw, 1) == 1);
+    assert(!streaming_draw_effect_plan(draw, &plan));
     streaming_plugins_destroy(manager); // sessions retain their libraries
     StreamingFrameMeta meta = {0};
     for (int i = 1; i <= 4; ++i) {

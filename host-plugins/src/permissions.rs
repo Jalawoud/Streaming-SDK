@@ -241,7 +241,9 @@ fn policy(
             match op.operation.as_str() {
                 "protected" => Access::Admin,
                 "process" | "audio_plan" | "frame_plan" | "input_plan" | "gamepad_plan"
-                | "launch_plan" => Access::UserOnly,
+                | "launch_plan" | "encoder_plan" | "encoder_observe" | "capture_observe"
+                | "portable.prepare" | "portable.event" | "portable.invoke" | "media.raw_video"
+                | "media.coded_video" | "media.opus" => Access::UserOnly,
                 "settings" | "state" | "observe" | "network" | "encoder" | "gpu" => {
                     Access::Ordinary
                 }

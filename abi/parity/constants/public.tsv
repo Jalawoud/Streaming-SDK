@@ -259,6 +259,7 @@ modules/updates	streaming_updates::TARGET	direct	bridge.constants	SDK string ide
 modules/usbip	streaming_usbip::MAX_TRANSFER	direct	bridge.constants	SDK numeric value.
 modules/web-console	streaming_host_web_console::MODULE	adapter	bridge.constants	Module id, contract, bundled version, target and byte limit. Validators remain in the SDK.
 plugins	streaming_client_plugins::native::RENDER_DECODE_OUTPUT	direct	bridge.constants	SDK numeric value.
+plugins	streaming_client_plugins::native::RENDER_RGBA	direct	bridge.constants	Request a brokered RGBA software render target without a native window.
 plugins	streaming_client_plugins::plugins::FaceMap::SWAP	adapter	bridge.constants	Destination indices from applying the built-in permutation to each source button.
 plugins	streaming_client_plugins::plugins::GRAYSCALE_ID	direct	bridge.constants	SDK string identifier.
 plugins	streaming_client_plugins::plugins::packaged::EFFECT	direct	bridge.constants	SDK string identifier.
@@ -284,3 +285,14 @@ runtime/streaming	streaming_compat::video::LOST	direct	bridge.constants	SDK nume
 runtime/streaming	streaming_compat::video::MAX_BYTES	direct	bridge.constants	SDK numeric value.
 runtime/streaming	streaming_compat::video::MAX_PACKETS	direct	bridge.constants	SDK numeric value.
 runtime/streaming	streaming_compat::video::RECORD_START	direct	bridge.constants	SDK numeric value.
+plugins	streaming_client_plugins::plugins::local::MAX_IMAGE	direct	bridge.constants	Linux and Windows local filter image limit in bytes.
+runtime/multiseat	streaming_client_multiseat::MODULE	owner	client.stream	Linked multiseat descriptor containing application-local function pointers. The client selects it during launch.
+plugins	streaming_client_plugins::native::extra::PAD_SNAPSHOT	direct	bridge.constants	Optional controller snapshot capability bit.
+plugins	streaming_client_plugins::viewer::REQUEST_LIMIT	direct	bridge.constants	Maximum bytes accepted in a viewer action request.
+host	streaming_host_sdk::session::processing::ENCODER_OBSERVE	adapter	bridge.constants	Registered hook name.
+host	streaming_host_sdk::session::processing::ENCODER_PLAN	adapter	bridge.constants	Registered hook name.
+plugins	streaming_client_plugins::viewer::REPLY_LIMIT	direct	bridge.constants	Maximum bytes in a scoped viewer reply.
+host	streaming_host_sdk::network::streaming::MAX_CHUNK	direct	bridge.constants	Maximum bytes in one transport chunk.
+host	streaming_host_sdk::encoder::worker::REGION_HINTS_MINOR	direct	bridge.constants	Minimum encoder worker minor version for frame region metadata.
+host	streaming_host_sdk::cpu_processor::OPERATION	direct	bridge.constants	Approved CPU processor grant. The CPU role has its own source and format scope.
+host	streaming_host_sdk::session::processing::CAPTURE_OBSERVE	adapter	bridge.constants	Registered capture observation hook name.

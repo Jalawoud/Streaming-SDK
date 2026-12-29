@@ -7,7 +7,7 @@ pub(crate) use pipe::transfer;
 
 use streaming_client_plugins::native::extra::LegacyEffect;
 pub(crate) use streaming_client_plugins::native::extra::{
-    DataView, Details, LocalFeedback, Surface,
+    AudioMetrics, DataView, Details, LocalFeedback, Surface,
 };
 
 fn data_view(data: &[u8], encoding: &CStr, format: Format, frame_bytes: usize) -> DataView {
@@ -190,7 +190,14 @@ impl Instance<Audio> {
 
     pub fn reports(&self) -> bool {
         self.module().extensions.extra.audio.is_some()
+            || self.module().extensions.extra.metrics.is_some()
             || self.module().extensions.local_feedback.is_some()
+    }
+    pub fn buffer_metrics(&mut self) -> Option<AudioMetrics> {
+        let f = self.module().extensions.extra.metrics?;
+        let mut sample = AudioMetrics::default();
+        // SAFETY: the sized, role-checked tail borrows a single output record.
+        (unsafe { f(self.raw().as_ptr(), &mut sample) } == 1 && sample.valid()).then_some(sample)
     }
     pub fn clock(&mut self) -> Option<hooks::Clock> {
         let f = self.module().extensions.extra.audio?;
@@ -204,6 +211,71 @@ impl Instance<Audio> {
 }
 #[cfg(sdl_controllers)]
 impl Instance<Controllers> {
+    #[cfg(any(target_os = "linux", windows))]
+    pub(crate) fn map_pads(
+        &mut self,
+        samples: &[abi::extra::PadSnapshot],
+        out: &mut [Pad],
+    ) -> Result<()> {
+        if samples.len() > 16 || out.len() != samples.len() || !self.module().allows("map") {
+            return Err("controller mapping not authorized".into());
+        }
+        let map = self
+            .module()
+            .extensions
+            .extra
+            .snapshots
+            .map
+            .ok_or("missing controller mapper")?;
+        // SAFETY: the checked layout promises a synchronous call and the
+        // two distinct arrays remain alive for exactly this invocation.
+        self.check(unsafe {
+            map(
+                self.raw().as_ptr(),
+                samples.as_ptr(),
+                out.as_mut_ptr().cast(),
+                samples.len() as u32,
+            )
+        })?;
+        if out.iter().any(|p| !p.valid_mapping()) {
+            return Err("invalid mapped controller buttons".into());
+        }
+        Ok(())
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    pub(crate) fn feedback_at(
+        &mut self,
+        token: u32,
+        slot: u8,
+        kind: u32,
+        motors: [u16; 2],
+        duration_ms: u16,
+    ) -> bool {
+        let Some(send) = self.module().extensions.extra.snapshots.feedback_at else {
+            return true;
+        };
+        if !self.module().allows("feedback_at")
+            || !self.module().allows("telemetry")
+            || token == 0
+            || slot >= 16
+        {
+            return false;
+        }
+        let effect = LegacyEffect {
+            kind,
+            sequence: 0,
+            low: motors[0],
+            high: motors[1],
+            duration_ms,
+            bytes: 0,
+            data: [0; 960],
+        };
+        // SAFETY: the approved destination and initialized scalar record are
+        // borrowed during this call. No effect data can be replaced by a reply.
+        unsafe { send(self.raw().as_ptr(), token, slot, &effect) == 1 }
+    }
+
     pub fn surface(&mut self) -> Result<Option<Surface>> {
         let Some(f) = self.module().extensions.extra.pad.surface else {
             return Ok(None);

@@ -1,6 +1,6 @@
 # Streaming protocols
 
-A trusted package can replace the entire network protocol. The host provider finds and authenticates peers and decides who can start a session. The session provider owns negotiation, transport, recovery and shutdown. The viewer lends it a stream I/O table for playback and input. Nothing on the wire has to be GameStream.
+A selected package can replace the network protocol. The host provider finds and authenticates peers and decides who can start a session. The session provider owns negotiation, transport, recovery and shutdown. The viewer lends it a stream I/O table for playback and input. Nothing on the wire has to be GameStream. The trusted application controls access to connections in [isolated mode](sandbox-providers.md).
 
 [GameStream](src/session/gamestream.rs) is the linked reference implementation of the [viewer roles](src/session/provider.rs). It retains common-c, the paired host profile, codec negotiation, launch and resume rules, Opus worker and optional [paired extensions](../plugins/src/plugins/client_protocol.rs). Stock builds still link common-c. An external implementation uses only [stream_provider.h](../client/include/stream_provider.h) and its public includes. The [C example](native/tests/stream_provider.c) demonstrates a separate TCP protocol.
 
@@ -16,14 +16,26 @@ Selecting PyroWave enables [automatic host negotiation](streaming/README.md). Th
 
 ## Package the two providers
 
-Put both bindings and their native libraries in `core-plugins/` beside the backend. Only install native code you trust. It runs with the privileges of your client. Each file contains one JSON object.
+Put both bindings and their native libraries in `core-plugins/` beside the backend. Each file contains one JSON object. Isolated workers have no direct socket or durable storage access. The older direct TCP example requires explicitly trusted native mode and has full client privileges.
 
 | Binding | Example |
 | --- | --- |
 | `host-provider.json` | `{"contract":"host-provider/1","id":"core.host-provider.test","name":"Room directory"}` |
 | `session-provider.json` | `{"contract":"session-provider/1","id":"core.session-provider.test","name":"Room stream"}` |
 
-Export `streaming_get_media_v1` from each library, for example `core.host-provider.test.so` and `core.session-provider.test.so` on Linux. Set the base size to the size of the complete role table, capabilities to zero, and supply every callback. Use `standalone-client plugins check-media` to validate the selection. Removing both bindings restores GameStream. A partial or broken selection fails before host commands or streaming.
+Export `streaming_get_media_v1` from each single-role library, for example `core.host-provider.test.so` and `core.session-provider.test.so` on Linux. A [multi-role package](native/tests/isolated_stream.c) exports `streaming_get_provider_v1` and names the owning library in each extra binding. Isolated host and session instances have separate processes even when they select the same image. Use the private handoff to transfer authorization.
+
+Set the base size to the size of the complete role table. Supply every required callback and advertise only implemented extensions. Use `standalone-client plugins check-media` to validate the selection. Removing both bindings restores GameStream. A partial or broken selection fails before host commands or streaming.
+
+## One approved connection
+
+For an isolated protocol, follow [the connected example](native/tests/connected_provider.c). Set `STREAMING_CONNECTED_PEER` and the full size of `StreamingConnectedHostV1` or `StreamingConnectedSessionV1` in [stream_provider.h](../client/include/stream_provider.h). Keep the ordinary callbacks. They run without a peer when approval is absent and should return failure if the protocol requires a connection.
+
+The trusted Rust application may install [`install_protocol_peer_resolver`](src/plugins/native/protocol/peer.rs) once before dispatch. Review the selected provider ID, release, image digest, command, activation and paired target. The address in a request is an untrusted hint. Ask the user before introducing an eligible peer. Call `request.approve(endpoint, stream)` with a newly connected TCP stream matching that exact approved socket address. Keep the returned revocation handle and return the single-use approval. Backend defaults grant no connection. Tsuki does not install a resolver for arbitrary packages.
+
+The host callback can borrow that one connection only during `call_connected`. The session has a separate approval for `negotiate_connected`. The same session peer remains available through the size-checked `StreamingConnectedIoV1` tail on start, pump, event and stop. Never retain the table after a callback. No plugin chooses an endpoint or receives a socket. Each positive result can be short. A zero result signals end of stream. Return code −2 means retry later and −1 means stop. Use at most 65,535 bytes per read or write, 10,000 operations and 128 MiB per second, subject to the smaller per-turn budgets in the [media guide](sandbox-providers.md).
+
+This grant permits arbitrary payloads on that connection. Only grant it to a provider authorized to send the data it receives to that peer. It provides no trusted framing, encryption, identity verification or content filtering of its own. Revocation closes the stream for subsequent work and cannot retract bytes already sent.
 
 ## Host provider
 
@@ -71,7 +83,7 @@ A stream request includes `address`, `app`, `host` (the selected library identit
 | `move`, `scroll`, `position` | `x, y` with `width, height` on absolute position |
 | `contact` | `pen, phase, id, x, y, pressure, major, minor, rotation, tool, buttons, tilt` using [desktop report conventions](../client/include/desktop_provider.h) |
 | `controller`, `pad` | `family, touchpad, capabilities` or `active, state`. State has `buttons, lt, rt, lx, ly, rx, ry`. |
-| `additional` | `pads` array with null for absent devices, otherwise `family, battery_supported, state, battery` |
+| `additional` | `pads` array with null for absent devices, otherwise `family, battery_supported, state, battery`. Forwarded snapshot devices can include `telemetry` with `capabilities, motion, sensor, fingers, contact` in the units and array order of `StreamingPadSnapshotV1`. Omitted telemetry releases all contacts. |
 | `motion`, `battery` | `sensor, value` (three axes) or `state, percent` |
 | `pad_mouse`, `pad_touch` | `x, y, left, right` or `surface, finger, phase, x, y, pressure` |
 

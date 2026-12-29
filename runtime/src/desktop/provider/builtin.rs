@@ -156,10 +156,7 @@ impl Capture {
                     self.position(input.x, input.y);
                 }
                 if action & wire::DELTA != 0 {
-                    self.link.use_active(|h| {
-                        h.output
-                            .relative(super::short(input.dx), super::short(input.dy))
-                    });
+                    self.relative(super::short(input.dx), super::short(input.dy));
                 }
                 if action & wire::PRESS != 0 {
                     self.click(1, true);
@@ -175,6 +172,9 @@ impl Capture {
         true
     }
 }
+
+#[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
+mod dispatch;
 
 #[cfg(test)]
 mod tests {

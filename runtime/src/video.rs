@@ -11,6 +11,7 @@ mod profile;
 pub use profile::Profile;
 #[cfg(windows)]
 mod composition;
+mod decoder_policy;
 #[cfg(windows)]
 mod dxgi;
 #[cfg(linux_pyrowave)]
@@ -530,6 +531,8 @@ const _: () = assert!(codec::MAX_PACKETS == streaming_compat::video::MAX_PACKETS
 
 struct Decoder {
     handle: DecoderHandle,
+    // Optional third-party policy, never given a packet or a surface.
+    selection: Option<decoder_policy::Selection>,
     // Linked codecs use this worker. Vulkan keeps it with the shared
     // display, and a separately packaged decoder owns its own contract.
     worker: Option<Builtin>,
@@ -556,6 +559,9 @@ impl Decoder {
         let Some(factory) = factory else {
             return Self::open(preference, mode, policy);
         };
+        if factory.policy_only() {
+            return Self::open_selected(preference, mode, policy, Some(factory));
+        }
         let profile = preference.profile();
         let hardware = factory.hardware();
         if preference.vaapi_device().is_some()
@@ -570,6 +576,7 @@ impl Decoder {
         }
         Ok(Self {
             handle: DecoderHandle::Package(factory.decoder(mode, profile)?),
+            selection: None,
             worker: None,
             plain_tags: [None; 4],
             software_retry: false,
@@ -632,6 +639,7 @@ impl Decoder {
     ) -> Self {
         Self {
             handle: DecoderHandle::Vulkan(display, None),
+            selection: None,
             worker: None,
             plain_tags: [None; 4],
             software_retry: false,
@@ -646,6 +654,15 @@ impl Decoder {
     }
 
     fn open(preference: &DecodePreference, mode: Mode, policy: DecoderPolicy) -> Result<Self> {
+        Self::open_selected(preference, mode, policy, None)
+    }
+
+    fn open_selected(
+        preference: &DecodePreference,
+        mode: Mode,
+        policy: DecoderPolicy,
+        selector: Option<Factory<VideoDecoder>>,
+    ) -> Result<Self> {
         if preference.vaapi_device().is_some() && policy == DecoderPolicy::Software {
             return Err("VA-API cannot be combined with a software-only decoder".into());
         }
@@ -687,8 +704,14 @@ impl Decoder {
         if !pyro && (preference.vaapi_device().is_some() || policy == DecoderPolicy::Hardware) {
             available |= codec::VAAPI;
         }
-        let (worker, order) = Self::plan(available, policy)?;
+        let (worker, mut order) = Self::plan(available, policy)?;
+        let selection = selector
+            .map(|factory| decoder_policy::Selection::apply(factory, mode, profile, &mut order))
+            .transpose()?;
         for (index, &backend) in order.iter().enumerate() {
+            if let Some(selected) = &selection {
+                selected.check()?;
+            }
             #[cfg(target_os = "linux")]
             let mut remaining_vaapi = Vec::new().into_iter();
             let (name, handle) = match backend {
@@ -730,11 +753,15 @@ impl Decoder {
             };
             if let Some(handle) = handle {
                 let hardware = backend != codec::SOFTWARE;
+                if selection.is_some() && !hardware {
+                    println!("[decode] using software FFmpeg with decoder policy");
+                }
                 if hardware && backend != codec::VAAPI {
                     println!("[decode] {name} device opened; waiting for hardware output");
                 }
                 return Ok(Self {
                     handle: DecoderHandle::Linked(handle, api),
+                    selection,
                     worker: Some(worker),
                     plain_tags: [None; 4],
                     software_retry: hardware && order[index + 1..].contains(&codec::SOFTWARE),
@@ -909,6 +936,9 @@ impl Decoder {
     }
 
     fn send(&mut self, unit: &AccessUnit, meta: FrameMeta) -> Result<()> {
+        if let Some(selection) = &self.selection {
+            selection.check()?;
+        }
         let len = i32::try_from(unit.data.len())?;
         let (native, api) = match &mut self.handle {
             DecoderHandle::Linked(native, api) => (native, *api),
@@ -940,6 +970,9 @@ impl Decoder {
         unit: Option<&AccessUnit>,
         #[cfg(windows)] direct: Option<(&mut dyn Renderer, u64)>,
     ) -> Result<DecodeOutput> {
+        if let Some(selection) = &self.selection {
+            selection.check()?;
+        }
         #[cfg(test)]
         if std::mem::take(&mut self.inject_failure) {
             return Err("injected decoder-output failure".into());
@@ -953,11 +986,15 @@ impl Decoder {
                 };
                 frame.1 = meta;
                 frame.1.decode_submit_us = unsafe { ml_frame_clock() };
-                return display.decode(
+                let output = display.decode(
                     unit.ok_or("missing PyroWave access unit")?,
                     &mut frame.0,
                     &mut frame.1.decode_submit_us,
                 );
+                if let Some(selection) = &self.selection {
+                    selection.check()?;
+                }
+                return output;
             }
             DecoderHandle::Package(d) => {
                 frame.1 = FrameMeta::default();
@@ -996,6 +1033,10 @@ impl Decoder {
                 )
             }
         };
+        if let Some(selection) = &self.selection {
+            // Revocation can race a blocking hardware output or download.
+            selection.check()?;
+        }
         match result {
             0 => Ok(DecodeOutput::Empty),
             n if n == frame.0.len() as i32 => Ok(DecodeOutput::Frame),
@@ -1067,6 +1108,29 @@ struct Frame(
 );
 
 impl Frame {
+    fn info(&self) -> crate::participation::Picture {
+        crate::participation::Picture {
+            width: self.3.width,
+            height: self.3.height,
+            format: self.2.0,
+            hdr: self.2.1,
+            frame: self.1.tags[0],
+            rtp: self.1.tags[1],
+        }
+    }
+    fn participate(&mut self, hooks: &crate::participation::ViewerHooks) {
+        if self.0.len() != self.2.size(self.3) {
+            return;
+        }
+        let info = self.info();
+        hooks.picture(info, &mut self.0, |view| {
+            let layer = crate::desktop::provider::Viewport {
+                source: view.source,
+                destination: view.destination,
+            };
+            self.5 = stack(self.5, Some(layer));
+        });
+    }
     fn trace_sample(&self, id: u64) -> crate::diagnostics::Sample {
         crate::diagnostics::Sample {
             decoded_us: self.4,
@@ -1379,7 +1443,7 @@ pub fn with_output<T>(
     }
     let mut startup = DisplayStartup::watch(signal)?;
     let mut post = providers.post;
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     if let Some((image, config)) = providers.isolated {
         let worker = crate::plugins::sandbox::worker::Filter::open(
             image,
@@ -1399,7 +1463,9 @@ pub fn with_output<T>(
         return Err("The SDL RGB check is unavailable on Vulkan output.".into());
     }
     #[cfg(linux_pyrowave)]
-    let upload = fixture || providers.decoder.is_some() || profile.0 < 0x10000;
+    let upload = fixture
+        || providers.decoder.as_ref().is_some_and(|d| !d.policy_only())
+        || profile.0 < 0x10000;
     #[cfg(linux_pyrowave)]
     if vulkan && !upload && policy == DecoderPolicy::Software {
         return Err("PyroWave requires a Vulkan decoder; software was requested".into());
@@ -1444,9 +1510,32 @@ pub fn with_output<T>(
     };
     #[cfg(linux_pyrowave)]
     if let Some(filters) = filters {
-        let decoder = upload
-            .then(|| Decoder::selected(providers.decoder, preference, mode, policy))
-            .transpose()?;
+        // A policy-only package preserves the direct Vulkan path. The
+        // resident decoder has only a hardware class to offer.
+        let (mut decoder, direct_policy) = if upload {
+            (
+                Some(Decoder::selected(
+                    providers.decoder,
+                    preference,
+                    mode,
+                    policy,
+                )?),
+                None,
+            )
+        } else {
+            let selected = providers
+                .decoder
+                .map(|factory| {
+                    decoder_policy::Selection::apply(
+                        factory,
+                        mode,
+                        profile,
+                        &mut vec![codec::DIRECT],
+                    )
+                })
+                .transpose()?;
+            (None, selected)
+        };
         let repair = providers
             .repair
             .map(|factory| smoothing::Smoothing::vulkan(factory, mode, profile, repair_tolerance))
@@ -1460,6 +1549,12 @@ pub fn with_output<T>(
             &filters,
             config.hide_until_connected,
         )?;
+        if let Some(selection) = direct_policy {
+            selection.check()?;
+            let mut resident = Decoder::vulkan(display.clone(), mode, profile, policy);
+            resident.selection = Some(selection);
+            decoder = Some(resident);
+        }
         return display.playback(
             mode,
             profile,
@@ -1904,7 +1999,7 @@ impl<'a> Playback<'a> {
             renderer,
             window,
             capture: None,
-            show_stats: false,
+            viewer: Default::default(),
             focused: true,
             post: Vec::new(),
             events,
@@ -1947,6 +2042,7 @@ pub struct Stats {
 // Keep one real picture. A later decode cancels all outstanding proposals.
 const MAX_PROPOSALS: usize = 4;
 struct Spare {
+    cooperative: bool,
     start: Instant,
     source: Frame,
     keep_for_redraw: bool,
@@ -1970,7 +2066,7 @@ impl Spare {
 pub struct Playback<'a> {
     window: Window,
     capture: Option<crate::desktop::Capture>,
-    pub show_stats: bool,
+    pub viewer: std::sync::Arc<crate::viewer::Viewer>,
     pub focused: bool,
     renderer: Box<dyn Renderer + 'a>,
     post: Vec<Box<dyn PostProcess>>,
@@ -2079,8 +2175,10 @@ impl Playback<'_> {
     pub fn vrr_active(&self) -> bool {
         self.renderer.vrr_active()
     }
-    pub fn queue_horizon_us(&self) -> u64 {
-        self.renderer.queue_horizon_us()
+    pub fn queue_horizon_us(&self, extra: Option<&crate::participation::ViewerHooks>) -> u64 {
+        let current = self.renderer.queue_horizon_us();
+        crate::viewer_constraints(extra)
+            .map_or(current, |(h, extra)| h.horizon_us_with(current, extra))
     }
     pub fn ullm_rate_limit_hz(&self) -> Option<i32> {
         self.renderer.ullm_rate_limit_hz()
@@ -2110,6 +2208,10 @@ impl Playback<'_> {
         self.capture.as_ref().map_or(0, |c| c.pad_buttons)
     }
     #[cfg(sdl_controllers)]
+    pub(crate) fn focused_panel(&self) -> Option<&crate::desktop::Panel> {
+        self.capture.as_ref()?.focused_panel()
+    }
+    #[cfg(sdl_controllers)]
     pub fn input_focused(&self) -> bool {
         self.capture.as_ref().map_or_else(
             || self.window.has_input_focus(),
@@ -2124,7 +2226,7 @@ impl Playback<'_> {
             c.sync();
             let actions = c.take_actions();
             if actions & 1 != 0 {
-                self.show_stats = !self.show_stats
+                self.viewer.toggle()
             }
             if actions & 2 != 0 {
                 self.renderer.toggle_overlay()
@@ -2209,7 +2311,7 @@ impl Playback<'_> {
                             println!("ui-disconnect-and-exit");
                             return true;
                         }
-                        Keycode::S => self.show_stats = !self.show_stats,
+                        Keycode::S => self.viewer.toggle(),
                         Keycode::F => self.renderer.toggle_overlay(),
                         _ => (),
                     }
@@ -2349,6 +2451,9 @@ impl Playback<'_> {
             let direct = (frame.2.0 & 0xc0000 != 0
                 && self.deferred.is_none()
                 && self.post.is_empty()
+                && !crate::HOOKS
+                    .get()
+                    .is_some_and(|h| h.needs_pixels(&frame.info()))
                 && self.digest.is_none()
                 && self.processed_digest.is_none()
                 && self.oracle.is_none()
@@ -2454,6 +2559,9 @@ impl Playback<'_> {
             }
             layer.apply(frame)?;
         }
+        if let Some(hooks) = crate::HOOKS.get() {
+            frame.participate(hooks);
+        }
         Ok(())
     }
 
@@ -2468,8 +2576,11 @@ impl Playback<'_> {
             // Direct Vulkan emits one frame per independent access unit.
             // Never let another decode reuse its slot before presentation.
             debug_assert!(self.deferred.is_none());
-            self.renderer
-                .prepare_handoff(&frame, self.presentation_id(id), self.show_stats)?;
+            self.renderer.prepare_handoff(
+                &frame,
+                self.presentation_id(id),
+                self.viewer.visible(),
+            )?;
             self.deferred = Some((id, frame));
             return Ok(());
         }
@@ -2518,7 +2629,8 @@ impl Playback<'_> {
         let (decoded, submitted) = (self.stats.decoded, self.stats.presented);
         self.raise_panel();
         let present = |mut frame: Frame| {
-            if !self.renderer.native_stats(self.show_stats) && self.show_stats {
+            let show_stats = self.viewer.visible();
+            if !self.renderer.native_stats(show_stats) && show_stats {
                 hud::draw(&mut frame, decoded, submitted, self.created.elapsed());
             }
             let result = self.renderer.submit(&frame, frame_id, self.oracle.as_mut());
@@ -2559,7 +2671,12 @@ impl Playback<'_> {
             feed.poll(|| self.renderer.timing_snapshot());
         }
         let accepted = outcome == Submission::Accepted;
-        let accepted_at = (accepted && !self.post.is_empty()).then(Instant::now);
+        let accepted_at = (accepted
+            && (!self.post.is_empty()
+                || crate::HOOKS
+                    .get()
+                    .is_some_and(|h| !h.frame_proposal.is_empty())))
+        .then(Instant::now);
         for layer in &mut self.post {
             layer.submitted(false, accepted);
         }
@@ -2571,15 +2688,28 @@ impl Playback<'_> {
             let renderer_redraw =
                 self.renderer.can_redraw() && !self.post.iter().any(|layer| layer.can_redraw());
             if let Some(start) = accepted_at
-                && let Some(layer) = self.post.last_mut()
                 && let Some(frame) = self.frames.last()
                 && !frame.0.is_empty()
             {
                 let interval = 1_000_000 / frame.3.fps.max(1) as u32;
                 let mut offsets = [0; MAX_PROPOSALS];
-                let count = layer.schedule(&frame.1, interval, &mut offsets)?;
+                let mut count = match self.post.last_mut() {
+                    Some(layer) => layer.schedule(&frame.1, interval, &mut offsets)?,
+                    None => 0,
+                };
+                let cooperative = count == 0
+                    && interval > 1
+                    && frame.0.len() == frame.2.size(frame.3)
+                    && crate::HOOKS
+                        .get()
+                        .is_some_and(|h| h.frame_proposal.active(&frame.info()));
+                if cooperative {
+                    offsets[0] = interval / 2;
+                    count = 1;
+                }
                 if count > 0 {
                     self.spare = Some(Spare {
+                        cooperative,
                         start,
                         source: self.frames.pop().unwrap(),
                         id: frame_id,
@@ -2691,7 +2821,7 @@ impl Playback<'_> {
             if self.deferred.is_none()
                 && Instant::now() < deadline
                 && self.renderer.handoff_ready()?
-                && let Some(layer) = self.post.last_mut()
+                && (s.cooperative || !self.post.is_empty())
             {
                 // Never feed a synthetic result into a later slot or redraw.
                 let base = &mut s.source;
@@ -2702,7 +2832,24 @@ impl Playback<'_> {
                     copy = Frame(base.0.clone(), base.1, base.2, base.3, 0, base.5);
                     &mut copy
                 };
-                if layer.extra(frame, unsafe { ml_frame_clock() }, index as u32)? {
+                let supplied = if s.cooperative {
+                    if let Some(pixels) = crate::HOOKS.get().and_then(|h| {
+                        h.frame_proposal
+                            .first(&frame.info(), &frame.0, |new| new.len() == frame.0.len())
+                    }) {
+                        frame.0 = pixels;
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    self.post.last_mut().expect("scheduled layer").extra(
+                        frame,
+                        unsafe { ml_frame_clock() },
+                        index as u32,
+                    )?
+                };
+                if supplied {
                     frame.1 = FrameMeta::default();
                     frame.4 = 0;
                     let accepted = if Instant::now() < deadline && self.renderer.handoff_ready()? {
@@ -2716,7 +2863,11 @@ impl Playback<'_> {
                     } else {
                         false
                     };
-                    layer.submitted(true, accepted);
+                    if !s.cooperative
+                        && let Some(layer) = self.post.last_mut()
+                    {
+                        layer.submitted(true, accepted);
+                    }
                     extra_viewport = accepted.then_some(frame.5);
                 }
             }
@@ -2752,6 +2903,9 @@ impl Playback<'_> {
                     for layer in layers.iter_mut() {
                         layer.apply(&mut frame)?;
                     }
+                    if let Some(hooks) = crate::HOOKS.get() {
+                        frame.participate(hooks);
+                    }
                     frame.1 = FrameMeta::default();
                     let outcome = self.renderer.submit(&frame, *id, None)?;
                     for layer in layers.iter_mut() {
@@ -2784,6 +2938,11 @@ impl Playback<'_> {
         &mut self,
         error: Box<dyn std::error::Error + Send + Sync>,
     ) -> Result<DecodeProgress> {
+        // Withdrawal cannot authorize a retry on a different device or
+        // a software fallback after a delayed decoder error.
+        if let Some(selection) = &self.decoder.selection {
+            selection.check()?;
+        }
         // Opening a VA display does not prove it can decode this profile.
         // Only auto-selection has candidates left, and none may replace a
         // working decoder once it has produced output.
@@ -2815,11 +2974,17 @@ impl Playback<'_> {
             error,
             "Dropping hardware reference state and attempting software recovery at an IDR",
         );
-        *self.decoder = Decoder::open(
+        let mut replacement = Decoder::open(
             &DecodePreference::Fallback(self.decoder.profile),
             self.decoder.mode,
             self.decoder.policy,
         )?;
+        if let Some(selection) = &self.decoder.selection {
+            selection.check()?;
+            println!("[decode] recovered on software FFmpeg with decoder policy");
+        }
+        replacement.selection = self.decoder.selection.take();
+        *self.decoder = replacement;
         self.recovering = true;
         Ok(DecodeProgress::NeedIdr)
     }
@@ -2920,7 +3085,7 @@ pub fn demo(
             }
             let start = Instant::now();
             playback.stats.measure_motion = true;
-            playback.show_stats = stats;
+            playback.viewer.set(stats);
             if graph {
                 playback.start_overlay();
             }
@@ -2956,6 +3121,91 @@ pub fn demo(
             Ok(())
         },
     )
+}
+
+/// Explicit no-display diagnostic for package codecs and CPU filters. It
+/// never opens pacing, repair, surfaces, sources or renderer providers and
+/// is never selected as a fallback after a presentation failure.
+pub(crate) fn planar_fixture(
+    mut input: impl Read,
+    signal: &AtomicBool,
+    preference: &DecodePreference,
+    mode: Mode,
+    policy: DecoderPolicy,
+) -> Result<()> {
+    use crate::plugins::native::VideoFilter;
+    let profile = preference.profile();
+    let mut prefs = crate::plugins::preferences();
+    let factory = Factory::<VideoDecoder>::select(&mut prefs)?
+        .ok_or("planar-only checks require a selected video-decode/1 package")?;
+    let mut decoder = Decoder::selected(Some(factory), preference, mode, policy)?;
+    let mut filters = Factories::<VideoFilter>::select(&mut prefs)?.filter(mode, profile)?;
+    let mut frame = Frame(
+        vec![0; profile.size(mode)],
+        FrameMeta::default(),
+        profile,
+        mode,
+        0,
+        None,
+    );
+    let mut before = openssl::sha::Sha256::new();
+    let mut after = openssl::sha::Sha256::new();
+    let mut decoded = 0;
+    let mut units = 0;
+    #[cfg(any(target_os = "linux", windows))]
+    let _traffic = crate::plugins::external::WireTotals::start();
+    for sequence in 0..600 {
+        if signal.load(Ordering::Acquire) {
+            return Err("planar check cancelled".into());
+        }
+        let Some(mut unit) = read_fixture_unit(&mut input, sequence)? else {
+            break;
+        };
+        unit.rtp = (u64::from(sequence) * 90_000 / mode.fps as u64) as u32;
+        unit.source_us = u64::from(sequence) * 1_000_000 / mode.fps as u64;
+        let meta = decoder.metadata(&unit)?;
+        decoder.send(&unit, meta)?;
+        units += 1;
+        loop {
+            match decoder.receive(
+                &mut frame,
+                Some(&unit),
+                #[cfg(windows)]
+                None,
+            )? {
+                DecodeOutput::Frame if decoded < units => (),
+                DecodeOutput::Empty => break,
+                _ => return Err("invalid planar fixture output".into()),
+            }
+            decoded += 1;
+            frame.5 = None;
+            before.update(&frame.0);
+            filters.apply(&mut frame)?;
+            after.update(&frame.0);
+        }
+    }
+    if decoded == 0 {
+        return Err("planar fixture produced no frames".into());
+    }
+    if let Some(selection) = &decoder.selection {
+        selection.check()?;
+        let (acquired, released) = decoder.surface_counts();
+        if decoder.hardware {
+            if acquired != decoded || released != decoded {
+                return Err("decoder hardware surface accounting mismatch".into());
+            }
+            println!("[decode] verified {decoded} hardware outputs with matching surface releases");
+        } else {
+            if (acquired, released) != (0, 0) {
+                return Err("unexpected hardware surface in software mode".into());
+            }
+            println!("[decode] verified {decoded} software outputs without hardware surfaces");
+        }
+    }
+    println!("planar only: access units {units}, decoded {decoded}, no presentation");
+    println!("canonical planar SHA-256: {}", hex::encode(before.finish()));
+    println!("filter output SHA-256: {}", hex::encode(after.finish()));
+    Ok(())
 }
 
 pub fn fixture(
@@ -3290,6 +3540,41 @@ mod tests {
             let (_, picture) = queue.pop_for_playback(true, 116, u64::MAX).unwrap();
             assert_eq!(picture.sequence, expected);
         }
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    #[ignore = "requires test-stream-limits.py --queue and an isolated test worker"]
+    fn isolated_limits_select_queued_picture() -> Result<()> {
+        let id = std::env::var("LIMITS_TEST_APPLICATION")?;
+        let _application = crate::Application::new("Stream constraints test", &id)
+            .initialize_with_paths(crate::ApplicationPaths::default())?;
+        let plan = crate::session::limits::queue_fixture()?;
+        let horizon = plan.horizon_us(3000);
+        assert_eq!(horizon, 20_000);
+        for (protection, next, age, expected) in [
+            (3000, 2, 6, 2),
+            (horizon, 2, 6, 1),
+            (horizon, 3, 6, 3),
+            (horizon, 2, 21, 2),
+            (3000, 2, 6, 2),
+        ] {
+            let mut queue = Queue::default();
+            for sequence in [1, next] {
+                let mut picture = unit(100, sequence == 1);
+                picture.sequence = sequence;
+                picture.pyro_packets.push(PyroPacket::default());
+                picture.arrived -= Duration::from_millis(age);
+                queue.push(picture);
+            }
+            let (_, picture) = queue.pop_for_playback(true, 240, protection).unwrap();
+            assert_eq!(picture.sequence, expected);
+            assert_eq!(queue.dropped, u64::from(expected != 1));
+        }
+        println!(
+            "PASS reviewed 20000 us kept frame 1 of 2, rejected gap and expiry, ordinary 3000 us chose frame 2"
+        );
+        Ok(())
     }
 
     #[test]

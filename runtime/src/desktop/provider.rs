@@ -32,6 +32,17 @@ pub(crate) struct Report {
 }
 
 impl DesktopEvent {
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn key(code: Scancode, down: bool, width: u32, height: u32) -> Self {
+        Self {
+            kind: if down { 1 } else { 2 },
+            code: code as u32,
+            width,
+            height,
+            ..Default::default()
+        }
+    }
+
     pub(super) fn from_sdl(e: &Event, (width, height): (u32, u32), p: Intent) -> Option<Self> {
         use Event::*;
         let mut input = Self {
@@ -178,15 +189,21 @@ impl Capture {
             modifiers,
         } = *report;
         match kind {
-            1 => self.link.use_active(|h| {
-                Held::transition(&mut h.keys, x as u8, y != 0, || {
-                    h.output.key(x as u8, y != 0, modifiers as i8)
-                })
-            }),
+            1 => {
+                let source = x as u8;
+                let mut target = source;
+                if y != 0
+                    && let Some(hooks) = crate::HOOKS.get()
+                {
+                    hooks
+                        .key_transform
+                        .apply(&source, &mut target, |_, k| *k != 0);
+                }
+                self.link
+                    .use_active(|h| h.key(source, target, y != 0, modifiers as i8))
+            }
             2 => self.click(x as u8, y != 0),
-            3 => self
-                .link
-                .use_active(|h| h.output.relative(short(x), short(y))),
+            3 => self.relative(short(x), short(y)),
             4 => self.position(x, y),
             5 => self.scroll(x, y),
             _ => unreachable!("validated desktop report"),
@@ -343,8 +360,8 @@ mod tests {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Viewport {
-    source: [f32; 4],
-    destination: [f32; 4],
+    pub(crate) source: [f32; 4],
+    pub(crate) destination: [f32; 4],
 }
 impl Default for Viewport {
     fn default() -> Self {
@@ -434,8 +451,129 @@ pub(crate) struct FocusedEvent {
     now_us: u64,
     viewport: Viewport,
 }
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
 impl FocusedEvent {
+    pub(crate) fn check_poll(
+        mapper: &mut crate::plugins::native::Instance<Desktop>,
+        sequence: u32,
+    ) {
+        let event = Self {
+            base: DesktopEvent {
+                kind: 10,
+                width: 1280,
+                height: 720,
+                ..Default::default()
+            },
+            pressure: 0.,
+            contacts_supported: 0,
+            now_us: crate::local_audio::shared_clock(),
+            viewport: Viewport::default(),
+        };
+        let mut reports = [InputReport::default(); 16];
+        let count = mapper.map(&event, &mut reports);
+        if sequence.is_multiple_of(2) {
+            assert_eq!(count, -2);
+        } else {
+            assert_eq!(count, 1);
+            assert_eq!(reports[0].base.x, sequence as i32);
+        }
+        let pulse = mapper.local_feedback().unwrap_or_default();
+        assert_eq!(
+            pulse.low,
+            if sequence.is_multiple_of(5) {
+                0
+            } else {
+                sequence as u16
+            }
+        );
+    }
+
+    pub(crate) fn check_mapper(mapper: &mut crate::plugins::native::Instance<Desktop>) {
+        let mut event = Self {
+            base: DesktopEvent {
+                kind: 5,
+                width: 1280,
+                height: 720,
+                dx: 3,
+                dy: -7,
+                ..Default::default()
+            },
+            pressure: 0.625,
+            contacts_supported: 1,
+            now_us: 420,
+            viewport: Viewport {
+                destination: [0., 0., 0.75, 1.],
+                ..Default::default()
+            },
+        };
+        let report = if mapper.extended() {
+            let mut reports = [InputReport::default(); 4];
+            assert_eq!(mapper.map(&event, &mut reports), 2);
+            let pen = reports[1];
+            assert!(pen.valid(true) && !pen.valid(false));
+            assert_eq!(
+                (pen.base.kind, pen.id, pen.tool, pen.pressure, pen.rotation),
+                (7, 72, 2, 0.625, 51)
+            );
+            event.base.kind = 3;
+            assert_eq!(mapper.map(&event, &mut reports), -2);
+            reports[0].base
+        } else {
+            let mut reports = [Report::default(); 4];
+            assert_eq!(mapper.desktop(&event.base, &mut reports), 1);
+            event.base.kind = 3;
+            assert_eq!(mapper.desktop(&event.base, &mut reports), -2);
+            reports[0]
+        };
+        assert!(report.valid());
+        assert_eq!((report.kind, report.x, report.y), (3, 6, -7));
+        let pulse = mapper.local_feedback().unwrap();
+        assert_eq!((pulse.low, pulse.high, pulse.duration_ms), (1001, 27, 10));
+        mapper.reset();
+        assert!(mapper.local_feedback().is_none());
+        if mapper.extended() {
+            // These are synthetic focused event types and returned proposals.
+            // No local action or remote input is dispatched by this ABI test.
+            let flags = [16, 0, 2, 2, 33, 4, 8, 8, 8, 0];
+            let expected = [
+                (65, 1),
+                (2, 0),
+                (12, -25),
+                (15, 11),
+                (-5, 21),
+                (155, 322),
+                (14, 23),
+                (1, 1),
+                (1, 0),
+                (0x1000, 0),
+            ];
+            let mut reports = [InputReport::default(); 10];
+            for (i, flag) in flags.into_iter().enumerate() {
+                let kind = 1 + i as u32;
+                event.base.kind = kind;
+                event.base.flags = flag;
+                event.now_us = 500 + u64::from(kind);
+                assert_eq!(mapper.map(&event, &mut reports), 1);
+                let report = reports[0];
+                assert!(report.valid(true));
+                assert_eq!(report.base.kind, kind);
+                assert_eq!((report.base.x, report.base.y), expected[i]);
+                if matches!(kind, 6 | 7) {
+                    assert_eq!((report.id, report.pressure), (72, 0.625));
+                }
+            }
+            event.now_us = 600;
+            assert_eq!(mapper.map(&event, &mut reports), 10);
+            for (i, report) in reports.iter().enumerate() {
+                assert!(report.valid(true));
+                assert_eq!((report.base.kind, report.base.x), (9, 1 + i as i32));
+            }
+            eprintln!(
+                "checked 10 focused event kinds, 6 flags, 10 report kinds and 10 local action proposals"
+            );
+        }
+    }
+
     pub(crate) fn shortcut(code: Scancode, down: bool, width: u32, height: u32) -> Self {
         Self {
             base: DesktopEvent {

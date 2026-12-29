@@ -37,7 +37,7 @@ for skipped, 1 for accepted or a negative error. The Rust wrapper is
 
 | Method | Input | Output |
 | --- | --- | --- |
-| `runtime.version` | empty, requires the `client` feature | Client runtime version as a JSON string |
+| `runtime.version` | empty, requires `client` or `client-values` | Client runtime package version as a JSON string. The [local model](client.md#read-only-client-decisions) reads the source package version without loading the player. |
 | `timing.contract` | empty | JSON string `"presentation-timing/1"` |
 | `timing.snapshot` | One [TimingSnapshot](../client/src/timing_feed.rs) JSON record | Normalized snapshot using the SDK contract |
 | `timing.layout` | Empty for default or one `stats-layout/1` JSON object | Six raw bytes, scale followed by five row IDs, zero padded |

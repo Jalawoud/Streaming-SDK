@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 #[cfg(feature = "client-modules")]
 mod playback;
-#[cfg(feature = "host-modules")]
+#[cfg(feature = "host-protocol-values")]
 use streaming_host_input as host_input;
 use streaming_input::sdl::{SdlGamepad, SdlModel};
 
@@ -107,12 +107,12 @@ impl Endpoint for Keymap {
 
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         match method {
-            #[cfg(feature = "host-modules")]
+            #[cfg(feature = "host-protocol-values")]
             "bundled_keys" => {
                 empty(input)?;
                 json(host_input::BUNDLED_KEYS)
             }
-            #[cfg(feature = "host-modules")]
+            #[cfg(feature = "host-protocol-values")]
             "keys" => {
                 empty(input)?;
                 json(&*host_input::KEYS)

@@ -1,0 +1,10 @@
+{
+  "extensions": {
+    "transport": {
+      "poll_ms": 50,
+      "viewer": ["visibility.read", "visibility.change", "fields.read", "fields.change",
+                 "stream.settings", "stream.disconnect", "stream.end", "stream.reconnect"],
+      "viewer_fields": [{"contract": "video-filter/1", "key": "brightness"}]
+    }
+  }
+}

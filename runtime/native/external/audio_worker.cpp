@@ -2,6 +2,7 @@
 // only in the isolated helper. They grant no device or socket access. The
 // trusted sink controls when and how many samples the worker can return.
 #include "audio.h"
+#include "data_wire.h"
 #include <SDL_audio.h>
 #include <algorithm>
 #include <cmath>
@@ -26,7 +27,9 @@ constexpr SDL_AudioDeviceID Device = 2;
 } // namespace
 
 #ifdef _WIN32
-#define AUDIO_EXPORT extern "C" __declspec(dllexport)
+// The headless helper also serves the seven virtual audio functions.
+// It imports no SDL runtime and never opens the real playback device.
+#define AUDIO_EXPORT extern "C"
 #else
 #define AUDIO_EXPORT extern "C" __attribute__((visibility("default")))
 #endif
@@ -38,7 +41,8 @@ AUDIO_EXPORT const char *SDLCALL SDL_GetCurrentAudioDriver() {
 }
 AUDIO_EXPORT SDL_AudioDeviceID SDLCALL SDL_OpenAudioDevice(
     const char *name, int capture, const SDL_AudioSpec *want, SDL_AudioSpec *have, int) {
-  if (!current || name || capture || !want || !want->callback || current->spec.callback ||
+  if (!current || !external::audio::format(current->channels, current->rate) ||
+      name || capture || !want || !want->callback || current->spec.callback ||
       want->freq != int(current->rate) || want->channels != current->channels ||
       (want->format != AUDIO_F32SYS && want->format != AUDIO_S16SYS) ||
       !external::audio::period(want->samples, current->rate)) return 0;
@@ -66,15 +70,32 @@ AUDIO_EXPORT void SDLCALL SDL_CloseAudioDevice(SDL_AudioDeviceID id) {
 
 namespace external {
 uint64_t audio_callbacks(const StreamingMediaV1 *api) {
-  if (!api->audio || !api->reset) return 0;
-  if (!api->capabilities) return audio::Samples;
-  if (api->capabilities != STREAMING_ROLE_V2 || api->size < sizeof(StreamingAudioOutputV2) ||
+  const auto caps = api->capabilities & ~(STREAMING_LOCAL_FEEDBACK_SOURCE | STREAMING_AUDIO_METRICS);
+  uint64_t extra = 0;
+  if (api->capabilities & STREAMING_AUDIO_METRICS) {
+    if (!(caps & STREAMING_ROLE_V2) || api->size < sizeof(StreamingAudioOutputMetricsV2)) return 0;
+    const auto &t = *reinterpret_cast<const StreamingAudioOutputMetricsV2 *>(api);
+    if (!t.metrics || (!(caps & STREAMING_DATA_VIEW) && t.output.submit)) return 0;
+    extra = audio::Metrics;
+  }
+  if (!api->reset) return 0;
+  if (caps == (STREAMING_ROLE_V2 | STREAMING_DATA_VIEW)) {
+    if (api->size < sizeof(StreamingAudioOutputExV2)) return 0;
+    const auto &table = *reinterpret_cast<const StreamingAudioOutputExV2 *>(api);
+    if (!table.submit) return 0;
+    return extra | audio::View | (table.output.clock ? uint64_t(audio::Position) : 0);
+  }
+  if (!api->audio) return 0;
+  if (!caps) return audio::Samples;
+  if (caps != STREAMING_ROLE_V2 || api->size < sizeof(StreamingAudioOutputV2) ||
       !reinterpret_cast<const StreamingAudioOutputV2 *>(api)->clock) return 0;
-  return audio::Samples | audio::Position;
+  return extra | audio::Samples | audio::Position;
 }
 
 bool audio_open(Worker &w, StreamingOpenV1 &info) {
-  if (!audio::format(info.channels, info.rate) || !audio_callbacks(w.api)) return false;
+  const auto mask = audio_callbacks(w.api);
+  if (!mask || !info.channels || !info.rate ||
+      (!(mask & audio::View) && !audio::format(info.channels, info.rate))) return false;
   std::unique_ptr<Output> output(new Output{info.channels, info.rate});
   Scope scope(output.get());
   w.context = w.api->open(&info);
@@ -96,6 +117,17 @@ bool audio_reset(Worker &w) {
   return true;
 }
 
+// One optional reading travels with the submit result. Never poll from
+// the hardware callback, and never use a zero sample for missing data.
+static void submitted(Worker &w, Bytes &out, int32_t result) {
+  append(out, result);
+  if ((w.api->capabilities & STREAMING_AUDIO_METRICS) && (result == 0 || result == 1)) {
+    StreamingAudioMetricsV1 sample{};
+    auto f = reinterpret_cast<const StreamingAudioOutputMetricsV2 *>(w.api)->metrics;
+    if (f(w.context, &sample) == 1) append(out, sample);
+  }
+}
+
 bool audio_call(Worker &w, uint32_t op, Reader &in, Bytes &out) {
   Scope scope(static_cast<Output *>(w.extra));
   if (!current || !w.context) return false;
@@ -104,13 +136,21 @@ bool audio_call(Worker &w, uint32_t op, Reader &in, Bytes &out) {
     append(out, uint32_t(spec.samples));
     return true;
   }
-  if (op == audio::Submit) {
+  if (op == audio::Data && (audio_callbacks(w.api) & audio::View)) {
+    data::View value;
+    if (!value.decode(in) || value.view.channels != current->channels ||
+        value.view.rate != current->rate || !value.view.frame_bytes) return false;
+    const auto &table = *reinterpret_cast<const StreamingAudioOutputExV2 *>(w.api);
+    submitted(w, out, table.submit(w.context, &value.view));
+    return true;
+  }
+  if (op == audio::Submit && (audio_callbacks(w.api) & audio::Samples)) {
     const auto stride = current->channels * sizeof(int16_t);
     if (!in.left() || in.left() % stride || in.left() / stride > current->rate * 120 / 1000)
       return false;
     std::vector<int16_t> pcm(in.left() / sizeof(int16_t));
     if (!in.read(pcm.data(), in.left())) return false;
-    append(out, w.api->audio(w.context, pcm.data(), uint32_t(pcm.size() / current->channels)));
+    submitted(w, out, w.api->audio(w.context, pcm.data(), uint32_t(pcm.size() / current->channels)));
     return true;
   }
   if (op == audio::Render && !in.left() && spec.callback) {

@@ -1,0 +1,1 @@
+{"applications":[1],"descriptor":{"id":"example.preferences","major":2,"minor":0,"operations":["prepare","event","status"]}}

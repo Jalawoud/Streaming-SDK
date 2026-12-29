@@ -11,6 +11,11 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#ifdef _WIN32
+#include <cstdio>
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 static std::string read_file(const std::string &name) {
     std::ifstream file(name, std::ios::binary);
@@ -26,6 +31,10 @@ static void record(std::string_view method, std::string_view data) {
 
 int main(int argc, char **argv) {
     assert(argc > 2);
+#ifdef _WIN32
+    assert(_setmode(_fileno(stdin), _O_BINARY) != -1);
+    assert(_setmode(_fileno(stdout), _O_BINARY) != -1);
+#endif
     std::atomic<int> sequence{0};
     auto peer = [&](std::string_view method, std::string_view data) {
         record(method, data);

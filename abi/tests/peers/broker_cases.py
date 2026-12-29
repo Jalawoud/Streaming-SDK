@@ -1,5 +1,6 @@
 """Trusted host graph with private, deterministic peers and no real devices."""
 import json
+import os
 from pathlib import Path
 
 
@@ -181,13 +182,17 @@ def media(Scenario):
     s.call("encoder.close", result=None)
 
     blocked = b"worker is pending operator approval"
-    assignment = dict(signed=proc, render_node="/dev/dri/renderD129", resource="seat.video",
-                      format=dict(width=1920, height=1080))
-    s.call("processor.review", assignment,
-           pending("process", "frame processor v1 · seat.video · /dev/dri/renderD129"))
-    s.error("processor.open", assignment, code=2, diagnostic=blocked)
-    s.error("processor.process", {}, diagnostic=b"no signed processor open")
-    s.call("processor.close", result=None)
+    if os.name == "nt":
+        for method in ("review", "open", "process", "close"):
+            s.error("processor." + method, code=3, diagnostic=b"unsupported operation")
+    else:
+        assignment = dict(signed=proc, render_node="/dev/dri/renderD129", resource="seat.video",
+                          format=dict(width=1920, height=1080))
+        s.call("processor.review", assignment,
+               pending("process", "frame processor v1 · seat.video · /dev/dri/renderD129"))
+        s.error("processor.open", assignment, code=2, diagnostic=blocked)
+        s.error("processor.process", {}, diagnostic=b"no signed processor open")
+        s.call("processor.close", result=None)
     s.error("observer.start", enc, code=2,
             diagnostic=b"worker level or required role capability is unsupported")
     s.error("observer.observe", dict(attempt=1, source=dict(connector=1), event=dict(stage="before")),

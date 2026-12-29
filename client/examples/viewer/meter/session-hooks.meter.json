@@ -1,0 +1,4 @@
+{
+  "contract": "session-hooks/1", "id": "core.session-hooks.meter",
+  "version": "1.0.0", "name": "Viewer meter connection", "library": "core.video-filter.meter"
+}

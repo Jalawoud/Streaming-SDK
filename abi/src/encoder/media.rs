@@ -91,7 +91,44 @@ pub(crate) fn decode_frame_with(
     lookup: impl FnMut(&str, &str) -> Result<Resource>,
 ) -> Result<EncoderFrame> {
     let (header, bytes) = split(input)?;
-    let frame = match parse(header)? {
+    decode(parse(header)?, bytes, lookup)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WithRegions {
+    frame: Picture,
+    regions: Vec<Region>,
+}
+
+pub(super) fn decode_submission(input: &[u8]) -> Result<(EncoderFrame, Vec<Region>)> {
+    let (header, bytes) = split(input)?;
+    let (picture, regions) = match parse::<Picture>(header) {
+        Ok(picture) => (picture, Vec::new()),
+        Err(_) => {
+            let WithRegions { frame, regions } = parse(header)?;
+            if regions.len() > 16 {
+                return Err(Error::invalid("At most 16 encoder regions are allowed"));
+            }
+            (frame, regions)
+        }
+    };
+    let frame = decode(picture, bytes, resource)?;
+    let (width, height) = frame.dimensions();
+    if regions.iter().any(|r| !r.fits(width, height)) {
+        return Err(Error::invalid(
+            "Invalid encoder region shape or quantizer delta",
+        ));
+    }
+    Ok((frame, regions))
+}
+
+fn decode(
+    picture: Picture,
+    bytes: &[u8],
+    lookup: impl FnMut(&str, &str) -> Result<Resource>,
+) -> Result<EncoderFrame> {
+    let frame = match picture {
         Picture::Native(metadata) => {
             if !bytes.is_empty() {
                 return Err(Error::invalid("Native frames cannot carry inline pixels"));
@@ -172,6 +209,29 @@ pub(crate) fn decode_frame_with(
 }
 
 pub(crate) fn encode_frame(frame: &EncoderFrame) -> Result<Vec<u8>> {
+    encode_submission(frame, &[])
+}
+
+fn submission(picture: Picture, body: &[u8], regions: &[Region]) -> Result<Vec<u8>> {
+    if regions.is_empty() {
+        return packet(picture, body);
+    }
+    #[derive(Serialize)]
+    struct Envelope<'a> {
+        frame: Picture,
+        regions: &'a [Region],
+    }
+    packet(
+        Envelope {
+            frame: picture,
+            regions,
+        },
+        body,
+    )
+}
+
+fn encode_submission(frame: &EncoderFrame, regions: &[Region]) -> Result<Vec<u8>> {
+    let packet = |picture, body: &[u8]| submission(picture, body, regions);
     match frame {
         EncoderFrame::Cpu(f) => packet(
             Picture::Cpu {
@@ -221,15 +281,26 @@ pub(crate) fn encode_frame(frame: &EncoderFrame) -> Result<Vec<u8>> {
 
 /// Lend handles only while this frame and all its resource owners are live.
 pub(crate) fn invoke_frame(peer: &Peer, method: &str, frame: &EncoderFrame) -> Result<Vec<u8>> {
+    invoke_submission(peer, method, frame, &[])
+}
+
+pub(super) fn invoke_submission(
+    peer: &Peer,
+    method: &str,
+    frame: &EncoderFrame,
+    regions: &[Region],
+) -> Result<Vec<u8>> {
     frame.validate().map_err(Error::invalid)?;
     let mut views = Vec::new();
     let packet = match frame {
-        EncoderFrame::Native(f) => {
-            packet(Picture::Native(native::Picture::borrow(f, &mut views)), &[])?
-        }
+        EncoderFrame::Native(f) => submission(
+            Picture::Native(native::Picture::borrow(f, &mut views)),
+            &[],
+            regions,
+        )?,
         EncoderFrame::Cpu(f) => {
             views.push(View::bytes("pixels", &f.bytes));
-            encode_frame(frame)?
+            encode_submission(frame, regions)?
         }
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         EncoderFrame::DmaBuf(f) => {
@@ -245,7 +316,7 @@ pub(crate) fn invoke_frame(peer: &Peer, method: &str, frame: &EncoderFrame) -> R
                     views.push(View::new(FENCES[i], "sync.fd", address(fence), 0));
                 }
             }
-            encode_frame(frame)?
+            encode_submission(frame, regions)?
         }
     };
     peer.invoke_borrowed(method, &packet, &views)

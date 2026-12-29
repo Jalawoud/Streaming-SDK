@@ -1,5 +1,6 @@
 """Host-controlled authorization, session callbacks and sandbox supervision."""
 import json
+import os
 
 
 DOC = {"id": "example.document", "major": 1, "min_minor": 0}
@@ -208,8 +209,9 @@ def _native_metadata(Scenario):
 def _sandbox(Scenario):
     s = Scenario("sandbox", {"policy": POLICY, "refresh": True})
     s.call("resources", result={"scope": None, "paths": None, "operations": []})
-    s.error("select_account", {"uid": 0, "gid": 0}, diagnostic=b"workers require a non-root UID and GID")
-    s.call("select_account", {"uid": 1234, "gid": 1234}, {"uid": 1234, "gid": 1234})
+    if os.name != "nt":
+        s.error("select_account", {"uid": 0, "gid": 0}, diagnostic=b"workers require a non-root UID and GID")
+        s.call("select_account", {"uid": 1234, "gid": 1234}, {"uid": 1234, "gid": 1234})
     s.call("available", REVIEW["request"], [READ])
     s.error("activate_native", REVIEW, diagnostic=b"execution mode does not match the configured deployment")
     s.call("activate", REVIEW, True)
@@ -246,10 +248,19 @@ def _sandbox(Scenario):
     s.error("spawn", diagnostic=b"empty verified worker image")
     s.error("spawn_native", diagnostic=b"execution mode does not match the approved deployment")
     s.error("active", diagnostic=b"worker not started")
+    s.error("activation", diagnostic=b"worker not started")
+    _no_channel(s, "")
     s.error("retire", {"report_exit": False, "timeout_ms": 100}, diagnostic=b"worker not started")
     s.call("revoke", result=True)
     s.call("refresh", result=False)
     s.run(subset=True)
+
+
+def _no_channel(s, prefix):
+    # Refusal must leave no usable IPC or pending lifecycle event.
+    for method in ("confirm", "write", "exchange", "read", "close_input"):
+        request = b"frame\x00\xff" if method == "write" else b""
+        s.error(prefix + method, request, diagnostic=b"worker not started")
 
 
 def _worker_policy(Scenario):
@@ -274,6 +285,7 @@ def _worker_policy(Scenario):
     s.call("activate", review, True)
     s.error("worker.spawn", b"", code=2, diagnostic=b"missing verified worker image or identity")
     s.error("worker.active", diagnostic=b"worker not started")
+    _no_channel(s, "worker.")
     s.error("worker.retire", diagnostic=b"worker not started")
     s.call("revoke", result=True)
     s.call("check", {**CHECK, "operation": state}, "revoked")

@@ -1,0 +1,261 @@
+//! One-shot, operator-approved stream constraints. The peer receives only
+//! the names of the selected axes. It exits before any host authorization.
+//! The validated value is copied into the current attempt's local hooks.
+use super::{Options, Result};
+use crate::{
+    cooperative::{Binding, Limits},
+    participation::ViewerHooks,
+};
+use serde::{Deserialize, Serialize};
+use std::{path::Path, time::Duration};
+use streaming_plugin_groups::{Method, inspect};
+
+const PROPOSE: Method<Axes, Advice> = Method::new("streaming.limits", 1, 0, "propose");
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Axes {
+    Transport,
+    Pacing,
+    Both,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Review<'a> {
+    file: &'a Path,
+    receipt: &'a str,
+    axes: Axes,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Range {
+    min: u64,
+    max: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preferred: Option<u64>,
+}
+
+impl Range {
+    fn limits(self, floor: u64, ceiling: u64) -> Result<Limits<u64>> {
+        if self.min < floor
+            || self.min > self.max
+            || self.max > ceiling
+            || self
+                .preferred
+                .is_some_and(|v| !(self.min..=self.max).contains(&v))
+        {
+            return Err("invalid stream constraint range".into());
+        }
+        Ok(Limits {
+            min: self.min,
+            max: self.max,
+            preferred: self.preferred,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Advice {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kbps: Option<Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    horizon_us: Option<Range>,
+}
+
+impl Advice {
+    // Human-readable, canonical and bounded. Bind both the exact values and
+    // the approved axes. The deployment digest is checked separately.
+    fn confirmation(self, axes: Axes) -> String {
+        fn field(value: Option<Range>) -> String {
+            value.map_or_else(
+                || "-".into(),
+                |v| {
+                    let choose = v.preferred.map_or_else(|| "-".into(), |n| n.to_string());
+                    format!("{}..{}@{}", v.min, v.max, choose)
+                },
+            )
+        }
+        format!(
+            "{axes:?},kbps={},horizon_us={}",
+            field(self.kbps),
+            field(self.horizon_us)
+        )
+    }
+
+    fn bind(self, axes: Axes) -> Result<Box<ViewerHooks>> {
+        if self.kbps.is_some() != (axes != Axes::Pacing)
+            || self.horizon_us.is_some() != (axes != Axes::Transport)
+        {
+            return Err("constraint reply did not match the approved axes".into());
+        }
+        let mut hooks = Box::<ViewerHooks>::default();
+        if let Some(rate) = self.kbps {
+            let limit = rate.limits(500, 3_000_000)?;
+            hooks
+                .transport_constraints
+                .constrain(Binding::new("approved-rate"), move |_, _| Some(limit))
+                .map_err(|_| "could not bind transport constraint")?;
+        }
+        if let Some(queue) = self.horizon_us {
+            let limit = queue.limits(0, 25_000)?;
+            hooks
+                .pacing_constraints
+                .constrain(Binding::new("approved-horizon"), move |_, _| Some(limit))
+                .map_err(|_| "could not bind pacing constraint")?;
+        }
+        Ok(hooks)
+    }
+
+    fn activate(self, axes: Axes, confirmed: &str, options: &mut Options) -> Result<()> {
+        if confirmed != self.confirmation(axes) {
+            return Err("stream constraints changed or were not confirmed".into());
+        }
+        options.constraints = Some(self.bind(axes)?);
+        Ok(())
+    }
+}
+
+impl<'a> Review<'a> {
+    pub(crate) fn new(file: &'a str, receipt: &'a str, scope: &str) -> Result<Self> {
+        let axes = match scope {
+            "transport" => Axes::Transport,
+            "pacing" => Axes::Pacing,
+            "both" => Axes::Both,
+            _ => return Err("choose transport, pacing or both".into()),
+        };
+        Ok(Self {
+            file: Path::new(file),
+            receipt,
+            axes,
+        })
+    }
+
+    fn fetch(self) -> Result<Advice> {
+        inspect(crate::application().id, self.file)?.call_isolated(
+            self.receipt,
+            PROPOSE,
+            &self.axes,
+            Duration::from_millis(750),
+        )
+    }
+
+    pub(crate) fn approve(self, confirmed: &str, options: &mut Options) -> Result<()> {
+        self.fetch()?.activate(self.axes, confirmed, options)
+    }
+
+    pub(crate) fn preview(self, kbps: &str, step: &str, horizon: &str) -> Result<()> {
+        let (kbps, step, horizon) = (
+            kbps.parse::<u64>()?,
+            step.parse::<u64>()?,
+            horizon.parse::<u64>()?,
+        );
+        let ceiling = match step {
+            500 => 500_000,
+            5000 => 3_000_000,
+            _ => return Err("expected rate step of 500 or 5000".into()),
+        };
+        if !(step..=ceiling).contains(&kbps) || !kbps.is_multiple_of(step) || horizon > 25_000 {
+            return Err("invalid stream constraint preview inputs".into());
+        }
+        let advice = self.fetch()?;
+        let hooks = advice.bind(self.axes)?;
+        let preview = serde_json::json!({
+            "proposed": advice,
+            "confirmation": advice.confirmation(self.axes),
+            "effective_kbps": hooks.bitrate_kbps(0, step, kbps),
+            "effective_horizon_us": hooks.horizon_us(horizon),
+        });
+        println!("{preview}");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn queue_fixture() -> Result<Box<ViewerHooks>> {
+    use std::env::var;
+    let mut options = Options::default();
+    Review::new(
+        &var("LIMITS_TEST_PATH")?,
+        &var("LIMITS_TEST_RECEIPT")?,
+        "pacing",
+    )?
+    .approve(&var("LIMITS_TEST_CONFIRMATION")?, &mut options)?;
+    options
+        .constraints
+        .ok_or_else(|| "missing reviewed queue plan".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn proposal() -> Advice {
+        Advice {
+            kbps: Some(Range {
+                min: 500,
+                max: 40_000,
+                preferred: Some(23_750),
+            }),
+            horizon_us: Some(Range {
+                min: 0,
+                max: 25_000,
+                preferred: Some(20_000),
+            }),
+        }
+    }
+
+    #[test]
+    fn axes_receipts_and_selected_values_do_not_transfer() -> Result<()> {
+        let mut options = Options::default();
+        let advice = proposal();
+        let confirmed = advice.confirmation(Axes::Both);
+        assert!(
+            advice
+                .activate(Axes::Transport, &confirmed, &mut options)
+                .is_err()
+        );
+        let mut changed = advice;
+        changed.kbps.as_mut().unwrap().preferred = Some(21_000);
+        assert!(
+            changed
+                .activate(Axes::Both, &confirmed, &mut options)
+                .is_err()
+        );
+        assert!(options.constraints.is_none());
+        for axes in [Axes::Transport, Axes::Pacing] {
+            assert!(advice.bind(axes).is_err());
+        }
+        advice.activate(Axes::Both, &confirmed, &mut options)?;
+        let hooks = options.constraints.as_ref().unwrap();
+        for (step, rate, want) in [
+            (500, 80_000, 23_500),
+            (5000, 80_000, 20_000),
+            (500, 8_000, 8_000),
+        ] {
+            assert_eq!(hooks.bitrate_kbps(1, step, rate), want);
+        }
+        assert_eq!(hooks.horizon_us(3000), 20_000);
+        assert!(Options::default().constraints.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn bad_or_unrequested_data_cannot_partially_install() {
+        for value in [
+            r#"{"kbps":{"min":0,"max":4000},"horizon_us":{"min":0,"max":500}}"#,
+            r#"{"kbps":{"min":4000,"max":3000001},"horizon_us":{"min":0,"max":500}}"#,
+            r#"{"kbps":{"min":500,"max":4000},"horizon_us":{"min":0,"max":25001}}"#,
+            r#"{"kbps":{"min":500,"max":4000},"horizon_us":{"min":10,"max":1}}"#,
+            r#"{"kbps":{"min":500,"max":4000,"preferred":4001},"horizon_us":{"min":0,"max":500}}"#,
+            r#"{"kbps":{"min":500,"max":500},"horizon_us":{"min":0,"max":500},"op":"end"}"#,
+            r#"{"kbps":{"min":500,"max":500,"host":"a"},"horizon_us":{"min":0,"max":500}}"#,
+            r#"{}"#,
+        ] {
+            if let Ok(advice) = serde_json::from_str::<Advice>(value) {
+                assert!(advice.bind(Axes::Both).is_err(), "{value}");
+            }
+        }
+    }
+}

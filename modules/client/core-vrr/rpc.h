@@ -1,5 +1,6 @@
 #pragma once
 #include "../pacing_provider.h"
+#include "../provider_settings.h"
 #include <cstdint>
 #ifdef _WIN32
 #include "../core-repair/wire.h"
@@ -11,11 +12,13 @@
 namespace VrrRpc {
 constexpr uint32_t Version = 0x56525205;
 constexpr size_t MaxPending = 1024;
+constexpr size_t MaxApiBindings = 65536;
 enum class Op : uint32_t {
   Hello, Configure, Open, Close, Reset, Plan, Prepared, Commit, Feedback,
   Displayed, Disjoint, Reader, Capture, Snapshot, Points, Graph, Draw,
   Service, Horizon, Repaint, Repair, Effective, Score, Ready, Interval,
   Counters, Playout, PlanRepair, Panel, Capabilities, PluginSettings,
+  PlanDetail, ApplySetting, Adjustment, ApiBindings,
 };
 struct Header {
   uint32_t version;
@@ -36,12 +39,16 @@ using Ack = uint32_t;
 enum Capability : uint32_t {
   Window = 1, Proposal = 2, Recovery = 4, Repaint = 8, Comparison = 16,
   Effective = 32, ScoreAvailable = 64, TimedReady = 128, Interval = 256,
-  TimedSlot = 512, Configure = 1024, Playout = 2048,
+  TimedSlot = 512, Configure = 1024, Playout = 2048, Detail = 4096, LiveSetting = 8192,
 };
 // Mirror the portable settings limit and UTF-8 byte bounds.
 struct PluginSettings {
   uint32_t count;
   struct Entry { char key[65], value[129]; } entries[32];
+};
+struct AdjustmentRequest {
+  char id[65], version[129];
+  PluginSettings settings;
 };
 struct Open {
   int32_t fps, refresh, adaptive, scheduled, vsync, options, configured;
@@ -54,6 +61,9 @@ struct Plan {
   StreamingTimingProposalV1 proposal;
 };
 struct Deadline { uint64_t target; int32_t latch, can_recover; uint64_t slot; };
+// Negotiated only for independent providers. Stock and older workers still
+// use the original Plan/Deadline pair, including combined repair plans.
+struct DetailDeadline { Deadline deadline; StreamingPacingDetailV1 detail; };
 #ifdef _WIN32
 // The presenter samples now before drawing. The repair policy samples it
 // after drawing and has a separate, optional schedule. Preserve both clocks.

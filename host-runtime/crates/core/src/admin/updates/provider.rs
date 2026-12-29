@@ -30,7 +30,7 @@ pub(super) fn publish(
         if let Some(path) = capture {
             inventory.add_observers(path);
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
         if let Some(path) = pairing.encoder().playback_source() {
             inventory.add_encoder(path);
         }

@@ -14,10 +14,13 @@ def native_pacing(Scenario):
     s.call("pacing.status", result=status)
     s.call("pacing.open", [60, 120, 1, 1, 1, 0, 1, 1000, 9950, 120, 500, 1], None)
     s.call("pacing.status", result=dict(status, open=True))
-    s.call("pacing.planner", result=list(os.fsencode(package / "core.vrr.so")))
+    if os.name == "nt":
+        s.error("pacing.planner", code=3, diagnostic=b"unsupported operation")
+    else:
+        s.call("pacing.planner", result=list(os.fsencode(package / "core.vrr.so")))
     caps = ("capture_window comparison compatible effective_plan gpu_service "
             "intended_interval proposal queue_horizon recovery repaint_stats "
-            "score timed_ready timed_slot").split()
+            "score timed_ready timed_slot detail apply_setting").split()
     s.call("pacing.capabilities", result=dict.fromkeys(caps, True))
     s.peer("native.pacing", b"sample", b"policy")
     s.call("pacing.borrow", b"sample", b"policy")
@@ -61,6 +64,13 @@ def native_pacing(Scenario):
     s.call("pacing.repair_needed", result=[1])
     s.call("pacing.timed_ready", [1, 120, 200, 30, 300], [])
     s.call("pacing.intended_interval", result=[80])
+    detail = dict(id=17, submitted_us=80, rtp=0, flags=16, queue_us=0,
+                  drawing_us=0, buffer_us=9000, lateness_us=0, lead_us=0,
+                  host_jerk_us=0, correction_us=-450, vblank_wait_us=0,
+                  trim_us=0, error_us=0)
+    s.call("pacing.detail", result=detail)
+    s.call("pacing.apply_setting", ["lead_us", 500], True)
+    s.call("pacing.detail", result=dict(detail, buffer_us=500))
     s.call("pacing.graph_peer", 0, 0)
     s.peer("native.pacing.label", ["sample", 80, 12, 0])
     s.peer("native.pacing.line", [-1, 2, 3, 4, 0x123456, 2])

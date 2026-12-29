@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, net::SocketAddr};
 use streaming_host_sdk::privileges::{NetworkTransport, Operation};
 
+pub use streaming_host_sdk::network::streaming::MAX_CHUNK as MAX_CONNECTED_CHUNK;
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PeerGrant {
@@ -13,6 +15,25 @@ pub struct PeerGrant {
 }
 
 impl PeerGrant {
+    /// Verify a connection the trusted application already established for
+    /// a reviewed peer. This performs no resolution, dialing or redirection.
+    pub fn connected_tcp(
+        name: String,
+        approved: SocketAddr,
+        stream: &std::net::TcpStream,
+    ) -> Result<Self, Error> {
+        let grant = Self {
+            transport: NetworkTransport::Tcp,
+            name,
+            peer: approved,
+        };
+        Self::operations(std::slice::from_ref(&grant))?;
+        if stream.peer_addr()? != approved {
+            return Err("connected socket does not match the approved peer".into());
+        }
+        Ok(grant)
+    }
+
     /// Validate the operator configuration before review. Include the complete
     /// mapping in the approval scope. A transport and address can identify only
     /// one operation because the wire API opens a sender by literal address.

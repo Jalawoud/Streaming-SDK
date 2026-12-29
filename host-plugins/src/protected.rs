@@ -3,6 +3,9 @@
 use crate::Error;
 use std::sync::Arc;
 use streaming_host_sdk::state::ProtectedStateStore;
+#[cfg(all(test, target_os = "linux"))]
+mod worker_test;
+
 #[cfg(any(target_os = "linux", windows))]
 use {
     crate::{Database, database::Store},

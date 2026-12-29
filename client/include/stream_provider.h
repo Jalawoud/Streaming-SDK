@@ -4,7 +4,8 @@
 struct VsFrameV1; // Definition in stream_compat.h for packet-aware providers.
 
 // Package roles use the usual streaming_get_media_v1 entry, full base.size and
-// base.capabilities = 0. All pointers are borrowed for the enclosing call.
+// base.capabilities = 0 or STREAMING_CONNECTED_PEER for the optional
+// extension below. All pointers are borrowed for the enclosing call.
 // See runtime/stream-providers.md for command and event schemas.
 typedef int32_t (*StreamingWriteV1)(void *destination, const uint8_t *bytes,
                              size_t count);
@@ -66,3 +67,39 @@ typedef struct {
                    size_t bytes);
   void (*stop)(void *, const StreamingStreamIoV1 *);
 } StreamingSessionProviderV1;
+
+// Optional host-provider/1 and session-provider/1 extension. The application
+// separately approves and supplies a single already-connected TCP peer for
+// this provider, operation and activation. No address argument, reconnect,
+// socket handle or generic network permission. Borrow the table only within
+// the enclosing callback on its calling thread. No grant means no table.
+enum { STREAMING_CONNECTED_PEER = 4096, STREAMING_TRANSPORT_PEER_MAX_BYTES = 65535 };
+typedef struct {
+  uint32_t version, size;
+  void *context;
+  // Nonblocking, 1..65535 bytes per operation. A positive result may be
+  // short. Zero means EOF, -2 means retry later, -1 means stop using it.
+  int32_t (*read)(void *context, uint8_t *out, size_t capacity);
+  int32_t (*write)(void *context, const uint8_t *bytes, size_t count);
+} StreamingTransportPeerV1;
+
+// Keep the /1 entry points usable when no connection is granted. Return
+// failure there if your protocol cannot operate without a connection.
+typedef struct {
+  StreamingHostProviderV1 host;
+  int32_t (*call_connected)(void *, const char *operation, const uint8_t *args,
+      size_t length, StreamingWriteV1 write, void *destination, const StreamingTransportPeerV1 *peer);
+} StreamingConnectedHostV1;
+typedef struct {
+  StreamingSessionProviderV1 session;
+  int32_t (*negotiate_connected)(void *, const uint8_t *request, size_t request_bytes,
+      const uint8_t *handoff, size_t handoff_bytes, StreamingWriteV1 write,
+      void *destination, const StreamingTransportPeerV1 *peer);
+} StreamingConnectedSessionV1;
+
+// After a successful negotiate_connected, start, pump, event and stop can
+// borrow the same connection via this size-checked stream-io/1 extension.
+typedef struct {
+  StreamingStreamIoV1 io;
+  const StreamingTransportPeerV1 *peer;
+} StreamingConnectedIoV1;

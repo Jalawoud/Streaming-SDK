@@ -1,10 +1,12 @@
 """Regression checks for the operation catalogs and platform inventories."""
+import argparse
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 
 import catalog
+import inventory
 import check_outcomes
 import check_bindings
 
@@ -21,6 +23,40 @@ class CatalogTests(TestCase):
                              "send.*\tbytes\tbytes\tSend.\n")
         self.contracts = catalog.read_contracts(self.root)
         self.route = catalog.Mapping("bridge.tsv:1", "direct", "bridge.constants", "Read.")
+
+    def test_reduced_contract_uses_explicit_roles_and_exact_row_order(self):
+        folder = self.root / "contracts/roles"
+        folder.mkdir()
+        mapping = folder / "bridge.tsv"
+        rows = self.path.read_bytes().splitlines(keepends=True)
+        valid = "@open\tshared\nconstants\tclient\nsend.*\thost-modules\n"
+        mapping.write_text(valid, encoding="utf-8")
+        for role, expected in (("shared", rows[:1]), ("client", rows[:2]),
+                               ("host-modules", rows[::2]), ("client,host-modules", rows)):
+            with self.subTest(role=role):
+                self.assertEqual(inventory.linked_contract(self.root, "bridge", inventory.catalog_roles(role)),
+                                 b"".join(expected))
+        self.assertEqual(inventory.linked_contract(self.root, "bridge", None), b"".join(rows))
+        for bad in ("", "client,client", "typo"):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                inventory.catalog_roles(bad)
+        for malformed in (valid.replace("client", "other"), valid.replace("@open", "send.*"),
+                          valid + "extra\tshared\n", valid.split("send.*")[0]):
+            mapping.write_text(malformed, encoding="utf-8")
+            with self.assertRaises(ValueError):
+                inventory.linked_contract(self.root, "bridge", {"shared"})
+
+    def test_owner_operations_need_a_real_route_and_an_explanation(self):
+        path = self.root / "bridge.tsv"
+        prefix = "client\tclient::install\towner\t"
+        path.write_text(prefix + "bridge.constants\tRead the activation limit.\n")
+        routes, counts = catalog.read_mapping_files(self.contracts, True, [path])
+        self.assertEqual(counts["owner"], 1)
+        self.assertEqual(routes["client", "client::install"].strategy, "owner")
+        for suffix in ("-\tNot a method.", "bridge.no_such_call\tGone.", "bridge.constants\t"):
+            path.write_text(prefix + suffix + "\n")
+            with self.subTest(suffix=suffix), self.assertRaises(ValueError):
+                catalog.read_mapping_files(self.contracts, True, [path])
 
     def test_rust_wrapper_has_no_implementation_dependencies(self):
         dependency = dict(version="1", optional=True)

@@ -1,5 +1,7 @@
 //! Exercise the distribution's session hook path without using a real
 //! controller. The optional dynamic tests consume a prebuilt shared library.
+#[cfg(any(target_os = "linux", windows))]
+mod isolated;
 mod media;
 mod worker;
 use super::*;

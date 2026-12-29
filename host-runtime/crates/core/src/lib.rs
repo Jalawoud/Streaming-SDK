@@ -53,6 +53,8 @@ pub use http::PairingService;
 pub use moonlight::extensions::SessionPlugins;
 pub use pairing::{ApprovalRequest, Pairing};
 pub use streaming_host_module_state::{Manager as PluginManager, PluginSettings};
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub use streaming_host_windows_capture::desktop::eligible_input_desktop as eligible_media_desktop;
 pub use web::{WebServerLayer, lan_netmask};
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;

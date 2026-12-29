@@ -44,6 +44,8 @@ pub struct FileGrant {
 struct Slot {
     mode: FileMode,
     file: Mutex<File>,
+    identity: (u64, u64),
+    scope: String,
 }
 
 #[derive(Default)]
@@ -98,6 +100,8 @@ impl FileSet {
                 Slot {
                     mode: grant.access,
                     file: Mutex::new(file),
+                    identity,
+                    scope: serde_json::to_string(&(grant, identity))?,
                 },
             );
         }
@@ -118,6 +122,47 @@ impl FileSet {
 
     pub fn operations(&self) -> &[Operation] {
         &self.table.operations
+    }
+
+    /// Host-only resource comparison for every hop of a scoped operation.
+    /// Equal operation labels alone do not imply access to the same file.
+    /// The scope includes alias, path, mode and the OS identity pinned at open.
+    pub fn operation_scope(&self, operation: &Operation) -> Option<&str> {
+        if !self.table.operations.contains(operation) {
+            return None;
+        }
+        let (_, name) = FileAction::parse(&operation.operation)?;
+        self.table.slots.get(name).map(|slot| slot.scope.as_str())
+    }
+
+    /// Compare pinned objects, including different spellings of the same
+    /// Windows path. To share a file, clone one table and its per-file lock.
+    pub fn overlaps(&self, other: &Self) -> bool {
+        self.table.slots.values().any(|slot| {
+            other
+                .table
+                .slots
+                .values()
+                .any(|peer| slot.identity == peer.identity)
+        })
+    }
+
+    /// Complete a host-owned queued read through the same gates as an
+    /// isolated worker request. Bind the entire caller chain and its exact
+    /// resource scope with `with_authorizer` before scheduling the read.
+    /// The predicate runs after acquiring the file lock and before release.
+    pub fn read_checked(&self, approval: &impl Supervision, name: &str) -> StateResult<Vec<u8>> {
+        if !self.scoped() || !matches!(approval.snapshot(), crate::Snapshot::Isolated(_)) {
+            return Err(StateError::Unavailable);
+        }
+        worker::Files::read(
+            &Broker {
+                files: self,
+                approval,
+                membership: None,
+            },
+            name,
+        )
     }
 
     /// Host review metadata only. Never transmit these paths to the worker.
@@ -176,11 +221,13 @@ fn open(path: &Path, mode: FileMode) -> io::Result<(File, (u64, u64))> {
 pub(super) struct Broker<'a, A> {
     pub files: &'a FileSet,
     pub approval: &'a A,
+    pub membership: Option<&'a super::unit::Membership>,
 }
 
 impl<A: Supervision> Broker<'_, A> {
     fn check(&self, op: &Operation) -> StateResult<()> {
         if !self.approval.refresh()
+            || self.membership.is_some_and(|unit| !unit.refresh())
             || !self.approval.allows_worker(&op.operation)
             || self
                 .files
@@ -188,6 +235,7 @@ impl<A: Supervision> Broker<'_, A> {
                 .as_ref()
                 .is_some_and(|check| !check(op))
             || !self.approval.active()
+            || self.membership.is_some_and(|unit| !unit.active())
         {
             return Err(StateError::Unavailable);
         }
@@ -308,7 +356,51 @@ mod tests {
         let broker = Broker {
             files: &files,
             approval: &approval,
+            membership: None,
         };
+        let read = FileAction::Read.operation("data")?;
+        let again = FileSet::open(&[grant()])?;
+        assert!(files.overlaps(&again));
+        assert!(files.operation_scope(&read).is_some());
+        assert_eq!(files.operation_scope(&read), again.operation_scope(&read));
+        let readonly = FileSet::open(&[FileGrant {
+            access: FileMode::Read,
+            ..grant()
+        }])?;
+        assert!(files.overlaps(&readonly));
+        assert_ne!(
+            files.operation_scope(&read),
+            readonly.operation_scope(&read)
+        );
+        assert!(
+            readonly
+                .operation_scope(&FileAction::Write.operation("data")?)
+                .is_none()
+        );
+        let mut unrelated = read.clone();
+        unrelated.interface = "another.service".into();
+        assert!(files.operation_scope(&unrelated).is_none());
+        assert_eq!(
+            files.read_checked(&approval, "data"),
+            Err(StateError::Unavailable)
+        );
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let scoped = files.clone().with_authorizer({
+            let calls = calls.clone();
+            let expected = read.clone();
+            move |op| {
+                assert_eq!(*op, expected);
+                calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0
+            }
+        });
+        // Withdraw authority between I/O and delivery. No data leaves the broker.
+        assert_eq!(
+            scoped.read_checked(&approval, "data"),
+            Err(StateError::Unavailable)
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);
+        let scoped = files.clone().with_authorizer(|_| true);
+        assert_eq!(scoped.read_checked(&approval, "data")?, b"untouched");
         assert_eq!(broker.read("data")?, b"untouched");
         let large = vec![0; MAX_VALUE_BYTES + 1];
         assert_eq!(broker.write("data", &large), Err(StateError::LimitExceeded));
@@ -321,11 +413,20 @@ mod tests {
             std::fs::write(&path, b"replacement")?;
             let replacement = FileSet::open(&[grant()])?;
             assert_ne!(files.scope(), replacement.scope());
+            assert!(!files.overlaps(&replacement));
+            assert_ne!(
+                files.operation_scope(&read),
+                replacement.operation_scope(&read)
+            );
             broker.write("data", b"pinned")?;
             assert_eq!(std::fs::read(&path)?, b"replacement");
             assert_eq!(std::fs::read(dir.join("previous"))?, b"pinned");
         }
         approval.stop();
+        assert_eq!(
+            scoped.read_checked(&approval, "data"),
+            Err(StateError::Unavailable)
+        );
         assert_eq!(
             broker.write("data", b"withdrawn"),
             Err(StateError::Unavailable)

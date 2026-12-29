@@ -16,6 +16,31 @@ Poll with `media.controllers`. The result contains up to 16 records with the pri
 
 Battery states are unknown (0), absent (1), discharging (2), charging (3), plugged in (4) and full (5). Percentages range from 0 to 100, with 255 for unknown. Invalid telemetry returns a failure for that reading. The poll stays usable. Contact coordinates and pressure are normalized. Sensor arrays hold acceleration in m/s² and angular velocity in degrees per second. The application selects the appropriate descriptor length for its negotiated family and capabilities.
 
+## Brokered snapshots
+
+The [controller assist example](../client/examples/controllers/README.md)
+uses the alternative `STREAMING_PAD_SNAPSHOT` layout. Its
+`media.pad.capabilities` result contains `map` and `feedback_at`. A trusted
+application supplies the approved values. These calls do not enumerate or
+open devices.
+
+* `media.pad.map` takes an array of 0–16 snapshot objects, up to 16 KiB.
+  Use the field names in `StreamingPadSnapshotV1`, omitting `reserved`.
+  Missing fields default to zero. Each token must be nonzero. Slots 0–15
+  and tokens must each be unique within the array. The output is one
+  `{buttons,lt,rt,lx,ly,rx,ry}` state per input in the same order.
+* `media.pad.feedback_at` takes `slot`, `token` and `kind`, with optional
+  `low`, `high` and `duration_ms`. Kinds 0, 1, 2, 5 and 6 follow the
+  scalar conventions below. The result is an acceptance boolean. Only a
+  pair in the latest successful map is valid. Empty, failed or replaced
+  maps, reset, disable and close invalidate previous pairs. The host
+  enforces stops even if the callback rejects them.
+
+For example, mapping `[{"token":9,"slot":2,"buttons":4096}]` selects only
+player three. A subsequent `{"slot":2,"token":9,"kind":1,"low":800}`
+asks whether the mapper accepts a proposed pulse. The caller keeps
+exclusive ownership of the real device and decides whether to apply it.
+
 ## Effects
 
 Send a JSON object to `media.pad.feedback`. For example, `{"kind":5,"low":200,"high":400,"duration_ms":20}` requests a short local pulse. Kind is required. Optional sequence, low, high and duration_ms default to zero.

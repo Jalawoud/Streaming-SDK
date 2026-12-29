@@ -1,0 +1,131 @@
+# Independent client providers in SDK User workers
+
+Linux and Windows GNU backends isolate independently packaged libraries by default. The application chooses the provider, release, settings and callbacks for the current command. It snapshots up to 64 MiB of the selected image, launches an embedded dispatcher and checks each reply before using it. This path is separate from the stock policy worker. Linked application callbacks still execute in the trusted application. A missing dispatcher, unsupported table, timeout or invalid answer never authorizes a native retry.
+
+An activation, exact image digest, path and selected role identify the channel. Only matching overlay roles in the *same binary* with the same binding suffix can share state across filter, draw, desktop and session-hook callbacks. Treat those roles as one trust unit. Use distinct libraries for private state. Controllers, sessions, data sinks and declarative effect plans have separate workers. A new command, replacement image or supervisor stop invalidates reuse. Reopening after a failure requires a new instance.
+
+### Updating a stock role
+
+An isolated player can stage and roll back a signed native module marked `requires_native_mode`. The staged library stays inactive in isolated execution. For stock policies, publish the matching signed `client-worker/3` image. For example, `client.worker.vrr`, `client.worker.video-repair.fsr3` and `client.worker.input-policy` update the corresponding timing, repair and input policies. Each replacement runs in its own SDK User process. A stock policy update does not replace the viewer's device code. Use a separate provider ID and an explicit binding for an independent implementation.
+
+## Local executable filters
+
+For `video-filter-worker/1`, import one disabled `.worker` image and a matching JSON binding with the trusted plugin manager. The user enables the filter independently of the core sandbox setting. Linux accepts ELF and Windows accepts a console executable with the matching 64-bit architecture. Use a self-contained binary with binary standard streams. Only the selected installation receives the settings, decoded frame and [frame timing](../client/include/frame_timing.h). It runs in a dedicated SDK User worker with no additional grants.
+
+Read a little-endian 32-bit length and that many bytes of JSON containing `contract`, `id`, `settings`, `width`, `height`, `fps`, `format`, `hdr` and `bytes`. Reply with `STFILT01`. Read a 56-byte timing record and exactly `bytes` bytes per frame. Return the same number of pixels in the original layout and flush. Failure or an incomplete reply retires the filter and preserves the input frame. Test the actual player with `python3 -B runtime/tests/test-local-worker.py PATH_TO_PLAYER`. Its [fixed-size C fixture](native/tests/local_worker.c) covers one synthetic format and two settings.
+
+## Choosing the interface
+
+| Provider | Supported path and migration |
+| --- | --- |
+| `host-provider/1`, `session-provider/1` | Existing host calls, private authorization handoff, negotiation, lifecycle and all [stream I/O callbacks](stream-providers.md#stream-io) work on borrowed data. Replace direct socket calls with the optional [approved connected peer](stream-providers.md#one-approved-connection). Files, direct networking and durable credential storage are unavailable. |
+| `audio-output/1`, `data-output/1` | PCM, playback clock, and typed record begin/chunk/end including descriptors, 64-bit record lengths and offsets. Use chunks up to 4 MiB, encoding and descriptor up to 64 KiB each. The SDL playback shim accepts callback-based playback on the default output. Capture and provider-selected device names are unavailable. Audio metrics ride on submissions. |
+| `desktop-input/1`, `controller-source/1` | Focused input reports, virtual SDL devices and [scoped snapshots](controller-snapshots.md). Audio and desktop providers can propose local 1–250 ms feedback pulses. The viewer checks focus and device ownership before routing. |
+| `session-hooks/1` | Prepare, connected context, counters, samples, optional unit bytes, negotiated messages and proposal results. Match `core.session-hooks.example` with `core.client-protocol.example`. Each hook sees its own selected declaration. A missing match confers no transport routes, messages, projected fields or unit bytes. Viewer actions use the [separate viewer contract](viewer.md). |
+| Packet `video-decode/1` | Compressed units up to 4 MiB, checked packet maps and canonical planar pictures. Echo exact submitted frame metadata, at most once per unit within the latest 128 pending identities. The isolated packet adapter accepts software decoders only. |
+| [Policy-only `video-decode/1`](../client/examples/decoder/README.md) | One approved class mask at startup. Select software, hardware or both from the offer. The viewer owns its linked decoder, device choice, packets, surfaces, verification and permitted recovery. No per-frame policy request. |
+| `video-filter/1` | Base and V2 layers, viewport, schedule and extra frames, submission results or idle redraw. The host bounds the picture format, lengths and schedule. |
+| `video-render/1` | A [windowless RGBA target](../client/examples/render/README.md) supports pure renderers on either platform. Legacy renderers use a private SDL software window where available. Both accept an optional decoder-output timestamp. The application uploads checked RGBA to its own surface. Native swapchains, HDR surfaces and direct presenter handles are unavailable. |
+| `video-source/1` | RGBA8/BGRA8 or a snapshot of a worker-private software graphics texture. A headless worker reports `STREAMING_DRAW_PIXELS` and has no graphics device. Return packed pixels only in that mode. The viewer polls a coalescing one-slot producer. Return no image to withdraw the previous one. Direct camera access needs a separate trusted capture source. |
+| `video-draw/1` | Legacy effects use Mesa software rendering or WARP. Use a [draw plan](../client/include/draw_provider.h) for the viewer's fixed GPU operations without a per-frame worker call. |
+| `video-repair/1` | Use [the FSR planning capability](../client/include/repair_provider.h) with an optional deadline-swap tail. The callback receives timing and phase data with no device handle. Host code validates decisions and owns the fixed shaders, texture history and presentation. Custom GPU programs and direct device callbacks are unavailable. |
+| `video-pacing/1` | One base policy plus up to three selected adjustment wrappers. Export [`streaming_pacing_adjustment_v1`](../client/examples/pacing/cushion.c) for a bounded precomputed delay. The wrapper receives its settings and the next selected ID and version. Its worker exits before playback. Combined delay is capped at 8 ms with a 40 ms presentation horizon. Arbitrary per-frame native wrappers require migration. |
+
+The pacing broker samples the viewer's capture clock at commit and on statistics requests. The provider's reader returns the sample for that call. It cannot query an arbitrary host timestamp. Pacing graphs replay bounded canvas commands using the existing 800-pixel layout, height 542 or 582, printable ASCII labels up to 159 bytes and strokes 1–4 pixels wide. The trusted renderer validates the full command list before drawing.
+
+On Windows a noninteractive station selects the embedded headless dispatcher automatically. Libraries importing USER32, general SDL APIs or D3D can fail there. Pure host/session, data, codec, filter, hook, focused desktop, CPU source, windowless RGBA, snapshot and planning callbacks can run without a display. The trusted viewer can separately verify hardware decoder output without presenting a window.
+
+For headless Windows `audio-output/1` only, a private `SDL2.dll` forwards seven functions to the virtual audio sink. Import only `SDL_AudioInit`, `SDL_AudioQuit`, `SDL_GetCurrentAudioDriver`, `SDL_OpenAudioDevice`, `SDL_PauseAudioDevice`, `SDL_GetAudioDeviceStatus` and `SDL_CloseAudioDevice`. A provider receives no system SDL library or physical device. The worker accepts S16 and F32 callbacks and returns S16 samples to the trusted viewer's playback driver. Interactive Windows sessions retain the regular SDL adapter.
+
+## Cooperation and timing
+
+For independent processing of decoded GameStream audio, use [viewer audio scopes](viewer.md#process-decoded-game-audio).
+Request only the right to observe recent samples or set a bounded gain, balance, mono
+and ceiling instruction. Both require operator approval. Existing `audio-output/1`
+providers continue to own submission, backpressure and clock reporting.
+
+Use manifest dependencies for discovery. A media or external pacing provider can implement `streaming_bind_apis_v1` for the core clock, resolved metadata and same-image API tables. A dependency in a different library cannot export a C function pointer across a process boundary. Convert that interface to [typed messages](#a-dedicated-control-hook) or a supported continuation. No worker can load a sibling artifact by path.
+
+For stackable filters and legacy draw effects or viewports, implement `streaming_support_v1`. The trusted selection fixes the immediate neighbor and its claim. During a callback each eligible continuation may run once for the current frame. A filter can change pixels before and after the call. A drawing wrapper receives the result in its own private target. The desktop mapper can return `STREAMING_DESKTOP_DEFAULT` to delegate to the application's normal path. [The optional filter example](native/tests/isolated_stack.c) runs with or without its neighbor.
+
+### Thread and copy costs
+
+The SDL hardware callback never waits for the package. A dedicated pump requests a period when queued playback falls below one period. Decoded playback asks for clock, feedback and metric readings alongside its submission. An extended focused mapper can return a pulse in the same reply as the current poll. The viewer checks the activation again before accepting each sample. Direct protocol sinks retain separate clock reads.
+
+Session observations use a bounded queue per hook with eight sample and sixteen message slots. Late events produce gaps. The dedicated peer hook below has its own control thread. Drawing plans and pacing adjustments need no per-frame IPC. An unchanged source image returns only its ID after the initial transfer. Keep the ID stable until pixels change.
+
+Legacy callbacks returning a decision for the **current** input, packet, picture or deadline still wait for a bounded result. These include focused and controller mapping, decoder send/receive, CPU filters, legacy effects, layers, viewport and redraw, render submission, repair decisions and the base pacing policy. Legacy filter and drawing continuations share the same wait budget. Audio and data sinks return explicit backpressure to their submitting thread. Stream I/O callbacks run synchronously on the session worker. Do not put blocking I/O in these callbacks. Use a plan or a dedicated control hook when the result can be prepared in advance.
+
+Independent media exchanges have a five-second startup and a two-second operation deadline. Ordinary calls start the timer after channel acquisition. Wrappers start it before acquisition. Nested callbacks share the ancestor deadline including time spent waiting for another worker, with at most six levels. The deadline bounds failure handling. It does not guarantee meeting a display deadline. One session turn permits up to 128 reverse calls sharing 16 MiB of callback traffic. An invalid frame or failed exchange cannot be replayed with a broader grant.
+
+## A dedicated control hook
+
+Use the [example binding](../client/examples/peers/session-hooks.double.json) and [C implementation](../client/examples/peers/double.c) for an optional group method. The same table can run independently when the peer is unavailable. A `controlPeer` hook gets a private worker and a separate control thread for one session. It receives its own settings and the monotonic clock. It gets no overlay state, transport fields, unit bytes, app or device identity, viewer actions or network operations. Do not combine this declaration with a library alias, API imports or native exports. Use the [group adapter](../groups/README.md) for the peer.
+
+The operator adds a `message_ports` entry to the reviewed group. For this example the meter must be a dedicated worker with `double` in its allowed entries and **no additional grants**. Pin the compiled session hook separately, including its exact release and lowercase SHA-256. The binding requests a method but confers no approval.
+
+```json
+{
+  "message_ports": [{
+    "id": "core.session-hooks.double",
+    "contract": "session-hooks/1",
+    "release": "1.0.0",
+    "image_sha256": "REPLACE_WITH_THE_ACTUAL_64_HEX_DIGITS",
+    "interface": "example.meter",
+    "major": 1,
+    "min_minor": 1,
+    "method": "double"
+  }]
+}
+```
+
+Run `tsuki plugins peers-v1 inspect /absolute/review.json` and verify the full review and installation against the user's decision. The receipt is a digest. Keep approvals in trusted application storage and never automatically echo an inspection result into a launch. Start the approved session with `tsuki plugins peers-v1 stream /absolute/review.json APPROVED_RECEIPT ADDRESS APP-ID` and the usual stream options, or use `Client::stream_with_peers`. The group is fresh per attempt. Native mode cannot receive this group. Existing host authentication, app selection and playback checks still apply.
+
+The hook's `connected` JSON contains only `peer` with `interface`, `major`, `minor` and `method`, or `null`. Poll every 10–1000 ms. Return `STREAMING_HOOK_PEER` with a tag, message zero and a single UTF-8 JSON value of at most 8192 bytes. The caller cannot supply a target. One proposal can be outstanding per hook with a 500 ms deadline including queue time. A successful `result` receives the same tag and a JSON value up to 8192 bytes. Ignore late work on disconnect. Do not blindly retry an ambiguous outcome.
+
+Approving a port permits disclosure of **anything available to that hook**, including its own settings, to that peer. Never give the hook sensitive settings if that disclosure would be inappropriate. The dedicated peer cannot receive files, private state, further calls or deferred privileges. Editing the review, revoking the group, losing a worker or ending playback invalidates further messages. Active workers retain only the pinned image. An image replacement needs a fresh review and session.
+
+## Verify one installed backend
+
+Run in a disposable package with a C compiler and SDL2 development files. Use the first line on Linux. Use the second on a noninteractive Windows station. The script builds each provider once and checks the same image in explicit trusted and default isolated executions. It exercises discovery, authorization, audio and data, clock, decoder policy, exact planar hashes, and two filters together and separately.
+
+```sh
+python3 runtime/tests/test-isolated-providers.py /path/to/tsuki
+python runtime/tests/test-isolated-providers.py C:/path/to/tsuki.exe --headless
+python3 runtime/tests/test-isolated-providers.py /path/to/tsuki --headless --bindings --rgba
+python runtime/tests/test-isolated-providers.py C:/path/to/tsuki.exe --headless --bindings --rgba
+python3 runtime/tests/test-isolated-providers.py /path/to/tsuki --headless --measure
+python runtime/tests/test-isolated-providers.py C:/path/to/tsuki.exe --headless --bindings --measure --measure-stack
+python3 runtime/tests/test-media-peer.py /path/to/tsuki /path/to/streaming-peer-worker
+```
+
+`--bindings` checks a same-image API import and a separate library that is deliberately unavailable to the isolated caller. `--rgba` also builds the public [luma monitor](../client/examples/render/README.md), selects it in the player and checks five submitted frames with SDL's dummy output. Use `isolated_rgba_target` below to compare pixels. Run `--rgba` separately from the planar measurement modes so the renderer does not affect timings.
+
+The optional measurement hashes 120 synthetic 1080p YUV420p8 frames before and after filtering. Elapsed time includes startup and shutdown. Linux reports child CPU and samples process-tree RSS every 5 ms. Shared pages count for each process. On Windows the script uses the existing player process handle to report backend CPU time and peak working set when available. Those Windows values exclude workers.
+
+The traffic counter totals all framed messages sent and received in the fixture's decode loop, excluding setup, teardown and local copies. The fixture changes one luma byte. The decoder reply and filter input each carry a full picture. A filter returning identical pixels needs no reply pixels. When it saves at least 25%, the worker returns one checked span covering the changed 4 KiB blocks. Other changes use a full reply. This test measures software overhead without presentation, live network or GPU execution.
+
+`--measure-stack` also exercises a wrapper that changes pixels before and after a selected filter. Each frame takes six exchanges, including five full pictures and two sparse updates. The viewer lends the original filter input to the transport and reuses the wrapper's own reply buffer for the checked neighbor call. No worker receives another worker's storage. The test checks both hashes against independently computed values in each mode.
+
+Run the [loopback connected-peer test](src/plugins/native/protocol/peer_tests.rs) with `cargo test --manifest-path runtime/Cargo.toml --locked --lib isolated_connected_provider -- --ignored --test-threads=1`. Substitute one of the following names for other checks. All require real SDK User isolation. The tests use synthetic inputs and do not certify physical devices.
+
+| Test | Observable result |
+| --- | --- |
+| `isolated_provider_callbacks` | Match arrival and decoder times and ordered presentation feedback by ID. Also check PCM and records, clocks, feedback, viewport, candidate frames, source and repair decisions. Linux uses `SDL_VIDEODRIVER=dummy` for software presentation. Windows GNU uses an offscreen WARP device for the trusted repair passes. |
+| `isolated_focused_delivery` | Use `SDL_VIDEODRIVER=dummy` and a synthetic viewer connection. Verify remapped press and release, pointer motion, a consumed local shortcut, an unmodified key and the release of held input on suspension. The session sink records normalized reports in memory. |
+| `isolated_connected_provider` | Synthetic loopback only. Echo exactly 65,535 bytes through authorized host and session providers, reject zero and over-limit calls, stale requests, missing grants, wrong endpoints and revocation. |
+| `isolated_audio_period` | Verify callback playback against SDL disk output in a temporary directory. Check two sets of three exact stereo periods across a reset, in S16 and F32, with no physical audio device. |
+| `isolated_call_costs` | 400 decoded PCM blocks, 400 audio views and 400 focused polls in each mode. Check every response, one exchange per isolated call, reset, revocation and measured p50/p95 time. |
+| `isolated_rgba_target` | Set `SDL_VIDEODRIVER=dummy` in the trusted viewer on Linux or Windows GNU. Reject native GL and Vulkan window requests in workers before open. Compare every RGB pixel through accepted frames, skip and reset using the windowless provider. No SDL import in that renderer. |
+| `isolated_rgba_layout` | Compare 255 × 253 offscreen images with all 8-bit and 10-bit 4:2:0 and 4:4:4 plane layouts and presentation flags. |
+| `isolated_hook_projection` | Two installed hook declarations, their separate route and sample scopes, and a paired TLS loopback target. |
+| `isolated_pacing_callbacks` and `isolated_pacing_adjustment` | All 28 table callbacks, capture clock, graph primitives and selected wrappers. On Linux the independent fixture also implements the eight optional Wayland playout exports. |
+| `isolated_stock_pacing` | Compare stock native and worker policy decisions across 240 synthetic presentations, capture endpoints, repair and GPU timing. Linux exercises playout through RTP wrap. Windows GNU compares 144 repair decisions with individual requests. Exactly 142 ready frames must pair when both roles are embedded. A signed replacement for either role requires separate workers and zero paired requests. |
+| `isolated_stock_repair` | Compare all fields in 288 native and worker repair decisions under reset, changing picture size, loss and clock wrap. Linux also exercises stall plans, earliest deadlines and observation-only frames. No graphics resources are allocated. |
+| `isolated_stock_media` and `isolated_stock_close` | Check grayscale tables, desktop preferences, controller selection maps, input policy, HUD layout, 3,840 decoded stereo frames including packet loss, and denial after closing a role while its sibling remains active. |
+| `isolated_stock_desktop` | Set `SDL_VIDEODRIVER=dummy` and `SDL_AUDIODRIVER=dummy`. Compare native and isolated desktop setup with nine local event kinds, five output reports, direct and trackpad gestures and release on focus loss. |
+| `isolated_stock_policies` | Compare Multiseat lookup, menu, verification and preparation outcomes. Check transport plans, extension eligibility, numeric offers and encrypted surround mapping. |
+| `isolated_viewer_audio` and `isolated_pcm_device` | Verify observer and mix grants with two independent hooks, exact packet transformations before output, denial and revocation. The device variant records only the SDL disk driver in a private child. |
+| `isolated_draw_continuation` and `isolated_draw_layers` | Linux only. Set `SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1` for pixel comparisons with and without the neighboring effect or secondary source. The layer test also checks F8, redraw, focus and viewport composition. |
+
+Run the [planar codec checks](native/tests/planar_ranges.cpp) from the SDK root with `c++ -std=c++17 -Iclient/include runtime/native/tests/planar_ranges.cpp -o check-ranges && ./check-ranges`. They cover unchanged, sparse and dense images and reject malformed spans before changing any destination pixel.

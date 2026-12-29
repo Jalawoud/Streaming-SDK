@@ -18,7 +18,25 @@ def encode(value):
 
 def matches_json(data, expected):
     # Python equality alone considers e.g. the JSON number 1 and true equal.
-    return json.dumps(json.loads(data), sort_keys=True) == json.dumps(expected, sort_keys=True)
+    actual = json.loads(data)
+    if os.name == "nt":
+        # Rust's filesystem canonicalization uses Windows verbatim paths.
+        # Allow only that exact prefix on absolute paths below this private
+        # fixture directory. Keep all components and their case unchanged.
+        prefix = "\\\\?\\"
+        root = prefix + str(Path.cwd()) + "\\"
+
+        def fixture_path(value):
+            if isinstance(value, str) and value.startswith(root):
+                return value[len(prefix):]
+            if isinstance(value, dict):
+                return {k: fixture_path(v) for k, v in value.items()}
+            if isinstance(value, list):
+                return [fixture_path(v) for v in value]
+            return value
+
+        actual = fixture_path(actual)
+    return json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)
 
 
 def check_wire(where, kind, payload):
@@ -31,7 +49,8 @@ def check_wire(where, kind, payload):
         elif kind == "text":
             payload.decode("utf-8")
     except ValueError as err:
-        raise AssertionError(f"{where} violates {kind} contract, got {len(payload)} bytes") from err
+        raise AssertionError(f"{where} violates {kind} contract, "
+                             f"got {len(payload)} bytes: {payload[:160]!r}") from err
 
 
 class Scenario:
@@ -51,6 +70,7 @@ class Scenario:
         self.domain = domain
         self.peer_enabled = peer
         self.calls = []
+        self.locations = []
         self.inputs = {}
         self.retries = {}
         self.failures = set()
@@ -72,6 +92,11 @@ class Scenario:
         if retry is not None:
             self.retries[len(self.calls)] = retry
         self.call_events[len(self.expected) + 1] = len(self.calls)
+        if os.environ.get("STREAMING_PEER_DETAILS"):
+            site = sys._getframe(1)
+            if site.f_code is Scenario.error.__code__:
+                site = site.f_back
+            self.locations.append((Path(site.f_code.co_filename).name, site.f_lineno))
         self.calls.append(method)
         self.expected.append((method, result))
 
@@ -187,6 +212,9 @@ class Scenario:
                 for i, method in enumerate(self.calls):
                     outcome = "error" if i in self.failures else "ok"
                     print(self.domain, contract_name(method), outcome, file=stream, sep="\t")
+        if details := os.environ.get("STREAMING_PEER_DETAILS"):
+            from assertion_report import record
+            record(Path(details), self, contract_name)
 
 
 WAIT = pack("<Q", 500)
@@ -195,7 +223,7 @@ FULFILLED = {"disposition": "Fulfilled"}
 
 
 def discovery():
-    # Qualification uses the full Linux build. Match the actual linked contracts
+    # Qualification uses an all-feature build. Match the actual linked contracts
     # byte for byte through each binding, including replies larger than 8 KiB.
     s = Scenario("bridge")
     tables = sorted(CONTRACTS.glob("*.tsv"))
@@ -203,9 +231,29 @@ def discovery():
     s.error("catalog", b"missing", 3, b"unsupported operation")
     for path in tables:
         s.call("catalog", path.stem.encode(), path.read_bytes())
-    keys = (CONTRACTS.parent / "parity/constants/public.tsv").read_text().splitlines()
+    folder = CONTRACTS.parent / "parity/constants"
+    keys = (folder / "public.tsv").read_text(encoding="utf-8").splitlines()
     expected = {row[1] for line in keys if (row := line.split("\t"))[3] == "bridge.constants"}
-    s.call("constants", result=lambda data: set(json.loads(data)) == expected)
+    if os.name == "nt":
+        # Linux-only definitions in src/constants and the GNU Windows additions.
+        linux = {
+            "streaming_host_encode::MODULE",
+            "streaming_host_encode_pyrowave::PyroWaveProvider::PREPARE_RTX_HDR",
+            "streaming_host_plugins::observers::MAX_CONFIG",
+            "streaming_host_sdk::frame_processor::OPERATION",
+            "streaming_host_sdk::stream::dmabuf::GammaLut::MAX_WIRE_BYTES",
+            "streaming_host_sdk::stream::dmabuf::MAX_GAMMA_LUT_ENTRIES",
+        }
+        assert linux <= expected
+        expected -= linux
+        keys = (folder / "windows.tsv").read_text(encoding="utf-8").splitlines()
+        expected.update(row[1] for line in keys if (row := line.split("\t"))[3] == "bridge.constants")
+    def valid_constants(data):
+        values = json.loads(data)
+        return (set(values) == expected
+                and values["streaming_client_plugins::plugins::local::MAX_IMAGE"] == 3 * 1024 * 1024)
+
+    s.call("constants", result=valid_constants)
     s.run(prefix=("catalog", "domains", "constants"))
 
 
@@ -366,13 +414,18 @@ def usbip():
 
 def sound():
     s = Scenario("sound")
-    s.error("desktop.inspect", code=3, diagnostic=b"unsupported operation")
+    if os.name == "nt":
+        s.peer("sound.authorize_inspection", {}, False)
+        s.error("desktop.inspect", code=2, diagnostic=b"desktop audio inspection denied")
+    else:
+        s.error("desktop.inspect", code=3, diagnostic=b"unsupported operation")
     # Exercise the permission decision without starting any desktop capture.
     warning = {"warning": "Desktop audio denied", "reason": "No session grant",
                "outcome": "The host did not start capture", "operation": "audio.open",
                "action": "FailOperation", "audit_id": 35}
     decision = encode({"disposition": {"Changed": "FailOperation"}, "explanation": warning})
-    s.peer("sound.authorize", {"duration_ms": 5, "plan": None, "platform": "linux"},
+    platform = "windows" if os.name == "nt" else "linux"
+    s.peer("sound.authorize", {"duration_ms": 5, "plan": None, "platform": platform},
            {"status": "denied", "reason": warning["reason"], "audit_id": 35})
     s.peer("sound.diagnostic", warning)
     s.call("desktop.open", {"duration_ms": 5}, pack("<BI", 0x82, len(decision)) + decision)
@@ -419,7 +472,10 @@ def scheduling():
     s = Scenario("scheduling")
     s.call("available", result=bool)
     # An ordinary host pin cannot be used for installed launcher handoff.
-    s.error("handoff", diagnostic=b"missing resource or wrong kind")
+    if os.name == "nt":
+        s.error("handoff", code=3, diagnostic=b"unsupported operation")
+    else:
+        s.error("handoff", diagnostic=b"missing resource or wrong kind")
     for operation in ("adopt", "raise"):
         s.peer("scheduling.authorize", operation.encode(), False)
         s.error(operation, code=2, diagnostic=b"host declined scheduling operation")

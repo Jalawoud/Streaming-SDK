@@ -70,10 +70,6 @@ int streaming_worker_open(const char *image, const char *id, const StreamingSett
   if (!lib) return -2;
   StreamingGetProviderV1 shared = (StreamingGetProviderV1)dlsym(lib, "streaming_get_provider_v1");
   const StreamingMediaV1 *(*get)(void) = dlsym(lib, "streaming_get_media_v1");
-  if (!shared && !get) {
-    shared = (StreamingGetProviderV1)dlsym(lib, "m7_get_provider_v1");
-    get = dlsym(lib, "m7_get_media_v1");
-  }
   table = shared ? shared("video-filter/1") : get ? get() : NULL;
   if (!table || table->version != STREAMING_MEDIA_ABI || table->size < sizeof(*table)
       || !table->id || strcmp(table->id, id) || !table->contract

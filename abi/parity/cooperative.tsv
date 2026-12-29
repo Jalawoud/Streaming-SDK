@@ -1,0 +1,93 @@
+runtime	streaming_client_runtime::activate_ui_element	owner	cooperative.first	The trusted shell rechecks visibility and addresses only the contributing owner. Generic collection grants no UI access.
+runtime	streaming_client_runtime::install_viewer_hooks	owner	cooperative.@open	The embedding process installs linked hooks before playback. Opening a cooperative endpoint alone cannot install handlers.
+runtime	streaming_client_runtime::library_view::project_library	owner	cooperative.collect	The application approves the projection worker and the selected public titles. Only validated label, order and visibility changes return to the application.
+runtime	streaming_client_runtime::ui_elements	owner	cooperative.collect	The shell owns rendering and filters qualified IDs returned by linked contributors.
+client	streaming_client_sdk::cooperative::Binding::id	data	cooperative.@open	Each participant's validated name supplies its owner-local routing identity.
+client	streaming_client_sdk::cooperative::Binding::lease	owner	cooperative.revoke	The embedding Rust owner may share a lease across registrations. An ABI revocation is local to one name and endpoint.
+client	streaming_client_sdk::cooperative::Binding::new	data	cooperative.@open	Each participant's validated name supplies its owner-local routing identity.
+client	streaming_client_sdk::cooperative::Binding::only	data	cooperative.@open	An exact optional key limits the participant to a matching request.
+client	streaming_client_sdk::cooperative::Binding::priority	data	cooperative.@open	Initial participant priorities order calls with stable identity ties.
+client	streaming_client_sdk::cooperative::Lease::active	owner	cooperative.revoke	Direct liveness reads belong to the Rust owner. Future calls skip revoked registrations.
+client	streaming_client_sdk::cooperative::Lease::failures	owner	cooperative.collect	Linked observer counters belong to the Rust owner. The ABI returns accepted contributions only.
+client	streaming_client_sdk::cooperative::Lease::missed	owner	cooperative.collect	Linked observer counters belong to the Rust owner. The ABI returns accepted contributions only.
+client	streaming_client_sdk::cooperative::Lease::revoke	lifecycle	cooperative.revoke	Retire one named registration before the next dispatch.
+client	streaming_client_sdk::cooperative::Limits::include	adapter	cooperative.constrain	Intersect valid integer ranges and clamp the first preference to the negotiated bounds.
+client	streaming_client_sdk::cooperative::Limits::new	adapter	cooperative.constrain	Intersect valid integer ranges and clamp the first preference to the negotiated bounds.
+client	streaming_client_sdk::cooperative::Limits::resolve	adapter	cooperative.constrain	Intersect valid integer ranges and clamp the first preference to the negotiated bounds.
+client	streaming_client_sdk::cooperative::Observers::active	owner	cooperative.collect	The bounded Rust observer queue remains in the owner. Synchronous peer collection does not expose that queue.
+client	streaming_client_sdk::cooperative::Observers::observe	owner	cooperative.collect	The bounded Rust observer queue remains in the owner. Synchronous peer collection does not expose that queue.
+client	streaming_client_sdk::cooperative::Observers::publish	owner	cooperative.collect	The bounded Rust observer queue remains in the owner. Synchronous peer collection does not expose that queue.
+client	streaming_client_sdk::cooperative::Operation::after	owner	cooperative.@open	The Rust owner surrounds its own dispatch. Ordered middleware is available separately through hooks.run in a host build.
+client	streaming_client_sdk::cooperative::Operation::around	owner	cooperative.@open	The Rust owner surrounds its own dispatch. Ordered middleware is available separately through hooks.run in a host build.
+client	streaming_client_sdk::cooperative::Operation::before	owner	cooperative.@open	The Rust owner surrounds its own dispatch. Ordered middleware is available separately through hooks.run in a host build.
+client	streaming_client_sdk::cooperative::Operation::call	owner	cooperative.first	The operation owner decides whether to use a first accepted contribution as a replacement, default or approved fallback.
+client	streaming_client_sdk::cooperative::Operation::fallback	owner	cooperative.first	The operation owner decides whether to use a first accepted contribution as a replacement, default or approved fallback.
+client	streaming_client_sdk::cooperative::Operation::provide_default	owner	cooperative.first	The operation owner decides whether to use a first accepted contribution as a replacement, default or approved fallback.
+client	streaming_client_sdk::cooperative::Operation::replace	owner	cooperative.first	The operation owner decides whether to use a first accepted contribution as a replacement, default or approved fallback.
+client	streaming_client_sdk::cooperative::Point::active	owner	cooperative.@open	The owner retains the registration index. Empty results can also mean abstention.
+client	streaming_client_sdk::cooperative::Point::apply	callback	cooperative.transform	Offer each proposal to the validating peer before exposing a change to the next participant.
+client	streaming_client_sdk::cooperative::Point::cascade	callback	cooperative.transform	Offer each proposal to the validating peer before exposing a change to the next participant.
+client	streaming_client_sdk::cooperative::Point::collect	adapter	cooperative.collect	Collect only confirmed contributions in dispatch order. The caller supplies further reduction logic.
+client	streaming_client_sdk::cooperative::Point::constrain	callback	cooperative.constrain	Use the scoped peer for integer bounds and retain the operation owner's final constraints.
+client	streaming_client_sdk::cooperative::Point::contribute	callback	cooperative.@open	The peer implements cooperative.call.NAME and cooperative.accept.NAME for each selected participant.
+client	streaming_client_sdk::cooperative::Point::decorate	callback	cooperative.transform	Offer each proposal to the validating peer before exposing a change to the next participant.
+client	streaming_client_sdk::cooperative::Point::first	adapter	cooperative.first	The first scoped candidate accepted by the trusted peer wins.
+client	streaming_client_sdk::cooperative::Point::fold	adapter	cooperative.collect	Collect only confirmed contributions in dispatch order. The caller supplies further reduction logic.
+client	streaming_client_sdk::cooperative::Point::invoke	owner	cooperative.collect	The owner can bind one target. Direct Rust invocation by ID is not a separate ABI method.
+client	streaming_client_sdk::cooperative::Point::is_empty	owner	cooperative.@open	The owner retains the registration index. Empty results can also mean abstention.
+client	streaming_client_sdk::cooperative::Point::limits	callback	cooperative.constrain	Use the scoped peer for integer bounds and retain the operation owner's final constraints.
+client	streaming_client_sdk::cooperative::Point::suggest	callback	cooperative.@open	The peer implements cooperative.call.NAME and cooperative.accept.NAME for each selected participant.
+client	streaming_client_sdk::cooperative::Point::transform	callback	cooperative.transform	Offer each proposal to the validating peer before exposing a change to the next participant.
+client	streaming_client_sdk::participation::View::valid	owner	cooperative.transform	The viewer controls CPU picture access and validates pixel extent and viewport transforms. The generic ABI does not lend render surfaces.
+client	streaming_client_sdk::participation::ViewerHooks::activate	owner	cooperative.first	The trusted shell rechecks visibility and addresses only the contributing owner. Generic collection grants no UI access.
+client	streaming_client_sdk::participation::ViewerHooks::audio	owner	cooperative.transform	The linked viewer owns PCM blocks and validates unchanged sample length before playback.
+client	streaming_client_sdk::participation::ViewerHooks::bitrate_kbps	owner	cooperative.constrain	The viewer applies approved bitrate or queue limits in its own units. Generic bounds alone cannot alter playback.
+client	streaming_client_sdk::participation::ViewerHooks::bitrate_kbps_with	owner	cooperative.constrain	The viewer intersects compatible per-attempt bitrate proposals with approved application limits before rounding.
+client	streaming_client_sdk::participation::ViewerHooks::controller	owner	cooperative.transform	The linked viewer keeps focus, slot, stop and feedback constraints under its control.
+client	streaming_client_sdk::participation::ViewerHooks::elements	owner	cooperative.collect	The shell owns rendering and filters qualified IDs returned by linked contributors.
+client	streaming_client_sdk::participation::ViewerHooks::horizon_us	owner	cooperative.constrain	The viewer applies approved bitrate or queue limits in its own units. Generic bounds alone cannot alter playback.
+client	streaming_client_sdk::participation::ViewerHooks::horizon_us_with	owner	cooperative.constrain	The viewer applies per-attempt queue constraints only when compatible with the host-selected horizon range.
+client	streaming_client_sdk::participation::ViewerHooks::listing	owner	cooperative.transform	The viewer combines listing edits and filters without delegating launch selection.
+client	streaming_client_sdk::participation::ViewerHooks::motors	owner	cooperative.transform	The linked viewer keeps focus, slot, stop and feedback constraints under its control.
+client	streaming_client_sdk::participation::ViewerHooks::needs_pixels	owner	cooperative.transform	The viewer controls CPU picture access and validates pixel extent and viewport transforms. The generic ABI does not lend render surfaces.
+client	streaming_client_sdk::participation::ViewerHooks::picture	owner	cooperative.transform	The viewer controls CPU picture access and validates pixel extent and viewport transforms. The generic ABI does not lend render surfaces.
+client	streaming_client_sdk::plugins::Plan::bindings	owner	cooperative.@open	The owner checks resolved stackable claims and direct imports before naming participants. The ABI does not grant access from a claim.
+host	streaming_host_sdk::cooperative::Binding::id	data	cooperative.@open	Each participant's validated name supplies its owner-local routing identity.
+host	streaming_host_sdk::cooperative::Binding::lease	owner	cooperative.revoke	The embedding Rust owner may share a lease across registrations. An ABI revocation is local to one name and endpoint.
+host	streaming_host_sdk::cooperative::Binding::new	data	cooperative.@open	Each participant's validated name supplies its owner-local routing identity.
+host	streaming_host_sdk::cooperative::Binding::only	data	cooperative.@open	An exact optional key limits the participant to a matching request.
+host	streaming_host_sdk::cooperative::Binding::priority	data	cooperative.@open	Initial participant priorities order calls with stable identity ties.
+host	streaming_host_sdk::cooperative::Lease::active	owner	cooperative.revoke	Direct liveness reads belong to the Rust owner. Future calls skip revoked registrations.
+host	streaming_host_sdk::cooperative::Lease::failures	owner	cooperative.collect	Linked observer counters belong to the Rust owner. The ABI returns accepted contributions only.
+host	streaming_host_sdk::cooperative::Lease::missed	owner	cooperative.collect	Linked observer counters belong to the Rust owner. The ABI returns accepted contributions only.
+host	streaming_host_sdk::cooperative::Lease::revoke	lifecycle	cooperative.revoke	Retire one named registration before the next dispatch.
+host	streaming_host_sdk::cooperative::Limits::include	adapter	cooperative.constrain	Intersect valid integer ranges and clamp the first preference to the negotiated bounds.
+host	streaming_host_sdk::cooperative::Limits::new	adapter	cooperative.constrain	Intersect valid integer ranges and clamp the first preference to the negotiated bounds.
+host	streaming_host_sdk::cooperative::Limits::resolve	adapter	cooperative.constrain	Intersect valid integer ranges and clamp the first preference to the negotiated bounds.
+host	streaming_host_sdk::cooperative::Observers::active	owner	cooperative.collect	The bounded Rust observer queue remains in the owner. Synchronous peer collection does not expose that queue.
+host	streaming_host_sdk::cooperative::Observers::observe	owner	cooperative.collect	The bounded Rust observer queue remains in the owner. Synchronous peer collection does not expose that queue.
+host	streaming_host_sdk::cooperative::Observers::publish	owner	cooperative.collect	The bounded Rust observer queue remains in the owner. Synchronous peer collection does not expose that queue.
+host	streaming_host_sdk::cooperative::Operation::after	owner	cooperative.@open	The Rust owner surrounds its own dispatch. Ordered middleware is available separately through hooks.run in a host build.
+host	streaming_host_sdk::cooperative::Operation::around	owner	cooperative.@open	The Rust owner surrounds its own dispatch. Ordered middleware is available separately through hooks.run in a host build.
+host	streaming_host_sdk::cooperative::Operation::before	owner	cooperative.@open	The Rust owner surrounds its own dispatch. Ordered middleware is available separately through hooks.run in a host build.
+host	streaming_host_sdk::cooperative::Operation::call	owner	cooperative.first	The operation owner decides whether to use a first accepted contribution as a replacement, default or approved fallback.
+host	streaming_host_sdk::cooperative::Operation::fallback	owner	cooperative.first	The operation owner decides whether to use a first accepted contribution as a replacement, default or approved fallback.
+host	streaming_host_sdk::cooperative::Operation::provide_default	owner	cooperative.first	The operation owner decides whether to use a first accepted contribution as a replacement, default or approved fallback.
+host	streaming_host_sdk::cooperative::Operation::replace	owner	cooperative.first	The operation owner decides whether to use a first accepted contribution as a replacement, default or approved fallback.
+host	streaming_host_sdk::cooperative::Point::active	owner	cooperative.@open	The owner retains the registration index. Empty results can also mean abstention.
+host	streaming_host_sdk::cooperative::Point::apply	callback	cooperative.transform	Offer each proposal to the validating peer before exposing a change to the next participant.
+host	streaming_host_sdk::cooperative::Point::cascade	callback	cooperative.transform	Offer each proposal to the validating peer before exposing a change to the next participant.
+host	streaming_host_sdk::cooperative::Point::collect	adapter	cooperative.collect	Collect only confirmed contributions in dispatch order. The caller supplies further reduction logic.
+host	streaming_host_sdk::cooperative::Point::constrain	callback	cooperative.constrain	Use the scoped peer for integer bounds and retain the operation owner's final constraints.
+host	streaming_host_sdk::cooperative::Point::contribute	callback	cooperative.@open	The peer implements cooperative.call.NAME and cooperative.accept.NAME for each selected participant.
+host	streaming_host_sdk::cooperative::Point::decorate	callback	cooperative.transform	Offer each proposal to the validating peer before exposing a change to the next participant.
+host	streaming_host_sdk::cooperative::Point::first	adapter	cooperative.first	The first scoped candidate accepted by the trusted peer wins.
+host	streaming_host_sdk::cooperative::Point::fold	adapter	cooperative.collect	Collect only confirmed contributions in dispatch order. The caller supplies further reduction logic.
+host	streaming_host_sdk::cooperative::Point::invoke	owner	cooperative.collect	The owner can bind one target. Direct Rust invocation by ID is not a separate ABI method.
+host	streaming_host_sdk::cooperative::Point::is_empty	owner	cooperative.@open	The owner retains the registration index. Empty results can also mean abstention.
+host	streaming_host_sdk::cooperative::Point::limits	callback	cooperative.constrain	Use the scoped peer for integer bounds and retain the operation owner's final constraints.
+host	streaming_host_sdk::cooperative::Point::suggest	callback	cooperative.@open	The peer implements cooperative.call.NAME and cooperative.accept.NAME for each selected participant.
+host	streaming_host_sdk::cooperative::Point::transform	callback	cooperative.transform	Offer each proposal to the validating peer before exposing a change to the next participant.
+host	streaming_host_sdk::participation::HostHooks::configure	owner	cooperative.first	The host applies approved proposals per encoder setting before opening the selected backend.
+host	streaming_host_sdk::participation::HostHooks::regions	owner	cooperative.collect	The host bounds and validates proposed regions against the active encoded picture.
+host	streaming_host_sdk::plugins::Plan::bindings	owner	cooperative.@open	The owner checks resolved stackable claims and direct imports before naming participants. The ABI does not grant access from a claim.

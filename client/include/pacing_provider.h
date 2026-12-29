@@ -33,6 +33,23 @@ typedef struct {
   uint32_t intended_rtp;    // reconstructed picture phase, 90 kHz
 } StreamingTimingProposalV1;
 
+// Optional measurements for the last successful original commit. All times
+// are microseconds. Match by (id, submitted_us), never by poll order. A proxy
+// may return the previous completion with its next plan instead of issuing
+// another synchronous call. These values must never drive presentation.
+enum {
+  STREAMING_DETAIL_ACTIVE = 1, STREAMING_DETAIL_VSYNC = 2, STREAMING_DETAIL_VRR = 4,
+  STREAMING_DETAIL_POSSIBLE = 8, STREAMING_DETAIL_PACED = 16,
+  STREAMING_DETAIL_REANCHORED = 32, STREAMING_DETAIL_VBLANK = 64,
+  STREAMING_DETAIL_PLANNED = 128, STREAMING_DETAIL_JERK = 256, STREAMING_DETAIL_QUEUE = 512
+};
+typedef struct {
+  uint64_t id, submitted_us;
+  uint32_t rtp, flags;
+  uint32_t queue_us, drawing_us, buffer_us, lateness_us, lead_us, host_jerk_us;
+  int32_t correction_us, vblank_wait_us, trim_us, error_us;
+} StreamingPacingDetailV1;
+
 // video-pacing/1, C ABI. The DLL owns the opaque Policy and graph picture.
 // All calls are on the presenter thread except draw_graph (HUD worker); join
 // that worker before closing a session or releasing the module. Timestamps
@@ -91,7 +108,18 @@ typedef struct {
   // Optional timed Vulkan clock. After plan(), read the smoothed source
   // slot before adding any reserve, presentation floor or recovery.
   uint64_t (*timed_slot)(Policy *);
+  // Return 1 for an available record. Read only on the policy owner thread.
+  int32_t (*detail)(Policy *, StreamingPacingDetailV1 *);
+  // Optional liveSettings field. Same key/value encoding as provider_settings.h.
+  // Queue or apply on the owner thread, returning 1 when accepted. Do no I/O.
+  int32_t (*apply_setting)(Policy *, const char *key, const char *value);
 } StreamingPacingV1;
+static inline int streaming_pacing_has_apply_setting(const StreamingPacingV1 *p) {
+  return p && p->size >= offsetof(StreamingPacingV1, apply_setting) + sizeof(p->apply_setting) && p->apply_setting;
+}
+static inline int streaming_pacing_has_detail(const StreamingPacingV1 *p) {
+  return p && p->size >= offsetof(StreamingPacingV1, detail) + sizeof(p->detail) && p->detail;
+}
 static inline int streaming_pacing_has_timed_slot(const StreamingPacingV1 *p) {
   return p && p->size >= offsetof(StreamingPacingV1, timed_slot) + sizeof(p->timed_slot) && p->timed_slot;
 }

@@ -201,7 +201,13 @@ unsigned streaming_policy_points(const StreamingPacingV1 *v, Policy *p, uint64_t
     return v->points(p, now, out, limit);
 }
 
-void streaming_policy_capabilities(const StreamingPacingV1 *p, uint8_t out[13]) {
+int streaming_policy_detail(const StreamingPacingV1 *p, Policy *policy, StreamingPacingDetailV1 *out) {
+    return streaming_pacing_has_detail(p) && p->detail(policy, out) == 1;
+}
+int streaming_policy_setting(const StreamingPacingV1 *p, Policy *policy, const char *key, const char *value) {
+    return streaming_pacing_has_apply_setting(p) && p->apply_setting(policy,key,value) == 1;
+}
+void streaming_policy_capabilities(const StreamingPacingV1 *p, uint8_t out[15]) {
     out[0] = streaming_pacing_compatible(p);
     out[1] = streaming_pacing_has_capture_window(p);
     out[2] = streaming_pacing_has_recovery(p);
@@ -215,6 +221,8 @@ void streaming_policy_capabilities(const StreamingPacingV1 *p, uint8_t out[13]) 
     out[10] = POLICY_HAS(p, effective_plan);
     out[11] = POLICY_HAS(p, gpu_service);
     out[12] = POLICY_HAS(p, queue_horizon);
+    out[13] = streaming_pacing_has_detail(p);
+    out[14] = streaming_pacing_has_apply_setting(p);
 }
 
 int streaming_bridge_capture_correlate(uint64_t before, uint64_t relative, uint64_t after,

@@ -178,6 +178,7 @@ impl EncoderProvider for FfmpegProvider {
 struct Session {
     backend: Backend,
     config: EncoderConfig,
+    regions: FrameRegions,
     logger: Logger,
     #[cfg(target_os = "linux")]
     acquire_fences: crate::linux_frame::AcquireFenceReadiness,
@@ -222,6 +223,59 @@ struct Session {
     rtx_hdr_warning_seen: bool,
     draining: bool,
     flush_sent: bool,
+}
+
+#[derive(Default)]
+struct FrameRegions {
+    sequence: u64,
+    pending: Vec<[i32; 5]>,
+    installed: bool,
+    warned: bool,
+}
+
+impl FrameRegions {
+    fn apply(
+        &mut self,
+        native: &mut NativeEncoder,
+        config: &EncoderConfig,
+        frame: &CpuFrame,
+        log: &Logger,
+    ) -> EncoderResult<()> {
+        // Coordinates are in negotiated output pixels. A scaled or padded
+        // source cannot safely inherit a region from another input layout.
+        if self.sequence != frame.sequence
+            || frame.width != config.width
+            || frame.height != config.height
+        {
+            self.pending.clear();
+        }
+        if self.pending.is_empty() && !self.installed {
+            return Ok(());
+        }
+        let update = native.set_regions(&self.pending);
+        if self.installed && self.pending.is_empty() {
+            // A previously applied setting must be cleared before another
+            // picture is accepted. No stale hint may survive withdrawal.
+            update?;
+            self.installed = false;
+            return Ok(());
+        }
+        self.pending.clear();
+        self.installed = update.is_ok();
+        if let Err(error) = update
+            && !self.warned
+        {
+            self.warned = true;
+            error.warn_action(
+                log,
+                "encoder.regions",
+                FailureAction::Degrade,
+                "Frame regions unavailable",
+                "The encoder keeps the original quality settings.",
+            );
+        }
+        Ok(())
+    }
 }
 
 impl Session {
@@ -431,6 +485,7 @@ impl Session {
             legacy_cuda: (backend == Backend::Nvenc && config.input == FrameKind::DmaBuf)
                 .then(|| cuda_input::LegacyCuda::new(config, rtx_hdr)),
             native: Some(native),
+            regions: FrameRegions::default(),
             #[cfg(target_os = "linux")]
             importer: None,
             #[cfg(target_os = "linux")]
@@ -840,6 +895,10 @@ impl Session {
         self.check_color(pixels.color)?;
         let pts = self.next_pts;
         let hdr = hdr.or(self.hdr).or(pixels.color.hdr);
+        if let Some(native) = self.native.as_mut() {
+            self.regions
+                .apply(native, &self.config, frame, &self.logger)?;
+        }
         self.native()?.submit(&pixels, pts, keyframe, hdr)
     }
 
@@ -1514,6 +1573,33 @@ impl Session {
 }
 
 impl EncoderSession for Session {
+    fn set_regions(
+        &mut self,
+        sequence: u64,
+        regions: &[streaming_host_sdk::participation::Region],
+    ) {
+        self.regions.sequence = sequence;
+        self.regions.pending.clear();
+        if self.backend != Backend::Software
+            || self.config.codec != Codec::H264
+            || self.config.bit_depth != BitDepth::Eight
+            || !matches!(self.config.input, FrameKind::Cpu(_))
+        {
+            return;
+        }
+        for region in regions.iter().take(16) {
+            if region.qp_delta != 0 && region.fits(self.config.width, self.config.height) {
+                self.regions.pending.push([
+                    region.x as i32,
+                    region.y as i32,
+                    (region.x + region.width) as i32,
+                    (region.y + region.height) as i32,
+                    region.qp_delta.into(),
+                ]);
+            }
+        }
+    }
+
     fn submit_reported(
         &mut self,
         frame: EncoderFrame,

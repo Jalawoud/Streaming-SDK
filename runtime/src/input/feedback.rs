@@ -100,7 +100,11 @@ pub(super) fn retire(provider: &mut Instance<Controllers>) {
 #[unsafe(no_mangle)]
 extern "C" fn streaming_input_motors(kind: u32, low: u16, high: u16) -> u32 {
     let motors = policy::motors(kind, low, high, 0);
-    u32::from(motors.low) | (u32::from(motors.high) << 16)
+    let initial = [motors.low, motors.high];
+    let values = crate::HOOKS
+        .get()
+        .map_or(initial, |h| h.motors(kind, initial));
+    u32::from(values[0]) | (u32::from(values[1]) << 16)
 }
 
 // Returns 1 when the package owns the primary output, including while
@@ -164,21 +168,32 @@ extern "C" fn streaming_pad_effect(
 unsafe extern "C" {
     fn ml_pad_local_feedback(low: u16, high: u16, milliseconds: u16);
 }
+pub(super) fn local_effect(
+    received: Instant,
+    low: u16,
+    high: u16,
+    duration: u16,
+) -> Option<([u16; 2], u16)> {
+    let mapped = policy::motors(5, low, high, duration);
+    let initial = [mapped.low, mapped.high];
+    let [low, high] = crate::HOOKS.get().map_or(initial, |h| h.motors(5, initial));
+    let left = Duration::from_millis(mapped.duration_ms.into())
+        .saturating_sub(received.elapsed())
+        .as_millis() as u16;
+    (left != 0).then_some(([low, high], left))
+}
+
 pub(super) fn local(
     provider: Option<&mut Instance<Controllers>>,
+    controls: Option<&crate::viewer::controller::Cursor>,
     received: Instant,
     low: u16,
     high: u16,
     duration: u16,
 ) {
-    let mapped = policy::motors(5, low, high, duration);
-    let (low, high) = (mapped.low, mapped.high);
-    let left = Duration::from_millis(mapped.duration_ms.into())
-        .saturating_sub(received.elapsed())
-        .as_millis() as u16;
-    if left == 0 {
+    let Some(([low, high], left)) = local_effect(received, low, high, duration) else {
         return;
-    }
+    };
     if let Some(p) = provider {
         if !BOX
             .lock()
@@ -194,6 +209,8 @@ pub(super) fn local(
         e.duration_ms = left;
         p.feedback(&e)
     } else {
+        let values = [low, high];
+        let [low, high] = controls.map_or(values, |v| v.motors(values));
         // SAFETY: only called from the viewer thread between device polls.
         unsafe { ml_pad_local_feedback(low, high, left) }
     }
@@ -240,11 +257,11 @@ fn owner_drains_only_selected_feedback_and_arbitrates_motors() -> crate::control
     send(3, 0, 960);
     send(4, 0, 1);
     send(4, 0, 4096);
-    local(Some(&mut provider), Instant::now(), 1, 1, 250);
+    local(Some(&mut provider), None, Instant::now(), 1, 1, 250);
     select(Some((details.device, details.capabilities)), &mut provider);
     send(1, 0, 0);
     select(Some((details.device, details.capabilities)), &mut provider);
-    local(Some(&mut provider), Instant::now(), 1, 1, 250);
+    local(Some(&mut provider), None, Instant::now(), 1, 1, 250);
     send(3, 0, 960);
     select(None, &mut provider);
     send(1, 7, 0);

@@ -24,3 +24,5 @@ client/include/plugin_api.h	streaming_find_api	both	const StreamingApiV1 *(const
 client/include/policy_stats.h	streaming_publish_score	both	void (StreamingPolicyStats *, const StreamingPacingScore *, StreamingSeverity)	direct	native.publish_score	Publish evaluated duration and quality using the header rounding rules.
 client/include/provider_settings.h	streaming_setting	both	const char *(const StreamingSettingV1 *, const char *)	direct	native.setting	Look up a string in the converted settings.
 client/include/support_provider.h	streaming_supported	both	const StreamingSupportedV1 *(const StreamingSupportedV1 *, uint32_t, uint32_t)	resource	native.supported	Look up a registered supported-provider entry and optionally borrow the item.
+client/include/pacing_provider.h	streaming_pacing_has_detail	both	int (const StreamingPacingV1 *)	adapter	native.pacing.capabilities	Inspect tail size before consulting the optional detail callback.
+client/include/pacing_provider.h	streaming_pacing_has_apply_setting	both	int (const StreamingPacingV1 *)	adapter	native.pacing.capabilities	Require the size-gated live setting callback before use.

@@ -9,7 +9,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from encoder_cases import CATALOG, CODED, COMPLETE, INPUT, OK, OUTPUT, PENDING, ROUTE, completion
+from encoder_cases import CATALOG, COMPLETE, OK, OUTPUT, PENDING, ROUTE, completion
+from isolated_media_cases import HINTED, MARKED
 
 
 ROOT = Path("signed-workers")
@@ -159,14 +160,15 @@ def encoder(Scenario, database, path, playback):
     s.call("encoder.review", result=dict(playback, revision=2, status="approved", approved=[ENCODER]))
     s.call("encoder.attempt", result=None)
     s.call("encoder.enumerate", result=CATALOG)
+    s.call("encoder.resource_reuse", ROUTE, "Independent")
     s.call("encoder.probe", ROUTE, OK)
     s.call("encoder.open", ROUTE, OK)
     s.call("encoder.control", "RequestKeyframe", completion("Applied"))
-    s.call("encoder.submit", INPUT, completion(True))
+    s.call("encoder.submit", HINTED, completion(True))
     s.call("encoder.poll", result=PENDING)
     s.call("encoder.output_due", result={"Ok": True})
     s.call("encoder.readiness", result=True)
-    s.call("encoder.poll", result=(OUTPUT, CODED))
+    s.call("encoder.poll", result=(OUTPUT, MARKED))
     s.call("encoder.output_due", result={"Ok": False})
     s.call("encoder.drain", result=COMPLETE)
     s.call("encoder.cleanup", result=None)

@@ -39,6 +39,8 @@ mod probe_worker;
 mod slate;
 
 mod outcomes;
+#[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
+mod scoped;
 mod text;
 #[allow(dead_code)]
 #[path = "../../../../../host/examples/client_dialect.rs"]

@@ -1,0 +1,4 @@
+{
+  "contract": "client-protocol/1", "id": "core.client-protocol.palette",
+  "version": "1.0.0", "name": "Palette menu requests"
+}

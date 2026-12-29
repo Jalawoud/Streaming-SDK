@@ -77,8 +77,12 @@ struct Settings {
   enum FieldUse : int { Normal, Adjacent, Recheck } fieldUse;
   // Distance to the previous search, in frames and current pair durations.
   float steps, periods;
+  // Fixed sampling policy for this draw only. Motion estimation always sees
+  // the original planes regardless of the selected picture effect.
+  uint32_t effectScale{}, effectDeband{};
+  float effectAmplitude{};
 };
-static_assert(sizeof(Settings) == 56);
+static_assert(sizeof(Settings) == 68);
 static_assert(sizeof(StreamingHdr) == 26);
 
 // The two plane slots always hold originals. The grid can be older because
@@ -379,7 +383,8 @@ struct StreamingDisplay {
       qci[1] = qci[0];
       qci[1].queueFamilyIndex = decodeFamily(optIn, props.vendorID,
                                             f12.storageBuffer8BitAccess, queues, i);
-      std::fprintf(stderr, "[vulkan] %s\n", props.deviceName);
+      std::fprintf(stderr, "[vulkan] %s%s\n", props.deviceName,
+                   props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ? " (software)" : "");
       return true;
     }
     return false;

@@ -40,3 +40,51 @@ plugins	streaming_client_plugins::pacing::loader::PacingPlugin::planner	adapter	
 plugins	streaming_client_plugins::pacing::loader::PacingPlugin::running	direct	native.pacing.status	Return the running provider IDs.
 plugins	streaming_client_plugins::pacing::loader::PacingPlugin::supports_proposals	direct	native.pacing.status	Include the proposal capability in the status object.
 plugins	streaming_client_plugins::pacing::loader::PacingPlugin::table	callback	native.pacing.borrow	Lend the active table and optional policy to native.pacing synchronously.
+plugins	streaming_client_plugins::Manager::check_media_with	owner	native.check_media	The Rust player supplies the isolated dispatch adapter. The common native preflight by itself only checks trusted package execution.
+plugins	streaming_client_plugins::Manager::with_bundled_providers_only	owner	native.@open	The embedding player sets worker versus native update policy before selection. The ABI config does not choose that policy.
+plugins	streaming_client_plugins::native::Factories::load_with	owner	native.factories.load	The player supplies a per-provider dispatch function. ABI factories alone do not install an isolation adapter.
+plugins	streaming_client_plugins::native::Factory::prepare_with	owner	native.factory.prepare	The player chooses the role-specific broker before opening a native package.
+plugins	streaming_client_plugins::native::Module::allows	owner	native.factory.module	The player tests the module's live callback grant before dispatch. Module metadata alone grants nothing.
+plugins	streaming_client_plugins::native::apis::ApiBindings::pacing	owner	native.pacing.load	Direct dependencies pin trusted libraries and entry tables until teardown. Workers do not receive native tables.
+plugins	streaming_client_plugins::native::apis::install_frame_clock	owner	native.find_api	The trusted owner installs a process-lifetime clock before binding imported tables. The lookup helper only inspects existing imports.
+plugins	streaming_client_plugins::pacing::loader::PacingPlugin::load_with_broker	owner	native.pacing.load	The player supplies the pacing broker. A bare native endpoint calls the trusted loader.
+plugins	streaming_client_plugins::pacing::loader::PacingPlugin::stack	owner	native.pacing.borrow	The player owns the policy stack and its thread affinity. Only the trusted peer borrows the active table.
+plugins	streaming_client_plugins::native::Instance::effect_plan	direct	native.media.effect_plan	Return the checked current effect plan for one selected draw provider.
+plugins	streaming_client_plugins::native::Module::external_owner	owner	native.media.open	Host-only instance metadata supplied by the authorizer. A plugin cannot acquire another owner's adapter.
+plugins	streaming_client_plugins::native::extra::AudioMetrics::valid	adapter	native.media.audio.metrics	Reject unsupported layouts and invalid buffer metrics before returning a sample.
+plugins	streaming_client_plugins::native::session::Session::effect_plan	direct	native.media.effect_plan	Resolve the validated current effect plan from an active media session.
+plugins	streaming_client_plugins::pacing::PacingDetail::valid	adapter	native.pacing.detail	Check detail layout and measured timing samples on the optional handoff.
+plugins	streaming_client_plugins::plugins::client_protocol::Share::authorize_connected	owner	native.media.hook.connected	The runtime authorizes each connected scope separately before dispatch. A raw callback does not grant a route.
+plugins	streaming_client_plugins::plugins::client_protocol::Share::context	owner	native.media.hook.connected	The runtime projects connection facts into the permitted provider context before dispatch.
+plugins	streaming_client_plugins::viewer::Proposal::parse	owner	native.media.hook.poll	The application validates a returned viewer action proposal against a bounded typed schema. Only the application executes it.
+plugins	streaming_client_plugins::native::Instance::consume_setting	owner	native.media.apply_setting	Apply a queued live field only on the owning instance thread. The ABI accepts the approved field directly.
+plugins	streaming_client_plugins::native::draw::EffectPlan::valid	adapter	native.media.effect_plan	Validate the plan before returning its checked values.
+plugins	streaming_client_plugins::native::session::Session::apply_setting	direct	native.media.apply_setting	Deliver the approved field and value to the selected media instance.
+plugins	streaming_client_plugins::pacing::loader::PacingPlugin::live	owner	native.pacing.apply_setting	The active pacing policy owns its lifetime and the application obtains its private update channel.
+plugins	streaming_client_plugins::plugins::live::Live::active	owner	native.media.apply_setting	Test whether the active provider still owns its deployment and callback.
+plugins	streaming_client_plugins::plugins::live::Live::apply	owner	native.media.apply_setting	Check current authority and deliver a selected value to the willing provider.
+plugins	streaming_client_plugins::plugins::live::Live::contract	owner	native.media.apply_setting	Resolve the active provider contract for an approved live field.
+plugins	streaming_client_plugins::plugins::live::Live::effect_plan	owner	native.media.effect_plan	Read the cached current plan on the owning media session.
+plugins	streaming_client_plugins::plugins::live::Live::fields	owner	native.media.apply_setting	Resolve only the live fields requested for this provider.
+plugins	streaming_client_plugins::plugins::live::Live::id	owner	native.media.apply_setting	Read the approved installed identity on the owning side.
+plugins	streaming_client_plugins::plugins::live::Live::new	owner	native.media.apply_setting	Create the application-controlled channel for one selected live provider.
+plugins	streaming_client_plugins::plugins::live::Live::retire	owner	native.media.apply_setting	Revoke the active queue on disconnect, revocation or replacement.
+plugins	streaming_client_plugins::plugins::live::Live::set_effect_plan	owner	native.media.effect_plan	Replace the cached plan after accepting an authorized change.
+plugins	streaming_client_plugins::plugins::live::Live::take	owner	native.media.apply_setting	Poll one queued live setting on the owning provider thread.
+plugins	streaming_client_plugins::plugins::live::LiveField::accepts	owner	native.media.apply_setting	Check the approved field value, type and revision in the owning application.
+plugins	streaming_client_plugins::plugins::live::LiveRequest::valid	owner	native.media.apply_setting	Validate per-field read requests before exposing a field handle.
+plugins	streaming_client_plugins::plugins::packaged::Provider::api_exports	owner	native.media.open	Inspect the selected provider exports before binding compatible APIs in its process.
+plugins	streaming_client_plugins::plugins::packaged::Provider::imports_foreign_tables	owner	native.media.open	Reject raw foreign function table imports when selecting the isolated route.
+plugins	streaming_client_plugins::native::Module::binding_version	owner	native.layout	The client inspects a selected binding before resolving a compatible optional dependency.
+plugins	streaming_client_plugins::pacing::loader::PacingPlugin::load_adjusted	owner	native.pacing.load	The selected timing owner resolves independently authorized wrapper plans before policy activation.
+plugins	streaming_client_plugins::plugins::live::Live::bind_authority	owner	native.media.apply_setting	The client retains the current scoped field authority for this instance.
+plugins	streaming_client_plugins::plugins::live::Live::editable	owner	native.media.apply_setting	The client checks the live opt-in fields before dispatch.
+runtime	streaming_client_runtime::plugins::native::protocol::peer::ProtocolRequest::approve	owner	native.media.host.call	The embedding client approves one selected and already-connected peer. Generic ABI calls do not grant a network connection.
+runtime	streaming_client_runtime::plugins::native::protocol::peer::ProtocolRevocation::revoke	owner	native.media.host.call	The application withdraws the approved connection for the active protocol callback.
+runtime	streaming_client_runtime::plugins::native::protocol::peer::install_protocol_peer_resolver	owner	native.media.host.call	The embedding client supplies the approval policy for an optional connected transport.
+plugins	streaming_client_plugins::native::Plugins::selected_effect_plan	adapter	native.media.effect_plan	Combine only the validated plans for the currently selected and still active providers.
+plugins	streaming_client_plugins::native::Instance::decoder_plan	callback	native.media.decoder_plan	Validate this policy-only provider's requested decoder classes.
+plugins	streaming_client_plugins::native::session::Session::decoder_plan	adapter	native.media.decoder_plan	Apply the selected provider by index to the allowed software and hardware class mask.
+plugins	streaming_client_plugins::native::Module::activation_guard	owner	native.media.open	The application retains a liveness check for the current module and its approved activation.
+plugins	streaming_client_plugins::plugins::live::Live::save_scoped	owner	native.media.apply_setting	The application rechecks the caller, target and current file revision before committing an approved setting.
+plugins	streaming_client_plugins::plugins::packaged::Provider::isolated_bindings	owner	native.media.open	The client validates and serializes compatible library-local API imports for its worker.

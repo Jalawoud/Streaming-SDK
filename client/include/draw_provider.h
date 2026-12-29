@@ -2,9 +2,9 @@
 #include "provider_extensions.h"
 #include "support_provider.h"
 
-// video-draw/1 adds to the finished picture: after scaling, colour and FSR,
-// before the host's HUD and its only Present. Any number of plugins can run in
-// one session and none has to know about another. There is no order to set:
+// Ordinary video-draw/1 callbacks add to the finished picture after scaling,
+// colour and FSR, before the host's HUD and its only Present. A plan-only
+// binding instead configures the presenter's original scaling pass.
 //
 //   picture -> effect -> view and place -> layers -> HUD -> Present
 //
@@ -12,19 +12,21 @@
 // like windows on a desktop. Layers never clash, so they claim nothing.
 //
 // The picture itself exists once. A binding claims the part it wants to control:
-//   "picture.effect"  changes the whole picture. Calls effect.
+//   "picture.effect"  changes the whole picture. Calls effect or negotiates a plan.
 //   "picture.view"    chooses the part that shows, for a zoom. Calls viewport.
 //   "picture.place"   chooses where it goes, for a split screen. Calls viewport.
-// Two plugins that claim the same part need a user's choice, unless both
-// mark that claim "stackable". See support_provider.h.
+// To combine providers all must mark the same operation "stackable".
+// Effect plans can only stack with other plans. See support_provider.h
+// for legacy effect callbacks.
 //
 // video-source/1 supplies one more image. A camera, a second computer and a
 // test pattern are all the same thing to a draw plugin.
 //
-// Everything here runs on the presenter thread. Every pointer is borrowed for
-// one call, except the device, which outlives close. Do not retain a texture,
-// view or target, wait for the GPU, or call Present. Time spent here, on the
-// CPU or the GPU, delays the picture.
+// The presenter dispatches ordinary draw operations. A worker may also
+// receive plan changes on a control thread between calls. Every pointer is
+// borrowed for one call, except the device, which outlives close. Do not
+// retain a texture, view or target, wait for the GPU, or call Present.
+// Time spent drawing, on the CPU or the GPU, delays the picture.
 
 // Graphics API of every object in this header. A plugin that does not know the
 // value must return NULL from open. Check before using ANY graphics handle.
@@ -34,6 +36,8 @@ enum {
   STREAMING_DRAW_VULKAN = 3,
   STREAMING_DRAW_GLES = 4,   // OpenGL ES 3.0+
   STREAMING_DRAW_GL21 = 5,   // desktop OpenGL 2.1 with EXT_framebuffer_object
+  STREAMING_DRAW_PLANNING = 6, // open for a plan only. device is always NULL.
+  STREAMING_DRAW_PIXELS = 7, // video-source/1 only. Return RGBA8/BGRA8, no device or context.
 };
 
 // In all GL backends, device and context are the current SDL_GLContext.
@@ -47,10 +51,11 @@ enum {
 // a program and VAO. Restore other state if changed. Do not switch contexts.
 // For Vulkan handles and synchronization see draw_vulkan.h.
 
-// Capabilities in the provider table. Each costs a full-size copy per picture.
+// Capabilities in the provider table. The image requests cost a copy per picture.
 enum {
-  STREAMING_DRAW_PICTURE = 2048,  // lend layers the picture below them. An effect always gets it
+  STREAMING_DRAW_PICTURE = 2048,  // lend layers the picture below them. Legacy effect callbacks always get it
   STREAMING_DRAW_PREVIOUS = 4096, // also lend the effect the previous stream picture
+  STREAMING_DRAW_PLAN = 8192, // exclusively a StreamingDrawPlanV1, no borrowed images
 };
 
 typedef struct {
@@ -141,6 +146,33 @@ typedef struct {
   // plugin, supported ones too.
   int32_t (*redraw)(void *, uint64_t now_us);
 } StreamingDrawMediaV1;
+
+// The trusted presenter can sample the original video planes directly when
+// scaling, before drawing overlays. No frame, source, device handle, shader or
+// API pointer crosses the worker boundary. Available on Linux GL 3.3 / Vulkan
+// and Windows D3D11. The presenter chooses output dimensions and precision.
+enum { STREAMING_SCALE_LINEAR = 0, STREAMING_SCALE_SHARP_BILINEAR = 1 };
+typedef struct {
+  uint32_t size;   // provided by the viewer, leave unchanged
+  uint32_t scale;  // STREAMING_SCALE_*; sharp only applies to enlarged axes
+  uint32_t deband; // 0 off, 1..16 maximum neighbour difference in 8-bit codes
+  uint32_t dither; // 0 off, 1..2 ordered dither amplitude in output codes
+} StreamingEffectPlanV1;
+
+// Bind video-draw/1 with "effectPlan":true and only "picture.effect".
+// A list of claims is exclusive. With {"picture.effect":"stackable"}
+// the viewer combines approved plans by the maximum of each field.
+// Each contributes independently, without a peer callback or extra pass.
+// Set base.size to sizeof(StreamingDrawPlanV1),
+// capabilities to STREAMING_DRAW_PLAN and leave base.reset/layer/effect/viewport/redraw
+// NULL. Called once after open with effective settings, and after any
+// successful streaming_apply_setting_v1 opt-in. Return 0 on success.
+// The viewer validates then caches a copy for this activation, including
+// across timing resets. Other settings changes require another open.
+typedef struct {
+  StreamingDrawMediaV1 draw;
+  int32_t (*plan)(void *, StreamingEffectPlanV1 *);
+} StreamingDrawPlanV1;
 
 enum { STREAMING_SOURCE_RGBA8 = 1, STREAMING_SOURCE_BGRA8 = 2 }; // premultiplied sRGB
 typedef struct {

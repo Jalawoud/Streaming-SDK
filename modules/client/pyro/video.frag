@@ -35,6 +35,9 @@ layout(push_constant) uniform Settings {
     float intervalRatio;
     int fieldUse;
     vec2 fieldSpan;
+    uint effectScale;
+    uint effectDeband;
+    float effectAmplitude;
 };
 
 #ifndef MOTION
@@ -73,6 +76,11 @@ vec3 sampleRgb(sampler2D source[3], vec2 coords) {
     return toRgb(vec3(textureLod(source[0],coords,0).r, textureLod(source[1],coords,0).r,
                       textureLod(source[2],coords,0).r));
 }
+
+vec3 effectSource(vec2 at) {
+    return clamp(displayRgb(sampleRgb(planes, at)), 0., 1.);
+}
+#include "../effect.glsl"
 
 vec3 original() {
     // Preserve single-pixel chroma at 1:1. Interpolated texture coordinates
@@ -125,6 +133,11 @@ bool projectWholeFrame(ivec2 p) {
     return true;
 }
 #endif
+vec3 finishOriginal() {
+    if (effectScale == 0 && effectDeband == 0) return displayRgb(original());
+    return effectPicture(uv, vec2(textureSize(planes[0],0)), vec2(outputSize),
+                         float(effectScale), float(effectDeband));
+}
 void main() {
 #ifdef REPAIR
     ivec2 p = ivec2(uv*MotionSize());
@@ -133,11 +146,10 @@ void main() {
     // checks on both sides of 2.0.
     bool replaced = phase == 2.
         ? projectWholeFrame(p) : reconstruct(p,uv);
-    vec3 rgb = replaced ? color.rgb : original();
+    vec3 rgb = replaced ? displayRgb(color.rgb) : finishOriginal();
 #else
-    vec3 rgb = original();
+    vec3 rgb = finishOriginal();
 #endif
-    rgb = displayRgb(rgb);
 #ifdef MEASURE
     // Count video differences at output precision, before either overlay.
     // Stall predictions reuse this slot and must not change its counters.
@@ -156,6 +168,8 @@ void main() {
         }
     }
 #endif
+    if (effectAmplitude > 0.)
+        rgb = effectDither(rgb, gl_FragCoord.xy, effectAmplitude, 1.);
     vec4 overlay = hudPixel();
     if (overlay.a != 0.) rgb = mix(rgb, overlay.rgb, overlay.a);
     // Quantize once at full shader precision before RADV's color export.

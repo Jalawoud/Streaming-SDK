@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Sandbox coverage · Streaming SDK</title>
+<style>
+:root{color-scheme:light dark;--paper:#f5f6f8;--white:#fff;--ink:#16253d;--muted:#475971;--line:#d7dfe7;
+ --accent:#1859ae;--wash:#e9f2ff;--yes:#136450;--maybe:#865700;--no:#ab253e;--quiet:#58677b}
+@media(prefers-color-scheme:dark){:root{--paper:#101824;--white:#162233;--ink:#e7f0ff;--muted:#b1c0da;--line:#3b5065;
+ --accent:#9acaff;--wash:#203759;--yes:#70e6bc;--maybe:#ffd186;--no:#ff9ea9;--quiet:#b8bdc8}}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.52 system-ui,sans-serif}
+main{max-width:1550px;margin:auto;padding:2em clamp(14px,3vw,46px)}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(1.7rem,3vw,2.45rem);letter-spacing:-.036em}
+h2{font-size:1.13rem;letter-spacing:-.014em}h3{font-size:.98rem}
+small,.muted{color:var(--muted)}small{font-size:.85rem}
+a,summary,.link{color:var(--accent);font-weight:600;cursor:pointer;text-underline-offset:.15em}
+a:hover,summary:hover,.link:hover{text-decoration:underline}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+code,pre,.code{font: .89rem/1.52 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;white-space:pre-wrap}
+button,input,select{min-width:0;color:inherit;background:var(--white);font:inherit;border:1px solid var(--line);border-radius:6px;padding:8px 11px}
+button{cursor:pointer;font-weight:600}button:hover:enabled{border-color:var(--accent)}
+button:disabled{opacity:.45;cursor:default}
+label{display:flex;flex-direction:column;gap:4px;font-size:.89rem;font-weight:600}
+input,select{font-weight:400;width:100%;line-height:1.5;height:42px}
+header,.bar,nav,.line{display:flex;align-items:center;justify-content:space-between;gap:13px;flex-wrap:wrap}
+header{margin-bottom:12px}
+.eyebrow{color:var(--muted);font-size:.75rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase}
+.panel{background:var(--white);border:1px solid var(--line);border-radius:10px}
+details{margin:12px 0}summary{width:fit-content}details[open] summary{margin-bottom:10px}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:.87rem}
+th,td{text-align:left;vertical-align:top;padding:9px 11px;border-bottom:1px solid var(--line)}
+thead th{color:var(--muted);font-weight:650;background:var(--paper)}tbody tr:last-child :is(td,th){border-bottom:0}
+#totals td{text-align:right}#totals th:not(:first-child){text-align:right}
+#workspace{margin-top:22px}
+#filters{padding:14px;display:grid;gap:12px;grid-template-columns:repeat(6,minmax(0,1fr));align-items:end}
+#filters>label:first-child{grid-column:span 2}
+#filters>label:nth-child(6){grid-column:span 2}
+#scope{grid-column:span 3;align-self:center}
+#scope b{font-size:1.22rem;display:block}
+#metrics{display:flex;flex-wrap:wrap;gap:7px;margin:16px 0}
+#metrics button{display:flex;align-items:baseline;justify-content:space-between;gap:15px;flex:1;padding:10px 14px;font-size:.86rem;white-space:nowrap}
+#metrics strong{font-size:1.15rem;font-variant-numeric:tabular-nums}
+button[aria-pressed=true],tr.selected{background:var(--wash)}
+button[aria-pressed=true]{border-color:currentColor}
+[data-status=verified]{color:var(--yes)}[data-status=partial]{color:var(--maybe)}
+[data-status=missing]{color:var(--no)}[data-status=untested]{color:var(--quiet)}
+[data-status="intentionally restricted"]{color:var(--muted)}
+.badge{font-weight:650;font-size:.83rem;display:inline-flex;gap:5px;align-items:baseline}
+.badge:before{content:"";display:inline-block;border-radius:50%;width:7px;height:7px;flex:none;background:currentColor}
+.bar{margin:13px 0}.bar nav button{padding:5px 10px}
+#grid{display:grid;grid-template-columns:minmax(0,1.22fr) minmax(0,1fr);gap:15px;align-items:start}
+#results{overflow:hidden}#results table{table-layout:fixed}
+#results th:first-child{width:64%}#results td,#results th{overflow-wrap:anywhere}
+#results td small,#results th small{font-weight:400;display:block;margin-top:5px}
+#results .link{display:block;text-align:left;padding:0;white-space:normal;max-width:100%;background:none;border:0}
+#results tr:hover{background:var(--wash)}
+#detail{position:sticky;top:10px;max-height:calc(100vh - 20px);overflow:auto;overflow-wrap:anywhere;padding:18px}
+#detail h2{font-size:1.05rem;margin:4px 0 8px}#detail p{margin:.35em 0 .65em}
+#detail dl{margin:0}#detail dt{font-size:.8rem;font-weight:700;color:var(--muted);padding:9px 0 3px}
+#detail dd{margin:0;border-bottom:1px solid var(--line);padding-bottom:8px}
+.focus{background:var(--wash);padding:12px;border-radius:8px;margin:12px 0}
+.focus .code{font-size:.77rem}#detail .selected th{border-left:3px solid var(--accent)}
+footer{margin-top:24px;font-size:.87rem}
+[hidden]{display:none!important}
+@media(max-width:1000px){#filters{grid-template-columns:repeat(3,minmax(0,1fr))}#scope{grid-column:span 2}#filters>label:nth-child(6){grid-column:auto}}
+@media(max-width:780px){#grid{grid-template-columns:auto}#detail{position:static;max-height:none}#filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #filters>label:nth-child(6){grid-column:span 2}#metrics button{font-size:.81rem;gap:6px}#scope{grid-column:span 1}#grid{display:flex;flex-direction:column}#grid>*{width:100%}#grid[data-open=yes] #detail{order:-1}#results th:first-child{width:58%}}
+@media(min-width:781px){#back{display:none}}
+@media print{#workspace{display:none}details>*{display:block!important}main{padding:0}body{color:#111;background:white}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div><p class="eyebrow">Streaming SDK · @@INPUTS@@</p><h1>Sandbox coverage</h1></div>
+<nav aria-label="Complete reports"><a href="sandbox-matrix.tsv" download>Full TSV</a><a href="sandbox-summary.md">Summary</a></nav>
+</header>
+<p>@@ROWS@@ declarations and dispatch entries across six environments. @@OBSERVED@@ cells have recorded observations.</p>
+<p class="muted">Bindings, constants and related calls can describe the same feature. A recorded fixture verifies only its stated effect.</p>
+<details open id="summary">
+<summary>All rows by environment</summary>
+<div class="scroll panel">
+<table id="totals" aria-label="Complete source and runtime results">
+<thead><tr><th scope="col">Environment</th><th scope="col">Verified</th><th scope="col">Partial</th><th scope="col">Missing</th><th scope="col">Intentionally restricted</th><th scope="col">Untested</th><th scope="col">Observed</th></tr></thead>
+<tbody>@@COUNTS@@</tbody>
+</table>
+</div>
+<p class="muted">Observed includes partial results. An untested row has a reviewed source path without a qualifying result. Trusted results can include application-only methods. Independent and bundled workers are counted separately.</p>
+</details>
+<noscript><p>JavaScript is disabled. Use the full TSV for source paths, grants, limitations and evidence.</p></noscript>
+<section id="workspace" hidden aria-label="Search the matrix">
+<div class="panel" id="filters">
+<label>Search declarations and evidence<input type="search" id="search" placeholder="Try decoder_plan or gyro" autocomplete="off"></label>
+<label>Platform<select id="os"><option value="linux">Linux</option><option value="windows">Windows</option></select></label>
+<label>Execution<select id="mode"><option value="third_party">Independent worker</option><option value="stock">Stock worker</option><option value="trusted">Trusted</option></select></label>
+<label>Audience<select id="role"><option value="*">All rows</option><option value="paths" selected>Plugin, worker and stock</option></select></label>
+<label>Evidence<select id="evidence"><option value="">Any</option><option value="observed">Observed</option><option value="source">Source only</option></select></label>
+<label>Declaration family<select id="family"><option value="">All families</option></select></label>
+<div id="scope" role="status" aria-live="polite"></div>
+<button type="button" id="clear">Reset</button>
+</div>
+<div id="metrics" role="group" aria-label="Filter by outcome"></div>
+<small>Choose a status to filter. The verified rate includes every matching row before applying the status filter, including intentional restrictions. Evidence filters apply to the selected environment.</small>
+<div class="bar">
+<h2 id="matching"></h2>
+<nav aria-label="Pages"><button id="prev" type="button">Previous</button><span id="page"></span><button id="next" type="button">Next</button></nav>
+<button type="button" id="export">Export filtered TSV</button>
+</div>
+<div id="grid">
+<div id="results" class="panel">
+<table aria-label="Matching SDK declarations"><thead><tr><th scope="col">Declaration and component</th><th scope="col">Result and evidence</th></tr></thead><tbody id="rows"></tbody></table>
+</div>
+<article class="panel" id="detail" tabindex="-1" aria-label="Selected operation"></article>
+</div>
+</section>
+<footer class="muted">Generated offline from reviewed source paths and any supplied observation ledger. Select an operation to inspect the exact constraints, source locations and available run excerpts.</footer>
+</main>
+<script type="application/json" id="matrix">@@DATA@@</script>
+<script>
+"use strict";
+const get = id => document.getElementById(id);
+const {fields,records,strings,observations,labels,statuses,prefix} = JSON.parse(get("matrix").textContent);
+const column = Object.fromEntries(fields.map((field,i)=>[field,i]));
+const indices = records.map((_,i)=>i);
+const value = (i,field) => strings[records[i][column[field]]];
+const text = (tag,content,css) => {
+  const item=document.createElement(tag);
+  item.textContent=content;
+  if(css) item.className=css;
+  return item;
+};
+const display = n => n.toLocaleString("en-US");
+const title = s => s.charAt(0).toUpperCase()+s.slice(1);
+const status = state => {
+  const badge=text("span",title(state),"badge");
+  badge.dataset.status=state;
+  return badge;
+};
+const proof = (i,environment) => observations[i]?.[environment];
+const env = () => get("os").value+"_"+get("mode").value;
+const roles = {plugin:"Plugin",worker:"Worker API",stock:"Stock role",application:"Application only",library:"Library",data:"Data declaration"};
+const pageSize = 32;
+let selected=-1, page=0, matching=[], outcome="", currentButton=null;
+const terms = strings.map(s=>s.toLowerCase());
+const statusButtons = new Map();
+
+function link(log) {
+  if(prefix===null) return text("code",log);
+  const anchor=text("a",log);
+  anchor.href=prefix+log.split("/").map(encodeURIComponent).join("/");
+  anchor.target="_blank";
+  anchor.rel="noopener";
+  return anchor;
+}
+
+function detail(i) {
+  const pane=get("detail");
+  pane.replaceChildren();
+  pane.scrollTop=0;
+  if(i<0) {
+    pane.append(text("h2","No matching records"),text("p","Try another filter or search term."));
+    return;
+  }
+  const cell=env(), evidence=proof(i,cell);
+  const back=text("button","Back to results");
+  back.id="back";
+  back.onclick=()=>{
+    get("grid").dataset.open="no";
+    currentButton?.focus();
+  };
+  pane.append(back,text("p",roles[value(i,"audience")]+" · "+value(i,"family"),"eyebrow"),
+              text("h2",value(i,"operation"),"code"),text("p",value(i,"component")));
+  const box=text("section","","focus");
+  box.append(text("h3",labels[cell]),status(value(i,cell)));
+  if(evidence) {
+    const [kind,location,log,digest,marker,effect]=evidence;
+    box.append(text("p",title(kind),"eyebrow"),text("p",effect),link(log),text("p",location,"code"));
+    const more=text("details","");
+    more.append(text("summary","Result marker and SHA-256"),text("p",marker,"code"),text("p",digest,"code"));
+    box.append(more);
+  } else {
+    box.append(text("p","Source review only. No qualifying run is attached to this cell.","muted"));
+  }
+  pane.append(box);
+  const table=text("table",""), body=text("tbody","");
+  table.setAttribute("aria-label","All results for this operation");
+  for(const [id,name] of Object.entries(labels)) {
+    const tr=text("tr","",cell===id?"selected":""), label=text("th",name), outcome=text("td","");
+    label.scope="row";
+    outcome.append(status(value(i,id)));
+    const observation=proof(i,id);
+    if(observation) {
+      const block=text("details","");
+      block.append(text("summary",title(observation[0])),text("p",observation[5]),link(observation[2]),
+                   text("p",observation[1],"code"),text("p",observation[3],"code"));
+      outcome.append(block);
+    }
+    tr.append(label,outcome);
+    body.append(tr);
+  }
+  table.append(body);
+  pane.append(table);
+  const lines=text("dl","");
+  const labelsByField=[
+    ["flow","Direction"],["grants","Required grants"],["result","Expected effect"],["restriction","Restriction or gap"],
+    ["declaration","Declaration"],["signature","Signature or wire description"],["selection","Selection"],
+    ["approval","Approval"],["trusted_transport","Trusted transport"],["worker_transport","Worker transport"],
+    ["implementation","Implementation"],["other_platforms","Other platforms"],["abi_routes","Related ABI routes"],
+    ["linux_conformance","Separate Linux ABI control"],
+    ["windows_conformance","Separate Windows ABI control"],
+    ["strategy","Parity mapping"],["reviewed_path","Review path"]
+  ];
+  for(const [key,heading] of labelsByField) {
+    const v=value(i,key);
+    if(v) lines.append(text("dt",heading),text("dd",v,["declaration","signature","reviewed_path"].includes(key)?"code":""));
+  }
+  pane.append(lines);
+}
+
+function draw() {
+  const size=matching.length, cell=env(), pages=Math.ceil(size/pageSize);
+  get("matching").textContent=display(size)+(size===1?" matching row":" matching rows");
+  get("page").textContent=(size?page+1:0)+" of "+pages;
+  get("prev").disabled=page<=0;
+  get("next").disabled=page+1>=pages;
+  get("export").disabled=!size;
+  get("grid").dataset.open="no";
+  const target=get("rows");
+  target.replaceChildren();
+  currentButton=null;
+  for(const index of matching.slice(page*pageSize,(page+1)*pageSize)) {
+    const tr=text("tr",""), label=text("th",""), result=text("td","");
+    label.scope="row";
+    const button=text("button",value(index,"operation"),"code link");
+    button.setAttribute("aria-controls","detail");
+    button.setAttribute("aria-current",String(index===selected));
+    button.onclick=()=>{
+      currentButton?.setAttribute("aria-current","false");
+      currentButton?.closest("tr").classList.remove("selected");
+      tr.classList.add("selected");
+      currentButton=button;
+      button.setAttribute("aria-current","true");
+      selected=index;
+      detail(index);
+      get("grid").dataset.open="yes";
+      get("detail").focus({preventScroll:true});
+      if(matchMedia("(max-width:780px)").matches) get("detail").scrollIntoView();
+    };
+    if(index===selected) {
+      tr.className="selected";
+      currentButton=button;
+    }
+    label.append(button,text("small",value(index,"component")));
+    result.append(status(value(index,cell)),text("small",title(proof(index,cell)?.[0]||"source only")));
+    tr.append(label,result);
+    target.append(tr);
+  }
+  detail(selected);
+}
+
+function update() {
+  const words=get("search").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const cell=env(), role=get("role").value, family=get("family").value, requirement=get("evidence").value;
+  const counts=Object.fromEntries(statuses.map(s=>[s,0]));
+  let total=0, observed=0;
+  matching=indices.filter(i=>{
+    const who=value(i,"audience");
+    if(role==="paths" && !["plugin","worker","stock"].includes(who)) return false;
+    if(role!=="paths" && role!=="*" && role!==who) return false;
+    if(family && family!==value(i,"family")) return false;
+    const item=proof(i,cell);
+    if(requirement==="source" && item) return false;
+    if(requirement==="observed" && !item) return false;
+    if(requirement && !["observed","source"].includes(requirement) && item?.[0]!==requirement) return false;
+    if(!words.every(word=>records[i].some(code=>terms[code].includes(word)))) return false;
+    if(item) observed++;
+    total++;
+    const state=value(i,cell);
+    counts[state]++;
+    return !outcome || outcome===state;
+  });
+  const rate=total?(100*counts.verified/total).toFixed(1)+"%":"—";
+  get("scope").replaceChildren(text("b",rate+" verified · "+display(counts.verified)+" of "+display(total)),
+                               text("small",display(observed)+" observed · "+display(total-observed)+" source only"));
+  if(outcome) {
+    const measured=matching.reduce((sum,i)=>sum+Number(!!proof(i,cell)),0);
+    get("scope").append(text("small",display(measured)+" of "+display(matching.length)+" "+outcome+" rows observed"));
+  }
+  for(const [name,button] of statusButtons) {
+    button.setAttribute("aria-pressed",String(name===outcome));
+    button.lastElementChild.textContent=display(counts[name]);
+  }
+  matching.sort((a,b)=>statuses.indexOf(value(a,cell))-statuses.indexOf(value(b,cell))
+              || Number(!!proof(b,cell))-Number(!!proof(a,cell))
+              || value(a,"operation").localeCompare(value(b,"operation"),"en"));
+  page=0;
+  selected=matching[0]??-1;
+  draw();
+}
+
+function option(id,key,name) {
+  const item=text("option",name);
+  item.value=key;
+  get(id).append(item);
+}
+for(const [role,name] of Object.entries(roles)) option("role",role,name);
+for(const f of [...new Set(indices.map(i=>value(i,"family")))].sort()) option("family",f,f);
+const kinds=new Set(Object.values(observations).flatMap(map=>Object.values(map).map(p=>p[0])));
+for(const kind of [...kinds].sort()) option("evidence",kind,title(kind));
+for(const state of statuses) {
+  const button=text("button",title(state));
+  button.dataset.status=state;
+  button.append(text("strong",""));
+  button.onclick=()=>{outcome=state===outcome?"":state;update()};
+  statusButtons.set(state,button);
+  get("metrics").append(button);
+}
+for(const key of ["role","family","evidence","mode","os"]) get(key).onchange=update;
+let debounce;
+get("search").oninput=()=>{
+  clearTimeout(debounce);
+  debounce=setTimeout(update,100);
+};
+get("clear").onclick=()=>{
+  get("search").value="";
+  for(const key of ["family","evidence","mode","os"]) get(key).selectedIndex=0;
+  get("role").value="paths";
+  outcome="";
+  update();
+};
+function step(n) {
+  page+=n;
+  selected=matching[page*pageSize];
+  draw();
+  get("matching").scrollIntoView({block:"nearest"});
+}
+get("prev").onclick=()=>step(-1);
+get("next").onclick=()=>step(1);
+function tsvField(value) {
+  return /["\t\r\n]/.test(value)?'"'+value.replace(/"/g,'""')+'"':value;
+}
+get("export").onclick=()=>{
+  const output=[fields.join("\t")+"\n"];
+  for(const index of matching) output.push(records[index].map(n=>tsvField(strings[n])).join("\t")+"\n");
+  const address=URL.createObjectURL(new Blob(output,{type:"text/tab-separated-values;charset=utf-8"}));
+  const anchor=text("a","Download filtered rows");
+  anchor.href=address;
+  anchor.download="sandbox-"+env()+"-"+matching.length+".tsv";
+  anchor.click();
+  setTimeout(()=>URL.revokeObjectURL(address),10000);
+};
+get("summary").open=false;
+get("workspace").hidden=false;
+// Summary links may select existing choices. Other fragment data has no effect.
+function applySummaryLink(fragment) {
+  const options=new URLSearchParams(fragment);
+  for(const id of ["os","mode","role","evidence"]) {
+    const choice=options.get(id);
+    if([...get(id).options].some(option=>option.value===choice)) get(id).value=choice;
+  }
+  if(statuses.includes(options.get("status"))) outcome=options.get("status");
+}
+applySummaryLink(location.hash.slice(1));
+update();
+</script>
+</body>
+</html>

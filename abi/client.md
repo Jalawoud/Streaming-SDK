@@ -1,5 +1,36 @@
 # Streaming client
 
+## Read-only client decisions
+
+Build the ABI with `--no-default-features --features client-values` for local
+planning without the native player. This feature includes `client-api`.
+The `client` domain has four methods and no service exports. It never retains
+a peer. Open with `{}` for `mode`, `presentation` and `version`. Use a supplied
+snapshot at open to evaluate `session_action`.
+
+```json
+{"snapshot":{"state":"MJOLNIR_SERVER_BUSY","app":42,"paired_session_control":true}}
+```
+
+With this snapshot, call `session_action` with `[42,true]`. The reply is
+`{"action":"ResumePaired","resume":true}`. A conflicting app ID or resume
+request fails. Calling without a snapshot returns `STREAMING_INVALID`.
+These three fields are untrusted observations. They cannot authenticate
+a host or provide permission to resume. Obtain a fresh snapshot for a new
+decision. Opening this endpoint does not connect to any host.
+
+The `version`, [viewer](viewer.md) `runtime.version` and `bridge.constants`
+queries report the package version of the runtime source compiled into the
+model. They do not indicate that a player has been installed or initialized.
+See the [isolated comparison](tests/isolated_client/README.md#client-model-through-the-c-abi)
+for valid and rejected requests.
+
+Cargo features add together. Enabling `client` selects the full player
+described below even if `client-values` is also enabled. The full player
+rejects the snapshot selector and continues to use its own server responses.
+
+## Full player
+
 Build with Cargo feature `client` and the [native runtime dependencies](../runtime/README.md).
 The trusted application opens domain `client` on its main thread with
 `{"name":"Example Viewer","id":"org.example.viewer"}`. Optional strings are

@@ -52,6 +52,13 @@ uint32_t streaming_draw_count(const StreamingPluginDraw *draw) {
     return draw ? draw->active : 0;
 }
 
+int32_t streaming_draw_effect_plan(const StreamingPluginDraw *draw, StreamingEffectPlanV1 *out) {
+    if (!draw || !out || out->size != sizeof(*out)) return -1;
+    if (!draw->draws) return 0;
+    int32_t index = streaming_plugins_claim(draw->draws, "picture.effect", 0);
+    return index < 0 ? 0 : streaming_plugins_effect_plan(draw->draws, (uint32_t)index, out);
+}
+
 StreamingViewportV1 streaming_draw_viewport(const StreamingPluginDraw *draw) {
     return draw ? draw->shown : full;
 }
@@ -150,13 +157,19 @@ StreamingPluginDraw *streaming_draw_open_for(StreamingPluginManager *manager, co
     if (!draw->draws) goto fail;
     draw->slots = streaming_plugins_count(draw->draws);
     if (draw->slots > STREAMING_MAX_DRAWS) goto fail;
+    int needs_images = 0;
     for (uint32_t i = 0; i < draw->slots; ++i) {
         Drawer *p = &draw->drawer[i];
         p->api = (const StreamingDrawMediaV1 *)streaming_plugins_get(draw->draws, i, &p->context);
-        if (p->api) ++draw->active;
+        if (p->api) {
+            ++draw->active;
+            if (p->api->effect || p->api->layer) needs_images = 1;
+        }
     }
     if (!draw->active) return draw;
     choose(draw);
+    // Neither a plan nor a viewport-only provider can consume source pixels.
+    if (!needs_images) return draw;
     draw->sources = streaming_plugins_open_for(manager, "video-source/1", &args.base, owner);
     if (!draw->sources) goto fail;
     uint32_t count = streaming_plugins_count(draw->sources);

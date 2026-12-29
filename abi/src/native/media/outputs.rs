@@ -2,7 +2,7 @@
 //! Only the selected claim receives the borrowed view, including wrappers.
 use super::*;
 use std::ffi::{CStr, CString};
-use streaming_client_plugins::native::{extra::DataView, hooks::Clock};
+use streaming_client_plugins::native::{extra::{AudioMetrics, DataView}, hooks::Clock};
 
 // Match the stream provider's submit window. A logical record can span
 // arbitrarily many calls without allocating its advertised size.
@@ -179,13 +179,27 @@ impl Media {
                 // SAFETY: this enabled session retains the validated base table.
                 let legacy_audio =
                     self.slot == Slot::Audio && unsafe { (*ext.table).audio.is_some() };
-                json(obj!({
+                let mut capabilities = obj!({
                     "index":index,
                     "legacy_audio":legacy_audio,
                     "clock":ext.extra.audio.is_some(),
                     "submit":ext.extra.submit.is_some(),
                     "feedback":ext.local_feedback.is_some()
-                }))
+                });
+                if self.slot == Slot::Audio && ext.extra.metrics.is_some() {
+                    capabilities["metrics"] = true.into();
+                }
+                json(capabilities)
+            }
+            (Slot::Audio, "media.audio.metrics") => {
+                let index = self.selected_output()?;
+                let ext = self.session.extensions(index).ok_or_else(Error::unsupported)?;
+                let Some(read) = ext.extra.metrics else { return json(()) };
+                let (_, ctx) = self.session.get(index).ok_or_else(Error::unsupported)?;
+                let mut sample = AudioMetrics::default();
+                // SAFETY: the loader checked the complete callback table.
+                let got = unsafe { read(ctx, &mut sample) };
+                json((got == 1 && sample.valid()).then_some(sample))
             }
             (Slot::Audio, "media.audio.clock") => {
                 let now = parse::<u64>(input)?;

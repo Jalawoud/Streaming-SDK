@@ -78,6 +78,11 @@ static int32_t submit(void *ctx, const StreamingDataViewV1 *v) {
     return 0;
 }
 
+static int32_t metrics(void *ctx, StreamingAudioMetricsV1 *out) {
+    const Sink *s = ctx;
+    *out = (StreamingAudioMetricsV1){(uint32_t)s->frames, 18000, 25000, 9900, 10000, 1, 2};
+    return 1;
+}
 STREAMING_MEDIA_EXPORT const StreamingMediaV1 *streaming_get_media_v1(void) {
     static StreamingAudioOutputExV2 audio;
     static StreamingDataOutputV1 data;
@@ -97,5 +102,12 @@ STREAMING_MEDIA_EXPORT const StreamingMediaV1 *streaming_get_media_v1(void) {
     base.size = MODE == 0 ? sizeof(base) :
         MODE == 1 || MODE == 5 ? sizeof(audio.output) : sizeof(audio);
     audio = (StreamingAudioOutputExV2){{base, MODE == 3 ? NULL : sample}, MODE >= 2 ? submit : NULL};
+    if (MODE >= 8) {
+        static StreamingAudioOutputMetricsV2 metered;
+        metered = (StreamingAudioOutputMetricsV2){audio, MODE == 10 ? NULL : metrics};
+        metered.output.output.base.capabilities |= STREAMING_AUDIO_METRICS;
+        if (MODE != 9) metered.output.output.base.size = sizeof(metered);
+        return &metered.output.output.base;
+    }
     return &audio.output.base;
 }

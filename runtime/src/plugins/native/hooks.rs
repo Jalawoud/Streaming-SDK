@@ -23,7 +23,73 @@ pub(crate) struct Send {
     pub body: Vec<u8>,
 }
 
+#[cfg(any(target_os = "linux", windows))]
 impl Instance<Stream> {
+    pub(crate) fn open_control(selection: Selection) -> Result<Self> {
+        if selection.provider.control_peer.is_none() {
+            return Err("expected a dedicated control hook".into());
+        }
+        let hook =
+            Factory::<Stream>::prepare(Slot::SessionHooks, selection)?.open(Open::default())?;
+        if hook.cb().poll.is_none() || hook.cb().result.is_none() {
+            return Err("control hook requires poll and result".into());
+        }
+        Ok(hook)
+    }
+
+    /// Identity is obtained from the host's pinned activation. A native
+    /// library or linked callback has no isolated snapshot to authenticate.
+    pub(crate) fn control_identity(&self) -> Option<streaming_plugin_groups::MessageIdentity> {
+        let module = self.module();
+        Some(streaming_plugin_groups::MessageIdentity {
+            id: module.id.clone(),
+            contract: module.contract.clone(),
+            release: module.binding_version().map(str::to_owned),
+            image_sha256: super::external::image_digest(module)?,
+            activation: authority::generation(),
+        })
+    }
+
+    /// A dedicated hook never enters the ordinary message, viewer or
+    /// authenticated host request handlers. Fail unsupported kinds locally.
+    pub(crate) fn control_poll(&mut self, now: u64, buf: &mut [u8; 8192]) -> Option<(u32, usize)> {
+        let poll = self.cb().poll?;
+        let mut out = Proposal::default();
+        // SAFETY: The callback borrows only the supplied fixed-size buffer.
+        let kind = unsafe {
+            poll(
+                self.raw().as_ptr(),
+                now,
+                &mut out,
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+            )
+        };
+        if kind == 0 {
+            return None;
+        }
+        if kind == 4 && out.message == 0 && (1..=8192).contains(&out.length) {
+            return Some((out.tag, out.length as usize));
+        }
+        self.result(out.tag, false, &[]);
+        None
+    }
+}
+
+impl Instance<Stream> {
+    #[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
+    pub(crate) fn isolated_fixture(
+        selection: Selection,
+        mode: Mode,
+        profile: Profile,
+    ) -> Result<Self> {
+        // SAFETY: force the real isolated adapter in the unit-test build.
+        let factory =
+            unsafe { abi::Factory::prepare_with(Slot::SessionHooks, selection, Some(isolated))? };
+        assert!(super::external::image_digest(factory.module()).is_some());
+        Factory::<Stream>(factory, PhantomData).open(video_open(mode, profile))
+    }
+
     pub fn start(selection: Selection, mode: Mode, profile: Profile) -> Result<Self> {
         Factory::<Stream>::prepare(Slot::SessionHooks, selection)?.open(video_open(mode, profile))
     }
@@ -60,7 +126,36 @@ impl Instance<Stream> {
             unsafe { f(self.raw().as_ptr(), context.as_ptr(), context.len()) }
         }
     }
-    fn result(&mut self, tag: u32, ok: bool, body: &[u8]) {
+    pub fn viewer_scope(
+        &self,
+        viewer: std::sync::Arc<crate::viewer::Viewer>,
+        plan: &streaming_client_plugins::negotiation::Plan,
+    ) -> crate::viewer::Scope {
+        #[cfg(any(target_os = "linux", windows))]
+        let digest = super::external::image_digest(self.module());
+        #[cfg(not(any(target_os = "linux", windows)))]
+        let digest = None;
+        crate::viewer::Scope::new(
+            viewer,
+            self.module().id.clone(),
+            digest,
+            plan.viewer.clone(),
+            plan.viewer_fields.clone(),
+            self.module().activation_guard(),
+        )
+    }
+
+    pub fn active(&self) -> bool {
+        if !self.module().allows("open") {
+            return false;
+        }
+        #[cfg(any(target_os = "linux", windows))]
+        return super::external::current_activation(self.module());
+        #[cfg(not(any(target_os = "linux", windows)))]
+        true
+    }
+
+    pub fn result(&mut self, tag: u32, ok: bool, body: &[u8]) {
         if let Some(f) = self.cb().result {
             unsafe {
                 f(
@@ -96,7 +191,7 @@ impl Instance<Stream> {
                         f(
                             c,
                             &v,
-                            if data.is_empty() {
+                            if data.is_empty() || data.len() != v.bytes as usize {
                                 ptr::null()
                             } else {
                                 data.as_ptr()
@@ -137,6 +232,7 @@ impl Instance<Stream> {
         tx: &SyncSender<Send>,
         permit: impl FnOnce(u32, usize) -> bool,
         call: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
+        viewer: impl FnOnce(u32, &[u8]) -> Result<Option<Vec<u8>>>,
     ) {
         let Some(f) = self.cb().poll else { return };
         let mut out = Proposal::default();
@@ -163,6 +259,14 @@ impl Instance<Stream> {
                         })
                         .is_ok()
                     {
+                        return;
+                    }
+                }
+                3 if out.message == 0 => {
+                    if let Ok(reply) = viewer(out.tag, data) {
+                        if let Some(body) = reply {
+                            self.result(out.tag, true, &body);
+                        }
                         return;
                     }
                 }

@@ -97,7 +97,8 @@ fn role_specific_calls_and_grants_match_the_catalog() {
         .map(|line| line.split('\t').next().unwrap())
         .collect();
     for (method, enabled) in [
-        ("keys", host),
+        ("bundled_keys", cfg!(feature = "host-protocol-values")),
+        ("keys", cfg!(feature = "host-protocol-values")),
         ("client", client),
         ("policy.prepare", client),
     ] {

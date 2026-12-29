@@ -1,5 +1,15 @@
 # Input devices
 
+For [local conversions](README.md#local-host-conversions), build with
+`--no-default-features --features host-api,host-values` and open `devices`
+with `{}`. Available methods are `decode`, `profile.from_family`,
+`profile.from_sdl`, `snapshot.updated`, `snapshot.hat`, `snapshot.buttons`,
+`report.descriptor` and `report.accepts_sensor_command`. These operate on
+caller data and bundled tables. No report, pad, provider or OS device can
+be opened through this version of the domain.
+
+## Native devices
+
 Open `devices` with `{}` in a build with `host-modules`. Keep one endpoint
 per authenticated member on its input thread. The same endpoint can own a
 report, one standalone virtual gamepad, one provider and one Linux uinput

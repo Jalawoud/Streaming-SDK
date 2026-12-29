@@ -133,6 +133,7 @@ encoder_api! {
         #[cfg(target_os = "windows")] amf_main10_compatibility: *mut c_int,
     ) -> c_int;
     fn vibe_encoder_free(encoder: *mut c_void);
+    fn vibe_encoder_regions(encoder: *mut c_void, regions: *const i32, count: usize) -> c_int;
     fn vibe_encoder_submit(
         encoder: *mut c_void,
         planes: *const *const u8,
@@ -446,6 +447,37 @@ impl NativeEncoder {
             return lifecycle.runtime.observe(operation);
         }
         operation()
+    }
+
+    pub fn set_regions(&mut self, regions: &[[i32; 5]]) -> EncoderResult<()> {
+        // Older operator-pinned encoder builds do not have this optional
+        // export. Never pass their opaque handles to the bundled library.
+        #[cfg(all(feature = "updates", target_os = "linux"))]
+        if let Some(lib) = library() {
+            static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            // SAFETY: only test for the symbol. The pinned library stays loaded.
+            if !*AVAILABLE
+                .get_or_init(|| unsafe { lib.get::<*const ()>(b"vibe_encoder_regions").is_ok() })
+            {
+                return Err(super::backend::unsupported(
+                    "The selected FFmpeg update has no region support",
+                ));
+            }
+        }
+        // SAFETY: the active encoder and packed i32 records are live for
+        // this call. The C bridge validates and copies at most 16 entries.
+        let code = unsafe {
+            vibe_encoder_regions(self.0.as_ptr(), regions.as_ptr().cast(), regions.len())
+        };
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(codec_error(
+                EncoderErrorKind::Unavailable,
+                "frame regions",
+                code,
+            ))
+        }
     }
 
     pub fn submit(

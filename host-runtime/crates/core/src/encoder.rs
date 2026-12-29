@@ -30,9 +30,9 @@ const FFMPEG_PROVIDER: &str = "streaming.encode";
 
 #[cfg(target_os = "linux")]
 use crate::capture::{FrameColor, VirtualFrame, VirtualScreenModule};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
 use std::path::Path;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
 use streaming_host_module_state::{PluginSettings, interfaces::SignedEncoderProvider};
 #[cfg(target_os = "linux")]
 use streaming_host_sdk::encoder::{BitDepth, HdrMetadata};
@@ -41,12 +41,12 @@ use streaming_host_sdk::stream::{ProviderResult, VideoProvider};
 #[cfg(any(target_os = "linux", windows))]
 use streaming_host_services::stream_layers::{CaptureLayer, VideoLayer};
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
 mod playback;
 
 pub struct EncoderModule {
     config: CoreConfig,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
     playback: Option<playback::Registration>,
 }
 
@@ -67,7 +67,7 @@ impl EncoderModule {
     pub(crate) fn from_records(records: Arc<dyn StateStore>) -> Result<Self, Error> {
         Ok(Self {
             config: CoreConfig::new(records)?,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
             playback: None,
         })
     }
@@ -105,10 +105,10 @@ impl EncoderModule {
     /// Start a fresh discovery inventory for each PLAY. The signed path is
     /// opt-in and never changes the negotiated transport for PyroWave.
     #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
-    pub(crate) fn playback_registry(&self, _config: &EncoderConfig) -> EncoderRegistry {
+    pub(crate) fn playback_registry(&self, config: &EncoderConfig) -> EncoderRegistry {
         let mut registry = EncoderRegistry::default();
-        #[cfg(target_os = "linux")]
-        if _config.codec != Codec::PyroWave
+        if config.codec != Codec::PyroWave
+            && (cfg!(target_os = "linux") || matches!(config.input, FrameKind::Cpu(_)))
             && let Some(worker) = &self.playback
         {
             worker.register(&mut registry);
@@ -718,8 +718,8 @@ fn tuning_entry_with_logger(
     Some((key.to_owned(), value))
 }
 
-/// Register a Linux worker approved in an operator-owned configuration file.
-#[cfg(target_os = "linux")]
+/// Register a worker approved in an operator-owned configuration file.
+#[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
 pub fn register_signed(
     registry: &mut EncoderRegistry,
     settings: PluginSettings,

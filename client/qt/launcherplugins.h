@@ -1,4 +1,5 @@
 #pragma once
+#include "closingprocesses.h"
 #include "pluginsandbox.h"
 #include <QDir>
 #include <QUrl>
@@ -144,6 +145,22 @@ inline bool settingsPage(const QJsonObject &page) {
     if (keys.contains(key) && config[key] != spec["default"]) return false;
   }
   return true;
+}
+// Validate a full set of proposed overrides against an edit snapshot before
+// displaying a review. A successful review still requires the companion's
+// owner and revision check under the settings writer lock.
+inline QJsonObject proposedConfig(QJsonObject page, const QJsonObject &overrides) {
+  if (!settingsPage(page) || overrides.size() > 32) return {};
+  QJsonObject next;
+  for (const auto item : page["settings"].toArray()) {
+    const auto spec = item.toObject();
+    const auto key = spec["key"].toString();
+    next.insert(key, overrides.contains(key) ? overrides[key] : spec["default"]);
+  }
+  page["config"] = next;
+  page["overridden"] = QJsonArray::fromStringList(overrides.keys());
+  page["invalid"] = false;
+  return settingsPage(page) ? next : QJsonObject{};
 }
 inline bool state(const QJsonObject &s) {
   if (!fields(s, QJsonValue::Array,
@@ -490,11 +507,7 @@ class LauncherPlugins : public QObject {
 
 public:
   bool localFiltersAllowed() const {
-#ifdef Q_OS_LINUX
     return localFilterWorkersReady;
-#else
-    return false;
-#endif
   }
   Q_INVOKABLE QVariantMap localFilters() const {
     if (!localFiltersAllowed()) return {};
@@ -509,7 +522,7 @@ public:
     const auto dir = base + "/plugins/inbox";
     // A fresh profile has no plugin directories until the first install.
     for (const auto &path : {base, base + "/plugins", dir}) {
-      if (QFileInfo(path).isSymLink() || (!QDir(path).exists() &&
+      if (QFileInfo(path).isSymLink() || QFileInfo(path).isJunction() || (!QDir(path).exists() &&
           !QDir().mkdir(path, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner)))
         return {};
     }
@@ -520,8 +533,11 @@ public:
       if (!match.hasMatch()) continue;
       const auto name = match.captured(1);
       const QFileInfo binding(dir + "/" + name + ".json");
-      if (!binding.isFile() || binding.isSymLink()) continue;
+      if (!binding.isFile() || binding.isSymLink() || binding.isJunction()) continue;
       const bool workerFile = file.endsWith(".worker");
+#ifdef Q_OS_WIN
+      if (!workerFile) continue;
+#endif
       if (QFileInfo::exists(dir + "/" + name + (workerFile ? ".so" : ".worker"))) continue;
       names.append(name);
       if (workerFile) workers.append(name);
@@ -551,10 +567,8 @@ private:
   const QString storageId;
 public:
   ~LauncherPlugins() override {
-    if (worker) {
-      worker->disconnect(this);
-      worker->kill();
-    }
+    detail::ClosingProcesses closing;
+    closing.stop(worker);
   }
   QVariantList installed() const { return installed_; }
   QVariantList available() const { return available_; }

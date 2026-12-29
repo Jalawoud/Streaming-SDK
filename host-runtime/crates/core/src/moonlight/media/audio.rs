@@ -466,13 +466,18 @@ impl crate::moonlight::extensions::Bindings {
         logger: &Logger,
     ) -> Option<streaming_host_audio::AudioProcessing> {
         let lease = self.audio_plan()?;
-        let plan = *lease.current()?;
-        if plan == streaming_host_sdk::session::processing::AudioPlan::IDENTITY {
+        use streaming_host_sdk::session::processing::AudioPlan;
+        if !lease.live().any(|p| p != AudioPlan::IDENTITY) {
             return None;
         }
-        Some(streaming_host_audio::AudioProcessing::new(
-            plan,
-            move || lease.current().is_some(),
+        Some(streaming_host_audio::AudioProcessing::from_live_plans(
+            move || {
+                lease
+                    .live()
+                    .map(|p| p.percentages())
+                    .reduce(|[a, b], [c, d]| [a.min(c), b.min(d)])
+                    .and_then(|[l, r]| AudioPlan::new(l, r))
+            },
             logger.clone(),
         ))
     }

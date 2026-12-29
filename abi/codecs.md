@@ -1,5 +1,14 @@
 # Built-in host codecs
 
+For [local conversions](README.md#local-host-conversions), build with
+`--no-default-features --features host-api,host-values` and open `codecs`
+with `{}`. Only the [framing and size queries](#query-codecs) are available.
+`av1_access_unit_is_framed` checks supplied bytes. On Linux,
+`pyrowave.supports_dmabuf_size` checks dimensions without importing a buffer.
+This path cannot locate a library, choose an adapter or export an updater.
+
+## Native codecs
+
 Build with `--features host-modules`. The trusted host chooses providers on
 [encoder](encoder.md) and uses `codecs` for framing, library lookup, adapter
 resolution and update metadata. Keep both handles inside the host. Use only

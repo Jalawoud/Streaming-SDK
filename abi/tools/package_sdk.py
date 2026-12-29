@@ -12,7 +12,7 @@ import tempfile
 import binding_catalog
 import catalog
 from check_bindings import EXPORT
-from native_inventory import INCLUDES
+from native_inventory import INCLUDES, MODULE_HEADERS
 
 ROOT = catalog.ROOT
 LIBRARIES = {"linux": "libstreaming_abi.so", "darwin": "libstreaming_abi.dylib",
@@ -52,7 +52,8 @@ def copy_sources(output):
         copy(ROOT / "bindings" / binding, "README.md", *patterns)
     for directory in INCLUDES:
         copy(ROOT.parent / directory, "**/*.h")
-    copy(ROOT.parent, "BOUNDARIES.md", "modules/client/input/input_policy.h",
+    copy(ROOT.parent, "BOUNDARIES.md", *MODULE_HEADERS,
+         "modules/client/stream_stats.h", "modules/client/policy_stats.h",
          "host/portable/include/streaming_portable.hpp", "client/include/STREAM-COMPAT-LICENSE.txt")
     # Keep notices next to their original paths. Avoid collecting files from
     # local build directories or downloaded dependency trees.
@@ -101,7 +102,7 @@ def verify_import(path, abi):
 
 def verify(library, abi):
     sys.path.insert(0, str(ROOT / "bindings/python"))
-    from streaming_sdk import SDK
+    from streaming_sdk import SDK, SDKError, Status
 
     sdk = SDK(library)  # Loads the trusted native library and requires ABI v1.
     for name in exports(abi):
@@ -129,9 +130,25 @@ def verify(library, abi):
             if roles.exists():
                 # The same Cargo features also expose these single-role domains.
                 linked = {"shared"} | {feature for feature, marker in (
-                    ("host-modules", "devices"), ("client-modules", "players"),
+                    ("host-modules", "scheduling"), ("client-modules", "players"),
                     ("host-managers", "packages"), ("client-managers", "repository"),
                 ) if marker in domains}
+                if domain == "client":
+                    # A deferred handle never creates a player, accesses a
+                    # device or installs a plugin manager. The local model
+                    # refuses this selector before allocating a handle.
+                    try:
+                        setup = sdk.open("client", {"deferred": True})
+                    except SDKError as error:
+                        if error.code != Status.INVALID:
+                            raise
+                    else:
+                        setup.close()
+                        linked.add("client")
+                # Metadata-only builds also provide the host keymap without devices.
+                if domain == "keymap" and json.loads(bridge.call(
+                        "constants", b"streaming_host_input::host::KEYS")):
+                    linked.add("host-protocol-values")
                 rows = []
                 for row, declaration in zip(expected.splitlines(True), roles.read_text().splitlines(), strict=True):
                     method, role = declaration.split("\t")

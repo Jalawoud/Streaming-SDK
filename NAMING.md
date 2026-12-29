@@ -90,8 +90,8 @@ features and installed providers.
 - Use `Streaming*` types, `STREAMING_*` macros and `streaming_*` entry points
   from [the client headers](client/include). The media factory is
   `streaming_get_media_v1`. The portable bridge uses `streaming_portable.h`,
-  `streaming_portable.hpp` and `streaming_plugin_v1`. The loaders recognize
-  previous factory names for compatible v1 tables.
+  `streaming_portable.hpp` and `streaming_plugin_v1`. Rebuild providers that
+  export older factory names. Filter workers must send the `STFILT01` handshake.
 - Import `org.streaming.sdk` for the JVM application binding and
   `org.streaming.portable.sdk` for portable plugins. The portable Swift package
   uses `StreamingPortable` and `CStreamingPortable`. The launcher QML module
@@ -99,10 +99,14 @@ features and installed providers.
 - Update startup scripts to use the SDK's `STREAMING_*` environment variables.
   Preserve application-specific settings in the embedding application.
 - Build new client data modules as `.stream` with the `streaming-module/1`
-  header. Existing signed tables, catalog entries and pairing profiles remain
-  readable. Keep their original signed bytes and publisher identities.
+  header. Use `module.stream` for installed files and `<digest>.stream` for release
+  assets. Keep signed bytes and publisher identities intact.
 - Rebuild and sign workers that declare renamed interfaces. Review their
   grants. The SDK does not transfer approval to a new interface or publisher.
+- For optional phone pairing, advertise `PairingQRVersion` (1), `PairingQRPort`
+  and `PairingQRCert` together. Both peers use `Streaming-QR-v1` for the QR
+  commitment. Only a phone approval returns `PairingQRApproved` (1). Peers
+  without a matching offer can still pair by PIN.
 
 Existing protocol tokens, signed metadata, driver identifiers, protected storage
 owners and application-specific packaging adapters retain the names required by

@@ -1,0 +1,6 @@
+{
+  "contract": "client-protocol/1",
+  "id": "core.client-protocol.center",
+  "version": "1.0.0",
+  "name": "Mono listening requests"
+}

@@ -158,6 +158,46 @@ fn inspect(f: impl Fn(&Stream, Media<'_>) -> Reply<()> + Send + Sync + 'static) 
     Observers::new(move || Host::attach(Probe(callback.clone())))
 }
 
+#[cfg(feature = "media-worker")]
+#[test]
+fn isolated_observer_checks_explanations_before_reducing_to_a_receipt() {
+    use streaming_host_sdk::session::media_copy::{Layout, Receipt, Sample};
+    use streaming_portable_session::isolated;
+
+    let report = || Diagnostic::new("Observer detail", "Lower precision").with_audit_id(94);
+    for (outcome, expected) in [
+        (Outcome::Fallback(report()), Receipt::Fallback),
+        (Outcome::Degraded(report()), Receipt::Degraded),
+        (
+            Outcome::Degraded(Diagnostic::new("", "Missing explanation")),
+            Receipt::Failed,
+        ),
+        (Outcome::Fulfilled, Receipt::Fulfilled),
+    ] {
+        let mut host = Host::attach(Probe(Arc::new(move |_: &Stream, view: Media<'_>| {
+            let Media::Opus { data, sequence, .. } = view else {
+                panic!("expected an Opus packet");
+            };
+            assert_eq!((sequence, data), (24, &[77, 78][..]));
+            Ok(Completion {
+                value: (),
+                outcome: outcome.clone(),
+            })
+        })))
+        .unwrap();
+        let sample = Sample {
+            sequence: 24,
+            timestamp_ns: 0,
+            layout: Layout::Opus,
+        };
+        assert_eq!(
+            isolated::observe(&mut host, &stream(), sample, &[77, 78]),
+            expected
+        );
+        assert_eq!(host.close().unwrap().outcome, Outcome::Fulfilled);
+    }
+}
+
 #[test]
 fn no_factory_or_data_access_without_the_specific_grant_and_live_source() {
     let opened = Arc::new(AtomicUsize::new(0));

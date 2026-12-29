@@ -1,6 +1,16 @@
 # Host device output
 
-Enable `host-modules` and open `output` with `{}` for pure conversions. Contact
+For [local conversions](README.md#local-host-conversions), build with
+`--no-default-features --features host-api,host-values`. Open `output`
+with `{}` or supply `bounds` for Windows pointer conversion. Call
+`phase.ends`, `sample.tilt_axes`, `desktop.event`, `pointer.request`,
+`pointer.convert` or `pointer.bundled` with the formats below. Both converters
+use bundled code. This domain rejects targets, provider selection, service
+exports and delivery, including sending desktop or virtual HID input.
+
+## Native output
+
+Enable `host-modules` for the full domain and open `output` with `{}` for pure conversions. Contact
 helpers work on all targets. Pointer and desktop methods require Linux or
 Windows. VHF requires Windows. This is the host's output direction. See
 [the viewer interface](native.md) for client-side mapping.

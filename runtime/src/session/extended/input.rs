@@ -170,29 +170,32 @@ pub(crate) fn arrive(
 pub(crate) fn battery(id: u8, state: u8, pct: u8) -> bool {
     id < 16 && send(0x55000007, &[id, state, pct, 0], 16 + id)
 }
-pub(crate) fn motion(kind: u8, xyz: [f32; 3]) -> bool {
+pub(crate) fn motion(player: u8, kind: u8, xyz: [f32; 3]) -> bool {
     if flags() & 2 == 0 {
         return true;
     }
-    if !(1..=2).contains(&kind) {
+    if player >= 16 || !(1..=2).contains(&kind) {
         return false;
     }
-    let mut body = vec![0, kind, 0, 0];
+    let mut body = vec![player, kind, 0, 0];
     for v in xyz {
         body.extend(v.to_le_bytes());
     }
     post(0x206, pad::input(0x55000006, &body), 32, 0)
 }
-pub(crate) fn touch(surface: u8, kind: u8, id: u32, xy: [f32; 3]) -> bool {
+pub(crate) fn touch(player: u8, surface: u8, kind: u8, id: u32, xy: [f32; 3]) -> bool {
     if flags() & 2 == 0 {
         return true;
     }
-    let mut body = vec![0, kind, 0, surface];
+    if player >= 16 || surface > 1 || id > 1 {
+        return false;
+    }
+    let mut body = vec![player, kind, 0, surface];
     body.extend(id.to_le_bytes());
     for v in xy {
         body.extend(v.to_le_bytes());
     }
-    send(0x55000005, &body, 16)
+    send(0x55000005, &body, 16 + player)
 }
 #[cfg(sdl_controllers)]
 unsafe extern "C" {

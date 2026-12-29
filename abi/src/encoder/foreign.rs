@@ -7,6 +7,7 @@ use serde::de::DeserializeOwned;
 pub(crate) struct Provider {
     pub(crate) peer: Peer,
     pub(crate) reuse: ResourceReuse,
+    pub(crate) regions: bool,
 }
 
 fn invoke(peer: &Peer, method: &str, input: &[u8]) -> EncoderResult<Vec<u8>> {
@@ -112,6 +113,8 @@ impl EncoderProvider for Provider {
         Ok(Box::new(Session {
             peer: self.peer.clone(),
             logger: context.logger().clone(),
+            region_callback: self.regions,
+            pending_regions: None,
         }))
     }
 }
@@ -119,20 +122,36 @@ impl EncoderProvider for Provider {
 struct Session {
     peer: Peer,
     logger: Logger,
+    region_callback: bool,
+    pending_regions: Option<(u64, Vec<Region>)>,
 }
 
 impl EncoderSession for Session {
+    fn set_regions(&mut self, sequence: u64, regions: &[Region]) {
+        self.pending_regions = (self.region_callback && (1..=16).contains(&regions.len()))
+            .then(|| (sequence, regions.to_vec()));
+    }
     fn submit_reported(
         &mut self,
         frame: EncoderFrame,
         decision: &mut Decision,
     ) -> EncoderResult<SubmitResult> {
-        let reply = media::invoke_frame(&self.peer, "encoder.submit", &frame).map_err(|_| {
-            EncoderError::new(
-                EncoderErrorKind::Interrupted,
-                "Encoder submission callback failed",
-            )
-        });
+        let (width, height) = frame.dimensions();
+        let regions = self
+            .pending_regions
+            .take()
+            .filter(|(sequence, hints)| {
+                *sequence == frame.sequence() && hints.iter().all(|r| r.fits(width, height))
+            })
+            .map(|(_, hints)| hints)
+            .unwrap_or_default();
+        let reply = media::invoke_submission(&self.peer, "encoder.submit", &frame, &regions)
+            .map_err(|_| {
+                EncoderError::new(
+                    EncoderErrorKind::Interrupted,
+                    "Encoder submission callback failed",
+                )
+            });
         let accepted: bool = reported("encoder.submit", reply, decision, &self.logger)?;
         Ok(if accepted {
             SubmitResult::Accepted

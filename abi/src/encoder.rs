@@ -5,6 +5,7 @@ use host::{
     lifecycle::{ProviderScope, ResourceReuse},
     logging::{FailureAction, Logger},
     outcome::{Completion, Decision},
+    participation::Region,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -24,6 +25,8 @@ struct Options {
     backends: Option<Vec<String>>,
     #[serde(default)]
     diagnostics: bool,
+    #[serde(default)]
+    regions: bool,
     reuse: Option<Reuse>,
     #[cfg(target_os = "linux")]
     channels: Option<isolated::Channels>,
@@ -67,6 +70,13 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
     if options.backends.is_some() && options.provider.as_deref() != Some("ffmpeg") {
         return Err(Error::invalid("Only FFmpeg accepts backend filters"));
     }
+    if options.regions
+        && (peer.is_none() || !matches!(options.provider.as_deref(), None | Some("callback")))
+    {
+        return Err(Error::invalid(
+            "Region callback opt-in requires a callback provider",
+        ));
+    }
     let log = if options.diagnostics {
         Some(report::logger(
             peer.as_ref()
@@ -100,7 +110,11 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
                     None | Some(Reuse::Independent) => ResourceReuse::Independent,
                     _ => return Err(Error::invalid("Invalid encoder resource key")),
                 };
-                Some(Box::new(foreign::Provider { peer, reuse }))
+                Some(Box::new(foreign::Provider {
+                    peer,
+                    reuse,
+                    regions: options.regions,
+                }))
             }
             #[cfg(feature = "host-modules")]
             (Some(name), peer, None) => Some(crate::codecs::provider(
@@ -134,12 +148,12 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
 }
 
 pub(crate) trait Publish {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     fn publish(self: Box<Self>) -> std::io::Result<()>;
 }
 
 impl<T: EncoderProvider> Publish for T {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     fn publish(self: Box<Self>) -> std::io::Result<()> {
         worker::publish(*self)
     }
@@ -159,7 +173,7 @@ impl Installed for streaming_host_encode::FfmpegProvider {}
 
 /// Share the scoped provider with the broker, without allowing a second
 /// independent worker publication of a host-authorized provider.
-#[cfg(all(feature = "host-managers", target_os = "linux"))]
+#[cfg(all(feature = "host-managers", any(target_os = "linux", windows)))]
 pub(crate) fn attach_provider(
     provider: std::sync::Arc<dyn EncoderProvider>,
     logger: Logger,
@@ -204,6 +218,7 @@ impl Active {
     fn submit(
         &mut self,
         frame: EncoderFrame,
+        regions: &[Region],
         logger: &Logger,
         provider: Option<&dyn Installed>,
     ) -> Result<Vec<u8>> {
@@ -225,6 +240,7 @@ impl Active {
             return Err(Error::invalid("Poll before submitting more frames"));
         }
         let mut decision = Decision::default();
+        self.session.set_regions(sequence, regions);
         let result = self.session.submit_reported(frame, &mut decision);
         if let Err(reason) = decision.check_result(result.is_ok()) {
             // An ambiguous acceptance cannot safely be retried on this instance.
@@ -396,17 +412,18 @@ impl Endpoint for Encoder {
                     |_| Error::invalid("Expected 32 DRM metadata bytes"),
                 )?))
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             "worker_descriptor" => {
                 let descriptor = parse(input)?;
                 worker::validate_descriptor(&descriptor).map_err(Error::invalid)?;
                 json(worker::supports_startup_handoff(&descriptor))
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             "worker_validate_frame" => {
-                json(worker::Client::validate_frame(&media::decode_frame(input)?))
+                let (frame, _) = media::decode_submission(input)?;
+                json(worker::Client::validate_frame(&frame))
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             "worker_publish" => {
                 self.provider()?;
                 let provider = self.provider.take().ok_or_else(Error::unsupported)?;
@@ -431,7 +448,7 @@ impl Endpoint for Encoder {
                 json(settings.mastering_metadata())
             }
             "validate_frame" => {
-                let frame = media::decode_frame(input)?;
+                let (frame, _) = media::decode_submission(input)?;
                 json((
                     frame.kind(),
                     frame.dimensions(),
@@ -461,12 +478,12 @@ impl Endpoint for Encoder {
                 }
                 match method {
                     "submit" | "submit_retained" => {
-                        let frame = if method == "submit" {
-                            media::decode_frame(input)?
+                        let (frame, regions) = if method == "submit" {
+                            media::decode_submission(input)?
                         } else {
-                            self.pins.copy(parse(input)?)?
+                            (self.pins.copy(parse(input)?)?, Vec::new())
                         };
-                        active.submit(frame, &self.logger, self.provider.as_deref())
+                        active.submit(frame, &regions, &self.logger, self.provider.as_deref())
                     }
                     "readiness" => json(active.readiness.query(active.session.as_mut())),
                     "output_due" => json(active.session.output_due()),

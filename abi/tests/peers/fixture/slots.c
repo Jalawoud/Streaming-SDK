@@ -1,6 +1,7 @@
 /* Headless presenter fixture. It checks metadata, calls and pixel bytes.
    No GPU objects are created or imported. */
 #define _POSIX_C_SOURCE 200809L
+#define STREAMING_PEER_BUILD_FIXTURE
 #include "slots.h"
 #include "streaming_portable.h"
 #include <limits.h>
@@ -9,13 +10,45 @@
 #include "repair_provider.h"
 #include "plugin_pacing.h"
 #include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <fcntl.h>
 #include <unistd.h>
-#include <stdlib.h>
 #include <sys/mman.h>
+#endif
 
 extern const StreamingMediaV1 *streaming_get_media_v1(void);
 extern const StreamingPacingV1 *streaming_get_pacing_v1(void);
+
+static void *rgba_open(const StreamingOpenV1 *info) {
+    if (info->window || info->size != sizeof(*info) || info->width != 2 || info->height != 2 ||
+        info->flags != (STREAMING_RENDER_RGBA | STREAMING_RENDER_DECODE_OUTPUT)) return NULL;
+    return malloc(1);
+}
+static int32_t rgba_submit(void *ctx, const uint8_t *bytes, size_t len,
+                           const StreamingFrameMeta *meta, uint64_t id, uint32_t overlay) {
+    const StreamingRenderPixelsV1 *target = (const StreamingRenderPixelsV1 *)meta;
+    if (!ctx || !target || id != 42 || len != 6 || target->frame.decoder_output_us != 99 ||
+        target->bytes != 16 || target->stride != 8 || !target->rgba) return -1;
+    for (unsigned i = 0; i < 4; ++i) {
+        uint8_t *p = target->rgba + 4 * i;
+        if (p[0] || p[1] || p[2] || p[3]) return -1;
+        p[0] = bytes[i]; p[1] = bytes[4]; p[2] = bytes[5]; p[3] = 255;
+    }
+    return overlay ? 1 : 0;
+}
+static const StreamingMediaV1 *rgba_entry(void) {
+    static const StreamingMediaV1 table = {
+        .version = STREAMING_MEDIA_ABI, .size = sizeof table, .id = "core.video-render.rgba",
+        .contract = "video-render/1", .capabilities = STREAMING_RENDER_RGBA | STREAMING_RENDER_DECODE_OUTPUT,
+        .open = rgba_open, .close = free, .submit = rgba_submit
+    };
+    return &table;
+}
 
 static uint32_t device, window, owner;
 static unsigned lines;
@@ -99,16 +132,56 @@ static const StreamingMediaV1 *source(void) {
    receives no Vulkan handles and proposes one slot at the negotiated phase. */
 static StreamingVulkanRepairScheduleV1 schedules[3];
 static StreamingRepairFrameV1 frames[3];
-static unsigned offered;
+static unsigned offered, planned;
+#ifdef _WIN32
+/* Opaque, host-owned test tokens only. No graphics API dereferences these. */
+static unsigned repair_device, immediate, back_buffer, render_view;
+#endif
 
 static void *repair_open(const StreamingOpenV1 *open) {
     const StreamingRepairOpenV1 *args = (const StreamingRepairOpenV1 *)open;
-    assert(open->size >= sizeof *args && (open->flags & STREAMING_REPAIR_VULKAN_FSR));
-    assert(!args->device && args->interval_tolerance_us == 500);
+    assert(open->size >= sizeof *args && args->interval_tolerance_us == 500);
+#ifdef _WIN32
+    if (open->width == 32) {
+        assert(!open->flags && args->device == &repair_device);
+        return &planned;
+    }
+#endif
+    assert(!args->device && (open->flags & STREAMING_REPAIR_VULKAN_FSR));
+    if (open->width == 32) return &planned;
     return &offered;
 }
 static void repair_reset(void *ctx) { *(unsigned *)ctx = 0; }
+static int32_t plan_slot(const StreamingRepairFrameV1 *slot, uint32_t *rtp) {
+    assert(slot->id == UINT64_C(9007199254740993) && slot->epoch == 42);
+    assert(slot->frame->tags[0] == 17 && slot->frame->reassembled_us == 100);
+    assert(slot->now_us == 4000 && slot->previous_target_us == 2000);
+    assert(slot->schedule && slot->schedule->decoded_us == 3800);
+    assert(slot->schedule->refresh_us == 8333 && !slot->schedule->target_us && !*rtp);
+#ifdef _WIN32
+    assert(slot->size == sizeof(StreamingDxgiRepairFrameV1));
+    assert(slot->context == &immediate && slot->back == &back_buffer && slot->target == &render_view);
+    assert(((const StreamingDxgiRepairFrameV1 *)slot)->overlap_us == 301);
+#else
+    assert(slot->size == sizeof(StreamingAdaptiveRepairFrameV1));
+    assert(!slot->context && !slot->back && !slot->target);
+    const StreamingGpuRepairFrameV1 *gpu = &((const StreamingAdaptiveRepairFrameV1 *)slot)->base;
+    assert(gpu->base.wayland.adaptive && gpu->overlap_us == 301);
+    assert(gpu->gpu_decode_us == 450 && gpu->gpu_draw_us == 870 && gpu->handoff_us == 2900);
+    assert(gpu->earliest_us && !*gpu->earliest_us && gpu->base.stall);
+    *gpu->earliest_us = 4800;
+    gpu->base.stall->wait_us = 10000;
+    gpu->base.stall->fraction = 1.625f;
+    ((StreamingVulkanRepairScheduleV1 *)slot->schedule)->fraction = 1.125f;
+#endif
+    slot->schedule->target_us = 10000 + ++planned;
+    slot->schedule->source_period_us = 16667;
+    if (!slot->frame->tags[1]) return 0;
+    *rtp = slot->frame->tags[1] + 1;
+    return 1;
+}
 static int32_t repair_slot(void *ctx, const StreamingRepairFrameV1 *slot, uint32_t *rtp) {
+    if (ctx == &planned) return plan_slot(slot, rtp);
     unsigned index = (*(unsigned *)ctx)++;
     assert(index < 3 && slot == &frames[index] && slot->frame == &metadata);
     assert(slot->id == 70 + index && slot->schedule == &schedules[index].base);
@@ -122,6 +195,10 @@ static int32_t repair_slot(void *ctx, const StreamingRepairFrameV1 *slot, uint32
     return 1;
 }
 static void repair_close(void *ctx) {
+    if (ctx == &planned) {
+        assert(planned == 2);
+        return;
+    }
     assert(*(unsigned *)ctx == 3);
     assert(schedules[0].base.target_us == 9250 && schedules[0].fraction == 0.5f);
     assert(schedules[1].base.target_us == 9251 && !schedules[1].fraction);
@@ -141,6 +218,7 @@ extern vs_status streaming_plugin_v1(uint32_t, size_t, vs_plugin *);
 static vs_plugin *transfer;
 static void check_claim(void) { assert(!transfer); }
 
+#ifndef _WIN32
 static int descriptors[2] = {-1, -1};
 static void close_descriptors(void) {
     for (unsigned i = 0; i < 2; ++i) {
@@ -148,9 +226,10 @@ static void close_descriptors(void) {
     }
 }
 
+#endif
 const PeerSlot *peer_slot(size_t index) {
     static StreamingMediaEntryV1 render = streaming_get_media_v1, draw = drawer, read = source;
-    static StreamingMediaEntryV1 repair = repair_entry;
+    static StreamingMediaEntryV1 repair = repair_entry, rgba = rgba_entry;
     static StreamingGetPacingV1 policy = streaming_get_pacing_v1;
     static const StreamingGraphCanvas canvas = {&lines, label, line};
     static const StreamingApiV1 api = {2, sizeof api};
@@ -160,9 +239,16 @@ const PeerSlot *peer_slot(size_t index) {
     };
     static const PeerSlot slots[] = {
         {"render", "native.media.entry", &render, sizeof render},
+        {"rgba", "native.media.entry", &rgba, sizeof rgba},
         {"draw", "native.media.entry", &draw, sizeof draw},
         {"source", "native.media.entry", &read, sizeof read},
         {"repair", "native.media.entry", &repair, sizeof repair},
+#ifdef _WIN32
+        {"renderer", "repair.d3d11.device", &repair_device, 0},
+        {"immediate", "repair.d3d11.context", &immediate, 0},
+        {"back", "repair.d3d11.back", &back_buffer, 0},
+        {"view", "repair.d3d11.target", &render_view, 0},
+#endif
         {"reconstruct", "repair.vulkan.frame", &frames[0], sizeof frames[0]},
         {"original", "repair.vulkan.frame", &frames[1], sizeof frames[1]},
         {"reject", "repair.vulkan.frame", &frames[2], sizeof frames[2]},
@@ -185,6 +271,7 @@ const PeerSlot *peer_slot(size_t index) {
         static const PeerSlot payload = {"blob", "bytes", "a\0b", 3};
         return index == 0 ? &payload : NULL;
     }
+#ifndef _WIN32
     if (!strcmp(mode, "hdr")) {
         /* Only the private CPU fixture may access this test allocation.
            The runner verifies the packed output in the shared file. */
@@ -205,6 +292,7 @@ const PeerSlot *peer_slot(size_t index) {
         }
         return index < sizeof images / sizeof images[0] ? &images[index] : NULL;
     }
+#endif
     if (!strcmp(mode, "scheduling")) {
         /* The host declines every priority change. The device factory
            returns a binary receipt without creating a real device. */
@@ -231,6 +319,26 @@ const PeerSlot *peer_slot(size_t index) {
         static const PeerSlot slot = {"linked", "portable.factory", &factory, sizeof factory};
         return index ? NULL : &slot;
     }
+    if (!strcmp(mode, "portable.library")) {
+        /* The harness owns the current directory and pins its test library. */
+        if (index) return NULL;
+#ifdef _WIN32
+        wchar_t wide[32768];
+        static char path[4 * 32768];
+        const DWORD size = GetFullPathNameW(L"session.dll", 32768, wide, NULL);
+        assert(size > 0 && size < 32768);
+        assert(WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1,
+                                   path, sizeof path, NULL, NULL) > 0);
+#else
+        static char path[PATH_MAX];
+        assert(getcwd(path, sizeof path));
+        assert(strlen(path) + sizeof "/session.so" <= sizeof path);
+        strcat(path, "/session.so");
+#endif
+        static PeerSlot library = {"approved", "portable.library", path, 0};
+        library.length = strlen(path);
+        return &library;
+    }
     if (!strcmp(mode, "portable.table")) {
         static vs_plugin table;
         static const PeerSlot slot = {"linked", "portable.table", &transfer, sizeof transfer};
@@ -240,6 +348,7 @@ const PeerSlot *peer_slot(size_t index) {
         assert(atexit(check_claim) == 0);
         return &slot;
     }
+#ifndef _WIN32
     if (!strcmp(mode, "portable") || !strcmp(mode, "session")) {
         if (!strcmp(mode, "session") && index == 2) {
             /* Only the test listener compiled in this private directory. */
@@ -261,6 +370,7 @@ const PeerSlot *peer_slot(size_t index) {
         buffers[index].address = (const void *)((uintptr_t)fd + 1);
         return &buffers[index];
     }
+#endif
     assert(!strcmp(mode, "native"));
     if (index == 0) {
         next.table = drawer();

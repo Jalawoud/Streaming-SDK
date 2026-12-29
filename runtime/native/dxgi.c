@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "dxgi_blit.h"
+#include "pacing_detail.h"
 #include "dxgi_local.h"
 #include "composition.h"
 #include "fixed_handoff.h"
@@ -957,6 +958,9 @@ static void draw_original(void *context) {
 }
 
 void *ml_dxgi_device(Presenter *p) { return p->dev; }
+int ml_dxgi_prepare_effect(Presenter *p) {
+  return SUCCEEDED(blit_prepare_effect(&p->blit, p->dev));
+}
 
 // Private Rust bridge. Only the plugin's synchronous callback sees the
 // borrowed D3D11 resources. The presenter retains scheduling and feedback.
@@ -1033,6 +1037,10 @@ long ml_dxgi_submit(Presenter *p, const uint8_t *yuv, uint64_t id, int overlay, 
                   (p->vrr_active || p->pacing || p->comp);
   const int full_range = !!(meta[2] & 2);
   const int change_colour = !generated && ((int)meta[3] != p->active_hdr || full_range != p->full_range);
+  // Scope a validated scalar record to this submission, including draws
+  // issued during pacing. Never process the byte-exact upload diagnostic.
+  const int planned = blit_set_effect(&p->blit,
+      draws && !verify_upload && !draws->effect.run ? &draws->plan : NULL);
   OriginalDraw original = {p, yuv, id, verify_upload, generated, 0, S_OK};
   uint64_t target = now;
   if (p->pace && !repairing) {
@@ -1119,6 +1127,10 @@ long ml_dxgi_submit(Presenter *p, const uint8_t *yuv, uint64_t id, int overlay, 
     };
     if (draw_stage_run(&p->draws, p->dev, p->ctx, p->back, p->target, &args, draws))
       blit_bind(&p->blit, p->ctx, p->target);
+    if (planned) {
+      draws->ran = 1;
+      draws->effect.result = planned;
+    }
   }
   hud_draw(&p->hud, &p->timing, p->dev, p->ctx, p->out_w, p->out_h, overlay, p->native_hdr,
            timing_path(p), p->fps, p->hz, p->epoch, clock_us(p), p->layout);
@@ -1172,6 +1184,7 @@ long ml_dxgi_submit(Presenter *p, const uint8_t *yuv, uint64_t id, int overlay, 
     streaming_presentation(id, enqueue, clock_us(p), 3, 0, 0);
 #endif
     if (p->pace) p->pace->commit(p->policy, id, enqueue, hr == S_OK, 0, effective);
+    if (p->pace && hr == S_OK) streaming_publish_detail(p->pace, p->policy);
     if (hr == S_OK) {
       timing_interval(&p->timing.cpu, &p->timing.last_submit, enqueue);
       if (repairing && (!sample->interpolated || schedule.source_period_us)) {
@@ -1236,6 +1249,7 @@ long ml_dxgi_submit(Presenter *p, const uint8_t *yuv, uint64_t id, int overlay, 
   streaming_presentation(id, enqueue, clock_us(p), 3, 0, 0);
 #endif
   if (p->pace) p->pace->commit(p->policy, id, enqueue, hr == S_OK, !immediate, 0);
+  if (p->pace && hr == S_OK) streaming_publish_detail(p->pace, p->policy);
   if (hr == S_OK && repairing && !sample->interpolated) p->last_repair_target = target;
   if (hr == S_OK && immediate && p->capable)
     p->adaptive++;

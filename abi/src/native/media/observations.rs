@@ -283,6 +283,7 @@ impl Media {
         }
         let bytes = buf.get(..p.length as usize).filter(|data| match kind {
             1 => data.len() <= MESSAGE_MAX,
+            3 => p.message == 0 && streaming_client_plugins::viewer::Proposal::parse(data).is_some(),
             2 => {
                 serde_json::from_slice::<Call>(data).is_ok_and(|call| !call.operation().is_empty())
             }

@@ -12,16 +12,18 @@ impl Bindings {
         // Pairing grants can expand without a provider reopen. Leave those
         // checks at wire admission and the existing device boundary.
         if let Some(pointer) = self.input_plan()
-            && pointer.current().is_some_and(|p| *p != InputPlan::IDENTITY)
+            && pointer.live().any(|p| p != InputPlan::IDENTITY)
         {
             // A reopen or resume creates new accumulators. Neither axis
             // shares subpixel motion with another provider or session.
             let mut remainder = [0; 2];
             input.push_named("vibeshine.input-plan", move |mut event, next, _| {
                 if let InputEvent::PointerMove { dx, dy } = &mut event
-                    && let Some(plan) = pointer.current()
+                    && let Some(percent) =
+                        pointer.live().map(|p| p.pointer_percent()).reduce(|a, b| {
+                            ((u32::from(a) * u32::from(b) + 50) / 100).clamp(1, 200) as u16
+                        })
                 {
-                    let percent = plan.pointer_percent();
                     *dx = scale(*dx, percent, &mut remainder[0]);
                     *dy = scale(*dy, percent, &mut remainder[1]);
                 }
@@ -32,7 +34,9 @@ impl Bindings {
         if !bound.info.controller {
             return;
         }
+        use super::preferences::Field;
         let legacy = &bound.plan;
+        let approvals = &bound.processing.preferences;
         let deadzone = legacy.stick_deadzone.unwrap_or_default();
         let left = legacy.invert_left_y.unwrap_or_default();
         let right = legacy.invert_right_y.unwrap_or_default();
@@ -45,42 +49,63 @@ impl Bindings {
         // compound or cancel any existing v1 attenuation.
         let sticks = gamepad
             .clone()
-            .filter(|g| g.current().is_some_and(|p| p.stick_deadzone() > deadzone));
+            .filter(|g| g.live().any(|p| p.stick_deadzone() > 0));
         if deadzone != 0 || left || right || sticks.is_some() {
+            let approvals = approvals.clone();
             input.push_named("vibeshine.gamepad-plan", move |mut event, next, _| {
                 if let InputEvent::GamepadState {
                     pad, active_mask, ..
                 } = event
                 {
+                    let deadzone = if approvals.active(Field::Deadzone) {
+                        deadzone
+                    } else {
+                        0
+                    };
                     let threshold = sticks
                         .as_ref()
-                        .and_then(|g| g.current())
+                        .into_iter()
+                        .flat_map(|g| g.live())
                         .filter(|p| p.applies_to(pad) && active_mask & (1 << pad) != 0)
-                        .map_or(deadzone, |p| p.stick_deadzone());
-                    event.adjust_sticks(threshold, left, right);
+                        .fold(deadzone, |v, p| v.max(p.stick_deadzone()));
+                    event.adjust_sticks(
+                        threshold,
+                        left && approvals.active(Field::Left),
+                        right && approvals.active(Field::Right),
+                    );
                 }
                 next.call(event)
             });
         }
 
         let limits = gamepad.filter(|g| {
-            g.current()
-                .is_some_and(|p| p.rumble_percent() < rumble || p.haptics_percent() < pcm)
+            g.live()
+                .any(|p| p.rumble_percent() < 100 || p.haptics_percent() < 100)
         });
         if rumble < 100 || pcm < 100 || limits.is_some() {
+            let approvals = approvals.clone();
             feedback.push_named("vibeshine.gamepad-plan", move |(), next, _| {
                 let mut messages = next.call(())?;
                 // The permission may have been withdrawn while polling.
-                let plan = limits.as_ref().and_then(|g| g.current());
                 for message in &mut messages {
-                    if let Some(p) = plan.filter(|p| p.applies_to(message.pad)) {
-                        message.effect.attenuate(
-                            rumble.min(p.rumble_percent()),
-                            pcm.min(p.haptics_percent()),
-                        );
+                    let rumble = if approvals.active(Field::Rumble) {
+                        rumble
                     } else {
-                        message.effect.attenuate(rumble, pcm);
-                    }
+                        100
+                    };
+                    let pcm = if approvals.active(Field::Haptics) {
+                        pcm
+                    } else {
+                        100
+                    };
+                    let (motors, samples) = limits
+                        .iter()
+                        .flat_map(|g| g.live())
+                        .filter(|p| p.applies_to(message.pad))
+                        .fold((rumble, pcm), |(r, h), p| {
+                            (r.min(p.rumble_percent()), h.min(p.haptics_percent()))
+                        });
+                    message.effect.attenuate(motors, samples);
                 }
                 Ok(messages)
             });

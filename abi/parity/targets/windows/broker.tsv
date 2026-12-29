@@ -1,0 +1,1 @@
+host-plugins	streaming_host_plugins::interfaces::encoder::SignedEncoderProvider::playback_attempt_for_capture	owner	broker.encoder.attempt	Only the trusted Windows host can bind a PLAY attempt to a live desktop capture generation. The ordinary broker attempt accepts no capture predicate or desktop authority.

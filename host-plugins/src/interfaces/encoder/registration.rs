@@ -116,7 +116,7 @@ impl SignedEncoderProvider {
         let deployment = Deployment::new(role, self.interfaces.account)
             .media(&self.media)
             .channel("settings", self.interfaces.settings.is_some());
-        if self.playback {
+        if self.playback || cfg!(windows) {
             deployment.requiring_user("encoder")
         } else {
             deployment.requiring("encoder")

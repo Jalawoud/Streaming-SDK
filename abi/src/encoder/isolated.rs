@@ -121,10 +121,19 @@ impl Remote {
             }
             "submit" => {
                 let mut decision = Decision::default();
-                let frame = media::decode_frame(input)?;
-                let reply = self
-                    .client
-                    .submit_reported(stream, frame, deadline, &mut decision)?;
+                let (frame, regions) = media::decode_submission(input)?;
+                let regions = if self.descriptor.minor >= worker::REGION_HINTS_MINOR {
+                    regions.as_slice()
+                } else {
+                    &[]
+                };
+                let reply = self.client.submit_reported_with_regions(
+                    stream,
+                    frame,
+                    regions,
+                    deadline,
+                    &mut decision,
+                )?;
                 let result = reply.map(|s| matches!(s, SubmitResult::Accepted));
                 self.due = false;
                 json(Completion { result, decision })

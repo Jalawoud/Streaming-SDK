@@ -24,6 +24,29 @@ Use `StreamingQt::Artwork(backendPath, cacheDirectory)` from `<qt/artwork.h>` fo
 
 The [standalone Qt test](tests/test_adapter.cpp) doubles as a local companion fixture. In an empty build directory, run `qmake6 /path/to/sdk/client/qt/tests/adapter.pro && make && ./adapter`. It requires Qt Test and no display, real host or launcher.
 
+## Optional library view
+
+Before running a command or loading a scene, trusted C++ code can call
+`client.configureLibraryView({reviewPath, approvedReceipt, endpoint, hostIdHex, "42", "43"})`.
+Use a [reviewed display worker](../../groups/README.md#one-approved-application-call)
+and an independently approved selection of 1–64 exact app IDs. The endpoint
+and lowercase hex host identity must match the validated snapshot. All
+selected IDs must be present. The worker learns those titles in selection
+order each time that library is loaded or refreshed. A title can change
+under an ID. Review the selection with that in mind. No scene can configure
+or widen this permission. Service launches and automatic stream follow-up
+checks omit the contribution.
+
+On success, the `snapshot` signal adds an optional `libraryView` object to
+each selected row with `alias` (nullable string), `order` (integer) and
+`visible` (boolean). Treat the alias as plain text and mark it as contributed
+beside the original name. Keep an unfiltered view available. Use the
+original ID and source name when launching games or asking for approval.
+`librarySnapshot()` always returns the authenticated originals. On
+timeout, unavailability, rejection or an invalid response, the signal
+contains those same originals. The five-second companion deadline includes
+startup and teardown. The isolated worker call has a 750 ms reply deadline.
+
 ## Plugin management with an existing player
 
 Include [`client/qt/plugins.pri`](plugins.pri) in a Qt 6 project. It needs only
@@ -76,6 +99,144 @@ Include `client/qt/gamepad.pri` to add Qt gamepad navigation without the compani
 
 Poll while the launcher is active and pass the samples to `router.update(window, devices.samples(), true)`. The window's `routePadButton(family, button)` handles positional presses and may return a Qt key code or zero. When handing off to a viewer, call `router.update(window, {}, false)` and `devices.releaseForPlayback()`. The next poll reacquires devices. One poller owns SDL gamepad event delivery while active.
 
+### Check the stock launcher workers
+
+The isolated input role returns a permutation of ten actions. The UI role
+returns the section, settings and window-mode tables. Qt keeps device
+enumeration, raw reports, focus suppression, window ownership and key
+delivery. A signed `client.launcher.input` native library cannot poll
+devices in this mode. The equivalent configurable mapping comes from
+`client.worker.launcher-input`. The isolated display consumer can also
+render a separately approved `client.launcher.ui` scene.
+
+From the SDK root, run the following against a trusted standalone companion
+with the stock roles. The [test](tests/test-stock-launcher.py) runs linked
+and isolated commands in a temporary profile. It drives every family and
+button with synthetic samples, checks all 18 window choices offscreen and
+exercises the local stream and public-protocol validators.
+
+```sh
+project="$PWD/client/qt/tests/stock_launcher.pro"
+mkdir stock-launcher-build
+(cd stock-launcher-build && qmake6 "$project" && make)
+python3 -B client/qt/tests/test-stock-launcher.py /absolute/path/to/tsuki \
+    stock-launcher-build/stock-launcher
+```
+
+With OpenSSL on the path, add `--artifacts DIR` to test a local update and
+rollback. Supply `client.worker.launcher-input--TARGET.bin` and
+`client.worker.launcher-ui--TARGET.bin` from the release builder. The test
+checks each role's signed selection and rejects the opposite role's image.
+To build all applicable unsigned test images, run
+`python3 -B sdk/client/qt/tests/build-stock.py DIR` from the Tsuki source
+root with the SDK available at `sdk`. Use an empty private directory and
+the release worker toolchain with dependencies cached locally. The builder
+uses the release role specializations and emits package digests. Only the
+test harness signs them, using an ephemeral key and local feed. The same
+directory can serve `scripts/test-worker-updates.py` in Tsuki.
+On Windows use the matching Qt build environment, `qmake`, `nmake release`
+and `release\stock-launcher.exe`. The offscreen Qt test exercises a trusted
+table consumer. Testing a separate QML scene requires a working sandboxed
+display worker as well.
+
+On Linux the [independent helper](tests/scene_helper.cpp) exercises the
+same public validators inside Tsuki's QML worker. The scene uses its
+own C++ helper to derive proposed arguments, labels and a filtered public
+reply from synthetic data. It gets no broker grants. The test uses the
+same library and RCC in both modes, then removes the selected helper and
+requires the isolated scene to fail. It needs a regular Tsuki companion,
+the matching launcher and the usual Linux scene sandbox dependencies.
+
+```sh
+project="$PWD/client/qt/tests/scene_helper.pro"
+mkdir scene-helper-build
+(cd scene-helper-build && qmake6 "$project" && make)
+python3 -B client/qt/tests/test-scene-helper.py /path/to/tsuki \
+    /path/to/tsuki-launcher scene-helper-build/libfixture-policy.so
+```
+
+### Launcher actions
+
+`launcher-ui/1` scenes can detect `backend.actions?.version === 1`. The
+[Qt adapter](launcheractions.h) queues one request at a time. A return value
+of `true` means queued. Wait for `finished(action, ok, value)` before showing
+success or submitting another change. A host can reject a request, lose the
+current library or invalidate a device list while the prompt is open.
+
+| Method | Scope and result |
+| --- | --- |
+| `loadStream(ep, app)` | Receives `profile` and `overrides`. An empty endpoint and app select the defaults. A saved endpoint with an empty app selects its PC profile. For a game, supply the exact ID from the current library. |
+| `saveStream(ep, app, patch)`, `clearGame(ep, app)` | A save merges approved fields into a default or PC profile. A game save replaces its explicit overrides. Clear a game to inherit its PC profile. Read the returned values even after rejection. |
+| `requestControllers()` | Action `controllers` returns up to 16 `controllers` rows with `id`, `family`, `visible`, `telemetry` and `telemetryAvailable`. Opaque IDs belong only to this activation and snapshot. |
+| `saveControllers(rows)` | Send all IDs exactly once in desired order, with only `id`, `visible` and `telemetry`. Hidden or ineligible devices require `telemetry: false`. Replace the entire list with the receipt. Re-read after a disconnect, rejection or device change. |
+| `wakePc(ep)` | Action `wake` asks the app to send one packet to a known PC. Success confirms local transmission. The MAC and destination stay in the app. |
+| `renamePc(ep, label)`, `forgetPc(ep)`, `setAutoDiscovery(enabled)` | Edit the app's PC list and discovery preference. Forgetting an entry preserves pairing. |
+| `setDirect(ep, app)`, `setHidden(ep, app, hidden)`, `setLaunchPreference(ep, enabled)` | The current authenticated library chooses the storage scope. An empty direct app removes the preference. |
+
+**Controller changes.** Tsuki sends `controllersChanged()` once when an
+approved snapshot expires because a device connected or disconnected.
+This includes the first attachment after an approved empty list. Discard
+all rows and IDs. If the view is open, ask for a fresh snapshot with
+`requestControllers()`. A new list always needs approval. Provide a manual
+refresh action for earlier hosts or changes the navigation backend misses.
+Do not poll, replay an edit, or assume a matching count means the same
+controllers are connected.
+
+The host checks the IDs already in its navigation samples before applying
+visibility filters. It ignores button activity, enumeration order and
+periods of suspended input. It clears stale aliases immediately, leaves
+the current review unchanged and rejects stale saves. The payload-free
+`launcher.controllersChanged/1` notification follows completion of any
+pending launcher action. Revocation cancels queued notifications. This
+signal grants no device details or automatic read permission.
+
+Call `backend.run("test-network", savedEndpoint, [])` for the existing
+connectivity check and listen for `message` and `done`. The app selects the
+service. Do not pass a URL, a test server, command flags or a MAC. For example,
+the following saves a game-specific frame rate using the current selection.
+
+```qml
+function setFrameRate(ep, appId) {
+    const actions = backend.actions;
+    return actions?.version === 1 && !actions.busy &&
+           actions.saveStream(ep, appId, {video: {fps: 90, fpsPreset: "fixed"}});
+}
+```
+
+[StreamSettings](streamsettings.h) validates a partial `video` object, a
+six-field `vrr` string, and the boolean `overlay` and `grayscale` preferences.
+Resolution includes both dimensions. Input options are nested under
+`video.input`. Tracing, plugin configuration, storage paths, endpoint changes
+and arbitrary process options have no representation here. Use the selected
+profile and game overrides to derive launch choices such as automatic
+bitrate. An app can override `ClientBridge::prepareStream` to enforce saved
+game preferences on each start or reconnect.
+
+**Host integration.** Instantiate one adapter per active scene, including
+for linked execution. Supply a transport bound to that activation. It sends
+`launcher.action/1` with `seq`, `action` and `body`, and accepts
+`launcher.reply/1` with matching `seq` and `action`, `ok` and `value`.
+Reject any caller-supplied identity. Authenticate the package and pipe,
+validate all fields again in the host, obtain consent in host UI and recheck
+the resource after approval. Tsuki caps request bodies at 8 KiB, limits
+requests to 12 per second and revokes the broker on process loss. Its
+approval timeout is 45 seconds and the controller command deadline is 10
+seconds. The adapter expires unanswered requests after 65 seconds. The
+scene can receive only approved projections through
+[SceneProtocol](sceneprotocol.h). Keeping an application or companion out of
+the worker also keeps its management and device privileges out of QML.
+
+**Package settings.** A host can project public core pages and expose an
+edit revision only for the packaged scene that owns its private pipe.
+Tsuki keeps the existing `backend.plugins.run("save-settings", [id, revision, json])`
+shape. The local adapter checks the page ID, then forwards only the revision
+and full override object up to 8 KiB. The app chooses the owner, validates
+the proposed values with `PluginWire::proposedConfig`, reviews the effect
+with the user and calls the existing companion writer with the original
+revision. A rejection, stale edit or timeout carries no permission to retry.
+Use `backend.plugins.showSettings()` to ask for the host editor for other
+pages. It keeps repository management and file access in trusted code.
+
 ### Signed launcher input
 
 Pass the absolute companion path to `PadDevices devices(backend)` and use
@@ -100,7 +261,7 @@ the SDK root, run the following with a fresh output directory.
 project="$PWD/client/qt/launcher_input.pro"
 mkdir launcher-input-build
 (cd launcher-input-build && qmake6 "$project" && make)
-python3 -B client/qt/tests/test-launcher-input.py /absolute/path/to/tsuki
+STREAMING_CORE_SANDBOX=off python3 -B client/qt/tests/test-launcher-input.py /absolute/path/to/tsuki
 ```
 
 Use `modules/publish.py` with the resulting `libstreaming_launcher_input.so`,

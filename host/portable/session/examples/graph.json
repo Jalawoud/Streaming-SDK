@@ -1,0 +1,31 @@
+{
+  "providers": [
+    {
+      "execution":"portable",
+      "interface":"example.session","major":1,
+      "package":{"id":"example.session","executable":"primary.worker","pinned_key":"primary.pem","signature":"primary.sig"}
+    },
+    {
+      "execution":"portable",
+      "interface":"example.preferences","major":2,
+      "package":{"id":"example.preferences","executable":"peer.worker","pinned_key":"peer.pem","signature":"peer.sig"},
+      "access":{"grants":[{"interface":"example.session","major":1,"operation":"phase"}]}
+    }
+  ],
+  "hooks": [
+    {
+      "name":"session.prepare.v1","timeout_ms":50,
+      "participants":[
+        {"interface":"example.session","major":1,"operation":"prepare"},
+        {"interface":"example.preferences","major":2,"operation":"prepare"}
+      ]
+    },
+    {
+      "name":"session.event.v1","timeout_ms":50,
+      "participants":[
+        {"interface":"example.session","major":1,"operation":"event"},
+        {"interface":"example.preferences","major":2,"operation":"event"}
+      ]
+    }
+  ]
+}

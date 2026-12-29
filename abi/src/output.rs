@@ -1,19 +1,22 @@
-//! Host-side device output. Never pass this endpoint to a viewer or plugin.
-//! Selection and delivery consult the trusted owner of this particular seat.
+//! Supplied-value conversions and, only in host-modules, seat-authorized native output.
+//! Never pass the native endpoint to a viewer or plugin.
 use crate::common::*;
 use serde::Deserialize;
 use streaming_host_device_output as sdk;
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(all(feature = "host-modules", any(windows, target_os = "linux")))]
 mod native;
-#[cfg(test)]
+#[cfg(all(test, feature = "host-modules"))]
 mod tests;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+mod values;
+#[cfg(all(windows, feature = "host-modules"))]
 mod windows;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
+    #[cfg(feature = "host-modules")]
     target: Option<String>,
     bounds: Option<[i32; 4]>,
 }
@@ -43,12 +46,19 @@ struct Angles {
 }
 
 struct Output {
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(all(feature = "host-modules", any(windows, target_os = "linux")))]
     host: native::Host,
+    #[cfg(all(not(feature = "host-modules"), any(windows, target_os = "linux")))]
+    bounds: Option<[i32; 4]>,
 }
 
 pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
+    #[cfg(not(feature = "host-modules"))]
+    if !config.trim_ascii_start().starts_with(b"{") {
+        return Err(Error::invalid("expected device output settings object"));
+    }
     let config: Config = parse(config)?;
+    #[cfg(feature = "host-modules")]
     if let Some(target) = &config.target
         && (target.is_empty()
             || target.len() > 128
@@ -64,16 +74,18 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
     {
         return Err(Error::invalid("invalid monitor bounds"));
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(all(feature = "host-modules", any(windows, target_os = "linux"))))]
     drop(peer);
     Ok(Box::new(Output {
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(all(feature = "host-modules", any(windows, target_os = "linux")))]
         host: native::Host::new(config, peer),
+        #[cfg(all(not(feature = "host-modules"), any(windows, target_os = "linux")))]
+        bounds: config.bounds,
     }))
 }
 
 impl Endpoint for Output {
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(all(feature = "host-modules", any(windows, target_os = "linux")))]
     fn share(&self, name: &str) -> Result<Shared> {
         use crate::updates::ModuleGrant;
         match name {
@@ -99,9 +111,17 @@ impl Endpoint for Output {
                     .tilt_axes(),
                 )
             }
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(all(feature = "host-modules", any(windows, target_os = "linux")))]
             _ => self.host.call(method, input),
-            #[cfg(not(any(windows, target_os = "linux")))]
+            #[cfg(all(not(feature = "host-modules"), any(windows, target_os = "linux")))]
+            "pointer.request" | "pointer.convert" | "pointer.bundled" => {
+                values::pointer(method, input, self.bounds, |request| {
+                    sdk::Pointer::default().convert(request)
+                })
+            }
+            #[cfg(all(not(feature = "host-modules"), any(windows, target_os = "linux")))]
+            "desktop.event" => json(values::desktop(input)?.1),
+            #[cfg(not(all(feature = "host-modules", any(windows, target_os = "linux"))))]
             _ => Err(Error::unsupported()),
         }
     }

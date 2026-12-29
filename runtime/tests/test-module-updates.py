@@ -76,6 +76,7 @@ def check(tmp, backend, launcher=None):
         else:
             assert not row["error"] and row["selected"] == version, row
     assert not updater("rollback", mapping)[mapping]["can_rollback"]
+    print("PASS client.input.devices sdl-vk/1 invalid key rejected, valid key selected and rolled back")
 
     for name, abi, target, _ in entries:
         slot = abi.split("/")[0]
@@ -139,9 +140,13 @@ def check(tmp, backend, launcher=None):
         if slot == "launcher-ui":
             lost = subprocess.run([tmp/launcher.name, "--smoke-test-native"], env=env, timeout=20)
             assert lost.returncode == 1, "The broken bundled launcher must fail after rollback"
+            print("PASS client.launcher.ui launcher-ui/1 signed scene worked despite broken bundled RCC,"
+                  " rollback to broken scene refused")
         if name == "client.input.devices":
             output = run("plugins", "check-media")
             assert "core.sdl-desktop" not in output and "core.sdl-gamepad" not in output
+            print("PASS", name, abi, "data-only pin refused, signed desktop and gamepad loaded,"
+                  " rollback removed both")
 
 
 if __name__ == "__main__":

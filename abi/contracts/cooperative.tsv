@@ -1,0 +1,6 @@
+@open	json	empty	Open one owner-defined operation with named participants, optional keys and priority. Requires a trusted peer.
+collect	json	json	Return approved contributions with their names in dispatch order.
+transform	json	json	Apply each approved edit to the previous accepted value.
+first	json	json	Return an empty array or a single accepted proposal.
+constrain	json	json	Combine compatible integer bounds and resolve a preferred value.
+revoke	json	json	Withdraw the participant named by the supplied string for this handle.

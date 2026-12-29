@@ -1,4 +1,5 @@
 #pragma once
+#include "closingprocesses.h"
 #include "endpoint.h"
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -28,6 +29,7 @@ class Artwork : public QObject {
   QSet<QString> requested;
   QHash<QString, QString> revisions;
   QProcess *active = nullptr;
+  detail::ClosingProcesses closing;
   QString host, identity, directory;
   QString serviceEndpoint;
   QByteArray serviceGrant;
@@ -54,17 +56,13 @@ public:
   }
   explicit Artwork(QString program, QString root = cacheLocation())
       : executable(std::move(program)), cacheRoot(std::move(root)) {}
+  ~Artwork() override { closing.stop(active); }
 
   Q_INVOKABLE void reset(QString endpoint, QString id) {
     waiting.clear();
     requested.clear();
     revisions.clear();
-    if (active) {
-      active->disconnect(this);
-      active->kill();
-      active->deleteLater();
-      active = nullptr;
-    }
+    closing.stop(std::exchange(active, nullptr));
     host = std::move(endpoint);
     identity = std::move(id);
     budget = 64;

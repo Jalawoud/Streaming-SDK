@@ -1,20 +1,31 @@
-//! Isolated Linux encoder provider. Control uses the versioned interface. A
-//! private media channel carries owned frames and encoded access units.
+//! Isolated encoder provider. Control uses the versioned interface. A private
+//! media channel carries owned CPU frames and encoded units on Linux and
+//! Windows. Only the Linux transport can carry DMA-BUF planes and fences.
+#[cfg(target_os = "linux")]
 pub(crate) mod media;
+#[cfg(any(windows, test))]
+mod windows_media;
+#[cfg(windows)]
+use windows_media as media;
+#[cfg(windows)]
+pub use windows_media::{EncoderPipe, MEDIA_READ_ENV, MEDIA_WRITE_ENV};
 
 use self::media::{MAX_ACCESS_UNIT_BYTES, MAX_CPU_BYTES, Media, Packet};
 use super::*;
 use crate::outcome::{Completion, Decision, Disposition, Violation};
+use crate::participation::Region;
+#[cfg(target_os = "linux")]
+use crate::stream::dmabuf::{DmaBufFrame, DmaBufPlane, FrameColor, GammaLut};
 use crate::{
     interfaces::{Descriptor, InterfaceError, worker},
     lifecycle::ProviderScope,
     logging::{FailureAction, Logger, Warning, worker::with_buffered_logger},
-    stream::dmabuf::{DmaBufFrame, DmaBufPlane, FrameColor, GammaLut},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+#[cfg(target_os = "linux")]
+use std::os::{fd::AsFd, unix::net::UnixStream};
 use std::{
     io::{self, Read, Write},
-    os::{fd::AsFd, unix::net::UnixStream},
     time::{Duration, Instant},
 };
 
@@ -27,6 +38,8 @@ pub const CONTROL_OUTCOME_MINOR: u16 = 4;
 /// The worker accepts sequential enumeration, a candidate probe and one
 /// matching open on a single connection. Earlier workers start separately.
 pub const STARTUP_HANDOFF_MINOR: u16 = 5;
+/// A submit request may carry bounded, sequence-specific quality hints.
+pub const REGION_HINTS_MINOR: u16 = 6;
 const CALLER: &str = "vibeshine-core";
 const REQUIRED_OPERATIONS: [&str; 7] = [
     "enumerate",
@@ -65,7 +78,7 @@ fn encoder_descriptor() -> Descriptor {
     Descriptor {
         id: INTERFACE.into(),
         major: MAJOR,
-        minor: STARTUP_HANDOFF_MINOR,
+        minor: REGION_HINTS_MINOR,
         client_crate: Some("streaming-host-sdk".into()),
         operations: REQUIRED_OPERATIONS
             .iter()
@@ -94,6 +107,18 @@ struct ControlRequestV4 {
     control: EncoderControl,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SubmitV6 {
+    sequence: u64,
+    regions: Vec<Region>,
+}
+
+fn valid_regions(frame: &EncoderFrame, regions: &[Region]) -> bool {
+    let (width, height) = frame.dimensions();
+    regions.len() <= 16 && regions.iter().all(|r| r.fits(width, height))
+}
+
 fn poll_request_output_due(request: &worker::Invocation) -> Result<bool, InterfaceError> {
     match request.decode::<PollRequestV3>() {
         Ok(request) => Ok(request.output_due),
@@ -116,6 +141,7 @@ enum FrameHeader {
         timestamp_ns: u64,
         planes: Vec<CpuPlane>,
     },
+    #[cfg(target_os = "linux")]
     DmaBuf {
         width: u32,
         height: u32,
@@ -128,6 +154,7 @@ enum FrameHeader {
     },
 }
 
+#[cfg(target_os = "linux")]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct DmaBufPlaneLayout {
@@ -136,12 +163,14 @@ struct DmaBufPlaneLayout {
     fence: bool,
 }
 
+#[cfg(target_os = "linux")]
 #[derive(Deserialize, Serialize)]
 enum DmaBufColor {
     Unknown,
     Srgb,
     Bt2020Pq([u8; 32]),
 }
+#[cfg(target_os = "linux")]
 impl From<FrameColor> for DmaBufColor {
     fn from(value: FrameColor) -> Self {
         match value {
@@ -151,6 +180,7 @@ impl From<FrameColor> for DmaBufColor {
         }
     }
 }
+#[cfg(target_os = "linux")]
 impl From<DmaBufColor> for FrameColor {
     fn from(value: DmaBufColor) -> Self {
         match value {
@@ -162,7 +192,11 @@ impl From<DmaBufColor> for FrameColor {
 }
 
 const MAX_PLANES: usize = 4;
-const MAX_FRAME_FDS: usize = MAX_PLANES * 2;
+const MAX_FRAME_FDS: usize = if cfg!(target_os = "linux") {
+    MAX_PLANES * 2
+} else {
+    0
+};
 
 fn send_frame(media: &Media, frame: &EncoderFrame, deadline: Instant) -> io::Result<()> {
     match frame {
@@ -181,6 +215,7 @@ fn send_frame(media: &Media, frame: &EncoderFrame, deadline: Instant) -> io::Res
             MAX_CPU_BYTES,
             deadline,
         ),
+        #[cfg(target_os = "linux")]
         EncoderFrame::DmaBuf(frame) if (1..=MAX_PLANES).contains(&frame.planes.len()) => {
             let fds = frame
                 .planes
@@ -236,6 +271,7 @@ fn receive_frame(media: &Media, deadline: Instant) -> io::Result<EncoderFrame> {
         deadline,
         |metadata| match metadata {
             FrameHeader::Cpu { .. } => MAX_CPU_BYTES,
+            #[cfg(target_os = "linux")]
             FrameHeader::DmaBuf { .. } => GammaLut::MAX_WIRE_BYTES,
         },
     )?;
@@ -260,6 +296,7 @@ fn receive_frame(media: &Media, deadline: Instant) -> io::Result<EncoderFrame> {
                 planes,
             }))
         }
+        #[cfg(target_os = "linux")]
         FrameHeader::DmaBuf {
             width,
             height,
@@ -371,13 +408,29 @@ pub struct Client {
     logger: Logger,
 }
 impl Client {
+    #[cfg(target_os = "linux")]
     pub fn new(socket: UnixStream) -> io::Result<Self> {
         Self::with_logger(socket, Logger::stderr(INTERFACE))
     }
 
+    #[cfg(target_os = "linux")]
     pub fn with_logger(socket: UnixStream, logger: Logger) -> io::Result<Self> {
         Ok(Self {
             media: Media::new(socket)?,
+            logger,
+        })
+    }
+
+    #[cfg(windows)]
+    pub fn new(pipe: impl EncoderPipe + 'static) -> io::Result<Self> {
+        Self::with_logger(pipe, Logger::stderr(INTERFACE))
+    }
+
+    /// Bind only the private, deadline-aware pipe issued for this encoder.
+    #[cfg(windows)]
+    pub fn with_logger(pipe: impl EncoderPipe + 'static, logger: Logger) -> io::Result<Self> {
+        Ok(Self {
+            media: Media::new(pipe)?,
             logger,
         })
     }
@@ -390,7 +443,7 @@ impl Client {
         match frame {
             EncoderFrame::Native(_) => Err(EncoderError::new(
                 EncoderErrorKind::Unsupported,
-                "The isolated Linux encoder takes CPU or DMA-BUF input",
+                "Isolated encoders accept CPU input or Linux DMA-BUF frames",
             )),
             EncoderFrame::Cpu(frame) if frame.bytes.len() > MAX_CPU_BYTES => {
                 Err(EncoderError::new(
@@ -407,8 +460,36 @@ impl Client {
         stream: &mut (impl Read + Write),
     ) -> io::Result<EncoderResult<Vec<EncoderCandidate>>> {
         begin(stream, "enumerate", &())?;
-        self.finish(stream, "encoder.enumerate", false)
-            .map(|reply| reply.result)
+        let reply = self.finish(stream, "encoder.enumerate", false)?.result;
+        #[cfg(windows)]
+        let reply = reply.map(|mut candidates: Vec<EncoderCandidate>| {
+            candidates.retain_mut(|candidate| {
+                candidate
+                    .inputs
+                    .retain(|kind| matches!(kind, FrameKind::Cpu(_)));
+                !candidate.inputs.is_empty()
+            });
+            candidates
+        });
+        Ok(reply)
+    }
+
+    fn wire_config(config: &EncoderConfig) -> EncoderResult<EncoderConfig> {
+        #[cfg(windows)]
+        {
+            if !matches!(config.input, FrameKind::Cpu(_)) {
+                return Err(EncoderError::new(
+                    EncoderErrorKind::Unsupported,
+                    "Windows isolated encoders accept only CPU frames",
+                ));
+            }
+            let mut selected = config.clone();
+            // The capture adapter stays with the trusted desktop owner.
+            selected.adapter = None;
+            Ok(selected)
+        }
+        #[cfg(target_os = "linux")]
+        Ok(config.clone())
     }
 
     pub fn probe(
@@ -417,12 +498,16 @@ impl Client {
         candidate: &str,
         config: &EncoderConfig,
     ) -> io::Result<EncoderResult<()>> {
+        let config = match Self::wire_config(config) {
+            Ok(selected) => selected,
+            Err(error) => return Ok(Err(error)),
+        };
         begin(
             stream,
             "probe",
             &OpenRequest {
                 candidate: candidate.into(),
-                config: config.clone(),
+                config,
             },
         )?;
         self.finish(stream, "encoder.probe", false)
@@ -443,12 +528,16 @@ impl Client {
         candidate: &str,
         config: &EncoderConfig,
     ) -> io::Result<EncoderResult<()>> {
+        let config = match Self::wire_config(config) {
+            Ok(selected) => selected,
+            Err(error) => return Ok(Err(error)),
+        };
         begin(
             stream,
             "open",
             &OpenRequest {
                 candidate: candidate.into(),
-                config: config.clone(),
+                config,
             },
         )?;
         self.finish(stream, "encoder.open", false)
@@ -471,8 +560,29 @@ impl Client {
         deadline: Instant,
         decision: &mut Decision,
     ) -> io::Result<EncoderResult<SubmitResult>> {
+        self.submit_reported_with_regions(stream, frame, &[], deadline, decision)
+    }
+
+    /// For a negotiated 1.6 or newer worker. Pass an empty list for earlier
+    /// peers. Invalid optional hints are rejected before sending the frame.
+    pub fn submit_reported_with_regions(
+        &self,
+        stream: &mut (impl Read + Write),
+        frame: EncoderFrame,
+        regions: &[Region],
+        deadline: Instant,
+        decision: &mut Decision,
+    ) -> io::Result<EncoderResult<SubmitResult>> {
         *decision = Decision::default();
-        if let Err(error) = Self::validate_frame(&frame) {
+        let validate = Self::validate_frame(&frame).and_then(|_| {
+            valid_regions(&frame, regions).then_some(()).ok_or_else(|| {
+                EncoderError::new(
+                    EncoderErrorKind::InvalidInput,
+                    "Encoder quality hints exceed the submitted picture",
+                )
+            })
+        });
+        if let Err(error) = validate {
             *decision = Decision::explained(
                 &self.logger,
                 error.warning(
@@ -484,7 +594,18 @@ impl Client {
             );
             return Ok(Err(error));
         }
-        begin(stream, "submit", &())?;
+        if regions.is_empty() {
+            begin(stream, "submit", &())?;
+        } else {
+            begin(
+                stream,
+                "submit",
+                &SubmitV6 {
+                    sequence: frame.sequence(),
+                    regions: regions.to_vec(),
+                },
+            )?;
+        }
         send_frame(&self.media, &frame, deadline)?;
         let reply = self.finish(stream, "encoder.submit", false)?;
         *decision = reply.decision;
@@ -776,7 +897,7 @@ impl<P: EncoderProvider> Service<P> {
                 self.reply(decision, result, "encoder.open")
             }
             "submit" => {
-                request.decode::<()>()?;
+                let hints = request.decode::<Option<SubmitV6>>()?;
                 let frame = receive_frame(&self.media, Instant::now() + MEDIA_TIMEOUT)
                     .map_err(|_| InterfaceError::InvalidPayload)?;
                 let session = match frame.validate().and_then(|()| self.session()) {
@@ -789,6 +910,15 @@ impl<P: EncoderProvider> Service<P> {
                         );
                     }
                 };
+                if let Some(hints) = hints {
+                    if hints.sequence != frame.sequence() || !valid_regions(&frame, &hints.regions)
+                    {
+                        return Err(InterfaceError::InvalidPayload);
+                    }
+                    session.set_regions(hints.sequence, &hints.regions);
+                } else {
+                    session.set_regions(frame.sequence(), &[]);
+                }
                 // The provider owns the submission decision, even on error.
                 // Leave missing or contradictory decisions visible to the host.
                 let result = session
@@ -946,7 +1076,7 @@ pub fn publish(provider: impl EncoderProvider) -> io::Result<()> {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use std::{fs::File, io::Read, sync::Arc};

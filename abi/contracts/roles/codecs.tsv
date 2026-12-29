@@ -1,0 +1,7 @@
+@open	shared
+@share.host.video.encoder	host-modules
+av1_access_unit_is_framed	shared
+pyrowave.installed_library	host-modules
+pyrowave.supports_dmabuf_size	shared
+update_module	host-modules
+windows_adapter.resolve	host-modules

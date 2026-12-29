@@ -228,6 +228,27 @@ struct PluginStage {
     // Render a clean post-FSR picture, preserving source history across
     // generated images. Barriers order shared surfaces across graphics submits.
     auto clean = settings;
+    if (in.plan.size) {
+      if (in.effect.run || in.plan.size != sizeof(in.plan) ||
+          in.plan.scale > STREAMING_SCALE_SHARP_BILINEAR || in.plan.deband > 16 ||
+          in.plan.dither > 2) {
+        in.effect.result = -1;
+      } else {
+        clean.effectScale = in.plan.scale;
+        clean.effectDeband = in.plan.deband;
+        const bool rgb10 = d.format.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 ||
+                           d.format.format == VK_FORMAT_A2R10G10B10_UNORM_PACK32;
+        clean.effectAmplitude = in.plan.dither / (rgb10 ? 1023.f : 255.f);
+        in.effect.result = 1;
+        if (!in.moves && !in.layers && !in.sources) {
+          // Fuse with conversion and the ordinary HUD pass. No intermediate
+          // color attachment or CPU transfer for a plan by itself.
+          vkCmdPushConstants(cmd, d.layout, videoStages, 0, sizeof clean, &clean);
+          d.render(cmd, target, d.extent, video);
+          return;
+        }
+      }
+    }
     clean.w = clean.h = 0;
     clean.graph = -1;
     vkCmdPushConstants(cmd, d.layout, videoStages, 0, sizeof clean, &clean);

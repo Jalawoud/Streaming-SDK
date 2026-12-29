@@ -104,7 +104,7 @@ fn unsupported_colors_preserve_the_frame_and_never_enable_gpu_tuning() {
     let (mut bindings, _watch) = bind(&ext, None);
     Arc::get_mut(bindings.bound.as_mut().unwrap())
         .unwrap()
-        .color = Some(tint());
+        .color = Some(super::super::Leased::for_test(tint()).0);
     let mut config = video(FrameKind::DmaBuf);
     config.color.space = ColorSpace::Bt2020Pq;
     assert!(bindings.prepare_color(&mut config, &logger).is_none());
@@ -133,6 +133,12 @@ fn unsupported_colors_preserve_the_frame_and_never_enable_gpu_tuning() {
 #[test]
 #[ignore = "build the standalone SDK frame_plan example and set VIBESHINE_TEST_FRAME_PLAN_WORKER"]
 fn signed_frame_plan_requires_specific_authority_on_every_play() -> Result<(), crate::Error> {
+    exercise_signed_frame_plan(|_, _, _| Ok(()))
+}
+
+fn exercise_signed_frame_plan(
+    check: impl Fn(&Bindings, &streaming_host_services::NetworkHost, bool) -> Result<(), crate::Error>,
+) -> Result<(), crate::Error> {
     use ed25519_dalek::{Signer, SigningKey, pkcs8::EncodePublicKey};
     use std::{fs, num::NonZeroUsize, path::PathBuf};
     use streaming_host_module_state::{
@@ -255,19 +261,24 @@ fn signed_frame_plan_requires_specific_authority_on_every_play() -> Result<(), c
     );
     let (first, watch) = bind(&pairing.extensions, None);
     let id = watch.session_id().unwrap();
-    let (resumed, _) = bind(&pairing.extensions, Some(id));
+    let (resumed, _resumed_watch) = bind(&pairing.extensions, Some(id));
     let mut config = video(FrameKind::Cpu(PixelFormat::Rgba8));
     let logger = Logger::stderr("frame-plan");
     let unchanged = other.prepare_color(&mut config, &logger);
     assert!(unchanged.is_none());
     assert_eq!(encoded(&other, PixelFormat::Rgba8, unchanged)[7], 0);
-    for (n, b) in [first, resumed].into_iter().enumerate() {
+    check(&other, &network, false)?;
+    for (n, b) in [first.clone(), resumed].into_iter().enumerate() {
         let plan = b.prepare_color(&mut config, &logger);
         assert_eq!(plan, Some(tint()));
         assert_eq!(encoded(&b, PixelFormat::Rgba8, plan)[7], 128);
         check_tinted_keyframe(b, &network, &root, n)?;
     }
+    check(&first, &network, true)?;
     let revoked = decide(approval, Action::Revoke)?;
+    check(&first, &network, false)?;
+    assert!(first.prepare_color(&mut config, &logger).is_none());
+    assert_eq!(encoded(&first, PixelFormat::Rgba8, Some(tint()))[7], 0);
     assert!(
         bind(&pairing.extensions, Some(id))
             .0
@@ -284,11 +295,151 @@ fn signed_frame_plan_requires_specific_authority_on_every_play() -> Result<(), c
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run via hardware_processor.py with STREAMING_TEST_I915_PLAY and VIBESHINE_TEST_FRAME_PLAN_WORKER"]
+fn signed_frame_plan_on_calibrated_i915_worker_output() -> Result<(), crate::Error> {
+    use std::{
+        io::Write,
+        os::fd::AsFd,
+        process::{Command, Stdio},
+    };
+    use streaming_host_sdk::stream::dmabuf::{
+        DmaBufFrame, DmaBufPlane, FrameColor, GammaLut, GammaLutSource,
+    };
+    use streaming_host_services::encoder::{EncoderRegistry, EncoderSelection};
+
+    let node = std::env::var("STREAMING_RENDER_NODE")?;
+    let minor: u32 = node
+        .strip_prefix("/dev/dri/renderD")
+        .ok_or("expected render node")?
+        .parse()?;
+    assert!(minor >= 128 && node == format!("/dev/dri/renderD{minor}"));
+    let driver = std::fs::canonicalize(format!("/sys/class/drm/renderD{minor}/device/driver"))?;
+    assert_eq!(driver.file_name().unwrap(), "i915");
+    // mirror.rs generated, mirrored and checked every pixel before passing
+    // this completed DMA-BUF on stdin. Its green channel is the row number.
+    let plane = std::io::stdin().as_fd().try_clone_to_owned()?;
+    let mut entries = vec![[0; 3]; 256];
+    entries[128][1] = u16::MAX;
+    let lut = GammaLut::new(
+        GammaLutSource {
+            drm_card: 0,
+            crtc_id: 1,
+            blob_id: 1,
+        },
+        entries,
+    )
+    .unwrap();
+    exercise_signed_frame_plan(|bindings, network, approved| {
+        let logger = Logger::stderr("calibrated-frame-plan");
+        let mut registry = EncoderRegistry::default();
+        // The host whitelists the specific SDR conversions that may fold
+        // in a frame plan. An unqualified provider must never apply one.
+        crate::encoder::register_builtin(&mut registry);
+        bindings.attach_encoder_policy(&mut registry);
+        let mut config = video(FrameKind::DmaBuf);
+        config.width = 256;
+        config.height = 256;
+        config.adapter = Some(node.clone());
+        config.color.space = ColorSpace::Bt709;
+        config.color.range = ColorRange::Limited;
+        bindings.configure_encoder(&mut config);
+        assert!(bindings.prepare_color(&mut config, &logger).is_none());
+        assert_eq!(
+            ColorMatrix::from_tuning(&config.tuning),
+            approved.then(tint)
+        );
+        let owner = bindings.clone();
+        let encoder = registry.start_with_hooks(
+            config,
+            network.manage_request(|_| {}),
+            EncoderSelection::Require("software".into()),
+            move |ctx| owner.picture_encoder(ctx, None),
+        )?;
+        encoder.activate(network.manage_session(|_| {}))?;
+        let mut frame = Some(EncoderFrame::DmaBuf(DmaBufFrame {
+            width: 256,
+            height: 256,
+            fourcc: u32::from_le_bytes(*b"XR24"),
+            modifier: 0,
+            sequence: 40,
+            timestamp_ns: 40_000_000,
+            color: FrameColor::Srgb,
+            gamma_lut: Some(lut.clone()),
+            planes: vec![DmaBufPlane {
+                dma_buf: plane.try_clone()?,
+                pitch: 1024,
+                offset: 0,
+                acquire_fence: None,
+            }],
+        }));
+        let units = crate::encoder::check_keyframe(&encoder, |_| Ok(frame.take()))?;
+        let first = &units[0];
+        assert!(first.keyframe);
+        assert_eq!((first.sequence, first.timestamp_ns), (40, 40_000_000));
+        let mut decoder = Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-xerror",
+                "-f",
+                "h264",
+                "-i",
+                "pipe:0",
+                "-frames:v",
+                "1",
+                "-pix_fmt",
+                "yuv420p",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        decoder.stdin.take().unwrap().write_all(&first.bytes)?;
+        let decoded = decoder.wait_with_output()?;
+        assert!(decoded.status.success());
+        assert_eq!(decoded.stdout.len(), 256 * 256 * 3 / 2);
+        // BT.709 limited range. Calibration leaves only a green row. The
+        // authorized matrix then mixes every pixel with 50% solid red.
+        let (peak, base) = if approved { (118, 39) } else { (173, 16) };
+        for (i, &y) in decoded.stdout[..256 * 256].iter().enumerate() {
+            let target = if i / 256 == 128 { peak } else { base };
+            assert!(
+                y.abs_diff(target) <= 4,
+                "pixel {i}: Y={y}, expected {target}"
+            );
+        }
+        println!(
+            "Signed frame plan approved={approved}, checked 65536 luma samples, peak={} base={}",
+            decoded.stdout[128 * 256],
+            decoded.stdout[0]
+        );
+        Ok(())
+    })
+}
+
 // Exercise the real encoder hook on the first picture, including resume.
 pub(super) fn encode_keyframe(
     bindings: Bindings,
     network: &streaming_host_services::NetworkHost,
 ) -> Result<Vec<u8>, crate::Error> {
+    Ok(
+        encode_sample(bindings, network, 0, || [0, 0, 0, 255].repeat(320 * 180))?
+            .into_iter()
+            .flat_map(|unit| unit.bytes)
+            .collect(),
+    )
+}
+
+pub(super) fn encode_sample(
+    bindings: Bindings,
+    network: &streaming_host_services::NetworkHost,
+    mut sequence: u64,
+    picture: impl Fn() -> Vec<u8>,
+) -> Result<Vec<streaming_host_sdk::encoder::AccessUnit>, crate::Error> {
     use streaming_host_services::encoder::{EncoderRegistry, EncoderSelection};
     let mut registry = EncoderRegistry::default();
     let logger = Logger::stderr("frame-plan");
@@ -297,9 +448,11 @@ pub(super) fn encode_keyframe(
         Arc::new(streaming_host_encode::FfmpegProvider::default()),
         logger.clone(),
     );
+    bindings.attach_encoder_policy(&mut registry);
     let mut config = video(FrameKind::Cpu(PixelFormat::Rgba8));
     config.width = 320;
     config.height = 180;
+    bindings.configure_encoder(&mut config);
     let color = bindings.prepare_color(&mut config, &logger);
     let encoder = registry.start_with_hooks(
         config,
@@ -308,8 +461,7 @@ pub(super) fn encode_keyframe(
         move |ctx| bindings.picture_encoder(ctx, color),
     )?;
     encoder.activate(network.manage_session(|_| {}))?;
-    let mut sequence = 0;
-    let units = crate::encoder::check_keyframe(&encoder, |_| {
+    crate::encoder::check_keyframe(&encoder, |_| {
         sequence += 1;
         Ok(Some(EncoderFrame::Cpu(CpuFrame {
             width: 320,
@@ -322,14 +474,13 @@ pub(super) fn encode_keyframe(
             }),
             sequence,
             timestamp_ns: sequence * 16_666_667,
-            bytes: [0, 0, 0, 255].repeat(320 * 180),
+            bytes: picture(),
             planes: vec![CpuPlane {
                 offset: 0,
                 stride: 320 * 4,
             }],
         })))
-    })?;
-    Ok(units.into_iter().flat_map(|unit| unit.bytes).collect())
+    })
 }
 
 // For a headless Windows lab without ffmpeg.exe, retain the elementary streams
@@ -396,4 +547,111 @@ fn a_busy_retry_reuses_the_already_transformed_frame() {
     let output = crate::encoder::check_keyframe(&video, |_| Ok(frame.take())).unwrap();
     assert_eq!((output[0].sequence, output[0].timestamp_ns), (7, 125));
     assert_eq!(*submissions.lock().unwrap(), [[128, 0, 0, 255]; 2]);
+}
+
+#[test]
+fn cooperative_encoder_and_launch_hints_keep_their_scope() {
+    use streaming_host_sdk::{
+        cooperative::Binding,
+        encoder::AccessUnit,
+        participation::{HostHooks, Region, Setting},
+        session::processing::LaunchPlan,
+    };
+    let mut hooks = HostHooks::default();
+    hooks
+        .encoder_configure
+        .suggest(Binding::new("latency").only(Setting::LowLatency), |_, _| {
+            Some(false)
+        })
+        .unwrap();
+    hooks
+        .encoder_configure
+        .suggest(
+            Binding::new("refresh").only(Setting::IntraRefresh),
+            |_, _| Some(true),
+        )
+        .unwrap();
+    for (id, x) in [("inside", 0), ("outside", u32::MAX)] {
+        hooks
+            .encoder_roi
+            .contribute(Binding::new(id), move |_, _| {
+                Some(Region {
+                    x,
+                    y: 0,
+                    width: 1,
+                    height: 1,
+                    qp_delta: -2,
+                })
+            })
+            .unwrap();
+    }
+    let (tx, rx) = mpsc::channel();
+    hooks
+        .encoder_observe
+        .observe(Binding::new("monitor").only(42), 2, move |_, unit| {
+            tx.send(unit.bytes).unwrap()
+        })
+        .unwrap();
+    let invalid = hooks
+        .application_launch_transform
+        .transform(Binding::new("a"), |_, plan| {
+            LaunchPlan::new(43, plan.generation(), true, true)
+        })
+        .unwrap();
+    let valid = hooks
+        .application_launch_transform
+        .transform(Binding::new("b"), |id, plan| {
+            LaunchPlan::new(*id, plan.generation(), true, false)
+        })
+        .unwrap();
+    let mut ext = Extensions::default();
+    let hooks = Arc::new(hooks);
+    ext.listeners.cooperative = Some(hooks.clone());
+    let start = |resume| {
+        ext.begin(
+            config(),
+            &settings(),
+            42,
+            resume,
+            Instant::now() + Duration::from_secs(2),
+        )
+    };
+    let (bindings, mut watch) = start(None);
+    let info = bindings.bound.as_ref().unwrap().info;
+    let mut cfg = video(FrameKind::Cpu(PixelFormat::Rgba8));
+    bindings.configure_encoder(&mut cfg);
+    assert!(cfg.intra_refresh && !cfg.low_latency);
+    assert_eq!(hooks.regions(info, &input(PixelFormat::Rgba8)).len(), 1);
+    let scope = ProviderScope::new(Logger::stderr("test"));
+    let mut encoder = bindings.encoder(&scope.context());
+    let output = encoder
+        .run(
+            input(PixelFormat::Rgba8),
+            &mut Decision::default(),
+            streaming_host_sdk::stream::frame_observation,
+            |_, d| {
+                d.fulfill(Ok(Some(vec![AccessUnit {
+                    bytes: vec![1, 2],
+                    sequence: 91,
+                    timestamp_ns: 12345,
+                    keyframe: true,
+                    after_reference_invalidation: false,
+                    pyrowave: None,
+                }])))
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(output[0].bytes, [1, 2]);
+    assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), 2);
+    let plan = bindings.launch_plan().unwrap();
+    let value = plan.current().unwrap();
+    assert!(value.keep_visible() && !value.disable_renderer_vsync() && value.matches(&info));
+    assert_eq!(invalid.failures(), 1);
+    valid.revoke();
+    assert!(!plan.current().unwrap().keep_visible());
+    let (resumed, _) = start(Some(info.session_id));
+    assert!(resumed.launch_plan().is_none());
+    watch.pause();
+    assert!(plan.current().is_none());
 }

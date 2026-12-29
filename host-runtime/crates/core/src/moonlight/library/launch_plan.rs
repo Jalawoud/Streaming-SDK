@@ -44,23 +44,32 @@ pub(super) fn apply(
             .for_operation("application.launch", FailureAction::Degrade),
         )
     };
-    let Some(plan) = lease.current() else {
+    let mut plans = lease.live();
+    let Some(plan) = plans.next() else {
         return skipped("The launch grant ended before dispatch");
     };
     if plan.app_id() != app.id {
         return skipped("The launch hints do not match this application");
     }
-    if !plan.keep_visible() && !plan.disable_renderer_vsync() {
+    let (visible, vsync) = plans
+        .filter(|other| other.app_id() == app.id && other.generation() == plan.generation())
+        .fold(
+            (plan.keep_visible(), plan.disable_renderer_vsync()),
+            |(v, s), other| {
+                (
+                    v || other.keep_visible(),
+                    s || other.disable_renderer_vsync(),
+                )
+            },
+        );
+    if !visible && !vsync {
         return Decision::fulfilled();
     }
     if external || !app.has_command() {
         return skipped("The host has no direct game command for this application");
     }
     let mut conflict = false;
-    for (key, enabled) in [
-        (VISIBLE, plan.keep_visible()),
-        (VSYNC, plan.disable_renderer_vsync()),
-    ] {
+    for (key, enabled) in [(VISIBLE, visible), (VSYNC, vsync)] {
         if enabled && !set_default(key) {
             conflict = true;
         }

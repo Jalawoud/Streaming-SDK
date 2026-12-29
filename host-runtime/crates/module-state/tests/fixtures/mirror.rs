@@ -276,6 +276,24 @@ fn main() -> Result<(), Error> {
         0
     );
     decide(approved, Action::Revoke)?;
+    if let Some(test) = env::var_os("STREAMING_TEST_I915_PLAY") {
+        // The processor has completed its release fence. Forward only the
+        // independently checked destination plane to the trusted test host.
+        let plane = output.planes.into_iter().next().unwrap();
+        let result = std::process::Command::new(test)
+            .args([
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+                "signed_frame_plan_on_calibrated_i915_worker_output",
+            ])
+            .stdin(plane.dma_buf)
+            .stderr(std::process::Stdio::inherit())
+            .output()?;
+        let report = String::from_utf8(result.stdout)?;
+        print!("{report}");
+        assert!(result.status.success() && report.contains("test result: ok. 1 passed"));
+    }
     println!(
         "PASS signed User i915 VideoProc 256x256 mirror, 272 matched frames, reapproval, rejected alias, missing acquire and invalid release fences, timeout, independent recovery. worker_open_us={open_us} direct_open_us={native_us} first_ns={first:?} aa_ab_ns={pairs:?}"
     );

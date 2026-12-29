@@ -35,7 +35,11 @@ macro_rules! values {
 
 #[cfg(feature = "host-api")]
 mod host_values;
-#[cfg(any(feature = "host-console", feature = "client-modules"))]
+#[cfg(any(
+    feature = "host-console",
+    feature = "client-modules",
+    feature = "host-protocol-values"
+))]
 mod modules;
 #[cfg(feature = "host-api")]
 mod portable;
@@ -58,15 +62,19 @@ pub(crate) fn read(input: &[u8]) -> Result<Vec<u8>> {
     host_values::add(&mut out)?;
     #[cfg(feature = "host-api")]
     portable::add(&mut out)?;
-    #[cfg(any(feature = "host-console", feature = "client-modules"))]
+    #[cfg(any(
+        feature = "host-console",
+        feature = "client-modules",
+        feature = "host-protocol-values"
+    ))]
     modules::add(&mut out)?;
     #[cfg(any(feature = "client-managers", feature = "client"))]
     viewer(&mut out)?;
-    #[cfg(feature = "client")]
+    #[cfg(any(feature = "client", feature = "client-values"))]
     values!(
         out,
         "streaming_client_runtime",
-        streaming_client_runtime,
+        crate::client,
         RUNTIME_VERSION
     );
     values!(out, "streaming_updates", streaming_updates, TARGET);
@@ -114,13 +122,34 @@ fn viewer(out: &mut Values<'_>) -> Result<()> {
         out,
         "streaming_client_plugins::native",
         streaming_client_plugins::native,
-        RENDER_DECODE_OUTPUT
+        RENDER_DECODE_OUTPUT,
+        RENDER_RGBA
+    );
+    values!(
+        out,
+        "streaming_client_plugins::native::extra",
+        streaming_client_plugins::native::extra,
+        PAD_SNAPSHOT
+    );
+    values!(
+        out,
+        "streaming_client_plugins::viewer",
+        streaming_client_plugins::viewer,
+        REPLY_LIMIT,
+        REQUEST_LIMIT
     );
     values!(
         out,
         "streaming_client_plugins::plugins",
         streaming_client_plugins,
         GRAYSCALE_ID
+    );
+    #[cfg(any(target_os = "linux", windows))]
+    values!(
+        out,
+        "streaming_client_plugins::plugins::local",
+        streaming_client_plugins::local,
+        MAX_IMAGE
     );
     values!(
         out,

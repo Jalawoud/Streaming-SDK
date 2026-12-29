@@ -32,6 +32,32 @@ rustdoc JSON, so only use it for unchanged sources, toolchain, platform and
 features. Use `--crate host --crate client` or `--no-modules` for a local
 investigation. Use the complete profile for the strict comparison.
 
+## Partial catalogs
+
+Use `--verify-library` with `--catalog-roles` for a library built with only
+a subset of the method roles in `abi/contracts/roles`. List every enabled
+role, including those selected by other Cargo features. The shared rows are
+always included. For example, the following checks the pure host profile.
+
+```sh
+cargo build --locked --manifest-path abi/Cargo.toml --no-default-features --features host-api,host-values
+python3 -B abi/tools/inventory.py --target-dir target/inventory --offline \
+    --library abi/target/debug/libstreaming_abi.so --verify-library --catalog-roles host-protocol-values > reduced.json
+```
+
+The inventory compares each linked table byte for byte against the selected
+rows in contract order. It records the roles in the report. It does not infer
+a role from missing operations. A full `--require-all` run rejects this
+option and compares every row and domain. The declarations in both reports
+come from the configured crate profiles, including the full runtime.
+
+For a standalone Cargo installation without rustup, `--toolchain PATH`
+uses the current Cargo and requires a rustdoc with JSON output support.
+On Windows pass `--target x86_64-pc-windows-gnu` for native UCRT64 builds.
+Add `--dll-dir DIR` for each trusted dependency directory required to load
+the supplied DLL. The directories apply only to library loading in this
+process. Release checks use the pinned toolchain.
+
 ## Source and target coverage
 
 [Inventory configuration](tools/inventory.py) lists the crates, feature
@@ -59,7 +85,12 @@ python3 -B abi/tools/catalog.py --strict --check \
   [Value mappings](parity/constants/) distinguish static values from active
   runtime tables and negotiated capabilities.
 - [Base mappings](parity/) describe a direct call, adapter, callback, data
-  representation or lifecycle step. [Platform additions](parity/targets/)
+  representation or lifecycle step. An `owner` row identifies the related
+  endpoint for a Rust operation that stays with the embedding application.
+  Its notes describe the boundary. These rows count toward inventory
+  coverage and do **not** establish standalone C calls or sandbox support.
+  See the [sandbox audit](../docs/sandbox/README.md) for execution paths.
+  [Platform additions](parity/targets/)
   account for different target APIs. [Platform types](parity/types/) document
   additional representations separately from callable counts.
 - A route may name a domain's `@open`, `@close` or `@share.NAME`, a fixed

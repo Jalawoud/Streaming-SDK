@@ -6,9 +6,10 @@
 
 mod identity;
 mod image;
-pub use identity::{account, native_account};
+pub use identity::{account, eligible_user_session, native_account};
 pub use image::{
-    ClientFiles, SdlFiles, desktop_sdl, open_data_file, open_package_file, read_package_dir,
+    ClientFiles, SdlFiles, desktop_sdl, open_data_file, open_package_file,
+    open_package_file_with_id, open_package_files, read_package_dir,
 };
 
 use std::{
@@ -44,11 +45,13 @@ use windows_sys::Win32::{
             CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, DETACHED_PROCESS,
             DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess,
             InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+            PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
             PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
             PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, ResumeThread,
             STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW, TerminateProcess,
             UpdateProcThreadAttribute, WaitForSingleObject,
         },
+        WindowsProgramming::PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT,
     },
 };
 
@@ -265,6 +268,24 @@ pub fn spawn_package_checked(
         .start(stdin, stdout, stderr, extra, ready)
 }
 
+/// Platform primitive for the higher-level sandbox's reviewed library set.
+/// Bytes have no caller-selected paths. Never retry as a regular AppContainer
+/// or native process if opting out of All Application Packages fails.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_broker_checked(
+    bytes: &[u8],
+    libraries: Option<&[Vec<u8>]>,
+    vars: &[(String, String)],
+    stdin: OwnedHandle,
+    stdout: OwnedHandle,
+    stderr: OwnedHandle,
+    extra: &[OwnedHandle],
+    ready: impl FnOnce() -> bool,
+) -> io::Result<Child> {
+    prepare_container(bytes, vars, Package::Broker(libraries))?
+        .start(stdin, stdout, stderr, extra, ready)
+}
+
 /// Launch the offscreen Qt adapter with only the selected resource bundle
 /// and its runtime dependencies. No host display or API handles are inherited.
 /// The caller owns the verified adapter bytes and the reviewed file list.
@@ -287,6 +308,7 @@ pub fn spawn_scene_checked(
 
 enum Package<'a> {
     Plugin(Option<&'a ClientFiles>),
+    Broker(Option<&'a [Vec<u8>]>),
     Scene {
         files: &'a [(std::path::PathBuf, Vec<u8>)],
         smoke: bool,
@@ -302,8 +324,9 @@ fn prepare_container(
         Package::Scene { smoke: false, .. } => "worker.exe --isolated-scene",
         Package::Scene { smoke: true, .. } => "worker.exe --isolated-scene --smoke",
         Package::Plugin(Some(f)) if f.stats => "worker.exe --stats",
-        Package::Plugin(_) => "worker.exe",
+        Package::Plugin(_) | Package::Broker(_) => "worker.exe",
     };
+    let private = matches!(files, Package::Broker(_));
     let local = image::local_folder().map_err(stage("local application data"))?;
     let env = environment(vars, Some(&local)).map_err(stage("worker environment"))?;
     let user = account().map_err(stage("user token"))?;
@@ -322,6 +345,7 @@ fn prepare_container(
             sid,
             package,
             limited,
+            private,
         },
     })
 }
@@ -357,6 +381,7 @@ enum Identity {
         sid: identity::Sid,
         package: String,
         limited: Option<OwnedHandle>,
+        private: bool,
     },
     Native(identity::NativeIdentity),
 }
@@ -409,7 +434,9 @@ impl Launch {
             ),
             Identity::Native(_) => (null_mut(), None),
         };
-        let mut attrs = Attributes::new(if capabilities.is_some() { 3 } else { 2 })
+        let private = matches!(self.identity, Identity::Container { private: true, .. });
+        let opt_out = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
+        let mut attrs = Attributes::new(2 + u32::from(capabilities.is_some()) + u32::from(private))
             .map_err(stage("process attributes"))?;
         // SAFETY: backing values are in scope through attr deletion. Assignment
         // at process creation also covers a host crash before token verification.
@@ -424,6 +451,14 @@ impl Launch {
                 attrs
                     .insert(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, capabilities)
                     .map_err(stage("security capabilities"))?;
+            }
+            if private {
+                attrs
+                    .insert(
+                        PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
+                        &opt_out,
+                    )
+                    .map_err(stage("private application package policy"))?;
             }
         }
         let startup = STARTUPINFOEXW {

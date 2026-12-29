@@ -247,7 +247,7 @@ impl ProviderScope {
 
     /// A failed release only prevents reusing this worker. The completed
     /// operation keeps its original result, and Drop still owns the claims.
-    #[cfg(all(feature = "worker", target_os = "linux"))]
+    #[cfg(all(feature = "worker", any(target_os = "linux", windows)))]
     pub(crate) fn finish_for_handoff(mut self) -> bool {
         self.finish();
         !self.local.stop.release_failed.load(Ordering::Acquire)

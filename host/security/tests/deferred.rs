@@ -238,3 +238,88 @@ fn require_a_direct_approved_entry_and_reject_worker_channels_and_peer_edits() {
         );
     }
 }
+
+#[test]
+fn user_retention_cannot_borrow_another_entry_or_turn_into_admin_authority() {
+    let ordinary = approve("panel", Level::User, vec![op("open"), op("other")]);
+    let panel = Principal::reviewed(&ordinary);
+    let direct = enter(panel.clone(), &panel);
+    let request = || {
+        direct
+            .chain()
+            .defer_user("seat-a", &op("other"), deadline(), 29)
+    };
+    let job = request().unwrap();
+    assert_eq!(job.state(), DeferredState::Pending);
+    assert!(
+        direct
+            .chain()
+            .defer("seat-a", &op("other"), deadline(), 1)
+            .is_err()
+    );
+    assert!(
+        direct
+            .chain()
+            .defer_user("seat-a", &op("prepare"), deadline(), 1)
+            .is_err()
+    );
+    assert!(
+        direct
+            .chain()
+            .defer_user("seat-b", &op("other"), deadline(), 1)
+            .is_err()
+    );
+    let other_activation = Principal::reviewed(&ordinary);
+    let forwarded = enter(other_activation.clone(), &panel);
+    assert!(
+        forwarded
+            .chain()
+            .defer_user("seat-a", &op("other"), deadline(), 1)
+            .is_err()
+    );
+    let (_, admin) = principals();
+    let elevated = Principal::reviewed(&admin);
+    assert!(
+        enter(elevated.clone(), &elevated)
+            .chain()
+            .defer_user("seat-a", &op("prepare"), deadline(), 1)
+            .is_err()
+    );
+    let cancelled = request().unwrap();
+    direct.complete();
+    assert_eq!(job.state(), DeferredState::Ready);
+    assert_eq!(
+        job.run(
+            &panel,
+            "seat-a",
+            |_, _| true,
+            |chain, effect, input| {
+                assert_eq!(effect, &op("other"));
+                assert_eq!(
+                    chain.check("seat-a", effect, Access::UserOnly),
+                    Decision::Granted
+                );
+                assert_eq!(
+                    chain.check("seat-a", effect, Access::Admin),
+                    Decision::Unapproved
+                );
+                assert!(chain.enter(&op("open"), panel.clone(), None).is_err());
+                assert!(chain.defer_user("seat-a", effect, deadline(), 1).is_err());
+                Ok(input)
+            }
+        ),
+        Ok(29)
+    );
+    ordinary.revoke();
+    assert_eq!(cancelled.state(), DeferredState::Cancelled);
+    assert!(
+        cancelled
+            .run(
+                &panel,
+                "seat-a",
+                |_, _| true,
+                |_, _, _| -> Result<(), _> { panic!("revoked work must never be dispatched") }
+            )
+            .is_err()
+    );
+}

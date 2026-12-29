@@ -1952,6 +1952,9 @@ impl Renderer for Presenter {
 }
 
 #[cfg(test)]
+mod effects;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2383,12 +2386,14 @@ mod tests {
                 }
                 assert!(!player.quit_requested(&signal));
                 let (epoch, unit) = queue
-                    .pop_for_playback(true, fps as i32, player.queue_horizon_us())
+                    .pop_for_playback(true, fps as i32, player.queue_horizon_us(None))
                     .unwrap();
                 if unit.sequence < fps {
                     startup_drops = queue.dropped;
                 }
-                player.show_stats = overlays && (steady || !(105..120).contains(&unit.sequence));
+                player
+                    .viewer
+                    .set(overlays && (steady || !(105..120).contains(&unit.sequence)));
                 assert_eq!(player.process(epoch, unit)?, DecodeProgress::Normal);
                 if player.awaiting_handoff() {
                     assert!(!player.quit_requested(&signal));

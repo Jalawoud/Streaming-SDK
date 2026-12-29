@@ -45,3 +45,4 @@ host	streaming_host_sdk::client::routes::Source::path	direct	protocol.source.pat
 host	streaming_host_sdk::client::routes::Source::valid_template	direct	protocol.source.valid_template	Validate a path template string using SDK capture rules.
 host	streaming_host_sdk::client::worker::listener	adapter	protocol.@open	Builds the standalone SDK listener router for the chosen stages and publishes a validated owned interface ID.
 host	streaming_host_sdk::client::worker::router	direct	protocol.@open	Constructs the SDK protocol router, sharing its object staging across action and segment calls.
+host	streaming_host_sdk::client::extend	owner	protocol.invoke	The owner installs extension manifests and callbacks before protocol dispatch. An invocation cannot install a route.

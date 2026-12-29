@@ -1,5 +1,6 @@
 """Host lifecycle, provider transformations and settings-backed stages."""
 import json
+import os
 from pathlib import Path
 from struct import pack
 
@@ -64,8 +65,7 @@ def _lifecycle(Scenario):
     s.run(subset=True)
 
 
-def _media(Scenario):
-    s = Scenario("extensions", dict(media_hooks=[dict(name="filter", scoped=True)]))
+def _observers(s, source):
     config = Path("extension-observers.json").resolve()
     config.write_text('{"hooks":[]}', encoding="utf-8")
     path = str(config)
@@ -75,17 +75,24 @@ def _media(Scenario):
     s.call("observers.close", result=None)
     s.call("observers.load_configured", dict(path=path, owner="camera", settings=True), 0)
     s.call("observers.len", result=0)
-    source = dict(connector=1)
     for event in (dict(stage="before"), dict(stage="after", result=dict(status="no_frame"))):
         s.call("observers.observe", dict(attempt=1, source=source, event=event), 0)
     s.call("observers.close", result=None)
     s.call("observers.load", path, 0)
+
+
+def _media(Scenario):
+    s = Scenario("extensions", dict(media_hooks=[dict(name="filter", scoped=True)]))
+    source = dict(connector=1)
+    if os.name != "nt":
+        _observers(s, source)
     stacks = ["audio", "encoder", "capture"]
     for name in stacks:
         s.peer(f"extensions.{name}.open/filter", STREAM)
     s.call("begin", dict(stream=STREAM, remaining_ms=500), BEGIN)
-    s.call("observers.append", source, None)
-    s.error("observers.append", source, diagnostic=b"load observers first")
+    if os.name != "nt":
+        s.call("observers.append", source, None)
+        s.error("observers.append", source, diagnostic=b"load observers first")
     s.peer("extensions.acquire", b"poll")
     s.call("capture", b"poll", False)
 

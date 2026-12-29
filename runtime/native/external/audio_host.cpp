@@ -1,6 +1,7 @@
 // Trusted end of the audio-output bridge. Only this process owns SDL. Its
 // audio thread consumes a bounded queue and never waits for plugin IPC.
 #include "audio.h"
+#include "data_wire.h"
 #include <SDL_audio.h>
 #include <SDL_thread.h>
 #include <atomic>
@@ -33,6 +34,7 @@ const char *driver(const StreamingSettingV1 *settings) {
 struct Sink {
   uint32_t channels, rate;
   uint32_t frames = 0;
+  StreamingAudioMetricsV1 latest{}; // accessed only on the submission thread
   SDL_AudioDeviceID device = 0;
   bool initialized = false;
   std::atomic<bool> stop{false}, failed{false}, disconnected{false}, reset{false};
@@ -115,28 +117,59 @@ struct Sink {
   }
 };
 
+int32_t metrics(void *ctx, StreamingAudioMetricsV1 *sample) {
+  const auto &h = *static_cast<Host *>(ctx);
+  const auto &sink = *static_cast<Sink *>(h.extra);
+  if (!sample || !sink.latest.sequence || !streaming_external_active(h.channel)) return 0;
+  *sample = sink.latest;
+  return 1;
+}
+
+int32_t deliver(void *ctx, uint32_t op, Buffer metadata, Buffer payload) {
+  auto &h = *static_cast<Host *>(ctx);
+  const bool measure = (h.callbacks & audio::Metrics) != 0;
+  Bytes out;
+  int32_t status;
+  if (measure) static_cast<Sink *>(h.extra)->latest = {};
+  const auto limit = sizeof(status) + (measure ? sizeof(StreamingAudioMetricsV1) : 0);
+  if (!(h.audio_reports ? with_report(ctx, op, metadata, payload, out, limit) :
+                          transfer(ctx, op, metadata, payload, out, limit))) return -1;
+  Reader reply(out);
+  if (!reply.read(status) || (status != 0 && status != 1)) return -1;
+  if (reply.left()) {
+    StreamingAudioMetricsV1 sample{};
+    if (!measure || !reply.read(sample) || reply.left()) return -1;
+    if (sample.sequence && sample.buffered_us <= 10000000 && sample.target_us <= 10000000 &&
+        sample.interval_us <= 10000000 && sample.request_us <= 10000000)
+      static_cast<Sink *>(h.extra)->latest = sample;
+  }
+  return status;
+}
+
 int32_t submit(void *ctx, const int16_t *samples, uint32_t frames) try {
   auto &sink = *static_cast<Sink *>(static_cast<Host *>(ctx)->extra);
   if (!samples || !frames || frames > sink.rate * 120 / 1000 || sink.failed) return -1;
   if (sink.disconnected) return 1;
-  Bytes in, out;
-  append(in, samples, size_t(frames) * sink.channels * sizeof(int16_t));
-  int32_t status;
-  if (!call(ctx, audio::Submit, in, out, sizeof(status)) || out.size() != sizeof(status) ||
-      !Reader(out).read(status) || (status != 0 && status != 1)) return -1;
-  return status;
+  return deliver(ctx, audio::Submit, {}, {samples, size_t(frames) * sink.channels * sizeof(int16_t)});
 } catch (...) {
   return -1;
 }
 
 int32_t position(void *ctx, uint64_t now, StreamingAudioClockV1 *clock) try {
-  auto &sink = *static_cast<Sink *>(static_cast<Host *>(ctx)->extra);
-  Bytes in, out;
-  append(in, now);
+  auto &h = *static_cast<Host *>(ctx);
+  auto &sink = *static_cast<Sink *>(h.extra);
   StreamingAudioClockV1 value{};
-  if (!call(ctx, audio::Clock, in, out, sizeof(value)) || out.size() != sizeof(value) ||
-      !Reader(out).read(value) || value.rate != sink.rate || !value.time_us ||
-      value.time_us > now) return 0;
+  if (h.report.clock_ready) {
+    h.report.clock_ready = false;
+    if (!streaming_external_active(h.channel) || h.report.clock.time_us > h.report.sampled)
+      return 0;
+    value = h.report.clock;
+  } else {
+    Bytes out;
+    if (!transfer(ctx, audio::Clock, {}, {&now, sizeof(now)}, out, sizeof(value)) ||
+        out.size() != sizeof(value) || !Reader(out).read(value)) return 0;
+  }
+  if (value.rate != sink.rate || !value.time_us || value.time_us > now) return 0;
   *clock = value;
   return 1;
 } catch (...) {
@@ -144,23 +177,57 @@ int32_t position(void *ctx, uint64_t now, StreamingAudioClockV1 *clock) try {
 }
 } // namespace
 
-bool audio_table(StreamingAudioOutputExV2 &table, uint64_t callbacks) {
+int32_t submit_data(void *ctx, const StreamingDataViewV1 *view) try {
+  if (!ctx || !view) return -1;
+  const auto &h = *static_cast<Host *>(ctx);
+  if (h.contract == "audio-output/1") {
+    const auto *sink = static_cast<const Sink *>(h.extra);
+    if (!sink || sink->failed || !view->frame_bytes ||
+        view->channels != sink->channels || view->rate != sink->rate) return -1;
+    if (sink->disconnected) return 1;
+  }
+  Bytes in;
+  return data::encode_header(in, *view)
+      ? deliver(ctx, audio::Data, {in.data(), in.size()}, {view->data, view->bytes}) : -1;
+} catch (...) {
+  return -1;
+}
+
+bool audio_table(StreamingAudioOutputMetricsV2 &full, uint64_t callbacks) {
+  auto &table = full.output;
   auto &base = table.output.base;
-  if (!base.capabilities && callbacks == audio::Samples) {
+  const auto caps = base.capabilities & ~(STREAMING_LOCAL_FEEDBACK_SOURCE | STREAMING_AUDIO_METRICS);
+  const bool measure = (base.capabilities & STREAMING_AUDIO_METRICS) != 0;
+  if (measure != bool(callbacks & audio::Metrics) || (measure && !(caps & STREAMING_ROLE_V2)))
+    return false;
+  callbacks &= ~audio::Metrics;
+  if (!caps && callbacks == audio::Samples) {
     base.size = sizeof(StreamingMediaV1);
-  } else if (base.capabilities == STREAMING_ROLE_V2 &&
-             callbacks == (audio::Samples | audio::Position)) {
+    base.audio = submit;
+  } else if (caps == STREAMING_ROLE_V2 && callbacks == (audio::Samples | audio::Position)) {
     base.size = sizeof(StreamingAudioOutputV2);
     table.output.clock = position;
+    base.audio = submit;
+  } else if (caps == (STREAMING_ROLE_V2 | STREAMING_DATA_VIEW) &&
+             (callbacks == audio::View || callbacks == (audio::View | audio::Position))) {
+    base.size = sizeof(table);
+    if (callbacks & audio::Position) table.output.clock = position;
+    table.submit = submit_data;
   } else {
     return false;
   }
-  base.audio = submit;
+  if (measure) {
+    base.size = sizeof(full);
+    full.metrics = metrics;
+  }
   return true;
 }
 
 bool audio_open(Host &h, const StreamingOpenV1 &info) {
-  if (!audio::format(info.channels, info.rate)) return false;
+  // Data consumers may use arbitrary framing, channel counts and rates.
+  // The actual playback device is available only for supported PCM modes.
+  if (!info.channels || !info.rate ||
+      (!(h.callbacks & audio::View) && !audio::format(info.channels, info.rate))) return false;
   auto sink = std::make_unique<Sink>(info);
   Bytes out;
   if (!call(&h, audio::Period, {}, out, sizeof(sink->frames)) ||
@@ -168,7 +235,8 @@ bool audio_open(Host &h, const StreamingOpenV1 &info) {
   // An output that consumes PCM without requesting an SDL device never
   // causes the host to open one.
   if (sink->frames) {
-    if (!audio::period(sink->frames, info.rate) || !sink->open(info.settings)) return false;
+    if (!audio::format(info.channels, info.rate) || !audio::period(sink->frames, info.rate) ||
+        !sink->open(info.settings)) return false;
     sink->thread = std::thread(&Sink::pump, sink.get(), &h);
   }
   h.extra = sink.release();
@@ -177,7 +245,7 @@ bool audio_open(Host &h, const StreamingOpenV1 &info) {
 
 void audio_reset(Host &h) {
   auto sink = static_cast<Sink *>(h.extra);
-  if (sink) sink->reset = true;
+  if (sink) { sink->latest = {}; sink->reset = true; }
 }
 
 void audio_close(Host &h) {

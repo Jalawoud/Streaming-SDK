@@ -12,7 +12,9 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const CONTROL_LIMIT: usize = 2048;
-const MAX_CHUNK: usize = 65535;
+/// Maximum byte count in one authorized send or receive request. Other
+/// connected adapters use the same bound without exposing a socket.
+pub const MAX_CHUNK: usize = 65535;
 const MAX_SENDERS: usize = 64;
 enum Channel {
     New,

@@ -157,3 +157,27 @@ impl Pipe {
         })
     }
 }
+
+use crate::control::Result;
+use streaming_sandbox::{Local, Sandbox, WorkerProcess};
+
+pub(super) struct Endpoint {
+    reader: Pipe,
+    writer: Pipe,
+}
+
+impl Endpoint {
+    pub(super) fn spawn(sandbox: Sandbox<'_>) -> Result<(Self, WorkerProcess<Local>)> {
+        // Duplicate only the child end. Windows promises independently
+        // closable stdin and stdout even in a DETACHED_PROCESS.
+        let (reader, writer, child) = pair()?;
+        let process = sandbox.spawn(child.try_clone()?.into(), child.into())?;
+        Ok((Self { reader, writer }, process))
+    }
+    pub(super) fn write(&mut self, buf: &[u8], until: Instant) -> io::Result<usize> {
+        self.writer.write(buf, until)
+    }
+    pub(super) fn read(&mut self, buf: &mut [u8], until: Instant) -> io::Result<usize> {
+        self.reader.read(buf, until)
+    }
+}

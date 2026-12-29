@@ -555,6 +555,7 @@ version = "1.0.0"
 name = "streaming-portable-session"
 version = "1.0.0"
 dependencies = [
+ "serde_json",
  "streaming-host-sdk",
  "streaming-portable",
 ]

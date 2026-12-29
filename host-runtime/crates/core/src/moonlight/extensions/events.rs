@@ -25,6 +25,7 @@ const PREPARE_BUDGET: Duration = Duration::from_millis(100);
 
 #[derive(Default, Clone)]
 pub(super) struct Listeners {
+    pub(super) cooperative: Option<Arc<streaming_host_sdk::participation::HostHooks>>,
     active: Arc<Vec<Listener>>,
     pub(super) subject: streaming_security::session::Subject,
     #[cfg(any(target_os = "linux", windows))]
@@ -37,12 +38,26 @@ pub(super) struct Listeners {
 
 #[derive(Clone)]
 struct Listener {
+    #[cfg(any(target_os = "linux", windows))]
+    receipts: Option<super::preferences::Receipts>,
     callbacks: Callbacks,
     layer: Arc<SessionLayer>,
     logger: Logger,
 }
 
 impl Pairing {
+    /// Install the approved linked registrations before opening sessions.
+    pub fn with_participation(
+        mut self,
+        hooks: streaming_host_sdk::participation::HostHooks,
+    ) -> Result<Self, crate::Error> {
+        if self.extensions.listeners.cooperative.is_some() {
+            return Err("host hooks already installed".into());
+        }
+        self.extensions.listeners.cooperative = Some(Arc::new(hooks));
+        Ok(self)
+    }
+
     /// Subscribe a trusted session listener. It cannot veto a launch. A
     /// stalled listener does not block another listener or the media loop.
     pub fn with_session_hooks(mut self, hooks: impl SessionHooks) -> Self {
@@ -86,6 +101,20 @@ fn warn(logger: &Logger, reason: &'static str) {
 }
 
 impl Listeners {
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) fn add_graph(
+        &mut self,
+        hooks: impl SessionHooks,
+        logger: &Logger,
+        receipts: Option<super::preferences::Receipts>,
+    ) {
+        let slot = self.active.len();
+        self.add(hooks, logger);
+        if let Some(listener) = Arc::make_mut(&mut self.active).get_mut(slot) {
+            listener.receipts = receipts;
+        }
+    }
+
     pub(super) fn add(&mut self, hooks: impl SessionHooks, logger: &Logger) {
         self.start(logger, move |_| Ok(hooks));
     }
@@ -113,6 +142,8 @@ impl Listeners {
             factory(context).map(|hooks| listener.session(hooks))
         }) {
             Ok(layer) => Arc::make_mut(&mut self.active).push(Listener {
+                #[cfg(any(target_os = "linux", windows))]
+                receipts: None,
                 callbacks,
                 layer: Arc::new(layer),
                 logger,
@@ -157,7 +188,7 @@ impl Listeners {
         if !self.frames.is_empty() || !self.processors.is_empty() {
             return true;
         }
-        !self.active.is_empty()
+        self.cooperative.is_some() || !self.active.is_empty()
     }
 
     pub(super) fn prepare(
@@ -166,7 +197,7 @@ impl Listeners {
         until: Instant,
     ) -> (
         StreamPlan,
-        Option<streaming_host_sdk::session::ColorMatrix>,
+        Option<super::Leased<streaming_host_sdk::session::ColorMatrix>>,
         super::processing::Plans,
         Watch,
     ) {
@@ -198,11 +229,21 @@ impl Listeners {
                 Err(error) => listener.unavailable(error),
             }
         }
+        let linked = self
+            .cooperative
+            .as_ref()
+            .filter(|p| p.application_launch_transform.active(&info.app_id));
         #[cfg(any(target_os = "linux", windows))]
-        let generation = (!self.processors.is_empty()).then(|| Arc::new(AtomicBool::new(true)));
+        let processing_needed = !self.processors.is_empty()
+            || !self.frames.is_empty()
+            || self.active.iter().any(|l| l.receipts.is_some());
         #[cfg(target_os = "macos")]
-        let (generation, color, processing) = (None, None, super::processing::Plans::default());
+        let (processing_needed, color) = (false, None);
+        let generation =
+            (processing_needed || linked.is_some()).then(|| Arc::new(AtomicBool::new(true)));
         let mut watch = Watch(Some(Subscription {
+            #[cfg(any(target_os = "linux", windows))]
+            media_source: None,
             generation: generation.clone(),
             info,
             listeners: self.clone(),
@@ -218,12 +259,14 @@ impl Listeners {
                 );
                 return None;
             }
-            source.prepare(&info, &self.subject, deadline)
+            source.prepare(&info, &self.subject, generation.as_ref()?, deadline)
         });
-        #[cfg(any(target_os = "linux", windows))]
         let mut processing = super::processing::Plans::default();
+        if let (Some(gate), Some(points)) = (&generation, linked) {
+            processing.add_linked(info, points.clone(), gate.clone());
+        }
         #[cfg(any(target_os = "linux", windows))]
-        if let Some(generation) = generation {
+        if let Some(generation) = generation.clone() {
             for source in self.processors.iter() {
                 if deadline >= until || Instant::now() >= deadline {
                     warn(
@@ -234,7 +277,15 @@ impl Listeners {
                 }
                 source.prepare(&mut processing, &info, &self.subject, &generation, deadline);
             }
+            processing
+                .captures
+                .start(info, &self.subject, generation.clone());
+            processing
+                .observations
+                .start(info, &self.subject, generation);
         }
+        #[cfg(any(target_os = "linux", windows))]
+        let mut preferences = super::preferences::Fields::default();
         let mut result = StreamPlan::default();
         for (listener, receive) in replies {
             match receive.wait_timeout(deadline.saturating_duration_since(Instant::now())) {
@@ -245,10 +296,25 @@ impl Listeners {
                     );
                 }
                 Ok(plan) => {
+                    #[cfg(any(target_os = "linux", windows))]
+                    if let Some(pending) = &listener.receipts {
+                        let Some(receipt) = pending.take(&info) else {
+                            warn(
+                                &listener.logger,
+                                "The session preference could not be matched to this PLAY",
+                            );
+                            continue;
+                        };
+                        preferences.accept(&result, receipt);
+                    }
                     let _ = merge(&mut result, plan, &listener.logger, None);
                 }
                 Err(error) => listener.unavailable(error),
             }
+        }
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            processing.preferences = preferences.bind(generation);
         }
         (result, color, processing, watch)
     }
@@ -295,6 +361,8 @@ pub(super) fn merge(
 pub(in crate::moonlight) struct Watch(Option<Subscription>);
 
 struct Subscription {
+    #[cfg(any(target_os = "linux", windows))]
+    media_source: Option<Arc<super::media_sources::Source>>,
     generation: Option<Arc<AtomicBool>>,
     info: StreamInfo,
     listeners: Listeners,
@@ -302,6 +370,17 @@ struct Subscription {
 }
 
 impl Watch {
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) fn with_media_source(
+        mut self,
+        source: Option<Arc<super::media_sources::Source>>,
+    ) -> Self {
+        if let Some(subscription) = &mut self.0 {
+            subscription.media_source = source;
+        }
+        self
+    }
+
     pub(in crate::moonlight) fn session_id(&self) -> Option<u64> {
         self.0.as_ref().map(|s| s.info.session_id)
     }
@@ -328,6 +407,10 @@ impl Watch {
     // Retire generation-local processing before any notification, even
     // if an endpoint or application is still finishing on another thread.
     fn retire(&self) {
+        #[cfg(any(target_os = "linux", windows))]
+        if let Some(source) = self.0.as_ref().and_then(|s| s.media_source.as_ref()) {
+            source.retire();
+        }
         if let Some(gate) = self.0.as_ref().and_then(|s| s.generation.as_ref()) {
             gate.store(false, Ordering::Release);
         }

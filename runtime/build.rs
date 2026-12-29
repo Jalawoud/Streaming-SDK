@@ -87,7 +87,15 @@ fn build_worker(root: &Path, windows: bool) {
 // Compile the private native adapter as a separate image. Only the proxy
 // callback tables are linked into the viewer; dlopen runs in the worker.
 fn build_linux_media(root: &Path) {
-    let parts = ["media", "input", "input_sdl", "audio", "draw"];
+    let parts = [
+        "media",
+        "input",
+        "input_sdl",
+        "audio",
+        "draw",
+        "video",
+        "stream",
+    ];
     let mut cpp = cc::Build::new();
     cpp.cpp(true)
         .std("c++17")
@@ -339,7 +347,10 @@ fn main() {
     if windows {
         bridge
             .define("STREAMING_DXGI_BROKER", None)
-            .file("native/dxgi.c");
+            .file("native/dxgi.c")
+            // Separate archive member referenced only by the AppContainer
+            // pixel test. It owns no window or user display settings.
+            .file("native/tests/dxgi_effect.c");
         for module in ["sdl2", "libswscale"] {
             bridge.includes(pkg_config::probe_library(module).unwrap().include_paths);
         }

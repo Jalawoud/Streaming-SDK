@@ -6,3 +6,12 @@ host/sandbox/windows	streaming_worker_windows::spawn_native_checked	adapter	sand
 host/sandbox/windows	streaming_worker_windows::Child::try_wait	lifecycle	sandbox.active	The SDK supervisor polls for child exit independently and withdraws the approval when it observes termination.
 host/sandbox/windows	streaming_worker_windows::Child::wait	lifecycle	sandbox.retire	The worker reaper waits for the exact owned child before confirming release of its SDK claim.
 host/sandbox/windows	streaming_worker_windows::Child::kill	lifecycle	sandbox.revoke	Revocation triggers bounded SDK retirement that terminates a remaining owned worker.
+host/sandbox/windows	streaming_worker_windows::identity::eligible_user_session	owner	sandbox.select_account	Determine eligibility of the logged-in Windows session before restricted launch.
+host/sandbox/windows	streaming_worker_windows::image::desktop_sdl	owner	sandbox.resources	Resolve the selected Windows desktop SDL image for the trusted launcher.
+host/sandbox/windows	streaming_worker_windows::image::open_package_file	owner	sandbox.resources	Open and pin an approved Windows package file during owner staging.
+host/sandbox/windows	streaming_worker_windows::image::read_package_dir	owner	sandbox.resources	Enumerate members of a reviewed Windows package directory during owner staging.
+host/sandbox/windows	streaming_worker_windows::spawn_broker_checked	owner	sandbox.spawn	Create the restricted Windows library worker from a reviewed set of fixed-name byte images.
+host/sandbox/windows	streaming_worker_windows::spawn_package_checked	owner	sandbox.spawn	Stage checked package bytes into a fresh Windows worker directory.
+host/sandbox/windows	streaming_worker_windows::spawn_scene_checked	owner	sandbox.spawn	Create the reviewed Windows scene adapter with dedicated pipes and the approved scene file set.
+host/sandbox/windows	streaming_worker_windows::image::open_package_file_with_id	owner	sandbox.resources	Hold the checked package file and its volume and file identity for approval.
+host/sandbox/windows	streaming_worker_windows::image::open_package_files	owner	sandbox.resources	Open and check the selected Windows package members together for staging.

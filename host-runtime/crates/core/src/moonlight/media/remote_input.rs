@@ -62,7 +62,8 @@ pub(super) fn prepare(
                 .prepare_color(&mut encoder_config.clone(), ctx.logger)
         })
         .flatten();
-    let registry = ctx.pairing.encoder().playback_registry(&encoder_config);
+    let mut registry = ctx.pairing.encoder().playback_registry(&encoder_config);
+    ctx.hooks.attach_encoder_policy(&mut registry);
     let hooks = ctx.hooks.clone();
     let encoder = EncoderModule::start_configured(
         &snapshot.value,

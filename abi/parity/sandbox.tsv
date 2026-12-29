@@ -30,3 +30,18 @@ host/sandbox	streaming_sandbox::process::WorkerProcess::retire_by	lifecycle	sand
 host/sandbox	streaming_sandbox::process::WorkerProcess::take_pipes	adapter	sandbox.read	Worker manager takes both dedicated pipes once and supplies bounded queued writes, input close and nonblocking output polling.
 host-plugins	streaming_host_plugins::module::VerifiedModule::approved_native_image	direct	sandbox.spawn_native	Checks the complete signed artifact digest, publisher identity, exact Root request and approved operation subset before borrowing the executable.
 host/sandbox	streaming_sandbox::Sandbox::legacy	adapter	packages.module.run	The approved legacy compatibility worker is selected by the verified package backend. The caller cannot supply a launcher.
+groups	streaming_plugin_groups::broker::Group::revoke	owner	sandbox.revoke	Application-only authority to invalidate a member and cancel subsequent effects.
+groups	streaming_plugin_groups::command::command	owner	sandbox.activate	The application command interpreter uses trusted operator input for group inspection, launch, calls and revocation.
+groups	streaming_plugin_groups::review::Proposal::call_isolated	owner	sandbox.exchange	The application selects an approved receipt and input scope for one typed call with no additional grants.
+groups	streaming_plugin_groups::review::Proposal::launch	owner	sandbox.spawn	Only the trusted application launches a reviewed group against its exact receipt.
+groups	streaming_plugin_groups::review::Proposal::receipt	owner	sandbox.combinations.review	The application compares the deployment-specific digest before spawning a group.
+groups	streaming_plugin_groups::review::Proposal::summary	owner	sandbox.combinations.review	The application displays a group review before launch, including scopes and shared-process consent.
+groups	streaming_plugin_groups::review::inspect	owner	sandbox.combinations.review	The application reviews group members, bindings and effective authority before launch.
+host/sandbox	streaming_sandbox::Sandbox::broker_only	owner	sandbox.resources	The application selects a restricted baseline without ambient file or network access for the group.
+host/sandbox	streaming_sandbox::Sandbox::stage_trust_unit	owner	sandbox.spawn	The launcher stages the verified libraries for exactly one reviewed trust unit.
+host/sandbox	streaming_sandbox::files::FileSet::operation_scope	owner	sandbox.resources	The trusted broker resolves the approved resource scope for a named file operation.
+host/sandbox	streaming_sandbox::files::FileSet::overlaps	owner	sandbox.resources	The reviewer rejects conflicting file resources before launch.
+host/sandbox	streaming_sandbox::unit::TrustUnit::review	owner	sandbox.combinations.review	The trusted launcher verifies effective authority and explicit consent before combining libraries.
+host/sandbox	streaming_sandbox::Supervision::unit_scope	owner	sandbox.spawn	The trusted supervisor supplies the exact effective scope for a reviewed shared process.
+host/sandbox	streaming_sandbox::peers::PeerGrant::connected_tcp	owner	sandbox.resources	The broker verifies an already-connected transport and its selected endpoint.
+groups	streaming_plugin_groups::broker::port::MessagePort::revoke	owner	sandbox.revoke	The application invalidates the dedicated stream port. This does not grant plugin management authority.

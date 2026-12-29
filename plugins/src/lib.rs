@@ -30,6 +30,7 @@ pub mod pacing;
 mod plugins;
 pub mod routes;
 pub mod storage;
+pub mod viewer;
 pub mod workers;
 
 pub use manifest::Config;

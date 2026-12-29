@@ -3,7 +3,7 @@ use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
 use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
 use std::{
     fs::File,
-    io::{IoSlice, Seek, Write},
+    io::{IoSlice, Read, Seek, Write},
     mem::MaybeUninit,
     os::fd::{AsFd, OwnedFd},
     path::Path,
@@ -46,6 +46,18 @@ fn send_fd(host: &UnixStream, tag: &[u8; 1], fd: std::os::fd::BorrowedFd<'_>) ->
     Ok(())
 }
 
+// The bootstrap may spend time resolving runtime files. Require a new
+// host decision after preparation. Never expose this socket to a worker.
+fn release(mut gate: UnixStream, approved: impl FnOnce() -> bool) -> std::io::Result<()> {
+    let mut marker = [0];
+    gate.set_read_timeout(Some(Duration::from_secs(1)))?;
+    gate.read_exact(&mut marker)?;
+    if marker != *b"?" || !approved() {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    gate.write_all(b"+")
+}
+
 pub(crate) fn spawn<A: Supervision>(
     module: Image<'_>,
     account: Option<WorkerAccount>,
@@ -85,6 +97,10 @@ pub(crate) fn spawn<A: Supervision>(
         &account.uid.to_string(),
         &account.gid.to_string(),
     ]);
+    if module.broker_only {
+        let count = module.unit.as_ref().map_or(0, |unit| unit.images.len());
+        launch.arg("--broker-only").arg(count.to_string());
+    }
     if let Some(package) = &resources.client_plugin {
         launch.arg("--client-plugin").arg(if package.media {
             "media"
@@ -170,6 +186,19 @@ pub(crate) fn spawn<A: Supervision>(
     }
     let (host, diagnostics) = UnixStream::pair()?;
     send_fd(&host, b"I", image.as_fd())?;
+    let membership = module.unit.as_ref().map(|unit| unit.membership.clone());
+    let gate = if module.broker_only {
+        if let Some(unit) = &module.unit {
+            for bytes in &unit.images {
+                send_fd(&host, b"L", sealed_image(bytes)?.as_fd())?;
+            }
+        }
+        let (gate, endpoint) = UnixStream::pair()?;
+        send_fd(&host, b"A", endpoint.as_fd())?;
+        Some(gate)
+    } else {
+        None
+    };
     if let Some(package) = &resources.client_plugin {
         send_fd(&host, b"P", sealed_image(package.library)?.as_fd())?;
         if let Some(bridge) = package.stock_vrr {
@@ -291,8 +320,20 @@ pub(crate) fn spawn<A: Supervision>(
             })?;
         owner.channels.push(("media", stop, thread));
     }
-    serve_capabilities(owner, capabilities, resources, activation.as_ref())?;
+    serve_capabilities(
+        owner,
+        capabilities,
+        resources,
+        activation.as_ref(),
+        membership.clone(),
+    )?;
     let process = supervise(process, watch)?;
+    if let Some(gate) = gate {
+        release(gate, || {
+            activation.as_ref().is_some_and(Supervision::refresh)
+                && membership.as_ref().is_none_or(unit::Membership::refresh)
+        })?;
+    }
     starting.finish(Outcome::Completed);
     Ok(process)
 }
@@ -302,6 +343,7 @@ fn serve_capabilities<A: Supervision>(
     capabilities: Option<UnixStream>,
     resources: Resources<'_>,
     activation: Option<&A>,
+    membership: Option<unit::Membership>,
 ) -> Result<(), Error> {
     if let Some(broker) = capabilities {
         let logger = owner.logger.clone();
@@ -317,17 +359,25 @@ fn serve_capabilities<A: Supervision>(
                     services: resources.services.as_deref(),
                     settings: resources.settings.as_deref(),
                 };
-                let active = || permit.as_ref().is_none_or(Supervision::active);
-                let files = resources
-                    .files
-                    .as_ref()
-                    .zip(permit.as_ref())
-                    .map(|(files, approval)| files::Broker { files, approval });
+                let active = || {
+                    permit.as_ref().is_none_or(Supervision::active)
+                        && membership.as_ref().is_none_or(unit::Membership::active)
+                };
+                let files =
+                    resources
+                        .files
+                        .as_ref()
+                        .zip(permit.as_ref())
+                        .map(|(files, approval)| files::Broker {
+                            files,
+                            approval,
+                            membership: membership.as_ref(),
+                        });
                 if let Err(error) = host.serve_with_files(
                     requests,
                     broker,
                     active,
-                    |access| permit.as_ref().is_none_or(|a| a.permits(access)),
+                    |access| active() && permit.as_ref().is_none_or(|a| a.permits(access)),
                     files.as_ref().map(|f| f as &dyn worker::Files),
                 ) {
                     let _ = logger.log_warning(

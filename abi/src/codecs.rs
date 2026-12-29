@@ -1,5 +1,6 @@
 //! First-party encoder construction and stateless codec queries.
 //! All provider operations, worker handoff, diagnostics and retirement stay in encoder.
+mod values;
 use crate::{common::*, encoder::Installed};
 use host::encoder::{EncoderConfig, EncoderProvider, FrameKind};
 use serde::Deserialize;
@@ -243,28 +244,6 @@ impl Endpoint for Codecs {
 
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         match method {
-            "av1_access_unit_is_framed" => {
-                let Some((&keyframe @ (0 | 1), bytes)) = input.split_first() else {
-                    return Err(Error::invalid(
-                        "Expected a binary keyframe flag of zero or one",
-                    ));
-                };
-                json(streaming_host_encode::av1_access_unit_is_framed(
-                    bytes,
-                    keyframe == 1,
-                ))
-            }
-            #[cfg(target_os = "linux")]
-            "pyrowave.supports_dmabuf_size" => {
-                #[derive(Deserialize)]
-                #[serde(deny_unknown_fields)]
-                struct Sizes {
-                    capture: (u32, u32),
-                    output: (u32, u32),
-                }
-                let Sizes { capture, output } = parse(input)?;
-                json(PyroWaveProvider::supports_dmabuf_size(capture, output))
-            }
             "pyrowave.installed_library" | "update_module" | "windows_adapter.resolve"
                 if !input.is_empty() =>
             {
@@ -283,7 +262,7 @@ impl Endpoint for Codecs {
             })),
             #[cfg(windows)]
             "windows_adapter.resolve" => windows_adapter(self.peer.as_ref()),
-            _ => Err(Error::unsupported()),
+            _ => values::call(method, input),
         }
     }
 }

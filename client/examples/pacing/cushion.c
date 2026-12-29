@@ -2,6 +2,7 @@
 // require the policy to opt into stacking. The host checks the final deadline.
 #include <stdlib.h>
 #include "pacing_provider.h"
+#include "plugin_api.h"
 #include "provider_settings.h"
 #include "support_provider.h"
 
@@ -14,6 +15,21 @@
 static const StreamingPacingV1 *vrr;
 static Policy *policy; // of core.vrr, which outlives this plugin's session
 static uint64_t cushion_us = 1000;
+static char release[129];
+
+// A dependency without native exports still supplies its exact release.
+// Copy its metadata during the callback. Do not retain the borrowed entry.
+EXPORT int32_t streaming_bind_apis_v1(const char *contract, const StreamingCoreV1 *core,
+                                     const StreamingImportV1 *imports, uint32_t count) {
+  if (strcmp(contract, "video-pacing/1") || !core || core->version != 1 ||
+      core->size < sizeof(*core) || !core->frame_clock_us) return -1;
+  release[0] = '\0';
+  if (!count) return 0; // linked application callbacks can use streaming_support_v1 only
+  if (count != 1 || !imports || imports->size < sizeof(*imports) || imports->table || !imports->release ||
+      !imports->release[0] || strlen(imports->release) >= sizeof(release)) return -1;
+  memcpy(release, imports->release, strlen(imports->release) + 1);
+  return 0;
+}
 
 EXPORT int32_t streaming_support_v1(const char *contract, const StreamingSupportedV1 *next, uint32_t count) {
   (void)contract;
@@ -27,6 +43,16 @@ EXPORT int streaming_configure_pacing_v1(const StreamingSettingV1 *settings) {
   const char *value = streaming_setting(settings, "cushion_us");
   if (value) cushion_us = strtoull(value, NULL, 10);
   return 0;
+}
+// The isolated form needs only the resolved dependency and settings. Delay
+// arithmetic runs in the presenter with no calls to the worker at frame time.
+EXPORT int32_t streaming_pacing_adjustment_v1(const char *id, const char *version,
+    const StreamingSettingV1 *settings, StreamingPacingAdjustmentV1 *out) {
+  if (!id || !*id || !version || !release[0] || strcmp(release, version) ||
+      streaming_configure_pacing_v1(settings) || cushion_us > STREAMING_PACING_MAX_DELAY_US)
+    return 0;
+  *out = (StreamingPacingAdjustmentV1){sizeof(*out), (uint32_t)cushion_us};
+  return 1;
 }
 static Policy *start(int fps, int refresh, int adaptive, int scheduled, int vsync, int fixed, const int32_t *settings) {
   (void)fps; (void)refresh; (void)adaptive; (void)scheduled; (void)vsync; (void)fixed; (void)settings;

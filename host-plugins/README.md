@@ -6,6 +6,8 @@ devices, frame types, encoder, input handling, session decisions and
 transport. Only trusted host code receives the manager and database.
 Plugins implement [provider interfaces](../host/README.md) or scoped callbacks.
 
+For pixel changes in a signed User worker, see [processing selected CPU frames](cpu-processor.md).
+
 ## Link the host manager
 
 The [standalone host](../examples/host-plugins/README.md) uses the
@@ -278,6 +280,11 @@ off until approved. A version change alone does not require another decision.
 The [sandbox and security guide](../host/security/README.md) describes
 named files, network peers and the worker API. Connect to a granted peer
 through the broker to send data and read replies.
+The [signed worker checks](../abi/tests/signed_channels/README.md) exercise
+named peers, caller scope, revocation and protected-state decisions with
+disposable test data.
+The [storage checks](../abi/tests/signed_storage/README.md) cover separate
+read and write grants, field approvals and private state after a restart.
 
 ## Add more hooks when needed
 

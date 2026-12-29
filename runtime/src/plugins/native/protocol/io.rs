@@ -17,6 +17,7 @@ pub(super) struct Io {
     discontinuity: unsafe extern "C" fn(Context),
     audio_clock: unsafe extern "C" fn(Context, *mut hooks::Clock) -> i32,
     video_frame: unsafe extern "C" fn(Context, *const streaming_compat::FrameView) -> i32,
+    peer: *const c_void,
 }
 pub(super) struct Outputs<'a> {
     io: &'a StreamIo<'a>,
@@ -35,10 +36,14 @@ impl<'a> Outputs<'a> {
             muted: false,
         }
     }
-    pub fn table(&mut self) -> Io {
+    pub fn table(&mut self, peer: *const c_void) -> Io {
         Io {
             version: 1,
-            size: size_of::<Io>() as u32,
+            size: if peer.is_null() {
+                std::mem::offset_of!(Io, peer) as u32
+            } else {
+                size_of::<Io>() as u32
+            },
             context: ptr::from_mut(self).cast(),
             now_us: crate::session::wire::ml_frame_clock,
             stopped,
@@ -48,6 +53,7 @@ impl<'a> Outputs<'a> {
             discontinuity,
             audio_clock,
             video_frame,
+            peer,
         }
     }
 

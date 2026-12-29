@@ -5,6 +5,8 @@ use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
 };
+#[cfg(target_os = "linux")]
+use std::{sync::mpsc, time::Instant};
 use streaming_host_sdk::{
     settings::{Error, MAX_SAFE_INTEGER, PeerEdits, Reader, Schema, Snapshot, Values},
     state::{
@@ -176,6 +178,8 @@ impl Manager {
         Ok(WorkerSettings {
             registration: Registration::new(db, worker_settings_id(publisher, id), owner, None)?,
             schema: Mutex::default(),
+            #[cfg(target_os = "linux")]
+            observer_setup: Mutex::default(),
         })
     }
 
@@ -508,6 +512,18 @@ pub(crate) struct WorkerSettings {
     // A cached schema supports private reads after restart. Only an
     // explicit declaration by this instance enables peer edits.
     schema: Mutex<Option<(Schema, Option<PeerEdits>)>>,
+    #[cfg(target_os = "linux")]
+    observer_setup: Mutex<Option<mpsc::SyncSender<Instant>>>,
+}
+
+#[cfg(target_os = "linux")]
+impl WorkerSettings {
+    /// Only the launcher of this private observer can request accounting.
+    pub(crate) fn watch_first_declaration(&self) -> Option<mpsc::Receiver<Instant>> {
+        let (send, receive) = mpsc::sync_channel(2);
+        *self.observer_setup.lock().ok()? = Some(send);
+        Some(receive)
+    }
 }
 
 impl WorkerRegistration for WorkerSettings {
@@ -518,7 +534,19 @@ impl WorkerRegistration for WorkerSettings {
     fn publish_with_peer_edits(&self, schema: Schema, edits: PeerEdits) -> Result<(), Error> {
         schema.validate()?;
         let mut pinned = self.schema.lock().map_err(|_| Error::Unavailable)?;
+        // Measure only the first host-owned transaction, after validating the
+        // schema. Never charge arbitrary RPCs or repeated worker submissions.
+        #[cfg(target_os = "linux")]
+        let setup = self.observer_setup.lock().ok().and_then(|mut s| s.take());
+        #[cfg(target_os = "linux")]
+        if let Some(send) = &setup {
+            let _ = send.try_send(Instant::now());
+        }
         self.registration.declare(&schema, edits)?;
+        #[cfg(target_os = "linux")]
+        if let Some(send) = setup {
+            let _ = send.try_send(Instant::now());
+        }
         *pinned = Some((schema, Some(edits)));
         Ok(())
     }

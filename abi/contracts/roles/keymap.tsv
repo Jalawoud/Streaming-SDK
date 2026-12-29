@@ -5,8 +5,8 @@
 @share.client_input_policy	client-modules
 bundled_client	client-modules
 client	client-modules
-bundled_keys	host-modules
-keys	host-modules
+bundled_keys	host-protocol-values
+keys	host-protocol-values
 vk	client-modules
 package.provider	client-modules
 package.provider_bytes	client-modules

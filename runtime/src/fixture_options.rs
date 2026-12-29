@@ -38,12 +38,14 @@ pub struct FixtureOptions {
 pub(crate) struct FixtureCli<'a> {
     selection: plugins::Selection<'a>,
     absolute_pacing: bool,
+    planar_only: bool,
 }
 
 impl FixtureOptions {
     pub(crate) fn cli<'a>(flags: &[&'a str]) -> Result<(Self, FixtureCli<'a>)> {
         let mut request = Self::default();
         let mut absolute_pacing = false;
+        let mut planar_only = false;
         let mut selection = plugins::Selection::default();
         for &flag in flags {
             if selection.accept(flag)? {
@@ -66,6 +68,7 @@ impl FixtureOptions {
                     request.decoder = Some(DecoderPolicy::parse(value)?)
                 }
                 "--absolute-pacing" if !absolute_pacing => absolute_pacing = true,
+                "--planar-only" if !planar_only => planar_only = true,
                 "--overlay" if !request.overlay => request.overlay = true,
                 "--wayland-feedback" if !request.wayland_feedback => {
                     request.wayland_feedback = true
@@ -78,11 +81,15 @@ impl FixtureOptions {
                 _ => return Err(crate::usage().into()),
             }
         }
+        if planar_only && (absolute_pacing || request.overlay || request.wayland_feedback) {
+            return Err("planar-only checks select package decode and filter callbacks without presentation".into());
+        }
         Ok((
             request,
             FixtureCli {
                 selection,
                 absolute_pacing,
+                planar_only,
             },
         ))
     }
@@ -128,6 +135,7 @@ impl FixtureOptions {
         let absolute_pacing = cli_selection
             .as_ref()
             .is_some_and(|cli| cli.absolute_pacing);
+        let planar_only = cli_selection.as_ref().is_some_and(|cli| cli.planar_only);
         let selection = match cli_selection {
             Some(cli) => cli.selection,
             None => plugins::Selection::for_request(
@@ -137,6 +145,18 @@ impl FixtureOptions {
             )?,
         };
         let (selected, _) = selection.resolve(plugins::manager(), false)?;
+        if planar_only {
+            if selected.filter.is_some() {
+                return Err("planar-only checks use package video-filter/1 selections".into());
+            }
+            return video::planar_fixture(
+                open()?,
+                stop,
+                &preference,
+                mode,
+                self.decoder.unwrap_or_default(),
+            );
+        }
         video::fixture(
             open()?,
             stop,
@@ -180,6 +200,24 @@ mod tests {
             FixtureOptions::cli(&["--wayland-feedback", "--absolute-pacing"]).unwrap();
         assert!(flags.absolute_pacing && request.wayland_feedback);
         assert!(FixtureOptions::cli(&["--absolute-pacing", "--absolute-pacing"]).is_err());
+    }
+
+    #[test]
+    fn planar_checks_never_silently_skip_requested_presentation() {
+        assert!(
+            FixtureOptions::cli(&["--planar-only"])
+                .unwrap()
+                .1
+                .planar_only
+        );
+        for flag in [
+            "--planar-only",
+            "--overlay",
+            "--absolute-pacing",
+            "--wayland-feedback",
+        ] {
+            assert!(FixtureOptions::cli(&["--planar-only", flag]).is_err());
+        }
     }
 
     #[test]

@@ -16,6 +16,8 @@ mod provider;
 #[cfg(test)]
 mod tests;
 mod usb;
+mod values;
+use values::empty;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -80,14 +82,6 @@ fn event(input: &[u8]) -> Result<InputEvent> {
         return Err(Error::invalid("invalid gamepad metadata"));
     }
     Ok(event)
-}
-
-fn empty(input: &[u8]) -> Result<()> {
-    if input.is_empty() {
-        Ok(())
-    } else {
-        Err(Error::invalid("expected empty input"))
-    }
 }
 
 #[derive(Default)]

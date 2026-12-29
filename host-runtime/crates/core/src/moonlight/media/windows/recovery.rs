@@ -110,6 +110,7 @@ pub(in crate::moonlight::media) enum Update {
 
 pub(in crate::moonlight::media) struct Recovery {
     active: WindowsRoute,
+    source_live: Option<Arc<AtomicBool>>,
     preferred: WindowsRoute,
     secure: bool,
     grace: Option<Instant>,
@@ -124,6 +125,12 @@ pub(in crate::moonlight::media) struct Recovery {
     probe: Option<Probe>,
 }
 
+impl Drop for Recovery {
+    fn drop(&mut self) {
+        self.retire_source();
+    }
+}
+
 impl Recovery {
     pub(super) fn new(active: WindowsRoute, ddx: bool, initial: Observation, now: Instant) -> Self {
         let mut saver = Saver::default();
@@ -131,6 +138,7 @@ impl Recovery {
         saver.attempted = saver.episode;
         Self {
             active,
+            source_live: None,
             preferred: active
                 .compatible(ddx)
                 .next()
@@ -150,6 +158,17 @@ impl Recovery {
             empty_since: None,
             next_route: None,
             probe: None,
+        }
+    }
+
+    pub(super) fn with_source_lease(mut self, active: Arc<AtomicBool>) -> Self {
+        self.source_live = Some(active);
+        self
+    }
+
+    pub(in crate::moonlight::media) fn retire_source(&mut self) {
+        if let Some(active) = self.source_live.take() {
+            active.store(false, Ordering::Release);
         }
     }
 
@@ -178,6 +197,9 @@ impl Recovery {
     }
 
     fn observe(&mut self, now: Instant, sample: Observation) -> Option<Reason> {
+        if sample.switched || sample.secure != Some(false) || sample.saver == Some(true) {
+            self.retire_source();
+        }
         self.next_poll = now + POLL;
         let episode = self.saver.episode;
         let holding = self.saver.last.is_some_and(|last| self.saver.holding(last));

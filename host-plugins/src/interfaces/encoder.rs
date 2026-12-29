@@ -1,4 +1,4 @@
-//! Operator-pinned Linux encoder worker adapter.
+//! Operator-pinned encoder worker adapter. Windows transports CPU frames only.
 mod registration;
 mod startup;
 
@@ -10,20 +10,22 @@ use crate::{
     Error, PluginSettings, VerifiedModule,
     module::backend::{self, WorkerProcess},
 };
+#[cfg(target_os = "linux")]
+use std::os::{fd::OwnedFd, unix::net::UnixStream};
 use std::{
     io,
-    os::{fd::OwnedFd, unix::net::UnixStream},
     sync::LazyLock,
     time::{Duration, Instant},
 };
-use streaming_host_sdk::trace::Outcome;
+#[cfg(target_os = "linux")]
+use streaming_host_sdk::encoder::worker::GAMMA_LUT_MINOR;
 use streaming_host_sdk::{
     encoder::{
         AccessUnit, ControlResult, DrainResult, EncoderCandidate, EncoderConfig, EncoderControl,
         EncoderError, EncoderErrorKind, EncoderFrame, EncoderProvider, EncoderResult,
         EncoderSession, SubmitResult,
         worker::{
-            Client, GAMMA_LUT_MINOR, OUTPUT_DUE_MINOR, RTX_HDR_CONTROL_MINOR,
+            Client, OUTPUT_DUE_MINOR, REGION_HINTS_MINOR, RTX_HDR_CONTROL_MINOR,
             supports_startup_handoff, validate_descriptor,
         },
     },
@@ -32,7 +34,15 @@ use streaming_host_sdk::{
     logging::{FailureAction, Logger, Warning},
     outcome::{Decision, Disposition, Violation, report_violation},
 };
+use streaming_host_sdk::{participation::Region, trace::Outcome};
 use streaming_host_services::NetworkHost;
+
+#[cfg(windows)]
+impl streaming_host_sdk::encoder::worker::EncoderPipe for TimedStream {
+    fn set_deadline(&mut self, deadline: Instant) {
+        self.deadline = deadline;
+    }
+}
 
 const START_TIMEOUT: Duration = Duration::from_secs(2);
 // Leave time for a 250 ms retirement before the enclosing layer deadline.
@@ -119,37 +129,57 @@ impl SignedEncoderProvider {
                 .prepare_launch(db, &self.logger)?
                 .ok_or("The worker's required driver is unavailable")?;
             let deadline = Instant::now() + START_TIMEOUT;
-            let (control, endpoint) = UnixStream::pair()?;
-            let (media, media_endpoint) = UnixStream::pair()?;
-            let input = OwnedFd::from(endpoint.try_clone()?);
-            let output = OwnedFd::from(endpoint);
             let activation = self.deployment().authorize(module.module(), db)?;
             let call = activation
                 .as_ref()
                 .map(|a| self.interfaces.media_call(a, "encoder"))
                 .transpose()?;
+            #[cfg(target_os = "linux")]
+            let (control, input, output, media, media_endpoint) = {
+                let (control, endpoint) = UnixStream::pair()?;
+                let (media, media_endpoint) = UnixStream::pair()?;
+                let input = OwnedFd::from(endpoint.try_clone()?).into();
+                let output = OwnedFd::from(endpoint).into();
+                (
+                    TimedStream::new(control, deadline)?,
+                    input,
+                    output,
+                    media,
+                    media_endpoint,
+                )
+            };
+            #[cfg(windows)]
+            let (control, input, output) = TimedStream::pair(deadline)?;
+            #[cfg(windows)]
+            let (media, requests, replies) = TimedStream::pair(deadline)?;
             let resources = backend::Resources {
+                #[cfg(target_os = "linux")]
                 encoder_channel: Some(&media_endpoint),
+                #[cfg(windows)]
+                encoder_channel: Some((requests, replies)),
                 ..self
                     .interfaces
                     .resources(module.module(), &self.media, activation)?
             };
             let mut connection = Connection {
                 call,
-                control: TimedStream::new(control, deadline)?,
+                #[cfg(windows)]
+                source_active: None,
+                control,
                 client: Client::with_logger(media, self.logger.clone())?,
                 worker: backend::spawn(
                     module.module(),
                     self.interfaces.account,
                     resources,
-                    input.into(),
-                    output.into(),
+                    input,
+                    output,
                 )?,
                 logger: self.logger.clone(),
                 minor: 0,
                 handoff: false,
                 output_due: None,
             };
+            #[cfg(target_os = "linux")]
             drop(media_endpoint);
             let initializing = connection
                 .worker
@@ -247,6 +277,7 @@ impl Connection {
         Ok(Box::new(Session {
             logger: self.logger.clone(),
             connection: Some(self),
+            regions: None,
         }))
     }
 }
@@ -258,13 +289,24 @@ struct Connection {
     client: Client,
     worker: WorkerProcess,
     call: Option<streaming_security::Call>,
+    #[cfg(windows)]
+    source_active: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
     logger: Logger,
     minor: u16,
     handoff: bool,
     output_due: Option<bool>,
 }
 impl Connection {
+    fn shutdown(&mut self) {
+        self.control.shutdown();
+        self.client.shutdown();
+    }
+
     fn authorized(&self) -> bool {
+        #[cfg(windows)]
+        if self.source_active.as_ref().is_some_and(|active| !active()) {
+            return false;
+        }
         self.worker.active() && self.call.as_ref().is_none_or(|call| call.chain().active())
     }
 
@@ -287,7 +329,7 @@ impl Connection {
         if !self.authorized() {
             return Err(EncoderError::new(
                 EncoderErrorKind::Interrupted,
-                "The isolated encoder permission was revoked",
+                "The isolated encoder permission or source was withdrawn",
             ));
         }
         let activity = self.worker.trace.action(operation, timeout);
@@ -303,7 +345,7 @@ impl Connection {
                 activity.finish(Outcome::Failed);
                 Err(EncoderError::new(
                     EncoderErrorKind::Interrupted,
-                    "The isolated encoder permission was revoked during the operation",
+                    "The isolated encoder permission or source was withdrawn during the operation",
                 ))
             }
             Ok(reply) => {
@@ -311,8 +353,7 @@ impl Connection {
                 Ok(reply)
             }
             Err(error) => {
-                let _ = self.control.socket.shutdown(std::net::Shutdown::Both);
-                self.client.shutdown();
+                self.shutdown();
                 let reason = if let Some(violation) =
                     error.get_ref().and_then(|e| e.downcast_ref::<Violation>())
                 {
@@ -346,6 +387,7 @@ fn warn(logger: &Logger, operation: &'static str, reason: &str) {
 
 struct Session {
     connection: Option<Connection>,
+    regions: Option<(u64, Vec<Region>)>,
     logger: Logger,
 }
 impl Session {
@@ -378,6 +420,15 @@ impl Session {
     }
 }
 impl EncoderSession for Session {
+    fn set_regions(&mut self, sequence: u64, regions: &[Region]) {
+        self.regions = self
+            .connection
+            .as_ref()
+            .filter(|connection| connection.minor >= REGION_HINTS_MINOR)
+            .filter(|_| (1..=16).contains(&regions.len()))
+            .map(|_| (sequence, regions.to_vec()));
+    }
+
     fn submit_reported(
         &mut self,
         frame: EncoderFrame,
@@ -387,7 +438,18 @@ impl EncoderSession for Session {
         // Local validation and retirement can fail before reaching the SDK
         // client. A previous call's explanation cannot settle this one.
         *decision = Decision::default();
+        let (width, height) = frame.dimensions();
+        let regions = self
+            .regions
+            .take()
+            .filter(|(sequence, hints)| {
+                *sequence == frame.sequence()
+                    && hints.iter().all(|region| region.fits(width, height))
+            })
+            .map(|(_, hints)| hints)
+            .unwrap_or_default();
         self.with_connection(|connection| {
+            #[cfg(target_os = "linux")]
             if connection.minor < GAMMA_LUT_MINOR
                 && matches!(&frame, EncoderFrame::DmaBuf(frame) if frame.gamma_lut.is_some())
             {
@@ -401,7 +463,7 @@ impl EncoderSession for Session {
             connection.output_due = None;
             connection
                 .try_exchange(OPERATION, FRAME_TIMEOUT, |client, stream, deadline| {
-                    client.submit_reported(stream, frame, deadline, decision)
+                    client.submit_reported_with_regions(stream, frame, &regions, deadline, decision)
                 })
                 .inspect_err(|_| {
                     // A received decision does not settle a timed-out exchange.

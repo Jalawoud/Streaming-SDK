@@ -42,6 +42,7 @@ ureq = { version = "=3.4.2", default-features = false, features = ["rustls", "pl
 rustix = { version = "1.1.6", features = ["process"] }
 
 [target.'cfg(windows)'.dependencies]
+streaming-worker-windows = { path = "../host/sandbox/windows" }
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
 
 [build-dependencies]

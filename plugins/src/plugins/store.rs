@@ -94,7 +94,7 @@ impl Installed {
 }
 
 impl State {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub(super) fn install_native(&mut self, binding: &Path, library: &Path) -> Result<()> {
         if self.installed.len() >= MAX_PACKAGES {
             return Err(Problem::Limit.into());
@@ -140,7 +140,7 @@ impl State {
     }
 
     fn checked(&self, id: &str, pkg: &Installed) -> Result<Verified> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if pkg.local() && pkg.manifest.id == id {
             return Ok(Verified {
                 id: id.to_owned(),
@@ -467,7 +467,7 @@ impl State {
                 .validate_config(&p.config)
                 .map_err(|_| Problem::BadConfig)?;
             match v.operation {
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", windows))]
                 Operation::Native(image) => {
                     if selected.filter.is_some() {
                         return Err(Problem::Conflict.into());

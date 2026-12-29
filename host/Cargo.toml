@@ -78,7 +78,23 @@ name = "client_listener"
 required-features = ["worker"]
 
 [[example]]
+name = "client_access"
+required-features = ["worker"]
+
+[[example]]
+name = "client_stages"
+required-features = ["worker"]
+
+[[example]]
 name = "client_text"
+required-features = ["worker"]
+
+[[example]]
+name = "signed_interactions_worker"
+required-features = ["worker"]
+
+[[example]]
+name = "signed_settings_worker"
 required-features = ["worker"]
 
 [[example]]
@@ -98,9 +114,21 @@ name = "session_processing"
 required-features = ["worker"]
 
 [[example]]
+name = "encoder_policy"
+required-features = ["worker"]
+
+[[example]]
+name = "portable_status"
+required-features = ["worker"]
+
+[[example]]
 name = "native_provider"
 required-features = ["worker"]
 
 [[example]]
 name = "qualification_prepare"
+required-features = ["worker"]
+
+[[example]]
+name = "cpu_processor"
 required-features = ["worker"]

@@ -32,7 +32,7 @@ use streaming_host_plugins::{
     session_config::{self, Builtins},
 };
 mod display;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod media;
 #[cfg(test)]
 mod tests;
@@ -114,10 +114,10 @@ struct Broker {
     monitor: Option<SessionMonitor>,
     observer: Option<CaptureObserver>,
     diagnostics: Option<CaptureDiagnostics>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     network: Option<NetworkHost>,
     audit: Option<Arc<MemoryAuditRecorder>>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     media: media::Media,
 }
 
@@ -208,9 +208,9 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
             observer: None,
             diagnostics: None,
             audit: None,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             network: None,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             media: media::Media::default(),
         }));
     }
@@ -329,9 +329,9 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
         observer: None,
         diagnostics,
         audit,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         network,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         media: media::Media::default(),
     }))
 }
@@ -567,7 +567,7 @@ impl Endpoint for Broker {
                     "audit_id":e.id.get(),"plugin":e.origin.plugin,"reason":e.condition.reason.as_str()
                 })).collect::<Vec<_>>());
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             m if m.starts_with("encoder.") || m.starts_with("processor.") => {
                 return self
                     .media

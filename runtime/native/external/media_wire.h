@@ -2,7 +2,8 @@
 #include "media.h"
 
 namespace external {
-enum Operation : uint32_t { Inspect, Open, Close, Reset, Release, Filter };
+enum Operation : uint32_t { Inspect, Open, Close, Reset, Release, Filter, LocalFeedback,
+                            Bind = 7, Support = 8, ApplySettings = 9, WithReport = 64 };
 
 inline bool is_input(const std::string &contract) {
   return contract == "controller-source/1" || contract == "desktop-input/1" ||

@@ -1,0 +1,5 @@
+{
+  "contract": "desktop-input/1", "id": "core.desktop-input.controls",
+  "version": "1.0.0", "name": "Viewer controls",
+  "claims": ["input.key.F6", "input.key.F7", "input.key.F8", "input.key.F9", "input.key.F10", "input.key.F11"]
+}

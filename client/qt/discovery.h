@@ -1,4 +1,5 @@
 #pragma once
+#include "closingprocesses.h"
 #include "endpoint.h"
 #include <QProcess>
 #include <QJsonDocument>
@@ -84,13 +85,20 @@ class Discovery : public QObject {
   Q_OBJECT
   QPointer<QObject> scope;
   const QString executable;
+  detail::ClosingProcesses closing;
+
+  void cancelSession() {
+    closing.stop(scope->findChild<QProcess *>(Qt::FindDirectChildrenOnly));
+    scope->deleteLater();
+    scope.clear();
+  }
 
 public:
   explicit Discovery(QString backend) : executable(std::move(backend)) {}
+  ~Discovery() override { if (scope) cancelSession(); }
   Q_INVOKABLE void stop() {
     if (scope) {
-      scope->deleteLater();
-      scope.clear();
+      cancelSession();
       emit finished();
     }
   }

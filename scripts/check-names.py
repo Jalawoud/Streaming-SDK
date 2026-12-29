@@ -52,12 +52,24 @@ for manifest in (root / "modules/host").glob("*/Cargo.toml"):
     if not name.startswith("streaming-host-"):
         errors.append(f"{manifest}: invalid host crate name {name}")
 
-brand = re.compile(r"(?i)\b(?:m7|tsuki|amaterasu|vibeshine|moonlight[-_]?7)")
+brand = re.compile(r"(?i)\b(?:m[0-9]+_|tsuki|amaterasu|vibeshine)")
 for directory in ("abi/include", "client/include", "host/portable/include", "host-plugins/capi/include"):
     for header in (root / directory).glob("*.h*"):
         for line, text in enumerate(header.read_text().splitlines(), 1):
             if brand.search(text):
                 errors.append(f"{header}:{line}: branded API declaration")
+
+# Check loaders as well as headers so retired aliases cannot return as fallbacks.
+legacy = re.compile(r'(?i)\bm[0-9]+(?:_|filt[0-9]+\b)|\.m[0-9]+\b|"m[0-9]+"')
+pairing = re.compile(r'(?i)\b(?:tsuki|amaterasu|vibeshine)[-_]?(?:pair(?:port|cert|version|qr)|qr-v)')
+for directory in ("plugins/src", "plugins/native", "modules/client", "runtime/native",
+                  "runtime/src", "host-runtime/crates/core/src"):
+    for source in (root / directory).rglob("*"):
+        if source.suffix not in {".c", ".cpp", ".h", ".hpp", ".rs"} or not source.is_file():
+            continue
+        text = source.read_text()
+        if legacy.search(text) or pairing.search(text):
+            errors.append(f"{source}: legacy plugin or application-specific pairing name")
 
 builder = (root / "modules/release/build.py").read_text()
 release_ids = set(re.findall(r'yield "([^"]+)"', builder))
@@ -68,16 +80,23 @@ for name in release_ids:
     if not pattern.fullmatch(name):
         errors.append(f"Invalid release ID in module builder: {name}")
 
+# Worker IDs come from role names, which may include a provider suffix.
+workers = (root / "plugins/src/workers.rs").read_text()
+worker_ids = {"client.worker." + role for role in re.findall(r'worker!\("([^"]+)"\)', workers)}
+
 for app in args.app:
     seen = set()
     for item in json.loads((app / "updates/channels.json").read_text())["modules"]:
         name = item["id"]
-        if not pattern.fullmatch(name):
+        if name in worker_ids:
+            if item["contract"] != "client-worker/3":
+                errors.append(f"{app}: invalid worker contract for {name}")
+        elif not pattern.fullmatch(name):
             errors.append(f"{app}: invalid release ID {name}")
         if name in seen:
             errors.append(f"{app}: duplicate release ID {name}")
         seen.add(name)
-        if name not in release_ids:
+        if name not in release_ids and name not in worker_ids:
             errors.append(f"{app}: no release builder for {name}")
 
 if errors:

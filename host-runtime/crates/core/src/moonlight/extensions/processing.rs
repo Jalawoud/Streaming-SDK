@@ -7,58 +7,103 @@ use std::sync::{
 };
 #[cfg(any(target_os = "linux", windows))]
 use streaming_host_module_state::interfaces::PlanLease;
-use streaming_host_sdk::session::processing::{AudioPlan, GamepadPlan, InputPlan, LaunchPlan};
+use streaming_host_sdk::session::processing::{
+    AudioPlan, EncoderPlan, GamepadPlan, InputPlan, LaunchPlan,
+};
+#[cfg(any(target_os = "linux", windows))]
+mod observations;
 
+// Keep each value tied to its own revocation check. Never materialize
+// a merged decision whose lifetime outlasts one of its contributors.
 #[derive(Clone)]
-pub(crate) struct Leased<T> {
-    value: T,
+pub(crate) struct Leased<T>(Vec<Contribution<T>>);
+#[derive(Clone)]
+struct Contribution<T> {
     generation: Arc<AtomicBool>,
-    lease: Authority,
+    source: Authority<T>,
 }
 #[derive(Clone)]
-enum Authority {
+enum Authority<T> {
     #[cfg(any(target_os = "linux", windows))]
-    Broker(PlanLease),
+    Broker(PlanLease, T),
+    Linked(Arc<dyn Fn() -> Option<T> + Send + Sync>),
     #[cfg(test)]
-    Fixture,
+    Fixture(T),
 }
-
-impl<T> Leased<T> {
-    pub(crate) fn current(&self) -> Option<&T> {
-        if !self.generation.load(Ordering::Acquire) {
-            return None;
-        }
-        #[cfg(all(target_os = "macos", not(test)))]
-        match self.lease {}
-        #[cfg(any(target_os = "linux", windows, test))]
-        match &self.lease {
-            #[cfg(any(target_os = "linux", windows))]
-            Authority::Broker(grant) => grant.active().then_some(&self.value),
-            #[cfg(test)]
-            Authority::Fixture => Some(&self.value),
-        }
+impl<T: Copy> Leased<T> {
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) fn approved(grant: PlanLease, value: T, generation: Arc<AtomicBool>) -> Self {
+        Self(vec![Contribution {
+            generation,
+            source: Authority::Broker(grant, value),
+        }])
     }
-
+    pub(crate) fn live(&self) -> impl Iterator<Item = T> + '_ {
+        self.0.iter().filter_map(|entry| {
+            if !entry.generation.load(Ordering::Acquire) {
+                return None;
+            }
+            match &entry.source {
+                #[cfg(any(target_os = "linux", windows))]
+                Authority::Broker(grant, value) => grant.active().then_some(*value),
+                Authority::Linked(resolve) => resolve(),
+                #[cfg(test)]
+                Authority::Fixture(value) => Some(*value),
+            }
+        })
+    }
+    #[cfg(test)]
+    pub(crate) fn current(&self) -> Option<T> {
+        self.live().next()
+    }
     #[cfg(test)]
     pub(crate) fn for_test(value: T) -> (Self, Arc<AtomicBool>) {
         let generation = Arc::new(AtomicBool::new(true));
         (
-            Self {
-                value,
+            Self(vec![Contribution {
                 generation: generation.clone(),
-                lease: Authority::Fixture,
-            },
+                source: Authority::Fixture(value),
+            }]),
             generation,
         )
     }
 }
 
+impl Plans {
+    pub(super) fn add_linked(
+        &mut self,
+        info: streaming_host_sdk::session::StreamInfo,
+        points: Arc<streaming_host_sdk::participation::HostHooks>,
+        generation: Arc<AtomicBool>,
+    ) {
+        let Some(base) = LaunchPlan::for_stream(&info, false, false) else {
+            return;
+        };
+        self.launch = Some(Leased(vec![Contribution {
+            generation,
+            source: Authority::Linked(Arc::new(move || {
+                let mut plan = base;
+                points
+                    .application_launch_transform
+                    .apply(&info.app_id, &mut plan, |_, v| v.matches(&info));
+                Some(plan)
+            })),
+        }]));
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Plans {
+    pub(super) preferences: super::preferences::Preferences,
     pub(super) audio: Option<Leased<AudioPlan>>,
     pub(super) input: Option<Leased<InputPlan>>,
     pub(super) gamepad: Option<Leased<GamepadPlan>>,
     pub(super) launch: Option<Leased<LaunchPlan>>,
+    pub(super) encoder: Option<Leased<EncoderPlan>>,
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) observations: observations::Observers,
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) captures: observations::Observers,
 }
 
 impl Bindings {
@@ -91,21 +136,27 @@ mod broker {
         outcome::Decision,
         session::{
             StreamInfo,
-            processing::{AUDIO_PLAN, GAMEPAD_PLAN, INPUT_PLAN, LAUNCH_PLAN},
+            processing::{
+                AUDIO_PLAN, CAPTURE_OBSERVE, ENCODER_OBSERVE, ENCODER_PLAN, GAMEPAD_PLAN,
+                INPUT_PLAN, LAUNCH_PLAN,
+            },
         },
     };
     use streaming_security::session::Subject;
     #[derive(Clone)]
     pub(in crate::moonlight::extensions) struct Source {
         graph: Arc<SessionInterfaces>,
-        grants: [Option<Vec<Grant>>; 4],
+        grants: [Option<Vec<Grant>>; HOOKS.len()],
     }
 
-    const HOOKS: [&str; 4] = [
+    const HOOKS: [&str; 7] = [
         AUDIO_PLAN.name(),
         INPUT_PLAN.name(),
         GAMEPAD_PLAN.name(),
         LAUNCH_PLAN.name(),
+        ENCODER_PLAN.name(),
+        ENCODER_OBSERVE.name(),
+        CAPTURE_OBSERVE.name(),
     ];
 
     impl Source {
@@ -147,20 +198,37 @@ mod broker {
                 generation,
                 deadline,
             };
-            let [audio, input, gamepad, launch] = &self.grants;
-            if info.audio && plans.audio.is_none() {
-                plans.audio = request.select(audio, &AUDIO_PLAN, |_, _| true);
+            let [audio, input, gamepad, launch, encoder, observe, capture] = &self.grants;
+            if info.audio {
+                request.append(&mut plans.audio, audio, &AUDIO_PLAN, |_, _| true);
             }
-            if plans.input.is_none() {
-                plans.input = request.select(input, &INPUT_PLAN, |_, _| true);
-            }
-            if info.controller && mask != 0 && plans.gamepad.is_none() {
-                plans.gamepad = request.select(gamepad, &GAMEPAD_PLAN, |plan, slots| {
+            request.append(&mut plans.input, input, &INPUT_PLAN, |_, _| true);
+            if info.controller && mask != 0 {
+                request.append(&mut plans.gamepad, gamepad, &GAMEPAD_PLAN, |plan, slots| {
                     plan.slots() & !slots == 0
                 });
             }
-            if !info.resuming && info.app_id > 1 && plans.launch.is_none() {
-                plans.launch = request.select(launch, &LAUNCH_PLAN, |plan, _| plan.matches(info));
+            if !info.resuming && info.app_id > 1 {
+                request.append(&mut plans.launch, launch, &LAUNCH_PLAN, |plan, _| {
+                    plan.matches(info)
+                });
+            }
+            request.append(&mut plans.encoder, encoder, &ENCODER_PLAN, |plan, _| {
+                plan.matches(info)
+            });
+            if let Some(grants) = observe {
+                plans.observations.register(
+                    ENCODER_OBSERVE.name(),
+                    &self.graph,
+                    grants,
+                    info,
+                    subject,
+                );
+            }
+            if let Some(grants) = capture {
+                plans
+                    .captures
+                    .register(CAPTURE_OBSERVE.name(), &self.graph, grants, info, subject);
             }
         }
     }
@@ -174,13 +242,16 @@ mod broker {
     }
 
     impl Request<'_> {
-        fn select<T: serde::de::DeserializeOwned>(
+        fn append<T: serde::de::DeserializeOwned>(
             &self,
+            target: &mut Option<Leased<T>>,
             grants: &Option<Vec<Grant>>,
             hook: &Hook<StreamInfo, Option<T>>,
             allowed: impl Fn(&T, u16) -> bool,
-        ) -> Option<Leased<T>> {
-            let grants = grants.as_deref()?;
+        ) {
+            let Some(grants) = grants.as_deref() else {
+                return;
+            };
             let logger = streaming_host_module_state::diagnostic_logger("vibeshine-core.session");
             let skip = |reason: &str, audit| {
                 let mut warning = Warning::new(
@@ -194,14 +265,20 @@ mod broker {
             };
             if Instant::now() >= self.deadline {
                 skip("Optional processing exhausted the shared PLAY budget", None);
-                return None;
+                return;
             }
             let replies = self
                 .graph
-                .builtin_for_play(grants, self.info, self.subject, self.deadline)
+                .builtin_for_live_play(
+                    grants,
+                    self.info,
+                    self.subject,
+                    self.generation,
+                    self.deadline,
+                )
                 .map_err(|_| InterfaceError::Unavailable)
                 .and_then(|host| hook.broadcast(&host, self.info));
-            let mut selected = None;
+            let mut selected = Vec::new();
             let mut outcome = Decision::fulfilled();
             SessionPlugins::report(
                 &logger,
@@ -210,9 +287,6 @@ mod broker {
                 replies,
                 |value, audit, (interface, major, operation)| {
                     let value = value?;
-                    if selected.is_some() {
-                        return None;
-                    }
                     let Some(grant) = self.graph.plan_lease_for_play(
                         hook.name(),
                         interface,
@@ -232,19 +306,53 @@ mod broker {
                             audit,
                         ));
                     }
-                    selected = Some(Leased {
-                        value,
+                    selected.push(Contribution {
                         generation: self.generation.clone(),
-                        lease: Authority::Broker(grant),
+                        source: Authority::Broker(grant, value),
                     });
                     None
                 },
             );
-            if selected.is_some() && Instant::now() >= self.deadline {
+            if !selected.is_empty() && Instant::now() >= self.deadline {
                 skip("The processing plan arrived after the PLAY deadline", None);
-                return None;
+                return;
             }
-            selected
+            if !selected.is_empty() {
+                target
+                    .get_or_insert_with(|| Leased(Vec::new()))
+                    .0
+                    .extend(selected);
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod stacking {
+    use super::super::{Extensions, tests::bind};
+    use super::*;
+    use streaming_host_sdk::logging::Logger;
+
+    #[test]
+    fn withdrawing_one_capture_plan_preserves_the_other_channel_cap() {
+        let mut extensions = Extensions::default();
+        extensions.listeners.cooperative = Some(Default::default());
+        let (mut bindings, _watch) = bind(&extensions, None);
+        let bound = Arc::get_mut(bindings.bound.as_mut().unwrap()).unwrap();
+        let (mut first, a) = Leased::for_test(AudioPlan::new(50, 80).unwrap());
+        let (second, b) = Leased::for_test(AudioPlan::new(90, 25).unwrap());
+        first.0.extend(second.0);
+        bound.processing.audio = Some(first);
+        let mut processing = bindings.audio_processing(&Logger::stderr("test")).unwrap();
+        let mut sample = || {
+            let mut pcm = [[100, 100]];
+            processing.apply(&mut pcm);
+            pcm[0]
+        };
+        assert_eq!(sample(), [50, 25]);
+        a.store(false, Ordering::Release);
+        assert_eq!(sample(), [90, 25]);
+        b.store(false, Ordering::Release);
+        assert_eq!(sample(), [100, 100]);
     }
 }

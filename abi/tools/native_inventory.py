@@ -15,8 +15,13 @@ if __package__:
 else:
     from catalog import ROOT, read_contracts, rows
 
-# Only application-facing native headers. The common ABI supplies the destination.
-INCLUDES = ("client/include", "host/portable/include", "host-plugins/capi/include")
+# Provider, group-worker and application headers. The common ABI supplies
+# the destination. package_sdk.py stages exactly the same include roots.
+INCLUDES = ("client/include", "host/portable/include", "host-plugins/capi/include",
+            "groups/adapter/include")
+# Standalone provider tables outside the four include trees.
+MODULE_HEADERS = ("client/qt/launcher_input.h", "modules/client/input/input_policy.h",
+                  "modules/client/hud_provider.h", "modules/device-output/desktop_input.h")
 PROFILES = {"nonwindows": "-U_WIN32", "windows": "-D_WIN32=1"}
 GROUPS = ("functions", "helpers", "callbacks", "callback_types", "exceptions")
 # A new exception needs an explicit review here and a matching row explaining why.
@@ -25,6 +30,12 @@ EXCEPTIONS = {
     ("callbacks", "client/include/repair_provider.h", "StreamingRepairFrameV1.draw_next"): "retired",
     ("callback_types", "client/include/plugin_api.h", "StreamingGetApiV1"): "provider",
     ("callback_types", "client/include/plugin_api.h", "StreamingBindApisV1"): "provider",
+    ("callback_types", "groups/adapter/include/streaming_peer.h", "StreamingPeerQueryV1"): "provider",
+    ("functions", "groups/adapter/include/streaming_peer.h", "streaming_peer_query_v1"): "provider",
+    ("callbacks", "client/include/stream_provider.h", "StreamingConnectedHostV1.call_connected"): "runtime",
+    ("callbacks", "client/include/stream_provider.h", "StreamingConnectedSessionV1.negotiate_connected"): "runtime",
+    ("callbacks", "client/include/stream_provider.h", "StreamingTransportPeerV1.read"): "runtime",
+    ("callbacks", "client/include/stream_provider.h", "StreamingTransportPeerV1.write"): "runtime",
 }
 STRATEGIES = {"direct", "adapter", "callback", "lifecycle", "resource"}
 
@@ -37,7 +48,7 @@ class Declaration(NamedTuple):
 
 
 def public_headers(root):
-    headers = set()
+    headers = set(MODULE_HEADERS)
     for directory in INCLUDES:
         discovered = {p.relative_to(root).as_posix() for p in (root / directory).rglob("*.h")}
         if not discovered:
@@ -56,7 +67,7 @@ def record_id(node):
     return None
 
 
-def declarations(ast, headers):
+def declarations(ast, headers, locations=None, constants=None):
     # Clang omits a repeated filename from adjacent source locations. Track
     # *every* top-level declaration, including those in system headers.
     current = ""
@@ -78,29 +89,41 @@ def declarations(ast, headers):
         t = decl["type"]
         return re.search(r"\(\s*\*", t.get("desugaredQualType", t["qualType"]))
 
+    def record(group, header, symbol, decl):
+        item = Declaration(group, header, symbol, decl["type"]["qualType"])
+        if locations is not None:
+            loc = decl["loc"]
+            locations[item] = loc.get("expansionLoc", loc)["offset"]
+        return item
+
     for header, node in nodes:
         kind = node["kind"]
+        if kind == "EnumDecl" and constants is not None:
+            for member in node.get("inner", []):
+                if member["kind"] == "EnumConstantDecl":
+                    constants[header, member["name"]] = member["loc"]["offset"]
         if kind == "FunctionDecl":
             group = "helpers" if node.get("storageClass") == "static" or node.get("inline") else "functions"
-            yield Declaration(group, header, node["name"], node["type"]["qualType"])
+            yield record(group, header, node["name"], node)
         elif kind == "TypedefDecl" and pointer(node):
-            yield Declaration("callback_types", header, node["name"], node["type"]["qualType"])
+            yield record("callback_types", header, node["name"], node)
         elif kind == "RecordDecl" and node.get("completeDefinition"):
             owner = aliases.get(node["id"]) or node.get("name")
             for field in node.get("inner", []):
                 if field["kind"] == "FieldDecl" and pointer(field):
                     if not owner or not field.get("name"):
                         raise ValueError(f"{header}: unnamed callback requires explicit classification")
-                    yield Declaration("callbacks", header, f"{owner}.{field['name']}", field["type"]["qualType"])
+                    yield record("callbacks", header, f"{owner}.{field['name']}", field)
 
 
-def scan(clang, root=ROOT):
+def scan_headers(clang, root=ROOT, locations=None, constants=None):
+    """Return provider declarations and the common ABI's own calls and callbacks."""
     sdk = root.parent
     headers = public_headers(sdk)
     umbrella = "abi/include/streaming_sdk.h"
     destinations = {p.relative_to(sdk).as_posix() for p in (root / "include").rglob("*.h")}
     source = "".join(f'#include "{path}"\n' for path in [*sorted(headers), umbrella])
-    found = defaultdict(list)
+    found, common = defaultdict(list), defaultdict(list)
     exports = set()
     for profile, flag in PROFILES.items():
         command = [clang, "-std=c11", "-fsyntax-only", "-fdeclspec", "-Wno-ignored-attributes",
@@ -108,16 +131,24 @@ def scan(clang, root=ROOT):
         result = subprocess.run(command, cwd=sdk, input=source.encode(), capture_output=True)
         if result.returncode:
             raise ValueError(f"Cannot parse {profile} headers\n{result.stderr.decode(errors='replace')}")
-        for decl in declarations(json.loads(result.stdout), headers | destinations):
+        for decl in declarations(json.loads(result.stdout), headers | destinations, locations, constants):
             if decl.header in destinations:
                 if decl.group == "functions":
                     exports.add(decl.symbol)
+                if profile not in common[decl]:
+                    common[decl].append(profile)
             elif profile not in found[decl]:
                 found[decl].append(profile)
-    return headers, exports, {
-        decl: "both" if len(profiles) == len(PROFILES) else profiles[0]
-        for decl, profiles in found.items()
-    }
+
+    def platforms(table):
+        return {decl: "both" if len(profiles) == len(PROFILES) else profiles[0]
+                for decl, profiles in table.items()}
+
+    return headers, exports, platforms(found), platforms(common)
+
+
+def scan(clang, root=ROOT):
+    return scan_headers(clang, root)[:3]
 
 
 def check(found, exports, root=ROOT):

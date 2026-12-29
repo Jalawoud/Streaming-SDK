@@ -21,6 +21,8 @@ fn role_contract(domain: &str) {
         );
         let enabled = match role {
             "shared" => true,
+            "client" => cfg!(feature = "client"),
+            "host-protocol-values" => cfg!(feature = "host-protocol-values"),
             "host-modules" => cfg!(feature = "host-modules"),
             "client-modules" => cfg!(feature = "client-modules"),
             "host-managers" => cfg!(feature = "host-managers"),
@@ -36,9 +38,51 @@ fn role_contract(domain: &str) {
     std::fs::write(out.join(format!("{domain}.tsv")), linked).unwrap();
 }
 
+// The model compiles the player's decision sources without building the
+// native playback crate. Read its checked-in package version from the same
+// manifest Cargo uses for the player's CARGO_PKG_VERSION. Fail on a change
+// to the declaration format instead of reporting the bridge package version.
+fn model_version() {
+    const PATH: &str = "../runtime/Cargo.toml";
+    println!("cargo:rerun-if-changed={PATH}");
+    let manifest = std::fs::read_to_string(PATH).unwrap();
+    let mut package = manifest
+        .lines()
+        .map(str::trim)
+        .skip_while(|line| *line != "[package]")
+        .skip(1)
+        .take_while(|line| !line.starts_with('['));
+    let version = package
+        .find_map(|line| {
+            let (name, literal) = line.split_once('=')?;
+            if name.trim() != "version" {
+                return None;
+            }
+            literal.trim().strip_prefix('"')?.strip_suffix('"')
+        })
+        .expect("expected a literal package.version in runtime/Cargo.toml");
+    assert!(
+        !version.is_empty()
+            && version
+                .bytes()
+                .all(|ch| ch.is_ascii_alphanumeric() || b".-+".contains(&ch))
+    );
+    println!("cargo:rustc-env=STREAMING_CLIENT_MODEL_VERSION={version}");
+}
+
 fn main() {
+    role_contract("client");
+    role_contract("logs");
+    if cfg!(feature = "client-values") {
+        model_version();
+    }
     role_contract("keymap");
+    role_contract("libraries");
     role_contract("managers");
+    role_contract("codecs");
+    role_contract("devices");
+    role_contract("display");
+    role_contract("output");
     #[cfg(feature = "compositor")]
     build_draw::build();
     println!("cargo:rerun-if-changed=build.rs");

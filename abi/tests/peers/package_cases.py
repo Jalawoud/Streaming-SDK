@@ -20,7 +20,7 @@ MCowBQYDK2VwAyEAGW9Hmv4TPLxc2/NdKkbLEzjilRmpkOPthrqX0Hpw3Uc=
 """
 
 
-def _packages(Scenario, root):
+def _packages(Scenario, root, *, private_only=False):
     (root / "publisher.pem").write_text(KEY)
     (root / "worker").write_bytes(IMAGE)
     (root / "worker.sig").write_bytes(SIGNATURE)
@@ -63,13 +63,20 @@ def _packages(Scenario, root):
     s.call("permissions.validate", decision, None)
     s.call("database.open", str(root / "host.db"), None)
     s.error("database.open", str(root / "other.db"), 3)
-    s.call("database.prepare_secret_migration", result=None)
+    if not private_only:
+        s.call("database.prepare_secret_migration", result=None)
     s.call("module.configured", result=metadata)
-    s.call("module.review", False, None)
+    # This fixture has an authentic v1 signature but no v2 privilege declaration.
+    if os.name == "nt":
+        s.error("module.review", False, 2,
+                b"Windows isolated workers require a signed v2 or v3 declaration")
+    else:
+        s.call("module.review", False, None)
     dependency = dict(id="linux.vibeshine-drm", requirement="optional")
     claims = [dict(module="example", publisher=PUBLISHER, dependency=dependency)]
     s.call("module.drivers", [dependency], None)
-    s.call("module.prepare_launch", result=True)
+    if not private_only:
+        s.call("module.prepare_launch", result=True)
     s.call("database.record_driver_dependencies", [dependency], None)
     s.error("database.remove_module_data", "0" * 64, diagnostic=b"unexpected artifact digest")
     s.call("database.driver_dependencies", result=claims)
@@ -118,20 +125,31 @@ def _database(Scenario, root):
 
 
 def _updates(Scenario, root):
-    # The offline proof is bound to this exact Linux release target.
-    if os.uname().machine != "x86_64":
+    # The release proof is bound to the exact OS and architecture.
+    if os.name != "nt" and os.uname().machine != "x86_64":
         return
     bundle = root / "bundle.json"
-    bundle.write_text(json.dumps(dict(pinned_key="publisher.pem", updates=dict(
-        version="1.0.0", repository="example/tool", directory="data"))))
+    target, publisher, pin = "example/linux-x86_64", PUBLISHER, "publisher.pem"
     release = dict(version="1.0.1", sha256=DIGEST, proof=(
         "fa74dfb45015fce13a74ea4dd4dec97418b16a9b549badded5c7af6e1421e536"
         "83498d27d128cf41a9822392a691aa356a6edc4eea6d8245e15f9d44959b0500"))
+    if os.name == "nt":
+        target, pin = "example/windows-x86_64", "release.pem"
+        publisher = "fdf993cfd6748fe475d9c5de4f3e5b1e8b99273c113befc9a6f492c9d749ea9b"
+        (root / pin).write_text("""-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAL0WDfTBMVkqodXnyy7RKG5DnczF8ZC85hk2wxOTpYRg=
+-----END PUBLIC KEY-----
+""")
+        release["proof"] = (
+            "efd68e1f4d3e00cfa98c8da6b5eb4ea420ed0e6d541b1828ee5f3c99e2136ce4"
+            "bbec375fdbcb727204951df05903b789221048b7d7c300aa8ffb9303a703fb0f")
+    bundle.write_text(json.dumps(dict(pinned_key=pin, updates=dict(
+        version="1.0.0", repository="example/tool", directory="data"))))
     verified = dict(version="1.0.1", filename=DIGEST + ".bin",
                     release=dict(release, worker_signature=None))
-    installed = root / "data" / f"example-{PUBLISHER}" / DIGEST
+    installed = root / "data" / f"example-{publisher}" / (DIGEST + (".exe" if os.name == "nt" else ""))
     s = Scenario("packages", dict(bundle=dict(id="example", config=str(bundle))))
-    s.call("update.bundle", result=dict(id="example", target="example/linux-x86_64",
+    s.call("update.bundle", result=dict(id="example", target=target,
            limit=268435456, repository="example/tool", settings_id=None))
     s.call("update.verified_version", result="1.0.0")
     s.call("update.verify_release", release, verified)
@@ -158,7 +176,7 @@ def _sessions(Scenario, root):
     graph = dict(providers=[dict(builtin="demo", interface=pair[0], major=1)],
                  hooks=[dict(name="compute", timeout_ms=3000, participants=[dict(inc, min_minor=0)])],
                  topics=[dict(name="score", capacity=1)])
-    if os.geteuid() == 0:
+    if os.name != "nt" and os.geteuid() == 0:
         graph["worker_account"] = dict(uid=65534, gid=65534)
     path.write_text(json.dumps(graph))
     visible = dict(desc, operations=["inc"])

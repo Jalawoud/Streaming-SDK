@@ -1,0 +1,645 @@
+id	source	token	stage
+abi.admission	abi/src/admission.rs	fn open(	Initialize the admission endpoint with its role-specific resources
+abi.application	abi/src/application.rs	fn open(	Initialize the application endpoint with its role-specific resources
+abi.audio	abi/src/audio.rs	fn open(	Initialize the audio endpoint with its role-specific resources
+abi.bridge	abi/src/lib.rs	"bridge" => Ok(Box::new(Bridge(	Initialize the bridge endpoint with its role-specific resources
+abi.broker	abi/src/broker.rs	fn open(	Initialize the broker endpoint with its role-specific resources
+abi.capture	abi/src/capture.rs	fn open(	Initialize the capture endpoint with its role-specific resources
+abi.client	abi/src/client.rs	fn open(	Initialize the client endpoint with its role-specific resources
+abi.clipboard	abi/src/clipboard.rs	fn open(	Initialize the clipboard endpoint with its role-specific resources
+abi.codecs	abi/src/codecs.rs	fn open(	Initialize the codecs endpoint with its role-specific resources
+abi.console	abi/src/console.rs	fn open(	Initialize the console endpoint with its role-specific resources
+abi.desktop	abi/src/desktop.rs	fn open(	Initialize the desktop endpoint with its role-specific resources
+abi.devices	abi/src/devices.rs	fn open(	Initialize the devices endpoint with its role-specific resources
+abi.diagnostics	abi/src/diagnostics.rs	fn open(	Initialize the diagnostics endpoint with its role-specific resources
+abi.display	abi/src/display.rs	fn open(	Initialize the display endpoint with its role-specific resources
+abi.encoder	abi/src/encoder.rs	fn open(	Initialize the encoder endpoint with its role-specific resources
+abi.extensions	abi/src/extensions.rs	fn open(	Initialize the extensions endpoint with its role-specific resources
+abi.hdr	abi/src/hdr.rs	fn open(	Initialize the hdr endpoint with its role-specific resources
+abi.hooks	abi/src/hooks.rs	fn open(	Initialize the hooks endpoint with its role-specific resources
+abi.interfaces	abi/src/interfaces.rs	fn open(	Initialize the interfaces endpoint with its role-specific resources
+abi.keymap	abi/src/keymap.rs	fn open(	Initialize the keymap endpoint with its role-specific resources
+abi.libraries	abi/src/libraries.rs	fn open(	Initialize the libraries endpoint with its role-specific resources
+abi.logs	abi/src/logs.rs	fn open(	Initialize the logs endpoint with its role-specific resources
+abi.managers	abi/src/managers.rs	fn open(	Initialize the managers endpoint with its role-specific resources
+abi.native	abi/src/native.rs	fn open(	Initialize the native endpoint with its role-specific resources
+abi.negotiation	abi/src/negotiation.rs	fn open(	Initialize the negotiation endpoint with its role-specific resources
+abi.network	abi/src/network.rs	fn open(	Initialize the network endpoint with its role-specific resources
+abi.output	abi/src/output.rs	fn open(	Initialize the output endpoint with its role-specific resources
+abi.packages	abi/src/packages.rs	fn open(	Initialize the packages endpoint with its role-specific resources
+abi.players	abi/src/players.rs	fn open(	Initialize the players endpoint with its role-specific resources
+abi.portable	abi/src/portable/mod.rs	fn open(	Initialize the portable endpoint with its role-specific resources
+abi.protocol	abi/src/protocol.rs	fn open(	Initialize the protocol endpoint with its role-specific resources
+abi.registry	abi/src/registry.rs	fn open(	Initialize the registry endpoint with its role-specific resources
+abi.reporting	abi/src/reporting.rs	fn open(	Initialize the reporting endpoint with its role-specific resources
+abi.repository	abi/src/repository.rs	fn open(	Initialize the repository endpoint with its role-specific resources
+abi.sandbox	abi/src/sandbox.rs	fn open(	Initialize the sandbox endpoint with its role-specific resources
+abi.scheduling	abi/src/scheduling.rs	fn open(	Initialize the scheduling endpoint with its role-specific resources
+abi.security	abi/src/security.rs	fn open(	Initialize the security endpoint with its role-specific resources
+abi.session	abi/src/session.rs	fn open(	Initialize the session endpoint with its role-specific resources
+abi.sound	abi/src/sound.rs	fn open(	Initialize the sound endpoint with its role-specific resources
+abi.state	abi/src/state.rs	fn open(	Initialize the state endpoint with its role-specific resources
+abi.transport	abi/src/transport.rs	fn open(	Initialize the transport endpoint with its role-specific resources
+abi.updates	abi/src/updates.rs	fn open(	Initialize the updates endpoint with its role-specific resources
+abi.usbip	abi/src/usbip.rs	fn open(	Initialize the usbip endpoint with its role-specific resources
+abi.viewer	abi/src/viewer.rs	fn open(	Initialize the viewer endpoint with its role-specific resources
+activity-grant	runtime/src/viewer/controller.rs	fn controller_lease(	Retain only a current controller hook lease
+activity-motors	runtime/src/viewer/controller.rs	fn motors(	Attenuate requested motor pulses under the most restrictive active limit
+activity-read	runtime/src/viewer/controller.rs	fn read(	Discard stale or withdrawn observations
+activity-sample	runtime/src/viewer/controller.rs	fn observe(	Quantize stick movement while focused
+activity-sticks	runtime/src/viewer/controller.rs	fn sticks(	Apply the strongest live radial threshold
+activity-store	runtime/src/viewer/controller.rs	fn set(	Update only this hook’s reviewed scalar limits
+adjust-epoch	plugins/native/pacing_loader.c	s->epoch != s->adjustments->epoch()	Check the current authority before applying a bounded delay
+adjust-open	plugins/native/pacing_loader.c	if (adjustments && (!broker	Validate the direct pacing dependency and wrapper count
+adjust-worker	modules/client/core-vrr/worker.cpp	h.op == Op::Adjustment	Resolve the versioned wrapper with approved settings in the worker
+android-plane	abi/src/capture/android.rs	fn unpack(	Validate caller-supplied ImageReader plane metadata
+android-queue	abi/src/capture.rs	"android.capture" =>	Read a frame from this private projection queue
+app-imports	plugins/src/native/apis.rs	pub fn isolated_bindings	Serialize the allowed imports for a selected provider
+approval	host/security/src/lib.rs	fn issue(	Intersect policy, required and optional operations, review and confirmation
+binding-queue	client/src/participation.rs	pub fn horizon_us_with(	Retain the trusted queue limits when an additional range conflicts
+binding-rate	client/src/participation.rs	pub fn bitrate_kbps_with(	Intersect each compatible per-attempt range before rounding once
+builtin-service	host-plugins/src/interfaces/extensions.rs	impl Services for Builtin	Choose the trusted owner service without an active worker continuation
+call	abi/src/lib.rs	fn streaming_call_v1(	Check the endpoint and dispatch its local method
+callbacks	runtime/src/plugins/authority.rs	let mut callbacks = vec!["inspect"]	Issue callback operations for the selected provider and command
+caller-live	plugins/src/native.rs	pub fn activation_guard	Check activation locally without calling the provider
+capture-allow	host/src/privileges.rs	"capture_observe"	Recognize the dedicated observation grant
+capture-exchange	host/src/interfaces/capture_observer.rs	pub fn exchange_reported(	Submit the metadata record and validate the worker acknowledgement
+capture-launch	host-plugins/src/interfaces.rs	pub fn launch_capture_observer_with_diagnostics	Attach a checked observer and its diagnostic sink
+capture-log	host-plugins/src/interfaces.rs	pub fn recent_capture_observer_diagnostics()	Read application-owned capture diagnostics
+capture-notice	host-plugins/src/observers.rs	pub fn append_queued	Attach the checked observer queue to the host capture path
+capture-owner	host-runtime/crates/windows-capture/src/bridge.rs	struct Table {	Use the signed Windows capture module table and release its leased frames
+capture-play	host-plugins/src/interfaces/extensions/plans.rs	(CAPTURE_OBSERVE.name(), "capture_observe")	Require the live observation role for this PLAY
+capture-report	host-runtime/crates/core/src/moonlight/extensions/processing/observations.rs	CAPTURE_OBSERVE.broadcast	Broadcast metadata from the observation thread
+capture-worker	host/src/session/worker.rs	fn add_capture_observer	Register the typed capture observer on the active worker
+cb-availability	host-runtime/crates/core/src/moonlight/extensions.rs	pub fn with_device_status(	Register the device-specific status callback
+cb-desktop	host-runtime/crates/core/src/moonlight/worker.rs	pub fn with_configured_desktop_broker(	Require the matching desktop selector and owner
+cb-feature	host-runtime/crates/core/src/moonlight/extensions.rs	pub fn with_mediated_client_feature(	Register the trusted feature and its explicit callback authority
+cb-lifetime	host/security/src/callbacks.rs	pub fn append<H: ?Sized>(	Keep accepted provider hooks bound to the current authorization
+cb-run-client-capability	host-runtime/crates/core/src/moonlight/extensions.rs	None => (self.declaration.capability)()	Read the registered capability and verify that approval survived the call
+cb-run-client-desktop	host-runtime/crates/core/src/moonlight/worker.rs	broker.callbacks.permits(Callback::Desktop)	Require the active owner, feature and desktop grants
+cb-run-client-device_status	host-runtime/crates/core/src/moonlight/extensions.rs	Some(status) => Some(status(device?))	Report status for the selected device and recheck the lease
+cb-run-session-event	host-runtime/crates/core/src/moonlight/extensions/events.rs	listener.layer.notify(event)	Notify each approved listener of its session transition
+cb-run-session-prepare	host-runtime/crates/core/src/moonlight/extensions/events.rs	listener.layer.prepare(info, deadline)	Dispatch preparation under the shared deadline and discard a withdrawn reply
+cb-run-stream-application	host-runtime/crates/core/src/moonlight/extensions.rs	factory.application(info, context)	Attach the application callback to this stream generation
+cb-run-stream-audio	host-runtime/crates/core/src/moonlight/extensions.rs	callbacks.append(Callback::Audio, &mut hooks, group)	Install the permitted audio filters
+cb-run-stream-capture	host-runtime/crates/core/src/moonlight/extensions.rs	callbacks.append(Callback::Capture, &mut hooks, group)	Install the permitted capture filters
+cb-run-stream-encoder	host-runtime/crates/core/src/moonlight/extensions.rs	callbacks.append(Callback::Encoder, &mut hooks, group)	Install the permitted encoder filters
+cb-run-stream-feedback	host-runtime/crates/core/src/moonlight/extensions.rs	callbacks.append(Callback::Feedback, &mut feedback, poll)	Install the permitted feedback filters
+cb-run-stream-input	host-runtime/crates/core/src/moonlight/extensions.rs	callbacks.append(Callback::Input, &mut input, apply)	Install the permitted input filters
+cb-session	host-runtime/crates/core/src/moonlight/extensions/events.rs	pub fn with_mediated_session_hooks(	Select the trusted session listener and its allowed operations
+cb-stream	host-runtime/crates/core/src/moonlight/extensions.rs	pub fn with_mediated_stream_hooks(	Select the trusted stream callback group
+cb-value-codecs	abi/src/codecs/values.rs	open_values(config, call)	Open the local codecs profile without a native provider
+cb-value-devices	abi/src/devices/values.rs	open_values(config, call)	Open the local devices profile without a native provider
+cb-value-display	abi/src/display/values.rs	open_values(config, call)	Open the local display profile without a native provider
+cb-value-output	abi/src/output.rs	drop(peer);	Drop the peer in a conversion-only build
+cb-value-settings	abi/src/common.rs	pub fn open_values(	Accept an empty object and retain no application peer
+cb-value-table	abi/build.rs	"shared" => true	Include only shared operations unless the corresponding provider role was linked
+chain	host/security/src/chain.rs	fn check(&self, scope:	Check every principal and resource scope in the caller chain
+check	host/security/src/lib.rs	fn check(&self, scope:	Evaluate a live scope, interface, major and operation
+client-model-build	abi/build.rs	fn model_version()	Read the runtime package version without linking its player
+client-model-call	abi/src/client/values.rs	pub(super) fn call(	Parse a mode, presentation policy, local version or session decision
+client-model-constant	abi/src/constants.rs	"streaming_client_runtime", crate::client, RUNTIME_VERSION	Return the registered version under the public runtime key
+client-model-open	abi/src/client/values.rs	let Config { snapshot } = parse(config)?;	Accept the supplied public state, application number and session-control flag
+client-model-selector	abi/src/lib.rs	#[cfg_attr(not(feature = "client"), path = "client/values.rs")]	Select the local client model when the full player is absent
+client-model-version	abi/src/client/values.rs	env!("STREAMING_CLIENT_MODEL_VERSION")	Use that checked version in the standalone model
+client-model-viewer	abi/src/viewer.rs	"runtime.version" => json(crate::client::RUNTIME_VERSION)	Return the client runtime version through the viewer endpoint
+client-player-call	abi/src/client.rs	values::call(method, input, self.server.as_ref())	The full player supplies the latest server response to the same calculation
+client-player-version	abi/src/client/values.rs	pub(crate) use streaming_client_runtime::RUNTIME_VERSION;	Use the runtime version when the full player is selected
+close	abi/src/lib.rs	fn streaming_close_v1(	Release endpoint on owner thread
+command	runtime/src/plugins/authority.rs	fn permits(&self, slot: Slot)	Restrict active slots to the selected command
+common-points	abi/src/cooperative.rs	fn open(config:	Select named contributors, scopes, keys and ordering
+common-route	abi/src/cooperative.rs	target.invoke(&route	Request one selected contribution via the owner
+common-valid	abi/src/cooperative.rs	target.invoke(&validator	Require owner validation before accepting a contribution
+cpu-example	host/examples/cpu_processor.rs	fn process(	Run the independent inverting processor
+cpu-exchange	host/src/cpu_processor.rs	fn process(&mut self, frame:	Exchange one validated private CPU frame
+cpu-grant	host-plugins/src/module/cpu_processor.rs	fn review(	Require a signed User image and a separate CPU deployment
+cpu-open	host-plugins/src/module/cpu_processor.rs	fn open(	Validate the distinct approved CPU source, format and generation
+cpu-queue	host-plugins/src/module/cpu_processor.rs	fn submit(&self, frame:	Queue the bounded CPU frame and deadline
+cpu-serve	host/src/cpu_processor.rs	pub fn serve	Read the allowed format and process copied BGRA8 pixels
+data-operation	runtime/src/plugins/native/extra/pipe.rs	fn transfer(target:	Read a bounded input stream on the application channel
+decoder-policy	runtime/src/video/decoder_policy.rs	order.retain(	Keep the permitted hardware and software backends and recheck activation
+deferred	host/security/src/chain/deferred.rs	fn run<R>	Check authority and cancellation again before delayed work
+descriptor	host/src/interfaces/worker.rs	fn read_hello(	Require the expected protocol and read its descriptor
+device-events-platform	modules/device-output/src/lib.rs	#[cfg(target_os = "linux")] #[path = "linux.rs"] pub mod platform	Select the Linux device-event layout
+dispatch	runtime/src/plugins/native.rs	fn dispatch(slot:	Choose the explicit native or isolated implementation
+draw-d3d-backend	runtime/native/external/draw_d3d_worker.h	info.backend = STREAMING_DRAW_D3D11	Use a separate Windows Direct3D rendering target
+draw-d3d-host	runtime/native/external/draw_host.cpp	#ifdef _WIN32 #include "draw_d3d_host.h"	Present the Direct3D overlay only on a Windows host
+draw-d3d-worker	runtime/native/external/draw_worker.cpp	#ifdef _WIN32 #include "draw_d3d_worker.h"	Select the Windows drawing worker
+draw-gl-backend	runtime/native/external/draw_gl_worker.h	info.backend = STREAMING_DRAW_OPENGL	Use a separate OpenGL context in the worker
+draw-gl-worker	runtime/native/external/draw_worker.cpp	#else #include "draw_gl_worker.h"	Select the OpenGL worker outside Windows
+draw-vulkan-host	runtime/native/external/draw_vk.h	#if defined(__linux__) && __has_include(<vulkan/vulkan_core.h>)	Build the Vulkan upload bridge for Linux with Vulkan headers
+drm-id	abi/src/reporting.rs	"driver.linux_streaming_drm" =>	Return the public driver identifier
+drm-observer-platform	host-plugins/src/lib.rs	#[cfg(target_os = "linux")] pub mod observers	Gate this specific observer configuration by platform
+drm-plane-platform	host/src/stream.rs	#[cfg(any(target_os = "linux", target_os = "freebsd"))] pub mod dmabuf	Gate shared Linux and FreeBSD DMA-BUF definitions
+drm-processor-platform	host/src/lib.rs	#[cfg(all(feature = "worker", target_os = "linux"))] pub mod frame_processor	Restrict the DMA-BUF processor module to the Linux worker profile
+encoder-desc	host/src/encoder/worker.rs	fn validate_descriptor(	Require the encoder contract and mandatory operations
+encoder-output	host/src/encoder/worker.rs	fn receive_output(	Receive and validate the bounded encoder result
+encoder-pipe	host/src/encoder/worker/windows_media.rs	fn send<T: Serialize>(	Serialize bounded CPU frame records over the Windows private pipes
+encoder-registry-hints	host-plugins/services/src/encoder.rs	fn set_hint_source(	Install an approved encoder-hints callback in the host
+encoder-registry-roi	host-plugins/services/src/encoder.rs	fn set_region_source(	Install the validated region source in the owning encoder registry
+encoder-wire	host/src/encoder/worker.rs	fn send_frame(	Send a validated frame description with approved plane descriptors
+events	host/src/interfaces/extensions.rs	fn next(	Read current or subsequent events with a session cursor
+example-read	groups/adapter/examples/helpers.h	host->read_file(TEXT("input")	Read the granted input alias and hex-encode the result
+example-recall	groups/adapter/examples/helpers.h	host->state_get(TEXT("value")	Read the local percentage if present
+exchange	host/src/interfaces/worker.rs	fn exchange_scoped(	Send one scoped invocation over the private channel
+external	runtime/src/plugins/external.rs	fn media(	Launch the selected library in the dedicated media adapter
+external-call	runtime/src/plugins/external.rs	fn call(&mut self, request:	Send a bounded copied request and validate the reply
+ffmpeg-update-platform	modules/host/encode/src/lib.rs	#[cfg(all(feature = "updates", target_os = "linux", streaming_ffmpeg))] pub const MODULE	Declare this FFmpeg update manifest for the Linux build
+gpu-approval	host/sandbox/src/lib.rs	if !approval.allows_worker("gpu")	Omit the device without a distinct operator grant
+gpu-deployment	host-plugins/src/permissions/activation.rs	return Err("Windows isolated workers do not support media device grants".into())	Reject a Windows deployment before requesting device approval
+gpu-nonroot	host/src/privileges.rs	"gpu" => level != Level::Root	Reject GPU grants to a Root worker
+gpu-rejected	host/sandbox/src/windows.rs	if resources.gpu.is_some()	Refuse the host GPU device channel during Windows activation
+gpu-selected	host/sandbox/src/linux.rs	if let Some(node) = resources.gpu	Provide the single selected Linux render resource to the isolation adapter
+group-call	groups/src/broker.rs	fn execute(	Bind caller chain and scoped exchange ID before invoking the worker
+group-client	runtime/src/lib.rs	streaming_plugin_groups::command(	Dispatch the trusted client operator command
+group-command	groups/src/command.rs	fn command(application:	Parse trusted operator input outside the plugin channel
+group-consent	groups/src/review.rs	fn launch(self, receipt:	Bind consent to the reviewed deployment and active account
+group-control	runtime/src/lib.rs	Approval::Group(Path::new(*file), receipt)	Select the operator-approved deployment only for this stream
+group-current	groups/src/broker.rs	fn current(&self, private:	Require the active exchange, deadline and refreshed principals
+group-defer-user	host/security/src/chain/deferred.rs	fn defer_user<	Retain direct self-granted user control calls without privilege transfer
+group-dispatch	groups/src/broker/deferred.rs	fn dispatch_retained(	Consume the one-shot ID and validate the full live grant chain again
+group-events	groups/src/broker.rs	fn event(&self, index:	Apply topic schema, rate, capacity, subscriber and cursor rules
+group-file	host/sandbox/src/files.rs	fn read_checked(	Read only the pinned alias after the active supervisor approves
+group-files	groups/src/broker.rs	fn files(self:	Require the exact file scope at every hop
+group-flow	groups/src/broker.rs	fn sends_to(	Review derived-data transfer on this directed edge
+group-hook	plugins/src/plugins/packaged.rs	if let Some(peer) = &p.control_peer	Require a dedicated independent control hook with no other imported operations
+group-host	host-runtime/src/lib.rs	streaming_plugin_groups::command(	Dispatch the trusted host operator command
+group-invoke	groups/src/broker.rs	fn invoke_reported(	Authorize the directed group route and return the reported result
+group-live	groups/src/broker.rs	if let Some(active) = topic.active	Compute the activity flag independently of plugin payloads
+group-match	groups/src/review.rs	first.authority != authority	Require identical authority, data scope and consent for a single process
+group-one	groups/src/isolated_call.rs	pub fn call_isolated	Launch exactly one approved method with a bounded reply
+group-port	groups/src/broker/port.rs	pub fn message_port(	Validate the dedicated request identity and permission
+group-queue	groups/src/transport.rs	fn submit(	Queue a bounded job with deadline and private response
+group-resolve	groups/src/broker.rs	fn resolve(&self, api:	Resolve the requested visible version for this caller
+group-retain	groups/src/broker/deferred.rs	fn retain(	Record only the reviewed direct operation and originating activation
+group-review	groups/src/review.rs	fn inspect(application:	Review images, installation, revisions, dependencies and effective resources
+group-revoke	groups/src/broker.rs	fn revoke(&self, id:	Withdraw the selected activation and reject subsequent work
+group-run	groups/src/command.rs	fn serve(group:	Route operator requests to the current group
+group-send	groups/src/broker/port.rs	fn submit(&self, payload:	Submit a bounded UTF-8 request on the dedicated port
+group-state	groups/src/broker.rs	fn private_state(&self)	Require private storage and an active direct invocation
+group-store	groups/src/store.rs	fn apply(	Commit a bounded private batch
+group-stream	runtime/src/session/peers.rs	port.submit(payload, DEADLINE)	Poll and deliver the eligible reply on a separate controller thread
+group-unit	host/sandbox/src/unit.rs	fn stage_trust_unit	Stage only the reviewed libraries for the approved trust unit
+hook-arrival	runtime/src/session/wire.rs	hooks.transport_observe.publish(	Publish packet arrival observations
+hook-audio	client/src/participation.rs	pub fn audio(	Validate PCM channels and the exact submitted sample count
+hook-budget	client/src/participation.rs	pub fn bitrate_kbps(	Fold transport limits within the approved rate
+hook-display	runtime/src/session/wire.rs	hooks.pacing_observe.publish(	Publish timestamp observations
+hook-install	runtime/src/lib.rs	pub fn install_viewer_hooks(	Install this embedding application's hook table
+hook-key	runtime/src/desktop.rs	hooks.input_shortcut.first(	Resolve an approved shortcut at a focused keyboard event
+hook-keymap	runtime/src/desktop/provider.rs	.key_transform	Apply a linked key mapping to the focused event
+hook-list	client/src/participation.rs	pub fn listing(	Apply validated library metadata and visibility
+hook-motors	client/src/participation.rs	pub fn motors(	Check the feedback transformation against the original request
+hook-pad	client/src/participation.rs	pub fn controller(	Order controller observers before transforms
+hook-pixels	client/src/participation.rs	pub fn picture(	Validate new pictures and views in the linked composition
+hook-pointer	runtime/src/desktop.rs	hooks.input_transform.apply(	Transform the current pointer vector
+hook-proposal	runtime/src/video.rs	h.frame_proposal	Evaluate the current picture proposal
+hook-timing	client/src/participation.rs	pub fn horizon_us(	Intersect the linked pacing constraints
+hook-ui	client/src/participation.rs	pub fn activate(	Resolve the visible contribution owner before invoking
+hooks	host/src/interfaces/extensions.rs	fn broadcast(	Collect hook results from matching providers
+host-activate	host-plugins/src/interfaces/access.rs	fn activate(	Activate the granted resource operations
+host-admin	host-runtime/crates/core/src/admin/mod.rs	"/api/plugins/permissions"	Require the application management session for plugin permission review
+host-allow	host-plugins/src/interfaces/extensions.rs	fn authorize_participants(	Require approved participants in the current graph
+host-auth	host-runtime/crates/core/src/client/hooks.rs	fn revalidate(	Recheck the effective device policy before use
+host-begin	host-plugins/src/extensions.rs	pub fn begin(&self, info: StreamInfo	Acquire the selected callbacks for one stream
+host-catalog	host/src/interfaces/catalog.rs	fn discover(	Read the next bounded page of visible descriptors
+host-delay	host-plugins/src/interfaces/access/deferred.rs	fn authorize_job(	Recheck the delayed effect on its original route
+host-device	host/src/client/access.rs	fn permits(&self, operation:	Evaluate the named permission against stored values
+host-dialect	host-runtime/crates/core/src/client/provider.rs	fn with_client_dialect_interfaces(	Install the configured dialect graph
+host-display	host-plugins/src/interfaces/display.rs	fn invoke_display(	Operate only the assigned display lease
+host-encoder	host-plugins/src/interfaces/encoder/registration.rs	fn review(	Review the encoder deployment and launch grants
+host-extension	host-runtime/crates/core/src/client/provider.rs	fn with_client_extension_interfaces(	Install the configured extension graph
+host-frame	host/src/session/worker.rs	fn publish_frame_plan(	Bind the frame plan provider for this session
+host-guard	host/src/client/worker.rs	fn listener(	Register a listener at the requested stage
+host-hook	host-plugins/src/interfaces/extensions.rs	fn register_hook(	Select registered hook participants
+host-hook-channel	host-plugins/src/interfaces/extensions/plans.rs	fn plan_lease_for_play(	Acquire the negotiated channel and matching application and slot selector
+host-matrix	host-runtime/crates/core/src/moonlight/extensions/graph.rs	FRAME_PLAN.broadcast	Merge the approved frame contributions
+host-menu	host-runtime/crates/core/src/client/provider.rs	fn with_session_menu_interfaces(	Install the session menu graph
+host-method	host/src/client/worker.rs	fn router(provider:	Dispatch the typed method to the selected protocol
+host-model	host/src/participation.rs	pub struct HostHooks	Apply trusted ordered host contributors
+host-native	host/security/src/callbacks.rs	fn permits(	Require the named linked callback on a live approval
+host-notify	host-runtime/crates/core/src/client/hooks.rs	fn notify(	Apply or report the checked guard result
+host-observe	host/src/interfaces/capture_observer.rs	fn exchange_reported(	Check capture observation acknowledgement and outcome
+host-pipe	host/src/frame_processor.rs	fn serve<P: Processor>	Exchange frame metadata and descriptors on the dedicated socket
+host-plan	host/src/session/worker.rs	fn add_plan	Dispatch a typed plan request in the worker
+host-play	host-plugins/src/interfaces/extensions.rs	fn builtin_for_live_play	Bind the live play generation for the worker scope
+host-prepare	host-runtime/crates/core/src/moonlight/extensions/graph.rs	fn attach_session_interfaces(	Attach the approved session graph
+host-primary	host-runtime/crates/core/src/client/provider.rs	fn with_client_interfaces(	Install a worker-provided primary protocol
+host-process	host-plugins/src/interfaces/processor.rs	fn review(	Review the configured frame processor deployment
+host-processor	host-plugins/src/interfaces/processor.rs	fn process(	Validate frame metadata and the returned buffer
+host-protocol	host/src/client/worker.rs	fn authorize(	Require the expected host caller and operation
+host-regions	host/src/encoder.rs	fn set_regions(	Apply checked regions through the selected encoder implementation
+host-resources	host-plugins/src/interfaces/access.rs	fn authorize_resource(	Require the resource on the active caller chain
+host-role	host-runtime/crates/core/src/client/provider.rs	fn protocol_grants(	Select one of the host-approved protocol operations
+host-router	host/src/interfaces/worker/router.rs	fn dispatch_reported(	Validate the requested method and serialize its reported result
+host-scope	host/src/session/worker.rs	fn authorize(	Validate the host caller for a session hook
+host-session	host/src/session/worker.rs	fn publish(interface:	Handle typed prepare and event requests from the expected host
+host-settings	host-runtime/crates/core/src/admin/mod.rs	self.plugins.save(	Validate and persist the selected plugin settings
+host-stat	host/src/session/worker.rs	fn add_encoder_observer	Deliver typed metadata to a checked encoder observer
+host-trusted	host-runtime/crates/core/src/client/provider.rs	fn native(logger:	Wrap the linked host client provider in its callback mediator
+host-watch	host-plugins/src/extensions/events.rs	pub fn session_id(&self)	Retain the host-owned stream identity across transitions
+host.audio_plan	host-runtime/crates/core/src/moonlight/extensions/processing.rs	AUDIO_PLAN, |	Use the checked plan for session audio.
+host.gamepad_plan	host-runtime/crates/core/src/moonlight/extensions/processing.rs	GAMEPAD_PLAN, |	Apply the plan only to matching controller slots.
+host.input_plan	host-runtime/crates/core/src/moonlight/extensions/processing.rs	INPUT_PLAN, |	Apply the permitted input transformation.
+host.launch_plan	host-runtime/crates/core/src/moonlight/extensions/processing.rs	LAUNCH_PLAN, |	Apply the validated launch proposal for the selected application.
+invoke	host-plugins/src/interfaces/extensions.rs	fn invoke_reported(	Route and report the operation decision
+isolated-linux	host/sandbox/src/linux.rs	fn spawn<A: Supervision>	Start a supervised Linux worker with private channels
+isolated-windows	host/sandbox/src/windows.rs	fn spawn<A: Supervision>	Start a supervised Windows worker with restricted handles
+layer	host/src/interfaces/worker/layer.rs	fn exchange_scoped(	Forward a checked layer invocation and continuation
+legacy-open	runtime/src/plugins/sandbox/worker.rs	fn open(image: Image, config: Config, mode: Mode	Recheck the session and approved local image
+library-display	runtime/src/library_view.rs	fn decorate(	Apply checked aliases, display order and visibility through the listing hooks
+library-project	runtime/src/library_view.rs	pub fn project_library(	Review scoped library projection before invoking a dedicated worker
+library-scope	runtime/src/library_view.rs	fn rows(	Select at most 64 public titles and replace identifiers with local slots
+limit-admit	runtime/src/session/limits.rs	fn fetch(	Inspect the deployment, restrict authority and call the one-shot provider
+limit-bind	runtime/src/session/limits.rs	fn bind(	Check requested axes and install the approved constraints
+limit-confirm	runtime/src/session/limits.rs	fn activate(	Compare exact approved axes and values against the preview
+limit-method	runtime/src/session/limits.rs	const PROPOSE:	Select the independent limits proposal method
+limit-preview	runtime/src/session/limits.rs	fn preview(	Show the chosen axes, limits and effective constrained values
+limit-range	runtime/src/session/limits.rs	fn limits(self	Reject malformed, inverted or excessive limits
+linked-media	client/include/plugin_manager.h	streaming_plugins_register_media(	Register a getter belonging to the embedding application
+linux-frame-format	host/src/frame_processor.rs	pub struct Format	Check the dimensions admitted for the Linux processor
+linux-lut	host/src/stream/dmabuf.rs	pub struct GammaLut	Describe the calibration sidecar and RGB16 sample
+live-apply	plugins/src/plugins/live.rs	pub fn apply(&self, key:	Queue a validated edit on this provider
+live-binding	plugins/src/plugins/live.rs	pub fn bind_authority(	Bind delivery to current authority
+live-fields	plugins/src/plugins/live.rs	pub fn fields(	Project the selected provider’s approved editable fields
+local-admit	plugins/src/plugins/local.rs	fn parse(binding:	Check local package, image type, role and settings
+local-console	plugins/src/plugins/local.rs	fn windows_worker(	Validate architecture and the Windows executable subsystem
+local-dispatch	plugins/src/plugins/protocol.rs	["install-native", binding, library]	Process the explicit package-manager request
+local-frame	runtime/src/plugins/sandbox/worker.rs	pub(crate) fn apply(&mut self, data:	Exchange a fixed-size frame with a bounded deadline
+local-install	plugins/src/plugins/local.rs	pub(crate) fn import(binding: &Path, library: &Path)	Admit a specific local descriptor and a matching disabled image
+local-legacy	runtime/src/plugins/sandbox/worker/linux.rs	fn serve()	Run the selected legacy filter in its restricted process
+local-log-common	host-plugins/src/log_level.rs	pub(super) fn parse(	Map names or exact numeric levels into the supported range
+local-log-open	abi/src/logs/values.rs	open_values(config, call)	Open the parser without an output path or retained peer
+local-log-profile	abi/src/lib.rs	#[cfg_attr(not(feature = "host-managers"), path = "logs/values.rs")]	Compile the supplied-value parser instead of an application writer
+local-log-value	abi/src/logs/values.rs	"parse_log_level" => json(level(&parse(input)?)?)	Reject unsupported thresholds before any output
+local-log-writer	abi/src/logs.rs	"parse_log_level" => return values::call(method, input)	Use the same parser when the full manager is linked
+local-pe	runtime/src/plugins/sandbox/worker/windows.rs	fn spawn(sandbox:	Launch a local console worker through the Windows sandbox
+local-worker	runtime/src/plugins/sandbox/worker.rs	streaming_sandbox::Sandbox::new(owner, image.bytes())	Launch a sealed SDK executable under the selected identity
+manager	plugins/src/plugins/protocol.rs	fn parse<'a>	Validate a trusted client management command
+manager-api	abi/src/managers.rs	fn open(config:	Bind an application-owned manager and its authorized resources
+media-adapter	host/portable/session/src/worker.rs	fn launch()	Load the selected portable observer in the approved worker
+media-copy	host/src/session/media_copy.rs	fn copy_cpu(	Repack validated software frame planes
+media-deliver	host/src/session/media_copy.rs	pub fn deliver(	Queue the bounded sample on the selected observer channel
+media-job	host-plugins/src/module/media_observers/delivery.rs	fn run(	Process media on the supervised delivery thread
+media-live	host-plugins/src/module/media_observers/hooks.rs	fn start(&self, info:	Bind observer and adapter grants to the live stream
+media-observe	host/portable/session/src/isolated.rs	host.observe(&description, view)	Build a local media view and validate the bounded outcome
+media-operation	host-runtime/src/lib.rs	mode == "media-v1"	Run the trusted observer inspection command
+media-receipt	host-plugins/src/module/media_observers.rs	fn activate(self, receipt:	Bind activation to the reviewed deployment and operator receipt
+media-select	host-plugins/src/module/media_observers.rs	fn matches(self, info:	Select the exact application, session and generation
+media-send	host/src/session/media_copy.rs	fn deliver(&mut self, sample:	Validate and send one bounded copy and require the matching receipt
+media-serve	host/src/session/media_copy.rs	pub fn serve(	Read the checked copy on the private worker channel
+media-sign	host-plugins/src/module/media_observers.rs	fn verify(self, source:	Require an approved source and signed installation
+menu-check	runtime/src/viewer/menu.rs	fn menu_resolve	Check the reader, target, leases and revision before activation
+menu-list	runtime/src/viewer/menu.rs	fn menu_list(	Project the active menu items for the selected reader
+menu-poll	runtime/src/viewer/menu.rs	fn menu_poll(	Deliver an approved selection only to the current provider
+menu-publish	runtime/src/viewer/menu.rs	fn menu_publish(	Publish or withdraw an owned menu contribution
+meter-sample	groups/adapter/examples/meter.c	host->publish(STATUS_TOPIC	Attempt the optional bounded publication
+meter-save	groups/adapter/examples/meter.c	host->state_put(	Store the percentage under the worker's private key
+meter-scale	groups/adapter/examples/meter.c	2 * n	Scale a validated percentage
+native	runtime/src/plugins/native.rs	fn isolated(slot:	Select an approved worker adapter without a native retry
+native-app	abi/src/native/media.rs	owner.authorize(&r.contract)	Authorize the application's native media instance
+native-authorize	abi/src/native.rs	fn authorize(&self, contract:	Require an affirmative trusted native.authorize decision
+native-mode	plugins/src/plugins/packaged.rs	fn requires_native_mode(	Distinguish a staged native table from a matching executable worker
+native-operation	host-plugins/capi/src/operation.rs	fn streaming_host_plugins_operation_register(	Register a trusted linked provider or decorator
+native-portable	abi/src/portable/mod.rs	fn authorize(	Validate the portable grant and operation version
+navigation	runtime/src/viewer/navigation.rs	fn route(	Route only the permitted primary controller navigation actions
+navigation-grant	runtime/src/viewer/navigation.rs	fn grant(	Bind a navigation lease to this viewer and owner
+navigation-read	runtime/src/viewer/navigation.rs	fn read(&self)	Project bounded menu actions into an approved snapshot
+network-address	host/src/network.rs	fn local_addr(&self) -> SocketAddr	Read the socket owner’s local address
+network-peer	host/src/network/streaming.rs	fn open_sender(	Bind the approved peer, purpose and transport
+network-recv	host/src/network/streaming.rs	fn receive_packet(	Receive a bounded packet through the assigned broker
+network-send	host/src/network/streaming.rs	fn send(	Use the broker-issued sender identifier
+network-worker	host/src/network/streaming.rs	fn serve_split(	Forward bounded control and packet frames over private I/O
+observer-admin	abi/src/broker.rs	return record(diagnostics.logger(owner), diagnostic)	Insert the validated record through the application-selected logger
+open	abi/src/lib.rs	fn streaming_open_v1(	Create an endpoint with caller configuration and optional owner peer
+owner-cancelled	abi/src/state/context.rs	"operation.cancelled" if method.starts_with("operation.")	Read cancellation while an owner callback is installed
+pair-prompt	Tsuki/ui/windows/isolated/hostbridge.h	connect(&c, &Client::pairingPin	Keep the pairing PIN and QR display in trusted dialogs
+panel-forward	groups/adapter/examples/panel.c	method.operation = TEXT("read")	Request the file operation only through the reviewed peer
+panel-read	groups/adapter/examples/panel.c	host->read_event(STATUS_TOPIC	Read the permitted event or advance the instance-local cursor
+panel-show	groups/adapter/examples/panel.c	host->resolve(	Check the optional meter version and keep the independent fallback
+pcm-apply	runtime/src/viewer/pcm.rs	fn pcm<	Apply the live plans locally without waiting for hook callbacks
+pcm-grant	runtime/src/viewer/pcm.rs	fn grant_pcm(	Assign one of four active session slots after approval
+pcm-native	runtime/src/audio.rs	viewer.pcm(	Apply approved plans to the decoded stream
+pcm-observe	runtime/src/viewer/pcm.rs	fn pcm_snapshot(	Take only the latest approved block and recheck the lease
+pcm-output	runtime/src/local_audio.rs	viewer.pcm(	Apply approved plans before local output
+pcm-plan	runtime/src/viewer/pcm.rs	fn mix(	Write bounded gain and balance to this hook’s own plan
+peer	abi/src/common.rs	fn invoke_with(	Invoke the endpoint's own reverse callback
+peer-approval	runtime/src/plugins/native/protocol/peer.rs	fn approve(	Pin one already-connected TCP stream to the approved endpoint
+peer-call	runtime/src/plugins/native/protocol.rs	if let Some(call) = self.host.module().extensions.protocol.call_connected	Dispatch a permitted command with the approved connection
+peer-invoke	groups/adapter/src/services.rs	fn invoke(	Check the invoke arguments and encode the result
+peer-owner	runtime/src/plugins/native/protocol/peer.rs	fn install_protocol_peer_resolver(	Bind the trusted application policy for this protocol
+peer-publish	groups/adapter/src/services.rs	fn publish(	Check the publish arguments and encode the result
+peer-read_event	groups/adapter/src/services.rs	fn read_event(	Check the read_event arguments and encode the result
+peer-read_file	groups/adapter/src/services.rs	fn read_file(	Check the read_file arguments and encode the result
+peer-resolve	groups/adapter/src/services.rs	fn resolve(	Check the resolve arguments and encode the result
+peer-select	runtime/src/plugins/native/protocol/peer.rs	fn resolve_with(	Limit resolution to an active selected operation and activation
+peer-send	runtime/src/plugins/native/protocol/peer.rs	fn transfer(&self, operation:	Transfer bounded bytes while the approval is current
+peer-session	runtime/src/plugins/native/protocol.rs	.negotiate_connected	Negotiate the active session with this connection
+peer-state_get	groups/adapter/src/services.rs	fn state_get(	Check the state_get arguments and encode the result
+peer-state_put	groups/adapter/src/services.rs	fn state_put(	Check the state_put arguments and encode the result
+pin-owner	modules/updates/src/channels.rs	fn pin(	Select the checked release for the declared module
+pins	plugins/src/workers.rs	static WORKERS	Match the bundled worker owner to the pin table
+portable-callback	abi/src/portable/peer.rs	impl<const OBSERVE: bool> vs::Plugin	Dispatch local portable peer callbacks through the attached table
+portable-close	abi/src/portable/native.rs	pub(super) fn retire(	Close the one attached instance before retiring the bridge
+portable-current	host-plugins/src/module/portable.rs	pub(crate) fn allow(	Match the approved application, current stream and requested operation
+portable-diagnostic	host/portable/src/bindings/model.rs	pub fn with_audit_id(	Attach the caller's receipt to an owned diagnostic
+portable-event	host/portable/session/src/session_worker.rs	.event_with(&call.decode()?	Pass an approved event with a scoped service adapter
+portable-load	abi/src/portable/mod.rs	fn open(config:	Load or attach the trusted portable provider
+portable-media	host/portable/session/src/media.rs	impl StreamHooks for Observers	Observe only the explicitly authorized media classes
+portable-ops	host/portable/session/src/session_worker.rs	let capabilities = host.capabilities()	Match the selected binary’s callback mask to its descriptor
+portable-owner	host/portable/src/bindings/host.rs	pub fn observe(	Check the active capability and send a call-scoped observation
+portable-peer	host/portable/session/src/session_worker.rs	.invoke(	Invoke an available scoped import through the private broker
+portable-plane	host/portable/src/bindings/media.rs	pub fn cpu(	Borrow a read-only plane from a provided byte slice
+portable-policy	host-plugins/src/module/portable.rs	fn announce(	Send the signed portable operation descriptor to the dedicated adapter
+portable-prepare	host/portable/session/src/session_worker.rs	.prepare_with(&call.decode()?	Prepare a plan with only the approved service imports
+portable-request	host/portable/src/bindings/service.rs	pub fn new(interface_id	Borrow a versioned method and its argument bytes
+portable-role	host-plugins/src/module/portable.rs	fn channel(	Resolve the explicit prepare, event or custom portable role
+portable-values	host/portable/src/bindings/model.rs	pub fn map<U>	Retain the disposition while mapping a local completion
+portable-view	abi/src/portable/media.rs	fn media_callback(	Publish an expiring view of each permitted CPU plane
+privilege	host/src/privileges.rs	fn validate(&self, level: Level)	Validate the reserved operation and privilege level
+pyro-rtx-platform	modules/host/encode-pyrowave/src/lib.rs	#[cfg(target_os = "linux")] pub const PREPARE_RTX_HDR	Declare RTX HDR preparation for Linux capture sessions
+pyro-scale-platform	modules/host/encode-pyrowave/src/lib.rs	#[cfg(target_os = "linux")] pub fn supports_dmabuf_size	Check mapped sizes for the Linux DMA-BUF path
+qt-action	client/qt/launcheractions.h	void receive(const QJsonObject &reply)	Match the response to the pending action and sequence
+qt-approval	client/qt/launcheractions.h	bool submit(QString action	Validate the command, body and current pending sequence
+qt-args	client/qt/streamsettings.h	bool applyArgs(	Translate only validated settings into launch arguments
+qt-artwork	client/qt/artwork.h	void queue(	Queue an approved catalog image
+qt-calibration	client/qt/calibrationbridge.h	void configure(	Select a calibration target and trusted measurements
+qt-cancel	client/qt/launcherplugins.h	if (action_ == "preview"	Cancel a trusted package preview or inventory request
+qt-close	client/qt/client.h	void disconnectLocal()	Request a local disconnect without ending the remote application
+qt-command	client/qt/client.h	bool runChecked(	Validate and execute the companion command from the client bridge
+qt-control	client/qt/client.h	bool idleLibrary() const	Query current library or viewer state through the owning client
+qt-diagnostics	client/qt/client.h	bool exportLatest(	Choose and export diagnostics under application control
+qt-hosts	client/qt/client.h	QVariantMap serverFields() const	Select declared protocol fields for the current library
+qt-identity	client/qt/client.h	QStringList activePluginIds() const	Read the trusted launcher's currently running plugin identities
+qt-observe	client/qt/client.h	void stageChanged(QString stage)	Publish a bounded stream status to a scene
+qt-paired	client/qt/sceneprotocol.h	inline bool pairedRead(	Check an allowed public paired read
+qt-patch	client/qt/streamsettings.h	bool validPatch(	Validate the allowlist and ranges of a stream settings patch
+qt-pin	client/qt/client.h	void pairingPin(	Expose a PIN only to the trusted pairing interface
+qt-playback	client/qt/client.h	void videoOutput(	Deliver raw companion process output only to trusted Qt consumers
+qt-plugins	client/qt/launcherplugins.h	void run(QString action	Forward a trusted plugin manager request
+qt-probe	client/qt/client.h	void connectivityResult(	Accept the application connectivity summary
+qt-protocol	client/qt/sceneprotocol.h	inline bool invocation(	Validate public field names and supported value types
+qt-public	client/qt/sceneprotocol.h	inline QJsonObject publicReply(	Project allowed reply fields and reject oversize or malformed bodies
+qt-qr	client/qt/client.h	void pairingQr(	Expose a QR challenge only to the trusted pairing interface
+qt-scan	client/qt/discovery.h	void scan(	Start discovery using the application-owned network API
+qt-state	client/qt/launcherplugins.h	void showSettings(	Ask the host to open a settings page
+qt-submit	client/qt/launcheractions.h	void complete(bool ok	Finish one checked action and notify listeners
+qt-version	client/qt/launcheractions.h	int version()	Expose the versioned asynchronous action contract
+raw-encoder	abi/src/sandbox.rs	m if m.starts_with("encoder.")	Attach an approved encoder through the Linux descriptor channel
+redirection-owner	modules/redirection/src/lib.rs	fn allows_paste(	Allow a bounded clipboard request only if the current redirection policy admits it
+registry	abi/src/lib.rs	fn contract(name: &str)	Select a linked endpoint and its build role
+reject-defer	host/src/interfaces.rs	fn defer(	Reject delayed work unless the broker supplies a scoped implementation
+reject-run	host/src/interfaces.rs	fn run_deferred(	Reject redemption without the originating worker connection
+release	abi/src/shared.rs	fn streaming_release_shared_v1(	Release a share without serializing its address
+reported	runtime/native/external/media_worker.cpp	if (op == WithReport)	Return only permitted audio reports or focused feedback
+repository-bound	abi/src/repository/offline.rs	if peer.is_some()	Reject a service peer and oversized settings before decoding
+repository-expanded	abi/src/repository/offline.rs	json(&lut.video_table(parse(input)?)[..])	Expand the selected luma table
+repository-local	abi/src/repository/offline.rs	apply(&mut self.0, method, input)	Use the private handle for local table operations
+repository-luma	abi/src/repository/offline.rs	lut.map_luma(&mut data, method == "luma10")	Apply an admitted table to a local luma buffer
+repository-managed	abi/src/repository.rs	offline::apply(&mut self.operation, method, input)	Apply the same operation to a table acquired by the full manager
+repository-map	abi/src/repository/offline.rs	"map") => json(map.apply(parse(input)?))	Apply an admitted face map to a button mask
+repository-release	abi/src/repository/offline.rs	*operation = None;	Drop this handle’s operation and refuse its later use
+repository-selection	abi/src/repository.rs	if offline::selected(config)	Select the separate immutable table handle at open
+repository-snapshot	abi/src/repository/offline.rs	let Snapshot { offline, artifact } = parse(config)?;	Read the pinned selection separately from its signed bytes
+repository-table	abi/src/repository/offline.rs	Ok(Box::new(Table(Some(verified.operation))))	Retain only the matching verified table
+resolver	host-plugins/src/interfaces/extensions.rs	fn resolve(	Resolve only visible descriptors
+resource	abi/src/resources.rs	fn streaming_bind_v1(	Register a process-local named resource on the owner handle
+review-processor	abi/src/broker/media.rs	"processor.review" =>	Require Linux before reviewing a DMA-BUF processor deployment
+rgba-target	client/include/media_provider.h	} StreamingRenderPixelsV1;	Submit to a bounded, software RGBA target
+scene-artifact	runtime/src/launcher_worker.rs	.isolated_scene()?	Verify the stock scene bytes for the dedicated launcher worker
+scene-stock	plugins/src/plugins/packaged.rs	pub fn isolated_scene(	Require the signed core.launcher-ui update and launcher-ui/1 target
+seat-owner	modules/seat-helpers/src/lib.rs	fn verify(path:	Verify the staged helper set before launching the selected seat
+selection	plugins/src/plugins/packaged.rs	pub fn layout(self)	Resolve the named slot, binding and provider file
+session-dispatch	abi/src/session/worker.rs	fn plan<	Invoke the corresponding typed processing callback and validate its decision
+session-owner	host-plugins/src/interfaces/extensions.rs	fn builtin_for_live_play	Check that the same PLAY is still active before slot acquisition
+session-publication	abi/src/session/worker.rs	fn router(id:	Build the declared callbacks for this session worker
+share	abi/src/shared.rs	fn streaming_open_shared_v1(	Open from a process-local shared service
+snapshot-action	runtime/src/control/snapshot.rs	pub fn session_action(	Decide whether the snapshot admits a new session or a resume request
+snapshot-activity	runtime/src/control/snapshot.rs	pub fn activity(&self)	Read the activity state in an already supplied server snapshot
+snapshot-approve	runtime/src/input/sdl/snapshot.rs	if focused && binding.telemetry	Require the telemetry callback and per-device approval
+snapshot-feedback	runtime/src/input/sdl/snapshot.rs	fn local(&mut self, motors:	Route a checked output only to the matching current device
+snapshot-idle	runtime/src/control/snapshot.rs	pub fn require_idle(&self)	Require the supplied server snapshot to be idle
+snapshot-layout	runtime/src/input/profile.rs	fn plan(&self, pads:	Recover stored controller order, visibility and telemetry choices
+snapshot-policy	runtime/src/input/profile.rs	fn command(cmd:	Read or save the trusted controller policy
+snapshot-resume	runtime/src/control/snapshot.rs	pub fn is_resume(self)	Read the resume classification from a local decision
+snapshot-role	runtime/src/input/profile.rs	fn for_source(	Match the selected controller provider identity and digest
+snapshot-save	runtime/src/input/profile.rs	fn apply(	Validate stored aliases and resolve current attachments
+snapshot-token	runtime/src/input/sdl/snapshot.rs	fn read(	Sample only live selected devices and assign per-attachment tokens
+software-approval	host/sandbox/src/lib.rs	!approval.allows_worker("encoder")	Strip unapproved encoder libraries and channels before launch
+software-grants	abi/src/sandbox/resources.rs	require("encoder");	Request the encoder role for the selected Linux media libraries
+state-allow	host/sandbox/src/lib.rs	fn permits(&self, access:	Separate service discovery, invocation and worker-only grants
+state-connection	host/src/state/worker.rs	fn private(	Obtain the assigned private service channel
+state-edit	host/src/settings/peer.rs	fn set(	Apply only a permitted field and revision through the owner's method
+state-file	host/sandbox/src/files.rs	fn operation_scope(	Resolve an alias to a reviewed path, mode and pinned OS identity
+state-lookup	host/src/state/worker.rs	Request::Resolve { call, interface }	Retain only operations allowed to the caller
+state-read	host/sandbox/src/files.rs	fn access<T>	Check the pinned file identity and requested access before I/O
+state-rpc	host/src/state/worker.rs	fn serve_requests(	Dispatch bounded private service requests and checked replies
+state-run	host/src/state/worker.rs	Request::Completed(completion) =>	Check final completion against the run outcome
+state-secret	host/src/state/worker.rs	Request::SecretExchange	Exchange a protected value through the assigned store
+state-settings	host/src/state/worker.rs	fn publish_settings(	Register the worker schema with scoped edits
+state-start	host/src/state/worker.rs	fn serve_run_checked(	Bind the private run, live approval and worker services
+state-store	host/src/state/worker.rs	fn state_reply(	Restrict the operation to this worker's private store
+state.callback	abi/src/state/context.rs	"worker.reserve" =>	Validate a worker lifecycle request within the active callback scope
+stock	runtime/src/plugins/sdk_worker.rs	fn start_user(	Start a role-pinned bundled worker
+stock-active	plugins/src/plugins/packaged.rs	fn updates_enabled(self	Gate a native replacement on the application’s activation policy
+stock-call	runtime/src/plugins/sdk_worker.rs	fn request(	Exchange one bounded role-specific request
+stock-gamma	host/src/encoder/worker.rs	GAMMA_LUT_MINOR	Negotiate Linux gamma lookup table metadata with descriptor-based frames
+stock-handler	runtime/native/core-builtin/dispatch.rs	fn handler(	Select the stock handler for the worker role
+stock-update	runtime/src/application.rs	fn plugin_manager(self	Restrict plugin manager selection to the permitted source
+stock.common-c	runtime/native/core-builtin/transport.rs	fn request(	Evaluate the bundled transport policy with copied inputs.
+stock.dxgi-render	runtime/native/core-builtin/renderer.rs	fn dxgi(	Validate the DXGI presentation mode or frame plan.
+stock.grayscale	runtime/native/core-builtin/grayscale.rs	fn request(	Apply the checked grayscale policy.
+stock.host-provider.gamestream	runtime/native/core-builtin/host.rs	fn request(	Check a GameStream command and return the bounded action.
+stock.hud	runtime/native/core-builtin/preferences.rs	fn hud(	Select the bundled HUD format.
+stock.input-policy	runtime/native/core-builtin/preferences.rs	fn input_policy(	Return the selected stateless controller and shortcut policy.
+stock.launcher-input	runtime/native/core-builtin/preferences.rs	fn launcher_input(	Resolve the selected launcher input preference.
+stock.launcher-ui	runtime/native/core-builtin/launcher.rs	fn request(	Validate a launcher policy request.
+stock.multiseat	runtime/native/core-builtin/multiseat.rs	streaming_client_multiseat::request	Propose a seat, library projection or current session check.
+stock.opus-sdl	runtime/native/core-builtin/audio.rs	fn request(	Select the bounded Opus or playback policy.
+stock.sdl-desktop	runtime/native/core-builtin/desktop.rs	fn request(	Return a checked desktop input policy.
+stock.sdl-gamepad	runtime/native/core-builtin/gamepad.rs	fn request(	Validate the stock controller policy.
+stock.sdl-render	runtime/native/core-builtin/renderer.rs	fn sdl(	Validate the SDL presentation or frame plan.
+stock.session-provider.gamestream	runtime/native/core-builtin/session.rs	fn request(	Select a valid profile, sink and bitrate.
+stock.stereo-worker	runtime/native/core-builtin/audio.rs	fn request(	Process a bounded stereo module request.
+stock.video-decoder	runtime/native/core-builtin/decoder.rs	fn request(	Validate frame or packet policy and recommend a supported decode path.
+stock.xinput	runtime/native/core-builtin/xinput.rs	fn request(	Evaluate the selected XInput policy.
+timing-batch	modules/client/core-vrr/worker.cpp	case Op::PlanRepair:	Combine the Windows timing decision and repair response
+timing-batched	modules/client/pacing_broker.cpp	streaming_sdk_can_batch(connection.worker, repair)	Require both policy channels to share the stock worker
+timing-bind	modules/client/pacing_broker.cpp	Op::ApiBindings	Send bounded API bindings and an approved clock origin on setup
+timing-import	modules/client/core-vrr/worker.cpp	h.op == Op::ApiBindings	Validate the worker-local API imports before use
+timing-legacy	modules/client/pacing.cpp	void ml_pace_timed_ready(	Preserve compatibility while avoiding duplicate reserve charges in the stock policy
+timing-listed	modules/client/core-vrr/worker.cpp	case Op::Capabilities:	Require the external package before returning its flags
+timing-masked	modules/client/pacing_broker.cpp	if (!(bits & Window))	Remove optional table entries absent from the worker reply
+timing-packaged	modules/client/core-vrr/worker.cpp	Ack capabilities() const	Build the external package capability mask from its actual table
+timing-panel	modules/client/core-vrr/worker.cpp	case Op::Panel:	Return the combined Windows timing panel
+timing-play	modules/client/core-vrr/worker.cpp	dispatch_playout(playout, in, out)	Select the Linux playout method
+timing-playable	modules/client/core-vrr/worker.cpp	if (playout.complete())	Require every playout export for a Linux package
+topics	host/src/interfaces/extensions.rs	fn publish(	Append to a bounded typed topic
+topology	client/qt/launcheractions.h	emit controllersChanged()	Signal an authorized, payload-free topology invalidation
+trusted-peer	groups/adapter/src/lib.rs	pub unsafe fn query(	Query a caller-pinned, explicitly trusted table
+trusted-router	groups/adapter/src/lib.rs	pub fn trusted_router(	Build a scoped router from the approved resident table
+tsuki-action	Tsuki/ui/windows/launcherbroker.h	void handle(const QJsonObject &request)	Validate request shape, rate, sequence and single-flight state
+tsuki-active	Tsuki/ui/windows/launcherbroker.h	bool available()	Check activation, pending confirmation, playback and revocation
+tsuki-allowed	Tsuki/ui/windows/launcherpreferences.h	bool restrictedScene() const	Restrict application preference access in isolated scenes
+tsuki-artwork	Tsuki/ui/windows/isolated/hostbridge.h	void cover(	Return a host-validated cover through the scene transport
+tsuki-bridge	Tsuki/ui/windows/isolated/workerbridge.h	class WorkerBridge	Bind the QML surface to the private launcher transport
+tsuki-calibration	Tsuki/ui/windows/isolated/workerbridge.h	class WorkerCalibration	Receive scoped wizard state and send a typed calibration command
+tsuki-cancel	Tsuki/ui/windows/isolated/hostbridge.h	void cancelPeerOperation()	Dismiss the pending approval or cancel the active read
+tsuki-choice	Tsuki/ui/windows/isolated/hostbridge.h	op == "selection/1"	Check the current library and selection before saving it
+tsuki-confirm	Tsuki/ui/windows/confirmation.h	class Confirmation	Request a decision in an application-owned window
+tsuki-control	runtime/src/application.rs	pub fn stream_with_peers(	Require explicit stream control arguments from the application
+tsuki-controller	Tsuki/ui/windows/launcherbroker.h	void startControllers(	Request current controller rows from the trusted companion
+tsuki-cover	Tsuki/ui/windows/isolated/workerbridge.h	class WorkerArtwork	Receive cover data without a path to the cache
+tsuki-display	Tsuki/ui/windows/isolated/worker.cpp	displayWatcher.start(	Send the bounded scene-local display settings snapshot
+tsuki-host	Tsuki/ui/windows/isolated/hostbridge.h	void handle(const QJsonObject &request)	Parse the bounded request on the active host bridge
+tsuki-local	Tsuki/ui/windows/clientbridge.h	class Client : public	Bind application-owned launcher storage and services
+tsuki-locked	Tsuki/ui/windows/launcherpreferences.h	bool pluginGuestAdmin() const	Disallow independent changes to administrator permission
+tsuki-manager	Tsuki/ui/windows/isolated/workerbridge.h	class WorkerPlugins	Expose a read-only public plugin projection
+tsuki-manifest	Tsuki/ui/windows/launcherpreferences.h	class LauncherPreferences	Read the application-selected launcher preferences
+tsuki-modules	Tsuki/ui/windows/coreupdates.h	class CoreUpdates	Resolve updates from trusted core module channels
+tsuki-network	Tsuki/ui/windows/isolated/hostbridge.h	cmd == "test-network"	Require the saved PC and approved network-test command
+tsuki-no-path	Tsuki/ui/windows/isolated/workerbridge.h	QString diagnosticsDir()	Withhold local diagnostics paths and exports
+tsuki-open-settings	Tsuki/ui/windows/isolated/hostbridge.h	canOpenSettings(page)	Require a projected settings page and application confirmation
+tsuki-options	Tsuki/ui/windows/isolated/hostbridge.h	bool launchArguments(	Validate launch options against the current host-generated seat choice
+tsuki-owned	Tsuki/ui/windows/isolated/hostbridge.h	canOpenSettings(sceneOwner)	Require a current editor and the approved scene owner
+tsuki-paired	Tsuki/ui/windows/isolated/hostbridge.h	void peerOperation(	Authorize a paired read for the current library with a deadline
+tsuki-pc	Tsuki/ui/windows/launcherbroker.h	void pcAction(	Recheck the selected PC or discovery state after confirmation
+tsuki-persist	Tsuki/ui/windows/isolated/display.h	void flush()	Persist settings for this scene owner
+tsuki-picture	Tsuki/ui/windows/isolated/hostbridge.h	op == "artwork/1"	Authorize a current artwork ID and check the generation and request budget
+tsuki-plugin-pending	Tsuki/ui/windows/isolated/workerbridge.h	bool busy() const	Expose this activation's pending read or confirmed write
+tsuki-plugin-state	Tsuki/ui/windows/isolated/workerbridge.h	void update(const QJsonObject &reply)	Receive the current approved provider and settings page list
+tsuki-plugin-write	Tsuki/ui/windows/isolated/workerbridge.h	if (last == "save-settings"	Allow only the activation-owned page and the state query
+tsuki-preference	Tsuki/ui/windows/launcherbroker.h	void viewAction(	Confirm and recheck the selected game or paired launch options
+tsuki-prepare	Tsuki/ui/windows/clientbridge.h	bool prepareStream(	Merge allowed host and per-game settings for launch
+tsuki-presentation	Tsuki/ui/windows/launcherpreferences.h	void setDisplayMode(	Apply a checked scene display mode
+tsuki-probe	Tsuki/ui/windows/isolated/hostbridge.h	due(probeTime, 5000)	Restrict the probe to a known PC and limit repeated requests
+tsuki-profile	Tsuki/ui/windows/launcherbroker.h	void profile(const QString &action	Check the selected PC and current application scope
+tsuki-profiles	Tsuki/ui/windows/isolated/hostbridge.h	send({{"op", "profiles/1"}	Refresh projected settings for known PCs after an approved save
+tsuki-reorder	Tsuki/ui/windows/launcherbroker.h	void changeControllers(	Check current aliases, ordering, visibility and telemetry choices
+tsuki-reply	Tsuki/ui/windows/isolated/workerbridge.h	op == "init"	Read the scoped launcher state and typed responses
+tsuki-root	Tsuki/ui/windows/isolated/sandbox.h	bool start(QProcess	Start the selected restricted launcher scene
+tsuki-run	Tsuki/ui/windows/isolated/hostbridge.h	void run(const QJsonObject &request)	Check command, argument count, selected PC and current library
+tsuki-save	Tsuki/ui/windows/clientbridge.h	bool saveStreamPatch(	Persist the validated patch and check the stored result
+tsuki-scene	Tsuki/ui/windows/isolated/scene.h	class SceneWindow	Bind the scene to the currently selected input context
+tsuki-stage	Tsuki/ui/windows/isolated/workerbridge.h	void stage(	Stage allowed legacy preferences through the new stream action
+tsuki-stopscan	Tsuki/ui/windows/isolated/hostbridge.h	op == "stopScan"	Stop only the discovery scan started for this scene
+tsuki-summary	Tsuki/ui/windows/isolated/hostbridge.h	client.probeStatus(playing, paired)	Return the bounded paired and playing flags only
+tsuki-test	Tsuki/ui/windows/isolated/calibrationhost.h	wizard.testBandwidth()	Run approved bandwidth or decoder work through the trusted wizard
+tsuki-testing	Tsuki/ui/windows/launcherpreferences.h	void setTestMode(	Apply the scene-local development flag
+tsuki-updates	Tsuki/ui/windows/launcherupdates.h	class LauncherUpdates	Apply trusted launcher update policy
+tsuki-view	Tsuki/ui/windows/isolated/hostbridge.h	void snapshot(	Project the active library for the private scene
+tsuki-wake	Tsuki/ui/windows/launcherbroker.h	action == "wake"	Verify a saved PC and recheck its stored address after confirmation
+tsuki-wake-send	Tsuki/ui/windows/clientbridge.h	bool wakePc(	Send the Wake-on-LAN packet for the known PC
+tsuki-wizard	Tsuki/ui/windows/isolated/calibrationhost.h	void handle(const QJsonObject &m)	Check the selected PC, current generation and permitted calibration phase
+tsuki-write	Tsuki/ui/windows/isolated/hostbridge.h	client.plugins()->run("save-settings"	Commit the approved settings delta through the existing companion
+unit-close	groups/adapter/src/unit.rs	fn drop(	Release a worker-local instance during orderly teardown
+unit-dispatch	groups/adapter/src/unit.rs	fn dispatch(	Dispatch a bounded method through the validated plugin table
+unit-image	groups/adapter/src/image.rs	fn installed(count:	Load staged unit slots only
+unit-limits	groups/adapter/src/ffi.rs	fn code(	Map transport errors to bounded C status values
+unit-load	groups/adapter/src/unit.rs	fn query(	Query the plugin ABI and validate its descriptor
+unit-local	groups/adapter/src/unit.rs	fn local_call(	Route a method to a co-resident library in the same approved trust unit
+unit-v4	groups/adapter/src/main.rs	fn start()	Require scoped v4 mode and the verified worker environment
+update-source	host-plugins/src/queue.rs	fn save_channel(	Save the approved update channel for this owner
+video-decoder-value	runtime/src/video/mode.rs	impl DecoderPolicy { pub fn parse(	Parse a caller-supplied decoder selection
+view	abi/src/resources.rs	fn streaming_view_v1(	Look up a typed callback-scoped resource
+viewer-accept	runtime/native/external/video_host.cpp	bool table(	Build the validated media table for this role
+viewer-activate	runtime/src/plugins/authority.rs	fn callbacks(slot: Slot, provider:	Check active command, contract and current callback grants
+viewer-apply	runtime/src/viewer.rs	fn complete(&mut self	Correlate the response with the pending request and live session
+viewer-audio	runtime/src/viewer.rs	fn audio(&self, sample:	Append a measured audio sample
+viewer-audio-in	runtime/native/external/audio_worker.cpp	bool audio_call(	Perform the bounded audio operation
+viewer-audio-out	runtime/native/external/audio_host.cpp	audio_open(	Negotiate the host-owned output format
+viewer-binds	runtime/native/external/media_worker.cpp	if (op == Bind)	Install the bounded API bindings in the worker
+viewer-bridge	runtime/src/plugins/native/external.rs	fn bridge_provider(	Build the selected worker's scoped broker table
+viewer-builtin	runtime/src/plugins/sdk_worker/shared.rs	fn open(owner:	Open the authenticated bundled worker role
+viewer-canvas	modules/client/pacing_broker.cpp	int draw(	Replay bounded graph commands on the host canvas
+viewer-change	plugins/src/plugins/live.rs	fn apply(	Apply a supported live change with revocation checks
+viewer-choose	runtime/native/external/video_worker.cpp	op != ChooseDecoder	Send only the checked decoder class mask to the worker
+viewer-classes	plugins/src/native/decoder.rs	pub fn decoder_plan(	Accept only an active nonempty subset of the offered classes
+viewer-compose	runtime/native/external/chain_host.h	filter(	Carry the bounded filter continuation back to its owner
+viewer-context	plugins/src/plugins/client_protocol/extensions.rs	fn context(&self, source:	Project only the approved fields into the connection context
+viewer-data	runtime/native/external/data_wire.h	inline bool valid(	Validate encoding, offsets and record bounds on the copied data view
+viewer-decode	runtime/native/external/video_worker.cpp	bool decode(	Validate packet and frame bounds during decode
+viewer-discover	runtime/src/plugins/native/external.rs	fn bridge_with(	Validate the selected owner and imports for this activation
+viewer-draw	runtime/native/external/draw_worker.cpp	bool draw_call(	Render the selected overlay or copy a validated effect plan
+viewer-effect	plugins/src/native/draw.rs	fn checked_plan(	Require the supported immutable value layout and permitted ranges
+viewer-feedback	runtime/native/external/media_worker.cpp	if (op == LocalFeedback	Read a bounded local feedback pulse
+viewer-fields	plugins/src/plugins/live.rs	fn fields(	Resolve the read grant and selected provider revision
+viewer-filter	runtime/native/external/media_worker.cpp	if (op == Filter	Validate the frame and run the selected filter
+viewer-gl	modules/client/effect_gl.h	streaming_gl_effect(	Submit the approved shader effect in the trusted GL presenter
+viewer-hook	runtime/native/external/input_worker.cpp	bool sample(	Decode the hook message and issue the declared callback
+viewer-input	runtime/native/external/input_worker.cpp	bool input_call(	Dispatch a validated controller, desktop or hook message
+viewer-input-table	runtime/native/external/input_host.cpp	input_table(	Expose only declared, size-compatible input callbacks
+viewer-inspect	runtime/native/external/media_worker.cpp	bool inspect(	Validate ABI, role, size, capability flags and optional exports
+viewer-launch	runtime/src/plugins/launch.rs	fn verify(worker:	Revalidate launch routing against the selected paired host
+viewer-layer	runtime/native/external/video_worker.cpp	bool layer(	Evaluate the optional layer schedule or output in the worker
+viewer-luma	plugins/src/plugins.rs	fn map_luma(	Apply the bounded luma transform
+viewer-manifest	plugins/src/plugins.rs	fn verify_bytes(	Check the signed declarative module and its bounded payload
+viewer-map	plugins/src/plugins.rs	fn apply(self, buttons:	Map selected controller buttons
+viewer-map-snapshot	runtime/native/external/input_worker.cpp	bool map_pads(	Map the host-supplied device snapshots to checked controller rows
+viewer-messages	plugins/src/plugins/client_protocol.rs	fn share(&self, hook:	Select the share belonging to this session hook
+viewer-metrics	runtime/native/external/audio_host.cpp	metrics(	Retrieve the optional measured output telemetry
+viewer-observe	runtime/src/viewer.rs	fn snapshot(&mut self)	Read scoped visibility, metric samples and approved live fields
+viewer-output	runtime/native/external/input_sdl_host.cpp	sdl_feedback(	Require the approved output target before device submission
+viewer-pace	modules/client/pacing_broker.cpp	streaming_pacing_broker_load_external(	Select an independent timing library in its own worker
+viewer-pace-detail	modules/client/core-vrr/worker.cpp	case Op::PlanDetail:	Return measured timing detail with the policy decision
+viewer-pace-graph	modules/client/core-vrr/worker.cpp	case Op::Graph:	Copy graph samples within the bounded timing transport
+viewer-pace-handler	modules/client/core-vrr/worker.cpp	bool load()	Validate the provider table and negotiate optional callbacks
+viewer-pace-plan	modules/client/core-vrr/worker.cpp	case Op::Plan:	Compute the policy decision for the current frame
+viewer-pace-setting	modules/client/core-vrr/worker.cpp	case Op::ApplySetting:	Apply an approved live update to the selected timing policy
+viewer-pace-worker	runtime/src/plugins/sdk_worker/shared.rs	fn external_pacing(	Start the dedicated timing policy channel
+viewer-pacing	runtime/src/viewer.rs	fn pacing(&self, sample:	Append a timestamp pacing sample
+viewer-pad-effect	runtime/native/external/input_worker.cpp	bool pad_effect(	Evaluate feedback for the current scoped attachment
+viewer-pad-extra	runtime/native/external/input_worker.cpp	bool attributes(	Copy optional per-slot attributes
+viewer-pad-payload	runtime/native/external/input_worker.cpp	bool payload(	Validate the tagged controller feedback payload
+viewer-pad-surface	runtime/native/external/input_worker.cpp	bool surface(	Validate and copy per-slot touch surfaces
+viewer-parse	plugins/src/viewer.rs	fn parse(input:	Decode a bounded typed proposal
+viewer-point	client/src/participation.rs	pub struct ViewerHooks	Invoke only the selected linked transform, observer or contributor
+viewer-policy	plugins/src/plugins/local.rs	fn checked(item:	Verify the approved Linux-only local module before activation
+viewer-prepare	runtime/src/plugins/launch.rs	(self.provider.prepare)(	Apply the linked routing provider's validated launch plan
+viewer-private	plugins/src/negotiation.rs	pub fn private_viewer(	Identify an activation requesting a private device or audio scope
+viewer-private-open	runtime/src/plugins/native/external.rs	p.private_hook,	Require an independent worker for the private hook
+viewer-private-select	runtime/src/session/wire.rs	selection.provider.private_hook = private	Derive the process requirement from the selected hook’s own grants
+viewer-profile	runtime/src/viewer.rs	if self.grants.contains(&Grant::StreamRead)	Project only the active stream profile for a permitted snapshot
+viewer-project	runtime/src/plugins/launch.rs	fn project(endpoint:	Project the approved library row
+viewer-protocol	plugins/src/plugins/client_protocol.rs	fn from_declaration(	Parse a declarative client protocol and its validated settings
+viewer-render	runtime/native/external/video_worker.cpp	bool present(	Submit the copied software frame in the worker-local presenter
+viewer-repair	modules/client/repair_broker.c	streaming_repair_open(	Start a host-selected repair policy
+viewer-repair-call	runtime/src/plugins/sdk_worker/shared.rs	fn plan_repair(	Request a bounded repair decision without exporting device resources
+viewer-request	runtime/src/viewer.rs	pub fn request(	Check viewer grants, activation and request state
+viewer-reverse	runtime/native/external/stream_host.cpp	size_t dispatch(	Check the active stream service and payload
+viewer-role	plugins/src/plugins/packaged.rs	fn arrange(&mut self, slot: Slot)	Order approved providers and resolve claims for a slot
+viewer-routes	plugins/src/plugins/client_protocol/extensions.rs	fn authorize_connected(	Validate the negotiated connected method in this hook's own scope
+viewer-run	runtime/native/external/media_worker.cpp	bool dispatch(	Dispatch only a permitted command on this media role
+viewer-sample	runtime/native/external/input_worker.cpp	bool controllers(	Return controller samples and optional per-device detail
+viewer-save	plugins/src/plugins/live.rs	fn save(	Validate and save an approved field
+viewer-schema	runtime/src/viewer.rs	fn valid_settings(	Check the allowed stream settings patch
+viewer-sdl	runtime/native/external/input_sdl_host.cpp	sdl_snapshot(	Copy a selected SDL device snapshot into the private channel
+viewer-seat	runtime/multiseat/src/policy.rs	pub fn request(	Check the bounded seat query and return only an accepted result
+viewer-service	runtime/native/external/stream_worker.cpp	int32_t service(	Request an approved service on the active stream channel
+viewer-settings	runtime/native/external/media_worker.cpp	if (op == ApplySettings	Deliver a bounded field change to the optional provider export
+viewer-setup	runtime/native/external/media_worker.cpp	bool open(Reader	Open a worker-local instance with copied settings
+viewer-shortcuts	runtime/native/external/input_worker.cpp	void shortcut(	Map approved desktop inputs into checked requests
+viewer-source	runtime/native/external/video_worker.cpp	bool snapshot(	Copy the approved source into bounded image storage
+viewer-stream	runtime/native/external/stream_worker.cpp	bool run(	Dispatch one bounded stream-provider request
+viewer-support	runtime/native/external/apis_worker.h	bind(	Bind same-library entries and the bounded core callback surface
+viewer-upload	runtime/native/external/draw_host.cpp	paint(	Composite the bounded result in the trusted presenter
+viewer-visible	runtime/src/viewer.rs	fn set(&self, visible:	Set the authoritative graph visibility
+viewer-vrr	modules/client/pacing_broker.cpp	streaming_pacing_broker_load(	Open the stock timing implementation
+viewer-wire	runtime/src/session/wire.rs	fn streaming_pacing_detail(	Publish checked handoff timing into the active viewer
+vk-map	modules/client/input/src/lib.rs	pub fn vk_override(	Select and validate a signed keyboard map before lookup
+win-broker	host/sandbox/windows/src/lib.rs	fn spawn_broker_checked(	Stage a fixed reviewed image set and require LPAC
+win-deadline	host/src/encoder/worker/windows_media.rs	fn set_deadline(&mut self	Enforce the active CPU encoder transaction deadline on the host
+win-file-id	host/sandbox/windows/src/image.rs	pub fn open_package_file_with_id(	Hold the checked package file and stable identity
+win-files	host/sandbox/windows/src/image.rs	pub fn open_package_files(	Pin checked image identities across the complete member list
+win-package	host/sandbox/windows/src/image.rs	fn open_package_file(	Inspect the reviewed package images before staging
+win-package-dir	host/sandbox/windows/src/image.rs	fn read_package_dir(	Check entries in an authorized package directory
+win-provider	host/sandbox/windows/src/lib.rs	fn spawn_package_checked(	Stage checked provider bytes and fixed child pipes
+win-scene	host/sandbox/windows/src/lib.rs	fn spawn_scene_checked(	Launch the selected scene adapter from reviewed bytes
+win-sdl	host/sandbox/windows/src/image.rs	fn desktop_sdl(	Resolve the host-selected SDL runtime
+win-user	host/sandbox/windows/src/identity.rs	fn eligible_user_session(	Check the Windows session token for an eligible launch
+windows-encoder-active	host-plugins/src/interfaces/encoder/startup.rs	pub fn playback_attempt_for_capture(	Check the user session and source predicate before creating the attempt
+windows-encoder-check	host-plugins/src/interfaces/encoder/startup.rs	if self.source_active.as_ref().is_some_and(	Recheck source eligibility on each worker launch
+windows-encoder-lease	host-runtime/crates/core/src/encoder/playback.rs	.playback_attempt_for_capture(move	Retire the generation when the approved input desktop ceases to be eligible
+windows-encoder-owner	abi/src/broker/media.rs	self.pinned.playback_attempt()	The ordinary broker starts the pinned provider without a desktop predicate
+windows-encoder-selection	host-runtime/crates/core/src/encoder/playback.rs	pub(crate) fn cpu_capture_registry(	Require a provider-qualified preference and a current approval
+with-report	runtime/native/external/media_host.cpp	transfer(ctx, WithReport	Combine the permitted callback and its report into one worker exchange
+worker	host/src/interfaces/worker.rs	fn publish_with_context	Serve the negotiated descriptor and bounded worker requests

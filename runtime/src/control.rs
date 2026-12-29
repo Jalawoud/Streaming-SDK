@@ -1,5 +1,6 @@
 mod pairing_qr;
 pub(crate) mod routes;
+mod snapshot;
 pub(crate) mod usbip;
 use crate::plugins::client_protocol::Protocol;
 use openssl::{
@@ -32,7 +33,7 @@ use std::{
 };
 use streaming_client_plugins::routes::MAX_HTTP;
 
-pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+pub use snapshot::{Activity, Result, Server, SessionAction};
 const TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_COVER: usize = 8 * 1024 * 1024;
 const PIN_WAIT: Duration = Duration::from_secs(9 * 60);
@@ -132,11 +133,20 @@ impl Read for PinResponse {
 pub struct Cancellation {
     stopped: AtomicBool,
     socket: Mutex<Option<TcpStream>>,
+    // Only hook workers install this guard. A worker can be retired while
+    // server status is being revalidated or before a paired request is sent.
+    current: std::sync::OnceLock<streaming_client_plugins::viewer::Current>,
 }
 
 impl Cancellation {
+    pub(crate) fn follow(&self, current: streaming_client_plugins::viewer::Current) {
+        if self.current.set(current).is_err() {
+            self.stop();
+        }
+    }
+
     pub fn stopped(&self) -> bool {
-        self.stopped.load(Ordering::Acquire)
+        self.stopped.load(Ordering::Acquire) || self.current.get().is_some_and(|current| !current())
     }
 
     pub fn stop(&self) {
@@ -203,24 +213,6 @@ impl Endpoint {
     }
 }
 
-pub struct Server {
-    pub fields: Option<Vec<u8>>,
-    pub run: Option<String>,
-    pub name: String,
-    pub id: String,
-    pub state: String,
-    pub app: u32,
-    pub version: String,
-    pub gfe_version: Option<String>,
-    pub codecs: u32,
-    pub https_port: u16,
-    pub sleep_supported: bool,
-    pub paired_session_control: bool,
-    pub legacy_pyrowave: bool,
-    pub addresses: [String; 4],
-    pub paired: bool,
-}
-
 // Keep the public discovery snapshot independent of authenticated metadata.
 // Only a pinned request can construct a launch snapshot.
 pub(crate) struct LaunchServer {
@@ -244,25 +236,7 @@ impl std::ops::Deref for LaunchServer {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum Activity {
-    Idle,
-    ReportedApp,
-    Undetermined,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SessionAction {
-    Launch,
-    Resume,
-    ResumePaired,
-}
-
 impl SessionAction {
-    pub fn is_resume(self) -> bool {
-        self != Self::Launch
-    }
-
     fn request(self, app: u32, mut query: String) -> (&'static str, &'static str, String) {
         if self == Self::ResumePaired {
             query.push_str(&format!("&pairedSessionApp={app}"));
@@ -309,51 +283,6 @@ impl Server {
             paired: field(root, "PairStatus")? == "1",
         })
     }
-
-    pub fn activity(&self) -> Activity {
-        if self.app == 0 && self.state.ends_with("_SERVER_FREE") {
-            Activity::Idle
-        } else if self.app != 0 && self.state.ends_with("_SERVER_BUSY") {
-            Activity::ReportedApp
-        } else {
-            Activity::Undetermined
-        }
-    }
-
-    pub fn session_action(
-        &self,
-        app: u32,
-        resume_requested: Option<bool>,
-    ) -> Result<SessionAction> {
-        let action = match self.activity() {
-            Activity::Idle => SessionAction::Launch,
-            Activity::ReportedApp if self.app == app => {
-                if self.paired_session_control {
-                    SessionAction::ResumePaired
-                } else {
-                    SessionAction::Resume
-                }
-            }
-            Activity::ReportedApp => return Err("the host reports a different running app".into()),
-            Activity::Undetermined => return Err("the host's session state is unclear".into()),
-        };
-        match resume_requested {
-            Some(true) if !action.is_resume() => Err(
-                "the app is no longer reported running; refresh the library to launch it".into(),
-            ),
-            Some(false) if action.is_resume() => {
-                Err("the app is already running; refresh the library to resume it".into())
-            }
-            _ => Ok(action),
-        }
-    }
-
-    pub fn require_idle(&self) -> Result<()> {
-        if self.activity() != Activity::Idle {
-            return Err("host does not report an idle session".into());
-        }
-        Ok(())
-    }
 }
 
 pub struct App {
@@ -361,6 +290,23 @@ pub struct App {
     pub id: u32,
     pub title: String,
     pub details: Option<Vec<u8>>,
+}
+
+/// Presentation only. Launch preflight still uses the original pinned catalog.
+pub(crate) fn visible_apps(apps: Vec<App>) -> Vec<App> {
+    let Some(hooks) = crate::HOOKS.get() else {
+        return apps;
+    };
+    let mut shown: Vec<_> = apps
+        .into_iter()
+        .filter_map(|mut app| {
+            let listing = hooks.listing(app.id, app.title)?;
+            app.title = listing.title;
+            Some((listing.order, app))
+        })
+        .collect();
+    shown.sort_by_key(|(order, _)| *order);
+    shown.into_iter().map(|(_, app)| app).collect()
 }
 
 pub struct Launch {
@@ -755,7 +701,7 @@ impl Paired {
 
     pub fn library(&self, details: bool) -> Result<(Server, Vec<App>)> {
         let (snapshot, apps) = self.launch_library(details)?;
-        Ok((snapshot.server, apps))
+        Ok((snapshot.server, visible_apps(apps)))
     }
 
     pub(crate) fn launch_library(&self, details: bool) -> Result<(LaunchServer, Vec<App>)> {
@@ -1545,6 +1491,9 @@ fn http_bytes<'a>(
     );
     if let Some((identity, pinned)) = tls {
         let mut connection = pinned_tls(tcp, addr, identity, pinned)?;
+        if cancellation.is_some_and(Cancellation::stopped) {
+            return Err("session stopped before paired request".into());
+        }
         connection.write_all(raw.as_bytes())?;
         match operation {
             HttpOp::Extension(mut x) => {

@@ -3,6 +3,9 @@
 use super::{abi, bridge};
 use std::{ffi::c_void, path::PathBuf};
 
+#[cfg(target_env = "gnu")]
+mod history;
+
 unsafe extern "C" {
     fn streaming_test_external_draw(
         mode: u32,
@@ -60,6 +63,103 @@ fn isolated_draw_windows() -> crate::control::Result<()> {
             )
         };
         assert_eq!(line, 0, "{folder} failed at external_draw_warp.cpp:{line}");
+    }
+    Ok(())
+}
+
+#[cfg(target_env = "gnu")]
+#[test]
+#[ignore = "requires Windows AppContainer, D3D11 and a GNU C compiler"]
+fn isolated_effect_plans_windows() -> crate::control::Result<()> {
+    use super::super::{Factories, Mode, Profile, VideoDraw, draw::EffectPlan, video_open};
+    unsafe extern "C" {
+        fn streaming_test_dxgi_effect(
+            plans: *const EffectPlan,
+            hardware: i32,
+            output: *mut u32,
+            count: usize,
+        ) -> i32;
+    }
+
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    Factories::<VideoDraw>::draw_package(root, "plan")?;
+    let stack = tempfile::tempdir()?;
+    Factories::<VideoDraw>::draw_stack(stack.path())?;
+    let mode = Mode {
+        width: 128,
+        height: 64,
+        fps: 60,
+    };
+    let hardware = std::env::var_os("STREAMING_REQUIRE_HARDWARE").is_some();
+    let mut reference = None;
+    for sandbox in [false, true] {
+        let mut plans = vec![];
+        let mut owners = vec![];
+        for (sharp, deband, dither) in [
+            (false, 0, 0),
+            (true, 0, 0),
+            (false, 8, 0),
+            (false, 0, 2),
+            (true, 8, 2),
+        ] {
+            Factories::<VideoDraw>::set_plan(root, sharp, deband, dither)?;
+            Factories::<VideoDraw>::take_draw_traffic();
+            let (factories, grants) = Factories::<VideoDraw>::plan_fixture(root, sandbox)?;
+            let opened =
+                factories.open(video_open(mode, Profile::H264), std::ptr::null_mut(), 0)?;
+            let traffic = Factories::<VideoDraw>::take_draw_traffic();
+            assert_eq!(sandbox, traffic.0 != 0);
+            let (_, value) = opened.effect_plan().ok_or("plan was not active")?;
+            assert_eq!(
+                (value.scale, value.deband, value.dither),
+                (sharp.into(), deband, dither)
+            );
+            assert_eq!(Factories::<VideoDraw>::take_draw_traffic(), (0, 0, 0));
+            plans.push(value);
+            owners.push((opened, grants));
+            eprintln!("sandbox={sandbox}, {value:?}, setup traffic={traffic:?}");
+        }
+        // Feed the combined case from two independently authorized plugins
+        // into the same production shader used for the single-effect cases.
+        let (factory, leases) = Factories::<VideoDraw>::plan_group(stack.path(), sandbox)?;
+        let group = factory.open(video_open(mode, Profile::H264), std::ptr::null_mut(), 0)?;
+        assert_eq!(group.running().count(), 2);
+        let (_, combined) = group.effect_plan().ok_or("missing cooperative plan")?;
+        assert_eq!(plans[4], combined);
+        plans[4] = combined;
+        eprintln!("sandbox={sandbox} D3D11 combined case from two plans {combined:?}");
+        let mut pixels = vec![0; 2 * 6 * 256 * 128];
+        // SAFETY: five checked records and two sets of six 256x128 surfaces.
+        // The test uses only a trusted offscreen D3D11 device and retains no pointers.
+        let line = unsafe {
+            streaming_test_dxgi_effect(
+                plans.as_ptr(),
+                i32::from(hardware),
+                pixels.as_mut_ptr(),
+                pixels.len(),
+            )
+        };
+        assert_eq!(line, 0, "offscreen test failed at dxgi_effect.c:{line}");
+        leases["core.video-draw.upscale"].revoke();
+        assert_eq!(group.effect_plan().unwrap().1.scale, 0);
+        leases["core.video-draw.plan"].revoke();
+        assert!(group.effect_plan().is_none());
+        for (opened, grants) in owners {
+            grants.revoke();
+            assert!(opened.effect_plan().is_none());
+            let live = opened[0].module().live.as_ref().unwrap();
+            assert!(!live.editable());
+            assert!(live.apply("deband", &6.into(), Default::default()).is_err());
+        }
+        if let Some(expected) = &reference {
+            assert!(
+                &pixels == expected,
+                "AppContainer and trusted pixels differ"
+            );
+        } else {
+            reference = Some(pixels);
+        }
     }
     Ok(())
 }

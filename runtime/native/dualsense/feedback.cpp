@@ -52,8 +52,9 @@ void retire() {
 }
 } // namespace
 
-extern "C" void ml_pad_feedback_select(SDL_GameController* handle, int isDualSense,
-                                       uint16_t* capabilities, uint64_t* owner) {
+extern "C" void ml_pad_feedback_select_scaled(SDL_GameController* handle, int isDualSense,
+                                              uint16_t* capabilities, uint64_t* owner,
+                                              uint8_t percent) {
     if (handle != selected) {
         retire();
         selected = handle;
@@ -87,15 +88,20 @@ extern "C" void ml_pad_feedback_select(SDL_GameController* handle, int isDualSen
         pending = {};
     }
     if (!selected) return;
+    // Apply a trusted limit on the owner thread. Stopped channels stay
+    // stopped and the unscaled request still has priority over local pulses.
+    auto scale = [percent](uint16_t strength) -> uint16_t {
+        return percent < 100 ? static_cast<uint16_t>(strength * percent / 100) : strength;
+    };
     if (state.rumble && (caps & LI_CCAP_RUMBLE)) {
         auto [low, high] = *state.rumble;
         remoteMotors = low || high;
         if (!DualSenseHaptics::playing(player))
-            SDL_GameControllerRumble(selected, low, high, 30000);
+            SDL_GameControllerRumble(selected, scale(low), scale(high), 30000);
     }
     if (state.triggers && (caps & LI_CCAP_TRIGGER_RUMBLE)) {
         auto [left, right] = *state.triggers;
-        SDL_GameControllerRumbleTriggers(selected, left, right, 30000);
+        SDL_GameControllerRumbleTriggers(selected, scale(left), scale(right), 30000);
     }
     if (state.rgb && (caps & LI_CCAP_RGB_LED)) {
         auto [r, g, b] = *state.rgb;
@@ -107,6 +113,11 @@ extern "C" void ml_pad_feedback_select(SDL_GameController* handle, int isDualSen
         effectWarningShown = true;
         SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "DualSense output failed: %s", SDL_GetError());
     }
+}
+
+extern "C" void ml_pad_feedback_select(SDL_GameController* handle, int isDualSense,
+                                       uint16_t* capabilities, uint64_t* owner) {
+    ml_pad_feedback_select_scaled(handle, isDualSense, capabilities, owner, 100);
 }
 
 // Called only on the device owner thread. Never overwrite current host motors.

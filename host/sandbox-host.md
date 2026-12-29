@@ -1,0 +1,87 @@
+# Move host plugins to signed workers
+
+For an independent plugin use a signed User package. Install its publisher
+pin separately, review the selected execution mode and resources in the
+operator-owned graph, then approve the smallest needed set. Each worker has
+its own activation. A signature alone grants no access. Do not attempt a
+local library load if the sandbox, a worker or an approval is unavailable.
+
+## Choose the narrowest route
+
+| Existing plugin behavior | Isolated route on Linux and Windows x64 | What changes |
+| --- | --- | --- |
+| Portable `streaming_plugin_v1` session library | [Portable session graph](portable/session/isolated-session.md) | Repackage unchanged native session callbacks and custom byte methods with the signed adapter. No host symbols, private files or management imports. |
+| Portable raw video, coded video or Opus observer | [Bounded copies](portable/session/isolated-media.md) | Reuse supported callbacks with a separately approved adapter and source. Borrowed GPU handles and synchronous delivery stay native. |
+| Rust session preparation, notifications or application-specific services | [Session worker](examples/session_hooks.rs) and [versioned interfaces](../host-plugins/owner-interfaces.md) | Publish `SessionHooks` or a named interface. Receive typed data and return validated proposals. Keep a missing optional peer independent. |
+| Input, feedback, launch, PCM or color adjustment | [Processing worker](examples/session_processing.rs) and [frame plan](examples/frame_plan.rs) | Replace synchronous interception with scoped PLAY plans applied locally. Use [CPU processing](../host-plugins/cpu-processor.md) for approved byte-buffer transforms. |
+| Encoder controls or capture and encoded-picture statistics | [Policy worker](examples/encoder_policy.rs) | New signed, separately optional plan and observation grants. No pixels or encoded bytes. |
+| Software compression | [Signed x264 example](examples/isolated-x264/README.md) | Implement `streaming.encoder/1` over dedicated private media transport. Rebuild for region hints. Existing compatible minor versions keep their old submissions. |
+| Paired client protocol, dialect or extension | [Client workers](client-workers.md) | Use a matching major-2 dispatcher and signed role graph. Device identity, matching, authorization and action timing stay with the host. |
+
+The legacy Linux Virtual Screen metadata observer and Linux DMA-BUF worker
+transport remain Linux-specific. Windows software playback needs explicit
+eligible CPU capture. No Windows D3D11, protected desktop or GPU device
+handles are passed to encoder workers. Other platforms retain their existing
+native or embedding APIs. A pointer callback that assumes process-wide
+symbols, arbitrary device access or shared memory needs a typed request, a
+bounded copy or a trusted implementation.
+
+For Linux plugins that need a device independently of encoding, request
+`streaming.worker` v1 `gpu` and have the host bind one reviewed DRM render
+node through `WorkerMedia.gpu`. The plugin can use that device directly.
+This is broader than receiving a validated frame or returning a draw plan.
+Keep this worker separate. It receives no implicit encoder, capture, network
+or peer grant. A changed device needs a separate review. Windows refuses
+this device binding. See the [signed device checks](../abi/tests/signed_gpu/README.md).
+
+## Plans and reports
+
+Build `cargo build --manifest-path host/Cargo.toml --locked --features worker
+--example encoder_policy`. Package the executable with
+[its manifest](examples/encoder_policy.manifest.json) under the identity in
+[the graph](examples/encoder_policy.json). Adjust the application selectors
+and deployment paths. Review with `vibeshine-module-state review-interfaces
+DATABASE GRAPH`, approve individual grants and select the absolute graph
+through `VIBESHINE_SESSION_HOOKS`. A v3 manifest also enables that package's
+own private storage. This example records observations there.
+
+- `encoder_plan` accepts low-latency and intra-refresh suggestions and a
+  bounded rectangle per contribution. Up to 16 valid rectangles can apply
+  to one picture. QP changes are limited to ±12. Unsupported encoders can
+  ignore hints. The software FFmpeg libx264 route and the separate x264
+  example use the actual rectangles. For `streaming.encoder/1.6` the
+  client attaches validated rectangles to one specific submission.
+- `encoder_observe` delivers completed picture metadata.
+  `capture_observe` delivers frame, idle or failed capture outcomes with
+  a per-source attempt number. Each observer queue has eight slots, limits
+  offers to 120 per second and drops stale work after 75 ms. Slow observers
+  may miss data. Windows desktop reports require an eligible user and
+  Default desktop. A desktop source transition also retires the queued
+  reports. Do not infer delivery from a missing or delayed report.
+- Grants, application and registration selectors are checked on PLAY.
+  Revocation removes leased contributions from future operations. A
+  replacement PLAY gets fresh selection. Already emitted output and data
+  delivered to the worker cannot be recalled.
+
+## Services and scoped resources
+
+Use versioned broker calls and separately authorized bounded topics in the
+[signed graph](../host-plugins/owner-interfaces.md). Keep synchronous requests
+off audio, render, input and pacing callbacks. Use optional grants for optional
+peers. A revoked publisher's queued event is no longer eligible for delivery.
+Publication and reads have independent per-principal limits.
+
+For distinct files, use `files_by_package` with a unique `package` and a
+`files` array of existing file declarations per package. The package table replaces
+the global `files` array for that package. To share one selected file,
+use the global table and approve each intended reader individually. Do not
+repeat the same file in different tables. Each bind pins the selected file and
+mode. A service or deferred job needs the same operation and pinned scope at
+every authorized hop. Missing or ambiguous scope fails closed. Workers cannot
+share private state through this mechanism.
+
+File access and sending data are separate decisions. A worker that may read a
+file and publish a status can intentionally encode that file in the status.
+Do not authorize an arbitrary outgoing channel for confidential work. If a
+consumer needs just a yes/no result, compute and constrain it in trusted code.
+Never rely on an untrusted publisher to sanitize its own messages.

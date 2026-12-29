@@ -2,7 +2,12 @@
 // samples from this viewer only, and can route an authorized motor command.
 #include "input_sdl.h"
 #include <SDL.h>
+#include <algorithm>
 #include <new>
+
+extern "C" bool streaming_pad_policy_apply(const void *, SDL_GameController *const *, uint32_t, uint16_t *);
+extern "C" void streaming_pad_policy_free(void *);
+extern "C" void *streaming_pad_payload_hold(const void *);
 
 namespace external {
 namespace {
@@ -11,6 +16,8 @@ struct Device {
   SDL_JoystickID id = -1;
   uint32_t token = 0;
   bool motors = false, triggers = false;
+  bool visible = true;
+  uint16_t rank = 0;
 
   void stop(bool stop_motors, bool stop_triggers) {
     if (stop_motors && motors) {
@@ -34,10 +41,16 @@ struct Devices {
   Device slots[16];
   uint32_t next = 1;
   bool active = false;
+  bool payload = false;
+  void *policy = nullptr;
+  bool configured = false;
 
-  void discover() {
+  bool discover() {
     for (auto &dev : slots)
-      if (dev.pad && !SDL_GameControllerGetAttached(dev.pad)) dev.close();
+      if (dev.pad && !SDL_GameControllerGetAttached(dev.pad)) {
+        dev.close();
+        configured = false;
+      }
     const int count = SDL_NumJoysticks();
     for (int i = 0; i < count && next; ++i) {
       SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(i);
@@ -51,8 +64,46 @@ struct Devices {
         if (!dev.pad && !free) free = &dev;
       }
       if (!free || !SDL_IsGameController(i)) continue;
-      if (auto *pad = SDL_GameControllerOpen(i)) *free = {pad, id, next++};
+      if (auto *pad = SDL_GameControllerOpen(i)) {
+        *free = {pad, id, next++};
+        configured = false;
+      }
     }
+    if (!policy || configured) return true;
+    // Recover stable enumeration order before disambiguating identical
+    // devices. Tokens are issued by the viewer, never by the provider.
+    std::sort(slots, slots + 16, [](const Device &a, const Device &b) { return a.token < b.token; });
+    SDL_GameController *handles[16]{};
+    uint16_t order[16]{};
+    uint32_t n = 0;
+    for (auto &dev : slots)
+      if (dev.pad) handles[n++] = dev.pad;
+    payload = false;
+    if (!streaming_pad_policy_apply(policy, handles, n, order)) return false;
+    uint32_t i = 0;
+    bool visible = false, all_approved = true;
+    for (auto &dev : slots) {
+      if (!dev.pad) continue;
+      const auto route = order[i++];
+      dev.rank = route & 0x3fff;
+      dev.visible = (route & 0x4000) != 0;
+      if (dev.visible) {
+        visible = true;
+        all_approved &= (route & 0x8000) != 0;
+      } else {
+        dev.stop(true, true);
+      }
+    }
+    std::sort(slots, slots + 16, [](const Device &a, const Device &b) {
+      if (!!a.pad != !!b.pad) return a.pad != nullptr;
+      if (a.visible != b.visible) return a.visible;
+      return a.rank < b.rank;
+    });
+    // Legacy providers can reorder their own array. Only expose opaque
+    // feedback payloads when every possible destination was approved.
+    payload = visible && all_approved;
+    configured = true;
+    return true;
   }
 };
 
@@ -87,10 +138,18 @@ void *sdl_open() {
   return devices;
 }
 
+void sdl_policy(void *ctx, void *policy) {
+  auto &devices = *static_cast<Devices *>(ctx);
+  streaming_pad_policy_free(devices.policy);
+  devices.policy = policy;
+  devices.configured = false;
+}
+
 void sdl_close(void *ctx) {
   auto *devices = static_cast<Devices *>(ctx);
   if (!devices) return;
   for (auto &dev : devices->slots) dev.close();
+  streaming_pad_policy_free(devices->policy);
   delete devices;
   SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
 }
@@ -102,12 +161,15 @@ bool sdl_snapshot(void *ctx, Snapshot &state, bool allow_input) {
   devices.active = allow_input;
   SDL_GameControllerUpdate();
   SDL_LockJoysticks();
-  devices.discover();
+  if (!devices.discover()) {
+    SDL_UnlockJoysticks();
+    return false;
+  }
   static_assert(SDL_CONTROLLER_AXIS_MAX == 6 && SDL_CONTROLLER_BUTTON_MAX <= 32);
   for (unsigned i = 0; i < 16; ++i) {
     auto &dev = devices.slots[i];
     auto &out = state.pads[i];
-    if (!dev.pad) continue;
+    if (!dev.pad || !dev.visible) continue;
     out.token = dev.token;
     out.family = family(dev.pad);
     out.rumble = (SDL_GameControllerHasRumble(dev.pad) ? 1 : 0) |
@@ -126,6 +188,14 @@ bool sdl_snapshot(void *ctx, Snapshot &state, bool allow_input) {
   }
   SDL_UnlockJoysticks();
   return true;
+}
+
+void *sdl_payload_hold(void *ctx) {
+  auto *devices = static_cast<Devices *>(ctx);
+  if (!devices || !devices->active || !devices->payload || !devices->policy) return nullptr;
+  for (const auto &dev : devices->slots)
+    if (dev.pad && dev.visible && !SDL_GameControllerGetAttached(dev.pad)) return nullptr;
+  return streaming_pad_payload_hold(devices->policy);
 }
 
 void sdl_feedback(void *ctx, const Feedback &reply, const StreamingFeedbackV1 &requested) {
@@ -150,7 +220,7 @@ void sdl_feedback(void *ctx, const Feedback &reply, const StreamingFeedbackV1 &r
     duration = requested.duration_ms;
   }
   for (auto &dev : devices.slots) {
-    if (dev.token != reply.token || !SDL_GameControllerGetAttached(dev.pad)) continue;
+    if (dev.token != reply.token || !dev.visible || !SDL_GameControllerGetAttached(dev.pad)) continue;
     if (motors && SDL_GameControllerHasRumble(dev.pad)) {
       SDL_GameControllerRumble(dev.pad, requested.low, requested.high, duration);
       dev.motors = true;

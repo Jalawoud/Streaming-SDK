@@ -1,5 +1,9 @@
 pub(crate) mod extended;
 mod gamestream;
+#[cfg(any(target_os = "linux", windows))]
+pub(crate) mod limits;
+#[cfg(any(target_os = "linux", windows))]
+mod peers;
 pub(crate) mod provider;
 #[cfg(test)]
 use crate::control::Endpoint;
@@ -147,6 +151,7 @@ pub(crate) fn wait_video_header(limit: Duration, unchanged: impl Fn() -> bool) {
 
 #[derive(Default)]
 pub(crate) struct ConnectionProgress {
+    viewer: Arc<crate::viewer::Viewer>,
     #[cfg(any(windows, target_os = "linux"))]
     allow_local: bool,
     #[cfg(any(windows, target_os = "linux"))]
@@ -182,6 +187,9 @@ impl ConnectionProgress {
 
 #[derive(Default)]
 pub struct Options {
+    #[cfg(any(target_os = "linux", windows))]
+    peer_group: Option<streaming_plugin_groups::Group>,
+    constraints: Option<Box<crate::participation::ViewerHooks>>,
     pub launcher_handoff: bool,
     pub invocation: Option<Vec<u8>>,
     pub profile_name: Option<String>,
@@ -226,6 +234,16 @@ pub struct Options {
 }
 
 impl Options {
+    #[cfg(any(windows, target_os = "linux"))]
+    pub(crate) fn approve_peers(&mut self, review: &std::path::Path, receipt: &str) -> Result<()> {
+        if !crate::plugins::authority::isolated() {
+            return Err("peer streams require isolated core providers".into());
+        }
+        let proposal = streaming_plugin_groups::inspect(crate::application().id, review)?;
+        self.peer_group = Some(proposal.launch(receipt)?);
+        Ok(())
+    }
+
     fn video_output(
         &self,
         mode: crate::video::Mode,
@@ -278,6 +296,9 @@ pub fn stream(
     signal: &Arc<AtomicBool>,
     mut options: Options,
 ) -> Result<()> {
+    // A reconnect reuses the command scope but never its worker authority.
+    #[cfg(any(target_os = "linux", windows))]
+    crate::plugins::authority::rotate();
     #[cfg(sdl_controllers)]
     use crate::plugins::native::Controllers;
     use crate::plugins::native::{Desktop, Factories, Factory};
@@ -285,6 +306,8 @@ pub fn stream(
     let host = provider::select(&mut preferences)?;
     let mut session = host.authorize(address, app, &mut options, &mut preferences)?;
     let plan = session.negotiate(&mut options)?;
+    #[cfg(any(target_os = "linux", windows))]
+    let _controls = peers::Controls::start(&mut preferences, options.peer_group.take(), signal)?;
     let profile = options.decoder.profile();
     let bitrate_kbps = options.bitrate_kbps.unwrap_or_default();
     if signal.load(Ordering::Acquire) {
@@ -328,7 +351,12 @@ pub fn stream(
         #[cfg(windows)]
         desktop.set_hosted(options.hosted_pointer);
         playback.capture(desktop.clone(), options.desktop, desktop_mappers)?;
-        playback.show_stats = options.stats;
+        playback.viewer.set(options.stats);
+        playback.viewer.profile(
+            bitrate_kbps,
+            options.presentation.unwrap_or_default().vsync,
+            options.vrr,
+        );
         if options.overlay {
             playback.start_overlay();
         }
@@ -339,7 +367,7 @@ pub fn stream(
             playback.oracle = Some(Oracle::new());
             println!("[rgb] Verifying three rotating bars at 36%, 50%, 64% x and 52% y");
         }
-        let mut output_guard = session.open_outputs(&options);
+        let mut output_guard = session.open_outputs(&options, playback.viewer.clone());
         if let Some(reason) = options.require_local_audio
             && output_guard.as_ref().is_some_and(|o| o.host_fallback())
         {
@@ -435,6 +463,7 @@ pub fn stream(
         let (pad_intent, pads) = (options.pad, crate::input::LaunchPads::default());
         let cancellation = Cancellation::default();
         let progress = ConnectionProgress {
+            viewer: playback.viewer.clone(),
             #[cfg(any(windows, target_os = "linux"))]
             allow_local,
             ..Default::default()
@@ -484,16 +513,19 @@ pub fn stream(
                 }
                 #[cfg(sdl_controllers)]
                 if progress.stats_toggle.swap(false, Ordering::AcqRel) {
-                    playback.show_stats = !playback.show_stats;
+                    playback.viewer.toggle();
                 }
                 if playback.quit_requested(signal) {
                     stopped_by_user = true;
                     break Ok(());
                 }
                 #[cfg(sdl_controllers)]
-                if let Err(e) =
-                    pad_capture.refresh(playback.input_focused(), playback.pad_buttons())
-                {
+                if let Err(e) = pad_capture.refresh_viewer(
+                    playback.input_focused(),
+                    playback.pad_buttons(),
+                    &playback.viewer,
+                    playback.focused_panel(),
+                ) {
                     // Follow the same teardown path as a failed video frame.
                     break Err(e);
                 }
@@ -614,7 +646,9 @@ pub fn stream(
                 };
                 // Keep plugin calls outside the ingress lock.
                 let early = playback.take_predecoded();
-                let horizon_us = playback.queue_horizon_us();
+                // The worker has already exited. Only application-owned
+                // constraints run here, before the ingress lock.
+                let horizon_us = playback.queue_horizon_us(options.constraints.as_deref());
                 let (mut guard, _) = VIDEO_AVAILABLE
                     .wait_timeout_while(INGRESS.lock().expect("queue lock"), timeout, |q| {
                         early.is_none()

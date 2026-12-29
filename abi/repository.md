@@ -1,6 +1,6 @@
 # Client repository
 
-Open `repository` with the `client-managers` feature enabled (included in `managers`). Only trusted application code may own this endpoint. A source can contain a network address. Review the address and publisher fingerprint independently before any trust decision. Pass only trusted native package directories and independently pinned local public keys. No method accepts an edited store snapshot for persistence.
+Open `repository` with the `client-managers` feature enabled (included in `managers`). Only trusted application code may own a repository manager or trust a publisher. For local table transforms in an independent worker, use the [offline snapshot](#offline-snapshot). A source can contain a network address. Review the address and publisher fingerprint independently before any trust decision. Pass only trusted native package directories and independently pinned local public keys. No method accepts an edited store snapshot for persistence.
 
 Use `{}` for validation helpers. To work with an application's actual store use `{"id":"org.example.viewer","version":"1.0.0"}` with optional `private_data` and `bundled_plugins` absolute directories. The SDK prepares these paths during open. Only `store.change` needs a peer. JSON arrays in the tables specify positional arguments. Use null for an ignored input. SDK errors return FAILED with the public problem code and message when available. Invalid request formats return INVALID.
 
@@ -74,6 +74,36 @@ These methods use the existing manager and storage implementation. The [managers
 ```
 
 Install and update edits take `action` set to `install` or `update`, an already trusted repository `address` and a package `id`. Fetching a remote package can block. An uninstall edit takes `action` set to `uninstall` and an `id`. To prevent stale writes, check the snapshot against your decision before returning edits. Always use `save` for settings from a UI page carrying a revision. The SDK validates each edit. Any callback error, malformed edit or failed check aborts the transaction without saving. Success returns null. This API does not accept replacement receipts, package bytes or trust decisions.
+
+## Offline snapshot
+
+A trusted owner can select one signed data-only package, verify its
+compatibility and release, and send the approved table to a consumer
+allowed to receive those bytes. Never accept a worker's selection as an
+application approval. Keep the expected ID, contract, digest and publisher
+key in the review. A key in an untrusted package cannot establish trust.
+
+In the consumer's local SDK, open `repository` with no peer and a single
+JSON object containing these two fields.
+
+| Field | Required contents |
+| --- | --- |
+| `offline` | `id`, `contract`, `publisher_key` (32 raw Ed25519 public key bytes) and `sha256` (32 digest bytes) from the trusted selection |
+| `artifact` | `bytes` (up to 2,560) and `signature` (64), as returned by `artifact.bytes` |
+
+Encode bytes as arrays of octets. The complete configuration is limited
+to 16 KiB. The SDK checks the digest, detached signature, supported format,
+identity and contract before exposing the table. It never opens a store or
+fetches a package. A face table serves `map`. A luminance table serves
+`table`, `luma8` and `luma10`. Both allow `release`, which retires the
+table. To replace it, open a new reviewed snapshot. A worker that keeps
+a copy of previously delivered bytes cannot be made to forget them.
+
+The check is local. It cannot establish authority in another process,
+install a plugin, lift platform restrictions, authorize input or change a
+stream. Only deliver data the consumer is allowed to retain. The
+[embedded fixture](tests/isolated_client/repository.rs) compares both
+table kinds and checks withdrawal and invalid snapshots.
 
 ## Explicit data-only operation
 

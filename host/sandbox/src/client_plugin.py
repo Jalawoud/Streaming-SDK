@@ -9,11 +9,8 @@ def client_plugin(kind, args):
     mounts = []
 
     def stage(tag, path):
-        marker, fds, _, _ = socket.recv_fds(channel, 1, 1)
-        if marker != tag or len(fds) != 1:
-            raise ValueError("Missing client adapter snapshot")
-        os.set_inheritable(fds[0], True)
-        mounts.extend(["--perms", "0400", "--ro-bind-data", str(fds[0]), path])
+        fd = descriptor(channel, tag)
+        mounts.extend(["--perms", "0400", "--ro-bind-data", str(fd), path])
 
     stage(b"P", "/core-plugins/provider.so")
     if kind == "timing":

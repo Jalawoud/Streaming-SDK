@@ -1,6 +1,8 @@
 //! Player diagnostics for the same stack used by plugin-only applications.
 use crate::{control::Result, plugins::packaged::Arranged};
 use std::ffi::c_void;
+#[cfg(any(windows, target_os = "linux"))]
+use streaming_client_plugins::pacing::{PacingAdjustment, PacingAdjustments};
 use streaming_client_plugins::pacing::{PacingBroker, PacingPlugin as Stack};
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -12,7 +14,36 @@ unsafe extern "C" {
         name: *const std::ffi::c_char,
     ) -> *mut c_void;
     fn streaming_pacing_broker_unload(handle: *mut c_void);
+    fn streaming_pacing_adjustment(
+        path: *const c_void,
+        id: *const std::ffi::c_char,
+        version: *const std::ffi::c_char,
+        settings: *const streaming_client_plugins::native::KeyValue,
+        declarations: *const u8,
+        length: usize,
+        clock: unsafe extern "C" fn() -> u64,
+        out: *mut PacingAdjustment,
+    ) -> i32;
+    fn streaming_pacing_broker_bind(
+        handle: *mut c_void,
+        declarations: *const u8,
+        length: usize,
+        clock: unsafe extern "C" fn() -> u64,
+    ) -> i32;
 }
+
+#[cfg(any(windows, target_os = "linux"))]
+extern "C" fn epoch() -> u64 {
+    crate::plugins::authority::generation()
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+static ADJUSTMENTS: PacingAdjustments = PacingAdjustments {
+    resolve: streaming_pacing_adjustment,
+    bind: streaming_pacing_broker_bind,
+    clock: super::ml_frame_clock,
+    epoch,
+};
 
 #[cfg(any(windows, target_os = "linux"))]
 static BROKER: PacingBroker = PacingBroker {
@@ -53,9 +84,11 @@ impl PacingPlugin {
     }
 
     fn load_layers(selection: &Arranged, playback: bool) -> Result<Self> {
+        #[cfg(any(windows, target_os = "linux"))]
+        let mut live_authority = None;
         // Check all layers before any libraries or API dependencies are opened.
         #[cfg(any(windows, target_os = "linux"))]
-        let broker = {
+        let (broker, adjustments) = {
             let slot = crate::plugins::packaged::Slot::Pacing;
             for layer in &selection.plugins {
                 let grants = crate::plugins::authority::callbacks(slot, &layer.provider)?;
@@ -64,34 +97,49 @@ impl PacingPlugin {
                 {
                     return Err("pacing provider not authorized".into());
                 }
+                if selection.plugins.len() == 1 {
+                    live_authority = Some(grants);
+                }
             }
             // A single application callback needs no dynamic library. Never
             // use that exception to load an accompanying package layer.
             let linked = matches!(selection.plugins.as_slice(), [one] if one.provider.is_linked());
             if !crate::plugins::authority::isolated() || linked {
-                None
+                (None, None)
             } else {
-                match selection.plugins.as_slice() {
-                    [one] if one.provider.id() == "core.vrr" => Some(&BROKER),
-                    [one] if one.provider.id().starts_with("core.vrr.") => Some(&EXTERNAL_BROKER),
+                let broker = match selection.plugins.last() {
+                    Some(base) if base.provider.id() == "core.vrr" => &BROKER,
+                    Some(base) if base.provider.id().starts_with("core.vrr.") => &EXTERNAL_BROKER,
                     _ => return Err("no SDK worker for this video-pacing/1 selection".into()),
-                }
+                };
+                let bindings =
+                    selection.plugins.len() > 1 || std::ptr::eq(broker, &EXTERNAL_BROKER);
+                (Some(broker), bindings.then_some(&ADJUSTMENTS))
             }
         };
         #[cfg(not(any(windows, target_os = "linux")))]
-        let broker: Option<&PacingBroker> = {
+        let (broker, adjustments) = {
             let _ = playback;
-            None
+            (None, None)
         };
         // SAFETY: The trusted resolver supplies the slot. In isolated mode
         // only the built-in broker supplies provider callbacks.
         // The presenter closes its policy and joins the HUD worker before drop.
-        let stack = unsafe { Stack::load_with_broker(selection, broker)? };
+        let stack = unsafe { Stack::load_adjusted(selection, broker, adjustments)? };
         eprintln!(
             "[pacing] loaded {} (video-pacing/1), timing proposals {}",
             stack.running().join(" with "),
             stack.supports_proposals()
         );
+        if playback && let Some(live) = stack.live() {
+            #[cfg(any(windows, target_os = "linux"))]
+            live.bind_authority(
+                live_authority.ok_or("missing live pacing grant")?,
+                crate::plugins::packaged::Slot::Pacing,
+                false,
+            )?;
+            crate::viewer::fields::register(live);
+        }
         Ok(Self(stack))
     }
 
@@ -110,6 +158,10 @@ impl PacingPlugin {
         self.0.planner()
     }
 }
+
+#[cfg(all(test, any(windows, target_os = "linux"), target_pointer_width = "64"))]
+#[path = "isolated_pacing.rs"]
+mod isolated_pacing;
 
 #[cfg(all(test, target_os = "linux", target_pointer_width = "64"))]
 mod tests {
@@ -139,12 +191,13 @@ mod tests {
         }
     }
 
-    // Optional integration test. STREAMING_TEST_PACING_DIR contains the real plugin,
-    // its video-pacing binding, and optionally the stock binding. The worker
-    // supplies its own bundled core.vrr, never code from that second package.
-    #[test]
-    #[ignore = "requires a packaged Timestamp Pacing provider and SDK User isolation"]
-    fn timestamp_pacing_runs_in_a_separate_worker() -> Result<()> {
+    use streaming_client_plugins::pacing::PacingDetail;
+
+    fn replay_timestamp(
+        enabled: bool,
+        sandbox: bool,
+        live: bool,
+    ) -> Result<(Vec<u64>, Vec<PacingDetail>)> {
         use streaming_client_plugins::native::FrameMeta;
         const ID: &str = "core.vrr.xanderfrangos.timestamp";
         type Prepared = extern "C" fn(*mut c_void, u64, u64);
@@ -155,83 +208,154 @@ mod tests {
                 .ok_or("set STREAMING_TEST_PACING_DIR to the staged core-plugins directory")?,
         )
         .canonicalize()?;
-        let replay = |enabled: bool| -> Result<Vec<u64>> {
-            let mut selection = Slot::Pacing.arranged(&root, &[("video-pacing", ID)])?;
-            assert_eq!(selection.plugins.len(), 1);
-            assert_eq!(selection.plugins[0].provider.id(), ID);
-            selection.plugins[0]
-                .config
-                .insert("pacing".into(), enabled.into());
-            // SAFETY: all symbols, including configure, come from the host bridge.
-            // Only the separate SDK worker opens the third-party shared object.
-            let stack = unsafe { Stack::load_with_broker(&selection, Some(&EXTERNAL_BROKER))? };
+
+        let mut selection = Slot::Pacing.arranged(&root, &[("video-pacing", ID)])?;
+        assert_eq!(selection.plugins.len(), 1);
+        assert_eq!(selection.plugins[0].provider.id(), ID);
+        selection.plugins[0]
+            .config
+            .insert("pacing".into(), enabled.into());
+        // SAFETY: the legacy regression always forces the isolated broker.
+        // Native execution is only used by the explicit trusted fixture below.
+        let broker = sandbox.then_some(&EXTERNAL_BROKER);
+        let stack = unsafe { Stack::load_with_broker(&selection, broker)? };
+        if sandbox {
             assert!(stack.planner().is_null());
-            assert_eq!(stack.running(), [ID]);
-            let table: *const *const c_void = stack.table().cast();
-            // SAFETY: the validated 64-bit StreamingPacingV1 table begins with an 8-byte
-            // header. Its mandatory methods are in client/include/pacing_provider.h.
-            let (open, close, plan, prepared, commit, snapshot) = unsafe {
-                (
-                    std::mem::transmute::<*const c_void, Open>(*table.add(1)),
-                    std::mem::transmute::<*const c_void, Close>(*table.add(2)),
-                    std::mem::transmute::<*const c_void, Plan>(*table.add(4)),
-                    std::mem::transmute::<*const c_void, Prepared>(*table.add(5)),
-                    std::mem::transmute::<*const c_void, Commit>(*table.add(6)),
-                    std::mem::transmute::<*const c_void, Snapshot>(*table.add(12)),
-                )
-            };
-            let settings = [1, 600, 9950, 120, 500, 1];
-            let policy = open(60, 120, 1, 0, 0, 32, settings.as_ptr());
-            assert!(!policy.is_null());
-            let mut deadlines = Vec::new();
-            let mut now = 0;
-            for i in 1..=200u32 {
-                now = 5_000_000 + u64::from(i) * 1_000_000 / 60 + u64::from(i % 5) * 500;
-                let meta = FrameMeta {
-                    tags: [i, 1500 * i, 1, 0],
-                    receive_us: now - 3000,
-                    reassembled_us: now - 2500,
-                    decode_submit_us: now - 2000,
-                    modeled_lead_us: 4000,
-                    ..Default::default()
-                };
-                let mut latch = 0;
-                let due = plan(
-                    policy,
-                    std::ptr::from_ref(&meta).cast(),
-                    now,
-                    now,
-                    &mut latch,
-                );
-                prepared(policy, now, now + 300);
-                commit(policy, i.into(), now + 1000, 1, latch, due);
-                deadlines.push(due);
-            }
-            let mut text = [0u8; 1024];
-            // StreamingPolicyStats has sixteen uint64_t counters and two uint32_t flags.
-            let mut stats = [0u64; 17];
-            snapshot(
-                policy,
-                now + 1500,
-                stats.as_mut_ptr(),
-                text.as_mut_ptr(),
-                text.len(),
-            );
-            close(policy);
-            let line = std::ffi::CStr::from_bytes_until_nul(&text)?.to_str()?;
-            eprintln!(
-                "Timestamp Pacing enabled={enabled} snapshot={}",
-                line.trim()
-            );
-            assert_eq!(line.starts_with("Timestamp pacing:"), enabled);
-            Ok(deadlines)
+        }
+        assert_eq!(stack.running(), [ID]);
+        let table: *const *const c_void = stack.table().cast();
+        // SAFETY: the validated 64-bit StreamingPacingV1 table begins with an 8-byte
+        // header. Its mandatory methods are in client/include/pacing_provider.h.
+        let (open, close, plan, prepared, commit, snapshot) = unsafe {
+            (
+                std::mem::transmute::<*const c_void, Open>(*table.add(1)),
+                std::mem::transmute::<*const c_void, Close>(*table.add(2)),
+                std::mem::transmute::<*const c_void, Plan>(*table.add(4)),
+                std::mem::transmute::<*const c_void, Prepared>(*table.add(5)),
+                std::mem::transmute::<*const c_void, Commit>(*table.add(6)),
+                std::mem::transmute::<*const c_void, Snapshot>(*table.add(12)),
+            )
         };
-        let on = replay(true)?;
-        let off = replay(false)?;
+        let mut observations = Vec::new();
+        type Detail = extern "C" fn(*mut c_void, *mut PacingDetail) -> i32;
+        type Setting = extern "C" fn(*mut c_void, *const i8, *const i8) -> i32;
+        let callbacks = if live {
+            // SAFETY: the SDK stack is a complete local table. Entries 27
+            // and 28 are the optional, validated 64-bit viewer tails.
+            unsafe {
+                assert!(!(*table.add(27)).is_null() && !(*table.add(28)).is_null());
+                Some((
+                    std::mem::transmute::<*const c_void, Detail>(*table.add(27)),
+                    std::mem::transmute::<*const c_void, Setting>(*table.add(28)),
+                ))
+            }
+        } else {
+            None
+        };
+        let settings = [1, 600, 9950, 120, 500, 1];
+        let policy = open(60, 120, 1, 0, 0, 32, settings.as_ptr());
+        assert!(!policy.is_null());
+        let mut deadlines = Vec::new();
+        let mut now = 0;
+        for i in 1..=200u32 {
+            now = 5_000_000 + u64::from(i) * 1_000_000 / 60 + u64::from(i % 5) * 500;
+            let meta = FrameMeta {
+                tags: [i, 1500 * i, 1, 0],
+                receive_us: now - 3000,
+                reassembled_us: now - 2500,
+                decode_submit_us: now - 2000,
+                modeled_lead_us: 4000,
+                ..Default::default()
+            };
+            let mut latch = 0;
+            let due = plan(
+                policy,
+                std::ptr::from_ref(&meta).cast(),
+                now,
+                now,
+                &mut latch,
+            );
+            prepared(policy, now, now + 300);
+            commit(policy, i.into(), now + 1000, 1, latch, due);
+            deadlines.push(due);
+            if let Some((detail, setting)) = callbacks {
+                let mut sample = PacingDetail::default();
+                if detail(policy, &mut sample) == 1 {
+                    assert!(sample.valid());
+                    assert_eq!(sample.id, u64::from(i) - u64::from(sandbox));
+                    assert_eq!(sample.rtp, sample.id as u32 * 1500);
+                    assert_eq!((sample.drawing_us, sample.queue_us), (300, 700));
+                    assert_eq!(sample.flags & 1 != 0, !(76..=125).contains(&sample.id));
+                    observations.push(sample);
+                }
+                if i == 75 || i == 125 {
+                    let peer = stack.live().expect("liveSettings required");
+                    if i == 75 {
+                        crate::viewer::fields::register(peer);
+                    }
+                    let desired = serde_json::Value::Bool(i == 125);
+                    assert!(
+                        peer.apply("undeclared", &desired, Default::default())
+                            .is_err()
+                    );
+                    assert!(!peer.apply("pacing", &desired, Default::default())?);
+                    let (key, value) = crate::viewer::fields::pacing_update().unwrap();
+                    let (key, value) =
+                        (std::ffi::CString::new(key)?, std::ffi::CString::new(value)?);
+                    assert_eq!(
+                        setting(policy, key.as_ptr().cast(), value.as_ptr().cast()),
+                        1
+                    );
+                }
+            }
+        }
+        let mut text = [0u8; 1024];
+        // StreamingPolicyStats has sixteen uint64_t counters and two uint32_t flags.
+        let mut stats = [0u64; 17];
+        snapshot(
+            policy,
+            now + 1500,
+            stats.as_mut_ptr(),
+            text.as_mut_ptr(),
+            text.len(),
+        );
+        close(policy);
+        let line = std::ffi::CStr::from_bytes_until_nul(&text)?.to_str()?;
+        eprintln!(
+            "Timestamp Pacing sandbox={sandbox} enabled={enabled} snapshot={}",
+            line.trim()
+        );
+        assert_eq!(line.starts_with("Timestamp pacing:"), enabled);
+        Ok((deadlines, observations))
+    }
+
+    // Optional integration test. STREAMING_TEST_PACING_DIR contains the real plugin,
+    // its video-pacing binding, and optionally the stock binding. The worker
+    // supplies its own bundled core.vrr, never code from that second package.
+    #[test]
+    #[ignore = "requires a packaged Timestamp Pacing provider and SDK User isolation"]
+    fn timestamp_pacing_runs_in_a_separate_worker() -> Result<()> {
+        let on = replay_timestamp(true, true, false)?.0;
+        let off = replay_timestamp(false, true, false)?.0;
         let changed = on.iter().zip(&off).filter(|(a, b)| a != b).count();
         eprintln!("Timestamp Pacing changed {changed}/{} deadlines", on.len());
         assert!(changed > 10);
         assert!(on.iter().all(|&v| v > 0));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "explicitly trusted test package with detail and liveSettings, stock core.vrr next to test executable and SDK isolation"]
+    fn timestamp_pacing_live_matches_trusted() -> Result<()> {
+        let (native, mut expected) = replay_timestamp(true, false, true)?;
+        let (isolated, actual) = replay_timestamp(true, true, true)?;
+        assert_eq!(native, isolated);
+        assert_eq!((expected.len(), actual.len()), (200, 199));
+        expected.pop(); // Commit N travels with Plan N+1. No added RPC.
+        assert_eq!(actual, expected);
+        eprintln!(
+            "Timestamp Pacing: 200 deadlines, 199 observations match including off/on, 700us queue and 300us drawing"
+        );
         Ok(())
     }
 
@@ -244,8 +368,16 @@ mod tests {
                 Command::new("cc")
                     .current_dir(source)
                     .args([
-                        "-std=c11", "-fPIC", "-Wall", "-Wextra", "-Werror", "-shared", "-Inative",
-                        file, "-o"
+                        "-std=c11",
+                        "-fPIC",
+                        "-Wall",
+                        "-Wextra",
+                        "-Werror",
+                        "-shared",
+                        "-Inative",
+                        "-I../client/include",
+                        file,
+                        "-o"
                     ])
                     .arg(root.join(format!("{id}.so")))
                     .status()

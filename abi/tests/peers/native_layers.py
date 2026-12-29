@@ -30,3 +30,20 @@ def native_layers(Scenario):
     s.call("media.layer.discard", result=None)
     s.call("media.close", result=None)
     s.run(prefix="media.layer.")
+
+    # A plan-only provider can open without any named GPU resource.
+    config = dict(id="org.example.plan", version="1.0.0",
+                  bundled_plugins=str(Path("plan-package").resolve()))
+    s = Scenario("native", dict(config, private_data=str(private)))
+    s.peer("native.authorize", dict(config, contract="video-draw/1"), True)
+    s.call("media.open", dict(contract="video-draw/1", width=64, height=32, format=1, fps=60), 1)
+    s.call("media.effect_plan", 0, dict(scale=1, deband=8, dither=2))
+    s.call("media.apply_setting", [0, "deband", 0], True)
+    s.call("media.effect_plan", 0, dict(scale=1, deband=0, dither=2))
+    s.call("media.close", result=None)
+    s.peer("native.authorize", dict(config, contract="video-decode/1"), True)
+    s.call("media.open", dict(contract="video-decode/1", width=1280, height=720, format=1, fps=60), 1)
+    s.call("media.decoder_plan", [0, 3], 1)
+    s.call("media.decoder_plan", [0, 2], 2)
+    s.call("media.close", result=None)
+    s.run(subset=True)

@@ -2,6 +2,7 @@
 #ifndef VIBE_FFMPEG_ABI_H
 #define VIBE_FFMPEG_ABI_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include <libavcodec/avcodec.h>
 
@@ -25,6 +26,8 @@ struct vibe_encoder {
 int vibe_submit_gpu(struct vibe_encoder *, int64_t pts, int force_key,
                     const struct vibe_hdr *);
 int vibe_encoder_has_deferred(const struct vibe_encoder *);
+/* Optional on operator-supplied legacy builds. Unscaled software H.264 only. */
+int vibe_encoder_regions(struct vibe_encoder *, const int32_t *regions, size_t count);
 
 #ifdef _WIN32
 int vibe_qsv_d3d11_pool_frame(const AVCodecContext *, void *texture, AVFrame *, int copy);

@@ -212,15 +212,8 @@ class CalibrationBridge final : public QObject {
       notice = complete ? tr("Select a measured cell to save its settings.")
                         : tr("No decoder format completed a usable measurement.");
     } else if (ok && previous == Verify && verified && fresh() && complete && chosen >= 0) {
-      static const int widths[]{3840, 2560, 1920, 1280};
-      static const int heights[]{2160, 1440, 1080, 720};
-      const int i = chosen;
-      QVariantMap profile{{"width", widths[i / 4]}, {"height", heights[i / 4]},
-                          {"fps", selection.fps}, {"codec", format(i)}, {"hdr", hdr(i)},
-                          // A positive manual bitrate disables auto; transport
-                          // expects the total wire allowance, not image alone.
-                          {"kbps", matrix[i].value("wire")}, {"pace", measured.pace}};
-      applied = save(selection.ep, profile);
+      const auto profile = measuredProfile(chosen);
+      applied = !profile.isEmpty() && save(selection.ep, profile);
       if (applied) clearBudget();
       notice = applied ? tr("PyroWave profile saved.") : tr("Could not save the video profile.");
     } else {
@@ -275,6 +268,17 @@ public:
     QVariantList result;
     for (const auto &entry : matrix) result.append(entry);
     return result;
+  }
+  // Let a trusted application show the exact pending write. A caller can
+  // identify a measured cell but cannot supply values to save or a proof.
+  QVariantMap measuredProfile(int i) const {
+    if (!resultsReady() || i < 0 || i >= Limit || matrix[i].value("state") != "measured") return {};
+    static constexpr int widths[]{3840, 2560, 1920, 1280};
+    static constexpr int heights[]{2160, 1440, 1080, 720};
+    return {{"width", widths[i / 4]}, {"height", heights[i / 4]},
+            {"fps", selection.fps}, {"codec", format(i)}, {"hdr", hdr(i)},
+            // A manual bitrate is the total wire allowance including overhead.
+            {"kbps", matrix[i].value("wire")}, {"pace", measured.pace}};
   }
   Q_INVOKABLE void configure(QString ep, QString id, int fps, int quality) {
     Selection next{ep, id, fps, quality};

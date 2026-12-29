@@ -28,13 +28,60 @@ use std::{
 #[cfg(streaming_media)]
 pub(crate) use streaming_client_plugins::native::RepairFn;
 use streaming_client_plugins::native::{
-    self as abi, Context, Open, RENDER_DECODE_OUTPUT, playback_selection,
+    self as abi, Context, Open, RENDER_DECODE_OUTPUT, RENDER_RGBA, playback_selection,
 };
 
 #[repr(C)]
 struct RenderFrame {
     base: FrameMeta,
     decoder_output_us: u64,
+    rgba: *mut u8,
+    bytes: usize,
+    stride: u32,
+}
+
+pub(crate) struct RenderSession {
+    provider: Instance<VideoRenderer>,
+    target: Option<RenderTarget>,
+}
+
+struct RenderTarget {
+    window: sdl2::video::Window,
+    width: u32,
+    height: u32,
+    input_size: usize,
+    pixels: Vec<u8>,
+}
+
+impl RenderTarget {
+    fn present(&mut self) -> Result<()> {
+        use sdl2::{
+            pixels::PixelFormatEnum,
+            render::BlendMode,
+            surface::{Surface, SurfaceRef},
+        };
+        let mut image = Surface::from_data(
+            &mut self.pixels,
+            self.width,
+            self.height,
+            self.width * 4,
+            PixelFormatEnum::RGBA32,
+        )?;
+        image.set_blend_mode(BlendMode::NONE)?;
+        // SAFETY: The viewer owns this window on the presentation thread.
+        // Reacquire its borrowed surface on every frame as resizing replaces it.
+        let dest = unsafe { sdl2::sys::SDL_GetWindowSurface(self.window.raw()) };
+        if dest.is_null() {
+            return Err(sdl2::get_error().into());
+        }
+        // SAFETY: The non-null surface stays private for the synchronous blit.
+        image.blit_scaled(None, unsafe { SurfaceRef::from_ll_mut(dest) }, None)?;
+        // SAFETY: The blit is complete. The window lives through this update.
+        if unsafe { sdl2::sys::SDL_UpdateWindowSurface(self.window.raw()) } != 0 {
+            return Err(sdl2::get_error().into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default, Clone, Copy)]
@@ -101,19 +148,23 @@ fn isolated(slot: Slot, provider: &Provider) -> Result<abi::Dispatch> {
     #[cfg(any(windows, target_os = "linux"))]
     if matches!(
         slot,
-        Slot::VideoFilter
+        Slot::Decoder
+            | Slot::Renderer
+            | Slot::VideoSource
+            | Slot::VideoRepair
+            | Slot::VideoFilter
             | Slot::VideoDraw
             | Slot::Controllers
             | Slot::Desktop
             | Slot::SessionHooks
+            | Slot::Host
+            | Slot::Session
+            | Slot::Data
             | Slot::Audio
-    ) && !provider.requires_native_api()
-    {
-        let broker = external::bridge(
-            provider.id(),
-            &provider.descriptor.contract,
-            provider.path(),
-        )?;
+    ) {
+        // The binding encoder rejects foreign table imports before any
+        // worker startup and reports the specific unsupported dependency.
+        let broker = external::bridge_provider(provider)?;
         return Ok(abi::Dispatch {
             grants,
             repair: None,
@@ -195,6 +246,9 @@ impl<Role> Factory<Role> {
         // SAFETY: role-specific adapters below own their window/device for
         // the lifetime of the session on this thread.
         let i = unsafe { self.0.open_with_device(args, device, detail)? };
+        if let Some(live) = i.module().live.as_ref() {
+            crate::viewer::fields::register(live);
+        }
         Ok(Instance(i, PhantomData))
     }
 }
@@ -223,6 +277,11 @@ impl<Role> Factories<Role> {
     fn open(self, args: Open, device: Context, detail: u32) -> Result<Plugins<Role>> {
         // SAFETY: the same device lifetime rules as Factory::open_with_device.
         let plugins = unsafe { self.0.open(args, device, detail)? };
+        for i in plugins.iter() {
+            if let Some(live) = i.module().live.as_ref() {
+                crate::viewer::fields::register(live);
+            }
+        }
         Ok(Plugins(plugins, PhantomData))
     }
 }
@@ -333,6 +392,9 @@ impl Factory<VideoDecoder> {
     pub fn hardware(&self) -> bool {
         self.module().api.capabilities & 1 != 0
     }
+    pub fn policy_only(&self) -> bool {
+        self.module().api.capabilities == 32768 // STREAMING_DECODE_POLICY
+    }
     pub fn decoder(self, mode: Mode, profile: Profile) -> Result<Instance<VideoDecoder>> {
         self.open(video_open(mode, profile))
     }
@@ -351,12 +413,35 @@ impl Factory<VideoRenderer> {
         profile: Profile,
         window: &sdl2::video::Window,
         presentation: Presentation,
-    ) -> Result<Instance<VideoRenderer>> {
+    ) -> Result<RenderSession> {
         let mut info = video_open(mode, profile);
-        info.window = window.raw().cast();
         info.flags |= (u32::from(presentation.vsync) << 1) | (u32::from(presentation.pacing) << 2);
-        info.flags |= self.module().api.capabilities & RENDER_DECODE_OUTPUT;
-        self.open(info)
+        info.flags |= self.module().api.capabilities & (RENDER_DECODE_OUTPUT | RENDER_RGBA);
+        let target = if info.flags & RENDER_RGBA != 0 {
+            let (width, height) = (mode.width, mode.height);
+            if width == 0
+                || height == 0
+                || width > 8192
+                || height > 8192
+                || width * height > 3840 * 2160
+            {
+                return Err("invalid render target dimensions".into());
+            }
+            Some(RenderTarget {
+                window: window.clone(),
+                width,
+                height,
+                input_size: profile.size(mode),
+                pixels: vec![0; width as usize * height as usize * 4],
+            })
+        } else {
+            info.window = window.raw().cast();
+            None
+        };
+        Ok(RenderSession {
+            provider: self.open(info)?,
+            target,
+        })
     }
 }
 
@@ -429,13 +514,37 @@ impl Instance<VideoRepair> {
 
 #[cfg(sdl_controllers)]
 impl Factory<Controllers> {
+    #[cfg(any(target_os = "linux", windows))]
+    pub(crate) fn maps_snapshots(&self) -> bool {
+        self.module().extensions.extra.snapshots.map.is_some()
+    }
+
+    #[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
+    pub fn isolated_fixture(root: &Path) -> Result<Self> {
+        let provider = Slot::Controllers.fixture(root)?;
+        // SAFETY: the selected fixture is opened only through the real
+        // isolated worker. The player never loads its library.
+        Ok(Self(
+            unsafe { abi::Factory::prepare_with(Slot::Controllers, provider, Some(isolated))? },
+            PhantomData,
+        ))
+    }
+
     #[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
     pub fn fixture(root: &Path) -> Result<Self> {
         Self::load(Slot::Controllers.fixture(root)?)
     }
 
     pub fn controllers(self) -> Result<Instance<Controllers>> {
-        self.open(Open::default())
+        let source = self.open(Open::default())?;
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            let mut source = source;
+            crate::input::profile::install_legacy(&mut source)?;
+            Ok(source)
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
+        Ok(source)
     }
 }
 
@@ -497,9 +606,13 @@ impl Instance<VideoDecoder> {
     }
 }
 
-impl Instance<VideoRenderer> {
+impl RenderSession {
+    pub fn reset(&mut self) {
+        self.provider.reset()
+    }
+
     pub fn wants_decoder_output(&self) -> bool {
-        self.module().api.capabilities & RENDER_DECODE_OUTPUT != 0
+        self.provider.module().api.capabilities & RENDER_DECODE_OUTPUT != 0
     }
 
     pub fn submit(
@@ -512,22 +625,34 @@ impl Instance<VideoRenderer> {
     ) -> Result<streaming_client_sdk::Submission> {
         // Derive the pointer from the entire allocation for an opted-in
         // renderer. Keep the decoder, filter and legacy submit ABI unchanged.
-        let timed;
-        let meta = if self.wants_decoder_output() {
-            timed = RenderFrame {
-                base: *meta,
-                decoder_output_us,
-            };
-            ptr::addr_of!(timed).cast()
-        } else {
-            ptr::from_ref(meta)
+        let mut timed = RenderFrame {
+            base: *meta,
+            decoder_output_us: if self.wants_decoder_output() {
+                decoder_output_us
+            } else {
+                0
+            },
+            rgba: ptr::null_mut(),
+            bytes: 0,
+            stride: 0,
         };
+        if let Some(target) = &mut self.target {
+            if target.input_size != bytes.len() {
+                return Err("incorrect renderer frame size".into());
+            }
+            target.pixels.fill(0);
+            timed.rgba = target.pixels.as_mut_ptr();
+            timed.bytes = target.pixels.len();
+            timed.stride = target.width * 4;
+        }
+        // SAFETY: the selected provider receives only the negotiated prefix.
+        // A windowless target is a distinct full-sized writable allocation.
         let code = unsafe {
-            self.module().api.submit.unwrap()(
-                self.raw().as_ptr(),
+            self.provider.module().api.submit.unwrap()(
+                self.provider.raw().as_ptr(),
                 bytes.as_ptr(),
                 bytes.len(),
-                meta,
+                ptr::from_ref(&timed).cast(),
                 id,
                 overlay.into(),
             )
@@ -535,13 +660,17 @@ impl Instance<VideoRenderer> {
         if code == 1 {
             return Ok(streaming_client_sdk::Submission::Skipped);
         }
-        self.check(code)?;
+        self.provider.check(code)?;
+        if let Some(target) = &mut self.target {
+            target.present()?;
+        }
         Ok(streaming_client_sdk::Submission::Accepted)
     }
 }
 
 impl Instance<VideoFilter> {
     pub fn filter(&mut self, bytes: &mut [u8], meta: &FrameMeta) -> Result<()> {
+        self.consume_setting();
         self.check(unsafe {
             self.module().api.filter.unwrap()(
                 self.raw().as_ptr(),
@@ -555,6 +684,11 @@ impl Instance<VideoFilter> {
 
 #[cfg(sdl_controllers)]
 impl Instance<Controllers> {
+    #[cfg(any(target_os = "linux", windows))]
+    pub(crate) fn image_digest(&self) -> Option<[u8; 32]> {
+        external::image_digest(self.module())
+    }
+
     pub fn reports_battery(&self) -> bool {
         self.module().extensions.battery.is_some()
     }
@@ -575,8 +709,13 @@ impl Instance<Controllers> {
     }
 
     pub fn controllers(&mut self, devices: &mut [Controller; 16]) -> Result<usize> {
+        let read = self
+            .module()
+            .api
+            .controllers
+            .ok_or("controller requires brokered snapshots")?;
         let n = unsafe {
-            self.module().api.controllers.unwrap()(
+            read(
                 self.raw().as_ptr(),
                 devices.as_mut_ptr().cast(),
                 devices.len() as u32,

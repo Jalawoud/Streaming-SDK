@@ -1,9 +1,17 @@
 // Runs only in the SDK sandbox. A single dispatch thread owns every role
 // exported by one library. This preserves shared state without admitting
 // external code to the built-in worker or the player.
-#include "media_wire.h"
+#include "data_wire.h"
+#include "video_wire.h"
+#include "input_wire.h"
+#include "planes.h"
+#include "repair_worker.h"
+#include "stream_wire.h"
+#include "audio.h"
 #include "platform.h"
-#ifdef _WIN32
+#include "apis_worker.h"
+#include "chain_worker.h"
+#if defined(_WIN32) && !defined(STREAMING_MEDIA_HEADLESS)
 #include <SDL_main.h>
 #endif
 #include <cstdlib>
@@ -14,27 +22,43 @@ namespace external {
 namespace {
 struct Role {
   Worker worker;
+  chain::Chain chain;
+  bool bound = false;
   std::string contract;
+  StreamingPollLocalFeedbackV1 feedback = nullptr;
+  StreamingApplySettingV1 apply = nullptr;
 
   bool inspect(void *library, Reader &in, Bytes &out) {
     std::string id;
     if (!get_string(in, id) || !get_string(in, contract) || in.left()) return false;
     auto get = reinterpret_cast<StreamingGetProviderV1>(symbol(library, "streaming_get_provider_v1"));
     auto single = reinterpret_cast<const StreamingMediaV1 *(*)()>(symbol(library, "streaming_get_media_v1"));
-    if (!get && !single) {
-      get = reinterpret_cast<StreamingGetProviderV1>(symbol(library, "m7_get_provider_v1"));
-      single = reinterpret_cast<decltype(single)>(symbol(library, "m7_get_media_v1"));
-    }
     const auto *api = get ? get(contract.c_str()) : single ? single() : nullptr;
     if (!api || api->version != STREAMING_MEDIA_ABI || api->size < sizeof(*api) ||
         !api->id || !api->contract || api->id != id || api->contract != contract ||
-        !api->open || !api->close || (api->capabilities & STREAMING_LOCAL_FEEDBACK_SOURCE)) return false;
+        !api->open || !api->close) return false;
+    if (api->capabilities & STREAMING_LOCAL_FEEDBACK_SOURCE) {
+      if (contract != "desktop-input/1" && contract != "audio-output/1") return false;
+      feedback = reinterpret_cast<StreamingPollLocalFeedbackV1>(
+          symbol(library, "streaming_poll_local_feedback_v1"));
+      if (!feedback) return false;
+    }
     uint64_t callbacks = 0;
-    if (contract == "video-filter/1") callbacks = api->filter && !api->capabilities;
+    if (video::handles(contract)) callbacks = video::callbacks(api);
+    else if (stream::handles(contract)) callbacks = stream::callbacks(api);
     else if (contract == "video-draw/1") callbacks = draw_callbacks(api);
+    else if (contract == "data-output/1") {
+      if (api->capabilities != STREAMING_DATA_VIEW || api->size < sizeof(StreamingDataOutputV1) ||
+          !reinterpret_cast<const StreamingDataOutputV1 *>(api)->submit) return false;
+      callbacks = audio::View;
+    }
     else if (contract == "audio-output/1") callbacks = audio_callbacks(api);
     else if (is_input(contract)) callbacks = input_callbacks(api);
     if (!callbacks) return false;
+    if (contract == "video-draw/1" || contract == "video-filter/1") {
+      apply = reinterpret_cast<StreamingApplySettingV1>(symbol(library, "streaming_apply_setting_v1"));
+      if (apply) callbacks |= UINT64_C(1) << 63;
+    }
     worker.api = api;
     append(out, api->capabilities);
     append(out, callbacks);
@@ -47,6 +71,8 @@ struct Role {
     if (!in.read(info.flags) || !in.read(info.width) || !in.read(info.height) ||
         !in.read(info.fps) || !in.read(info.format) || !in.read(info.channels) ||
         !in.read(info.rate)) return false;
+    uint32_t tolerance = 0;
+    if (contract == "video-repair/1" && !in.read(tolerance)) return false;
     std::vector<std::pair<std::string, std::string>> values;
     while (in.left()) {
       if (values.size() >= 1024) return false;
@@ -59,10 +85,12 @@ struct Role {
     settings.push_back({nullptr, nullptr});
     info.settings = settings.data();
     info.size = sizeof(info);
+    if (contract == "video-repair/1") return repair::open(worker, info, tolerance);
     if (contract == "video-draw/1") {
       info.size = sizeof(draw);
       return draw_open(worker, draw);
     }
+    if (video::handles(contract)) return video::open(worker, draw);
     if (contract == "audio-output/1") return audio_open(worker, info);
     if (is_input(contract)) return input_open(worker, info);
     worker.context = worker.api->open(&info);
@@ -72,6 +100,7 @@ struct Role {
   void close() {
     if (!worker.context) return;
     if (contract == "video-draw/1") draw_close(worker);
+    else if (video::handles(contract)) video::close(worker);
     else if (contract == "audio-output/1") audio_close(worker);
     else if (is_input(contract)) input_close(worker);
     else worker.api->close(worker.context);
@@ -80,13 +109,51 @@ struct Role {
 
   bool reset() {
     if (contract == "video-draw/1") return draw_reset(worker);
+    if (video::handles(contract)) return video::reset(worker);
     if (contract == "audio-output/1") return audio_reset(worker);
     if (is_input(contract)) return input_reset(worker);
     if (worker.api->reset) worker.api->reset(worker.context);
     return true;
   }
 
-  bool run(uint32_t op, Reader &in, Bytes &out) {
+  bool reported(Reader &in, Bytes &out) {
+    uint32_t op;
+    uint64_t now;
+    if (!in.read(op) || !in.read(now) || !now) return false;
+    bool accepted = true;
+    if (contract == "desktop-input/1") {
+      StreamingFocusedEventV1 event{};
+      auto peek = in;
+      if (op != input::Map || !feedback || !peek.read(event) ||
+          event.base.kind != STREAMING_FOCUSED_POLL || !input_call(worker, op, in, out))
+        return false;
+    } else if (contract == "audio-output/1") {
+      int32_t status;
+      if ((op != audio::Submit && op != audio::Data) || !audio_call(worker, op, in, out) ||
+          !Reader(out).read(status)) return false;
+      accepted = status == 0;
+      if (audio_callbacks(worker.api) & audio::Position) {
+        StreamingAudioClockV1 sample{};
+        if (accepted) {
+          Reader timestamp(reinterpret_cast<const uint8_t *>(&now), sizeof(now));
+          Bytes value;
+          if (!audio_call(worker, audio::Clock, timestamp, value)) return false;
+          if (!value.empty() && !Reader(value).read(sample)) return false;
+        }
+        append(out, sample);
+      }
+    } else {
+      return false;
+    }
+    if (feedback) {
+      StreamingLocalFeedbackV1 pulse{};
+      if (accepted && feedback(worker.context, now, &pulse) != 1) pulse = {};
+      append(out, pulse);
+    }
+    return true;
+  }
+
+  bool run(uint32_t instance, uint32_t op, Reader &in, Bytes &out) {
     if (op == Open) return !worker.context && open(in);
     if (!worker.context) return false;
     if (op == Close) {
@@ -94,20 +161,53 @@ struct Role {
       return true;
     }
     if (op == Reset) return reset();
+    if (op == WithReport) return reported(in, out);
+    if (op == ApplySettings && apply) {
+      std::string key, value;
+      if (in.left() > 200 || !get_string(in, key) || !get_string(in, value) ||
+          in.left() || key.empty() || key.size() > 64 || value.size() > 128) return false;
+      const auto ok = apply(worker.context, key.c_str(), value.c_str()) == 1;
+      append(out, uint8_t(ok));
+      if (ok && contract == "video-draw/1" && worker.api->capabilities == STREAMING_DRAW_PLAN) {
+        StreamingEffectPlanV1 plan{sizeof(plan), 0, 0, 0};
+        const auto *table = reinterpret_cast<const StreamingDrawPlanV1 *>(worker.api);
+        if (!table->plan || table->plan(worker.context, &plan) != 0) return false;
+        append(out, plan);
+      }
+      return true;
+    }
     if (op == Filter && contract == "video-filter/1") {
       StreamingFrameMeta frame;
       if (!in.read(frame) || !in.left()) return false;
       const auto size = in.left();
       const auto *pixels = in.take(size);
       out.assign(pixels, pixels + size);
+      chain::Scope scope(chain, instance, op, &frame, size);
       if (worker.api->filter(worker.context, out.data(), size, &frame) != 0) return false;
-      // Draw plugins often use the filter only to remember decoded planes.
-      // Avoid another full-frame transfer when the visible data is unchanged.
-      if (memcmp(pixels, out.data(), size) == 0) out.clear();
+      planes::compact(pixels, out);
+      return true;
+    }
+    if (op == LocalFeedback && feedback) {
+      uint64_t now;
+      StreamingLocalFeedbackV1 pulse{};
+      if (!in.read(now) || in.left()) return false;
+      if (feedback(worker.context, now, &pulse) == 1) append(out, pulse);
       return true;
     }
     if (op < 10) return false;
-    if (contract == "video-draw/1") return draw_call(worker, op, in, out);
+    if (stream::handles(contract)) return stream::run(worker, instance, op, in, out);
+    if (op == audio::Data && contract == "data-output/1") {
+      data::View value;
+      if (!value.decode(in)) return false;
+      const auto *t = reinterpret_cast<const StreamingDataOutputV1 *>(worker.api);
+      append(out, t->submit(worker.context, &value.view));
+      return true;
+    }
+    if (contract == "video-draw/1") {
+      chain::Scope scope(chain, instance, op, nullptr, 0);
+      return draw_call(worker, op, in, out);
+    }
+    if (video::handles(contract)) return video::run(worker, op, in, out);
     if (contract == "audio-output/1") return audio_call(worker, op, in, out);
     return is_input(contract) && input_call(worker, op, in, out);
   }
@@ -130,7 +230,17 @@ struct Server {
       roles.erase(it);
       return true;
     }
-    return it->second.worker.api && it->second.run(op, in, out);
+    auto &role = it->second;
+    if (!role.worker.api) return false;
+    if (op == Bind) {
+      if (role.bound || !apis::bind(library, role.contract, in)) return false;
+      role.bound = true;
+      return true;
+    }
+    if (!role.bound) return false;
+    if (op == Support)
+      return !role.worker.context && role.chain.bind(library, role.contract, in);
+    return role.run(instance, op, in, out);
   }
 
   int serve() {
@@ -147,8 +257,16 @@ struct Server {
       const uint8_t ok = dispatch(instance, op, in, reply) && !in.left() && reply.size() <= LIMIT;
       if (!ok) reply.clear();
       const uint32_t length = uint32_t(reply.size()) + 9;
-      if (!write_all(&length, sizeof(length)) || !write_all(request.data(), 8) ||
-          !write_all(&ok, sizeof(ok)) || !write_all(reply.data(), reply.size())) return 1;
+      // Short reports fit beside the header. Larger pictures remain in
+      // their checked output allocation and need only one more write.
+      uint8_t header[13 + 256];
+      memcpy(header, &length, sizeof(length));
+      memcpy(header + 4, request.data(), 8);
+      header[12] = ok;
+      const bool small = reply.size() <= sizeof(header) - 13;
+      if (small && !reply.empty()) memcpy(header + 13, reply.data(), reply.size());
+      if (!write_all(header, small ? 13 + reply.size() : 13) ||
+          (!small && !write_all(reply.data(), reply.size()))) return 1;
     }
     return 0;
   }
@@ -158,7 +276,7 @@ struct Server {
 
 int main() try {
   if (!external::setup_pipes()) return 1;
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(STREAMING_MEDIA_HEADLESS)
   SDL_SetMainReady();
 #endif
   auto *library = external::load_library();

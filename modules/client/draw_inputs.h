@@ -36,6 +36,7 @@ typedef struct {
   SourceInput *source;
   uint32_t moves, layers, sources; // moves: view is not the whole picture in the whole window
   uint32_t ran; // if not, no output means anything
+  StreamingEffectPlanV1 plan; // size 0 for no plan, exclusive with effect.run
 } DrawInputs;
 #ifdef __cplusplus
 static_assert(
@@ -43,4 +44,4 @@ static_assert(
 _Static_assert(
 #endif
     sizeof(void *) != 8 || (sizeof(EffectInput) == 48 && sizeof(LayerInput) == 80 &&
-               sizeof(SourceInput) == 32 && sizeof(DrawInputs) == 144), "video/drawing.rs has the same structs");
+               sizeof(SourceInput) == 32 && sizeof(DrawInputs) == 160), "video/drawing.rs has the same structs");

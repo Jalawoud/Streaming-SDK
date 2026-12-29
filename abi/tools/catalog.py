@@ -10,7 +10,7 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 KINDS = {"json", "bytes", "empty", "mixed", "text"}
-STRATEGIES = {"direct", "adapter", "callback", "data", "lifecycle", "gap"}
+STRATEGIES = {"direct", "adapter", "callback", "data", "lifecycle", "owner", "gap"}
 DOMAIN = re.compile(r"[a-z][a-z0-9_]*")
 NAME = r"[a-z0-9_]+(?:[./-][a-z0-9_]+)*"
 METHOD = re.compile(rf"@open|@share\.{NAME}|{NAME}(?:[./]\*)?")
@@ -352,7 +352,8 @@ def main():
             raise ValueError(f"Run python3 abi/tools/catalog.py to regenerate {', '.join(stale)}")
         print(f"{len(contracts)} domains, {sum(map(len, contracts.values()))} contracts, "
               f"{len(mappings)} baseline Rust symbols, {sum(map(len, supplements.values()))} platform "
-              f"mappings, {sum(map(len, values.values()))} values, {counts['gap']} explicit baseline gaps.")
+              f"mappings, {sum(map(len, values.values()))} values, {counts['owner']} Rust owner "
+              f"operations without standalone ABI dispatch, {counts['gap']} unmapped operations.")
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

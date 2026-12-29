@@ -112,7 +112,6 @@ impl<'a> Deployment<'a> {
 
     /// A live media role cannot acquire broader authority through a package
     /// update. The restriction also applies to first launch and reapproval.
-    #[cfg(target_os = "linux")]
     pub fn requiring_user(mut self, channel: &'static str) -> Self {
         self.required = Some(RequiredChannel {
             operation: channel,
@@ -141,6 +140,7 @@ impl<'a> Deployment<'a> {
             major: WORKER_MAJOR,
             operation: (*name).into(),
         }));
+        module.offer_portable(&mut offered);
         offered.extend_from_slice(module.files.operations());
         if let Some(media) = self.media {
             offered.extend(media.peer_operations()?);
@@ -150,6 +150,13 @@ impl<'a> Deployment<'a> {
         #[cfg(windows)]
         let mut scope = {
             let _ = self.account;
+            if self
+                .required
+                .is_some_and(|gate| gate.operation == "encoder")
+                && self.media.is_some_and(|media| !media.peers.is_empty())
+            {
+                return Err("A Windows CPU encoder cannot receive network channels".into());
+            }
             if self
                 .media
                 .is_some_and(|m| m.encoder.is_some() || m.gpu.is_some())
@@ -167,6 +174,9 @@ impl<'a> Deployment<'a> {
             "{} · UID {} GID {}",
             self.role, self.account.uid, self.account.gid
         );
+        if let Some(bundle) = &module.portable {
+            bundle.policy.describe(&mut scope);
+        }
         if module.native_registration() {
             if module.graph.is_none()
                 || module.tracks_updates()
@@ -192,7 +202,9 @@ impl<'a> Deployment<'a> {
             scope.push_str(&format!(" · graph {}", binding.digest));
         }
         if let Some(selector) = &module.session_scope {
-            if !self.channels.iter().any(|name| name.ends_with("_plan")) {
+            if !self.channels.iter().any(|name| {
+                name.ends_with("_plan") || matches!(*name, "encoder_observe" | "capture_observe")
+            }) {
                 return Err("a session scope requires a registered session plan".into());
             }
             scope.push_str(&format!(
@@ -432,6 +444,7 @@ struct Live {
     artifact: String,
     generation: String,
     mediator: Mediator,
+    file_scopes: Vec<(Operation, String)>,
     confirmed: AtomicBool,
     reader: Mutex<Connection>,
     logger: streaming_host_sdk::logging::Logger,
@@ -541,10 +554,25 @@ impl Activation {
         // An independent, bounded read-only connection keeps supervision
         // outside the streaming path and the main state connection's mutex.
         let reader = db.approval_reader()?;
+        // The operation name is only a local alias. Bind every live grant to
+        // the exact file that was opened before this deployment was reviewed.
+        let mut file_scopes = Vec::new();
+        for operation in mediator.grants().operations() {
+            if operation.interface == WORKER_INTERFACE
+                && streaming_host_sdk::privileges::FileAction::parse(&operation.operation).is_some()
+            {
+                let scope = module
+                    .files
+                    .operation_scope(operation)
+                    .ok_or("approved file has no pinned resource")?;
+                file_scopes.push((operation.clone(), scope.to_owned()));
+            }
+        }
         let this = Self(Arc::new(Live {
             artifact: review.artifact,
             generation,
             mediator,
+            file_scopes,
             reader: Mutex::new(reader),
             logger: crate::diagnostic_logger(module.owner()),
             confirmed: AtomicBool::new(false),
@@ -562,6 +590,22 @@ impl Activation {
 
     pub fn mediator(&self) -> &Mediator {
         &self.0.mediator
+    }
+    pub(crate) fn principal(&self) -> streaming_security::Principal {
+        use streaming_security::Principal;
+        let live = self.clone();
+        let mut principal =
+            Principal::reviewed_with_refresh(self.mediator(), move || live.refresh());
+        for (op, scope) in &self.0.file_scopes {
+            let Ok(bound) = principal.with_file_scope(op, scope) else {
+                // Consent can be withdrawn while assembling the channel.
+                // Never dispatch against an incomplete authority.
+                self.stop();
+                return Principal::reviewed(self.mediator());
+            };
+            principal = bound;
+        }
+        principal
     }
     pub fn confirm(&self) {
         self.0.confirmed.store(true, Ordering::Release);
@@ -757,6 +801,7 @@ mod tests {
         let activation = Activation(Arc::new(Live {
             artifact: "package".into(),
             generation: "original".into(),
+            file_scopes: Default::default(),
             mediator,
             confirmed: AtomicBool::new(true),
             reader: Mutex::new(reader),

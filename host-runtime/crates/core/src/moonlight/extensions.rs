@@ -37,6 +37,7 @@ impl StreamRegistration {
 
 mod color;
 mod controls;
+mod preferences;
 mod processing;
 pub(crate) use processing::Leased;
 #[cfg(any(windows, all(test, target_os = "linux")))]
@@ -44,6 +45,8 @@ mod desktop;
 mod events;
 #[cfg(any(target_os = "linux", windows))]
 mod graph;
+#[cfg(any(target_os = "linux", windows))]
+mod media_sources;
 use events::Listeners;
 pub(super) use events::Watch;
 #[cfg(any(target_os = "linux", windows))]
@@ -89,6 +92,8 @@ impl FeatureRegistration {
 
 #[derive(Clone, Default)]
 pub(crate) struct Extensions {
+    #[cfg(any(target_os = "linux", windows))]
+    media_sources: media_sources::Sources,
     #[cfg(target_os = "macos")]
     pub(super) controller_pcm: Option<ControllerPcm>,
     pub(super) managed_desktop: bool,
@@ -516,7 +521,20 @@ impl Extensions {
             haptics_pcm: config.haptics_pcm,
         };
         let (plan, color, processing, watch) = self.listeners.prepare(info, deadline);
+        #[cfg(any(target_os = "linux", windows))]
+        let media_source = self.media_sources.begin(&info);
+        // A report-only graph needs a gate too. Before queuing the first
+        // desktop report, bind it to this exact PLAY's retirement path.
+        #[cfg(windows)]
+        let media_source = media_source.or_else(|| {
+            (processing.captures.enabled() || processing.observations.enabled())
+                .then(|| Arc::new(media_sources::Source::new()))
+        });
+        #[cfg(any(target_os = "linux", windows))]
+        let watch = watch.with_media_source(media_source.clone());
         let bound = Bound {
+            #[cfg(windows)]
+            media_source,
             info,
             native: self.native.clone(),
             gamepads: self.gamepads.as_ref().map(|factory| {
@@ -556,11 +574,13 @@ pub(crate) struct Bindings {
 }
 
 struct Bound {
+    #[cfg(windows)]
+    media_source: Option<Arc<media_sources::Source>>,
     listeners: Listeners,
     info: StreamInfo,
     native: Arc<Vec<StreamRegistration>>,
     gamepads: Option<StreamRegistration>,
-    color: Option<streaming_host_sdk::session::ColorMatrix>,
+    color: Option<Leased<streaming_host_sdk::session::ColorMatrix>>,
     processing: processing::Plans,
     plan: StreamPlan,
 }
@@ -658,6 +678,10 @@ impl Bindings {
 
     pub(crate) fn capture(&self, context: &ProviderContext) -> CaptureHooks<CaptureFrame> {
         let mut hooks = CaptureHooks::default();
+        #[cfg(any(target_os = "linux", windows))]
+        if let Some(bound) = &self.bound {
+            bound.processing.captures.attach_capture(&mut hooks);
+        }
         self.install(
             context,
             &[Callback::Capture],
@@ -668,11 +692,43 @@ impl Bindings {
     }
 
     pub(super) fn prefer_encoder(&self) -> Option<&str> {
-        self.bound.as_ref()?.plan.prefer_encoder.as_deref()
+        let bound = self.bound.as_ref()?;
+        bound
+            .processing
+            .preferences
+            .active(preferences::Field::Encoder)
+            .then_some(bound.plan.prefer_encoder.as_deref())
+            .flatten()
     }
 
     pub(super) fn encoder(&self, context: &ProviderContext) -> EncoderHooks {
         let mut hooks = EncoderHooks::default();
+        #[cfg(any(target_os = "linux", windows))]
+        if let Some(bound) = &self.bound {
+            bound.processing.observations.attach(&mut hooks);
+        }
+        if let Some(bound) = &self.bound
+            && let Some(points) = bound.listeners.cooperative.clone()
+        {
+            let app = bound.info.app_id;
+            if points.encoder_observe.active(&app) {
+                hooks.after(move |result| {
+                    if let Ok(Some(units)) = result {
+                        for unit in units {
+                            points.encoder_observe.publish(
+                                &app,
+                                &streaming_host_sdk::participation::Encoded {
+                                    sequence: unit.sequence,
+                                    timestamp_ns: unit.timestamp_ns,
+                                    bytes: unit.bytes.len(),
+                                    keyframe: unit.keyframe,
+                                },
+                            );
+                        }
+                    }
+                });
+            }
+        }
         self.install(
             context,
             &[Callback::Encoder],

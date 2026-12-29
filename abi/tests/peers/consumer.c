@@ -8,6 +8,22 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <fcntl.h>
+#include <io.h>
+#define flockfile _lock_file
+#define funlockfile _unlock_file
+#endif
+
+static void wait_one_ms(void) {
+#ifdef _WIN32
+    Sleep(1);
+#else
+    nanosleep(&(struct timespec){0, 1000000}, NULL);
+#endif
+}
 
 static atomic_int refs, sequence;
 static void retain(void *ctx) { ++*(atomic_int *)ctx; }
@@ -104,6 +120,11 @@ static int32_t invoke(void *ctx, streaming_bytes method, streaming_bytes data,
 
 int main(int argc, char **argv) {
     assert(argc > 2);
+#ifdef _WIN32
+    /* Interactive indices and framed callback bodies include both LF and ^Z. */
+    assert(_setmode(_fileno(stdin), _O_BINARY) != -1);
+    assert(_setmode(_fileno(stdout), _O_BINARY) != -1);
+#endif
     uint8_t *storage;
     streaming_peer peer = {STREAMING_ABI_V1, sizeof peer, &refs, invoke, retain, release};
     streaming_endpoint *ep = NULL;
@@ -153,7 +174,7 @@ int main(int argc, char **argv) {
             while (1) {
                 status = streaming_call_v1(ep, text(argv[i]), input, poll_output, &read);
                 if (status != STREAMING_OK || read.complete) break;
-                nanosleep(&(struct timespec){0, 1000000}, NULL);
+                wait_one_ms();
             }
             if (!read.complete) record(text(argv[i]), text(""));
         } else {
@@ -169,7 +190,7 @@ int main(int argc, char **argv) {
     assert(streaming_close_v1(ep) == STREAMING_OK);
     /* An asynchronous cleanup logger can still hold the peer after close. */
     for (int i = 0; i < 2000 && (refs || pins); ++i) {
-        nanosleep(&(struct timespec){0, 1000000}, NULL);
+        wait_one_ms();
     }
     assert(!refs && !pins);
     return 0;

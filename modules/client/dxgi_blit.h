@@ -3,6 +3,7 @@
 #include <d3dcompiler.h>
 #include <string.h>
 #include "colour.h"
+#include "../../client/include/draw_provider.h"
 
 typedef struct {
   ID3D11Texture2D *input;
@@ -15,6 +16,10 @@ typedef struct {
   ID3D11ShaderResourceView *plane_views[3];
   ID3D11RenderTargetView *tone_target;
   ID3D11ShaderResourceView *tone_srv, *tone_lut;
+  ID3D11PixelShader *effect_ps;
+  ID3D11Buffer *effect_params;
+  StreamingEffectPlanV1 plan;
+  int effect_gray;
 } VideoBlit;
 
 typedef enum { BLIT_BT709, BLIT_BT2020_PQ, BLIT_BT2020_TO_SDR } BlitColor;
@@ -54,9 +59,34 @@ static HRESULT blit_shader(const char *entry, const char *profile, ID3DBlob **co
     "    gamma(k*dot(float3(-0.1246,1.1329,-0.0083),rgb)),"
     "    gamma(k*dot(float3(-0.0182,-0.1006,1.1188),rgb)),1); }"
     "float4 tone(V v):SV_Target { return mapPq(image.Load(int3((int2)v.pos.xy,0)).rgb); }"
-    "float4 tone10(V v):SV_Target { return mapPq(pq10(v.uv)); }";
+    "float4 tone10(V v):SV_Target { return mapPq(pq10(v.uv)); }"
+    "\n#ifdef STREAMING_EFFECT\n"
+    "cbuffer Effect : register(b1) { float2 sourceSize; float2 fittedSize; float4 options; };"
+    "float3 effectSource(float2 at) {"
+    "  if (options.w < 1.5) {"
+    "    float3 rgb = image.Sample(linearClamp,at).rgb;"
+    "    if (options.w > .5) {"
+    "      float l = dot(rgb,float3(.2126,.7152,.0722)); rgb=lerp(rgb,l.xxx,strength);"
+    "    }"
+    "    return rgb;"
+    "  }"
+    "  if (options.w < 2.5) {"
+    "    float3 c = yuv10(at);"
+    "    return saturate(c.x+float3(1.5748*c.z,-.187324*c.y-.468124*c.z,1.8556*c.y));"
+    "  }"
+    "  float3 pq = pq10(at); return options.w < 3.5 ? pq : mapPq(pq).rgb;"
+    "}\n"
+    "#define vec2 float2\n#define vec3 float3\n#define fract frac\n#define mix lerp\n"
+#define STREAMING_EFFECT_BLOCK(x) #x "\n"
+#include "effect.glsl"
+    "float4 finishVideo(V v):SV_Target {"
+    "  float3 rgb = effectPicture(v.uv,sourceSize,fittedSize,options.x,options.y);"
+    "  return float4(effectDither(rgb,v.pos.xy,options.z,1.),1);"
+    "}\n#endif\n";
+  const D3D_SHADER_MACRO effect[] = {{"STREAMING_EFFECT", "1"}, {NULL, NULL}};
   ID3DBlob *errors = NULL;
-  HRESULT hr = D3DCompile(source, sizeof(source)-1, "video-blit", NULL, NULL,
+  HRESULT hr = D3DCompile(source, sizeof(source)-1, "video-blit",
+                          !strcmp(entry, "finishVideo") ? effect : NULL, NULL,
                           entry, profile, D3DCOMPILE_ENABLE_STRICTNESS, 0, code, &errors);
   if (errors) {
     if (FAILED(hr)) fprintf(stderr, "[dxgi] shader: %.*s\n", (int)ID3D10Blob_GetBufferSize(errors),
@@ -73,6 +103,30 @@ static HRESULT blit_pixel_shader(ID3D11Device *dev, const char *entry, ID3D11Pix
   hr = ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(code), ID3D10Blob_GetBufferSize(code), NULL, ps);
   ID3D10Blob_Release(code);
   return hr;
+}
+
+// Prepare only for a selected plan, before the first scheduled frame. Shader
+// source, resource slots, output precision and dimensions are presenter-owned.
+static HRESULT blit_prepare_effect(VideoBlit *b, ID3D11Device *dev) {
+  if (b->effect_ps && b->effect_params) return S_OK;
+  if (!b->effect_ps) {
+    HRESULT hr = blit_pixel_shader(dev, "finishVideo", &b->effect_ps);
+    if (FAILED(hr)) return hr;
+  }
+  D3D11_BUFFER_DESC desc = {.ByteWidth = 8 * sizeof(float), .Usage = D3D11_USAGE_DEFAULT,
+                           .BindFlags = D3D11_BIND_CONSTANT_BUFFER};
+  return ID3D11Device_CreateBuffer(dev, &desc, NULL, &b->effect_params);
+}
+
+static int blit_set_effect(VideoBlit *b, const StreamingEffectPlanV1 *plan) {
+  b->plan = (StreamingEffectPlanV1){0};
+  if (!plan || !plan->size) return 0;
+  if (plan->size != sizeof(*plan) || plan->scale > STREAMING_SCALE_SHARP_BILINEAR ||
+      plan->deband > 16 || plan->dither > 2 || !b->effect_ps || !b->effect_params) return -1;
+  // A successful all-off selection uses the ordinary presenter program.
+  // This also keeps the all-off and bypass cases byte-exact on WARP.
+  if (plan->scale || plan->deband || plan->dither) b->plan = *plan;
+  return 1;
 }
 
 static HRESULT blit_open(VideoBlit *b, ID3D11Device *dev, UINT w, UINT h, DXGI_FORMAT format) {
@@ -221,7 +275,21 @@ static void blit_render(VideoBlit *b, ID3D11DeviceContext *ctx, ID3D11RenderTarg
   // Flip-model Present unbinds the target: rebind it on EVERY frame.
   ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rt, NULL);
   ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
-  ID3D11DeviceContext_PSSetShader(ctx, planar ? planar : b->ps, NULL, 0);
+  ID3D11PixelShader *shader = planar ? planar : b->ps;
+  if (b->plan.size) {
+    D3D11_RENDER_TARGET_VIEW_DESC target;
+    ID3D11RenderTargetView_GetDesc(rt, &target);
+    const float codes = target.Format == DXGI_FORMAT_R10G10B10A2_UNORM ? 1023.f : 255.f;
+    const float mode = !planar ? (float)b->effect_gray :
+                       planar_tone ? 4.f : planar == b->yuv_pq_ps ? 3.f : 2.f;
+    const float params[] = {(float)w, (float)h, vp.Width, vp.Height,
+                            (float)b->plan.scale, (float)b->plan.deband, b->plan.dither/codes, mode};
+    ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)b->effect_params,
+                                         0, NULL, params, 0, 0);
+    ID3D11DeviceContext_PSSetConstantBuffers(ctx, 1, 1, &b->effect_params);
+    shader = b->effect_ps;
+  }
+  ID3D11DeviceContext_PSSetShader(ctx, shader, NULL, 0);
   ID3D11DeviceContext_PSSetSamplers(ctx, 0, 1, &b->sampler);
   if (planar) {
     ID3D11ShaderResourceView *inputs[] = {planar_tone ? b->tone_lut : NULL,
@@ -230,14 +298,18 @@ static void blit_render(VideoBlit *b, ID3D11DeviceContext *ctx, ID3D11RenderTarg
     ID3D11DeviceContext_Draw(ctx, 3, 0);
     ID3D11ShaderResourceView *none[4] = {0};
     ID3D11DeviceContext_PSSetShaderResources(ctx, 1, 4, none);
-    // The HUD uses the plain RGB shader on this same target.
-    ID3D11DeviceContext_PSSetShader(ctx, b->ps, NULL, 0);
   } else {
     ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &image);
     ID3D11DeviceContext_Draw(ctx, 3, 0);
     ID3D11ShaderResourceView *none = NULL;
     ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &none);
   }
+  if (b->plan.size) {
+    ID3D11Buffer *none = NULL;
+    ID3D11DeviceContext_PSSetConstantBuffers(ctx, 1, 1, &none);
+  }
+  // The HUD uses the plain RGB shader on this same target.
+  if (shader != b->ps) ID3D11DeviceContext_PSSetShader(ctx, b->ps, NULL, 0);
 }
 
 static HRESULT blit_draw(VideoBlit *b, ID3D11DeviceContext *ctx, ID3D11RenderTargetView *rt,
@@ -261,6 +333,8 @@ static HRESULT blit_draw_planar10(VideoBlit *b, ID3D11DeviceContext *ctx, ID3D11
 }
 
 static void blit_close(VideoBlit *b) {
+  if (b->effect_params) ID3D11Buffer_Release(b->effect_params);
+  if (b->effect_ps) ID3D11PixelShader_Release(b->effect_ps);
   for (unsigned i=0; i<3; ++i) {
     if (b->plane_views[i]) ID3D11ShaderResourceView_Release(b->plane_views[i]);
     if (b->planes[i]) ID3D11Texture2D_Release(b->planes[i]);

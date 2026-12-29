@@ -1,0 +1,4 @@
+{
+  "extensions": {"transport": {"poll_ms": 50,
+    "viewer": ["ui.menu.read", "ui.menu.activate"]}}
+}

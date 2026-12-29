@@ -17,6 +17,17 @@ use std::{
 };
 mod io;
 
+#[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
+pub(super) fn pump_fixture(session: &Instance<Session>, io: &StreamIo<'_>) -> i32 {
+    let mut outputs = io::Outputs::new(io);
+    let table = outputs.table(ptr::null());
+    let api = session.module().extensions.protocol.session.unwrap();
+    // SAFETY: session owns the policy and the table is live during pump.
+    unsafe { (api.pump)(session.raw().as_ptr(), ptr::from_ref(&table).cast(), 1500) }
+}
+#[cfg(any(target_os = "linux", windows))]
+pub(crate) mod peer;
+
 const PAIR_ERROR: &str = "host-provider and session-provider must be selected together";
 pub(crate) fn select(prefs: &mut Preferences) -> Result<Option<Box<dyn HostProvider>>> {
     match (prefs.select(Slot::Host)?, prefs.select(Slot::Session)?) {
@@ -93,6 +104,25 @@ impl Package {
         }
         let f = self.host.module().extensions.protocol.call.unwrap();
         let name = CString::new(operation)?;
+        #[cfg(any(target_os = "linux", windows))]
+        if let Some(call) = self.host.module().extensions.protocol.call_connected
+            && let Some(connection) = peer::resolve(self.host.module(), operation, request)?
+        {
+            let table = connection.table();
+            // SAFETY: retain the approved connection and callback table for
+            // exactly one synchronous invocation of the selected operation.
+            return collect(out, limit, operation, |dest| unsafe {
+                call(
+                    self.host.raw().as_ptr(),
+                    name.as_ptr(),
+                    request.as_ptr(),
+                    request.len(),
+                    write,
+                    dest,
+                    ptr::from_ref(&table).cast(),
+                )
+            });
+        }
         collect(out, limit, operation, |dest| unsafe {
             f(
                 self.host.raw().as_ptr(),
@@ -177,6 +207,8 @@ impl HostProvider for Package {
         };
         Ok(Box::new(Native {
             session,
+            #[cfg(any(target_os = "linux", windows))]
+            peer: None,
             request,
             handoff,
             events,
@@ -203,6 +235,8 @@ impl Events {
 }
 struct Native {
     session: Instance<Session>,
+    #[cfg(any(target_os = "linux", windows))]
+    peer: Option<peer::ProtocolPeer>,
     request: Vec<u8>,
     handoff: Vec<u8>,
     events: Events,
@@ -231,7 +265,32 @@ impl SessionProvider for Native {
     fn negotiate(&mut self, options: &mut Options) -> Result<Plan> {
         let api = self.session.module().extensions.protocol.session.unwrap();
         let mut bytes = Vec::new();
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            self.peer = peer::resolve(self.session.module(), "negotiate", &self.request)?;
+        }
         collect(&mut bytes, 65536, "negotiation", |dest| unsafe {
+            #[cfg(any(target_os = "linux", windows))]
+            if let Some(connection) = &self.peer
+                && let Some(negotiate) = self
+                    .session
+                    .module()
+                    .extensions
+                    .protocol
+                    .negotiate_connected
+            {
+                let table = connection.table();
+                return negotiate(
+                    self.session.raw().as_ptr(),
+                    self.request.as_ptr(),
+                    self.request.len(),
+                    self.handoff.as_ptr(),
+                    self.handoff.len(),
+                    write,
+                    dest,
+                    ptr::from_ref(&table).cast(),
+                );
+            }
             (api.negotiate)(
                 self.session.raw().as_ptr(),
                 self.request.as_ptr(),
@@ -278,7 +337,15 @@ impl SessionProvider for Native {
         let f = self.session.module().extensions.protocol.session.unwrap();
         let ctx = self.session.raw().as_ptr();
         let mut outputs = io::Outputs::new(&io);
-        let api = outputs.table();
+        #[cfg(any(target_os = "linux", windows))]
+        let table = self.peer.as_ref().map(peer::ProtocolPeer::table);
+        #[cfg(any(target_os = "linux", windows))]
+        let peer = table
+            .as_ref()
+            .map_or(ptr::null(), |p| ptr::from_ref(p).cast());
+        #[cfg(not(any(target_os = "linux", windows)))]
+        let peer = ptr::null();
+        let api = outputs.table(peer);
         if io.cancellation.stopped() {
             return Ok(());
         }

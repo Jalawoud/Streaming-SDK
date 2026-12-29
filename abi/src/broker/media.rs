@@ -1,16 +1,19 @@
 //! Operator-selected signed providers. A review never starts a worker. The
 //! exact verified encoder bytes stay pinned through enumeration and startup.
 use super::*;
-use host::{encoder::EncoderProvider, frame_processor::Format, stream::dmabuf::DmaBufFrame};
-use streaming_host_plugins::interfaces::{
-    SignedEncoderProvider,
-    processor::{ProcessorConfig, SignedProcessor},
-};
+use host::encoder::EncoderProvider;
+#[cfg(target_os = "linux")]
+use host::{frame_processor::Format, stream::dmabuf::DmaBufFrame};
+use streaming_host_plugins::interfaces::SignedEncoderProvider;
+#[cfg(target_os = "linux")]
+use streaming_host_plugins::interfaces::processor::{ProcessorConfig, SignedProcessor};
 
 #[derive(Default)]
 pub(super) struct Media {
     encoder: Option<BoundEncoder>,
+    #[cfg(target_os = "linux")]
     processor: Option<(SignedProcessor, Format)>,
+    #[cfg(target_os = "linux")]
     output: Option<DmaBufFrame>,
 }
 
@@ -37,6 +40,7 @@ struct Encoder {
     #[serde(default)]
     playback: bool,
 }
+#[cfg(target_os = "linux")]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Assignment {
@@ -153,6 +157,7 @@ impl Media {
             "encoder.close" => {
                 self.encoder.take();
             }
+            #[cfg(target_os = "linux")]
             "processor.open" | "processor.review" => {
                 let args: Assignment = parse(input)?;
                 let db = settings()?.database();
@@ -174,6 +179,7 @@ impl Media {
                     args.format,
                 ));
             }
+            #[cfg(target_os = "linux")]
             "processor.process" => {
                 let (processor, format) = self
                     .processor
@@ -186,6 +192,7 @@ impl Media {
                     input,
                 );
             }
+            #[cfg(target_os = "linux")]
             "processor.close" => {
                 self.processor.take();
                 self.output = None;

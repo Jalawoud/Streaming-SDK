@@ -48,6 +48,59 @@ impl Provider {
     pub fn requires_native_api(&self) -> bool {
         !self.provides.is_empty() || !self.imports().is_empty()
     }
+
+    /// A worker can bind the core clock, dependency versions and static
+    /// tables from its own image. A table in another image cannot cross IPC.
+    pub fn imports_foreign_tables(&self) -> bool {
+        self.imports()
+            .iter()
+            .any(|d| !d.provides.is_empty() && d.path != self.path())
+    }
+
+    pub fn api_exports(&self) -> &BTreeMap<String, String> {
+        &self.provides
+    }
+
+    /// Encode only declarations already selected by the trusted resolver.
+    /// A worker resolves any table symbol in its own pinned image.
+    pub fn isolated_bindings(&self) -> Result<Vec<u8>> {
+        fn text(out: &mut Vec<u8>, value: &str) -> Result<()> {
+            if value.is_empty() || value.len() > 65536 || value.contains('\0') {
+                return Err("invalid API binding name".into());
+            }
+            out.extend_from_slice(&(value.len() as u32).to_le_bytes());
+            out.extend_from_slice(value.as_bytes());
+            Ok(())
+        }
+        fn exports(out: &mut Vec<u8>, entries: &BTreeMap<String, String>) -> Result<()> {
+            out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+            for (name, version) in entries {
+                text(out, name)?;
+                text(out, version)?;
+                let major: u32 = version
+                    .split('.')
+                    .next()
+                    .ok_or("missing API major")?
+                    .parse()?;
+                out.extend_from_slice(&major.to_le_bytes());
+            }
+            Ok(())
+        }
+        if self.imports_foreign_tables() {
+            return Err(
+                "a native table in a different library cannot cross the worker boundary".into(),
+            );
+        }
+        let mut bindings = Vec::new();
+        exports(&mut bindings, self.api_exports())?;
+        bindings.extend_from_slice(&(self.imports().len() as u32).to_le_bytes());
+        for dep in self.imports() {
+            text(&mut bindings, &dep.source)?;
+            text(&mut bindings, &dep.version)?;
+            exports(&mut bindings, &dep.provides)?;
+        }
+        Ok(bindings)
+    }
 }
 
 type Get = unsafe extern "C" fn(*const c_char, *const c_char) -> *const Api;

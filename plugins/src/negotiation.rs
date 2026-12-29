@@ -64,16 +64,66 @@ impl Message {
         u32::from(self.id) | u32::from(self.variant) << 16
     }
     pub fn belongs(&self, owners: u16) -> bool {
-        self.owners == 0 || self.owners & owners != 0
+        owners != 0 && (self.owners == 0 || self.owners & owners != 0)
     }
     pub fn accepts(&self, len: usize) -> bool {
         len <= self.max as usize && (!self.exact || len == self.max as usize)
     }
 }
 
+/// Requested per-session viewer privileges. A declaration is never consent.
+/// A transport aggregate has no viewer privileges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, serde::Serialize)]
+pub enum ViewerGrant {
+    #[serde(rename = "visibility.read")]
+    Read,
+    #[serde(rename = "visibility.change")]
+    Change,
+    #[serde(rename = "metrics.pacing")]
+    Pacing,
+    #[serde(rename = "metrics.audio")]
+    Audio,
+    #[serde(rename = "audio.samples")]
+    AudioSamples,
+    #[serde(rename = "audio.mix")]
+    AudioMix,
+    #[serde(rename = "controller.activity")]
+    ControllerActivity,
+    #[serde(rename = "controller.deadzone")]
+    ControllerDeadzone,
+    #[serde(rename = "feedback.attenuate")]
+    FeedbackAttenuate,
+    #[serde(rename = "fields.read")]
+    FieldRead,
+    #[serde(rename = "fields.change")]
+    FieldChange,
+    #[serde(rename = "stream.read")]
+    StreamRead,
+    #[serde(rename = "navigation.menu")]
+    Navigation,
+    #[serde(rename = "ui.menu.contribute")]
+    MenuContribute,
+    #[serde(rename = "ui.menu.action")]
+    MenuAction,
+    #[serde(rename = "ui.menu.read")]
+    MenuRead,
+    #[serde(rename = "ui.menu.activate")]
+    MenuActivate,
+    #[serde(rename = "stream.settings")]
+    Settings,
+    #[serde(rename = "stream.disconnect")]
+    Disconnect,
+    #[serde(rename = "stream.end")]
+    End,
+    #[serde(rename = "stream.reconnect")]
+    Reconnect,
+}
+
 #[derive(Default, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Plan {
+    pub viewer: BTreeSet<ViewerGrant>,
+    pub viewer_fields: BTreeSet<crate::viewer::LiveRequest>,
     channels: Vec<Channel>,
     pub samples: bool,
     pub units: bool,
@@ -135,6 +185,29 @@ fn offered(sdp: &str, name: &str, expected: u32, mask: Option<u32>, member: bool
 }
 
 impl Plan {
+    /// These local device scopes require a separate session-hook worker.
+    /// Never let an overlay alias observe its data or lend outgoing routes.
+    pub fn private_viewer(&self) -> bool {
+        self.viewer.iter().any(|grant| {
+            matches!(
+                grant,
+                ViewerGrant::AudioSamples
+                    | ViewerGrant::AudioMix
+                    | ViewerGrant::ControllerActivity
+                    | ViewerGrant::ControllerDeadzone
+                    | ViewerGrant::FeedbackAttenuate
+            )
+        })
+    }
+
+    pub(crate) fn flags(&self) -> u32 {
+        self.channels.iter().fold(0, |flags, c| flags | c.flags)
+    }
+
+    pub(crate) fn answers(&self, key: &str) -> bool {
+        self.channels.iter().any(|c| c.answer.contains_key(key))
+    }
+
     pub(crate) fn validate<'a>(
         &self,
         static_fields: impl Iterator<Item = &'a str>,
@@ -146,7 +219,26 @@ impl Plan {
         let mut owners = std::collections::BTreeMap::new();
         let mut flags = 63u32; // native feature bits, even when inactive
         if self.channels.len() > 16 * files
+            || self.private_viewer() && !self.channels.is_empty()
             || (self.poll_ms != 0 && self.poll_us != 0)
+            || (!self.viewer.is_empty() && self.poll_interval().as_micros() < 10_000)
+            || (self.viewer.contains(&ViewerGrant::Navigation)
+                && self.poll_interval().as_micros() > 100_000)
+            || (self.viewer.contains(&ViewerGrant::MenuContribute)
+                && self.poll_interval().as_micros() > 500_000)
+            || (self.viewer.contains(&ViewerGrant::MenuAction)
+                && !self.viewer.contains(&ViewerGrant::MenuContribute))
+            || (self.viewer.contains(&ViewerGrant::MenuActivate)
+                && !self.viewer.contains(&ViewerGrant::MenuRead))
+            || self.viewer_fields.len() > 16
+            || self.viewer_fields.iter().any(|r| !r.valid())
+            || (self.viewer_fields.is_empty() == self.viewer.contains(&ViewerGrant::FieldRead))
+            || (self.viewer.contains(&ViewerGrant::FieldChange)
+                && !self.viewer.contains(&ViewerGrant::FieldRead))
+            || (self.viewer.contains(&ViewerGrant::Reconnect)
+                && !self.viewer.contains(&ViewerGrant::Settings))
+            || (self.viewer.contains(&ViewerGrant::Change)
+                && !self.viewer.contains(&ViewerGrant::Read))
             || self.max_h264_level.is_some_and(
                 |l| !matches!(l, 9..=13 | 20..=22 | 30..=32 | 40..=42 | 50..=52 | 60..=62),
             )
@@ -323,6 +415,64 @@ impl Plan {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn local_device_grants_require_private_hooks_and_polling() {
+        let outbound: Plan = serde_json::from_value(json!({
+            "poll_ms":20,
+            "channels":[{"offer":"x-fixture","value":1,"messages":[
+                {"id":6000,"send":true,"max":4,"reliable":true}
+            ]}]
+        }))
+        .unwrap();
+        assert!(outbound.validate(std::iter::empty(), &[], 1).is_ok());
+        let offered = outbound.negotiate("a=x-fixture:1", &[], false, &json!(null));
+        assert_eq!(offered.messages.len(), 1);
+        assert!(offered.messages[0].send);
+        for name in [
+            "audio.samples",
+            "audio.mix",
+            "controller.activity",
+            "controller.deadzone",
+            "feedback.attenuate",
+        ] {
+            let mut plan: Plan = serde_json::from_value(json!({"viewer":[name]})).unwrap();
+            assert!(plan.private_viewer());
+            assert!(plan.validate(std::iter::empty(), &[], 1).is_err());
+            plan.poll_ms = 20;
+            assert!(plan.validate(std::iter::empty(), &[], 1).is_ok());
+            plan.channels.clone_from(&outbound.channels);
+            assert!(plan.validate(std::iter::empty(), &[], 1).is_err(), "{name}");
+            // The same route remains eligible for another owner in the
+            // aggregate. It is never made available to the private hook.
+            let mut aggregate = Plan::default();
+            aggregate.merge(&outbound, 2);
+            plan.channels.clear();
+            aggregate.merge(&plan, 1);
+            assert!(!aggregate.private_viewer());
+            let accepted = aggregate.negotiate("a=x-fixture:1", &[], false, &json!(null));
+            assert_eq!(accepted.messages.len(), 1);
+            assert!(accepted.messages[0].belongs(2));
+            assert!(!accepted.messages[0].belongs(1));
+        }
+        let metrics: Plan = serde_json::from_value(json!({"viewer":["metrics.audio"]})).unwrap();
+        assert!(!metrics.private_viewer());
+    }
+
+    #[test]
+    fn menu_producer_and_renderer_scopes_are_independent() {
+        let valid = |poll_ms: u32, viewer: &[&str]| {
+            let plan: Plan =
+                serde_json::from_value(json!({ "poll_ms":poll_ms, "viewer":viewer })).unwrap();
+            plan.validate(std::iter::empty(), &[], 1).is_ok()
+        };
+        assert!(valid(50, &["ui.menu.read"]));
+        assert!(valid(50, &["ui.menu.read", "ui.menu.activate"]));
+        assert!(valid(500, &["ui.menu.contribute"]));
+        assert!(valid(50, &["ui.menu.contribute", "ui.menu.action"]));
+        assert!(!valid(501, &["ui.menu.contribute"]));
+        assert!(!valid(50, &["ui.menu.contribute", "ui.menu.activate"]));
+        assert!(!valid(50, &["ui.menu.read", "ui.menu.action"]));
+    }
     #[test]
     fn polling_interval_is_independent_of_payload_or_media_rates() {
         for (value, us) in [

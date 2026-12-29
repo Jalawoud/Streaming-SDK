@@ -1,6 +1,9 @@
 //! Signed session plugins use the host's interface registry. The launcher
 //! grants each worker only the services selected for its deployment.
-use super::events::merge;
+use super::{
+    events::merge,
+    preferences::{Fields, Receipts},
+};
 use crate::Pairing;
 use std::{path::Path, sync::Arc};
 use streaming_host_module_state::interfaces::{Grant, SessionInterfaces};
@@ -49,8 +52,6 @@ impl Pairing {
         &mut self,
         graph: Arc<SessionInterfaces>,
     ) -> Result<(), crate::Error> {
-        // Signed client request hooks remain a separate, Linux-only route.
-        #[cfg(target_os = "linux")]
         self.protocol.hooks.attach(graph.clone());
         if let Some(source) = super::processing::Source::bind(&graph)? {
             Arc::make_mut(&mut self.extensions.listeners.processors).push(source);
@@ -64,9 +65,13 @@ impl Pairing {
         }
         if graph.hook_grants(PREPARE.name()).is_some() || graph.hook_grants(EVENT.name()).is_some()
         {
-            let hooks = SessionPlugins::from_shared(graph)?;
+            let mut hooks = SessionPlugins::from_shared(graph)?;
+            let receipts = hooks.prepare.then(Receipts::default);
+            hooks.receipts = receipts.clone();
             let logger = streaming_host_module_state::diagnostic_logger("vibeshine-core.session");
-            self.extensions.listeners.add(hooks, &logger);
+            self.extensions
+                .listeners
+                .add_graph(hooks, &logger, receipts);
         }
         Ok(())
     }
@@ -80,17 +85,8 @@ impl Pairing {
                 || graph.hook_grants(FRAME_PLAN.name()).is_some()
                 || graph.hook_grants(PREPARE.name()).is_some()
                 || graph.hook_grants(EVENT.name()).is_some();
-            if !(session_hooks || (cfg!(target_os = "linux") && client_hooks)) {
+            if !(session_hooks || client_hooks) {
                 return Err("No recognized hooks are configured".into());
-            }
-            #[cfg(windows)]
-            if client_hooks {
-                let logger = streaming_host_module_state::diagnostic_logger("vibeshine-core.session");
-                let _ = logger.log_warning(
-                    "Signed client request hooks are unavailable",
-                    "The Windows session adapter only subscribes to session preparation, frame plans and events",
-                    "The host skips request callbacks and continues with the configured session hooks",
-                );
             }
             self.register_client_monitor(&mut graph)?;
             self.attach_graph(Arc::new(graph))
@@ -120,14 +116,15 @@ impl FramePlanSource {
         &self,
         info: &StreamInfo,
         subject: &streaming_security::session::Subject,
+        generation: &Arc<std::sync::atomic::AtomicBool>,
         deadline: std::time::Instant,
-    ) -> Option<ColorMatrix> {
+    ) -> Option<super::Leased<ColorMatrix>> {
         let logger = streaming_host_module_state::diagnostic_logger("vibeshine-core.session");
         let mut selected = None;
         let mut outcome = Decision::fulfilled();
         let replies = self
             .graph
-            .builtin_for_play(&self.grants, info, subject, deadline)
+            .builtin_for_live_play(&self.grants, info, subject, generation, deadline)
             .map_err(|_| InterfaceError::Unavailable)
             .and_then(|host| FRAME_PLAN.broadcast(&host, info));
         SessionPlugins::report(
@@ -136,18 +133,14 @@ impl FramePlanSource {
             &mut outcome,
             replies,
             |matrix, audit, (interface, major, operation)| {
-                if self
-                    .graph
-                    .plan_lease_for_play(
-                        FRAME_PLAN.name(),
-                        interface,
-                        major,
-                        operation,
-                        info,
-                        subject,
-                    )
-                    .is_none()
-                {
+                let Some(grant) = self.graph.plan_lease_for_play(
+                    FRAME_PLAN.name(),
+                    interface,
+                    major,
+                    operation,
+                    info,
+                    subject,
+                ) else {
                     let mut warning = Warning::new(
                         "Skipped a session frame plan",
                         "The provider or layer no longer holds the required session grant",
@@ -156,8 +149,10 @@ impl FramePlanSource {
                     .for_operation(FRAME_PLAN.name(), FailureAction::Degrade);
                     warning.audit_id = audit;
                     return Some(Decision::explained(&logger, warning));
-                }
-                selected.get_or_insert(matrix);
+                };
+                selected.get_or_insert_with(|| {
+                    super::Leased::approved(grant, matrix, generation.clone())
+                });
                 None
             },
         );
@@ -178,6 +173,7 @@ pub struct SessionPlugins {
     grants: Vec<Grant>,
     prepare: bool,
     event: bool,
+    receipts: Option<Receipts>,
 }
 
 impl SessionPlugins {
@@ -199,6 +195,7 @@ impl SessionPlugins {
             grants,
             prepare: enabled.0,
             event: enabled.1,
+            receipts: None,
         })
     }
 
@@ -282,6 +279,7 @@ impl SessionHooks for SessionPlugins {
         decision: &mut Decision,
     ) -> ProviderResult<StreamPlan> {
         let mut plan = StreamPlan::default();
+        let mut fields = Fields::default();
         if !self.prepare {
             return decision.fulfill(Ok(plan));
         }
@@ -295,8 +293,30 @@ impl SessionHooks for SessionPlugins {
             PREPARE.name(),
             decision,
             replies,
-            |contribution, audit, _| merge(&mut plan, contribution, context.logger(), audit),
+            |contribution, audit, (interface, major, operation)| {
+                if self.receipts.is_none() {
+                    return merge(&mut plan, contribution, context.logger(), audit);
+                }
+                let Some(lease) =
+                    self.interfaces
+                        .plan_lease(PREPARE.name(), interface, major, operation)
+                else {
+                    return Some(Decision::explained(
+                        context.logger(),
+                        Warning::new(
+                            "Session preference skipped",
+                            "The contributing provider or layer is no longer approved",
+                            "The host keeps the remaining approved suggestions",
+                        )
+                        .for_operation(PREPARE.name(), FailureAction::Degrade),
+                    ));
+                };
+                fields.merge(&mut plan, contribution, lease, context.logger(), audit)
+            },
         );
+        if let Some(pending) = &self.receipts {
+            pending.finish(info, fields);
+        }
         Ok(plan)
     }
 

@@ -144,8 +144,9 @@ def players(Scenario):
     s.call("hud.close", result=None)
     s.error("hud.format", sample, diagnostic=b"open HUD first")
 
+    target = "x86_64-pc-windows-gnu" if os.name == "nt" else "x86_64-unknown-linux-gnu"
     decoder = dict(id="client.video.decoder", contract="ffmpeg-decoder/1",
-                   target="x86_64-unknown-linux-gnu", operation="decoder.updated",
+                   target=target, operation="decoder.updated",
                    request={"clock": None})
     denied = b"application denied player module operation"
     s.peer("players.authorize", decoder, False)

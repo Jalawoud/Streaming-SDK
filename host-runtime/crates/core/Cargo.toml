@@ -78,6 +78,9 @@ streaming-host-sdk = { workspace = true, features = ["lifecycle-tests"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 streaming-usbip = { path = "../../../modules/usbip" }
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+nix = { version = "0.32", features = ["resource"] }
+
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 streaming-host-display-engine = { path = "../../../modules/host/display-engine", features = ["test-capture"] }
 

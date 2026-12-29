@@ -2,6 +2,7 @@
 from base64 import b64encode
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -49,7 +50,7 @@ def run(Scenario):
         field = dict(key="enabled", label="Enabled", kind="boolean", default=True)
         s.call("slot.linked", [descriptor, [field]], {"enabled": True})
         s.call("slot.layout", "video-filter/1",
-               dict(layout=["video-filter", "core.video-filter", "so"],
+               dict(layout=["video-filter", "core.video-filter", "dll" if os.name == "nt" else "so"],
                     extra=True, supports=True, sharing="exclusive"))
         s.call("slot.beside", "video-filter/1", None)
         s.call("slot.select", "video-repair/1", None)

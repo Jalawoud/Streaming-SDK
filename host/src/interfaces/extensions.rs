@@ -102,6 +102,25 @@ impl<'a, I: Serialize, O: DeserializeOwned> HookRef<'a, I, O> {
         self.run(services, input, Mode::Broadcast)
     }
 
+    /// Fold confirmed contributions in broker order. Preserve every reply
+    /// so the interface owner can report failures and original audit IDs.
+    pub fn fold_confirmed<A>(
+        &self,
+        services: &dyn Services,
+        input: &I,
+        initial: A,
+        mut reduce: impl FnMut(A, &Answer<O>, &O) -> A,
+    ) -> Result<(A, Vec<Answer<O>>), InterfaceError> {
+        let replies = self.broadcast(services, input)?;
+        let mut value = initial;
+        for reply in &replies {
+            if let Some(answer) = reply.value() {
+                value = reduce(value, reply, answer);
+            }
+        }
+        Ok((value, replies))
+    }
+
     fn run(
         &self,
         services: &dyn Services,
@@ -324,7 +343,10 @@ mod tests {
     #[test]
     fn incompatible_and_unconfirmed_contributions_keep_their_own_explanations() {
         let points = Hook::<u32, u32>::new("demo.points.v1");
-        let answers = points.broadcast(&Broker, &1).unwrap();
+        let (sum, answers) = points
+            .fold_confirmed(&Broker, &1, 10, |sum, _, n| sum + n)
+            .unwrap();
+        assert_eq!(sum, 13);
         let incompatible = answers[0].reply.as_ref().unwrap();
         assert_eq!(incompatible.result, Err(InterfaceError::InvalidPayload));
         assert_eq!(

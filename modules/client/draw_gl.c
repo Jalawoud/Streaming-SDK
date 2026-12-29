@@ -3,6 +3,7 @@
 #include "draw_gl_api.h"
 #include <math.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include "draw_gl.h"
 
 typedef struct {
@@ -23,6 +24,9 @@ typedef struct {
     SDL_Renderer *renderer;
     SDL_GLContext context;
     GLuint program, vao;
+    GLuint effect_program, planes[3];
+    GLint effect_size, effect_settings, effect_range;
+    unsigned plane_width, plane_height;
     GLint crop;
     int width, height;
     uint32_t epoch;
@@ -187,6 +191,8 @@ static void shader(GLuint program, GLenum kind, const char *body) {
     glDeleteShader(id);
 }
 
+#include "effect_gl.h"
+
 void *streaming_gl_open(SDL_Renderer *renderer) {
     if (!renderer || SDL_RenderFlush(renderer) || !SDL_GL_GetCurrentContext()) return NULL;
 #ifdef STREAMING_GL21
@@ -264,6 +270,8 @@ void streaming_gl_close(void *stage) {
     release(&s->picture);
     release(&s->effect);
     release(&s->spare);
+    if (s->effect_program) glDeleteProgram(s->effect_program);
+    if (s->planes[0]) glDeleteTextures(3, s->planes);
     glDeleteProgram(s->program);
 #ifndef STREAMING_GL21
     glDeleteVertexArrays(1, &s->vao);

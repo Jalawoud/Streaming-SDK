@@ -10,15 +10,15 @@ fn descriptor(module: streaming_updates::Module<'_>) -> Value {
 pub(super) fn add(out: &mut Values<'_>) -> Result<()> {
     #[cfg(feature = "host-console")]
     console(out)?;
-    #[cfg(any(feature = "host-modules", feature = "client-modules"))]
+    #[cfg(any(feature = "host-protocol-values", feature = "client-modules"))]
     media(out)?;
     Ok(())
 }
 
-#[cfg(any(feature = "host-modules", feature = "client-modules"))]
+#[cfg(any(feature = "host-protocol-values", feature = "client-modules"))]
 fn media(out: &mut Values<'_>) -> Result<()> {
     values!(out, "streaming_usbip", streaming_usbip, MAX_TRANSFER);
-    #[cfg(feature = "host-modules")]
+    #[cfg(feature = "host-protocol-values")]
     {
         // Reading constants must never activate a signed keyboard selection.
         out.put(
@@ -29,8 +29,10 @@ fn media(out: &mut Values<'_>) -> Result<()> {
             "streaming_host_input::managed::HOST",
             descriptor(streaming_host_input::HOST),
         )?;
-        host_modules(out)?;
+        host_protocol(out)?;
     }
+    #[cfg(feature = "host-values")]
+    host_providers(out)?;
     #[cfg(feature = "client-modules")]
     {
         out.put(
@@ -61,8 +63,8 @@ fn media(out: &mut Values<'_>) -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "host-modules")]
-fn host_modules(out: &mut Values<'_>) -> Result<()> {
+#[cfg(feature = "host-protocol-values")]
+fn host_protocol(out: &mut Values<'_>) -> Result<()> {
     use streaming_host_remote_sessions::Control;
     values!(
         out,
@@ -107,6 +109,20 @@ fn host_modules(out: &mut Values<'_>) -> Result<()> {
     );
     values!(
         out,
+        "streaming_host_remote_sessions",
+        streaming_host_remote_sessions,
+        MODULE_ID
+    );
+    out.put(
+        "streaming_host_remote_sessions::Control::SYSTEM_APPS",
+        Control::SYSTEM_APPS.map(|(name, action)| (name, action.id())),
+    )
+}
+
+#[cfg(feature = "host-values")]
+fn host_providers(out: &mut Values<'_>) -> Result<()> {
+    values!(
+        out,
         "streaming_host_desktop_clipboard",
         streaming_redirection::clipboard,
         ID,
@@ -126,16 +142,6 @@ fn host_modules(out: &mut Values<'_>) -> Result<()> {
         streaming_host_virtual_screen::settings,
         MODULE_ID
     );
-    values!(
-        out,
-        "streaming_host_remote_sessions",
-        streaming_host_remote_sessions,
-        MODULE_ID
-    );
-    out.put(
-        "streaming_host_remote_sessions::Control::SYSTEM_APPS",
-        Control::SYSTEM_APPS.map(|(name, action)| (name, action.id())),
-    )?;
     values!(
         out,
         "streaming_host_encode_pyrowave::PyroWaveProvider",

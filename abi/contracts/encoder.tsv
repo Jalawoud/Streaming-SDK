@@ -1,4 +1,4 @@
-@open	json	empty	Select a callback, FFmpeg or Linux worker encoder and optional diagnostic peer. The host-modules feature adds FFmpeg filters, NVENC, AMF and PyroWave. Omit the provider and peer for validation.
+@open	json	empty	Select a callback, FFmpeg or Linux socket pair and optional diagnostic peer. Callback providers may opt into regions. The signed broker supports isolated Linux and Windows encoders. The host-modules feature adds FFmpeg filters, NVENC, AMF and PyroWave. Omit the provider and peer for validation.
 valid_backend_id	json	json	Check a provider or backend identifier string.
 valid_preference	json	json	Check a backend or qualified provider/backend preference string.
 config	json	json	Build EncoderConfig from codec, dimensions, frame rate, bitrate and input kind.
@@ -11,9 +11,9 @@ warning	json	json	Build a validated warning from error, operation, warning, outc
 warn	json	json	Emit a validated encoder warning through the configured logger and return its record.
 check_control_reply	json	json	Check a control completion and return the reconciled decision and result.
 drm_pq	bytes	json	Read a 32-byte DRM HDR output metadata block on Linux or FreeBSD.
-worker_descriptor	json	json	Validate the Linux encoder descriptor and return whether startup handoff is supported.
-worker_validate_frame	mixed	json	Check a frame packet against Linux worker limits and formats.
-worker_publish	empty	json	Serve one encoder on host-supplied Linux worker channels until EOF.
+worker_descriptor	json	json	Validate the Linux or Windows encoder descriptor and return whether startup handoff is supported.
+worker_validate_frame	mixed	json	Check a frame packet against worker limits. Linux accepts CPU or DMA-BUF inputs. Windows accepts CPU inputs.
+worker_publish	empty	json	Serve one approved encoder on host-supplied Linux sockets or Windows pipes until EOF.
 plane_bytes	mixed	bytes	Read a CPU plane by binary index byte followed by the frame packet.
 validate_frame	mixed	json	Validate a packet and return kind, dimensions, sequence, timestamp and color.
 retain	mixed	json	Retain a native packet's owner and synchronization lease and return its local ID.
@@ -23,7 +23,7 @@ enumerate	empty	json	List the selected provider's encoder candidates as a result
 resource_reuse	json	json	Read a route's resource reuse declaration before probe or open.
 probe	json	json	Probe a candidate and exact encoder configuration and report its result.
 open	json	json	Start the selected candidate with the supplied configuration.
-submit	mixed	json	Submit a frame packet and return a completion with acceptance or a local encoder error.
+submit	mixed	json	Submit a frame packet and return a completion. Optionally wrap the metadata line in {frame, regions} with up to 16 bounded quality hints.
 submit_retained	json	json	Submit a retained Core Video image ID and return its acceptance completion.
 output_due	empty	json	Query the session readiness result or the last worker poll hint.
 readiness	empty	json	Read a conservative readiness hint that disables itself after query failure.

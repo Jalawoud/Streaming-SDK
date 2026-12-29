@@ -1,8 +1,5 @@
 use super::*;
-use sdk::{
-    Contact, Pointer, Request, Tool,
-    desktop::{Desktop, Event},
-};
+use sdk::{Pointer, desktop::Desktop};
 use serde_json::{Value, json as obj};
 
 #[derive(Deserialize)]
@@ -133,39 +130,12 @@ impl Host {
                 )
             }
             "pointer.request" | "pointer.convert" | "pointer.bundled" => {
-                let mut request = parse::<PointerInput>(input)?.request()?;
-                request.bounds = self.authority.config.bounds.unwrap_or_default();
-                if method == "pointer.request" {
-                    return describe(&request);
-                }
-                #[cfg(windows)]
-                if self.authority.config.bounds.is_none() {
-                    return Err(Error::invalid(
-                        "Windows pointer conversion requires monitor bounds",
-                    ));
-                }
-                let response = if method == "pointer.bundled" {
-                    sdk::platform::convert(&request)
-                        .ok_or_else(|| Error::invalid("invalid pointer request"))?
-                } else {
+                values::pointer(method, input, self.authority.config.bounds, |request| {
                     self.pointer
                         .get_or_insert_with(Default::default)
                         .provider
-                        .convert(&request)
-                        .map_err(|_| {
-                            Error::failed("pointer conversion failed or returned an invalid record")
-                        })?
-                };
-                #[cfg(target_os = "linux")]
-                return json(
-                    response
-                        .events()
-                        .iter()
-                        .map(|e| obj!({"kind":e.kind, "code":e.code, "value":e.value}))
-                        .collect::<Vec<_>>(),
-                );
-                #[cfg(windows)]
-                return super::windows::record(&request, response);
+                        .convert(request)
+                })
             }
             "desktop.select" => select(
                 &mut self.desktop,
@@ -180,8 +150,7 @@ impl Host {
                 if method == "desktop.submit" {
                     return Err(Error::unsupported());
                 }
-                let event = parse::<DesktopInput>(input)?.event()?;
-                let record = obj!({"kind":event.kind,"code":event.code,"down":event.down,"x":event.x,"y":event.y});
+                let (event, record) = values::desktop(input)?;
                 if method == "desktop.event" {
                     return json(record);
                 }
@@ -212,132 +181,4 @@ impl Host {
             _ => Err(Error::unsupported()),
         }
     }
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum DesktopInput {
-    Key { code: u16, down: bool },
-    Button { code: u16, down: bool },
-    Motion { x: i32, y: i32 },
-    Wheel { x: i32, y: i32 },
-}
-
-impl DesktopInput {
-    fn event(self) -> Result<Event> {
-        Ok(match self {
-            Self::Key { code, down } if (1..=254).contains(&code) => Event::key(code, down),
-            Self::Button { code, down } if (1..=5).contains(&code) => Event::button(code, down),
-            Self::Motion { x, y } => Event::motion(x, y),
-            Self::Wheel { x, y } => Event::wheel(x, y),
-            _ => return Err(Error::invalid("invalid desktop key or button")),
-        })
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(remote = "sdk::Sample", deny_unknown_fields)]
-struct Sample {
-    x: u16,
-    y: u16,
-    #[serde(default)]
-    pressure: u16,
-    rotation: Option<u16>,
-    tilt: Option<u8>,
-    #[serde(default)]
-    major: u16,
-    #[serde(default)]
-    minor: u16,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum PointerInput {
-    Mouse {
-        x: u16,
-        y: u16,
-    },
-    Touch {
-        slot: u8,
-        #[serde(with = "Phase")]
-        phase: sdk::Phase,
-        touching: bool,
-        #[serde(with = "Sample")]
-        sample: sdk::Sample,
-        tracking: Option<i32>,
-        primary: Option<[u16; 2]>,
-    },
-    Pen {
-        slot: u8,
-        #[serde(with = "Phase")]
-        phase: sdk::Phase,
-        touching: bool,
-        #[serde(with = "Sample")]
-        sample: sdk::Sample,
-        #[serde(default)]
-        eraser: bool,
-        #[serde(default)]
-        buttons: u8,
-    },
-}
-
-impl PointerInput {
-    fn request(self) -> Result<Request> {
-        let (slot, phase, contact, tracking, primary) = match self {
-            Self::Mouse { x, y } => return Ok(Request::mouse(x, y)),
-            Self::Touch {
-                slot,
-                phase,
-                touching,
-                sample,
-                tracking,
-                primary,
-            } => {
-                let contact = Contact {
-                    tool: Tool::Touch(u32::from(slot)),
-                    touching,
-                    sample,
-                };
-                (slot, phase, contact, tracking.unwrap_or(-2), primary)
-            }
-            Self::Pen {
-                slot,
-                phase,
-                touching,
-                sample,
-                eraser,
-                buttons,
-            } => {
-                let contact = Contact {
-                    tool: Tool::Pen { eraser, buttons },
-                    touching,
-                    sample,
-                };
-                (slot, phase, contact, 0, None)
-            }
-        };
-        if tracking < -2
-            || contact.sample.rotation == Some(u16::MAX)
-            || contact.sample.tilt.is_some_and(|t| t > 90)
-        {
-            return Err(Error::invalid("invalid tracking, rotation or tilt"));
-        }
-        let mut request = Request::contact(usize::from(slot), contact, phase);
-        request.tracking = tracking;
-        if let Some([x, y]) = primary {
-            request.primary = 1;
-            request.primary_x = x;
-            request.primary_y = y;
-        }
-        Ok(request)
-    }
-}
-
-fn describe(r: &Request) -> Result<Vec<u8>> {
-    json(obj!({
-        "bounds":r.bounds, "kind":r.kind, "x":r.x, "y":r.y, "pressure":r.pressure,
-        "rotation":r.rotation, "major":r.major, "minor":r.minor, "primary_x":r.primary_x,
-        "primary_y":r.primary_y, "tracking":r.tracking, "phase":r.phase, "touching":r.touching,
-        "eraser":r.eraser, "buttons":r.buttons, "tilt":r.tilt, "slot":r.slot, "primary":r.primary
-    }))
 }

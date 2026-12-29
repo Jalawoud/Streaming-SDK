@@ -246,13 +246,15 @@ pub(in crate::moonlight) fn prepare(
     request.advance_exchange_preparation("The macOS encoder did not deliver a coded picture");
     let mut registry = EncoderRegistry::default();
     register_builtin(&mut registry);
-    let encode_config = encoder_configuration(
+    ctx.hooks.attach_encoder_policy(&mut registry);
+    let mut encode_config = encoder_configuration(
         config,
         config.mode.width,
         config.mode.height,
         first.kind(),
         None,
     );
+    ctx.hooks.configure_encoder(&mut encode_config);
     let hooks = ctx.hooks.clone();
     let encoder = EncoderModule::start_configured(
         &snapshot.value,

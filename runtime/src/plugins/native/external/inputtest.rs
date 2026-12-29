@@ -76,6 +76,7 @@ fn isolated_input_graphs_metrics() -> Result<()> {
             &tx,
             |_, _| panic!("unexpected protocol message"),
             |_| panic!("unexpected call"),
+            |_, _| Err("no viewer grants".into()),
         );
     }
     stream.gap(2);

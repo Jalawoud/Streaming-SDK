@@ -1,4 +1,4 @@
-@open	json	empty	Empty object with optional trusted device host callback
+@open	json	empty	Open with {} for local packet, profile and report conversions. Only host-modules uses a device host callback or provides native devices.
 @share.desktop	empty	empty	Share the Windows or macOS desktop ownership registry across members
 decode	json	json	Decode Moonlight kind and data to packet status and optional InputEvent
 snapshot.hat	json	json	Snapshot to horizontal and vertical D-pad axes

@@ -73,6 +73,7 @@ unsafe extern "C" {
     fn ml_dxgi_shared_acquire(p: *mut c_void) -> i32;
     fn ml_dxgi_shared_release(p: *mut c_void) -> i32;
     fn ml_dxgi_device(p: *mut c_void) -> *mut c_void;
+    fn ml_dxgi_prepare_effect(p: *mut c_void) -> i32;
     fn ml_dxgi_receive_pyro(
         p: *mut c_void,
         decoder: *mut c_void,
@@ -245,7 +246,10 @@ impl Dxgi {
         if !draws.is_empty() {
             let device =
                 NonNull::new(unsafe { ml_dxgi_device(p.as_ptr()) }).ok_or("missing DXGI device")?;
-            renderer.drawing = Some(Drawing::open(draws, sources, mode, profile, device)?);
+            let mut drawing = Drawing::open(draws, sources, mode, profile, device)?;
+            // SAFETY: p owns the current device and all resulting resources.
+            drawing.prepare_effect(|| unsafe { ml_dxgi_prepare_effect(p.as_ptr()) == 1 });
+            renderer.drawing = Some(drawing);
         }
         Ok(renderer)
     }

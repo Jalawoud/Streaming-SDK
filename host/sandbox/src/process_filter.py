@@ -43,6 +43,21 @@ def process_filter():
         flags = 1 if os.uname().machine in ("s390", "s390x") else 0
         masked_eq, clone_thread = 7, 0x00010000
         deny(b"clone", errno.EPERM, Comparison(flags, masked_eq, clone_thread, 0))
+        # A worker owns only its thread group, staged files and inherited
+        # broker sockets. Explicitly withhold process inspection and handle
+        # transfer, keyring access and namespace changes even on systems
+        # where an unrelated OS policy would already reject them.
+        for syscall in (
+                b"ptrace", b"process_vm_readv", b"process_vm_writev",
+                b"pidfd_getfd", b"kcmp", b"setns", b"unshare",
+                b"keyctl", b"add_key", b"request_key",
+                b"bpf", b"perf_event_open", b"userfaultfd",
+                b"open_by_handle_at", b"name_to_handle_at"):
+            deny(syscall, errno.EPERM)
+        # Keep worker I/O on the ordinary, filtered system-call path. Libraries
+        # with optional asynchronous backends can use their synchronous path.
+        for syscall in (b"io_uring_setup", b"io_uring_register", b"io_uring_enter"):
+            deny(syscall, errno.ENOSYS)
         fd = os.memfd_create("worker-process-policy")
         if sec.seccomp_export_bpf(context, fd):
             raise OSError("Cannot export worker process policy")

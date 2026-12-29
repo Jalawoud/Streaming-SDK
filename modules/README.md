@@ -165,9 +165,25 @@ out/client/tsuki modules list
 For Amaterasu the builder stages the Rust binding, ABI sources, contracts
 and stream compatibility library in a temporary workspace. It builds the
 ABI as an `rlib` there so the host embeds the C entry points and shares
-the replaceable providers. The SDK checkout keeps its normal library outputs.
+the replaceable providers. The distribution includes its Cargo-pinned
+AWS-LC shared library. Keep this image beside `streaming-runtime` so the
+runtime and SDK use one provider instance for authentication.
+The SDK checkout keeps its normal library outputs.
 Run `python3 -B sdk/modules/test-distribution.py out/host` to verify the
 inventory, signed replacements and rollback in a disposable copy.
+
+For applications with `plugins peers-v1`, add `--peer-worker` to either build
+command to include [the native peer adapter](../groups/adapter/README.md).
+Fetch its lockfile dependencies first with
+`cargo fetch --locked --manifest-path sdk/groups/adapter/Cargo.toml`.
+The builder installs a separate executable at `libexec/streaming-peer-worker`.
+The operator still reviews and pins the installed adapter path and SHA-256
+alongside the selected libraries. Module updates leave the adapter unchanged.
+To test the installed adapter, run
+`python3 -B sdk/modules/test-distribution.py out/client --peer-worker tsuki`
+or `python3 -B sdk/modules/test-distribution.py out/host --peer-worker amaterasu`.
+Use the registered application ID for other clients. The fixture uses a C
+compiler, Bubblewrap and an unprivileged account with user namespaces.
 
 For your own Rust client, follow the [standalone player manifest](../examples/client/Cargo.toml).
 Enable `embedded` on `streaming-sdk` and link `streaming-abi` with `client`

@@ -19,9 +19,9 @@ pub(super) struct Offer {
 
 impl Host {
     pub fn parse(root: Node<'_, '_>) -> Option<Self> {
-        let port = optional(root, "TsukiPairPort")?.parse().ok()?;
-        let fingerprint = optional(root, "TsukiPairCert")?;
-        if fingerprint.len() != 64 || optional(root, "TsukiPairVersion") != Some("1") {
+        let port = optional(root, "PairingQRPort")?.parse().ok()?;
+        let fingerprint = optional(root, "PairingQRCert")?;
+        if fingerprint.len() != 64 || optional(root, "PairingQRVersion") != Some("1") {
             return None;
         }
         Some(Self {
@@ -65,7 +65,7 @@ impl Host {
 // Commit to both DER fingerprints in the existing 16-byte random salt field.
 // Only the client, the scanning browser and the approving host learn the QR secret.
 fn commitment(host: &[u8], client: &[u8], secret: &[u8; 32]) -> Result<[u8; 16]> {
-    let digest = sha256(&[b"Tsuki-QR-v1", host, client, secret])?;
+    let digest = sha256(&[b"Streaming-QR-v1", host, client, secret])?;
     Ok(digest[..16].try_into()?)
 }
 
@@ -74,7 +74,7 @@ pub(super) fn approval<'a>(xml: &str, cert: &X509, prompt: &'a PinPrompt) -> Res
     let mut markers = doc
         .root_element()
         .children()
-        .filter(|n| n.has_tag_name("TsukiPairQR"));
+        .filter(|n| n.has_tag_name("PairingQRApproved"));
     let Some(marker) = markers.next() else {
         return Ok(prompt.pin.as_bytes());
     };
@@ -100,9 +100,14 @@ mod tests {
         let client = Identity::new()?.cert;
         let fingerprint = host.digest(MessageDigest::sha256())?;
         let xml = format!(
-            r#"<root status_code="200"><TsukiPairPort>48991</TsukiPairPort><TsukiPairVersion>1</TsukiPairVersion><TsukiPairCert>{}</TsukiPairCert></root>"#,
+            r#"<root status_code="200"><PairingQRPort>48991</PairingQRPort><PairingQRVersion>1</PairingQRVersion><PairingQRCert>{}</PairingQRCert></root>"#,
             hex::encode(fingerprint)
         );
+        let version = "<PairingQRVersion>1</PairingQRVersion>";
+        for unsupported in ["", "<PairingQRVersion>2</PairingQRVersion>"] {
+            let info = xml.replace(version, unsupported);
+            assert!(Host::parse(document(&info)?.root_element()).is_none());
+        }
         let provider = Host::parse(document(&xml)?.root_element()).unwrap();
         let ep = Endpoint::parse("192.168.0.12:48989")?;
         let offer = provider.offer(ep, &client)?;
@@ -126,14 +131,18 @@ mod tests {
             qr: Some(offer),
             shown: Cell::new(false),
         };
-        let approved = r#"<root status_code="200"><TsukiPairQR>1</TsukiPairQR></root>"#;
+        let approved = r#"<root status_code="200"><PairingQRApproved>1</PairingQRApproved></root>"#;
         assert_eq!(approval(&xml, &host, &prompt)?, b"0023");
         assert_eq!(
             approval(approved, &host, &prompt)?,
             prompt.qr.as_ref().unwrap().secret
         );
         assert!(approval(approved, &client, &prompt).is_err());
+        let duplicate =
+            approved.replace("</root>", "<PairingQRApproved>1</PairingQRApproved></root>");
+        assert!(approval(&duplicate, &host, &prompt).is_err());
         prompt.qr = None;
+        assert_eq!(approval(&xml, &host, &prompt)?, b"0023");
         assert!(approval(approved, &host, &prompt).is_err());
         assert!(Host::parse(document(approved)?.root_element()).is_none());
         Ok(())
@@ -143,7 +152,7 @@ mod tests {
     fn interoperable_salt() -> Result<()> {
         assert_eq!(
             hex::encode(commitment(&[1; 32], &[2; 32], &[3; 32])?),
-            "e1d913711a9ab78d9f35c9790bd96d11"
+            "eef179d2840a406459f8cc7bb616c7a5"
         );
         Ok(())
     }

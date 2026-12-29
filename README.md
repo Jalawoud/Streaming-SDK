@@ -8,6 +8,8 @@ The [C API](abi/README.md) is the common application interface for the host, cli
 
 Build a [standalone client](runtime/README.md), a [standalone host](host-runtime/README.md) or an extension with this repository. [Tsuki](https://github.com/Nonary/Tsuki) and [Amaterasu](https://github.com/Nonary/Amaterasu) pin a revision as their `sdk` submodule. For a plugin, start with the revision used by its target application.
 
+Start with [cooperative hooks](cooperative.md) to add a feature or expose extension points from your own plugin.
+
 See [plugin dependencies and authority](plugins.md) for GitHub sources, public APIs, operation claims and release locks.
 
 | Extension | Where to start |
@@ -20,6 +22,8 @@ See [plugin dependencies and authority](plugins.md) for GitHub sources, public A
 | Client rendering, filters, input, sessions, timing or launcher UI | [Client SDK](client/README.md) and [native examples](client/examples) |
 
 The Rust workspaces have independent manifests and lockfiles. The host plugin manager can run in Amaterasu or another host with its own streaming loop. A viewer plugin runs in the consuming client. Paired extensions should document their wire format and test both ends together.
+
+Follow the [plugin migration guide](docs/sandbox/migrate.md) or build [independent peers](groups/README.md) to exchange optional control messages across sandboxed processes. See [sandbox coverage](docs/sandbox/) for per-operation support and restrictions.
 
 ## Keep your own streaming loop
 

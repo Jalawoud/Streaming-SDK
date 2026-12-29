@@ -5,6 +5,8 @@ use bindings::{Diagnostic, Error, Host, Outcome, Reply, Status, TrustedLibrary};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 pub use streaming_portable::bindings;
 pub mod export;
+#[cfg(feature = "media-worker")]
+pub mod isolated;
 pub mod media;
 use streaming_host_sdk::{
     encoder::{BitDepth, Chroma, Codec},

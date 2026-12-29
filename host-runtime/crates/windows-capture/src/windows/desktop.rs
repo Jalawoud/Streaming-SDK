@@ -73,6 +73,13 @@ impl Input {
         {
             return Some(true);
         }
+        if self.system_owned() == Some(true) {
+            return Some(true);
+        }
+        name.map(|_| false)
+    }
+
+    fn system_owned(&self) -> Option<bool> {
         let mut sid = [0u32; 32];
         let mut used = 0;
         // SAFETY: Windows supplies the SID in an aligned, caller-owned buffer.
@@ -85,12 +92,26 @@ impl Input {
                 &mut used,
             ) != 0
                 && used > 0
-                && IsWellKnownSid(sid.as_mut_ptr().cast(), WinLocalSystemSid) != 0
+                && used as usize <= size_of_val(&sid)
         } {
-            return Some(true);
+            // SAFETY: the desktop returned its complete SID in the buffer above.
+            return Some(unsafe {
+                IsWellKnownSid(sid.as_mut_ptr().cast(), WinLocalSystemSid) != 0
+            });
         }
-        name.map(|_| false)
+        None
     }
+}
+
+/// A signed media consumer may receive only the ordinary interactive desktop.
+/// A failed query, secure prompt or unknown desktop is grounds to stop delivery.
+pub fn eligible_input_desktop() -> bool {
+    Input::open().is_ok_and(|input| {
+        input
+            .name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("Default"))
+            && input.system_owned() == Some(false)
+    })
 }
 
 pub fn observe() -> Observation {

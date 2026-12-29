@@ -3,6 +3,7 @@
 //! Handles stay on one thread. The session adapter alone transfers exclusive
 //! ownership of a negotiated session to its worker, as required by its ABI.
 mod apis;
+mod decoder;
 pub use apis::{ApiBindings, install_frame_clock};
 pub mod draw;
 pub mod extra;
@@ -74,6 +75,8 @@ impl Default for Open {
 }
 
 pub const RENDER_DECODE_OUTPUT: u32 = 16;
+/// Windowless video-render/1. Submit borrows a StreamingRenderPixelsV1.
+pub const RENDER_RGBA: u32 = 65536;
 const CONTROLLER_BATTERY: u32 = 32;
 const EXTENDED_ROLE: u32 = 64;
 const ROLE_V2: u32 = 256;
@@ -102,7 +105,7 @@ pub type Context = *mut c_void;
 
 /// StreamingSupportedV1 in support_provider.h.
 #[repr(C)]
-struct Supported {
+pub struct Supported {
     size: u32,
     id: *const c_char,
     contract: *const c_char,
@@ -180,21 +183,44 @@ pub struct Table {
 }
 
 impl Table {
+    /// Both declarative video operations have a lifecycle and a narrow
+    /// extension. Neither can also be a packet, picture, or input consumer.
+    fn planning_only(&self) -> bool {
+        self.reset.is_none()
+            && self.send.is_none()
+            && self.receive.is_none()
+            && self.submit.is_none()
+            && self.filter.is_none()
+            && self.controllers.is_none()
+            && self.audio.is_none()
+            && self.desktop.is_none()
+    }
+
     fn supports(&self, slot: Slot) -> bool {
         self.open.is_some()
             && self.close.is_some()
             && match slot {
-                Slot::Host | Slot::Session => self.capabilities == 0,
+                Slot::Host | Slot::Session => {
+                    matches!(self.capabilities, 0 | protocol::CONNECTED_PEER)
+                }
                 Slot::SessionHooks => true,
                 Slot::Data => self.capabilities == DATA_VIEW,
                 Slot::Decoder => {
-                    self.send.is_some() && self.receive.is_some() && self.reset.is_some()
+                    self.capabilities == decoder::POLICY
+                        || self.send.is_some() && self.receive.is_some() && self.reset.is_some()
                 }
-                Slot::Renderer => self.submit.is_some() && self.capabilities & 6 != 6,
+                Slot::Renderer => {
+                    self.submit.is_some()
+                        && self.capabilities & 6 != 6
+                        && (self.capabilities & RENDER_RGBA == 0
+                            || self.capabilities & !(RENDER_RGBA | RENDER_DECODE_OUTPUT) == 0)
+                }
                 Slot::VideoFilter => self.filter.is_some(),
                 Slot::VideoRepair => self.reset.is_some(),
                 Slot::VideoDraw | Slot::VideoSource => true, // checked with the tail
-                Slot::Controllers => self.controllers.is_some(),
+                Slot::Controllers => {
+                    self.controllers.is_some() || self.capabilities == extra::PAD_SNAPSHOT
+                }
                 Slot::Desktop => {
                     (self.desktop.is_some() || self.capabilities & EXTENDED_ROLE != 0)
                         && self.reset.is_some()
@@ -218,6 +244,7 @@ pub struct Extensions {
     pub local_feedback: Option<extra::FeedbackFn>,
     pub repair: Option<RepairFn>,
     pub draw: draw::Callbacks,
+    decoder_plan: Option<decoder::Choose>,
     pub battery: Option<BatteryFn>,
 }
 
@@ -257,23 +284,6 @@ impl Library {
     }
 
     fn symbol(&self, name: &CStr) -> Context {
-        let symbol = self.exact_symbol(name);
-        if !symbol.is_null() {
-            return symbol;
-        }
-        // Older packages export the same v1 tables under their original names.
-        let previous = match name.to_bytes() {
-            b"streaming_get_media_v1" => c"m7_get_media_v1",
-            b"streaming_get_provider_v1" => c"m7_get_provider_v1",
-            b"streaming_support_v1" => c"m7_support_v1",
-            b"streaming_get_api_v1" => c"m7_get_api_v1",
-            b"streaming_bind_apis_v1" => c"m7_bind_apis_v1",
-            _ => return symbol,
-        };
-        self.exact_symbol(previous)
-    }
-
-    fn exact_symbol(&self, name: &CStr) -> Context {
         // SAFETY: the handle is live and the name is NUL terminated.
         #[cfg(unix)]
         unsafe {
@@ -398,6 +408,7 @@ impl Library {
                 },
                 repair,
                 draw: draw::load(table, slot)?,
+                decoder_plan: decoder::load(table, slot)?,
                 battery,
             };
             Ok((*table, extensions))
@@ -433,7 +444,14 @@ pub struct ExternalBroker {
     pub table: *const Table,
     pub context: Context,
     pub open: unsafe extern "C" fn(Context, *const Open) -> Context,
+    /// Binds selected neighbors to host-owned operation proxies.
+    pub support: unsafe extern "C" fn(Context, *const Supported, u32) -> i32,
+    /// Host shim for a worker-only optional export, never a provider address.
+    pub feedback: Option<extra::FeedbackFn>,
     pub owner: Box<dyn std::any::Any>,
+    /// Check this worker's lifetime without keeping the worker alive.
+    pub current: crate::viewer::Current,
+    pub live: Option<([u8; 32], crate::viewer::Delivery)>,
 }
 
 /// The presenter owns this static device bridge. The isolated policy never
@@ -447,7 +465,11 @@ pub struct RepairBroker {
     pub path: CString,
 }
 
+type ApplySetting = unsafe extern "C" fn(Context, *const c_char, *const c_char) -> i32;
+
 pub struct Module {
+    pub live: Option<std::sync::Arc<crate::viewer::Live>>,
+    apply_setting: Option<ApplySetting>,
     grants: Option<streaming_security::Mediator>,
     repair: Option<RepairBroker>,
     external: Option<ExternalBroker>,
@@ -476,13 +498,14 @@ impl Module {
         };
         let d = &provider.descriptor;
         let (library, api, extensions) = if let Some(broker) = &external {
-            if repair.is_some() || provider.entry.is_some() || provider.requires_native_api() {
-                return Err("isolated providers cannot exchange native API tables".into());
+            if repair.is_some() || provider.entry.is_some() || provider.imports_foreign_tables() {
+                return Err("isolated providers cannot exchange foreign native API tables".into());
             }
             // SAFETY: the caller owns this table and all callbacks through
             // close. Only the host adapter can supply callback addresses.
-            let (api, extensions) =
-                unsafe { Library::validate(slot, broker.table, ptr::null_mut(), None, None)? };
+            let (api, extensions) = unsafe {
+                Library::validate(slot, broker.table, ptr::null_mut(), None, broker.feedback)?
+            };
             (None, api, extensions)
         } else if let Some(broker) = &repair {
             if slot != Slot::VideoRepair
@@ -510,7 +533,9 @@ impl Module {
             (Some(lib), api, extensions)
         };
         // SAFETY: provider identity strings must be static NUL-terminated UTF-8.
-        if !api.supports(slot)
+        if provider.effect_plan != extensions.draw.plan.is_some()
+            || provider.decoder_plan != extensions.decoder_plan.is_some()
+            || !api.supports(slot)
             || api.id.is_null()
             || api.contract.is_null()
             || unsafe { CStr::from_ptr(api.id) }.to_bytes() != d.id.as_bytes()
@@ -524,8 +549,37 @@ impl Module {
             Some(lib) => ApiBindings::bind(lib, &provider)?,
             None => ApiBindings::default(),
         };
+        let mut apply_setting = None;
+        let live = if provider.live_settings.is_empty() {
+            None
+        } else if let Some(broker) = external.as_ref() {
+            let (digest, send) = broker
+                .live
+                .as_ref()
+                .ok_or("live setting callback unavailable")?;
+            Some(crate::viewer::Live::new(
+                &provider,
+                Some(*digest),
+                Some((broker.current.clone(), send.clone())),
+            )?)
+        } else if let Some(lib) = &library {
+            let ptr = lib.symbol(c"streaming_apply_setting_v1");
+            if ptr.is_null() {
+                return Err("missing live setting callback".into());
+            }
+            // SAFETY: this optional symbol is specified by provider_settings.h.
+            apply_setting = Some(unsafe { std::mem::transmute::<Context, ApplySetting>(ptr) });
+            Some(crate::viewer::Live::new(&provider, None, None)?)
+        } else {
+            return Err("live setting callback unavailable".into());
+        };
+        if let (Some(live), Some(grants)) = (live.as_ref(), grants.as_ref()) {
+            live.bind_authority(grants.clone(), slot, extensions.draw.plan.is_some())?;
+        }
         Ok(Box::new(Self {
             slot,
+            live,
+            apply_setting,
             grants,
             repair,
             external,
@@ -542,16 +596,42 @@ impl Module {
 }
 
 impl Module {
+    /// The implementation release supplied by the verified binding.
+    pub fn binding_version(&self) -> Option<&str> {
+        self.version.as_ref().and_then(|v| v.to_str().ok())
+    }
+
+    /// Host adapter metadata bound to this exact external instance. The
+    /// object is supplied by the authorizer, never supplied by the worker.
+    pub fn external_owner<T: 'static>(&self) -> Option<&T> {
+        self.external.as_ref()?.owner.downcast_ref()
+    }
+
     pub fn allows(&self, operation: &str) -> bool {
         self.grants
             .as_ref()
             .is_none_or(|g| g.allows(self.slot.interface(), 1, operation))
     }
 
+    /// Check an already admitted operation at each delayed effect. No audit
+    /// callback, worker mutex or provider call runs on the input thread.
+    pub fn activation_guard(&self) -> crate::viewer::Current {
+        let grants = self.grants.clone();
+        let worker = self.external.as_ref().map(|e| e.current.clone());
+        std::sync::Arc::new(move || {
+            grants.as_ref().is_none_or(|g| g.active())
+                && worker.as_ref().is_none_or(|current| current())
+        })
+    }
+
     /// A desktop mapper can leave it to the host to pass on what it returns as
     /// default. Everywhere else the plugin has to run the ones behind it.
     fn check_support(&self, behind: &[String]) -> Result<()> {
-        if !behind.is_empty() && self.extensions.support.is_none() && self.slot != Slot::Desktop {
+        if !behind.is_empty()
+            && self.extensions.support.is_none()
+            && self.external.is_none()
+            && self.slot != Slot::Desktop
+        {
             return Err(format!(
                 "{} supports other plugins but does not export streaming_support_v1",
                 self.id
@@ -594,6 +674,7 @@ pub struct Factory {
 pub struct Instance {
     module: Box<Module>,
     context: NonNull<c_void>,
+    effect_plan: Option<draw::EffectPlan>,
     behind: Vec<Supported>, // borrowed by the plugin until it closes
     off: bool,
 }
@@ -670,12 +751,15 @@ impl Factory {
 
     fn open_before(self, behind: Vec<Supported>, args: OwnerOpen) -> Result<Instance> {
         let context = self.module.open(&self.config, &behind, args)?;
-        Ok(Instance {
+        let mut instance = Instance {
             module: self.module,
             context,
+            effect_plan: None,
             behind,
             off: false,
-        })
+        };
+        instance.negotiate_effect()?;
+        Ok(instance)
     }
 }
 
@@ -810,6 +894,9 @@ impl Plugins {
                 .iter()
                 .any(|i| i.behind.iter().any(|b| b.context == context))
         {
+            if let Some(live) = self.list[index].module.live.as_ref() {
+                live.retire();
+            }
             self.list[index].off = true;
         } else {
             self.list.remove(index);
@@ -832,6 +919,43 @@ impl Module {
         behind: &[Supported],
         mut info: OwnerOpen,
     ) -> Result<NonNull<c_void>> {
+        if self.slot == Slot::Renderer {
+            let rgba = self.api.capabilities & RENDER_RGBA != 0;
+            if rgba != (info.base.base.flags & RENDER_RGBA != 0) {
+                return Err("renderer target was not negotiated".into());
+            }
+            if rgba {
+                let (w, h) = (info.base.base.width, info.base.base.height);
+                if !info.base.base.window.is_null()
+                    || !info.base.device.is_null()
+                    || !info.owner.is_null()
+                    || w == 0
+                    || h == 0
+                    || w > 8192
+                    || h > 8192
+                    || w * h > 3840 * 2160
+                {
+                    return Err("invalid windowless renderer target".into());
+                }
+            }
+        }
+        if self.extensions.decoder_plan.is_some() {
+            if !self.allows("decoder-plan") {
+                return Err("decoder plan not approved".into());
+            }
+            info.base.base.window = ptr::null_mut();
+            info.base.device = ptr::null_mut();
+            info.owner = ptr::null_mut();
+        }
+        if self.extensions.draw.plan.is_some() {
+            if !self.allows("effect-plan") {
+                return Err("effect plan not approved".into());
+            }
+            info.base.device = ptr::null_mut();
+            info.base.base.window = ptr::null_mut();
+            info.base.detail = draw::PLANNING;
+            info.owner = ptr::null_mut();
+        }
         if !self.allows("open")
             || (!info.base.base.window.is_null() && !self.allows("window"))
             || (!info.base.device.is_null() && !self.allows("device"))
@@ -839,11 +963,17 @@ impl Module {
         {
             return Err(format!("{} cannot open with the requested resources", self.id).into());
         }
-        if !behind.is_empty()
-            && let Some(support) = self.extensions.support
-        {
+        if !behind.is_empty() {
             // SAFETY: checked export. The list and what it names outlive the context.
-            let code = unsafe { support(self.api.contract, behind.as_ptr(), behind.len() as u32) };
+            let code = unsafe {
+                if let Some(broker) = &self.external {
+                    (broker.support)(broker.context, behind.as_ptr(), behind.len() as u32)
+                } else if let Some(support) = self.extensions.support {
+                    support(self.api.contract, behind.as_ptr(), behind.len() as u32)
+                } else {
+                    0
+                }
+            };
             if code != 0 {
                 return Err(
                     format!("{} declined the plugins it supports ({code})", self.id).into(),
@@ -897,12 +1027,41 @@ impl std::ops::Index<usize> for Plugins {
 
 impl Drop for Instance {
     fn drop(&mut self) {
+        if let Some(live) = self.module.live.as_ref() {
+            live.retire();
+        }
         // SAFETY: the context had one successful open and the module is still loaded.
         unsafe { self.module.api.close.unwrap()(self.context.as_ptr()) }
     }
 }
 
 impl Instance {
+    fn plan_active(&self, operation: &str) -> bool {
+        !self.off
+            && self.module.allows(operation)
+            && self.module.external.as_ref().is_none_or(|b| (b.current)())
+    }
+
+    /// Called on the context thread. An isolated setting has already been
+    /// delivered on the controlling hook thread and never enters this path.
+    pub fn consume_setting(&self) -> bool {
+        let Some(apply) = self.module.apply_setting else {
+            return false;
+        };
+        if self.off || !self.module.allows("settings") {
+            return false;
+        }
+        let Some((key, value)) = self.module.live.as_ref().and_then(|live| live.take()) else {
+            return false;
+        };
+        let (Ok(key), Ok(value)) = (CString::new(key), CString::new(value)) else {
+            return false;
+        };
+        // SAFETY: selected export and context are live through this call.
+        (unsafe { apply(self.context.as_ptr(), key.as_ptr(), value.as_ptr()) == 1 })
+            && self.refresh_effect()
+    }
+
     // SAFETY for callbacks below: the loader checked the slot-specific table,
     // the context is exclusive, and every slice is borrowed only until return.
     pub fn reset(&mut self) {

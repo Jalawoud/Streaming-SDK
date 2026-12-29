@@ -29,7 +29,11 @@ pub(crate) trait HostProvider {
 
 pub(crate) trait SessionProvider: Send {
     fn negotiate(&mut self, options: &mut Options) -> Result<Plan>;
-    fn open_outputs(&mut self, _: &Options) -> Option<Box<dyn Outputs>> {
+    fn open_outputs(
+        &mut self,
+        _: &Options,
+        _: Arc<crate::viewer::Viewer>,
+    ) -> Option<Box<dyn Outputs>> {
         None
     }
     fn desktop(&self) -> Link;
@@ -86,7 +90,7 @@ impl Playout {
         if muted && let Some((_, device)) = self.device.as_mut() {
             device.clear();
         }
-        for (format, pcm) in self.queue.try_iter().take(8) {
+        for (format, mut pcm) in self.queue.try_iter().take(8) {
             if muted {
                 continue;
             }
@@ -94,6 +98,7 @@ impl Playout {
                 self.device.take();
                 self.device = Some((format, crate::local_audio::sdl_output(format)?));
             }
+            format.process(&mut pcm);
             self.device.as_mut().unwrap().1.submit(&pcm)?;
         }
         Ok(())
@@ -176,8 +181,55 @@ impl StreamIo<'_> {
     }
 }
 
+// Exercise the production queue and focus-owned feedback slot without
+// starting a decoder, creating a window or touching a controller.
+#[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
+pub(crate) fn check_ingress(pump: impl FnOnce(&StreamIo<'_>) -> i32) {
+    let _guard = super::tests::TRANSPORT.lock().unwrap();
+    let cancellation = Cancellation::default();
+    let progress = ConnectionProgress::default();
+    let link = Link::new(|_| false, || false);
+    let _live = link.open();
+    let io = StreamIo {
+        cancellation: &cancellation,
+        progress: &progress,
+        desktop: &link,
+        video: Some(Profile(0x10000, false)),
+        sound: sound().0,
+        pad: Default::default(),
+        pads: Default::default(),
+        #[cfg(sdl_controllers)]
+        pad_feed: Default::default(),
+        launcher_plugins: None,
+    };
+    *INGRESS.lock().unwrap() = Some(Queue::default());
+    let status = pump(&io);
+    let mut queue = INGRESS.lock().unwrap().take().unwrap();
+    assert_eq!(status, 1);
+    assert!(progress.request_idr.load(Ordering::Acquire));
+    let pulse = link.take_feedback().unwrap().1;
+    assert_eq!((pulse.low, pulse.high, pulse.duration_ms), (500, 81, 20));
+    let (generation, legacy) = queue.pop().unwrap();
+    assert_eq!((generation, legacy.sequence, legacy.rtp), (1, 3, 270));
+    assert_eq!(legacy.data, [5, 0, 8, 0, 13, 0, 21, 255]);
+    let (_, detailed) = queue.pop().unwrap();
+    assert_eq!(
+        (detailed.sequence, detailed.rtp, detailed.source_us),
+        (4, 61000, 4123)
+    );
+    assert_eq!(
+        (detailed.capture_host_us, detailed.critical_packets),
+        (77, 1)
+    );
+    assert_eq!(detailed.data, legacy.data);
+    assert_eq!(detailed.pyro_packets.len(), 2);
+    assert_eq!(detailed.pyro_packets[1].size, 3);
+    assert_eq!(detailed.pyro_packets[1].flags, 1);
+    assert!(queue.empty());
+}
+
 // Sessions with no picture need neither a window nor a first-video timer.
-pub(super) fn without_video(
+pub(crate) fn without_video(
     session: Box<dyn SessionProvider>,
     plan: &Plan,
     signal: &AtomicBool,

@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "drivers": [],
+  "privileges": {
+    "level": "user",
+    "required": [
+      {"interface":"streaming.worker","major":1,"operation":"encoder"}
+    ]
+  }
+}

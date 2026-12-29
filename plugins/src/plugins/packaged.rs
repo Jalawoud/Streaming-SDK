@@ -96,12 +96,56 @@ pub(crate) enum Linked {
     },
 }
 
+/// Optional, unprivileged control method requested by a dedicated hook.
+/// Only an independent operator review can authorize the selected target.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ControlPeer {
+    pub interface: String,
+    pub major: u16,
+    #[serde(default)]
+    pub min_minor: u16,
+    pub method: String,
+    pub poll_ms: u32,
+}
+
+impl ControlPeer {
+    fn valid(&self) -> bool {
+        let name = |s: &str| {
+            !s.is_empty()
+                && s.len() <= 128
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        };
+        name(&self.interface)
+            && name(&self.method)
+            && self.major > 0
+            && (10..=1000).contains(&self.poll_ms)
+    }
+}
+
 #[derive(Clone, Deserialize)]
 pub struct Provider {
     #[serde(flatten)]
     pub descriptor: Descriptor<String>,
     #[serde(default)]
     pub settings: Vec<Setting>,
+    #[serde(default, rename = "liveSettings")]
+    pub live_settings: std::collections::BTreeSet<String>,
+    /// A plan-only draw binding receives no device, image or layer callbacks.
+    /// Require agreement with the binary, including after a package update.
+    #[serde(default, rename = "effectPlan")]
+    pub effect_plan: bool,
+    /// A decoder policy can narrow the viewer's offer only. It receives
+    /// neither compressed video nor an output frame.
+    #[serde(default, rename = "decoderPlan")]
+    pub decoder_plan: bool,
+    #[serde(default, rename = "controlPeer")]
+    pub control_peer: Option<ControlPeer>,
+    /// Derived by the viewer from this hook's own selected protocol plan.
+    /// A packaged descriptor cannot opt out of a session-private channel.
+    #[serde(skip)]
+    pub private_hook: bool,
     /// ID of the provider whose artifact also implements this contract. One
     /// plugin can then share state between, say, its input and drawing halves.
     #[serde(default)]
@@ -795,7 +839,7 @@ impl Slot {
         }
     }
 
-    /// A stackable operation must support explicit handoff to the next implementation.
+    /// Stackable operations allow handoff or a host-defined combination.
     pub fn can_stack(self) -> bool {
         matches!(
             self,
@@ -1157,6 +1201,11 @@ impl Slot {
                     || !valid_core_id(id)
             })
             || !settings::supported(&p.settings)
+            || (!p.live_settings.is_empty()
+                && (!matches!(slot, "video-filter" | "video-draw" | "video-pacing")
+                    || p.live_settings
+                        .iter()
+                        .any(|key| !p.settings.iter().any(|s| &s.key == key))))
         {
             return Err(format!("incompatible {slot} provider or settings").into());
         }
@@ -1217,6 +1266,32 @@ impl Slot {
                 return Err(format!("invalid or repeated claim for {}", d.id).into());
             }
         }
+        if p.effect_plan
+            && (self != Self::VideoDraw
+                || p.modes.len() != 1
+                || !p.modes.contains_key(EFFECT)
+                || !p.supports.is_empty()
+                || p.library.is_some())
+        {
+            return Err(format!("{} needs a plan-only picture.effect binding", d.id).into());
+        }
+        if p.decoder_plan && (self != Self::Decoder || p.library.is_some()) {
+            return Err(format!("{} needs an independent decoder policy binding", d.id).into());
+        }
+        if let Some(peer) = &p.control_peer
+            && (self != Self::SessionHooks
+                || !peer.valid()
+                || d.version
+                    .as_ref()
+                    .is_some_and(|v| v.len() > 128 || semver::Version::parse(v).is_err())
+                || p.library.is_some()
+                || p.entry.is_some()
+                || !p.supports.is_empty()
+                || !p.provides.is_empty()
+                || p.links.all().next().is_some())
+        {
+            return Err(format!("{} needs a dedicated control hook binding", d.id).into());
+        }
         for (claim, src) in &p.yield_to {
             if !p.modes.contains_key(claim) || !p.links.all().any(|(url, _, _)| url == src) {
                 return Err(format!("invalid conditional claim {claim} for {}", d.id).into());
@@ -1247,6 +1322,11 @@ impl Provider {
                 fields: None,
             },
             settings: m.fields.map(|make| make()).unwrap_or_default(),
+            effect_plan: false,
+            decoder_plan: false,
+            control_peer: None,
+            private_hook: false,
+            live_settings: Default::default(),
             library: None,
             links: Default::default(),
             provides: Default::default(),
@@ -1288,7 +1368,8 @@ impl Provider {
             id: &self.descriptor.id,
             version: self.descriptor.version.as_deref(),
             supports: &self.supports,
-            explicit: matches!(self.claims, Some(Declaration::Modes(_)))
+            explicit: self.effect_plan
+                || matches!(self.claims, Some(Declaration::Modes(_)))
                 || self.links.all().next().is_some(),
             stackable: self.modes.get(claim) == Some(&Mode::Stackable),
             dependencies: &self.resolved.ids,
@@ -1331,11 +1412,24 @@ fn wanted<'a>(
     all: impl Iterator<Item = (&'a Provider, Vec<String>)>,
 ) -> BTreeMap<String, Vec<Claimant<'a>>> {
     let mut map = BTreeMap::<String, Vec<_>>::new();
+    let (mut plans, mut callbacks) = (false, false);
     for (provider, claims) in all {
         for claim in claims {
+            if claim == EFFECT {
+                plans |= provider.effect_plan;
+                callbacks |= !provider.effect_plan;
+            }
             map.entry(claim.clone())
                 .or_default()
                 .push(provider.claimant(&claim));
+        }
+    }
+    // Legacy effects hand a frame to a continuation. Plan-only providers
+    // never see a frame or a peer. Ask the user if the two models compete,
+    // even if every binding would stack with others of its own kind.
+    if plans && callbacks {
+        for claimant in map.get_mut(EFFECT).unwrap() {
+            claimant.stackable = false;
         }
     }
     map
@@ -1635,8 +1729,11 @@ fn resolved_slot(slot: Slot, mut found: Vec<Selection>, picks: &Picks) -> Result
         }
     }
     found.retain(|s| {
+        // A plan has no layer or observer role left when its only
+        // operation has been ceded to an available dependency.
+        let needs_claim = slot.sharing() == Sharing::Exclusive || s.provider.effect_plan;
         s.provider.resolved.problem.is_none()
-            && (slot.sharing() != Sharing::Exclusive || !s.provider.claims(false).is_empty())
+            && (!needs_claim || !s.provider.claims(false).is_empty())
     });
     Ok(settle(slot, found, picks))
 }
@@ -1714,6 +1811,13 @@ fn settle(slot: Slot, mut found: Vec<Selection>, picks: &Picks) -> Arranged {
         }
     }
     plugins.reverse();
+    // Preserve dependency order and the selected chain for the presenter.
+    // Never lend a context, table or continuation to another plan.
+    for selection in &mut plugins {
+        if selection.provider.effect_plan {
+            selection.next.clear();
+        }
+    }
     let chain = leads
         .iter()
         .map(|(claim, lead)| (claim.clone(), lead.chain()))
@@ -2092,13 +2196,14 @@ mod tests {
         );
     }
 
-    /// The examples as a user would install them, all at once.
+    /// The stackable examples and the optional, exclusive sampling plan.
     #[test]
-    fn all_drawing_examples_run_together_without_a_question() -> Result<()> {
+    fn drawing_examples_only_ask_for_a_choice_when_adding_an_exclusive_plan() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let root = tmp.path();
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../client/examples/draw");
-        for file in std::fs::read_dir(examples)? {
+        let plan = "video-draw.plan.json";
+        for file in std::fs::read_dir(&examples)? {
             let file = file?.path();
             if file.extension().is_some_and(|e| e == "json") {
                 let binding: serde_json::Value = serde_json::from_slice(&std::fs::read(&file)?)?;
@@ -2111,7 +2216,9 @@ mod tests {
                     root.join(format!("{library}.{}", std::env::consts::DLL_EXTENSION)),
                     "",
                 )?;
-                std::fs::copy(&file, root.join(file.file_name().unwrap()))?;
+                if file.file_name().unwrap() != plan {
+                    std::fs::copy(&file, root.join(file.file_name().unwrap()))?;
+                }
             }
         }
         let draws = Slot::VideoDraw.arranged(root, &[])?;
@@ -2130,6 +2237,171 @@ mod tests {
         let input = Slot::Desktop.arranged(root, &[])?;
         assert_eq!(input.plugins.len(), 2);
         assert_eq!(input.chain[&key_claim("F8")], ["core.desktop-input.menu"]);
+        std::fs::copy(examples.join(plan), root.join(plan))?;
+        let waiting = Slot::VideoDraw.arranged(root, &[])?;
+        assert_eq!(waiting.plugins.len(), 4);
+        assert!(waiting.chain.get(EFFECT).is_none_or(Vec::is_empty));
+        let choice = "core.video-draw.plan";
+        let selected = Slot::VideoDraw.arranged(root, &[(EFFECT, choice)])?;
+        assert_eq!(selected.plugins.len(), 5);
+        assert_eq!(selected.chain[EFFECT], [choice]);
+        assert_eq!(selected.chain[VIEW], draws.chain[VIEW]);
+        assert_eq!(selected.chain[PLACE], draws.chain[PLACE]);
+        Ok(())
+    }
+
+    #[test]
+    fn decoder_plan_bindings_are_private_and_exclusive() -> Result<()> {
+        use serde_json::json;
+        let package = Package::new();
+        let root = package.0.path();
+        package.add("video-filter.a", json!({"decoderPlan":true}));
+        assert!(Slot::VideoFilter.arranged(root, &[]).is_err());
+        package.add(
+            "video-decode.a",
+            json!({"decoderPlan":true, "library":"core.video-filter.a"}),
+        );
+        assert!(Slot::Decoder.arranged(root, &[]).is_err());
+        package.add("video-decode.a", json!({"decoderPlan":true}));
+        assert!(
+            Slot::Decoder.arranged(root, &[])?.plugins[0]
+                .provider
+                .decoder_plan
+        );
+        package.add("video-decode.b", json!({}));
+        assert!(Slot::Decoder.arranged(root, &[])?.plugins.is_empty());
+        for (pick, policy) in [
+            ("core.video-decode.a", true),
+            ("core.video-decode.b", false),
+        ] {
+            let selected = Slot::Decoder.arranged(root, &[("video-decode", pick)])?;
+            assert_eq!(selected.plugins.len(), 1);
+            assert_eq!(selected.plugins[0].provider.decoder_plan, policy);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn control_peers_require_owner_selected_private_hooks() -> Result<()> {
+        use serde_json::json;
+        let package = Package::new();
+        let valid = json!({"controlPeer": {
+            "interface": "example.meter", "major": 1, "min_minor": 1,
+            "method": "double", "poll_ms": 20
+        }});
+        let root = package.0.path();
+        let hook = "session-hooks.a";
+        package.add(hook, valid.clone());
+        let hooks = Slot::SessionHooks.arranged(root, &[])?;
+        assert_eq!(hooks.plugins.len(), 1);
+        let peer = hooks.plugins[0].provider.control_peer.as_ref().unwrap();
+        assert_eq!((peer.major, peer.min_minor, peer.poll_ms), (1, 1, 20));
+        package.add("video-filter.a", valid.clone());
+        assert!(Slot::VideoFilter.arranged(root, &[]).is_err());
+        for forbidden in [
+            json!({"library":"core.video-filter.a"}),
+            json!({"provides":{"example.meter":"1.0.0"}}),
+            json!({"optionalDependencies":{"https://github.com/example/meter":"^1"}}),
+        ] {
+            let mut binding = valid.clone();
+            binding
+                .as_object_mut()
+                .unwrap()
+                .extend(forbidden.as_object().unwrap().clone());
+            package.add(hook, binding);
+            assert!(Slot::SessionHooks.arranged(root, &[]).is_err());
+        }
+        for (field, value) in [
+            ("method", json!("")),
+            ("major", json!(0)),
+            ("interface", json!("bad path")),
+            ("poll_ms", json!(9)),
+            ("poll_ms", json!(1001)),
+            ("approved", json!(true)),
+        ] {
+            let mut binding = valid.clone();
+            binding["controlPeer"][field] = value;
+            package.add(hook, binding);
+            assert!(Slot::SessionHooks.arranged(root, &[]).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn effect_plans_require_mutual_opt_in_and_cannot_lend_a_callback() -> Result<()> {
+        use serde_json::json;
+        let package = Package::new();
+        let slot = Slot::VideoDraw;
+        let stack = json!({"effectPlan":true, "claims":{"picture.effect":"stackable"}});
+        let a = "core.video-draw.a";
+        let b = "core.video-draw.b";
+        for name in ["video-draw.b", "video-draw.a"] {
+            package.add(name, stack.clone());
+        }
+        let arranged = || slot.arranged(package.0.path(), &[]);
+        let order = arranged()?;
+        assert_eq!(order.chain[EFFECT], [b, a]);
+        assert!(order.plugins.iter().all(|s| s.next.is_empty()));
+        assert!(package.questions(slot, &[]).is_empty());
+
+        // A compatible dependency changes initialization order without
+        // exposing a second table or context to either provider.
+        let source = "https://github.com/example/upscale";
+        let mut first = stack.clone();
+        let mut second = stack.clone();
+        first["optionalDependencies"] = json!({source:"^1"});
+        second["source"] = source.into();
+        package.add("video-draw.a", first.clone());
+        package.add("video-draw.b", second);
+        let order = arranged()?;
+        assert_eq!(order.chain[EFFECT], [a, b]);
+        assert!(order.plugins.iter().all(|s| s.next.is_empty()));
+        let mut fallback = first.clone();
+        fallback["yieldTo"] = json!({EFFECT:source});
+        package.add("video-draw.a", fallback);
+        let yielded = arranged()?;
+        assert_eq!(yielded.chain[EFFECT], [b]);
+        assert_eq!(yielded.plugins.len(), 1);
+        first["optionalDependencies"] = json!({source:"^2"});
+        package.add("video-draw.a", first);
+        assert_eq!(
+            package.questions(slot, &[]),
+            [(EFFECT.into(), true, vec![])]
+        );
+
+        package.add("video-draw.a", stack);
+        // A stackable legacy effect uses frame callbacks, so it cannot
+        // join the same stack. Each explicit pick wins on its own.
+        package.add(
+            "video-draw.b",
+            json!({"claims":{"picture.effect":"stackable"}}),
+        );
+        assert!(arranged()?.plugins.is_empty());
+        assert_eq!(
+            package.questions(slot, &[]),
+            [(EFFECT.into(), true, vec![])]
+        );
+        for picked in [a, b] {
+            let choice = slot.arranged(package.0.path(), &[(EFFECT, picked)])?;
+            assert_eq!(choice.chain[EFFECT], [picked]);
+            assert_eq!(choice.plugins.len(), 1);
+        }
+        // A legacy supports declaration cannot silently wrap even a
+        // plan using the short, exclusive claims syntax.
+        package.add(
+            "video-draw.a",
+            json!({"effectPlan":true, "claims":[EFFECT]}),
+        );
+        package.add(
+            "video-draw.b",
+            json!({"claims":[EFFECT], "supports":{a:"*"}}),
+        );
+        assert!(arranged()?.plugins.is_empty());
+        package.add(
+            "video-draw.a",
+            json!({"effectPlan":true, "claims":[EFFECT], "supports":{b:"*"}}),
+        );
+        assert!(arranged().is_err());
         Ok(())
     }
 

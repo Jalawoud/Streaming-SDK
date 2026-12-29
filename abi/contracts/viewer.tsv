@@ -1,6 +1,6 @@
 @open	json	empty	Optional ordered hooks array and local launch contract. Provide a peer for presentation or action callbacks.
 present	bytes	bytes	Forward raw frame bytes to ordered hooks and presenter. One output byte indicates skipped (0) or accepted (1).
-runtime.version	empty	json	Read the client runtime version string when built with the client feature.
+runtime.version	empty	json	Read the runtime package version when built with client or client-values.
 timing.contract	empty	json	Read the presentation timing contract string.
 timing.snapshot	json	json	Parse one presentation-timing/1 snapshot and return the SDK's normalized record.
 timing.layout	mixed	bytes	Parse stats-layout/1 or select default on empty input. Returns scale and five packed row IDs.

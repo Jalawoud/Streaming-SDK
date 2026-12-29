@@ -27,6 +27,13 @@ StreamingPluginDraw *streaming_draw_open_for(StreamingPluginManager *manager, co
                                void *renderer, void *owner);
 void streaming_draw_close(StreamingPluginDraw *draw);
 
+// Call BEFORE rendering the picture. On 1, apply the combined parameters
+// while sampling the original planes. See modules/client/effect.glsl.
+// A post-render pass cannot recover the original source resolution.
+// Set out->size to sizeof(*out). Returns 0 when no plan is active, -1 on
+// invalid arguments. The presenter never waits on a plan worker.
+int32_t streaming_draw_effect_plan(const StreamingPluginDraw *draw, StreamingEffectPlanV1 *out);
+
 // Run after rendering the picture and before the HUD and final presentation.
 // Neither function swaps buffers. Returns 0 on success (including no plugins),
 // negative on an invalid call or stage failure. An individual plugin failure

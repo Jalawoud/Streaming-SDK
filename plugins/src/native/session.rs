@@ -153,12 +153,16 @@ impl Manager {
         };
         if !selected.plugins.is_empty() {
             match slot {
+                Slot::VideoDraw
+                    if args.device.is_null()
+                        && args.detail == 0
+                        && selected.plugins.iter().all(|p| p.provider.effect_plan) => {}
                 Slot::VideoDraw | Slot::VideoSource
                     if args.device.is_null() || !(1..=5).contains(&args.detail) =>
                 {
                     return Err("expected a draw device and backend".into());
                 }
-                Slot::Renderer if info.window.is_null() => {
+                Slot::Renderer if info.window.is_null() && info.flags & super::RENDER_RGBA == 0 => {
                     return Err("missing renderer window".into());
                 }
                 Slot::VideoRepair if args.device.is_null() && info.flags & 8 == 0 => {
@@ -209,6 +213,46 @@ impl Session {
     pub fn extensions(&self, index: usize) -> Option<&Extensions> {
         let entry = self.providers.list.get(index)?;
         (!entry.off).then_some(&entry.module.extensions)
+    }
+
+    /// Application-owned live edit. The caller retains approval and
+    /// persistence. Providers receive only their declared typed fields.
+    pub fn apply_setting(
+        &self,
+        index: usize,
+        key: &str,
+        value: &serde_json::Value,
+    ) -> Result<bool> {
+        let i = self
+            .providers
+            .list
+            .get(index)
+            .filter(|i| !i.off)
+            .ok_or("inactive media provider")?;
+        let live = i.module.live.as_ref().ok_or("no live settings")?;
+        if !i.module.allows("settings") {
+            return Err("settings not approved".into());
+        }
+        let applied = live.apply(key, value, Default::default())? || i.consume_setting();
+        Ok(applied)
+    }
+
+    /// Read the combined plan at the head of the selected picture effect chain.
+    pub fn effect_plan(&self, index: usize) -> Option<draw::EffectPlan> {
+        if self.claim(crate::packaged::EFFECT, 0) != Some(index) {
+            return None;
+        }
+        self.providers
+            .selected_effect_plan(|_| true)
+            .map(|(_, p)| p)
+    }
+
+    /// Ask the selected decoder policy to narrow an application-approved class mask.
+    pub fn decoder_plan(&self, index: usize, offered: u32) -> Result<u32> {
+        if self.claim("video-decode", 0) != Some(index) {
+            return Err("inactive decoder policy".into());
+        }
+        self.providers[index].decoder_plan(offered)
     }
 
     /// Poll one enabled desktop-input or audio-output provider. An absent

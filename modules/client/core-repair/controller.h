@@ -4,6 +4,7 @@
 #include "../repair_provider.h"
 #ifdef STREAMING_REPAIR_BROKER
 #include "../sdk_worker.h"
+#include "../repair_broker.h"
 #ifdef _WIN32
 #include "../dxgi_planning.h"
 #endif
@@ -14,6 +15,8 @@
 typedef struct {
 #ifdef STREAMING_REPAIR_BROKER
   void *worker;
+  void *owner;
+  StreamingRepairPlanFn plan;
 #else
   RepairPolicy policy;
 #endif
@@ -25,6 +28,8 @@ static void close_control(RepairControl *control) {
 #ifdef STREAMING_REPAIR_BROKER
   if (control->worker) streaming_sdk_stop(control->worker);
   control->worker = NULL;
+  control->owner = NULL;
+  control->plan = NULL;
 #else
   (void)control;
 #endif
@@ -116,9 +121,29 @@ static int decide(RepairControl *c, const StreamingRepairFrameV1 *f, uint32_t th
         ((const StreamingAdaptiveRepairFrameV1 *)f)->observe_only) r.flags |= RX_OBSERVE;
   }
 #endif
+  uint32_t stall_wait = 10000;
 #ifdef STREAMING_REPAIR_BROKER
   int status = -1;
-  if (c->worker && r.serial) {
+  if (c->plan && r.serial) {
+    // Preserve public timing observations for the independent policy while
+    // continuing to use the presenter's own validity and continuity checks.
+    r.frame = *m;
+#ifndef _WIN32
+    if (gpu) {
+      r.overlap = gpu->overlap_us;
+      r.handoff = gpu->handoff_us;
+      r.gpu_decode = gpu->gpu_decode_us;
+      r.gpu_draw = gpu->gpu_draw_us;
+    }
+    if (surface == REPAIR_VULKAN && f->size >= sizeof(StreamingStallRepairFrameV1)) {
+      stall = ((const StreamingStallRepairFrameV1 *)f)->stall;
+      if (stall) r.flags |= RX_STALL;
+    }
+    if (f->size >= sizeof(StreamingAdaptiveRepairFrameV1) &&
+        ((const StreamingAdaptiveRepairFrameV1 *)f)->observe_only) r.flags |= RX_OBSERVE;
+#endif
+    status = c->plan(c->owner, &r, c->rtp, d, &stall_wait);
+  } else if (c->worker && r.serial) {
 #ifdef _WIN32
     // A texture allocation can still fail on the first copy or after a
     // resize. Keep planning after that copy until the resources are ready.
@@ -137,7 +162,7 @@ static int decide(RepairControl *c, const StreamingRepairFrameV1 *f, uint32_t th
   *d = (RepairDecision){.abi=r.abi, .serial=r.serial};
   repair_decision(&c->policy, &r, d);
 #endif
-  if (!valid_decision(c, &r, d)) {
+  if (!valid_decision(c, &r, d) || (d->stall_ticks && (!stall_wait || stall_wait > STREAMING_REPAIR_AGE_US))) {
     close_control(c);
     return 0;
   }
@@ -148,7 +173,7 @@ static int decide(RepairControl *c, const StreamingRepairFrameV1 *f, uint32_t th
 #ifndef _WIN32
   if (gpu && gpu->earliest_us) *gpu->earliest_us = d->earliest;
   if (stall && d->stall_ticks) {
-    stall->wait_us = 10000;
+    stall->wait_us = stall_wait;
     stall->fraction = 1.f + (float)d->stall_ticks / (m->tags[1]-c->rtp);
   }
 #endif

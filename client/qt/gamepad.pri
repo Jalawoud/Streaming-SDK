@@ -2,7 +2,7 @@
 QT += gui
 CONFIG += c++17
 INCLUDEPATH += $$quote($$PWD/..)
-HEADERS += $$PWD/padrouter.h $$PWD/paddevices.h $$PWD/padbackend.h \
+HEADERS += $$PWD/padrouter.h $$PWD/paddevices.h $$PWD/padbackend.h $$PWD/controllerpolicy.h \
            $$PWD/launcher_input.h $$PWD/launchermodule.h
 win32 {
     LIBS += -lxinput9_1_0
@@ -13,6 +13,10 @@ win32 {
         INCLUDEPATH += $$quote($$SDL3_DIR/include)
         exists($$SDL3_DIR/include/x64/SDL3/SDL.h):INCLUDEPATH += $$quote($$SDL3_DIR/include/x64)
         LIBS += $$quote($$SDL3_DIR/lib/x64/SDL3.lib)
+    } else:win32-g++:packagesExist(sdl3) {
+        CONFIG += link_pkgconfig
+        PKGCONFIG += sdl3
+        DEFINES += LAUNCHER_SDL_GAMEPAD
     }
 } else:packagesExist(sdl3) {
     CONFIG += link_pkgconfig

@@ -17,6 +17,9 @@ if [[ ${STREAMING_WORKER_SCENARIO:-0} == 1 && ${STREAMING_LOOPBACK_SCENARIO:-0} 
     mkdir "$scratch/reports"
     STREAMING_METHOD_REPORT_DIR=$(cd "$scratch/reports" && pwd -P)
     export STREAMING_METHOD_REPORT_DIR
+elif [[ -n ${STREAMING_METHOD_TRANSCRIPTS:-} ]]; then
+    echo "Enable the worker, loopback and repair scenarios to save method transcripts." >&2
+    exit 2
 fi
 for binding in "$@"; do
     echo "Checking $binding"
@@ -79,4 +82,11 @@ if [[ $groups == *" cpp "* && $groups == *" rust "* && $groups == *" python "* ]
         source tools/coverage/profile.sh mixed logs
     fi
     tests/logs/check.sh
+fi
+
+# Retain only normalized method, prefix and status records. Leave all test
+# profiles, inputs and provider bytes inside the disposable directory.
+if [[ -n ${STREAMING_METHOD_TRANSCRIPTS:-} ]]; then
+    mkdir -- "$STREAMING_METHOD_TRANSCRIPTS"
+    cp -- "$STREAMING_METHOD_REPORT_DIR"/*.{portable,peers,repair}.tsv "$STREAMING_METHOD_TRANSCRIPTS/"
 fi

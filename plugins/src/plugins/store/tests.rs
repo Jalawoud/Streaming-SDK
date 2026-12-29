@@ -242,10 +242,17 @@ fn signed_face_map_survives_enable_update_and_restart() {
             .unwrap();
         assert_eq!(report.len(), 1);
         assert_eq!(report[0].id, id);
-        assert_eq!(
-            selected.pad.unwrap().1,
-            super::super::FaceMap::parse(&buttons).unwrap()
-        );
+        let map = selected.pad.unwrap().1;
+        assert_eq!(map, super::super::FaceMap::parse(&buttons).unwrap());
+        // Use the installed operation after each reopen. Preserve non-face
+        // inputs (including extended bits) through either signed revision.
+        let other = 0x8431_0a05;
+        for (source, target) in buttons.into_iter().enumerate() {
+            assert_eq!(
+                map.apply(other | (1 << (12 + source))),
+                other | (1 << (12 + target))
+            );
+        }
         assert_problem(state.selected(false), Problem::Incompatible);
     }
 }

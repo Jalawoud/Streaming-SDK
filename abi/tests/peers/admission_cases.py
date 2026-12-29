@@ -1,5 +1,6 @@
 """Host-owned policy, evidence, and callback transports. No real sockets or drivers."""
 import json
+import os
 from struct import pack
 
 
@@ -17,7 +18,8 @@ def admission(Scenario):
     target = dict(kind="session", serial=1)
     s.call("target", result=target)
     s.call("policy", result=7)
-    s.call("driver.core", result=[dict(id="linux.vibeshine-drm", requirement="required")])
+    core = [] if os.name == "nt" else [dict(id="linux.vibeshine-drm", requirement="required")]
+    s.call("driver.core", result=core)
     s.call("driver.name", "linux.vibeshine-drm", "Vibeshine VKMS")
     s.call("driver.linux_module", "linux.module.preview", "preview")
     s.call("driver.inspect", "fixture.unknown", dict(

@@ -1,4 +1,4 @@
-@open	json	empty	Optional client id, version, private_data and bundled_plugins. Empty object selects helpers only. Optional trusted transaction peer.
+@open	json	empty	Optional client id, version, private_data and bundled_plugins. Empty object selects helpers only. Optional trusted transaction peer. With no peer, {offline,artifact} opens one pinned signed data table with map, luma8, luma10, table and release only.
 manifest.valid_id	json	json	Check a managed package ID string.
 manifest.catalog	json	json	Validate an entire catalog and return null on success.
 manifest.validate	json	json	Validate a manifest and return null on success.

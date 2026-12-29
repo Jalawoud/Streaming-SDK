@@ -65,3 +65,17 @@ plugins	streaming_client_plugins::storage::pairing_root	direct	repository.paths.
 plugins	streaming_client_plugins::storage::prepare_paths	lifecycle	repository.@open	Manager construction normalizes and validates the application directories before retaining them.
 plugins	streaming_client_plugins::storage::system_launcher	direct	repository.paths.system_launcher	Determine whether an executable is a platform launcher using the platform-specific SDK rule.
 plugins	streaming_client_plugins::storage::valid_id	direct	repository.paths.valid_id	Validate the stable application directory name independently of package ID rules.
+plugins	streaming_client_plugins::plugins::local::Image::bytes	owner	repository.selection.resolve	A Linux player pins the locally admitted image and role separately. No executable bytes are returned in the ordinary selection result.
+plugins	streaming_client_plugins::plugins::local::Image::id	owner	repository.selection.resolve	A Linux player pins the locally admitted image and role separately. No executable bytes are returned in the ordinary selection result.
+plugins	streaming_client_plugins::plugins::local::Image::sdk_owner	owner	repository.selection.resolve	A Linux player pins the locally admitted image and role separately. No executable bytes are returned in the ordinary selection result.
+plugins	streaming_client_plugins::plugins::packaged::Provider::declared_claims	owner	repository.slot.beside	The player checks the original declaration separately from resolved claims.
+plugins	streaming_client_plugins::plugins::packaged::Provider::imports	owner	repository.slot.arrange	The dependency plan binds direct imports to this selection. The ABI never publishes native addresses.
+plugins	streaming_client_plugins::plugins::packaged::Provider::is_linked	owner	repository.slot.arrange	The player distinguishes linked implementations and direct pointer imports before allowing worker dispatch.
+plugins	streaming_client_plugins::plugins::packaged::Provider::requires_native_api	owner	repository.slot.arrange	The player distinguishes linked implementations and direct pointer imports before allowing worker dispatch.
+plugins	streaming_client_plugins::plugins::packaged::Slot::can_stack	owner	repository.slot.arrange	Slot rules decide whether a chain is valid. Read the resolved order rather than assuming all providers can stack.
+plugins	streaming_client_plugins::plugins::packaged::Slot::interface	data	repository.slot.layout	The unversioned contract stem identifies the slot's interface.
+plugins	streaming_client_plugins::plugins::parse_lut	adapter	repository.verify	The operation verifier parses the validated data-only luma table before activation.
+plugins	streaming_client_plugins::plugins::repository::release::Cache::artifact	owner	repository.artifact.bytes	The installer fetches the signed pair by pinned hash. Cache contents are not caller-selectable.
+plugins	streaming_client_plugins::plugins::repository::release::Import::install	owner	repository.install	The release import path checks the selected signed release. A worker cannot change installed providers.
+plugins	streaming_client_plugins::plugins::repository::release::imported	owner	repository.preview	The manager handles signed release inputs and channel selection. Preview metadata confers no trust.
+plugins	streaming_client_plugins::plugins::repository::release::load	owner	repository.preview	The manager handles signed release inputs and channel selection. Preview metadata confers no trust.

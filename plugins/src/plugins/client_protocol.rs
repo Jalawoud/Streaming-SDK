@@ -413,16 +413,20 @@ struct File {
     name: String,
     /// Its bit in `Message::owners`. Zero if the file was left out.
     owner: u16,
-    plan: crate::negotiation::Plan,
+    projection: extensions::Declarations,
     checked: Vec<String>,
 }
 
-/// What one session hook asked for. A hook without a protocol file of its own
-/// sees everything, as the only hook always did.
+/// Scope captured by the viewer for a selected hook. An unmatched or
+/// deselected file supplies no observations, messages, routes or reviews.
+/// Only the loader obtains this value, never a worker-supplied caller ID.
+#[derive(Default, Clone)]
 pub struct Share {
     pub owners: u16,
     pub plan: crate::negotiation::Plan,
     pub reviews: bool,
+    projection: extensions::Declarations,
+    prepared: bool,
 }
 
 #[derive(Default)]
@@ -671,24 +675,23 @@ impl Protocol {
     }
 
     pub fn share(&self, hook: &str) -> Share {
-        let name = hook.strip_prefix("core.session-hooks").unwrap_or(hook);
-        let prepare = self
-            .invocation
-            .prepare
-            .as_ref()
-            .map(|call| call.operation());
-        let reviews = |file: &File| prepare.is_some_and(|op| file.checked.iter().any(|c| c == op));
-        match self.files.iter().find(|file| file.name == name) {
-            Some(file) => Share {
-                owners: file.owner,
-                plan: file.plan.clone(),
-                reviews: reviews(file),
-            },
-            None => Share {
-                owners: u16::MAX,
-                plan: self.transport().clone(),
-                reviews: self.files.iter().any(reviews),
-            },
+        let Some(name) = hook.strip_prefix("core.session-hooks") else {
+            return Share::default();
+        };
+        let Some(file) = self
+            .files
+            .iter()
+            .find(|file| file.name == name && file.owner != 0)
+        else {
+            return Share::default();
+        };
+        let prepare = self.invocation.prepare.as_ref();
+        Share {
+            owners: file.owner,
+            plan: file.projection.transport.clone(),
+            reviews: prepare.is_some_and(|call| file.checked.iter().any(|c| c == call.operation())),
+            prepared: prepare.is_some_and(|call| file.projection.prepares(call)),
+            projection: file.projection.clone(),
         }
     }
 
@@ -815,7 +818,7 @@ impl File {
         Self {
             name: name.into(),
             owner,
-            plan: spec.extensions.transport.clone(),
+            projection: spec.extensions.clone(),
             checked: spec.extensions.checked(),
         }
     }
@@ -1007,7 +1010,7 @@ mod tests {
             20
         );
 
-        // Each hook keeps its own plan. An unrelated hook sees all of it.
+        // Each hook keeps its own plan. An unrelated hook has no grants.
         let us = |hook: &str| p.share(hook).plan.poll_interval().as_micros();
         assert_eq!(
             (
@@ -1016,10 +1019,10 @@ mod tests {
             ),
             (5000, 900)
         );
-        assert_eq!(us("core.session-hooks.other"), 900);
+        assert_eq!(us("core.session-hooks.other"), 0);
         assert_eq!(p.share("core.session-hooks.menu").owners, 1);
         assert_eq!(p.share("core.session-hooks.stats").owners, 2);
-        assert_eq!(p.share("core.session-hooks.other").owners, u16::MAX);
+        assert_eq!(p.share("core.session-hooks.other").owners, 0);
         assert!(!p.check_prepare());
         // Only the plugin that owns the prepared call reviews its reply.
         let call = |op: &str| serde_json::from_value(json!({"operation":op,"write":true})).unwrap();
@@ -1029,7 +1032,7 @@ mod tests {
         assert!(p.check_prepare());
         assert!(
             p.share("core.session-hooks.menu").reviews
-                && p.share("core.session-hooks.other").reviews
+                && !p.share("core.session-hooks.other").reviews
         );
         assert!(!p.share("core.session-hooks.stats").reviews);
     }

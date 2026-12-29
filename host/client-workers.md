@@ -1,5 +1,7 @@
 # Build a client provider from an SDK archive
 
+Signed primary, dialect, extension, menu and listener roles run on Linux and Windows x64. The walkthrough below uses Linux. On Windows use a standalone Windows worker and an explicitly reviewed User deployment. Omit `worker_account`. Separate multiple operator paths using the platform path-list separator. The host still authenticates clients and approves actions.
+
 Use a Linux host distribution that supports `streaming.client-protocol` major 2 and its matching `vibeshine-module-state` executable. This example uses Rust 2024, OpenSSL 3, Python 3, Linux user namespaces and Bubblewrap with `--disable-userns` and `--ro-bind-data`. Run the example as a non-root user. The operator supplies the trusted public key and approves the configuration.
 
 SDK 0.7 uses the same client protocol major as 0.4 through 0.6. See the [0.7 migration notes](README.md#moving-from-06-to-07) for conditional cancellation, object metadata and initial video repair. Use a matching host and rebuild any participating layers for [live stream reads](README.md#moving-from-05-to-06), opt-in operation availability, timing, standard report inputs, byte ranges, periodic adjustments or confirmed replies. See the [migration notes](README.md#moving-from-04-to-05). The [Workshop example](examples/client_dialect.rs) keeps connection state and implements its own policy using these hooks.

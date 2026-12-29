@@ -28,3 +28,7 @@ unsafe_op_in_unsafe_fn = "deny"
 [[example]]
 name = "rust_session_plugin"
 crate-type = ["cdylib"]
+
+[[example]]
+name = "profile_peer"
+crate-type = ["cdylib"]

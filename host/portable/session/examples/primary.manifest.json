@@ -1,0 +1,11 @@
+{
+  "version": 2, "drivers": [],
+  "privileges": {
+    "level": "user",
+    "required": [
+      {"interface":"streaming.worker","major":1,"operation":"portable.prepare"},
+      {"interface":"streaming.worker","major":1,"operation":"portable.event"},
+      {"interface":"streaming.worker","major":1,"operation":"portable.invoke"}
+    ]
+  }
+}

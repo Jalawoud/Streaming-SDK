@@ -5,7 +5,7 @@
 // or STREAMING_ROLE_V2 for the V2 tables below. Set size to the entire table.
 // The two role versions are mutually exclusive.
 enum { STREAMING_EXTENDED_ROLE = 64, STREAMING_ROLE_V2 = 256, STREAMING_LOCAL_FEEDBACK_SOURCE = 512,
-       STREAMING_DATA_VIEW = 1024 };
+       STREAMING_DATA_VIEW = 1024, STREAMING_AUDIO_METRICS = 2048 };
 
 // Both rectangles use normalized x, y, width, height. The filter draws the
 // crop and any layers in the existing filter call. Return their mapping here.
@@ -102,6 +102,22 @@ typedef struct {
     int32_t (*submit)(void*, const StreamingDataViewV1*);
 } StreamingAudioOutputExV2;
 
+// Optional audio-output/1 tail, independent of STREAMING_DATA_VIEW.
+// Set STREAMING_ROLE_V2 | STREAMING_AUDIO_METRICS and the complete size.
+// Without DATA_VIEW, keep output.submit null and implement output.output.clock.
+// Return 1 for the latest measurement or 0 when unavailable. Sample the
+// provider's own buffer without blocking. Sequence starts at 1 and advances
+// per device request. All times are microseconds, each at most 10 seconds.
+// Underruns and refused blocks are cumulative since open. No PCM, pointer,
+// process ID or device handle is exposed to other providers.
+typedef struct {
+    uint32_t sequence, buffered_us, target_us, interval_us, request_us, underruns, refused;
+} StreamingAudioMetricsV1;
+typedef struct {
+    StreamingAudioOutputExV2 output;
+    int32_t (*metrics)(void*, StreamingAudioMetricsV1*);
+} StreamingAudioOutputMetricsV2;
+
 // Independent opt-in for desktop-input or audio-output, including base tables.
 // Export streaming_poll_local_feedback_v1 with C linkage and the signature below. Set
 // STREAMING_LOCAL_FEEDBACK_SOURCE. A focused input poll or accepted audio block
@@ -148,3 +164,40 @@ typedef struct {
     StreamingPadSourceV2 source;
     void (*payload)(void*, uint32_t kind, uint32_t sequence, const StreamingDataViewV1*);
 } StreamingPadSourceExV2;
+
+// Alternative controller-source/1 layout. Set only STREAMING_PAD_SNAPSHOT,
+// set base.size to sizeof(StreamingPadSnapshotSourceV1), leave base.controllers
+// NULL. The trusted application owns discovery, routing and all device handles.
+// token is nonzero and unique to the current attachment in this activation.
+// A hotplug replaces the token even if the same physical device returns.
+// slot is the approved player index (0..15), not an SDL device index.
+// Table inspection can occur on a different thread from activation. Open,
+// map, feedback_at and close are serialized on the activation's own thread.
+// Samples are latest-only. Do not retain borrowed arrays or infer elapsed
+// time from call counts. Delayed decisions can be discarded.
+enum { STREAMING_PAD_SNAPSHOT = 16384 };
+enum {
+    STREAMING_PAD_MOTORS = 2, STREAMING_PAD_TRIGGERS = 4, STREAMING_PAD_TOUCH = 8,
+    STREAMING_PAD_ACCEL = 16, STREAMING_PAD_GYRO = 32, STREAMING_PAD_POWER = 64,
+    STREAMING_PAD_SECOND_TOUCH = 256,
+};
+typedef struct {
+    uint32_t token, buttons;
+    int16_t lx, ly, rx, ry;
+    uint8_t lt, rt, family, slot;
+    uint16_t capabilities;
+    uint8_t battery_state, battery_percent; // Only valid with STREAMING_PAD_POWER.
+    uint8_t motion, fingers[2], reserved;   // Bit masks as in StreamingPadDetailsV2.
+    float contact[2][2][3];                // Surface, finger, x/y/pressure.
+    float sensor[2][3];                    // m/s^2 and deg/s, only when motion bit set.
+} StreamingPadSnapshotV1;
+typedef struct {
+    StreamingMediaV1 base;
+    // Write exactly count (0..16) mapped states in the supplied order. Return
+    // 0 for success. The host retains local chords, focus and output routing.
+    // Without explicit device telemetry approval all optional fields are zero.
+    int32_t (*map)(void *, const StreamingPadSnapshotV1 *, StreamingPadV1 *, uint32_t count);
+    // Optional veto on a specific host-proposed scalar effect. 1 accepts,
+    // 0 suppresses. A stop/reset always takes effect. No raw HID commands.
+    int32_t (*feedback_at)(void *, uint32_t token, uint8_t slot, const StreamingFeedbackV1 *);
+} StreamingPadSnapshotSourceV1;
