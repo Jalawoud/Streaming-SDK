@@ -11,8 +11,10 @@ use std::{
 use streaming_host_plugins::{
     diagnostic_logger, log_directory,
     logging::{LogStore, StoredLog, diagnostics::Diagnostics},
-    parse_log_level, set_diagnostic_factory,
+    set_diagnostic_factory,
 };
+mod values;
+use values::level;
 
 #[cfg(test)]
 mod tests;
@@ -134,10 +136,6 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
         owner,
         peer: peer.map(Arc::new),
     }))
-}
-
-fn level(value: &Value) -> Result<u8> {
-    parse_log_level(value).ok_or_else(|| Error::invalid("invalid log severity"))
 }
 
 fn io_error(error: io::Error) -> Error {
@@ -280,7 +278,7 @@ impl Endpoint for Logs {
 
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         match method {
-            "parse_log_level" => return json(level(&parse(input)?)?),
+            "parse_log_level" => return values::call(method, input),
             "log_directory" => return json(log_directory(Path::new(&parse::<String>(input)?))),
             "directory" => return json(&self.writer()?.0),
             "submit" => {

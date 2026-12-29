@@ -168,7 +168,9 @@ impl Operation {
             let valid = match self.operation.as_str() {
                 "state" | "settings" | "network" | "encoder" | "observe" => true,
                 "frame_plan" | "audio_plan" | "input_plan" | "gamepad_plan" | "launch_plan"
-                | "process" => level == Level::User,
+                | "encoder_plan" | "encoder_observe" | "capture_observe" | "portable.prepare"
+                | "portable.event" | "portable.invoke" | "process" | "media.raw_video"
+                | "media.coded_video" | "media.opus" => level == Level::User,
                 "protected" => level != Level::User,
                 "gpu" => level != Level::Root,
                 op if NetworkTransport::parse(op).is_some() => level != Level::Root,
@@ -481,6 +483,15 @@ mod tests {
             "input_plan",
             "gamepad_plan",
             "launch_plan",
+            "encoder_plan",
+            "encoder_observe",
+            "capture_observe",
+            "portable.prepare",
+            "portable.event",
+            "portable.invoke",
+            "media.raw_video",
+            "media.coded_video",
+            "media.opus",
         ] {
             let op = worker(name);
             assert!(op.validate(Level::User).is_ok());

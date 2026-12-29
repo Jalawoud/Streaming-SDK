@@ -782,7 +782,7 @@ pub(super) fn prepare(
     ctx.hooks.configure_encoder(&mut encode_config);
     let color = ctx.hooks.prepare_color(&mut encode_config, ctx.logger);
     let mut registry = ctx.pairing.encoder().playback_registry(&encode_config);
-    ctx.hooks.attach_regions(&mut registry);
+    ctx.hooks.attach_encoder_policy(&mut registry);
     // Neither input can establish exhaustion for the other. In particular
     // the preceding PQ observation may itself have been inconclusive.
     if hdr_attempt || sdr_retry {
@@ -1721,6 +1721,7 @@ fn stream(
             ) {
                 Ok(windows::Update::Keep) => completed,
                 Ok(update) => {
+                    desktop.recovery.retire_source();
                     capture_pending = None;
                     capture_mismatch = None;
                     staged.retire();

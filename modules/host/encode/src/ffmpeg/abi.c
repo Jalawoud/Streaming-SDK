@@ -512,6 +512,38 @@ static int copy_centered(AVFrame *frame, AVFrame *scaled) {
   return 0;
 }
 
+// Optional additive export. The sender owns the packed input only for this
+// call. FFmpeg owns a copy of each rectangle for as long as it needs it.
+int vibe_encoder_regions(struct vibe_encoder *enc, const int32_t *regions, size_t count) {
+  if (enc->deferred || !enc->cpu) return AVERROR(EBUSY);
+  AVFrame *frame = enc->cpu;
+  av_frame_remove_side_data(frame, AV_FRAME_DATA_REGIONS_OF_INTEREST);
+  if (!count) return 0;
+  if (!regions || count > 16 || !enc->codec->codec ||
+      strcmp(enc->codec->codec->name, "libx264") != 0) return AVERROR(EINVAL);
+  for (size_t i = 0; i < count; ++i) {
+    const int32_t *r = regions + i * 5;
+    if (r[0] < 0 || r[1] < 0 || r[2] <= r[0] || r[3] <= r[1] ||
+        r[2] > frame->width || r[3] > frame->height || r[4] < -12 || r[4] > 12)
+      return AVERROR(EINVAL);
+  }
+  AVFrameSideData *side = av_frame_new_side_data(frame, AV_FRAME_DATA_REGIONS_OF_INTEREST,
+                                                  count * sizeof(AVRegionOfInterest));
+  if (!side) return AVERROR(ENOMEM);
+  AVRegionOfInterest *out = (AVRegionOfInterest *)side->data;
+  for (size_t i = 0; i < count; ++i) {
+    const int32_t *r = regions + i * 5;
+    out[i].self_size = sizeof(AVRegionOfInterest);
+    out[i].left = r[0];
+    out[i].top = r[1];
+    out[i].right = r[2];
+    out[i].bottom = r[3];
+    // This route is restricted to 8-bit H.264 (QP 0..51).
+    out[i].qoffset = (AVRational){ r[4], 51 };
+  }
+  return 0;
+}
+
 int vibe_encoder_submit(struct vibe_encoder *enc, const uint8_t *const data[4],
                         const int strides[4], const char *format,
                         int input_full, int input_matrix, int width, int height,

@@ -72,6 +72,7 @@ streaming-host-multiuser = { path = "crates/multiuser", optional = true }
 streaming-security = { workspace = true, optional = true }
 
 [target.'cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))'.dependencies]
+streaming-plugin-groups = { path = "../groups" }
 streaming-portable-session.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

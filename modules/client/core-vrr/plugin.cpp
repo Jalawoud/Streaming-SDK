@@ -21,7 +21,7 @@ extern "C" STREAMING_EXPORT const StreamingPacingV1 *streaming_get_pacing_v1() {
     ml_pace_capture_graph, ml_pace_draw_graph, ml_pace_capture_stats_with_window,
     ml_pace_plan_with_proposal, ml_pace_gpu_service, ml_pace_queue_horizon,
     ml_pace_repaint_stats, ml_pace_repair_needed, ml_pace_effective_plan, ml_pace_score,
-    ml_pace_timed_ready, ml_pace_intended_interval, ml_pace_timed_slot
+    ml_pace_timed_ready, ml_pace_intended_interval, ml_pace_timed_slot, nullptr, nullptr
   };
   return &api;
 }

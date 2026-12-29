@@ -83,6 +83,14 @@ pub(super) fn exercise(install: impl FnOnce(Pairing) -> Pairing) {
         field(&get(&server, &a, "/serverinfo"), "WorkshopTiming"),
         "1"
     );
+    // The same negotiated dialect sees the other certificate's own grants.
+    assert_eq!(
+        field(
+            &get(&server, &b, "/serverinfo?workshop=1"),
+            "WorkshopTiming"
+        ),
+        "0"
+    );
     assert!(!get(&server, &a, "/applist").contains("Second pane"));
     assert!(get(&server, &a, "/applist?pane=1").contains("Second pane"));
     assert!(!get(&server, &b, "/applist?pane=1").contains("Second pane"));
@@ -128,6 +136,13 @@ pub(super) fn exercise(install: impl FnOnce(Pairing) -> Pairing) {
     assert!(deleted.starts_with("HTTP/1.1 204") && deleted.ends_with("\r\n\r\n"));
     assert!(get(&server, &a, ITEM).contains("\"enabled\":false"));
     save(&server, &a, json!({"panes":true}));
+    assert_eq!(
+        field(
+            &get(&server, &a, "/serverinfo?workshop=1"),
+            "WorkshopTiming"
+        ),
+        "0"
+    );
     assert!(!get(&server, &a, "/applist").contains("Second pane"));
     assert_raw_denial(&server, &write("true"), ReasonCode::AuthorizationDenied);
     // The non-default protocol's alternate identifier must not fall back

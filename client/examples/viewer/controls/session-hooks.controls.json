@@ -1,0 +1,4 @@
+{
+  "contract": "session-hooks/1", "id": "core.session-hooks.controls",
+  "version": "1.0.0", "name": "Viewer controls connection", "library": "core.desktop-input.controls"
+}

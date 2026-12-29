@@ -2,8 +2,83 @@
 
 Build these examples from the SDK root. Use a disposable package directory
 with the standalone executable or an application using the SDK runtime.
-Build a plugin for the context your client supplies. The example checks
-the backend in `open` before using any graphics handles.
+Keep the sandbox enabled. For a picture effect, start with the
+[plan example](plan.c). For overlays or custom pixel callbacks, build a
+plugin for the context the client supplies to that callback.
+
+## Scale, deband and dither in the presenter
+
+The [binding](video-draw.plan.json) declares `"effectPlan":true` and
+claims `picture.effect` exclusively. Select it on its own or together with
+layers and viewport plugins. If other effects are installed, select the
+plan in the plugin manager. No graphics libraries are needed to build it.
+
+```sh
+mkdir -p package/core-plugins
+cc -std=c11 -O2 -shared -fPIC -Iclient/include client/examples/draw/plan.c \
+    -o package/core-plugins/core.video-draw.plan.so
+cp client/examples/draw/video-draw.plan.json package/core-plugins/
+```
+
+On Windows, omit `-fPIC` and name the output `core.video-draw.plan.dll`.
+Use the same binary for both execution modes on one platform. Keep an
+independent library and ID for the plan, with no support or library alias.
+
+1. Export a [StreamingDrawPlanV1](../../include/draw_provider.h) table
+   with capability `STREAMING_DRAW_PLAN`. Its only callbacks are `open`,
+   `close` and `plan`. Check for `STREAMING_DRAW_PLANNING` and a null
+   device. Read effective settings during open.
+2. Return a 16-byte record. Sharp bilinear refines the interpolation
+   weights on enlarged axes. Debanding averages four neighbours and the
+   centre only within an RGB threshold of 1–16 eight-bit codes. Ordered
+   4×4 dithering has a span of 1 or 2 output codes. Zero selects ordinary
+   linear sampling or disables the respective operation.
+3. To accept approved changes during playback, list editable keys under
+   `liveSettings` and export [streaming_apply_setting_v1](../../include/provider_settings.h).
+   The control thread obtains a replacement plan in the same worker reply.
+   Other settings take effect on the next open.
+
+The viewer grants `video-draw/1 effect-plan`, retains the frame, selects
+dimensions and precision and owns the fixed [sampling program](../../../modules/client/effect.glsl).
+The SDK User worker receives no image, context, texture, window or device.
+The client checks the claim, activation and permission when it uses the
+cached record. Steady playback sends no frame requests to this provider.
+
+Supported built-in presenters are Linux desktop GL 3.3 (8-bit IYUV),
+Linux PyroWave Vulkan and Windows DXGI D3D11. Software GL, Vulkan CPU
+devices and WARP provide software results. GL 2.1, GLES and the SDL
+software renderer skip the plan. A replacement renderer implements its
+own sampling. Standalone SDK hosts can query the [C and language
+bindings](../../../abi/native.md#rendering) before drawing the source.
+
+## Combine independent sampling plans
+
+The [cooperative bindings](cooperate/) each set `"effectPlan":true` and
+`"claims":{"picture.effect":"stackable"}`. All effect claimants must opt
+in. An exclusive plan or a legacy frame callback requires a selection.
+Keep layers and viewports in their own bindings.
+
+Start with the plan library above, then install this second library and
+the two cooperative bindings. Use an empty example package to avoid
+replacing an existing binding or reusing previously saved settings.
+
+```sh
+examples=client/examples/draw/cooperate
+cc -std=c11 -O2 -shared -fPIC -Iclient/include "$examples/upscale.c" \
+    -o package/core-plugins/core.video-draw.upscale.so
+cp "$examples"/video-draw.*.json package/core-plugins/
+```
+
+The viewer takes the maximum of each field across current, approved
+plans. The example combines `(sharp, 4, 0)` and `(linear, 8, 2)` into
+`(sharp, 8, 2)` in one pass. Changing 8 to 2 leaves a threshold of 4
+until the scaling provider stops. A zero contributes nothing. Package
+order and duplicate proposals cannot amplify an effect. Each worker
+keeps its own context and permission. There is no `streaming_support_v1`
+handoff or per-frame exchange. A failed or revoked provider drops out
+independently. Losing the presenter's sampling pass disables the group.
+
+## Custom callbacks
 
 | Target | Draw backend | Build settings |
 | --- | --- | --- |
@@ -40,15 +115,104 @@ colours ensures that Warm colours runs first when both are installed. The
 [draw header](../../include/draw_provider.h) describes callback lifetimes
 and borrowed handles.
 
-On Linux and Windows, native draw providers run inside the application.
-Only enable them for code you trust. For a single CLI test, prefix the
-viewer command with `STREAMING_CORE_SANDBOX=off`.
+Existing callback tables keep their ABI. On Linux and Windows an isolated
+legacy effect uses Mesa software OpenGL or D3D11 WARP and transfers pixels
+in both directions. A Vulkan-only callback expecting a borrowed device
+cannot use that adapter. Migrate supported operations to a plan for the
+GPU path. Plans cannot load a shader, reproduce an arbitrary vendor scaler
+or grant direct hardware access. In trusted execution package code runs
+in the application and has that application's privileges.
 
 ## Verification
 
+From the SDK root, with the native runtime dependencies and SDK User
+isolation available, run these headless checks. Linux needs the bundled
+PyroWave sources, qmake6, glslangValidator, Vulkan 1.3, desktop GL and
+Mesa for the isolated diagnostic layer. The Windows test uses native
+GNU tools, D3D11 and AppContainer.
+
+```sh
+python3 modules/client/tests/effect-plan.py
+python3 modules/client/tests/effect-plan.py --software
+```
+
+The default requires physical graphics. On Linux, override
+`__EGL_VENDOR_LIBRARY_FILENAMES` and `VK_DRIVER_FILES` in the software
+run if the Mesa and Lavapipe manifests live elsewhere. Add `--legacy`
+on Linux to measure a different, full-picture Warm operation as a
+transport comparison. The GL test compares identical binaries and images,
+alternates the trusted and isolated batches, counts worker bytes, and
+prints times and separate descendant RSS samples. The cooperative
+example also checks both initialization orders, grant denial, independent
+revocation and live changes. Timings include
+synchronization and exclude physical display latency. The Vulkan worker
+test uses an extra diagnostic layer to read
+RGB10 samples. Only that test observer transfers image data for the plan.
+
+### Callback, source and history checks
+
+Add `--callbacks` to either command to exercise independent image callbacks
+and compare stock renderer and decoder policy decisions. The source test
+checks every pixel of padded RGBA and BGRA rows, then tests a repeated
+picture ID and grant revocation. Generated pictures must leave the previous
+stream frame intact. A reset must clear that history.
+
+On Linux, the OpenGL compositor checks overlapping cursor, back and input
+layers. A second fixture swaps the halves of a 10-bit PQ picture using
+the [same library](../../../runtime/native/tests/draw_vulkan_halves.c)
+in both modes. Trusted code records Vulkan copies on the borrowed command
+buffer. The isolated callback uses its own software OpenGL context and
+receives a copy of the picture. A separate diagnostic worker checks the
+result. This callback transfers pixels in both directions.
+
+On Windows the test requires the selected hardware driver or WARP. It
+checks offscreen D3D11 composition with the trusted callback. On a
+noninteractive window station, the isolated dispatcher accepts the same
+library's CPU source and refuses its graphics callback during inspection.
+An interactive dispatcher must complete the worker pixel checks as well.
+Neither path creates a display window or switches stations.
+
+### Windows migration from decoded video to cooperative plans
+
+Run the native Windows GNU tests from the SDK root. The first command
+requires D3D11VA and hardware D3D11. The second explicitly selects
+software decoding and WARP.
+
+```powershell
+python.exe -B modules/client/tests/effect-plan.py --decode
+python.exe -B modules/client/tests/effect-plan.py --decode --software
+```
+
+The [test](../../../runtime/src/video/decoder_policy/tests/migration.rs)
+builds the [decoder policy](../decoder/README.md) and both drawing packages
+once, then uses those DLLs in trusted and SDK User AppContainer modes.
+The viewer decodes the first 4K H.264 fixture frame and checks the full
+planar result against software decoding. It converts a 640×360 region of
+the test pattern to RGBA and draws it at 1280×720 using the production
+D3D11 sampling program. The test changes dithering live, revokes the
+scaler, then revokes the finishing plan and checks the original pixels
+return. Revoking the decoder policy prevents another decode.
+
+Only the viewer sees frame bytes, textures or device pointers. This
+offscreen test includes a CPU download, conversion, upload and diagnostic
+readback. It does not measure a live swap chain or a zero-copy path.
+
+### Standalone Windows shader
+
+For a standalone Windows shader check, use a disposable build directory
+for the executable and run both modes.
+
+```sh
+cc -std=c11 -O1 -Wall -Wextra -Werror -DSTREAMING_EFFECT_TEST_MAIN \
+    -Iclient/include runtime/native/tests/dxgi_effect.c -o dxgi_effect.exe \
+    -ld3d11 -ld3dcompiler_47 -ldxguid -lm
+./dxgi_effect.exe
+./dxgi_effect.exe --warp
+```
+
 Run `sh client/test-headers.sh --draw` with `CC` and `CXX` set to the target
 compilers to check the public interfaces and examples. On Linux with SDL2,
-pkg-config and Mesa, run the pixel checks for all seven examples offscreen.
+pkg-config and Mesa, run the classic callback checks offscreen.
 
 ```sh
 sh modules/client/tests/draw-gl.sh gl

@@ -1,5 +1,7 @@
 //! Signed worker through the real broker and session assembly. Nothing in
 //! this fixture injects input, opens a sound device, or starts a game.
+mod encoder_policy;
+mod launch;
 use super::*;
 use ed25519_dalek::{Signer, SigningKey, pkcs8::EncodePublicKey};
 use std::{fs, num::NonZeroUsize, path::PathBuf};
@@ -31,6 +33,13 @@ struct Signed {
     review: Review,
     files: Package,
     _db: crate::tests::Database,
+}
+
+struct Example {
+    variable: &'static str,
+    id: &'static str,
+    manifest: &'static [u8],
+    graph: &'static str,
 }
 
 fn decide(pairing: &Pairing, r: &Review, action: Action, names: &[&str]) -> Review {
@@ -69,9 +78,31 @@ impl Signed {
         scope: Option<serde_json::Value>,
         devices: &[&[u8]],
     ) -> Self {
+        Self::from_example(
+            Example {
+                variable: "VIBESHINE_TEST_PROCESSING_WORKER",
+                id: "example.processing",
+                manifest: MANIFEST,
+                graph: GRAPH,
+            },
+            names,
+            applications,
+            slots,
+            scope,
+            devices,
+        )
+    }
+
+    fn from_example(
+        example: Example,
+        names: &[&str],
+        applications: &[u32],
+        slots: u16,
+        scope: Option<serde_json::Value>,
+        devices: &[&[u8]],
+    ) -> Self {
         let worker = PathBuf::from(
-            std::env::var_os("VIBESHINE_TEST_PROCESSING_WORKER")
-                .expect("missing standalone SDK example"),
+            std::env::var_os(example.variable).expect("missing standalone SDK example"),
         );
         let (db, pairing) = crate::tests::moonlight_pairing_fixture();
         let pairing = Arc::into_inner(pairing).unwrap();
@@ -84,8 +115,11 @@ impl Signed {
         fs::create_dir(&root).unwrap();
         let files = Package(root.clone());
         let key = SigningKey::from_bytes(&[63; 32]);
-        let package =
-            package_worker(VerifiedModule::read_artifact(&worker).unwrap(), MANIFEST).unwrap();
+        let package = package_worker(
+            VerifiedModule::read_artifact(&worker).unwrap(),
+            example.manifest,
+        )
+        .unwrap();
         fs::write(
             root.join("plugin.pem"),
             key.verifying_key()
@@ -95,12 +129,12 @@ impl Signed {
         .unwrap();
         fs::write(
             root.join("plugin.sig"),
-            key.sign(&signing_message("example.processing", &package).unwrap())
+            key.sign(&signing_message(example.id, &package).unwrap())
                 .to_bytes(),
         )
         .unwrap();
         fs::write(root.join("worker"), package).unwrap();
-        let mut graph: serde_json::Value = serde_json::from_str(GRAPH).unwrap();
+        let mut graph: serde_json::Value = serde_json::from_str(example.graph).unwrap();
         graph["processing"]["applications"] = serde_json::json!(applications);
         graph["processing"]["gamepad_slots"] = slots.into();
         if let Some(scope) = scope {
@@ -110,7 +144,6 @@ impl Signed {
         fs::write(&path, serde_json::to_vec(&graph).unwrap()).unwrap();
         let store = &pairing.host.database;
         let pending = session_config::review(store, &path).unwrap().remove(0);
-        assert_eq!(pending.status, Status::Pending);
         assert!(
             pending
                 .scope
@@ -119,9 +152,27 @@ impl Signed {
         if slots == 1 {
             assert!(pending.scope.contains("local gamepad slots [0]"));
         }
-        let review = decide(&pairing, &pending, Action::Approve, names);
+        let review = if pending.private_defaults {
+            assert_eq!(pending.status, Status::Approved);
+            assert!(pending.approved.iter().all(|op| op.is_private_storage()));
+            if names.is_empty() {
+                pending
+            } else {
+                decide(&pairing, &pending, Action::Extend, names)
+            }
+        } else {
+            assert_eq!(pending.status, Status::Pending);
+            decide(&pairing, &pending, Action::Approve, names)
+        };
         assert_eq!(review.status, Status::Approved);
-        assert_eq!(review.approved.len(), names.len());
+        assert_eq!(
+            review
+                .approved
+                .iter()
+                .filter(|op| !op.is_private_storage())
+                .count(),
+            names.len()
+        );
         let network = NetworkHost::new(
             Arc::new(MemoryAuditRecorder::new(NonZeroUsize::new(32).unwrap())),
             Arc::new(StderrEmergencyLog),
@@ -154,6 +205,30 @@ impl Signed {
         let review = decide(&self.pairing, &self.review, Action::Revoke, &[]);
         assert_eq!(review.status, Status::Revoked);
         review
+    }
+
+    fn isolation(&self) -> permissions::Isolation {
+        let isolation = permissions::list(&self.pairing.host.database)
+            .unwrap()
+            .into_iter()
+            .find(|r| {
+                r.owner == self.review.owner
+                    && r.scope == self.review.scope
+                    && r.artifact == self.review.artifact
+                    && r.revision == self.review.revision
+            })
+            .and_then(|r| r.isolation)
+            .unwrap();
+        assert_eq!(
+            isolation.backend,
+            if cfg!(windows) {
+                "appcontainer"
+            } else {
+                "bubblewrap"
+            }
+        );
+        assert_eq!(isolation.active, 1);
+        isolation
     }
 }
 
@@ -193,26 +268,7 @@ pub(super) fn signed_bindings() -> (Bindings, impl Fn(), PlaySetup) {
     assert_eq!(states(&bindings), [true; 4]);
     // Confirm the actual worker in this host before timing endpoint work.
     // Never report a fallback route as an isolated-worker measurement.
-    let isolation = permissions::list(&fixture.pairing.host.database)
-        .unwrap()
-        .into_iter()
-        .find(|r| {
-            r.owner == fixture.review.owner
-                && r.scope == fixture.review.scope
-                && r.artifact == fixture.review.artifact
-                && r.revision == fixture.review.revision
-        })
-        .and_then(|r| r.isolation)
-        .unwrap();
-    assert_eq!(
-        isolation.backend,
-        if cfg!(windows) {
-            "appcontainer"
-        } else {
-            "bubblewrap"
-        }
-    );
-    assert_eq!(isolation.active, 1);
+    let isolation = fixture.isolation();
     (
         bindings,
         move || {

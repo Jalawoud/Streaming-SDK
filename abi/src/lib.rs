@@ -236,8 +236,29 @@ impl Endpoint for Bridge {
     }
 }
 macro_rules! contract_table {
+    (logs) => {
+        include_str!(concat!(env!("OUT_DIR"), "/logs.tsv"))
+    };
+    (client) => {
+        include_str!(concat!(env!("OUT_DIR"), "/client.tsv"))
+    };
+    (codecs) => {
+        include_str!(concat!(env!("OUT_DIR"), "/codecs.tsv"))
+    };
+    (devices) => {
+        include_str!(concat!(env!("OUT_DIR"), "/devices.tsv"))
+    };
+    (display) => {
+        include_str!(concat!(env!("OUT_DIR"), "/display.tsv"))
+    };
+    (output) => {
+        include_str!(concat!(env!("OUT_DIR"), "/output.tsv"))
+    };
     (keymap) => {
         include_str!(concat!(env!("OUT_DIR"), "/keymap.tsv"))
+    };
+    (libraries) => {
+        include_str!(concat!(env!("OUT_DIR"), "/libraries.tsv"))
     };
     (managers) => {
         include_str!(concat!(env!("OUT_DIR"), "/managers.tsv"))
@@ -246,9 +267,36 @@ macro_rules! contract_table {
         include_str!(concat!("../contracts/", stringify!($name), ".tsv"))
     };
 }
+// Keep the native endpoint and its provider dependencies out of the
+// supplied-value build. The full endpoint uses the same conversion code.
+macro_rules! endpoint_module {
+    (logs) => {
+        #[cfg_attr(not(feature = "host-managers"), path = "logs/values.rs")]
+        mod logs;
+    };
+    (client) => {
+        #[cfg_attr(not(feature = "client"), path = "client/values.rs")]
+        mod client;
+    };
+    (codecs) => {
+        #[cfg_attr(not(feature = "host-modules"), path = "codecs/values.rs")]
+        mod codecs;
+    };
+    (devices) => {
+        #[cfg_attr(not(feature = "host-modules"), path = "devices/values.rs")]
+        mod devices;
+    };
+    (display) => {
+        #[cfg_attr(not(feature = "host-modules"), path = "display/values.rs")]
+        mod display;
+    };
+    ($name:ident) => {
+        mod $name;
+    };
+}
 macro_rules! endpoints {
     ($($(#[$attr:meta])* $name:ident),* $(,)?) => {
-        $($(#[$attr])* mod $name;)*
+        $($(#[$attr])* endpoint_module!($name);)*
         const DOMAINS: &[&str] = &["bridge", $($(#[$attr])* stringify!($name),)*];
         fn contract(name: &str) -> Option<&'static str> {
             match name {
@@ -271,29 +319,29 @@ macro_rules! endpoints {
     };
 }
 endpoints!(
-    #[cfg(any(feature = "client-modules", feature = "host-modules"))]
+    #[cfg(any(feature = "client-modules", feature = "host-protocol-values"))]
     keymap,
     #[cfg(any(feature = "client-modules", feature = "host-modules"))]
     usbip,
-    #[cfg(feature = "host-modules")]
+    #[cfg(all(feature = "host-api", feature = "host-values"))]
     output,
     #[cfg(feature = "host-modules")]
     sound,
     #[cfg(feature = "host-modules")]
     clipboard,
-    #[cfg(feature = "host-modules")]
+    #[cfg(all(feature = "host-api", feature = "host-values"))]
     display,
-    #[cfg(feature = "host-modules")]
+    #[cfg(all(feature = "host-api", feature = "host-protocol-values"))]
     libraries,
     #[cfg(feature = "host-console")]
     console,
-    #[cfg(feature = "host-modules")]
+    #[cfg(all(feature = "host-api", feature = "host-values"))]
     codecs,
     #[cfg(feature = "client-modules")]
     players,
     #[cfg(feature = "host-modules")]
     hdr,
-    #[cfg(feature = "host-modules")]
+    #[cfg(all(feature = "host-api", feature = "host-values"))]
     devices,
     #[cfg(feature = "host-modules")]
     scheduling,
@@ -353,9 +401,9 @@ endpoints!(
     repository,
     #[cfg(any(feature = "host-managers", feature = "client-managers"))]
     managers,
-    #[cfg(feature = "host-managers")]
+    #[cfg(any(feature = "host-managers", feature = "host-log-values"))]
     logs,
-    #[cfg(feature = "client")]
+    #[cfg(any(feature = "client", feature = "client-values"))]
     client
 );
 

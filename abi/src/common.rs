@@ -56,6 +56,34 @@ pub trait Endpoint {
     }
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>>;
 }
+
+// A stateless value endpoint cannot retain a peer, open a native provider
+// or share its services. Its only configuration is an empty object.
+#[cfg(any(
+    all(
+        feature = "host-api",
+        feature = "host-values",
+        not(feature = "host-modules")
+    ),
+    all(feature = "host-log-values", not(feature = "host-managers"))
+))]
+pub fn open_values(
+    config: &[u8],
+    dispatch: fn(&str, &[u8]) -> Result<Vec<u8>>,
+) -> Result<Box<dyn Endpoint>> {
+    struct Values(fn(&str, &[u8]) -> Result<Vec<u8>>);
+    impl Endpoint for Values {
+        fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
+            (self.0)(method, input)
+        }
+    }
+    let settings: serde_json::Value = parse(config)?;
+    if !settings.as_object().is_some_and(|object| object.is_empty()) {
+        return Err(Error::invalid("expected an empty settings object"));
+    }
+    Ok(Box::new(Values(dispatch)))
+}
+
 type Invoke = dyn Fn(&str, &[u8]) -> Result<Vec<u8>> + Send + Sync;
 #[derive(Clone)]
 pub struct Peer(Arc<Invoke>);

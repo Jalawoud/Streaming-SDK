@@ -1,7 +1,6 @@
 //! Full-trust third-party providers run as a separate child of an already
 //! privileged host. Only the local authorization path can select this backend.
 use super::*;
-use std::io::{self, Read};
 use streaming_host_sdk::privileges::{Level, NATIVE_APPROVAL_ENV};
 
 pub(super) fn spawn<A: Supervision>(
@@ -70,6 +69,7 @@ pub(super) fn spawn<A: Supervision>(
         capabilities,
         resources,
         Some(approval),
+        None,
     )?;
     let process = supervise(process, watch)?;
     release(gate, || approval.refresh())?;
@@ -102,16 +102,6 @@ fn bootstrap(
         .env("STREAMING_LOG_LEVELS", "1")
         .env("STREAMING_TRACE_STAGES", "1");
     Ok((launch, gate))
-}
-
-fn release(mut gate: UnixStream, approved: impl FnOnce() -> bool) -> io::Result<()> {
-    let mut marker = [0];
-    gate.set_read_timeout(Some(Duration::from_secs(1)))?;
-    gate.read_exact(&mut marker)?;
-    if marker != *b"?" || !approved() {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    gate.write_all(b"+")
 }
 
 #[cfg(test)]

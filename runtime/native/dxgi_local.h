@@ -95,6 +95,7 @@ static void local_draw(LocalTexture *v, VideoBlit *b, ID3D11DeviceContext *ctx, 
   pass.srv = v->input;
   if (v->gray) {
     pass.ps = v->gray;
+    pass.effect_gray = 1;
     ID3D11DeviceContext_PSSetConstantBuffers(ctx, 0, 1, &v->strength);
   }
   blit_render(&pass, ctx, rt, v->w, v->h, w, h, 0, NULL, 0);
@@ -116,6 +117,8 @@ static HRESULT local_finish(LocalTexture *v, VideoBlit *b, ID3D11Device *dev, ID
   ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)v->snapshot, (ID3D11Resource *)back);
   VideoBlit pass = *b;
   pass.srv = v->output;
+  // Already finished before HUD compositing. Do not process the HUD itself.
+  blit_set_effect(&pass, NULL);
   blit_render(&pass, ctx, v->shared, d.Width, d.Height, v->w, v->h, 0, NULL, 0);
   ID3D11DeviceContext_OMSetRenderTargets(ctx, 0, NULL, NULL);
   return ID3D11Device_GetDeviceRemovedReason(dev);

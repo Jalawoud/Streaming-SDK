@@ -1,0 +1,6 @@
+{
+  "id": "core.video-render.pixels",
+  "name": "Luma monitor",
+  "version": "1.0.0",
+  "contract": "video-render/1"
+}

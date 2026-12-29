@@ -18,7 +18,7 @@ pub use frame::{
     PixelFormat,
 };
 
-#[cfg(all(feature = "worker", target_os = "linux"))]
+#[cfg(all(feature = "worker", any(target_os = "linux", windows)))]
 pub mod worker;
 
 /// Syntactic check for one provider or backend identifier. This does not

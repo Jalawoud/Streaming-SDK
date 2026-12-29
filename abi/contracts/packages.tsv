@@ -21,7 +21,7 @@ module.run_protected	empty	json	Linux local operator supervised protected-state 
 protected.serve_core	json	json	Linux local operator Core state service for numeric UID
 protected.serve_module	json	json	Linux local operator state service with uid, id and pinned_key file
 display.active_targets	empty	json	Windows active display targets
-encoder.review	json	json	Linux signed playback encoder review for configuration path
+encoder.review	json	json	Signed Linux or Windows CPU playback encoder review for a configuration path.
 permissions.validate	json	json	Parse SDK decision without mutating permissions
 permissions.list	empty	json	List current permission reviews
 permissions.decide	json	json	Submit authenticated console decision and return result
@@ -40,7 +40,7 @@ database.remove_module_data	json	json	Local operator purge of selected module da
 log_level	json	json	Parse level name or number
 log_directory	empty	json	Resolve database log directory or null
 update.bundle	empty	json	Select and describe pinned distribution source
-update.configured	empty	json	Select configured worker or Linux encoder update source or null
+update.configured	empty	json	Select the configured worker or Linux or Windows encoder update source, or return null.
 update.installed_bundle	empty	json	Locate verified installed distribution
 update.verified_version	empty	json	Get verified installed version
 update.verify_release	json	json	Verify original signed release document and select release

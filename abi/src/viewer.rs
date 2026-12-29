@@ -94,8 +94,8 @@ impl Endpoint for Viewer {
                 let outcome = present(peer, &self.config.hooks, input.to_vec())?;
                 Ok(vec![u8::from(outcome == Submission::Accepted)])
             }
-            #[cfg(feature = "client")]
-            "runtime.version" => json(streaming_client_runtime::RUNTIME_VERSION),
+            #[cfg(any(feature = "client", feature = "client-values"))]
+            "runtime.version" => json(crate::client::RUNTIME_VERSION),
             "timing.contract" => json(CONTRACT),
             "timing.snapshot" => {
                 let snapshot: TimingSnapshot = parse(input)?;

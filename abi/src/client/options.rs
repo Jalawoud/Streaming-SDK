@@ -208,32 +208,3 @@ impl Options {
         })
     }
 }
-
-pub(super) fn presentation(input: &[u8]) -> Result<Vec<u8>> {
-    use streaming_client_runtime::{Presentation, Ullm, WindowMode};
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Policy {
-        presentation: String,
-        #[serde(default)]
-        vrr: bool,
-        latency: Option<String>,
-    }
-    let policy: Policy = parse(input)?;
-    let p = Presentation::parse(&policy.presentation).map_err(Error::invalid)?;
-    let latency = match policy.latency {
-        Some(v) => Ullm::parse(&v).ok_or_else(|| Error::invalid("unknown low-latency flag"))?,
-        None => Ullm::Off,
-    };
-    latency
-        .validate(p.vsync, policy.vrr)
-        .map_err(Error::invalid)?;
-    let window = |mode| match mode {
-        WindowMode::Borderless => "borderless",
-        WindowMode::Fullscreen => "fullscreen",
-        WindowMode::Windowed => "windowed",
-    };
-    json(
-        object!({"window":window(p.window),"effective_window":window(p.effective_window(policy.vrr)),"vsync":p.vsync,"pacing":p.pacing,"latency":latency as i32}),
-    )
-}

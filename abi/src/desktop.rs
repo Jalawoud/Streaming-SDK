@@ -200,6 +200,7 @@ impl Desktop {
                 return Err(Error::invalid("Only FFmpeg accepts backend filters"));
             }
             "callback" => Arc::new(foreign::Provider {
+                regions: false,
                 peer: self.source()?.0,
                 reuse: ResourceReuse::Independent,
             }),

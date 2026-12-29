@@ -6,11 +6,26 @@ publish = false
 description = "Streaming SDK session listener for portable native plugins"
 
 [dependencies]
+serde_json = { version = "1", optional = true }
 streaming-host-sdk = { path = "../..", version = "=0.7.0" }
 streaming-portable = { path = "..", version = "=1.0.0" }
 
 [dev-dependencies]
 streaming-host-sdk = { path = "../..", version = "=0.7.0", features = ["lifecycle-tests"] }
+
+[features]
+media-worker = ["streaming-host-sdk/worker"]
+session-worker = ["streaming-host-sdk/worker", "dep:serde_json"]
+
+[[bin]]
+name = "streaming-session-worker"
+path = "src/session_worker.rs"
+required-features = ["session-worker"]
+
+[[bin]]
+name = "streaming-media-worker"
+path = "src/worker.rs"
+required-features = ["media-worker"]
 
 [lints.rust]
 unsafe_code = "deny"

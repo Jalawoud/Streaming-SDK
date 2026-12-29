@@ -237,3 +237,204 @@ fn isolated_draw_plugins() -> Result<()> {
     overlay(&mut canvas, &root.join("graphs/core-plugins"), false)?;
     Ok(())
 }
+
+// A separate test because this one deliberately runs the same two example
+// binaries in native mode too. Never load the external package fixtures here.
+#[test]
+#[ignore = "requires Linux SDK workers, cc and a dedicated desktop GL 3.3 context"]
+fn isolated_draw_continuation() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    for name in ["warm", "vignette"] {
+        Factories::<VideoDraw>::draw_package(root, name)?;
+    }
+    let sdl = sdl2::init()?;
+    let video = sdl.video()?;
+    let window = video.window("stack", W, H).hidden().opengl().build()?;
+    let index = sdl2::render::drivers()
+        .position(|d| d.name == "opengl")
+        .ok_or("no GL driver")?;
+    let mut canvas = window
+        .into_canvas()
+        .index(index as u32)
+        .accelerated()
+        .build()?;
+    canvas.present();
+    for absent in [None, Some("warm"), Some("vignette")] {
+        let saved = root.join("disabled");
+        if let Some(name) = absent {
+            std::fs::rename(root.join(format!("video-draw.{name}.json")), &saved)?;
+        }
+        let mut expected: Option<Vec<u8>> = None;
+        for sandbox in [false, true] {
+            let draws = if sandbox {
+                Factories::<VideoDraw>::isolated_fixture(Slot::VideoDraw, root)?
+            } else {
+                Factories::<VideoDraw>::load(Slot::VideoDraw, Slot::VideoDraw.arranged(root, &[])?)?
+            };
+            let mut drawing =
+                GlDrawing::open(&canvas, draws, Factories::default(), MODE, Profile::H264)?
+                    .ok_or("refused desktop GL")?;
+            canvas.set_draw_color(Color::RGB(180, 100, 200));
+            canvas.clear();
+            assert!(drawing.draw(&FrameMeta::default(), 1, 0));
+            assert_eq!(
+                drawing.plugins.draws.running().count(),
+                if absent.is_some() { 1 } else { 2 }
+            );
+            let pixels = canvas.read_pixels(None, PixelFormatEnum::RGB24)?;
+            canvas.present();
+            let center = (((H / 2) * W + W / 2) * 3) as usize;
+            eprintln!(
+                "absent={absent:?} sandbox={sandbox} center={:?} corner={:?}",
+                &pixels[center..center + 3],
+                &pixels[..3]
+            );
+            assert_eq!(
+                pixels[center + 2],
+                if absent == Some("warm") { 200 } else { 100 }
+            );
+            assert_eq!(pixels[center], 180);
+            assert_eq!(pixels[0] < 50, absent != Some("vignette"));
+            if let Some(native) = expected.take() {
+                assert_eq!(pixels.len(), native.len());
+                assert!(pixels.iter().zip(native).all(|(a, b)| a.abs_diff(b) <= 1));
+            } else {
+                expected = Some(pixels);
+            }
+        }
+        if let Some(name) = absent {
+            std::fs::rename(&saved, root.join(format!("video-draw.{name}.json")))?;
+        }
+    }
+    Ok(())
+}
+
+#[path = "viewer_menu.rs"]
+mod viewer_menu;
+
+// The same binaries provide a source, independent crop and placement
+// callbacks, a cached layer and a second layer sharing its input half.
+#[test]
+#[ignore = "requires Linux SDK workers, cc and a dedicated desktop GL 3.3 context"]
+fn isolated_draw_layers() -> Result<()> {
+    use crate::desktop::provider::{DesktopEvent, Report};
+    fn select<T>(root: &Path, slot: Slot, sandbox: bool) -> Result<Factories<T>> {
+        if sandbox {
+            Factories::<T>::isolated_fixture(slot, root)
+        } else {
+            Factories::load(slot, slot.arranged(root, &[])?)
+        }
+    }
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    for name in ["zoom", "menu", "split", "pattern"] {
+        Factories::<VideoDraw>::draw_package(root, name)?;
+    }
+    let video = sdl2::init()?.video()?;
+    let window = video.window("layers", W, H).hidden().opengl().build()?;
+    let index = sdl2::render::drivers()
+        .position(|d| d.name == "opengl")
+        .ok_or("no GL driver")?;
+    let mut canvas = window
+        .into_canvas()
+        .index(index as u32)
+        .accelerated()
+        .build()?;
+    canvas.present();
+    for source in [true, false] {
+        let mut expected = Vec::new();
+        for sandbox in [false, true] {
+            let draws = select::<VideoDraw>(root, Slot::VideoDraw, sandbox)?;
+            let sources = if source {
+                select::<VideoSource>(root, Slot::VideoSource, sandbox)?
+            } else {
+                Factories::default()
+            };
+            let mut drawing = GlDrawing::open(&canvas, draws, sources, MODE, Profile::H264)?
+                .ok_or("refused desktop GL")?;
+            let mut keys = select::<Desktop>(root, Slot::Desktop, sandbox)?.desktop()?;
+            assert_eq!(keys.running().count(), 1);
+            assert_eq!(drawing.plugins.draws.running().count(), 3);
+            assert_eq!(
+                drawing.plugins.sources.running().count(),
+                usize::from(source)
+            );
+            assert!(drawing.plugins.can_redraw());
+            let mut id = 0;
+            for (step, visible) in [false, true, false].into_iter().enumerate() {
+                assert!(!drawing.plugins.redraw(1));
+                if step > 0 {
+                    for down in [true, false] {
+                        let key = DesktopEvent::key(Scancode::F8, down, W, H);
+                        assert_eq!(keys[0].desktop(&key, &mut [Report::default(); 4]), 0);
+                    }
+                    assert!(drawing.plugins.redraw(2));
+                }
+                let deadline = Instant::now() + Duration::from_secs(3);
+                let pixels = loop {
+                    id += 1;
+                    canvas.set_draw_color(Color::RGB(180, 100, 200));
+                    canvas.clear();
+                    assert!(drawing.draw(&FrameMeta::default(), id, 0));
+                    assert_eq!(drawing.plugins.draws.running().count(), 3);
+                    let pixels = canvas.read_pixels(None, PixelFormatEnum::RGB24)?;
+                    canvas.present();
+                    let viewport = drawing.plugins.viewport.ok_or("missing viewport")?;
+                    assert_eq!(viewport.source, [0.25, 0.25, 0.5, 0.5]);
+                    if !source || viewport.destination[2] == 0.5 {
+                        // The presenter letterboxes the original 16:9
+                        // crop into the allotted half of the window.
+                        let target = if source {
+                            [0., 0.25, 0.5, 0.5]
+                        } else {
+                            [0., 0., 1., 1.]
+                        };
+                        assert_eq!(viewport.destination, target);
+                        break pixels;
+                    }
+                    assert!(Instant::now() < deadline, "second source did not arrive");
+                    thread::sleep(Duration::from_millis(10));
+                };
+                let at = |x: u32, y: u32| {
+                    let byte = ((y * W + x) * 3) as usize;
+                    &pixels[byte..byte + 3]
+                };
+                let top = at(W * 3 / 4, H / 4);
+                let bottom = at(W * 3 / 4, H * 3 / 4);
+                let row = at(W / 2, H * 3 / 10);
+                eprintln!(
+                    "sandbox={sandbox} source={source} visible={visible} top={top:?} bottom={bottom:?} row={row:?}"
+                );
+                assert!(!drawing.plugins.redraw(3));
+                let panels = &drawing.plugins.panels;
+                assert_eq!(panels.len(), usize::from(visible));
+                if visible {
+                    assert!(panels[0].pointer && panels[0].focus);
+                    assert_eq!(panels[0].image.is_some(), sandbox);
+                    assert_eq!(row, [64, 128, 192]);
+                }
+                if source {
+                    assert_eq!(top, [0, 192, 0]);
+                    assert_eq!(bottom, [0, 0, 192]);
+                } else {
+                    assert_eq!(top, [180, 100, 200]);
+                    assert_eq!(bottom, top);
+                }
+                if sandbox {
+                    let reference: &Vec<u8> = &expected[step];
+                    assert_eq!(pixels.len(), reference.len());
+                    assert!(
+                        pixels
+                            .iter()
+                            .zip(reference)
+                            .all(|(a, b)| a.abs_diff(*b) <= 1)
+                    );
+                } else {
+                    expected.push(pixels);
+                }
+            }
+        }
+    }
+    Ok(())
+}

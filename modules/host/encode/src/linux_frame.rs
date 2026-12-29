@@ -1686,12 +1686,24 @@ fn convert(
     };
     let left = (width - fitted_width) / 2;
     let top = (height - fitted_height) / 2;
+    // GL readback expands RGB8 into RGB10. Its low two bits approximate
+    // the normalized value and can shift a sample off a narrow LUT peak.
+    // Recover each original texel before filtering or applying calibration.
+    let (shift, maximum) = if gamma_lut.is_some()
+        && matches!(
+            &frame.fourcc.to_le_bytes(),
+            b"XR24" | b"AR24" | b"XB24" | b"AB24"
+        ) {
+        (2, 255.0)
+    } else {
+        (0, 1023.0)
+    };
     let raw = |x: usize, y: usize| {
         let packed = pixels[y * source_width + x];
         [
-            (packed & 1023) as f32 / 1023.0,
-            ((packed >> 10) & 1023) as f32 / 1023.0,
-            ((packed >> 20) & 1023) as f32 / 1023.0,
+            ((packed & 1023) >> shift) as f32 / maximum,
+            (((packed >> 10) & 1023) >> shift) as f32 / maximum,
+            (((packed >> 20) & 1023) >> shift) as f32 / maximum,
         ]
     };
     let calibrated = |rgb: [f32; 3]| {
@@ -2188,6 +2200,71 @@ mod tests {
         )
         .unwrap();
         assert_eq!(&hdr.bytes[..8], &[0, 16, 64, 85, 0, 16, 64, 85]);
+    }
+
+    #[test]
+    fn calibrated_rgb8_readback_preserves_every_source_code() {
+        use streaming_host_sdk::stream::dmabuf::GammaLutSource;
+        let mut frame = frame(0);
+        let mut config = config();
+        frame.width = 256;
+        config.width = 256;
+        config.color.range = ColorRange::Full;
+        config.color.space = ColorSpace::Bt709;
+        let source = GammaLutSource {
+            drm_card: 0,
+            crtc_id: 8,
+            blob_id: 1,
+        };
+        // Both rows represent the same 8-bit ramp, expanded to ten bits by
+        // rounding down and up respectively. An alternating LUT makes even
+        // a small displacement from the original sample visible.
+        let pixels: Vec<_> = [0, 254]
+            .into_iter()
+            .flat_map(|bias| {
+                (0..256).map(move |byte| {
+                    let code = (byte * 1023u32 + bias) / 255;
+                    code | (code << 10) | (code << 20)
+                })
+            })
+            .collect();
+        let alternating = GammaLut::new(
+            source,
+            (0..256)
+                .map(|i| [if i % 2 == 0 { 0 } else { u16::MAX }; 3])
+                .collect(),
+        )
+        .unwrap();
+        let identity = GammaLut::new(source, vec![[0; 3], [u16::MAX; 3]]).unwrap();
+        for tag in [*b"XR24", *b"AR24", *b"XB24", *b"AB24"] {
+            frame.fourcc = u32::from_le_bytes(tag);
+            for native in [false, true] {
+                let out = convert(
+                    &pixels,
+                    &frame,
+                    &config,
+                    None,
+                    Some(&alternating),
+                    native,
+                    None,
+                )
+                .unwrap();
+                for (i, y) in out.bytes[..pixels.len()].iter().enumerate() {
+                    assert_eq!(*y, if i % 2 == 0 { 0 } else { 255 }, "packed pixel {i}");
+                }
+            }
+        }
+        // Without calibration the readback representation stays unchanged.
+        // Genuine ten-bit sources must retain their low bits even with a LUT.
+        config.bit_depth = BitDepth::Ten;
+        for tag in [*b"XR24", *b"XR30", *b"AR30", *b"XB30", *b"AB30"] {
+            frame.fourcc = u32::from_le_bytes(tag);
+            let lut = (tag != *b"XR24").then_some(&identity);
+            let out = convert(&pixels, &frame, &config, None, lut, false, None).unwrap();
+            for (pair, &packed) in out.bytes.as_chunks::<2>().0.iter().zip(&pixels) {
+                assert_eq!(u16::from_le_bytes(*pair) >> 6, (packed & 1023) as u16);
+            }
+        }
     }
 
     #[test]

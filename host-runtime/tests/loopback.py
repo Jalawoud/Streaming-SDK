@@ -11,10 +11,10 @@ import time
 import xml.etree.ElementTree as ET
 
 
-def launch(binary, root, port, expected):
+def launch(binary, root, port, expected, assets):
     # No inherited module configuration, launcher variables or user data.
     env = dict(PATH=os.environ["PATH"], HOME=str(root), XDG_STATE_HOME=str(root),
-               STREAMING_WEB_DIR=str(root))
+               STREAMING_WEB_DIR=str(assets or root))
     args = [binary, "serve", root / "host.db", "--init-port", str(port)]
     log = root / "startup.log"
     with log.open("wb") as diagnostics, subprocess.Popen(
@@ -29,7 +29,7 @@ def launch(binary, root, port, expected):
                     break
                 time.sleep(0.025)
             else:
-                raise RuntimeError("host did not announce a loopback listener")
+                raise RuntimeError(f"host did not announce a loopback listener\n{log.read_text()[-1024:]}")
             connection = HTTPConnection("127.0.0.1", int(match[1]), timeout=5)
             try:
                 connection.request("GET", "/serverinfo")
@@ -53,20 +53,63 @@ def launch(binary, root, port, expected):
                 raise RuntimeError(f"host exited with status {status}")
 
 
+def isolated(binary, broker, name, assets):
+    """Use the production storage broker inside a disposable user namespace.
+
+    Namespace UID 0 maps only to the invoking unprivileged user. There is no
+    mounted home, system broker socket, external network or writable host data.
+    """
+    if os.geteuid() == 0:
+        raise RuntimeError("run the namespace fixture from an unprivileged account")
+    args = ["bwrap", "--die-with-parent", "--unshare-all", "--uid", "0", "--gid", "0",
+            "--new-session", "--clearenv", "--setenv", "PATH", "/usr/bin:/bin",
+            "--setenv", "HOME", "/tmp", "--ro-bind", "/usr", "/usr",
+            "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
+            "--symlink", "usr/lib64" if Path("/usr/lib64").exists() else "usr/lib", "/lib64",
+            "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/run", "--tmpfs", "/var",
+            "--dir", "/var/lib", "--tmpfs", "/tmp", "--chdir", "/tmp",
+            "--ro-bind", binary, "/host", "--ro-bind", broker, "/broker",
+            "--ro-bind", Path(__file__).resolve(), "/loopback.py"]
+    if assets:
+        args += ["--ro-bind", assets, "/web"]
+    # Keep both children inside the PID namespace. A short-lived peer may
+    # exit before serving the first request, which should fail this check.
+    args += ["--", "/bin/bash", "-ec", """
+        /broker protect-core 0 &
+        broker=$!
+        trap 'kill "$broker" 2>/dev/null || :' EXIT
+        for i in {1..100}; do
+            test -S /run/vibeshine-protected/core.sock && break
+            kill -0 "$broker"
+            sleep .05
+        done
+        test -S /run/vibeshine-protected/core.sock
+        python3 -B /loopback.py /host "$@"
+        """, "fixture", name]
+    if assets:
+        args += ["--assets", "/web"]
+    subprocess.run(args, check=True, timeout=75)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("name")
+    parser.add_argument("--broker", type=Path, help="start the state broker in a disposable Linux namespace")
+    parser.add_argument("--assets", type=Path, help="use the packaged console instead of placeholder HTML")
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
+    assets = args.assets.resolve(strict=True) if args.assets else None
+    if args.broker:
+        return isolated(binary, args.broker.resolve(strict=True), args.name, assets)
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         (root / "index.html").write_text("<title>Host fixture</title>")
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        identity = launch(binary, root, port, args.name)
-        if not identity or launch(binary, root, port, args.name) != identity:
+        identity = launch(binary, root, port, args.name, assets)
+        if not identity or launch(binary, root, port, args.name, assets) != identity:
             raise RuntimeError("host identity changed across restart")
     print(f"{args.name} retained its identity and stopped cleanly after both launches")
 

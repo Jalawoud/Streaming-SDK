@@ -1093,6 +1093,7 @@ dependencies = [
  "streaming-redirection",
  "streaming-security",
  "streaming-updates",
+ "streaming-worker-windows",
  "tempfile",
  "ureq",
  "windows-sys 0.61.2",
@@ -1128,6 +1129,7 @@ dependencies = [
  "streaming-client-sdk",
  "streaming-compat",
  "streaming-input",
+ "streaming-plugin-groups",
  "streaming-redirection",
  "streaming-sandbox",
  "streaming-security",
@@ -1165,6 +1167,20 @@ dependencies = [
 [[package]]
 name = "streaming-input"
 version = "0.1.0"
+
+[[package]]
+name = "streaming-plugin-groups"
+version = "1.0.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "rustix",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "streaming-sandbox",
+ "streaming-security",
+]
 
 [[package]]
 name = "streaming-redirection"

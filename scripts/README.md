@@ -4,6 +4,7 @@ Run these commands from the SDK root on Linux. Use the [client build dependencie
 
 | Command | What it checks |
 | --- | --- |
+| `python3 -B runtime/tests/test-client-workers.py PATH_TO_PLAYER` | Compare real isolated and trusted menu, pacing, transport and pixel results. Use the standalone client or Tsuki on Linux or Windows GNU. The executable filter stays isolated in both player modes. |
 | `bash scripts/test-stream-compat.sh` | Build the transport library in isolation and link a public C caller. |
 | `bash scripts/check-stream-mode.sh` | Compare a 1080p decode to FFmpeg and reject mismatched geometry. Optionally pass a client Cargo.toml. |
 | `bash scripts/check-sdl-hud.sh` | Render the built-in and plugin HUDs with the packaged font. |

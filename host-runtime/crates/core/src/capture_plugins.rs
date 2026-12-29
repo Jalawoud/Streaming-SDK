@@ -12,7 +12,7 @@ use streaming_host_sdk::{logging::Logger, stream::CaptureHooks};
 pub(crate) use streaming_host_module_state::observers::packages;
 
 /// Approved isolated observers, owned by one capture provider instance.
-pub struct CapturePlugins(CaptureObservers);
+pub struct CapturePlugins(CaptureObservers, Logger);
 
 impl CapturePlugins {
     pub fn load(config: &Path, logger: Logger) -> Self {
@@ -32,23 +32,22 @@ impl CapturePlugins {
         diagnostics: &CaptureDiagnostics,
         settings: Option<&PluginSettings>,
     ) -> Self {
-        Self(CaptureObservers::load_configured(
-            config,
-            diagnostics,
-            settings,
-            "vibeshine-core",
-        ))
+        Self(
+            CaptureObservers::load_configured(config, diagnostics, settings, "vibeshine-core"),
+            diagnostics.logger("vibeshine-core"),
+        )
     }
 
     /// Observe the selected source without passing any frame handles to workers.
     pub fn append(self, hooks: &mut CaptureHooks<VirtualFrame>, source: VirtualScreenSource) {
-        self.0.append(
+        self.0.append_queued(
             hooks,
             Source {
                 card: source.card,
                 connector: source.connector,
             },
             metadata,
+            self.1,
         );
     }
 }

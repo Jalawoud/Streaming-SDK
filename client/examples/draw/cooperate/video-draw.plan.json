@@ -1,0 +1,15 @@
+{
+  "contract": "video-draw/1",
+  "id": "core.video-draw.plan",
+  "version": "1.0.0",
+  "name": "Cooperative picture finishing",
+  "effectPlan": true,
+  "liveSettings": ["sharp", "deband", "dither"],
+  "claims": {"picture.effect":"stackable"},
+  "settings": [
+    {"key":"enabled","kind":"boolean","label":"Enable picture finishing","default":true},
+    {"key":"sharp","kind":"boolean","label":"Sharp bilinear upscaling","default":false},
+    {"key":"deband","kind":"integer","label":"Deband threshold","min":0,"max":16,"default":8},
+    {"key":"dither","kind":"integer","label":"Dither amplitude","min":0,"max":2,"default":2}
+  ]
+}

@@ -4,22 +4,28 @@ use super::{HookConfig, Mode, Run, SessionInterfaces};
 use crate::{
     Error, VerifiedModule,
     interfaces::{Backend, Provider, SessionScope},
-    permissions::ActivationGate,
+    permissions::{Activation, ActivationGate},
 };
 use serde::Deserialize;
 use std::sync::Arc;
 use streaming_host_sdk::session::{
     FRAME_PLAN, StreamInfo,
-    processing::{AUDIO_PLAN, GAMEPAD_PLAN, INPUT_PLAN, LAUNCH_PLAN},
+    processing::{
+        AUDIO_PLAN, CAPTURE_OBSERVE, CaptureObservation, ENCODER_OBSERVE, ENCODER_PLAN,
+        EncoderObservation, GAMEPAD_PLAN, INPUT_PLAN, LAUNCH_PLAN,
+    },
 };
 use streaming_security::session::{Play, Subject};
 
-const PLAN_CHANNELS: [(&str, &str); 5] = [
+const PLAN_CHANNELS: [(&str, &str); 8] = [
     (FRAME_PLAN.name(), "frame_plan"),
     (AUDIO_PLAN.name(), "audio_plan"),
     (INPUT_PLAN.name(), "input_plan"),
     (GAMEPAD_PLAN.name(), "gamepad_plan"),
     (LAUNCH_PLAN.name(), "launch_plan"),
+    (ENCODER_PLAN.name(), "encoder_plan"),
+    (ENCODER_OBSERVE.name(), "encoder_observe"),
+    (CAPTURE_OBSERVE.name(), "capture_observe"),
 ];
 
 #[derive(Default, Deserialize)]
@@ -69,10 +75,22 @@ impl ProcessingScope {
         if channel == "frame_plan" && play.is_none() {
             return true;
         }
-        let Ok(info) = serde_json::from_str::<StreamInfo>(&run.payload) else {
+        let stream =
+            match channel {
+                "encoder_observe" => serde_json::from_str::<EncoderObservation>(&run.payload)
+                    .map(|report| report.stream),
+                "capture_observe" => serde_json::from_str::<CaptureObservation>(&run.payload)
+                    .map(|report| report.stream),
+                _ => serde_json::from_str::<StreamInfo>(&run.payload),
+            };
+        let Ok(info) = stream else {
             return false;
         };
         run.mode == Mode::Broadcast
+            && (!matches!(
+                channel,
+                "encoder_plan" | "encoder_observe" | "capture_observe"
+            ) || play.is_some())
             && play.is_none_or(|p| p.stream == &info)
             && (channel == "frame_plan"
                 || self
@@ -202,14 +220,22 @@ impl HookConfig {
 /// Reapproval never renews an existing lease.
 #[derive(Clone)]
 pub struct PlanLease {
-    gates: Arc<[ActivationGate]>,
+    gates: Arc<[Gate]>,
     slots: u16,
+}
+
+enum Gate {
+    Approved(ActivationGate),
+    Session(Activation),
 }
 
 impl PlanLease {
     /// Lock-free validity check for the media path. No worker or database call.
     pub fn active(&self) -> bool {
-        self.gates.iter().all(ActivationGate::active)
+        self.gates.iter().all(|gate| match gate {
+            Gate::Approved(lease) => lease.active(),
+            Gate::Session(approval) => approval.active(),
+        })
     }
 
     /// Effective mask for gamepad contributions on this attempt.
@@ -249,7 +275,9 @@ impl Provider {
             if let Some(scope) = &endpoint.session_scope {
                 slots = scope.narrow(play?, slots)?;
             }
-            gates.push(endpoint.activation.as_ref()?.user_gate(channel)?);
+            gates.push(Gate::Approved(
+                endpoint.activation.as_ref()?.user_gate(channel)?,
+            ));
             Some(())
         };
         add(endpoint)?;
@@ -328,7 +356,6 @@ impl SessionInterfaces {
         play: Option<Play<'_>>,
     ) -> Option<PlanLease> {
         let config = self.routes.extensions.hooks.get(hook)?;
-        let channel = config.plan_channel()?;
         let target = config
             .participants
             .iter()
@@ -339,7 +366,41 @@ impl SessionInterfaces {
         let provider = access
             .provider(&target.requirement(), Some(operation))
             .ok()?;
-        provider.plan_lease(operation, channel, play, &self.routes.extensions.processing)
+        if hook == streaming_host_sdk::session::PREPARE.name() {
+            // The original v1 hook is selected by the operator instead of a
+            // plan-specific grant. Retain the live identity of every signed
+            // endpoint and layer that could have supplied this preference.
+            let mut gates = Vec::new();
+            let mut collect = |endpoint: &crate::interfaces::Endpoint| {
+                if let Some(approval) = &endpoint.activation {
+                    gates.push(if endpoint.portable.is_some() {
+                        Gate::Approved(approval.user_gate("portable.prepare")?)
+                    } else {
+                        Gate::Session(approval.clone())
+                    });
+                }
+                Some(())
+            };
+            if let Backend::Signed(endpoint) = &provider.endpoint {
+                collect(endpoint)?;
+            }
+            for layer in &provider.layers {
+                if layer.operations.iter().any(|op| op == operation) {
+                    collect(layer.endpoint.as_ref()?)?;
+                }
+            }
+            let lease = PlanLease {
+                gates: gates.into(),
+                slots: u16::MAX,
+            };
+            return lease.active().then_some(lease);
+        }
+        provider.plan_lease(
+            operation,
+            config.plan_channel()?,
+            play,
+            &self.routes.extensions.processing,
+        )
     }
 }
 
@@ -428,6 +489,9 @@ mod tests {
             offered,
             [
                 "audio_plan",
+                "capture_observe",
+                "encoder_observe",
+                "encoder_plan",
                 "frame_plan",
                 "gamepad_plan",
                 "input_plan",
@@ -482,6 +546,28 @@ mod tests {
         };
         let disabled = scope(json!({"applications":[]})).unwrap();
         let no_pads = scope(json!({"gamepad_slots":0})).unwrap();
+        let info = serde_json::from_str::<StreamInfo>(&run.payload).unwrap();
+        let subject = Subject::default();
+        let play = Some(Play {
+            stream: &info,
+            subject: &subject,
+        });
+        assert!(!no_pads.permits("encoder_plan", &run, None));
+        assert!(no_pads.permits("encoder_plan", &run, play));
+        assert!(!disabled.permits("encoder_plan", &run, play));
+        assert!(!no_pads.permits("encoder_observe", &run, play));
+        let report = |generation| Run {
+            mode: Mode::Broadcast,
+            payload: json!({
+                "stream": StreamInfo { generation, ..info },
+                "unit": {"sequence":1,"timestamp_ns":1,"bytes":32,"keyframe":true}
+            })
+            .to_string(),
+        };
+        assert!(!no_pads.permits("encoder_observe", &report(2), None));
+        assert!(!no_pads.permits("encoder_observe", &report(3), play));
+        assert!(!disabled.permits("encoder_observe", &report(2), play));
+        assert!(no_pads.permits("encoder_observe", &report(2), play));
         for channel in ["audio_plan", "input_plan", "gamepad_plan", "launch_plan"] {
             assert!(!disabled.permits(channel, &run, None));
             assert_eq!(

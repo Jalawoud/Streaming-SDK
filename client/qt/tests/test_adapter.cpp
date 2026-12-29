@@ -1,8 +1,10 @@
 #include <qt/artwork.h>
 #include <qt/client.h>
 #include <qt/launcherscene.h>
+#include <qt/launcheractions.h>
 #include <qt/paddevices.h>
 #include <QLibraryInfo>
+#include <QPointer>
 #include <QStandardPaths>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -15,6 +17,173 @@ using StreamingQt::ClientBridge;
 class AdapterTest : public QObject {
   Q_OBJECT
 private slots:
+  void libraryViewScope() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString ep = "192.0.2.4";
+    const QStringList scope{dir.filePath("review.json"), QString(64, 'a'), ep, "61", "3"};
+    StreamingQt::LibraryView view;
+    QVERIFY(!view.configure(scope.mid(0, 4)));
+    QVERIFY(!view.configure(scope + QStringList{"3"}));
+    QVERIFY(!view.configure(scope + QStringList{"bad\nkey"}));
+    for (const auto &pair : QList<QPair<int, QString>>{{0, "relative"}, {1, "stale"},
+                                                      {2, ""}, {3, "AB"}, {3, "1"}, {4, "0"}}) {
+      auto wrong = scope;
+      wrong[pair.first] = pair.second;
+      QVERIFY(!view.configure(wrong));
+    }
+    QVERIFY(view.configure(scope));
+    QVERIFY(!view.configure(scope));
+    const QVariantMap row{{"appid", "3"}, {"name", "Game"}, {"running", false},
+                          {"boxart", "/private/cache"}, {"fields", QVariantMap{{"Key", "private"}}}};
+    const QVariantList games{row, QVariantMap{{"appid", "4"}, {"name", "Excluded"}}};
+    QVERIFY(view.prepare("192.0.2.5", "61", games).isEmpty());
+    QVERIFY(view.prepare(ep, "62", games).isEmpty());
+    QVERIFY(view.prepare(ep, "61", {games.last()}).isEmpty());
+    QVERIFY(view.prepare(ep, "61", {row, row}).isEmpty());
+    QVERIFY(!view.pending());
+    const QByteArray valid = R"([{"alias":"Hint","order":-1,"visible":true}])";
+    for (const auto &bad : QList<QByteArray>{
+             "[]", "{}", valid + "x", R"([{"alias":"Hint","order":-1,"visible":true,"appid":"4"}])",
+             R"([{"alias":"Hint","order":0.5,"visible":true}])",
+             R"([{"alias":"Hint","order":0,"visible":"yes"}])",
+             R"([{"alias":"bad\u202e","order":0,"visible":false}])",
+             valid + QByteArray(65536, ' ')}) {
+      QCOMPARE(view.prepare(ep, "61", games), QByteArray(R"([{"running":false,"title":"Game"}])"));
+      QVERIFY(view.pending());
+      QVERIFY(view.prepare(ep, "61", games).isEmpty());
+      QCOMPARE(view.finish(games, bad), games);
+      QVERIFY(!view.pending());
+    }
+    QVERIFY(!view.prepare(ep, "61", games).isEmpty());
+    const auto display = view.finish(games, valid);
+    QCOMPARE(display.first().toMap().value("libraryView").toMap().value("alias").toString(), "Hint");
+    QCOMPARE(display.last(), games.last());
+    QCOMPARE(view.finish(games, valid), games);
+  }
+  void libraryViewCompletion() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString ep = "192.0.2.4";
+    for (const auto code : QByteArray("abcde")) {
+      ClientBridge client(QCoreApplication::applicationFilePath(), dir.path());
+      QVERIFY(client.configureLibraryView({dir.filePath("review.json"), QString(64, QLatin1Char(code)),
+                                           ep, "61", "3"}));
+      QVERIFY(client.metaObject()->indexOfMethod("configureLibraryView(QStringList)") < 0);
+      QSignalSpy done(&client, &ClientBridge::done);
+      QSignalSpy snapshot(&client, &ClientBridge::snapshot);
+      QSignalSpy message(&client, &ClientBridge::message);
+      QVERIFY(client.run("ui-library-v3", ep, {}));
+      QVERIFY(done.wait(7500));
+      QCOMPARE(done.size(), 1);
+      QVERIFY(done.takeFirst().first().toBool());
+      QCOMPARE(snapshot.size(), 1);
+      const auto games = snapshot.takeFirst().at(1).toList();
+      if (code == 'a')
+        QCOMPARE(games.first().toMap().value("libraryView").toMap().value("alias").toString(), "Hint");
+      else
+        QCOMPARE(games, client.librarySnapshot().games);
+      QVERIFY(!client.librarySnapshot().games.first().toMap().contains("libraryView"));
+      QVERIFY(message.isEmpty());
+      QVERIFY(client.run("stream", ep, {"3"}));
+      QVERIFY(done.wait());
+      QVERIFY(done.takeFirst().first().toBool());
+    }
+  }
+  void launchActions() {
+    QJsonObject request;
+    StreamingQt::LauncherActions actions([&](const QJsonObject &msg) { request = msg; });
+    QSignalSpy finished(&actions, &StreamingQt::LauncherActions::finished);
+    QSignalSpy changed(&actions, &StreamingQt::LauncherActions::controllersChanged);
+    QVERIFY(!actions.saveStream("192.0.2.4", {}, {{"traceDir", "/tmp"}}));
+    QVERIFY(!actions.saveControllers({}));
+    QVERIFY(actions.requestControllers());
+    QVERIFY(!actions.requestControllers());
+    QTRY_COMPARE(request.value("op"), "launcher.action/1");
+    actions.receive({{"op", "launcher.controllersChanged/1"}, {"id", "untrusted"}});
+    QVERIFY(changed.isEmpty());
+    actions.receive({{"op", "launcher.controllersChanged/1"}});
+    QCOMPARE(changed.size(), 1);
+    QVERIFY(actions.busy());
+    QVERIFY(finished.isEmpty());
+    QVERIFY(!request.contains("owner"));
+    const auto reply = QJsonObject{{"op", "launcher.reply/1"}, {"action", request["action"]},
+                                   {"seq", request["seq"]}, {"ok", true}};
+    auto stale = reply;
+    stale["seq"] = 99;
+    actions.receive(stale);
+    stale = reply;
+    stale["action"] = "wake";
+    actions.receive(stale);
+    QVERIFY(finished.isEmpty());
+    QVERIFY(actions.busy());
+    actions.receive(reply);
+    QVERIFY(!actions.busy());
+    actions.receive(reply);
+    QCOMPARE(finished.size(), 1);
+    QCOMPARE(finished.first()[0].toString(), "controllers");
+    QVERIFY(finished.first()[1].toBool());
+  }
+
+  void scopedSettings() {
+    using namespace StreamingQt::StreamSettings;
+    for (auto bad : {QJsonObject{{"vrr", "1,0ms,9950,120,500,1"}},
+                     QJsonObject{{"vrr", "1,8ms,9950,120,999,1"}},
+                     QJsonObject{{"overlay", 1}}, QJsonObject{{"video", QJsonObject{}}},
+                     QJsonObject{{"path", "/tmp"}}, QJsonObject{{"sandboxCorePlugins", false}}})
+      QVERIFY(!validPatch(bad));
+    for (auto bad : {QJsonObject{{"width", 1280}}, QJsonObject{{"width", 8192}, {"height", 8192}},
+                     QJsonObject{{"kbps", 1000000}, {"codec", "av1"}},
+                     QJsonObject{{"kbps", 19000}, {"codec", "pyrowave"}},
+                     QJsonObject{{"codec", "h26410"}}, QJsonObject{{"fps", 15.2}},
+                     QJsonObject{{"input", QJsonObject{{"grab", 3}}}},
+                     QJsonObject{{"tracing", false}}, QJsonObject{{"decoder", "--profile=h264"}}})
+      QVERIFY(!validPatch({{"video", bad}}));
+    QStringList args{"--launch", "--mode=1280x720x60", "--bitrate=12000", "--profile=hevc",
+                     "--vrr=0", "--presentation=windowed,1,0", "--ultra-low-latency",
+                     "--mute-inactive", "--pad=0,0,0,1", "--library-host=6162"};
+    const auto original = args;
+    QVERIFY(!applyArgs(args, {{"video", QJsonObject{{"kbps", 2000000}}}}));
+    QCOMPARE(args, original);
+    const QJsonObject video{{"width", 1920}, {"height", 1080}, {"fps", 116}, {"kbps", 25000},
+                            {"vsync", false}, {"hdr", true}, {"channels", 6}, {"decoder", "hardware"},
+                            {"muteInactive", false}, {"input", QJsonObject{{"swapPad", true}}}};
+    const QJsonObject patch{{"video", video}, {"overlay", true}, {"vrr", "1,8ms,9950,120,500,1"}};
+    QVERIFY(applyArgs(args, patch));
+    for (const auto *option : {"--launch", "--mode=1920x1080x116", "--bitrate=25000",
+                               "--vrr=1,8ms,9950,120,500,1", "--channels=6", "--profile=hevc10-hdr",
+                               "--decoder=hardware", "--pad=1,0,0,1", "--overlay", "--library-host=6162"})
+      QCOMPARE(args.count(option), 1);
+    QVERIFY(!args.contains("--ultra-low-latency"));
+    QVERIFY(!args.contains("--mute-inactive"));
+    QVERIFY(!args.contains("--bitrate=12000"));
+    const auto once = args;
+    QVERIFY(applyArgs(args, patch));
+    QCOMPARE(args, once);
+  }
+
+  void proposedSettingsMatchDeclaredSchema() {
+    using namespace StreamingQt::PluginWire;
+    const QJsonArray specs{
+      QJsonObject{{"key","compact"}, {"kind","boolean"}, {"label","Compact"},
+                  {"help",""}, {"default",false}, {"choices",QJsonArray{}}},
+      QJsonObject{{"key","theme"}, {"kind","choice"}, {"label","Theme"},
+                  {"help",""}, {"default","light"}, {"choices",QJsonArray{"light","dark"}}},
+      QJsonObject{{"key","rows"}, {"kind","integer"}, {"label","Rows"}, {"min",1}, {"max",6},
+                  {"help",""}, {"default",3}, {"choices",QJsonArray{}}}};
+    QJsonObject page{{"revision",QString(64, 'a')}, {"settings",specs}, {"invalid",false},
+                     {"config",QJsonObject{{"compact",true}, {"theme","light"}, {"rows",3}}},
+                     {"overridden",QJsonArray{"compact"}}};
+    const QJsonObject expected{{"compact",false}, {"theme","dark"}, {"rows",6}};
+    QCOMPARE(proposedConfig(page, {{"theme","dark"}, {"rows",6}}), expected);
+    QVERIFY(page["config"].toObject()["compact"].toBool());
+    for (const auto &bad : {QJsonObject{{"compact",1}}, QJsonObject{{"theme","other"}},
+                            QJsonObject{{"rows",7}}, QJsonObject{{"rows",2.5}},
+                            QJsonObject{{"unknown",false}}}) QVERIFY(proposedConfig(page, bad).isEmpty());
+    page["revision"] = "expired";
+    QVERIFY(proposedConfig(page, {}).isEmpty());
+  }
+
   void gamepad() {
     using namespace StreamingQt::LauncherInput;
     static_assert(!std::is_copy_constructible_v<PadDevices>);
@@ -60,6 +229,37 @@ private slots:
     QVERIFY(QResource::unregisterResource(archive));
   }
 
+  void cancelHelpers() {
+    QTest::failOnWarning(QRegularExpression("QProcess: Destroyed while process.*"));
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const auto exe = QCoreApplication::applicationFilePath();
+    QPointer<QProcess> manager, previous, current;
+    QElapsedTimer elapsed;
+    int callbacks = 0;
+    {
+      StreamingQt::LauncherPlugins plugins(exe);
+      StreamingQt::Artwork artwork(exe, root.path());
+      plugins.run("state");
+      manager = plugins.findChild<QProcess *>();
+      QVERIFY(manager && manager->waitForStarted());
+      artwork.reset("192.0.2.4", "61");
+      artwork.queue("3");
+      previous = artwork.findChild<QProcess *>();
+      QVERIFY(previous && previous->waitForStarted());
+      connect(&plugins, &StreamingQt::LauncherPlugins::changed, this, [&] { ++callbacks; });
+      connect(&artwork, &StreamingQt::Artwork::ready, this, [&] { ++callbacks; });
+      artwork.reset("192.0.2.4", "61");
+      artwork.queue("3");
+      current = artwork.findChild<QProcess *>();
+      QVERIFY(current && current != previous);
+      elapsed.start(); // close the second request even if it is still starting
+    }
+    QVERIFY(elapsed.elapsed() < 1500);
+    QVERIFY(!manager && !previous && !current);
+    QCOMPARE(callbacks, 0);
+  }
+
   void standalone() {
     // No launcher, host, settings, installed plugins or external executable.
     QTemporaryDir dir;
@@ -100,6 +300,25 @@ private slots:
 int main(int argc, char **argv) {
   QCoreApplication app(argc, argv);
   const auto args = app.arguments().mid(1);
+  if (args.mid(0, 3) == QStringList{"plugins", "peers-v1", "library"}) {
+    QFile input;
+    if (args.size() != 5 || !input.open(stdin, QFile::ReadOnly) ||
+        input.readAll() != R"([{"running":false,"title":"A"}])") return 1;
+    std::fputs("private diagnostics\n", stderr);
+    if (args.at(4).startsWith('d')) {
+      QTimer::singleShot(12000, &app, &QCoreApplication::quit);
+      return app.exec();
+    }
+    if (args.at(4).startsWith('b')) std::puts("invalid");
+    if (args.at(4).startsWith('c')) std::puts(QByteArray(65536, ' ').constData());
+    std::puts(R"([{"alias":"Hint","order":1,"visible":true}])");
+    return args.at(4).startsWith('e') ? 1 : 0;
+  }
+  if (args == QStringList{"plugins", "manage", "state"} ||
+      args == QStringList{"ui-cover-v2", "192.0.2.4", "3", "61"}) {
+    QTimer::singleShot(5000, &app, &QCoreApplication::quit);
+    return app.exec();
+  }
   if (args.value(0) == "ui-library-v3") {
     if (args.mid(1) != QStringList{"192.0.2.4"}) return 1;
     std::puts("host 61 5043 1\nmeta 0 47984 1 0    \n3 0 41");

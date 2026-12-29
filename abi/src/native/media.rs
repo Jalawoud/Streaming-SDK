@@ -1,5 +1,6 @@
 use super::device::{self, Pins};
 use super::*;
+use streaming_client_plugins::native::RENDER_RGBA;
 mod desktop;
 mod draw;
 mod layers;
@@ -32,8 +33,10 @@ pub(super) struct Media {
     channels: usize,
     rate: u32,
     pad_count: usize,
+    pad_tokens: [u32; 16],
     layers: layers::State,
     frame_size: usize,
+    render_size: (u32, u32),
     backend: u32,
     flags: u32,
     _pins: Pins,
@@ -44,12 +47,20 @@ impl Request {
         let slot = slot(&r.contract)?;
         let mut frame_size = 0;
         let valid = match slot {
-            Slot::Renderer => 7 | 16,
+            Slot::Renderer => 7 | 16 | RENDER_RGBA,
             Slot::VideoRepair => 7 | 8,
             _ => 7,
         };
         if r.flags & !valid != 0 {
             return Err(Error::invalid("unsupported flags"));
+        }
+        if r.flags & RENDER_RGBA != 0
+            && (r.window.is_some()
+                || r.owner.is_some()
+                || r.device.is_some()
+                || u64::from(r.width) * u64::from(r.height) > 3840 * 2160)
+        {
+            return Err(Error::invalid("invalid windowless renderer target"));
         }
         match slot {
             Slot::VideoFilter
@@ -130,8 +141,10 @@ impl Media {
             channels: r.channels as usize,
             rate: r.rate,
             pad_count: 0,
+            pad_tokens: [0; 16],
             layers: Default::default(),
             frame_size,
+            render_size: (r.width, r.height),
             backend: r.detail,
             flags: r.flags,
             _pins: pins,
@@ -153,7 +166,22 @@ impl Media {
                     .ok_or_else(|| Error::invalid("disabled provider or invalid index"))?;
                 device::borrow(device::peer(peer)?, table, ctx, input)
             }
-            "media.submit" if self.slot == Slot::Renderer => self.submit(input),
+            "media.submit" | "media.submit_rgba" if self.slot == Slot::Renderer => {
+                if (method == "media.submit_rgba") != (self.flags & RENDER_RGBA != 0) {
+                    return Err(Error::invalid("renderer target mismatch"));
+                }
+                self.submit(input)
+            }
+            "media.decoder_plan" if self.slot == Slot::Decoder => {
+                let (index, offered) = parse(input)?;
+                json(s.decoder_plan(index, offered).map_err(Error::failed)?)
+            }
+            "media.effect_plan" if self.slot == Slot::VideoDraw => {
+                let plan = s
+                    .effect_plan(parse(input)?)
+                    .ok_or_else(Error::unsupported)?;
+                json(obj!({"scale": plan.scale, "deband": plan.deband, "dither": plan.dither}))
+            }
             "media.layer" | "media.effect" | "media.viewport" | "media.redraw" | "media.source"
             | "media.repair" => self.draw(method, input, peer),
             "media.active" => json(
@@ -169,12 +197,18 @@ impl Media {
                 let active = s.disable(parse(input)?).map_err(Error::failed)?;
                 self.layers.clear();
                 self.pad_count = 0;
+                self.pad_tokens.fill(0);
                 json(active)
+            }
+            "media.apply_setting" if matches!(self.slot, Slot::VideoFilter | Slot::VideoDraw) => {
+                let (i, key, value): (usize, String, serde_json::Value) = parse(input)?;
+                json(s.apply_setting(i, &key, &value).map_err(Error::invalid)?)
             }
             "media.reset" => {
                 s.reset();
                 self.layers.clear();
                 self.pad_count = 0;
+                self.pad_tokens.fill(0);
                 self.meta = FrameMeta::default();
                 json(())
             }

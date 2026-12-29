@@ -45,7 +45,9 @@ fn peer_routes_and_extensions() {
     );
     std::fs::write(
         package.path().join("video-pacing.json"),
-        br#"{"id":"core.vrr","name":"Pacing","contract":"video-pacing/1","version":"1.0.0"}"#,
+        br#"{"id":"core.vrr","name":"Pacing","contract":"video-pacing/1","version":"1.0.0",
+        "liveSettings":["lead_us"],"settings":[{"key":"lead_us","kind":"integer",
+        "label":"Lead","min":1,"max":8000,"default":3750}]}"#,
     )
     .unwrap();
     let cfg = obj!({"id":"org.example.pacing","version":"1.0.0","private_data":data.path(),"bundled_plugins":package.path()});
@@ -124,6 +126,25 @@ fn peer_routes_and_extensions() {
     assert_eq!(n.call("pacing.repair_needed", &[]).unwrap(), b"[1]");
     n.call("pacing.timed_ready", b"[1,120,200,30,300]").unwrap();
     assert_eq!(n.call("pacing.intended_interval", &[]).unwrap(), b"[80]");
+    let detail: serde_json::Value = parse(&n.call("pacing.detail", &[]).unwrap()).unwrap();
+    assert_eq!(detail["submitted_us"], 80);
+    assert_eq!(detail["buffer_us"], 3750);
+    assert_eq!(detail["correction_us"], -450);
+    assert!(
+        n.call("pacing.apply_setting", br#"["lead_us",8001]"#)
+            .is_err()
+    );
+    assert!(
+        n.call("pacing.apply_setting", br#"["undeclared",10]"#)
+            .is_err()
+    );
+    assert_eq!(
+        n.call("pacing.apply_setting", br#"["lead_us",500]"#)
+            .unwrap(),
+        b"true"
+    );
+    let detail: serde_json::Value = parse(&n.call("pacing.detail", &[]).unwrap()).unwrap();
+    assert_eq!(detail["buffer_us"], 500);
     assert_eq!(n.call("pacing.graph_peer", b"0").unwrap(), b"0");
     assert_eq!(n.call("pacing.graph_peer", b"1").unwrap(), b"1");
     assert_eq!(

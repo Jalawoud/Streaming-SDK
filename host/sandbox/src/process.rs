@@ -57,19 +57,26 @@ struct Owner {
     reaper: Sender<Reap>,
     finished: Receiver<()>,
     logger: Logger,
+    broker_only: bool,
 }
 
 struct Watch<A: Supervision> {
     activation: A,
+    membership: Option<unit::Membership>,
     owner: Arc<Mutex<Option<Owner>>>,
 }
 
 impl<A: Supervision> Watch<A> {
     // Start supervision before spawning a worker or transferring any grants.
     // A failed launch drops this slot and the background reader stops.
-    fn start(activation: A, trace: Trace) -> std::io::Result<Self> {
+    fn start(
+        activation: A,
+        trace: Trace,
+        membership: Option<unit::Membership>,
+    ) -> std::io::Result<Self> {
         let watch = Self {
             activation: activation.clone(),
+            membership: membership.clone(),
             owner: Arc::new(Mutex::new(None)),
         };
         let pending = Arc::downgrade(&watch.owner);
@@ -79,7 +86,8 @@ impl<A: Supervision> Watch<A> {
             .name("plugin-permissions".into())
             .spawn(move || {
                 while pending.strong_count() != 0 {
-                    let revoked = !activation.refresh();
+                    let revoked = !activation.refresh()
+                        || membership.as_ref().is_some_and(|unit| !unit.refresh());
                     let Some(slot) = pending.upgrade() else { break };
                     let retired = {
                         let mut current = slot.lock().unwrap_or_else(|e| e.into_inner());
@@ -216,10 +224,13 @@ impl<A: Supervision> WorkerProcess<A> {
     }
     pub fn active(&self) -> bool {
         self.owner.is_some()
-            || self
-                .watch
-                .as_ref()
-                .is_some_and(|watch| watch.activation.active())
+            || self.watch.as_ref().is_some_and(|watch| {
+                watch.activation.active()
+                    && watch
+                        .membership
+                        .as_ref()
+                        .is_none_or(unit::Membership::active)
+            })
     }
 
     pub fn activation(&self) -> Option<A> {
@@ -264,6 +275,7 @@ impl<A: Supervision> WorkerProcess<A> {
                 reaper,
                 finished,
                 logger,
+                broker_only: false,
             },
         )
     }
@@ -370,7 +382,12 @@ impl Owner {
             && let Some(status) = exit
             && !status.success()
         {
-            warn(format!("The retiring provider exited with {status}"));
+            // The numeric exit code is also chosen by the worker.
+            warn(if self.broker_only {
+                "The retiring provider exited unsuccessfully".into()
+            } else {
+                format!("The retiring provider exited with {status}")
+            });
         }
         retiring.finish(if exit.is_some() {
             Outcome::Completed
@@ -391,17 +408,24 @@ fn start<A: Supervision>(
     module: Image<'_>,
     trace: Trace,
     activation: Option<A>,
-    host: impl std::io::Read + Send + 'static,
+    mut host: impl std::io::Read + Send + 'static,
     launch: impl FnOnce() -> std::io::Result<Child> + Send + 'static,
 ) -> Result<(WorkerProcess<A>, Option<Watch<A>>), Error> {
     let logger = module.logger;
     let log = logger.clone();
     let stage_trace = trace.clone();
-    // Forward diagnostics during graceful exit, independently of process reaping.
+    let broker_only = module.broker_only;
+    // Drain stderr through graceful exit independently of process reaping.
     let diagnostics_thread = thread::Builder::new()
         .name("plugin-log".into())
         .spawn(move || {
             let forwarded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if broker_only {
+                    // File and media bytes may appear even in valid records,
+                    // stage labels, omission counts or claimed audit IDs.
+                    // Do not parse them or feed any sink, including tracing.
+                    return std::io::copy(&mut host, &mut std::io::sink()).map(|_| ());
+                }
                 forward_with_stages(BufReader::new(host), &log, |name, omitted| {
                     stage_trace.worker_stage(name, omitted)
                 })
@@ -418,9 +442,10 @@ fn start<A: Supervision>(
                 Err(_) => cleanup_warning(&log, "The worker diagnostic reader panicked"),
             }
         })?;
+    let membership = module.unit.as_ref().map(|unit| unit.membership.clone());
     let watch = activation
         .clone()
-        .map(|approved| Watch::start(approved, trace.clone()))
+        .map(|approved| Watch::start(approved, trace.clone(), membership.clone()))
         .transpose()
         .inspect_err(|error| {
             let _ = logger.log_warning(
@@ -433,14 +458,18 @@ fn start<A: Supervision>(
     let claim = reuse
         .claim(&logger)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::WouldBlock, error))?;
-    if activation.as_ref().is_some_and(|a| !a.refresh()) {
+    if activation.as_ref().is_some_and(|a| !a.refresh())
+        || membership.as_ref().is_some_and(|unit| !unit.refresh())
+    {
         claim.confirm_release();
         return Err("worker approval was withdrawn before launch".into());
     }
     let permit = activation.clone();
     let (child, reaper, finished) =
         match start_reaper(logger.clone(), diagnostics_thread, move || {
-            if permit.as_ref().is_some_and(|a| !a.active()) {
+            if permit.as_ref().is_some_and(|a| !a.active())
+                || membership.as_ref().is_some_and(|unit| !unit.active())
+            {
                 return Err(std::io::ErrorKind::PermissionDenied.into());
             }
             launch()
@@ -461,6 +490,7 @@ fn start<A: Supervision>(
         reaper,
         finished,
         logger,
+        broker_only,
     };
     #[cfg(target_os = "linux")]
     let process = WorkerProcess::new(trace, owner);

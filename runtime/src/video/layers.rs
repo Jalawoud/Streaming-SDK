@@ -484,10 +484,16 @@ impl Renderer for SdlRenderer<'_> {
         if let Some(sample) = &mut self.trace_sample {
             *sample = frame.trace_sample(id);
         }
-        self.texture
-            .update(None, &frame.0, frame.3.width as usize)?;
-        self.canvas.clear();
-        self.canvas.copy(&self.texture, None, None)?;
+        #[cfg(all(target_os = "linux", sdl_presenter))]
+        let planned = self.drawing.as_mut().is_some_and(|d| d.effect(frame));
+        #[cfg(not(all(target_os = "linux", sdl_presenter)))]
+        let planned = false;
+        if !planned {
+            self.texture
+                .update(None, &frame.0, frame.3.width as usize)?;
+            self.canvas.clear();
+            self.canvas.copy(&self.texture, None, None)?;
+        }
         // A generated picture has no source time, so FSR must not see it.
         #[cfg(sdl_presenter)]
         let mut repair = self

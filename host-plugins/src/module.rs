@@ -9,7 +9,11 @@ use streaming_host_sdk::drivers::DriverDependency;
 #[cfg(any(target_os = "linux", windows))]
 use streaming_host_sdk::logging::{Logger, Warning};
 
+#[cfg(any(target_os = "linux", windows))]
+pub mod cpu_processor;
 mod manifest;
+#[cfg(any(target_os = "linux", windows))]
+pub mod media_observers;
 pub use manifest::{MAX_MANIFEST_BYTES, package_worker};
 #[cfg(any(target_os = "linux", windows))]
 mod configured;
@@ -188,6 +192,8 @@ impl SignedImage {
             #[cfg(any(target_os = "linux", windows))]
             native_trust: None,
             #[cfg(any(target_os = "linux", windows))]
+            portable: None,
+            #[cfg(any(target_os = "linux", windows))]
             admin_operations: Vec::new(),
             #[cfg(any(target_os = "linux", windows))]
             combinations: Vec::new(),
@@ -225,6 +231,8 @@ pub struct VerifiedModule {
     pub(crate) files: streaming_sandbox::files::FileSet,
     #[cfg(any(target_os = "linux", windows))]
     pub(crate) native_trust: Option<crate::permissions::RootTrust>,
+    #[cfg(any(target_os = "linux", windows))]
+    pub(crate) portable: Option<portable::Bundle>,
     #[cfg(any(target_os = "linux", windows))]
     pub(crate) admin_operations: Vec<streaming_host_sdk::privileges::Operation>,
     #[cfg(any(target_os = "linux", windows))]
@@ -510,6 +518,8 @@ impl<'a> WorkerLaunch<'a> {
 
 #[cfg(any(target_os = "linux", windows))]
 pub(crate) mod backend;
+#[cfg(any(target_os = "linux", windows))]
+pub(crate) mod portable;
 
 #[cfg(test)]
 mod tests {

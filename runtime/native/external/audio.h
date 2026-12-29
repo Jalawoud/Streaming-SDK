@@ -1,11 +1,11 @@
 #pragma once
 #include "media.h"
 
-// The isolated audio ABI carries only interleaved signed PCM and scalar
-// timing. SDL callback addresses, userdata, and device IDs stay local.
+// The isolated audio ABI carries interleaved PCM, bounded data views and
+// scalar timing. SDL callback addresses, userdata, and device IDs stay local.
 namespace external::audio {
-enum Operation : uint32_t { Period = 10, Submit, Render, Clock };
-enum Callback : uint64_t { Samples = 1, Position = 2 };
+enum Operation : uint32_t { Period = 10, Submit, Render, Clock, Data };
+enum Callback : uint64_t { Samples = 1, Position = 2, View = 4, Metrics = 8 };
 
 inline bool format(uint32_t channels, uint32_t rate) {
   return channels >= 1 && channels <= 8 &&

@@ -38,3 +38,4 @@ host	streaming_host_sdk::plugins::github::release_redirect	adapter	viewer.plugin
 host	streaming_host_sdk::plugins::github::repository	adapter	viewer.plugins.repository	Shared plugins.rs via the viewer. Extract the repository URL from a source or manifest URL.
 host	streaming_host_sdk::plugins::matches	adapter	viewer.plugins.matches	Shared plugins.rs via the viewer. Check the supplied range against the optional release version.
 host	streaming_host_sdk::plugins::unique	adapter	viewer.plugins.unique	Shared plugins.rs via the viewer. Deserialize a map of JSON values with the SDK duplicate-key visitor. The resolver also uses it for plugin entries.
+plugins	streaming_client_plugins::plugins::packaged::lock::release_lock	owner	viewer.plugins.pin	The distributor builds pins from its own installed files. The shared ABI validates an individual supplied receipt.

@@ -19,6 +19,36 @@ def bridge(Scenario):
     absent.run(subset=True)
 
 
+def cooperative(Scenario):
+    """Check callback order, independent validation, key scoping and withdrawal."""
+    s = Scenario("cooperative", dict(participants=[
+        dict(name="cap"), dict(name="edit", key="rate", priority=5),
+    ]))
+    request = dict(key="rate", value=30)
+
+    def offer(name, request, candidate, approved=True):
+        s.peer("cooperative.call." + name, request, candidate)
+        s.peer("cooperative.accept." + name, dict(request, candidate=candidate), bytes([approved]))
+
+    offer("edit", request, 25)
+    offer("cap", request, 80, False)
+    s.call("collect", request, [dict(name="edit", value=25)])
+    offer("edit", request, 25)
+    offer("cap", dict(request, value=25), 20)
+    s.call("transform", request, 20)
+    offer("cap", dict(key="other", value=30), 10)
+    s.call("first", dict(key="other", value=30), [10])
+    limits = dict(key="rate", value=dict(min=10, max=80))
+    offer("edit", limits, dict(min=12, max=40, preferred=30))
+    offer("cap", limits, dict(min=10, max=20))
+    s.call("constrain", limits, dict(min=12, max=20, value=20))
+    s.call("revoke", "edit", None)
+    s.peer("cooperative.call.cap", request, b"")
+    s.call("transform", request, 30)
+    s.error("revoke", "missing")
+    s.run()
+
+
 def reporting(Scenario):
     s = Scenario("reporting")
     expected = dict(reason="HDR_UNAVAILABLE", classification="warning", summary="HDR is unavailable")
@@ -121,5 +151,5 @@ def codecs(Scenario):
 
 
 def run(Scenario):
-    for scenario in (bridge, reporting, negotiate, portable, codecs):
+    for scenario in (bridge, cooperative, reporting, negotiate, portable, codecs):
         scenario(Scenario)

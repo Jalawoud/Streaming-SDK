@@ -3,6 +3,8 @@
 use super::packaged::{Provider, Slot};
 use crate::control::Result;
 use std::sync::OnceLock;
+#[cfg(any(target_os = "linux", windows))]
+use std::sync::atomic::{AtomicU64, Ordering};
 use streaming_security::{Mediator, Operation};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,12 +22,29 @@ pub(super) enum Command {
 
 static ACTIVE: std::sync::Mutex<Option<Command>> = std::sync::Mutex::new(None);
 
+// Worker registry keys include the actual activation, not just the provider
+// path. A reconnect can leave a retiring observer alive in another thread.
+#[cfg(any(target_os = "linux", windows))]
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(any(target_os = "linux", windows))]
+pub(crate) fn generation() -> u64 {
+    GENERATION.load(Ordering::Acquire)
+}
+
+#[cfg(any(target_os = "linux", windows))]
+pub(crate) fn rotate() {
+    GENERATION.fetch_add(1, Ordering::AcqRel);
+}
+
 /// A process can host one active viewer. End its grants and worker when the
 /// blocking operation returns, including on early failure or a retry by an embedder.
 pub(crate) struct Scope;
 
 impl Drop for Scope {
     fn drop(&mut self) {
+        #[cfg(any(target_os = "linux", windows))]
+        rotate();
         #[cfg(any(windows, target_os = "linux"))]
         super::sdk_worker::shutdown();
         ACTIVE.lock().unwrap().take();
@@ -70,7 +89,18 @@ impl Command {
         }
     }
 
+    #[cfg(test)]
     fn callbacks(&self, slot: Slot, id: &str, settings: bool) -> Result<Mediator> {
+        self.binding_callbacks(slot, id, settings, false)
+    }
+
+    fn binding_callbacks(
+        &self,
+        slot: Slot,
+        id: &str,
+        settings: bool,
+        planning: bool,
+    ) -> Result<Mediator> {
         if !self.permits(slot) {
             return Err(format!("no permission to load {id} for this command").into());
         }
@@ -83,7 +113,14 @@ impl Command {
                 callbacks.push("settings");
             }
             match slot {
+                Slot::Controllers if *self == Self::Stream => {
+                    // Each sample still requires a visible, live attachment.
+                    // Telemetry also requires its own device + revision grant.
+                    callbacks.extend(["map", "telemetry", "feedback_at"]);
+                }
                 Slot::Renderer => callbacks.push("window"),
+                Slot::Decoder if planning => callbacks.push("decoder-plan"),
+                Slot::VideoDraw if planning => callbacks.push("effect-plan"),
                 Slot::VideoDraw | Slot::VideoRepair | Slot::VideoSource => callbacks.push("device"),
                 Slot::Host => callbacks.push(match self {
                     Self::Host(op) => op,
@@ -104,9 +141,33 @@ impl Command {
     }
 }
 
+// Ordinary library tests use synthetic native fixtures. Permit a serial
+// regression test to exercise the full stock worker startup on its own
+// thread without changing a process environment or any command grants.
+#[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
+std::thread_local! {
+    static TEST_WORKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
+pub(crate) fn test_in_worker<T>(run: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_WORKER.set(self.0);
+        }
+    }
+    let _restore = Restore(TEST_WORKER.replace(true));
+    run()
+}
+
 // The launcher supplies its saved Diagnostics preference before spawning a
 // backend. Freeze the choice before any plugin or callback can run.
 pub(crate) fn isolated() -> bool {
+    #[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
+    if TEST_WORKER.get() {
+        return true;
+    }
     static ISOLATED: OnceLock<bool> = OnceLock::new();
     *ISOLATED.get_or_init(|| {
         cfg!(any(windows, target_os = "linux"))
@@ -116,11 +177,11 @@ pub(crate) fn isolated() -> bool {
 }
 
 pub(crate) fn playback(live: bool, managed: bool) -> Result<Scope> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     if managed {
         super::sandbox::prepare_managed();
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     let _ = managed;
     enter(&[if live { "stream" } else { "video-fixture" }])
 }
@@ -134,8 +195,10 @@ pub(crate) fn enter(args: &[&str]) -> Result<Scope> {
     if active.is_some() {
         return Err("another client command is active".into());
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     super::sandbox::prepare_local(args);
+    #[cfg(any(target_os = "linux", windows))]
+    rotate();
     *active = Command::select(args);
     Ok(Scope)
 }
@@ -150,7 +213,12 @@ pub(super) fn active() -> Result<Command> {
 }
 
 pub(crate) fn callbacks(slot: Slot, provider: &Provider) -> Result<Mediator> {
-    let grants = active()?.callbacks(slot, provider.id(), !provider.settings.is_empty())?;
+    let grants = active()?.binding_callbacks(
+        slot,
+        provider.id(),
+        !provider.settings.is_empty(),
+        provider.effect_plan || provider.decoder_plan,
+    )?;
     let expected = format!("{}/1", slot.interface());
     if provider.descriptor.contract != expected || !grants.allows(slot.interface(), 1, "inspect") {
         return Err("package provider does not match the authorized role".into());
@@ -191,6 +259,8 @@ mod tests {
             assert_eq!(check.grants().operations().len(), 1);
             assert!(check.allows(slot.interface(), 1, "inspect"));
             let grant = Command::Stream.callbacks(slot, "core.test", true).unwrap();
+            assert!(!grant.allows(slot.interface(), 1, "effect-plan"));
+            assert!(!grant.allows(slot.interface(), 1, "decoder-plan"));
             assert_eq!(grant.grants().level(), Level::User);
             assert!(grant.allows(slot.interface(), 1, "open"));
             assert!(grant.allows(slot.interface(), 1, "settings"));
@@ -216,6 +286,30 @@ mod tests {
                 assert!(!grant.allows_worker(name));
             }
         }
+        let plan = Command::Video
+            .binding_callbacks(Slot::VideoDraw, "core.video-draw.plan", true, true)
+            .unwrap();
+        assert!(plan.allows("video-draw", 1, "effect-plan"));
+        assert!(!plan.allows("video-draw", 1, "device"));
+        assert!(!plan.allows_worker("gpu"));
+        assert!(
+            !Command::CheckMedia
+                .binding_callbacks(Slot::VideoDraw, "core.video-draw.plan", true, true)
+                .unwrap()
+                .allows("video-draw", 1, "effect-plan")
+        );
+        let decoder = Command::Video
+            .binding_callbacks(Slot::Decoder, "core.video-decode.policy", true, true)
+            .unwrap();
+        assert!(decoder.allows("video-decode", 1, "decoder-plan"));
+        assert!(!decoder.allows("video-decode", 1, "device"));
+        assert!(!decoder.allows_worker("gpu"));
+        assert!(
+            !Command::CheckMedia
+                .binding_callbacks(Slot::Decoder, "core.video-decode.policy", true, true)
+                .unwrap()
+                .allows("video-decode", 1, "decoder-plan")
+        );
         let pacing = Command::Video
             .callbacks(Slot::Pacing, "core.vrr", true)
             .unwrap();

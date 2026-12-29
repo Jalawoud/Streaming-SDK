@@ -1,0 +1,5 @@
+{
+  "contract": "desktop-input/1", "id": "core.desktop-input.palette",
+  "version": "1.0.0", "name": "Palette row selection", "library": "core.video-filter.palette",
+  "claims": ["input.key.F4", "input.key.F5"]
+}

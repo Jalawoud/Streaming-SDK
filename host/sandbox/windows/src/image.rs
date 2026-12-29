@@ -147,10 +147,12 @@ fn lock_local_parents(path: &Path) -> io::Result<Vec<File>> {
 /// Open an existing data file without passing any handle to the child.
 /// Lock each ancestor against replacement until the leaf handle is pinned.
 pub fn open_data_file(path: &Path, read: bool, write: bool) -> io::Result<(File, (u64, u64))> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_TYPE_DISK, GetFileInformationByHandle, GetFileType,
-    };
+    validate_leaf(path)?;
+    let _locks = lock_local_parents(path.parent().ok_or(io::ErrorKind::PermissionDenied)?)?;
+    open_locked_leaf(path, read, write)
+}
+
+fn validate_leaf(path: &Path) -> io::Result<()> {
     let deny = io::ErrorKind::PermissionDenied;
     if path.components().skip(1).any(|part| match part {
         Component::RootDir => false,
@@ -161,7 +163,16 @@ pub fn open_data_file(path: &Path, read: bool, write: bool) -> io::Result<(File,
     }) {
         return Err(deny.into());
     }
-    let _locks = lock_local_parents(path.parent().ok_or(deny)?)?;
+    Ok(())
+}
+
+// Caller holds a complete checked local directory chain for this path.
+fn open_locked_leaf(path: &Path, read: bool, write: bool) -> io::Result<(File, (u64, u64))> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_TYPE_DISK, GetFileInformationByHandle, GetFileType,
+    };
+    let deny = io::ErrorKind::PermissionDenied;
     let file = OpenOptions::new()
         .read(read)
         .write(write)
@@ -205,7 +216,35 @@ fn package_path(path: &Path) -> io::Result<&Path> {
 }
 
 pub fn open_package_file(path: &Path) -> io::Result<File> {
-    open_data_file(package_path(path)?, true, false).map(|(file, _)| file)
+    open_package_file_with_id(path).map(|(file, _)| file)
+}
+
+/// Resolve the volume and file identity on the same checked handle as the
+/// package read. For application-side installation refresh only.
+pub fn open_package_file_with_id(path: &Path) -> io::Result<(File, (u64, u64))> {
+    open_data_file(package_path(path)?, true, false)
+}
+
+/// Recheck a bounded set of package files together. A parent chain is
+/// locked once for the duration of this pass. Never retain these locks on
+/// application or profile directories between checks.
+pub fn open_package_files(paths: &[&Path]) -> io::Result<Vec<(File, (u64, u64))>> {
+    use std::collections::{BTreeMap, btree_map::Entry};
+    if paths.len() > 128 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut locks = BTreeMap::new();
+    let mut files = Vec::with_capacity(paths.len());
+    for path in paths {
+        let path = package_path(path)?;
+        validate_leaf(path)?;
+        let parent = path.parent().ok_or(io::ErrorKind::PermissionDenied)?;
+        if let Entry::Vacant(entry) = locks.entry(parent) {
+            entry.insert(lock_local_parents(parent)?);
+        }
+        files.push(open_locked_leaf(path, true, false)?);
+    }
+    Ok(files)
 }
 
 /// Pin the package's local directory chain throughout enumeration. Each
@@ -259,8 +298,10 @@ pub struct ClientFiles {
 
 pub struct SdlFiles {
     pub proxy: Vec<u8>,
+    /// Empty for the audio-only facade with no real SDL delegates.
     pub real: Vec<u8>,
     pub sdl3: Option<Vec<u8>>,
+    pub iconv: Option<Vec<u8>>,
 }
 
 pub(super) struct Image {
@@ -279,15 +320,30 @@ impl Image {
         app_data: &Path,
         files: Package<'_>,
     ) -> io::Result<Self> {
-        let parent = fs::canonicalize(app_data)?;
-        let parent_lock = lock_directory(&parent)?;
-        let directory = parent.join(format!("StreamingSDK.{package}"));
+        // A per-launch package SID is useful only on an ACL-enforcing volume.
+        // Keep the entire local path locked until the reaper releases it.
+        let parent_locks = lock_local_parents(package_path(app_data)?)?;
+        let directory = app_data.join(format!("StreamingSDK.{package}"));
         let acl = format!(
             "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{user})(A;OICI;FRFX;;;{package})(A;OICI;RC;;;OW)"
         );
-        let mut image = Self::create(bytes, directory, vec![parent_lock], &acl)?;
+        let mut image = Self::create(bytes, directory, parent_locks, &acl)?;
         if let Package::Scene { files, .. } = files {
             image.stage_scene(files, &acl)?;
+        } else if let Package::Broker(Some(libraries)) = files {
+            if !(1..=8).contains(&libraries.len()) {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            let unit = image.directory.join("unit");
+            image.subdirectory(&unit, &acl)?;
+            let mut remaining: usize = 128 << 20;
+            for (index, library) in libraries.iter().enumerate() {
+                if library.len() > 64 << 20 || library.len() > remaining {
+                    return Err(io::ErrorKind::InvalidInput.into());
+                }
+                remaining -= library.len();
+                image.stage(unit.join(format!("{index}.dll")), library)?;
+            }
         } else if let Package::Plugin(Some(package)) = files {
             let plugins = image.directory.join("core-plugins");
             image.subdirectory(&plugins, &acl)?;
@@ -297,9 +353,16 @@ impl Image {
             }
             if let Some(sdl) = &package.sdl {
                 image.stage(image.directory.join("SDL2.dll"), &sdl.proxy)?;
-                image.stage(image.directory.join("SDL2_real.dll"), &sdl.real)?;
+                if !sdl.real.is_empty() {
+                    image.stage(image.directory.join("SDL2_real.dll"), &sdl.real)?;
+                } else if sdl.sdl3.is_some() || sdl.iconv.is_some() {
+                    return Err(io::ErrorKind::InvalidInput.into());
+                }
                 if let Some(sdl3) = &sdl.sdl3 {
                     image.stage(image.directory.join("SDL3.dll"), sdl3)?;
+                    if let Some(iconv) = &sdl.iconv {
+                        image.stage(image.directory.join("libiconv-2.dll"), iconv)?;
+                    }
                 }
             }
         }

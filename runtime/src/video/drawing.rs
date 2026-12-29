@@ -6,7 +6,7 @@ use super::*;
 use crate::desktop::{Panel, provider::Viewport};
 use crate::plugins::native::{
     Factories, Plugins, VideoDraw, VideoSource,
-    draw::{EffectFn, LayerFn, Load, SourceFn},
+    draw::{EffectFn, EffectPlan, LayerFn, Load, SourceFn},
 };
 #[cfg(sdl_presenter)]
 pub(super) use gl::GlDrawing;
@@ -55,13 +55,14 @@ pub(super) struct DrawInputs {
     layers: u32,
     sources: u32,
     ran: u32,
+    plan: EffectPlan,
 }
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(
     size_of::<EffectInput>() == 48
         && size_of::<LayerInput>() == 80
         && size_of::<SourceInput>() == 32
-        && size_of::<DrawInputs>() == 144
+        && size_of::<DrawInputs>() == 160
 );
 const MAX_LAYERS: usize = 16; // STREAMING_MAX_DRAWS
 const MAX_SOURCES: usize = 8; // STREAMING_MAX_SOURCES
@@ -111,8 +112,9 @@ impl Drawing {
     ) -> Result<Self> {
         let draws = draws.draw(mode, profile, device, backend)?;
         // All drawing providers can decline this particular graphics API.
-        // Only start a capture source if there is still a consumer.
-        let sources = if draws.running().next().is_some() {
+        // Only effects with a frame callback and layers can use source
+        // images. Plans and viewport-only providers never start capture.
+        let sources = if draws.effect().is_some() || draws.layers().next().is_some() {
             sources.source(mode, profile, device, backend)?
         } else {
             Plugins::default()
@@ -146,6 +148,20 @@ impl Drawing {
     #[cfg(sdl_presenter)]
     pub fn is_empty(&self) -> bool {
         self.draws.running().next().is_none()
+    }
+    #[cfg(windows)]
+    pub(super) fn prepare_effect(&mut self, prepare: impl FnOnce() -> bool) {
+        if self.draws.effect_plan().is_some() && !prepare() {
+            self.drop_plans("unable to prepare the D3D11 effect shader");
+        }
+    }
+    // The presenter lost the shared sampling pass. Leave unrelated layers
+    // and viewports active. Revoking a single provider is handled separately.
+    #[cfg(any(windows, sdl_presenter))]
+    fn drop_plans(&mut self, reason: &str) {
+        while let Some((index, _)) = self.draws.effect_plan() {
+            self.drop_draw(index, reason);
+        }
     }
     fn drop_draw(&mut self, i: usize, reason: &str) {
         crate::incident::warn(
@@ -183,6 +199,7 @@ impl Drawing {
             }
         };
         let effect = self.draws.effect();
+        let plan = self.draws.effect_plan();
         let which: Vec<_> = self.draws.layers().collect();
         let mut layers: Vec<_> = which
             .iter()
@@ -234,6 +251,7 @@ impl Drawing {
             layers: layers.len() as u32,
             sources: sources.len() as u32,
             ran: 0,
+            plan: plan.map_or_else(EffectPlan::default, |(_, value)| value),
         };
         let hr = submit(&mut inputs);
         if inputs.ran == 0 {
@@ -258,6 +276,7 @@ impl Drawing {
                     l.order,
                     Panel {
                         name: self.draws[*i].name().into(),
+                        image: self.draws[*i].overlay_image(),
                         area: l.area,
                         pointer: l.shown & 1 != 0,
                         focus: l.shown & 2 != 0,
@@ -274,6 +293,7 @@ impl Drawing {
             .zip(&which)
             .map(|(l, (i, _))| (*i, "layer", l.result))
             .chain(effect.map(|(i, ..)| (i, "effect", inputs.effect.result)))
+            .chain(plan.map(|(i, ..)| (i, "effect plan", inputs.effect.result)))
             .filter(|(.., result)| !(0..=1).contains(result))
             .collect();
         failed.sort_by_key(|(i, ..)| std::cmp::Reverse(*i));
@@ -482,6 +502,7 @@ mod tests {
         // Topmost first, without the badge, which takes no input.
         let panel = |name: &str, order: f32, focus| Panel {
             name: name.into(),
+            image: None,
             area: [order, 0., 1., 1.],
             pointer: true,
             focus,

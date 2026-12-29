@@ -11,6 +11,12 @@ use std::{
 
 const CHUNK: usize = 16 * 1024;
 
+/// An isolated metadata observer can spend at most two extra seconds on
+/// trusted Windows provisioning. A stalled worker never inherits unused time.
+pub(super) fn observer_deadline(started: Instant, ready: Instant, handshake: Duration) -> Instant {
+    ready.min(started + super::CAPTURE_OBSERVER_SETUP_LIMIT) + handshake
+}
+
 pub(super) struct TimedStream {
     pub(super) deadline: Instant,
     // A timeout invalidates both directions. A late write acknowledgement
@@ -46,9 +52,22 @@ fn receive<T>(rx: &Receiver<io::Result<T>>, deadline: Instant) -> io::Result<T> 
 }
 
 impl TimedStream {
+    #[cfg(windows)]
+    pub(super) fn shutdown(&mut self) {
+        self.pipes = None;
+    }
+
     pub(super) fn pair(deadline: Instant) -> io::Result<(Self, PipeReader, PipeWriter)> {
-        let (input, mut requests) = io::pipe()?;
-        let (mut replies, output) = io::pipe()?;
+        let (input, requests) = io::pipe()?;
+        let (replies, output) = io::pipe()?;
+        Ok((Self::private(replies, requests, deadline)?, input, output))
+    }
+
+    pub(super) fn private(
+        mut replies: PipeReader,
+        mut requests: PipeWriter,
+        deadline: Instant,
+    ) -> io::Result<Self> {
         let (reply, read) = mpsc::sync_channel(1);
         let (write, pending) = mpsc::sync_channel::<(Instant, Vec<u8>)>(1);
         let (ack, written) = mpsc::sync_channel(1);
@@ -84,14 +103,10 @@ impl TimedStream {
             write,
             written,
         };
-        Ok((
-            Self {
-                deadline,
-                pipes: Some(pipes),
-            },
-            input,
-            output,
-        ))
+        Ok(Self {
+            deadline,
+            pipes: Some(pipes),
+        })
     }
 
     pub(super) fn remaining(&self) -> io::Result<Duration> {
@@ -159,6 +174,19 @@ mod tests {
 
     fn deadline() -> Instant {
         Instant::now() + Duration::from_secs(3)
+    }
+
+    #[test]
+    fn observer_setup_does_not_extend_or_reset_the_descriptor_budget() {
+        let started = Instant::now();
+        let handshake = Duration::from_millis(250);
+        for (setup, expected) in [(0, 250), (810, 1060), (2000, 2250), (2800, 2250)] {
+            let ready = started + Duration::from_millis(setup);
+            assert_eq!(
+                observer_deadline(started, ready, handshake),
+                started + Duration::from_millis(expected)
+            );
+        }
     }
 
     #[test]

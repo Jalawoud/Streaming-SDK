@@ -1578,6 +1578,7 @@ void ml_feedback_commit(struct tracker *t, uint64_t id, uint64_t submit, uint64_
     }
     if (t->policy) {
         t->api->commit(t->policy, id, submit, 1, t->latch, t->target > submit ? t->target : submit);
+        streaming_publish_detail(t->api, t->policy);
         if (t->adaptive && !t->last_interval && streaming_pacing_has_intended_interval(t->api))
             packet->intended = t->api->intended_interval(t->policy);
         TRACE_PACE(t, "commit %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64, id, submit, t->target, ready);

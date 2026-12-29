@@ -632,6 +632,118 @@ fn packet_map_reaches_real_decoder() {
     assert!(n.call("media.receive", &[]).unwrap().is_empty());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn decoder_plan_requires_a_selected_policy_and_a_bounded_offer() {
+    let package = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let root = package.path();
+    compile(root, "client/examples/decoder/policy.c", "core.video-decode.policy.so");
+    std::fs::write(
+        root.join("video-decode.policy.json"),
+        include_str!("../../../client/examples/decoder/video-decode.policy.json"),
+    )
+    .unwrap();
+    let open = br#"{"contract":"video-decode/1","width":1280,"height":720,"format":1,"fps":60}"#;
+    assert!(endpoint(root, data.path(), false).call("media.open", open).is_err());
+    let mut n = endpoint(root, data.path(), true);
+    assert_eq!(n.call("media.open", open).unwrap(), b"1");
+    assert_eq!(n.call("media.decoder_plan", b"[0,3]").unwrap(), b"1");
+    assert_eq!(n.call("media.decoder_plan", b"[0,2]").unwrap(), b"2");
+    for bad in ["[0,0]", "[0,4]", "[1,1]", "[0,-1]", "[0,1,2]"] {
+        assert!(n.call("media.decoder_plan", bad.as_bytes()).is_err());
+    }
+    assert!(n.call("media.receive", &[]).is_err());
+    n.call("media.disable", b"0").unwrap();
+    assert!(n.call("media.decoder_plan", b"[0,3]").is_err());
+    n.call("media.close", &[]).unwrap();
+    assert!(n.call("media.decoder_plan", b"[0,3]").is_err());
+    let large = br#"{"contract":"video-decode/1","width":3840,"height":2160,"format":1,"fps":60}"#;
+    assert_eq!(n.call("media.open", large).unwrap(), b"1");
+    assert_eq!(n.call("media.decoder_plan", b"[0,3]").unwrap(), b"3");
+    n.call("media.close", &[]).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn draw_plan_requires_the_current_head_for_a_cooperative_result() {
+    let package = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let root = package.path();
+    compile(root, "client/examples/draw/plan.c", "core.video-draw.plan.so");
+    compile(
+        root,
+        "client/examples/draw/cooperate/upscale.c",
+        "core.video-draw.upscale.so",
+    );
+    for name in ["plan", "upscale"] {
+        let file = format!("video-draw.{name}.json");
+        std::fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../client/examples/draw/cooperate")
+                .join(&file),
+            root.join(file),
+        )
+        .unwrap();
+    }
+    let mut n = endpoint(root, data.path(), true);
+    let open = br#"{"contract":"video-draw/1","width":64,"height":32,"format":1,"fps":60}"#;
+    assert_eq!(n.call("media.open", open).unwrap(), b"2");
+    let head = n.call("media.claim", br#"["picture.effect",0]"#).unwrap();
+    let next = n.call("media.claim", br#"["picture.effect",1]"#).unwrap();
+    let result = |bytes: Vec<u8>| parse::<serde_json::Value>(&bytes).unwrap();
+    assert_eq!(
+        result(n.call("media.effect_plan", &head).unwrap()),
+        obj!({"scale":1,"deband":8,"dither":2})
+    );
+    assert!(n.call("media.effect_plan", &next).is_err());
+    let change = format!(r#"[{},"deband",2]"#, std::str::from_utf8(&next).unwrap());
+    assert_eq!(n.call("media.apply_setting", change.as_bytes()).unwrap(), b"true");
+    assert_eq!(
+        result(n.call("media.effect_plan", &head).unwrap()),
+        obj!({"scale":1,"deband":4,"dither":2})
+    );
+    n.call("media.disable", &head).unwrap();
+    assert!(n.call("media.effect_plan", &head).is_err());
+    assert_eq!(
+        result(n.call("media.effect_plan", &next).unwrap()),
+        obj!({"scale":0,"deband":2,"dither":2})
+    );
+    n.call("media.close", b"").unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn draw_plan_requires_a_matching_binding_and_live_claim() {
+    let package = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let root = package.path();
+    compile(root, "client/examples/draw/plan.c", "core.video-draw.plan.so");
+    std::fs::write(
+        root.join("video-draw.plan.json"),
+        include_str!("../../../client/examples/draw/video-draw.plan.json"),
+    )
+    .unwrap();
+    let mut n = endpoint(root, data.path(), true);
+    let open = br#"{"contract":"video-draw/1","width":64,"height":32,"format":1,"fps":60}"#;
+    assert_eq!(n.call("media.open", open).unwrap(), b"1");
+    let plan: serde_json::Value = parse(&n.call("media.effect_plan", b"0").unwrap()).unwrap();
+    assert_eq!(plan, obj!({"scale":1,"deband":8,"dither":2}));
+    assert_eq!(
+        n.call("media.apply_setting", br#"[0,"deband",0]"#).unwrap(),
+        b"true"
+    );
+    assert!(n.call("media.apply_setting", br#"[0,"deband",17]"#).is_err());
+    n.call("media.reset", &[]).unwrap();
+    let plan: serde_json::Value = parse(&n.call("media.effect_plan", b"0").unwrap()).unwrap();
+    assert_eq!(plan, obj!({"scale":1,"deband":0,"dither":2}));
+    assert!(n.call("media.effect_plan", b"1").is_err());
+    assert!(n.call("media.effect_plan", b"[0]").is_err());
+    n.call("media.disable", b"0").unwrap();
+    assert!(n.call("media.effect_plan", b"0").is_err());
+    n.call("media.close", b"").unwrap();
+}
+
 #[test]
 #[cfg(feature = "compositor")]
 fn empty_compositor_works_without_renderer() {
@@ -648,6 +760,7 @@ fn empty_compositor_works_without_renderer() {
     assert_eq!(n.call(unavailable, b"[]").unwrap_err().code, 3);
     n.call("draw.open", config).unwrap();
     assert_eq!(n.call("draw.count", &[]).unwrap(), b"0");
+    assert_eq!(n.call("draw.effect_plan", &[]).unwrap(), b"null");
     assert!(n.call("draw.open", config).is_err());
     assert_eq!(n.call("draw.redraw", b"10").unwrap(), b"false");
     #[cfg(not(windows))]
@@ -724,6 +837,16 @@ fn offscreen_compositor() {
         "client/examples/draw/zoom.c",
         "core.video-draw.zoom.so",
     );
+    compile(
+        root,
+        "client/examples/draw/plan.c",
+        "core.video-draw.plan.so",
+    );
+    std::fs::write(
+        root.join("video-draw.plan.json"),
+        include_str!("../../../client/examples/draw/video-draw.plan.json"),
+    )
+    .unwrap();
     std::fs::write(
         root.join("video-draw.zoom.json"),
         include_str!("../../../client/examples/draw/video-draw.zoom.json"),
@@ -757,7 +880,9 @@ fn offscreen_compositor() {
                 n.call("draw.open",br#"{"video":{"contract":"video-draw/1","width":128,"height":64,"format":1,"fps":60},"renderer":"display"}"#).unwrap();
             },
         );
-        assert_eq!(n.call("draw.count", &[]).unwrap(), b"1");
+        assert_eq!(n.call("draw.count", &[]).unwrap(), b"2");
+        let plan: serde_json::Value = parse(&n.call("draw.effect_plan", &[]).unwrap()).unwrap();
+        assert_eq!(plan, obj!({"scale":1, "deband":8, "dither":2}));
         n.call("draw.sdl", br#"[{"tags":[1,0,0,0]},1,1000,0]"#)
             .unwrap();
         assert_eq!(

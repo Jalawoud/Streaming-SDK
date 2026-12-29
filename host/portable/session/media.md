@@ -1,5 +1,9 @@
 # Observe selected media in a Streaming host
 
+For an independent library, start with [isolated media copies](isolated-media.md).
+The same portable v1 callback receives bounded copies in a separate worker.
+The API below is the explicitly trusted, synchronous alternative.
+
 Use [Observers](src/media.rs) to give a trusted native plugin read-only access to specific media sources. Each source is off by default. Registering a session listener does not enable these callbacks.
 
 ```rust
@@ -38,14 +42,14 @@ When the provider scope ends, it dispatches each release to that source's owner 
 
 ## Verify the adapter
 
-Run from the SDK checkout on Linux.
+Run from the SDK root on Linux.
 
 ```sh
-cargo test --offline --locked -p streaming-portable-session --test media
+cd host
 fixture="$(mktemp -d)/media.so"
 cc -std=c11 -O2 -shared -fPIC -Iportable/include portable/tests/media_plugin.c -o "$fixture"
 STREAMING_TEST_PORTABLE_MEDIA="$fixture" cargo test --offline --locked \
-  -p streaming-portable-session --test media dynamic_media_observer -- --ignored
+  -p streaming-portable-session --features media-worker --test media -- --include-ignored
 ```
 
 The [tests](tests/media.rs) compare backing addresses, provider decisions, cancellation, slow startup, independent retirement and recovery. The C fixture issues its first-sample receipt independently for each grant. Native descriptor tests use simulated handles and do not qualify physical GPU import.

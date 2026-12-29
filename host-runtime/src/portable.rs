@@ -7,11 +7,13 @@ use streaming_portable_session::{Listener, bindings, media::Observers};
 
 const SESSION: &str = "--trusted-session-library";
 const MEDIA: &str = "--trusted-media-library";
+const ISOLATED: &str = "--isolated-media-library";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Libraries {
     sessions: Vec<PathBuf>,
     media: Vec<(PathBuf, Sources)>,
+    copies: Vec<(PathBuf, String)>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -60,7 +62,7 @@ impl Sources {
 fn absolute(value: &str) -> Result<PathBuf, Error> {
     let path = PathBuf::from(value);
     if !path.is_absolute() || path.components().any(|c| c == Component::ParentDir) {
-        return Err("expected an absolute trusted library path without ..".into());
+        return Err("expected an absolute operator path without ..".into());
     }
     Ok(path)
 }
@@ -69,6 +71,21 @@ pub(super) fn parse_prefix(mut args: &[String]) -> Result<(Libraries, &[String])
     let mut libraries = Libraries::default();
     loop {
         match args {
+            [flag, config, receipt, rest @ ..] if flag == ISOLATED => {
+                let path = absolute(config)?;
+                if libraries.copies.len() >= 4
+                    || libraries.copies.iter().any(|(p, _)| *p == path)
+                    || receipt.len() != 64
+                    || !receipt.bytes().all(|c| c.is_ascii_hexdigit())
+                {
+                    return Err("expected up to four distinct approved media copy configurations with receipts".into());
+                }
+                libraries.copies.push((path, receipt.clone()));
+                args = rest;
+            }
+            [flag, ..] if flag == ISOLATED => {
+                return Err("expected --isolated-media-library CONFIG RECEIPT".into());
+            }
             [flag, path, rest @ ..] if flag == SESSION => {
                 let path = absolute(path)?;
                 if libraries.sessions.contains(&path) {
@@ -164,7 +181,40 @@ fn rollback(logger: &Logger, diagnostic: bindings::Diagnostic) {
     let _ = logger.record_warning(warning);
 }
 
-pub(super) fn attach(mut pairing: Pairing, libraries: Libraries) -> Pairing {
+pub(super) fn attach(
+    mut pairing: Pairing,
+    libraries: Libraries,
+    application: &str,
+    database: &Path,
+) -> Pairing {
+    for (path, receipt) in libraries.copies {
+        use streaming_host_module_state::media_observers::MediaDeployment;
+        match MediaDeployment::inspect(application, database, &path)
+            .and_then(|deployment| deployment.activate(&receipt))
+        {
+            // Only the SDK's copy producer is linked. Signed portable code
+            // runs in an independent, broker-only worker for the selected PLAY.
+            Ok(observer) => {
+                let sources = pairing.media_copy_sources();
+                #[cfg(windows)]
+                let eligible = || {
+                    streaming_host_module_state::media_observers::eligible_user_session()
+                        .unwrap_or(false)
+                        && streaming_host_core::eligible_media_desktop()
+                };
+                #[cfg(target_os = "linux")]
+                let eligible = || true;
+                pairing = pairing.with_stream_hooks(observer.with_source(sources, eligible));
+            }
+            Err(_) => {
+                let _ = streaming_host_module_state::diagnostic_logger("media-copy").log_warning(
+                    "Isolated media copy unavailable",
+                    "Could not verify both signed packages and their unused approvals",
+                    "Streaming continues without this observer. Review both media roles.",
+                );
+            }
+        }
+    }
     for (index, path) in libraries.sessions.into_iter().enumerate() {
         // Use registration order for diagnostics, never plugin-provided
         // identities or local deployment paths.
@@ -213,6 +263,19 @@ pub(super) fn attach(mut pairing: Pairing, libraries: Libraries) -> Pairing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn isolated_media_needs_its_own_operator_receipt() {
+        let path = std::env::current_exe().unwrap().display().to_string();
+        let args = [ISOLATED.to_owned(), path.clone(), "a".repeat(64)];
+        let (libraries, rest) = parse_prefix(&args).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(libraries.copies, [(PathBuf::from(path), "a".repeat(64))]);
+        assert!(libraries.media.is_empty());
+        assert!(libraries.sessions.is_empty());
+        assert!(parse_prefix(&args[..2]).is_err());
+        assert!(parse_prefix(&[args.clone(), args].concat()).is_err());
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

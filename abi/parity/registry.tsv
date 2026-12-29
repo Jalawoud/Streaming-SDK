@@ -30,3 +30,7 @@ host-plugins/services	streaming_host_services::encoder::EncoderVideo::request_dr
 host-plugins/services	streaming_host_services::encoder::EncoderVideo::request_output	direct	registry.request_output	Retain one output receipt until finish.
 host-plugins/services	streaming_host_services::encoder::EncoderVideo::selected	direct	registry.selected	Read the name of the current active route from the video worker.
 host-plugins/services	streaming_host_services::encoder::EncoderVideo::video	adapter	registry.request_encode	Use the underlying VideoLayer to attempt a nonblocking submission and retain the result queue.
+host-plugins/services	streaming_host_services::encoder::EncoderRegistry::set_region_source	owner	registry.encode	The host binds a region provider before dispatch and controls which backend can consume its results.
+host	streaming_host_sdk::participation::Region::fits	owner	registry.encode	Validate proposed encoder regions against the current frame dimensions before queueing output.
+host	streaming_host_sdk::session::processing::encoder::EncoderPlan::matches	owner	registry.encode	Validate the session-specific plan and owner-selected encoder policy before applying hints or regions.
+host-plugins/services	streaming_host_services::encoder::EncoderRegistry::set_hint_source	owner	registry.encode	The application supplies the checked source of encoder hints for its active play generation.

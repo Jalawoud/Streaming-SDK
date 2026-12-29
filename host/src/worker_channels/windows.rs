@@ -44,6 +44,10 @@ pub(crate) fn take(tag: u8, grant: &str) -> io::Result<PrivateChannel> {
     let (read, write) = match tag {
         b'S' => (PRIVATE_READ_ENV, PRIVATE_WRITE_ENV),
         b'N' => (STREAMING_READ_ENV, STREAMING_WRITE_ENV),
+        b'E' => (
+            crate::encoder::worker::MEDIA_READ_ENV,
+            crate::encoder::worker::MEDIA_WRITE_ENV,
+        ),
         _ => return Err(io::ErrorKind::Unsupported.into()),
     };
     let get = |name| std::env::var(name).map_err(|_| io::ErrorKind::NotFound);

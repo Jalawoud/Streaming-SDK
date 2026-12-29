@@ -1,4 +1,5 @@
-"""Signed, device-free standalone decoder and launcher for Linux consumers."""
+"""Signed, device-free standalone decoder and launcher for GNU consumers."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,7 @@ from unittest.mock import patch
 
 
 PINS = Path("player-modules/pins.json")
-TARGET = "x86_64-unknown-linux-gnu"
+TARGET = "x86_64-pc-windows-gnu" if os.name == "nt" else "x86_64-unknown-linux-gnu"
 
 
 def prepare(abi):
@@ -34,16 +35,17 @@ def prepare(abi):
         os.environ["STREAMING_MODULES"] = str(PINS.resolve())
         os.environ.pop("STREAMING_MODULAR_CLIENT", None)
         sdk = SDK(os.environ["STREAMING_ABI_LIBRARY"])
-        with sdk.open("players") as player, player.share("client_decode") as decode, \
-                player.share("client_launcher_input") as launcher, \
-                sdk.open("updates", services=[decode, launcher]) as updates:
+        with sdk.open("players") as player, player.share("client_launcher_input") as launcher, \
+                decoder_registration(player) as (config, services), \
+                sdk.open("updates", config, services=[*services, launcher]) as updates:
             inventory = json.loads(updates.call("inventory"))
             assert [item["id"] for item in inventory] == list(sources)
             for item in inventory:
                 name = item["id"]
                 assert item["target"] == TARGET
-                binary = work / (name + ".so")
-                subprocess.run(["cc", "-std=c11", "-fPIC", "-shared", "-Wall", "-Wextra",
+                binary = work / (name + (".dll" if os.name == "nt" else ".so"))
+                cc = ["gcc", "-Wl,--export-all-symbols"] if os.name == "nt" else ["cc", "-fPIC"]
+                subprocess.run([*cc, "-std=c11", "-shared", "-Wall", "-Wextra",
                                 "-Werror", "-pedantic", sources[name], "-o", binary], check=True)
                 publish(work / name, key, binary, name, item["contract"], TARGET, "2.0.0")
                 outcome = updates.call_json("execute", dict(id=name, action="update"))
@@ -162,6 +164,20 @@ def launcher(s):
     s.call("launcher.poll", result=idle)
     s.call("launcher.close", result=None)
     s.error("launcher.poll", diagnostic=b"open launcher input first")
+
+
+@contextmanager
+def decoder_registration(player):
+    if os.name == "nt":
+        # The integrated player's validator export is Linux-only. This
+        # trusted standalone application registers its own signed library
+        # with the public descriptor from modules/decode/src/lib.rs.
+        descriptor = dict(id="client.video.decoder", contract="ffmpeg-decoder/1", target=TARGET,
+                          bundled="0.1.0", limit=32 << 20, validate="library")
+        yield dict(modules=[descriptor]), []
+    else:
+        with player.share("client_decode") as decode:
+            yield {}, [decode]
 
 
 if __name__ == "__main__":

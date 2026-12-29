@@ -12,7 +12,12 @@ pub enum Setting {
     LowLatency,
     IntraRefresh,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "json",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
 pub struct Encoded {
     pub sequence: u64,
     pub timestamp_ns: u64,
@@ -27,6 +32,11 @@ pub struct Picture {
     pub height: u32,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(
+    feature = "json",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(deny_unknown_fields)
+)]
 pub struct Region {
     pub x: u32,
     pub y: u32,
@@ -34,6 +44,20 @@ pub struct Region {
     pub height: u32,
     /// Negative values ask for higher quality. Codec support is optional.
     pub qp_delta: i8,
+}
+
+impl Region {
+    /// Check against the actual encoder input before offering this hint.
+    pub const fn fits(&self, width: u32, height: u32) -> bool {
+        self.width > 0
+            && self.height > 0
+            && self.x <= width
+            && self.y <= height
+            && self.width <= width - self.x
+            && self.height <= height - self.y
+            && self.qp_delta >= -12
+            && self.qp_delta <= 12
+    }
 }
 #[derive(Default)]
 pub struct HostHooks {
@@ -63,16 +87,7 @@ impl HostHooks {
         };
         self.encoder_roi
             .fold(&stream.app_id, &info, Vec::new(), |mut out, _, r| {
-                if out.len() < 16
-                    && r.width > 0
-                    && r.height > 0
-                    && r.x <= width
-                    && r.y <= height
-                    && r.width <= width - r.x
-                    && r.height <= height - r.y
-                    && (-12..=12).contains(&r.qp_delta)
-                    && !out.contains(&r)
-                {
+                if out.len() < 16 && r.fits(width, height) && !out.contains(&r) {
                     out.push(r);
                 }
                 out

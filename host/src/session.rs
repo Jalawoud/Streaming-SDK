@@ -13,6 +13,10 @@ pub const FRAME_PLAN: crate::interfaces::extensions::Hook<StreamInfo, ColorMatri
 
 pub mod desktop;
 
+/// Bounded media copies for an independently authorized observer process.
+#[cfg(feature = "worker")]
+pub mod media_copy;
+
 /// Exchange one opaque request with a verified session worker before the
 /// supplied timeout. Fill the empty reply buffer. The host owns decoding
 /// and erasure. Never log payloads or share the channel between instances.

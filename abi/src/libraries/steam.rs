@@ -3,8 +3,8 @@
 use super::*;
 use host::{
     library::{LibraryCoverage, LibraryEntryKind, LibraryProvider},
-    logging::{Diagnostic, Warning},
-    outcome::{Disposition, report_violation},
+    logging::{Diagnostic, Logger, Warning},
+    outcome::{Completion, Disposition, report_violation},
     stream::ProviderResult,
 };
 use serde::Serialize;

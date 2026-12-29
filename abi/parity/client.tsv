@@ -26,10 +26,10 @@ runtime	streaming_client_runtime::application::Client::quit_app	direct	client.qu
 runtime	streaming_client_runtime::application::Client::stream	direct	client.stream	Start playback with a stream request and the shared stop flag.
 runtime	streaming_client_runtime::application::Client::stream_app	direct	client.stream_app	Bind the selected app to an authenticated snapshot before starting playback.
 runtime	streaming_client_runtime::application::Client::worker	direct	client.worker	Run the runtime audio worker when requested in process arguments.
-runtime	streaming_client_runtime::control::Server::activity	data	client.probe	Each server reply includes the SDK activity classification.
-runtime	streaming_client_runtime::control::Server::require_idle	direct	client.require_idle	Check the cached server response for idle state.
-runtime	streaming_client_runtime::control::Server::session_action	direct	client.session_action	Derive launch or resume action from the last server response and app selection.
-runtime	streaming_client_runtime::control::SessionAction::is_resume	data	client.session_action	Return the SDK resume flag alongside the action.
+runtime	streaming_client_runtime::control::snapshot::Server::activity	data	client.probe	Each server reply includes the SDK activity classification.
+runtime	streaming_client_runtime::control::snapshot::Server::require_idle	direct	client.require_idle	Check the cached server response for idle state.
+runtime	streaming_client_runtime::control::snapshot::Server::session_action	direct	client.session_action	Derive launch or resume action from the last server response and app selection.
+runtime	streaming_client_runtime::control::snapshot::SessionAction::is_resume	data	client.session_action	Return the SDK resume flag alongside the action.
 runtime	streaming_client_runtime::desktop::Intent::parse	adapter	client.stream	Parse desktop controls with DesktopOptions before playback.
 runtime	streaming_client_runtime::hosts::Catalog::address	data	client.catalog	Return address from the authenticated runtime snapshot and retain the original for selected operations.
 runtime	streaming_client_runtime::hosts::Catalog::apps	data	client.catalog	Return apps from the authenticated runtime snapshot and retain the original for selected operations.
@@ -52,3 +52,10 @@ plugins	streaming_client_plugins::Manager::with_worker_updates	lifecycle	client.
 plugins	streaming_client_plugins::Manager::workers	adapter	client.main	Enumerate isolated worker descriptors for modules list and plugins check-workers.
 plugins	streaming_client_plugins::Manager::isolated_scene	adapter	client.main	The launcher-scene command retrieves a verified UI for the restricted display process.
 plugins	streaming_client_plugins::workers::Worker::selected	adapter	client.main	Verify the selected image for each role on first open, including plugins check-workers.
+runtime/launch-sdk	streaming_client_launch_sdk::Plan::new	owner	client.stream	Constructor for an application-selected launch plan, including a process-local validation function.
+runtime/launch-sdk	streaming_client_launch_sdk::Route::new	owner	client.stream	Constructor for trusted routing and retry policy. Plugins cannot supply paths or a native function address.
+runtime/launch-sdk	streaming_client_launch_sdk::Worker::context	owner	client.stream	Only the client chooses the paired host and current launch context.
+runtime/launch-sdk	streaming_client_launch_sdk::Worker::request	owner	client.stream	The linked launch module uses the private worker transport with a bounded reply.
+runtime/multiseat	streaming_client_multiseat::policy::request	owner	client.stream	The stock multiseat worker accepts the private launch protocol. The application validates and executes the resulting plan.
+plugins	streaming_client_plugins::plugins::live::Live::save	owner	client.plugins.save_settings	Validate the active revision and persist an approved setting.
+runtime	streaming_client_runtime::application::Client::stream_with_peers	owner	client.stream	The operator supplies the reviewed deployment receipt and source to the session. The ordinary stream entry point cannot approve or start a peer group.

@@ -113,3 +113,39 @@ pub fn add_plan<'a, T: serde::Serialize>(
         plan(&stream, context, decision)
     })
 }
+
+/// Receive approved, best-effort encoder metadata from the host. Observing a
+/// completed unit cannot change or delay its submission. No pixels, compressed
+/// bytes, packet contents, endpoint credentials or native handles are sent.
+pub fn add_encoder_observer<'a>(
+    router: &mut Router<'a>,
+    method: crate::interfaces::MethodRef<'_, super::processing::EncoderObservation, ()>,
+    mut observe: impl FnMut(
+        &super::processing::EncoderObservation,
+        &ProviderContext,
+        &mut Decision,
+    ) -> Result<(), InterfaceError>
+    + 'a,
+) -> Result<(), InterfaceError> {
+    router.add_with_context(method, move |caller, observation, context, decision| {
+        authorize(caller, context, decision)?;
+        observe(&observation, context, decision)
+    })
+}
+
+/// Receive the result of an approved capture attempt without image or source handles.
+pub fn add_capture_observer<'a>(
+    router: &mut Router<'a>,
+    method: crate::interfaces::MethodRef<'_, super::processing::CaptureObservation, ()>,
+    mut observe: impl FnMut(
+        &super::processing::CaptureObservation,
+        &ProviderContext,
+        &mut Decision,
+    ) -> Result<(), InterfaceError>
+    + 'a,
+) -> Result<(), InterfaceError> {
+    router.add_with_context(method, move |caller, observation, context, decision| {
+        authorize(caller, context, decision)?;
+        observe(&observation, context, decision)
+    })
+}

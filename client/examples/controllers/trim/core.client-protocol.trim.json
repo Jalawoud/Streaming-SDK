@@ -1,0 +1,12 @@
+{
+  "extensions": {
+    "transport": {
+      "poll_ms": 100,
+      "viewer": [
+        "controller.activity",
+        "controller.deadzone",
+        "feedback.attenuate"
+      ]
+    }
+  }
+}

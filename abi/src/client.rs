@@ -17,7 +17,9 @@ use streaming_client_runtime::{
 mod clock;
 mod linked;
 mod options;
+mod values;
 use options::{Options, Video};
+pub(crate) use values::RUNTIME_VERSION;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -265,7 +267,6 @@ impl Endpoint for Player {
             .ok_or_else(|| Error::invalid("client already consumed"))?;
         match method {
             "frame_clock" | "capture_clock" => return clock::Clock.call(method, input),
-            "version" => return json(streaming_client_runtime::RUNTIME_VERSION),
             "worker" => return json(c.worker().map(|code| code == ExitCode::SUCCESS)),
             "main" => return json(self.client.take().unwrap().main() == ExitCode::SUCCESS),
             "interrupt_flag" => {
@@ -275,14 +276,6 @@ impl Endpoint for Player {
             }
             "reset_stop" => self.stop.store(false, Ordering::Release),
             "stopped" => return json(self.stop.load(Ordering::Acquire)),
-            "mode" => {
-                let mode = streaming_client_runtime::Mode::parse(&parse::<String>(input)?)
-                    .map_err(Error::invalid)?;
-                return json(
-                    object!({"width":mode.width,"height":mode.height,"fps":mode.fps,"pixels":mode.pixels()}),
-                );
-            }
-            "presentation" => return options::presentation(input),
             "browse" => {
                 let candidates = c
                     .browse(std::time::Duration::from_millis(parse(input)?))
@@ -331,20 +324,12 @@ impl Endpoint for Player {
                 self.server = Some(info);
                 return json(reply);
             }
-            "session_action" | "require_idle" => {
+            "require_idle" => {
                 let info = self
                     .server
                     .as_ref()
                     .ok_or_else(|| Error::invalid("probe or library required"))?;
-                if method == "require_idle" {
-                    info.require_idle().map_err(Error::failed)?;
-                } else {
-                    let (app, resume) = parse::<(u32, Option<bool>)>(input)?;
-                    let action = info.session_action(app, resume).map_err(Error::failed)?;
-                    return json(
-                        object!({"action":format!("{action:?}"),"resume":action.is_resume()}),
-                    );
-                }
+                info.require_idle().map_err(Error::failed)?;
             }
             "pair_host" | "pair" => {
                 let peer = self
@@ -423,7 +408,7 @@ impl Endpoint for Player {
             method if method.starts_with("plugins.") => {
                 return plugins(c.plugins(), &method[8..], input);
             }
-            _ => return Err(Error::unsupported()),
+            _ => return values::call(method, input, self.server.as_ref()),
         }
         json(())
     }

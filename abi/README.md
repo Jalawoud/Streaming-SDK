@@ -79,10 +79,16 @@ the difference between embedded playback and direct module access.
 | --- | --- |
 | `--no-default-features` | Bridge, transport and updates |
 | `--no-default-features --features client-api` | Shared operations plus viewer primitives |
+| `--no-default-features --features client-values` | Viewer primitives and [read-only client decisions](client.md#read-only-client-decisions) from supplied modes, policies and session snapshots |
 | `--no-default-features --features host-api` | Shared operations plus host services, portable plugins, session and worker interfaces |
+| `--no-default-features --features host-log-values` | Shared operations plus [severity parsing](logs.md#read-only-severity-parsing) without the host manager or log store |
 | `--no-default-features --features base` | Both low-level APIs, equivalent to the previous no-default build |
 | Default | Host and viewer plugin management |
 | `--no-default-features --features host-console` | Verified web assets and managed seat packages |
+| `--no-default-features --features host-protocol-values` | Apollo and remote session metadata, keyboard tables and local SDL conversions without native provider dependencies |
+| `--no-default-features --features host-api,host-protocol-values` | Host services and read-only [catalog helpers](libraries.md) without provider dispatch or Steam support |
+| `--no-default-features --features host-values` | Public host module metadata, keyboard tables and local SDL conversions |
+| `--no-default-features --features host-api,host-values` | Host API with local [pointer](output.md), [controller](devices.md), [schema](display.md) and [framing](codecs.md) conversions |
 | `--no-default-features --features host-managers,host-modules` | Host plugin services, packaged providers, device and encoder backends |
 | `--no-default-features --features client,client-managers,client-modules` | Playback runtime, viewer manager, player modules, input and USB/IP |
 | `--all-features` | Both sets, compositor support and all optional backends for the target |
@@ -94,6 +100,19 @@ the relevant native runtime libraries and review their licenses when
 distributing a build. Ship the entire `include/` directory with the C library.
 Use [the packaging tool](distribution.md) to stage the library, C headers,
 binding sources, contracts and guides in a standalone application SDK.
+
+### Local host conversions
+
+With `host-api,host-values`, the `output`, `devices`, `display` and `codecs`
+domains accept supplied values only. Open with `{}` or, for `output`, an
+optional `bounds` rectangle. No target selector, callback, retained service,
+device or provider is needed. Inspect `bridge.catalog` for the linked methods.
+Provider selection, input delivery, capture, module grants and OS operations
+in these four domains require `host-modules`. Cargo features are additive,
+so check the dependency graph of an embedded worker before distributing
+it. The [qualification
+example](tests/isolated_client/README.md#local-host-abi-conversions) checks
+the linked contracts, imports and unsupported operations on Linux and Windows.
 
 ## Operation guides
 
@@ -162,4 +181,14 @@ dependencies. Worker tests launch local processes and use loopback connections.
 With all three scenarios enabled, the launcher compares the ordered results
 across bindings and checks every contracted method, dynamic prefix and
 shared service. `STREAMING_METHOD_REPORT` keeps the optional per-operation
-counts. See [what the counts mean](inventory.md#execution-evidence).
+counts. To retain the ordered domain, method and status records, also set
+`STREAMING_METHOD_TRANSCRIPTS` to a new directory under an existing parent.
+After a full run, compare the ten bindings again from the ABI directory with
+`python3 -B tools/check_outcomes.py "$STREAMING_METHOD_TRANSCRIPTS" tests/vectors.tsv c cpp rust jvm python go csharp apple`.
+See [what the counts mean](inventory.md#execution-evidence).
+
+The [embedded client utility comparison](tests/isolated_client/README.md)
+checks the same program directly and under the platform's User sandbox.
+It exercises the offline signed catalog, keyboard and policy data, timing,
+packet and native helpers without granting devices, file access or network
+operations to the worker.

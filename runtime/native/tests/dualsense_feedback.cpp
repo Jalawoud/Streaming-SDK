@@ -4,6 +4,7 @@
 #include <cassert>
 
 extern "C" void ml_pad_feedback_select(SDL_GameController*, int, uint16_t*, uint64_t*);
+extern "C" void ml_pad_feedback_select_scaled(SDL_GameController*, int, uint16_t*, uint64_t*, uint8_t);
 extern "C" void ml_pad_feedback_reset();
 
 struct Outputs {
@@ -76,6 +77,14 @@ int main() {
     assert(out.report.validFlag2 == 1 && out.report.playerLeds == 3);
     assert(out.report.ledBrightness == 2 && out.report.muteButtonLed == 1);
     assert(out.report.reserved[0] == 100 && out.report.reserved[1] == 99);
+    ml_pad_rumble(0, 65535, 0);
+    ml_pad_trigger_rumble(0, 0, 333);
+    ml_pad_feedback_select_scaled(handle, 1, &caps, &owner, 40);
+    assert((out.motors == std::array<uint16_t, 2>{26214, 0}));
+    assert((out.triggers == std::array<uint16_t, 2>{0, 133}));
+    ml_pad_rumble(0, 64, 1024);
+    ml_pad_feedback_select_scaled(handle, 1, &caps, &owner, 255);
+    assert((out.motors == std::array<uint16_t, 2>{64, 1024}));
     ml_pad_feedback_reset();
     assert(ml_pad_motion_rate(LI_MOTION_TYPE_ACCEL) == 0);
     // SDL2-compat's virtual driver doesn't reflect zero-motor calls back to

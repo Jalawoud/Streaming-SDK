@@ -33,13 +33,13 @@ fn configure_clients(pairing: Pairing, _host: &NetworkHost) -> Result<Pairing, E
     let hooks = std::env::var_os("VIBESHINE_SESSION_HOOKS");
     let desktop = std::env::var_os("VIBESHINE_DESKTOP_TEXT_GRANTS");
     let pairing = match std::env::var_os("VIBESHINE_ENCODER_PROVIDER") {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
         Some(path) => pairing.with_signed_encoder(Path::new(&path), _host),
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", all(windows, target_arch = "x86_64"))))]
         Some(_) => {
             let _ = streaming_host_module_state::diagnostic_logger("vibeshine-host").log_warning(
                 "Signed playback encoder is unavailable",
-                "The isolated video channel requires Linux",
+                "The isolated video channel requires Linux or Windows x64",
                 "The host keeps its built-in encoder routes.",
             );
             pairing
@@ -47,9 +47,9 @@ fn configure_clients(pairing: Pairing, _host: &NetworkHost) -> Result<Pairing, E
         None => pairing,
     };
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", all(windows, target_arch = "x86_64"))))]
     if dialects.is_some() || extensions.is_some() {
-        return Err("Signed client dialects and extensions require Linux".into());
+        return Err("Signed client dialects and extensions require Linux or Windows x64".into());
     }
     #[cfg(not(any(target_os = "linux", all(windows, target_arch = "x86_64"))))]
     if hooks.is_some() {
@@ -65,11 +65,11 @@ fn configure_clients(pairing: Pairing, _host: &NetworkHost) -> Result<Pairing, E
         .protect_legacy_session_records(&streaming_host_remote_sessions::legacy_session_uuids())?;
     let pairing = match menu.as_deref() {
         Some(name) if name == "none" => pairing,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
         Some(path) => pairing.with_session_menu_workers(Path::new(path), _host.clone())?,
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", all(windows, target_arch = "x86_64"))))]
         Some(_) => {
-            return Err("Session menu workers require the Linux signed worker launcher".into());
+            return Err("Session menu workers require Linux or Windows x64".into());
         }
         #[cfg(feature = "session-menu")]
         None => pairing.with_session_menu(
@@ -81,10 +81,10 @@ fn configure_clients(pairing: Pairing, _host: &NetworkHost) -> Result<Pairing, E
     };
     let pairing = match protocol.as_deref() {
         Some(name) if name == "none" => pairing,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
         Some(path) => pairing.with_client_workers(Path::new(path), _host.clone())?,
-        #[cfg(not(target_os = "linux"))]
-        Some(_) => return Err("Client workers require the Linux signed worker launcher".into()),
+        #[cfg(not(any(target_os = "linux", all(windows, target_arch = "x86_64"))))]
+        Some(_) => return Err("Client workers require Linux or Windows x64".into()),
         #[cfg(feature = "bundled")]
         None => pairing.with_client_protocol(
             streaming_host_apollo::MODULE_ID,
@@ -93,7 +93,7 @@ fn configure_clients(pairing: Pairing, _host: &NetworkHost) -> Result<Pairing, E
         #[cfg(not(feature = "bundled"))]
         None => pairing,
     };
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
     let pairing = if let Some(paths) = dialects {
         std::env::split_paths(&paths).try_fold(pairing, |p, path| {
             p.with_client_dialect_workers(&path, _host.clone())
@@ -101,7 +101,7 @@ fn configure_clients(pairing: Pairing, _host: &NetworkHost) -> Result<Pairing, E
     } else {
         pairing
     };
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
     let pairing = if let Some(paths) = extensions {
         std::env::split_paths(&paths).try_fold(pairing, |p, path| {
             p.with_client_extension_workers(&path, _host.clone())
@@ -208,6 +208,29 @@ impl Application {
             println!("{} {}", self.name, self.version);
             return Ok(());
         }
+        #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
+        if let [command, mode, action, database, config] = args.as_slice()
+            && command == "plugins"
+            && mode == "media-v1"
+            && action == "inspect"
+        {
+            let review = streaming_host_module_state::media_observers::MediaDeployment::inspect(
+                self.id,
+                Path::new(database),
+                Path::new(config),
+            )?;
+            println!("{}", serde_json::to_string_pretty(&review.summary())?);
+            return Ok(());
+        }
+        // Inspecting and running a standalone group must not open the host profile.
+        #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
+        if let [command, mode, rest @ ..] = args.as_slice()
+            && command == "plugins"
+            && mode == "peers-v1"
+        {
+            let options = rest.iter().map(String::as_str).collect::<Vec<_>>();
+            return streaming_plugin_groups::command(self.id, &options);
+        }
         if modules::register_channels(&self).is_err() {
             let _ = streaming_host_module_state::diagnostic_logger("core-updates").log_warning(
                 "Built-in update channels are unavailable",
@@ -297,7 +320,7 @@ fn dispatch(app: &Application, elevated: bool, args: &[String]) -> Result<(), Er
     }
     let [database, http, https, peers @ ..] = args else {
         return Err(
-            "usage: serve DATABASE [--trust-root-plugin PIN]... [--trusted-session-library ABSOLUTE_PATH]... [--trusted-media-library SOURCES ABSOLUTE_PATH]... [--init-port PORT] [--lan | PEER_IP ...] or DATABASE HTTP_BIND HTTPS_BIND PEER_IP [PEER_IP ...]".into(),
+            "usage: serve DATABASE [--trust-root-plugin PIN]... [--isolated-media-library CONFIG RECEIPT]... [--trusted-session-library ABSOLUTE_PATH]... [--trusted-media-library SOURCES ABSOLUTE_PATH]... [--init-port PORT] [--lan | PEER_IP ...] or DATABASE HTTP_BIND HTTPS_BIND PEER_IP [PEER_IP ...]".into(),
         );
     };
     if peers.is_empty() {
@@ -406,8 +429,16 @@ fn encode_check(database: &Path, mut options: &[String]) -> Result<(), Error> {
     if synthetic && hooks.is_some() {
         return Err(USAGE.into());
     }
-    if provider.is_some() && !cfg!(target_os = "linux") {
-        return Err("--provider requires the Linux signed-worker launcher".into());
+    if provider.is_some()
+        && !cfg!(any(
+            target_os = "linux",
+            all(windows, target_arch = "x86_64")
+        ))
+    {
+        return Err("--provider requires the Linux or Windows x64 signed-worker launcher".into());
+    }
+    if cfg!(windows) && provider.is_some() && !synthetic {
+        return Err("Windows --provider diagnostics require --synthetic input".into());
     }
     if hooks.is_some() && !cfg!(target_os = "linux") {
         return Err("--hooks requires the Linux signed capture observer launcher".into());
@@ -428,7 +459,7 @@ fn encode_check(database: &Path, mut options: &[String]) -> Result<(), Error> {
     let audit = Arc::new(MemoryAuditRecorder::new(NonZeroUsize::new(64).unwrap()));
     let authority = NetworkHost::new(audit, Arc::new(StderrEmergencyLog));
     let mut registry = EncoderRegistry::default();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
     if let Some(provider) = provider {
         let _ = streaming_host_core::encoder::register_signed(
             &mut registry,
@@ -662,7 +693,7 @@ fn serve_with_operator(
     let pairing = pairing.with_root_trust(root_trust);
     let pairing = configure_clients(pairing, &host)?;
     #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
-    let pairing = portable::attach(pairing, libraries);
+    let pairing = portable::attach(pairing, libraries, app.id, database);
     let pairing = Arc::new(pairing);
     pairing.apply_log_settings(&logs)?;
     let mut sessions = Vec::new();

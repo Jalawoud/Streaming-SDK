@@ -408,7 +408,7 @@ impl Pairing {
     /// This queues a playback-specific review without launching a worker.
     /// Approval takes effect on the next PLAY. Invalid registrations and
     /// unavailable workers leave the built-in fallback routes in place.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
     pub fn with_signed_encoder(
         mut self,
         path: &Path,

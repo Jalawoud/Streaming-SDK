@@ -7,7 +7,11 @@ use std::sync::{
 };
 #[cfg(any(target_os = "linux", windows))]
 use streaming_host_module_state::interfaces::PlanLease;
-use streaming_host_sdk::session::processing::{AudioPlan, GamepadPlan, InputPlan, LaunchPlan};
+use streaming_host_sdk::session::processing::{
+    AudioPlan, EncoderPlan, GamepadPlan, InputPlan, LaunchPlan,
+};
+#[cfg(any(target_os = "linux", windows))]
+mod observations;
 
 // Keep each value tied to its own revocation check. Never materialize
 // a merged decision whose lifetime outlasts one of its contributors.
@@ -27,6 +31,13 @@ enum Authority<T> {
     Fixture(T),
 }
 impl<T: Copy> Leased<T> {
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) fn approved(grant: PlanLease, value: T, generation: Arc<AtomicBool>) -> Self {
+        Self(vec![Contribution {
+            generation,
+            source: Authority::Broker(grant, value),
+        }])
+    }
     pub(crate) fn live(&self) -> impl Iterator<Item = T> + '_ {
         self.0.iter().filter_map(|entry| {
             if !entry.generation.load(Ordering::Acquire) {
@@ -83,10 +94,16 @@ impl Plans {
 
 #[derive(Default)]
 pub(super) struct Plans {
+    pub(super) preferences: super::preferences::Preferences,
     pub(super) audio: Option<Leased<AudioPlan>>,
     pub(super) input: Option<Leased<InputPlan>>,
     pub(super) gamepad: Option<Leased<GamepadPlan>>,
     pub(super) launch: Option<Leased<LaunchPlan>>,
+    pub(super) encoder: Option<Leased<EncoderPlan>>,
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) observations: observations::Observers,
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) captures: observations::Observers,
 }
 
 impl Bindings {
@@ -119,21 +136,27 @@ mod broker {
         outcome::Decision,
         session::{
             StreamInfo,
-            processing::{AUDIO_PLAN, GAMEPAD_PLAN, INPUT_PLAN, LAUNCH_PLAN},
+            processing::{
+                AUDIO_PLAN, CAPTURE_OBSERVE, ENCODER_OBSERVE, ENCODER_PLAN, GAMEPAD_PLAN,
+                INPUT_PLAN, LAUNCH_PLAN,
+            },
         },
     };
     use streaming_security::session::Subject;
     #[derive(Clone)]
     pub(in crate::moonlight::extensions) struct Source {
         graph: Arc<SessionInterfaces>,
-        grants: [Option<Vec<Grant>>; 4],
+        grants: [Option<Vec<Grant>>; HOOKS.len()],
     }
 
-    const HOOKS: [&str; 4] = [
+    const HOOKS: [&str; 7] = [
         AUDIO_PLAN.name(),
         INPUT_PLAN.name(),
         GAMEPAD_PLAN.name(),
         LAUNCH_PLAN.name(),
+        ENCODER_PLAN.name(),
+        ENCODER_OBSERVE.name(),
+        CAPTURE_OBSERVE.name(),
     ];
 
     impl Source {
@@ -175,7 +198,7 @@ mod broker {
                 generation,
                 deadline,
             };
-            let [audio, input, gamepad, launch] = &self.grants;
+            let [audio, input, gamepad, launch, encoder, observe, capture] = &self.grants;
             if info.audio {
                 request.append(&mut plans.audio, audio, &AUDIO_PLAN, |_, _| true);
             }
@@ -189,6 +212,23 @@ mod broker {
                 request.append(&mut plans.launch, launch, &LAUNCH_PLAN, |plan, _| {
                     plan.matches(info)
                 });
+            }
+            request.append(&mut plans.encoder, encoder, &ENCODER_PLAN, |plan, _| {
+                plan.matches(info)
+            });
+            if let Some(grants) = observe {
+                plans.observations.register(
+                    ENCODER_OBSERVE.name(),
+                    &self.graph,
+                    grants,
+                    info,
+                    subject,
+                );
+            }
+            if let Some(grants) = capture {
+                plans
+                    .captures
+                    .register(CAPTURE_OBSERVE.name(), &self.graph, grants, info, subject);
             }
         }
     }
@@ -229,7 +269,13 @@ mod broker {
             }
             let replies = self
                 .graph
-                .builtin_for_play(grants, self.info, self.subject, self.deadline)
+                .builtin_for_live_play(
+                    grants,
+                    self.info,
+                    self.subject,
+                    self.generation,
+                    self.deadline,
+                )
                 .map_err(|_| InterfaceError::Unavailable)
                 .and_then(|host| hook.broadcast(&host, self.info));
             let mut selected = Vec::new();

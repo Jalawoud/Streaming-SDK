@@ -3,7 +3,7 @@ mod managed;
 #[cfg(all(test, target_os = "linux", target_pointer_width = "64"))]
 mod tests;
 use std::{ffi::c_void, ptr::NonNull};
-use streaming_client_plugins::pacing::PacingPlugin;
+use streaming_client_plugins::pacing::{PacingDetail, PacingPlugin};
 use streaming_client_sdk::timing_feed::GraphFrame;
 unsafe extern "C" {
     fn streaming_policy_snapshot(
@@ -20,7 +20,18 @@ unsafe extern "C" {
         policy: *mut c_void,
         values: *mut u64,
     ) -> i32;
+    fn streaming_policy_setting(
+        table: *const c_void,
+        policy: *mut c_void,
+        key: *const std::ffi::c_char,
+        value: *const std::ffi::c_char,
+    ) -> i32;
     fn streaming_policy_capabilities(table: *const c_void, out: *mut u8);
+    fn streaming_policy_detail(
+        table: *const c_void,
+        policy: *mut c_void,
+        out: *mut PacingDetail,
+    ) -> i32;
     fn streaming_policy_clock(
         table: *const c_void,
         policy: *mut c_void,
@@ -130,8 +141,8 @@ impl Stack {
                 return json(());
             }
             "pacing.capabilities" => {
-                let mut b = [0; 13];
-                // SAFETY: loaded table and thirteen writable capability bytes.
+                let mut b = [0; 15];
+                // SAFETY: loaded table and fifteen writable capability bytes.
                 unsafe { streaming_policy_capabilities(self.plugin.table(), b.as_mut_ptr()) };
                 let [
                     compatible,
@@ -147,13 +158,50 @@ impl Stack {
                     effective_plan,
                     gpu_service,
                     queue_horizon,
+                    detail,
+                    apply_setting,
                 ] = b.map(|i| i != 0);
                 return json(
                     obj!({"compatible":compatible,"capture_window":capture_window,"recovery":recovery,
                         "proposal":proposal,"repaint_stats":repaint_stats,"comparison":comparison,
                         "timed_ready":timed_ready,"intended_interval":intended_interval,"timed_slot":timed_slot,
-                        "score":score,"effective_plan":effective_plan,"gpu_service":gpu_service,"queue_horizon":queue_horizon}),
+                        "score":score,"effective_plan":effective_plan,"gpu_service":gpu_service,"queue_horizon":queue_horizon,
+                        "detail":detail,"apply_setting":apply_setting}),
                 );
+            }
+            "pacing.apply_setting" => {
+                let (key, value): (String, serde_json::Value) = parse(input)?;
+                let policy = self
+                    .policy
+                    .ok_or_else(|| Error::invalid("missing policy"))?;
+                let live = self.plugin.live().ok_or_else(Error::unsupported)?;
+                live.apply(&key, &value, Default::default())
+                    .map_err(Error::invalid)?;
+                let (name, text) = live.take().ok_or_else(Error::unsupported)?;
+                let name = std::ffi::CString::new(name).map_err(Error::invalid)?;
+                let text = std::ffi::CString::new(text).map_err(Error::invalid)?;
+                // SAFETY: checked selected policy and bounded, terminated field strings.
+                return json(
+                    unsafe {
+                        streaming_policy_setting(
+                            self.plugin.table(),
+                            policy.as_ptr(),
+                            name.as_ptr(),
+                            text.as_ptr(),
+                        )
+                    } == 1,
+                );
+            }
+            "pacing.detail" => {
+                let policy = self
+                    .policy
+                    .ok_or_else(|| Error::invalid("missing policy"))?;
+                let mut sample = PacingDetail::default();
+                // SAFETY: the C shim checks table size and the caller owns the record.
+                let got = unsafe {
+                    streaming_policy_detail(self.plugin.table(), policy.as_ptr(), &mut sample)
+                };
+                return json((got == 1 && sample.valid()).then_some(sample));
             }
             "pacing.status" => {
                 self.plugin.check("");

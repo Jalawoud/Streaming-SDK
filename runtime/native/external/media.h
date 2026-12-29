@@ -13,6 +13,12 @@ namespace external {
 using Bytes = std::vector<uint8_t>;
 constexpr size_t LIMIT = 64u << 20;
 
+// Policy-only tables cannot request another role's data callbacks.
+inline bool planning_only(const StreamingMediaV1 *api) {
+  return !api->reset && !api->send && !api->receive && !api->submit &&
+         !api->filter && !api->controllers && !api->audio && !api->desktop;
+}
+
 inline void append(Bytes &dst, const void *data, size_t size) {
   if (!size) return;
   auto p = static_cast<const uint8_t *>(data);
@@ -62,8 +68,20 @@ struct Host {
   uint32_t backend = 0;
   uint32_t capabilities = 0;
   uint64_t callbacks = 0;
+  std::vector<StreamingSupportedV1> next;
+  uint32_t claims = 0;
+  uint32_t draw_links[8]{};
   void *device = nullptr;
   void *extra = nullptr;
+  // Only the submitting thread touches reports. The hardware audio
+  // callback never enters this adapter. Consume each sample at most once.
+  bool audio_reports = false;
+  struct {
+    uint64_t sampled = 0;
+    bool clock_ready = false, pulse_ready = false;
+    StreamingAudioClockV1 clock{};
+    StreamingLocalFeedbackV1 pulse{};
+  } report;
 };
 
 struct Worker {
@@ -76,8 +94,19 @@ struct Worker {
 // contract assigns its own operation numbers from 10 upwards. Calls on
 // one library are serialized, including those from other threads.
 bool call(void *ctx, uint32_t op, const Bytes &in, Bytes &out, size_t max_reply);
+// A direct callback must only validate and copy from the borrowed reply.
+// Never re-enter a worker, wait for the device or retain this memory.
+struct Buffer { const void *data; size_t size; };
+using Receive = bool (*)(void *, const uint8_t *, size_t);
+bool transfer(void *ctx, uint32_t op, Buffer metadata, Buffer payload,
+              void *out, Receive receive, size_t max_reply);
+bool transfer(void *ctx, uint32_t op, Buffer metadata, Buffer payload, Bytes &out, size_t max_reply);
+bool with_report(void *ctx, uint32_t op, Buffer metadata, Buffer payload, Bytes &out, size_t max_reply);
+// Cached samples never call into the worker. Recheck their activation
+// without blocking on a concurrent request before they can be consumed.
+extern "C" bool streaming_external_active(const void *channel);
 
-bool draw_table(StreamingDrawMediaV1 &table, uint64_t callbacks);
+bool draw_table(StreamingDrawPlanV1 &table, uint64_t callbacks, uint32_t capabilities);
 bool draw_open(Host &h, const StreamingDrawOpenV1 &info);
 void draw_close(Host &h);
 uint64_t draw_callbacks(const StreamingMediaV1 *api);
@@ -86,7 +115,8 @@ void draw_close(Worker &w);
 bool draw_reset(Worker &w);
 bool draw_call(Worker &w, uint32_t op, Reader &in, Bytes &out);
 
-bool audio_table(StreamingAudioOutputExV2 &table, uint64_t callbacks);
+int32_t submit_data(void *ctx, const StreamingDataViewV1 *view);
+bool audio_table(StreamingAudioOutputMetricsV2 &table, uint64_t callbacks);
 bool audio_open(Host &h, const StreamingOpenV1 &info);
 void audio_close(Host &h);
 void audio_reset(Host &h);

@@ -112,6 +112,7 @@ mod tests {
         let error = exchange(
             &mut Endpoint(host),
             b"test",
+            &[],
             12,
             Instant::now() + Duration::from_secs(1),
             &mut Vec::new(),
@@ -122,10 +123,35 @@ mod tests {
     }
 
     #[test]
+    fn short_and_split_transfers_keep_the_same_framing() -> Result<()> {
+        let (host, mut worker) = UnixStream::pair()?;
+        let mut host = Endpoint(host);
+        for (head, tail) in [(8, 0), (8, 248), (8, 249), (257, 1), (72, 4096)] {
+            worker.write_all(&0u32.to_le_bytes())?;
+            let n = exchange(
+                &mut host,
+                &vec![0xaa; head],
+                &vec![0x55; tail],
+                0,
+                Instant::now() + Duration::from_secs(1),
+                &mut Vec::new(),
+            )?;
+            assert_eq!(n, 0);
+            let mut request = vec![0; 4 + head + tail];
+            worker.read_exact(&mut request)?;
+            assert_eq!(&request[..4], &((head + tail) as u32).to_le_bytes());
+            assert!(request[4..4 + head].iter().all(|b| *b == 0xaa));
+            assert!(request[4 + head..].iter().all(|b| *b == 0x55));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn incomplete_replies_and_expired_deadlines_fail_closed() -> Result<()> {
         let (host, mut worker) = UnixStream::pair()?;
         let mut host = Endpoint(host);
-        let expired = exchange(&mut host, b"test", 8, Instant::now(), &mut Vec::new()).unwrap_err();
+        let expired =
+            exchange(&mut host, b"test", &[], 8, Instant::now(), &mut Vec::new()).unwrap_err();
         assert_eq!(
             expired.downcast_ref::<io::Error>().map(io::Error::kind),
             Some(io::ErrorKind::TimedOut)
@@ -136,6 +162,7 @@ mod tests {
         let truncated = exchange(
             &mut host,
             b"test",
+            &[],
             8,
             Instant::now() + Duration::from_secs(1),
             &mut Vec::new(),

@@ -8,8 +8,10 @@ use streaming_host_sdk::{
     },
     lifecycle::ProviderContext,
     logging::Logger,
+    participation::Setting,
     session::ColorMatrix,
 };
+use streaming_host_services::encoder::{EncoderHints, EncoderRegistry};
 
 impl Bindings {
     pub(in crate::moonlight) fn configure_encoder(&self, config: &mut EncoderConfig) {
@@ -19,16 +21,60 @@ impl Bindings {
             points.configure(&bound.info, config);
         }
     }
-    pub(in crate::moonlight) fn attach_regions(
-        &self,
-        registry: &mut streaming_host_services::encoder::EncoderRegistry,
-    ) {
-        if let Some(bound) = &self.bound
-            && let Some(points) = bound.listeners.cooperative.clone()
-            && points.encoder_roi.active(&bound.info.app_id)
-        {
-            let info = bound.info;
-            registry.set_region_source(move |frame| points.regions(info, frame));
+    pub(in crate::moonlight) fn attach_encoder_policy(&self, registry: &mut EncoderRegistry) {
+        let Some(bound) = &self.bound else { return };
+        let info = bound.info;
+        let points = bound.listeners.cooperative.as_ref();
+        let plans = bound.processing.encoder.clone();
+        let color = bound.color.clone();
+        if plans.is_some() || color.is_some() {
+            // Explicit linked settings take precedence. The first live
+            // worker contribution fills each otherwise unclaimed setting.
+            let claimed = |setting| points.is_some_and(|p| p.encoder_configure.active(&setting));
+            let low_latency = claimed(Setting::LowLatency);
+            let intra_refresh = claimed(Setting::IntraRefresh);
+            let sources = plans.clone();
+            registry.set_hint_source(move || {
+                let mut hints = EncoderHints {
+                    withdraw_color: color
+                        .as_ref()
+                        .is_some_and(|plan| plan.live().next().is_none()),
+                    ..Default::default()
+                };
+                for plan in sources.iter().flat_map(|source| source.live()) {
+                    if !low_latency {
+                        hints.low_latency = hints.low_latency.or(plan.low_latency);
+                    }
+                    if !intra_refresh {
+                        hints.intra_refresh = hints.intra_refresh.or(plan.intra_refresh);
+                    }
+                }
+                hints
+            });
+        }
+        let linked = points
+            .filter(|p| p.encoder_roi.active(&info.app_id))
+            .cloned();
+        if linked.is_some() || plans.is_some() {
+            registry.set_region_source(move |frame| {
+                let mut regions = linked
+                    .as_ref()
+                    .map_or_else(Vec::new, |p| p.regions(info, frame));
+                let (width, height) = frame.dimensions();
+                for region in plans
+                    .iter()
+                    .flat_map(|source| source.live())
+                    .filter_map(|p| p.region)
+                {
+                    if regions.len() >= 16 {
+                        break;
+                    }
+                    if region.fits(width, height) && !regions.contains(&region) {
+                        regions.push(region);
+                    }
+                }
+                regions
+            });
         }
     }
 
@@ -39,7 +85,7 @@ impl Bindings {
         config: &mut EncoderConfig,
         logger: &Logger,
     ) -> Option<ColorMatrix> {
-        let matrix = self.bound.as_ref()?.color?;
+        let matrix = self.bound.as_ref()?.color.as_ref()?.live().next()?;
         if matrix == ColorMatrix::IDENTITY {
             return None;
         }
@@ -75,10 +121,17 @@ impl Bindings {
     ) -> EncoderHooks {
         let mut hooks = self.encoder(context);
         if let Some(matrix) = matrix {
+            let lease = self.bound.as_ref().and_then(|bound| bound.color.clone());
             let logger = context.logger().clone();
             let pixels = Pixels::compile(matrix);
             let mut warned = false;
             hooks.push_named("vibeshine.frame-plan", move |mut frame, next, _| {
+                if lease
+                    .as_ref()
+                    .is_some_and(|plan| plan.live().next() != Some(matrix))
+                {
+                    return next.call(frame);
+                }
                 let applied = if let EncoderFrame::Cpu(cpu) = &mut frame {
                     transform(cpu, &pixels)
                 } else {

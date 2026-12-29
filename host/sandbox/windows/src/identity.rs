@@ -18,7 +18,7 @@ use windows_sys::{
             SID_AND_ATTRIBUTES, TOKEN_APPCONTAINER_INFORMATION, TOKEN_ASSIGN_PRIMARY,
             TOKEN_DUPLICATE, TOKEN_INFORMATION_CLASS, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
             TOKEN_USER, TokenAppContainerSid, TokenCapabilities, TokenElevation,
-            TokenIntegrityLevel, TokenIsAppContainer, TokenUser,
+            TokenIntegrityLevel, TokenIsAppContainer, TokenSessionId, TokenUIAccess, TokenUser,
         },
         System::Threading::{GetCurrentProcess, OpenProcessToken},
     },
@@ -125,6 +125,63 @@ pub fn account() -> io::Result<String> {
     Token::open(unsafe { GetCurrentProcess() })?.user()
 }
 
+/// Baseline eligibility of the trusted sender of ordinary user frames.
+/// This makes no assertion about a capture object, its input desktop or
+/// future desktop transitions. Revalidate the source for every delivery.
+pub fn eligible_user_session() -> io::Result<bool> {
+    use windows_sys::Win32::Security::WinInteractiveSid;
+    // SAFETY: this pseudo-handle identifies the current process only.
+    let process = unsafe { GetCurrentProcess() };
+    let token = Token::open(process)?;
+    if matches!(token.number(TokenSessionId)?, 0 | u32::MAX)
+        || token.number(TokenElevation)? != 0
+        || token.number(TokenUIAccess)? != 0
+        || token.number(TokenIsAppContainer)? != 0
+        || matches!(token.user()?.as_str(), "S-1-5-18" | "S-1-5-19" | "S-1-5-20")
+    {
+        return Ok(false);
+    }
+    let integrity = token.inspect(TokenIntegrityLevel, |t: &TOKEN_MANDATORY_LABEL| {
+        sid_text(t.Label.Sid)
+    })?;
+    if integrity != "S-1-16-8192" {
+        return Ok(false);
+    }
+    // Check enabled interactive membership on an identification-only copy.
+    // A service or an enabled administrator never qualifies for this route.
+    let groups = Token::open_with(process, TOKEN_QUERY | TOKEN_DUPLICATE)?;
+    Ok(groups.member(WinInteractiveSid)? && !groups.administrator()? && interactive_station()?)
+}
+
+fn interactive_station() -> io::Result<bool> {
+    use windows_sys::Win32::{
+        System::StationsAndDesktops::{HWINSTA, UOI_FLAGS, USEROBJECTFLAGS},
+        UI::WindowsAndMessaging::WSF_VISIBLE,
+    };
+    type Current = unsafe extern "system" fn() -> HWINSTA;
+    type Info = unsafe extern "system" fn(HANDLE, i32, *mut std::ffi::c_void, u32, *mut u32) -> i32;
+    let mut flags = USEROBJECTFLAGS::default();
+    // SAFETY: only read visibility of the current process's existing station.
+    // Late binding keeps USER32 out of every headless worker's import table.
+    unsafe {
+        let library = SystemLibrary::load(w!("user32.dll"))?;
+        let current: Current = std::mem::transmute(library.symbol(c"GetProcessWindowStation")?);
+        let info: Info = std::mem::transmute(library.symbol(c"GetUserObjectInformationW")?);
+        let station = current();
+        if station.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        check(info(
+            station,
+            UOI_FLAGS,
+            (&raw mut flags).cast(),
+            size_of_val(&flags) as u32,
+            null_mut(),
+        ))?;
+    }
+    Ok(flags.dwFlags & WSF_VISIBLE as u32 != 0)
+}
+
 /// Only the already elevated service process can host a native third-party
 /// provider. Use the same check on the suspended child before executing it.
 pub fn native_account() -> io::Result<String> {
@@ -144,7 +201,6 @@ impl NativeIdentity {
     }
 
     fn read(process: HANDLE) -> io::Result<Self> {
-        use windows_sys::Win32::Security::TokenSessionId;
         let token = Token::open_with(process, TOKEN_QUERY | TOKEN_DUPLICATE)?;
         let id = Self {
             user: token.user()?,
@@ -193,9 +249,13 @@ impl NativeIdentity {
 
 impl Token {
     fn administrator(&self) -> io::Result<bool> {
+        self.member(windows_sys::Win32::Security::WinBuiltinAdministratorsSid)
+    }
+
+    fn member(&self, group: windows_sys::Win32::Security::WELL_KNOWN_SID_TYPE) -> io::Result<bool> {
         use windows_sys::Win32::Security::{
             CheckTokenMembership, CreateWellKnownSid, DuplicateToken, SECURITY_MAX_SID_SIZE,
-            SecurityIdentification, WinBuiltinAdministratorsSid,
+            SecurityIdentification,
         };
         let mut sid = [0u32; (SECURITY_MAX_SID_SIZE as usize).div_ceil(4)];
         let mut size = size_of_val(&sid) as u32;
@@ -206,7 +266,7 @@ impl Token {
         // process token. It is never assigned to a thread or child.
         unsafe {
             check(CreateWellKnownSid(
-                WinBuiltinAdministratorsSid,
+                group,
                 null_mut(),
                 sid.as_mut_ptr().cast(),
                 &mut size,
@@ -268,6 +328,8 @@ pub(super) fn verify(process: HANDLE, user: &str, package: &str) -> io::Result<(
     let elevated = token.number(TokenElevation)?;
     let capabilities = token.number(TokenCapabilities)?;
     let user_matches = token.user()? == user;
+    let session_matches = token.number(TokenSessionId)?
+        == Token::open(unsafe { GetCurrentProcess() })?.number(TokenSessionId)?;
     let package_matches = container == 1
         && token.inspect(
             TokenAppContainerSid,
@@ -280,13 +342,14 @@ pub(super) fn verify(process: HANDLE, user: &str, package: &str) -> io::Result<(
         || elevated != 0
         || capabilities != 0
         || !user_matches
+        || !session_matches
         || !package_matches
         || integrity != "S-1-16-4096"
     {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             format!(
-                "unexpected worker token (appcontainer={container}, elevated={elevated}, capabilities={capabilities}, user matches={user_matches}, package matches={package_matches}, integrity={integrity})"
+                "unexpected worker token (appcontainer={container}, elevated={elevated}, capabilities={capabilities}, user matches={user_matches}, session matches={session_matches}, package matches={package_matches}, integrity={integrity})"
             ),
         ));
     }

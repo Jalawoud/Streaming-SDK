@@ -4,6 +4,7 @@
 #include "graph_rpc.h"
 #include "../pacing.h"
 #include "../provider_settings.h"
+#include "../provider_bindings.h"
 #include <cstdio>
 #include <cstdlib>
 #include <new>
@@ -87,6 +88,7 @@ struct Worker {
   const unsigned char *input = nullptr;
   void *output = nullptr;
   uint32_t interval = 0;
+  StreamingPacingDetailV1 latest{};
 
   template<class Input, class Output, class Handler>
   bool transact(Header h, Handler handle) {
@@ -107,6 +109,8 @@ struct Worker {
   // constructors and the first table query run after SDK confinement.
   Module package = nullptr;
   StreamingConfigurePacingV1 configure = nullptr;
+  StreamingPacingAdjustmentPlanV1 adjustment = nullptr;
+  bool bound = false;
 #ifdef __linux__
   PlayoutApi playout;
 #endif
@@ -114,7 +118,9 @@ struct Worker {
     package = load_package();
     if (!package) return false;
     const auto get = exact_symbol<StreamingGetPacingV1>(package, "streaming_get_pacing_v1");
-    if (!get || !streaming_pacing_compatible(api = get())) return false;
+    adjustment = exact_symbol<StreamingPacingAdjustmentPlanV1>(package, "streaming_pacing_adjustment_v1");
+    api = get ? get() : nullptr;
+    if (!streaming_pacing_compatible(api)) return adjustment != nullptr;
     configure = exact_symbol<StreamingConfigurePacingV1>(package, "streaming_configure_pacing_v1");
 #ifdef __linux__
     playout = {
@@ -146,6 +152,8 @@ struct Worker {
     if (streaming_pacing_has_timed_ready(api)) result |= TimedReady;
     if (streaming_pacing_has_intended_interval(api)) result |= Interval;
     if (streaming_pacing_has_timed_slot(api)) result |= TimedSlot;
+    if (streaming_pacing_has_detail(api)) result |= Detail;
+    if (streaming_pacing_has_apply_setting(api)) result |= LiveSetting;
 #ifdef __linux__
     if (playout.complete()) result |= Playout;
 #endif
@@ -182,7 +190,9 @@ struct Worker {
 
   void capture(uint64_t now, const Clock &clock, bool window, Captured &out) {
     correlation = clock;
-    if (streaming_pacing_has_capture_window(api))
+    // Independent packages can implement separate plain and windowed
+    // statistics. Never substitute the optional tail for a plain read.
+    if ((window || !package) && streaming_pacing_has_capture_window(api))
       out.valid = api->capture_stats_with_window(policy, now, &out.stats, window ? &out.window : nullptr);
     else
       api->capture_stats(policy, now, &out.stats);
@@ -202,6 +212,33 @@ struct Worker {
 
   bool dispatch(Header h, [[maybe_unused]] void *repair = nullptr) {
     if (h.version != Version) return false;
+    if (h.op == Op::ApiBindings) {
+      if (!package || policy || bound || h.pending || h.response != sizeof(Ack) ||
+          h.request < 16 || h.request > MaxApiBindings + sizeof(uint64_t)) return false;
+      bound = external::apis::bind_image("video-pacing/1", input, h.request,
+          exact_symbol<StreamingGetApiV1>(package, "streaming_get_api_v1"),
+          exact_symbol<StreamingBindApisV1>(package, "streaming_bind_apis_v1"));
+      Packet<Ack> reply{h, Ack(bound)};
+      std::memcpy(output, &reply, sizeof(reply));
+      return true;
+    }
+    if (h.op == Op::Adjustment) {
+      if (policy || !package || !adjustment) return false;
+      return transact<AdjustmentRequest, StreamingPacingAdjustmentV1>(h,
+          [this](const AdjustmentRequest &in, StreamingPacingAdjustmentV1 &out) {
+        if (!in.id[0] || in.id[64] || in.version[128] || in.settings.count > 32) return false;
+        StreamingSettingV1 fields[33]{};
+        for (uint32_t i = 0; i < in.settings.count; ++i) {
+          const auto &field = in.settings.entries[i];
+          if (!field.key[0] || field.key[64] || field.value[128]) return false;
+          fields[i] = {field.key, field.value};
+        }
+        if (adjustment(in.id, in.version[0] ? in.version : nullptr, fields, &out) != 1)
+          out = {};
+        return true;
+      });
+    }
+    if (package && !streaming_pacing_compatible(api)) return false;
     switch (h.op) {
       case Op::Hello:
         return transact<Ack, Ack>(h, [this](Ack version, Ack &out) {
@@ -214,6 +251,13 @@ struct Worker {
         return transact<Ack, Ack>(h, [this](Ack, Ack &out) {
           if (!package) return false;
           out = capabilities();
+          return true;
+        });
+      case Op::ApplySetting:
+        return transact<PluginSettings::Entry, Ack>(h, [this](const PluginSettings::Entry &field, Ack &out) {
+          if (!package || !policy || !streaming_pacing_has_apply_setting(api) ||
+              !field.key[0] || field.key[64] || field.value[128]) return false;
+          out = api->apply_setting(policy, field.key, field.value) == 1;
           return true;
         });
       case Op::PluginSettings:
@@ -264,7 +308,15 @@ struct Worker {
       case Op::Close:
         return transact<Ack, Ack>(h, [this](Ack, Ack &) { close(); return true; });
       case Op::Reset:
-        return transact<Ack, Ack>(h, [this](Ack, Ack &) { api->reset(policy); return true; });
+        return transact<Ack, Ack>(h, [this](Ack, Ack &) { latest = {}; api->reset(policy); return true; });
+      case Op::PlanDetail:
+        if (!package || !streaming_pacing_has_detail(api)) return false;
+        return transact<Plan, DetailDeadline>(h, [this](const Plan &in, DetailDeadline &out) {
+          out.detail = latest;
+          latest = {};
+          plan(in.frame, in.decoded, in.now, in.proposal.size ? &in.proposal : nullptr, out.deadline);
+          return true;
+        });
       case Op::Plan:
         return transact<Plan, Deadline>(h, [this](const Plan &in, Deadline &out) {
           plan(in.frame, in.decoded, in.now, in.proposal.size ? &in.proposal : nullptr, out);
@@ -293,6 +345,9 @@ struct Worker {
         return transact<Commit, Ack>(h, [this](const Commit &in, Ack &) {
           correlation = in.clock;
           api->commit(policy, in.id, in.submitted, in.success, in.latch, in.scheduled);
+          latest = {};
+          if (package && in.success && streaming_pacing_has_detail(api)
+              && api->detail(policy, &latest) != 1) latest = {};
           const auto us = streaming_pacing_has_intended_interval(api) ? api->intended_interval(policy) : 0;
           interval = us <= 1000000 ? uint32_t(us) : 0;
           return true;
@@ -409,7 +464,9 @@ struct Worker {
       case Op::Interval:
         if (package && !(capabilities() & Interval)) return false;
         return transact<Ack, uint64_t>(h, [this](Ack, uint64_t &out) {
-          out = api->intended_interval(policy);
+          // Called only to drain a pending commit. That callback already
+          // sampled this interval. A second read can consume a later value.
+          out = interval;
           return true;
         });
       default:
@@ -452,7 +509,7 @@ static int request(void *session, void *repair, const unsigned char *bytes, size
         event.response != sizeof(Ack)) return 0;
     switch (event.op) {
       case Op::Prepared: case Op::Commit: case Op::Feedback: case Op::Displayed:
-      case Op::Service: case Op::Ready: break;
+      case Op::Service: case Op::Ready: case Op::ApplySetting: break;
       default: return 0;
     }
     Packet<Ack> discarded{};

@@ -72,7 +72,7 @@ pub(super) fn text(s: &str, max: usize, multiline: bool) -> bool {
         })
 }
 
-fn symbol(s: &str, max: usize) -> bool {
+pub(super) fn symbol(s: &str, max: usize) -> bool {
     (1..=max).contains(&s.len())
         && s.as_bytes()[0].is_ascii_lowercase()
         && s.bytes()
@@ -176,7 +176,7 @@ pub(super) fn supports_face_maps(os: &str) -> bool {
 
 fn slot(contract: &str) -> Option<Slot> {
     match contract {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         super::local::CONTRACT => Some(Slot::PostProcess),
         LUT_CONTRACT => Some(Slot::PostProcess),
         PAD_CONTRACT => Some(Slot::FaceMap),
@@ -250,7 +250,7 @@ impl Manifest {
     /// This is the binding allowlist, **not** a generic JSON form language.
     /// A signed declaration doesn't give an arbitrary field runtime meaning.
     fn setting_issue(&self) -> Option<Issue> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if self.contract == super::local::CONTRACT && super::settings::supported(&self.settings) {
             return None;
         }

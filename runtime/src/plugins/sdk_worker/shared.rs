@@ -13,6 +13,9 @@ use std::{
 };
 use streaming_sandbox::{Local, Sandbox, WorkerProcess};
 
+#[cfg(test)]
+#[path = "shared/media_tests.rs"]
+mod media_tests;
 #[path = "shared/transport.rs"]
 mod transport;
 
@@ -127,6 +130,7 @@ pub(super) struct Channel {
     id: u32,
     lane: u8,
     failed: bool,
+    external_epoch: Option<u64>,
     frame: Vec<u8>,
 }
 impl Channel {
@@ -198,6 +202,7 @@ impl Channel {
     // This private process is never placed in the stock pool. The package cannot see
     // any other role's data, even when it faults or exits during inspection.
     pub(super) fn external_pacing(path: &std::path::Path) -> Result<Self> {
+        let epoch = super::authority::generation();
         let id = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -218,7 +223,8 @@ impl Channel {
             #[cfg(windows)]
             sdl_proxy: None,
         });
-        let channel = Self::attach(Core::spawn(sandbox)?, "external.video-pacing", false)?;
+        let mut channel = Self::attach(Core::spawn(sandbox)?, "external.video-pacing", false)?;
+        channel.external_epoch = Some(epoch);
         eprintln!("[plugins] {id}: independent SDK User pacing worker, no additional grants");
         Ok(channel)
     }
@@ -244,6 +250,7 @@ impl Channel {
             id,
             lane,
             failed: false,
+            external_epoch: None,
             frame,
         })
     }
@@ -308,7 +315,12 @@ impl Channel {
         after_write: Option<&mut dyn FnMut()>,
         append: impl FnOnce(&mut Vec<u8>) -> Result<()>,
     ) -> Result<&[u8]> {
-        if self.failed {
+        if self.failed
+            || self
+                .external_epoch
+                .is_some_and(|e| e != super::authority::generation())
+        {
+            self.failed = true;
             return Err("core role stopped".into());
         }
         self.frame.resize(HEADER, 0);
@@ -321,6 +333,13 @@ impl Channel {
             std::mem::take(&mut self.frame),
             after_write,
         );
+        if self
+            .external_epoch
+            .is_some_and(|e| e != super::authority::generation())
+        {
+            self.failed = true;
+            return Err("pacing activation changed".into());
+        }
         self.failed = result.is_err();
         self.frame = result?;
         Ok(&self.frame)

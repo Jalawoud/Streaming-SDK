@@ -1,4 +1,4 @@
-@open	json	empty	Open first-party catalog helpers with optional protocol_caller, steam root policy and diagnostics peer. Requires host-modules.
+@open	json	empty	Open metadata with {} and no peer. Only host-modules accepts protocol_caller, Steam policy or diagnostics.
 remote.descriptor	empty	json	Read the remote session provider's versioned worker descriptor.
 remote.dispatch	json	json	Dispatch operation and payload on the remote session router with the host-bound caller. Returns a checked completion.
 remote.control	json	json	Resolve by action, numeric id or uuid with optional hidden actions and reconnect. Return the canonical entry and availability or null.

@@ -39,18 +39,22 @@ media.reset	empty	json	Reset the session and clear current frame metadata.
 media.feedback	json	json	Poll [index,now_us] for desktop or audio feedback. Return [low,high,duration_ms] or null.
 media.validate	json	json	Validate exact planar frame byte count against the current filter.
 media.metadata	json	json	Set StreamingFrameMeta fields for subsequent media submissions.
+media.apply_setting	json	json	Apply [provider index, field, value] on a selected liveSettings provider after application approval.
 media.filter	bytes	bytes	Apply signed and selected native filters to an exact planar frame.
 media.submit	mixed	json	Submit JSON id, overlay and decoder_output_us, LF and planar pixels. Return true for accepted or false for skipped.
+media.submit_rgba	mixed	bytes	With windowless renderer flag 65536, submit JSON id, overlay and decoder_output_us, LF and planar pixels. Return packed RGBA8 or empty for skipped.
 media.audio	bytes	json	Queue interleaved little-endian signed 16-bit samples. Return false for dropped audio.
 media.send	bytes	json	Submit one coded frame with current metadata.
 media.keyframe	bytes	json	Submit one coded keyframe with current metadata.
 media.receive	empty	mixed	Drain one decoded picture as JSON metadata, LF and raw pixels. Empty means drained.
+media.decoder_plan	json	json	Offer [index, permitted decoder classes] to a policy-only provider. Return a nonempty subset of software (1) and hardware (2).
 media.controllers	empty	json	Poll up to sixteen controller records.
 media.desktop	json	json	Route a desktop event by focus and claims. Return mapped reports or null for default.
 media.focused	json	json	Route an extended focused event, including polls, across watcher, layer and claim routes.
 media.viewport	json	json	Offer [index,rectangle_pair] and return the updated normalized source and destination.
 media.redraw	json	json	Poll [index,now_us] for an idle redraw request.
 media.effect	json	json	Apply a claimed GPU effect with [index,frame_resource,flags,area]. Return whether the picture changed.
+media.effect_plan	json	json	Read the selected draw provider's validated scale, deband and dither settings by index. No device or frame is lent.
 media.layer	json	json	Draw a layer with [index,frame_resource,flags,area]. Return drawn, flags and area.
 media.source	json	mixed	Read [index,now_us]. Return null, JSON image metadata plus LF and packed pixels, or metadata with native.source GPU view.
 media.repair	json	json	Offer a named repair-frame resource. Return reconstructed and rtp with schedule outputs in the lent frame.
@@ -76,6 +80,8 @@ pacing.gpu_service	json	json	Report [decode_us,draw_us,observed_us].
 pacing.queue_horizon	json	json	Query [now_us] for the queue horizon.
 pacing.timed_ready	json	json	Report [id,decode_end_us,ready_us,display_lead_us,observed_us].
 pacing.timed_slot	empty	json	Return the planned source slot.
+pacing.apply_setting	json	json	Apply [field, value] to the selected liveSettings policy after application approval.
+pacing.detail	empty	json	Return the latest optional handoff telemetry as a StreamingPacingDetailV1 object or null.
 pacing.intended_interval	empty	json	Return the intended interval after commit.
 pacing.repair_needed	empty	json	Return the scheduled comparison decision.
 pacing.score	json	json	Obtain the rolling pacing score at [now_us].
@@ -96,6 +102,7 @@ pacing.capabilities	empty	json	Inspect table compatibility and all optional paci
 draw.open	json	json	With compositor enabled open video-draw and video-source stages using video parameters and optional renderer name.
 draw.close	empty	json	Release compositor providers and GPU resources on the presentation thread.
 draw.count	empty	json	Count the compositor's active draw providers, excluding image sources.
+draw.effect_plan	empty	json	Read the current validated scale, deband and dither settings before rendering the source, or null when no plan is active.
 draw.viewport	empty	json	Read the compositor's last source and destination rectangles.
 draw.reset	empty	json	Reset compositor timing and picture history after a discontinuity.
 draw.redraw	json	json	Pass now_us to ask whether a provider needs a redraw.
@@ -129,6 +136,7 @@ media.hook.counters	json	json	Deliver [index,counters] with session totals, orde
 media.audio.capabilities	empty	json	Inspect the selected audio provider index and its clock, audio, submission and feedback callbacks.
 media.data.capabilities	empty	json	Inspect the selected data provider index and its submission callback.
 media.audio.clock	json	json	Read the optional audio position at a supplied monotonic time in microseconds. Return null when unavailable.
+media.audio.metrics	empty	json	Read the optional StreamingAudioMetricsV1 buffer measurement from the selected audio provider or null.
 media.audio.submit	mixed	json	Submit an audio begin, chunk or end with a JSON header, LF and payload. Return whether accepted.
 media.data.submit	mixed	json	Submit a data begin, chunk or end with a JSON header, LF and payload. Return whether accepted.
 pacing.hud	json	json	Read [now_us,effective,optional_capacity] as HUD text and 18 policy stats fields from the same snapshot.
@@ -146,6 +154,8 @@ media.pad.surface	json	json	Read an additional touch surface by positive index o
 media.pad.attributes	json	bytes	Read exactly the requested number of primary device attribute bytes from 1 through 256.
 media.pad.feedback	json	json	Deliver a scalar controller effect with kind, sequence, low, high and duration_ms.
 media.pad.payload	mixed	json	Deliver waveform or device report using JSON kind and sequence, LF and raw bytes. Oversized legacy records fail without truncation.
+media.pad.map	json	json	Map up to sixteen approved controller snapshots. Return one button and axis state per attachment in the same order.
+media.pad.feedback_at	json	json	Offer a scalar effect to a mapped slot and attachment token from the last successful snapshot. Return true to accept or false to suppress.
 media.repair.capabilities	empty	json	Read active repair backend, Vulkan FSR support and whole-frame deadline-swap capability.
 media.repair.plan	json	json	Offer current real frame metadata with timing and platform observations. Return reconstruction, RTP, cadence, fraction, earliest display time and optional stall plan.
 @share.stream	empty	empty	Transfer one negotiated, unstarted session to a native worker endpoint opened with {"stream":true}.

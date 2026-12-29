@@ -71,3 +71,15 @@ host	streaming_host_sdk::interfaces::worker::router::Router::new	direct	interfac
 host	streaming_host_sdk::interfaces::worker::router::Router::publish	direct	interfaces.provider.serve	Publish registered methods on the private worker channel.
 host	streaming_host_sdk::interfaces::worker::router::Router::publish_with_context	adapter	interfaces.provider.serve	Opt-in lifecycle initializes the scoped callback before registration.
 host	streaming_host_sdk::interfaces::worker::router::Router::with_client_crate	direct	interfaces.provider.serve	Carry optional client crate into the handshake descriptor.
+host	streaming_host_sdk::interfaces::extensions::HookRef::fold_confirmed	adapter	interfaces.hook.broadcast	Reduce confirmed successful replies only. Full reply diagnostics stay available to the owner.
+groups	streaming_plugin_groups::broker::Group::call	owner	interfaces.call_reported	The embedding application calls the versioned broker and receives the result under the approved session.
+groups	streaming_plugin_groups::broker::Group::submit	owner	interfaces.invoke_reported_raw	The application queues a request under a bounded deadline. Workers never receive a group handle.
+groups	streaming_plugin_groups::broker::Pending::cancel	owner	interfaces.invoke_reported_raw	The owning application drops its pending call and invalidates queued processing.
+groups	streaming_plugin_groups::broker::Pending::try_take	owner	interfaces.invoke_reported_raw	Application poll for the group result without blocking the caller.
+groups	streaming_plugin_groups::broker::Pending::wait	owner	interfaces.invoke_reported_raw	Application wait for the bounded result. Keep this off media threads.
+host	streaming_host_sdk::session::worker::add_encoder_observer	owner	interfaces.provider.serve	The registered encoder observer accepts only typed bounded metadata from the approved host.
+groups	streaming_plugin_groups::broker::Group::message_port	owner	interfaces.call_reported	The host authenticates and binds a dedicated pure control operation to one stream identity.
+groups	streaming_plugin_groups::broker::port::MessagePort::descriptor	owner	interfaces.call_reported	The application returns the selected interface, versions and method of the active control port.
+groups	streaming_plugin_groups::broker::port::MessagePort::identity	owner	interfaces.call_reported	The application retains the caller identity of the dedicated port.
+groups	streaming_plugin_groups::broker::port::MessagePort::active	owner	interfaces.call_reported	The application checks the current approval and peer lifetime.
+groups	streaming_plugin_groups::broker::port::MessagePort::submit	owner	interfaces.invoke_reported_raw	Submit one authenticated, bounded control request on the selected port.

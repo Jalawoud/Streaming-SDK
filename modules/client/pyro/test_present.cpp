@@ -1276,6 +1276,93 @@ static void pluginCopy(const StreamingDrawFrameV1 *frame, const StreamingImageV1
                  target.image, VK_IMAGE_LAYOUT_GENERAL, 1, &blit, VK_FILTER_NEAREST);
 }
 
+// The SDK worker and its grant are exercised separately in the GL integration
+// test. Here feed the same validated records to the real Vulkan output stage
+// and inspect GPU pixels before any display server can transform them.
+static void effectTest(bool hdr) {
+  constexpr unsigned w = 256, h = 256;
+  std::unique_ptr<StreamingDisplay> d(streaming_display_open_input(
+      nullptr, 0x40000, w, h, hdr, 1, 0, 0, nullptr, 0, 0, STREAMING_INPUT_DECODER));
+  require(bool(d), SDL_GetError());
+  VkPhysicalDeviceProperties gpu{};
+  vkGetPhysicalDeviceProperties(d->gpu, &gpu);
+  if (SDL_getenv("STREAMING_REQUIRE_HARDWARE"))
+    require(gpu.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
+            gpu.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU,
+            "hardware qualification requires a physical GPU");
+  if (SDL_getenv("STREAMING_REQUIRE_SOFTWARE"))
+    require(gpu.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU, "expected a software Vulkan driver");
+  // Headless targets normally match the source. Exercise a 2x output while
+  // keeping allocation, filtering, submission and readback in this device.
+  VK(vkDeviceWaitIdle(d->device));
+  d->clearTargets();
+  d->extent = {2*w, 2*h};
+  d->targets.resize(2);
+  for (auto &target : d->targets)
+    d->createImage(target, d->extent, d->format.format,
+                   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                   VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+  require(streaming_display_draw_device(d.get()), "missing Vulkan draw device");
+  std::vector<uint16_t> planes(w*h*3/2, 512);
+  for (unsigned y = 0; y < h; ++y)
+    for (unsigned x = 0; x < w; ++x)
+      planes[y*w+x] = x < 96 ? 128 + (x/16)*16 : x < 128 ? 240 : 764;
+  unsigned id = 0;
+  auto run = [&](StreamingEffectPlanV1 plan, int expected) {
+    DrawInputs in{};
+    in.view = {{0, 0, 1, 1}, {0, 0, 1, 1}};
+    in.plan = plan;
+    ++id;
+    StreamingFrameMeta meta{{id, id*1500, 3, 0}};
+    require(streaming_display_upload(d.get(), reinterpret_cast<const uint8_t *>(planes.data()),
+                                     planes.size()*sizeof(uint16_t)) == 1, SDL_GetError());
+    if (plan.size) streaming_display_set_draw(d.get(), &in, id, id*16667);
+    int status = streaming_display_draw_frame(d.get(), hdr ? 3 : 2, 0, nullptr, 0, 0, 0,
+                                               id, nullptr, -1, &meta);
+    streaming_display_set_draw(d.get(), nullptr, 0, 0);
+    require(!status, SDL_GetError());
+    require(bool(in.ran) == bool(plan.size) && expected == in.effect.result,
+            "wrong plan disposition");
+    streaming_display_finish_draw(d.get());
+    return readback(*d);
+  };
+  constexpr unsigned size = sizeof(StreamingEffectPlanV1);
+  auto base = run({}, 0);
+  auto sharp = run({size, 1, 0, 0}, 1);
+  auto deband = run({size, 0, 8, 0}, 1);
+  auto dither = run({size, 0, 0, 2}, 1);
+  auto combined = run({size, 1, 8, 2}, 1);
+  auto count = [&](const auto &pixels) {
+    size_t changed = 0;
+    for (size_t i = 0; i < pixels.size(); ++i) changed += pixels[i] != base[i];
+    require(changed && changed < pixels.size(), "unexpected changed-pixel count");
+    return changed;
+  };
+  for (int shift : {0, 10, 20}) {
+    auto code = [shift](const auto &pixels, int i) { return int((pixels[i] >> shift) & 1023); };
+    require(code(sharp, 255) < code(base, 255) && code(sharp, 256) > code(base, 256),
+            "missing 2x reconstruction");
+    require(code(deband, 29) > code(base, 29) && code(deband, 34) < code(base, 34) &&
+            code(deband, 255) == code(base, 255) && code(deband, 256) == code(base, 256),
+            "missing deband or changed high-contrast edge");
+    int minimum = 1023, maximum = 0;
+    for (unsigned y = 0; y < 4; ++y) {
+      for (unsigned x = 0; x < 4; ++x) {
+        int v = code(dither, y*2*w + 400 + x);
+        minimum = std::min(minimum, v);
+        maximum = std::max(maximum, v);
+      }
+    }
+    require(minimum == 763 && maximum == 765, "dither outside RGB10 code range");
+  }
+  require(base == run({}, 0), "plan leaked across submissions");
+  require(base == run({size, 1, 17, 2}, -1), "malformed plan changed the picture");
+  std::printf("RGB10 %s 256x256 -> 512x512 on %s, changed pixels sharp=%zu deband=%zu "
+              "dither=%zu combined=%zu / %zu\n",
+              hdr ? "PQ" : "SDR", gpu.deviceName, count(sharp), count(deband), count(dither),
+              count(combined), base.size());
+}
+
 static void pluginTest(bool hdr, bool split = false) {
   std::unique_ptr<StreamingDisplay> d(streaming_display_open_input(nullptr, 0x40000, 256, 256,
       hdr, 1, 0, 0, nullptr, 0, 0, STREAMING_INPUT_DECODER));
@@ -1440,6 +1527,11 @@ static void filteredTest(const char *file, bool ten, bool full) {
 }
 
 int main(int argc, char **argv) try {
+  if (argc == 2 && !std::strcmp(argv[1], "effects")) {
+    effectTest(false);
+    effectTest(true);
+    return 0;
+  }
   if (argc == 5 && !std::strcmp(argv[1], "filtered")) {
     filteredTest(argv[4], std::atoi(argv[2]), std::atoi(argv[3]));
     return 0;

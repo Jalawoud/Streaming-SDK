@@ -1,4 +1,4 @@
-use crate::control::Result;
+use super::Result;
 
 pub const MAX_PIXELS: u32 = 3840 * 2160;
 
@@ -47,6 +47,7 @@ impl Mode {
 }
 #[cfg(test)]
 mod tests {
+    use super::super::profile::Profile;
     use super::*;
     #[test]
     fn composition_control_requires_fixed_vsync() {
@@ -79,14 +80,9 @@ mod tests {
             assert!(Mode::parse(invalid).is_err());
         }
         let mode = Mode::parse("1001x701x116").unwrap();
+        assert_eq!(Profile::H264.size(mode), 1001 * 701 + 2 * 501 * 351);
         assert_eq!(
-            crate::video::Profile::H264.size(mode),
-            1001 * 701 + 2 * 501 * 351
-        );
-        assert_eq!(
-            crate::video::Profile::parse("hevc10-444")
-                .unwrap()
-                .size(mode),
+            Profile::parse("hevc10-444").unwrap().size(mode),
             6 * 1001 * 701
         );
     }

@@ -1,14 +1,18 @@
 // Executes inside the library's isolated worker. The private device is never
 // the presenter's. Draw and filter callbacks in one library share one process.
 #include "draw_wire.h"
+#ifndef STREAMING_MEDIA_HEADLESS
 #include <memory>
 #ifdef _WIN32
 #include "draw_d3d_worker.h"
 #else
 #include "draw_gl_worker.h"
 #endif
+#include "chain_draw_worker.h"
+#endif
 
 namespace external {
+#ifndef STREAMING_MEDIA_HEADLESS
 namespace {
 using namespace drawing;
 
@@ -54,6 +58,10 @@ bool render(Worker &w, Canvas &canvas, const StreamingDrawMediaV1 &api, bool lay
   f.image_count = req.count;
   f.image_size = sizeof(*views);
   if (!canvas.begin(f, layer, req.format)) return false;
+  if (!layer && chain::Scope::active) {
+    chain::Scope::active->draw = &f;
+    chain::Scope::active->format = req.format;
+  }
   const int32_t changed = layer ? api.layer(w.context, &f, &state) : api.effect(w.context, &f);
   append(out, changed);
   if (layer) append(out, state);
@@ -63,16 +71,37 @@ bool render(Worker &w, Canvas &canvas, const StreamingDrawMediaV1 &api, bool lay
   return canvas.read(f, layer, out.data() + offset, bytes);
 }
 } // namespace
+#endif
 
 uint64_t draw_callbacks(const StreamingMediaV1 *api) {
   using namespace drawing;
   if (api->size < sizeof(StreamingDrawMediaV1)) return 0;
   const auto &draw = *reinterpret_cast<const StreamingDrawMediaV1 *>(api);
+  if (api->capabilities == STREAMING_DRAW_PLAN) {
+    if (api->size < sizeof(StreamingDrawPlanV1) || !planning_only(api) || draw.layer ||
+        draw.effect || draw.viewport || draw.redraw ||
+        !reinterpret_cast<const StreamingDrawPlanV1 *>(api)->plan) return 0;
+    return Plan;
+  }
+#ifdef STREAMING_MEDIA_HEADLESS
+  // This worker cannot service any callback requiring a graphics device.
+  return 0;
+#else
   return uint64_t(!!draw.layer) * Layer | uint64_t(!!draw.effect) * Effect |
          uint64_t(!!draw.viewport) * Viewport | uint64_t(!!draw.redraw) * Redraw;
+#endif
 }
 
 bool draw_open(Worker &w, StreamingDrawOpenV1 &info) {
+  if (w.api->capabilities == STREAMING_DRAW_PLAN) {
+    info.device = nullptr;
+    info.backend = STREAMING_DRAW_PLANNING;
+    w.context = w.api->open(&info.base);
+    return w.context != nullptr;
+  }
+#ifdef STREAMING_MEDIA_HEADLESS
+  return false;
+#else
   auto canvas = std::make_unique<drawing::Canvas>();
   const auto &api = *reinterpret_cast<const StreamingDrawMediaV1 *>(w.api);
   if (!canvas->open(info, api.effect != nullptr)) return false;
@@ -80,22 +109,39 @@ bool draw_open(Worker &w, StreamingDrawOpenV1 &info) {
   if (!w.context) return false;
   w.extra = canvas.release();
   return true;
+#endif
 }
 
 void draw_close(Worker &w) {
+#ifdef STREAMING_MEDIA_HEADLESS
+  if (w.context) w.api->close(w.context);
+#else
   std::unique_ptr<drawing::Canvas> canvas(static_cast<drawing::Canvas *>(w.extra));
-  if (canvas && canvas->current() && w.context) w.api->close(w.context);
+  if ((!canvas || canvas->current()) && w.context) w.api->close(w.context);
+#endif
   w.extra = w.context = nullptr;
 }
 
 bool draw_reset(Worker &w) {
-  if (!static_cast<drawing::Canvas *>(w.extra)->current()) return false;
+#ifndef STREAMING_MEDIA_HEADLESS
+  if (w.extra && !static_cast<drawing::Canvas *>(w.extra)->current()) return false;
+#endif
   if (w.api->reset) w.api->reset(w.context);
   return true;
 }
 
 bool draw_call(Worker &w, uint32_t op, Reader &in, Bytes &out) {
   using namespace drawing;
+  if (!w.extra) {
+    if (op != GetPlan || in.left() || w.api->capabilities != STREAMING_DRAW_PLAN) return false;
+    StreamingEffectPlanV1 result{sizeof(result), 0, 0, 0};
+    if (reinterpret_cast<const StreamingDrawPlanV1 *>(w.api)->plan(w.context, &result) != 0) return false;
+    append(out, result);
+    return true;
+  }
+#ifdef STREAMING_MEDIA_HEADLESS
+  return false;
+#else
   auto &canvas = *static_cast<Canvas *>(w.extra);
   if (!canvas.current()) return false;
   const auto &api = *reinterpret_cast<const StreamingDrawMediaV1 *>(w.api);
@@ -119,6 +165,7 @@ bool draw_call(Worker &w, uint32_t op, Reader &in, Bytes &out) {
     default:
       return false;
   }
+#endif
 }
 
 } // namespace external

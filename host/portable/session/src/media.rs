@@ -433,7 +433,7 @@ impl StreamHooks for Observers {
 
 // The SDK enum has no specified numeric representation. Map each value
 // explicitly so adding a format requires reviewing its ABI interpretation.
-fn pixel_format(format: encoder::PixelFormat) -> bindings::PixelFormat {
+pub(crate) fn pixel_format(format: encoder::PixelFormat) -> bindings::PixelFormat {
     use bindings::PixelFormat as Wire;
     use encoder::PixelFormat::*;
     match format {

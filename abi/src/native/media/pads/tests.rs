@@ -5,13 +5,24 @@ fn with_provider(level: u8, test: impl FnOnce(&mut dyn Endpoint)) {
     let dir = tempfile::tempdir().unwrap();
     let data = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let library = root.join("core.controller-source.test.so");
+    let (id, source) = if level == 4 {
+        (
+            "core.controller-source.assist",
+            "../client/examples/controllers/assist.c",
+        )
+    } else {
+        (
+            "core.controller-source.test",
+            "src/native/media/pads/fixture.c",
+        )
+    };
+    let library = root.join(format!("{id}.so"));
     assert!(
         std::process::Command::new("cc")
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .args(["-std=c11", "-shared", "-fPIC", "-I../client/include"])
             .arg(format!("-DLEVEL={level}"))
-            .args(["src/native/media/pads/fixture.c", "-o"])
+            .args([source, "-o"])
             .arg(library)
             .status()
             .unwrap()
@@ -19,7 +30,9 @@ fn with_provider(level: u8, test: impl FnOnce(&mut dyn Endpoint)) {
     );
     std::fs::write(
         root.join("controller-source.json"),
-        br#"{"id":"core.controller-source.test","name":"Pads","contract":"controller-source/1","version":"1.0.0"}"#,
+        format!(
+            r#"{{"id":"{id}","name":"Pads","contract":"controller-source/1","version":"1.0.0"}}"#
+        ),
     )
     .unwrap();
     let config = json(obj!({
@@ -44,6 +57,64 @@ fn with_provider(level: u8, test: impl FnOnce(&mut dyn Endpoint)) {
 
 fn read(endpoint: &mut dyn Endpoint, method: &str, input: &[u8]) -> Value {
     parse(&endpoint.call(method, input).unwrap()).unwrap()
+}
+
+#[test]
+fn snapshot_feedback_requires_valid_latest_scoped_attachment() {
+    with_provider(4, |e| {
+        let sample = br#"[{"slot":1,"token":7,"lt":255,"capabilities":98,"battery_state":2,"battery_percent":8,
+            "motion":2,"sensor":[[0,0,0],[1.5,9,0]]},{"token":3}]"#;
+        let veto = br#"{"slot":1,"token":7,"kind":1,"low":10}"#;
+        assert!(e.call("media.pad.feedback_at", veto).is_err());
+        let mapped = read(e, "media.pad.map", sample);
+        assert_eq!(mapped[0]["ry"], 192);
+        assert_eq!(mapped[0]["rx"], 1152);
+        assert_eq!(mapped[1]["rx"], 0);
+        assert_eq!(read(e, "media.pad.feedback_at", veto), false);
+        assert_eq!(
+            read(
+                e,
+                "media.pad.feedback_at",
+                br#"{"slot":1,"token":7,"kind":1}"#
+            ),
+            true
+        );
+        for effect in [
+            r#"{"slot":0,"token":7,"kind":1}"#,
+            r#"{"slot":1,"token":3,"kind":1}"#,
+            r#"{"slot":1,"token":7,"kind":3}"#,
+            r#"{"slot":1,"token":7,"kind":4}"#,
+            r#"{"slot":1,"token":7,"kind":5,"duration_ms":251}"#,
+            r#"{"slot":1,"token":7,"kind":6,"low":1,"high":1001}"#,
+        ] {
+            assert!(e.call("media.pad.feedback_at", effect.as_bytes()).is_err());
+        }
+        for invalid in [
+            r#"[{"token":0}]"#,
+            r#"[{"token":1,"slot":16}]"#,
+            r#"[{"token":1,"slot":1},{"token":1}]"#,
+            r#"[{"token":1},{"token":2}]"#,
+            r#"[{"token":1,"capabilities":8,"fingers":[3,1]}]"#,
+            r#"[{"token":1,"capabilities":8,"contact":[[[1.5,0,0],[0,0,0]],[[0,0,0],[0,0,0]]]}]"#,
+            r#"[{"token":1,"motion":1}]"#,
+            r#"[{"token":1,"capabilities":64,"battery_percent":101}]"#,
+            r#"[{"token":1,"battery_percent":5}]"#,
+            r#"[{"token":1,"reserved":1}]"#,
+        ] {
+            e.call("media.pad.map", sample).unwrap();
+            assert!(
+                e.call("media.pad.map", invalid.as_bytes()).is_err(),
+                "{invalid}"
+            );
+            assert!(e.call("media.pad.feedback_at", veto).is_err());
+        }
+        for reset in ["media.reset", "media.disable"] {
+            e.call("media.pad.map", sample).unwrap();
+            e.call(reset, if reset == "media.reset" { b"" } else { b"0" })
+                .unwrap();
+            assert!(e.call("media.pad.feedback_at", veto).is_err());
+        }
+    });
 }
 
 #[test]

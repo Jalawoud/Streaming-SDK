@@ -55,3 +55,15 @@ host/portable	streaming_portable::runtime::vs_open	adapter	portable.load	The sam
 host/portable	streaming_portable::runtime::vs_open_with_rollback	adapter	portable.load	Host::load_trusted_with uses the v1 loader and captures cleanup diagnostics on rejection.
 host/portable	streaming_portable::runtime::vs_prepare	adapter	portable.prepare	Host::prepare and prepare_with use v1 dispatch and plan validation.
 host/portable	streaming_portable::runtime::vs_status_message	direct	portable.status_message	Reads the runtime's static message for the supplied status, including unknown codes.
+host-plugins	streaming_host_plugins::module::media_observers::MediaDeployment::activate	owner	portable.observe	Bind signed observer, adapter and source to the approved receipt.
+host-plugins	streaming_host_plugins::module::media_observers::MediaDeployment::inspect	owner	portable.observe	Review the deployment and its selected source before activation.
+host-plugins	streaming_host_plugins::module::media_observers::MediaDeployment::summary	owner	portable.observe	Return the specific deployment for user review.
+host-plugins	streaming_host_plugins::module::media_observers::hooks::MediaObserver::metrics	owner	portable.observe	Report delivered and dropped observations for this owner.
+host-plugins	streaming_host_plugins::module::media_observers::hooks::MediaObserver::with_source	owner	portable.observe	Bind the approved observation to the host media source.
+host	streaming_host_sdk::session::media_copy::Channel::deliver	owner	portable.observe	Send a single validated copy to the approved peer and check its receipt.
+host	streaming_host_sdk::session::media_copy::Channel::open	owner	portable.observe	Open the dedicated observer service for a selected source and session.
+host	streaming_host_sdk::session::media_copy::Sample::copy_cpu	owner	portable.observe	Validate software-frame planes and repack the active bytes for observation.
+host	streaming_host_sdk::session::media_copy::Sample::planes	owner	portable.observe	Validate a frame layout and return bounded plane descriptions.
+host	streaming_host_sdk::session::media_copy::Source::limit	owner	portable.observe	Calculate the permitted size of a copy of this media kind.
+host	streaming_host_sdk::session::media_copy::Source::operation	owner	portable.observe	Resolve one of three separately authorized media operations.
+host	streaming_host_sdk::session::media_copy::serve	owner	portable.observe	Receive and validate scoped media copies on the private observer channel.

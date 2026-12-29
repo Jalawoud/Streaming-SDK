@@ -20,6 +20,19 @@ use streaming_host_sdk::{
 
 use streaming_security::session::{Play, Subject};
 
+#[derive(Clone, Copy)]
+pub(super) struct BoundPlay<'a> {
+    pub(super) play: Play<'a>,
+    live: Option<&'a std::sync::atomic::AtomicBool>,
+}
+
+impl BoundPlay<'_> {
+    pub(super) fn active(self) -> bool {
+        self.live
+            .is_none_or(|gate| gate.load(std::sync::atomic::Ordering::Acquire))
+    }
+}
+
 mod plans;
 pub use plans::PlanLease;
 pub(crate) use plans::ProcessingScope;
@@ -76,7 +89,67 @@ pub(super) struct Extensions {
 
 struct Topic {
     capacity: usize,
-    events: Mutex<VecDeque<Event<String>>>,
+    log: Mutex<EventLog>,
+}
+
+#[derive(Default)]
+struct EventLog {
+    sequence: u64,
+    events: VecDeque<Record>,
+    rates: BTreeMap<String, Window>,
+}
+
+struct Record {
+    event: Event<String>,
+    // Approved publishers cannot leave a readable mailbox behind after
+    // revocation or retirement. Built-ins and legacy callers live with this graph.
+    publisher: Option<streaming_security::Lease>,
+}
+
+struct Window {
+    start: Instant,
+    reads: u16,
+    writes: u16,
+}
+
+impl EventLog {
+    // Keep publication and polling budgets independent, including across
+    // publishers. Names are authenticated channel bindings, never JSON IDs.
+    fn admit(&mut self, owner: &str, publish: bool, now: Instant) -> Result<(), InterfaceError> {
+        const LIMIT: usize = 256;
+        const WINDOW: Duration = Duration::from_secs(1);
+        let fresh = || Window {
+            start: now,
+            reads: 0,
+            writes: 0,
+        };
+        if self.rates.len() >= LIMIT && !self.rates.contains_key(owner) {
+            self.rates
+                .retain(|_, window| now.duration_since(window.start) < WINDOW);
+            if self.rates.len() >= LIMIT {
+                return Err(InterfaceError::LimitExceeded);
+            }
+        }
+        let window = self.rates.entry(owner.into()).or_insert_with(fresh);
+        if now.duration_since(window.start) >= WINDOW {
+            *window = fresh();
+        }
+        let (counter, limit) = if publish {
+            (&mut window.writes, 120)
+        } else {
+            (&mut window.reads, 512)
+        };
+        if *counter >= limit {
+            return Err(InterfaceError::LimitExceeded);
+        }
+        *counter += 1;
+        Ok(())
+    }
+
+    fn prune(&mut self) {
+        self.events
+            .retain(|record| record.publisher.as_ref().is_none_or(|gate| gate.active()));
+    }
 }
 
 pub(super) fn reserved(id: &str, major: u16) -> bool {
@@ -137,7 +210,7 @@ impl SessionInterfaces {
             topic.name,
             Topic {
                 capacity: topic.capacity,
-                events: Mutex::default(),
+                log: Mutex::default(),
             },
         );
         Ok(())
@@ -193,7 +266,28 @@ impl SessionInterfaces {
         deadline: Instant,
     ) -> Result<impl Services + 'a, Error> {
         let mut host = self.scoped_builtin("moonlight", grants, Some(deadline))?;
-        host.play = Some(Play { stream, subject });
+        host.play = Some(BoundPlay {
+            play: Play { stream, subject },
+            live: None,
+        });
+        Ok(host)
+    }
+
+    /// A queued contribution must be discarded if PLAY ends while waiting
+    /// for the provider. The host owns this generation gate, never the worker.
+    pub fn builtin_for_live_play<'a>(
+        &'a self,
+        grants: &'a [Grant],
+        stream: &'a StreamInfo,
+        subject: &'a Subject,
+        live: &'a std::sync::atomic::AtomicBool,
+        deadline: Instant,
+    ) -> Result<impl Services + 'a, Error> {
+        let mut host = self.scoped_builtin("moonlight", grants, Some(deadline))?;
+        host.play = Some(BoundPlay {
+            play: Play { stream, subject },
+            live: Some(live),
+        });
         Ok(host)
     }
 
@@ -217,7 +311,7 @@ impl SessionInterfaces {
 }
 
 struct Builtin<'a> {
-    play: Option<Play<'a>>,
+    play: Option<BoundPlay<'a>>,
     request_deadline: Option<Instant>,
     routes: &'a Routes,
     caller: String,
@@ -399,7 +493,11 @@ impl Access<'_> {
                     .topics
                     .get(name)
                     .ok_or(InterfaceError::UnknownOperation)?;
-                topic.call(self.caller, action, payload)?
+                let result = topic.call(self, action, operation, payload)?;
+                if !self.allowed(interface, Some(operation)) {
+                    return Err(InterfaceError::Denied);
+                }
+                result
             }
             _ => return Err(InterfaceError::MissingProvider),
         };
@@ -417,11 +515,14 @@ impl Access<'_> {
         let channel = hook.plan_channel();
         let permitted = channel.is_none_or(|operation| {
             self.caller == streaming_host_sdk::session::worker::MOONLIGHT
-                && self
-                    .routes
-                    .extensions
-                    .processing
-                    .permits(operation, &run, self.play)
+                && self.play.is_none_or(BoundPlay::active)
+                && (!matches!(operation, "encoder_observe" | "capture_observe")
+                    || self.play.is_some_and(|p| p.live.is_some()))
+                && self.routes.extensions.processing.permits(
+                    operation,
+                    &run,
+                    self.play.map(|p| p.play),
+                )
         });
         let mut path = self.chain.clone();
         for target in &hook.participants {
@@ -438,6 +539,7 @@ impl Access<'_> {
                     &run.payload,
                     deadline,
                     channel,
+                    Some(&hook.name),
                 )
             }
             .map(|mut completion| {
@@ -495,41 +597,73 @@ fn validate_json(payload: &str, limit: usize) -> Result<(), InterfaceError> {
 }
 
 impl Topic {
-    fn call(&self, caller: &str, action: &str, payload: &str) -> Result<String, InterfaceError> {
+    fn call(
+        &self,
+        access: &Access<'_>,
+        action: &str,
+        operation: &str,
+        payload: &str,
+    ) -> Result<String, InterfaceError> {
+        let caller = access.caller;
+        let mut log = self.log.lock().map_err(|_| InterfaceError::Unavailable)?;
+        let now = Instant::now();
+        if access
+            .request_deadline
+            .is_some_and(|deadline| now >= deadline)
+            || !access.chain.active()
+        {
+            return Err(InterfaceError::Denied);
+        }
+        log.admit(caller, action == "publish", now)?;
+        log.prune();
         match action {
             "publish" => {
                 validate_json(payload, extensions::MAX_EVENT)?;
-                let mut events = self
-                    .events
-                    .lock()
-                    .map_err(|_| InterfaceError::Unavailable)?;
-                let sequence = events
-                    .back()
-                    .map_or(0, |event| event.sequence)
+                let publisher = match access.activation {
+                    Some(approval) => {
+                        let mediator = approval.mediator();
+                        Some(
+                            mediator
+                                .lease(&mediator.binding().scope, EVENTS, MAJOR, operation)
+                                .ok_or(InterfaceError::Denied)?,
+                        )
+                    }
+                    None => None,
+                };
+                // Keep the high-water mark even when every source was retired.
+                let sequence = log
+                    .sequence
                     .checked_add(1)
                     .ok_or(InterfaceError::LimitExceeded)?;
-                if events.len() == self.capacity {
-                    events.pop_front();
+                if log.events.len() == self.capacity {
+                    log.events.pop_front();
                 }
-                events.push_back(Event {
-                    publisher: caller.into(),
-                    sequence,
-                    payload: payload.into(),
+                log.sequence = sequence;
+                log.events.push_back(Record {
+                    publisher,
+                    event: Event {
+                        publisher: caller.into(),
+                        sequence,
+                        payload: payload.into(),
+                    },
                 });
                 encode(&sequence)
             }
             "read" => {
                 let after: Option<u64> =
                     serde_json::from_str(payload).map_err(|_| InterfaceError::InvalidPayload)?;
-                let events = self
-                    .events
-                    .lock()
-                    .map_err(|_| InterfaceError::Unavailable)?;
-                let event = match after {
-                    Some(sequence) => events.iter().find(|event| event.sequence > sequence),
-                    None => events.back(),
+                let record = match after {
+                    Some(sequence) => log.events.iter().find(|r| r.event.sequence > sequence),
+                    None => log.events.back(),
                 };
-                encode(&event)
+                let result = encode(&record.map(|r| &r.event))?;
+                if record
+                    .and_then(|r| r.publisher.as_ref())
+                    .is_some_and(|gate| !gate.active())
+                {
+                    return Err(InterfaceError::Denied);
+                }
+                Ok(result)
             }
             _ => Err(InterfaceError::UnknownOperation),
         }
@@ -556,6 +690,38 @@ mod tests {
             name: METER.name().into(),
             capacity,
         }
+    }
+
+    #[test]
+    fn topic_rate_limits_are_per_verified_sender_and_direction_and_recover() {
+        let mut log = EventLog::default();
+        let now = Instant::now();
+        for _ in 0..120 {
+            log.admit("writer", true, now).unwrap();
+        }
+        assert_eq!(
+            log.admit("writer", true, now),
+            Err(InterfaceError::LimitExceeded)
+        );
+        log.admit("peer", true, now).unwrap();
+        for _ in 0..512 {
+            log.admit("writer", false, now).unwrap();
+        }
+        assert_eq!(
+            log.admit("writer", false, now),
+            Err(InterfaceError::LimitExceeded)
+        );
+        for n in 2..256 {
+            log.admit(&format!("peer-{n}"), true, now).unwrap();
+        }
+        assert_eq!(
+            log.admit("extra", true, now),
+            Err(InterfaceError::LimitExceeded)
+        );
+        let later = now + Duration::from_secs(1);
+        log.admit("extra", true, later).unwrap();
+        log.admit("writer", true, later).unwrap();
+        log.admit("writer", false, later).unwrap();
     }
 
     #[test]

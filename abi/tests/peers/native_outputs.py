@@ -23,6 +23,7 @@ def native_outputs(Scenario):
             # move the clock, whose sample time exceeds JavaScript precision.
             s.call("media.audio", b"\xfe\xff\x34\x12", True)
             s.call("media.audio", b"\x00\x00\x34\x12", False)
+            s.call("media.audio.metrics", result=None)
             now = 2**61 + 1
             s.call(key + "clock", now,
                    dict(position=1, time_us=now, rate=48000, discontinuity=7))
@@ -47,3 +48,23 @@ def native_outputs(Scenario):
     s.call("media.audio.submit", json.dumps(header).encode() + b"\nfinal", True)
     s.call("media.close", result=None)
     s.run(prefix=("media.audio", "media.data."))
+
+    # A metered output starts with no sample. An accepted PCM frame advances
+    # its sequence, a refused one leaves it unchanged and reset retires it.
+    config = dict(config, bundled_plugins=str(Path.cwd() / "metered-package"))
+    s = Scenario("native", dict(config, private_data=str(state)))
+    s.peer("native.authorize", dict(config, contract="audio-output/1"), True)
+    s.call("media.open", dict(contract="audio-output/1", channels=2, rate=48000), 1)
+    s.call("media.audio.capabilities", result=dict(index=0, clock=True, submit=True,
+           legacy_audio=False, feedback=False, metrics=True))
+    s.call("media.audio.metrics", result=None)
+    sample = dict(sequence=1, buffered_us=18000, target_us=25000, interval_us=9900,
+                  request_us=10000, underruns=1, refused=2)
+    s.call("media.audio", b"\xfe\xff\x34\x12", True)
+    s.call("media.audio.metrics", result=sample)
+    s.call("media.audio", b"\x00\x00\x34\x12", False)
+    s.call("media.audio.metrics", result=sample)
+    s.call("media.reset", result=None)
+    s.call("media.audio.metrics", result=None)
+    s.call("media.close", result=None)
+    s.run(prefix="media.audio.metrics")

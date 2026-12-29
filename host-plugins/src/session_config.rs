@@ -122,11 +122,15 @@ use streaming_sandbox::files::{FileGrant, FileSet};
 enum Execution {
     #[default]
     Sandbox,
+    Portable,
     Root,
 }
 
 impl Execution {
     fn bind(self, module: &mut VerifiedModule, trust: &RootTrust) -> Result<(), Error> {
+        if self == Self::Portable {
+            module.select_portable()?;
+        }
         if self == Self::Root {
             if module
                 .privilege_request()
@@ -141,7 +145,7 @@ impl Execution {
     }
 
     fn validate(self, package: &Package, media: &WorkerMedia) -> Result<(), Error> {
-        if self == Self::Root
+        if matches!(self, Self::Root | Self::Portable)
             && (package.updates.is_some()
                 || media.encoder.is_some()
                 || media.gpu.is_some()
@@ -150,7 +154,7 @@ impl Execution {
                 || !media.tcp_peers.is_empty())
         {
             return Err(
-                "native providers require a fixed package without sandbox media channels".into(),
+                "native and portable providers require a fixed package without sandbox media channels".into(),
             );
         }
         Ok(())
@@ -215,6 +219,14 @@ struct Consumer {
     package: Package,
     grants: Vec<Grant>,
 }
+/// An explicit replacement, including an empty list, never extends the
+/// deployment-wide table. A package ID must identify exactly one installation.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PackageFiles {
+    package: String,
+    files: Vec<FileGrant>,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Session {
@@ -230,6 +242,8 @@ struct Session {
     deferred_delegations: Vec<DeferredDelegation>,
     #[serde(default)]
     files: Vec<FileGrant>,
+    #[serde(default)]
+    files_by_package: Vec<PackageFiles>,
     #[serde(skip)]
     binding: Binding,
     worker_account: Option<WorkerAccount>,
@@ -245,16 +259,72 @@ struct Session {
     consumers: Vec<Consumer>,
 }
 
-// Each alias identifies the very same pinned file throughout a call chain.
-// Sharing the table never shares approval. Each worker has its own decision.
+// An alias alone is not authority. Every hop must have the same pinned
+// resource. Each worker still has its own separate approval and connection.
 #[derive(Clone, Default)]
 struct Binding {
     graph: graph::Graph,
     combinations: Vec<streaming_security::Combination>,
     files: FileSet,
+    files_by_package: BTreeMap<String, FileSet>,
 }
 
 impl Session {
+    fn open_files(&mut self) -> Result<(), Error> {
+        let count = self
+            .files_by_package
+            .iter()
+            .try_fold(self.files.len(), |count, set| {
+                count.checked_add(set.files.len()).filter(|n| *n <= 256)
+            });
+        if count.is_none() || self.files_by_package.len() > 128 {
+            return Err("too many package file bindings".into());
+        }
+        self.binding.files = FileSet::open(&self.files)?;
+        for set in &self.files_by_package {
+            let mut owners = self
+                .providers
+                .iter()
+                .flat_map(|registration| {
+                    let (owner, layers) = match registration {
+                        Registration::Signed(p) => (Some((&p.package.id, p.execution)), &p.layers),
+                        Registration::Builtin { layers, .. } => (None, layers),
+                    };
+                    owner.into_iter().chain(
+                        layers
+                            .iter()
+                            .map(|layer| (&layer.package.id, layer.execution)),
+                    )
+                })
+                .chain(
+                    self.consumers
+                        .iter()
+                        .map(|c| (&c.package.id, Execution::Sandbox)),
+                )
+                .filter(|(id, _)| **id == set.package);
+            if !matches!(owners.next(), Some((_, Execution::Sandbox)))
+                || owners.next().is_some()
+                || self.binding.files_by_package.contains_key(&set.package)
+            {
+                return Err("package file bindings require one unique sandbox installation".into());
+            }
+            let files = FileSet::open(&set.files)?;
+            if files.overlaps(&self.binding.files)
+                || self
+                    .binding
+                    .files_by_package
+                    .values()
+                    .any(|other| files.overlaps(other))
+            {
+                return Err("use one common table for each shared file".into());
+            }
+            self.binding
+                .files_by_package
+                .insert(set.package.clone(), files);
+        }
+        Ok(())
+    }
+
     fn account(&self) -> Result<WorkerAccount, Error> {
         // The native-only route does not need an unused sandbox account.
         // Its identity is internal. User input cannot select UID 0 for a
@@ -337,14 +407,66 @@ fn register(
 
 fn read(config: &Path) -> Result<Session, Error> {
     let mut session = parse(config)?;
-    session.binding.files = FileSet::open(&session.files).inspect_err(|_| {
+    session.open_files().inspect_err(|_| {
         let _ = crate::diagnostic_logger("interface host").log_warning(
             "Could not prepare the configured plugin files",
-            "A named data file is missing, unsafe, oversized or inaccessible",
+            "A named file or its package binding is invalid, missing, duplicated or inaccessible",
             "The host will leave this interface configuration inactive. Check its file bindings.",
         );
     })?;
     Ok(session)
+}
+
+// Portable libraries may call only explicitly declared, equally isolated
+// custom services. A linked provider or layer could have ambient authority.
+fn validate_portable(session: &mut Session) -> Result<(), Error> {
+    use crate::module::portable::custom;
+    if !session
+        .providers
+        .iter()
+        .any(|p| matches!(p, Registration::Signed(p) if p.execution == Execution::Portable))
+    {
+        return Ok(());
+    }
+    let mut registered = BTreeMap::new();
+    for provider in &session.providers {
+        let (id, major, pure) = match provider {
+            Registration::Signed(p) => (&p.interface, p.major, p.execution == Execution::Portable),
+            Registration::Builtin {
+                interface, major, ..
+            } => (interface, *major, false),
+        };
+        if registered.insert((id.clone(), major), pure).is_some() {
+            return Err("duplicate interface in portable session graph".into());
+        }
+    }
+    for candidate in &mut session.providers {
+        let Registration::Signed(p) = candidate else {
+            continue;
+        };
+        if p.execution != Execution::Portable {
+            continue;
+        }
+        if p.session_scope.is_some()
+            || !p.layers.is_empty()
+            || p.access.private_state
+            || p.access.grants.iter().any(|g| {
+                !custom(&g.interface, &g.operation)
+                    || session.admin_operations.contains(g)
+                    || (p.interface == g.interface && p.major == g.major)
+                    || registered.get(&(g.interface.clone(), g.major)) == Some(&false)
+            })
+        {
+            return Err("portable library imports require a distinct isolated service without layers or privileged operations".into());
+        }
+        // Keep an absent optional dependency absent from the granted route
+        // table even if a host-owned service registers later. A mandatory
+        // import must still pass the regular required-operation check.
+        p.access
+            .grants
+            .retain(|g| registered.contains_key(&(g.interface.clone(), g.major)));
+    }
+    Ok(())
 }
 
 fn parse(config: &Path) -> Result<Session, Error> {
@@ -356,6 +478,7 @@ fn parse(config: &Path) -> Result<Session, Error> {
         display.validate()?;
     }
     let mut peers = crate::interfaces::PeerBindings::default();
+    validate_portable(&mut session)?;
     for provider in &session.providers {
         let (interface, major, layers) = match provider {
             Registration::Signed(provider) => {
@@ -392,6 +515,9 @@ fn parse(config: &Path) -> Result<Session, Error> {
                     Some(&layer.operations),
                 )?;
             }
+            if layer.execution == Execution::Portable {
+                return Err("portable libraries cannot be registered as layers".into());
+            }
             layer.execution.validate(&layer.package, &layer.media)?;
         }
     }
@@ -419,6 +545,7 @@ fn parse(config: &Path) -> Result<Session, Error> {
 // this deployment is unavailable on ordinary and legacy service channels.
 fn bind(
     module: &mut VerifiedModule,
+    package: &str,
     grants: &mut Vec<Grant>,
     binding: &Binding,
     elevated: &[Operation],
@@ -432,7 +559,11 @@ fn bind(
         .privilege_request()
         .is_some_and(|r| r.level != Level::Root)
     {
-        module.files = binding.files.clone();
+        module.files = binding
+            .files_by_package
+            .get(package)
+            .unwrap_or(&binding.files)
+            .clone();
     }
     module.admin_operations = elevated.to_vec();
     if module.privilege_request().is_none() {
@@ -465,6 +596,7 @@ pub fn review(db: &Database, config: &Path) -> Result<Vec<Review>, Error> {
             .with_configured_drivers(package.drivers)?;
         bind(
             &mut module,
+            &package.id,
             &mut grants,
             &session.binding,
             &session.admin_operations,
@@ -725,6 +857,7 @@ fn compose(
                     module.set_session_scope(provider.session_scope.take())?;
                     bind(
                         module,
+                        &provider.package.id,
                         &mut provider.access.grants,
                         &session.binding,
                         &session.admin_operations,
@@ -748,6 +881,7 @@ fn compose(
                 module.set_session_scope(layer.session_scope.take())?;
                 bind(
                     module,
+                    &layer.package.id,
                     &mut layer.access.grants,
                     &session.binding,
                     &session.admin_operations,
@@ -955,7 +1089,13 @@ pub fn run_with_trust(database: &Path, config: &Path, trust: &RootTrust) -> Resu
             "The interface session will stop and any remaining consumers will be skipped.";
         let mut module = verify(directory, &logger, &consumer.package, "consumer", outcome)?;
         if let Some(module) = &mut module {
-            bind(module, &mut consumer.grants, &binding, &elevated);
+            bind(
+                module,
+                &consumer.package.id,
+                &mut consumer.grants,
+                &binding,
+                &elevated,
+            );
         }
         let Some(launch) = prepare(&db, &consumer.package, module.as_ref()) else {
             continue;

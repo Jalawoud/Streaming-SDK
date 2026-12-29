@@ -4,6 +4,11 @@
 // Optional capability and open flag for Linux. The provider plans each
 // slot. The presenter owns the Vulkan device, decoded planes and FSR shaders.
 // Never pass a Vulkan handle to a provider expecting an SDL_Renderer.
+// The isolated SDK also uses this same handle-free FSR planning contract
+// with the application's fixed GL and D3D11 passes. A worker receives
+// device=NULL, no graphics handles, and never supplies executable shader code.
+// Return a phase consistent with fraction and a bounded schedule when active.
+// D3D11 supplies the DXGI overlap extension instead of the Wayland tails.
 enum { STREAMING_REPAIR_VULKAN_FSR = 8, STREAMING_REPAIR_DEADLINE_SWAP = 16 };
 // A repair provider advertising DEADLINE_SWAP delegates scheduled Vulkan VRR
 // to the host's whole-frame policy. Other modes still call repair normally.

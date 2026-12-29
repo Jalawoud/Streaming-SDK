@@ -1,5 +1,6 @@
 mod frame_plan;
 mod native;
+mod native_video;
 mod portable;
 mod processing;
 mod processing_perf;
@@ -445,10 +446,13 @@ impl StreamHooks for Native {
         hooks.after(move |_| order.lock().unwrap().push(name));
     }
     fn encoder(&self, _: &StreamInfo, _: &ProviderContext, hooks: &mut EncoderHooks) {
-        hooks.before(|_| {});
+        hooks.push(|mut frame, next, _| {
+            native_video::edit_encoder_input(&mut frame);
+            next.call(frame)
+        });
     }
     fn capture(&self, _: &StreamInfo, _: &ProviderContext, hooks: &mut CaptureHooks<CaptureFrame>) {
-        hooks.before(|_| {});
+        hooks.push(|(), next, _| Ok(next.call(())?.map(native_video::edit_capture)));
     }
 }
 
@@ -515,8 +519,7 @@ fn reopen_builds_fresh_hook_groups_with_the_same_plan_and_no_partial_factories()
     for _ in 0..2 {
         let scope = ProviderScope::new(Logger::new(|_| Err(std::io::ErrorKind::BrokenPipe.into())));
         let ctx = scope.context();
-        assert_eq!(hooks.capture(&ctx).len(), 2);
-        assert_eq!(hooks.encoder(&ctx).len(), 2);
+        native_video::check_layers(&hooks, &ctx, 2);
         let (apply, feedback) = hooks.input(
             &ctx,
             #[cfg(windows)]
@@ -760,9 +763,8 @@ fn session_interfaces() -> streaming_host_module_state::interfaces::SessionInter
     streaming_host_module_state::interfaces::SessionInterfaces::new(account).unwrap()
 }
 
-#[cfg(windows)]
 #[test]
-fn signed_client_request_hooks_alone_do_not_install_a_windows_session_monitor() {
+fn a_request_only_graph_attaches_the_host_router_and_session_monitor() {
     use streaming_host_module_state::interfaces::{HookConfig, Participant};
     use streaming_host_sdk::client::hooks::BEFORE_PAIR;
 
@@ -783,8 +785,9 @@ fn signed_client_request_hooks_alone_do_not_install_a_windows_session_monitor() 
     let pairing = Arc::into_inner(pairing)
         .unwrap()
         .with_session_interfaces(graph);
-    assert!(pairing.extensions.listeners.monitor.is_none());
-    assert!(bind(&pairing.extensions, None).1.session_id().is_none());
+    assert!(pairing.protocol.hooks.enabled());
+    assert!(pairing.extensions.listeners.monitor.is_some());
+    assert!(bind(&pairing.extensions, None).1.session_id().is_some());
 }
 
 #[test]
@@ -1555,8 +1558,7 @@ fn mediated_callbacks_recheck_preparation_and_installed_media_on_revocation() {
     assert_eq!(hooks.prefer_encoder(), Some("healthy"));
     let scope = ProviderScope::new(Logger::new(|_| Ok(())));
     let ctx = scope.context();
-    assert_eq!(hooks.capture(&ctx).len(), 1);
-    assert_eq!(hooks.encoder(&ctx).len(), 1);
+    native_video::check_layers(&hooks, &ctx, 1);
     let mut audio = hooks.audio(&ctx).wrap(Device::default());
     for expected in [vec!["independent", "optional"], vec!["independent"]] {
         let mut decision = Decision::default();

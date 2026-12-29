@@ -1,12 +1,36 @@
 # Build a streaming client
 
+See [in-stream controls and observations](viewer.md) to connect an approved
+session hook to statistics, optional timing and audio measurements or a game profile.
+
 Rust applications use the [`streaming-sdk` binding](../abi/bindings/rust/README.md) to call the [client API](../abi/client.md) through the C ABI. Your app supplies its identity, UI and preferences. The runtime handles pairing, session negotiation, transport, audio, input, decoding, presentation and plugin loading. It also provides the backend commands Tsuki uses. See the [standalone player](../examples/client/README.md) for a working application.
 
 If your app already handles playback, use the [standalone plugin manager](../abi/managers.md#client) for discovery, configuration and provider loading. The full player registers its built-in providers with the same manager and exposes [`plugins.*` methods](../abi/client.md#runtime-plugin-manager).
 
 To keep an application filter or renderer, use `Endpoint::open_with` and set `"linked":{"filter":true,"renderer":true}` in the client configuration. Enable only the roles you implement. Handle the [media callbacks](../abi/client.md#linked-application-media) and set `managed_plugins` in the video options. For existing native tables, use [deferred registration](../abi/client.md#native-playback-providers). Repeat registration in each worker or launcher process.
 
-On Windows and Linux, the player runs its stock plugin policies in a shared User worker by default. Each [signed policy update](../modules/README.md#sandboxed-client-updates) starts a separate User worker for that role. Application callbacks registered at startup still run in the application. The SDK rejects library references and package dependencies on these callbacks. Supported third-party media libraries and a single selected pacing provider run in independent User workers. Roles in one media library can share state. The Tsuki Qt launcher also supports isolated external scenes. A failed worker never triggers a native retry. For explicit native mode, use the Tsuki Diagnostics setting or set `STREAMING_CORE_SANDBOX=off` for a trusted SDK client process before startup. Linux local filters keep their separate worker in both modes.
+On Windows and Linux, the player runs its stock plugin policies in a shared User worker by default. Each [signed policy update](../modules/README.md#sandboxed-client-updates) starts a separate User worker for that role. Application callbacks registered at startup still run in the application. The SDK rejects library references and package dependencies on these callbacks. Supported [third-party media and pacing providers](sandbox-providers.md) run in independent User workers. Matching overlay roles in one media library can share state. The Tsuki Qt launcher also supports isolated external scenes. A failed worker never triggers a native retry. For explicit native mode, use the Tsuki Diagnostics setting or set `STREAMING_CORE_SANDBOX=off` for a trusted SDK client process before startup. Linux local filters keep their separate worker in both modes.
+
+## Use playback decisions in a plugin
+
+A Rust plugin can validate requested video modes, presentation flags,
+decoder preferences and launch decisions without linking SDL, a decoder
+or a network client. Pin this checkout under `sdk/` next to the plugin's
+`Cargo.toml` and include the [shared model](src/model.rs) from `src/lib.rs`.
+
+```rust
+#[path = "../sdk/runtime/src/model.rs"]
+pub mod model;
+
+pub fn requested_pixels(mode: &str) -> model::Result<usize> {
+    Ok(model::Mode::parse(mode)?.pixels())
+}
+```
+
+The player compiles the same source. A snapshot passed to
+`model::Server::session_action` describes what the host reported. Its
+result is a proposal. Only the application can authorize and start a
+session after checking the current paired host.
 
 ## Run without an application checkout
 

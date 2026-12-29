@@ -4,6 +4,7 @@
 #pragma once
 #include <stdlib.h>
 #include "repair_planning.h"
+#include "pacing_detail.h"
 
 struct x11_pacing {
     const StreamingPacingV1 *api;
@@ -43,6 +44,7 @@ static void x11_commit(struct x11_pacing *x, uint64_t id, uint64_t submit)
     streaming_presentation(id, submit, 0, 3, 0, 0);
 #endif
     x->api->commit(x->policy, id, submit, 1, x->latch, x->target > submit ? x->target : submit);
+    streaming_publish_detail(x->api, x->policy);
 }
 
 static void x11_snapshot(struct x11_pacing *x, uint64_t now, StreamingPolicyStats *stats,

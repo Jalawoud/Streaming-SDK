@@ -2,6 +2,7 @@
 use super::*;
 use std::{ffi::c_void, ptr};
 use streaming_client_plugins::native::{Context, Table};
+
 unsafe extern "C" {
     fn streaming_draw_call(
         api: *const Table,
@@ -18,6 +19,9 @@ unsafe extern "C" {
 struct Render {
     base: FrameMeta,
     decoder_output_us: u64,
+    rgba: *mut u8,
+    bytes: usize,
+    stride: u32,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,9 +61,34 @@ impl Media {
         }
         let (api, ctx) = self.dispatch()?;
         let submit = api.submit.ok_or_else(Error::unsupported)?;
+        let rgba = self.flags & RENDER_RGBA != 0;
+        if rgba != (api.capabilities & RENDER_RGBA != 0) {
+            return Err(Error::invalid("renderer target mismatch"));
+        }
+        let (w, h) = self.render_size;
+        let mut target = if rgba {
+            if s.overlay > 1 {
+                return Err(Error::invalid("invalid overlay flag"));
+            }
+            // The windowless layout was bounded before opening the session.
+            vec![0u8; w as usize * h as usize * 4]
+        } else {
+            Vec::new()
+        };
         let meta = Render {
             base: self.meta,
-            decoder_output_us: s.decoder_output_us,
+            decoder_output_us: if self.flags & api.capabilities & 16 != 0 {
+                s.decoder_output_us
+            } else {
+                0
+            },
+            rgba: if rgba {
+                target.as_mut_ptr()
+            } else {
+                ptr::null_mut()
+            },
+            bytes: target.len(),
+            stride: if rgba { w * 4 } else { 0 },
         };
         // SAFETY: provider may read the decode-output tail only if negotiated.
         // Both it and the checked full planar frame are lent for one call.
@@ -73,6 +102,8 @@ impl Media {
                 s.overlay,
             )
         } {
+            0 if rgba => Ok(target),
+            1 if rgba => Ok(Vec::new()),
             0 => json(true),
             1 => json(false),
             _ => Err(Error::failed("renderer rejected frame")),

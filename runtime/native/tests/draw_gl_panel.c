@@ -11,7 +11,10 @@ static void *start(const StreamingOpenV1 *info) {
 static void finish(void *p) { (void)p; }
 static int32_t layer(void *p, const StreamingDrawFrameV1 *frame, StreamingLayerV1 *out) {
   const StreamingImageV1 *image = streaming_find_image(frame, STREAMING_IMAGE_SOURCE, "core.video-source.pattern");
-  if (!image || p != frame->context || !frame->target || !image->view) return -1;
+  if (!image) return 0; // the source worker may still be preparing its first image
+  if (p != frame->context || !frame->target || !image->view ||
+      image->width != 64 || image->height != 64 || image->id != 1 ||
+      frame->colour != STREAMING_COLOUR_SRGB || image->colour != STREAMING_COLOUR_SRGB) return -1;
   *out = (StreamingLayerV1){sizeof(*out), STREAMING_LAYER_POINTER | STREAMING_LAYER_FOCUS, {.5f, 0, .5f, 1}};
   GLuint src = 0;
   glGenFramebuffers(1, &src);

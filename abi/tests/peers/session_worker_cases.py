@@ -209,7 +209,7 @@ def _owner(Scenario):
     s.run(subset=True)
 
 
-def _listener(Scenario):
+def _listener(Scenario, *, resources=True):
     # Use the same trusted C library as the portable fixture. Check a real
     # listener action before and after the connected event.
     grant = dict(interface="example.session", major=1, operation="phase")
@@ -222,7 +222,7 @@ def _listener(Scenario):
     s.call("event", dict(stream=STREAM, phase="connected"), ok(None))
     s.call("invoke/example.session/1/phase", result=b"\3")
     s.call("cleanup")
-    s.run(subset=True, resources=True)
+    s.run(subset=True, resources=resources)
 
 
 def _lease(Scenario):

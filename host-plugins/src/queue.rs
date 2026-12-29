@@ -550,7 +550,7 @@ impl Inventory {
     }
 
     /// Include the pinned worker used for signed playback encoding.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub fn add_encoder(&mut self, path: &Path) {
         self.discover(
             path,

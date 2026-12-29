@@ -18,6 +18,7 @@ pub struct Deferred<T> {
     source: CallChain,
     effect: Operation,
     expires: Instant,
+    floor: Access,
     payload: T,
 }
 
@@ -80,7 +81,7 @@ impl CallChain {
     pub fn refresh(&self) -> bool {
         self.active()
             && self.hops.iter().all(|hop| match hop.principal.0.as_ref() {
-                Identity::Reviewed(_, Some(refresh)) => refresh(),
+                Identity::Reviewed(_, Some(refresh), _) => refresh(),
                 _ => true,
             })
             && self.active()
@@ -96,6 +97,36 @@ impl CallChain {
         expires: Instant,
         payload: T,
     ) -> Result<Deferred<T>, InterfaceError> {
+        self.retain_request(scope, effect, expires, Access::Admin, payload)
+    }
+
+    /// Retain an already approved User service request from a direct entry
+    /// on the same principal. Neither a privileged delegation nor a forwarded
+    /// call can acquire this authority. The host must still approve the
+    /// specific entry, effect, peer and lifetime at submission and dispatch.
+    pub fn defer_user<T>(
+        &self,
+        scope: &str,
+        effect: &Operation,
+        expires: Instant,
+        payload: T,
+    ) -> Result<Deferred<T>, InterfaceError> {
+        if !Arc::ptr_eq(&self.origin().0, &self.actor().0)
+            || self.check(scope, effect, Access::UserOnly) != Decision::Granted
+        {
+            return Err(InterfaceError::Denied);
+        }
+        self.retain_request(scope, effect, expires, Access::UserOnly, payload)
+    }
+
+    fn retain_request<T>(
+        &self,
+        scope: &str,
+        effect: &Operation,
+        expires: Instant,
+        floor: Access,
+        payload: T,
+    ) -> Result<Deferred<T>, InterfaceError> {
         if self.deferred
             || self.hops.len() != 2
             || self.hops[1].open.is_none()
@@ -109,6 +140,7 @@ impl CallChain {
             source: self.clone(),
             effect: effect.clone(),
             expires,
+            floor,
             payload,
         };
         // Verify the entry and receiver grants without extending the live
@@ -163,7 +195,7 @@ impl<T> Deferred<T> {
         )?;
         call.delegate(scope, &self.effect)?;
         call.chain.deferred = true;
-        if call.chain.check(scope, &self.effect, Access::Admin) != Decision::Granted {
+        if call.chain.check(scope, &self.effect, self.floor) != Decision::Granted {
             return Err(InterfaceError::Denied);
         }
         Ok(call)

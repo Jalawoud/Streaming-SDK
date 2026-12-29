@@ -53,6 +53,7 @@ windows-sys = { version = "0.61.2", features = ["Win32_Security_Cryptography", "
 rustix = { version = "1.1.6", features = ["process", "event", "net"] }
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+streaming-plugin-groups = { path = "../groups" }
 streaming-sandbox = { path = "../host/sandbox" }
 
 [profile.release.package.streaming-client-core-worker]

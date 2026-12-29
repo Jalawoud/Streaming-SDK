@@ -1,0 +1,1 @@
+{"applications":[1],"descriptor":{"id":"example.session","major":1,"minor":0,"operations":["prepare","event","phase"]}}

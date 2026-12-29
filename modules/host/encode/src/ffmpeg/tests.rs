@@ -4,6 +4,106 @@ use streaming_host_sdk::lifecycle::ProviderScope;
 
 #[cfg_attr(target_os = "android", ignore = "requires FFmpeg with libx264")]
 #[test]
+fn software_regions_change_coded_video_and_expire_after_one_picture() {
+    use streaming_host_sdk::participation::Region;
+    let scope = ProviderScope::new(Logger::stderr("regions"));
+    let mut config = EncoderConfig::new(
+        Codec::H264,
+        320,
+        180,
+        FrameRate {
+            numerator: 60,
+            denominator: 1,
+        },
+        4_000_000,
+        FrameKind::Cpu(PixelFormat::Rgba8),
+    );
+    config.tuning.insert(
+        "min_threads".into(),
+        streaming_host_sdk::encoder::TuningValue::Integer(1),
+    );
+    let hint = Region {
+        x: 16,
+        y: 0,
+        width: 144,
+        height: 96,
+        qp_delta: -8,
+    };
+    let trial = |first: Option<(u64, Region)>, second: Option<&[Region]>| {
+        let mut session = Session::open(Backend::Software, &config, &scope.context()).unwrap();
+        let mut coded = Vec::new();
+        for sequence in 1..=2u64 {
+            let mut frame = input::probe_picture(
+                config.width,
+                config.height,
+                PixelFormat::Rgba8,
+                ffi::default_source(),
+            )
+            .unwrap();
+            frame.sequence = sequence;
+            frame.timestamp_ns = sequence * 16_666_667;
+            for (i, pixel) in frame.bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let x = i % config.width as usize;
+                let y = i / config.width as usize;
+                let level = ((x * 3 + y * 17 + i / 13 + sequence as usize * 37) & 255) as u8;
+                *pixel = [level, level, level, 255];
+            }
+            if sequence == 1 {
+                if let Some((id, region)) = first {
+                    session.set_regions(id, &[region]);
+                }
+            } else if let Some(regions) = second {
+                session.set_regions(sequence, regions);
+            }
+            assert!(matches!(
+                session.submit(EncoderFrame::Cpu(frame)).unwrap(),
+                SubmitResult::Accepted
+            ));
+            while let Some(unit) = session.poll().unwrap() {
+                coded.push(unit.bytes);
+            }
+        }
+        for _ in 0..100 {
+            match session.drain().unwrap() {
+                DrainResult::Output(unit) => coded.push(unit.bytes),
+                DrainResult::Pending => std::thread::yield_now(),
+                DrainResult::Complete => break,
+            }
+        }
+        session.cleanup().unwrap();
+        assert_eq!(coded.len(), 2);
+        coded
+    };
+    let baseline = trial(None, None);
+    let first = trial(Some((1, hint)), None);
+    let both = trial(Some((1, hint)), Some(&[hint]));
+    assert!(
+        first[0] != baseline[0],
+        "the first picture ignored its quality map"
+    );
+    assert!(
+        first[0] == both[0] && first[1] != both[1],
+        "a picture retained stale regions"
+    );
+    assert!(first == trial(Some((1, hint)), Some(&[])));
+    assert!(baseline == trial(Some((2, hint)), None));
+    assert!(
+        baseline
+            == trial(
+                Some((
+                    1,
+                    Region {
+                        width: u32::MAX,
+                        ..hint
+                    }
+                )),
+                None
+            )
+    );
+}
+
+#[cfg_attr(target_os = "android", ignore = "requires FFmpeg with libx264")]
+#[test]
 fn software_provider_lifecycle() {
     use streaming_host_layers::stream_layers::VideoLayer;
     use streaming_host_sdk::{

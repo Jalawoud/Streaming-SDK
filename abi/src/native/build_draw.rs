@@ -8,6 +8,8 @@ pub fn build() {
         "draw_gl.c",
         "draw_gl.h",
         "draw_gl_api.h",
+        "effect_gl.h",
+        "effect.glsl",
     ] {
         println!("cargo:rerun-if-changed=../modules/client/{file}");
     }
@@ -29,7 +31,15 @@ pub fn build() {
         .file("../modules/client/draw_gl.c");
         // The runtime may already link the player stage with its own GL profile.
         // Keep its exported functions separate even for static linkage.
-        for op in ["open", "close", "device", "reset", "draw"] {
+        for op in [
+            "open",
+            "close",
+            "device",
+            "reset",
+            "draw",
+            "prepare_effect",
+            "effect",
+        ] {
             draw.define(
                 &format!("streaming_gl_{op}"),
                 format!("streaming_compositor_gl_{op}").as_str(),

@@ -20,7 +20,12 @@ def bridge(Scenario):
 
 def modules(Scenario):
     s = Scenario("codecs", peer=False)
-    s.call("@share.host.video.encoder")
+    if os.name == "nt":
+        # The FFmpeg encoder updater is published by Linux builds only.
+        s.error("@share.host.video.encoder", code=3, diagnostic=b"unsupported operation")
+        s.call("update_module", result=None)
+    else:
+        s.call("@share.host.video.encoder")
     s.run(subset=True)
 
     s = Scenario("keymap")
@@ -33,18 +38,24 @@ def modules(Scenario):
     # The Linux qualification build has neither the Windows/macOS desktop
     # registry nor the Windows VHF module. No device is opened in these cases.
     s = Scenario("devices")
-    s.error("@share.desktop", code=3, diagnostic=b"unsupported operation")
+    if os.name == "nt":
+        s.call("@share.desktop")
+    else:
+        s.error("@share.desktop", code=3, diagnostic=b"unsupported operation")
     s.run(subset=True)
 
     s = Scenario("output")
     s.call("@share.module_pointer")
     s.call("@share.module_desktop")
-    s.error("@share.module_vhf", code=3, diagnostic=b"unsupported operation")
+    if os.name == "nt":
+        s.call("@share.module_vhf")
+    else:
+        s.error("@share.module_vhf", code=3, diagnostic=b"unsupported operation")
     s.run(subset=True)
 
     s = Scenario("players")
     s.call("@share.client_hud")
-    s.call("@share.client_decode")
+    decoder_grant(s, modular=False)
     s.call("@share.client_launcher_input")
     s.call("@share.client_redirection")
     s.run(subset=True)
@@ -52,7 +63,7 @@ def modules(Scenario):
     # A modular launcher owns the decoder and must retain its authority.
     with patch.dict(os.environ, STREAMING_MODULAR_CLIENT="1"):
         s = Scenario("players")
-        s.error("@share.client_decode", code=2, diagnostic=b"core module operation failed")
+        decoder_grant(s, modular=True)
         s.run(subset=True)
 
 
@@ -101,3 +112,12 @@ def run(Scenario):
         modules(Scenario)
         client(Scenario, Path(root))
         native(Scenario, Path(root))
+
+
+def decoder_grant(s, modular):
+    if os.name == "nt":
+        s.error("@share.client_decode", code=3, diagnostic=b"unsupported operation")
+    elif modular:
+        s.error("@share.client_decode", code=2, diagnostic=b"core module operation failed")
+    else:
+        s.call("@share.client_decode")

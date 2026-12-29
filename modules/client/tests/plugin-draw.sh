@@ -12,7 +12,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 work=$(cd "$work" && pwd -P)
 package="$work/package"
-mkdir -m 700 "$work/data" "$work/empty" "$package"
+mkdir -m 700 "$work/data" "$work/empty" "$package" "$work/plan" "$work/stack"
 unset STREAMING_MODULES
 flags="-std=c11 -Wall -Wextra -Werror -Iclient/include $(pkg-config --cflags sdl2)"
 libs=$(pkg-config --libs sdl2)
@@ -41,6 +41,10 @@ for name in warm zoom split pattern; do
     cp "client/examples/draw/$slot.$name.json" "$package/"
 done
 test=modules/client/tests/plugin_draw.c
+"${CC:-cc}" $flags -fPIC "$shared" client/examples/draw/plan.c -o "$work/plan/core.video-draw.plan.$ext"
+cp client/examples/draw/video-draw.plan.json "$work/plan/"
+cp "$work/plan/core.video-draw.plan.$ext" client/examples/draw/cooperate/video-draw.*.json "$work/stack/"
+"${CC:-cc}" $flags -fPIC "$shared" client/examples/draw/cooperate/upscale.c -o "$work/stack/core.video-draw.upscale.$ext"
 "${CC:-cc}" $flags -fPIC "$shared" -DFAIL_EFFECT "$test" -o "$package/core.video-draw.fail.$ext"
 cat > "$package/video-draw.fail.json" <<'JSON'
 {"id":"core.video-draw.fail","contract":"video-draw/1","name":"Fail once","version":"1.0.0",
@@ -49,4 +53,4 @@ cat > "$package/video-draw.fail.json" <<'JSON'
 JSON
 "${CC:-cc}" $flags modules/client/plugin_draw.c modules/client/draw_gl.c "$test" "$lib" \
     -Xlinker -rpath -Xlinker "$libdir" $libs -lm -o "$work/test"
-SDL_RENDER_DRIVER="$driver" "$work/test" "$work/data" "$work/empty" "$package"
+SDL_RENDER_DRIVER="$driver" "$work/test" "$work/data" "$work/empty" "$package" "$work/plan" "$work/stack"

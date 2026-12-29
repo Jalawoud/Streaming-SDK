@@ -1,0 +1,1 @@
+host	streaming_host_sdk::encoder::worker::windows_media::EncoderPipe::set_deadline	owner	encoder.worker_publish	A trusted Windows pipe pump enforces the current transaction deadline. The sandboxed side cannot extend it.

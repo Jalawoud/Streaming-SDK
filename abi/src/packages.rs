@@ -75,7 +75,7 @@ struct Config {
     session: Option<sessions::Config>,
     #[cfg(any(target_os = "linux", windows))]
     configured: Option<sessions::Configured>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     encoder_config: Option<PathBuf>,
     #[serde(default)]
     local_operator: bool,
@@ -107,7 +107,7 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
     #[cfg(any(target_os = "linux", windows))]
     let sessions =
         sessions::Host::new(config.session.as_ref(), peer.clone(), config.local_operator)?;
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     if config.encoder_config.is_some() && config.configured.is_some() {
         return Err(Error::invalid("choose one configured update source"));
     }
@@ -208,7 +208,7 @@ impl Packages {
     }
     #[cfg(any(target_os = "linux", windows))]
     fn configured_update(&self) -> Result<Option<Package>> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if let Some(path) = &self.config.encoder_config {
             // This pin is for update discovery only. Playback reviews and
             // launches also require the encoder-specific deployment policy.
@@ -441,7 +441,7 @@ impl Endpoint for Packages {
             "display.active_targets" => {
                 return json(sdk(sdk::interfaces::display::active_targets())?);
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             "encoder.review" => {
                 let settings = sdk::Manager::new(self.db.clone());
                 let (_, provider) = sdk(sdk::interfaces::SignedEncoderProvider::from_config(

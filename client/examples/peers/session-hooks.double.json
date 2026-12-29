@@ -1,0 +1,13 @@
+{
+  "contract": "session-hooks/1",
+  "id": "core.session-hooks.double",
+  "version": "1.0.0",
+  "name": "Optional meter control",
+  "controlPeer": {
+    "interface": "example.meter",
+    "major": 1,
+    "min_minor": 1,
+    "method": "double",
+    "poll_ms": 20
+  }
+}

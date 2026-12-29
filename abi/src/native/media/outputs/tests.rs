@@ -51,6 +51,23 @@ fn fixture(mode: u8, test: impl FnOnce(&mut dyn Endpoint, &[u8])) {
 }
 
 #[test]
+fn buffer_metrics_are_size_checked_and_reflect_the_selected_output() {
+    fixture(8, |n, config| {
+        n.call("media.open", config).unwrap();
+        assert_eq!(n.call("media.audio.metrics", &[]).unwrap(), b"null");
+        n.call("media.audio", &[254, 255, 52, 18]).unwrap();
+        let sample: serde_json::Value = parse(&n.call("media.audio.metrics", &[]).unwrap()).unwrap();
+        assert_eq!(sample, obj!({"sequence":1,"buffered_us":18000,"target_us":25000,
+            "interval_us":9900,"request_us":10000,"underruns":1,"refused":2}));
+        n.call("media.reset", &[]).unwrap();
+        assert_eq!(n.call("media.audio.metrics", &[]).unwrap(), b"null");
+    });
+    for mode in [9, 10] {
+        fixture(mode, |n, config| assert!(n.call("media.open", config).is_err()));
+    }
+}
+
+#[test]
 fn legacy_and_view_pcm_clock_and_drops() {
     for mode in 0..=3 {
         fixture(mode, |n, config| {

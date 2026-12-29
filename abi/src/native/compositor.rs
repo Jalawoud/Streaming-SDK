@@ -1,6 +1,7 @@
 //! Optional owner-thread compositor using the SDK's plugin_draw.c adapter.
 use super::*;
 use std::{ffi::c_void, ptr::NonNull};
+use streaming_client_plugins::native::draw::EffectPlan;
 // The original adapter calls streaming_plugins_* with our Manager as its opaque owner.
 use provider_c as _;
 
@@ -23,6 +24,7 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn streaming_draw_close(draw: *mut c_void);
     fn streaming_draw_count(draw: *const c_void) -> u32;
+    fn streaming_draw_effect_plan(draw: *const c_void, out: *mut EffectPlan) -> i32;
     fn streaming_draw_viewport(draw: *const c_void) -> Viewport;
     fn streaming_draw_reset(draw: *mut c_void);
     fn streaming_draw_redraw(draw: *mut c_void, now_us: u64) -> i32;
@@ -133,6 +135,19 @@ impl Native {
         // device and regular native sessions remain live across all stage calls.
         match method {
             "draw.count" => json(unsafe { streaming_draw_count(draw) }),
+            "draw.effect_plan" => {
+                let mut plan = EffectPlan {
+                    size: size_of::<EffectPlan>() as u32,
+                    ..Default::default()
+                };
+                match unsafe { streaming_draw_effect_plan(draw, &mut plan) } {
+                    0 => json(()),
+                    1 if plan.valid() => json(obj!({
+                        "scale": plan.scale, "deband": plan.deband, "dither": plan.dither
+                    })),
+                    _ => Err(Error::failed("unable to read draw effect plan")),
+                }
+            }
             "draw.reset" => {
                 unsafe { streaming_draw_reset(draw) };
                 json(())

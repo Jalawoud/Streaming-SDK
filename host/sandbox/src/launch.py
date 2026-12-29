@@ -2,6 +2,7 @@
 # inherits stderr for diagnostics and the optional queued media descriptor.
 # stdin and stdout remain available for the provider or consumer protocol.
 # In this fresh interpreter, discard every unrelated inherited descriptor.
+import fcntl
 import os
 import resource
 import socket
@@ -10,17 +11,31 @@ import sys
 # Older Python builds close each number individually. Bound the sweep by
 # the highest open descriptor in this single-threaded Linux bootstrap.
 os.closerange(3, max(map(int, os.listdir("/proc/self/fd"))) + 1)
+os.umask(0o077)
+
+
+def descriptor(channel, tag, *, image=True):
+    marker, fds, flags, _ = socket.recv_fds(channel, 1, 1)
+    if marker != tag or len(fds) != 1 or flags & socket.MSG_CTRUNC:
+        sys.exit("missing private launch descriptor")
+    fd = fds[0]
+    if image:
+        seals = fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL
+        if fcntl.fcntl(fd, fcntl.F_GET_SEALS) & seals != seals:
+            sys.exit("worker snapshot is not immutable")
+    os.set_inheritable(fd, image)
+    return fd
+
+
 channel = socket.socket(fileno=2)
-marker, images, _, _ = socket.recv_fds(channel, 1, 1)
+image = descriptor(channel, b"I")
 channel.detach()
-if marker != b"I" or len(images) != 1:
-    sys.exit("missing verified worker image")
-if images[0] != 3:
-    os.dup2(images[0], 3)
-    os.close(images[0])
-os.set_inheritable(3, True)
+if image != 3:
+    os.dup2(image, 3)
+    os.close(image)
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 args = sys.argv[1:]
+approval = None
 if args[0] == "--account":
     uid, gid = map(int, args[1:3])
     args = args[3:]
@@ -32,6 +47,20 @@ if args[0] == "--account":
             sys.exit("worker retained supplementary groups")
     if os.getresuid() != (uid,) * 3 or os.getresgid() != (gid,) * 3:
         sys.exit("worker account setup failed")
+if args[0] == "--broker-only":
+    count = int(args[1])
+    if count not in range(9):
+        sys.exit("invalid library count")
+    args = args[2:]
+    channel = socket.socket(fileno=2)
+    mounts = ["--setenv", "STREAMING_UNIT_COUNT", str(count)] if count else []
+    for index in range(count):
+        fd = descriptor(channel, b"L")
+        mounts += ["--perms", "0400", "--ro-bind-data", str(fd), f"/unit/{index}.so"]
+    approval = descriptor(channel, b"A", image=False)
+    channel.detach()
+    at = args.index("--remount-ro")
+    args[at:at] = mounts
 if args[0] == "--client-plugin":
     args = client_plugin(args[1], args[2:])
 if args[0] == "--processor":
@@ -73,4 +102,9 @@ except (OSError, AttributeError, ImportError):
                   outcome="The host will leave this worker inactive.")
     os.write(2, json.dumps(record).encode() + b"\n")
     sys.exit(1)
+if approval is not None:
+    with socket.socket(fileno=approval) as gate:
+        gate.sendall(b"?")
+        if gate.recv(1) != b"+":
+            sys.exit("broker-only worker approval withdrawn")
 os.execv("/usr/bin/bwrap", ["bwrap", "--seccomp", str(policy), *args])

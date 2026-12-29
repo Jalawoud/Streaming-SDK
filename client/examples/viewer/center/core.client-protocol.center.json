@@ -1,0 +1,10 @@
+{
+  "extensions": {
+    "transport": {
+      "poll_ms": 50,
+      "viewer": [
+        "audio.mix"
+      ]
+    }
+  }
+}

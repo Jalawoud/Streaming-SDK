@@ -1,13 +1,22 @@
 # First-party catalog providers
 
-Build with `host-modules` and open `libraries`. The [operation catalog](contracts/libraries.tsv)
+Build with `host-api,host-protocol-values` for read-only metadata or
+`host-modules` for the full provider interface. Open `libraries`.
+The [operation catalog](contracts/libraries.tsv)
 lists payload kinds. Pass zero bytes for an empty request. Use UTF-8 JSON for
 other requests. Keep the handle in trusted host code and close it on its
 opening thread. Closing releases the provider scopes, pending router transfers,
 Steam root history and diagnostic peer.
 
-An empty configuration enables the pure catalog helpers. The following
-example also enables both protocol routers and the local Steam provider.
+For read-only metadata pass `{}` with no peer. This build returns the two
+versioned descriptors, Apollo schema, detection, ID checks, built-in tiles,
+mode parsing, rate rules and grant projections. It can also count leading
+remote controls, return legacy UUIDs and check reserved titles. It neither
+starts providers nor accepts a caller, Steam roots or diagnostic callbacks.
+The linked `bridge.catalog` lists only those methods.
+
+The full provider build also accepts configuration for protocol dispatch
+and the local Steam provider. For example
 
 ```json
 {

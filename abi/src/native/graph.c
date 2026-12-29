@@ -66,6 +66,22 @@ static void gpu(Policy *p, uint64_t d, uint64_t draw, uint64_t observed) {
 }
 static uint64_t horizon(Policy *p, uint64_t now) { return p->last + now; }
 static int repair(Policy *p) { return p->last != 0; }
+STREAMING_MEDIA_EXPORT int32_t streaming_configure_pacing_v1(const StreamingSettingV1 *settings) {
+    const char *lead = streaming_setting(settings, "lead_us");
+    if (!lead) return -1;
+    delay_us = strtoull(lead, NULL, 10);
+    return 0;
+}
+static int32_t apply_setting(Policy *p, const char *key, const char *value) {
+    if (strcmp(key, "lead_us") != 0) return 0;
+    p->lead = strtoull(value, NULL, 10);
+    return 1;
+}
+static int32_t detail(Policy *p, StreamingPacingDetailV1 *out) {
+    *out = (StreamingPacingDetailV1){.id=17, .submitted_us=p->last, .flags=STREAMING_DETAIL_PACED,
+                                    .correction_us=-450, .buffer_us=(uint32_t)p->lead};
+    return 1;
+}
 static void ready(Policy *p, uint64_t id, uint64_t d, uint64_t r, uint64_t lead, uint64_t observed) {
     (void)id; (void)lead; (void)observed;
     p->last = r - d;
@@ -89,5 +105,7 @@ STREAMING_MEDIA_EXPORT const StreamingPacingV1 *streaming_get_pacing_v1(void) {
     extended.repair_needed = repair;
     extended.timed_ready = ready;
     extended.intended_interval = slot;
+    extended.detail = detail;
+    extended.apply_setting = apply_setting;
     return &extended;
 }

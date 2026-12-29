@@ -12,6 +12,10 @@ if [[ -n ${STREAMING_PEER_REPORT_DIR:-} ]]; then
     mkdir -p "$STREAMING_PEER_REPORT_DIR"
     STREAMING_PEER_REPORT_DIR=$(cd "$STREAMING_PEER_REPORT_DIR" && pwd -P)
 fi
+if [[ -n ${STREAMING_PEER_DETAILS_DIR:-} ]]; then
+    mkdir -p "$STREAMING_PEER_DETAILS_DIR"
+    STREAMING_PEER_DETAILS_DIR=$(cd "$STREAMING_PEER_DETAILS_DIR" && pwd -P)
+fi
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/streaming-peers.XXXXXXXX")
 scratch=$(cd "$scratch" && pwd -P)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -26,6 +30,8 @@ build_media_fixture() {
     local role=${manifest%%.*} extra=
     if [[ $role == desktop-input ]]; then
         extra=',"claims":["input.key.F8"]'
+    elif [[ $role == video-pacing && $source == graph.c ]]; then
+        extra=',"liveSettings":["lead_us"],"settings":[{"key":"lead_us","kind":"integer","label":"Lead","min":1,"max":10000,"default":9000}]'
     fi
     mkdir -p "$package"
     cc -std=c11 -fPIC -shared -Wall -Wextra -Werror -pedantic -I"$abi/../client/include" \
@@ -38,8 +44,23 @@ build_media_fixture hook-package session-hooks.current core.session-hooks.curren
 build_media_fixture frames-package desktop-input.test core.desktop-input.test Mapper mapper.c
 build_media_fixture frames-package video-decode core.video-decode.test Decoder decoder.c
 build_media_fixture layer-package video-filter core.video-filter.test Layer media/layers/provider.c -DSCHEDULED
+mkdir plan-package
+cc -std=c11 -fPIC -shared -Wall -Wextra -Werror -pedantic -I"$abi/../client/include" \
+    "$abi/../client/examples/draw/plan.c" -o plan-package/core.video-draw.plan.so
+cp "$abi/../client/examples/draw/video-draw.plan.json" plan-package/
+providers+=(plan-package/core.video-draw.plan.so plan-package/video-draw.plan.json)
+cc -std=c11 -fPIC -shared -Wall -Wextra -Werror -pedantic -I"$abi/../client/include" \
+    "$abi/../client/examples/decoder/policy.c" -o plan-package/core.video-decode.policy.so
+cp "$abi/../client/examples/decoder/video-decode.policy.json" plan-package/
+providers+=(plan-package/core.video-decode.policy.so plan-package/video-decode.policy.json)
 build_media_fixture pad-package controller-source core.controller-source.test Pads media/pads/fixture.c -DLEVEL=3
+mkdir assist-package
+cc -std=c11 -fPIC -shared -Wall -Wextra -Werror -pedantic -I"$abi/../client/include" \
+    "$abi/../client/examples/controllers/assist.c" -o assist-package/core.controller-source.assist.so
+cp "$abi/../client/examples/controllers/controller-source.assist.json" assist-package/controller-source.json
+providers+=(assist-package/core.controller-source.assist.so assist-package/controller-source.json)
 build_media_fixture outputs-package audio-output.test core.audio-output.test Audio media/outputs/fixture.c -DMODE=2
+build_media_fixture metered-package audio-output.test core.audio-output.test Audio media/outputs/fixture.c -DMODE=8
 build_media_fixture outputs-package data-output.test core.data-output.test Data media/outputs/fixture.c -DMODE=4
 build_media_fixture stream host-provider core.host-provider.example Host media/stream/provider.c \
     '-DROLE="host-provider"' '-DTEST_LOG="/dev/null"' -DHOST
@@ -114,7 +135,11 @@ check_consumer() {
         source "$abi/tools/coverage/profile.sh" "$name" peers
     fi
     local report="$scratch/$name.tsv"
-    STREAMING_PEER_REPORT="$report" python3 -B "$suite/scenarios.py" "$@"
+    local details=
+    if [[ -n ${STREAMING_PEER_DETAILS_DIR:-} ]]; then
+        details="$scratch/$name.assertions.tsv"
+    fi
+    STREAMING_PEER_DETAILS="$details" STREAMING_PEER_REPORT="$report" python3 -B "$suite/scenarios.py" "$@"
     if [[ -e "$scratch/reference.tsv" ]]; then
         cmp "$scratch/reference.tsv" "$report"
     else
@@ -122,6 +147,14 @@ check_consumer() {
     fi
     if [[ -n ${STREAMING_PEER_REPORT_DIR:-} ]]; then
         cp "$report" "$STREAMING_PEER_REPORT_DIR/$name.tsv"
+    fi
+    if [[ -n $details ]]; then
+        if [[ -e "$scratch/reference.assertions.tsv" ]]; then
+            cmp "$scratch/reference.assertions.tsv" "$details"
+        else
+            cp "$details" "$scratch/reference.assertions.tsv"
+        fi
+        cp "$details" "$STREAMING_PEER_DETAILS_DIR/$name.tsv"
     fi
     if [[ ${STREAMING_REPAIR_SCENARIO:-0} == 1 ]]; then
         local repair_report=

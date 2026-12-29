@@ -40,7 +40,11 @@ int streaming_pacing_panel(const StreamingPacingV1 *api, Policy *policy, uint64_
 // query is for callers that already need both statistics reads.
 static inline StreamingDxgiPanel streaming_dxgi_read_panel(const StreamingPacingV1 *api, Policy *policy,
     uint64_t now, char *text, size_t size, int graph) {
+#ifdef __cplusplus
+  StreamingDxgiPanel result{};
+#else
   StreamingDxgiPanel result = {0};
+#endif
   if (text && size) text[0] = 0;
   if (!api) return result;
 #ifdef STREAMING_DXGI_BROKER

@@ -9,9 +9,12 @@ typedef struct {
     size_t length;
 } PeerSlot;
 
-#if defined(__linux__) && !defined(__ANDROID__)
+#if (defined(__linux__) && !defined(__ANDROID__)) || defined(_WIN32)
 #ifdef __cplusplus
 extern "C"
+#endif
+#if defined(_WIN32) && defined(STREAMING_PEER_BUILD_FIXTURE)
+__declspec(dllexport)
 #endif
 const PeerSlot *peer_slot(size_t index);
 #else

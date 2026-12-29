@@ -96,11 +96,33 @@ An output packet uses one of these headers followed by LF. Only `Output` carries
 
 Retire a session on a failed output operation or an ambiguous submission. Check warnings on changed settings and continue only within the host's policy.
 
-## Linux worker protocol
+## Per-picture quality regions
+
+The `submit` and broker `encoder.submit` methods also accept a wrapped
+metadata line. Use `{"frame": PICTURE, "regions": [{"x":0,"y":0,"width":16,"height":16,"qp_delta":-4}]}`
+with the existing picture object in `frame`, followed by the unchanged binary
+body. Both `validate_frame` and `worker_validate_frame` check the optional
+wrapper before returning their usual result. There can be up to 16
+nonempty in-bounds rectangles with QP changes
+from −12 through +12. Send an ordinary packet for no regions. The hints
+apply to that submission only. Include them again when retrying a busy frame.
+
+A foreign provider opens with `"regions":true` to receive the wrapper when
+hints are present. Without opt-in it receives the existing packet. Signed
+workers negotiate `streaming.encoder/1.6` for regions. Earlier minor versions
+retain their old message format. A valid hint can still be ignored by the
+selected encoder. See the [software example](../host/examples/isolated-x264/README.md)
+for an implementation and a decoded-picture comparison.
+
+## Linux and Windows x64 worker protocol
 
 For an isolated provider executable, use `worker_publish` on a callback or built-in provider endpoint before starting an instance. This consumes the provider and serves the existing SDK worker protocol on the private stdio and media channels until EOF. Only run this in the dedicated worker launched by the trusted host. The SDK requires the host-supplied encoder channel. It does not create permissions or launch a worker here.
 
-The trusted host opens a separate `encoder` endpoint with `{"provider":"worker","channels":{"control_fd":12,"media_fd":13,"timeout_ms":2000}}`. Supply two dedicated, connected Unix stream sockets for an already approved worker. The bridge duplicates descriptors, changes socket options, reads and validates the initial descriptor under the timeout and owns subsequent I/O. On handshake failure discard both channels. Do not pass descriptors supplied by an untrusted caller.
+On Windows x64 the trusted host uses the signed `broker` encoder route.
+The dedicated CPU-only channel supports owned frame bytes and coded output.
+It never accepts caller-supplied handles, native surfaces or descriptors.
+
+On Linux the trusted host can also open a separate `encoder` endpoint with `{"provider":"worker","channels":{"control_fd":12,"media_fd":13,"timeout_ms":2000}}`. Supply two dedicated, connected Unix stream sockets for an already approved worker. The bridge duplicates descriptors, changes socket options, reads and validates the initial descriptor under the timeout and owns subsequent I/O. On handshake failure discard both channels. Do not pass descriptors supplied by an untrusted caller.
 
 - `descriptor` returns the verified protocol descriptor. Use `enumerate`, `probe`, `open`, `submit`, `control`, `poll`, `output_due`, `drain` as above. `output_due` returns the last combined poll hint when supported. The trusted host still checks delivered codec data and timing.
 - After a successful probe call `handoff` if supported and require `{"Ok":null}` before reusing the worker. Otherwise retire it and open a fresh one. `shutdown`, `cleanup` and endpoint destruction close both channels. The host still owns process supervision and retirement. I/O failures retire the connection.

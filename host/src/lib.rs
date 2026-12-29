@@ -4,6 +4,8 @@ pub mod application;
 pub mod audio;
 #[cfg(feature = "interfaces")]
 pub mod client;
+#[cfg(all(feature = "worker", any(target_os = "linux", windows)))]
+pub mod cpu_processor;
 pub mod drivers;
 pub mod encoder;
 pub mod frame_limiter;

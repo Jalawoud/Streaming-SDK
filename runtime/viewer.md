@@ -1,0 +1,289 @@
+# In-stream controls and observations
+
+`viewer/1` is a local request and reply format on [session-hooks/1](../client/include/session_hooks.h).
+Its selection, polling and result callbacks are the same in an isolated worker and a trusted package.
+It does not create a route to a PC or disclose a peer's image, storage, native functions or device.
+See [the standalone examples](../client/examples/viewer/README.md) for independent packages.
+
+## Request only the operations you use
+
+Select both `core.session-hooks.<suffix>` and `core.client-protocol.<suffix>` for this playback.
+The protocol's `extensions.transport` declares the request scope. A different suffix gets none of
+these privileges. The transport aggregate cannot lend them to another hook. For example, a
+statistics overlay could use the following projection.
+
+```json
+{
+  "extensions": {
+    "transport": {
+      "samples": true, "poll_ms": 50,
+      "viewer": ["visibility.read", "metrics.audio", "metrics.pacing"]
+    }
+  }
+}
+```
+
+The first snapshot needs operator consent for the listed read scopes, optional menu participation,
+audio controls and visibility control. The trusted launcher identifies the requesting hook and shows the worker image digest
+prefix when available. The decision belongs to that hook and playback. Denial leaves the data
+unavailable for that activation. Each persistent write, reconnect, local disconnect and remote
+end request requires a separate host confirmation. A manifest declaration or another plugin's
+message cannot authorize an effect. A caller with previous read access can intentionally forward
+what it learned through any independently authorized outgoing channel. Avoid granting both
+capabilities where that disclosure would be unacceptable.
+
+A hook returns `STREAMING_HOOK_VIEWER` from `poll`, sets `message = 0`, chooses a correlation
+`tag` and writes a single UTF-8 JSON object of up to 1024 bytes. Set one positive poll interval
+of at least 10 ms. Copy replies before `result` returns. A negative decision, absent grant,
+invalid object, stale value, conflict, busy reviewer or disconnected launcher yields
+`accepted = 0`. A terminating process can disappear before a receipt is delivered. Never infer
+success from a missing receipt or retry a destructive action automatically. At most one review
+can be outstanding across the playback child. Other hooks keep running. Review times out at
+30 seconds and sensitive actions from one hook are spaced by at least two seconds.
+
+| Request | Required scope | Result |
+| --- | --- | --- |
+| `{"op":"snapshot"}` | One or more snapshot scopes, including `audio.mix` | Version 1 plus only the approved fields below |
+| `{"op":"controller","deadzone":10,"rumble":40}` | `controller.deadzone` for deadzone, `feedback.attenuate` for rumble | `accepted: true` after the launcher confirms the exact limits |
+| `{"op":"mix","gain":50,"balance":0,"mono":false,"ceiling":12000}` | `audio.mix` | Install a playback-local instruction after access approval. Returns `accepted: true` |
+| `{"op":"contribute","id":"dot","label":"Toggle dot"}` | `ui.menu.contribute` | Replace this hook's row, returning `published: true` |
+| `{"op":"withdraw"}` | `ui.menu.contribute` | Remove this hook's row and invalidate outstanding selections |
+| `{"op":"activate","revision":"…"}` | `ui.menu.read`, `ui.menu.activate` | After confirmation, `queued: true` for one private selection |
+| `{"op":"visibility","revision":4,"visible":true}` | `visibility.read`, `visibility.change` | New snapshot. Refetch after a stale revision |
+| `{"op":"set","handle":1,"revision":"…","value":175}` | `fields.read`, `fields.change` | `saved` and `confirmed_live` booleans |
+| `{"op":"settings","patch":{"video":{"stats":true}}}` | `stream.settings` | Save the game profile. Graph visibility also changes immediately |
+| `{"op":"reconnect","patch":{"video":{"kbps":23500}}}` | `stream.settings`, `stream.reconnect` | Save, disconnect, revalidate the game and attempt resume |
+| `{"op":"disconnect"}` | `stream.disconnect` | Leave locally. The remote game can keep running |
+| `{"op":"end"}` | `stream.end` | Leave locally and ask the paired host to end the selected game |
+
+A successful stream-action receipt acknowledges the accepted local command. The launcher
+owns subsequent connection and remote failures. It refreshes the authenticated library and
+checks the endpoint, PC identity, current game and the resumed run stamp when available.
+There is no process identity guarantee on servers that expose only a game ID. Service launches,
+custom invocations and contexts without a verified game cannot provide ordinary game follow-ups.
+The private launcher pipe uses a per-child nonce, one current ticket and a second commit after
+approval for stream actions. A closing launcher revokes outstanding review. Bare playback without
+an installed trusted reviewer cannot approve `viewer/1`. Existing ordinary local shortcuts
+continue to work.
+
+## Process decoded game audio
+
+The [Quiet and Center examples](../client/examples/viewer/README.md#quiet-and-center)
+use two independent, explicitly approved scopes. Neither follows from `metrics.audio`.
+Each requires an active `session-hooks/1` binding and a matching protocol declaration.
+Request a snapshot first to show the per-playback consent dialog. Hooks with local
+device scopes use a private worker in isolated mode. They cannot join an overlay
+worker, declare transport message channels or make authenticated connected requests.
+
+* **`audio.samples`** exposes the most recent unmuted block of decoded GameStream
+  audio before any mix. A snapshot consumes the pending block. If there is no fresh
+  block, the `samples` key is absent. The value contains `sequence`, `channels`,
+  `rate`, `speaker_mask` and `pcm`. The last field is a JSON array of interleaved
+  signed 16-bit sample values, up to 256 complete frames and 2,048 sample values.
+  Samples can include voices. No microphone or recording device is opened.
+  Each reader has one private slot. New data replaces older data. Busy readers miss
+  updates and blocks expire after one second. Use sequence gaps to detect missed data.
+* **`audio.mix`** allows that hook to set a plan for later packets. Supply all four
+  fields. `gain` is 0–100 percent. `balance` is −100 for left only through 100 for
+  right only. `mono` averages stereo samples before gain and balance. Other layouts
+  preserve their channel mapping and use only gain and ceiling. The absolute sample
+  `ceiling` is 0–32,768. Values truncate toward zero. For identity use gain 100,
+  balance 0, mono false and ceiling 32768. A mix-only hook receives no sample data.
+
+Up to four approved hooks per playback can contribute. The viewer applies the current
+instructions in approval order on its decoder thread. Observers always see the same
+unmodified input. Both mapped GameStream audio and the legacy Linux stereo route run
+this step before delivery to the selected output subprocess. A playback with no
+approved hook keeps the borrowed PCM buffer. One or more active transforms share a
+single reusable scratch buffer. The decoder performs no calls to plugins for this
+step. Worker retirement, consent withdrawal or connection teardown removes that
+hook's contribution. This bounded path does not support arbitrary per-packet DSP,
+lossless observation, system volume changes or capture of another session.
+
+## Cooperate on the menu surface
+
+This is the worker equivalent of contributing a text element and receiving its action on
+the named `menu` surface. Linked embedders retain their existing `ViewerHooks` API.
+There is no dependency on a particular menu renderer. The toolkit and presentation stay
+inside the renderer package. Each side starts with an approved `snapshot`.
+
+* **Contributor.** Request `ui.menu.contribute` and poll every 10–500 ms. Publish one label
+  using a local launch identifier. A label is 1–96 UTF-8 bytes, with no surrounding spaces.
+  Use letters, numbers, spaces or the punctuation `-_.+!?,()`. Keep polling snapshots.
+  The `published` flag becomes false after withdrawal or a two-second lapse. Publish
+  again only when a new row is needed. Each publication replaces the previous one.
+* **Action recipient.** Add `ui.menu.action` to receive an optional `menu_action` with
+  your own local identifier on the next snapshot. Without it the row is informational.
+  The event has no payload, caller-provided command or general dispatch path.
+* **Renderer.** Request `ui.menu.read`. The `menu` array contains at most eight rows
+  including `owner` and `label`. Render these strings as untrusted plain text. Missing
+  contributors produce an empty array. Add `ui.menu.activate` to receive an opaque
+  64-character `revision` when a row can be selected. Use only the token from your
+  latest snapshot. An unchanged row can keep its revision between polls by that renderer.
+  A two-second gap before making a selection requires a fresh snapshot. A successful
+  activation invalidates every renderer's old token. Never infer authority from a label,
+  a slot or a plugin's local ID.
+* **Review and delivery.** Every activation asks the launcher to confirm one selection.
+  It shows the actual requesting and receiving hooks, their image prefixes when available
+  and the proposed label. A renderer can initiate a review without a genuine user gesture.
+  Confirmation is the trusted decision. At most one event can wait per row for up to two
+  seconds. The receipt acknowledges queuing only. Withdrawal, replacement, expiry, retirement
+  of either hook or revocation discards pending work. A new playback starts empty.
+
+Treat a menu label as a deliberate publication to every approved menu reader. A publisher can
+encode information in its label. Do not approve publication by a confidential reader where
+that disclosure is unacceptable. Selections grant no new access to streams, settings, input
+or files. The recipient remains responsible for its own plugin-local behavior.
+
+## Consume snapshots
+
+* `visibility.read` returns `visible` and a numeric `revision`. The menu, focused keyboard and
+  primary controller shortcut share this playback-owned state. Do not keep a second visibility
+  toggle or relay the controller shortcut from a peer.
+* `stream.read` returns `profile` with requested `kbps`, `vsync` and `vrr` when known. Zero
+  bitrate means automatic. No process arguments or PC address are present.
+* `navigation.menu` has a separate, explicit entry in the access review. Use a 10–100 ms
+  poll interval. One approved hook per playback can receive `navigation`, a list of up
+  to eight ordered actions. On a focused client with no other focused panel, player one's
+  Start+Y sends `open`. Only when its own topmost focused overlay has the same ID suffix
+  and worker image can it receive `up`, `down`, `left`, `right`, `select` or `back`.
+  These map to D-pad, A and B presses. Only consumed buttons are withheld through release.
+  Focus loss clears the queue. After a 250 ms poll gap, pending actions expire and capture
+  stops until the next poll. Revocation and teardown release the route. No device identity,
+  raw button mask or input from another player travels to the menu. The disconnect and
+  visibility chords remain host controls. Navigation cannot confirm a launcher prompt.
+* `metrics.audio` and `metrics.pacing` add arrays `audio` and `pacing` of fresh observations.
+  Each cursor is private to its hook. At most 32 records per series are retained for one second.
+  Omitted arrays mean no new samples. Age out the last value. Keep drawing base arrival and
+  presentation measurements without either optional provider.
+* `fields.read` returns `fields` for active providers that explicitly publish the requested
+  contract and key. Add `"viewer_fields":[{"contract":"video-filter/1","key":"brightness"}]`
+  beside `viewer` in the transport declaration. Each row has a handle, contract, key, kind,
+  current value, numeric bounds or choices and a 64-character opaque revision token. Use the
+  exact current pair of handle and token. Do not match a plugin by filesystem path or guess
+  among ambiguous rows. A refresh, new peer or changed field can invalidate old tokens.
+  At most 16 requests and 16 published rows are allowed. Large optional choice lists can be
+  omitted to preserve the two observation windows. The total reply limit is 128 KiB.
+
+## Adjust a focused controller
+
+On Linux and Windows, a private `session-hooks/1` worker can participate
+without taking over `controller-source/1`. The controls below affect only
+the visible SDL controller assigned to player one while the viewer has
+focus. The assignment may change on hotplug. They work with the stock
+SDL input path or a snapshot mapper. Legacy plugin polling and the
+XInput fallback have no such controller channel.
+
+* `controller.activity` adds an optional `"controller":{"left":5,"right":50}`
+  to an approved snapshot. These are stick magnitudes in 5% steps, measured
+  before plugin mapping. The trusted device owner provides the latest
+  sample once per reader. It drops unread data on focus loss and after
+  250 ms. Absence means no current observation. Directions, button values,
+  device identifiers, battery and sensors stay private.
+* `controller.deadzone` permits a request to ignore deflection within
+  0–25% of the radius of each stick after mapping. `feedback.attenuate`
+  permits a request to scale new scalar rumble and trigger vibration
+  to 0–100% of the original strength. Neither permits a read, starts
+  an effect or changes its target, duration, priority or waveform.
+* Send either or both integer fields. Each update needs a separate
+  confirmation showing those exact percentages. Omitting a field keeps
+  that hook's previous limit. Use 0 for deadzone or 100 for rumble to
+  remove that limit. The largest radius and lowest rumble percentage
+  among current hooks win. A receipt confirms registration. It says
+  nothing about attached hardware or actual vibration.
+
+The runtime supports at most 16 active controller hooks. The input
+thread never waits for a peer. Retiring the hook, closing its launcher
+session or revoking its activation disables further observations and
+limits. Device scopes require a private hook without outgoing transport
+channels. See the [Trim example](../client/examples/controllers/README.md#independent-stick-adjustment).
+
+## Publish observations or editable settings
+
+* **Audio output** may append `StreamingAudioOutputMetricsV2` to the existing V2 table, set
+  `STREAMING_AUDIO_METRICS` and supply a nonblocking `metrics` callback. Return 1 only when
+  an actual device request has been measured. Use the provider's queued duration separately
+  from its target. See [provider_extensions.h](../client/include/provider_extensions.h).
+  The metered IPC envelope adds 28 bytes to an existing report. Older clocks keep their
+  38-byte report. A sample includes a sequence, queue, target, callback interval, requested
+  duration and cumulative underrun and refusal counters.
+* **Video pacing** may append `detail` to the sized [StreamingPacingV1](../client/include/pacing_provider.h)
+  table. Report the submitted frame, RTP time, flags, measured queue, drawing time, buffer,
+  lateness, lead, host jerk and signed timing adjustments. Use microseconds. Set
+  `STREAMING_DETAIL_QUEUE` only for an available queue value. A worker attaches the last
+  committed 64-byte record to the next ordinary planning reply. The final commit may have no
+  following plan. These observations never control a presentation deadline.
+* **Video filter, draw or a single selected pacing policy** may declare `"liveSettings":["key"]`
+  as a subset of its ordinary boolean, integer and choice settings. Implement the optional
+  `streaming_apply_setting_v1` export for draw and filter or the sized pacing `apply_setting`
+  callback. The host resolves the exact open provider and rechecks its image, schema, grants,
+  stored revision and typed value before saving through the existing settings store. A positive
+  `confirmed_live` means the worker acknowledged that edit. Native and pacing callbacks can
+  consume a pending edit on their next ordinary invocation. A false value means the edit was
+  saved and live application remains unconfirmed. Cancellation discards an undelivered live
+  update without undoing an approved save. A stopped, busy or unsupported provider may
+  require the next stream. Stacked pacing policies cannot expose per-layer live fields.
+
+Only the trusted application calls `ClientBridge::installViewerHost`. Keep confirmation and
+profile persistence outside any plugin-controlled scene. The Rust and Qt [validators](../client/qt/streamsettings.h)
+restrict changes to typed video settings, overlay, grayscale and VRR. A patch cannot contain
+raw arguments, paths, a host, a device, authentication material or an arbitrary operation.
+
+## Regression checks
+
+Run `cargo test --manifest-path runtime/Cargo.toml --lib isolated_viewer_audio -- --ignored --test-threads=1 --nocapture`
+with a C11 compiler and real SDK User isolation. The test uses the same compiled hooks
+in both modes, in-memory Opus packets and simulated launcher decisions. It compares the
+processed samples after device-side unpacking. Set `STREAMING_VIEWER_BENCH=1` for
+local processing timings. Run the ordinary `viewer::pcm::tests` for slot bounds and
+sample-access denial.
+
+Use `isolated_pcm_device` with the same ignored-test options to include the mapped
+output queue. The test runs in a temporary child, asserts SDL's disk audio driver
+before opening the queue and compares 2,400 stereo frames from the recording in
+each mode. A missing disk driver fails the check without opening a hardware device.
+
+```sh
+cargo test --manifest-path plugins/Cargo.toml --lib viewer::
+cargo test --manifest-path runtime/Cargo.toml --lib viewer::
+cargo test --manifest-path runtime/Cargo.toml --lib isolated_viewer_menu_and_meter_same_binary -- --ignored --test-threads=1
+cargo test --manifest-path abi/Cargo.toml --no-default-features --features client-managers --lib native::pacing::
+```
+
+Build [viewer.pro](../client/qt/tests/viewer.pro) with Qt 6 in an empty build directory and run
+`viewer` to exercise real launcher state changes against a deterministic local companion.
+The isolated example regression needs Linux or Windows GNU SDK sandbox support and a
+C11 compiler (`gcc` on Windows).
+On a noninteractive Windows station, the SDL-free worker can deliver focused
+desktop events directly to pure mappers. Private SDL event watchers and legacy
+SDL controller mirrors still require the interactive dispatcher. No native
+fallback occurs when a package needs an unavailable windowing DLL.
+The same-binary regression closes both sides of a pending settings review in
+separate runs and checks the
+saved value before and after fresh approval. Set `STREAMING_VIEWER_BENCH=1` on
+that test to compare 512 warm snapshots with and without six video and five audio
+samples per poll. The reported poll cost includes both worker callbacks. Collection
+time is reported separately. This is a synthetic burst on the control thread.
+The optional `timestamp_pacing_live_matches_trusted` and
+`isolated_audio_buffer_reports_real_callback_queue` tests execute explicitly trusted fixture
+images locally and then through SDK workers. Use only locally reviewed packages for those
+tests. Set `STREAMING_TEST_PACING_DIR` or `STREAMING_TEST_AUDIO_DIR` to the respective
+`core-plugins` folder. The former needs a trusted stock `core-plugins/core.vrr.so` beside
+the test executable. The latter requires `SDL_AUDIODRIVER=dummy`.
+
+For the optional navigation migration, point `STREAMING_TEST_MENU_DIR` at the reviewed
+Controllers package's `core-plugins` folder. Run `isolated_viewer_menu_navigation`
+with `--ignored --test-threads=1` on Linux. For a software-only check, select
+`SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1`. This exercises a real isolated
+hook and draw provider with synthetic controller buttons and explicit test approval.
+
+To check the SDL-free dispatcher locally without a window station or worker process,
+compile the standalone fixture with a C++17 compiler.
+
+```sh
+probe=$(mktemp -d)
+c++ -std=c++17 -O2 -Wall -Wextra -Werror -DSTREAMING_MEDIA_HEADLESS \
+  -Iclient/include -Iruntime/native/external runtime/native/external/input_worker.cpp \
+  runtime/tests/fixtures/headless-desktop.cpp -o "$probe/desktop"
+"$probe/desktop"
+```

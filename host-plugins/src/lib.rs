@@ -1,5 +1,9 @@
 #![doc = include_str!("../README.md")]
 
+// Let the private protected-state test reuse the integration enrollment fixture.
+#[cfg(all(test, feature = "protected-state", target_os = "linux"))]
+extern crate self as streaming_host_plugins;
+
 mod database;
 pub mod extensions;
 #[cfg(any(target_os = "linux", windows))]
@@ -23,7 +27,7 @@ pub mod stage;
 pub mod updates;
 pub use database::{Database, DriverClaim};
 #[cfg(any(target_os = "linux", windows))]
-pub use module::{ConfiguredPackage, WorkerLaunch, WorkerOperationFailure};
+pub use module::{ConfiguredPackage, WorkerLaunch, WorkerOperationFailure, media_observers};
 pub use module::{
     MAX_MANIFEST_BYTES, VerifiedModule, package_worker, read_regular_file, signing_message,
 };
@@ -56,23 +60,11 @@ pub fn diagnostic_logger(owner: &str) -> Logger {
     }
 }
 
+mod log_level;
+
 /// Decode a saved log threshold, accepting the conventional names and UI values.
 pub fn parse_log_level(value: &serde_json::Value) -> Option<u8> {
-    if let Some(level) = value.as_u64().and_then(|level| u8::try_from(level).ok()) {
-        return (level <= 6).then_some(level);
-    }
-    let text = value.as_str()?;
-    let level = match text.to_ascii_lowercase().as_str() {
-        "trace" | "verbose" => 0,
-        "debug" => 1,
-        "info" => 2,
-        "warn" | "warning" => 3,
-        "error" => 4,
-        "fatal" => 5,
-        "off" | "none" => 6,
-        _ => text.parse::<u8>().ok()?,
-    };
-    (level <= 6).then_some(level)
+    log_level::parse(value)
 }
 
 /// Directory used for logs associated with this database.

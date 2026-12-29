@@ -14,7 +14,7 @@ pub(crate) struct Listeners {
     native: Vec<Native>,
     subscribers: Vec<Arc<Installed>>,
     guards: Vec<streaming_host_sdk::client::hooks::Guard>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
     graphs: Vec<Arc<streaming_host_module_state::interfaces::SessionInterfaces>>,
 }
 
@@ -94,7 +94,7 @@ impl Listeners {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
     pub(crate) fn attach(
         &mut self,
         graph: Arc<streaming_host_module_state::interfaces::SessionInterfaces>,
@@ -110,7 +110,7 @@ impl Listeners {
     }
 
     pub(crate) fn enabled(&self) -> bool {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
         if !self.graphs.is_empty() {
             return true;
         }
@@ -118,7 +118,7 @@ impl Listeners {
     }
 
     fn notify(&self, event: &Event, logger: &Logger) -> Vec<Requirement> {
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", all(windows, target_arch = "x86_64"))))]
         let _ = logger;
         let point = event.stage.hook();
         let mut checks: Vec<_> = self
@@ -204,7 +204,7 @@ impl Listeners {
                 }
             }
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
         for graph in &self.graphs {
             let Some(grants) = graph.hook_grants(point.name()) else {
                 continue;

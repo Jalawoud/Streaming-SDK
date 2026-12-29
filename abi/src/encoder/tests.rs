@@ -34,6 +34,72 @@ fn start(endpoint: &mut dyn Endpoint, method: &str) {
 }
 
 #[test]
+fn region_envelopes_validate_before_dispatch_and_require_callback_opt_in() {
+    let region = Region {
+        x: 32,
+        y: 16,
+        width: 96,
+        height: 64,
+        qp_delta: -6,
+    };
+    let payload = |regions: Vec<Region>| {
+        let raw = picture();
+        let offset = raw.iter().position(|b| *b == b'\n').unwrap();
+        let metadata: serde_json::Value = parse(&raw[..offset]).unwrap();
+        let mut data = json(serde_json::json!({"frame":metadata,"regions":regions})).unwrap();
+        data.extend_from_slice(&raw[offset..]);
+        data
+    };
+    for enabled in [false, true] {
+        let peer = Peer::new(move |method, input| match method {
+            "encoder.open" | "encoder.cleanup" => json(EncoderResult::Ok(())),
+            "encoder.submit" => {
+                let (frame, hints) = media::decode_submission(input)?;
+                assert_eq!(frame.sequence(), 71);
+                assert_eq!(hints, if enabled { vec![region] } else { vec![] });
+                json(Completion {
+                    result: EncoderResult::Ok(true),
+                    decision: Decision::fulfilled(),
+                })
+            }
+            _ => panic!("{method}"),
+        });
+        let config = json(serde_json::json!({"provider":"callback","regions":enabled})).unwrap();
+        let mut endpoint = open(&config, Some(peer)).unwrap();
+        start(&mut *endpoint, "open");
+        for denied in [
+            vec![region; 17],
+            vec![Region {
+                qp_delta: 13,
+                ..region
+            }],
+            vec![Region {
+                x: u32::MAX,
+                ..region
+            }],
+        ] {
+            let malformed = payload(denied);
+            assert!(endpoint.call("validate_frame", &malformed).is_err());
+            #[cfg(any(target_os = "linux", windows))]
+            assert!(endpoint.call("worker_validate_frame", &malformed).is_err());
+            assert!(endpoint.call("submit", &malformed).is_err());
+        }
+        let input = payload(vec![region]);
+        assert_eq!(
+            endpoint.call("validate_frame", &input).unwrap(),
+            endpoint.call("validate_frame", &picture()).unwrap()
+        );
+        #[cfg(any(target_os = "linux", windows))]
+        parse::<EncoderResult<()>>(&endpoint.call("worker_validate_frame", &input).unwrap())
+            .unwrap()
+            .unwrap();
+        let answer = endpoint.call("submit", &input).unwrap();
+        let done: Completion<EncoderResult<bool>> = parse(&answer).unwrap();
+        assert!(done.result.unwrap());
+    }
+}
+
+#[test]
 fn callback_lifecycle_backpressure_and_binary_round_trip() {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let saved = calls.clone();
@@ -159,6 +225,7 @@ fn control_contract_preserves_audit_when_diagnostic_sink_fails() {
         supplied: None,
         pins: Default::default(),
         provider: Some(Box::new(foreign::Provider {
+            regions: false,
             peer,
             reuse: ResourceReuse::Independent,
         })),

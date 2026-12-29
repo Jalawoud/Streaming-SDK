@@ -1,0 +1,20 @@
+[package]
+name = "isolated-x264"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# A separate example keeps the optional x264 headers outside the SDK build.
+[workspace]
+
+[features]
+profile = ["dep:nix"]
+
+[dependencies]
+streaming-host-sdk = { path = "../..", features = ["worker"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { version = "0.32", features = ["resource"], optional = true }
+
+[build-dependencies]
+cc = "1"

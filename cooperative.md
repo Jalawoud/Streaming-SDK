@@ -2,6 +2,8 @@
 
 Use a cooperative point when several extensions can operate on one request. The operation owner keeps the device, dispatch, validation and final decision. A plugin can publish its own points without registering any new feature with the SDK.
 
+For an independent executable or library use the [group broker](groups/README.md). Keep cooperative registrations and callback pointers inside their owner. Carry versioned methods and data across processes.
+
 ## Publish a plugin API
 
 This example lives in a hypothetical captions plugin. Only that plugin needs to know what a track means. Dependents get an edit method. The owner keeps dispatch private.

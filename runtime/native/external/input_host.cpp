@@ -1,5 +1,6 @@
 #include "input_wire.h"
 #include "input_sdl.h"
+#include "data_wire.h"
 #include <memory>
 #include <utility>
 
@@ -9,7 +10,7 @@ using namespace input;
 
 // The viewer owns focus and its 'background input' preference. Its decision
 // applies only to the next controller snapshot on the viewer thread.
-thread_local bool allow_input = false;
+thread_local int input_mode = 0; // 1 foreground, 2 allowed background controls
 
 template <Op op, typename Event, typename Report>
 int32_t mapping(void *ctx, const Event *event, Report *reports, uint32_t capacity) try {
@@ -17,7 +18,13 @@ int32_t mapping(void *ctx, const Event *event, Report *reports, uint32_t capacit
   Bytes request, reply;
   append(request, *event);
   append(request, capacity);
-  if (!call(ctx, op, request, reply, sizeof(int32_t) + capacity * sizeof(Report))) return -1;
+  const size_t limit = sizeof(int32_t) + capacity * sizeof(Report);
+  bool report = false;
+  if constexpr (op == Map)
+    report = event->base.kind == STREAMING_FOCUSED_POLL &&
+             (static_cast<Host *>(ctx)->capabilities & STREAMING_LOCAL_FEEDBACK_SOURCE);
+  if (!(report ? with_report(ctx, op, {}, {request.data(), request.size()}, reply, limit) :
+                 call(ctx, op, request, reply, limit))) return -1;
   Reader r(reply);
   int32_t n;
   if (!r.read(n)) return -1;
@@ -33,16 +40,91 @@ int32_t mapping(void *ctx, const Event *event, Report *reports, uint32_t capacit
 struct Pads {
   void *devices;
   PadPoll latest{};
+  bool focused = false;
   ~Pads() { sdl_close(devices); }
 };
 
 Pads &pads(void *ctx) { return *static_cast<Pads *>(static_cast<Host *>(ctx)->extra); }
 
+using Consent = std::unique_ptr<void, decltype(&streaming_pad_payload_release)>;
+Consent payload_consent(void *ctx) {
+  auto &owner = pads(ctx);
+  return Consent(owner.focused ? sdl_payload_hold(owner.devices) : nullptr,
+                 streaming_pad_payload_release);
+}
+
+int32_t map_pads(void *ctx, const StreamingPadSnapshotV1 *samples,
+                 StreamingPadV1 *out, uint32_t count) try {
+  if (count > pad_limit || (count && (!out || !samples))) return -1;
+  Bytes request, reply;
+  append(request, count);
+  append(request, samples, sizeof(*samples) * count);
+  const size_t size = sizeof(*out) * count;
+  if (!call(ctx, PadMap, request, reply, size) || reply.size() != size) return -1;
+  if (size) memcpy(out, reply.data(), size);
+  return 0;
+} catch (...) {
+  return -1;
+}
+
+int32_t pad_effect(void *ctx, uint32_t token, uint8_t slot, const StreamingFeedbackV1 *effect) try {
+  if (!token || slot >= pad_limit || !effect || effect->bytes) return -1;
+  Bytes request, reply;
+  append(request, token);
+  append(request, slot);
+  append(request, effect, offsetof(StreamingFeedbackV1, data));
+  int32_t status;
+  if (!call(ctx, PadEffect, request, reply, sizeof(status)) || reply.size() != sizeof(status) ||
+      !Reader(reply).read(status) || (status != 0 && status != 1)) return -1;
+  return status;
+} catch (...) {
+  return -1;
+}
+
+int32_t surface(void *ctx, uint8_t index, StreamingSurfaceV1 *out) try {
+  if (!index || !out || !pads(ctx).latest.count) return -1;
+  Bytes request, reply;
+  append(request, index);
+  int32_t status;
+  if (!call(ctx, Surface, request, reply, sizeof(status) + sizeof(*out))) return -1;
+  Reader reader(reply);
+  if (!reader.read(status) || (status != 0 && status != 1) ||
+      (status == 1 && !reader.read(*out)) || reader.left()) return -1;
+  return status;
+} catch (...) {
+  return -1;
+}
+
+int32_t attributes(void *ctx, uint8_t index, uint8_t *out, uint32_t capacity) try {
+  if (index || !out || !capacity || capacity > 256 || !pads(ctx).latest.count) return -1;
+  Bytes request, reply;
+  append(request, capacity);
+  if (!call(ctx, Attributes, request, reply, capacity) || reply.size() != capacity) return -1;
+  memcpy(out, reply.data(), capacity);
+  return int32_t(capacity);
+} catch (...) {
+  return -1;
+}
+
+void payload(void *ctx, uint32_t kind, uint32_t sequence, const StreamingDataViewV1 *view) try {
+  if (!view || !view->bytes || view->bytes > UINT16_MAX ||
+      (kind != STREAMING_WAVEFORM && kind != STREAMING_DEVICE_REPORT)) return;
+  const auto consent = payload_consent(ctx);
+  if (!consent) return;
+  Bytes request, reply;
+  append(request, kind);
+  append(request, sequence);
+  if (data::encode(request, *view)) call(ctx, Payload, request, reply, 0);
+} catch (...) {
+  // No direct physical effect may result from a failed worker notification.
+}
+
 int32_t controllers(void *ctx, StreamingControllerV1 *out, uint32_t capacity) try {
   Pads &local = pads(ctx);
   Snapshot snapshot{};
-  const bool enabled = std::exchange(allow_input, false);
-  if (!out || capacity > pad_limit || !sdl_snapshot(local.devices, snapshot, enabled)) return -1;
+  const auto mode = std::exchange(input_mode, 0);
+  local.focused = mode == 1;
+  if (!out || capacity > pad_limit || !sdl_snapshot(local.devices, snapshot, mode != 0)) return -1;
   Bytes request, reply;
   append(request, capacity);
   append(request, snapshot);
@@ -90,16 +172,24 @@ int32_t details(void *ctx, StreamingPadDetailsV2 *out) {
 }
 
 void feedback(void *ctx, const StreamingFeedbackV1 *effect) try {
-  if (!effect || effect->bytes != 0) return;
+  if (!effect || effect->bytes > sizeof(effect->data)) return;
+  Consent consent(nullptr, streaming_pad_payload_release);
   switch (effect->kind) {
     case STREAMING_MOTORS: case STREAMING_LOCAL_MOTORS: case STREAMING_TRIGGERS:
-    case STREAMING_MOTION_RATE: case STREAMING_FEEDBACK_RESET: break;
+    case STREAMING_MOTION_RATE: case STREAMING_FEEDBACK_RESET:
+      if (effect->bytes) return;
+      break;
+    case STREAMING_WAVEFORM: case STREAMING_DEVICE_REPORT:
+      consent = payload_consent(ctx);
+      if (!effect->bytes || !consent) return;
+      break;
     default: return;
   }
   // Only a host-issued scalar effect can result in a physical haptic call.
-  // Don't forward raw device reports, waveform data or unused array bytes.
+  // Approved payloads are notifications only. Never serialize unused bytes.
   Bytes request, reply;
   append(request, effect, offsetof(StreamingFeedbackV1, data));
+  append(request, effect->data, effect->bytes);
   Feedback target{};
   if (!call(ctx, Rumble, request, reply, sizeof(target)) || reply.size() != sizeof(target) ||
       !Reader(reply).read(target)) target = {};
@@ -109,8 +199,9 @@ void feedback(void *ctx, const StreamingFeedbackV1 *effect) try {
   sdl_feedback(pads(ctx).devices, {}, *effect);
 }
 
-// Observation is one way. The worker receives sample metadata, never paired
-// host data, protocol buffers, access units or a route to issue requests.
+// The session owner delivers only the fields, messages and access units
+// selected for this hook. Its dedicated thread owns the following calls.
+// A proposal is a request, never a channel, endpoint or authority.
 template <Op op, typename T>
 void observe(void *ctx, const T *sample) try {
   Bytes request, reply;
@@ -120,19 +211,85 @@ void observe(void *ctx, const T *sample) try {
   // Optional statistics may be lost under memory pressure.
 }
 
-void arrival(void *ctx, const StreamingArrivalV1 *sample, const uint8_t *) { observe<Arrival>(ctx, sample); }
+void arrival(void *ctx, const StreamingArrivalV1 *sample, const uint8_t *bytes) try {
+  if (!sample || (bytes && sample->bytes > LIMIT - sizeof(*sample))) return;
+  Bytes request, reply;
+  append(request, *sample);
+  if (bytes) append(request, bytes, sample->bytes);
+  call(ctx, Arrival, request, reply, 0);
+} catch (...) {}
 void gap(void *ctx, uint64_t count) { observe<Gap>(ctx, &count); }
-int32_t poll(void *ctx, uint64_t now, StreamingProposalV1 *, uint8_t *, uint32_t) {
-  observe<Poll>(ctx, &now);
-  return STREAMING_HOOK_IDLE;
+
+void connected(void *ctx, const uint8_t *data, size_t size) try {
+  if (size > context_limit || (size && !data)) return;
+  Bytes request, reply;
+  append(request, data, size);
+  call(ctx, Connected, request, reply, 0);
+} catch (...) {}
+
+void message(void *ctx, uint32_t id, const uint8_t *data, size_t size) try {
+  if (size > 65500 || (size && !data)) return;
+  Bytes request, reply;
+  append(request, id);
+  append(request, data, size);
+  call(ctx, Message, request, reply, 0);
+} catch (...) {}
+
+int32_t prepare(void *ctx, const uint8_t *data, size_t size) try {
+  if (size > context_limit || (size && !data)) return -1;
+  Bytes request, reply;
+  append(request, data, size);
+  int32_t decision;
+  if (!call(ctx, Prepare, request, reply, sizeof(decision)) ||
+      reply.size() != sizeof(decision) || !Reader(reply).read(decision)) return -1;
+  // A lost or malformed review must request cleanup, never acceptance.
+  return decision == 0 || decision == 1 ? decision : -1;
+} catch (...) {
+  return -1;
 }
-void result(void *, uint32_t, int32_t, const uint8_t *, size_t) {}
+
+int32_t poll(void *ctx, uint64_t now, StreamingProposalV1 *proposal, uint8_t *bytes,
+             uint32_t capacity) try {
+  if (!proposal || capacity > proposal_limit || (capacity && !bytes)) return -1;
+  Bytes request, reply;
+  append(request, now);
+  append(request, capacity);
+  int32_t kind;
+  if (!call(ctx, Poll, request, reply, sizeof(kind) + sizeof(*proposal) + capacity)) return -1;
+  Reader r(reply);
+  if (!r.read(kind)) return -1;
+  if (kind == STREAMING_HOOK_IDLE) return r.left() ? -1 : kind;
+  StreamingProposalV1 result{};
+  if (!r.read(result) || result.length > capacity || r.left() != result.length ||
+      (kind != STREAMING_HOOK_MESSAGE && kind != STREAMING_HOOK_REQUEST &&
+       kind != STREAMING_HOOK_VIEWER && kind != STREAMING_HOOK_PEER) ||
+      !r.read(bytes, result.length)) return -1;
+  *proposal = result;
+  return kind;
+} catch (...) {
+  return -1;
+}
+
+void result(void *ctx, uint32_t tag, int32_t accepted, const uint8_t *data, size_t size) try {
+  if (size > context_limit || (size && !data)) return;
+  Bytes request, reply;
+  append(request, tag);
+  append(request, accepted);
+  append(request, data, size);
+  call(ctx, Result, request, reply, 0);
+} catch (...) {}
 }  // namespace
 
-extern "C" void streaming_external_input_focus(int enabled) { allow_input = enabled != 0; }
+extern "C" void streaming_external_input_focus(int mode) {
+  input_mode = mode == 1 || mode == 2 ? mode : 0;
+}
+
+extern "C" void streaming_external_pad_policy(void *ctx, void *policy) {
+  sdl_policy(pads(ctx).devices, policy);
+}
 
 bool input_open(Host &h, const StreamingOpenV1 &) {
-  if (h.contract == "controller-source/1") {
+  if (h.contract == "controller-source/1" && h.capabilities != STREAMING_PAD_SNAPSHOT) {
     auto local = std::make_unique<Pads>();
     local->devices = sdl_open();
     if (!local->devices) return false;
@@ -152,19 +309,28 @@ bool input_table(StreamingMediaV1 *table, uint64_t mask) {
   if (!mask) return false;
 
   if (!strcmp(table->contract, "desktop-input/1")) {
-    if (caps == STREAMING_EXTENDED_ROLE && mask == bit(Map)) {
+    if ((caps & ~STREAMING_LOCAL_FEEDBACK_SOURCE) == STREAMING_EXTENDED_ROLE && mask == bit(Map)) {
       table->size = sizeof(StreamingMapperV1);
       reinterpret_cast<StreamingMapperV1 *>(table)->map = mapping<Map, StreamingFocusedEventV1, StreamingInputReportV1>;
-    } else if (caps == 0 && mask == bit(Desktop)) {
+    } else if ((caps & ~STREAMING_LOCAL_FEEDBACK_SOURCE) == 0 && mask == bit(Desktop)) {
       table->size = sizeof(*table);
       table->desktop = mapping<Desktop, StreamingDesktopEventV1, StreamingDesktopReportV1>;
     } else return false;
     return true;
   }
   if (!strcmp(table->contract, "controller-source/1")) {
-    if (caps & ~(STREAMING_ROLE_V2 | STREAMING_CONTROLLER_BATTERY) || !(mask & bit(Controllers)) ||
+    if (caps == STREAMING_PAD_SNAPSHOT) {
+      if (!(mask & bit(PadMap)) || (mask & ~(bit(PadMap) | bit(PadEffect)))) return false;
+      auto *t = reinterpret_cast<StreamingPadSnapshotSourceV1 *>(table);
+      table->size = sizeof(*t);
+      t->map = map_pads;
+      if (mask & bit(PadEffect)) t->feedback_at = pad_effect;
+      return true;
+    }
+    if (caps & ~(STREAMING_ROLE_V2 | STREAMING_CONTROLLER_BATTERY | STREAMING_DATA_VIEW) || !(mask & bit(Controllers)) ||
         (mask & ~(bit(Controllers) | bit(Battery) | pad_v2)) ||
         (bool(mask & bit(Battery)) != bool(caps & STREAMING_CONTROLLER_BATTERY)) ||
+        (bool(mask & bit(Payload)) != bool(caps & STREAMING_DATA_VIEW)) ||
         ((mask & pad_v2) && !(caps & STREAMING_ROLE_V2)) ||
         ((mask & bit(BatteryAt)) && !(mask & bit(Attached)))) return false;
     auto *t = reinterpret_cast<StreamingPadSourceV2 *>(table);
@@ -174,15 +340,26 @@ bool input_table(StreamingMediaV1 *table, uint64_t mask) {
     if (mask & bit(Attached)) t->attached = attached;
     if (mask & bit(BatteryAt)) t->battery_at = battery_at;
     if (mask & bit(Details)) t->details = details;
+    if (mask & bit(Surface)) t->surface = surface;
+    if (mask & bit(Attributes)) t->attributes = attributes;
+    if (mask & bit(Payload)) {
+      auto *ex = reinterpret_cast<StreamingPadSourceExV2 *>(table);
+      table->size = sizeof(*ex);
+      ex->payload = payload;
+    }
     if (mask & bit(Rumble)) t->feedback = feedback;
     return true;
   }
   if (!strcmp(table->contract, "session-hooks/1")) {
     if ((caps & ~STREAMING_EXTENDED_FACTS) || (mask & ~samples) ||
-        ((mask & bit(Counters)) && !(caps & STREAMING_EXTENDED_FACTS))) return false;
+        ((mask & (bit(Counters) | bit(Prepare))) && !(caps & STREAMING_EXTENDED_FACTS)) ||
+        (bool(mask & bit(Poll)) != bool(mask & bit(Result)))) return false;
     auto *t = reinterpret_cast<StreamingSessionHooksExV1 *>(table);
     table->size = sizeof(*t);
     auto &cb = t->hooks;
+    if (mask & bit(Connected)) cb.connected = connected;
+    if (mask & bit(Message)) cb.message = message;
+    if (mask & bit(Prepare)) t->prepare = prepare;
     if (mask & bit(Block)) cb.block = observe<Block, StreamingBlockV1>;
     if (mask & bit(Arrival)) cb.arrival = arrival;
     if (mask & bit(Decoded)) cb.decoded = observe<Decoded, StreamingDecodedV1>;

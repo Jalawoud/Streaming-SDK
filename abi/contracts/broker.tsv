@@ -47,26 +47,26 @@ service.hook.chain	json	json	Run the named hook chain on input.
 service.topic.publish	json	json	Publish input to a named topic.
 service.topic.latest	json	json	Read the latest event on a named topic.
 service.topic.next	json	json	Read after a cursor, returning the updated cursor and any missed count.
-encoder.package	json	json	Inspect package ID and drivers from an absolute Linux encoder config path.
-encoder.from_config	json	json	Bind a verified Linux encoder using config and optional playback flag. Return provider ID.
-encoder.bind	json	json	Bind signed Linux encoder with optional worker_account, media and playback flag.
-encoder.review	empty	json	Review privileges of the pinned Linux encoder.
-encoder.attempt	empty	json	Start an attempt against the pinned Linux encoder.
-encoder.end	empty	json	Retire the Linux encoder attempt while keeping verified bytes pinned.
-encoder.close	empty	json	Retire the attempt and release the signed Linux encoder.
+encoder.package	json	json	Inspect package ID and drivers from an absolute Linux or Windows CPU encoder config path.
+encoder.from_config	json	json	Bind a verified Linux or Windows CPU encoder using config and optional playback flag. Return provider ID.
+encoder.bind	json	json	Bind signed Linux or Windows CPU encoder with optional worker_account, media and playback flag.
+encoder.review	empty	json	Review privileges of the pinned Linux or Windows CPU encoder.
+encoder.attempt	empty	json	Start an attempt against the pinned Linux or Windows CPU encoder.
+encoder.end	empty	json	Retire the Linux or Windows CPU encoder attempt while keeping verified bytes pinned.
+encoder.close	empty	json	Retire the attempt and release the signed Linux or Windows CPU encoder.
 processor.review	json	json	Review signed Linux processor, render node, resource, format and optional worker_account.
 processor.open	json	json	Open an approved signed Linux processor for the specified render node, resource and format.
 processor.process	json	json	Process input and output DMA-BUFs and return the decision and borrowed fence on Linux.
 processor.close	empty	json	Retire the signed Linux processor and release the retained output.
-encoder.enumerate	empty	json	Signed Linux encoder attempt. List the selected provider's encoder candidates as a result.
-encoder.resource_reuse	json	json	Signed Linux encoder attempt. Read a route's resource reuse declaration before probe or open.
-encoder.probe	json	json	Signed Linux encoder attempt. Probe a candidate and exact encoder configuration and report its result.
-encoder.open	json	json	Signed Linux encoder attempt. Start the selected candidate with the supplied configuration.
-encoder.submit	mixed	json	Signed Linux encoder attempt. Submit a frame packet and return a completion with acceptance or a local encoder error.
-encoder.output_due	empty	json	Signed Linux encoder attempt. Query the session readiness result or the last worker poll hint.
-encoder.readiness	empty	json	Signed Linux encoder attempt. Read a conservative readiness hint that disables itself after query failure.
-encoder.control	json	json	Signed Linux encoder attempt. Apply an encoder control and return its checked completion.
-encoder.poll	empty	mixed	Signed Linux encoder attempt. Receive one coded access unit, pending marker or error packet.
-encoder.drain	empty	mixed	Signed Linux encoder attempt. Close intake and retrieve remaining access units, pending, complete or error packets.
-encoder.cleanup	empty	json	Signed Linux encoder attempt. Retire the provider session or close both worker channels.
+encoder.enumerate	empty	json	Signed Linux or Windows CPU encoder attempt. List the selected provider's encoder candidates as a result.
+encoder.resource_reuse	json	json	Signed Linux or Windows CPU encoder attempt. Read a route's resource reuse declaration before probe or open.
+encoder.probe	json	json	Signed Linux or Windows CPU encoder attempt. Probe a candidate and exact encoder configuration and report its result.
+encoder.open	json	json	Signed Linux or Windows CPU encoder attempt. Start the selected candidate with the supplied configuration.
+encoder.submit	mixed	json	Signed Linux or Windows CPU encoder attempt. Submit a frame packet with optional {frame, regions} metadata. Workers supporting protocol 1.6 receive up to 16 bounded quality hints.
+encoder.output_due	empty	json	Signed Linux or Windows CPU encoder attempt. Query the session readiness result or the last worker poll hint.
+encoder.readiness	empty	json	Signed Linux or Windows CPU encoder attempt. Read a conservative readiness hint that disables itself after query failure.
+encoder.control	json	json	Signed Linux or Windows CPU encoder attempt. Apply an encoder control and return its checked completion.
+encoder.poll	empty	mixed	Signed Linux or Windows CPU encoder attempt. Receive one coded access unit, pending marker or error packet.
+encoder.drain	empty	mixed	Signed Linux or Windows CPU encoder attempt. Close intake and retrieve remaining access units, pending, complete or error packets.
+encoder.cleanup	empty	json	Signed Linux or Windows CPU encoder attempt. Retire the provider session or close both worker channels.
 @share.graph	empty	empty	Export the sealed graph to another trusted adapter, retaining caller, grants and PLAY for broker calls.

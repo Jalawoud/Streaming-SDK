@@ -826,6 +826,7 @@ dependencies = [
  "getrandom 0.4.3",
  "libc",
  "libloading",
+ "openssl",
  "roxmltree",
  "serde",
  "serde_json",
@@ -912,6 +913,7 @@ dependencies = [
  "streaming-redirection",
  "streaming-security",
  "streaming-updates",
+ "streaming-worker-windows",
  "tempfile",
  "ureq",
  "windows-sys 0.61.2",
@@ -997,6 +999,14 @@ name = "streaming-usbip"
 version = "0.1.0"
 dependencies = [
  "rustix",
+]
+
+[[package]]
+name = "streaming-worker-windows"
+version = "0.1.0"
+dependencies = [
+ "streaming-host-sdk",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

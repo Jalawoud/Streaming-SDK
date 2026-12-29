@@ -1,4 +1,4 @@
-@open	json	empty	Pin a Virtual Screen settings snapshot, optional diagnostics and cancellation callbacks
+@open	json	empty	Open with {} for the two bundled schemas. Only host-modules pins a Virtual Screen snapshot or uses diagnostics and cancellation callbacks.
 schema	empty	json	Display engine settings schema
 capture.schema	empty	json	Virtual Screen capture source settings schema
 capture.driver	empty	json	Required Linux DRM driver declaration

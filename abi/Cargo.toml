@@ -16,12 +16,17 @@ host-api = [
     "dep:sandbox", "dep:portable_sdk", "dep:portable_session", "dep:getrandom",
 ]
 client-api = ["dep:streaming-client-sdk"]
+# The standalone model uses the same source as the player without linking
+# the player, transport or any plugin manager.
+client-values = ["client-api"]
+# The severity parser takes only a JSON value. No log backend is linked.
+host-log-values = []
 # Make launch policy optional without pulling the player into host-only builds.
 multiseat = ["streaming-client-runtime?/multiseat"]
 client = ["client-api", "dep:streaming-client-runtime", "dep:streaming-client-plugins"]
 managers = ["host-managers", "client-managers"]
 host-managers = ["host-api", "dep:streaming-host-plugins", "dep:rusqlite", "streaming-host-plugins/protected-state"]
-client-managers = ["client-api", "dep:roxmltree", "dep:streaming-client-plugins", "streaming-client-plugins/owned-descriptors"]
+client-managers = ["client-api", "dep:openssl", "dep:roxmltree", "dep:streaming-client-plugins", "streaming-client-plugins/owned-descriptors"]
 
 compositor = ["client-managers", "dep:provider-c", "dep:pkg-config"]
 client-modules = [
@@ -38,31 +43,46 @@ client-modules = [
     "dep:streaming-client-hud",
 ]
 host-console = ["dep:streaming-host-seat-helpers", "dep:streaming-host-web-console"]
-host-modules = [
-    "host-api",
+# Keep the existing encoder feature independent from module metadata. Merely
+# naming the optional crate must not register an encoder in a host-api build.
+streaming-host-encode = ["dep:streaming-host-encode"]
+# These tables and protocol definitions have no native desktop backends.
+# Workers can use them in sessions without a window station.
+host-protocol-values = [
     "dep:streaming-host-input",
-    "host-console",
-    "dep:windows",
     "dep:streaming-input",
     "dep:streaming-usbip",
     "dep:streaming-host-apollo",
-    "dep:streaming-host-audio",
+    "dep:streaming-host-remote-sessions",
+]
+host-values = [
+    "host-protocol-values",
     "dep:streaming-host-display-engine",
     "dep:streaming-host-virtual-screen",
+    "dep:streaming-host-encode",
+    "streaming-host-encode?/updates",
+    "dep:streaming-host-encode-pyrowave",
+    "dep:streaming-host-input-devices",
+    "dep:streaming-host-device-output",
+    "streaming-redirection/host",
+    "dep:streaming-redirection",
+]
+host-modules = [
+    "host-api",
+    "host-console",
+    "host-values",
+    "dep:windows",
+    "dep:streaming-host-audio",
+    "streaming-host-display-engine/capture",
+    "streaming-host-remote-sessions/worker",
+    "streaming-host-apollo/worker",
     "streaming-host-encode",
-    "streaming-host-encode/updates",
     "streaming-host-encode/native-nvenc",
     "streaming-host-encode/pyrowave",
     "streaming-host-encode/software-av1",
-    "dep:streaming-host-encode-pyrowave",
     "dep:streaming-host-priority",
     "dep:streaming-host-encode-truehdr",
-    "dep:streaming-host-input-devices",
-    "dep:streaming-host-device-output",
-    "dep:streaming-host-remote-sessions",
     "dep:streaming-host-steam-library",
-    "streaming-redirection/host",
-    "dep:streaming-redirection",
 ]
 
 [build-dependencies]
@@ -82,20 +102,21 @@ streaming-redirection = { path = "../modules/redirection", optional = true }
 streaming-host-seat-helpers = { path = "../modules/seat-helpers", optional = true }
 streaming-usbip = { path = "../modules/usbip", optional = true }
 streaming-host-web-console = { path = "../modules/web-console", optional = true }
-streaming-host-apollo = { path = "../modules/host/apollo-compat", optional = true, features = ["worker"] }
+streaming-host-apollo = { path = "../modules/host/apollo-compat", optional = true }
 streaming-host-audio = { path = "../modules/host/audio", optional = true }
-streaming-host-display-engine = { path = "../modules/host/display-engine", optional = true, features = ["capture"] }
+streaming-host-display-engine = { path = "../modules/host/display-engine", optional = true }
 streaming-host-encode-pyrowave = { path = "../modules/host/encode-pyrowave", optional = true }
 streaming-host-encode-truehdr = { path = "../modules/host/encode-truehdr", optional = true }
 streaming-host-input-devices = { path = "../modules/host/input-devices", optional = true }
 streaming-host-priority = { path = "../modules/host/priority", optional = true }
-streaming-host-remote-sessions = { path = "../modules/host/remote-sessions", optional = true, features = ["worker"] }
+streaming-host-remote-sessions = { path = "../modules/host/remote-sessions", optional = true }
 streaming-host-steam-library = { path = "../modules/host/steam-library", optional = true }
 streaming-host-virtual-screen = { path = "../modules/host/virtual-screen", optional = true }
 rusqlite = { version = "0.39", features = ["bundled", "fallible_uint", "hooks"], optional = true }
 roxmltree = { version = "0.21.2", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+openssl = { version = "0.10.82", optional = true }
 host = { optional = true, package = "streaming-host-sdk", path = "../host", features = ["worker"] }
 services = { optional = true, package = "streaming-host-services", path = "../host-plugins/services" }
 getrandom = { version = "0.4", optional = true }

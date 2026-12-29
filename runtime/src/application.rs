@@ -345,6 +345,29 @@ impl Client {
         let _scope = crate::plugins::authority::playback(true, request.managed_plugins)?;
         session::stream(address, app, stop, request.into_options()?)
     }
+
+    /// Run one isolated session with explicitly reviewed control peers.
+    /// Obtain the receipt from the operator's trusted approval record, never
+    /// from a package, launch argument, network reply or unreviewed inspection.
+    /// On exit all message ports and the session's group are retired.
+    #[cfg(any(windows, target_os = "linux"))]
+    pub fn stream_with_peers(
+        &mut self,
+        address: &str,
+        app: &str,
+        request: Stream,
+        stop: &Arc<AtomicBool>,
+        review: &Path,
+        approved_receipt: &str,
+    ) -> Result<()> {
+        if stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let _scope = crate::plugins::authority::playback(true, request.managed_plugins)?;
+        let mut options = request.into_options()?;
+        options.approve_peers(review, approved_receipt)?;
+        session::stream(address, app, stop, options)
+    }
 }
 
 #[test]

@@ -2,7 +2,7 @@
 //! verified owner and grants are bound once, before accepting any traffic.
 use super::*;
 use serde::{Serialize, de::DeserializeOwned};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
 use streaming_host_module_state::interfaces::SessionInterfaces;
 use streaming_host_sdk::interfaces::{ReportedCall, worker::Invocation};
 use streaming_host_sdk::{
@@ -33,7 +33,7 @@ fn protocol_grants() -> [Grant; 12] {
 
 pub(super) enum Source {
     Native(Box<ServiceLayer<Invocation, ReportedCall<String>>>),
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
     Worker(Arc<SessionInterfaces>),
 }
 
@@ -90,7 +90,7 @@ impl Source {
                     decision: result.decision,
                 }
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
             Self::Worker(graph) => {
                 let grants = [Grant::method(operation)];
                 let caller = graph
@@ -139,7 +139,7 @@ impl Installed {
         }
         match &self.source {
             Source::Native(_) => true,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
             Source::Worker(graph) => graph.permits_callback_service(
                 sdk::CALLER,
                 sdk::ACTION.method,
@@ -183,7 +183,7 @@ impl Installed {
         // never from the manifest or a caller-provided service name.
         let id = match &source {
             Source::Native(_) => owner.clone(),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
             Source::Worker(_) => format!("client.{}", HEXLOWER.encode(&hash(&[owner.as_bytes()]))),
         };
         let keys = manifest
@@ -388,7 +388,7 @@ impl Pairing {
         Ok(self)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
     pub fn with_client_extension_workers(
         self,
         path: &std::path::Path,
@@ -398,12 +398,12 @@ impl Pairing {
         self.with_client_extension_interfaces(graph)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
     pub fn with_client_extension_interfaces(self, graph: SessionInterfaces) -> Result<Self, Error> {
         self.install_graph(graph, Role::Extension)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
     pub fn with_client_workers(
         self,
         path: &std::path::Path,
@@ -416,7 +416,7 @@ impl Pairing {
     /// The operator explicitly grants this graph the client protocol role.
     /// Resolve only the configured service and major. Every call checks the
     /// matching operation grant before entering the approved layer stack.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
     pub fn with_client_interfaces(self, graph: SessionInterfaces) -> Result<Self, Error> {
         if self.protocol.primary.is_some() {
             return Err("A client protocol is already selected".into());
@@ -424,7 +424,7 @@ impl Pairing {
         self.install_graph(graph, Role::Default)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
     pub fn with_client_dialect_workers(
         self,
         path: &std::path::Path,
@@ -434,12 +434,12 @@ impl Pairing {
         self.with_client_dialect_interfaces(graph)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
     pub fn with_client_dialect_interfaces(self, graph: SessionInterfaces) -> Result<Self, Error> {
         self.install_graph(graph, Role::Dialect)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
     pub fn with_session_menu_workers(
         self,
         path: &std::path::Path,
@@ -449,12 +449,12 @@ impl Pairing {
         self.with_session_menu_interfaces(graph)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
     pub fn with_session_menu_interfaces(self, graph: SessionInterfaces) -> Result<Self, Error> {
         self.install_graph(graph, Role::System)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
     fn install_graph(mut self, mut graph: SessionInterfaces, role: Role) -> Result<Self, Error> {
         let owner = graph
             .provider_owner(sdk::INTERFACE, sdk::MAJOR)

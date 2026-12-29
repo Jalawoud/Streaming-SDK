@@ -1,5 +1,7 @@
 # Portable v1 plugins
 
+For isolated deployment use [signed session workers](../host/portable/session/isolated-session.md) or [approved media copies](../host/portable/session/isolated-media.md).
+
 The `portable` domain owns one [portable plugin](../host/portable/include/streaming_portable.h).
 Use [session](session.md) for supervised session policy, plan merging and transforms.
 Native code runs with the process's authority. Bind only trusted code and resources.

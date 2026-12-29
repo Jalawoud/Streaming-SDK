@@ -20,10 +20,18 @@ pub use fixture_options::FixtureOptions;
 mod browse;
 mod control;
 mod hosts;
+#[cfg(any(target_os = "linux", windows))]
+mod library_view;
+#[cfg(any(target_os = "linux", windows))]
+pub use library_view::{LibraryDecoration, LibraryTitle, project_library};
 #[cfg(any(windows, test))]
 mod launcher_worker;
 mod plugins;
 pub use hosts::*;
+#[cfg(any(target_os = "linux", windows))]
+pub use plugins::native::protocol::peer::{
+    ProtocolPeer, ProtocolRequest, ProtocolRevocation, install_protocol_peer_resolver,
+};
 #[allow(unsafe_code)]
 mod desktop;
 mod diagnostics;
@@ -39,6 +47,7 @@ mod session;
 mod storage;
 #[allow(unsafe_code)]
 mod video;
+mod viewer;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod windows_profile;
@@ -56,6 +65,18 @@ use std::{
 
 pub use streaming_client_sdk::{cooperative, participation};
 static HOOKS: std::sync::OnceLock<participation::ViewerHooks> = std::sync::OnceLock::new();
+// Per-attempt plans are secondary to any linked application policy.
+fn viewer_constraints(
+    extra: Option<&participation::ViewerHooks>,
+) -> Option<(
+    &participation::ViewerHooks,
+    Option<&participation::ViewerHooks>,
+)> {
+    match HOOKS.get() {
+        Some(primary) => Some((primary, extra)),
+        None => extra.map(|hooks| (hooks, None)),
+    }
+}
 /// Install the trusted application's linked contributors once at startup.
 /// Run the same registration before dispatching an audio worker entry point.
 pub fn install_viewer_hooks(hooks: participation::ViewerHooks) -> Result<()> {
@@ -86,6 +107,12 @@ const USAGE: &str = "Usage: {program} <command>\n\
     plugins check-media\n\
     plugins lock [COMMIT]\n\
     plugins list\n\
+    plugins peers-v1 inspect FILE | plugins peers-v1 run FILE APPROVED_RECEIPT (Linux, Windows)\n\
+    plugins peers-v1 library FILE APPROVED_RECEIPT (approved display rows on stdin)\n\
+    plugins peers-v1 limits FILE APPROVED_RECEIPT AXES preview KBPS STEP HORIZON_US\n\
+    plugins peers-v1 limits FILE APPROVED_RECEIPT AXES stream CONFIRMATION ADDRESS APP-ID [STREAM OPTIONS]\n\
+        AXES = transport, pacing or both. Linux and Windows only.\n\
+    plugins peers-v1 stream FILE APPROVED_RECEIPT ADDRESS APP-ID [STREAM OPTIONS] (Linux, Windows)\n\
     plugins verify DIR TRUSTED-PUBLIC.pem\n\
     fixture\n\
     discover\n\
@@ -109,7 +136,7 @@ const USAGE: &str = "Usage: {program} <command>\n\
       [--pad-map=DIR (requires --plugin-key)]
       SDL options [--repair-tolerance-us=US] [--verify-rgb] Linux options [--vaapi[=DEVICE]] [--wayland-feedback]\n\
     demo-video [--timing-feed=NEW-FILE] [--trace-dir=DIR] [--stats-layout=JSON-FILE] [--stats] [--overlay] [--pacing-sweep] [--check-backbuffer] [--presentation=MODE,VSYNC,PACING --vrr=SETTINGS --decoder=POLICY --ultra-low-latency | --fixed-composition-control]\n\
-    video-fixture LENGTH-PREFIXED-VIDEO [--absolute-pacing] [--mode=WIDTHxHEIGHTxFPS] [--decoder=auto|software|hardware] [--profile=CODEC] [--vaapi[=DEVICE] (Linux)] [--wayland-feedback (Linux)] [--managed-plugins] [--grayscale | --post-process=DIR --plugin-key=TRUSTED-PUBLIC.pem] [--overlay]\n\
+    video-fixture LENGTH-PREFIXED-VIDEO [--planar-only | --absolute-pacing] [--mode=WIDTHxHEIGHTxFPS] [--decoder=auto|software|hardware] [--profile=CODEC] [--vaapi[=DEVICE] (Linux)] [--wayland-feedback (Linux)] [--managed-plugins] [--grayscale | --post-process=DIR --plugin-key=TRUSTED-PUBLIC.pem] [--overlay]\n\
     data-stream-v1 audio-output|data-output\n\
     audio-fixture [--channels=2]";
 
@@ -225,6 +252,64 @@ fn usage() -> String {
 fn run() -> control::Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    #[cfg(any(windows, target_os = "linux"))]
+    #[derive(Clone, Copy)]
+    enum Approval<'a> {
+        Group(&'a Path, &'a str),
+        Limits(session::limits::Review<'a>, &'a str),
+    }
+    #[cfg(any(windows, target_os = "linux"))]
+    let (args, approved) = match args.as_slice() {
+        [
+            "plugins",
+            "peers-v1",
+            "limits",
+            file,
+            receipt,
+            scope,
+            rest @ ..,
+        ] => {
+            let review = session::limits::Review::new(file, receipt, scope)?;
+            match rest {
+                ["preview", rate, step, horizon] => return review.preview(rate, step, horizon),
+                ["stream", confirmed, address, app, flags @ ..] => {
+                    if !plugins::authority::isolated() {
+                        return Err("stream constraints require isolated core providers".into());
+                    }
+                    let mut stream = vec!["stream", *address, *app];
+                    stream.extend_from_slice(flags);
+                    (stream, Some(Approval::Limits(review, confirmed)))
+                }
+                _ => return Err(usage().into()),
+            }
+        }
+        [
+            "plugins",
+            "peers-v1",
+            "stream",
+            file,
+            receipt,
+            address,
+            app,
+            flags @ ..,
+        ] => {
+            // Operator entry point only. No session option, provider message
+            // or launcher command can request an approval or group deployment.
+            if !plugins::authority::isolated() {
+                return Err("peer streams require isolated core providers".into());
+            }
+            let mut stream = vec!["stream", *address, *app];
+            stream.extend_from_slice(flags);
+            (stream, Some(Approval::Group(Path::new(*file), receipt)))
+        }
+        ["plugins", "peers-v1", "library", file, receipt] => {
+            return library_view::command(Path::new(file), receipt);
+        }
+        ["plugins", "peers-v1", rest @ ..] => {
+            return streaming_plugin_groups::command(application().id, rest);
+        }
+        _ => (args, None),
+    };
     let _scope = plugins::authority::enter(&args)?;
     if plugins::manager().run_command(&args)? || plugins::native::preflight(&args)? {
         return Ok(());
@@ -270,6 +355,10 @@ fn run() -> control::Result<()> {
         ["data-stream-v1", target] => plugins::native::extra::transfer(target)?,
         ["fixture"] if fixture() => {}
         ["fixture"] => return Err("unexpected fixture output".into()),
+        #[cfg(any(target_os = "linux", windows))]
+        [command @ ("ui-controllers-v1" | "ui-controllers-set-v1" | "ui-controller-policy-v1")] => {
+            input::profile::command(command)?;
+        }
         #[cfg(sdl_controllers)]
         ["input-status"] => {
             let source = input::status()?.ok_or("No mapped gamepad connected")?;
@@ -288,23 +377,28 @@ fn run() -> control::Result<()> {
             if options.launcher_handoff {
                 // This child owns one session. A closed launcher pipe is also a
                 // local disconnect, never permission to cancel a host game.
-                let token = Arc::clone(&stop);
-                std::thread::Builder::new()
-                    .name("launcher-lifetime".into())
-                    .spawn(move || {
-                        use std::io::Read;
-                        let mut byte = [0];
-                        let _ = std::io::stdin().read(&mut byte);
-                        token.store(true, Ordering::Release);
-                    })?;
+                viewer::listen(Arc::clone(&stop))?;
             }
             let mut first = Some(options);
             plugins::launch::play(
                 || {
-                    let options = match first.take() {
+                    #[allow(unused_mut)]
+                    let mut options = match first.take() {
                         Some(options) => options,
                         None => Stream::cli(flags)?,
                     };
+                    #[cfg(any(windows, target_os = "linux"))]
+                    match approved {
+                        // A retry requires the same approved deployment and
+                        // a fresh broker. No port or proposal survives it.
+                        Some(Approval::Group(file, receipt)) => {
+                            options.approve_peers(file, receipt)?
+                        }
+                        Some(Approval::Limits(review, confirmed)) => {
+                            review.approve(confirmed, &mut options)?
+                        }
+                        None => {}
+                    }
                     session::stream(addr, app, &stop, options)
                 },
                 |stage, seconds| {
@@ -402,4 +496,23 @@ fn interrupt() -> control::Result<Arc<AtomicBool>> {
     let observer = Arc::clone(&signal);
     ctrlc::set_handler(move || observer.store(true, Ordering::Release))?;
     Ok(signal)
+}
+
+#[cfg(all(test, any(windows, target_os = "linux")))]
+fn fixture_compiler() -> control::Result<std::process::Command> {
+    let cc = env::var_os("CC").unwrap_or_else(|| if cfg!(windows) { "gcc" } else { "cc" }.into());
+    let mut child = std::process::Command::new(&cc);
+    // A packaged test can have a System32-only PATH. Give just its compiler
+    // access to the specified toolchain's adjacent assembler and linker.
+    if cfg!(windows)
+        && let Some(bin) = Path::new(&cc).parent().filter(|p| p.is_absolute())
+    {
+        let path = env::var_os("PATH");
+        let inherited = path.iter().flat_map(env::split_paths);
+        child.env(
+            "PATH",
+            env::join_paths(std::iter::once(bin.to_owned()).chain(inherited))?,
+        );
+    }
+    Ok(child)
 }

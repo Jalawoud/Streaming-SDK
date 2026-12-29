@@ -2,6 +2,8 @@
 
 Start with the smallest operation your plugin needs to control. A pacing policy can own frame timing while the presenter submits the frame, an effect changes the pixels, and the host captures and encodes independently.
 
+For separately installed libraries, start with [the two-peer example](groups/README.md). It uses the same source and version resolver and requires separate caller, publisher and reader grants.
+
 ## Identify a plugin
 
 Give each published binding a stable `source` and a semantic `version`. Use a GitHub repository URL for a single plugin or a link to a JSON binding for several plugins in one repository. The owner and repository are case insensitive. The rest of the path is case sensitive. Keep the identity stable across releases. Record the actual revision separately in `commit` as a full 40-digit Git commit ID.

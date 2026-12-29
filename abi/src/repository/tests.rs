@@ -227,3 +227,73 @@ fn linked_configuration_uses_validated_settings() -> Result<()> {
     call(e, "slot.end", Value::Null)?;
     Ok(())
 }
+
+#[test]
+fn offline_table_only_accepts_the_reviewed_signed_bytes() -> Result<()> {
+    use openssl::pkey::PKey;
+    use openssl::sign::Signer;
+    let publisher = PKey::generate_ed25519().unwrap();
+    let bytes = b"streaming-module/1\ncontroller/face-map/1\nexample.swap\n\x01\x00\x02\x03";
+    let signature = Signer::new_without_digest(&publisher)
+        .unwrap()
+        .sign_oneshot_to_vec(bytes)
+        .unwrap();
+    let snapshot = object!({
+        "offline":{
+            "publisher_key":publisher.raw_public_key().unwrap(),
+            "sha256":openssl::sha::sha256(bytes),
+            "id":"example.swap",
+            "contract":"controller/face-map/1"
+        },
+        "artifact":{"bytes":bytes.as_slice(), "signature":signature}
+    });
+    let config = json(&snapshot)?;
+    let mut table = open(&config, None)?;
+    for method in [
+        "source.preview",
+        "store.read",
+        "store.change",
+        "slot.begin",
+        "install",
+        "paths.ensure",
+        "artifact",
+        "verify",
+        "face.apply",
+    ] {
+        assert_eq!(table.call(method, b"null").unwrap_err().code, 3);
+    }
+    assert!(table.call("luma8", &[23]).is_err());
+    assert_eq!(table.call("map", b"4096")?, b"8192");
+    assert_eq!(table.call("release", b"")?, b"null");
+    assert!(table.call("map", b"4096").is_err());
+    assert!(
+        open(
+            &config,
+            Some(Peer::new(|_, _| panic!("unexpected callback")))
+        )
+        .is_err()
+    );
+    for (path, value) in [
+        ("/offline/id", object!("example.other")),
+        ("/offline/contract", object!("post-process/luma-lut/1")),
+        ("/offline/publisher_key", object!(vec![0u8; 32])),
+        ("/offline/sha256", object!(vec![0u8; 32])),
+        ("/artifact/signature", object!(vec![0u8; 64])),
+        ("/artifact/signature", object!([])),
+        ("/artifact/bytes", object!(vec![0u8; 2561])),
+    ] {
+        let mut changed = snapshot.clone();
+        *changed.pointer_mut(path).unwrap() = value;
+        assert!(open(&json(changed)?, None).is_err(), "{path}");
+    }
+    let mut mixed = snapshot.clone();
+    mixed["private_data"] = object!("/tmp");
+    assert!(open(&json(mixed)?, None).is_err());
+    mixed = snapshot;
+    mixed["artifact"]["publisher_key"] = mixed["offline"]["publisher_key"].clone();
+    assert!(open(&json(mixed)?, None).is_err());
+    let mut oversized = config;
+    oversized.resize(16385, b' ');
+    assert!(open(&oversized, None).is_err());
+    Ok(())
+}

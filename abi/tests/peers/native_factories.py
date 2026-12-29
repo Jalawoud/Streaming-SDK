@@ -1,4 +1,5 @@
 """Test native provider selection, preflight and both factory lifecycles."""
+import os
 from pathlib import Path
 
 
@@ -14,7 +15,7 @@ def native_factories(Scenario):
                   version=1, size=layer_size)
     s = Scenario("native", dict(config, private_data=str(private)))
     s.call("layout", contract, dict(can_support=True, extra=True,
-                                    layout=[role, "core.video-filter", "so"]))
+                                    layout=[role, "core.video-filter", "dll" if os.name == "nt" else "so"]))
     s.call("selected", contract, 1)
     s.call("arrange", contract, dict(chain={role: [ident]},
                                      providers=[dict(id=ident, claims=[role], next=[])]))

@@ -1,0 +1,12 @@
+{
+  "version": 3,
+  "drivers": [],
+  "privileges": {
+    "level": "user",
+    "optional": [
+      {"interface": "streaming.worker", "major": 1, "operation": "encoder_plan"},
+      {"interface": "streaming.worker", "major": 1, "operation": "encoder_observe"},
+      {"interface": "streaming.worker", "major": 1, "operation": "capture_observe"}
+    ]
+  }
+}

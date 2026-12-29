@@ -18,19 +18,22 @@ platforms, signatures, classifications and reviewed routes.
 ## What is covered
 
 The checker scans every `.h` under [client/include](../client/include),
-[host/portable/include](../host/portable/include) and
-[host-plugins/capi/include](../host-plugins/capi/include), including nested directories.
-The 23 headers contain 84 application functions across both platform branches.
-Each branch exposes 83. Windows uses `streaming_draw_d3d11` and other targets use
+[host/portable/include](../host/portable/include),
+[host-plugins/capi/include](../host-plugins/capi/include) and
+[groups/adapter/include](../groups/adapter/include), including nested directories.
+It also scans the standalone launcher input, input policy, HUD and desktop input
+headers listed in `MODULE_HEADERS`. The 28 headers contain 92 application
+functions across both platform branches. Each branch exposes 91.
+Windows uses `streaming_draw_d3d11` and other targets use
 `streaming_draw_sdl`.
 
 | Reviewed table | Entries | Scope |
 | --- | ---: | --- |
-| [Functions](parity/native-c/functions.tsv) | 84 | Portable host, host and viewer plugin managers, compositor, pacing, clocks and stream compatibility |
-| [Helpers](parity/native-c/helpers.tsv) | 26 | Header-only calculations, feature checks and lookups |
-| [Callback fields](parity/native-c/callbacks.tsv) | 100 | Live function pointers in public structures, including provider extensions and stream I/O |
-| [Callback types](parity/native-c/callback_types.tsv) | 22 | Named callback signatures, including native registration and frame delivery |
-| [Explicit exceptions](parity/native-c/exceptions.tsv) | 4 | Three provider-owned entry point declarations and one retired field |
+| [Functions](parity/native-c/functions.tsv) | 92 | Portable host, plugin managers, compositor, timing, input, HUD and stream compatibility |
+| [Helpers](parity/native-c/helpers.tsv) | 28 | Header-only calculations, feature checks and lookups |
+| [Callback fields](parity/native-c/callbacks.tsv) | 129 | Public function pointers, including provider extensions, peer calls and stream I/O |
+| [Callback types](parity/native-c/callback_types.tsv) | 28 | Named callback signatures, including optional settings and timing hooks |
+| [Explicit exceptions](parity/native-c/exceptions.tsv) | 10 | Five provider declarations, four runtime-only callbacks and one retired field |
 
 Callback fields and named types are tracked separately from application calls.
 For example, a single [stream provider](../client/include/stream_provider.h)
@@ -57,10 +60,16 @@ error accessors.
   discover or load dependencies.
 - `StreamingRepairFrameV1.draw_next` is reserved to preserve the old layout. The
   [repair contract](../client/include/repair_provider.h) retires that callback.
+- `StreamingPeerQueryV1` and `streaming_peer_query_v1` belong to the
+  [peer library loader](../groups/adapter/include/streaming_peer.h).
+  The four connected-transport callbacks in
+  [stream_provider.h](../client/include/stream_provider.h) require an explicit
+  runtime resolver. The common ABI manager cannot approve network access.
+  The [sandbox review](../docs/sandbox/README.md) tracks all of these exceptions.
 - The [streaming forwarding header](../runtime/streaming/include/stream_compat.h)
   includes the public client header and contributes no additional declarations.
   Private runtime, JNI, platform bootstrap and implementation symbols are
-  outside the three public header roots. System headers and Vulkan declarations
+  outside these public header roots. System headers and Vulkan declarations
   supply types only. The ABI umbrella provides the common destination symbols.
 - This check establishes declaration and route coverage. It cannot establish
   callback behavior, struct offsets, hardware availability or support in a

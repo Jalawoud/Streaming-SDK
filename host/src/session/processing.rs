@@ -4,11 +4,13 @@
 //! process access, and cannot change the selected application or endpoint.
 
 mod audio;
+mod encoder;
 mod gamepad;
 mod input;
 mod launch;
 
 pub use audio::AudioPlan;
+pub use encoder::{CaptureObservation, CaptureStatus, EncoderObservation, EncoderPlan};
 pub use gamepad::GamepadPlan;
 pub use input::InputPlan;
 pub use launch::LaunchPlan;
@@ -31,3 +33,13 @@ pub const GAMEPAD_PLAN: Hook<StreamInfo, Option<GamepadPlan>> =
 /// Hints for the authorized game process on a fresh launch.
 #[cfg(feature = "interfaces")]
 pub const LAUNCH_PLAN: Hook<StreamInfo, Option<LaunchPlan>> = Hook::new("session.launch_plan.v1");
+/// Request independently revocable encoder hints for the selected PLAY.
+#[cfg(feature = "interfaces")]
+pub const ENCODER_PLAN: Hook<StreamInfo, Option<EncoderPlan>> =
+    Hook::new("session.encoder_plan.v1");
+/// Best-effort notifications after encoding. No frame contents cross IPC.
+#[cfg(feature = "interfaces")]
+pub const ENCODER_OBSERVE: Hook<EncoderObservation, ()> = Hook::new("session.encoder_observe.v1");
+/// A host-owned capture attempt settled. No image, target identity or device access.
+#[cfg(feature = "interfaces")]
+pub const CAPTURE_OBSERVE: Hook<CaptureObservation, ()> = Hook::new("session.capture_observe.v1");

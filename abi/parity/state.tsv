@@ -74,3 +74,4 @@ host	streaming_host_sdk::state::worker::serve_run	adapter	state.broker.check_com
 host	streaming_host_sdk::state::worker::serve_run_reported	adapter	state.broker.dispatch	Governed mode preserves the one-shot result and original decision for the caller.
 host	streaming_host_sdk::state::worker::serve_with_interfaces	adapter	state.broker.dispatch	Resolve, invoke and defer service operations through the checked SDK broker with per-operation grants.
 host	streaming_host_sdk::state::worker::serve_with_settings	adapter	state.broker.dispatch	Pass scoped settings publication and snapshot callbacks to the SDK broker alongside state and services.
+host/sandbox	streaming_sandbox::files::FileSet::read_checked	owner	state.alias.read	Broker-side read of an approved alias after current authority and file checks.

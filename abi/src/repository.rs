@@ -11,6 +11,7 @@ use streaming_client_plugins::{
     storage, store,
 };
 
+mod offline;
 mod selection;
 pub(crate) use selection::project;
 #[cfg(test)]
@@ -41,6 +42,9 @@ fn backend<T>(r: sdk::Result<T>) -> Result<T> {
 }
 
 pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
+    if offline::selected(config) {
+        return offline::open(config, peer);
+    }
     let manager = if parse::<Value>(config)? == object!({}) {
         None
     } else {
@@ -379,22 +383,8 @@ impl Endpoint for Library {
                 }
                 self.admit(backend(sdk::verify(&dir, &key))?, strength)
             }
-            "map" | "luma8" | "luma10" | "table" => match (&self.operation, method) {
-                (Some(Operation::Face(map)), "map") => json(map.apply(parse(input)?)),
-                (Some(Operation::Luma(lut)), "table") => json(&lut.video_table(parse(input)?)[..]),
-                (Some(Operation::Luma(lut)), "luma8" | "luma10") => {
-                    if method == "luma10" && !input.len().is_multiple_of(2) {
-                        return Err(Error::invalid("incomplete ten bit sample"));
-                    }
-                    let mut data = input.to_vec();
-                    lut.map_luma(&mut data, method == "luma10");
-                    Ok(data)
-                }
-                _ => Err(Error::invalid("no matching verified operation")),
-            },
-            "release" => {
-                self.operation = None;
-                json(())
+            "map" | "luma8" | "luma10" | "table" | "release" => {
+                offline::apply(&mut self.operation, method, input)
             }
             _ => self.administrative(method, input),
         }

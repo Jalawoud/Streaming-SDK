@@ -1,4 +1,5 @@
 """Decoder packet maps, focused input and renderer-free compositor calls."""
+import os
 from pathlib import Path
 
 
@@ -41,16 +42,22 @@ def native_frames(Scenario):
     s.call("media.feedback", [0, 10], [0, 42, 10])
     s.call("media.close", result=None)
 
-    # An empty compositor supports SDL operations without a display or a GPU.
+    # An empty compositor needs no device. The Windows entry still requires
+    # host-pinned D3D11 resources. Their names must convey no authority.
     for role in ("video-draw/1", "video-source/1"):
         s.peer("native.authorize", dict(config, contract=role), True)
     video = dict(contract="video-draw/1", width=128, height=64, format=1, fps=60)
     s.call("draw.open", dict(video=video), None)
     s.call("draw.count", result=0)
+    s.call("draw.effect_plan", result=None)
     s.call("draw.redraw", 10, False)
-    s.call("draw.sdl", [{}, 1, 100, 0], None)
+    if os.name == "nt":
+        s.error("draw.sdl", [{}, 1, 100, 0], code=3, diagnostic=b"unsupported operation")
+        s.error("draw.d3d11", ["back", "frame"], diagnostic=b"missing resource or wrong kind")
+    else:
+        s.call("draw.sdl", [{}, 1, 100, 0], None)
     s.call("draw.reset", result=None)
     s.call("draw.viewport", result=[[0.0, 0.0, 1.0, 1.0]]*2)
     s.call("draw.close", result=None)
     s.run(prefix=("media.send", "media.keyframe", "media.receive", "media.desktop", "media.focused",
-                  "media.feedback", "draw."), omitted={"draw.d3d11"})
+                  "media.feedback", "draw."), omitted=set() if os.name == "nt" else {"draw.d3d11"})

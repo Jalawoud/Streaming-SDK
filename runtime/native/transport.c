@@ -67,7 +67,12 @@ uint64_t ml_frame_clock(void) {
   return q.QuadPart / freq.QuadPart * 1000000ULL +
          q.QuadPart % freq.QuadPart * 1000000ULL / freq.QuadPart;
 #else
-  return LiGetMicroseconds();
+  // The common clock initializes its epoch lazily. Its first sample can
+  // truncate to zero, which frame metadata reserves for "unknown".
+  // Clamp just that first microsecond so all later timestamps keep their
+  // normal epoch and an immediate second sample cannot move backwards.
+  const uint64_t now = LiGetMicroseconds();
+  return now ? now : 1;
 #endif
 }
 
@@ -160,19 +165,29 @@ int ml_copy_unit(const void *opaque, uint8_t *out, size_t len,
 
 #if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
 extern int streaming_pad_effect(uint32_t, uint16_t, uint16_t, uint32_t, const uint8_t*, uint16_t);
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+extern int streaming_controller_effect(uint16_t, uint32_t, uint16_t, uint16_t);
+#else
+static int streaming_controller_effect(uint16_t slot, uint32_t kind, uint16_t low, uint16_t high) {
+  (void)slot; (void)kind; (void)low; (void)high;
+  return 0;
+}
+#endif
 extern uint32_t streaming_input_motors(uint32_t kind, uint16_t low, uint16_t high);
-static void route_motors(uint32_t kind, uint16_t low, uint16_t high,
+static void route_motors(uint16_t pad, uint32_t kind, uint16_t low, uint16_t high,
                          void (*linked)(uint16_t, uint16_t, uint16_t)) {
+  if (pad >= 16) return;
   const uint32_t mapped = streaming_input_motors(kind, low, high);
   low = (uint16_t)mapped;
   high = (uint16_t)(mapped >> 16);
+  if (streaming_controller_effect(pad, kind, low, high) || pad) return;
   if (!streaming_pad_effect(kind, low, high, 0, NULL, 0)) linked(0, low, high);
 }
 void ml_motors(uint16_t pad, uint16_t low, uint16_t high) {
-  if (!pad) route_motors(1, low, high, ml_pad_rumble);
+  route_motors(pad, 1, low, high, ml_pad_rumble);
 }
 void ml_triggers(uint16_t pad, uint16_t low, uint16_t high) {
-  if (!pad) route_motors(2, low, high, ml_pad_trigger_rumble);
+  route_motors(pad, 2, low, high, ml_pad_trigger_rumble);
 }
 void ml_waveform(uint16_t pad, uint32_t seq, const uint8_t* pcm, uint16_t frames) {
   if (!pad && frames <= ML_HAPTICS_MAX_FRAMES &&
@@ -183,6 +198,7 @@ void ml_device_report(uint16_t pad, uint8_t length, const uint8_t* data) {
   if (!pad) streaming_pad_effect(4, 0, 0, 0, data, length);
 }
 void ml_motion_rate(uint16_t pad, uint8_t type, uint16_t rate) {
+  if (streaming_controller_effect(pad, 6, type, rate)) return;
   if (!pad && !streaming_pad_effect(6, type, rate, 0, NULL, 0)) ml_pad_request_motion(pad, type, rate);
 }
 #endif
@@ -280,7 +296,7 @@ uint32_t ml_pad_read(Pad p[XUSER_MAX_COUNT]) {
 }
 #endif
 // GameStream's player-one index is zero; its bitmap is bit zero.
-enum { PLAYER_ONE = 0, PLAYER_ONE_MASK = 1 << PLAYER_ONE };
+enum { PLAYER_ONE = 0 };
 // Provider descriptors are sized by the selected transport, never the generic
 // controller table. The linked PS speaker uses an aliased flag and its own owner.
 static uint32_t pad_descriptor_size(int family, uint16_t caps) {
@@ -296,30 +312,32 @@ int ml_pad_attribute_size(uint8_t family, uint16_t caps) {
   if (caps & ~allowed) return -1;
   return (int)pad_descriptor_size(family, caps);
 }
-int ml_pad_arrive(int family, int touchpad, uint16_t output, uint64_t speaker_owner,
+int ml_pad_arrive(uint16_t mask, int family, int touchpad, uint16_t output, uint64_t speaker_owner,
                   uint32_t buttons, const uint8_t* attributes, uint32_t length) {
   if (pad_descriptor_size(family, output) != length || (length && !attributes)) return -1;
   (void)speaker_owner;
-  return LiSendControllerArrivalEvent(PLAYER_ONE, PLAYER_ONE_MASK, (uint8_t)family,
+  return LiSendControllerArrivalEvent(PLAYER_ONE, mask, (uint8_t)family,
       buttons,
       LI_CCAP_ANALOG_TRIGGERS | (touchpad ? LI_CCAP_TOUCHPAD : 0) | (output & 0x1ff));
 }
-int ml_pad_touch(uint8_t surface, uint8_t event, uint32_t finger, float x, float y, float pressure) {
+int ml_pad_touch(uint8_t player, uint8_t surface, uint8_t event, uint32_t finger, float x, float y, float pressure) {
+  if (player >= 16 || surface > 1 || finger > 1) return -1;
   if (!(LiGetHostFeatureFlags() & LI_FF_CONTROLLER_TOUCH_EVENTS)) return 0;
-  return LiSendControllerTouchEvent2(PLAYER_ONE, event, surface, finger, x, y, pressure);
+  return LiSendControllerTouchEvent2(player, event, surface, finger, x, y, pressure);
 }
-int ml_pad_motion(uint8_t type, float x, float y, float z) {
+int ml_pad_motion(uint8_t player, uint8_t type, float x, float y, float z) {
+  if (player >= 16 || type < 1 || type > 2) return -1;
   if (!(LiGetHostFeatureFlags() & LI_FF_CONTROLLER_TOUCH_EVENTS)) return 0;
-  return LiSendControllerMotionEvent(PLAYER_ONE, type, x, y, z);
+  return LiSendControllerMotionEvent(player, type, x, y, z);
 }
 int ml_pad_battery(uint8_t state, uint8_t percent) {
   const int result = LiSendControllerBatteryEvent(PLAYER_ONE, state, percent);
   return result == LI_ERR_UNSUPPORTED ? 0 : result;
 }
-int ml_pad_attach_slot(uint8_t player, uint16_t mask, uint8_t family, int battery) {
-  if (player >= 16) return -1;
-  return LiSendControllerArrivalEvent(player, mask, family, 0xf3ff,
-                                     LI_CCAP_ANALOG_TRIGGERS | (battery ? LI_CCAP_BATTERY_STATE : 0));
+int ml_pad_attach_slot(uint8_t player, uint16_t mask, uint8_t family, uint16_t caps) {
+  if (player >= 16 || family > 4 || (caps & ~0x17e)) return -1;
+  uint32_t buttons = 0xf3ff | ((caps & LI_CCAP_TOUCHPAD) && family != LI_CTYPE_STEAM ? 0x100000 : 0);
+  return LiSendControllerArrivalEvent(player, mask, family, buttons, LI_CCAP_ANALOG_TRIGGERS | caps);
 }
 int ml_pad_slot_battery(uint8_t player, uint8_t state, uint8_t percent) {
   if (player >= 16) return -1;

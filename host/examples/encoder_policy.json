@@ -1,0 +1,27 @@
+{
+  "processing": {"applications": [42]},
+  "providers": [{
+    "package": {
+      "id": "example.encoder-policy",
+      "pinned_key": "plugin.pem",
+      "signature": "plugin.sig",
+      "executable": "worker"
+    },
+    "interface": "example.encoder-policy",
+    "major": 1,
+    "session_scope": {"applications": [42]}
+  }],
+  "hooks": [{
+    "name": "session.encoder_plan.v1",
+    "timeout_ms": 50,
+    "participants": [{"interface": "example.encoder-policy", "major": 1, "operation": "configure"}]
+  }, {
+    "name": "session.encoder_observe.v1",
+    "timeout_ms": 50,
+    "participants": [{"interface": "example.encoder-policy", "major": 1, "operation": "observe"}]
+  }, {
+    "name": "session.capture_observe.v1",
+    "timeout_ms": 50,
+    "participants": [{"interface": "example.encoder-policy", "major": 1, "operation": "capture"}]
+  }]
+}

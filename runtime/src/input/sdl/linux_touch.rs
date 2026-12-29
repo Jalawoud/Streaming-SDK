@@ -50,13 +50,12 @@ impl Reader {
             Err(_) => return None,
         };
         println!(
-            "[input] DualSense touchpad via {} {} for {path}",
+            "[input] DualSense touchpad via {}",
             if matches!(file, Source::Hid(_)) {
                 "direct"
             } else {
                 "touch service"
-            },
-            node.display()
+            }
         );
         Some(Self {
             file,

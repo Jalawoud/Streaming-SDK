@@ -1,6 +1,23 @@
 # Host log storage and incident collection
 
-The `logs` domain requires the `host-managers` feature (included in `managers`).
+## Read-only severity parsing
+
+Build the ABI with `--no-default-features --features host-log-values`
+and open `logs` with `{}`. The only available method is `parse_log_level`.
+It accepts a JSON threshold name or number such as `"warning"` or `3` and
+returns an integer from 0 through 6. Invalid values return
+`STREAMING_INVALID`. The parser neither retains a callback nor opens a
+store. The profile accepts no owner, directory or database path. It cannot
+export a logger or record, visit or collect diagnostics.
+
+See [the isolated log parser test](tests/isolated_client/README.md#log-level-parser-through-the-c-abi)
+for a direct and sandboxed comparison.
+
+## Host management
+
+Log storage requires the `host-managers` feature (included in `managers`).
+Enabling this feature always selects the full domain, even with
+`host-log-values` enabled too.
 Only a trusted host should open these handles. The host selects the owner,
 controls the store directory and can access records for every provider.
 Give plugins a scoped logger.

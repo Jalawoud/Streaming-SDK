@@ -2,8 +2,10 @@
 """Inventory SDK operations and correlate per-binding LLVM execution evidence."""
 import argparse
 from collections import Counter, defaultdict
+from contextlib import ExitStack
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -28,6 +30,10 @@ CRATES = {
     "modules/updates": "",
     "runtime": "",
     "runtime/streaming": "",
+    "runtime/launch-sdk": "",
+    "runtime/multiseat": "",
+    "groups": "",
+    "groups/adapter": "trusted-embedding",
 }
 
 # Additional product modules have their own Cargo feature sets.
@@ -64,17 +70,50 @@ def features_for(crate):
     return (CRATES | MODULES | TARGET_CRATES)[crate]
 
 
+CATALOG_ROLES = {"shared", "client", "host-protocol-values", "host-modules",
+                 "client-modules", "host-managers", "client-managers"}
+
+
+def catalog_roles(value):
+    """Require an explicit, complete set of enabled roles for a partial build."""
+    roles = value.split(",")
+    if not set(roles) <= CATALOG_ROLES or len(set(roles)) != len(roles):
+        raise argparse.ArgumentTypeError("expected distinct roles from " + ", ".join(sorted(CATALOG_ROLES)))
+    return set(roles) | {"shared"}
+
+
+def linked_contract(root, domain, roles):
+    table = root / "contracts" / (domain + ".tsv")
+    mapping = table.parent / "roles" / table.name
+    if roles is None or not mapping.is_file():
+        return table.read_bytes()
+    selected = bytearray()
+    entries = mapping.read_text(encoding="utf-8").splitlines()
+    for row, permission in zip(table.read_bytes().splitlines(keepends=True), entries, strict=True):
+        name, role = permission.split("\t")
+        if name.encode() != row.partition(b"\t")[0] or role not in CATALOG_ROLES:
+            raise ValueError(f"role assignment does not match {domain}.{name}")
+        if role in roles:
+            selected.extend(row)
+    return bytes(selected)
+
+
 def read_doc(args, crate):
     manifest = args.root / crate / "Cargo.toml"
     package = tomllib.loads(manifest.read_text())
     name = package.get("lib", {}).get("name", package["package"]["name"].replace("-", "_"))
     if not args.reuse:
-        command = ["cargo", "+" + args.toolchain, "rustdoc", "--locked", "--lib",
+        toolchain = [] if args.toolchain == "PATH" else ["+" + args.toolchain]
+        command = ["cargo", *toolchain, "rustdoc", "--locked", "--lib",
                    "--manifest-path", str(manifest), "--target-dir", str(args.target_dir)]
         if args.target:
             command.extend(["--target", args.target])
         if args.offline:
             command.append("--offline")
+        if crate == "groups/adapter":
+            # The worker loader is a standalone binary. Only inspect the
+            # public Rust API for applications embedding a trusted table.
+            command.append("--no-default-features")
         if features_for(crate):
             command.extend(["--features", features_for(crate)])
         # Hosts also call public #[doc(hidden)] APIs such as queued activities.
@@ -134,7 +173,7 @@ def declarations(root, crate, doc):
             if span:
                 location = (workspace / span["filename"]).resolve()
                 if location.is_relative_to(root):
-                    file = str(location.relative_to(root))
+                    file = location.relative_to(root).as_posix()
                     begin, end = span["begin"][0], span["end"][0]
             row = dict(crate=crate, kind=value or kind, file=file, begin=begin, end=end)
             if value:
@@ -171,7 +210,8 @@ def executed(root, filename):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
-    parser.add_argument("--toolchain", default="nightly-2026-08-20")
+    parser.add_argument("--toolchain", default="nightly-2026-08-20",
+                        help="rustup toolchain name, or PATH for a standalone JSON-capable rustdoc")
     parser.add_argument("--target-dir", type=Path, required=True)
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--reuse", action="store_true", help="read existing rustdoc JSON")
@@ -180,6 +220,10 @@ def main():
                         help="include first-party modules (default enabled)")
     parser.add_argument("--verify-library", action="store_true",
                         help="compare every linked domain contract against its source TSV")
+    parser.add_argument("--catalog-roles", type=catalog_roles,
+                        help="comma-separated roles enabled in a reduced --verify-library build")
+    parser.add_argument("--dll-dir", type=Path, action="append", default=[],
+                        help="trusted Windows library dependency directory (repeatable)")
     parser.add_argument("--require-all", action="store_true",
                         help="require all catalog domains and constants for this target in the linked build")
     parser.add_argument("--crate", choices=sorted(CRATES.keys() | MODULES.keys() | TARGET_CRATES.keys()), action="append", help="repeat to limit scope")
@@ -200,13 +244,20 @@ def main():
         args.verify_library = True
     if args.verify_library and not args.library:
         parser.error("--verify-library requires --library")
+    if args.catalog_roles and (args.require_all or not args.verify_library):
+        parser.error("--catalog-roles requires --verify-library and excludes --require-all")
+    if args.dll_dir and (sys.platform != "win32" or not args.library):
+        parser.error("--dll-dir requires Windows and --library")
     if args.library:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bindings/python"))
         from streaming_sdk import SDK
         target = args.library.resolve()
         with target.open("rb") as stream:
             library_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
-        library = SDK(target)
+        with ExitStack() as paths:
+            for path in args.dll_dir:
+                paths.enter_context(os.add_dll_directory(str(path.resolve(strict=True))))
+            library = SDK(target)
         domains = sorted(library.domains())
         if args.require_all and set(domains) != set(contracts):
             parser.error(f"library domain mismatch: {sorted(set(contracts) ^ set(domains))}")
@@ -217,7 +268,7 @@ def main():
                     if domain not in contracts:
                         parser.error(f"unknown domain in library: {domain}")
                     table = bridge.call("catalog", domain.encode())
-                    if table != (root / "contracts" / (domain + ".tsv")).read_bytes():
+                    if table != linked_contract(root, domain, args.catalog_roles):
                         parser.error(f"stale operation catalog in library for {domain}")
     reports = {}
     for item in args.coverage:
@@ -265,7 +316,8 @@ def main():
         parser.error(f"library constant mismatch: {sorted(matched_values ^ linked_values)}")
     queues = Counter(r["review"] for r in rows)
     missing = None if domains is None else sorted(set(queues) - set(domains) - {"unassigned"})
-    json.dump(dict(crates=metadata, reports=sorted(reports), domains=domains,
+    profile = {"catalog_roles": sorted(args.catalog_roles)} if args.catalog_roles else {}
+    json.dump(dict(**profile, crates=metadata, reports=sorted(reports), domains=domains,
                    library_sha256=library_sha256, contracts_verified=args.verify_library,
                    missing_review_domains=missing, strategies=Counter(r["strategy"] for r in rows),
                    counts=Counter(r["kind"] for r in rows),

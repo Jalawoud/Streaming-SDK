@@ -770,7 +770,7 @@ pub(in crate::moonlight) fn prepare(
     let retained = Arc::new(VideoLayer::start(|| Ok(KeepFrame))?);
     let mut registry = EncoderRegistry::default();
     register_builtin(&mut registry);
-    ctx.hooks.attach_regions(&mut registry);
+    ctx.hooks.attach_encoder_policy(&mut registry);
     let desktop_state = crate::capture::desktop::observe();
     let secure = desktop_state.secure == Some(true);
     let temporary = secure || desktop_state.saver == Some(true);
@@ -782,9 +782,25 @@ pub(in crate::moonlight) fn prepare(
     }
     // Preserve native HDR first. Qualify enhancement on native SDR textures
     // before the ordinary SDR fallbacks. A failed effect cannot cost a session.
-    let capture: Vec<_> = capture_routes(display.prefer_ddx || temporary, hdr_available)
+    let source_live = ctx
+        .hooks
+        .begin_desktop_media(!temporary && desktop_state.secure == Some(false));
+    let mut cpu_registry = (!requested_hdr && config.pyrowave.is_none() && !temporary)
+        .then(|| {
+            ctx.pairing.encoder().cpu_capture_registry(
+                &snapshot.value,
+                ctx.hooks.prefer_encoder(),
+                source_live.clone(),
+            )
+        })
+        .flatten();
+    let mut capture: Vec<_> = capture_routes(display.prefer_ddx || temporary, hdr_available)
         .filter(|route| !secure || route.duplication())
         .collect();
+    if let Some(cpu) = &mut cpu_registry {
+        ctx.hooks.attach_encoder_policy(cpu);
+        capture.sort_by_key(|route| !route.0.cpu());
+    }
     let enhancement = config.rtx_hdr.filter(|_| requested_hdr);
     let routes: Vec<_> = capture
         .iter()
@@ -901,6 +917,11 @@ pub(in crate::moonlight) fn prepare(
             }
             // The real request can be denied only after its alternate capture
             // inputs are accounted for. Keep inconclusive attempts recoverable.
+            // The worker can never see native textures, adapter handles or HDR states.
+            let registry = cpu_registry
+                .as_ref()
+                .filter(|_| route.0.cpu() && matches!(encode_config.input, FrameKind::Cpu(_)))
+                .unwrap_or(&registry);
             let pending = other_capture_input_pending(&inventory, index)
                 .then(|| registry.with_pending_input_alternative());
             earlier_encode_inconclusive = true;
@@ -910,7 +931,7 @@ pub(in crate::moonlight) fn prepare(
             cause = "encoder initialization failed for the captured format";
             let encoder = EncoderModule::start_configured(
                 &snapshot.value,
-                pending.as_ref().unwrap_or(&registry),
+                pending.as_ref().unwrap_or(registry),
                 encode_config,
                 &mut request,
                 ctx.hooks.prefer_encoder(),
@@ -998,7 +1019,8 @@ pub(in crate::moonlight) fn prepare(
                             display.prefer_ddx,
                             desktop_state,
                             Instant::now(),
-                        ),
+                        )
+                        .with_source_lease(source_live),
                         display,
                     }),
                     input,

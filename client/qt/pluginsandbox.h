@@ -18,10 +18,9 @@ inline bool savedCoreSandbox(const QSettings &settings) {
 inline bool coreWorkerIsolation = true;
 inline bool coreSandboxActive() { return coreWorkerIsolation; }
 
+inline bool localFilterWorkersReady = false;
 #ifdef Q_OS_LINUX
 #include "../../plugins/native/plugin_guest.h"
-
-inline bool localFilterWorkersReady = false;
 
 // Never pass the namespace to unrelated children (including URL handlers).
 // The viewer passes it on only to a worker for a locally installed filter.
@@ -66,6 +65,8 @@ inline bool initializePluginRuntime(bool smoke) {
     pluginGuestFd = streaming_guest_namespace();
     if (pluginGuestFd < 0) qWarning("Cannot create a guest administrator namespace for local filters");
   }
+#endif
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
   localFilterWorkersReady = !smoke;
 #else
   Q_UNUSED(smoke);

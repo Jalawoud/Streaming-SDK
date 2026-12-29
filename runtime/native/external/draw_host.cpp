@@ -2,6 +2,7 @@
 // successful draw can replace only this callback's designated surface.
 #include "draw_wire.h"
 #include <cmath>
+#include <cstdio>
 #include <memory>
 #ifdef _WIN32
 #include "draw_d3d_host.h"
@@ -89,6 +90,19 @@ int32_t effect(void *ctx, const StreamingDrawFrameV1 *frame) {
   return paint(ctx, frame, nullptr);
 }
 
+int32_t plan(void *ctx, StreamingEffectPlanV1 *result) try {
+  Bytes out;
+  StreamingEffectPlanV1 reply{};
+  if (!result || result->size != sizeof(reply) ||
+      !call(ctx, GetPlan, {}, out, sizeof(reply)) || out.size() != sizeof(reply) ||
+      !Reader(out).read(reply) || reply.size != sizeof(reply) ||
+      reply.scale > STREAMING_SCALE_SHARP_BILINEAR || reply.deband > 16 || reply.dither > 2) return -1;
+  *result = reply;
+  return 0;
+} catch (...) {
+  return -1;
+}
+
 int32_t redraw(void *ctx, uint64_t now) try {
   Bytes in, out;
   append(in, now);
@@ -113,8 +127,17 @@ void viewport(void *ctx, StreamingViewportV1 *area) try {
 
 } // namespace
 
-bool draw_table(StreamingDrawMediaV1 &table, uint64_t callbacks) {
+bool draw_table(StreamingDrawPlanV1 &api, uint64_t callbacks, uint32_t capabilities) {
   using namespace drawing;
+  auto &table = api.draw;
+  if (capabilities == STREAMING_DRAW_PLAN) {
+    if (callbacks != Plan) return false;
+    table.base.size = sizeof(api);
+    table.base.reset = nullptr;
+    api.plan = plan;
+    return true;
+  }
+  if (capabilities & ~(STREAMING_DRAW_PICTURE | STREAMING_DRAW_PREVIOUS)) return false;
   if (!(callbacks & (Layer | Effect | Viewport)) || (callbacks & ~(Layer | Effect | Viewport | Redraw)))
     return false;
   table.base.size = sizeof(table);
@@ -126,8 +149,15 @@ bool draw_table(StreamingDrawMediaV1 &table, uint64_t callbacks) {
 }
 
 bool draw_open(Host &h, const StreamingDrawOpenV1 &info) {
+  if (h.capabilities == STREAMING_DRAW_PLAN)
+    return info.backend == STREAMING_DRAW_PLANNING && !info.device;
   auto s = std::make_unique<Session>();
   if (!s->presenter.open(h, info)) return false;
+#ifdef _WIN32
+  std::fprintf(stderr, "[draw] isolated callback rendering on software D3D11 WARP\n");
+#else
+  std::fprintf(stderr, "[draw] isolated callback rendering on software Mesa llvmpipe\n");
+#endif
   h.extra = s.release();
   return true;
 }

@@ -51,22 +51,64 @@ impl Image {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn valid_image(image: &[u8], sdk: bool) -> bool {
+    let machine: u16 = match std::env::consts::ARCH {
+        "x86_64" => 62,
+        "aarch64" => 183,
+        _ => return false,
+    };
+    image.len() >= 64
+        && image.starts_with(b"\x7fELF\x02\x01\x01")
+        && (image[16..18] == 3u16.to_le_bytes() || (sdk && image[16..18] == 2u16.to_le_bytes()))
+        && image[18..20] == machine.to_le_bytes()
+}
+
+#[cfg(windows)]
+fn valid_image(image: &[u8], sdk: bool) -> bool {
+    sdk && windows_worker(image)
+}
+
+// Only locally selected, architecture-matched console executables. Never
+// substitute a DLL loader for a worker. This checks the file format at import,
+// not the trustworthiness of the image. Windows loads it inside AppContainer.
+#[cfg(any(windows, test))]
+fn windows_worker(image: &[u8]) -> bool {
+    let machine: u16 = match std::env::consts::ARCH {
+        "x86_64" => 0x8664,
+        "aarch64" => 0xaa64,
+        _ => return false,
+    };
+    if image.len() < 64 || !image.starts_with(b"MZ") {
+        return false;
+    }
+    let offset = u32::from_le_bytes(image[60..64].try_into().unwrap()) as usize;
+    let Some(pe) = image.get(offset..) else {
+        return false;
+    };
+    if offset < 64 || pe.len() < 24 + 70 || !pe.starts_with(b"PE\0\0") {
+        return false;
+    }
+    let word = |i: usize| u16::from_le_bytes([pe[i], pe[i + 1]]);
+    let sections = usize::from(word(6));
+    let optional = usize::from(word(20));
+    word(4) == machine
+        && (1..=96).contains(&sections)
+        && optional >= 70
+        && 24 + optional + 40 * sections <= pe.len()
+        && word(22) & 0x2002 == 0x0002 // executable, not a DLL
+        && word(24) == 0x20b // PE32+
+        && word(24 + 68) == 3 // console
+}
+
 fn parse(binding: &[u8], image: &[u8]) -> Result<(Manifest, String, bool)> {
     let b: Binding = serde_json::from_slice(binding).map_err(|_| Problem::InvalidPackage)?;
-    let machine = match std::env::consts::ARCH {
-        "x86_64" => 62u16,
-        "aarch64" => 183,
-        _ => return Err(Problem::Incompatible.into()),
-    };
     let sdk = b.contract == "video-filter-worker/1";
     if !packaged::valid_core_id(&b.id)
         || !b.id.starts_with("core.video-filter.")
         || (!sdk && b.contract != "video-filter/1")
         || !settings::supported(&b.settings)
-        || image.len() < 64
-        || !image.starts_with(b"\x7fELF\x02\x01\x01")
-        || !(image[16..18] == 3u16.to_le_bytes() || (sdk && image[16..18] == 2u16.to_le_bytes()))
-        || image[18..20] != machine.to_le_bytes()
+        || !valid_image(image, sdk)
     {
         return Err(Problem::InvalidPackage.into());
     }
@@ -79,18 +121,36 @@ fn parse(binding: &[u8], image: &[u8]) -> Result<(Manifest, String, bool)> {
         "id": format!("local.{}", &b.id[5..]), "name": b.name, "version": b.version,
         "description": description,
         "publisher": "Unsigned local plugin", "category": "Video", "contract": CONTRACT,
-        "platforms": ["linux"], "settings": b.settings, "sha256": hex::encode(sha256(image))
+        "platforms": [std::env::consts::OS], "settings": b.settings, "sha256": hex::encode(sha256(image))
     }))?;
     manifest.validate().map_err(|_| Problem::InvalidPackage)?;
     Ok((manifest, b.id, sdk))
 }
 
+#[cfg(target_os = "linux")]
+use crate::plugins::bounded_file as read;
+
+#[cfg(windows)]
+fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
+    use std::io::Read;
+    // The supervisor pins the local drive and ancestors while opening a
+    // regular file. Read the checked handle once. No plugin path survives.
+    let file = streaming_worker_windows::open_package_file(&std::path::absolute(path)?)?;
+    let len = file.metadata()?.len();
+    if len > limit as u64 {
+        return Err(Problem::InvalidPackage.into());
+    }
+    let mut data = Vec::with_capacity(len as usize);
+    file.take(len + 1).read_to_end(&mut data)?;
+    if data.len() as u64 != len {
+        return Err(Problem::InvalidPackage.into());
+    }
+    Ok(data)
+}
+
 pub(crate) fn import(binding: &Path, library: &Path) -> Result<Installed> {
-    let read = |path: &Path, limit| {
-        crate::plugins::bounded_file(path, limit).map_err(|_| Problem::InvalidPackage)
-    };
-    let declaration = read(binding, MAX_BINDING)?;
-    let image = read(library, MAX_IMAGE)?;
+    let declaration = read(binding, MAX_BINDING).map_err(|_| Problem::InvalidPackage)?;
+    let image = read(library, MAX_IMAGE).map_err(|_| Problem::InvalidPackage)?;
     let (manifest, _, sdk) = parse(&declaration, &image)?;
     if sdk != (library.extension().is_some_and(|ext| ext == "worker")) {
         return Err(Problem::InvalidPackage.into());
@@ -139,6 +199,54 @@ pub(crate) fn checked(item: &Installed) -> Result<Image> {
 mod tests {
     use super::*;
 
+    fn console() -> Vec<u8> {
+        let mut image = vec![0; 64 + 24 + 240 + 40];
+        image[..2].copy_from_slice(b"MZ");
+        image[60] = 64;
+        let pe = &mut image[64..];
+        pe[..4].copy_from_slice(b"PE\0\0");
+        pe[4..6].copy_from_slice(
+            &if cfg!(target_arch = "x86_64") {
+                0x8664u16
+            } else {
+                0xaa64u16
+            }
+            .to_le_bytes(),
+        );
+        pe[6] = 1;
+        pe[20] = 240;
+        pe[22] = 2;
+        pe[24..26].copy_from_slice(&0x20bu16.to_le_bytes());
+        pe[24 + 68] = 3;
+        image
+    }
+
+    #[test]
+    fn local_windows_header_requires_a_matching_console_executable() {
+        let image = console();
+        assert!(windows_worker(&image));
+        for len in 0..image.len() {
+            assert!(!windows_worker(&image[..len]));
+        }
+        for (offset, value) in [
+            (0, 0),
+            (60, 20),
+            (63, 255),
+            (64, 0),
+            (68, 0),
+            (70, 0),
+            (84, 68),
+            (86, 0),
+            (87, 0x20),
+            (89, 1),
+            (156, 2),
+        ] {
+            let mut invalid = image.clone();
+            invalid[offset] = value;
+            assert!(!windows_worker(&invalid), "offset {offset}");
+        }
+    }
+
     #[test]
     fn local_images_start_disabled_and_are_rechecked_before_use() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -146,16 +254,22 @@ mod tests {
         let library = dir.path().join("levels.so");
         let executable = dir.path().join("levels.worker");
         // A header suffices for admission. No executable code is needed here.
-        let mut image = [0_u8; 64];
-        image[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-        image[16] = 3;
-        image[18] = if cfg!(target_arch = "x86_64") {
-            62
-        } else {
-            183
+        #[cfg(windows)]
+        let image = console();
+        #[cfg(target_os = "linux")]
+        let image = {
+            let mut image = [0_u8; 64];
+            image[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+            image[16] = 3;
+            image[18] = if cfg!(target_arch = "x86_64") {
+                62
+            } else {
+                183
+            };
+            image.to_vec()
         };
         for path in [&library, &executable] {
-            std::fs::write(path, image)?;
+            std::fs::write(path, &image)?;
         }
         for (contract, file, other, owner) in [
             ("video-filter/1", &library, &executable, None),
@@ -173,6 +287,10 @@ mod tests {
             });
             std::fs::write(&binding, serde_json::to_vec(&descriptor)?)?;
             assert!(import(&binding, other).is_err());
+            if cfg!(windows) && owner.is_none() {
+                assert!(import(&binding, file).is_err());
+                continue;
+            }
             let mut item = import(&binding, file)?;
             assert!(!item.enabled);
             assert!(item.manifest.platform_detail("1.0.0").is_none());

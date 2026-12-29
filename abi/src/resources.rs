@@ -391,15 +391,15 @@ pub unsafe extern "C" fn streaming_service_v1(
     finish(result, write, ctx)
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "host-api"))]
 pub(crate) struct WeakResource(std::sync::Weak<Pinned>);
-#[cfg(windows)]
+#[cfg(all(windows, feature = "host-api"))]
 impl Resource {
     pub fn identity(&self) -> WeakResource {
         WeakResource(Arc::downgrade(&self.0))
     }
 }
-#[cfg(windows)]
+#[cfg(all(windows, feature = "host-api"))]
 impl WeakResource {
     pub fn matches(&self, other: &Resource) -> bool {
         self.0.ptr_eq(&Arc::downgrade(&other.0))

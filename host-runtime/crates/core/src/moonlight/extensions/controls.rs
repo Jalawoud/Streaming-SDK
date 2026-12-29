@@ -34,7 +34,9 @@ impl Bindings {
         if !bound.info.controller {
             return;
         }
+        use super::preferences::Field;
         let legacy = &bound.plan;
+        let approvals = &bound.processing.preferences;
         let deadzone = legacy.stick_deadzone.unwrap_or_default();
         let left = legacy.invert_left_y.unwrap_or_default();
         let right = legacy.invert_right_y.unwrap_or_default();
@@ -47,20 +49,30 @@ impl Bindings {
         // compound or cancel any existing v1 attenuation.
         let sticks = gamepad
             .clone()
-            .filter(|g| g.live().any(|p| p.stick_deadzone() > deadzone));
+            .filter(|g| g.live().any(|p| p.stick_deadzone() > 0));
         if deadzone != 0 || left || right || sticks.is_some() {
+            let approvals = approvals.clone();
             input.push_named("vibeshine.gamepad-plan", move |mut event, next, _| {
                 if let InputEvent::GamepadState {
                     pad, active_mask, ..
                 } = event
                 {
+                    let deadzone = if approvals.active(Field::Deadzone) {
+                        deadzone
+                    } else {
+                        0
+                    };
                     let threshold = sticks
                         .as_ref()
                         .into_iter()
                         .flat_map(|g| g.live())
                         .filter(|p| p.applies_to(pad) && active_mask & (1 << pad) != 0)
                         .fold(deadzone, |v, p| v.max(p.stick_deadzone()));
-                    event.adjust_sticks(threshold, left, right);
+                    event.adjust_sticks(
+                        threshold,
+                        left && approvals.active(Field::Left),
+                        right && approvals.active(Field::Right),
+                    );
                 }
                 next.call(event)
             });
@@ -68,13 +80,24 @@ impl Bindings {
 
         let limits = gamepad.filter(|g| {
             g.live()
-                .any(|p| p.rumble_percent() < rumble || p.haptics_percent() < pcm)
+                .any(|p| p.rumble_percent() < 100 || p.haptics_percent() < 100)
         });
         if rumble < 100 || pcm < 100 || limits.is_some() {
+            let approvals = approvals.clone();
             feedback.push_named("vibeshine.gamepad-plan", move |(), next, _| {
                 let mut messages = next.call(())?;
                 // The permission may have been withdrawn while polling.
                 for message in &mut messages {
+                    let rumble = if approvals.active(Field::Rumble) {
+                        rumble
+                    } else {
+                        100
+                    };
+                    let pcm = if approvals.active(Field::Haptics) {
+                        pcm
+                    } else {
+                        100
+                    };
                     let (motors, samples) = limits
                         .iter()
                         .flat_map(|g| g.live())

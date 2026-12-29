@@ -4,6 +4,7 @@ plugins	streaming_client_plugins::negotiation::Message::key	data	negotiation.neg
 plugins	streaming_client_plugins::negotiation::Plan::needs_worker	data	negotiation.transport	The plan summary includes needs_worker computed from polling, messages and media requirements.
 plugins	streaming_client_plugins::negotiation::Plan::negotiate	adapter	negotiation.negotiate	Validated plan arbitration receives SDP, reserved IDs, Pyro preference and SDK-projected public fields.
 plugins	streaming_client_plugins::negotiation::Plan::poll_interval	data	negotiation.transport	The SDK polling duration is returned in microseconds including sub-millisecond intervals.
+plugins	streaming_client_plugins::negotiation::Plan::private_viewer	owner	negotiation.transport	The client isolates session hooks that request private viewer data. The embedding application enforces the selection before dispatch.
 plugins	streaming_client_plugins::negotiation::Plan::requires_transport	data	negotiation.transport	The plan summary includes requires_transport even for declarations without worker requirements.
 plugins	streaming_client_plugins::plugins::client_protocol::Attribute::key	data	negotiation.announce	Each announcement carries its validated wire key from the SDK Attribute.
 plugins	streaming_client_plugins::plugins::client_protocol::Attribute::value	data	negotiation.announce	Each announcement carries the SDK Attribute numeric value beside its key.

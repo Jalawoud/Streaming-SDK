@@ -111,7 +111,7 @@ pub enum PixelFormat {
 }
 
 impl PixelFormat {
-    fn planes(self) -> &'static [(usize, usize, usize)] {
+    pub(crate) fn planes(self) -> &'static [(usize, usize, usize)] {
         match self {
             Self::Rgba8 | Self::Bgra8 | Self::Rgb10a2 | Self::Bgr10a2 => &[(1, 1, 4)],
             Self::Rgba16Float => &[(1, 1, 8)],

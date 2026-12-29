@@ -40,6 +40,15 @@ int streaming_repair_probe(const void *path) {
   return 0;
 }
 
+void *streaming_repair_policy_open(const StreamingOpenV1 *info, void *owner, StreamingRepairPlanFn plan) {
+  if (!owner || !plan) return NULL;
+  Repair *repair = open_repair(info);
+  if (!repair) return NULL;
+  repair->control.owner = owner;
+  repair->control.plan = plan;
+  return repair;
+}
+
 void *streaming_repair_open(const void *path, const StreamingOpenV1 *info) {
   Repair *repair = open_repair(info);
   if (!repair) return NULL;

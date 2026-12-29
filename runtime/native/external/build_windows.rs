@@ -2,7 +2,27 @@
 // and SDL adapter separately from the trusted viewer's presentation bridge.
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
-const SOURCES: [&str; 5] = ["media", "audio", "input", "input_sdl", "draw"];
+const SOURCES: [&str; 7] = [
+    "media",
+    "audio",
+    "input",
+    "input_sdl",
+    "draw",
+    "video",
+    "stream",
+];
+
+// Keep the two worker export lists and SDL2 facades in lockstep. A
+// module-definition file avoids changing SDL's declarations in C++.
+const AUDIO: [&str; 7] = [
+    "SDL_AudioInit",
+    "SDL_AudioQuit",
+    "SDL_GetCurrentAudioDriver",
+    "SDL_OpenAudioDevice",
+    "SDL_PauseAudioDevice",
+    "SDL_GetAudioDeviceStatus",
+    "SDL_CloseAudioDevice",
+];
 
 pub fn build(root: &Path) {
     let sdl = pkg_config::probe_library("sdl2").expect("SDL2 development files");
@@ -42,7 +62,14 @@ pub fn build(root: &Path) {
     assert!(import.is_file(), "SDL2 import library required");
     println!("cargo:rerun-if-changed={}", import.display());
     let image = root.join("media-worker.exe");
+    let audio_exports = root.join("audio-exports.def");
+    fs::write(
+        &audio_exports,
+        format!("EXPORTS\n  {}\n", AUDIO.join("\n  ")),
+    )
+    .expect("write virtual audio exports");
     let status = worker
+        .arg(&audio_exports)
         .arg(&import)
         .args(["-O2", "-static", "-ld3d11", "-ldxguid", "-o"])
         .arg(&image)
@@ -50,6 +77,51 @@ pub fn build(root: &Path) {
         .expect("build Windows media worker");
     assert!(status.success(), "could not build Windows media worker");
     println!("cargo:rustc-env=STREAMING_MEDIA_IMAGE={}", image.display());
+
+    // An AppContainer in a noninteractive station may not initialize
+    // USER32. Keep pure policies and protocol providers independent of the
+    // optional SDL and D3D imports, with the same dispatcher and wire ABI.
+    let headless = root.join("media-headless.exe");
+    let mut command = tool.to_command();
+    for name in SOURCES.into_iter().filter(|name| *name != "input_sdl") {
+        command.arg(format!("native/external/{name}_worker.cpp"));
+    }
+    let status = command
+        .arg(&audio_exports)
+        .args(["-DSTREAMING_MEDIA_HEADLESS", "-O2", "-static", "-o"])
+        .arg(&headless)
+        .status()
+        .expect("build Windows headless media worker");
+    assert!(
+        status.success(),
+        "could not build Windows headless media worker"
+    );
+    println!(
+        "cargo:rustc-env=STREAMING_HEADLESS_MEDIA_IMAGE={}",
+        headless.display()
+    );
+
+    // SDL callback-only sinks can run on a noninteractive station. This
+    // facade contains only the virtual calls and no SDL export forwarders.
+    let audio = root.join("media-sdl-audio.dll");
+    let status = tool
+        .to_command()
+        .args([
+            "-O2",
+            "-static",
+            "-shared",
+            "native/external/sdl_audio_windows.cpp",
+        ])
+        .arg(&audio_exports)
+        .arg("-o")
+        .arg(&audio)
+        .status()
+        .expect("build Windows headless virtual audio sink");
+    assert!(status.success(), "could not build Windows audio facade");
+    println!(
+        "cargo:rustc-env=STREAMING_SDL_AUDIO_IMAGE={}",
+        audio.display()
+    );
 
     // Generate forwarders from the same SDK import library used for the
     // worker, without executing a tool or DLL from the plugin package.
@@ -73,15 +145,10 @@ pub fn build(root: &Path) {
     );
     let mut def = String::from("LIBRARY SDL2.dll\nEXPORTS\n");
     for name in exports {
-        match name {
-            "SDL_AudioInit"
-            | "SDL_AudioQuit"
-            | "SDL_GetCurrentAudioDriver"
-            | "SDL_OpenAudioDevice"
-            | "SDL_PauseAudioDevice"
-            | "SDL_GetAudioDeviceStatus"
-            | "SDL_CloseAudioDevice" => (),
-            _ => def.push_str(&format!("  {name}=SDL2_real.{name}\n")),
+        if AUDIO.contains(&name) {
+            def.push_str(&format!("  {name}\n"));
+        } else {
+            def.push_str(&format!("  {name}=SDL2_real.{name}\n"));
         }
     }
     let forwarders = root.join("sdl-forwarders.def");

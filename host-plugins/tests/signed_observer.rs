@@ -68,21 +68,27 @@ mod linux {
         publish_with_context(move |context| {
             worker::register(Schema {
                 title: "Frame observer".into(),
-                fields: vec![Field {
-                    key: "details".into(),
-                    label: "Show frame size".into(),
+                fields: [
+                    ("details", "Show frame size"),
+                    ("slow", "Delay the descriptor"),
+                ]
+                .map(|(key, label)| Field {
+                    key: key.into(),
+                    label: label.into(),
                     description: None,
                     kind: FieldKind::Boolean { default: false },
-                }],
-                components: vec![Component::Field {
-                    key: "details".into(),
-                }],
+                })
+                .into(),
+                components: ["details", "slow"]
+                    .map(|key| Component::Field { key: key.into() })
+                    .into(),
             })
             .map_err(io::Error::other)?;
-            let details = worker::reader()
-                .snapshot()
-                .and_then(|snapshot| snapshot.get::<bool>("details"))
-                .map_err(io::Error::other)?;
+            let values = worker::reader().snapshot().map_err(io::Error::other)?;
+            let details = values.get::<bool>("details").map_err(io::Error::other)?;
+            if values.get::<bool>("slow").map_err(io::Error::other)? {
+                std::thread::sleep(Duration::from_millis(400));
+            }
             let logger = context.logger().clone();
             let mut before = None;
             Ok(move |observation: Observation, decision: &mut Decision| {
@@ -108,6 +114,59 @@ mod linux {
         })
     }
 
+    // Acquire a competing write transaction as the signed worker is spawned,
+    // after the package review. Only this temporary database is involved.
+    fn busy_registration(
+        db: &Path,
+        open: impl FnOnce() -> CaptureObservers + Send,
+    ) -> Result<CaptureObservers, Error> {
+        use streaming_host_plugins::sdk::trace::{self, Event};
+        let (events, _) = trace::install(128).ok_or("missing test observer trace")?;
+        let mut writer = rusqlite::Connection::open(db)?;
+        std::thread::scope(|scope| {
+            let load = scope.spawn(open);
+            let until = Instant::now() + Duration::from_secs(10);
+            let mut startup = None;
+            loop {
+                match events.recv_timeout(until.saturating_duration_since(Instant::now()))? {
+                    Event::Queued { operation, .. } if operation.as_ref() == "worker.spawn" => {
+                        let tx = writer
+                            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                        std::thread::sleep(Duration::from_millis(325));
+                        tx.rollback()?;
+                    }
+                    Event::Queued {
+                        operation,
+                        id,
+                        at,
+                        budget,
+                        ..
+                    } if operation.as_ref() == "worker.initialize" => {
+                        assert!(budget <= Duration::from_millis(250));
+                        startup = Some((id, at));
+                    }
+                    Event::Finished { id, at, .. } => {
+                        if let Some((_, start)) = startup.filter(|(active, _)| *active == id) {
+                            let elapsed = at.duration_since(start);
+                            assert!(
+                                elapsed > Duration::from_millis(250),
+                                "missing settings stall"
+                            );
+                            let observers = load.join().unwrap();
+                            assert_eq!(observers.len(), 1);
+                            println!(
+                                "Signed observer registered across a 325 ms host SQLite lock. Startup took {} ms.",
+                                elapsed.as_millis()
+                            );
+                            return Ok(observers);
+                        }
+                    }
+                    _ => (),
+                }
+            }
+        })
+    }
+
     pub fn host(root: &Path) -> Result<(), Error> {
         let repository::Publisher { config, files } = repository::prepare(root)?;
         let db = root.join("settings.sqlite");
@@ -115,7 +174,7 @@ mod linux {
         let open = |manager: &Manager| {
             CaptureObservers::load_with_settings(&config, Logger::stderr("host"), manager)
         };
-        let mut observers = open(&settings);
+        let mut observers = busy_registration(&db, || open(&settings))?;
         capture(&mut observers, 17, "v1 connector 3 frame 17")?;
         let mut inventory = Inventory::new();
         inventory.add_observers(&config);
@@ -170,6 +229,18 @@ mod linux {
         println!(
             "Running observer kept v1. The next observer loaded v2 and restored its settings."
         );
+        reopened.save(
+            &entry.id,
+            saved.snapshot.revision,
+            [("slow".into(), true.into())].into(),
+        )?;
+        assert!(open(&reopened).is_empty());
+        assert!(recent_capture_observer_diagnostics().iter().any(|entry| {
+            matches!(&entry.diagnostic, Diagnostic::Warning(warning)
+                if warning.operation == "virtual_screen.observe"
+                    && warning.reason.contains("timed out"))
+        }));
+        println!("A 400 ms worker-side descriptor delay still timed out.");
         Ok(())
     }
 

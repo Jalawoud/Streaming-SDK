@@ -181,6 +181,7 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
                 .ok_or_else(|| Error::invalid("Provider callback required"))?;
             let prefix = format!("registry.{id}.");
             let provider: Arc<dyn EncoderProvider> = Arc::new(foreign::Provider {
+                regions: false,
                 peer: callback.prefixed(&prefix),
                 reuse: ResourceReuse::AfterRelease(format!("registry.{id}")),
             });

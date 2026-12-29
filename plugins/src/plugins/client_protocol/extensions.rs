@@ -51,6 +51,44 @@ pub(super) struct Declarations {
     pub transport: crate::negotiation::Plan,
 }
 
+impl Share {
+    /// Check the selected declaration before the host revalidates its
+    /// actual peer, run, permission, arguments and cancellation token.
+    pub fn authorize_connected(&self, call: &crate::routes::Call) -> Result<()> {
+        call.check(&self.projection.routes, Scope::Connected)?;
+        Ok(())
+    }
+
+    /// Build a new value for each hook. Do not pass through a future owner
+    /// field, another file's preparation, or its negotiated transport data.
+    pub fn context(&self, source: &Value, answer: &crate::negotiation::Answer) -> Value {
+        let projection = &self.projection;
+        let mut result = serde_json::json!({
+            "flags": answer.flags & self.plan.flags(),
+            "messages": answer.messages.iter().filter(|m| m.belongs(self.owners))
+                .map(crate::negotiation::Message::key).collect::<Vec<_>>(),
+            "answer": answer.fields.iter().filter(|(key, _)| self.plan.answers(key))
+                .cloned().collect::<BTreeMap<_,_>>(),
+        });
+        if self.owners != 0 {
+            result["app"] = source["app"].clone();
+            result["resume"] = source["resume"].clone();
+            result["server"] = projection.select_fields(&source["server"], true);
+            result["start"] = projection.select_fields(&source["start"], false);
+            result["values"] = serde_json::json!({});
+            for p in &projection.parameters {
+                if let Some(v) = source["values"].get(&p.field) {
+                    result["values"][&p.field] = v.clone();
+                }
+            }
+            if self.prepared {
+                result["prepared"] = source["prepared"].clone();
+            }
+        }
+        result
+    }
+}
+
 fn public(s: &str) -> bool {
     public_query(s)
         && ![
@@ -73,6 +111,45 @@ fn public(s: &str) -> bool {
 }
 
 impl Declarations {
+    pub(super) fn prepares(&self, call: &crate::routes::Call) -> bool {
+        call.check(&self.routes, Scope::Prepare).is_ok()
+    }
+
+    fn select_fields(&self, source: &Value, server: bool) -> Value {
+        let names = if server {
+            &self.server_fields
+        } else {
+            &self.start_fields
+        };
+        let mut fields = BTreeMap::new();
+        let mut overflow = Vec::new();
+        for key in names {
+            let limit = server.then(|| self.list_limits.get(key)).flatten();
+            let max = limit
+                .copied()
+                .unwrap_or_else(|| if self.repeated.contains(key) { 8 } else { 1 });
+            let items = source["fields"][key].as_array();
+            if let Some(items) = items.filter(|v| !v.is_empty() && v.len() <= max) {
+                fields.insert(key, items);
+            } else if limit.is_some()
+                && (items.is_some()
+                    || source["overflow"]
+                        .as_array()
+                        .is_some_and(|list| list.iter().any(|value| value == key)))
+            {
+                overflow.push(key);
+            }
+        }
+        if fields.is_empty() && overflow.is_empty() {
+            return Value::Null;
+        }
+        let mut result = serde_json::json!({"fields": fields});
+        if !overflow.is_empty() {
+            result["overflow"] = serde_json::json!(overflow);
+        }
+        result
+    }
+
     pub(super) fn guards(&self) -> bool {
         self.check_prepare || self.instance.is_some() || self.app_uuid.is_some()
     }
@@ -400,6 +477,60 @@ mod tests {
     use super::*;
     use roxmltree::Document;
     use serde_json::json;
+
+    #[test]
+    fn each_selected_hook_sees_only_its_own_route_fields_and_negotiation() -> Result<()> {
+        let declare = |key: &str, flag| {
+            json!({"extensions":{
+                "server_fields":[key], "start_fields":[key],
+                "parameters":[{"on":"launch","field":key}],
+                "routes":[{"operation":key, "method":"GET", "path":key,
+                           "scope":"connected", "write":false, "max_reply":128}],
+                "transport":{"channels":[{"offer":format!("x-{key}"),"value":1,
+                    "flags":flag,"answer":{format!("x-ml-video.{key}"):1}}]}
+            }})
+        };
+        let p = Protocol::fixtures(
+            &[("a", declare("first", 128)), ("b", declare("second", 256))],
+            &[],
+            &[],
+            &[],
+        )?;
+        let a = p.share("core.session-hooks.a");
+        let b = p.share("core.session-hooks.b");
+        let absent = p.share("core.session-hooks.other");
+        let operation = |key: &str| -> Result<crate::routes::Call> {
+            Ok(serde_json::from_value(json!({"operation":key}))?)
+        };
+        a.authorize_connected(&operation("first")?)?;
+        b.authorize_connected(&operation("second")?)?;
+        assert!(a.authorize_connected(&operation("second")?).is_err());
+        assert!(b.authorize_connected(&operation("first")?).is_err());
+        assert!(absent.authorize_connected(&operation("first")?).is_err());
+        let answer = crate::negotiation::Answer {
+            flags: 128 | 256,
+            fields: vec![
+                ("x-ml-video.first".into(), 1),
+                ("x-ml-video.second".into(), 1),
+            ],
+            ..Default::default()
+        };
+        let fields = json!({"fields":{"first":["red"],"second":["blue"]}});
+        let source = json!({"app":1, "server":fields, "start":fields,
+            "values":{"first":"red","second":"blue"}, "prepared":"private","other":"unknown"});
+        let visible = a.context(&source, &answer);
+        assert_eq!(visible["flags"], 128);
+        assert_eq!(visible["server"], json!({"fields":{"first":["red"]}}));
+        assert_eq!(visible["start"], visible["server"]);
+        assert_eq!(visible["values"], json!({"first":"red"}));
+        assert_eq!(visible["answer"], json!({"x-ml-video.first":1}));
+        assert!(visible.get("prepared").is_none() && visible.get("other").is_none());
+        assert_eq!(
+            absent.context(&source, &answer),
+            json!({"flags":0, "messages":[], "answer":{}})
+        );
+        Ok(())
+    }
 
     #[test]
     fn values_are_bound_to_the_selected_app_and_run() -> Result<()> {

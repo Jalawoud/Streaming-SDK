@@ -169,6 +169,38 @@ fn limits_respect_user_ceiling_and_discrete_rates() {
     assert_eq!(bad.failures(), 1);
 }
 #[test]
+fn secondary_limits_keep_primary_bounds_and_priority() {
+    let mut app = ViewerHooks::default();
+    app.transport_constraints
+        .constrain(Binding::new("app"), |_, _| Limits::new(30_000, 42_000))
+        .unwrap();
+    app.pacing_constraints
+        .constrain(Binding::new("app"), |_, _| {
+            Some(Limits {
+                min: 2000,
+                max: 9000,
+                preferred: Some(4000),
+            })
+        })
+        .unwrap();
+    let mut peer = ViewerHooks::default();
+    peer.transport_constraints
+        .constrain(Binding::new("peer"), |_, _| Limits::new(500, 26_000))
+        .unwrap();
+    peer.pacing_constraints
+        .constrain(Binding::new("peer"), |_, _| {
+            Some(Limits {
+                min: 3500,
+                max: 8000,
+                preferred: Some(7500),
+            })
+        })
+        .unwrap();
+    assert_eq!(app.bitrate_kbps_with(8, 5000, 80_000, Some(&peer)), 40_000);
+    assert_eq!(app.horizon_us_with(8000, Some(&peer)), 4000);
+    assert_eq!(peer.horizon_us(8000), 7500);
+}
+#[test]
 fn presentation_contributions_are_scoped() {
     let mut h = ViewerHooks::default();
     h.library_enrich

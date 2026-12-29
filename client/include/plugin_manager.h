@@ -4,6 +4,7 @@
 // synchronous. Do not reenter the manager or a session from provider callbacks.
 #include "media_provider.h"
 #include "provider_extensions.h"
+#include "draw_provider.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -122,6 +123,16 @@ const StreamingMediaV1 *streaming_plugins_get(const StreamingPluginSession *sess
 // Index of the matching provider, starting with position 0. A negative result
 // means there is no next provider. Wrappers invoke their own supported chain.
 int32_t streaming_plugins_claim(const StreamingPluginSession *session, const char *claim, uint32_t position);
+// Read the combined, validated plan before sampling the original video.
+// Use streaming_plugins_claim(session, "picture.effect", 0) as the index.
+// Set out->size to sizeof(*out). Returns 1 for an active plan, 0 if absent,
+// disabled or querying a different index, -1 on a bad argument.
+int32_t streaming_plugins_effect_plan(const StreamingPluginSession *session, uint32_t index,
+                                     StreamingEffectPlanV1 *out);
+// Offer allowed STREAMING_DECODE_* classes on an active policy-only decoder.
+// Returns the nonempty selected subset, or -1 on refusal or invalid input.
+int32_t streaming_plugins_decoder_plan(const StreamingPluginSession *session, uint32_t index,
+                                      uint32_t offered);
 // Disable a failing provider for this session. Returns 1 when claims are still
 // covered, 0 for a claim without a fallback or -1 for an invalid index.
 int32_t streaming_plugins_disable(StreamingPluginSession *session, uint32_t index);

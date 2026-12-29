@@ -11,13 +11,37 @@ impl SignedEncoderProvider {
     pub fn playback_attempt(self: &Arc<Self>) -> Arc<dyn EncoderProvider> {
         Arc::new(Attempt {
             provider: self.clone(),
+            #[cfg(windows)]
+            source_active: None,
             stage: Arc::new(Mutex::new(Stage::New)),
         })
+    }
+
+    /// Trusted hosts bind a Windows desktop route to one live, non-secure
+    /// capture generation. Reopening an encoder cannot revive a stale source.
+    #[cfg(windows)]
+    pub fn playback_attempt_for_capture(
+        self: &Arc<Self>,
+        active: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Option<Arc<dyn EncoderProvider>> {
+        if !self.playback
+            || !streaming_sandbox::windows::eligible_user_session().unwrap_or(false)
+            || !active()
+        {
+            return None;
+        }
+        Some(Arc::new(Attempt {
+            provider: self.clone(),
+            source_active: Some(Arc::new(active)),
+            stage: Arc::new(Mutex::new(Stage::New)),
+        }))
     }
 }
 
 struct Attempt {
     provider: Arc<SignedEncoderProvider>,
+    #[cfg(windows)]
+    source_active: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     stage: Arc<Mutex<Stage>>,
 }
 
@@ -37,6 +61,23 @@ impl Attempt {
             return Err(EncoderError::new(EncoderErrorKind::Unavailable, reason));
         }
         Ok(&self.provider)
+    }
+
+    fn launch(&self) -> EncoderResult<Connection> {
+        #[cfg(windows)]
+        if self.source_active.as_ref().is_some_and(|active| !active()) {
+            return Err(EncoderError::new(
+                EncoderErrorKind::Interrupted,
+                "The approved capture source was retired",
+            ));
+        }
+        let connection = self.provider()?.launch()?;
+        #[cfg(windows)]
+        let connection = Connection {
+            source_active: self.source_active.clone(),
+            ..connection
+        };
+        Ok(connection)
     }
 
     // No child I/O or retirement under the lock. Abandon an unused worker
@@ -106,7 +147,7 @@ impl EncoderProvider for Attempt {
             }
         };
         drop(unused);
-        let mut connection = self.provider()?.launch()?;
+        let mut connection = self.launch()?;
         let candidates = connection.enumerate()?;
         if connection.handoff && !candidates.is_empty() {
             self.stage(connection);
@@ -118,7 +159,7 @@ impl EncoderProvider for Attempt {
         &self,
         candidate: &str,
         config: &EncoderConfig,
-        context: &ProviderContext,
+        _: &ProviderContext,
     ) -> EncoderResult<()> {
         let staged = {
             let mut slot = self.stage.lock().unwrap_or_else(|e| e.into_inner());
@@ -131,7 +172,7 @@ impl EncoderProvider for Attempt {
         };
         let Stage::Enumerated(mut connection) = staged else {
             drop(staged);
-            return self.provider()?.probe(candidate, config, context);
+            return self.launch()?.probe(candidate, config);
         };
         self.revalidate(&connection)?;
         connection.probe(candidate, config)?;
@@ -146,8 +187,7 @@ impl EncoderProvider for Attempt {
             )
             .and_then(|result| result)
         {
-            let _ = connection.control.socket.shutdown(std::net::Shutdown::Both);
-            connection.client.shutdown();
+            connection.shutdown();
             connection.worker.retire_by(false, deadline);
             let _ = self.provider.logger.log_warning(
                 "Could not confirm encoder probe cleanup",
@@ -167,7 +207,7 @@ impl EncoderProvider for Attempt {
         &self,
         candidate: &str,
         config: &EncoderConfig,
-        context: &ProviderContext,
+        _: &ProviderContext,
     ) -> EncoderResult<Box<dyn EncoderSession>> {
         let staged = std::mem::replace(
             &mut *self.stage.lock().unwrap_or_else(|e| e.into_inner()),
@@ -182,7 +222,7 @@ impl EncoderProvider for Attempt {
             }
             unused => {
                 drop(unused);
-                self.provider()?.open(candidate, config, context)
+                self.launch()?.open(candidate, config)
             }
         }
     }

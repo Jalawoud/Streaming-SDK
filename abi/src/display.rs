@@ -1,10 +1,12 @@
 //! A display handle pins one SDK settings selection for its entire lifetime.
+mod values;
 use crate::common::*;
 use host::settings::Snapshot;
 use serde::Deserialize;
 use serde_json::json as object;
 use streaming_host_display_engine as engine;
 use streaming_host_virtual_screen::{VirtualScreenSource, settings};
+use values::empty;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -74,13 +76,6 @@ pub fn open(config: &[u8], peer: Option<Peer>) -> Result<Box<dyn Endpoint>> {
     }))
 }
 
-fn empty(input: &[u8]) -> Result<()> {
-    if !input.is_empty() {
-        return Err(Error::invalid("expected empty display input"));
-    }
-    Ok(())
-}
-
 impl Display {
     fn selection(&self) -> serde_json::Value {
         object!({"card":self.source.card,"connector":self.source.connector})
@@ -90,14 +85,14 @@ impl Display {
 impl Endpoint for Display {
     fn call(&mut self, method: &str, input: &[u8]) -> Result<Vec<u8>> {
         match method {
-            "schema" | "capture.schema" | "capture.driver" | "capture.source" => {
+            "schema" | "capture.schema" => values::call(method, input),
+            "capture.driver" => {
                 empty(input)?;
-                match method {
-                    "schema" => json(engine::schema()),
-                    "capture.schema" => json(settings::schema()),
-                    "capture.driver" => json(settings::driver_dependency()),
-                    _ => json(self.selection()),
-                }
+                json(settings::driver_dependency())
+            }
+            "capture.source" => {
+                empty(input)?;
+                json(self.selection())
             }
             // Resolve platform availability before parsing the active platform's input.
             #[cfg(not(windows))]

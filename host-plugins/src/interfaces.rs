@@ -1,5 +1,6 @@
 //! Trusted host registry. Construct a separate registry for each session and
 //! register only the publisher-pinned modules approved to own each interface.
+pub use crate::module::cpu_processor;
 mod access;
 mod authority;
 pub(crate) use access::Dependencies;
@@ -9,20 +10,19 @@ pub mod display;
 mod windows_pipe;
 #[cfg(windows)]
 use windows_pipe::TimedStream;
-#[cfg(target_os = "linux")]
 mod encoder;
 mod extensions;
 mod monitor;
 #[cfg(target_os = "linux")]
+mod observer_setup;
+#[cfg(target_os = "linux")]
 pub mod processor;
 mod settings;
 pub use access::WorkerAccess;
-#[cfg(target_os = "linux")]
 pub use encoder::SignedEncoderProvider;
 pub(crate) use extensions::ProcessingScope;
 pub use extensions::{HookConfig, Participant, PlanLease, TopicConfig};
 pub use monitor::SessionMonitor;
-use streaming_security::session::Play;
 pub use streaming_security::session::Scope as SessionScope;
 
 use crate::permissions::{Activation, Deployment};
@@ -59,6 +59,7 @@ use streaming_security::{Access as Floor, CallChain};
 const MAX_LAYERS_PER_OPERATION: usize = 8;
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 const CAPTURE_OBSERVER_START_TIMEOUT: Duration = Duration::from_millis(250);
+const CAPTURE_OBSERVER_SETUP_LIMIT: Duration = Duration::from_secs(2);
 const OBSERVER_DIAGNOSTIC_HISTORY: usize = 128;
 const CAPTURE_DIAGNOSTIC_DRAIN: Duration = Duration::from_millis(25);
 
@@ -354,15 +355,47 @@ impl CaptureObserver {
 }
 
 #[cfg(target_os = "linux")]
+enum TimedIo {
+    Socket(UnixStream),
+    Pipes(std::fs::File, std::fs::File),
+}
+
+#[cfg(target_os = "linux")]
 struct TimedStream {
-    socket: UnixStream,
+    io: TimedIo,
     deadline: Instant,
 }
 #[cfg(target_os = "linux")]
 impl TimedStream {
     fn new(socket: UnixStream, deadline: Instant) -> io::Result<Self> {
         socket.set_nonblocking(true)?;
-        Ok(Self { socket, deadline })
+        Ok(Self {
+            io: TimedIo::Socket(socket),
+            deadline,
+        })
+    }
+
+    fn private(
+        reader: std::process::ChildStdout,
+        writer: std::process::ChildStdin,
+        deadline: Instant,
+    ) -> io::Result<Self> {
+        use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+        let reader = std::fs::File::from(OwnedFd::from(reader));
+        let writer = std::fs::File::from(OwnedFd::from(writer));
+        for fd in [&reader, &writer] {
+            fcntl_setfl(fd, fcntl_getfl(fd)? | OFlags::NONBLOCK)?;
+        }
+        Ok(Self {
+            io: TimedIo::Pipes(reader, writer),
+            deadline,
+        })
+    }
+
+    fn shutdown(&self) {
+        if let TimedIo::Socket(socket) = &self.io {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
     }
 
     fn remaining(&self) -> io::Result<Duration> {
@@ -374,14 +407,15 @@ impl TimedStream {
         }
     }
 
-    fn transfer(
+    fn transfer<F: std::os::fd::AsFd>(
         &self,
+        channel: &F,
         interest: PollFlags,
-        mut operation: impl FnMut(&UnixStream) -> io::Result<usize>,
+        mut operation: impl FnMut(&F) -> io::Result<usize>,
     ) -> io::Result<usize> {
         loop {
             self.remaining()?;
-            match operation(&self.socket) {
+            match operation(channel) {
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => (),
                 result => return result,
@@ -389,7 +423,7 @@ impl TimedStream {
             // Linux poll uses a timespec. A socket timeout can round a short
             // capture budget up to a scheduler tick.
             let timeout = Timespec::try_from(self.remaining()?).map_err(io::Error::other)?;
-            match poll(&mut [PollFd::new(&self.socket, interest)], Some(&timeout)) {
+            match poll(&mut [PollFd::new(channel, interest)], Some(&timeout)) {
                 Ok(0) => return Err(io::ErrorKind::TimedOut.into()),
                 Ok(_) | Err(rustix::io::Errno::INTR) => (),
                 Err(error) => return Err(error.into()),
@@ -400,16 +434,28 @@ impl TimedStream {
 #[cfg(target_os = "linux")]
 impl Read for TimedStream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.transfer(PollFlags::IN, |mut socket| socket.read(buf))
+        match &self.io {
+            TimedIo::Socket(reader) => self.transfer(reader, PollFlags::IN, |mut fd| fd.read(buf)),
+            TimedIo::Pipes(reader, _) => {
+                self.transfer(reader, PollFlags::IN, |mut fd| fd.read(buf))
+            }
+        }
     }
 }
 #[cfg(target_os = "linux")]
 impl Write for TimedStream {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.transfer(PollFlags::OUT, |mut socket| socket.write(buf))
+        match &self.io {
+            TimedIo::Socket(writer) => {
+                self.transfer(writer, PollFlags::OUT, |mut fd| fd.write(buf))
+            }
+            TimedIo::Pipes(_, writer) => {
+                self.transfer(writer, PollFlags::OUT, |mut fd| fd.write(buf))
+            }
+        }
     }
     fn flush(&mut self) -> io::Result<()> {
-        self.socket.flush()
+        Ok(()) // Both transports are unbuffered.
     }
 }
 
@@ -440,6 +486,7 @@ enum Role {
 }
 
 struct Endpoint {
+    portable: Option<crate::module::portable::Policy>,
     session_scope: Option<SessionScope>,
     channel: Option<Arc<authority::Channel>>,
     activation: Option<Activation>,
@@ -920,6 +967,7 @@ impl SessionInterfaces {
         Ok((
             descriptor,
             Endpoint {
+                portable: module.portable.as_ref().map(|bundle| bundle.policy.clone()),
                 session_scope: module.session_scope.clone(),
                 channel,
                 activation: process.worker.activation(),
@@ -938,29 +986,70 @@ impl SessionInterfaces {
         role: Role,
         startup_timeout: Duration,
     ) -> Result<(Descriptor, ProviderProcess), Error> {
-        let deadline = Instant::now() + startup_timeout;
+        let started = Instant::now();
+        let deadline = started + startup_timeout;
+        let isolated_observer = resources.observer_error_replies && !module.native_registration();
         #[cfg(target_os = "linux")]
-        let (transport, input, output) = {
-            let (socket, endpoint) = UnixStream::pair()?;
-            let transport = TimedStream::new(socket, deadline)?;
-            let input = OwnedFd::from(endpoint.try_clone()?);
-            let output = OwnedFd::from(endpoint);
-            (
-                transport,
-                std::process::Stdio::from(input),
-                std::process::Stdio::from(output),
-            )
+        let declaration = if isolated_observer {
+            resources
+                .settings
+                .as_ref()
+                .and_then(|s| s.watch_first_declaration())
+        } else {
+            None
         };
-        #[cfg(windows)]
-        let (transport, input, output) = TimedStream::pair(deadline)?;
         let scoped = resources.services.is_some();
-        let worker = crate::module::backend::spawn(module, account, resources, input, output)?;
+        let (transport, worker) = if module.portable.is_some() {
+            let mut worker = crate::module::backend::spawn_portable(module, account, resources)?;
+            let (reader, writer) = worker
+                .take_pipes()
+                .ok_or("missing fresh portable worker pipes")?;
+            (TimedStream::private(reader, writer, deadline)?, worker)
+        } else {
+            #[cfg(target_os = "linux")]
+            let (transport, input, output) = {
+                let (socket, endpoint) = UnixStream::pair()?;
+                let transport = TimedStream::new(socket, deadline)?;
+                let input = OwnedFd::from(endpoint.try_clone()?);
+                let output = OwnedFd::from(endpoint);
+                (
+                    transport,
+                    std::process::Stdio::from(input),
+                    std::process::Stdio::from(output),
+                )
+            };
+            #[cfg(windows)]
+            let (transport, input, output) = TimedStream::pair(deadline)?;
+            let worker = crate::module::backend::spawn(module, account, resources, input, output)?;
+            (transport, worker)
+        };
         let mut process = ProviderProcess { worker, transport };
+        // Profile creation and staging the locked executable can exceed the
+        // entire observer handshake budget. Charge those costs once, before
+        // accepting the descriptor. Per-notification deadlines are unchanged.
+        #[cfg(windows)]
+        if isolated_observer {
+            process.transport.deadline =
+                windows_pipe::observer_deadline(started, Instant::now(), startup_timeout);
+        }
         let startup = process.worker.trace.action(
             "worker.initialize",
-            deadline.saturating_duration_since(Instant::now()),
+            process
+                .transport
+                .deadline
+                .saturating_duration_since(Instant::now()),
         );
         let _scope = startup.enter();
+        if let Some(bundle) = &module.portable {
+            if !matches!(role, Role::Provider) {
+                return Err("portable session package requires a provider slot".into());
+            }
+            bundle.policy.announce(&mut process.transport)?;
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(declaration) = declaration {
+            observer_setup::before_descriptor(&mut process.transport, declaration)?;
+        }
         let descriptor = match (role, scoped) {
             (Role::Provider, true) => worker::read_scoped_descriptor(&mut process.transport),
             (Role::Layer, true) => worker::read_scoped_layer_descriptor(&mut process.transport),
@@ -978,6 +1067,15 @@ impl SessionInterfaces {
             }
         })?;
         process.transport.remaining()?;
+        if module
+            .portable
+            .as_ref()
+            .is_some_and(|bundle| bundle.policy.descriptor != descriptor)
+        {
+            return Err(
+                "worker announced operations outside the signed portable descriptor".into(),
+            );
+        }
         process.worker.confirm();
         startup.finish(Outcome::Completed);
         Ok((descriptor, process))
@@ -1080,8 +1178,10 @@ impl SessionInterfaces {
         }
         Ok(crate::module::backend::Resources {
             #[cfg(target_os = "linux")]
-            network: (!module.native_registration() && media.peers.is_empty())
-                .then(|| self.network.plugin_network(module.owner(), media.grants())),
+            network: (!module.native_registration()
+                && module.portable.is_none()
+                && media.peers.is_empty())
+            .then(|| self.network.plugin_network(module.owner(), media.grants())),
             peers: (!media.peers.is_empty())
                 .then(|| (self.network.clone(), media.peers.as_slice())),
             encoder: media.encoder.as_ref(),
@@ -1140,7 +1240,7 @@ impl SessionInterfaces {
 }
 
 struct Access<'a> {
-    play: Option<Play<'a>>,
+    play: Option<extensions::BoundPlay<'a>>,
     chain: CallChain,
     display: Option<&'a display::Connection>,
     activation: Option<&'a Activation>,
@@ -1255,6 +1355,7 @@ impl Services for Access<'_> {
             payload,
             Instant::now() + CALL_TIMEOUT,
             None,
+            None,
         )
     }
 }
@@ -1267,6 +1368,7 @@ impl Access<'_> {
         payload: &str,
         deadline: Instant,
         plan: Option<&str>,
+        hook: Option<&str>,
     ) -> streaming_host_sdk::interfaces::ReportedCall<String> {
         interface.validate_call(operation, payload)?;
         let deadline = self
@@ -1283,6 +1385,17 @@ impl Access<'_> {
             return self.edit_setting(interface, operation, payload);
         }
         let provider = self.provider(interface, Some(operation))?;
+        if let Backend::Signed(target) = &provider.endpoint
+            && let Some(policy) = &target.portable
+        {
+            policy.allow(
+                target.activation.as_ref().ok_or(InterfaceError::Denied)?,
+                self.caller,
+                hook,
+                operation,
+                payload,
+            )?;
+        }
         // Session-only endpoints never receive direct service calls,
         // including a request carrying worker-supplied stream metadata.
         if plan.is_none() && provider.session_scoped(operation) {
@@ -1296,7 +1409,7 @@ impl Access<'_> {
                     .plan_lease(
                         operation,
                         channel,
-                        self.play,
+                        self.play.map(|p| p.play),
                         &self.routes.extensions.processing,
                     )
                     .ok_or(InterfaceError::Denied)
@@ -1316,7 +1429,8 @@ impl Access<'_> {
         };
         // A grant can be revoked while this call waits for its slot.
         let allowed = || {
-            self.allowed(interface, Some(operation))
+            self.play.is_none_or(extensions::BoundPlay::active)
+                && self.allowed(interface, Some(operation))
                 && lease.as_ref().is_none_or(|lease| lease.active())
         };
         if !allowed() {
@@ -1807,6 +1921,7 @@ mod tests {
             let worker = crate::module::backend::WorkerProcess::test_child(child);
             let owner = format!("interface-retirement-test-{panics}");
             let endpoint = Arc::new(Endpoint {
+                portable: None,
                 session_scope: None,
                 channel: None,
                 activation: None,
@@ -1870,6 +1985,7 @@ mod tests {
                     let worker = crate::module::backend::WorkerProcess::test_child(child);
                     let owner = format!("interface-retirement-repeat-{index}");
                     let endpoint = Endpoint {
+                        portable: None,
                         session_scope: None,
                         channel: None,
                         activation: None,
@@ -2101,6 +2217,7 @@ mod tests {
                             owner: "test provider".into(),
                             layers: Vec::new(),
                             endpoint: Backend::Signed(Box::new(Endpoint {
+                                portable: None,
                                 session_scope: None,
                                 channel: None,
                                 activation: None,

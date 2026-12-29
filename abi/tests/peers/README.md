@@ -116,3 +116,90 @@ to keep the summary across methods, dynamic prefixes and service exports.
 
 The fixtures do not demonstrate live capture, physical devices, production
 sessions, driver installation or behavior on other operating systems.
+
+## Headless comparison on Windows and Linux
+
+Run [headless.py](headless.py) from the SDK's `abi` directory with native
+x86-64 Python 3.11+, GCC, G++, GNU binutils, Rust and OpenSSL with Ed25519.
+Use a temporary directory that permits execution and a new output directory.
+The examples assume Cargo's default target directory and cached dependencies.
+If using a shared target directory, point `--lib-dir` at its build output.
+
+Windows PowerShell with MSYS2 UCRT64 tools on PATH
+
+```powershell
+cargo build --offline --locked --all-features --lib --target x86_64-pc-windows-gnu
+python.exe -B tests/peers/headless.py --lib-dir target/x86_64-pc-windows-gnu/debug --dll-dir C:\msys64\ucrt64\bin --out windows-peers
+```
+
+Keep `streaming_abi.dll` and `libstreaming_abi.dll.a` together. Adjust the
+UCRT64 path to the local installation. Repeat `--dll-dir` for other runtime
+dependencies. Use native Windows programs for all steps, including Python.
+
+Linux
+
+```sh
+cargo build --offline --locked --all-features --lib
+python3 -B tests/peers/headless.py --lib-dir target/debug --out linux-peers
+```
+
+The runner builds C, C++, Rust and Python peers against one shared ABI
+library. It checks native imports and pins the library, signed player modules
+and provider fixtures by SHA-256. The peers exchange all 256 byte values,
+exercise scripted callbacks and framed standard I/O, and verify local signed
+updates, rollback and private database state. The linked repair fixture checks
+the schedule and resource identities using inert Windows pointers or a
+handle-free Linux Vulkan plan. Physical graphics execution is tested separately.
+
+The [case list](headless_cases.py) omits real devices, live sessions, account
+queries and external workers. The [shared vector replay](headless_vectors.py)
+requires an explicit review if the vector file changes. Platform-specific
+refusals are checked explicitly, including the Windows rejection of a signed
+v1 worker without a v2 or v3 declaration. No sandbox or hardware qualification
+is implied by these binding results.
+
+`summary.json` records the target, hashes and totals. `reports/` and `details/`
+contain matching per-language outcomes and assertion locations. A location in
+`vectors.tsv` refers to [the shared vectors](../vectors.tsv). `methods.tsv`
+includes every declared method or prefix and separate counts for successful
+calls and expected errors. Zero in both columns means untested. A successful
+call can report an in-band refusal. Signed setup calls are excluded.
+
+After copying both output directories to one machine, compare them against
+the same checkout with [compare_headless.py](compare_headless.py).
+
+```sh
+python3 -B tests/peers/compare_headless.py linux-peers windows-peers --out outcomes.tsv
+```
+
+The comparison checks contract and test-source hashes, live assertion
+locations, vector IDs and every reported count. The output distinguishes
+platform-specific coverage from rows exercised on both platforms. Matching
+counts alone cannot establish equivalent behavior or worker isolation.
+
+### Check the same .NET consumer on Linux and Windows
+
+The optional [managed replay](check_managed.py) tests the C# binding against
+the four local reference reports. It uses the same native SDK file and a
+fresh set of synthetic providers. Run the headless comparison first. Build
+the managed consumer once from this checkout with the .NET 8 SDK. Use only
+this trusted test build. Copy the two DLLs, dependency manifest and runtime
+configuration together to the second machine. Both machines need the .NET 8
+runtime and the same prerequisites used by the headless test.
+
+```sh
+dotnet build tests/peers/Consumer.csproj -c Release --artifacts-path ./target/managed -p:UseAppHost=false -p:DebugType=None -p:DebugSymbols=false
+python3 -B tests/peers/check_managed.py --reports linux-peers --managed target/managed/bin/Consumer/release --lib-dir target/debug
+```
+
+On Windows use the directory containing those same four files for
+`--managed` and supply the library and DLL directories used for the
+Windows reference run.
+
+```powershell
+python.exe -B tests/peers/check_managed.py --reports windows-peers --managed managed --lib-dir target/x86_64-pc-windows-gnu/debug --dll-dir C:\msys64\ucrt64\bin
+```
+
+Compare the four printed managed hashes across machines. The replay requires
+every outcome and assertion to agree with that platform's native consumers.
+These are binding tests. The managed code runs as a trusted application.

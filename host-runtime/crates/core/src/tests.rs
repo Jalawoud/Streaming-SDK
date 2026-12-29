@@ -2871,6 +2871,16 @@ fn retired_fields_import_once_and_stay_out_of_core_edits() {
 #[cfg(target_os = "linux")]
 #[test]
 fn one_pin_routes_only_verified_desktop_requests_to_the_worker() {
+    check_desktop_requests(simulated_desktop);
+}
+
+#[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
+fn check_desktop_requests(
+    launch: impl Fn(ClientFeature) -> std::io::Result<streaming_host_sdk::session::WorkerChannel>
+    + Send
+    + Sync
+    + 'static,
+) -> SocketAddr {
     use std::sync::atomic::{AtomicUsize, Ordering};
     struct DesktopSettings;
     impl streaming_host_sdk::client::Protocol for DesktopSettings {
@@ -2924,7 +2934,7 @@ fn one_pin_routes_only_verified_desktop_requests_to_the_worker() {
                     assert_eq!((w, h), (1280, 720));
                     assert_eq!(id.len(), 36);
                     probe.fetch_add(1, Ordering::SeqCst);
-                    simulated_desktop(feature)
+                    launch(feature)
                 }),
             )
             .unwrap()
@@ -2973,11 +2983,93 @@ fn one_pin_routes_only_verified_desktop_requests_to_the_worker() {
         .unwrap()
         .parse()
         .unwrap();
-    let until = Instant::now() + Duration::from_secs(4);
+    let until = std::time::Instant::now() + Duration::from_secs(4);
     while TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok() {
-        assert!(Instant::now() < until);
+        assert!(std::time::Instant::now() < until);
         thread::sleep(Duration::from_millis(100));
     }
+    addr
+}
+
+#[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
+#[test]
+fn trusted_desktop_callback_routes_an_authenticated_launch_and_retires_its_channel() {
+    use serde_json::{Value, json};
+    // The stock Windows desktop worker acquires a real remote output. Use
+    // another private pairing service for just the reservation instead.
+    let database = Arc::new(Database::new());
+    let (closed, events) = mpsc::channel();
+    let advertised = check_desktop_requests(move |feature| {
+        let mut child = Service::configure(&database, |p| {
+            apollo::install(p)
+                .with_client_feature(ClientFeature {
+                    capability: || Some("isolated"),
+                    ..feature
+                })
+                .unwrap()
+        });
+        child.enable_streaming();
+        let local = Device::new();
+        child.pairing.host.trust(&local.cert, None).unwrap();
+        let mut reservation = None;
+        let mut delivered = false;
+        let closed = closed.clone();
+        Ok(Box::new(move |message, _, out| {
+            let request: Value = serde_json::from_slice(message)?;
+            let reply = if let Some(start) = request.get("Start") {
+                assert!(reservation.is_none());
+                assert_eq!(start[0]["width"], 1280);
+                assert_eq!(start[0]["height"], 720);
+                assert!(start[0]["apps"].as_array().unwrap().is_empty());
+                let fields = &start[1];
+                assert_eq!(fields["appid"], "1");
+                assert_eq!(fields["mode"], "1280x720x60");
+                let mut query = form_urlencoded::Serializer::new(String::new());
+                for key in ["appid", "mode", "rikey", "rikeyid"] {
+                    query.append_pair(key, fields[key].as_str().unwrap());
+                }
+                let result = https(
+                    &child.server,
+                    &child.pairing.host.cert,
+                    Some(&local),
+                    &format!("/seat-v1/isolated/launch?{}", query.finish()),
+                );
+                assert_eq!(field(&result, "gamesession"), "1");
+                let addr: SocketAddr = field(&result, "sessionUrl0")
+                    .strip_prefix("rtspenc://")
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                assert!(addr.ip().is_loopback());
+                drop(socket(addr));
+                reservation = Some(addr);
+                json!({"Reserved":addr.port()})
+            } else if request.get("Delivered").is_some() {
+                assert_eq!(request["Delivered"], true);
+                assert!(!delivered && reservation.is_some());
+                delivered = true;
+                json!("Acknowledged")
+            } else {
+                let poll = request.get("Poll").expect("unexpected desktop operation");
+                assert!(delivered);
+                if poll["access"] == 0 || poll["disconnect"] == true {
+                    child.server.handler.sessions.as_ref().unwrap().shutdown();
+                    closed.send(reservation.take().unwrap()).unwrap();
+                    json!("Empty")
+                } else {
+                    json!("Pending")
+                }
+            };
+            serde_json::to_writer(out, &reply)?;
+            Ok(())
+        }))
+    });
+    let address = events.recv_timeout(Duration::from_secs(4)).unwrap();
+    assert_eq!(address, advertised);
+    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_err());
+    println!(
+        "Trusted desktop factory reserved a distinct loopback session and acknowledged delivery. Withdrawal closed the child listener."
+    );
 }
 
 #[cfg(target_os = "linux")]

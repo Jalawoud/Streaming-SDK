@@ -183,34 +183,53 @@ impl ViewerHooks {
             .apply(&info, pixels, |a, b| a.len() == b.len());
     }
     pub fn horizon_us(&self, current: u64) -> u64 {
-        if self.pacing_constraints.is_empty() {
+        self.horizon_us_with(current, None)
+    }
+    /// Intersect the application's constraints first, then the optional
+    /// attempt-local contributions. An incompatible addition has no effect.
+    pub fn horizon_us_with(&self, current: u64, additional: Option<&Self>) -> u64 {
+        if self.pacing_constraints.is_empty()
+            && additional.is_none_or(|h| h.pacing_constraints.is_empty())
+        {
             return current;
         }
-        self.pacing_constraints
-            .limits(
-                &(),
-                &current,
-                Limits {
-                    min: 0,
-                    max: 25_000,
-                    preferred: None,
-                },
-            )
-            .resolve(current)
+        let mut allowed = Limits {
+            min: 0,
+            max: 25_000,
+            preferred: None,
+        };
+        for hooks in std::iter::once(self).chain(additional) {
+            allowed = hooks.pacing_constraints.limits(&(), &current, allowed);
+        }
+        allowed.resolve(current)
     }
     /// Never exceed the approved rate or undo the protocol floor.
     pub fn bitrate_kbps(&self, app: u32, minimum: u64, approved: u64) -> u64 {
+        self.bitrate_kbps_with(app, minimum, approved, None)
+    }
+    /// Apply attempt-local bounds within the same feasible set as linked
+    /// policy. Round once after all compatible constraints are known.
+    pub fn bitrate_kbps_with(
+        &self,
+        app: u32,
+        minimum: u64,
+        approved: u64,
+        additional: Option<&Self>,
+    ) -> u64 {
         if minimum == 0 || approved < minimum {
             return approved;
         }
-        let initial = Limits {
+        let mut accepted = Limits {
             min: minimum,
             max: approved,
             preferred: None,
         };
-        let accepted =
-            self.transport_constraints
-                .fold(&app, &approved, initial, |mut limits, _, proposal| {
+        for hooks in std::iter::once(self).chain(additional) {
+            accepted = hooks.transport_constraints.fold(
+                &app,
+                &approved,
+                accepted,
+                |mut limits, _, proposal| {
                     let mut candidate = limits;
                     if candidate.include(proposal) {
                         let lower = candidate.min.div_ceil(minimum);
@@ -220,7 +239,9 @@ impl ViewerHooks {
                         }
                     }
                     limits
-                });
+                },
+            );
+        }
         let desired = accepted.resolve(approved);
         if desired == approved {
             return approved;

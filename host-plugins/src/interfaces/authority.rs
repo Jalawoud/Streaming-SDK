@@ -263,10 +263,7 @@ pub(super) fn principal(
     activation: Option<&Activation>,
 ) -> Principal {
     match activation {
-        Some(a) => {
-            let live = a.clone();
-            Principal::reviewed_with_refresh(a.mediator(), move || live.refresh())
-        }
+        Some(a) => a.principal(),
         None => Principal::configured(owner, grants),
     }
 }

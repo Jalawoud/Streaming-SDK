@@ -1,4 +1,4 @@
-@open	json	empty	Host output context with optional target and immutable monitor bounds.
+@open	json	empty	Open with {} or optional bounds for local conversions. Only host-modules accepts a target and enables host-authorized delivery.
 @share.module_pointer	empty	empty	Share the host.input.pointer update descriptor with updates on Linux or Windows.
 @share.module_desktop	empty	empty	Share the host.input.desktop update descriptor with updates on Linux or Windows.
 @share.module_vhf	empty	empty	Share the host.input.controller update descriptor with updates on Windows.

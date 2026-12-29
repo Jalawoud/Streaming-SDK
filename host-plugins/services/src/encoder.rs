@@ -227,10 +227,21 @@ impl EncoderSelection {
 use streaming_host_sdk::participation::Region;
 type RegionSource = dyn Fn(&EncoderFrame) -> Vec<Region> + Send + Sync;
 type ColorSupport = dyn Fn(&str, &EncoderConfig) -> bool + Send + Sync;
+type HintSource = dyn Fn() -> EncoderHints + Send + Sync;
+
+/// Revocable startup-only hints. The host supplies a lock-free resolver
+/// backed by already validated PLAY data, never a worker or a database call.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct EncoderHints {
+    pub low_latency: Option<bool>,
+    pub intra_refresh: Option<bool>,
+    pub withdraw_color: bool,
+}
 
 #[derive(Clone, Default)]
 pub struct EncoderRegistry {
     regions: Option<Arc<RegionSource>>,
+    hints: Option<Arc<HintSource>>,
     providers: Vec<Provider>,
     backend_order: Vec<String>,
     bitrate_ceiling: Option<BitrateCeiling>,
@@ -245,6 +256,19 @@ struct BitrateCeiling {
 }
 
 impl EncoderRegistry {
+    /// Keep the negotiated configuration intact for unsupported hints, worker
+    /// withdrawal and route recovery. Only the selected backend sees overrides.
+    pub fn set_hint_source(&mut self, source: impl Fn() -> EncoderHints + Send + Sync + 'static) {
+        self.hints = Some(Arc::new(source));
+    }
+
+    fn current_hints(&self) -> EncoderHints {
+        self.hints
+            .as_ref()
+            .map(|resolve| resolve())
+            .unwrap_or_default()
+    }
+
     /// Attach a stream-local source. The caller validates all coordinates.
     pub fn set_region_source(
         &mut self,
@@ -657,8 +681,8 @@ impl EncoderRegistry {
             let (candidate_config, bypass) = self.startup_config(&route, config);
             let bitrate_limited = candidate_config.bitrate_bps < config.bitrate_bps;
             let mut fallback_audit = None;
-            let attempt = match Backend::probe(&route, &candidate_config) {
-                Ok(()) => {
+            let attempt = match Startup::probe(&route, candidate_config, self.current_hints()) {
+                Ok(probed) => {
                     if fallback {
                         inventory.routes[index].status = FallbackStatus::Available;
                         // Keep this exact candidate and configuration correlated with the
@@ -670,7 +694,7 @@ impl EncoderRegistry {
                         }
                         fallback_audit = Some(receipt.audit_id.get());
                     }
-                    Backend::open(route.clone(), candidate_config.into_owned())
+                    probed.open(route.clone())
                 }
                 Err(error) => Err(error),
             };
@@ -1104,9 +1128,75 @@ impl EncoderSession for CheckedSession {
     }
 }
 
+/// A probe and its corresponding open must see the same configuration.
+/// Keep the unmodified host selection available even when a worker proposes
+/// an otherwise valid hint unsupported by this codec or implementation.
+struct Startup<'a> {
+    baseline: Cow<'a, EncoderConfig>,
+    preferred: Option<EncoderConfig>,
+    hints: EncoderHints,
+}
+
+impl<'a> Startup<'a> {
+    fn probe(
+        route: &Route,
+        mut baseline: Cow<'a, EncoderConfig>,
+        hints: EncoderHints,
+    ) -> EncoderResult<Self> {
+        if hints.withdraw_color && ColorMatrix::from_tuning(&baseline.tuning).is_some() {
+            ColorMatrix::clear_tuning(&mut baseline.to_mut().tuning);
+        }
+        let low_latency = hints.low_latency.unwrap_or(baseline.low_latency);
+        let intra_refresh = hints.intra_refresh.unwrap_or(baseline.intra_refresh);
+        if low_latency != baseline.low_latency || intra_refresh != baseline.intra_refresh {
+            let mut preferred = baseline.as_ref().clone();
+            preferred.low_latency = low_latency;
+            preferred.intra_refresh = intra_refresh;
+            match Backend::probe(route, &preferred) {
+                Ok(()) => {
+                    return Ok(Self {
+                        baseline,
+                        preferred: Some(preferred),
+                        hints,
+                    });
+                }
+                Err(error) => Self::bypass(route, &error),
+            }
+        }
+        Backend::probe(route, &baseline)?;
+        Ok(Self {
+            baseline,
+            preferred: None,
+            hints,
+        })
+    }
+
+    fn bypass(route: &Route, error: &EncoderError) {
+        warn(
+            &route.provider.logger,
+            "encoder.hints",
+            error,
+            "The host retries this encoder without optional playback settings.",
+        );
+    }
+
+    fn open(self, route: Route) -> EncoderResult<Backend> {
+        if let Some(preferred) = self.preferred {
+            match Backend::open(route.clone(), preferred, self.hints) {
+                Ok(backend) => return Ok(backend),
+                Err(error) => Self::bypass(&route, &error),
+            }
+            Backend::probe(&route, &self.baseline)?;
+        }
+        Backend::open(route, self.baseline.into_owned(), self.hints)
+    }
+}
+
 struct Backend {
     route: Route,
     worker: Worker<BackendCall>,
+    hints: EncoderHints,
+    settings: (bool, bool, bool),
 }
 
 impl Backend {
@@ -1133,7 +1223,12 @@ impl Backend {
         Ok(())
     }
 
-    fn open(route: Route, config: EncoderConfig) -> EncoderResult<Self> {
+    fn open(route: Route, config: EncoderConfig, hints: EncoderHints) -> EncoderResult<Self> {
+        let settings = (
+            config.low_latency,
+            config.intra_refresh,
+            ColorMatrix::from_tuning(&config.tuning).is_some(),
+        );
         let encoder = route.provider.encoder.clone();
         let id = route.candidate.id.clone();
         let worker = Worker::start_bounded(
@@ -1160,7 +1255,12 @@ impl Backend {
             |backend, call: BackendCall| call(backend),
         )
         .map_err(backend_error)?;
-        Ok(Self { worker, route })
+        Ok(Self {
+            worker,
+            route,
+            hints,
+            settings,
+        })
     }
 
     fn call<R: Send + 'static>(
@@ -1469,6 +1569,54 @@ impl SessionState {
         }
     }
 
+    fn refresh_hints(&mut self) {
+        let (Some(resolve), Some(active)) = (&self.registry.hints, &mut self.active) else {
+            return;
+        };
+        let current = resolve();
+        if current == active.hints {
+            return;
+        }
+        let desired = (
+            current.low_latency.unwrap_or(self.config.low_latency),
+            current.intra_refresh.unwrap_or(self.config.intra_refresh),
+            active.settings.2 && !current.withdraw_color,
+        );
+        if desired == active.settings {
+            active.hints = current;
+            return;
+        }
+        // Some backends bind color constants and latency flags at open.
+        // Never submit another input with a withdrawn setting. Reopen the
+        // same route first, preserving the host's normal recovery policy.
+        let route = active.route.clone();
+        drop(self.active.take());
+        let (effective, _) = self.registry.startup_config(&route, &self.config);
+        match Startup::probe(&route, effective, current).and_then(|probe| probe.open(route.clone()))
+        {
+            Ok(replacement) => {
+                self.active = Some(replacement);
+                self.backpressure = None;
+                self.reset_recovery_evidence();
+            }
+            Err(error) => {
+                warn(
+                    &self.logger,
+                    "encoder.hints",
+                    &error,
+                    "The host checks other routes after playback settings changed.",
+                );
+                let mut recovery = Recovery {
+                    original_route: route.name.clone(),
+                    cause: error.clone(),
+                    failures: Vec::new(),
+                };
+                recovery.record(route, error);
+                self.recovery = Some(recovery);
+            }
+        }
+    }
+
     fn encode(
         &mut self,
         frame: EncoderFrame,
@@ -1501,6 +1649,7 @@ impl SessionState {
             self.reset_recovery_evidence();
             self.input_layout = Some(layout);
         }
+        self.refresh_hints();
         if self.active.is_none() {
             self.reopen().inspect_err(|failure| {
                 let error = if let Some(failure) = failure.downcast_ref::<EncoderFailure>() {
@@ -1688,8 +1837,8 @@ impl SessionState {
             {
                 let route = self.active()?.route.clone();
                 let (effective, _) = self.registry.startup_config(&route, &updated);
-                match Backend::probe(&route, &effective)
-                    .and_then(|()| Backend::open(route, effective.into_owned()))
+                match Startup::probe(&route, effective, self.registry.current_hints())
+                    .and_then(|probe| probe.open(route))
                 {
                     Ok(replacement) => {
                         drop(self.active.replace(replacement));

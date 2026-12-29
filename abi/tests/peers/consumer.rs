@@ -12,7 +12,7 @@ fn record(method: &str, data: &[u8]) {
     stdout.flush().unwrap();
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn bind_resources(endpoint: &mut Endpoint) -> streaming_sdk::Result<()> {
     use std::ffi::{CStr, c_char, c_void};
     use std::sync::Arc;
@@ -64,7 +64,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         Endpoint::open_with(&domain, &config, peer)?
     };
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     bind_resources(&mut endpoint)?;
     let control = env::var("STREAMING_TEST_CONTROL_METHOD").ok();
     let mut ticket = br#"{"cancellation":true}"#.to_vec();

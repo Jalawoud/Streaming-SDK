@@ -263,6 +263,7 @@ const LAYER: u32 = 1 << 5;
 #[derive(Clone, Default, PartialEq, Debug)]
 pub(crate) struct Panel {
     pub name: String,
+    pub image: Option<[u8; 32]>,
     pub area: [f32; 4],
     pub pointer: bool,
     pub focus: bool,
@@ -600,6 +601,11 @@ impl Capture {
         if self.panels != panels {
             self.panels = panels.to_vec();
         }
+    }
+
+    #[cfg(sdl_controllers)]
+    pub(crate) fn focused_panel(&self) -> Option<&Panel> {
+        self.panels.iter().find(|p| p.focus)
     }
     fn position(&self, x: i32, y: i32) {
         let (w, h) = self.w.size();
@@ -1061,6 +1067,7 @@ mod tests {
         check(&mut c, key(Scancode::D, true), "watch? macro layout", 1);
         let open = [Panel {
             name: ".menu".into(),
+            image: None,
             area: [0.25, 0.25, 0.5, 0.5],
             pointer: true,
             focus: true,

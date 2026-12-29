@@ -53,3 +53,17 @@ host-plugins	streaming_host_plugins::interfaces::processor::ProcessorConfig::ope
 host-plugins	streaming_host_plugins::interfaces::processor::ProcessorConfig::review	direct	broker.processor.review	Returns the requested processor privileges without launching.
 host-plugins	streaming_host_plugins::interfaces::processor::SignedProcessor::process	adapter	broker.processor.process	Processes the DMA-BUF pair and retains the result through the next call.
 host-plugins	streaming_host_plugins::interfaces::recent_capture_observer_diagnostics	adapter	broker.observer.diagnostics	Returns recent owner-tagged capture diagnostics.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::builtin_for_live_play	owner	broker.consumer	The application binds grants and a current play-generation check when installing the consumer.
+host-plugins	streaming_host_plugins::module::cpu_processor::Config::open	owner	broker.processor.open	Open a distinct signed CPU-only role. The generic broker call accepts Linux GPU descriptors only.
+host-plugins	streaming_host_plugins::module::cpu_processor::Config::review	owner	broker.processor.review	Review user, source, role and CPU format independently of GPU processing.
+host-plugins	streaming_host_plugins::module::cpu_processor::Pending::try_take	owner	broker.processor.process	Poll the host-owned bounded CPU work queue without waiting on a frame thread.
+host-plugins	streaming_host_plugins::module::cpu_processor::Pending::wait	owner	broker.processor.process	Take the CPU report on the owning worker-control thread.
+host-plugins	streaming_host_plugins::module::cpu_processor::Processor::submit	owner	broker.processor.process	Submit the approved CPU frame through the dedicated signed processor channel.
+host	streaming_host_sdk::cpu_processor::Channel::open	owner	broker.processor.open	Open the dedicated CPU processor pipe for the approved dimensions.
+host	streaming_host_sdk::cpu_processor::Channel::process	owner	broker.processor.process	Send a bounded private software frame and accept only the matching response.
+host	streaming_host_sdk::cpu_processor::Format::accepts	owner	broker.processor.process	Check the approved software frame layout.
+host	streaming_host_sdk::cpu_processor::Format::byte_count	owner	broker.processor.process	Bound the copied software plane length with checked arithmetic.
+host	streaming_host_sdk::cpu_processor::Processor::process	owner	broker.processor.process	Process copied BGRA8 pixels in the dedicated CPU worker. The generic broker call is a separate GPU operation.
+host	streaming_host_sdk::cpu_processor::serve	owner	broker.processor.process	Receive one approved software stream in the restricted CPU processor worker.
+groups/adapter	streaming_peer_worker::TrustedTable::query	owner	broker.builtin	Query the explicitly trusted resident peer table. Loading arbitrary libraries remains outside this API.
+groups/adapter	streaming_peer_worker::trusted_router	owner	broker.builtin	Adapt an already trusted table to a scoped router for host registration. This entry point accepts no filesystem path.

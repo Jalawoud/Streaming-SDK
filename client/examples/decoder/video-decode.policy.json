@@ -1,0 +1,17 @@
+{
+  "contract": "video-decode/1",
+  "id": "core.video-decode.policy",
+  "version": "1.0.0",
+  "name": "Decoder selection",
+  "decoderPlan": true,
+  "settings": [
+    {
+      "key":"mode",
+      "kind":"choice",
+      "label":"Allowed decoders",
+      "choices":["Adaptive","Follow viewer","Software only","Hardware only"],
+      "default":"Adaptive",
+      "help":"Adaptive prefers software up to 60 megapixels per second where allowed. An incompatible requirement stops playback."
+    }
+  ]
+}

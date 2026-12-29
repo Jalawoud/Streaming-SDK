@@ -49,7 +49,7 @@ def client_target(source, package, binary):
     if len(candidates) != 1:
         choices = ", ".join(f"{pkg}/{name}" for pkg, name in candidates) or "none"
         raise ValueError(f"expected one client binary, found {choices}. Select with --package and --bin")
-    if candidates[0][1] in {"streaming-runtime", "active", "bundled", "core-plugins"}:
+    if candidates[0][1] in {"streaming-runtime", "active", "bundled", "core-plugins", "libexec"}:
         raise ValueError(f"{candidates[0][1]} is reserved by the distribution")
     return candidates[0]
 
@@ -67,7 +67,7 @@ def prepare_host(src, staging):
         shutil.copy2(src/"updates/channels.json", staging/"updates/channels.json")
     if local:
         trees.append("vibeshine_sdk")
-    for name in ("host", "host-plugins", "host-runtime"):
+    for name in ("host", "host-plugins", "host-runtime", "groups"):
         if (src/sdk_root/name).is_dir():
             trees.append(sdk_root/name)
     # The embedded C API links streaming-compat, but needs neither the SDL
@@ -139,33 +139,49 @@ image = {{ version = "0.25.10", default-features = false, features = ["png", "jp
 def stage_host(src, build, profile, cargo):
     staging = build / "source"
     libraries = prepare_host(src, staging)
+    # Both the Rust SDK dylib and the executable call AWS-LC. Static copies
+    # give them different provider state and break operator authentication.
+    # Keep the Cargo-selected, version-prefixed image private to the package.
     env = dict(os.environ, CARGO_TARGET_DIR=str(build.parent/"cargo"), RUSTFLAGS="-C prefer-dynamic",
-               CARGO_PROFILE_RELEASE_LTO="false")
+               CARGO_PROFILE_RELEASE_LTO="false", AWS_LC_SYS_STATIC="0", AWS_LC_SYS_CMAKE_BUILDER="1")
     flags = ["--release"] if profile == "release" else []
-    # Select the core through the application's dependency graph so the archive
-    # and final executable use the same lockfile and Cargo feature selection.
+    # Staging changes the SDK dependency graph. Resolve it once, then lock it.
     core = "streaming-host-core" if (staging/"sdk/host-runtime/Cargo.toml").is_file() else "vibeshine-core"
     result = output(*cargo, "build", *flags, "--offline", "-p", core,
                     "--message-format=json-render-diagnostics", cwd=staging, env=env)
     directories = [Path(msg["out_dir"]) for msg in map(json.loads, result.splitlines())
                    if msg.get("reason") == "build-script-executed" and "#aws-lc-sys@" in msg["package_id"]]
-    archive, = [p for directory in directories for p in directory.glob("libaws_lc_*_crypto.a")]
+    library, = [p for directory in directories for p in directory.rglob("libaws_lc_*_crypto.so")]
     subprocess.run([*cargo, "rustc", "--offline", "--locked", *flags, "-p", "vibeshine-host",
-                    "--bin", "vibeshine-core", "--", "-C", f"link-arg={archive}"],
+                    "--bin", "vibeshine-core", "--", "-L", f"native={library.parent}",
+                    "-l", f"dylib={library.name[3:-3]}"],
                    cwd=staging, env=env, check=True)
     target = build.parent/"cargo"/profile
+    # Ship only the loader's exact SONAME. Do not copy symlinks to the build tree.
+    deps = output("readelf", "-d", target/"vibeshine-core", target/"libstreaming_host_sdk.so",
+                  env=dict(os.environ, LC_ALL="C"))
+    names = set(re.findall(r"\(NEEDED\).*?\[(libaws_lc_\w+_crypto\.so(?:\.\d+)*)\]", deps))
+    if len(names) != 1:
+        raise ValueError(f"expected exactly one shared AWS-LC library, got {sorted(names)}")
+    soname, = names
     return target/"vibeshine-core", {
         key: target/f"lib{stem}.so" for key, stem in libraries.items()
-    }, [target/"libstreaming_host_sdk.so", *Path(output("rustc", "--print", "target-libdir")).glob("libstd-*.so")]
+    }, [target/"libstreaming_host_sdk.so", library.with_name(soname),
+        *Path(output("rustc", "--print", "target-libdir")).glob("libstd-*.so")]
 
 
-def assemble(root, exe, providers, support, launcher):
+def assemble(root, exe, providers, support, launcher, peer_worker=None):
     root.mkdir(parents=True, exist_ok=False)
     (root/"active").mkdir()
     (root/"bundled").mkdir()
     backend = root/"streaming-runtime"
     shutil.copy2(exe, backend)
     shutil.copy2(launcher, root/exe.name)
+    if peer_worker is not None:
+        # The peer review pins this executable separately from the boot
+        # libraries. Installing it never selects a participant or grants access.
+        (root/"libexec").mkdir()
+        shutil.copy2(peer_worker, root/"libexec"/peer_worker.name)
     for path in support:
         shutil.copy2(path, root/path.name)
     # Search only the distribution, never the working directory or plugin feeds.
@@ -233,6 +249,8 @@ def main():
     build.add_argument("package", type=Path)
     build.add_argument("--target-dir", type=Path, required=True)
     build.add_argument("--debug", action="store_true")
+    build.add_argument("--peer-worker", action="store_true",
+                       help="include the adapter for explicitly approved native library groups")
     build.add_argument("--package", dest="client_package", metavar="NAME",
                        help="client Cargo package in a multi-package workspace")
     build.add_argument("--bin", dest="client_bin", metavar="NAME",
@@ -261,10 +279,18 @@ def main():
     subprocess.run([*cargo, "build", "--locked", "--offline", *flags, "-p", "streaming-updates",
                     "--bin", "streaming-launch", "--target-dir", build/"launcher"], cwd=HERE, check=True)
     launcher = build/"launcher"/profile/"streaming-launch"
+    peer_worker = None
+    if args.peer_worker:
+        target = build/"peer-adapter"
+        subprocess.run([*cargo, "build", "--locked", "--offline", *flags,
+                        "--manifest-path", HERE.parent/"groups/adapter/Cargo.toml",
+                        "--bin", "streaming-peer-worker", "--target-dir", target],
+                       cwd=source, check=True)
+        peer_worker = target/profile/"streaming-peer-worker"
     if args.app == "host":
         with tempfile.TemporaryDirectory(dir=build) as temp:
             runtime = stage_host(source, Path(temp), profile, cargo)
-            assemble(args.package.resolve(), *runtime, launcher)
+            assemble(args.package.resolve(), *runtime, launcher, peer_worker)
     else:
         target = build/"client"
         env = dict(os.environ, STREAMING_COMMON_LIBRARY=str(target/profile/"libmoonlight-common-c.so"))
@@ -278,7 +304,7 @@ def main():
         assemble(args.package.resolve(), target/profile/binary,
                  {"client.network.transport": Path(env["STREAMING_COMMON_LIBRARY"]),
                   "client.video.decoder": target/profile/"libstreaming_client_decode.so",
-                  "client.video.renderer": target/profile/"libstreaming_client_render.so"}, [], launcher)
+                  "client.video.renderer": target/profile/"libstreaming_client_render.so"}, [], launcher, peer_worker)
         for folder in ("core-vrr", "core-repair"):
             subprocess.run(["cmake", "-S", HERE/"client"/folder, "-B", build/folder,
                             "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF"], check=True)

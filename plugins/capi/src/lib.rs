@@ -2,6 +2,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 mod pacing;
 
+use manager::native::draw::EffectPlan;
 use manager::native::extra::{FeedbackFn, LocalFeedback};
 use manager::{
     FaceMap, Manager, Paths, Result, Slot,
@@ -477,6 +478,43 @@ pub unsafe extern "C" fn streaming_plugins_claim(
             Some(index) => Ok(index.try_into()?),
             None => Ok(-1),
         }
+    })
+}
+
+/// # Safety
+/// Supply a live session on its owner thread and a writable output record
+/// whose size field has been initialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn streaming_plugins_effect_plan(
+    p: *const PluginSession,
+    index: u32,
+    out: *mut EffectPlan,
+) -> i32 {
+    call(-1, || {
+        check(out, "invalid effect plan output")?;
+        if unsafe { (*out).size } != size_of::<EffectPlan>() as u32 {
+            return Err("invalid effect plan size".into());
+        }
+        let providers = unsafe { session(p)? }.try_borrow()?;
+        let Some(plan) = providers.effect_plan(index as usize) else {
+            return Ok(0);
+        };
+        unsafe { out.write(plan) };
+        Ok(1)
+    })
+}
+
+/// # Safety
+/// Supply a live session on its owner thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn streaming_plugins_decoder_plan(
+    p: *const PluginSession,
+    index: u32,
+    offered: u32,
+) -> i32 {
+    call(-1, || {
+        let providers = unsafe { session(p)? }.try_borrow()?;
+        Ok(providers.decoder_plan(index as usize, offered)? as i32)
     })
 }
 

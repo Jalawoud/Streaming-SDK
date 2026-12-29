@@ -1,5 +1,13 @@
 # Host display and capture
 
+For [local conversions](README.md#local-host-conversions), build with
+`--no-default-features --features host-api,host-values`. Open `display` with
+`{}`, then call `schema` or `capture.schema` with zero input bytes for the
+bundled settings definitions. This path accepts no source selection,
+diagnostics or process identifier. It never prepares a display or capture.
+
+## Native displays
+
 Enable `host-modules` and open one `display` handle on the owning host thread per display session. This domain wraps the [display engine](../modules/host/display-engine/src/lib.rs) and [Virtual Screen](../modules/host/virtual-screen/src/lib.rs). The application owns consent, session identity and stream policy. Keep this handle and its peer in trusted application code. Never forward plugin or network traffic directly to it.
 
 Opening `{}` changes no display. `schema` returns the management form, `capture.schema` the source form and `capture.driver` the Linux driver declaration. `capture.source` reads the validated Linux selection, frozen at open. The default is `{"card":null,"connector":1}`. To use a saved SDK snapshot and enable both optional callback types, open with

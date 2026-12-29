@@ -1,8 +1,10 @@
 //! Local filters are independent of the core plugin Diagnostics setting.
 //! Executable packages use the SDK. The legacy loader applies Landlock and
 //! seccomp before any library constructor.
+#[cfg(target_os = "linux")]
 use std::env;
 
+#[cfg(target_os = "linux")]
 unsafe extern "C" {
     fn streaming_create_guest() -> i32;
 }
@@ -10,12 +12,15 @@ unsafe extern "C" {
 // The FD is held until this one-session backend exits. Only the native
 // worker may join the namespace. A failed request never falls back to host UID.
 struct LocalPermissions {
+    #[cfg(target_os = "linux")]
     guest: Option<i32>,
+    #[cfg(target_os = "linux")]
     gpu: String,
 }
 
 static LOCAL: std::sync::OnceLock<LocalPermissions> = std::sync::OnceLock::new();
 
+#[cfg(target_os = "linux")]
 fn prepare_guest() -> i32 {
     if let Some(fd) = env::var_os("STREAMING_PLUGIN_USERNS_FD") {
         let Some(fd) = fd
@@ -48,8 +53,10 @@ pub(super) fn prepare_local(args: &[&str]) {
 
 pub(super) fn prepare_managed() {
     LOCAL.get_or_init(|| LocalPermissions {
+        #[cfg(target_os = "linux")]
         guest: (env::var("STREAMING_PLUGIN_GUEST_ADMIN").as_deref() == Ok("on"))
             .then(prepare_guest),
+        #[cfg(target_os = "linux")]
         gpu: env::var("STREAMING_PLUGIN_GPU").unwrap_or_default(),
     });
 }

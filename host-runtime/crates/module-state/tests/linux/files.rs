@@ -2,9 +2,14 @@
 use super::*;
 use std::fs;
 use streaming_host_module_state::session_config;
-use streaming_host_sdk::privileges::FileAction;
+use streaming_host_sdk::{
+    interfaces::extensions::{EVENTS, Topic},
+    privileges::FileAction,
+};
 
 const COPY: Method<(), bool> = Method::new("fixture.export", 1, 0, "copy");
+const STATUS: Topic<bool> = Topic::new("fixture.ready.v1");
+const CHECK: Method<(), bool> = Method::new("fixture.reader", 1, 0, "check");
 
 pub(super) fn handles(grants: &EffectiveGrants) -> bool {
     grants.allows(WORKER_INTERFACE, 1, "file.read.input")
@@ -13,6 +18,50 @@ pub(super) fn handles(grants: &EffectiveGrants) -> bool {
 }
 
 pub(super) fn serve(grants: &EffectiveGrants) -> Result<(), Error> {
+    if grants.allows(EVENTS, 1, &Grant::publish(&STATUS).operation) {
+        let host = private()?;
+        host.put("reader-only", b"private")?;
+        let mut router = Router::new(CHECK.interface, 1, 0);
+        router.add(CHECK, move |_, (), decision| {
+            // Only the approved status is shared. Attempt the file operation
+            // independently so a successful callback cannot conceal a denial.
+            STATUS.publish(host, &true)?;
+            let read = match host.read_file("input") {
+                Ok(bytes) => {
+                    assert_eq!(bytes, b"approved");
+                    true
+                }
+                Err(StateError::Unavailable) => false,
+                Err(error) => panic!("unexpected file response {error:?}"),
+            };
+            Ok(decision.fulfill(read))
+        })?;
+        return Ok(router.publish()?);
+    }
+    if grants.allows(EVENTS, 1, &Grant::read(&STATUS).operation) {
+        let files = private()?;
+        return Worker::run_with_context(|host, _, decision| -> Result<(), Error> {
+            assert!(STATUS.latest(host)?.is_none());
+            assert_eq!(STATUS.publish(host, &true), Err(InterfaceError::Denied));
+            assert!(files.get("reader-only")?.is_none());
+            let same = match files.read_file("input") {
+                Ok(bytes) if bytes == b"approved" => true,
+                Ok(bytes) if bytes == b"separate" => false,
+                Err(StateError::Unavailable) => {
+                    assert!(!grants.allows(WORKER_INTERFACE, 1, "file.read.input"));
+                    false
+                }
+                response => panic!("unexpected file response {response:?}"),
+            };
+            for sequence in 1..=2 {
+                assert_eq!(CHECK.call(host, &())?, same);
+                let event = STATUS.latest(host)?.unwrap();
+                assert_eq!(event.sequence, sequence);
+                assert!(event.payload && event.publisher.ends_with(":fixture.source"));
+            }
+            decision.fulfill(Ok(()))
+        });
+    }
     let standard = grants.allows(WORKER_INTERFACE, 1, "settings")
         && grants.allows(WORKER_INTERFACE, 1, "state");
     if grants.allows(WORKER_INTERFACE, 1, "settings") && !standard {
@@ -132,6 +181,103 @@ fn configured(db: &Database, database: &Path, dir: &Path, version: u8) -> Result
     let read = FileAction::Read.operation("input")?;
     let write = FileAction::Write.operation("output")?;
     let wrong = FileAction::Write.operation("input")?;
+    if version == 3 {
+        let publisher = package(
+            "fixture.source",
+            3,
+            json!({
+                "level":"user","required":[read, Grant::publish(&STATUS)]
+            }),
+        )?;
+        let subscriber = package(
+            "fixture.subscriber",
+            3,
+            json!({
+                "level":"user","required":[Grant::method(CHECK), Grant::read(&STATUS)],"optional":[read]
+            }),
+        )?;
+        let other = dir.join("separate");
+        fs::write(&other, b"separate")?;
+        let path = dir.join("peers.json");
+        let mut graph = json!({
+            "files":[{"name":"input","path":input,"access":"read"}],
+            "providers":[{"package":publisher,"interface":CHECK.interface,"major":1,
+                          "access":{"grants":[Grant::publish(&STATUS)]}}],
+            "topics":[{"name":STATUS.name(),"capacity":1}],
+            "consumers":[{"package":subscriber,"grants":[Grant::method(CHECK),Grant::read(&STATUS)]}]
+        });
+        for files in [
+            json!([]),
+            json!([{"name":"input","path":other,"access":"read"}]),
+            json!(null),
+        ] {
+            if files.is_null() {
+                graph.as_object_mut().unwrap().remove("files_by_package");
+            } else {
+                graph["files_by_package"] = json!([{"package":"fixture.subscriber","files":files}]);
+            }
+            fs::write(&path, serde_json::to_vec(&graph)?)?;
+            let [source, sink]: [Review; 2] =
+                session_config::review(db, &path)?.try_into().unwrap();
+            assert_eq!(source.files["input"], input);
+            assert_eq!(
+                sink.files.get("input"),
+                if files.is_null() {
+                    Some(&input)
+                } else if files == json!([]) {
+                    None
+                } else {
+                    Some(&other)
+                }
+            );
+            decide(db, &source, Action::Approve, &[])?;
+            let optional = if sink.files.is_empty() {
+                vec![]
+            } else {
+                vec![read.clone()]
+            };
+            decide(db, &sink, Action::Approve, &optional)?;
+            session_config::run(database, &path)?;
+        }
+        for invalid in [
+            json!([{"package":"fixture.subscriber","files":[{"name":"copy","path":input,"access":"read"}]}]),
+            json!([{"package":"unknown","files":[]}]),
+            json!([{"package":"fixture.source","files":[]},{"package":"fixture.source","files":[]}]),
+        ] {
+            graph["files_by_package"] = invalid;
+            fs::write(&path, serde_json::to_vec(&graph)?)?;
+            assert!(session_config::review(db, &path).is_err());
+        }
+        graph.as_object_mut().unwrap().remove("files_by_package");
+        graph.as_object_mut().unwrap().remove("consumers");
+        fs::write(&path, serde_json::to_vec(&graph)?)?;
+        let source = session_config::review(db, &path)?.remove(0);
+        let source = decide(db, &source, Action::Approve, &[])?;
+        let registry = session_config::load(&path, PluginSettings::new(db.clone()), {
+            use std::{num::NonZeroUsize, sync::Arc};
+            use streaming_host_services::{MemoryAuditRecorder, NetworkHost, StderrEmergencyLog};
+            NetworkHost::new(
+                Arc::new(MemoryAuditRecorder::new(NonZeroUsize::new(4).unwrap())),
+                Arc::new(StderrEmergencyLog),
+            )
+        })?;
+        let grants = [
+            Grant::method(CHECK),
+            Grant::read(&STATUS),
+            Grant::publish(&STATUS),
+        ];
+        let client = registry.builtin("test", &grants)?;
+        assert!(!CHECK.call(&client, &())?);
+        assert_eq!(STATUS.latest(&client)?.unwrap().sequence, 1);
+        decide(db, &source, Action::Revoke, &[])?;
+        assert!(CHECK.call(&client, &()).is_err());
+        assert!(STATUS.latest(&client)?.is_none());
+        assert_eq!(STATUS.publish(&client, &false)?, 2);
+        assert!(!STATUS.latest(&client)?.unwrap().payload);
+        println!(
+            "Scoped file aliases, isolated status, private state and publisher retirement passed."
+        );
+    }
     let provider = package(
         &format!("fixture.writer.v{version}"),
         version,

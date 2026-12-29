@@ -1,4 +1,4 @@
-@open	json	empty	Trusted host only. Supply an optional owner and at most one absolute directory or database path to open a store.
+@open	json	empty	Open with {} for severity parsing. Only a trusted host-managers build accepts an owner or an absolute directory or database path for log storage.
 @share.logs	empty	empty	Retain this writer, current policy and any bound owner for reuse across threads. A shared open must omit directory and database.
 @share.logger	empty	empty	Bind the owner to the configured store or current factory and retain a record-only sink. Open with empty configuration and no peer.
 @share.forwarded_logger	empty	empty	Retain the same sink for already attributed events, avoiding duplicate trace entries in host adapters.

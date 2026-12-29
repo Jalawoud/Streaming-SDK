@@ -19,6 +19,11 @@ fn owned(mut descriptor: Descriptor<String>, fields: Vec<Setting>) -> Result<Pro
     Ok(Provider {
         descriptor,
         settings: fields,
+        effect_plan: false,
+        decoder_plan: false,
+        control_peer: None,
+        private_hook: false,
+        live_settings: Default::default(),
         library: None,
         links: Default::default(),
         provides: Default::default(),

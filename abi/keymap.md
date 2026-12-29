@@ -1,14 +1,20 @@
 # Keyboard maps, SDL and playback policy
 
-Open `keymap` with `{}` in a build with `client-modules` or `host-modules`.
+Open `keymap` with `{}` in a build with `client-modules`,
+`host-protocol-values`, `host-values` or `host-modules`.
 Use one endpoint per calling thread. No peer is required. The application
 owns the devices, focus and permission checks, hold timers, delivery and
 stops. These methods never inject events or open devices. Resolving a
 selection can extract a package or load trusted native code. Inputs and
 outputs are JSON unless marked empty or binary.
 
-Both roles provide `sdl.*`. Only `host-modules` exposes `keys`, `bundled_keys`
-and the `host_input` grant. Only `client-modules` exposes `client`,
+Each provides `sdl.*`. The `host-protocol-values` feature provides `bundled_keys`
+and `keys`. The first reads the compiled table and the second pins the
+calling process's signed selection or its bundled fallback. The sandbox
+inherits no operator module store. Reading `bridge.constants` leaves the
+selection untouched. The `host-values` feature includes these protocol
+values and native provider descriptors. The `host-modules` feature includes
+both and adds the `host_input` grant. Only `client-modules` exposes `client`,
 `bundled_client`, `vk`, `package.*`, `policy.*` and the client grants.
 Use `bridge.catalog` to check the linked methods.
 

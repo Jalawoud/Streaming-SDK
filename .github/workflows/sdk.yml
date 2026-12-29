@@ -12,6 +12,10 @@ jobs:
       - name: Install Linux worker runtime and header test dependencies
         run: sudo apt-get update && sudo apt-get install -y bubblewrap libseccomp2 libvulkan-dev
       - run: cargo test --manifest-path host/Cargo.toml --workspace --all-features --locked
+      - name: Qualify private Linux workers and native peer libraries
+        run: |
+          cargo test --manifest-path groups/Cargo.toml --locked --test workers
+          cargo test --manifest-path groups/adapter/Cargo.toml --locked -- --nocapture
       - run: cargo test --manifest-path client/Cargo.toml --locked
       - run: cargo run --manifest-path host/examples/standalone/Cargo.toml --locked
       - run: cargo run --manifest-path host/examples/standalone/Cargo.toml --locked --example android
@@ -28,11 +32,54 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y bubblewrap ffmpeg libopus0 libavcodec-dev libavutil-dev libswscale-dev libva-dev libvulkan-dev libffmpeg-nvenc-dev libegl-dev libgles-dev libgbm-dev libdrm-dev
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap ffmpeg libx264-dev libopus0 libavcodec-dev libavutil-dev libswscale-dev libva-dev libvulkan-dev libffmpeg-nvenc-dev libegl-dev libgles-dev libgbm-dev libdrm-dev
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --all-features --locked
-      - run: python3 -B tests/loopback.py target/debug/streaming-host "Streaming Host"
+      - run: cargo build -p streaming-host-runtime -p streaming-host-module-state --bins --locked
+      - run: python3 -B tests/loopback.py target/debug/streaming-host "Streaming Host" --broker target/debug/streaming-host-module-state
+      - name: Verify signed client roles through local HTTP and TLS
+        env:
+          STREAMING_SDK_REQUIRE_BWRAP: "1"
+        run: |
+          cargo build --locked --manifest-path ../host/Cargo.toml --features worker \
+            --example client_primary --example client_dialect --example client_extension \
+            --example client_menu --example client_listener --example client_access \
+            --example client_stages --example client_text
+          export STREAMING_TEST_HOST_WORKERS="$PWD/../host/target/debug/examples"
+          cargo test --locked -p streaming-host-core --lib tests::client_protocol::scoped:: \
+            -- --include-ignored --test-threads=1 --nocapture
+      - name: Compare reviewed portable C fixtures with signed session workers
+        env:
+          STREAMING_SDK_REQUIRE_BWRAP: "1"
+        run: |
+          cargo build --locked --manifest-path ../host/Cargo.toml -p streaming-portable-session --features session-worker --bin streaming-session-worker
+          cargo build --locked --manifest-path ../host/Cargo.toml -p streaming-host-sdk --features worker --example portable_status
+          export VIBESHINE_TEST_PORTABLE_ADAPTER="$PWD/../host/target/debug/streaming-session-worker"
+          export VIBESHINE_TEST_SESSION_C="$RUNNER_TEMP/session_plugin.so"
+          export VIBESHINE_TEST_SESSION_PEER="$RUNNER_TEMP/portable_peer.so"
+          cc -std=c11 -fPIC -shared -Wall -Wextra -Werror -I../host/portable/include ../host/portable/tests/session_plugin.c -o "$VIBESHINE_TEST_SESSION_C"
+          cc -std=c11 -fPIC -shared -Wall -Wextra -Werror -I../host/portable/include ../host/portable/session/examples/portable_peer.c -o "$VIBESHINE_TEST_SESSION_PEER"
+          cargo test --locked --manifest-path ../host-runtime/Cargo.toml -p streaming-host-core --lib signed_portable_session_libraries -- --ignored --test-threads=1 --nocapture
+          cargo build --locked --manifest-path ../host/portable/Cargo.toml --example profile_peer
+          export VIBESHINE_TEST_PROFILE_C="$RUNNER_TEMP/profile_flags.so"
+          export VIBESHINE_TEST_PROFILE_RUST="$PWD/../host/portable/target/debug/examples/libprofile_peer.so"
+          cc -std=c11 -fPIC -shared -Wall -Wextra -Werror -I../host/portable/include ../host/portable/tests/profile_flags.c -o "$VIBESHINE_TEST_PROFILE_C"
+          cargo test --locked --manifest-path ../host-runtime/Cargo.toml -p streaming-host-core --lib signed_portable_profiles -- --ignored --test-threads=1 --nocapture
+      - name: Verify isolated host video with independent signed examples
+        env:
+          STREAMING_SDK_REQUIRE_BWRAP: "1"
+        run: |
+          cargo build --locked --manifest-path ../host/Cargo.toml --features worker --example encoder_policy
+          cargo build --locked --manifest-path ../host/examples/isolated-x264/Cargo.toml --bin isolated-x264 --example startup_handoff
+          export VIBESHINE_TEST_ENCODER_POLICY="$PWD/../host/target/debug/examples/encoder_policy"
+          export VIBESHINE_TEST_X264_WORKER="$PWD/../host/examples/isolated-x264/target/debug/isolated-x264"
+          export VIBESHINE_TEST_HANDOFF_WORKER="$PWD/../host/examples/isolated-x264/target/debug/examples/startup_handoff"
+          cargo test --locked -p streaming-host-core --lib -- --ignored --test-threads=1 \
+            signed_encoder_authority_independent_reports_and_live_withdrawal \
+            signed_capture_metadata_tracks_only_live_play_source_and_revocation \
+            signed_cpu_encoder_startup_handoff \
+            signed_cpu_encoder_matches_same_executable_and_rechecks_approval
       - run: cargo test -p streaming-host-runtime --no-default-features --locked
   host-plugins:
     strategy:
@@ -45,7 +92,7 @@ jobs:
         with:
           persist-credentials: false
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y bubblewrap ffmpeg openssl
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap ffmpeg openssl libssl-dev libdrm-dev pkg-config
       - run: cargo fmt --manifest-path host-plugins/Cargo.toml --all -- --check
       - run: cargo clippy --manifest-path host-plugins/Cargo.toml --workspace --all-features --all-targets --locked -- -D warnings
       - name: Check Linux worker namespace setup
@@ -54,10 +101,99 @@ jobs:
           bwrap --version
           bwrap --unshare-all --unshare-user --disable-userns --die-with-parent --cap-drop ALL \
             --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 -- /usr/bin/true
-      - name: Run the host manager and signed Linux workers
+      - name: Run the host manager and signed worker interactions
         env:
           STREAMING_SDK_REQUIRE_BWRAP: "1"
         run: cargo test --manifest-path host-plugins/Cargo.toml --workspace --all-features --locked
+      - name: Check signed capture, client, catalog and native settings interactions
+        if: runner.os == 'Linux' || runner.os == 'Windows'
+        shell: bash
+        env:
+          STREAMING_TEST_HOST_WORKERS: ${{ github.workspace }}/host/target/debug/examples
+        run: |
+          cargo build --locked --manifest-path host/Cargo.toml --features worker --example signed_interactions_worker --example signed_settings_worker
+          cargo test --locked --manifest-path host-plugins/Cargo.toml --test signed_interactions --test signed_settings -- --ignored --nocapture --test-threads=1
+      - name: Build the embedded ABI workers with locked dependencies
+        if: runner.os == 'Linux' || runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo fetch --locked --manifest-path abi/Cargo.toml
+          cargo fetch --locked --manifest-path abi/bindings/rust/Cargo.toml
+          python3 -B abi/tests/signed_channels.py --target-dir host/target
+          python3 -B abi/tests/signed_gpu.py --target-dir host/target
+          python3 -B abi/tests/signed_storage.py --target-dir host/target
+      - name: Check signed ABI settings, state and file aliases
+        if: runner.os == 'Linux' || runner.os == 'Windows'
+        env:
+          STREAMING_TEST_HOST_WORKERS: ${{ github.workspace }}/host/target/debug/abi-settings
+        run: cargo test --locked --manifest-path host-plugins/Cargo.toml --test signed_settings --test signed_files -- --ignored --nocapture --test-threads=1
+      - name: Check signed network grants and live call scope
+        if: runner.os == 'Linux' || runner.os == 'Windows'
+        env:
+          STREAMING_TEST_HOST_WORKERS: ${{ github.workspace }}/host/target/debug/examples
+        run: cargo test --locked --manifest-path host-plugins/Cargo.toml --test signed_channels -- --ignored --nocapture --test-threads=1
+      - name: Verify the signed provider with its device permission withheld
+        if: runner.os == 'Linux' || runner.os == 'Windows'
+        env:
+          STREAMING_TEST_HOST_WORKERS: ${{ github.workspace }}/host/target/debug/examples
+        run: cargo test --locked --manifest-path host-plugins/Cargo.toml --test signed_gpu -- --ignored --exact signed_gpu_no_device --nocapture
+      - name: Check signed protected state with a disposable vault
+        if: runner.os == 'Linux'
+        env:
+          STREAMING_TEST_HOST_WORKERS: ${{ github.workspace }}/host/target/debug/examples
+        run: cargo test --locked --manifest-path host-plugins/Cargo.toml --features protected-state --lib protected::worker_test::signed_protected -- --exact --ignored --nocapture
+      - name: Compare private SDK utilities and approved signed providers
+        if: runner.os == 'Linux' || runner.os == 'Windows'
+        shell: bash
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: ${{ runner.os == 'Windows' && '1' || '0' }}
+        run: python3 -B abi/tests/isolated_utilities/run.py --target-dir host/target
+      - name: Compare portable CPU layouts and a paired client extension
+        if: runner.os == 'Linux'
+        run: python3 -B abi/tests/isolated_utilities/media_samples.py --target-dir host/target
+      - name: Check playback decisions without linking the player
+        if: runner.os == 'Linux'
+        run: |
+          cargo test --locked --manifest-path abi/Cargo.toml --no-default-features --features client-api --lib -- constants::tests
+          cargo test --locked --manifest-path abi/Cargo.toml --no-default-features --features client-values --lib -- constants::tests client::playback
+          python3 -B abi/tests/isolated_client/runtime_model.py --target-dir host/target
+          python3 -B abi/tests/isolated_client/client_values.py --target-dir host/target
+      - name: Check severity parsing without linking a host manager
+        if: runner.os == 'Linux'
+        run: |
+          cargo test --locked --manifest-path abi/Cargo.toml --no-default-features --features host-log-values --lib -- constants::tests
+          python3 -B abi/tests/isolated_client/log_values.py --target-dir host/target
+      - name: Compare the embedded client SDK under User isolation
+        if: runner.os == 'Linux'
+        env:
+          OPENSSL_STATIC: '1'
+          OPENSSL_INCLUDE_DIR: /usr/include
+        run: |
+          export OPENSSL_LIB_DIR="/usr/lib/$(gcc -print-multiarch)"
+          cargo test --locked --manifest-path abi/Cargo.toml --no-default-features --features host-protocol-values --lib -- constants::tests keymap::tests
+          cargo test --locked --manifest-path abi/Cargo.toml --no-default-features --features host-api,host-protocol-values --lib -- constants::tests libraries::tests_metadata
+          cargo test --locked --manifest-path abi/Cargo.toml --no-default-features --features host-values --lib -- constants::tests keymap::tests
+          cargo test --locked --manifest-path abi/Cargo.toml --no-default-features --features host-api,host-values --lib -- constants::tests
+          python3 -B abi/tests/isolated_client/run.py --target-dir host/target
+      - name: Verify Linux host module projections in a private worker
+        if: runner.os == 'Linux'
+        run: python3 -B abi/tests/isolated_client/module_values.py --target-dir abi/target/module-values
+      - name: Verify Linux host module ABI values without optional graphics or codec libraries
+        if: runner.os == 'Linux'
+        run: python3 -B abi/tests/isolated_client/projection_values.py --target-dir abi/target/projection-values
+      - name: Verify local C ABI conversions and reject native operations
+        if: runner.os == 'Linux'
+        run: python3 -B abi/tests/isolated_client/projection_worker.py --target-dir abi/target/projection-worker
+      - name: Verify local launch keys, log levels and synthetic desktop callbacks
+        if: runner.os == 'Linux'
+        run: python3 -B abi/tests/isolated_client/contract_values.py --target-dir abi/target/contract-values
+      - name: Compare a signed processor with its direct synthetic image output
+        if: runner.os == 'Linux' || runner.os == 'Windows'
+        run: python3 -B scripts/test-signed-processor.py
+      - name: Qualify private AppContainer workers and native peer libraries
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/test-sandbox-groups.ps1
       - name: Verify standalone streaming with the SDK alone
         if: runner.os != 'Linux'
         run: python3 scripts/test-host-plugins.py
@@ -120,7 +256,9 @@ jobs:
           cargo build --workspace --locked --manifest-path plugins/Cargo.toml
           cargo tree --locked --manifest-path plugins/Cargo.toml -p streaming-client-plugins -p streaming-client-plugins-c -e normal --prefix none \
             | cut -d' ' -f1 > "$RUNNER_TEMP/plugin-deps"
-          if grep -Ex '(streaming-(client-runtime|input|decode|redirection)|streaming-compat|streaming-client-sdk|sdl2(-sys)?|ffmpeg.*|cpal)' "$RUNNER_TEMP/plugin-deps"; then
+          # The pure client contracts supply the manager's claims and dependency rules.
+          # The transitive tree must still be free of playback code.
+          if grep -Ex '(streaming-(client-runtime|input|decode|redirection|compat)|sdl2(-sys)?|ffmpeg.*|cpal)' "$RUNNER_TEMP/plugin-deps"; then
             echo 'The standalone plugin manager pulled in player dependencies'
             exit 1
           fi
@@ -153,7 +291,18 @@ jobs:
           qmake6 "$GITHUB_WORKSPACE/client/qt/tests/adapter.pro"
           make -j2
           ./adapter
+      - name: Check viewer approvals, transport and disconnects without a desktop
+        run: |
+          mkdir "$RUNNER_TEMP/qt-viewer"
+          cd "$RUNNER_TEMP/qt-viewer"
+          qmake6 "$GITHUB_WORKSPACE/client/qt/tests/viewer.pro"
+          make -j2
+          ./viewer
       - run: cargo fetch --manifest-path runtime/Cargo.toml --locked
+      - name: Compare playback values in a minimal worker and a direct process
+        run: |
+          cargo fetch --manifest-path abi/Cargo.toml --locked
+          python3 -B abi/tests/isolated_client/runtime_values.py --target-dir abi/target/runtime-values
       - run: cargo test --manifest-path runtime/Cargo.toml --workspace --locked
       - run: cargo test --manifest-path runtime/Cargo.toml --locked --lib isolated_filter_adjusts_luma_and_rejects_incorrect_identity -- --ignored
       - run: cargo test --manifest-path runtime/Cargo.toml --locked sdl_draw_source_pixels_and_input -- --ignored
@@ -166,6 +315,11 @@ jobs:
       - run: sh modules/client/tests/draw-gl.sh gles
       - run: sh modules/client/tests/draw-vulkan.sh
       - run: cargo build --manifest-path examples/client/Cargo.toml --locked
+      - name: Compare trusted client output with Bubblewrap workers
+        run: |
+          python3 -B runtime/tests/test-client-workers.py examples/client/target/debug/standalone-client
+          cargo build --manifest-path groups/Cargo.toml --locked --example stream_limits
+          python3 -B runtime/tests/test-stream-limits.py --queue examples/client/target/debug/standalone-client groups/target/debug/examples/stream_limits
       - run: sh examples/client/smoke.sh
       - run: python3 runtime/check-linux-timing.py examples/client/target/debug/standalone-client
       - name: Exercise the standalone player and an external Rust application
@@ -287,6 +441,9 @@ jobs:
           cargo test --manifest-path runtime/Cargo.toml --workspace --locked
           cargo build --manifest-path examples/client/Cargo.toml --locked
           player=examples/client/target/debug/standalone-client.exe
+          python -B runtime/tests/test-client-workers.py "$player"
+          cargo build --manifest-path groups/Cargo.toml --locked --example stream_limits
+          python -B runtime/tests/test-stream-limits.py --queue "$player" groups/target/debug/examples/stream_limits.exe
           "$player" fixture
           "$player" audio-fixture --channels=2
           mkdir audio-runtime

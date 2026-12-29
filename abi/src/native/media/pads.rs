@@ -1,11 +1,11 @@
 //! Controller-source callbacks. The manager checks version, size, role and
 //! capability flags before exposing the optional entries in Extensions.
 use super::*;
-use streaming_compat::controller::HapticsPcm;
 use streaming_client_plugins::native::{
     Context, Extensions,
-    extra::{DataView, Details, LegacyEffect, Surface},
+    extra::{DataView, Details, LegacyEffect, PadSnapshot, Surface},
 };
+use streaming_compat::controller::HapticsPcm;
 
 const MAX_PADS: usize = 16;
 const MAX_ATTRIBUTES: usize = 256;
@@ -29,6 +29,7 @@ impl Media {
         if method == "media.controllers" {
             // Never reuse indices from a previous or failed poll.
             self.pad_count = 0;
+            self.pad_tokens.fill(0);
             let (api, ctx) = self.dispatch()?;
             let poll = api.controllers.ok_or_else(Error::unsupported)?;
             let mut controllers = [Controller::default(); MAX_PADS];
@@ -60,6 +61,9 @@ impl Media {
         };
         let pad = &ext.extra.pad;
         match method {
+            "media.pad.capabilities" if ext.extra.snapshots.map.is_some() => json(obj!({
+                "map": true, "feedback_at": ext.extra.snapshots.feedback_at.is_some(),
+            })),
             "media.pad.capabilities" => json(obj!({
                 "battery": ext.battery.is_some(),
                 "battery_at": pad.battery_at.is_some(),
@@ -70,6 +74,84 @@ impl Media {
                 "feedback": pad.feedback.is_some(),
                 "payload": ext.extra.payload.is_some(),
             })),
+            "media.pad.map" => {
+                self.pad_tokens.fill(0);
+                let map = ext.extra.snapshots.map.ok_or_else(Error::unsupported)?;
+                if input.len() > 16 * 1024 {
+                    return Err(Error::invalid("controller snapshot too large"));
+                }
+                let requests: Vec<PadSnapshot> = parse(input)?;
+                if requests.len() > MAX_PADS {
+                    return Err(Error::invalid("too many controller snapshots"));
+                }
+                let mut tokens = [0; MAX_PADS];
+                for item in &requests {
+                    if !valid_sample(item)
+                        || tokens.contains(&item.token)
+                        || tokens[item.slot as usize] != 0
+                    {
+                        return Err(Error::invalid(
+                            "invalid controller snapshot or duplicate attachment",
+                        ));
+                    }
+                    tokens[item.slot as usize] = item.token;
+                }
+                let mut output = [Mapped::default(); MAX_PADS];
+                // SAFETY: both arrays live through this synchronous callback
+                // on the selected provider and count is checked above.
+                if unsafe {
+                    map(
+                        ctx,
+                        requests.as_ptr(),
+                        output.as_mut_ptr().cast(),
+                        requests.len() as u32,
+                    )
+                } != 0
+                    || output[..requests.len()]
+                        .iter()
+                        .any(|pad| pad.buttons & !0x3ff3ff != 0)
+                {
+                    return Err(Error::failed("invalid controller mapping"));
+                }
+                self.pad_tokens = tokens;
+                json(&output[..requests.len()])
+            }
+            "media.pad.feedback_at" => {
+                let send = ext
+                    .extra
+                    .snapshots
+                    .feedback_at
+                    .ok_or_else(Error::unsupported)?;
+                let request: FeedbackAt = parse(input)?;
+                let held = self.pad_tokens.get(usize::from(request.slot));
+                if request.token == 0 || held != Some(&request.token) {
+                    return Err(Error::invalid("stale or unknown controller attachment"));
+                }
+                match request.kind {
+                    0..=2 if request.duration_ms == 0 => (),
+                    5 if (1..=250).contains(&request.duration_ms) => (),
+                    6 if matches!(request.low, 1 | 2)
+                        && request.high <= 1000
+                        && request.duration_ms == 0 => {}
+                    _ => return Err(Error::invalid("invalid controller effect")),
+                }
+                let effect = LegacyEffect {
+                    kind: request.kind,
+                    sequence: 0,
+                    low: request.low,
+                    high: request.high,
+                    duration_ms: request.duration_ms,
+                    bytes: 0,
+                    data: [0; 960],
+                };
+                // SAFETY: the mapper owns the current token/slot association
+                // and can only accept or suppress the proposed scalar values.
+                match unsafe { send(ctx, request.token, request.slot, &effect) } {
+                    0 => json(false),
+                    1 => json(true),
+                    _ => Err(Error::failed("invalid feedback decision")),
+                }
+            }
             "media.pad.attached" => json(source.attached(parse(input)?)?),
             "media.pad.battery" => json(source.battery(parse(input)?)?),
             "media.pad.details" => source.details(),
@@ -89,6 +171,56 @@ impl Media {
             _ => Err(Error::unsupported()),
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FeedbackAt {
+    slot: u8,
+    token: u32,
+    kind: u32,
+    #[serde(default)]
+    low: u16,
+    #[serde(default)]
+    high: u16,
+    #[serde(default)]
+    duration_ms: u16,
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy, Serialize)]
+struct Mapped {
+    buttons: u32,
+    lt: u8,
+    rt: u8,
+    lx: i16,
+    ly: i16,
+    rx: i16,
+    ry: i16,
+}
+
+fn valid_sample(s: &PadSnapshot) -> bool {
+    s.token != 0
+        && s.slot < MAX_PADS as u8
+        && s.family <= 4
+        && s.buttons & !0x3ff3ff == 0
+        && s.capabilities & !0x17e == 0
+        && (s.capabilities & 256 == 0 || (s.family == 4 && s.capabilities & 8 != 0))
+        && s.battery_state <= 5
+        && (s.battery_percent <= 100 || s.battery_percent == 255)
+        && (s.capabilities & 64 != 0 || (s.battery_state == 0 && s.battery_percent == 0))
+        && s.motion < 4
+        && (0..2).all(|i| {
+            valid_contacts(s.fingers[i], &s.contact[i])
+                && (s.fingers[i] == 0 || s.capabilities & [8, 256][i] != 0)
+                && (0..2).all(|j| s.fingers[i] & (1 << j) != 0 || s.contact[i][j] == [0.0; 3])
+                && s.sensor[i].iter().all(|v| v.is_finite())
+                && if s.motion & (1 << i) == 0 {
+                    s.sensor[i] == [0.0; 3]
+                } else {
+                    s.capabilities & (16 << i) != 0
+                }
+        })
 }
 
 #[derive(Deserialize)]

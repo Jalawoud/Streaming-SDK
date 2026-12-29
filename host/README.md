@@ -1,5 +1,7 @@
 # Streaming host SDK
 
+For independent packages start with the [signed worker migration guide](sandbox-host.md).
+
 See [cooperative hooks](../cooperative.md) for encoder, launch and plugin-owned extension points.
 
 For applications, start with the [shared C API and bindings](../abi/README.md).
@@ -72,6 +74,8 @@ cargo check --manifest-path host/Cargo.toml --all-features --locked --target aar
 cargo check --manifest-path host/examples/standalone/Cargo.toml --locked --target aarch64-linux-android
 ```
 
+For a signed User worker on Linux or Windows, see [processing selected CPU frames](../host-plugins/cpu-processor.md). The host selects the source and decides whether to use the output.
+
 Supply frames through `stream::CaptureProvider`. To inspect them, implement
 `session::StreamHooks::capture`. Linux passes a leased DMA-BUF frame.
 Windows, macOS and Android pass an `EncoderFrame` with CPU pixels or a
@@ -84,8 +88,7 @@ supported native surface.
 - On Android, use the [ImageReader adapter](android.md) to import an
   app-supplied RGBA plane. The app owns capture consent and session lifetime.
 
-The host controls device access and chooses the capture backend. The signed Linux
-worker's private channels and DMA-BUF transport require a Linux host.
+The host controls device access and chooses the capture backend. The signed DMA-BUF transport requires a Linux host. See [isolated CPU media copies](portable/session/isolated-media.md) for Linux and Windows x64.
 
 ## Embed the optional host runtime
 
@@ -122,7 +125,7 @@ For application calls, look up the operation in the
 
 ### Extend client requests
 
-[Build and sign a client worker from the SDK archive](client-workers.md) with a matching Linux distribution. No host or web source checkout is needed.
+[Build and sign a client worker from the SDK archive](client-workers.md) with a matching distribution. The walkthrough uses Linux. Windows x64 supports the same protocol in a signed AppContainer worker. No host or web source checkout is needed.
 
 A [listener](examples/client_listener.rs) uses [typed hooks](src/client/hooks.rs) to observe selected operations. The [example configuration](examples/client_listener.json) asks for encrypted discovery before the host looks up a paired certificate. Core sends an opaque device identifier only after it has verified the caller. A listener can request additional checks. It cannot establish trust or override a completed action.
 
@@ -218,7 +221,7 @@ impl SessionHooks for GentleRumble {
 
 `prepare` receives negotiated metadata at PLAY. A plan is optional. The host checks each field and takes the first valid value in registration order. Use `StreamPlan::merge` to combine suggestions with those same rules and `encoder::valid_preference` to check a backend name before suggesting it. A resume has a new `generation` and keeps its `session_id`. Both IDs are local to the host process. Use `event` to observe activation, transport readiness, pause, abort, release and application changes. The application retains its original launch generation across resumes. Match non-exhaustive phases with a wildcard. A listener can miss a notification. On a supporting broker, call `session::CURRENT.call(services, &())` to reconcile the active attempt, retained game and latest application observation.
 
-On Linux, a client graph can read this snapshot without registering a listener. Grant `streaming.session` major 1 operation `current` to the requesting worker and use the [worker connection](examples/session_hooks.rs). The snapshot has one active slot and one retained slot. It cannot supply caller-relative ownership, enumerate simultaneous participants or authorize actions on a device's behalf.
+On Linux and Windows x64, a client graph can read this snapshot without registering a listener. Grant `streaming.session` major 1 operation `current` to the requesting worker and use the [worker connection](examples/session_hooks.rs). The snapshot has one active slot and one retained slot. It cannot supply caller-relative ownership, enumerate simultaneous participants or authorize actions on a device's behalf.
 
 For full-speed native callbacks, implement `session::StreamHooks` and use `Pairing::with_stream_hooks`. The host creates fresh hooks on each provider thread, including after a device reopen. The application callback attaches resources to the original authorized launch. Register their releases with `ProviderContext::defer_cleanup`. Do work that can block on a bounded [helper](#provider-helpers-and-cleanup).
 
@@ -627,7 +630,7 @@ For experiments with custom GPU code, Linux `frame_processor::serve` requires a 
 
 ## Provide a video encoder
 
-Linux playback workers run `encoder::worker::publish` with an `EncoderProvider`. Require `streaming.worker/1` operation `encoder` in a signed User v2 or v3 package. Playback approval is separate from diagnostic approval. The host can reuse a compatible worker from discovery through the matching probe and open for a single PLAY. Release probe resources before open. Keep each session independent and expect a new worker for a different configuration or later PLAY.
+Linux and Windows x64 [playback workers](examples/isolated-x264/README.md) run `encoder::worker::publish` with an `EncoderProvider`. Require `streaming.worker/1` operation `encoder` in a signed User v2 or v3 package. Playback approval is separate from diagnostic approval. The host can reuse a compatible worker from discovery through the matching probe and open for a single PLAY. Release probe resources before open. Keep each session independent and expect a new worker for a different configuration or later PLAY.
 
 Implement `encoder::EncoderProvider` to register candidate IDs, supported codecs and input kinds. The host resolves provider and backend preferences. A candidate is usable for a request when its `probe` confirms that the requested configuration and device can produce valid coded output. Release the probe's resources before returning. The host opens the selected candidate with the same `EncoderConfig` on its video layer thread. Use the scoped `ProviderContext` to register releases during open and to log failures and feature degradation.
 

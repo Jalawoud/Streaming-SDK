@@ -1,4 +1,4 @@
-@open	json	empty	Application identity and paths, clock-only or cancellation-only handle, or deferred initialization.
+@open	json	empty	With client-values alone, open with {} or a read-only snapshot of state, app and paired_session_control. A full client accepts an application identity and paths, clock-only or cancellation-only handle, or deferred initialization.
 initialize	json	json	Initialize a deferred player with application config and optional native providers.
 version	empty	json	Return the runtime version string.
 worker	empty	json	Dispatch an audio worker and return success or null for regular startup.
@@ -14,7 +14,7 @@ discover	empty	json	Return discovery service name or candidate hosts.
 host_status	json	json	Address string to provider-reported pairing status.
 probe	json	json	Address string to an unverified server advertisement.
 library	json	json	Address string to authenticated server and app list.
-session_action	json	json	App number and resume preference array to action and resume flag.
+session_action	json	json	App number and resume preference array to action and resume flag. Uses the last server response in a full client or the supplied read-only snapshot in client-values.
 require_idle	empty	json	Check last probe or library server for idle state.
 pair_host	json	json	Address string for interactive provider pairing.
 pair	json	json	Address, host_id and fingerprint object for GameStream pairing.

@@ -173,6 +173,9 @@ impl Capture {
     }
 }
 
+#[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
+mod dispatch;
+
 #[cfg(test)]
 mod tests {
     use super::*;

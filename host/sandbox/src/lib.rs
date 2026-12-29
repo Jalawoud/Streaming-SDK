@@ -16,6 +16,13 @@ use streaming_host_sdk::{
 
 pub mod files;
 pub mod peers;
+pub mod unit;
+/// Shared worker wire contracts. Client-only adapters can use these without
+/// importing a host manager or enabling any host policy features.
+pub mod protocol {
+    pub use streaming_host_sdk::privileges::FileAction;
+    pub use streaming_host_sdk::{interfaces, outcome, plugins, state};
+}
 mod process;
 pub use process::WorkerProcess;
 #[cfg(windows)]
@@ -23,8 +30,8 @@ pub mod windows {
     #[cfg(feature = "native")]
     pub use streaming_worker_windows::native_account;
     pub use streaming_worker_windows::{
-        Child as SceneChild, account, open_data_file, open_package_file, read_package_dir,
-        spawn_scene_checked,
+        Child as SceneChild, account, eligible_user_session, open_data_file, open_package_file,
+        open_package_file_with_id, open_package_files, read_package_dir, spawn_scene_checked,
     };
 }
 
@@ -50,6 +57,12 @@ pub enum Snapshot<'a> {
 pub trait Supervision: Clone + Send + Sync + 'static {
     fn snapshot(&self) -> Snapshot<'_>;
     fn owner(&self) -> Option<&str> {
+        None
+    }
+    /// The complete, application-reviewed common authority of this exact
+    /// multi-library activation. Every member and its aggregate must supply
+    /// identical values. By default an approval cannot host peers.
+    fn unit_scope(&self) -> Option<&str> {
         None
     }
     fn active(&self) -> bool;
@@ -103,6 +116,9 @@ pub trait Supervision: Clone + Send + Sync + 'static {
 impl Supervision for streaming_security::Mediator {
     fn owner(&self) -> Option<&str> {
         Some(&self.binding().owner)
+    }
+    fn unit_scope(&self) -> Option<&str> {
+        Some(&self.binding().scope)
     }
     fn snapshot(&self) -> Snapshot<'_> {
         match self.grants() {
@@ -186,6 +202,10 @@ pub struct Resources<'a> {
     pub processor: Option<&'a std::path::Path>,
     #[cfg(target_os = "linux")]
     pub encoder_channel: Option<&'a UnixStream>,
+    /// Child ends of a dedicated CPU-only encoder connection. The caller
+    /// owns and supervises both matching host ends. No textures or devices.
+    #[cfg(windows)]
+    pub encoder_channel: Option<(std::io::PipeReader, std::io::PipeWriter)>,
     pub settings: Option<Arc<dyn worker::SettingsRegistration>>,
     pub services: Option<Arc<dyn Services>>,
     /// Request the scoped provider/layer protocol. Verify the v4 handshake before dispatch.
@@ -197,6 +217,8 @@ pub struct Resources<'a> {
 
 struct Image<'a> {
     artifact: &'a [u8],
+    unit: Option<unit::TrustUnit<'a>>,
+    broker_only: bool,
     logger: Logger,
     reuse: ResourceReuse,
     owner: &'a str,
@@ -208,6 +230,8 @@ pub struct Sandbox<'a, A = Local> {
     owner: &'a str,
     image: &'a [u8],
     authority: Option<A>,
+    unit: Option<unit::TrustUnit<'a>>,
+    brokered: Option<Box<Resources<'a>>>,
     pub logger: Logger,
     pub reuse: ResourceReuse,
     pub account: Option<WorkerAccount>,
@@ -231,6 +255,8 @@ impl<'a, A: Supervision> Sandbox<'a, A> {
             owner,
             image,
             authority,
+            unit: None,
+            brokered: None,
             logger: Logger::stderr(owner),
             reuse: ResourceReuse::Independent,
             account: None,
@@ -273,8 +299,12 @@ impl<'a, A: Supervision> Sandbox<'a, A> {
     }
 
     /// The host owns both ends it supplies here. Pass dedicated, private
-    /// worker channels only. An isolation failure never retries natively.
+    /// worker channels only. Group workers require `spawn_piped`, which
+    /// creates their pipes internally. An isolation failure never retries natively.
     pub fn spawn(self, input: Input, output: Output) -> Result<WorkerProcess<A>, Error> {
+        if self.brokered.is_some() {
+            return Err("broker-only workers require fresh private pipes".into());
+        }
         self.launch(input, output, false)
     }
 
@@ -308,9 +338,23 @@ impl<'a, A: Supervision> Sandbox<'a, A> {
         {
             return Err("worker approval is not current for this owner".into());
         }
+        // Use only the original reviewed channels. Check before provisioning
+        // anything, including callbacks which open resources.
+        let broker_only = self.brokered.is_some();
+        if let Some(pinned) = self.brokered.take() {
+            self.resources.require_empty()?;
+            self.resources = *pinned;
+        }
+        if let Some(unit) = &self.unit {
+            unit.validate(self.authority.as_ref(), &self.resources)?;
+        } else if broker_only {
+            self.resources.require_brokered(self.authority.as_ref())?;
+        }
         self.resources.prepare(self.authority.as_ref())?;
         let image = Image {
             artifact: self.image,
+            unit: self.unit,
+            broker_only,
             owner: self.owner,
             logger: self.logger,
             reuse: self.reuse,
@@ -398,6 +442,26 @@ impl WorkerAccount {
 
 impl Resources<'_> {
     fn prepare<A: Supervision>(&mut self, activation: Option<&A>) -> Result<(), Error> {
+        #[cfg(windows)]
+        if self.encoder_channel.is_some()
+            && (!activation.is_some_and(|a| {
+                a.owner().is_some_and(|owner| !owner.is_empty())
+                    && a.level() == Level::User
+                    && a.refresh()
+                    && a.allows_worker("encoder")
+            }) || self.encoder.is_some()
+                || self.gpu.is_some()
+                || self.network.is_some()
+                || self.named_network.is_some()
+                || self.files.is_some()
+                || self.services.is_some()
+                || self.scoped_calls
+                || self.client_plugin.is_some()
+                || self.stdio_settings
+                || self.observer_error_replies)
+        {
+            return Err("Windows CPU media requires a dedicated User encoder approval".into());
+        }
         #[cfg(windows)]
         if self.network.is_some() {
             return Err("Windows network access requires named peers".into());
@@ -487,7 +551,10 @@ impl Resources<'_> {
                 || self.encoder_channel.is_some()
                 || self.processor.is_some();
             #[cfg(windows)]
-            let has_media = self.gpu.is_some() || self.encoder.is_some() || self.network.is_some();
+            let has_media = self.gpu.is_some()
+                || self.encoder.is_some()
+                || self.network.is_some()
+                || self.encoder_channel.is_some();
             if approval.level() == Level::Root
                 && (self.stdio_settings || self.observer_error_replies || has_media)
             {

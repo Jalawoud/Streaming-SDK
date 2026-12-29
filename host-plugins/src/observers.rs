@@ -1,7 +1,7 @@
 //! Signed Linux workers observing an application's capture metadata.
 //!
-//! Use [CaptureObservers::observe] directly from your capture loop or attach
-//! [CaptureObservers::append] to a host-owned provider. The application keeps
+//! Use [CaptureObservers::append_queued] on timing-sensitive providers. The
+//! direct APIs wait for acknowledgements. The application keeps
 //! its capture devices, frames, encoder and transport. Only the supplied
 //! metadata is sent to the observers.
 
@@ -13,6 +13,11 @@ use crate::{
 use serde::Deserialize;
 use std::io;
 use std::path::Path;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
 use std::time::{Duration, Instant};
 pub use streaming_host_sdk::interfaces::capture_observer::{
     Color, Event, Frame, Observation, Outcome, Source,
@@ -224,7 +229,95 @@ impl CaptureObservers {
         }
     }
 
-    /// Attach notifications around a single host capture call. The host
+    /// Report completed attempts off the capture thread. The pair describes
+    /// the beginning and end of a single attempt, in order, after completion.
+    /// Queue pressure can skip attempts. No frame or error is stored here.
+    pub fn append_queued<F>(
+        mut self,
+        hooks: &mut CaptureHooks<F>,
+        source: Source,
+        describe: impl Fn(&F) -> Frame + 'static,
+        logger: Logger,
+    ) {
+        if self.is_empty() {
+            return;
+        }
+        const MAX_AGE: Duration = Duration::from_millis(75);
+        const ATTEMPTS_PER_SECOND: usize = 120;
+        let (send, receive) = mpsc::sync_channel::<(Instant, u64, Outcome)>(8);
+        // Only the producer owns this allocation. Dropping the source
+        // invalidates queued attempts without joining an IPC thread.
+        let missed = Arc::new(AtomicBool::new(false));
+        let live = Arc::downgrade(&missed);
+        let diagnostics = logger.clone();
+        let dispatch = move || {
+            let mut window = Instant::now();
+            let mut remaining = ATTEMPTS_PER_SECOND;
+            while let Ok((sampled, attempt, outcome)) = receive.recv() {
+                if self.is_empty() || live.strong_count() == 0 {
+                    break;
+                }
+                if window.elapsed() >= Duration::from_secs(1) {
+                    window = Instant::now();
+                    remaining = ATTEMPTS_PER_SECOND;
+                    if live
+                        .upgrade()
+                        .is_some_and(|flag| flag.swap(false, Ordering::AcqRel))
+                    {
+                        warn(
+                            &diagnostics,
+                            "",
+                            "The capture metadata queue, rate or age limit was reached",
+                        );
+                    }
+                }
+                if remaining == 0 || sampled.elapsed() >= MAX_AGE {
+                    if let Some(flag) = live.upgrade() {
+                        flag.store(true, Ordering::Release);
+                    }
+                    continue;
+                }
+                remaining -= 1;
+                self.observe(&Observation {
+                    attempt,
+                    source,
+                    event: Event::Before,
+                });
+                if live.strong_count() == 0 {
+                    break;
+                }
+                self.observe(&Observation {
+                    attempt,
+                    source,
+                    event: Event::After(outcome),
+                });
+            }
+        };
+        if std::thread::Builder::new()
+            .name("capture-observers".into())
+            .spawn(dispatch)
+            .is_err()
+        {
+            warn(&logger, "", "The host could not start the reporting thread");
+            return;
+        }
+        let mut attempt = 0u64;
+        hooks.after(move |result| {
+            attempt = attempt.saturating_add(1);
+            let outcome = match result {
+                Ok(Some(frame)) => Outcome::Frame(describe(frame)),
+                Ok(None) => Outcome::NoFrame,
+                Err(_) => Outcome::Failed,
+            };
+            if let Err(mpsc::TrySendError::Full(_)) =
+                send.try_send((Instant::now(), attempt, outcome))
+            {
+                missed.store(true, Ordering::Release);
+            }
+        });
+    }
+
+    /// Attach synchronous notifications around a single host capture call. The host
     /// projects a completed frame to metadata without giving up ownership.
     /// Idle results and original errors pass through unchanged.
     pub fn append<F>(

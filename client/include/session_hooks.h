@@ -29,7 +29,14 @@ typedef struct {
     uint64_t id, time_us, observed_us;
     uint32_t kind, frame, rtp, accepted, present_refresh, sync_refresh;
 } StreamingPresentationV1;
-enum { STREAMING_HOOK_IDLE, STREAMING_HOOK_MESSAGE, STREAMING_HOOK_REQUEST };
+// VIEWER uses the local viewer/1 proposal and result JSON on the hook thread.
+// Never sent to a host or network route. See runtime/viewer.md.
+// PEER is only valid for a dedicated controlPeer binding. Set message = 0.
+// Propose one UTF-8 JSON value up to 8192 bytes for the approved method.
+// The method and peer are fixed in the reviewed deployment. An accepted
+// result contains one JSON value. No ordinary session callbacks are lent.
+enum { STREAMING_HOOK_IDLE, STREAMING_HOOK_MESSAGE, STREAMING_HOOK_REQUEST,
+       STREAMING_HOOK_VIEWER, STREAMING_HOOK_PEER };
 typedef struct {
     uint32_t tag;      // provider correlation, echoed to result
     uint32_t message;  // negotiated type | (variant << 16) for MESSAGE

@@ -34,3 +34,4 @@ host-plugins	streaming_host_plugins::stage::ActiveStage::process	callback	extens
 host-plugins	streaming_host_plugins::stage::ActiveStage::skipped	direct	extensions.stage.status	Returns skipped factory IDs, decisions and violations from the actual opened stage.
 host-plugins	streaming_host_plugins::stage::Stage::open	lifecycle	extensions.stage.open	Retires the previous stack and opens enabled factories using current snapshots.
 host-plugins	streaming_host_plugins::stage::Stage::register	callback	extensions.stage.register	Registers a settings page and peer-backed factory together with context-owned cleanup.
+host-plugins	streaming_host_plugins::observers::CaptureObservers::append_queued	owner	extensions.observers.append	Queue phase notifications for the selected source outside the capture thread. The application owns source lifetime and backpressure.

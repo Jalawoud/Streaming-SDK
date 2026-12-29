@@ -3,6 +3,49 @@
 use crate::{Manager, Result, Slot, packaged::Arranged};
 use std::ffi::{c_char, c_int, c_void};
 
+/// A provider measurement for one successful handoff. Values are for
+/// display only. The renderer retains the presentation clock and deadline.
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct PacingDetail {
+    pub id: u64,
+    pub submitted_us: u64,
+    pub rtp: u32,
+    pub flags: u32,
+    pub queue_us: u32,
+    pub drawing_us: u32,
+    pub buffer_us: u32,
+    pub lateness_us: u32,
+    pub lead_us: u32,
+    pub host_jerk_us: u32,
+    pub correction_us: i32,
+    pub vblank_wait_us: i32,
+    pub trim_us: i32,
+    pub error_us: i32,
+}
+
+impl PacingDetail {
+    pub fn valid(&self) -> bool {
+        self.submitted_us > 0
+            && self.flags & !1023 == 0
+            && [
+                self.queue_us,
+                self.drawing_us,
+                self.buffer_us,
+                self.lateness_us,
+                self.lead_us,
+                self.host_jerk_us,
+                self.correction_us.unsigned_abs(),
+                self.vblank_wait_us.unsigned_abs(),
+                self.trim_us.unsigned_abs(),
+                self.error_us.unsigned_abs(),
+            ]
+            .into_iter()
+            .all(|n| n <= 10_000_000)
+    }
+}
+const _: () = assert!(size_of::<PacingDetail>() == 64);
+
 /// StreamingGetPacingV1 in pacing_provider.h. Returns an opaque StreamingPacingV1 pointer,
 /// just like [`PacingPlugin::table`].
 pub type PacingEntry = unsafe extern "C" fn() -> *const c_void;
@@ -16,6 +59,33 @@ pub struct PacingBroker {
     pub load: unsafe extern "C" fn(*const c_void) -> *mut c_void,
     pub symbol: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
     pub unload: unsafe extern "C" fn(*mut c_void),
+}
+
+/// A validated declarative pacing wrapper. Mirrors StreamingPacingAdjustmentV1.
+#[repr(C)]
+pub struct PacingAdjustment {
+    pub size: u32,
+    pub delay_us: u32,
+}
+
+/// Optional trusted application callbacks. Resolution runs once before the
+/// session. The activation epoch must be a nonblocking atomic read.
+#[repr(C)]
+pub struct PacingAdjustments {
+    pub resolve: unsafe extern "C" fn(
+        *const c_void,
+        *const c_char,
+        *const c_char,
+        *const crate::native::KeyValue,
+        *const u8,
+        usize,
+        unsafe extern "C" fn() -> u64,
+        *mut PacingAdjustment,
+    ) -> c_int,
+    pub bind:
+        unsafe extern "C" fn(*mut c_void, *const u8, usize, unsafe extern "C" fn() -> u64) -> c_int,
+    pub clock: unsafe extern "C" fn() -> u64,
+    pub epoch: extern "C" fn() -> u64,
 }
 
 impl Manager {
@@ -43,6 +113,18 @@ impl PacingPlugin {
     /// As for [Self::load]. No broker is opened on unsupported targets.
     pub unsafe fn load_with_broker(_: &Arranged, _: Option<&'static PacingBroker>) -> Result<Self> {
         Err("video-pacing/1 requires a 64-bit process".into())
+    }
+    /// # Safety
+    /// As for [Self::load]. No broker is opened on unsupported targets.
+    pub unsafe fn load_adjusted(
+        _: &Arranged,
+        _: Option<&'static PacingBroker>,
+        _: Option<&'static PacingAdjustments>,
+    ) -> Result<Self> {
+        Err("video-pacing/1 requires a 64-bit process".into())
+    }
+    pub fn live(&self) -> Option<&std::sync::Arc<crate::viewer::Live>> {
+        match *self {}
     }
     pub fn stack(&self) -> *mut c_void {
         match *self {}
@@ -92,16 +174,24 @@ mod loader {
         get: PacingEntry,
         configure: Option<ConfigurePacing>,
     }
+    #[repr(C)]
+    struct Bindings {
+        data: *const u8,
+        size: usize,
+    }
     unsafe extern "C" {
-        fn ml_pacing_load_with_broker(
+        fn ml_pacing_load_adjusted(
             layers: *const Layer,
             count: u32,
             error: *mut u8,
             size: usize,
             owner: *const Owner,
             broker: *const PacingBroker,
+            adjustments: *const PacingAdjustments,
+            bindings: *const Bindings,
         ) -> *mut c_void;
         fn ml_pacing_free(stack: *mut c_void);
+        fn ml_pacing_supports_live(api: *const c_void) -> i32;
         fn ml_pacing_table(stack: *const c_void) -> *const c_void;
         fn ml_pacing_off(stack: *const c_void) -> u32;
         #[cfg(not(windows))]
@@ -124,6 +214,7 @@ mod loader {
         _lease: MutexGuard<'static, ()>,
         stack: NonNull<c_void>,
         ids: Vec<String>,
+        live: Option<std::sync::Arc<crate::viewer::Live>>,
         #[cfg(not(windows))]
         paths: Vec<Option<Text>>,
         off: u32,
@@ -146,8 +237,21 @@ mod loader {
         /// Follow [Self::load]. Broker handles must remain valid until unload,
         /// and all returned symbols must conform to the provider ABI.
         pub unsafe fn load_with_broker(
+            selection: &Arranged,
+            broker: Option<&'static PacingBroker>,
+        ) -> Result<Self> {
+            unsafe { Self::load_adjusted(selection, broker, None) }
+        }
+
+        /// Load an isolated planner with optional precomputed adjustments.
+        ///
+        /// # Safety
+        /// Follow [Self::load_with_broker]. The trusted adjustment resolver must
+        /// never load untrusted code in this process or retain borrowed data.
+        pub unsafe fn load_adjusted(
             Arranged { plugins, chain }: &Arranged,
             broker: Option<&'static PacingBroker>,
+            adjustments: Option<&'static PacingAdjustments>,
         ) -> Result<Self> {
             // Match LAYERS in pacing_loader.c before building bit masks or
             // nesting calls to with_settings.
@@ -164,7 +268,10 @@ mod loader {
                     return Err("invalid video-pacing/1 selection".into());
                 }
                 #[cfg(any(windows, target_os = "linux"))]
-                if broker.is_some() && provider.requires_native_api() {
+                if broker.is_some()
+                    && provider.requires_native_api()
+                    && (adjustments.is_none() || provider.id() == "core.vrr")
+                {
                     return Err("isolated pacing workers cannot share native API tables".into());
                 }
                 match provider.entry {
@@ -251,17 +358,40 @@ mod loader {
                 .filter(|s| broker.is_none() && s.provider.entry.is_none())
                 .map(|s| unsafe { crate::native::ApiBindings::pacing(&s.provider) })
                 .collect::<Result<Vec<_>>>()?;
+            // The ownership of each metadata buffer stays with this stack
+            // frame until the synchronous worker preflight completes.
+            #[cfg(any(windows, target_os = "linux"))]
+            let declarations = plugins
+                .iter()
+                .filter(|_| adjustments.is_some())
+                .map(|selected| selected.provider.isolated_bindings())
+                .collect::<Result<Vec<_>>>()?;
+            #[cfg(not(any(windows, target_os = "linux")))]
+            let declarations: Vec<Vec<u8>> = Vec::new();
+            let views = declarations
+                .iter()
+                .map(|data| Bindings {
+                    data: data.as_ptr(),
+                    size: data.len(),
+                })
+                .collect::<Vec<_>>();
             let mut error = [0u8; 256];
             // SAFETY: every string and settings array lives through this call. The
             // loader checks each table and keeps the modules until Drop.
             let stack = settled(&mut layers, plugins, &mut |layers| unsafe {
-                ml_pacing_load_with_broker(
+                ml_pacing_load_adjusted(
                     layers.as_ptr(),
                     layers.len() as u32,
                     error.as_mut_ptr(),
                     error.len(),
                     owner.as_ref().map_or(ptr::null(), ptr::from_ref),
                     broker.map_or(ptr::null(), ptr::from_ref),
+                    adjustments.map_or(ptr::null(), ptr::from_ref),
+                    if views.is_empty() {
+                        ptr::null()
+                    } else {
+                        views.as_ptr()
+                    },
                 )
             })?;
             let problem = String::from_utf8_lossy(
@@ -283,9 +413,22 @@ mod loader {
                 #[cfg(not(windows))]
                 paths: if broker.is_some() { Vec::new() } else { paths },
                 off: 0,
+                live: None,
             };
             plugin.check(&problem);
+            if let [one] = plugins.as_slice()
+                && !one.provider.live_settings.is_empty()
+            {
+                if unsafe { ml_pacing_supports_live(plugin.table()) } == 0 {
+                    return Err("missing pacing live setting callback".into());
+                }
+                plugin.live = Some(crate::viewer::Live::new(&one.provider, None, None)?);
+            }
             Ok(plugin)
+        }
+
+        pub fn live(&self) -> Option<&std::sync::Arc<crate::viewer::Live>> {
+            self.live.as_ref()
         }
 
         /// Say which plugins dropped out. The ones they supported carry on.
@@ -372,6 +515,9 @@ mod loader {
 
     impl Drop for PacingPlugin {
         fn drop(&mut self) {
+            if let Some(live) = self.live.as_ref() {
+                live.retire();
+            }
             unsafe { ml_pacing_free(self.stack.as_ptr()) }
         }
     }

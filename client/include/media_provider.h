@@ -19,6 +19,7 @@ enum {
   STREAMING_MEDIA_ABI = 1,
   // Capabilities in the provider table.
   STREAMING_HARDWARE_DECODER = 1,
+  STREAMING_DECODE_POLICY = 32768, // StreamingDecodePolicyV1, no codec or device callbacks
   STREAMING_WINDOW_OPENGL = 2,
   STREAMING_WINDOW_VULKAN = 4,
   STREAMING_CONTROLLER_BATTERY = 32,
@@ -29,6 +30,10 @@ enum {
   // video-render/1 only. Advertise in capabilities and check the matching
   // open flag before reading StreamingRenderFrameV1 from the submit argument.
   STREAMING_RENDER_DECODE_OUTPUT = 16,
+  // video-render/1 only. Opt in to a windowless, host-sized CPU target.
+  // Incompatible with WINDOW_OPENGL and WINDOW_VULKAN. Require the same
+  // flag in open and a null window. Older hosts cannot lend this target.
+  STREAMING_RENDER_RGBA = 65536,
   // Test info->format against these masks. Frames are tightly packed
   // Y, U, V planes, with ceil(width/2) x ceil(height/2) chroma unless 4:4:4.
   // 10-bit samples use the low bits of little-endian uint16_t words.
@@ -40,12 +45,12 @@ typedef struct {
   uint32_t size, flags;
   const StreamingSettingV1 *settings; // effective values, terminated by {NULL, NULL}
   uint32_t width, height, fps, format; // negotiated Moonlight VIDEO_FORMAT_*
-  void *window; // video-render only: borrowed SDL_Window* through close
+  void *window; // legacy video-render only: borrowed SDL_Window* through close
   uint32_t channels, rate; // Stream channels and rate in Hz when supplied, zero otherwise
 } StreamingOpenV1;
 
 // When STREAMING_RENDER_DECODE_OUTPUT is active, submit's metadata points to base.
-// Otherwise only StreamingFrameMeta is available, including on older hosts.
+// Without either render flag only StreamingFrameMeta is available.
 typedef struct {
   StreamingFrameMeta base;
   // Local microseconds on the decode_submit_us clock, sampled when this
@@ -53,6 +58,20 @@ typedef struct {
   // Zero means unknown. GPU readiness and display time are separate.
   uint64_t decoder_output_us;
 } StreamingRenderFrameV1;
+
+// STREAMING_RENDER_RGBA only. The submit metadata points to frame.base.
+// Fill the borrowed RGBA8 image from top to bottom. It is cleared before
+// each call, with stride = 4 * open.width, bytes = stride * open.height,
+// at most 3840 * 2160 pixels. Do not keep the pointer. Use alpha 255 for
+// opaque pixels. Return 0 to accept the image, 1 to skip without replacing
+// the preceding image. A negative result fails the submission. The clock
+// field is zero unless STREAMING_RENDER_DECODE_OUTPUT is also negotiated.
+typedef struct {
+  StreamingRenderFrameV1 frame;
+  uint8_t *rgba;
+  size_t bytes;
+  uint32_t stride;
+} StreamingRenderPixelsV1;
 
 typedef struct {
   uint32_t buttons; // Moonlight button mask
@@ -72,7 +91,7 @@ typedef struct {
   // open is paired with one close, including partial session startup.
   void *(*open)(const StreamingOpenV1 *);
   void (*close)(void *);
-  void (*reset)(void *); // required for decode, audio and desktop input
+  void (*reset)(void *); // required for packet decoders, audio and desktop input
 
   // Implement only the selected contract. Leave unrelated callbacks NULL.
   // video-decode/1: send returns 0. Receive returns 1 complete planar frame or
@@ -92,6 +111,23 @@ typedef struct {
   // desktop-input/1: reset clears the mapping state on loss of capture.
   int32_t (*desktop)(void *, const StreamingDesktopEventV1 *, StreamingDesktopReportV1 *, uint32_t capacity);
 } StreamingMediaV1;
+
+// Optional video-decode/1 policy. Bind with "decoderPlan":true, set
+// base.size to sizeof(StreamingDecodePolicyV1) and base.capabilities to
+// STREAMING_DECODE_POLICY alone. Supply open and close. Leave reset,
+// send, receive and all unrelated callbacks NULL. No device, path, bitstream
+// or decoded image is lent. Read the negotiated format and settings on open.
+//
+// The viewer calls choose at startup with only the classes allowed by the
+// application and requested policy. Return a nonempty subset. Zero declines.
+// Both classes allow hardware first and software recovery. A hardware offer
+// expresses permission to attempt a device. Verify actual hardware output
+// separately. The viewer selects and owns the backend and all resources.
+enum { STREAMING_DECODE_SOFTWARE = 1, STREAMING_DECODE_HARDWARE = 2 };
+typedef struct {
+  StreamingMediaV1 base;
+  uint32_t (*choose)(void *, uint32_t offered);
+} StreamingDecodePolicyV1;
 
 // Optional controller-source/1 tail. Set STREAMING_CONTROLLER_BATTERY and set
 // base.size to sizeof(StreamingControllerMediaV1). After a nonempty controllers()

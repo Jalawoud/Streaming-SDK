@@ -37,6 +37,8 @@ pub(crate) struct Resources<'a> {
     /// Separate from the GPU grant. Only an approved encoder session receives it.
     #[cfg(target_os = "linux")]
     pub encoder_channel: Option<&'a UnixStream>,
+    #[cfg(windows)]
+    pub encoder_channel: Option<(std::io::PipeReader, std::io::PipeWriter)>,
     pub settings: Option<Arc<crate::settings::WorkerSettings>>,
     pub services: Option<Arc<crate::interfaces::Dependencies>>,
     pub state: Option<std::sync::Arc<dyn streaming_host_sdk::state::StateStore>>,
@@ -50,8 +52,11 @@ fn configured<'a>(
     resources: Resources<'a>,
 ) -> Result<Sandbox<'a, Activation>, Error> {
     check_launch(module, resources.activation.as_ref())?;
+    let portable = module.portable.as_ref();
+    let image = portable.map_or(&module.artifact[..], |p| p.worker(&module.artifact));
+    let reviewed = resources.activation.clone();
     let mut launch = match &resources.activation {
-        Some(approval) => Sandbox::supervised(module.owner(), &module.artifact, approval.clone()),
+        Some(approval) => Sandbox::supervised(module.owner(), image, approval.clone()),
         #[cfg(target_os = "linux")]
         None => Sandbox::legacy(module.owner(), &module.artifact),
         #[cfg(windows)]
@@ -81,10 +86,8 @@ fn configured<'a>(
             .clone()
             .ok_or("missing named peer approval")?;
         let services = resources.services.clone();
-        // Only consumers and dedicated Linux encoders are their own ingress.
-        let origin = resources.stdio_settings;
-        #[cfg(target_os = "linux")]
-        let origin = origin || resources.encoder_channel.is_some();
+        // Only consumers and dedicated encoders are their own ingress.
+        let origin = resources.stdio_settings || resources.encoder_channel.is_some();
         if services.is_none() && !origin && activation.has_peers() {
             return Err("missing caller tracking for a network-enabled handler".into());
         }
@@ -107,10 +110,10 @@ fn configured<'a>(
             }
         });
         launch.resources.processor = resources.processor;
-        launch.resources.encoder_channel = resources.encoder_channel;
     }
     #[cfg(windows)]
     let _ = account;
+    launch.resources.encoder_channel = resources.encoder_channel;
     launch.resources.encoder = resources.encoder;
     launch.resources.gpu = resources.gpu;
     launch.resources.settings = resources
@@ -121,7 +124,25 @@ fn configured<'a>(
     launch.resources.services = resources.services.map(|s| s as Arc<dyn Services>);
     launch.resources.observer_error_replies = resources.observer_error_replies;
     launch.resources.stdio_settings = resources.stdio_settings;
+    if let Some(bundle) = portable {
+        bundle.stage(
+            module,
+            &mut launch,
+            reviewed.ok_or("missing portable review")?,
+        )?;
+    }
     Ok(launch)
+}
+
+pub(crate) fn spawn_portable(
+    module: &VerifiedModule,
+    account: WorkerAccount,
+    resources: Resources<'_>,
+) -> Result<WorkerProcess, Error> {
+    if module.portable.is_none() {
+        return Err("missing verified portable session library".into());
+    }
+    configured(module, account, resources)?.spawn_piped()
 }
 
 pub(crate) fn spawn(

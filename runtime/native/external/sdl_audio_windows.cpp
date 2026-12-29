@@ -1,6 +1,7 @@
 // In the AppContainer, providers import SDL2.dll just as in a native build.
-// Forward callback audio to the worker's virtual sink. All other SDL2 calls
-// are PE export forwarders to the staged copy of the packaged SDL runtime.
+// Forward callback audio to the worker's virtual sink. Interactive builds
+// add PE export forwarders to the staged SDL runtime. The headless build
+// exports these seven callbacks alone, with no SDL import library.
 #include <SDL_audio.h>
 #include <windows.h>
 #include <cstdlib>
@@ -19,7 +20,7 @@ T sink(const char *name) {
 } // namespace
 
 #define AUDIO_PROXY(type, name, args, call) \
-  extern "C" __declspec(dllexport) type SDLCALL name args { \
+  extern "C" type SDLCALL name args { \
     static auto fn = sink<decltype(&name)>(#name); \
     return fn call; \
   }

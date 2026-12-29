@@ -31,3 +31,8 @@ unused_must_use = "deny"
 name = "independent_host"
 harness = false
 required-features = ["security"]
+
+[[test]]
+name = "isolated_group"
+harness = false
+required-features = ["security"]

@@ -6,6 +6,7 @@ use std::{
     os::windows::io::{AsRawHandle, OwnedHandle},
 };
 use streaming_host_sdk::{
+    encoder::worker::{MEDIA_READ_ENV, MEDIA_WRITE_ENV},
     network::streaming,
     privileges::{EFFECTIVE_GRANTS_ENV, NATIVE_APPROVAL_ENV},
 };
@@ -36,10 +37,32 @@ fn client_files(plugin: ClientPlugin<'_>) -> Result<streaming_worker_windows::Cl
             }
             Ok(Some(bytes))
         };
+        // MinGW's SDL2 compatibility runtime loads SDL3, which can import
+        // libiconv. Resolve this fixed dependency beside the player runtime
+        // using the same bounded snapshot, never PATH or a plugin directory.
+        let sdl3 = read("SDL3.dll", true)?;
+        let iconv = if sdl3.is_some() {
+            read("libiconv-2.dll", true)?
+        } else {
+            None
+        };
         Some(SdlFiles {
             proxy: proxy.to_vec(),
             real: read("SDL2.dll", false)?.ok_or("SDL2 runtime unavailable")?,
-            sdl3: read("SDL3.dll", true)?,
+            sdl3,
+            iconv,
+        })
+    } else if let Some(proxy) = plugin.sdl_proxy {
+        // No desktop runtime is needed for the host-built virtual audio
+        // facade. There is no provider-selected DLL or installation path.
+        if plugin.stock_vrr.is_some() || proxy.is_empty() || proxy.len() > 64 << 20 {
+            return Err("invalid headless audio adapter".into());
+        }
+        Some(SdlFiles {
+            proxy: proxy.to_vec(),
+            real: Vec::new(),
+            sdl3: None,
+            iconv: None,
         })
     } else {
         None
@@ -110,6 +133,10 @@ pub(crate) fn spawn<A: Supervision>(
     if resources.settings.is_some() {
         enable("STREAMING_SETTINGS_CHANNEL");
     }
+    let encoder = resources.encoder_channel.is_some();
+    if encoder {
+        enable("STREAMING_ENCODER_CHANNEL");
+    }
     if resources.network.is_some() {
         enable(streaming::STREAMING_ENV);
         enable(streaming::RECEIVE_ENV);
@@ -121,6 +148,20 @@ pub(crate) fn spawn<A: Supervision>(
         env.push((worker::COMPLETION_ENV.to_owned(), "2".to_owned()));
     }
     let mut extra = Vec::<OwnedHandle>::new();
+    if let Some((reader, writer)) = resources.encoder_channel {
+        // Pass only the child ends through the same explicit handle list as
+        // the private RPC channel. Never duplicate a host device handle.
+        env.push((
+            MEDIA_READ_ENV.into(),
+            (reader.as_raw_handle() as usize).to_string(),
+        ));
+        env.push((
+            MEDIA_WRITE_ENV.into(),
+            (writer.as_raw_handle() as usize).to_string(),
+        ));
+        extra.push(reader.into());
+        extra.push(writer.into());
+    }
     // Keep the socket protocol separate from the settings and service RPC
     // stream. The AppContainer receives only the selected child pipe ends.
     let mut channel = |read: &str, write: &str| -> io::Result<(PipeReader, PipeWriter)> {
@@ -149,7 +190,37 @@ pub(crate) fn spawn<A: Supervision>(
     let image = module.artifact.to_vec();
     let logger = module.logger.clone();
     let package = resources.client_plugin.map(client_files).transpose()?;
+    let membership = module.unit.as_ref().map(|unit| unit.membership.clone());
+    let launch_members = membership.clone();
+    let broker_only = module.broker_only;
+    let libraries = module.unit.as_ref().map(|unit| {
+        env.push(("STREAMING_UNIT_COUNT".into(), unit.images.len().to_string()));
+        unit.images
+            .iter()
+            .map(|bytes| bytes.to_vec())
+            .collect::<Vec<_>>()
+    });
     let (mut process, watch) = start(module, trace, Some(activation.clone()), host, move || {
+        if broker_only {
+            if native || package.is_some() {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            return streaming_worker_windows::spawn_broker_checked(
+                &image,
+                libraries.as_deref(),
+                &env,
+                input.into(),
+                output.into(),
+                diagnostics.into(),
+                &extra,
+                || {
+                    permit.refresh()
+                        && launch_members
+                            .as_ref()
+                            .is_none_or(unit::Membership::refresh)
+                },
+            );
+        }
         if let Some(package) = package {
             if native {
                 return Err(io::ErrorKind::PermissionDenied.into());
@@ -184,7 +255,7 @@ pub(crate) fn spawn<A: Supervision>(
             output.into(),
             diagnostics.into(),
             &extra,
-            || permit.refresh(),
+            || permit.refresh() && (!encoder || permit.allows_worker("encoder")),
         )
     })
     .inspect_err(|_| {
@@ -233,12 +304,16 @@ pub(crate) fn spawn<A: Supervision>(
                 let files = resources.files.as_ref().map(|files| files::Broker {
                     files,
                     approval: &activation,
+                    membership: membership.as_ref(),
                 });
+                let active = || {
+                    activation.active() && membership.as_ref().is_none_or(unit::Membership::active)
+                };
                 if let Err(e) = broker.serve_with_files(
                     requests,
                     replies,
-                    || activation.active(),
-                    |access| activation.permits(access),
+                    active,
+                    |access| active() && activation.permits(access),
                     files.as_ref().map(|f| f as &dyn worker::Files),
                 ) && activation.active()
                     && e.kind() != io::ErrorKind::BrokenPipe

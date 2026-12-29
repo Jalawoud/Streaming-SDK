@@ -86,3 +86,4 @@ plugins	streaming_client_plugins::plugins::protocol::progress	adapter	managers.p
 plugins	streaming_client_plugins::plugins::protocol::request	direct	managers.request	Execute the viewer manager argument array with no CLI progress printing.
 plugins	streaming_client_plugins::plugins::protocol::run	direct	managers.protocol.run	Dispatch the management command with SDK JSON Lines progress and final result on stdout.
 plugins	streaming_client_plugins::Manager::with_owned_builtins	adapter	managers.@open	Client builtins carry owned metadata and settings corresponding to the static descriptor and field factory.
+host-plugins	streaming_host_plugins::queue::PackageUpdates::save_channel	owner	managers.updates.status	Only the application commits per-package channel policy and retires stale offers. Status is a read-only projection.

@@ -14,16 +14,20 @@ from session_cases import STREAM
 DECODED = b"662d7b72e91df87467c46ba7d543d32dec9f7b2c09478b3a8048f3ec3eb96a52"
 
 
-def linked(Scenario):
+def linked(Scenario, *, include_library=False):
     # A linked factory and an initialized table receive the same requests
     # as the standalone listener in tests/portable.
     phase = dict(interface="example.session", major=1, operation="phase")
     query = json.dumps(dict(phase, capacity=1)).encode() + b"\n"
     flags = dict(prepare=True, event=True, invoke=True, observe=False)
     done = dict(action="fulfilled", value=None)
-    for method, source in (("create", "portable.factory"), ("attach_table", "portable.table")):
+    bindings = [("create", "portable.factory", "linked"),
+                ("attach_table", "portable.table", "linked")]
+    if include_library:
+        bindings.append(("load", "portable.library", "approved"))
+    for method, source, name in bindings:
         s = Scenario("portable", dict(invoke=[phase]), peer=False)
-        s.call(method, "linked", dict(result=dict(done, value=flags), rollback=None))
+        s.call(method, name, dict(result=dict(done, value=flags), rollback=None))
         s.call("capabilities", result=flags)
         s.call("invoke", query, (dict(done, value=1), b"\0"))
         s.call("event", dict(stream=STREAM, phase=3), done)

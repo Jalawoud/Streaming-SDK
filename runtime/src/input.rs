@@ -7,6 +7,8 @@ use streaming_client_input::policy;
 mod feedback;
 #[cfg(sdl_controllers)]
 pub(crate) mod haptics;
+#[cfg(any(target_os = "linux", windows))]
+pub(crate) mod profile;
 #[cfg(sdl_controllers)]
 mod session_output;
 #[cfg(sdl_controllers)]
@@ -144,6 +146,7 @@ struct Attributes {
 
 #[derive(Clone, Copy, Default)]
 pub struct Feedback {
+    attachment: u32,
     caps: u16,
     buttons: u32,
     attributes: Option<Attributes>,
@@ -153,12 +156,15 @@ pub struct Feedback {
     battery: Option<(u8, u8)>,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Default, PartialEq, serde::Serialize)]
 pub struct IndexedPad {
     family: u8,
     battery_supported: bool,
     state: Pad,
     battery: Option<(u8, u8)>,
+    // Keep host-only attachment tokens out of protocol event payloads.
+    #[serde(skip)]
+    snapshot: Option<streaming_client_plugins::native::extra::PadSnapshot>,
 }
 #[derive(Clone, Copy, Default)]
 pub struct Sample {
@@ -170,9 +176,30 @@ pub struct Sample {
     feedback: Feedback,
     disconnect: bool,
     forward: bool,
+    suppress_shortcuts: bool,
+    // Primary-only input backends can still observe local chords on other
+    // physical pads. Never combine buttons across devices.
+    local_graph_down: u16,
+    local_graph_any: u16,
+    graph: Option<GraphState>,
+}
+
+const GRAPH_CHORD: u32 = 0x4320; // Select + L1 + R1 + X, before face remapping.
+
+#[derive(Clone, Copy, Default)]
+struct GraphState {
+    held: u16,
+    local: u16,
+    edge: bool,
 }
 
 impl Pad {
+    #[cfg(any(target_os = "linux", windows))]
+    pub(crate) fn valid_mapping(&self) -> bool {
+        // No guide button, reserved bits or undocumented controller actions.
+        self.buttons & !(STANDARD_BUTTONS | 0x3f0000) == 0
+    }
+
     fn cooperate(&mut self, slot: u8, hooks: &crate::participation::ViewerHooks) {
         let mut value = crate::participation::Controller {
             buttons: self.buttons,
@@ -197,6 +224,45 @@ impl Pad {
 }
 
 impl Sample {
+    fn local_shortcuts(&mut self, index: usize, buttons: u32) {
+        if index < 16 && buttons & GRAPH_CHORD != 0 {
+            self.local_graph_any |= 1 << index;
+            if buttons & GRAPH_CHORD == GRAPH_CHORD {
+                self.local_graph_down |= 1 << index;
+            }
+        }
+    }
+
+    fn reserve_graph(&mut self, previous: GraphState) -> GraphState {
+        let mut graph = GraphState {
+            local: self.local_graph_down | (previous.local & self.local_graph_any),
+            ..Default::default()
+        };
+        let mut suppress = |slot: usize, pad: &mut Pad| {
+            let buttons = pad.buttons & GRAPH_CHORD;
+            let mask = 1u16 << slot;
+            if buttons == GRAPH_CHORD || (buttons != 0 && previous.held & mask != 0) {
+                graph.held |= mask;
+                pad.buttons &= !GRAPH_CHORD;
+            }
+        };
+        if let Some(pad) = &mut self.primary {
+            suppress(0, pad);
+        }
+        for (i, pad) in self.additional.iter_mut().enumerate() {
+            if let Some(pad) = pad {
+                suppress(i + 1, &mut pad.state);
+            }
+        }
+        if !self.forward && self.suppress_shortcuts {
+            graph.held |= previous.held;
+            graph.local |= previous.local;
+        }
+        graph.edge = self.forward
+            && !self.suppress_shortcuts
+            && (graph.held & !previous.held != 0 || graph.local & !previous.local != 0);
+        graph
+    }
     fn contribute(&mut self, focused: bool, buttons: u32) {
         if focused && buttons != 0 {
             if self.primary.is_none() {
@@ -262,12 +328,18 @@ pub trait Source {
 pub struct PadFeed(std::sync::Arc<std::sync::Mutex<Sample>>);
 #[cfg(any(sdl_controllers, test))]
 impl PadFeed {
-    fn new(initial: Sample) -> Self {
+    fn new(mut initial: Sample) -> Self {
+        initial.graph = Some(initial.reserve_graph(GraphState::default()));
         Self(std::sync::Arc::new(std::sync::Mutex::new(initial)))
     }
     fn publish(&self, mut next: Sample) {
         let mut current = self.0.lock().expect("pad feed");
         next.disconnect |= current.disconnect;
+        let previous = current.graph.unwrap_or_default();
+        let mut graph = next.reserve_graph(previous);
+        // A complete down/up between two transport polls still toggles once.
+        graph.edge |= previous.edge && !next.suppress_shortcuts && next.forward;
+        next.graph = Some(graph);
         *current = next;
     }
 }
@@ -277,6 +349,9 @@ impl Source for PadFeed {
         let mut current = self.0.lock().expect("pad feed");
         let sample = *current;
         current.disconnect = false;
+        if let Some(graph) = &mut current.graph {
+            graph.edge = false;
+        }
         sample
     }
 }
@@ -303,6 +378,7 @@ pub struct Route<S, T> {
     sink: T,
     live: bool,
     last: Option<Pad>,
+    attachment: u32,
     announced_surfaces: u8,
     touchpad_click_announced: bool,
     surfaces: [Option<Touchpad>; 2],
@@ -314,6 +390,7 @@ pub struct Route<S, T> {
     start: Option<Instant>,
     motion_policy: Option<policy::MotionPolicy>,
     mouse_mode: bool,
+    graph: GraphState,
     stats_held: bool,
     stats_toggle: bool,
 }
@@ -324,6 +401,7 @@ impl<S: Source, T: Sink> Route<S, T> {
             sink,
             live: false,
             last: None,
+            attachment: 0,
             announced_surfaces: 0,
             touchpad_click_announced: false,
             surfaces: [None; 2],
@@ -342,6 +420,7 @@ impl<S: Source, T: Sink> Route<S, T> {
                 None
             },
             mouse_mode: false,
+            graph: GraphState::default(),
             stats_held: false,
             stats_toggle: false,
         }
@@ -356,6 +435,10 @@ impl<S: Source, T: Sink> Route<S, T> {
             self.stop();
             return true;
         }
+        self.graph = sample
+            .graph
+            .unwrap_or_else(|| sample.reserve_graph(self.graph));
+        self.stats_toggle |= self.graph.edge;
         let family = if self.intent.force_xbox() {
             Family::Xbox
         } else {
@@ -401,7 +484,7 @@ impl<S: Source, T: Sink> Route<S, T> {
                 };
                 if motion.stats != 0 {
                     self.start = None;
-                    self.stats_toggle |= !self.stats_held;
+                    self.stats_toggle |= !self.stats_held && !sample.suppress_shortcuts;
                     self.stats_held = true;
                     self.release_contacts();
                     self.sink.slots(&sample.additional, false);
@@ -499,7 +582,17 @@ impl<S: Source, T: Sink> Route<S, T> {
                 let late_touch = touchpad
                     && (self.announced_surfaces == 0
                         || (family == Family::PlayStation && !self.touchpad_click_announced));
-                if !self.live || late_touch {
+                let changed = feedback.attachment != 0 && self.attachment != feedback.attachment;
+                if changed && self.live {
+                    self.release_contacts();
+                    self.last_motion = [None; 2];
+                    self.last_battery = None;
+                    self.last = None;
+                    if self.surfaces.iter().any(Option::is_some) {
+                        return;
+                    }
+                }
+                if !self.live || late_touch || changed {
                     // A mapped click can exist without finger tracking. Steam's
                     // two touch surfaces do not imply a Sony touchpad button.
                     if feedback.buttons == 0 {
@@ -513,6 +606,7 @@ impl<S: Source, T: Sink> Route<S, T> {
                         return;
                     }
                     self.last = None;
+                    self.attachment = feedback.attachment;
                     self.live = true;
                     self.announced_surfaces = if touchpad {
                         1 + u8::from(feedback.caps & DUAL_TOUCHPAD != 0)
@@ -672,19 +766,110 @@ mod session_pads {
             unsafe { ml_pad_slot_battery(player, state, percent) == 0 }
         }
     }
-    fn attach(player: u8, mask: u16, family: u8, battery: i32) -> bool {
+    fn set_motion(player: u8, kind: u8, [x, y, z]: [f32; 3]) -> bool {
+        if extended::active() {
+            ext_pad::motion(player, kind, [x, y, z])
+        } else {
+            // SAFETY: scalar values for the trusted host-assigned slot.
+            unsafe { ml_pad_motion(player, kind, x, y, z) == 0 }
+        }
+    }
+
+    fn set_touch(player: u8, surface: u8, finger: u32, event: Touch) -> bool {
+        let (kind, contact, pressure) = match event {
+            Touch::Down(c) => (1, c, c.pressure),
+            Touch::Up(c) => (2, c, 0.0),
+            Touch::Move(c) => (3, c, c.pressure),
+        };
+        if extended::active() {
+            ext_pad::touch(
+                player,
+                surface,
+                kind,
+                finger,
+                [contact.x, contact.y, pressure],
+            )
+        } else {
+            // SAFETY: no references cross into the transport.
+            unsafe {
+                ml_pad_touch(
+                    player, surface, kind, finger, contact.x, contact.y, pressure,
+                ) == 0
+            }
+        }
+    }
+
+    // Commit only samples that the transport accepted. Release every held
+    // finger before detaching a slot or assigning a new physical controller.
+    pub(super) fn slot_telemetry(
+        previous: &mut IndexedPad,
+        next: Option<&IndexedPad>,
+        mut motion: impl FnMut(u8, [f32; 3]) -> bool,
+        mut touch: impl FnMut(u8, u32, Touch) -> bool,
+    ) -> bool {
+        let current = next.and_then(|p| p.snapshot).unwrap_or_default();
+        if previous.snapshot.is_none() && current.token == 0 {
+            return true;
+        }
+        let last = previous.snapshot.get_or_insert_default();
+        if current.token != 0 {
+            last.token = current.token;
+        }
+        let mut ok = true;
+        for i in 0..2 {
+            let mask = 1 << i;
+            if current.motion & mask == 0 {
+                last.motion &= !mask;
+            } else if last.motion & mask == 0 || last.sensor[i] != current.sensor[i] {
+                if motion(i as u8 + 1, current.sensor[i]) {
+                    last.motion |= mask;
+                    last.sensor[i] = current.sensor[i];
+                } else {
+                    ok = false;
+                }
+            }
+            for j in 0..2 {
+                let mask = 1 << j;
+                let before = last.fingers[i] & mask != 0;
+                let after = current.fingers[i] & mask != 0;
+                let point = |[x, y, pressure]: [f32; 3]| Contact { x, y, pressure };
+                let event = match (before, after) {
+                    (false, false) => continue,
+                    (true, false) => Touch::Up(point(last.contact[i][j])),
+                    (false, true) => Touch::Down(point(current.contact[i][j])),
+                    (true, true) if last.contact[i][j] != current.contact[i][j] => {
+                        Touch::Move(point(current.contact[i][j]))
+                    }
+                    _ => continue,
+                };
+                if touch(i as u8, j as u32, event) {
+                    last.fingers[i] = (last.fingers[i] & !mask) | (current.fingers[i] & mask);
+                    last.contact[i][j] = current.contact[i][j];
+                } else {
+                    ok = false;
+                }
+            }
+        }
+        ok
+    }
+    fn attach(player: u8, mask: u16, family: u8, caps: u16) -> bool {
         if extended::active() {
             ext_pad::arrive(
                 player,
                 mask,
                 family,
-                0xf3ff,
-                if battery != 0 { 64 } else { 0 },
+                0xf3ff
+                    | if caps & 8 != 0 && family != 4 {
+                        TOUCHPAD_CLICK
+                    } else {
+                        0
+                    },
+                caps,
                 0,
                 None,
             )
         } else {
-            unsafe { ml_pad_attach_slot(player, mask, family, battery) == 0 }
+            unsafe { ml_pad_attach_slot(player, mask, family, caps) == 0 }
         }
     }
     use super::*;
@@ -701,6 +886,7 @@ mod session_pads {
         fn streaming_external_input_focus(enabled: i32);
         fn ml_pad_attribute_size(family: u8, caps: u16) -> i32;
         fn ml_pad_arrive(
+            mask: u16,
             family: i32,
             touchpad: i32,
             output: u16,
@@ -709,9 +895,17 @@ mod session_pads {
             attributes: *const u8,
             length: u32,
         ) -> i32;
-        fn ml_pad_touch(surface: u8, event: u8, finger: u32, x: f32, y: f32, pressure: f32) -> i32;
-        fn ml_pad_motion(kind: u8, x: f32, y: f32, z: f32) -> i32;
-        fn ml_pad_attach_slot(player: u8, mask: u16, family: u8, battery: i32) -> i32;
+        fn ml_pad_touch(
+            player: u8,
+            surface: u8,
+            event: u8,
+            finger: u32,
+            x: f32,
+            y: f32,
+            pressure: f32,
+        ) -> i32;
+        fn ml_pad_motion(player: u8, kind: u8, x: f32, y: f32, z: f32) -> i32;
+        fn ml_pad_attach_slot(player: u8, mask: u16, family: u8, caps: u16) -> i32;
         fn ml_pad_slot_battery(player: u8, state: u8, percent: u8) -> i32;
         fn ml_pad_send(p: *const Pad, player: u8, mask: u16) -> i32;
     }
@@ -755,6 +949,9 @@ mod session_pads {
             for (i, pad) in pads.into_iter().enumerate() {
                 if mask & (1 << i) != 0 {
                     sample.add(pad, Family::Xbox, i == self.primary);
+                    if i != self.primary {
+                        sample.local_shortcuts(i, pad.buttons);
+                    }
                 }
             }
             Ok((sample, Some("XInput")))
@@ -772,6 +969,8 @@ mod session_pads {
         Virtual,
         Local(Option<sdl::Pads>),
         Package(Instance<Controllers>),
+        #[cfg(any(target_os = "linux", windows))]
+        Broker(Box<sdl::snapshot::Broker>),
     }
     pub type AttributeSize = fn(u8, u16) -> i32;
     pub fn gamestream_attributes(family: u8, caps: u16) -> i32 {
@@ -797,7 +996,17 @@ mod session_pads {
         ) -> Result<Self> {
             let devices = match factory {
                 _ if synthetic => Devices::Virtual,
+                #[cfg(any(target_os = "linux", windows))]
+                Some(factory) if factory.maps_snapshots() => Devices::Broker(Box::new(
+                    sdl::snapshot::Broker::open(profile::Profile::existing()?, Some(factory))?,
+                )),
                 Some(factory) => Devices::Package(factory.controllers()?),
+                #[cfg(any(target_os = "linux", windows))]
+                None if let Some(profile) =
+                    profile::Profile::existing()?.filter(profile::Profile::customized) =>
+                {
+                    Devices::Broker(Box::new(sdl::snapshot::Broker::open(Some(profile), None)?))
+                }
                 None => Devices::Local(
                     sdl::Pads::open()
                         .map_err(|error| {
@@ -830,6 +1039,11 @@ mod session_pads {
         }
         fn read(&mut self) -> Result<(Sample, Option<&'static str>)> {
             let result = match &mut self.devices {
+                #[cfg(any(target_os = "linux", windows))]
+                Devices::Broker(broker) => {
+                    // No fallback through XInput may reveal a hidden controller.
+                    return broker.read(self.background || self.focused, self.focused);
+                }
                 Devices::Virtual => {
                     return Ok((
                         Sample {
@@ -842,7 +1056,7 @@ mod session_pads {
                 }
                 Devices::Local(mapped) => mapped
                     .as_mut()
-                    .map(sdl::Pads::read)
+                    .map(|pads| pads.viewer_read(self.focused))
                     .transpose()?
                     .unwrap_or_default(),
                 Devices::Package(source) => {
@@ -868,6 +1082,7 @@ mod session_pads {
                                 battery_supported: source.has_indexed_battery(),
                                 // A failed reading never detaches the device.
                                 battery: source.battery_at(index as u8).unwrap_or_default(),
+                                snapshot: None,
                             });
                         }
                     }
@@ -966,14 +1181,26 @@ mod session_pads {
             // process-wide foreground check alongside the SDL window flag.
             #[cfg(windows)]
             let focused = unsafe { ml_pad_is_foreground() != 0 };
+            #[cfg(windows)]
+            {
+                self.focused = focused;
+            }
             #[cfg(not(windows))]
             let focused = self.focused;
             #[cfg(any(target_os = "linux", windows))]
             if matches!(self.devices, Devices::Package(_)) {
                 // Apply focus to the snapshot before it reaches an isolated
                 // provider, in addition to gating the returned reports below.
-                // SAFETY: one boolean consumed on the current viewer thread.
-                unsafe { streaming_external_input_focus(i32::from(self.background || focused)) };
+                // SAFETY: one mode consumed on the current viewer thread.
+                // Background controls cannot authorize feedback payloads.
+                let mode = if focused {
+                    1
+                } else if self.background {
+                    2
+                } else {
+                    0
+                };
+                unsafe { streaming_external_input_focus(mode) };
             }
             let (mut sample, selected) = self.read()?;
             if selected != self.selected {
@@ -984,9 +1211,11 @@ mod session_pads {
                 self.selected = selected;
             }
             if let Devices::Local(Some(pads)) = &mut self.devices {
-                sample.feedback = pads.feedback();
+                let percent = if focused { pads.controls.rumble() } else { 100 };
+                sample.feedback = pads.feedback_scaled(percent);
             }
             sample.forward = self.background || focused;
+            sample.suppress_shortcuts = !focused;
             if self.forwarding != Some(sample.forward) {
                 self.forwarding = Some(sample.forward);
                 println!(
@@ -1077,6 +1306,7 @@ mod session_pads {
             }
             let sent = unsafe {
                 ml_pad_arrive(
+                    self.mask | 1,
                     wire,
                     touchpad.into(),
                     feedback.caps,
@@ -1094,33 +1324,37 @@ mod session_pads {
             }
             sent
         }
-        fn motion(&mut self, kind: u8, [x, y, z]: [f32; 3]) -> bool {
-            if extended::active() {
-                return ext_pad::motion(kind, [x, y, z]);
-            }
-            unsafe { ml_pad_motion(kind, x, y, z) == 0 }
+        fn motion(&mut self, kind: u8, xyz: [f32; 3]) -> bool {
+            set_motion(0, kind, xyz)
         }
         fn battery(&mut self, state: u8, percent: u8) -> bool {
             set_battery(0, state, percent)
         }
         fn surface(&mut self, surface: u8, finger: u32, event: Touch) -> bool {
-            // LI_TOUCH_EVENT_DOWN, UP and MOVE in Limelight.h.
-            let (kind, contact, pressure) = match event {
-                Touch::Down(c) => (1, c, c.pressure),
-                Touch::Up(c) => (2, c, 0.0),
-                Touch::Move(c) => (3, c, c.pressure),
-            };
-            if extended::active() {
-                return ext_pad::touch(surface, kind, finger, [contact.x, contact.y, pressure]);
-            }
-            unsafe { ml_pad_touch(surface, kind, finger, contact.x, contact.y, pressure) == 0 }
+            set_touch(0, surface, finger, event)
         }
         fn slots(&mut self, pads: &[Option<IndexedPad>; 15], forward: bool) {
             for (i, (previous, pad)) in self.slots.iter_mut().zip(pads).enumerate() {
                 let player = (i + 1) as u8;
                 let bit = 1u16 << player;
                 // Remove or replace one destination without detaching its peers.
-                if previous.is_some_and(|old| pad.is_none_or(|p| p.family != old.family)) {
+                let telemetry = |old: &mut IndexedPad, next: Option<&IndexedPad>| {
+                    slot_telemetry(
+                        old,
+                        next,
+                        |kind, xyz| set_motion(player, kind, xyz),
+                        |surface, finger, event| set_touch(player, surface, finger, event),
+                    )
+                };
+                if let Some(old) = previous.as_mut()
+                    && pad.is_none_or(|p| {
+                        p.family != old.family
+                            || p.snapshot.map(|s| s.token) != old.snapshot.map(|s| s.token)
+                    })
+                {
+                    if !telemetry(old, None) {
+                        continue;
+                    }
                     if !set_state(&Pad::default(), player, self.mask & !bit) {
                         continue;
                     }
@@ -1129,8 +1363,9 @@ mod session_pads {
                 }
                 let Some(pad) = pad else { continue };
                 if previous.is_none() {
-                    let battery = pad.battery_supported.into();
-                    if !attach(player, self.mask | bit, pad.family, battery) {
+                    let caps = pad.snapshot.map_or(0, |s| s.capabilities)
+                        | if pad.battery_supported { 64 } else { 0 };
+                    if !attach(player, self.mask | bit, pad.family, caps) {
                         continue;
                     }
                     self.mask |= bit;
@@ -1139,8 +1374,15 @@ mod session_pads {
                 let old = previous.get_or_insert_with(|| IndexedPad {
                     family: pad.family,
                     battery_supported: pad.battery_supported,
+                    snapshot: pad.snapshot.map(|s| {
+                        streaming_client_plugins::native::extra::PadSnapshot {
+                            token: s.token,
+                            ..Default::default()
+                        }
+                    }),
                     ..Default::default()
                 });
+                telemetry(old, forward.then_some(pad));
                 if old.state != state && set_state(&state, player, self.mask) {
                     old.state = state;
                 }
@@ -1161,7 +1403,7 @@ mod session_pads {
     pub fn status() -> Result<Option<&'static str>> {
         let factory = Factory::<Controllers>::select(&mut crate::plugins::preferences())?;
         Ok(
-            LocalPads::new(true, factory, Some(gamestream_attributes), false)?
+            LocalPads::new(false, factory, Some(gamestream_attributes), false)?
                 .read()?
                 .1,
         )
@@ -1169,6 +1411,7 @@ mod session_pads {
     pub struct Capture {
         pads: LocalPads,
         feed: PadFeed,
+        navigation: crate::viewer::navigation::Cursor,
         haptics: Option<haptics::Endpoint>,
     }
     impl Capture {
@@ -1205,6 +1448,7 @@ mod session_pads {
                 Self {
                     pads,
                     feed: feed.clone(),
+                    navigation: Default::default(),
                     haptics,
                 },
                 feed,
@@ -1212,9 +1456,34 @@ mod session_pads {
                 launch_pads,
             ))
         }
+        #[cfg(test)]
         pub fn refresh(&mut self, focused: bool, buttons: u32) -> Result<()> {
+            self.refresh_viewer(focused, buttons, &Default::default(), None)
+        }
+        pub fn refresh_viewer(
+            &mut self,
+            focused: bool,
+            buttons: u32,
+            viewer: &crate::viewer::Viewer,
+            panel: Option<&crate::desktop::Panel>,
+        ) -> Result<()> {
             self.pads.focused = focused;
+            match &mut self.pads.devices {
+                Devices::Local(Some(pads)) => pads.controls.refresh(&viewer.controllers),
+                #[cfg(any(target_os = "linux", windows))]
+                Devices::Broker(broker) => broker.refresh_controls(&viewer.controllers),
+                _ => (),
+            }
             let mut sample = self.pads.sample()?;
+            let captured = self.navigation.route(
+                &viewer.navigation,
+                focused && sample.forward && !sample.suppress_shortcuts && !sample.disconnect,
+                panel,
+                sample.primary.map(|p| p.buttons),
+            );
+            if let Some(primary) = sample.primary.as_mut() {
+                primary.buttons &= !captured;
+            }
             sample.contribute(focused, buttons);
             if let Some(output) = &mut self.haptics {
                 if sample.family == Family::PlayStation {
@@ -1246,12 +1515,21 @@ mod session_pads {
             if !self.pads.focused {
                 return;
             }
-            let provider = match &mut self.pads.devices {
-                Devices::Package(p) => Some(p),
+            let (provider, controls) = match &mut self.pads.devices {
+                #[cfg(any(target_os = "linux", windows))]
+                Devices::Broker(broker) => {
+                    if let Some((motors, duration)) =
+                        feedback::local_effect(at, r.low, r.high, r.duration_ms)
+                    {
+                        broker.local(motors, duration);
+                    }
+                    return;
+                }
+                Devices::Package(p) => (Some(p), None),
                 Devices::Virtual => return,
-                Devices::Local(_) => None,
+                Devices::Local(pads) => (None, pads.as_ref().map(|p| &p.controls)),
             };
-            feedback::local(provider, at, r.low, r.high, r.duration_ms)
+            feedback::local(provider, controls, at, r.low, r.high, r.duration_ms)
         }
     }
     impl Drop for Capture {
@@ -1560,6 +1838,121 @@ mod tests {
         assert!(route.sink.events.is_empty());
     }
 
+    #[cfg(sdl_controllers)]
+    #[test]
+    fn indexed_touch_and_motion_retry_independently_and_release_before_reuse() {
+        use session_pads::slot_telemetry;
+        let mut previous = IndexedPad::default();
+        let mut current = streaming_client_plugins::native::extra::PadSnapshot {
+            token: 19,
+            slot: 2,
+            motion: 3,
+            sensor: [[1.0, 2.0, 3.0], [0.25, -9.0, 0.0]],
+            fingers: [1, 2],
+            ..Default::default()
+        };
+        current.contact[0][0] = [0.1, 0.2, 0.3];
+        current.contact[1][1] = [0.4, 0.5, 0.6];
+        let mut next = IndexedPad {
+            snapshot: Some(current),
+            ..Default::default()
+        };
+        let mut motion = Vec::new();
+        let mut touches = Vec::new();
+        assert!(!slot_telemetry(
+            &mut previous,
+            Some(&next),
+            |sensor, value| {
+                motion.push((sensor, value));
+                sensor == 1
+            },
+            |surface, finger, event| {
+                touches.push((surface, finger, event));
+                surface == 0
+            }
+        ));
+        assert!(slot_telemetry(
+            &mut previous,
+            Some(&next),
+            |sensor, value| {
+                motion.push((sensor, value));
+                true
+            },
+            |surface, finger, event| {
+                touches.push((surface, finger, event));
+                true
+            }
+        ));
+        assert_eq!(
+            motion,
+            [
+                (1, current.sensor[0]),
+                (2, current.sensor[1]),
+                (2, current.sensor[1])
+            ]
+        );
+        assert_eq!(touches.len(), 3);
+        assert!(matches!(touches[0], (0, 0, Touch::Down(_))));
+        assert!(matches!(touches[2], (1, 1, Touch::Down(_))));
+        next.snapshot.as_mut().unwrap().contact[0][0][0] += 0.1;
+        assert!(slot_telemetry(
+            &mut previous,
+            Some(&next),
+            |_, _| panic!("duplicate motion"),
+            |surface, finger, event| {
+                assert!(matches!((surface, finger, event), (0, 0, Touch::Move(_))));
+                true
+            }
+        ));
+        assert!(!slot_telemetry(
+            &mut previous,
+            None,
+            |_, _| unreachable!(),
+            |surface, _, event| {
+                assert!(matches!(event, Touch::Up(_)));
+                surface == 1
+            }
+        ));
+        assert!(slot_telemetry(
+            &mut previous,
+            None,
+            |_, _| unreachable!(),
+            |surface, finger, event| {
+                assert!(matches!((surface, finger, event), (0, 0, Touch::Up(_))));
+                true
+            }
+        ));
+        assert_eq!(previous.snapshot.unwrap().fingers, [0, 0]);
+    }
+
+    #[test]
+    fn replacement_primary_announces_the_new_attachment_and_repeats_identical_readings() {
+        let mut s = Sample {
+            primary: Some(Pad::default()),
+            forward: true,
+            family: Family::Xbox,
+            feedback: Feedback {
+                attachment: 44,
+                battery: Some((2, 19)),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let feed = PadFeed::new(s);
+        let mut route = Route::new(feed.clone(), TouchRecorder::default());
+        route.poll();
+        route.poll();
+        s.family = Family::PlayStation;
+        s.feedback.attachment = 45;
+        feed.publish(s);
+        route.poll();
+        assert_eq!(
+            route.sink.arrival,
+            [(Family::Xbox, false), (Family::PlayStation, false)]
+        );
+        assert_eq!(route.sink.battery, [(2, 19), (2, 19)]);
+    }
+
     #[test]
     fn switching_pads_does_not_add_unannounced_touch_controls() {
         let contact = Contact {
@@ -1838,6 +2231,67 @@ mod tests {
         route.source.0 = chord;
         route.poll();
         assert!(route.take_stats_toggle());
+    }
+    #[test]
+    fn graph_shortcut_is_per_pad_focus_scoped_and_latched_until_full_release() {
+        let mut sample = Sample {
+            primary: Some(Pad {
+                buttons: 0x320,
+                ..Default::default()
+            }),
+            forward: true,
+            ..Default::default()
+        };
+        sample.additional[1] = Some(IndexedPad {
+            state: Pad {
+                buttons: 0x4000,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let feed = PadFeed::new(sample);
+        let mut route = Route::new(feed.clone(), Recorder::default());
+        let mut poll = |sample: Sample| {
+            feed.publish(sample);
+            assert!(!route.poll());
+            route.take_stats_toggle()
+        };
+        assert!(!poll(sample)); // split across two devices
+        sample.additional[1].as_mut().unwrap().state.buttons = GRAPH_CHORD | 0x2000;
+        assert!(poll(sample));
+        assert_eq!(
+            feed.0.lock().unwrap().additional[1].unwrap().state.buttons,
+            0x2000
+        );
+        assert!(!poll(sample));
+        sample.additional[1].as_mut().unwrap().state.buttons = 0x320;
+        assert!(!poll(sample));
+        assert_eq!(
+            feed.0.lock().unwrap().additional[1].unwrap().state.buttons,
+            0
+        );
+        sample.additional[1].as_mut().unwrap().state.buttons = GRAPH_CHORD;
+        assert!(!poll(sample)); // partial release does not re-arm
+        sample.primary.as_mut().unwrap().buttons = GRAPH_CHORD;
+        assert!(poll(sample)); // independent primary press
+        sample.primary.as_mut().unwrap().buttons = 0;
+        sample.additional[1].as_mut().unwrap().state.buttons = 0;
+        assert!(!poll(sample));
+        sample.suppress_shortcuts = true;
+        sample.primary.as_mut().unwrap().buttons = GRAPH_CHORD;
+        assert!(!poll(sample)); // background input enabled but viewer not focused
+        sample.suppress_shortcuts = false;
+        assert!(!poll(sample)); // still held
+        sample.primary.as_mut().unwrap().buttons = 0;
+        assert!(!poll(sample));
+        let mut tap = sample;
+        tap.primary.as_mut().unwrap().buttons = GRAPH_CHORD;
+        feed.publish(tap);
+        assert!(poll(sample)); // short tap between polls
+        assert!(!poll(sample));
+        sample.local_shortcuts(2, GRAPH_CHORD);
+        assert!(poll(sample)); // SDL primary-only mode
+        assert!(!poll(sample));
     }
     #[test]
     fn start_is_forwarded_and_mouse_mode_only_switches_on_long_release() {

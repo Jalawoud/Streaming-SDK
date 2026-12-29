@@ -1,0 +1,6 @@
+{
+  "id": "core.controller-source.assist",
+  "name": "Controller assist",
+  "contract": "controller-source/1",
+  "version": "1.0.0"
+}
