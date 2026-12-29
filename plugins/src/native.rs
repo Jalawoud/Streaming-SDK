@@ -257,23 +257,6 @@ impl Library {
     }
 
     fn symbol(&self, name: &CStr) -> Context {
-        let symbol = self.exact_symbol(name);
-        if !symbol.is_null() {
-            return symbol;
-        }
-        // Older packages export the same v1 tables under their original names.
-        let previous = match name.to_bytes() {
-            b"streaming_get_media_v1" => c"m7_get_media_v1",
-            b"streaming_get_provider_v1" => c"m7_get_provider_v1",
-            b"streaming_support_v1" => c"m7_support_v1",
-            b"streaming_get_api_v1" => c"m7_get_api_v1",
-            b"streaming_bind_apis_v1" => c"m7_bind_apis_v1",
-            _ => return symbol,
-        };
-        self.exact_symbol(previous)
-    }
-
-    fn exact_symbol(&self, name: &CStr) -> Context {
         // SAFETY: the handle is live and the name is NUL terminated.
         #[cfg(unix)]
         unsafe {

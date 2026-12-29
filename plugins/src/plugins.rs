@@ -198,11 +198,6 @@ fn require_ed25519(key: &PKey<Public>) -> Result<()> {
 }
 fn verify_with(dir: &Path, key: &PKey<Public>) -> Result<Verified> {
     let path = dir.join("module.stream");
-    // Only consult the previous filename when the canonical file is absent.
-    let path = match std::fs::symlink_metadata(&path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => dir.join("module.m7"),
-        _ => path,
-    };
     let bytes = bounded_file(&path, TABLE_BYTES + 256)?;
     let signature = bounded_file(&dir.join("module.sig"), 64)?;
     verify_bytes(&bytes, &signature, key)

@@ -173,7 +173,7 @@ impl Filter {
             )?;
             let mut hello = [0; 8];
             receive(&mut filter.socket, &mut hello, until)?;
-            if &hello != b"STFILT01" && &hello != b"M7FILT01" {
+            if &hello != b"STFILT01" {
                 return Err("incompatible SDK filter worker".into());
             }
             if let Process::Sdk(process) = &filter.child {

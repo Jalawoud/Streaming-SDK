@@ -41,12 +41,9 @@ fn entry(zip: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str, limit: usize) -> 
         return Err(Problem::Limit.into());
     }
     let mut found = None;
-    let previous = name
-        .strip_suffix(".stream")
-        .map(|stem| format!("{stem}.m7"));
     for path in zip.file_names() {
         let leaf = path.rsplit('/').next().unwrap_or_default();
-        if leaf == name || previous.as_deref() == Some(leaf) {
+        if leaf == name {
             if found.is_some() {
                 return Err(bad.into());
             }
@@ -96,15 +93,7 @@ impl Cache {
                 }
             }
         };
-        let canonical = format!("{hash}.stream");
-        let present = match self {
-            Self::Files(files) => files.contains_key(&canonical),
-            Self::Github(assets) => assets.contains_key(&canonical),
-        };
-        Ok((
-            read(if present { "stream" } else { "m7" }, MODULE_LIMIT)?,
-            read("sig", 64)?,
-        ))
+        Ok((read("stream", MODULE_LIMIT)?, read("sig", 64)?))
     }
 }
 impl Payload {
@@ -129,12 +118,7 @@ impl Payload {
             Self::Assets(assets) => {
                 let mut files = BTreeMap::new();
                 for (name, _) in names {
-                    let previous = name
-                        .strip_suffix(".stream")
-                        .map(|stem| format!("{stem}.m7"));
-                    let mut matches = assets
-                        .iter()
-                        .filter(|a| a.name == name || previous.as_ref() == Some(&a.name));
+                    let mut matches = assets.iter().filter(|a| a.name == name);
                     let id = matches.next().ok_or(Problem::NotAvailable)?.id;
                     if matches.next().is_some() {
                         return Err(Problem::InvalidPackage.into());

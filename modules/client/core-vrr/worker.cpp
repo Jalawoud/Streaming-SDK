@@ -83,11 +83,6 @@ template<class T> T exact_symbol(Module module, const char *name) {
 }
 #endif
 
-template<class T> T resolve(Module module, const char *name, const char *previous) {
-  if (auto symbol = exact_symbol<T>(module, name)) return symbol;
-  return exact_symbol<T>(module, previous);
-}
-
 struct Worker {
   const unsigned char *input = nullptr;
   void *output = nullptr;
@@ -118,19 +113,19 @@ struct Worker {
   bool load() {
     package = load_package();
     if (!package) return false;
-    const auto get = resolve<StreamingGetPacingV1>(package, "streaming_get_pacing_v1", "m7_get_pacing_v1");
+    const auto get = exact_symbol<StreamingGetPacingV1>(package, "streaming_get_pacing_v1");
     if (!get || !streaming_pacing_compatible(api = get())) return false;
-    configure = resolve<StreamingConfigurePacingV1>(package, "streaming_configure_pacing_v1", "m7_configure_pacing_v1");
+    configure = exact_symbol<StreamingConfigurePacingV1>(package, "streaming_configure_pacing_v1");
 #ifdef __linux__
     playout = {
-      resolve<decltype(playout.deadline)>(package, "streaming_vrr_deadline_v1", "m7_vrr_deadline_v1"),
-      resolve<decltype(playout.cursor)>(package, "streaming_vrr_playout_v1", "m7_vrr_playout_v1"),
-      resolve<decltype(playout.fifo)>(package, "streaming_vrr_playout_v2", "m7_vrr_playout_v2"),
-      resolve<decltype(playout.buffered)>(package, "streaming_vrr_playout_v3", "m7_vrr_playout_v3"),
-      resolve<decltype(playout.adaptive)>(package, "streaming_vrr_playout_v4", "m7_vrr_playout_v4"),
-      resolve<decltype(playout.predictive)>(package, "streaming_vrr_playout_v5", "m7_vrr_playout_v5"),
-      resolve<decltype(playout.at_age)>(package, "streaming_vrr_playout_v6", "m7_vrr_playout_v6"),
-      resolve<decltype(playout.smooth)>(package, "streaming_vrr_playout_v6_smooth", "m7_vrr_playout_v6_smooth"),
+      exact_symbol<decltype(playout.deadline)>(package, "streaming_vrr_deadline_v1"),
+      exact_symbol<decltype(playout.cursor)>(package, "streaming_vrr_playout_v1"),
+      exact_symbol<decltype(playout.fifo)>(package, "streaming_vrr_playout_v2"),
+      exact_symbol<decltype(playout.buffered)>(package, "streaming_vrr_playout_v3"),
+      exact_symbol<decltype(playout.adaptive)>(package, "streaming_vrr_playout_v4"),
+      exact_symbol<decltype(playout.predictive)>(package, "streaming_vrr_playout_v5"),
+      exact_symbol<decltype(playout.at_age)>(package, "streaming_vrr_playout_v6"),
+      exact_symbol<decltype(playout.smooth)>(package, "streaming_vrr_playout_v6_smooth"),
     };
 #endif
     return true;

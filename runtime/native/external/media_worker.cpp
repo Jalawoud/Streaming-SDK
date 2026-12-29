@@ -21,10 +21,6 @@ struct Role {
     if (!get_string(in, id) || !get_string(in, contract) || in.left()) return false;
     auto get = reinterpret_cast<StreamingGetProviderV1>(symbol(library, "streaming_get_provider_v1"));
     auto single = reinterpret_cast<const StreamingMediaV1 *(*)()>(symbol(library, "streaming_get_media_v1"));
-    if (!get && !single) {
-      get = reinterpret_cast<StreamingGetProviderV1>(symbol(library, "m7_get_provider_v1"));
-      single = reinterpret_cast<decltype(single)>(symbol(library, "m7_get_media_v1"));
-    }
     const auto *api = get ? get(contract.c_str()) : single ? single() : nullptr;
     if (!api || api->version != STREAMING_MEDIA_ABI || api->size < sizeof(*api) ||
         !api->id || !api->contract || api->id != id || api->contract != contract ||

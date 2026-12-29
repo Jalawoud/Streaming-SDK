@@ -213,11 +213,7 @@ static uintptr_t lookup(const PacingStack *s, uint32_t index, const char *name) 
   void *module = s->layer[index].module;
   if (!module) return 0; // Linked owner, or layer unavailable.
   if (s->broker) return (uintptr_t)s->broker->symbol(module, name);
-  uintptr_t address = module_find(module, name);
-  if (address || strncmp(name, "streaming_", 10)) return address;
-  char previous[96];
-  int len = snprintf(previous, sizeof(previous), "m7_%s", name + 10);
-  return len > 0 && (size_t)len < sizeof(previous) ? module_find(module, previous) : 0;
+  return module_find(module, name);
 }
 
 // error receives the first problem, also when the others carry on without it.
