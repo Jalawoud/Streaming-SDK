@@ -46,6 +46,7 @@ fn build_worker(root: &Path, windows: bool) {
         "worker-image"
     };
     let status = Command::new(env::var_os("CARGO").expect("Cargo"))
+        .env_remove("STREAMING_WORKER_ROLE")
         .args([
             "build",
             "--release",

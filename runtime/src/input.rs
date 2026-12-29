@@ -288,6 +288,7 @@ pub struct Route<S, T> {
     failed: bool,
     intent: Intent,
     start: Option<Instant>,
+    motion_policy: Option<policy::MotionPolicy>,
     mouse_mode: bool,
     stats_held: bool,
     stats_toggle: bool,
@@ -308,6 +309,14 @@ impl<S: Source, T: Sink> Route<S, T> {
             failed: false,
             intent: Default::default(),
             start: None,
+            motion_policy: if crate::plugins::authority::isolated() {
+                crate::plugins::sdk_worker::Builtin::new("core.input-policy")
+                    .and_then(|mut w| w.request(b"input-policy/1\n", 6))
+                    .ok()
+                    .and_then(|bytes| policy::MotionPolicy::parse(&bytes))
+            } else {
+                None
+            },
             mouse_mode: false,
             stats_held: false,
             stats_toggle: false,
@@ -349,7 +358,7 @@ impl<S: Source, T: Sink> Route<S, T> {
                 if let Some(map) = self.intent.face_map {
                     p.buttons = map.apply(buttons);
                 }
-                let motion = policy::controller(policy::Frame {
+                let frame = policy::Frame {
                     held_ns: self.start.map_or(u64::MAX, |at| {
                         now.saturating_duration_since(at)
                             .as_nanos()
@@ -361,7 +370,11 @@ impl<S: Source, T: Sink> Route<S, T> {
                     ly: p.ly,
                     enabled: self.intent.mouse.into(),
                     mouse: self.mouse_mode.into(),
-                });
+                };
+                let motion = match self.motion_policy {
+                    Some(table) => table.apply(frame),
+                    None => policy::controller(frame),
+                };
                 if motion.stats != 0 {
                     self.start = None;
                     self.stats_toggle |= !self.stats_held;

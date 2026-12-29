@@ -1,4 +1,4 @@
-//! Share one SDK User process across the core session. Host-owned handles,
+//! Only bundled roles share an SDK User process. Host-owned handles,
 //! credentials and native objects never form part of the worker protocol.
 use super::authority;
 use crate::control::Result;
@@ -96,12 +96,19 @@ impl Builtin {
 }
 
 #[cfg(any(windows, target_os = "linux"))]
+mod probe;
+#[cfg(any(windows, target_os = "linux"))]
 mod shared;
 #[cfg(any(windows, target_os = "linux"))]
 #[path = "../../native/core-builtin/wire.rs"]
 mod wire;
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) use shared::shutdown;
+
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) fn check() -> Result<()> {
+    shared::Channel::check()
+}
 
 #[cfg(any(windows, target_os = "linux"))]
 mod isolation {
@@ -238,6 +245,30 @@ mod isolation {
                 reply_len,
                 |channel, data, max| channel.call_during(data, max, Some(&mut || draw(context))),
             )
+        }
+    }
+
+    // A combined plan is only possible within one worker. Decide before
+    // sending either request so a timeout can never cause a second plan.
+    #[cfg(windows)]
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn streaming_sdk_can_batch(
+        planner: *mut c_void,
+        repair: *mut c_void,
+    ) -> i32 {
+        if planner.is_null() || repair.is_null() || planner == repair {
+            return 0;
+        }
+        // SAFETY: the presenter keeps both channels alive until the callback returns.
+        let (left, right) = unsafe {
+            (
+                &*planner.cast::<Mutex<Channel>>(),
+                &*repair.cast::<Mutex<Channel>>(),
+            )
+        };
+        match (left.lock(), right.lock()) {
+            (Ok(a), Ok(b)) => a.shares_process(&b).into(),
+            _ => 0,
         }
     }
 

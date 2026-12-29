@@ -50,7 +50,8 @@ def pins(rows, ids, repo, key, allow_code):
         if not data_only and not allow_code:
             raise ValueError(f"{name} requires --allow-code to trust this publisher for application code")
         entry = dict(repository=repo("/".join(parts)), key=key)
-        if name in ("host.input.devices", "client.input.devices") and target != "any":
+        if contract == "client-worker/3" or (
+                name in ("host.input.devices", "client.input.devices") and target != "any"):
             entry["native"] = True
         selected[name] = entry
     if len(ids) != len(selected):

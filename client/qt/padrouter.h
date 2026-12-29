@@ -38,6 +38,19 @@ inline uint32_t defaultAction(uint32_t, uint32_t pressed) {
 
 class PadRouter {
 public:
+  // Accept only a complete permutation. Qt retains device ownership, focus
+  // checks and the fixed set of permitted launcher actions.
+  bool setMapping(const QByteArray &table) {
+    if (table.size() != Count) return false;
+    unsigned seen = 0;
+    for (unsigned char value : table) {
+      if (value >= Count || (seen & (1u << value))) return false;
+      seen |= 1u << value;
+    }
+    mapping = table;
+    return true;
+  }
+
   void update(QWindow *window, const QVector<Sample> &samples, bool enabled,
               StreamingPadAction action = defaultAction) {
     static const char *const names[] = {"south", "east", "west", "north", "up",
@@ -71,7 +84,7 @@ public:
       QVariant key;
       QMetaObject::invokeMethod(window, "routePadButton", Q_RETURN_ARG(QVariant, key),
                                 Q_ARG(QVariant, QVariant(QString::fromLatin1(family))),
-                                Q_ARG(QVariant, QVariant(QString::fromLatin1(names[i]))));
+                                Q_ARG(QVariant, QVariant(QString::fromLatin1(names[mapping.isEmpty() ? i : int(mapping.at(i))]))));
       if (int code = key.toInt()) {
         auto quickFocus = window->property("activeFocusItem").value<QObject *>();
         QPointer<QObject> origin(quickFocus);
@@ -87,6 +100,7 @@ public:
   }
 
 private:
+  QByteArray mapping;
   QHash<unsigned, unsigned> held;
   bool wasEnabled = false;
 };

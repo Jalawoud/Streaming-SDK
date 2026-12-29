@@ -60,6 +60,11 @@ def inventory(pins):
 
 def checked(name, data, target):
     require(0 < len(data) <= 128 << 20, "invalid payload size")
+    if name.startswith("client.worker."):
+        role = "core." + name.removeprefix("client.worker.")
+        header = f"STCORE03\n{role}\n".encode()
+        require(data.startswith(header) and len(data) <= 16 << 20, "bad worker role or size")
+        data = data[len(header):]
     if name == "client.launcher.ui":
         magic = b"qres"
     elif name == "host.management.console":

@@ -70,6 +70,37 @@ def video(source, file, target, scratch):
     return build / "install/core-plugins" / (file + (".so" if target == LINUX else ".dll"))
 
 
+def client_workers(target, scratch):
+    # Windows GNU and MSVC hosts speak the same byte protocol. Both run
+    # a self-contained x64 worker, never a DLL linked to the viewer CRT.
+    if target not in (LINUX, WINDOWS):
+        return
+    platform = MINGW if target == WINDOWS else target
+    modules = json.loads(Path("updates/channels.json").read_text())["modules"]
+    for entry in modules:
+        name = entry["id"]
+        if entry["contract"] != "client-worker/3" or platform not in entry["targets"]:
+            continue
+        owner = "core." + name.removeprefix("client.worker.")
+        env = dict(os.environ, STREAMING_WORKER_ROLE=owner)
+        if platform == MINGW:
+            env["CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS"] = " ".join(rust_flags(platform))
+        results = subprocess.check_output([
+            "cargo", "build", "--manifest-path", MODULES.parent / "runtime/Cargo.toml",
+            "--release", "--locked", "--target", platform, "-p", "streaming-client-core-worker",
+            "--features", "worker-image,multiseat", "--message-format=json-render-diagnostics"
+        ], env=env, text=True)
+        image, = [Path(r["executable"]) for r in map(json.loads, results.splitlines())
+                  if r["reason"] == "compiler-artifact" and r["executable"]
+                  and r["target"]["name"] == "streaming-client-core-worker"]
+        # Snapshot before Cargo replaces the output with the next role.
+        package = scratch / (name + ".worker")
+        package.write_bytes(f"STCORE03\n{owner}\n".encode() + image.read_bytes())
+        yield name, platform, package
+        if platform == MINGW:
+            yield name, WINDOWS, package
+
+
 def client(target, scratch):
     # This provider imports exactly the policy compiled into the player.
     platforms = (WINDOWS, MINGW) if target == WINDOWS else (target,)
@@ -85,6 +116,7 @@ def client(target, scratch):
         if platform not in MAC:
             yield "client.video.repair", platform, video(
                 "core-repair", "core.video-repair.fsr3", platform, scratch)
+    yield from client_workers(target, scratch)
     if target == LINUX:
         libexec = subprocess.check_output(["qmake6", "-query", "QT_INSTALL_LIBEXECS"],
                                           text=True).strip()

@@ -1418,6 +1418,20 @@ pub fn with_output<T>(
         plugin: providers.pacing,
         loaded: Default::default(),
     };
+    if crate::plugins::authority::isolated()
+        && config.layout.renderer_bytes()
+            == streaming_client_sdk::timing_feed::StatsLayout::default().renderer_bytes()
+    {
+        let layout = crate::plugins::sdk_worker::Builtin::new("core.hud")
+            .and_then(|mut worker| worker.request(b"stats-layout/1\n", 4096))
+            .and_then(|data| {
+                streaming_client_sdk::timing_feed::StatsLayout::parse(&data).map_err(Into::into)
+            });
+        match layout {
+            Ok(layout) => config.layout = layout,
+            Err(e) => eprintln!("[stats] using bundled layout ({e})"),
+        }
+    }
     let run = move |playback: &mut Playback<'_>| {
         // Join the watchdog before run can start the authenticated host session.
         startup.complete();

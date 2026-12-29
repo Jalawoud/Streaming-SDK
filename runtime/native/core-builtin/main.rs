@@ -1,4 +1,4 @@
-//! One SDK User process per client session. Video and audio run on
+//! One SDK User process per signed role or bundled group. Video and audio run on
 //! independent ordered threads. An isolated external pacing channel uses
 //! a separate instance of this image with only that provider mounted.
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -66,6 +66,13 @@ enum Role {
 }
 impl Role {
     fn open(name: &str) -> Option<Self> {
+        // Release builds specialize the image to one role. The embedded
+        // fallback has no such restriction and may share its process.
+        let name = match option_env!("STREAMING_WORKER_ROLE") {
+            Some(expected) if name == expected => expected,
+            Some(_) => return None,
+            None => name,
+        };
         // SAFETY: each constructor returns its own session or null. State
         // lives on one lane until close, rejection or EOF.
         Some(match name {

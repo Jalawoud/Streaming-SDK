@@ -225,6 +225,8 @@ uint64_t plan_with_proposal(Policy *, const StreamingFrameMeta *frame, uint64_t 
 #ifdef _WIN32
 int plan_repair(const StreamingDxgiBatch *batch, void *repair, const RepairRequest *request,
                 RepairDecision *decision) {
+  if (!streaming_sdk_can_batch(connection.worker, repair))
+    return streaming_sdk_call(repair, request, sizeof(*request), decision, sizeof(*decision));
   RepairPlan in{*request, *batch->input.base.frame, batch->decoded, batch->now, batch->refresh};
   std::lock_guard<std::mutex> lock(channel);
   RepairDeadline out{};

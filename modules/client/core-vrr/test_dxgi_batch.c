@@ -49,6 +49,11 @@ static void draw_once(void *context) {
   ++*(unsigned *)context;
 }
 
+static int shared_process = 1;
+int streaming_sdk_can_batch(void *p, void *r) {
+  assert(p == vrr && r == fsr);
+  return shared_process;
+}
 int streaming_sdk_plan_repair(void *p, void *r, const void *in, size_t size, void *out, size_t cap) {
   ++calls;
   ++pairs;
@@ -139,7 +144,7 @@ static void run(int scheduled, int combined) {
     int ready = i!=1 && i!=95;
     calls = pairs = 0;
     drop_reply = i>FRAMES;
-    if (drop_reply && !combined) break;
+    if (drop_reply && (!combined || !shared_process)) break;
     Observation got = {0};
     int ok = decide(&control, &batch.input.base, 500, 1920, 1080,
                     ready ? REPAIR_DXGI_READY : REPAIR_DXGI_NEW, &got.decision);
@@ -148,7 +153,7 @@ static void run(int scheduled, int combined) {
     got.target = streaming_dxgi_finish_plan(api, policy, &batch, result, got.decision.phase, &got.latch, &schedule);
     got.slot = api->timed_slot(policy);
     got.period = schedule.source_period_us;
-    assert(pairs == (combined && ready) && calls == 2-pairs);
+    assert(pairs == (combined && shared_process && ready) && calls == 2-pairs);
     if (drop_reply) {
       assert(!got.target && !got.latch && !got.period && !control.worker);
       break;
@@ -204,6 +209,9 @@ static void run(int scheduled, int combined) {
 int main(void) {
   for (int scheduled=0; scheduled<=1; ++scheduled) {
     run(scheduled, 0);
+    shared_process = 1;
+    run(scheduled, 1);
+    shared_process = 0;
     run(scheduled, 1);
   }
   return 0;

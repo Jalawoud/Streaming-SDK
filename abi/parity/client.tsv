@@ -46,3 +46,9 @@ runtime	streaming_client_runtime::video::mode::Presentation::effective_window	da
 runtime	streaming_client_runtime::video::mode::Presentation::parse	direct	client.presentation	Parse window, vsync and pacing settings with the SDK.
 runtime	streaming_client_runtime::video::mode::Ullm::parse	direct	client.presentation	Parse the optional low-latency CLI flag using Ullm.
 runtime	streaming_client_runtime::video::mode::Ullm::validate	direct	client.presentation	Reject incompatible vsync and VRR configurations through the runtime.
+modules/client/input	streaming_client_input::policy::MotionPolicy::parse	adapter	client.stream	Validate the isolated worker's mouse policy when creating a controller route.
+modules/client/input	streaming_client_input::policy::MotionPolicy::apply	adapter	client.stream	Apply validated stick thresholds and hold timing locally during playback.
+plugins	streaming_client_plugins::Manager::with_worker_updates	lifecycle	client.initialize	Register only the desktop runtime's supported worker roles before playback.
+plugins	streaming_client_plugins::Manager::workers	adapter	client.main	Enumerate isolated worker descriptors for modules list and plugins check-workers.
+plugins	streaming_client_plugins::Manager::isolated_scene	adapter	client.main	The launcher-scene command retrieves a verified UI for the restricted display process.
+plugins	streaming_client_plugins::workers::Worker::selected	adapter	client.main	Verify the selected image for each role on first open, including plugins check-workers.

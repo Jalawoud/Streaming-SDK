@@ -63,6 +63,7 @@ const USAGE: &str = "Usage: {program} <command>\n\
     modules updater channel stable|pre-release\n\
     plugins manage COMMAND [ARGS]\n\
     plugins check-pacing [--require-timing-proposals]\n\
+    plugins check-workers\n\
     plugins check-media\n\
     plugins lock [COMMIT]\n\
     plugins list\n\
@@ -217,14 +218,34 @@ fn run() -> control::Result<()> {
         ["--isolated-launcher" | "--isolated-launcher-smoke", id] => {
             launcher_worker::run(id, args[0] == "--isolated-launcher-smoke")?;
         }
-        ["plugins", "launcher-layout"] => {
+        #[cfg(any(windows, target_os = "linux"))]
+        ["plugins", "check-workers"] => plugins::sdk_worker::check()?,
+        #[cfg(any(windows, target_os = "linux"))]
+        ["plugins", "launcher-scene"] => {
+            use std::io::Write;
+            if let Some(scene) = plugins::manager().isolated_scene()? {
+                #[cfg(target_os = "linux")]
+                std::io::stdout().write_all(&scene)?;
+                // AppContainer startup re-verifies and seals the scene itself.
+                #[cfg(windows)]
+                if !scene.is_empty() {
+                    std::io::stdout().write_all(b"selected")?;
+                }
+            }
+        }
+        ["plugins", mode @ ("launcher-layout" | "launcher-input")] => {
             use std::io::{Read, Write};
             let mut request = Vec::new();
             std::io::stdin().take(65).read_to_end(&mut request)?;
             if request.len() > 64 {
                 return Err("oversized launcher request".into());
             }
-            let mut worker = plugins::sdk_worker::Builtin::new("core.launcher-ui")?;
+            let owner = if *mode == "launcher-layout" {
+                "core.launcher-ui"
+            } else {
+                "core.launcher-input"
+            };
+            let mut worker = plugins::sdk_worker::Builtin::new(owner)?;
             std::io::stdout().write_all(&worker.request(&request, 512)?)?;
         }
         ["data-stream-v1", target] => plugins::native::extra::transfer(target)?,

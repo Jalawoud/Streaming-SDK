@@ -30,6 +30,7 @@ pub mod pacing;
 mod plugins;
 pub mod routes;
 pub mod storage;
+pub mod workers;
 
 pub use manifest::Config;
 pub use packaged::{Preferences, Slot};
@@ -48,6 +49,7 @@ pub struct Manager {
     builtins: std::sync::Arc<[Descriptor]>,
     linked_defaults: std::sync::Arc<Vec<packaged::Provider>>,
     bundled_providers_only: bool,
+    worker_updates: Option<bool>,
 }
 
 impl Manager {
@@ -63,6 +65,20 @@ impl Manager {
             builtins: Default::default(),
             linked_defaults: Default::default(),
             bundled_providers_only: false,
+            worker_updates: None,
+        })
+    }
+
+    /// Only the desktop runtime implements the stock worker protocol.
+    pub fn with_worker_updates(mut self, multiseat: bool) -> Self {
+        self.worker_updates = Some(multiseat);
+        self
+    }
+
+    pub fn workers(&self) -> impl Iterator<Item = &'static workers::Worker> {
+        workers::WORKERS.iter().filter(|w| {
+            self.worker_updates
+                .is_some_and(|seats| seats || w.owner != "core.multiseat")
         })
     }
 

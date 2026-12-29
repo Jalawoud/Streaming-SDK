@@ -201,6 +201,9 @@ impl<'a> Store<'a> {
         let Some(source) = source else {
             return Ok(None);
         };
+        if m.contract == "client-worker/3" && !source.native {
+            return Ok(None);
+        }
         if matches!(m.id, "host.input.devices" | "client.input.devices")
             && (m.target != "any") != source.native
         {
@@ -322,7 +325,9 @@ impl<'a> Store<'a> {
         let path = self.root.join(format!(
             "{}.{}",
             meta.sha256,
-            if m.target == "any" {
+            if m.contract == "client-worker/3" {
+                "worker"
+            } else if m.target == "any" {
                 "json"
             } else {
                 std::env::consts::DLL_EXTENSION

@@ -1,4 +1,5 @@
-//! The backend owns one zero-grant SDK process for its command/session.
+//! The embedded fallback shares one SDK User process. A signed replacement
+//! gets its own zero-grant process and cannot join any other role's lane.
 //! A bounded request ID table permits concurrent callers and out-of-order
 //! responses. No client holds a global lock while waiting for a reply.
 use super::{LIMIT, MAGIC, wire::*};
@@ -21,10 +22,19 @@ struct Core {
     next: AtomicU32,
     process: Mutex<WorkerProcess<Local>>,
 }
-static CORE: Mutex<Option<Arc<Core>>> = Mutex::new(None);
+#[derive(Default)]
+struct Pool {
+    bundled: Option<Arc<Core>>,
+    // None pins the bundled implementation until session shutdown.
+    roles: std::collections::BTreeMap<&'static str, Option<(Arc<Core>, String)>>,
+}
+static POOL: Mutex<Pool> = Mutex::new(Pool {
+    bundled: None,
+    roles: std::collections::BTreeMap::new(),
+});
 
 pub(crate) fn shutdown() {
-    drop(CORE.lock().unwrap().take());
+    drop(std::mem::take(&mut *POOL.lock().unwrap()));
 }
 
 impl Core {
@@ -121,17 +131,71 @@ pub(super) struct Channel {
 }
 impl Channel {
     pub(super) fn open(owner: &'static str) -> Result<Self> {
-        let core = {
-            let mut slot = CORE.lock().unwrap();
-            if slot.is_none() {
-                *slot = Some(Core::start()?);
+        let mut pool = POOL.lock().unwrap();
+        if let Some(Some((core, _))) = pool.roles.get(owner) {
+            let core = Arc::clone(core);
+            drop(pool);
+            return Self::attach(core, owner, false);
+        }
+        if !pool.roles.contains_key(owner) {
+            // Resolve once. Only the first OPEN may fall back. Never replay
+            // stateful requests after a process has accepted a channel.
+            let start = || -> Result<Option<(Self, String)>> {
+                let spec = crate::plugins::manager()
+                    .workers()
+                    .find(|w| w.owner == owner)
+                    .ok_or("unknown stock worker role")?;
+                let Some((version, image)) = spec.selected()? else {
+                    return Ok(None);
+                };
+                let core = Core::spawn(Sandbox::new(owner, &image))?;
+                Ok(Some((Self::attach(core, owner, false)?, version)))
+            };
+            match start() {
+                Ok(Some((channel, version))) => {
+                    eprintln!(
+                        "[plugins] {owner} {version}: independent SDK User worker, no additional grants"
+                    );
+                    pool.roles
+                        .insert(owner, Some((Arc::clone(&channel.core), version)));
+                    return Ok(channel);
+                }
+                Err(e) => eprintln!("[plugins] {owner} rejected ({e}), using bundled worker"),
+                Ok(None) => {}
             }
-            Arc::clone(slot.as_ref().unwrap())
-        };
+            pool.roles.insert(owner, None);
+        }
+        if pool.bundled.is_none() {
+            pool.bundled = Some(Core::start()?);
+        }
+        let core = Arc::clone(pool.bundled.as_ref().unwrap());
+        drop(pool);
         Self::attach(core, owner, true)
     }
 
-    // This private process is never placed in CORE. The package cannot see
+    #[cfg(windows)]
+    pub(super) fn shares_process(&self, peer: &Self) -> bool {
+        Arc::ptr_eq(&self.core, &peer.core)
+    }
+
+    pub(super) fn check() -> Result<()> {
+        if !super::authority::isolated() {
+            return Err("worker checks require SDK isolation".into());
+        }
+        for worker in crate::plugins::manager().workers() {
+            let mut channel = Self::open(worker.owner)?;
+            super::probe::check(worker.owner, &mut channel)
+                .map_err(|e| format!("{} probe failed: {e}", worker.owner))?;
+            let pool = POOL.lock().unwrap();
+            let version = pool.roles[worker.owner]
+                .as_ref()
+                .map_or("bundled", |(_, version)| version.as_str());
+            println!("{}\t{version}", worker.module.id);
+        }
+        Ok(())
+    }
+
+    // This private process is never placed in the stock pool. The package cannot see
     // any other role's data, even when it faults or exits during inspection.
     pub(super) fn external_pacing(path: &std::path::Path) -> Result<Self> {
         let id = path
