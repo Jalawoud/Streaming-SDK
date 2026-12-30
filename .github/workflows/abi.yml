@@ -77,7 +77,8 @@ jobs:
       - name: Test bindings against the same library
         run: |
           export GNUSTEP_OBJC_INCLUDE=/usr/include/GNUstep
-          export C_INCLUDE_PATH="$(gcc -print-file-name=include)"
+          export OBJC_INCLUDE_PATH="$(gcc -print-file-name=include)"
+          test -f "$OBJC_INCLUDE_PATH/objc/objc.h"
           export STREAMING_LOOPBACK_SCENARIO=1 STREAMING_WORKER_SCENARIO=1 STREAMING_REPAIR_SCENARIO=1
           tools/check-bindings.sh
           python3 -B tools/package_sdk.py --library target/debug/libstreaming_abi.so \

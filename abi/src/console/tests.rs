@@ -176,7 +176,8 @@ fn signed_releases_remain_pinned_until_close() {
         let tmp = tempfile::tempdir().unwrap();
         let exe = tmp.path().join(format!("test{}", env::consts::EXE_SUFFIX));
         fs::copy(env::current_exe().unwrap(), &exe).unwrap();
-        let output = Command::new(&exe)
+        let mut command = Command::new(&exe);
+        command
             .args([
                 "--exact",
                 "console::tests::signed_releases_remain_pinned_until_close",
@@ -186,9 +187,19 @@ fn signed_releases_remain_pinned_until_close() {
             .env(
                 "STREAMING_MODULES",
                 tmp.path().join("streaming-modules.json"),
-            )
-            .output()
-            .unwrap();
+            );
+        // A concurrent fork can briefly inherit the copy's writer until exec.
+        // Retry just this launch error, never a failing child or another error.
+        let mut retries = 10;
+        let output = loop {
+            match command.output() {
+                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && retries > 0 => {
+                    retries -= 1;
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                result => break result.unwrap(),
+            }
+        };
         assert!(
             output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
             "{} {}",
