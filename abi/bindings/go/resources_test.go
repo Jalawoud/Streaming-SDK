@@ -276,3 +276,24 @@ func TestReleasePanicIsContained(t *testing.T) {
 		t.Fatalf("release count: %d", count.Load())
 	}
 }
+
+func TestDescriptorBinding(t *testing.T) {
+	e := openBridge(t, nil)
+	var releases atomic.Int32
+	release := func() { releases.Add(1) }
+	for _, kind := range []string{"dmabuf.fd", "sync.fd"} {
+		if err := e.UnsafeBindFD("plane", kind, 0, release); err != nil {
+			t.Fatal(err)
+		}
+		runtime.GC()
+		if err := e.Unbind("plane"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if e.UnsafeBindFD("bad", "bytes", 3, release) == nil || e.UnsafeBindFD("bad", "sync.fd", -1, release) == nil {
+		t.Fatal("invalid descriptor accepted")
+	}
+	if releases.Load() != 4 {
+		t.Fatalf("released %d references, want 4", releases.Load())
+	}
+}
