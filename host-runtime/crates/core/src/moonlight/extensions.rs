@@ -37,6 +37,8 @@ impl StreamRegistration {
 
 mod color;
 mod controls;
+#[cfg(test)]
+mod fixture;
 mod preferences;
 mod processing;
 pub(crate) use processing::Leased;

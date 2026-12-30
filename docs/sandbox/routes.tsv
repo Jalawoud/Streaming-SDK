@@ -437,6 +437,7 @@ contract	client.source	video-source/1
 contract	data.keyboard	sdl-vk/1
 contract	data.luma	post-process/luma-lut/1
 contract	data.map	controller/face-map/1
+contract	data.protocol	client-protocol/1
 contract	host.cpu	streaming.cpu-processor/1
 contract	host.module-capture	windows-capture/1
 contract	host.module-seat	managed-seat/1
@@ -2067,7 +2068,7 @@ tsuki.Client.method	tsuki.setHidden	setHidden
 tsuki.Client.method	tsuki.wake	wakePc
 tsuki.Client.property	tsuki.action	actions
 tsuki.Confirmation.method	tsuki.owner.Confirmation	routePadButton
-tsuki.CoreUpdates.method	tsuki.owner.CoreUpdates	run
+tsuki.CoreUpdates.method	tsuki.owner.CoreUpdates	forgetViewerPermissions run
 tsuki.CoreUpdates.property	tsuki.owner.CoreUpdates	error operation report selections
 tsuki.CoreUpdates.signal	tsuki.owner.CoreUpdates	changed reportChanged
 tsuki.LauncherPreferences.method	tsuki.pref-admin	pluginGpuLabel

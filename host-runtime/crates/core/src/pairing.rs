@@ -780,7 +780,7 @@ impl Pairing {
             .unwrap_or_else(|error| error.into_inner());
         let mut attempts = self.live();
         self.host.forget(cert)?;
-        #[cfg(any(windows, test))]
+        #[cfg(all(moonlight_host, any(windows, test)))]
         if let Some(broker) = &self.extensions.broker {
             broker.update(cert, false, crate::client::access::Grants(0));
         }
@@ -845,7 +845,7 @@ impl Pairing {
     }
 
     pub(crate) fn connected(&self, cert: &[u8]) -> bool {
-        #[cfg(any(windows, test))]
+        #[cfg(all(moonlight_host, any(windows, test)))]
         if self
             .extensions
             .broker
@@ -944,7 +944,7 @@ impl Pairing {
         #[cfg(moonlight_host)]
         let streams = self.streams.lock().unwrap_or_else(|e| e.into_inner());
         save()?;
-        #[cfg(any(windows, test))]
+        #[cfg(all(moonlight_host, any(windows, test)))]
         if let Some(broker) = &self.extensions.broker {
             broker.update(cert, enabled, grants);
         }

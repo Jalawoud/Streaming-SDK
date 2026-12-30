@@ -632,7 +632,7 @@ fn signed_endpoint_plans_apply_channel_curves_and_withdraw_together() {
         let motion = InputEvent::PointerMove { dx: 12, dy: -12 };
         for (source, target) in [
             (
-                motion.clone(),
+                motion,
                 if active {
                     InputEvent::PointerMove { dx: 6, dy: -15 }
                 } else {
@@ -664,7 +664,7 @@ fn signed_endpoint_plans_apply_channel_curves_and_withdraw_together() {
                 high: 250,
             };
             if let GamepadEffect::HapticsPcm(samples) = &mut expected[1].effect {
-                for frame in samples.chunks_exact_mut(4) {
+                for frame in samples.as_chunks_mut::<4>().0 {
                     frame[2..].copy_from_slice(&(-500i16).to_le_bytes());
                 }
             } else {

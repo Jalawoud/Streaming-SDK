@@ -104,11 +104,12 @@ impl EncoderModule {
 
     /// Start a fresh discovery inventory for each PLAY. The signed path is
     /// opt-in and never changes the negotiated transport for PyroWave.
-    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
-    pub(crate) fn playback_registry(&self, config: &EncoderConfig) -> EncoderRegistry {
+    #[cfg(moonlight_host)]
+    pub(crate) fn playback_registry(&self, _config: &EncoderConfig) -> EncoderRegistry {
         let mut registry = EncoderRegistry::default();
-        if config.codec != Codec::PyroWave
-            && (cfg!(target_os = "linux") || matches!(config.input, FrameKind::Cpu(_)))
+        #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
+        if _config.codec != Codec::PyroWave
+            && (cfg!(target_os = "linux") || matches!(_config.input, FrameKind::Cpu(_)))
             && let Some(worker) = &self.playback
         {
             worker.register(&mut registry);

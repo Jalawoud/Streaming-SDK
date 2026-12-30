@@ -329,7 +329,7 @@ mod broker {
 
 #[cfg(test)]
 mod stacking {
-    use super::super::{Extensions, tests::bind};
+    use super::super::{Extensions, fixture::bind};
     use super::*;
     use streaming_host_sdk::logging::Logger;
 

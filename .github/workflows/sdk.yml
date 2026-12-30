@@ -270,7 +270,7 @@ jobs:
             echo 'The desktop companion pulled in playback dependencies'
             exit 1
           fi
-          lib="$PWD/plugins/target/debug/libstreaming_plugins.so"
+          lib="$PWD/plugins/target/debug/libstreaming_client_plugins.so"
           python3 -B examples/plugin-only/check_pacing.py --library "$lib"
           helper="$PWD/plugins/target/debug/streaming-client-plugin-manager"
           cargo build --manifest-path examples/host-plugins/Cargo.toml --locked
@@ -349,7 +349,7 @@ jobs:
           bash scripts/test-external-audio.sh
           bash scripts/test-external-input.sh
           bash scripts/test-qt-pacer.sh
-          bash scripts/test-pacing-adapter.sh "$PWD/plugins/target/debug/libstreaming_plugins.so"
+          bash scripts/test-pacing-adapter.sh "$PWD/plugins/target/debug/libstreaming_client_plugins.so"
           bash scripts/test-vrr-buffer.sh -j2
           bash scripts/replay-whole-frame.sh --self-test
           module="$RUNNER_TEMP/core-vrr"
@@ -380,7 +380,7 @@ jobs:
           sh client/test-headers.sh --draw
           cargo test --manifest-path plugins/Cargo.toml --workspace --locked
           cargo build --manifest-path plugins/Cargo.toml --workspace --locked
-          lib="$PWD/plugins/target/debug/libstreaming_plugins.dylib"
+          lib="$PWD/plugins/target/debug/libstreaming_client_plugins.dylib"
           python3 -B examples/plugin-only/check_pacing.py --library "$lib"
           python3 -B examples/plugin-only/check.py --library "$lib" --draw gl21 \
             --helper plugins/target/debug/streaming-client-plugin-manager
@@ -467,11 +467,11 @@ jobs:
           cargo test --target aarch64-linux-android --manifest-path plugins/Cargo.toml --workspace --locked --no-run
           cargo build --target aarch64-linux-android --manifest-path plugins/Cargo.toml --locked -p streaming-client-plugins-c
           "$CC_aarch64_linux_android" -std=c11 -Wall -Wextra -Werror -Iclient/include examples/plugin-only/viewer.c \
-            -L"$CARGO_TARGET_DIR/aarch64-linux-android/debug" -lstreaming_plugins -o "$RUNNER_TEMP/plugin-viewer"
+            -L"$CARGO_TARGET_DIR/aarch64-linux-android/debug" -lstreaming_client_plugins -o "$RUNNER_TEMP/plugin-viewer"
           for source in viewer owner_pacing contracts; do
             "$CC_aarch64_linux_android" -std=c11 -Wall -Wextra -Werror -DWITH_OWNER -Iclient/include \
               "examples/plugin-only/$source.c" -L"$CARGO_TARGET_DIR/aarch64-linux-android/debug" \
-              -lstreaming_plugins -o "$RUNNER_TEMP/plugin-$source-linked"
+              -lstreaming_client_plugins -o "$RUNNER_TEMP/plugin-$source-linked"
           done
           cargo build --target aarch64-linux-android --manifest-path host/examples/standalone/Cargo.toml --locked --bins --examples
           cargo build --target aarch64-linux-android --manifest-path modules/Cargo.toml --locked \
