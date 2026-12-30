@@ -30,7 +30,17 @@ pub fn launch_command(id: &str) -> Option<String> {
     {
         Some(format!("/usr/bin/open steam://rungameid/{app_id}"))
     }
-    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    #[cfg(target_os = "freebsd")]
+    {
+        // Let the desktop resolve the registered handler for the Steam URI.
+        Some(format!("xdg-open steam://rungameid/{app_id}"))
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "freebsd"
+    )))]
     {
         let _ = app_id;
         None

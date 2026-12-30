@@ -640,7 +640,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     // Steam escapes Windows path separators in quoted KeyValues strings.
-    fn vdf_path(path: &Path) -> String {
+    pub(crate) fn vdf_path(path: &Path) -> String {
         path.to_str()
             .unwrap()
             .replace('\\', "\\\\")
