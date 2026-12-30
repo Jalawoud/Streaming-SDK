@@ -90,8 +90,7 @@ does not return any pixels. It can disable direct presentation while active.
 ## Observe decoded game video
 
 Request `video.samples` on a matching private hook and poll `snapshot`. The launcher
-asks for access to potentially private video during this playback. No other scope
-grants video. The first approved request creates a fresh slot. Each subsequent
+asks for access to potentially private video during this playback. Full-frame access requires a separate frame grant. The first approved request creates a fresh slot. Each subsequent
 snapshot consumes at most one `picture`, omitted when no fresh sample is available.
 The latest sample replaces the last one and expires after one second. Worker
 retirement, launcher withdrawal or a new activation ends access.
@@ -106,6 +105,47 @@ This can add a copy during hardware decoding. The worker receives no GPU
 handle. Direct presentation becomes eligible again when the last observer
 leaves and no other feature requires pixels. A plugin needing
 every CPU frame can use the separately selected `video-filter/1` role instead.
+
+## Read, replace, transform or generate frames
+
+Use `video.frame.read` for full decoded pixels or `video.frame.write` for blind
+replacement. The `video.frame.transform` grant combines reading with submitting
+a transform. Use `video.frame.generate` to supply an extra picture without
+reading incoming pixels. Request read separately for input-dependent generation. These grants use the same matching private hook and
+per-playback approval model as other local device scopes. No scope implies another.
+
+The request vocabulary is `{"op":"frameinfo"}`, `{"op":"frameread","sequence":N,"offset":O,"length":L}`
+and `{"op":"framewrite","sequence":N,"kind":"write|transform|generate","offset":O,"data":[…],"repeat":R,"commit":B}`.
+After the initial approved `snapshot`, frame info returns `version`, `sequence`,
+`size`, `width`, `height`, `bits`, `full` and `hdr`. The broker samples at most
+20 times per second per format. A pin expires one second after capture. Frames
+contain tightly packed Y, U and V planes. With `full` false each chroma dimension
+is halved and rounded up. Ten-bit samples use little-endian 16-bit words. A successful read returns its requested `data` bytes;
+a successful write returns `accepted: true`. Reads and chunked writes must
+name that exact sequence and format and operate on its pinned copy, even if newer frames
+arrive. Sequence numbers must increase. A frame is limited to 16 MiB and each read to
+16,384 bytes; writes must be contiguous, and commit succeeds only when the full frame is
+assembled. `data` is a repeated byte pattern (`repeat` must be positive); each pattern is
+limited to 192 bytes so the JSON request stays within the 1,024-byte wire limit. Checked
+expansion can reach 16 MiB, but the broker rejects any chunk or assembled output that exceeds
+the announced frame size. Each submission targets the next eligible presentation,
+not a paused source frame. Only one result can be pending. It expires after
+100 ms and is consumed at most once with a matching format and active approval.
+Generation can use a free midpoint slot when no other layer or linked proposal
+has scheduled one. Late results can be dropped. Plugins cannot choose output dimensions. These operations do not grant a
+GPU or decoder handle.
+
+For large transfers, a hook may use the binary `FRM1` request form. Its fixed 22-byte
+little-endian header contains ASCII `FRM1`, one-byte operation, one-byte flag, `u64`
+sequence, `u32` offset, and `u32` length. Operation `0` reads `length` bytes and
+requires flag `0` with no payload. It returns the raw bytes. Operations `1`, `2`, and
+`3` write, transform, and generate respectively. Their payload must contain exactly
+`length` bytes and the flag is the commit bit (`0` or `1`). Binary write requests
+use one repetition of the payload. Length must be 1 through 1 MiB. The same frame
+grant, approval, sequence, offset, and broker checks apply as for JSON requests.
+The [Paint example](../client/examples/viewer/paint/paint.c) processes one
+eight-bit image in chunks. Polling and copying add latency. This interface
+does not promise per-frame processing at the display refresh rate.
 
 Video and audio share four private media slots per playback, one per approved
 hook. The isolated hook cannot share an overlay process, declare transport

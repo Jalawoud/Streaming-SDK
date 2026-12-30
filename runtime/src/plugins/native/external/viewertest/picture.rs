@@ -93,3 +93,53 @@ fn isolated_viewer_picture() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires SDK worker isolation and a C11 compiler"]
+fn isolated_viewer_frame_exchange() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    build_examples(root.path())?;
+    let mode = Mode::parse("1280x720x60").unwrap();
+    let profile = Profile::parse("h264").unwrap();
+    for sandbox in [false, true] {
+        let (_tmp, manager) = packages(root.path(), [("paint", true), ("center", true)])?;
+        let viewer = Arc::new(Viewer::default());
+        let mut hook = Hook::open(&manager, &viewer, "core.session-hooks.paint", sandbox)?;
+        assert!(!viewer.picture_download_required());
+        hook.step(1000, "snapshot", true);
+        assert!(viewer.picture_download_required());
+        let mut source: Vec<_> = (0..profile.size(mode)).map(|i| (i % 251) as u8).collect();
+        viewer.observe_picture(mode, profile, &source);
+        assert!(hook.poll(51_000, "frameinfo") > 0);
+        let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+        let mut buffer = vec![0; (1 << 20) + 22];
+        for (index, op) in [0, 2, 0, 2].into_iter().enumerate() {
+            let mut received = false;
+            hook.active.poll(
+                101_000 + index as u64 * 50_000,
+                &mut buffer,
+                &tx,
+                |_, _| panic!("unexpected message"),
+                |_| panic!("unexpected call"),
+                |tag, bytes| {
+                    assert_eq!(&bytes[..4], b"FRM1");
+                    assert_eq!(bytes[4], op);
+                    let response = hook.scope.request(&hook.stop, tag, bytes)?;
+                    received = response.is_some();
+                    Ok(response)
+                },
+            );
+            assert!(received);
+        }
+        viewer.apply_picture_plan(mode, profile, &mut source);
+        assert!(
+            source
+                .iter()
+                .enumerate()
+                .all(|(i, b)| *b == !((i % 251) as u8))
+        );
+        hook.scope.answer("revoke");
+        assert!(!viewer.picture_download_required());
+    }
+    Ok(())
+}

@@ -360,6 +360,8 @@ client.proposal	client.controller-proposal	Controller
 client.proposal	client.controller.players	Player Activity
 client.proposal	client.menu-activate	Activate
 client.proposal	client.menu-contribute	Contribute Contributions Withdraw
+client.proposal	client.video.frame.read	FrameInfo FrameRead
+client.proposal	client.video.frame.write	FrameWrite
 client.proposal	client.video.monochrome	Monochrome
 client.proposal	client.viewer-disconnect	Disconnect
 client.proposal	client.viewer-end	End
@@ -389,6 +391,10 @@ client.viewer	client.surface-action	ui.surface.action
 client.viewer	client.surface-activate	ui.surface.activate
 client.viewer	client.surface-contribute	ui.surface.contribute
 client.viewer	client.surface-read	ui.surface.read
+client.viewer	client.video.frame.generate	video.frame.generate
+client.viewer	client.video.frame.read	video.frame.read
+client.viewer	client.video.frame.transform	video.frame.transform
+client.viewer	client.video.frame.write	video.frame.write
 client.viewer	client.video.monochrome	video.monochrome
 client.viewer	client.video.samples	video.samples
 client.viewer	client.viewer-audio	metrics.audio

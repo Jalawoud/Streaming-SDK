@@ -270,6 +270,10 @@ impl Scope {
                         | Grant::Pacing
                         | Grant::Audio
                         | Grant::VideoSamples
+                        | Grant::FrameRead
+                        | Grant::FrameWrite
+                        | Grant::FrameTransform
+                        | Grant::FrameGenerate
                         | Grant::Monochrome
                         | Grant::AudioSamples
                         | Grant::AudioLevels
@@ -422,6 +426,9 @@ impl Scope {
         if self.waiting() {
             return Err("viewer unavailable".into());
         }
+        if bytes.starts_with(b"FRM1") {
+            return self.bulk_frame(bytes).map(Some);
+        }
         let proposal = Proposal::parse(bytes).ok_or("invalid viewer proposal")?;
         let question = match &proposal {
             Proposal::Snapshot {} if self.read_grants().next().is_some() => match self.read {
@@ -497,6 +504,26 @@ impl Scope {
                 Value::Object(question)
             }
             Proposal::Monochrome { enabled } => return self.monochrome(*enabled).map(Some),
+            Proposal::FrameInfo {} => return self.frame_info().map(Some),
+            Proposal::FrameRead {
+                sequence,
+                offset,
+                length,
+            } => {
+                return self.frame_read(*sequence, *offset, *length).map(Some);
+            }
+            Proposal::FrameWrite {
+                sequence,
+                kind,
+                offset,
+                data,
+                repeat,
+                commit,
+            } => {
+                return self
+                    .frame_write(*sequence, kind, *offset, data, *repeat, *commit)
+                    .map(Some);
+            }
             Proposal::Equalizer {
                 bass,
                 mid,

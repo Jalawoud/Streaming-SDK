@@ -51,7 +51,7 @@ int companion(const QStringList &args) {
   if (scenario == "audio-access")
     ask = {{"op","access"},{"scopes",QJsonArray{"audio.samples","audio.mix"}}};
   if (scenario == "video-access")
-    ask = {{"op","access"},{"scopes",QJsonArray{"video.samples","video.monochrome"}}};
+    ask = {{"op","access"},{"scopes",QJsonArray{"video.samples","video.monochrome","video.frame.read","video.frame.write","video.frame.transform","video.frame.generate"}}};
   if (scenario == "bad-video-scope")
     ask = {{"op","access"},{"scopes",QJsonArray{"video.capture"}}};
   if (scenario == "bad-audio-scope")
@@ -196,7 +196,7 @@ private slots:
           QVERIFY(text.contains("player one") && text.contains("rumble"));
         }
         if (scenario == "access") QVERIFY(!text.contains("voices") && !text.contains("mute game audio"));
-        if (scenario == "video-access") QVERIFY(text.contains("64 x 36") && text.contains("private content") && text.contains("monochrome"));
+        if (scenario == "video-access") QVERIFY(text.contains("64 x 36") && text.contains("private content") && text.contains("monochrome") && text.contains("replace") && text.contains("frame"));
         if (scenario == "eq-access") {
           QVERIFY(text.contains("bass") && text.contains("peak and RMS") && text.contains("mute game audio"));
           QVERIFY(!text.contains("voices"));

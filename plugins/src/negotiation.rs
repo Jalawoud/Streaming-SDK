@@ -87,6 +87,14 @@ pub enum ViewerGrant {
     VideoSamples,
     #[serde(rename = "video.monochrome")]
     Monochrome,
+    #[serde(rename = "video.frame.read")]
+    FrameRead,
+    #[serde(rename = "video.frame.write")]
+    FrameWrite,
+    #[serde(rename = "video.frame.transform")]
+    FrameTransform,
+    #[serde(rename = "video.frame.generate")]
+    FrameGenerate,
     #[serde(rename = "audio.samples")]
     AudioSamples,
     #[serde(rename = "audio.levels")]
@@ -246,6 +254,10 @@ impl Plan {
                 grant,
                 ViewerGrant::VideoSamples
                     | ViewerGrant::Monochrome
+                    | ViewerGrant::FrameRead
+                    | ViewerGrant::FrameWrite
+                    | ViewerGrant::FrameTransform
+                    | ViewerGrant::FrameGenerate
                     | ViewerGrant::AudioSamples
                     | ViewerGrant::AudioLevels
                     | ViewerGrant::AudioEqualizer
@@ -284,7 +296,8 @@ impl Plan {
             || ((self.viewer.contains(&ViewerGrant::MenuContribute)
                 || self.viewer.contains(&ViewerGrant::SurfaceContribute))
                 && self.viewer.iter().any(|g| matches!(g,
-                    ViewerGrant::VideoSamples | ViewerGrant::AudioSamples | ViewerGrant::AudioLevels | ViewerGrant::ControllerActivity | ViewerGrant::ControllerPlayers)))
+                    ViewerGrant::VideoSamples | ViewerGrant::FrameRead | ViewerGrant::FrameTransform
+                    | ViewerGrant::AudioSamples | ViewerGrant::AudioLevels | ViewerGrant::ControllerActivity | ViewerGrant::ControllerPlayers)))
             || (self.poll_ms != 0 && self.poll_us != 0)
             || (!self.viewer.is_empty() && self.poll_interval().as_micros() < 10_000)
             || (self.viewer.contains(&ViewerGrant::Navigation)
@@ -485,6 +498,8 @@ mod tests {
     fn private_sample_observers_cannot_publish_to_other_menu_readers() {
         for scope in [
             "video.samples",
+            "video.frame.read",
+            "video.frame.transform",
             "audio.samples",
             "audio.levels",
             "controller.activity",
@@ -512,6 +527,10 @@ mod tests {
         assert!(offered.messages[0].send);
         for name in [
             "video.samples",
+            "video.frame.read",
+            "video.frame.write",
+            "video.frame.transform",
+            "video.frame.generate",
             "audio.samples",
             "audio.levels",
             "audio.equalizer",
@@ -571,6 +590,8 @@ mod tests {
         }
         for scope in [
             "video.samples",
+            "video.frame.read",
+            "video.frame.transform",
             "audio.samples",
             "controller.activity",
             "ui.menu.read",

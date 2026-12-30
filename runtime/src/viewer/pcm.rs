@@ -11,7 +11,9 @@ const WORDS: usize = 2048;
 #[cfg(test)]
 mod tests;
 
+mod bulk;
 mod dsp;
+mod frames;
 mod picture;
 
 #[derive(Default)]
@@ -29,6 +31,7 @@ struct Lease {
     equalizer: Option<Box<dsp::Equalizer>>,
     observer: Option<Box<Observer>>,
     picture: Option<Box<picture::Observer>>,
+    frames: Option<Box<frames::Broker>>,
     monochrome: AtomicBool,
 }
 
@@ -113,16 +116,32 @@ impl Lease {
             && fields::generation() == self.generation
             && (self.current)()
     }
+
+    fn withdraw(&self) {
+        if let Some(frames) = &self.frames {
+            frames.withdraw();
+        }
+        if let Some(picture) = &self.picture {
+            picture.withdraw();
+        }
+    }
 }
 
 impl Scope {
     pub(super) fn grant_media(&mut self) -> bool {
         let samples = self.grants.contains(&Grant::AudioSamples);
         let picture = self.grants.contains(&Grant::VideoSamples);
+        let frames = self.grants.iter().any(|grant| {
+            matches!(
+                grant,
+                Grant::FrameRead | Grant::FrameWrite | Grant::FrameTransform | Grant::FrameGenerate
+            )
+        });
         let levels = self.grants.contains(&Grant::AudioLevels);
         let equalizer = self.grants.contains(&Grant::AudioEqualizer);
         if !self.grants.contains(&Grant::Monochrome)
             && !picture
+            && !frames
             && !samples
             && !levels
             && !equalizer
@@ -146,6 +165,12 @@ impl Scope {
             equalizer: equalizer.then(Box::default),
             observer: samples.then(|| Box::new(Observer::new())),
             picture: picture.then(Box::default),
+            frames: frames.then(|| {
+                Box::new(frames::Broker::new(
+                    self.grants.contains(&Grant::FrameRead)
+                        || self.grants.contains(&Grant::FrameTransform),
+                ))
+            }),
             monochrome: AtomicBool::new(false),
         };
         for (index, slot) in self.viewer.media_hooks.slots.iter().enumerate() {
@@ -161,9 +186,12 @@ impl Scope {
     }
 
     fn media_lease(&self) -> Option<&Lease> {
-        self.viewer.media_hooks.slots[self.media_slot?]
-            .get()
-            .filter(|v| v.active())
+        let lease = self.viewer.media_hooks.slots[self.media_slot?].get()?;
+        if !lease.active() {
+            lease.withdraw();
+            return None;
+        }
+        Some(lease)
     }
 
     pub(super) fn monochrome(&self, enabled: bool) -> Result<Vec<u8>> {

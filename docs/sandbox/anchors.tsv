@@ -151,6 +151,9 @@ exchange	host/src/interfaces/worker.rs	fn exchange_scoped(	Send one scoped invoc
 external	runtime/src/plugins/external.rs	fn media(	Launch the selected library in the dedicated media adapter
 external-call	runtime/src/plugins/external.rs	fn call(&mut self, request:	Send a bounded copied request and validate the reply
 ffmpeg-update-platform	modules/host/encode/src/lib.rs	#[cfg(all(feature = "updates", target_os = "linux", streaming_ffmpeg))] pub const MODULE	Declare this FFmpeg update manifest for the Linux build
+frame-chunks	runtime/src/viewer/pcm/bulk.rs	fn bulk_frame(	Validate and dispatch bounded binary chunks
+frame-extra	runtime/src/video.rs	fn generated_offset(	Schedule one optional midpoint frame
+frame-receive	runtime/src/viewer/pcm/frames.rs	fn frame_info(	Pin an approved CPU frame to a single private lease
 gpu-approval	host/sandbox/src/lib.rs	if !approval.allows_worker("gpu")	Omit the device without a distinct operator grant
 gpu-deployment	host-plugins/src/permissions/activation.rs	return Err("Windows isolated workers do not support media device grants".into())	Reject a Windows deployment before requesting device approval
 gpu-nonroot	host/src/privileges.rs	"gpu" => level != Level::Root	Reject GPU grants to a Root worker

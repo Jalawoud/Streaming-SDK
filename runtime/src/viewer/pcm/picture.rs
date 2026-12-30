@@ -121,21 +121,41 @@ impl Viewer {
     pub(crate) fn picture_download_required(&self) -> bool {
         self.media_hooks.slots.iter().any(|slot| {
             slot.get().is_some_and(|lease| {
-                lease.active()
-                    && (lease.picture.is_some() || lease.monochrome.load(Ordering::Acquire))
+                if !lease.active() {
+                    lease.withdraw();
+                    return false;
+                }
+                if let Some(frames) = &lease.frames {
+                    frames.expire();
+                }
+                lease.picture.is_some()
+                    || lease.frames.is_some()
+                    || lease.monochrome.load(Ordering::Acquire)
             })
         })
     }
 
-    // Preserve the full luma plane. Only the trusted decoder writes the
-    // two chroma planes. Multiple independent requests compose by union.
+    // Replace at most once, then apply the active display preference.
     pub(crate) fn apply_picture_plan(&self, mode: Mode, profile: Profile, bytes: &mut [u8]) {
+        if mode.validate().is_err() || bytes.len() != profile.size(mode) {
+            return;
+        }
+        if let Some(replacement) = self.take_frame_output(mode, profile)
+            && replacement.len() == bytes.len()
+        {
+            bytes.copy_from_slice(&replacement);
+        }
+        self.apply_monochrome(mode, profile, bytes);
+    }
+
+    pub(crate) fn apply_monochrome(&self, mode: Mode, profile: Profile, bytes: &mut [u8]) {
+        if mode.validate().is_err() || bytes.len() != profile.size(mode) {
+            return;
+        }
         if !self.media_hooks.slots.iter().any(|slot| {
             slot.get()
                 .is_some_and(|lease| lease.monochrome.load(Ordering::Acquire) && lease.active())
-        }) || mode.validate().is_err()
-            || bytes.len() != profile.size(mode)
-        {
+        }) {
             return;
         }
         let pixels = mode.width as usize * mode.height as usize;
@@ -157,26 +177,71 @@ impl Viewer {
             for slot in &self.media_hooks.slots {
                 if let Some(lease) = slot.get()
                     && lease.active()
-                    && let Some(observer) = &lease.picture
                 {
-                    observer.withdraw();
+                    if let Some(observer) = &lease.picture {
+                        observer.withdraw();
+                    }
+                    if let Some(frames) = &lease.frames {
+                        frames.withdraw();
+                    }
                 }
             }
             return;
         }
         for slot in &self.media_hooks.slots {
             let Some(lease) = slot.get() else { break };
-            if let Some(observer) = &lease.picture
-                && lease.active()
-            {
-                observer.publish(mode, profile, bytes);
+            if lease.active() {
+                if let Some(observer) = &lease.picture {
+                    observer.publish(mode, profile, bytes);
+                }
+                if let Some(frames) = &lease.frames {
+                    frames.publish(mode, profile, bytes);
+                }
             }
         }
+    }
+
+    pub(crate) fn take_generated(&self, mode: Mode, profile: Profile) -> Option<Vec<u8>> {
+        if mode.validate().is_err() {
+            return None;
+        }
+        self.media_hooks.slots.iter().find_map(|slot| {
+            let lease = slot.get()?;
+            if !lease.active() {
+                return None;
+            }
+            let output = lease.frames.as_ref()?.take(mode, profile, true)?;
+            lease.active().then_some(output)
+        })
+    }
+
+    fn take_frame_output(&self, mode: Mode, profile: Profile) -> Option<Vec<u8>> {
+        self.media_hooks.slots.iter().find_map(|slot| {
+            let lease = slot.get()?;
+            if !lease.active() {
+                return None;
+            }
+            let output = lease.frames.as_ref()?.take(mode, profile, false)?;
+            lease.active().then_some(output)
+        })
+    }
+
+    pub(crate) fn generation_ready(&self, mode: Mode, profile: Profile) -> bool {
+        mode.validate().is_ok()
+            && self.media_hooks.slots.iter().any(|slot| {
+                slot.get().is_some_and(|lease| {
+                    lease.active()
+                        && lease
+                            .frames
+                            .as_ref()
+                            .is_some_and(|frames| frames.ready(mode, profile))
+                })
+            })
     }
 }
 
 impl Observer {
-    fn withdraw(&self) {
+    pub(super) fn withdraw(&self) {
         if let Ok(mut slot) = self.latest.try_lock() {
             slot.pending = false;
             slot.at = None;
@@ -187,6 +252,9 @@ impl Observer {
 
 #[cfg(test)]
 mod tests {
+    mod frame_tests {
+        include!("frame_tests.rs");
+    }
     use super::*;
 
     fn scope(viewer: &Arc<Viewer>, grants: &[Grant]) -> Scope {

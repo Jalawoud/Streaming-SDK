@@ -172,6 +172,10 @@ class ViewerSession {
         else if (key == "metrics.audio") list << tr("read audio buffer measurements");
         else if (key == "video.monochrome") list << tr("display incoming video in monochrome during this playback");
         else if (key == "video.samples") list << tr("read 64 x 36 snapshots of incoming video up to 20 times per second, which may show private content");
+        else if (key == "video.frame.read") list << tr("read full decoded video frame pixels, which may show private content");
+        else if (key == "video.frame.write") list << tr("replace decoded video frame pixels with arbitrary data");
+        else if (key == "video.frame.transform") list << tr("read decoded video frame pixels and replace them with arbitrary data");
+        else if (key == "video.frame.generate") list << tr("add generated video frames without reading incoming pixels");
         else if (key == "audio.samples") list << tr("read short samples of decoded game audio, which may include voices");
         else if (key == "audio.levels") list << tr("read peak and RMS measurements for each game audio channel");
         else if (key == "audio.equalizer") list << tr("adjust bass, midrange and treble, blend stereo channels or mute game audio");

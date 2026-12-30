@@ -446,6 +446,7 @@ fn build_examples(root: &Path) -> Result<()> {
         ("quiet", "session-hooks"),
         ("center", "session-hooks"),
         ("light", "session-hooks"),
+        ("paint", "session-hooks"),
     ] {
         let package = root.join(name).join("core-plugins");
         fs::create_dir_all(&package)?;

@@ -14,6 +14,20 @@ pub enum Proposal {
     Monochrome {
         enabled: bool,
     },
+    FrameInfo {},
+    FrameRead {
+        sequence: u64,
+        offset: usize,
+        length: usize,
+    },
+    FrameWrite {
+        sequence: u64,
+        kind: String,
+        offset: usize,
+        data: Vec<u8>,
+        repeat: usize,
+        commit: bool,
+    },
     /// Request a separate launcher confirmation for a logical player (2–16).
     /// This never selects a physical device or changes another player's policy.
     Player {
@@ -172,6 +186,20 @@ impl Proposal {
             }
             Self::Rate { kbps }
                 if !(500..=3_000_000).contains(kbps) || !kbps.is_multiple_of(500) =>
+            {
+                None
+            }
+            Self::FrameRead { length, .. } if *length == 0 || *length > 16_384 => None,
+            Self::FrameWrite {
+                kind, data, repeat, ..
+            } if !matches!(kind.as_str(), "write" | "transform" | "generate")
+                || data.is_empty()
+                || data.len() > 192
+                || *repeat == 0
+                || data
+                    .len()
+                    .checked_mul(*repeat)
+                    .is_none_or(|n| n > 16 * 1024 * 1024) =>
             {
                 None
             }

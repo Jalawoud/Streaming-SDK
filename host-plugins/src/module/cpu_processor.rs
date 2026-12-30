@@ -17,7 +17,7 @@ use std::{
 };
 use streaming_host_sdk::{
     cpu_processor::{Channel, Format, OPERATION},
-    encoder::CpuFrame,
+    encoder::{CpuFrame, CpuPlane, EncoderFrame, EncoderHooks},
     logging::{FailureAction, Logger, Warning},
     outcome::Completion,
     privileges::{Level, WORKER_INTERFACE, WORKER_MAJOR},
@@ -33,6 +33,30 @@ const MAX_WAIT: Duration = Duration::from_millis(500);
 pub enum Source {
     Synthetic,
     Desktop,
+}
+
+/// The selected worker behavior is part of the approval scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// Inspect submitted pixels; returned pixels are discarded.
+    Read,
+    /// Produce an output from a zeroed host buffer without seeing input pixels.
+    Write,
+    /// Read and transform the submitted pixels.
+    Transform,
+    /// Generate output from a zeroed host buffer without seeing input pixels.
+    Generate,
+}
+
+impl Access {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Read => "read only",
+            Self::Write => "write from zeroed input",
+            Self::Transform => "read and transform",
+            Self::Generate => "generate from zeroed input",
+        }
+    }
 }
 
 /// Concrete application-selected authority for one worker and one PLAY.
@@ -52,6 +76,7 @@ pub struct Config {
 impl Config {
     fn deployment(
         &self,
+        access: Access,
         module: &VerifiedModule,
         account: WorkerAccount,
     ) -> Result<Deployment<'static>, Error> {
@@ -78,23 +103,49 @@ impl Config {
             Source::Synthetic => "synthetic",
             Source::Desktop => "desktop",
         };
-        let role = format!(
-            "CPU processor v1 · {} · {} {} · app {} session {} PLAY {} · {}x{} BGRA8 full sRGB · capacity 1",
-            self.application,
-            source,
-            self.resource,
-            self.app_id,
-            self.session_id,
-            self.generation,
-            self.format.width,
-            self.format.height,
-        );
+        let role = if access == Access::Transform {
+            format!(
+                "CPU processor v1 · {} · {} {} · app {} session {} PLAY {} · {}x{} BGRA8 full sRGB · capacity 1",
+                self.application,
+                source,
+                self.resource,
+                self.app_id,
+                self.session_id,
+                self.generation,
+                self.format.width,
+                self.format.height,
+            )
+        } else {
+            format!(
+                "CPU processor v1 · {} · {} · {} {} · app {} session {} PLAY {} · {}x{} BGRA8 full sRGB · capacity 1",
+                access.label(),
+                self.application,
+                source,
+                self.resource,
+                self.app_id,
+                self.session_id,
+                self.generation,
+                self.format.width,
+                self.format.height,
+            )
+        };
         Ok(Deployment::new(role, account).requiring_user(OPERATION))
     }
 
     /// Register for a separate operator decision. Starts no process.
     pub fn review(&self, module: &VerifiedModule, db: &Database) -> Result<Review, Error> {
-        self.deployment(module, WorkerAccount::select(self.account)?)?
+        self.review_for(Access::Transform, module, db)
+    }
+
+    /// Register an approval for one explicit pixel access role. The role is
+    /// included in the durable decision scope.
+    pub fn review_for(
+        &self,
+        access: Access,
+        module: &VerifiedModule,
+        db: &Database,
+    ) -> Result<Review, Error> {
+        self.deployment(access, module, WorkerAccount::select(self.account)?)?
             .preview(module, db)?
             .ok_or_else(|| "Missing signed processor review".into())
     }
@@ -109,10 +160,22 @@ impl Config {
         source_live: Arc<AtomicBool>,
         eligible: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Result<Processor, Error> {
+        self.open_for(Access::Transform, module, db, source_live, eligible)
+    }
+
+    /// Open the worker with the separately reviewed access role.
+    pub fn open_for(
+        &self,
+        access: Access,
+        module: &VerifiedModule,
+        db: &Database,
+        source_live: Arc<AtomicBool>,
+        eligible: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Result<Processor, Error> {
         let logger = crate::diagnostic_logger(module.owner());
         let start = || -> Result<Processor, Error> {
             let account = WorkerAccount::select(self.account)?;
-            let policy = self.deployment(module, account)?;
+            let policy = self.deployment(access, module, account)?;
             module
                 .prepare_launch(Some(db), &logger)?
                 .ok_or("CPU processor driver missing")?;
@@ -166,6 +229,7 @@ impl Config {
             let (submit, queue) = mpsc::sync_channel::<Job>(1);
             let actor = lease.clone();
             let diagnostics = logger.clone();
+            let worker_access = access;
             thread::Builder::new()
                 .name("signed-cpu-processor".into())
                 .spawn(move || {
@@ -179,7 +243,10 @@ impl Config {
                             if !actor.refresh() {
                                 return Err(io::ErrorKind::PermissionDenied.into());
                             }
-                            let report = channel.process(&job.frame)?;
+                            let mut report = channel.process(&job.frame)?;
+                            if worker_access == Access::Read {
+                                report.result = None;
+                            }
                             actor.finish()?;
                             Ok(report)
                         })();
@@ -201,6 +268,11 @@ impl Config {
                 submit,
                 lease,
                 format: self.format,
+                access,
+                source: self.source,
+                app_id: self.app_id,
+                session_id: self.session_id,
+                generation: self.generation,
             })
         };
         start().inspect_err(|_| {
@@ -297,10 +369,27 @@ pub struct Processor {
     submit: SyncSender<Job>,
     lease: Lease,
     format: Format,
+    access: Access,
+    source: Source,
+    app_id: u32,
+    session_id: u64,
+    generation: u64,
 }
 impl Processor {
+    pub fn access(&self) -> Access {
+        self.access
+    }
+
     pub fn submit(&self, frame: Arc<CpuFrame>, timeout: Duration) -> io::Result<Pending> {
-        if !self.format.accepts(&frame) || timeout.is_zero() || timeout > MAX_WAIT {
+        self.queue_frame(
+            &frame,
+            matches!(self.access, Access::Write | Access::Generate),
+            timeout,
+        )
+    }
+
+    fn queue_frame(&self, frame: &CpuFrame, zero: bool, timeout: Duration) -> io::Result<Pending> {
+        if !self.format.accepts(frame) || timeout.is_zero() || timeout > MAX_WAIT {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         if !self.lease.active() {
@@ -310,11 +399,34 @@ impl Processor {
             return Err(io::ErrorKind::WouldBlock.into());
         }
         let until = Instant::now() + timeout;
+        self.set_deadline(until);
+        let packed = match packed_frame(frame, self.format, zero) {
+            Ok(frame) => Arc::new(frame),
+            Err(error) => {
+                self.lease.0.busy.store(false, Ordering::Release);
+                return Err(error);
+            }
+        };
+        self.queue_ready(packed, until)
+    }
+
+    fn set_deadline(&self, until: Instant) {
         let deadline = until.duration_since(self.lease.0.start).as_nanos() as u64;
         self.lease.0.deadline.store(deadline, Ordering::Release);
+    }
+
+    fn queue_ready(&self, packed: Arc<CpuFrame>, until: Instant) -> io::Result<Pending> {
         let (done, reply) = mpsc::sync_channel(1);
-        if self.submit.try_send(Job { frame, done }).is_err() {
+        if self
+            .submit
+            .try_send(Job {
+                frame: packed,
+                done,
+            })
+            .is_err()
+        {
             self.lease.stop();
+            self.lease.0.busy.store(false, Ordering::Release);
             return Err(io::ErrorKind::BrokenPipe.into());
         }
         Ok(Pending {
@@ -324,6 +436,146 @@ impl Processor {
             consumed: false,
         })
     }
+
+    /// Install a named hook for this exact desktop PLAY and application.
+    /// Only packed CPU BGRA frames are eligible; all other frames continue untouched.
+    pub fn attach_desktop(
+        self,
+        hooks: &mut EncoderHooks,
+        app_id: u32,
+        session_id: u64,
+        generation: u64,
+        timeout: Duration,
+    ) -> io::Result<()> {
+        if self.source != Source::Desktop
+            || self.access == Access::Generate
+            || app_id != self.app_id
+            || session_id != self.session_id
+            || generation != self.generation
+            || timeout.is_zero()
+            || timeout > MAX_WAIT
+            || !self.lease.active()
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        hooks.push_named("signed-cpu-processor", move |input, next, _decision| {
+            let mut frame = match input {
+                EncoderFrame::Cpu(frame) => frame,
+                other => return next.call(other),
+            };
+            self.process_current(&mut frame, timeout);
+            next.call(EncoderFrame::Cpu(frame))
+        });
+        Ok(())
+    }
+
+    /// Process a frame in place. On timeout, denial, or worker failure the
+    /// caller's frame remains unchanged. `Read` always leaves it unchanged.
+    pub fn process_current(&self, frame: &mut CpuFrame, timeout: Duration) -> bool {
+        if self.access == Access::Generate || !self.format.accepts(frame) {
+            return false;
+        }
+        let pending = match self.queue_frame(frame, self.access == Access::Write, timeout) {
+            Ok(pending) => pending,
+            Err(_) => return false,
+        };
+        let Ok(report) = pending.wait() else {
+            return false;
+        };
+        if report.decision.disposition() != streaming_host_sdk::outcome::Disposition::Fulfilled {
+            return false;
+        }
+        if self.access == Access::Read {
+            return false;
+        }
+        let Some(output) = report.result else {
+            return false;
+        };
+        if output.sequence != frame.sequence || output.timestamp_ns != frame.timestamp_ns {
+            return false;
+        }
+        *frame = output;
+        true
+    }
+
+    /// Generate a frame without accepting input pixels. Only Generate access
+    /// can use this path; sequence and timestamp are host supplied.
+    pub fn generate(
+        &self,
+        sequence: u64,
+        timestamp_ns: u64,
+        timeout: Duration,
+    ) -> io::Result<Pending> {
+        if self.access != Access::Generate
+            || timeout.is_zero()
+            || timeout > MAX_WAIT
+            || !self.lease.active()
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if self.lease.0.busy.swap(true, Ordering::AcqRel) {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        let until = Instant::now() + timeout;
+        self.set_deadline(until);
+        let len = match self.format.byte_count() {
+            Ok(len) => len,
+            Err(error) => {
+                self.lease.0.busy.store(false, Ordering::Release);
+                return Err(error);
+            }
+        };
+        let mut bytes = Vec::new();
+        if bytes.try_reserve_exact(len).is_err() {
+            self.lease.0.busy.store(false, Ordering::Release);
+            return Err(io::ErrorKind::OutOfMemory.into());
+        }
+        bytes.resize(len, 0);
+        let frame = CpuFrame {
+            width: self.format.width,
+            height: self.format.height,
+            format: streaming_host_sdk::encoder::PixelFormat::Bgra8,
+            color: None,
+            sequence,
+            timestamp_ns,
+            bytes,
+            planes: vec![CpuPlane {
+                offset: 0,
+                stride: self.format.width as usize * 4,
+            }],
+        };
+        self.queue_ready(Arc::new(frame), until)
+    }
+}
+
+fn packed_frame(frame: &CpuFrame, format: Format, zero: bool) -> io::Result<CpuFrame> {
+    let len = format.byte_count()?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(len)
+        .map_err(|_| io::ErrorKind::OutOfMemory)?;
+    if zero {
+        bytes.resize(len, 0);
+    } else {
+        let stride = format.width as usize * 4;
+        let plane = frame.plane_bytes(0).ok_or(io::ErrorKind::InvalidInput)?;
+        for row in plane.chunks(frame.planes[0].stride) {
+            bytes.extend_from_slice(&row[..stride]);
+        }
+    }
+    Ok(CpuFrame {
+        width: frame.width,
+        height: frame.height,
+        format: frame.format,
+        color: frame.color,
+        sequence: frame.sequence,
+        timestamp_ns: frame.timestamp_ns,
+        bytes,
+        planes: vec![CpuPlane {
+            offset: 0,
+            stride: format.width as usize * 4,
+        }],
+    })
 }
 impl Drop for Processor {
     fn drop(&mut self) {

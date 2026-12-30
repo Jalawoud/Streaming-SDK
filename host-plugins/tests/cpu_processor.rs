@@ -154,6 +154,131 @@ fn run(executable: &Path, db: &Database) -> Result<(), Error> {
     assert_eq!(config.review(&module, db)?.status, Status::Pending);
     config.format = FORMAT;
     assert!(config.open(&module, db, live.clone(), || false).is_err());
+    // Verify independent grants and zero-input synthesis.
+    use streaming_host_plugins::interfaces::cpu_processor::Access;
+    for access in [Access::Read, Access::Write, Access::Generate] {
+        let review = config.review_for(access, &module, db)?;
+        assert_eq!(review.status, Status::Pending);
+        assert!(
+            config
+                .open_for(access, &module, db, live.clone(), || true)
+                .is_err()
+        );
+        decide(db, review, Action::Approve)?;
+        let broker = config.open_for(access, &module, db, live.clone(), || true)?;
+        assert_eq!(broker.access(), access);
+        let output = broker.submit(input.clone(), WAIT)?.wait()?;
+        if access == Access::Read {
+            assert!(output.result.is_none());
+        } else {
+            let result = output.result.unwrap();
+            assert_eq!(result.timestamp_ns, input.timestamp_ns);
+            assert_eq!(result.bytes.len(), FORMAT.byte_count()?);
+            assert!(
+                result
+                    .bytes
+                    .chunks_exact(4)
+                    .all(|p| p == [255, 255, 255, 0])
+            );
+        }
+        let held = broker.submit(input.clone(), WAIT)?;
+        decide(db, config.review_for(access, &module, db)?, Action::Revoke)?;
+        assert!(held.wait().is_err());
+        assert!(broker.submit(input.clone(), WAIT).is_err());
+        assert_eq!(config.review(&module, db)?.status, Status::Approved);
+    }
+    // A synthetic approval can exercise processing but cannot be attached to a desktop.
+    for access in [
+        Access::Transform,
+        Access::Write,
+        Access::Read,
+        Access::Generate,
+    ] {
+        let request = config.review_for(access, &module, db)?;
+        if request.status != Status::Approved {
+            decide(db, request, Action::Approve)?;
+        }
+        let broker = config.open_for(access, &module, db, live.clone(), || true)?;
+        let mut hooks = streaming_host_plugins::sdk::encoder::EncoderHooks::default();
+        assert!(broker.attach_desktop(&mut hooks, 24, 412, 3, WAIT).is_err());
+        assert!(hooks.is_empty());
+        let broker = config.open_for(access, &module, db, live.clone(), || true)?;
+        let mut frame = Arc::try_unwrap(source()).unwrap();
+        let original = frame.bytes.clone();
+        let changed = broker.process_current(&mut frame, WAIT);
+        assert_eq!(changed, matches!(access, Access::Write | Access::Transform));
+        if access == Access::Transform {
+            assert_eq!(frame.bytes, trusted);
+        } else if access == Access::Write {
+            assert!(frame.bytes.chunks_exact(4).all(|p| p == [255, 255, 255, 0]));
+        } else {
+            assert_eq!(original, frame.bytes);
+        }
+        assert_eq!(frame.timestamp_ns, input.timestamp_ns);
+        if access == Access::Generate {
+            let extra = broker
+                .generate(78, 20_000_000, WAIT)?
+                .wait()?
+                .result
+                .unwrap();
+            assert_eq!((extra.sequence, extra.timestamp_ns), (78, 20_000_000));
+            assert!(extra.bytes.chunks_exact(4).all(|p| p == [255, 255, 255, 0]));
+        } else {
+            assert!(broker.generate(78, 20_000_000, WAIT).is_err());
+        }
+        let saved = frame.bytes.clone();
+        decide(db, config.review_for(access, &module, db)?, Action::Revoke)?;
+        assert!(!broker.process_current(&mut frame, WAIT));
+        assert_eq!(saved, frame.bytes);
+    }
+    decide(db, config.review(&module, db)?, Action::Approve)?;
+    // Exercise the actual encoder hook. Only synthetic fixture bytes are submitted.
+    #[cfg(target_os = "linux")]
+    {
+        use streaming_host_plugins::sdk::{
+            encoder::{EncoderFrame, EncoderHooks},
+            outcome::Decision,
+        };
+        config.source = Source::Desktop;
+        decide(db, config.review(&module, db)?, Action::Approve)?;
+        let mut hooks = EncoderHooks::default();
+        for (app, session, generation) in [(42, 412, 3), (24, 411, 3), (24, 412, 4)] {
+            let p = config.open(&module, db, live.clone(), || true)?;
+            assert!(
+                p.attach_desktop(&mut hooks, app, session, generation, WAIT)
+                    .is_err()
+            );
+            assert!(hooks.is_empty());
+        }
+        config
+            .open(&module, db, live.clone(), || true)?
+            .attach_desktop(&mut hooks, 24, 412, 3, WAIT)?;
+        for approved in [true, false] {
+            if !approved {
+                decide(db, config.review(&module, db)?, Action::Revoke)?;
+            }
+            let mut seen = false;
+            hooks.run(
+                EncoderFrame::Cpu(Arc::try_unwrap(source()).unwrap()),
+                &mut Decision::default(),
+                |out| out.is_ok(),
+                |frame, _| {
+                    let EncoderFrame::Cpu(output) = frame else {
+                        panic!()
+                    };
+                    assert!(!seen);
+                    assert_eq!(
+                        &output.bytes,
+                        if approved { &trusted } else { &input.bytes }
+                    );
+                    seen = true;
+                    Ok(None)
+                },
+            )?;
+            assert!(seen);
+        }
+        config.source = Source::Synthetic;
+    }
     let processor = config.open(&module, db, live.clone(), || true)?;
     let mut isolated_us = vec![];
     for _ in 0..12 {
