@@ -975,25 +975,37 @@ fn initial_controller_metadata_waits_for_activation_and_current_grants() {
     };
     let mut sealer = ControlSealer::new(&[42; 16], Direction::ClientToHost).unwrap();
     let mut push = control_sender(&host, &peer);
-    let mut send = |pad: u8, family: u8| {
-        push(
-            &mut sealer,
-            0x0206,
-            &[0, 0, 0, 12, 4, 0, 0, 0x55, pad, family, 0x32, 0, 0, 0, 0, 0],
-        );
-    };
-    let mut tick = || {
+    let tick = |control: &mut Control| {
         control
             .tick(Some(&ctx), route, 16, &settings, false)
             .unwrap()
             .inputs
     };
+    // A nonblocking tick can precede loopback delivery. Process one authenticated
+    // packet at a time so neither a grant change nor activation can overtake it.
+    let mut setup = |packet: &[u8]| {
+        control.authenticated = None;
+        push(&mut sealer, 0x0206, packet);
+        let until = Instant::now() + Duration::from_secs(2);
+        loop {
+            assert!(tick(&mut control).is_empty());
+            if control.authenticated.is_some() {
+                break;
+            }
+            assert!(
+                Instant::now() < until,
+                "controller setup packet was not authenticated"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let mut send = |pad: u8, family: u8| {
+        setup(&[0, 0, 0, 12, 4, 0, 0, 0x55, pad, family, 0x32, 0, 0, 0, 0, 0]);
+    };
     session.update(Grants(VIEW | CONTROLLER));
     send(0, 1);
-    assert!(tick().is_empty());
     session.update(Grants(VIEW));
     send(1, 2);
-    assert!(tick().is_empty());
     session.update(Grants(VIEW | CONTROLLER));
     send(2, 1);
     send(2, 3);
@@ -1004,16 +1016,15 @@ fn initial_controller_metadata_waits_for_activation_and_current_grants() {
         for word in [0x1a_u16, pad, 4, 0x14, 1, 0, 0, 0, 0, 0, 0x9c, 0, 0x55] {
             packet.extend(word.to_le_bytes());
         }
-        push(&mut sealer, 0x0206, &packet);
+        setup(&packet);
     }
-    assert!(tick().is_empty());
     session.connected.store(true, Ordering::Release);
-    let queued = tick();
+    let queued = tick(&mut control);
     assert!(matches!(
         queued.as_slice(),
         [(InputEvent::GamepadConnected {
             pad: 2, family: GamepadFamily::Nintendo, capabilities
         }, _)] if capabilities.gyroscope && capabilities.accelerometer && capabilities.rumble
     ));
-    assert!(tick().is_empty());
+    assert!(tick(&mut control).is_empty());
 }
