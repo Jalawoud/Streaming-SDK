@@ -70,6 +70,14 @@ int draw(StreamingPluginManager *manager, const StreamingOpenV1 *video, void *vi
         StreamingFrameMeta meta = {.tags = {++sequence}};
         if (streaming_draw_sdl(stage, &meta, sequence, SDL_GetTicks64() * 1000, 0) < 0) goto done;
 
+        // Both the linked and packaged zoom must select the exact centre half.
+        if (streaming_draw_count(stage) == 2) {
+            StreamingViewportV1 viewport = streaming_draw_viewport(stage);
+            if (viewport.source[0] != .25f || viewport.source[1] != .25f ||
+                viewport.source[2] != .5f || viewport.source[3] != .5f ||
+                viewport.destination[0] != 0 || viewport.destination[1] != 0 ||
+                viewport.destination[2] != 1 || viewport.destination[3] != 1) goto done;
+        }
         // Readback is only for the pixel check. The app still owns every swap.
         if (SDL_RenderFlush(renderer)) goto done;
         glReadPixels(0, 0, WIDTH, HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, rgba);

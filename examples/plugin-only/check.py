@@ -224,8 +224,18 @@ def drawing(test, mode, raw):
     shutil.copyfile(test.examples / "draw/video-draw.zoom.json", both / "video-draw.zoom.json")
     test.seal(both)
     cropped = render(warm, "--draw-view")
-    check(cropped != after and cropped == render(both), "linked viewport differs from packaged Zoom")
-    print(f"PASS linked video-draw/1 ({mode}) with a packaged effect, identical to packaged Zoom.")
+    zoom = render(both)
+    check(len(cropped) == len(zoom) == len(after) and cropped != after and zoom != after,
+          "missing zoom frames or unchanged viewport")
+    # draw.c checks exact geometry. Legacy macOS GL may round bilinear
+    # interpolation by one RGB code, as in the native plugin_draw pixel test.
+    if MAC and mode == "gl21":
+        delta = max(abs(x - y) for x, y in zip(cropped, zoom))
+        check(cropped[3::4] == zoom[3::4] and delta <= 1,
+              f"linked viewport differs from packaged Zoom by up to {delta}")
+    else:
+        check(cropped == zoom, "linked viewport differs from packaged Zoom")
+    print(f"PASS linked video-draw/1 ({mode}) with a packaged effect and matching packaged Zoom.")
 
     page, = test.manage(warm, "state")["settings"]["pages"]
     test.manage(warm, "save-settings", WARM, page["revision"], '{"enabled":false}')
