@@ -81,8 +81,13 @@ impl AdminService {
         if !bind.ip().is_loopback() {
             return Err("management bind must be a loopback address".into());
         }
-        let assets = assets.canonicalize()?;
-        if !assets.join("index.html").is_file() {
+        let selected = crate::pairing_policy::console();
+        let assets = if selected.is_some() {
+            PathBuf::new()
+        } else {
+            assets.canonicalize()?
+        };
+        if selected.is_none() && !assets.join("index.html").is_file() {
             return Err("web assets missing; run npm ci and npm run build in web/".into());
         }
         let tls = ServerConfig::builder_with_provider(Arc::new(
@@ -109,15 +114,20 @@ impl AdminService {
             auth: Auth::open(protected, &pairing.host.id)?,
             pairing,
             assets,
-            updated_ui: assets::Assets::selected().unwrap_or_else(|_| {
-                let _ = streaming_host_module_state::diagnostic_logger("host.management.console")
-                    .log_warning(
-                        "Web console update unavailable",
-                        "The pinned source or selected web package failed verification",
-                        "The bundled web console remains available.",
-                    );
+            updated_ui: if selected.is_some() {
                 None
-            }),
+            } else {
+                assets::Assets::selected().unwrap_or_else(|_| {
+                    let _ =
+                        streaming_host_module_state::diagnostic_logger("host.management.console")
+                            .log_warning(
+                                "Web console update unavailable",
+                                "The pinned source or selected web package failed verification",
+                                "The bundled web console remains available.",
+                            );
+                    None
+                })
+            },
             addr,
             running_port,
             tls: Arc::new(tls),
@@ -422,6 +432,9 @@ impl Console {
                 let snapshot = self.pairing.config.snapshot()?;
                 let restart = snapshot.value.port != self.running_port;
                 let mut result = snapshot.value.wire();
+                if let Some(field) = crate::pairing_policy::current().control() {
+                    result["moduleFields"] = json!([field]);
+                }
                 result["revision"] = json!(snapshot.revision);
                 result["restartRequired"] = json!(restart);
                 result
@@ -562,7 +575,8 @@ impl Console {
         }
         // Resolve one complete release per listener, including phone approval.
         // Never fill a missing updated resource from a different build.
-        let file = if self.updated_ui.is_some() {
+        let selected = crate::pairing_policy::console();
+        let file = if selected.is_some() || self.updated_ui.is_some() {
             PathBuf::from(name)
         } else {
             let path = self
@@ -588,9 +602,10 @@ impl Console {
             Some("json") => "application/json",
             _ => return Err(Fault::NotFound),
         };
-        let bytes = match &self.updated_ui {
-            Some(ui) => ui.get(name)?,
-            None => fs::read(file).map_err(|_| Fault::NotFound)?,
+        let bytes = match (selected, &self.updated_ui) {
+            (Some(ui), _) => ui.get(name).ok_or(Fault::NotFound)?.to_vec(),
+            (_, Some(ui)) => ui.get(name)?,
+            _ => fs::read(file).map_err(|_| Fault::NotFound)?,
         };
         Ok(Response::bytes(mime, bytes))
     }

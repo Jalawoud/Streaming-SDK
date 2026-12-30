@@ -186,6 +186,28 @@ impl Application {
     /// Run with explicit arguments excluding the executable name. Use trusted
     /// caller input only, with the same authority as the process command line.
     pub fn run_with_args(self, args: impl IntoIterator<Item = String>) -> Result<(), Error> {
+        self.run_inner(args, None)
+    }
+
+    /// Run once with policy and console bytes from a verified deployment.
+    /// The callback is invoked only after the granted listeners have started.
+    /// Returning an error leaves the supervisor responsible for rollback.
+    pub fn run_verified(
+        self,
+        args: impl IntoIterator<Item = String>,
+        policy: &[u8],
+        console: Vec<u8>,
+        ready: fn(SocketAddr) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        streaming_host_core::install_host_data(policy, console)?;
+        self.run_inner(args, Some(ready))
+    }
+
+    fn run_inner(
+        self,
+        args: impl IntoIterator<Item = String>,
+        selected: Option<Ready>,
+    ) -> Result<(), Error> {
         // Confine an inherited capability before any other thread can copy it.
         let elevated = streaming_host_priority::adopt()?;
         if self.state_folder.is_empty()
@@ -238,11 +260,18 @@ impl Application {
                 "The host can still use its bundled modules.",
             );
         }
-        dispatch(&self, elevated, &args)
+        dispatch(&self, elevated, &args, selected)
     }
 }
 
-fn dispatch(app: &Application, elevated: bool, args: &[String]) -> Result<(), Error> {
+type Ready = fn(SocketAddr) -> Result<(), Error>;
+
+fn dispatch(
+    app: &Application,
+    elevated: bool,
+    args: &[String],
+    selected: Option<Ready>,
+) -> Result<(), Error> {
     if let [command, rest @ ..] = args
         && command == "modules"
     {
@@ -316,7 +345,7 @@ fn dispatch(app: &Application, elevated: bool, args: &[String]) -> Result<(), Er
                 }
             );
         }
-        return serve(app, args, Path::new(database), peers);
+        return serve(app, args, Path::new(database), peers, selected);
     }
     let [database, http, https, peers @ ..] = args else {
         return Err(
@@ -599,6 +628,7 @@ fn serve(
     args: &[String],
     database: &Path,
     devices: &[String],
+    selected: Option<Ready>,
 ) -> Result<(), Error> {
     serve_with_operator(
         app,
@@ -611,7 +641,8 @@ fn serve(
                 request.ticket, request.peer
             )
         },
-        |_, _| Ok(()),
+        |_, address| selected.map_or(Ok(()), |ready| ready(address)),
+        selected.is_some(),
     )
 }
 
@@ -624,6 +655,7 @@ fn serve_with_operator(
     devices: &[String],
     notify: impl Fn(streaming_host_core::ApprovalRequest) + Send + Sync + 'static,
     ready: impl Fn(&Arc<Pairing>, SocketAddr) -> Result<(), Error>,
+    selected: bool,
 ) -> Result<(), Error> {
     use std::net::Ipv4Addr;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -634,7 +666,12 @@ fn serve_with_operator(
         streaming_host_module_state::permissions::RootTrust::parse_prefix(devices)?;
     #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
     let (libraries, devices) = portable::parse_prefix(devices)?;
-    let bundle = std::env::var_os("VIBESHINE_BUNDLE_UPDATES").map(PathBuf::from);
+    // A signed generation must never hand control to an alternate host executable.
+    let bundle = if selected {
+        None
+    } else {
+        std::env::var_os("VIBESHINE_BUNDLE_UPDATES").map(PathBuf::from)
+    };
     if let Some(config) = &bundle
         && start_installed_bundle(config, args).is_err()
     {
@@ -655,7 +692,7 @@ fn serve_with_operator(
     let assets = std::env::var_os("STREAMING_WEB_DIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(app.web_root));
-    if !assets.join("index.html").is_file() {
+    if !selected && !assets.join("index.html").is_file() {
         return Err(
             "web assets missing; set STREAMING_WEB_DIR to the directory containing index.html"
                 .into(),

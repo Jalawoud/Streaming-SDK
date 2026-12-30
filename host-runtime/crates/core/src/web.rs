@@ -166,9 +166,14 @@ impl Workers {
         let serve = Arc::new(serve);
         let trace = Trace::bind(self.logger.owner().unwrap_or(protocol));
         let listener = Arc::new(Mutex::new(listener));
-        // Two PIN waits may be outstanding. Keep discovery and certificate
-        // confirmation independently serviceable, as on the blocking API.
-        for n in 0..4 {
+        // Keep discovery and certificate confirmation available even at the
+        // maximum live PIN capacity. The admin listener never waits for a PIN.
+        let count = if matches!(protocol, "http" | "https") {
+            crate::pairing_policy::current().listener_threads()
+        } else {
+            4
+        };
+        for n in 0..count {
             let stopping = self.stopping.clone();
             let serve = serve.clone();
             let listener = listener.clone();

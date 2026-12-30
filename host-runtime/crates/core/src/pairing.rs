@@ -23,8 +23,6 @@ use crate::{
 };
 
 const MAX_ATTEMPTS: usize = 32;
-// Keep HTTP workers available for discovery and challenges during operator input.
-const MAX_WAITING_FOR_PIN: usize = 2;
 
 #[derive(Clone, Copy, Debug)]
 pub struct ApprovalRequest {
@@ -589,7 +587,8 @@ impl Pairing {
             .ok_or(Failure::Invalid)?
             .to_vec();
         let ticket = self.next_ticket.fetch_add(1, Ordering::Relaxed);
-        let lifetime = Duration::from_secs(self.config.snapshot()?.value.pairing_timeout_seconds);
+        let settings = self.config.snapshot()?.value;
+        let lifetime = Duration::from_secs(settings.pairing_timeout_seconds);
         let deadline = Instant::now() + lifetime;
         let (tx, rx) = mpsc::channel();
         {
@@ -607,9 +606,14 @@ impl Pairing {
                 .iter()
                 .filter(|(k, a)| **k != client && matches!(a.stage, Stage::Waiting(_)))
                 .count();
-            if waiting >= MAX_WAITING_FOR_PIN
+            if waiting >= settings.pairing_limit()
                 || (attempts.len() >= MAX_ATTEMPTS && !attempts.contains_key(&client))
             {
+                let _ = self.logger.log_warning(
+                    "Pairing request deferred",
+                    "The host reached its pending PIN or exchange capacity",
+                    "Existing requests remain active. Retry after a pending exchange closes.",
+                );
                 return Err(Failure::Conflict);
             }
             // Moonlight starts from scratch after a mistyped PIN. Replacing the

@@ -1322,6 +1322,7 @@ dependencies = [
  "streaming-host-sdk",
  "streaming-host-services",
  "streaming-host-steam-library",
+ "streaming-host-web-console",
  "streaming-host-windows-capture",
  "streaming-portable-session",
  "streaming-redirection",

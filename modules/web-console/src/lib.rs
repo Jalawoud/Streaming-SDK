@@ -19,16 +19,22 @@ pub struct Console {
 }
 
 impl Console {
+    /// Index a complete authenticated package supplied by the trusted host.
+    /// Keep the validated bytes in memory for the entire listener lifetime.
+    pub fn from_verified(bytes: Vec<u8>) -> Result<Self> {
+        Ok(Self {
+            files: index(&bytes)?,
+            bytes,
+        })
+    }
+
     /// On verification failure the host should log a warning and use its
     /// bundled console. Never mix missing resources across different releases.
     pub fn selected() -> Result<Option<Self>> {
         let Some(update) = streaming_updates::selected(&MODULE)? else {
             return Ok(None);
         };
-        Ok(Some(Self {
-            files: index(&update.bytes)?,
-            bytes: update.bytes,
-        }))
+        Self::from_verified(update.bytes).map(Some)
     }
 
     pub fn get(&self, name: &str) -> Option<&[u8]> {

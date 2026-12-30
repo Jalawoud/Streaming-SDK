@@ -1,5 +1,6 @@
 //! Durable settings owned by core. Every consumer reads the committed SDK record
 //! at its operation boundary. An existing PIN exchange retains its own timeout.
+use crate::pairing_policy as policy;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -50,6 +51,9 @@ fn catalog() -> &'static BTreeMap<String, Value> {
             // A round trip through the console must not turn the physical
             // desktop into a request for an unavailable private monitor.
             catalog.get_mut("virtual_display_mode").unwrap()["default"] = "disabled".into();
+        }
+        if let Some(control) = policy::current().control() {
+            catalog.insert(policy::FIELD.to_owned(), control);
         }
         catalog
     })
@@ -148,6 +152,10 @@ fn validate_option(key: &str, value: &Value) -> bool {
 use crate::logging::parse_log_level;
 
 impl Settings {
+    pub(crate) fn pairing_limit(&self) -> usize {
+        policy::current().limit(self.options.get(policy::FIELD))
+    }
+
     pub fn option(&self, key: &str) -> Option<&Value> {
         let default = default_setting(key)?;
         Some(self.options.get(key).unwrap_or(default))
@@ -183,6 +191,9 @@ impl Settings {
         // Preserve retired options for imports even when their owner is disabled.
         // They are never rendered or accepted as new core settings.
         result.retain(|key, _| catalog().contains_key(key));
+        if result.contains_key(policy::FIELD) {
+            result.insert(policy::FIELD.to_owned(), Value::from(self.pairing_limit()));
+        }
         Value::Object(result)
     }
     fn validate(&self) -> StateResult<()> {
@@ -194,10 +205,9 @@ impl Settings {
                 .any(|c| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'))
             || !(15..=600).contains(&self.pairing_timeout_seconds)
             || !(1029..=65534).contains(&self.port)
-            || self
-                .options
-                .iter()
-                .any(|(k, v)| catalog().contains_key(k) && !validate_option(k, v))
+            || self.options.iter().any(|(k, v)| {
+                k != policy::FIELD && catalog().contains_key(k) && !validate_option(k, v)
+            })
         {
             return Err(StateError::InvalidValue);
         }
@@ -262,6 +272,9 @@ impl CoreConfig {
                 if value.is_null() || value.as_str() == Some("") {
                     fields.as_object_mut().unwrap().remove(key);
                 } else {
+                    if key == policy::FIELD && !policy::current().accepts(value) {
+                        return Err(StateError::InvalidValue);
+                    }
                     if !valid_new_encoder_value(key, value) {
                         return Err(StateError::InvalidValue);
                     }
@@ -277,7 +290,8 @@ impl CoreConfig {
                 if current.option(key) == settings.option(key) {
                     continue;
                 }
-                if key.starts_with("steam_")
+                if key == policy::FIELD
+                    || key.starts_with("steam_")
                     || key.starts_with("lutris_")
                     || key.starts_with("realtime_stats_")
                     || matches!(

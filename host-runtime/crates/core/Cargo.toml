@@ -6,6 +6,7 @@ publish = false
 build = "../host-platform.rs"
 
 [dependencies]
+streaming-host-web-console = { path = "../../../modules/web-console" }
 streaming-abi = { path = "../../../abi", default-features = false, features = ["host-managers", "host-console"] }
 streaming-sdk = { path = "../../../abi/bindings/rust", features = ["embedded"] }
 streaming-host-device-output = { path = "../../../modules/device-output" }

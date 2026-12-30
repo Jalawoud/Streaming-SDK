@@ -16,6 +16,8 @@ mod capture_plugins;
 mod catalog_store;
 mod client;
 mod config;
+mod pairing_policy;
+pub use pairing_policy::install_host_data;
 #[cfg(moonlight_host)]
 pub mod discovery;
 #[cfg(target_os = "linux")]
