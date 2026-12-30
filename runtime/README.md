@@ -153,7 +153,7 @@ SDL's built-in texture accepts 8-bit 4:2:0. Linux builds with Vulkan preserve 10
 | [Drawing and sources](../client/examples/draw/README.md) | SDL OpenGL and PyroWave Vulkan compose before the HUD. Use the matching graphics API for each plugin. Software fallback plays without GPU drawing. |
 | Desktop input | Interactive layers get their panel events and accepted viewport transforms map the pointer. |
 | Stats and timing | SDL and Vulkan support layouts and JSON Lines output with the HUD visible or hidden. X11 supports submission pacing. Only measured display feedback counts as a presentation timestamp. |
-| PyroWave | Direct Vulkan is the default. Packaged decoders, CPU filters and renderers can use planar frames. CPU filtering of GPU output requires synchronous readback and upload. |
+| PyroWave | Direct Vulkan is the default. Packaged decoders, CPU filters and renderers can use planar frames. CPU filtering of GPU output requires synchronous readback and upload. [Sampled local overlays](sandbox-providers.md#sampled-overlays-on-linux-pyrowave) can use retired planes instead. |
 | Optional pacing and repair | Build and install the SDK's core-vrr and core-repair modules beside the executable as shown in [smoke.sh](../examples/client/smoke.sh). |
 
 Use `--wayland-feedback` to log actual compositor callbacks. The client reuses an existing pacing or timing subscription. A missing callback stays unmeasured. Use `--timing-feed=NEW-FILE` for the JSON Lines feed and `--trace-dir=ABSOLUTE-DIRECTORY` for diagnostics. Linux PyroWave builds also run SDR decoder calibration. HDR recommendations require the Windows display probe.

@@ -1443,14 +1443,34 @@ pub fn with_output<T>(
     }
     let mut startup = DisplayStartup::watch(signal)?;
     let mut post = providers.post;
+    #[cfg(linux_pyrowave)]
+    let upload = fixture
+        || providers.decoder.as_ref().is_some_and(|d| !d.policy_only())
+        || profile.0 < 0x10000;
     #[cfg(any(target_os = "linux", windows))]
-    if let Some((image, config)) = providers.isolated {
-        let worker = crate::plugins::sandbox::worker::Filter::open(
-            image,
-            config,
-            mode,
-            preference.profile(),
-        )?;
+    let workers = providers
+        .isolated
+        .into_iter()
+        .map(|f| {
+            crate::plugins::sandbox::worker::Filter::open(
+                f.image,
+                f.config,
+                mode,
+                preference.profile(),
+            )
+        })
+        .collect::<Result<Vec<_>>>()?;
+    #[cfg(linux_pyrowave)]
+    let mut workers = workers;
+    #[cfg(linux_pyrowave)]
+    let overlay = crate::plugins::sandbox::worker::overlay::Overlay::select(
+        mode,
+        profile,
+        vulkan && !upload && post.is_empty() && providers.filters.is_empty(),
+        &mut workers,
+    )?;
+    #[cfg(any(target_os = "linux", windows))]
+    for worker in workers {
         post.push(Box::new(Some(worker)));
     }
     if !providers.filters.is_empty() {
@@ -1462,10 +1482,6 @@ pub fn with_output<T>(
     if vulkan && config.verify_rgb {
         return Err("The SDL RGB check is unavailable on Vulkan output.".into());
     }
-    #[cfg(linux_pyrowave)]
-    let upload = fixture
-        || providers.decoder.as_ref().is_some_and(|d| !d.policy_only())
-        || profile.0 < 0x10000;
     #[cfg(linux_pyrowave)]
     if vulkan && !upload && policy == DecoderPolicy::Software {
         return Err("PyroWave requires a Vulkan decoder; software was requested".into());
@@ -1547,6 +1563,7 @@ pub fn with_output<T>(
             &pacing,
             repair.is_some(),
             &filters,
+            overlay,
             config.hide_until_connected,
         )?;
         if let Some(selection) = direct_policy {

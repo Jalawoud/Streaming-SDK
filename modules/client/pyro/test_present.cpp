@@ -1526,7 +1526,101 @@ static void filteredTest(const char *file, bool ten, bool full) {
   std::puts("Shared-device decode, filter and re-upload passed");
 }
 
+// Validate the production image transfers against an independent CPU decode,
+// including slot reuse and changes of HDR/range between pictures.
+static void sampleTest(const char *file, bool ten, bool full, bool color) {
+  constexpr int w = 1280, h = 720;
+  int profile = 0x10000 << (int(ten) * 2 + int(full));
+  const size_t y = size_t(w) * h * (ten ? 2 : 1), uv = full ? y : y / 4;
+  std::ifstream input(file, std::ios::binary);
+  std::vector<std::vector<uint8_t>> clips;
+  for (int i = 0; i < 5; ++i)
+    clips.push_back(unit(input));
+  struct Probe {
+    size_t sizes[3];
+    bool ten, color;
+    size_t received{};
+    std::vector<std::vector<uint8_t>> expected;
+    static uint32_t flags(size_t i, bool ten) { return (i * 3u + 1u) & (ten ? 3 : 2); }
+  } probe{{y, uv, uv}, ten, color};
+  {
+    std::unique_ptr<Provider, decltype(&streaming_pyro_close)> decoder(
+        streaming_pyro_open_v2(profile, w, h), streaming_pyro_close);
+    require(bool(decoder), "reference decoder open");
+    for (auto &wire : clips) {
+      std::vector<uint8_t> out(y + 2 * uv);
+      require(streaming_pyro_decode(decoder.get(), wire.data(), wire.size(), out.data(),
+                                    out.size()) == int(out.size()),
+              "sample reference decode");
+      probe.expected.push_back(std::move(out));
+    }
+  }
+  auto receive = [](void *owner, const StreamingSamplePlane *planes, uint32_t flags,
+                    uint32_t *patch, size_t capacity) {
+    require(capacity == tileWords, "tile ABI");
+    // One opaque red pixel and otherwise transparent tiles.
+    constexpr size_t stride = w / 16, first = 1 + stride * (h / 16);
+    std::fill_n(patch, first + 256, 0u);
+    patch[0] = stride;
+    patch[1] = first;
+    patch[first] = 0xffff0000;
+    if (!planes)
+      return true;
+    auto &p = *static_cast<Probe *>(owner);
+    require(flags == Probe::flags(p.received, p.ten), "stale YUV sample metadata");
+    const auto &want = p.expected.at(p.received++);
+    size_t off = 0;
+    for (int i = 0; i < 3; ++i) {
+      if (i && !p.color) {
+        require(!planes[i].data && planes[i].bytes == 0, "legacy readback should be luma only");
+        continue;
+      }
+      require(planes[i].bytes == p.sizes[i] && planes[i].data, "bad sample plane size");
+      auto src = planes[i].data;
+      if (p.ten) {
+        for (size_t j = 0; j < p.sizes[i]; j += 2) {
+          unsigned v = src[j] + 256u * src[j + 1];
+          require((v * 1023u + 32767) / 65535 == want[off + j] + 256u * want[off + j + 1],
+                  "wrong 10-bit readback");
+        }
+      } else
+        require(!std::memcmp(src, want.data() + off, p.sizes[i]), "wrong 8-bit readback");
+      off += p.sizes[i];
+    }
+    return true;
+  };
+  StreamingSampler sampler{&probe, receive, color};
+  std::unique_ptr<StreamingDisplay> display(streaming_display_open_sampled(
+      nullptr, profile, w, h, ten, 1, 0, 0, nullptr, 0, 60, STREAMING_INPUT_DIRECT, &sampler));
+  if (!display)
+    throw SDL_GetError();
+  for (size_t i = 0; i < clips.size(); ++i) {
+    auto &wire = clips[i];
+    display->nextSample = 0; // exercise every retired slot, independent of wall clock
+    if (streaming_display_decode(display.get(), wire.data(), wire.size(), nullptr, 0, 0) != 1 ||
+        streaming_display_draw(display.get(), Probe::flags(i, ten), 0, nullptr, 0, 0, 0, 0,
+                               nullptr, -1) ||
+        streaming_display_present(display.get()))
+      throw SDL_GetError();
+  }
+  VK(vkDeviceWaitIdle(display->device));
+  const auto pixel = readback(*display)[0];
+  // Opaque sRGB red at 203 nits, converted to BT.2020 PQ for HDR output.
+  const int expected[] = {ten ? 545 : 1023, ten ? 335 : 0, ten ? 225 : 0};
+  for (int i = 0; i < 3; ++i)
+    require(std::abs(int((pixel >> (10 * i)) & 1023) - expected[i]) <= 3,
+            "overlay color mismatch");
+  require(probe.received == 3, "expected two in-flight slots");
+  std::printf("Vulkan %dx%d %d-bit %s %s: 3 retired samples match CPU reference and flags\n", w,
+              h, ten ? 10 : 8, full ? "444" : "420", color ? "YUV" : "luma");
+}
+
 int main(int argc, char **argv) try {
+  if (argc == 5 && !std::strcmp(argv[1], "sample")) {
+    for (bool color : {false, true})
+      sampleTest(argv[4], std::atoi(argv[2]), std::atoi(argv[3]), color);
+    return 0;
+  }
   if (argc == 2 && !std::strcmp(argv[1], "effects")) {
     effectTest(false);
     effectTest(true);

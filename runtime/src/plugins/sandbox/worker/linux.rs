@@ -182,6 +182,8 @@ pub(super) fn open(
         child: Process::Library(child),
         socket,
         output: vec![0; bytes],
+        #[cfg(linux_pyrowave)]
+        sample: None,
     };
     let until = Instant::now() + Duration::from_secs(4);
     for blob in [options.as_slice(), image.bytes()] {
@@ -195,7 +197,15 @@ pub(super) fn open(
     let mut status = [0];
     receive(&mut filter.socket, &mut status, until)?;
     match status[0] {
-        0 => Ok(filter),
+        0 => {
+            #[cfg(linux_pyrowave)]
+            {
+                let mut offer = [0];
+                receive(&mut filter.socket, &mut offer, until)?;
+                filter.sample = super::overlay::Kind::parse(offer[0])?;
+            }
+            Ok(filter)
+        }
         1 => Err("could not establish native plugin restrictions".into()),
         2 => Err("native plugin or dependency could not be loaded in the sandbox".into()),
         3 => Err("incompatible native filter ABI or identity".into()),
@@ -278,6 +288,12 @@ pub(crate) fn serve() -> Result<()> {
     socket.write_all(&[status.unsigned_abs() as u8])?;
     if status != 0 {
         return Err("worker startup failed".into());
+    }
+    #[cfg(linux_pyrowave)]
+    if super::overlay::serve(&mut socket, &mut frame, mode)? {
+        // SAFETY: the sampled loop has finished with this instance.
+        unsafe { streaming_worker_close() };
+        return Ok(());
     }
     let mut meta = FrameMeta::default();
     while socket.read_exact(metadata(&mut meta)).is_ok() && socket.read_exact(&mut frame).is_ok() {

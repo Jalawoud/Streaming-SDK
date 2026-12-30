@@ -275,6 +275,7 @@ live-horizon	runtime/src/viewer/limits.rs	fn approve(	Install a bounded queue pr
 local-admit	plugins/src/plugins/local.rs	fn parse(binding:	Check local package, image type, role and settings
 local-console	plugins/src/plugins/local.rs	fn windows_worker(	Validate architecture and the Windows executable subsystem
 local-dispatch	plugins/src/plugins/protocol.rs	["install-native", binding, library]	Process the explicit package-manager request
+local-overlay	runtime/src/plugins/sandbox/worker/overlay.rs	fn blits(mode: Mode,	Validate sampled worker rectangles against the source and pixel budget
 local-frame	runtime/src/plugins/sandbox/worker.rs	pub(crate) fn apply(&mut self, data:	Exchange a fixed-size frame with a bounded deadline
 local-install	plugins/src/plugins/local.rs	pub(crate) fn import(binding: &Path, library: &Path)	Admit a specific local descriptor and a matching disabled image
 local-legacy	runtime/src/plugins/sandbox/worker/linux.rs	fn serve()	Run the selected legacy filter in its restricted process

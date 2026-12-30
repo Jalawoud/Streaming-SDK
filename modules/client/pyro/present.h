@@ -4,6 +4,16 @@
 #include <SDL.h>
 
 struct StreamingDisplay;
+// Private viewer callback, not a provider ABI. Poll on slot retirement; the
+// three plane descriptors (or null while polling) expire on return. Only the
+// host composes tiles. Return true to request another limited-rate sample.
+struct StreamingSamplePlane { const uint8_t *data; size_t bytes; };
+struct StreamingSampler {
+  void *owner;
+  bool (*poll)(void *, const StreamingSamplePlane *, uint32_t flags,
+               uint32_t *tiles, size_t capacity);
+  int color;
+};
 // Same units and RGB order as common-c SS_HDR_METADATA.
 struct StreamingHdr {
   uint16_t rgb[3][2], white[2];
@@ -22,6 +32,11 @@ StreamingDisplay *streaming_display_open_input(SDL_Window *, int profile, int wi
                                  int height, int hdr, int vsync, int smoothing,
                                  uint32_t desaturate, const uint32_t *luma,
                                  int timedImages, int fps, int input);
+StreamingDisplay *streaming_display_open_sampled(SDL_Window *, int profile, int width,
+                                 int height, int hdr, int vsync, int smoothing,
+                                 uint32_t desaturate, const uint32_t *luma,
+                                 int timedImages, int fps, int input,
+                                 const StreamingSampler *sampler);
 int streaming_display_readback(StreamingDisplay *, const uint8_t *, size_t,
                         const StreamingPyroPacket *, size_t, uint32_t,
                         uint8_t *planes, size_t capacity);

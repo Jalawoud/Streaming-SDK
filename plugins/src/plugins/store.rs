@@ -469,11 +469,17 @@ impl State {
             match v.operation {
                 #[cfg(any(target_os = "linux", windows))]
                 Operation::Native(image) => {
-                    if selected.filter.is_some() {
+                    let Filter::Native(filters) = selected
+                        .filter
+                        .get_or_insert_with(|| Filter::Native(Vec::new()))
+                    else {
                         return Err(Problem::Conflict.into());
-                    }
-                    let config = manifest::effective_config(&p.manifest, &p.config);
-                    selected.filter = Some(Filter::Native(v.id, image, config));
+                    };
+                    filters.push(super::local::SelectedFilter {
+                        id: v.id,
+                        image,
+                        config: manifest::effective_config(&p.manifest, &p.config),
+                    });
                 }
                 Operation::Luma(mut lut) => {
                     if selected.filter.is_some() {

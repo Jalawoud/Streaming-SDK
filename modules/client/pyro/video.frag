@@ -17,12 +17,12 @@ buffer Hud {
     uint pixels[1180*676+100];
     float eotf[1024];
     uint gammaCodes[4096];
-#ifdef MEASURE
     uint changed[256];
-#endif
+    uint tiles[];
 };
 layout(constant_id=0) const uint desaturate = 0;
 layout(constant_id=1) const uint useLut = 0;
+layout(constant_id=2) const uint sampled = 0;
 layout(push_constant) uniform Settings {
     int ten;
     int pq;
@@ -170,6 +170,18 @@ void main() {
 #endif
     if (effectAmplitude > 0.)
         rgb = effectDither(rgb, gl_FragCoord.xy, effectAmplitude, 1.);
+    // Source coordinates, after video effects and before the viewer HUD.
+    if (sampled != 0u && tiles[0] != 0u) {
+        ivec2 size = textureSize(planes[0], 0);
+        uvec2 p = uvec2(clamp(ivec2(uv * size), ivec2(0), size - 1));
+        uint tile = tiles[1u + (p.y >> 4) * tiles[0] + (p.x >> 4)];
+        if (tile != 0u) {
+            uint argb = tiles[tile + (p.y & 15u) * 16u + (p.x & 15u)];
+            vec4 layer = unpackUnorm4x8(argb).bgra;
+            if (layer.a != 0.)
+                rgb = mix(rgb, hdrOutput != 0 ? sdrToPq(layer.rgb) : layer.rgb, layer.a);
+        }
+    }
     vec4 overlay = hudPixel();
     if (overlay.a != 0.) rgb = mix(rgb, overlay.rgb, overlay.a);
     // Quantize once at full shader precision before RADV's color export.

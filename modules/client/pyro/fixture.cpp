@@ -8,13 +8,14 @@
 #include <pyrowave.h>
 #include <vector>
 int main(int argc, char **argv) {
+  const bool samples = argc == 5 && !std::strcmp(argv[4], "samples");
   const bool moving = argc == 5 && !std::strcmp(argv[4], "motion");
   const bool diagonal = argc == 5 && !std::strcmp(argv[4], "diagonal");
   const bool detail = argc == 5 && !std::strcmp(argv[4], "detail");
   const bool swaps = argc == 5 && !std::strcmp(argv[4], "swaps");
   // Optional full-length 1440p test scene, planar YUV on stdin.
   const bool raw = argc == 6 && !std::strcmp(argv[4], "raw1440");
-  if (argc != 4 && !moving && !diagonal && !detail && !raw && !swaps)
+  if (argc != 4 && !samples && !moving && !diagonal && !detail && !raw && !swaps)
     return 2;
   int ten = atoi(argv[1]), full = atoi(argv[2]);
   const int w = diagonal || raw ? 2560 : moving || detail || swaps ? 3840 : 1280;
@@ -98,7 +99,10 @@ int main(int argc, char **argv) {
     } else for (int i = 0; i < 3; i++)
       for (size_t n = 0; n < planes[i].size() / (ten ? 2 : 1); n++) {
         unsigned val = i ? 128 : 16 + ((n % w + frame * 37) % 210);
-        if (detail) {
+        if (samples && i) {
+          // Separate Cb and Cr ramps to catch plane swaps or neutral fills.
+          val = 32 + ((n / (i == 1 ? 7 : 13) + frame * 17 + i * 45) % 190);
+        } else if (detail) {
           // Exercise a dense, higher-bitrate frame beyond the Annex B limit.
           uint32_t noise = uint32_t(n + 17 * i) * 2654435761u;
           val = 64 + (((noise >> 24) ^ (noise >> 13)) & 127);

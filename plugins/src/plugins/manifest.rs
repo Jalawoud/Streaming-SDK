@@ -369,6 +369,8 @@ pub fn relationship_detail(candidate: &Manifest, enabled: &[&Manifest]) -> Optio
         }
     }
     let own_slot = slot(&candidate.contract);
+    #[cfg(any(target_os = "linux", windows))]
+    let mut local_count = 1;
     for other in enabled {
         if candidate.id == other.id
             || candidate
@@ -386,6 +388,22 @@ pub fn relationship_detail(candidate: &Manifest, enabled: &[&Manifest]) -> Optio
                     other.name, candidate.name
                 ),
             ));
+        }
+        // Keep explicit conflicts, aliases and signed operations exclusive.
+        #[cfg(any(target_os = "linux", windows))]
+        if candidate.contract == super::local::CONTRACT && other.contract == super::local::CONTRACT
+        {
+            local_count += 1;
+            if local_count > super::local::MAX_FILTERS {
+                return Some(Issue::new(
+                    "contract_conflict",
+                    format!(
+                        "At most {} local video filters can be enabled.",
+                        super::local::MAX_FILTERS
+                    ),
+                ));
+            }
+            continue;
         }
         if own_slot.is_some() && own_slot == slot(&other.contract) {
             return Some(Issue::new(

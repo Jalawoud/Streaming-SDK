@@ -19,6 +19,14 @@ pub(crate) const SOURCE: &str = "local:sandbox";
 pub(crate) const CONTRACT: &str = "sandbox/video-filter/1";
 const MAX_BINDING: usize = 64 * 1024;
 pub const MAX_IMAGE: usize = 3 * 1024 * 1024;
+pub(crate) const MAX_FILTERS: usize = 4;
+
+/// One revalidated installation. Settings and identity travel with this image.
+pub struct SelectedFilter {
+    pub id: String,
+    pub image: Image,
+    pub config: super::manifest::Config,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -248,11 +256,38 @@ mod tests {
     }
 
     #[test]
-    fn local_images_start_disabled_and_are_rechecked_before_use() -> Result<()> {
+    fn local_stack_is_bounded_and_reports_each_verified_owner() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let binding = dir.path().join("levels.json");
-        let library = dir.path().join("levels.so");
-        let executable = dir.path().join("levels.worker");
+        let binding = dir.path().join("probe.json");
+        let worker = dir.path().join("probe.worker");
+        std::fs::write(&worker, header())?;
+        let mut state = super::super::store::State::default();
+        for n in 0..=MAX_FILTERS {
+            let b = json!({"id": format!("core.video-filter.probe{n}"), "name": "Probe",
+                "version": "1.0.0", "contract": "video-filter-worker/1"});
+            std::fs::write(&binding, serde_json::to_vec(&b)?)?;
+            state.install_native(&binding, &worker)?;
+            let id = format!("local.video-filter.probe{n}");
+            let blocked = n == MAX_FILTERS;
+            assert_eq!(
+                state.issue_detail(&state.installed[&id].manifest).is_some(),
+                blocked
+            );
+            assert_eq!(state.enable(&id, true).is_err(), blocked);
+        }
+        let (selected, active) = super::super::Selected::default().with_state(&state, true)?;
+        let ids = selected.ids().collect::<Vec<_>>();
+        assert_eq!(active.len(), MAX_FILTERS);
+        assert_eq!(ids.len(), MAX_FILTERS);
+        assert_eq!(ids[0], "local.video-filter.probe0");
+        assert_eq!(ids[3], "local.video-filter.probe3");
+        let id = "local.video-filter.probe2";
+        state.installed.get_mut(id).unwrap().bytes.clear();
+        assert!(state.selected(true).is_err());
+        Ok(())
+    }
+
+    fn header() -> Vec<u8> {
         // A header suffices for admission. No executable code is needed here.
         #[cfg(windows)]
         let image = console();
@@ -268,6 +303,16 @@ mod tests {
             };
             image.to_vec()
         };
+        image
+    }
+
+    #[test]
+    fn local_images_start_disabled_and_are_rechecked_before_use() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let binding = dir.path().join("levels.json");
+        let library = dir.path().join("levels.so");
+        let executable = dir.path().join("levels.worker");
+        let image = header();
         for path in [&library, &executable] {
             std::fs::write(path, &image)?;
         }
