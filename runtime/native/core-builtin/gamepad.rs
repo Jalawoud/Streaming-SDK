@@ -1,7 +1,10 @@
 //! SDL mapping policy. Build it on hotplug without sending the worker device IDs,
 //! button presses, motion, contacts, or live controller handles.
 pub fn request(input: &[u8]) -> Option<Vec<u8>> {
-    let classes = input.strip_prefix(b"sdl-gamepad/1")?;
+    let (classes, policy) = match input.strip_prefix(b"sdl-gamepad/2") {
+        Some(classes) => (classes, true),
+        None => (input.strip_prefix(b"sdl-gamepad/1")?, false),
+    };
     let mut best = None;
     let mut priority = 0;
     for (index, class) in classes.iter().enumerate() {
@@ -18,7 +21,8 @@ pub fn request(input: &[u8]) -> Option<Vec<u8>> {
             priority = rank;
         }
     }
-    let mut map = best?.to_le_bytes().to_vec();
+    let primary = best?;
+    let mut map = primary.to_le_bytes().to_vec();
     // Invert Y on both sticks in LX, LY, RX, RY order.
     map.push(0b1010);
     // GameStream button bit for each SDL position in the broker's order.
@@ -34,11 +38,27 @@ pub fn request(input: &[u8]) -> Option<Vec<u8>> {
         let edge = (32767 * level - 16383).div_ceil(255) as u16;
         map.extend(edge.to_le_bytes());
     }
+    // Request suppression for the selected DualSense only. The viewer
+    // decides whether the matching Linux pointer can safely be captured.
+    if policy {
+        map.push(u8::from(classes[primary as usize] == 3));
+    }
     Some(map)
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_dualsense_requests_companion_pointer_capture() {
+        for class in 0..=3 {
+            let mut request = b"sdl-gamepad/2".to_vec();
+            request.push(class);
+            let reply = super::request(&request).unwrap();
+            assert_eq!(reply.len(), 531);
+            assert_eq!(reply[530], u8::from(class == 3));
+        }
+    }
+
     #[test]
     fn mapping_preserves_full_range_and_positional_controls() {
         let map = super::request(b"sdl-gamepad/1\x00\x01\x02\x03\x03").unwrap();

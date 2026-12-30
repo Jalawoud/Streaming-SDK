@@ -105,7 +105,10 @@ pub(super) fn check_stalled_update(pads: &mut super::Pads) {
     // Simulate the next viewer iteration while the USB request owns SDL's lock.
     unsafe { sys::SDL_PumpEvents() };
     assert!(pads.updating());
-    assert_eq!(pads.read().unwrap().1, Some("previous"));
+    // Neither retaining an existing pointer claim nor dropping it on focus
+    // loss may try to take the joystick lock from the pending USB poll.
+    assert_eq!(pads.viewer_read(true).unwrap().1, Some("previous"));
+    assert_eq!(pads.viewer_read(false).unwrap().1, Some("previous"));
     assert_eq!(pads.feedback().caps, 42);
     release.send(()).unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(2);

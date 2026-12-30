@@ -17,29 +17,7 @@ pub(super) struct Reader {
 
 impl Reader {
     pub(super) fn open(handle: NonNull<sys::SDL_GameController>) -> Option<Self> {
-        // SAFETY: called with an open controller under SDL's joystick lock.
-        let path = unsafe {
-            let h = handle.as_ptr();
-            if sys::SDL_GameControllerGetVendor(h) != 0x054c
-                || !matches!(sys::SDL_GameControllerGetProduct(h), 0x0ce6 | 0x0df2)
-            {
-                return None;
-            }
-            let path = sys::SDL_GameControllerPath(h);
-            if path.is_null() {
-                return None;
-            }
-            CStr::from_ptr(path).to_str().ok()?
-        };
-        let node = if let Some(number) = path.strip_prefix("/dev/hidraw") {
-            Path::new("/dev").join(format!("hidraw{}", number.parse::<u32>().ok()?))
-        } else {
-            let number = path.strip_prefix("/dev/input/event")?.parse::<u32>().ok()?;
-            let root =
-                fs::canonicalize(format!("/sys/class/input/event{number}/device/device")).ok()?;
-            let entry = fs::read_dir(root.join("hidraw")).ok()?.next()?.ok()?;
-            Path::new("/dev").join(entry.file_name())
-        };
+        let node = hid_node(handle)?;
         let file = match fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NONBLOCK)
@@ -208,4 +186,170 @@ fn partial_touch_frames_and_disconnect() {
     assert_eq!(decode(&bytes[..n]), Some((false, [None, None])));
     drop(writer);
     assert_eq!(source.read(&mut bytes).unwrap(), 0);
+}
+
+// SDL may have its own HID reader. The kernel still produces a second,
+// independent pointer stream for the desktop from the same contacts.
+fn hid_node(handle: NonNull<sys::SDL_GameController>) -> Option<std::path::PathBuf> {
+    // SAFETY: called with an open controller under SDL's joystick lock.
+    let path = unsafe {
+        let h = handle.as_ptr();
+        if sys::SDL_GameControllerGetVendor(h) != 0x054c
+            || !matches!(sys::SDL_GameControllerGetProduct(h), 0x0ce6 | 0x0df2)
+        {
+            return None;
+        }
+        let path = sys::SDL_GameControllerPath(h);
+        if path.is_null() {
+            return None;
+        }
+        CStr::from_ptr(path).to_str().ok()?
+    };
+    let node = if let Some(number) = path.strip_prefix("/dev/hidraw") {
+        Path::new("/dev").join(format!("hidraw{}", number.parse::<u32>().ok()?))
+    } else {
+        let number = path.strip_prefix("/dev/input/event")?.parse::<u32>().ok()?;
+        let root =
+            fs::canonicalize(format!("/sys/class/input/event{number}/device/device")).ok()?;
+        let entry = fs::read_dir(root.join("hidraw")).ok()?.next()?.ok()?;
+        Path::new("/dev").join(entry.file_name())
+    };
+    Some(node)
+}
+
+// Search only inside the selected HID's input subtree. Do not search all
+// input devices by name: two connected controllers can be identical.
+fn touchpad_event(root: &Path) -> Option<std::path::PathBuf> {
+    for entry in fs::read_dir(root).ok()?.flatten() {
+        let path = entry.path();
+        if !fs::read_to_string(path.join("name"))
+            .is_ok_and(|name| name.trim().ends_with(" Touchpad"))
+        {
+            continue;
+        }
+        for child in fs::read_dir(path).ok()?.flatten() {
+            if child
+                .file_name()
+                .to_str()?
+                .strip_prefix("event")
+                .is_some_and(|n| n.parse::<u32>().is_ok())
+            {
+                return fs::canonicalize(child.path()).ok();
+            }
+        }
+    }
+    None
+}
+
+fn grab_pointer(handle: NonNull<sys::SDL_GameController>) -> Option<fs::File> {
+    use std::os::{
+        fd::AsRawFd,
+        unix::fs::{FileTypeExt, MetadataExt},
+    };
+    let node = {
+        let _lock = super::JoystickLock::acquire();
+        // SAFETY: the viewer owns this open handle and holds the SDL lock.
+        if unsafe { sys::SDL_GameControllerGetAttached(handle.as_ptr()) } != sys::SDL_bool::SDL_TRUE
+        {
+            return None;
+        }
+        hid_node(handle)?
+    };
+    let root = Path::new("/sys/class/hidraw")
+        .join(node.file_name()?)
+        .join("device/input");
+    let event = touchpad_event(&root)?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(Path::new("/dev/input").join(event.file_name()?))
+        .ok()?;
+    // Fail closed if hotplug recycled the event number between discovery
+    // and open. The plugin never supplies a path or receives a descriptor.
+    let metadata = file.metadata().ok()?;
+    let id = metadata.rdev();
+    if !metadata.file_type().is_char_device()
+        || fs::canonicalize(format!(
+            "/sys/dev/char/{}:{}",
+            libc::major(id),
+            libc::minor(id)
+        ))
+        .ok()?
+            != event
+    {
+        return None;
+    }
+    // SAFETY: Linux EVIOCGRAB takes an integer flag. Closing the owned
+    // descriptor releases the grab, including on abrupt viewer exit.
+    let grab = libc::_IOW::<libc::c_int>(b'E'.into(), 0x90);
+    (unsafe { libc::ioctl(file.as_raw_fd(), grab, 1) } == 0).then_some(file)
+}
+
+// Keep the descriptor on the actual attachment, not a slot that may be reused.
+#[derive(Default)]
+pub(super) struct Pointer {
+    file: Option<fs::File>,
+    retry: Option<std::time::Instant>,
+}
+
+impl Pointer {
+    // Virtual SDL attachments have no Linux event node. Observe the attempted
+    // claim, not a successful ioctl, in their integration tests.
+    #[cfg(test)]
+    pub(super) fn requested(&self) -> bool {
+        self.retry.is_some()
+    }
+
+    pub(super) fn update(&mut self, selected: bool, handle: NonNull<sys::SDL_GameController>) {
+        self.update_with(selected, || grab_pointer(handle));
+    }
+
+    fn update_with(&mut self, selected: bool, grab: impl FnOnce() -> Option<fs::File>) {
+        if !selected {
+            *self = Self::default();
+            return;
+        }
+        let now = std::time::Instant::now();
+        if self.file.is_none() && self.retry.is_none_or(|at| now >= at) {
+            self.file = grab();
+            self.retry = Some(now + std::time::Duration::from_secs(3));
+        }
+    }
+}
+
+#[test]
+fn pointer_releases_on_deselection_and_retries_on_reselection() {
+    let mut pointer = Pointer::default();
+    let acquire = || fs::File::open("/dev/null").ok();
+    pointer.update_with(false, || panic!());
+    pointer.update_with(true, || None);
+    pointer.update_with(true, || panic!("retry was not throttled"));
+    pointer.update_with(false, || panic!());
+    pointer.update_with(true, acquire);
+    assert!(pointer.file.is_some());
+    pointer.update_with(true, || panic!("already acquired"));
+    pointer.update_with(false, || panic!());
+    assert!(pointer.file.is_none());
+    pointer.update_with(true, acquire);
+    assert!(pointer.file.is_some());
+}
+
+#[test]
+fn only_the_touchpad_sibling_of_the_selected_hid_is_eligible() {
+    let tree = tempfile::tempdir().unwrap();
+    let input = |hid: &str, slot: &str, name: &str, event: &str| {
+        let path = tree.path().join(hid).join(slot);
+        fs::create_dir_all(path.join(event)).unwrap();
+        fs::write(path.join("name"), format!("Wireless Controller{name}\n")).unwrap();
+        path.join(event)
+    };
+    let root = tree.path().join("selected");
+    input("selected", "input1", "", "event4");
+    input("selected", "input2", " Motion Sensors", "event5");
+    input("other", "input3", " Touchpad", "event6");
+    assert_eq!(touchpad_event(&root), None);
+    let event = input("selected", "input4", " Touchpad", "event7");
+    assert_eq!(touchpad_event(&root), Some(event.canonicalize().unwrap()));
+    fs::remove_dir(event).unwrap();
+    assert_eq!(touchpad_event(&root), None);
 }

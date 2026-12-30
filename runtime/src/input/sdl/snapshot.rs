@@ -262,14 +262,7 @@ impl Broker {
             self.pads.mapping = if classes.is_empty() {
                 None
             } else {
-                let mut request = b"sdl-gamepad/1".to_vec();
-                request.extend_from_slice(&classes);
-                let response = crate::plugins::sdk_worker::Builtin::new(Pads::MODULE.id)?
-                    .request(&request, Mapping::LENGTH)?;
-                Some(
-                    Mapping::decode(classes, &response)
-                        .ok_or("invalid SDL gamepad mapping from worker")?,
-                )
+                Some(Mapping::request(classes)?)
             };
         }
         self.topology = self.pads.controllers.iter().map(|p| p.id).collect();
@@ -410,6 +403,31 @@ impl Broker {
     }
 
     pub(crate) fn read(
+        &mut self,
+        enabled: bool,
+        focused: bool,
+    ) -> Result<(Sample, Option<&'static str>)> {
+        let result = self.read_devices(enabled, focused);
+        // The profile owns slot assignment. A worker cannot redirect a grab
+        // to a hidden attachment, a different player or an external mapper.
+        #[cfg(target_os = "linux")]
+        {
+            let active = enabled
+                && focused
+                && self.mapper.is_none()
+                && self
+                    .pads
+                    .mapping
+                    .as_ref()
+                    .is_some_and(|map| map.primary == 0)
+                && result.as_ref().is_ok_and(|(s, _)| s.touchpad.is_some());
+            self.pads
+                .update_pointer(self.slots[0].filter(|_| active).map(|b| b.id));
+        }
+        result
+    }
+
+    fn read_devices(
         &mut self,
         enabled: bool,
         focused: bool,

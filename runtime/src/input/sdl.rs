@@ -38,6 +38,8 @@ mod linux_touch;
 
 struct Controller {
     #[cfg(target_os = "linux")]
+    pointer: linux_touch::Pointer,
+    #[cfg(target_os = "linux")]
     raw_touch: Option<linux_touch::Reader>,
     #[cfg(target_os = "linux")]
     retry_touch: Option<std::time::Instant>,
@@ -170,6 +172,8 @@ struct Mapping {
     classes: Vec<u8>,
     primary: usize,
     invert: u8,
+    #[cfg(target_os = "linux")]
+    capture_pointer: bool,
     buttons: [u32; BUTTONS.len()],
     triggers: Vec<u16>,
 }
@@ -177,13 +181,53 @@ struct Mapping {
 impl Mapping {
     const LENGTH: usize = 5 + BUTTONS.len() + 255 * 2;
 
+    fn request(classes: Vec<u8>) -> crate::control::Result<Self> {
+        Self::request_with(classes, |request, size| {
+            // A refused version closes an isolated channel. Open a fresh
+            // one for a legacy worker, never switch to native execution.
+            crate::plugins::sdk_worker::Builtin::new(Pads::MODULE.id)?.request(request, size)
+        })
+    }
+
+    fn request_with(
+        classes: Vec<u8>,
+        mut send: impl FnMut(&[u8], usize) -> crate::control::Result<Vec<u8>>,
+    ) -> crate::control::Result<Self> {
+        let mut ask = |version: &[u8], size| {
+            let mut request = version.to_vec();
+            request.extend_from_slice(&classes);
+            send(&request, size)
+        };
+        #[cfg(target_os = "linux")]
+        let response = ask(b"sdl-gamepad/2", Self::LENGTH + 1)
+            .or_else(|_| ask(b"sdl-gamepad/1", Self::LENGTH))?;
+        #[cfg(not(target_os = "linux"))]
+        let response = ask(b"sdl-gamepad/1", Self::LENGTH)?;
+        Self::decode(classes, &response)
+            .ok_or_else(|| "invalid SDL gamepad mapping from worker".into())
+    }
+
     fn decode(classes: Vec<u8>, reply: &[u8]) -> Option<Self> {
+        // A legacy worker cannot authorize a grab. Check the v2 flag and the
+        // actual class independently of the worker's choice of primary.
+        #[cfg(target_os = "linux")]
+        let (reply, capture_pointer) = match reply.len() {
+            Self::LENGTH => (reply, false),
+            n if n == Self::LENGTH + 1 && reply[Self::LENGTH] <= 1 => {
+                (&reply[..Self::LENGTH], reply[Self::LENGTH] == 1)
+            }
+            _ => return None,
+        };
         if reply.len() != Self::LENGTH {
             return None;
         }
         let primary = u32::from_le_bytes(reply[..4].try_into().ok()?) as usize;
         let invert = reply[4];
         if primary >= classes.len() || invert & !0xf != 0 {
+            return None;
+        }
+        #[cfg(target_os = "linux")]
+        if capture_pointer && classes[primary] != 3 {
             return None;
         }
         let (positions, edges) = reply[5..].split_at(BUTTONS.len());
@@ -217,6 +261,8 @@ impl Mapping {
             classes,
             primary,
             invert,
+            #[cfg(target_os = "linux")]
+            capture_pointer,
             buttons,
             triggers,
         })
@@ -476,12 +522,34 @@ impl Pads {
         self.read_matching(|_| true)
     }
 
+    #[cfg(target_os = "linux")]
+    fn update_pointer(&mut self, selected: Option<sys::SDL_JoystickID>) {
+        let selected =
+            selected.filter(|_| self.mapping.as_ref().is_some_and(|m| m.capture_pointer));
+        for pad in &mut self.controllers {
+            let claim = selected == Some(pad.id) && pad.model == SdlModel::DualSense;
+            pad.pointer.update(claim, pad.handle);
+        }
+    }
+
     #[cfg(sdl_controllers)]
     pub(super) fn viewer_read(
         &mut self,
         focused: bool,
     ) -> crate::control::Result<(Sample, Option<&'static str>)> {
-        let (mut sample, selected) = self.read()?;
+        let result = self.read();
+        #[cfg(target_os = "linux")]
+        {
+            // Do not acquire from a cached frame: the Deck update thread may
+            // be holding SDL's lock. Releasing on focus loss needs no SDL call.
+            if !focused || result.is_err() {
+                self.update_pointer(None);
+            } else if !self.updating() {
+                let surface = result.as_ref().ok().and_then(|(s, _)| s.touchpad.as_ref());
+                self.update_pointer(self.selected.filter(|_| surface.is_some()));
+            }
+        }
+        let (mut sample, selected) = result?;
         // A pending poll may return the previous frame. Do not refresh its
         // timestamp or deliver that frame to a newly approved observer.
         if !focused || !self.updating() {
@@ -564,6 +632,8 @@ impl Pads {
                     id,
                     handle,
                     #[cfg(target_os = "linux")]
+                    pointer: Default::default(),
+                    #[cfg(target_os = "linux")]
                     raw_touch: None,
                     #[cfg(target_os = "linux")]
                     retry_touch: None,
@@ -615,14 +685,7 @@ impl Pads {
             // worker. The open handles remain owned by this event thread.
             drop(lock);
             let classes: Vec<_> = self.controllers.iter().map(Controller::class).collect();
-            let mut request = b"sdl-gamepad/1".to_vec();
-            request.extend_from_slice(&classes);
-            let response = crate::plugins::sdk_worker::Builtin::new(Self::MODULE.id)?
-                .request(&request, Mapping::LENGTH)?;
-            self.mapping = Some(
-                Mapping::decode(classes, &response)
-                    .ok_or("invalid SDL gamepad mapping from worker")?,
-            );
+            self.mapping = Some(Mapping::request(classes)?);
             lock = JoystickLock::acquire();
         }
 
@@ -723,7 +786,11 @@ impl Pads {
 impl Drop for Pads {
     fn drop(&mut self) {
         #[cfg(target_os = "linux")]
-        drop(self.poll.take());
+        {
+            // Release desktop input before joining a potentially slow USB poll.
+            self.update_pointer(None);
+            drop(self.poll.take());
+        }
         #[cfg(sdl_controllers)]
         unsafe {
             ml_pad_feedback_reset()
@@ -746,6 +813,17 @@ mod tests {
         let decode = |bytes: &[u8]| Mapping::decode(vec![0, 3], bytes);
         let map = decode(&good).unwrap();
         assert_eq!(map.primary, 1);
+        #[cfg(target_os = "linux")]
+        {
+            assert!(!map.capture_pointer);
+            let mut v2 = good.clone();
+            v2.push(1);
+            assert!(decode(&v2).unwrap().capture_pointer);
+            assert!(Mapping::decode(vec![3, 0], &v2).is_none());
+            v2[Mapping::LENGTH] = 2;
+            assert!(decode(&v2).is_none());
+            assert!(Mapping::request(vec![0, 3]).unwrap().capture_pointer);
+        }
         assert_eq!(map.trigger(-1), 0);
         assert_eq!(map.trigger(32767), 255);
         assert_eq!(map.stick(1, i16::MIN), i16::MAX);
@@ -776,6 +854,37 @@ mod tests {
             reply[field] = invalid;
             assert!(decode(&reply).is_none(), "field {field}");
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn legacy_worker_and_declined_claim_never_suppress_a_pointer() {
+        let mut requests = Vec::new();
+        let map = Mapping::request_with(vec![0, 3], |request, size| {
+            requests.push((request.to_vec(), size));
+            if request.starts_with(b"sdl-gamepad/2") {
+                return Err("unsupported version".into());
+            }
+            crate::plugins::sdk_worker::Builtin::new("core.sdl-gamepad")?.request(request, size)
+        })
+        .unwrap();
+        assert_eq!(
+            requests,
+            [
+                (b"sdl-gamepad/2\x00\x03".to_vec(), Mapping::LENGTH + 1),
+                (b"sdl-gamepad/1\x00\x03".to_vec(), Mapping::LENGTH),
+            ]
+        );
+        assert_eq!(map.primary, 1);
+        assert!(!map.capture_pointer);
+        let declined = Mapping::request_with(vec![3], |request, size| {
+            let mut reply = crate::plugins::sdk_worker::Builtin::new("core.sdl-gamepad")?
+                .request(request, size)?;
+            reply[Mapping::LENGTH] = 0;
+            Ok(reply)
+        })
+        .unwrap();
+        assert!(!declined.capture_pointer);
     }
 
     struct VirtualPad {
