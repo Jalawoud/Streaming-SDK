@@ -68,13 +68,21 @@ class ViewerSession {
     const auto op = request["op"].toString();
     static const QRegularExpression key(R"(\A[a-z][a-z0-9_-]{0,63}\z)");
     static const QRegularExpression surfaceName(R"(\A[a-z][a-z0-9_-]{0,63}\z)");
+    if (op == "confirm-video-transfer") return request.size() == 1;
+    if (op == "confirm-settings-transfer") {
+      return request.size() == 2 && valid(QJsonObject{{"op", "access"},
+          {"scopes", QJsonArray{"fields.read"}}, {"fields", request.value("fields")}});
+    }
     if (op == "access") {
       const auto scopes = request["scopes"].toArray();
       const auto fields = request["fields"].toArray();
       const bool named = request.contains("surface");
       const auto surface = request["surface"].toString();
-      if ((request.size() != 2 && !(request.size() == 3 && request["fields"].isArray()) &&
-           !(request.size() == 4 && request["fields"].isArray() && named)) ||
+      const bool combined = request.contains("combinations");
+      const auto risks = request["combinations"].toArray();
+      if (request.size() != 2 + int(request.contains("fields")) + int(named) + int(combined) ||
+          ((request.contains("fields") || named || combined) && !request["fields"].isArray()) ||
+          (combined && (risks.isEmpty() || risks.size() > 5)) ||
           scopes.isEmpty() || scopes.size() > 16 || fields.size() > 16 ||
           (scopes.contains("visibility.change") && !scopes.contains("visibility.read")) ||
           (scopes.contains("ui.menu.action") && !scopes.contains("ui.menu.contribute")) ||
@@ -82,6 +90,19 @@ class ViewerSession {
           (scopes.contains("ui.surface.action") && !scopes.contains("ui.surface.contribute")) ||
           (scopes.contains("ui.surface.activate") && !scopes.contains("ui.surface.read")) ||
           scopes.contains("fields.read") == fields.isEmpty()) return false;
+      QStringList checked;
+      for (const auto item : risks) {
+        const auto risk = item.toString();
+        const bool publishes = scopes.contains("ui.menu.contribute") || scopes.contains("ui.surface.contribute");
+        const bool matches =
+            (risk == "send-fields" && scopes.contains("fields.read")) ||
+            (risk == "send-navigation" && scopes.contains("navigation.menu")) ||
+            (risk == "send-labels" && (scopes.contains("ui.menu.read") || scopes.contains("ui.surface.read"))) ||
+            (risk == "receive-labels" && publishes) ||
+            (risk == "publish-fields" && publishes && scopes.contains("fields.read"));
+        if (!matches || checked.contains(risk)) return false;
+        checked << risk;
+      }
       if (named && (surface == "menu" || !surfaceName.match(surface).hasMatch())) return false;
       QStringList seen;
       for (const auto item : scopes) {
@@ -159,6 +180,15 @@ class ViewerSession {
   QString question(const QString &id, const QString &digest) const {
     const auto op = proposal["op"].toString();
     auto text = tr("Request from %1\n").arg(source(id, digest));
+    if (op == "confirm-video-transfer")
+      return text + tr("This plugin can send data to the paired host %1. Allow it to read compressed video from this stream during this playback?").arg(target.endpoint);
+    if (op == "confirm-settings-transfer") {
+      QStringList fields;
+      for (const auto field : proposal["fields"].toArray())
+        fields << field.toObject()["contract"].toString() + " / " + field.toObject()["key"].toString();
+      return text + tr("This plugin could send the following settings to the paired host %1.\n%2\nAllow this combination for this playback?")
+          .arg(target.endpoint, fields.join(", "));
+    }
     if (op == "access") {
       QStringList list;
       for (const auto value : proposal["scopes"].toArray()) {
@@ -204,6 +234,15 @@ class ViewerSession {
         else return {};
       }
       if (list.isEmpty() || list.size() > 16) return {};
+      for (const auto item : proposal["combinations"].toArray()) {
+        const auto risk = item.toString();
+        if (risk == "send-fields") text += tr("This plugin could send settings to %1. Separate confirmation required.").arg(target.endpoint);
+        if (risk == "send-navigation") text += tr("This plugin could send menu button presses to %1.").arg(target.endpoint);
+        if (risk == "send-labels") text += tr("This plugin could send labels and contributor names to %1.").arg(target.endpoint);
+        if (risk == "receive-labels") text += tr("Messages from %1 could influence the labels this plugin displays.").arg(target.endpoint);
+        if (risk == "publish-fields") text += tr("This plugin could share settings with other plugins through visible labels.");
+        text += '\n';
+      }
       return text + tr("Allow this plugin to %1 during this playback?").arg(list.join(", "));
     }
     if (op == "controller") {
@@ -324,7 +363,8 @@ public:
       // Persist access only. Actions such as quit, settings changes and
       // controller adjustments always require a fresh user decision.
       QString permission;
-      if (host.rememberAccess && !digest.isEmpty() && proposal["op"] == "access") {
+      if (host.rememberAccess && !digest.isEmpty() && proposal["op"] == "access" &&
+          !proposal.contains("combinations")) {
         const auto subject = QJsonDocument(QJsonArray{id, digest, target.identity,
             target.endpoint, target.app, proposal}).toJson(QJsonDocument::Compact);
         permission = "viewerPermissions/v1/" + QString::fromLatin1(
@@ -354,7 +394,8 @@ public:
         const bool sent = respond(*guard, approved ? "allow" : "deny");
         if (sent && approved && !permission.isEmpty()) QSettings().setValue(permission, true);
         if (!sent || !approved ||
-            proposal["op"] == "access" || proposal["op"] == "set" ||
+            proposal["op"] == "access" || proposal["op"] == "confirm-settings-transfer" ||
+            proposal["op"] == "confirm-video-transfer" || proposal["op"] == "set" ||
             proposal["op"] == "activate" || proposal["op"] == "controller" ||
             proposal["op"] == "player") clear();
       });

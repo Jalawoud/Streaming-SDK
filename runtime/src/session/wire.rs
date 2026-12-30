@@ -12,7 +12,7 @@ use crate::plugins::{
     packaged::Selection,
 };
 use std::sync::{atomic::AtomicU64, mpsc};
-use streaming_client_plugins::negotiation::{Answer, Message, Plan, ViewerGrant};
+use streaming_client_plugins::negotiation::{Answer, Message, Plan, ViewerGrant, ViewerLinks};
 
 static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -86,7 +86,7 @@ struct Active {
 struct Listener {
     owners: u16,
     samples: bool,
-    units: bool,
+    units: Arc<AtomicBool>,
     queued: Arc<AtomicU64>,
     inbox: Arc<AtomicU64>,
     tx: mpsc::SyncSender<Event>,
@@ -256,7 +256,11 @@ pub fn arrival(seq: u32, rtp: u32, idr: bool, first_us: u64, assembled_us: u64, 
             first_us,
             assembled_us,
         };
-        for l in a.listeners.iter().filter(|l| l.samples || l.units) {
+        for l in &a.listeners {
+            let units = l.units.load(Ordering::Acquire);
+            if !l.samples && !units {
+                continue;
+            }
             // Skip even the copy when the observer cannot accept a frame.
             if l.queued.load(Ordering::Relaxed) >= 8 {
                 l.dropped.fetch_add(1, Ordering::Relaxed);
@@ -264,7 +268,7 @@ pub fn arrival(seq: u32, rtp: u32, idr: bool, first_us: u64, assembled_us: u64, 
             }
             l.emit(Event::Arrival(
                 arrival,
-                if l.units { body.to_vec() } else { Vec::new() },
+                if units { body.to_vec() } else { Vec::new() },
             ));
         }
     })
@@ -429,6 +433,11 @@ impl Drop for Live {
 
 type Review = mpsc::SyncSender<(Vec<u8>, mpsc::SyncSender<i32>)>;
 
+struct Connection {
+    context: Vec<u8>,
+    links: ViewerLinks,
+}
+
 /// One hook on its own thread. Everything here is private to it, including
 /// the cancellation: that tracks only one request in flight.
 struct Worker {
@@ -436,7 +445,7 @@ struct Worker {
     stop: Arc<Cancellation>,
     out: mpsc::Receiver<Packet>,
     results: mpsc::SyncSender<Event>,
-    begin: Option<mpsc::SyncSender<Vec<u8>>>,
+    begin: Option<mpsc::SyncSender<Connection>>,
     done: mpsc::Receiver<()>,
 }
 #[derive(Default)]
@@ -518,7 +527,7 @@ impl Session {
             selection.provider.private_hook = private;
             let (tx, rx) = mpsc::sync_channel(24);
             let (send, out) = mpsc::sync_channel(8);
-            let (begin, start) = mpsc::sync_channel::<Vec<u8>>(1);
+            let (begin, start) = mpsc::sync_channel::<Connection>(1);
             let (asked, inspect) = mpsc::sync_channel::<(Vec<u8>, mpsc::SyncSender<i32>)>(1);
             let (results, receipts) = mpsc::sync_channel(8);
             let (ended, done) = mpsc::sync_channel(1);
@@ -526,7 +535,8 @@ impl Session {
             let listener = Listener {
                 owners: share.owners,
                 samples: share.plan.samples,
-                units: share.plan.units,
+                // Never queue video for a potential sender before negotiation.
+                units: Arc::new(AtomicBool::new(share.plan.units && !share.may_send())),
                 queued: Default::default(),
                 inbox: Default::default(),
                 tx,
@@ -535,6 +545,7 @@ impl Session {
             let stop = Arc::new(Cancellation::default());
             let cancelled = stop.clone();
             let losses = listener.dropped.clone();
+            let units = listener.units.clone();
             let pending = listener.queued.clone();
             let messages = listener.inbox.clone();
             let owners = share.owners;
@@ -576,15 +587,22 @@ impl Session {
                         };
                         let _ = decision.send(hook.prepare(&reply));
                     }
-                    let Ok(context) = start.recv() else { return };
+                    let Ok(Connection { context, links }) = start.recv() else {
+                        return;
+                    };
                     hook.connected(&context);
                     let mut access = hook
                         .viewer_scope(state, &scope.plan)
+                        .with_links(links)
                         .until(cancelled.clone());
+                    if scope.plan.units {
+                        access.review_units(units);
+                    }
                     let mut buffer = if poll { vec![0; capacity] } else { Vec::new() };
                     let mut last: Option<Instant> = None;
                     let mut missed = 0;
                     while !cancelled.stopped() && hook.active() {
+                        access.poll_units(&cancelled);
                         if let Some((tag, result)) = access.complete(&cancelled) {
                             hook.result(
                                 tag,
@@ -654,6 +672,11 @@ impl Session {
                                 };
                                 depth.fetch_sub(1, Ordering::Relaxed);
                                 if !cancelled.stopped() {
+                                    if matches!(&event, Event::Arrival(_, data) if !data.is_empty())
+                                        && !access.units_live(&cancelled)
+                                    {
+                                        continue;
+                                    }
                                     hook.dispatch(event)
                                 }
                             }
@@ -739,7 +762,10 @@ impl Session {
             for w in &mut self.workers.0 {
                 let context = w.share.context(&context, a);
                 let begin = w.begin.take().ok_or("already connected")?;
-                begin.send(serde_json::to_vec(&context)?)?;
+                begin.send(Connection {
+                    context: serde_json::to_vec(&context)?,
+                    links: w.share.viewer_links(a),
+                })?;
             }
         }
         Ok(Live(
@@ -916,7 +942,7 @@ mod tests {
             "block",
             "gap",
             "totals",
-            "unit",
+            "no bytes",
             "decoded",
             "submitted",
             "display",
@@ -937,6 +963,7 @@ mod tests {
             );
         }
         assert!(!events.contains("invalid"));
+        assert!(!events.lines().any(|e| e == "unit"));
         let empty = describe("", &[], false);
         assert_eq!(empty.flags, 0);
         assert_eq!(empty.max_h264_level, 0);
@@ -958,6 +985,7 @@ mod tests {
                 ("b", 6001, 6000, 1),
                 ("c", 6001, 6000, 1),
                 ("d", 6001, 6000, 0),
+                ("local", 6001, 6000, 0),
             ] {
                 let hold = if name == "b" {
                     hold.to_str().unwrap()
@@ -1015,6 +1043,7 @@ mod tests {
                     json!({"extensions":{"transport":{"samples":true,"poll_ms":2,
                 "channels":[{"offer":"x-b","value":1,"messages":message(6001)}]}}}),
                 ),
+                ("local", json!({"extensions":{"transport":{"units":true}}})),
                 (
                     "d",
                     json!({"extensions":{"check_prepare":true,
@@ -1083,7 +1112,7 @@ mod tests {
             std::fs::remove_file(root.join(name))?;
         }
 
-        let mut session = open(&["a", "b", "c"])?;
+        let mut session = open(&["a", "b", "c", "local"])?;
         assert_eq!(session.review(b"{}".to_vec())?, 1);
         // A higher-priority plugin takes only its own reserved ID. An
         // independent native feature can still accept the other one.
@@ -1116,7 +1145,7 @@ mod tests {
         for i in 0..12 {
             arrival(43 + i, 90, false, 20, 22, &[1, 2]);
             wait("units", &|| {
-                log("a").matches("unit").count() == i as usize + 2
+                log("local").matches("unit").count() == i as usize + 2
             });
         }
         decoded(42, 90, 33);
@@ -1167,6 +1196,9 @@ mod tests {
                 usize::from(name == "a")
             );
         }
+        // No launcher approved transfer. The separate local-only hook
+        // still receives every unit while the sender receives none.
+        assert!(!log("a").contains("unit"));
         assert!(!log("a").contains("got 6001") && !log("a").contains("sample"));
         assert!(!log("a").contains("decoded") && !log("c").contains("decoded"));
         assert!(!log("c").contains("got ") && !log("c").contains("unit"));

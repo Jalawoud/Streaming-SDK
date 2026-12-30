@@ -52,6 +52,38 @@ pub(super) struct Declarations {
 }
 
 impl Share {
+    fn sends_requests(&self) -> bool {
+        self.projection
+            .routes
+            .iter()
+            .any(|r| r.scope == Scope::Connected && r.accepts_data())
+    }
+
+    /// Used before the session offer has selected the actual messages.
+    pub fn may_send(&self) -> bool {
+        self.owners != 0
+            && !self.plan.private_viewer()
+            && (self.plan.declares_sender() || self.sends_requests())
+    }
+
+    /// Only this hook's negotiated messages and parameterized connected
+    /// requests can carry viewer data. A fixed read is not a general sender.
+    pub fn viewer_links(
+        &self,
+        answer: &crate::negotiation::Answer,
+    ) -> crate::negotiation::ViewerLinks {
+        let mut links = crate::negotiation::ViewerLinks::default();
+        if self.owners == 0 || self.plan.private_viewer() {
+            return links;
+        }
+        for message in answer.messages.iter().filter(|m| m.belongs(self.owners)) {
+            links.send |= message.send;
+            links.receive |= message.receive;
+        }
+        links.send |= self.sends_requests();
+        links
+    }
+
     /// Check the selected declaration before the host revalidates its
     /// actual peer, run, permission, arguments and cancellation token.
     pub fn authorize_connected(&self, call: &crate::routes::Call) -> Result<()> {
@@ -477,6 +509,51 @@ mod tests {
     use super::*;
     use roxmltree::Document;
     use serde_json::json;
+
+    #[test]
+    fn viewer_links_follow_negotiated_owners_and_direction() -> Result<()> {
+        let channel = |key: &str, id, send: bool| {
+            json!({"extensions":{"transport":{
+            "poll_ms":50, "channels":[{"offer":format!("x-{key}"),"value":1,
+            "messages":[{"id":id,"send":send,"receive":!send,"max":32,"reliable":true}]}]}}})
+        };
+        let route = |query: &[&str], name: &str| {
+            json!({"extensions":{"routes":[{
+            "scope":"connected","method":"GET","operation":name,"path":name,"query":query,
+            "write":false,"max_reply":128}]}})
+        };
+        let protocol = Protocol::fixtures(
+            &[
+                ("a", channel("first", 6000, true)),
+                ("b", channel("second", 6001, false)),
+                ("c", route(&["value"], "custom")),
+                ("d", route(&[], "fixed")),
+            ],
+            &[],
+            &[],
+            &[],
+        )?;
+        let answer =
+            protocol
+                .transport()
+                .negotiate("a=x-first:1\na=x-second:1", &[], false, &json!(null));
+        let links = |name: &str| {
+            protocol
+                .share(&format!("core.session-hooks.{name}"))
+                .viewer_links(&answer)
+        };
+        assert!(links("a").send && !links("a").receive);
+        assert!(links("b").receive && !links("b").send);
+        assert!(links("c").send && !links("d").send);
+        assert!(!links("absent").send);
+        assert!(
+            !protocol
+                .share("core.session-hooks.a")
+                .viewer_links(&Default::default())
+                .send
+        );
+        Ok(())
+    }
 
     #[test]
     fn each_selected_hook_sees_only_its_own_route_fields_and_negotiation() -> Result<()> {

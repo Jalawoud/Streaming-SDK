@@ -21,10 +21,16 @@ pub struct Combination {
     pub right: Vec<Operation>,
 }
 
+/// Match both sides in one subject's selected capabilities. Client viewer
+/// scopes and host operations use different types and distinct policies.
+pub fn matches_pair<T: PartialEq>(selected: &[T], left: &[T], right: &[T]) -> bool {
+    left.iter().any(|item| selected.contains(item))
+        && right.iter().any(|item| selected.contains(item))
+}
+
 impl Combination {
     pub fn matches(&self, grants: &[Operation]) -> bool {
-        self.left.iter().any(|op| grants.contains(op))
-            && self.right.iter().any(|op| grants.contains(op))
+        matches_pair(grants, &self.left, &self.right)
     }
 
     /// Validate the complete policy before filtering by deployment or request.

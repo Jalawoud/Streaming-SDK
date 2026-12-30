@@ -178,3 +178,38 @@ pub(crate) fn listen(stop: Arc<AtomicBool>) -> Result<()> {
         })?;
     Ok(())
 }
+
+#[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
+impl Viewer {
+    pub(crate) fn test_reviewable() -> Arc<Self> {
+        let launcher = Arc::new(Launcher::default());
+        assert!(launcher.receive("viewer hello 0123456789abcdef0123456789abcdef"));
+        Arc::new(Self {
+            test_launcher: Some(launcher),
+            ..Self::default()
+        })
+    }
+
+    pub(crate) fn test_confirm_video(&self, id: &str) {
+        let launcher = self.test_launcher.as_ref().unwrap();
+        let start = Instant::now();
+        loop {
+            if let Some(line) = launcher.lines.lock().unwrap().pop() {
+                let request: Value =
+                    serde_json::from_str(line.splitn(3, ' ').nth(2).unwrap()).unwrap();
+                assert_eq!(request["id"], id);
+                assert_eq!(request["proposal"], json!({"op":"confirm-video-transfer"}));
+                assert!(launcher.receive(&format!(
+                    "viewer {} allow",
+                    request["ticket"].as_str().unwrap()
+                )));
+                return;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "no video confirmation"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+}

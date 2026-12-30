@@ -49,6 +49,16 @@ pub struct Route {
     stream: bool,
 }
 
+impl Route {
+    pub(crate) fn accepts_data(&self) -> bool {
+        self.max_body > 0
+            || !self.query.is_empty()
+            || !self.request_headers.is_empty()
+            || self.conditional_read
+            || self.path.contains('{')
+    }
+}
+
 fn segment(s: &str) -> bool {
     !matches!(s, "." | "..")
         && (1..=128).contains(&s.len())
