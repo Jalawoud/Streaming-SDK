@@ -49,6 +49,9 @@ def main():
             folder.mkdir(0o700)
         # Use the SDK's Cushion source unchanged, declaring compatibility with our policy.
         binding = json.loads((wrappers / "video-pacing.cushion.json").read_text(encoding="utf-8"))
+        # This fixture supplies its own linked presenter instead of core.vrr.
+        del binding["dependencies"]
+        del binding["claims"]  # Use the linked presenter’s supports edge for composition.
         binding["supports"] = {OWNER: "^1"}
         (wrapped / "video-pacing.cushion.json").write_text(json.dumps(binding), encoding="utf-8")
         sp.check_call([*cc, *SHARED, wrappers / "cushion.c", "-o", wrapped / (CUSHION + EXT)])

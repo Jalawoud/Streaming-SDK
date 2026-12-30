@@ -194,7 +194,12 @@ def drawing(test, mode, raw):
         check(before == raw, "D3D11 baseline changed a byte")
     check(len(before) == len(after) == 60 * 160 * 90 * 4, "expected 60 RGBA pictures")
     for channel in (0, 1, 3):
-        check(before[channel::4] == after[channel::4], "unexpected colour or alpha change")
+        a, b = before[channel::4], after[channel::4]
+        if a != b:
+            index = next(i for i, (x, y) in enumerate(zip(a, b)) if x != y)
+            raise RuntimeError(f"unexpected {'RGBA'[channel]} change at pixel {index}: "
+                               f"{a[index]} to {b[index]}, largest delta "
+                               f"{max(abs(x - y) for x, y in zip(a, b))}")
     check(before != after, "missing colour effect")
     check(all(abs(old - 2 * new) <= 1 for old, new in zip(before[2::4], after[2::4])),
           "wrong blue channel")

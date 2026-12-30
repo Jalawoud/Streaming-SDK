@@ -298,10 +298,13 @@ fn pending_expansion(db: &Database) {
         .to_public_key_pem(Default::default())
         .unwrap();
     let id = "example.updated";
-    let review = |required: Value| {
+    // A newly required private operation renews automatically unless the
+    // operator explicitly left it off in the previous version.
+    let settings = json!({"interface":"streaming.worker","major":1,"operation":"settings"});
+    let state = json!({"interface":"streaming.worker","major":1,"operation":"state"});
+    let review = |required: Value, optional: Value| {
         let manifest = json!({"version":2, "drivers":[], "privileges":{
-            "level":"user","required":required,
-            "optional":[{"interface":"streaming.worker","major":1,"operation":"settings"}]
+            "level":"user","required":required,"optional":optional
         }});
         let bytes = package_worker(vec![1], &serde_json::to_vec(&manifest).unwrap()).unwrap();
         let signature = key.sign(&signing_message(id, &bytes).unwrap());
@@ -311,7 +314,7 @@ fn pending_expansion(db: &Database) {
             .unwrap()
             .unwrap()
     };
-    let v1 = review(json!([]));
+    let v1 = review(json!([]), json!([settings, state]));
     decide(
         db,
         Decision {
@@ -320,12 +323,17 @@ fn pending_expansion(db: &Database) {
             scope: v1.scope,
             revision: v1.revision,
             action: Action::Approve,
-            optional: v1.request.optional,
+            optional: v1
+                .request
+                .optional
+                .into_iter()
+                .filter(|op| op.operation == "settings")
+                .collect(),
             confirm_combinations: vec![],
         },
     )
     .unwrap();
-    review(json!([{"interface":"streaming.worker","major":1,"operation":"state"}]));
+    review(json!([state]), json!([settings]));
 }
 
 #[test]

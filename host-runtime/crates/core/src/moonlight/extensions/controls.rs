@@ -196,7 +196,7 @@ fn scale_trigger(value: u8, percent: u8) -> u8 {
 mod tests {
     use super::*;
     use crate::moonlight::{
-        extensions::{Extensions, Leased, tests::bind},
+        extensions::{Extensions, Leased, fixture::bind},
         input::{InputPacket, decode_for_client},
     };
     use std::{

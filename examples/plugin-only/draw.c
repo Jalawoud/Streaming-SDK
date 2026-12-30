@@ -22,6 +22,11 @@ int draw(StreamingPluginManager *manager, const StreamingOpenV1 *video, void *vi
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
 #endif
+    // Compare the same RGBA8 format as the effect's intermediate texture.
+    SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
     SDL_Window *window = SDL_CreateWindow("Plugin check", 0, 0, WIDTH, HEIGHT,
                                           SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
     SDL_Renderer *renderer = window ? SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED) : NULL;
@@ -33,6 +38,8 @@ int draw(StreamingPluginManager *manager, const StreamingOpenV1 *video, void *vi
     StreamingPluginDraw *stage = NULL;
     if (!texture || SDL_GetRendererOutputSize(renderer, &width, &height) ||
         width != WIDTH || height != HEIGHT) goto done;
+    // A second quantization pass must not dither unchanged channels.
+    glDisable(GL_DITHER);
     stage = streaming_draw_open_for(manager, video, renderer, view);
     if (!stage) goto done;
 

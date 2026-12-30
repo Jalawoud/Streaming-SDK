@@ -13,11 +13,11 @@ compiler, Python 3.9+ and FFmpeg with `-fps_mode` support, run
 
 ```sh
 cargo build --manifest-path plugins/Cargo.toml --locked -p streaming-client-plugins-c
-python3 examples/plugin-only/check.py --library plugins/target/debug/libstreaming_plugins.so
+python3 examples/plugin-only/check.py --library plugins/target/debug/libstreaming_client_plugins.so
 ```
 
 Pass the actual library path if using a custom Cargo target directory. Use
-`libstreaming_plugins.dylib` on macOS or `streaming_client_plugins.dll` with MinGW GCC
+`libstreaming_client_plugins.dylib` on macOS or `streaming_client_plugins.dll` with MinGW GCC
 and the Windows GNU Rust toolchain. Set `CC` to select a compiler. To try this
 from another project, copy just this example directory and pass
 `--sdk /absolute/path/to/Streaming-SDK` to the copied `check.py`.
@@ -57,7 +57,7 @@ The minimal Linux build of the viewer itself is
 
 ```sh
 cc -std=c11 -Iclient/include examples/plugin-only/viewer.c \
-  -Lplugins/target/debug -Wl,-rpath,"$PWD/plugins/target/debug" -lstreaming_plugins -o viewer
+  -Lplugins/target/debug -Wl,-rpath,"$PWD/plugins/target/debug" -lstreaming_client_plugins -o viewer
 ```
 
 `viewer PRIVATE_DATA TRUSTED_PACKAGE state` prints the catalog. With only the
@@ -89,7 +89,7 @@ SDK has selected a fallback.
 table. After building the plugin manager, run
 
 ```sh
-python3 -B examples/plugin-only/check_pacing.py --library plugins/target/debug/libstreaming_plugins.so
+python3 -B examples/plugin-only/check_pacing.py --library plugins/target/debug/libstreaming_client_plugins.so
 ```
 
 Substitute the library path for your platform. This test needs only the
@@ -103,7 +103,7 @@ stack. For an Android ARM64 build, set `CC` to the NDK compiler and pass
 [pacing.c](pacing.c) drives a policy from the application's own clock and
 compares deadlines with and without the SDK's Cushion wrapper. In the full
 SDK checkout on Linux, run
-`bash scripts/test-pacing-adapter.sh plugins/target/debug/libstreaming_plugins.so`
+`bash scripts/test-pacing-adapter.sh plugins/target/debug/libstreaming_client_plugins.so`
 after building the C library.
 
 ## Optional rendering
@@ -120,7 +120,7 @@ read back 60 pictures to check that the SDK's Warm example halves only blue.
 The builds include `modules/client/plugin_draw.c` and, for SDL, `draw_gl.c`.
 
 For an Android ARM64 cross-check, set `CC` to the NDK clang target driver, pass
-the Android build of `libstreaming_plugins.so`, and add
+the Android build of `libstreaming_client_plugins.so`, and add
 `--android-runner /path/to/runner`. The runner must invoke the guest binary
 with its remaining arguments and standard streams intact, expose the host's
 temporary directory at the same path, and add `ANDROID_GUEST_LIBS` to the

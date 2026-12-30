@@ -49,7 +49,7 @@ use super::input::{InputPacket, decode_for_client};
 use super::input::{PlayerOne, PlayerOneRoute};
 use super::negotiation::{Config, PyroWire};
 use super::video::{VideoConfig, VideoPacketizer};
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use crate::encoder::register_builtin;
 use crate::{
     Error, Pairing,
@@ -2337,7 +2337,7 @@ impl CaptureSlot {
     /// Only offer frames that passed the session's size and color checks.
     fn offer(&mut self, frame: SessionFrame, flow: Activity, logger: &Logger) {
         if let Some((queued, previous)) = self.waiting.take() {
-            if frame.timestamp_ns <= queued.timestamp_ns {
+            if frame_stamp(&frame).1 <= frame_stamp(&queued).1 {
                 self.waiting = Some((queued, previous));
                 let _ = logger.log_warning(
                     "PyroWave capture did not advance",
@@ -2563,7 +2563,7 @@ const MEDIA_POLL_INTERVAL: Duration = Duration::from_millis(1);
 
 /// Preserve the negotiated cadence across late wakes without replaying
 /// old capture requests when the display or encoder stalls.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 fn next_capture_deadline(due: Instant, now: Instant, cadence: Duration) -> Instant {
     let next = due + cadence;
     if next > now { next } else { now + cadence }

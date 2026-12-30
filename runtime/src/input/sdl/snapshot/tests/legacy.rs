@@ -162,7 +162,9 @@ fn exercise_variant(root: &Path, typed: bool, isolated: bool, digest: [u8; 32]) 
         Profile::test_layout(&[], &[])?.write(temp.path())?;
         payload(&mut source, typed, 15);
         assert_eq!(read(&mut source, (0x5f, 7))?[1].rx, 0);
-        println!("legacy telemetry typed={typed} slot masks absent=0 partial=1 background=0 focused=3 revoked=0");
+        println!(
+            "legacy telemetry typed={typed} slot masks absent=0 partial=1 background=0 focused=3 revoked=0"
+        );
         assert_eq!(output(), strengths);
         println!(
             "legacy denied typed={typed} absent partial background changed-revision altered-motors"
