@@ -34,6 +34,13 @@ const FORMAT: Format = Format {
 };
 const WAIT: Duration = Duration::from_millis(500);
 
+fn assert_generated_pixels(bytes: &[u8]) {
+    let (pixels, remainder) = bytes.as_chunks::<4>();
+    assert!(remainder.is_empty());
+    assert_eq!(pixels.len(), (WIDTH * HEIGHT) as usize);
+    assert!(pixels.iter().all(|pixel| pixel == &[255, 255, 255, 0]));
+}
+
 fn source() -> Arc<CpuFrame> {
     let stride = WIDTH as usize * 4 + 7;
     let mut bytes = vec![253; 19 + HEIGHT as usize * stride];
@@ -185,12 +192,7 @@ fn run(executable: &Path, db: &Database) -> Result<(), Error> {
             let result = output.result.unwrap();
             assert_eq!(result.timestamp_ns, input.timestamp_ns);
             assert_eq!(result.bytes.len(), FORMAT.byte_count()?);
-            assert!(
-                result
-                    .bytes
-                    .chunks_exact(4)
-                    .all(|p| p == [255, 255, 255, 0])
-            );
+            assert_generated_pixels(&result.bytes);
         }
         let held = broker.submit(input.clone(), WAIT)?;
         decide(db, config.review_for(access, &module, db)?, Action::Revoke)?;
@@ -228,7 +230,7 @@ fn run(executable: &Path, db: &Database) -> Result<(), Error> {
         if access == Access::Transform {
             assert_eq!(frame.bytes, trusted);
         } else if access == Access::Write {
-            assert!(frame.bytes.chunks_exact(4).all(|p| p == [255, 255, 255, 0]));
+            assert_generated_pixels(&frame.bytes);
         } else {
             assert_eq!(original, frame.bytes);
         }
@@ -240,7 +242,7 @@ fn run(executable: &Path, db: &Database) -> Result<(), Error> {
                 .result
                 .unwrap();
             assert_eq!((extra.sequence, extra.timestamp_ns), (78, 20_000_000));
-            assert!(extra.bytes.chunks_exact(4).all(|p| p == [255, 255, 255, 0]));
+            assert_generated_pixels(&extra.bytes);
         } else {
             assert!(broker.generate(78, 20_000_000, WAIT).is_err());
         }

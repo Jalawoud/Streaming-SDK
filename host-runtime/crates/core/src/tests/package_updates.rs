@@ -2,7 +2,7 @@
 use super::{management::Client, *};
 use ed25519_dalek::{
     SigningKey,
-    pkcs8::{EncodePrivateKey, EncodePublicKey},
+    pkcs8::{EncodePrivateKey, EncodePublicKey, KeypairBytes},
 };
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
@@ -29,7 +29,15 @@ impl Fixture {
         let key = SigningKey::from_bytes(&[27; 32]);
         fs::write(
             root.join("publisher.key"),
-            key.to_pkcs8_pem(Default::default()).unwrap().as_bytes(),
+            // OpenSSL 3.0 reads the original PKCS#8 format without the
+            // optional public key. Publish the verification key separately.
+            KeypairBytes {
+                secret_key: key.to_bytes(),
+                public_key: None,
+            }
+            .to_pkcs8_pem(Default::default())
+            .unwrap()
+            .as_bytes(),
         )
         .unwrap();
         fs::write(
@@ -920,10 +928,18 @@ fn signed_updates_carry_only_current_grants_from_original_through_automatic_inst
     let reduced = update("2.0.2", &image(4, &[], &[]));
     assert_eq!(reduced["installed"], "2.0.2");
     assert!(current().approved.is_empty());
-    let held = update("2.1.0", &image(5, &["settings"], &[]));
+    // Reintroducing private settings is safe. An unselected option that
+    // becomes required still needs review, even if the image is replayed.
+    let local = update("2.0.3", &image(5, &["settings"], &["state"]));
+    assert_eq!(local["installed"], "2.0.3");
+    assert_eq!(current().approved, renewed.approved);
+    let withheld = update("2.0.4", &image(6, &[], &["state"]));
+    assert_eq!(withheld["installed"], "2.0.4");
+    assert!(current().approved.is_empty());
+    let held = update("2.1.0", &image(7, &["state"], &[]));
     assert_eq!(held["error"], "permissions");
-    assert_eq!(held["installed"], "2.0.2");
-    assert_eq!(package.verified_version().unwrap(), "2.0.2");
+    assert_eq!(held["installed"], "2.0.4");
+    assert_eq!(package.verified_version().unwrap(), "2.0.4");
     assert_eq!(
         permissions::list(&db)
             .unwrap()
@@ -934,7 +950,7 @@ fn signed_updates_carry_only_current_grants_from_original_through_automatic_inst
     );
     let replay = update("2.1.1", &image(2, &["settings"], &["state"]));
     assert_eq!(replay["error"], "permissions");
-    assert_eq!(replay["installed"], "2.0.2");
+    assert_eq!(replay["installed"], "2.0.4");
     assert!(current().approved.is_empty());
 }
 
