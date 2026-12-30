@@ -192,6 +192,15 @@ fn plugins(pairing: Pairing, display: &DisplayHold, events: &Events) -> Pairing 
         .unwrap()
 }
 
+// Synthetic provider tests assert selection and the precise error returned
+// by the worker. Give setup the same scheduling allowance as frame delivery.
+// Live desktop tests below still use the production capture deadline.
+fn fixture_capture(pairing: &Pairing) -> DesktopCapture {
+    pairing
+        .desktop_capture()
+        .with_startup_timeout(Duration::from_secs(2))
+}
+
 fn request(layer: &CaptureLayer<SessionFrame>) -> Result<Option<SessionFrame>, LayerError> {
     layer.request_frame()?.wait_timeout(Duration::from_secs(2))
 }
@@ -213,7 +222,7 @@ fn windows_capture_plugins_keep_the_owner_and_outer_hooks_until_a_new_open() {
                 &display,
                 &retained,
                 &hooks,
-                pairing.desktop_capture(),
+                &fixture_capture(pairing),
                 Arc::new(AtomicBool::new(false)),
                 move |request, _| {
                     events.record("owner");
@@ -275,7 +284,7 @@ fn windows_capture_plugins_preserve_typed_failures_and_reopen_only_the_selected_
             &display,
             &retained,
             &hooks,
-            pairing.desktop_capture(),
+            &fixture_capture(&pairing),
             Arc::new(AtomicBool::new(false)),
             move |request, context| {
                 events.record("owner");
