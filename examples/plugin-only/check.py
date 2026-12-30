@@ -179,11 +179,17 @@ def drawing(test, mode, raw):
     flags, sources, libs = draw_flags(mode, test.env, test.sdk / "modules/client")
     app = test.work / ("draw.exe" if WIN else "draw")
     sp.check_call([*test.cc, *flags, "-DWITH_DRAW", HERE / "viewer.c", *sources, *test.link, *libs, "-o", app])
-    warm = test.work / "draw package"
-    warm.mkdir(0o700)
-    sp.check_call([*test.cc, *flags, *SHARED, test.examples / "draw/warm.c", *libs, "-o", warm / (WARM + EXT)])
-    shutil.copyfile(test.examples / "draw/video-draw.warm.json", warm / "video-draw.warm.json")
-    test.seal(warm)
+
+    def package_effect(name, *defines):
+        package = test.work / name
+        package.mkdir(0o700)
+        sp.check_call([*test.cc, *flags, *SHARED, *defines, test.examples / "draw/warm.c",
+                       *libs, "-o", package / (WARM + EXT)])
+        shutil.copyfile(test.examples / "draw/video-draw.warm.json", package / "video-draw.warm.json")
+        test.seal(package)
+        return package
+
+    warm = package_effect("draw package")
 
     def render(package, mode="--draw"):
         return sp.check_output([app, test.data, package, mode], input=raw, timeout=90, env=test.env)
@@ -193,15 +199,24 @@ def drawing(test, mode, raw):
     if WIN:
         check(before == raw, "D3D11 baseline changed a byte")
     check(len(before) == len(after) == 60 * 160 * 90 * 4, "expected 60 RGBA pictures")
+    reference = before
+    if mode == "gl21":
+        # Legacy macOS GL can round a filtered RGBA8 round trip by one code.
+        # Measure that pass independently, then require exact R/G/A from warm.
+        reference = render(package_effect("identity", "-DWARM_IDENTITY_CONTROL"))
+        check(len(reference) == len(before) and reference[3::4] == before[3::4],
+              "identity pass changed frame length or alpha")
+        check(all(abs(x - y) <= int(MAC) for x, y in zip(before, reference)),
+              "identity pass changed picture beyond RGBA8 rounding")
     for channel in (0, 1, 3):
-        a, b = before[channel::4], after[channel::4]
+        a, b = reference[channel::4], after[channel::4]
         if a != b:
             index = next(i for i, (x, y) in enumerate(zip(a, b)) if x != y)
             raise RuntimeError(f"unexpected {'RGBA'[channel]} change at pixel {index}: "
                                f"{a[index]} to {b[index]}, largest delta "
                                f"{max(abs(x - y) for x, y in zip(a, b))}")
-    check(before != after, "missing colour effect")
-    check(all(abs(old - 2 * new) <= 1 for old, new in zip(before[2::4], after[2::4])),
+    check(reference != after, "missing colour effect")
+    check(all(abs(old - 2 * new) <= 1 for old, new in zip(reference[2::4], after[2::4])),
           "wrong blue channel")
     # The same viewport supplied by the viewer or the packaged Zoom
     # provider must compose identically with a separately packaged effect.

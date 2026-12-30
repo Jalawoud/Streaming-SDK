@@ -8,7 +8,12 @@ static void finish(void *context) {
 static void *start(const StreamingOpenV1 *info) {
   DrawDevice *device = lent_device(info);
   Quad *quad = device ? (Quad *)calloc(1, sizeof(*quad)) : NULL;
-  if (quad && quad_open(quad, device, "c.b *= 0.5;")) return quad;
+#ifdef WARM_IDENTITY_CONTROL
+  const char *colour = "";
+#else
+  const char *colour = "c.b *= 0.5;";
+#endif
+  if (quad && quad_open(quad, device, colour)) return quad;
   if (quad) finish(quad);
   return NULL;
 }
