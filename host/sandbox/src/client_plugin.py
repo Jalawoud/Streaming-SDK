@@ -26,6 +26,13 @@ def client_plugin(kind, args):
 
 def client_runtime():
     cache = library_cache()
+    # SDL2 can link libpulse directly. Its versioned helper is installed
+    # beside libpulse in a private subdirectory absent from ldconfig.
+    # Only an exact DT_NEEDED match enters the validated read-only mounts.
+    pulse = cache.get("libpulse.so.0")
+    if pulse:
+        for helper in (pulse.parent / "pulseaudio").glob("libpulsecommon-*.so"):
+            cache.setdefault(helper.name, helper)
     names = ["libSDL2-2.0.so.0", "libfreetype.so.6", "libGL.so.1", "libEGL.so.1"]
     # SDL2-compat resolves SDL3 dynamically. A software EGL implementation
     # can be absent on headless/audio installations. Never mount a GPU node,

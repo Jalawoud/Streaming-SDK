@@ -2,6 +2,7 @@
 #include "plugin_draw.h"
 #include <SDL.h>
 #include <stdio.h>
+#include <string.h>
 #if defined(STREAMING_GLES)
 #include <GLES3/gl3.h>
 #elif defined(__APPLE__)
@@ -43,6 +44,8 @@ int draw(StreamingPluginManager *manager, const StreamingOpenV1 *video, void *vi
     stage = streaming_draw_open_for(manager, video, renderer, view);
     if (!stage) goto done;
 
+    const int inactive = streaming_draw_count(stage) == 0;
+    static uint8_t original[sizeof(rgba)];
     for (;;) {
         size_t n = fread(yuv, 1, sizeof(yuv), stdin);
         if (!n && feof(stdin) && !ferror(stdin)) break;
@@ -53,12 +56,18 @@ int draw(StreamingPluginManager *manager, const StreamingOpenV1 *video, void *vi
         if (SDL_UpdateYUVTexture(texture, NULL, yuv, INPUT_W, u, INPUT_W / 2, v, INPUT_W / 2) ||
             SDL_RenderClear(renderer) || SDL_RenderCopy(renderer, texture, NULL, NULL)) goto done;
 
+        // Check the exact same SDL conversion on either side of a disabled draw.
+        if (inactive) {
+            if (SDL_RenderFlush(renderer)) goto done;
+            glReadPixels(0, 0, WIDTH, HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, original);
+        }
         StreamingFrameMeta meta = {.tags = {++sequence}};
         if (streaming_draw_sdl(stage, &meta, sequence, SDL_GetTicks64() * 1000, 0) < 0) goto done;
 
         // Readback is only for the pixel check. The app still owns every swap.
         if (SDL_RenderFlush(renderer)) goto done;
         glReadPixels(0, 0, WIDTH, HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+        if (inactive && memcmp(original, rgba, sizeof(rgba))) goto done;
         if (glGetError() != GL_NO_ERROR ||
             fwrite(rgba, 1, sizeof(rgba), stdout) != sizeof(rgba)) goto done;
         SDL_RenderPresent(renderer);

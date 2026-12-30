@@ -1230,7 +1230,7 @@ impl VrrSettings {
 
     // Both consumers use the launch profile's fifth field. Fixed playback
     // and automatic CLI launches have no saved profile attached.
-    #[cfg(any(windows, target_os = "linux", test))]
+    #[cfg(any(windows, sdl_presenter, test))]
     pub(crate) fn interval_tolerance_us(settings: Option<Self>) -> u32 {
         match settings {
             Some(Self([1, _, _, _, tolerance, _], _)) => tolerance as u32,

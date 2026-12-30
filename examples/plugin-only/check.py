@@ -234,7 +234,14 @@ def drawing(test, mode, raw):
 
     page, = test.manage(warm, "state")["settings"]["pages"]
     test.manage(warm, "save-settings", WARM, page["revision"], '{"enabled":false}')
-    check(render(warm) == before, "disabled draw changed the image")
+    disabled = render(warm)
+    # draw.c also checks the unmodified framebuffer byte for byte in process.
+    if MAC and mode == "gl21":
+        check(len(disabled) == len(before) and disabled[3::4] == before[3::4] and
+              all(abs(x - y) <= 1 for x, y in zip(before, disabled)),
+              "disabled draw changed the image beyond RGBA8 rounding")
+    else:
+        check(disabled == before, "disabled draw changed the image")
     print(f"PASS video-draw/1 ({mode}), 60 frames, {len(before)//4:,} pixels. "
           "Only blue halved. Disabling restores the original image.")
 

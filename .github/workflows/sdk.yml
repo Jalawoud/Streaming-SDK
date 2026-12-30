@@ -308,6 +308,14 @@ jobs:
           cargo fetch --manifest-path abi/Cargo.toml --locked
           python3 -B abi/tests/isolated_client/runtime_values.py --target-dir abi/target/runtime-values
       - run: cargo test --manifest-path runtime/Cargo.toml --workspace --locked
+      - name: Resolve the installed client media libraries before worker startup
+        run: |
+          python3 -I -B - <<'PYTHON'
+          import runpy
+          helpers = runpy.run_path("host/sandbox/src/encoder.py")
+          media = runpy.run_path("host/sandbox/src/client_plugin.py", init_globals=helpers)
+          print("Read-only media files", media["client_runtime"]().count("--ro-bind"))
+          PYTHON
       - run: cargo test --manifest-path runtime/Cargo.toml --locked --lib isolated_filter_adjusts_luma_and_rejects_incorrect_identity -- --ignored
       - run: cargo test --manifest-path runtime/Cargo.toml --locked sdl_draw_source_pixels_and_input -- --ignored
         env:

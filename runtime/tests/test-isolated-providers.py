@@ -21,6 +21,23 @@ SDK = Path(__file__).resolve().parents[2]
 windows = os.name == "nt"
 
 
+def noninteractive_station():
+    # --headless selects a fixture without SDL imports. Windows selects the
+    # dispatcher independently from the visibility of the window station.
+    import ctypes
+    from ctypes import wintypes
+
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.GetProcessWindowStation.restype = wintypes.HANDLE
+    query = user.GetUserObjectInformationW
+    query.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD,
+                      ctypes.POINTER(wintypes.DWORD)]
+    flags = (wintypes.DWORD * 3)()  # USEROBJECTFLAGS
+    if not query(user.GetProcessWindowStation(), 1, flags, ctypes.sizeof(flags), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return not flags[2] & 1  # WSF_VISIBLE
+
+
 def build(plugins, source, owner, *flags):
     library = plugins / (owner + (".dll" if windows else ".so"))
     shared = ["-static-libgcc", "-Wl,--no-undefined"] if windows else ["-fPIC", "-Wl,-z,defs"]
@@ -274,7 +291,7 @@ def run(player, root, headless, measure, bindings, measure_stack=False, rgba=Fal
         planar_only = headless and not rgba
         assert f"checked {6 if planar_only else 7}" in checked.stdout, checked
         if isolated and headless and windows:
-            assert "headless media dispatcher" in checked.stderr, checked
+            assert ("headless media dispatcher" in checked.stderr) == noninteractive_station(), checked
         discovery = command("discover")
         assert json.loads(discovery.stdout) == {"hosts": [{"name": "Room", "address": "demo:7"}]}
         session = command("stream", "demo:7", "room", "--channels=300")
