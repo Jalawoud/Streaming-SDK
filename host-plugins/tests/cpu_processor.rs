@@ -150,12 +150,15 @@ fn run(executable: &Path, db: &Database) -> Result<(), Error> {
     );
     config.generation += 1;
     let next = config.review(&module, db)?;
-    assert_ne!(next.scope, first.scope);
+    assert_eq!(next.scope, first.scope);
     assert_eq!(next.status, Status::Approved);
     decide(db, next, Action::Revoke)?;
     assert_eq!(config.review(&module, db)?.status, Status::Revoked);
     assert!(config.open(&module, db, live.clone(), || true).is_err());
     config.generation -= 1;
+    let revoked = config.review(&module, db)?;
+    assert_eq!(revoked.status, Status::Revoked);
+    decide(db, revoked, Action::Approve)?;
     config.resource = "other".into();
     assert_ne!(config.review(&module, db)?.scope, first.scope);
     config.resource = "preview".into();

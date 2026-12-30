@@ -37,6 +37,8 @@ struct Schedule {
 
 #[derive(Default, Deserialize, Serialize)]
 struct Cached {
+    #[serde(default)]
+    approval: Option<String>,
     available: Option<Version>,
     error: Option<Issue>,
 }
@@ -111,7 +113,7 @@ pub(crate) fn channel(path: &Path) -> Result<String> {
         .unwrap_or_else(|| "stable".into()))
 }
 
-fn cache_key(module: &Module, store: &Store) -> String {
+pub(super) fn cache_key(module: &Module, store: &Store) -> String {
     // Never reuse an offer after a pin, package or baseline change.
     let mut hash = Sha256::new();
     for field in [
@@ -128,10 +130,23 @@ fn cache_key(module: &Module, store: &Store) -> String {
     hex::encode(hash.finalize())
 }
 
-fn apply(store: &Store, module: &Module, action: &str, cache: &mut Cached) -> bool {
+fn apply(
+    store: &Store,
+    module: &Module,
+    action: &str,
+    approval: Option<&str>,
+    cache: &mut Cached,
+) -> bool {
     // A stale or unsigned offer must not survive a failed check.
-    *cache = Cached::default();
-    match store.action(module, action) {
+    let previous = std::mem::take(cache);
+    // Only a check may use the cached token to redisplay a pending decision.
+    // An install always needs an explicit approval from the caller.
+    let token = if action == "check" {
+        previous.approval.as_deref()
+    } else {
+        approval
+    };
+    match store.reviewed_action(module, action, token) {
         Ok(outcome) => {
             if outcome.status == Status::Available {
                 cache.available = Version::parse(&outcome.version).ok();
@@ -139,6 +154,11 @@ fn apply(store: &Store, module: &Module, action: &str, cache: &mut Cached) -> bo
             outcome.status == Status::Selected
         }
         Err(error) => {
+            if let Some(held) = error.downcast_ref::<super::consent::Hold>() {
+                cache.available = Some(held.version.clone());
+                cache.approval = Some(held.token.clone());
+                return false;
+            }
             // Never return raw HTTP, filesystem, key or manifest errors to a UI.
             cache.error = Some(if error.is::<super::Replay>() {
                 Issue::Replay
@@ -262,7 +282,19 @@ fn run_at_with(
     } else {
         INTERVAL
     };
+    let approval = if action == "approve" {
+        let (id, digest) = argument
+            .and_then(|v| v.split_once(':'))
+            .ok_or("missing update approval")?;
+        if id.is_empty() || digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("invalid update approval".into());
+        }
+        argument
+    } else {
+        None
+    };
     let (requested, target) = match (action, argument) {
+        ("approve", Some(token)) => (None,token.split_once(':').map(|v|v.0)),
         ("channel", Some(name)) if embedded.is_some() && channels::NAMES.contains(&name) => (None,None),
         ("policy", Some("off")) => (Some(Mode::Off), None),
         ("policy", Some("check")) => (Some(Mode::Check), None),
@@ -362,6 +394,7 @@ fn run_at_with(
                 "check"
             })
         }
+        "approve" if configured => Some("update"),
         "check" | "update" | "rollback" if configured => Some(action),
         _ => None,
     };
@@ -372,6 +405,7 @@ fn run_at_with(
         let mut changed = false;
         let mut rollback = false;
         let mut available = None;
+        let mut held = None;
         let mut error = None;
         if let Some(store) = &store {
             let key = cache_key(module, store);
@@ -379,7 +413,10 @@ fn run_at_with(
             if let Some(job) = job
                 && target.is_none_or(|id| id == module.id)
             {
-                changed = apply(store, module, job, &mut cache);
+                if approval.is_some() && approval != cache.approval.as_deref() {
+                    return Err("Update changed. Review the current offer.".into());
+                }
+                changed = apply(store, module, job, approval, &mut cache);
             }
             error = cache.error;
             match selection(module, store, action == "status") {
@@ -392,6 +429,7 @@ fn run_at_with(
                         && Version::parse(&selected).is_ok_and(|v| v < *new)
                     {
                         available = Some(new.to_string());
+                        held = cache.approval.clone();
                     }
                 }
                 Err(_) => {
@@ -404,7 +442,7 @@ fn run_at_with(
         entries.push(json!({
             "id":module.id,"contract":module.contract,"target":module.target,"bundled":module.bundled,
             "configured":store.is_some(),"selected":selected,"can_rollback":rollback,
-            "available":available,"error":error.map(Issue::message),"changed":changed
+            "available":available,"approval":held,"error":error.map(Issue::message),"changed":changed
         }));
     }
     if matches!(job, Some("check" | "update")) {

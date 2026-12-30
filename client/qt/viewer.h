@@ -3,6 +3,8 @@
 #include <QElapsedTimer>
 #include <QCoreApplication>
 #include <QTimer>
+#include <QSettings>
+#include <QCryptographicHash>
 #include <QJsonArray>
 #include <QProcess>
 #include <QPointer>
@@ -20,6 +22,7 @@ struct ViewerHost {
   std::function<void(const QString &, Decision)> ask;
   std::function<void()> dismiss;
   std::function<bool(const QString &, const QString &, const QJsonObject &)> save;
+  bool rememberAccess = false;
 };
 
 struct ViewerFollowup {
@@ -318,6 +321,20 @@ public:
         clear();
         return;
       }
+      // Persist access only. Actions such as quit, settings changes and
+      // controller adjustments always require a fresh user decision.
+      QString permission;
+      if (host.rememberAccess && !digest.isEmpty() && proposal["op"] == "access") {
+        const auto subject = QJsonDocument(QJsonArray{id, digest, target.identity,
+            target.endpoint, target.app, proposal}).toJson(QJsonDocument::Compact);
+        permission = "viewerPermissions/v1/" + QString::fromLatin1(
+            QCryptographicHash::hash(subject, QCryptographicHash::Sha256).toHex());
+        if (QSettings().value(permission, false).toBool()) {
+          respond(child, "allow");
+          clear();
+          return;
+        }
+      }
       clock.start();
       auto guard = QPointer<QProcess>(&child);
       auto current = [this, guard, key = nonce, number] {
@@ -329,10 +346,14 @@ public:
         clear();
         if (host.dismiss) host.dismiss();
       });
-      host.ask(text, [this, guard, current](bool yes) {
+      const auto prompt = permission.isEmpty() ? text :
+          text + tr("\nRemember this approval for this plugin and game.");
+      host.ask(prompt, [this, guard, current, permission](bool yes) {
         if (!current() || approved) return;
         approved = yes && !clock.hasExpired(29000);
-        if (!respond(*guard, approved ? "allow" : "deny") || !approved ||
+        const bool sent = respond(*guard, approved ? "allow" : "deny");
+        if (sent && approved && !permission.isEmpty()) QSettings().setValue(permission, true);
+        if (!sent || !approved ||
             proposal["op"] == "access" || proposal["op"] == "set" ||
             proposal["op"] == "activate" || proposal["op"] == "controller" ||
             proposal["op"] == "player") clear();

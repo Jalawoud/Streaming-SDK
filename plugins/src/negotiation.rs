@@ -250,10 +250,15 @@ impl Plan {
     /// Never let an overlay alias observe its data or lend outgoing routes.
     pub fn private_viewer(&self) -> bool {
         (self.automatic_playback()
-            && self
-                .viewer
-                .iter()
-                .any(|grant| matches!(grant, ViewerGrant::Audio | ViewerGrant::Pacing)))
+            && self.viewer.iter().any(|grant| {
+                matches!(
+                    grant,
+                    ViewerGrant::Audio
+                        | ViewerGrant::Pacing
+                        | ViewerGrant::Read
+                        | ViewerGrant::StreamRead
+                )
+            }))
             || self.viewer.iter().any(|grant| {
                 matches!(
                     grant,
@@ -280,6 +285,9 @@ impl Plan {
     pub fn automatic_playback(&self) -> bool {
         use ViewerGrant::*;
         let allowed = [
+            Read,
+            StreamRead,
+            ControllerActivity,
             Audio,
             Pacing,
             VideoSamples,
@@ -294,6 +302,9 @@ impl Plan {
             AudioMix,
         ];
         self.poll_interval() >= std::time::Duration::from_millis(10)
+            // Arrival-driven overlays use the same process as their filter.
+            // Keep their visibility grant on the remembered shared-hook path.
+            && !(self.samples && self.viewer.contains(&Read))
             && !self.viewer.is_empty()
             && self.viewer.iter().all(|grant| allowed.contains(grant))
             && self.channels.is_empty()
@@ -614,18 +625,23 @@ mod tests {
             "audio.samples",
             "audio.mix",
             "audio.equalizer",
+            "visibility.read",
+            "stream.read",
+            "controller.activity",
         ] {
             let local = plan(&[name]);
             assert!(local.automatic_playback(), "{name}");
             assert!(local.private_viewer());
         }
         assert!(!plan(&[]).automatic_playback());
+        let mut overlay = plan(&["visibility.read", "metrics.pacing"]);
+        overlay.samples = true;
+        assert!(!overlay.private_viewer());
+        assert!(!overlay.automatic_playback());
         for other in [
             "stream.settings",
             "fields.read",
-            "stream.read",
             "controller.players",
-            "controller.activity",
             "navigation.menu",
             "ui.menu.contribute",
             "stream.end",

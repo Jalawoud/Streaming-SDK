@@ -447,8 +447,15 @@ impl Scope {
             if !self.live(stop) {
                 return Err("viewer unavailable".into());
             }
+            let watch = self.grants.contains(&Grant::ControllerActivity);
+            if watch && (!controller::SUPPORTED || self.controller_lease().is_none()) {
+                return Err("controller unavailable".into());
+            }
             if !self.grant_media() || !self.live(stop) {
                 return Err("viewer unavailable".into());
+            }
+            if watch && let Some(lease) = &self.controller {
+                lease.watch();
             }
             self.read = Some(true);
             self.fields.refresh();

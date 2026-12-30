@@ -1,4 +1,4 @@
-use super::{Record, RequiredChannel, Status, legacy_allowed, lookup, platform, register, write};
+use super::{Record, RequiredChannel, Status, legacy_allowed, platform, register, write};
 use crate::{
     Database, Error, VerifiedModule,
     interfaces::{Grant, WorkerAccount, WorkerMedia, display},
@@ -29,7 +29,7 @@ pub(crate) struct Deployment<'a> {
     channels: Vec<&'static str>,
     required: Option<RequiredChannel<'static>>,
     local_playback: bool,
-    automatic_plan: Option<&'static str>,
+    automatic_plan: bool,
 }
 
 impl<'a> Deployment<'a> {
@@ -61,7 +61,7 @@ impl<'a> Deployment<'a> {
             channels: vec![],
             required: None,
             local_playback: false,
-            automatic_plan: None,
+            automatic_plan: false,
         }
     }
 
@@ -104,12 +104,8 @@ impl<'a> Deployment<'a> {
         channels: Vec<&'static str>,
         scope: &crate::interfaces::ProcessingScope,
     ) -> Self {
-        self.automatic_plan = match channels.as_slice() {
-            [name @ ("audio_plan" | "frame_plan" | "capture_observe" | "encoder_observe")] => {
-                Some(*name)
-            }
-            _ => None,
-        };
+        self.automatic_plan =
+            !channels.is_empty() && channels.iter().all(|name| super::local_plan(name));
         scope.describe(&mut self.role, &channels);
         for channel in channels {
             self = self.channel(channel, true);
@@ -382,56 +378,42 @@ impl<'a> Deployment<'a> {
             scoped_user: module.session_scope.is_some(),
             files: module.files.paths().clone(),
         };
-        let automatic_channel = if self.local_playback {
-            Some("process")
-        } else {
-            self.automatic_plan
-        };
-        let automatic_candidate = automatic_channel.is_some_and(|channel| {
-            let expected = streaming_host_sdk::privileges::Operation {
-                interface: WORKER_INTERFACE.into(),
-                major: WORKER_MAJOR,
-                operation: channel.into(),
-            };
-            let channels_safe = self
-                .channels
-                .iter()
-                .all(|offered| *offered == channel || *offered == "settings");
-            let required_safe = if channel == "process" {
-                self.local_playback
-                    && self
-                        .required
-                        .is_some_and(|required| required.user_only && required.operation == channel)
-            } else {
-                self.required.is_none()
-            };
-            !module.tracks_updates()
-                && module.privilege_request().is_some_and(|request| {
-                    request.level == Level::User
-                        && request.required.as_slice() == [expected.clone()]
-                        && request.optional.is_empty()
-                        && deployment
-                            .available(request, module.private_defaults)
-                            .is_ok_and(|available| available == [expected])
-                })
-                && module.admin_operations.is_empty()
-                && !module.native_registration()
-                && !module.has_driver_dependencies()
-                && module.files.operations().is_empty()
-                && module.portable.is_none()
-                && module.combinations.is_empty()
-                && self.media.is_none_or(|media| {
-                    media.udp_peers.is_empty()
-                        && media.tcp_peers.is_empty()
-                        && media.peers.is_empty()
-                        && media.encoder.is_none()
-                        && media.gpu.is_none()
-                })
-                && self.display.is_none()
-                && required_safe
-                && channels_safe
-                && deployment.combinations.is_empty()
-        });
+        let automatic_candidate = (self.local_playback || self.automatic_plan)
+            && module.privilege_request().is_some_and(|request| {
+                request.level == Level::User
+                    && !request.required.is_empty()
+                    && request.optional.is_empty()
+                    && request.required.iter().all(|op| {
+                        op.interface == WORKER_INTERFACE
+                            && op.major == WORKER_MAJOR
+                            && if self.local_playback {
+                                op.operation == "process"
+                                    && self
+                                        .required
+                                        .is_some_and(|r| r.user_only && r.operation == "process")
+                            } else {
+                                self.required.is_none() && super::local_plan(&op.operation)
+                            }
+                    })
+                    && self.channels.iter().all(|c| {
+                        *c == "settings" || request.required.iter().any(|op| op.operation == *c)
+                    })
+            })
+            && module.admin_operations.is_empty()
+            && !module.native_registration()
+            && !module.has_driver_dependencies()
+            && module.files.operations().is_empty()
+            && module.portable.is_none()
+            && module.combinations.is_empty()
+            && self.media.is_none_or(|media| {
+                media.udp_peers.is_empty()
+                    && media.tcp_peers.is_empty()
+                    && media.peers.is_empty()
+                    && media.encoder.is_none()
+                    && media.gpu.is_none()
+            })
+            && self.display.is_none()
+            && deployment.combinations.is_empty();
         write(db, |tx| {
             if !governed && !legacy_allowed(tx, module.owner())? {
                 return Err("refusing downgrade to an ungoverned worker".into());
@@ -479,13 +461,16 @@ impl<'a> Deployment<'a> {
                 return Ok(None);
             }
 
-            let prior = automatic_candidate
-                .then(|| lookup(tx, module.owner(), module.artifact_digest(), &scope))
-                .transpose()?
-                .flatten();
+            // A new digest must not override a withdrawal for this role.
+            // Older CPU reviews included the PLAY numbers in the scope.
+            let first = automatic_candidate && !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM worker_permissions WHERE owner=?1 AND platform=?2
+                 AND (scope=?3 OR (?4 AND scope GLOB ?5 AND json_extract(review,'$.status') IN ('denied','revoked'))))",
+                params![module.owner(), platform(), scope, self.local_playback,
+                    self.role.split(" · app ").next().map(|prefix|format!("{prefix} · app * session * PLAY *"))],
+                |row| row.get::<_,bool>(0))?;
             let mut record = register(tx, module, &scope, &deployment, self.required)?;
-            if automatic_candidate
-                && prior.is_none()
+            if first
                 && record.0.status == Status::Pending
                 && record.0.revision == 1
                 && record.0.previous_grants.is_none()
@@ -493,19 +478,15 @@ impl<'a> Deployment<'a> {
                 && !record.0.private_defaults
                 && record.0.files.is_empty()
                 && record.0.request.optional.is_empty()
-                && record.0.request.required.len() == 1
-                && record.0.available == record.0.request.required
+                && record.0.available.len() == record.0.request.required.len()
+                && record
+                    .0
+                    .request
+                    .required
+                    .iter()
+                    .all(|op| record.0.available.contains(op))
                 && record.0.combinations.is_empty()
-                && deployment.combinations.is_empty()
                 && record.0.confirmed_combinations.is_empty()
-                && automatic_channel.is_some_and(|channel| {
-                    record.0.request.required.as_slice()
-                        == [streaming_host_sdk::privileges::Operation {
-                            interface: WORKER_INTERFACE.into(),
-                            major: WORKER_MAJOR,
-                            operation: channel.into(),
-                        }]
-                })
             {
                 record.0.approved = record.0.request.required.clone();
                 record.0.status = Status::Approved;

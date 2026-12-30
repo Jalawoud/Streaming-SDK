@@ -150,6 +150,32 @@ int companion(const QStringList &args) {
 class ViewerTest : public QObject {
   Q_OBJECT
 private slots:
+  void rememberOnlyAccess() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
+    QCoreApplication::setOrganizationName("ViewerPermissionTest");
+    int prompts = 0;
+    for (auto scenario : {"access", "access", "fields", "disconnect", "disconnect"}) {
+      qputenv("VIEWER_TRACE", dir.filePath(QString::number(prompts) + "-" + scenario).toUtf8());
+      qputenv("VIEWER_CASE", scenario);
+      ClientBridge bridge(QCoreApplication::applicationFilePath(), dir.path());
+      bridge.installViewerHost({[&](const QString &, StreamingQt::ViewerHost::Decision answer) {
+        ++prompts;
+        answer(true);
+      }, {}, {}, true});
+      QSignalSpy done(&bridge, &ClientBridge::done);
+      QVERIFY(bridge.run("ui-library-v3", "192.0.2.4", {}));
+      QVERIFY(done.wait());
+      QVERIFY(done.takeFirst().first().toBool());
+      QVERIFY(bridge.run("stream", "192.0.2.4", {"3", "--resume","--bitrate=20000"}));
+      QVERIFY(done.wait());
+      QVERIFY(done.takeFirst().first().toBool());
+    }
+    QCOMPARE(prompts, 4);
+  }
+
   void effects_data() {
     QTest::addColumn<QByteArray>("scenario");
     for (const auto *s : {"access", "navigation", "fields", "set", "bad-field", "settings", "reconnect", "disconnect", "end", "deny",

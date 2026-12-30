@@ -469,6 +469,10 @@ fn automatic_playback_excludes_optional_storage_and_device_roles() -> Result<(),
     };
     let account = WorkerAccount::select(WorkerAccount::for_test())?;
     let db = Database::in_memory()?;
+    let channels = vec!["audio_plan", "frame_plan"];
+    let combined = signed(9, "user", &channels, &[])?;
+    let role = Deployment::new("local plans", account).plans(channels, &ProcessingScope::default());
+    assert!(role.preview(&combined, &db)?.unwrap().automatic);
     for name in [
         "audio_plan",
         "frame_plan",
@@ -557,5 +561,119 @@ fn automatic_playback_excludes_optional_storage_and_device_roles() -> Result<(),
     for level in ["admin", "root"] {
         assert!(signed(4, level, &["frame_plan"], &[]).is_err());
     }
+    Ok(())
+}
+
+#[test]
+#[cfg(any(target_os = "linux", windows))]
+fn playback_consent_survives_restarts_and_respects_revocation() -> Result<(), Error> {
+    use crate::interfaces::{
+        WorkerAccount,
+        cpu_processor::{Access, Config, Source},
+    };
+    use streaming_host_sdk::cpu_processor::Format;
+    let module = signed(1, "user", &["process"], &[])?;
+    let db = Database::in_memory()?;
+    let mut config = Config {
+        application: "example".into(),
+        resource: "preview".into(),
+        source: Source::Synthetic,
+        app_id: 24,
+        session_id: 412,
+        generation: 1,
+        format: Format {
+            width: 320,
+            height: 180,
+        },
+        account: WorkerAccount::for_test(),
+    };
+    let first = config.review_for(Access::Read, &module, &db)?;
+    for i in 2..=1030 {
+        config.session_id += 1;
+        config.generation = i;
+        let row = config.review_for(Access::Read, &module, &db)?;
+        assert_eq!(row.status, Status::Approved);
+    }
+    assert_eq!(list(&db)?.len(), 1);
+    decide(&db, choice(&first, Action::Revoke))?;
+    config.generation += 1;
+    assert_eq!(
+        config.review_for(Access::Read, &module, &db)?.status,
+        Status::Revoked
+    );
+    let update = signed(2, "user", &["process"], &[])?;
+    assert_ne!(
+        config.review_for(Access::Read, &update, &db)?.status,
+        Status::Approved
+    );
+    Ok(())
+}
+
+#[test]
+fn local_additions_renew_but_external_and_elevated_changes_wait() -> Result<(), Error> {
+    let db = Database::in_memory()?;
+    let old = signed(1, "user", &["state"], &[])?;
+    let prior = register_at(&db, &old, "local")?.0;
+    decide(&db, choice(&prior, Action::Approve))?;
+    let safe = signed(2, "user", &["state", "settings"], &[])?;
+    assert_eq!(register_at(&db, &safe, "local")?.0.status, Status::Approved);
+    for (index, op) in ["network.tcp.reports", "file.read.input"]
+        .iter()
+        .enumerate()
+    {
+        let risk = signed(3 + index as u8, "user", &["state", op], &[])?;
+        assert_eq!(register_at(&db, &risk, "local")?.0.status, Status::Pending);
+    }
+    let admin = signed(5, "admin", &["state"], &[])?;
+    assert_eq!(register_at(&db, &admin, "local")?.0.status, Status::Pending);
+    Ok(())
+}
+
+#[test]
+fn independent_reviews_do_not_expire_or_fill_a_global_quota() -> Result<(), Error> {
+    let db = Database::in_memory()?;
+    let module = signed(1, "user", &["state"], &[])?;
+    let first = register_at(&db, &module, "initial")?.0;
+    decide(&db, choice(&first, Action::Approve))?;
+    write(&db, |tx| {
+        for n in 0..1024 {
+            register(tx, &module, &format!("app-{n}"), &deployment(), None)?;
+        }
+        Ok(())
+    })?;
+    assert_eq!(list(&db)?.len(), 1025);
+    assert_eq!(
+        register_at(&db, &module, "initial")?.0.status,
+        Status::Approved
+    );
+    Ok(())
+}
+
+#[test]
+fn managed_local_update_continues_until_new_outbound_access() -> Result<(), Error> {
+    let db = Database::in_memory()?;
+    let first = signed(1, "user", &["state"], &[])?;
+    write(&db, |tx| {
+        tx.execute(
+            "INSERT INTO worker_deployments(owner,platform,scope,available) VALUES (?1,?2,'app',?3)",
+            rusqlite::params![first.owner(), platform(), serde_json::to_string(&deployment())?],
+        )?;
+        Ok(())
+    })?;
+    decide(
+        &db,
+        choice(&register_at(&db, &first, "app")?.0, Action::Approve),
+    )?;
+    let local = signed(2, "user", &["state", "settings"], &[])?;
+    check_selection(&db, &local, Some(first.artifact_digest()), true)?;
+    let external = signed(3, "user", &["state", "network.tcp.reports"], &[])?;
+    let install = || check_selection(&db, &external, Some(local.artifact_digest()), true);
+    assert!(install().is_err());
+    let pending = list(&db)?
+        .into_iter()
+        .find(|r| r.status == Status::Pending)
+        .unwrap();
+    decide(&db, choice(&pending, Action::Approve))?;
+    install()?;
     Ok(())
 }

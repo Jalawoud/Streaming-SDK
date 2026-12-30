@@ -2,6 +2,7 @@
 //! contracts. Only a local operator can pin a repository and signing key.
 mod channels;
 pub mod components;
+mod consent;
 #[path = "../../../host/shared/github.rs"]
 mod github;
 pub mod updater;
@@ -360,6 +361,9 @@ impl<'a> Store<'a> {
         })
     }
     fn action(&self, m: &Module, action: &str) -> Result<Outcome> {
+        self.reviewed_action(m, action, None)
+    }
+    fn reviewed_action(&self, m: &Module, action: &str, approval: Option<&str>) -> Result<Outcome> {
         let outcome = |version, status| {
             Ok(Outcome {
                 id: m.id.into(),
@@ -434,9 +438,19 @@ impl<'a> Store<'a> {
                     return Err(Replay.into());
                 }
                 if action == "check" {
+                    if let Some(previous) = approval
+                        && previous == consent::token(self, m, &state, &offer)?
+                    {
+                        return Err(consent::Hold {
+                            token: previous.to_owned(),
+                            version: meta.version,
+                        }
+                        .into());
+                    }
                     return outcome(meta.version.to_string(), Status::Available);
                 }
-                self.load(m, &offer, true)?;
+                let candidate = self.load(m, &offer, true)?;
+                consent::check(self, m, &state, &offer, &candidate, approval)?;
                 state.highest = Some(meta.version);
                 state.previous = state.current.replace(offer);
             }

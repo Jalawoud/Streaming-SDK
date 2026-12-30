@@ -205,7 +205,7 @@ pub(super) fn evaluate(
         {
             combinations::project_legacy(&mut prior)?;
             if prior.status == Status::Approved && prior.request.level != Level::Root {
-                if let Some(review) = carry(&prior, &next, deployment)? {
+                if let Some(review) = carry(&prior, &next, deployment, !replaced)? {
                     return Ok(Outcome::Renew(Plan {
                         new,
                         review,
@@ -228,6 +228,7 @@ fn carry(
     prior: &Review,
     next: &Review,
     deployment: &DeploymentPolicy,
+    allow_additions: bool,
 ) -> Result<Option<Review>, Error> {
     if next.request.level == Level::Admin && prior.request.level != Level::Admin {
         return Ok(None);
@@ -263,6 +264,20 @@ fn carry(
         .filter(|op| review.available.contains(op))
         .cloned()
         .collect();
+    // Carry only the rights actually used by the new package. Never turn
+    // a previously unselected option into an implicit approval.
+    if allow_additions && next.request.level == Level::User && prior.request.level == Level::User {
+        for op in &next.request.required {
+            if super::safe_addition(op)
+                && next.available.contains(op)
+                && !prior.request.optional.contains(op)
+                && !review.approved.contains(op)
+            {
+                review.approved.push(op.clone());
+            }
+        }
+        review.approved.sort_unstable();
+    }
     if !review
         .request
         .required

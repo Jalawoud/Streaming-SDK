@@ -7,9 +7,12 @@ Use this opt-in API when a host has **CPU pixels** and needs a plugin to change 
 A new signed, isolated User processor requesting only the required
 `streaming.worker` operation `process` can receive an automatic grant.
 The host still verifies the package and records the exact role and source.
-Check the returned review status before opening. Optional requests, managed
-updates and additional access require review. Revoking a grant prevents
-automatic reapproval of that deployment.
+Check the returned review status before opening. A new PLAY reuses the
+decision for the same publisher, plugin, account, application, source,
+resource, access mode and frame format. The processor still verifies
+the current session and generation. A signed update within this scope
+can keep the grant. Revocation prevents automatic reapproval.
+The database retains earlier decisions without a 1,024-record cutoff.
 
 ## Build and verify
 

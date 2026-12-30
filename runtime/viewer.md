@@ -24,7 +24,8 @@ statistics overlay could use the following projection.
 ```
 
 The first snapshot starts the playback grant. On Linux and Windows a live, private
-sandbox worker can receive it automatically for audio and pacing metrics, video
+sandbox worker can receive it automatically for visibility, stream information,
+controller activity, audio and pacing metrics, video
 samples, monochrome, CPU frame roles, audio samples, levels, mixing and equalization.
 Declare only the features you use. Reading, replacing, transforming and generating
 frames remain distinct. A write-only worker receives no original pixels.
@@ -33,7 +34,10 @@ Automatic playback requires a poll interval of at least 10 ms and no additional
 capabilities, channels, settings fields, menu surface, units or H.264 level override.
 Other requests, including in-process hooks, use the launcher review flow.
 Revocation stops access for that activation. The trusted launcher identifies the requesting hook and shows the worker image digest
-prefix when available. The decision belongs to that hook and playback. Denial leaves the data
+prefix when available. A launcher can opt into remembering approval for the
+same sandbox image, hook, host, game and access request. An arrival-driven
+visibility overlay sharing its worker with a filter uses this review path.
+Denial leaves the data
 unavailable for that activation. Each persistent write, reconnect, local disconnect and remote
 end request requires a separate host confirmation. A manifest declaration or another plugin's
 message cannot authorize an effect. A caller with previous read access can intentionally forward

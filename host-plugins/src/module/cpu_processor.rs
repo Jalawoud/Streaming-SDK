@@ -103,28 +103,26 @@ impl Config {
             Source::Synthetic => "synthetic",
             Source::Desktop => "desktop",
         };
+        // The preference survives a new PLAY. The live processor below still
+        // owns an independent source lease, session ID and generation.
         let role = if access == Access::Transform {
             format!(
-                "CPU processor v1 · {} · {} {} · app {} session {} PLAY {} · {}x{} BGRA8 full sRGB · capacity 1",
+                "CPU processor v1 · {} · {} {} · app {} · {}x{} BGRA8 full sRGB · capacity 1",
                 self.application,
                 source,
                 self.resource,
                 self.app_id,
-                self.session_id,
-                self.generation,
                 self.format.width,
                 self.format.height,
             )
         } else {
             format!(
-                "CPU processor v1 · {} · {} · {} {} · app {} session {} PLAY {} · {}x{} BGRA8 full sRGB · capacity 1",
+                "CPU processor v1 · {} · {} · {} {} · app {} · {}x{} BGRA8 full sRGB · capacity 1",
                 access.label(),
                 self.application,
                 source,
                 self.resource,
                 self.app_id,
-                self.session_id,
-                self.generation,
                 self.format.width,
                 self.format.height,
             )
