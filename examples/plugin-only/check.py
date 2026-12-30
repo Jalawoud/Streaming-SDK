@@ -172,24 +172,22 @@ class Example:
 
 
 def drawing(test, mode, raw):
-    if WIN:
+    # Preconvert once for legacy GL as well as D3D. Independent macOS SDL
+    # YUV conversions can differ by one code even with the effect disabled.
+    if WIN or mode == "gl21":
         raw = sp.check_output([*FFMPEG, "-f", "rawvideo", "-video_size", "1280x720",
                                "-pix_fmt", "yuv420p", "-i", "pipe:0", "-vf", "scale=160:90",
                                "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"], input=raw, timeout=90)
     flags, sources, libs = draw_flags(mode, test.env, test.sdk / "modules/client")
+    if mode == "gl21":
+        flags.append("-DDRAW_RGBA_INPUT")
     app = test.work / ("draw.exe" if WIN else "draw")
     sp.check_call([*test.cc, *flags, "-DWITH_DRAW", HERE / "viewer.c", *sources, *test.link, *libs, "-o", app])
-
-    def package_effect(name, *defines):
-        package = test.work / name
-        package.mkdir(0o700)
-        sp.check_call([*test.cc, *flags, *SHARED, *defines, test.examples / "draw/warm.c",
-                       *libs, "-o", package / (WARM + EXT)])
-        shutil.copyfile(test.examples / "draw/video-draw.warm.json", package / "video-draw.warm.json")
-        test.seal(package)
-        return package
-
-    warm = package_effect("draw package")
+    warm = test.work / "draw package"
+    warm.mkdir(0o700)
+    sp.check_call([*test.cc, *flags, *SHARED, test.examples / "draw/warm.c", *libs, "-o", warm / (WARM + EXT)])
+    shutil.copyfile(test.examples / "draw/video-draw.warm.json", warm / "video-draw.warm.json")
+    test.seal(warm)
 
     def render(package, mode="--draw"):
         return sp.check_output([app, test.data, package, mode], input=raw, timeout=90, env=test.env)
@@ -198,25 +196,22 @@ def drawing(test, mode, raw):
     after = render(warm)
     if WIN:
         check(before == raw, "D3D11 baseline changed a byte")
+    elif mode == "gl21":
+        # glReadPixels returns rows from the bottom up.
+        stride = 160 * 4
+        rows = [raw[i:i + stride] for i in range(0, len(raw), stride)]
+        flipped = b"".join(row for i in range(0, len(rows), 90) for row in reversed(rows[i:i + 90]))
+        check(before == flipped, "GL21 baseline changed a byte")
     check(len(before) == len(after) == 60 * 160 * 90 * 4, "expected 60 RGBA pictures")
-    reference = before
-    if mode == "gl21":
-        # Legacy macOS GL can round a filtered RGBA8 round trip by one code.
-        # Measure that pass independently, then require exact R/G/A from warm.
-        reference = render(package_effect("identity", "-DWARM_IDENTITY_CONTROL"))
-        check(len(reference) == len(before) and reference[3::4] == before[3::4],
-              "identity pass changed frame length or alpha")
-        check(all(abs(x - y) <= int(MAC) for x, y in zip(before, reference)),
-              "identity pass changed picture beyond RGBA8 rounding")
     for channel in (0, 1, 3):
-        a, b = reference[channel::4], after[channel::4]
+        a, b = before[channel::4], after[channel::4]
         if a != b:
             index = next(i for i, (x, y) in enumerate(zip(a, b)) if x != y)
             raise RuntimeError(f"unexpected {'RGBA'[channel]} change at pixel {index}: "
                                f"{a[index]} to {b[index]}, largest delta "
                                f"{max(abs(x - y) for x, y in zip(a, b))}")
-    check(reference != after, "missing colour effect")
-    check(all(abs(old - 2 * new) <= 1 for old, new in zip(reference[2::4], after[2::4])),
+    check(before != after, "missing colour effect")
+    check(all(abs(old - 2 * new) <= 1 for old, new in zip(before[2::4], after[2::4])),
           "wrong blue channel")
     # The same viewport supplied by the viewer or the packaged Zoom
     # provider must compose identically with a separately packaged effect.
@@ -234,14 +229,7 @@ def drawing(test, mode, raw):
 
     page, = test.manage(warm, "state")["settings"]["pages"]
     test.manage(warm, "save-settings", WARM, page["revision"], '{"enabled":false}')
-    disabled = render(warm)
-    # draw.c also checks the unmodified framebuffer byte for byte in process.
-    if MAC and mode == "gl21":
-        check(len(disabled) == len(before) and disabled[3::4] == before[3::4] and
-              all(abs(x - y) <= 1 for x, y in zip(before, disabled)),
-              "disabled draw changed the image beyond RGBA8 rounding")
-    else:
-        check(disabled == before, "disabled draw changed the image")
+    check(render(warm) == before, "disabled draw changed the image")
     print(f"PASS video-draw/1 ({mode}), 60 frames, {len(before)//4:,} pixels. "
           "Only blue halved. Disabling restores the original image.")
 
