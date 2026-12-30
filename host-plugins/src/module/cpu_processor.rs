@@ -129,10 +129,12 @@ impl Config {
                 self.format.height,
             )
         };
-        Ok(Deployment::new(role, account).requiring_user(OPERATION))
+        Ok(Deployment::new(role, account)
+            .requiring_user(OPERATION)
+            .local_playback())
     }
 
-    /// Register for a separate operator decision. Starts no process.
+    /// Register the scoped local playback approval. Starts no process.
     pub fn review(&self, module: &VerifiedModule, db: &Database) -> Result<Review, Error> {
         self.review_for(Access::Transform, module, db)
     }

@@ -23,8 +23,16 @@ statistics overlay could use the following projection.
 }
 ```
 
-The first snapshot needs operator consent for the listed read scopes, optional menu participation,
-video sampling, audio controls and visibility control. The trusted launcher identifies the requesting hook and shows the worker image digest
+The first snapshot starts the playback grant. On Linux and Windows a live, private
+sandbox worker can receive it automatically for audio and pacing metrics, video
+samples, monochrome, CPU frame roles, audio samples, levels, mixing and equalization.
+Declare only the features you use. Reading, replacing, transforming and generating
+frames remain distinct. A write-only worker receives no original pixels.
+
+Automatic playback requires a poll interval of at least 10 ms and no additional
+capabilities, channels, settings fields, menu surface, units or H.264 level override.
+Other requests, including in-process hooks, use the launcher review flow.
+Revocation stops access for that activation. The trusted launcher identifies the requesting hook and shows the worker image digest
 prefix when available. The decision belongs to that hook and playback. Denial leaves the data
 unavailable for that activation. Each persistent write, reconnect, local disconnect and remote
 end request requires a separate host confirmation. A manifest declaration or another plugin's
@@ -81,7 +89,7 @@ a video bitrate patch. The next negotiation can select a lower actual rate.
 
 ## Request monochrome playback
 
-Declare `video.monochrome` and request snapshot access. After confirmation, send
+Declare `video.monochrome` and request snapshot access. After the grant, send
 `{"op":"monochrome","enabled":true}` to neutralize the chroma planes of complete
 8-bit or 10-bit frames before local overlays. Use `false` to withdraw this
 hook's request. Other approved hooks retain their own choices. This grant
@@ -89,8 +97,7 @@ does not return any pixels. It can disable direct presentation while active.
 
 ## Observe decoded game video
 
-Request `video.samples` on a matching private hook and poll `snapshot`. The launcher
-asks for access to potentially private video during this playback. Full-frame access requires a separate frame grant. The first approved request creates a fresh slot. Each subsequent
+Request `video.samples` on a matching private hook and poll `snapshot`. The grant covers potentially private video during this playback. Full-frame access requires a separate frame grant. The first approved request creates a fresh slot. Each subsequent
 snapshot consumes at most one `picture`, omitted when no fresh sample is available.
 The latest sample replaces the last one and expires after one second. Worker
 retirement, launcher withdrawal or a new activation ends access.
@@ -155,9 +162,9 @@ message channels or use authenticated connected requests. See the
 ## Process decoded game audio
 
 The [Quiet and Center examples](../client/examples/viewer/README.md#quiet-and-center)
-use two independent, explicitly approved scopes. Neither follows from `metrics.audio`.
+use two independent scopes. Neither follows from `metrics.audio`.
 Each requires an active `session-hooks/1` binding and a matching protocol declaration.
-Request a snapshot first to show the per-playback consent dialog. Hooks with local
+Request a snapshot first to obtain the playback grant. Hooks with local
 device scopes use a private worker in isolated mode. They cannot join an overlay
 worker, declare transport message channels or make authenticated connected requests.
 

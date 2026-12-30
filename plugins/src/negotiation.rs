@@ -249,25 +249,58 @@ impl Plan {
     /// These local device scopes require a separate session-hook worker.
     /// Never let an overlay alias observe its data or lend outgoing routes.
     pub fn private_viewer(&self) -> bool {
-        self.viewer.iter().any(|grant| {
-            matches!(
-                grant,
-                ViewerGrant::VideoSamples
-                    | ViewerGrant::Monochrome
-                    | ViewerGrant::FrameRead
-                    | ViewerGrant::FrameWrite
-                    | ViewerGrant::FrameTransform
-                    | ViewerGrant::FrameGenerate
-                    | ViewerGrant::AudioSamples
-                    | ViewerGrant::AudioLevels
-                    | ViewerGrant::AudioEqualizer
-                    | ViewerGrant::AudioMix
-                    | ViewerGrant::ControllerActivity
-                    | ViewerGrant::ControllerPlayers
-                    | ViewerGrant::ControllerDeadzone
-                    | ViewerGrant::FeedbackAttenuate
-            )
-        })
+        (self.automatic_playback()
+            && self
+                .viewer
+                .iter()
+                .any(|grant| matches!(grant, ViewerGrant::Audio | ViewerGrant::Pacing)))
+            || self.viewer.iter().any(|grant| {
+                matches!(
+                    grant,
+                    ViewerGrant::VideoSamples
+                        | ViewerGrant::Monochrome
+                        | ViewerGrant::FrameRead
+                        | ViewerGrant::FrameWrite
+                        | ViewerGrant::FrameTransform
+                        | ViewerGrant::FrameGenerate
+                        | ViewerGrant::AudioSamples
+                        | ViewerGrant::AudioLevels
+                        | ViewerGrant::AudioEqualizer
+                        | ViewerGrant::AudioMix
+                        | ViewerGrant::ControllerActivity
+                        | ViewerGrant::ControllerPlayers
+                        | ViewerGrant::ControllerDeadzone
+                        | ViewerGrant::FeedbackAttenuate
+                )
+            })
+    }
+
+    /// A narrow local media plan can start without a prompt once it is bound
+    /// to a private session hook. Every extra route requires manual approval.
+    pub fn automatic_playback(&self) -> bool {
+        use ViewerGrant::*;
+        let allowed = [
+            Audio,
+            Pacing,
+            VideoSamples,
+            Monochrome,
+            FrameRead,
+            FrameWrite,
+            FrameTransform,
+            FrameGenerate,
+            AudioSamples,
+            AudioLevels,
+            AudioEqualizer,
+            AudioMix,
+        ];
+        self.poll_interval() >= std::time::Duration::from_millis(10)
+            && !self.viewer.is_empty()
+            && self.viewer.iter().all(|grant| allowed.contains(grant))
+            && self.channels.is_empty()
+            && self.viewer_fields.is_empty()
+            && self.viewer_surface.is_none()
+            && !self.units
+            && self.max_h264_level.is_none()
     }
 
     pub(crate) fn flags(&self) -> u32 {
@@ -561,6 +594,50 @@ mod tests {
         }
         let metrics: Plan = serde_json::from_value(json!({"viewer":["metrics.audio"]})).unwrap();
         assert!(!metrics.private_viewer());
+    }
+
+    #[test]
+    fn automatic_playback_is_a_closed_local_allowlist() {
+        let plan = |names: &[&str]| -> Plan {
+            serde_json::from_value(json!({"viewer":names,"poll_ms":50})).unwrap()
+        };
+        for name in [
+            "metrics.audio",
+            "metrics.pacing",
+            "video.samples",
+            "video.monochrome",
+            "video.frame.read",
+            "video.frame.write",
+            "video.frame.transform",
+            "video.frame.generate",
+            "audio.levels",
+            "audio.samples",
+            "audio.mix",
+            "audio.equalizer",
+        ] {
+            let local = plan(&[name]);
+            assert!(local.automatic_playback(), "{name}");
+            assert!(local.private_viewer());
+        }
+        assert!(!plan(&[]).automatic_playback());
+        for other in [
+            "stream.settings",
+            "fields.read",
+            "stream.read",
+            "controller.players",
+            "controller.activity",
+            "navigation.menu",
+            "ui.menu.contribute",
+            "stream.end",
+            "stream.horizon",
+        ] {
+            assert!(!plan(&["video.frame.transform", other]).automatic_playback());
+        }
+        let with_channel: Plan = serde_json::from_value(json!({
+            "viewer":["metrics.pacing"],"poll_ms":20,
+            "channels":[{"offer":"x-test","value":1,"messages":[{"id":6000,"send":true,"max":4,"reliable":true}]}]
+        })).unwrap();
+        assert!(!with_channel.automatic_playback());
     }
 
     #[test]

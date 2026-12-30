@@ -135,6 +135,7 @@ struct Owner {
     _channel: Arc<Channel>,
     broker: abi::Context,
     alive: Arc<AtomicBool>,
+    private_session_hooks: bool,
 }
 
 pub(super) fn image_digest(module: &abi::Module) -> Option<[u8; 32]> {
@@ -148,6 +149,13 @@ pub(super) fn current_activation(module: &abi::Module) -> bool {
         return true;
     };
     active(&owner._channel)
+}
+
+pub(super) fn private_session_hooks(module: &abi::Module) -> bool {
+    let Some(owner) = module.external_owner::<Owner>() else {
+        return false;
+    };
+    owner.private_session_hooks && owner.alive.load(Ordering::Acquire) && active(&owner._channel)
 }
 
 #[unsafe(no_mangle)]
@@ -236,6 +244,7 @@ fn bridge_with(
         _channel: channel,
         broker,
         alive: Arc::new(AtomicBool::new(true)),
+        private_session_hooks: contract == "session-hooks/1" && private,
     });
     // SAFETY: the metadata and broker live through the synchronous bind.
     if !unsafe { streaming_external_bind(broker, bindings.as_ptr(), bindings.len()) } {

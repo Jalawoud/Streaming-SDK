@@ -1,4 +1,4 @@
-use super::{Record, RequiredChannel, Status, legacy_allowed, platform, register, write};
+use super::{Record, RequiredChannel, Status, legacy_allowed, lookup, platform, register, write};
 use crate::{
     Database, Error, VerifiedModule,
     interfaces::{Grant, WorkerAccount, WorkerMedia, display},
@@ -28,6 +28,8 @@ pub(crate) struct Deployment<'a> {
     display: Option<&'a display::Target>,
     channels: Vec<&'static str>,
     required: Option<RequiredChannel<'static>>,
+    local_playback: bool,
+    automatic_plan: Option<&'static str>,
 }
 
 impl<'a> Deployment<'a> {
@@ -58,7 +60,16 @@ impl<'a> Deployment<'a> {
             display: None,
             channels: vec![],
             required: None,
+            local_playback: false,
+            automatic_plan: None,
         }
+    }
+
+    /// Trusted host opt-in for a narrowly scoped local playback worker.
+    /// The marker is deployment metadata and is never inferred from role text.
+    pub(crate) fn local_playback(mut self) -> Self {
+        self.local_playback = true;
+        self
     }
 
     pub fn services(mut self, grants: &'a [Grant]) -> Self {
@@ -93,6 +104,12 @@ impl<'a> Deployment<'a> {
         channels: Vec<&'static str>,
         scope: &crate::interfaces::ProcessingScope,
     ) -> Self {
+        self.automatic_plan = match channels.as_slice() {
+            [name @ ("audio_plan" | "frame_plan" | "capture_observe" | "encoder_observe")] => {
+                Some(*name)
+            }
+            _ => None,
+        };
         scope.describe(&mut self.role, &channels);
         for channel in channels {
             self = self.channel(channel, true);
@@ -365,6 +382,56 @@ impl<'a> Deployment<'a> {
             scoped_user: module.session_scope.is_some(),
             files: module.files.paths().clone(),
         };
+        let automatic_channel = if self.local_playback {
+            Some("process")
+        } else {
+            self.automatic_plan
+        };
+        let automatic_candidate = automatic_channel.is_some_and(|channel| {
+            let expected = streaming_host_sdk::privileges::Operation {
+                interface: WORKER_INTERFACE.into(),
+                major: WORKER_MAJOR,
+                operation: channel.into(),
+            };
+            let channels_safe = self
+                .channels
+                .iter()
+                .all(|offered| *offered == channel || *offered == "settings");
+            let required_safe = if channel == "process" {
+                self.local_playback
+                    && self
+                        .required
+                        .is_some_and(|required| required.user_only && required.operation == channel)
+            } else {
+                self.required.is_none()
+            };
+            !module.tracks_updates()
+                && module.privilege_request().is_some_and(|request| {
+                    request.level == Level::User
+                        && request.required.as_slice() == [expected.clone()]
+                        && request.optional.is_empty()
+                        && deployment
+                            .available(request, module.private_defaults)
+                            .is_ok_and(|available| available == [expected])
+                })
+                && module.admin_operations.is_empty()
+                && !module.native_registration()
+                && !module.has_driver_dependencies()
+                && module.files.operations().is_empty()
+                && module.portable.is_none()
+                && module.combinations.is_empty()
+                && self.media.is_none_or(|media| {
+                    media.udp_peers.is_empty()
+                        && media.tcp_peers.is_empty()
+                        && media.peers.is_empty()
+                        && media.encoder.is_none()
+                        && media.gpu.is_none()
+                })
+                && self.display.is_none()
+                && required_safe
+                && channels_safe
+                && deployment.combinations.is_empty()
+        });
         write(db, |tx| {
             if !governed && !legacy_allowed(tx, module.owner())? {
                 return Err("refusing downgrade to an ungoverned worker".into());
@@ -408,9 +475,44 @@ impl<'a> Deployment<'a> {
                     }
                 }
             }
-            governed
-                .then(|| register(tx, module, &scope, &deployment, self.required))
-                .transpose()
+            if !governed {
+                return Ok(None);
+            }
+
+            let prior = automatic_candidate
+                .then(|| lookup(tx, module.owner(), module.artifact_digest(), &scope))
+                .transpose()?
+                .flatten();
+            let mut record = register(tx, module, &scope, &deployment, self.required)?;
+            if automatic_candidate
+                && prior.is_none()
+                && record.0.status == Status::Pending
+                && record.0.revision == 1
+                && record.0.previous_grants.is_none()
+                && record.0.request.level == Level::User
+                && !record.0.private_defaults
+                && record.0.files.is_empty()
+                && record.0.request.optional.is_empty()
+                && record.0.request.required.len() == 1
+                && record.0.available == record.0.request.required
+                && record.0.combinations.is_empty()
+                && deployment.combinations.is_empty()
+                && record.0.confirmed_combinations.is_empty()
+                && automatic_channel.is_some_and(|channel| {
+                    record.0.request.required.as_slice()
+                        == [streaming_host_sdk::privileges::Operation {
+                            interface: WORKER_INTERFACE.into(),
+                            major: WORKER_MAJOR,
+                            operation: channel.into(),
+                        }]
+                })
+            {
+                record.0.approved = record.0.request.required.clone();
+                record.0.status = Status::Approved;
+                record.0.automatic = true;
+                record.1 = super::renewal::save(tx, &mut record.0, None)?;
+            }
+            Ok(Some(record))
         })
     }
     fn resolve(

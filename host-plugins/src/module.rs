@@ -353,6 +353,10 @@ impl VerifiedModule {
     pub(crate) fn tracks_updates(&self) -> bool {
         self.updates != UpdateMode::Fixed
     }
+    #[cfg(any(target_os = "linux", windows))]
+    pub(crate) fn has_driver_dependencies(&self) -> bool {
+        !self.drivers.is_empty()
+    }
     pub(crate) fn owner(&self) -> &str {
         &self.owner
     }

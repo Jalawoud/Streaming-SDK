@@ -239,9 +239,9 @@ fn exercise_signed_frame_plan(
     let mut selected: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
     selected["providers"][0]["session_scope"] = serde_json::json!({"applications":[1]});
     fs::write(&path, serde_json::to_vec(&selected)?)?;
-    let pending = session_config::review(&store, &path)?.remove(0);
-    assert!(load()?.provider_owner("example.color", 1).is_none());
-    let approval = decide(pending, Action::Approve)?;
+    let approval = session_config::review(&store, &path)?.remove(0);
+    assert!(approval.automatic);
+    assert_eq!(approval.approved, approval.request.required);
     let graph = load()?;
     {
         let grants = graph.hook_grants(FRAME_PLAN.name()).unwrap();

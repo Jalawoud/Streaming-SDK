@@ -69,6 +69,10 @@ pub struct Isolation {
 pub struct Review {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isolation: Option<Isolation>,
+    /// True only when the host issued this exact grant under an automatic
+    /// trusted local-playback deployment policy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic: bool,
     pub owner: String,
     pub artifact: String,
     pub platform: String,
@@ -298,6 +302,7 @@ fn candidate(
     }
     let review = Review {
         isolation: None,
+        automatic: false,
         owner: module.owner().into(),
         artifact: module.artifact_digest().into(),
         platform: platform(),
@@ -399,6 +404,7 @@ fn apply(db: &Database, decision: Decision, origin: Origin) -> Result<Record, Er
         if review.revision != decision.revision {
             return Err(StateError::Conflict.into());
         }
+        review.automatic = false;
         if review.status == Status::Unsupported
             || (!matches!(decision.action, Action::Approve | Action::Extend)
                 && (!decision.optional.is_empty() || !decision.confirm_combinations.is_empty()))

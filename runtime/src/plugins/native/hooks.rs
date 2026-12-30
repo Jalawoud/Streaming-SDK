@@ -135,6 +135,11 @@ impl Instance<Stream> {
         let digest = super::external::image_digest(self.module());
         #[cfg(not(any(target_os = "linux", windows)))]
         let digest = None;
+        #[cfg(any(target_os = "linux", windows))]
+        let automatic_playback =
+            super::external::private_session_hooks(self.module()) && plan.automatic_playback();
+        #[cfg(not(any(target_os = "linux", windows)))]
+        let automatic_playback = false;
         crate::viewer::Scope::new(
             viewer,
             self.module().id.clone(),
@@ -144,6 +149,7 @@ impl Instance<Stream> {
             self.module().activation_guard(),
         )
         .with_surface(plan.viewer_surface.clone())
+        .with_automatic_playback(automatic_playback)
     }
 
     pub fn active(&self) -> bool {

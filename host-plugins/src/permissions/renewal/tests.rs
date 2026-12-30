@@ -459,3 +459,103 @@ fn unordered_legacy_history_cannot_restore_more_than_the_installed_version() -> 
     );
     Ok(())
 }
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn automatic_playback_excludes_optional_storage_and_device_roles() -> Result<(), Error> {
+    use crate::{
+        interfaces::{ProcessingScope, WorkerAccount},
+        permissions::Deployment,
+    };
+    let account = WorkerAccount::select(WorkerAccount::for_test())?;
+    let db = Database::in_memory()?;
+    for name in [
+        "audio_plan",
+        "frame_plan",
+        "capture_observe",
+        "encoder_observe",
+    ] {
+        let module = signed(1, "user", &[name], &[])?;
+        let role = || {
+            Deployment::new("signed local plan", account)
+                .channel("settings", true)
+                .plans(vec![name], &ProcessingScope::default())
+        };
+        let r = role().preview(&module, &db)?.unwrap();
+        assert_eq!(r.status, Status::Approved, "{name}");
+        assert!(r.automatic);
+        assert_eq!(r.approved, vec![worker(name)]);
+        decide(&db, choice(&r, Action::Revoke))?;
+        assert_eq!(
+            role().preview(&module, &db)?.unwrap().status,
+            Status::Revoked
+        );
+        assert!(role().authorize(&module, Some(&db)).is_err());
+    }
+    for (name, optional) in [
+        ("input_plan", vec![]),
+        ("launch_plan", vec![]),
+        ("gamepad_plan", vec![]),
+        ("audio_plan", vec!["state"]),
+        ("frame_plan", vec!["network"]),
+        ("frame_plan", vec!["settings"]),
+        ("frame_plan", vec!["gpu"]),
+    ] {
+        let module = signed(2, "user", &[name], &optional)?;
+        let r = Deployment::new("other plan", account)
+            .plans(vec![name], &ProcessingScope::default())
+            .preview(&module, &db)?
+            .unwrap();
+        assert!(!r.automatic);
+        assert_ne!(r.status, Status::Approved);
+    }
+    use crate::interfaces::WorkerMedia;
+    let plan = signed(5, "user", &["frame_plan"], &[])?;
+    for (role, media) in [
+        (
+            "peer",
+            WorkerMedia {
+                peers: vec![crate::interfaces::PeerGrant {
+                    transport: streaming_host_sdk::privileges::NetworkTransport::Tcp,
+                    name: "reports".into(),
+                    peer: "127.0.0.1:9000".parse()?,
+                }],
+                ..Default::default()
+            },
+        ),
+        (
+            "device",
+            WorkerMedia {
+                gpu: Some("/dev/dri/renderD128".into()),
+                ..Default::default()
+            },
+        ),
+    ] {
+        let review = Deployment::new(role, account)
+            .media(&media)
+            .plans(vec!["frame_plan"], &ProcessingScope::default())
+            .preview(&plan, &db);
+        #[cfg(windows)]
+        if role == "device" {
+            assert_eq!(
+                review
+                    .err()
+                    .expect("Windows must reject DRM device grants")
+                    .to_string(),
+                "Windows isolated workers do not support media device grants"
+            );
+            continue;
+        }
+        let review = review?.unwrap();
+        assert!(!review.automatic);
+        assert_ne!(review.status, Status::Approved);
+    }
+    let p = signed(3, "user", &["process"], &[])?;
+    let generic = Deployment::new("CPU processor v1", account).requiring_user("process");
+    assert_eq!(generic.preview(&p, &db)?.unwrap().status, Status::Pending);
+    // Privileged manifests cannot request a User-only channel, even for review.
+    for level in ["admin", "root"] {
+        assert!(signed(4, level, &["frame_plan"], &[]).is_err());
+    }
+    Ok(())
+}

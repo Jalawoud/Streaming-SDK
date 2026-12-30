@@ -58,7 +58,14 @@ fn isolated_viewer_picture() -> Result<()> {
                 100
             };
             let mut denied = Hook::open(&manager, &viewer, LIGHT, sandbox)?;
-            denied.step(1000, "snapshot", false);
+            if sandbox {
+                assert!(denied.poll(1000, "snapshot") > 0);
+                assert!(!denied.scope.waiting());
+                assert!(viewer.picture_download_required());
+                denied.scope.answer("revoke");
+            } else {
+                denied.step(1000, "snapshot", false);
+            }
             assert!(!viewer.picture_download_required());
             viewer.observe_picture(mode, profile, &bytes);
             assert!(denied.scope.picture_snapshot().is_none());
@@ -106,7 +113,13 @@ fn isolated_viewer_frame_exchange() -> Result<()> {
         let viewer = Arc::new(Viewer::default());
         let mut hook = Hook::open(&manager, &viewer, "core.session-hooks.paint", sandbox)?;
         assert!(!viewer.picture_download_required());
-        hook.step(1000, "snapshot", true);
+        if sandbox {
+            assert!(hook.poll(1000, "snapshot") > 0);
+            assert!(!hook.scope.waiting());
+        } else {
+            hook.step(1000, "snapshot", true);
+            assert_eq!(hook.ticket, 1);
+        }
         assert!(viewer.picture_download_required());
         let mut source: Vec<_> = (0..profile.size(mode)).map(|i| (i % 251) as u8).collect();
         viewer.observe_picture(mode, profile, &source);

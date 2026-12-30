@@ -152,7 +152,13 @@ fn run(root: &Path, sandbox: bool, disk: bool) -> Result<()> {
     timing(&viewer, "idle");
     let mut denied = Hook::open(&manager, &viewer, QUIET, sandbox)?;
     assert!(denied.scope.request(&denied.stop, 90, SILENCE).is_err());
-    denied.step(1000, "snapshot", false);
+    if sandbox {
+        assert!(denied.poll(1000, "snapshot") > 0);
+        assert!(!denied.scope.waiting());
+        denied.scope.answer("revoke");
+    } else {
+        denied.step(1000, "snapshot", false);
+    }
     assert!(denied.scope.request(&denied.stop, 90, SILENCE).is_err());
     assert!(snapshot(&mut denied).is_err());
     assert!(
@@ -183,6 +189,8 @@ fn run(root: &Path, sandbox: bool, disk: bool) -> Result<()> {
         ));
     }
     center.step(1000, "snapshot", true);
+    assert_eq!(quiet.ticket, u64::from(!sandbox));
+    assert_eq!(center.ticket, u64::from(!sandbox));
     assert!(
         center
             .scope

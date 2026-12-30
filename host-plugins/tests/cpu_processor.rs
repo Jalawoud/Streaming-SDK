@@ -137,34 +137,42 @@ fn run(executable: &Path, db: &Database) -> Result<(), Error> {
     };
     let live = Arc::new(AtomicBool::new(true));
     let first = config.review(&module, db)?;
-    assert_eq!(first.status, Status::Pending);
-    assert!(config.open(&module, db, live.clone(), || true).is_err());
-    decide(db, first, Action::Approve)?;
-    assert_eq!(config.review(&module, db)?.status, Status::Approved);
+    assert_eq!(first.status, Status::Approved);
+    assert_eq!(serde_json::to_value(&first)?["automatic"], true);
+    assert_eq!(first.approved, first.request.required);
+    let again = config.review(&module, db)?;
+    assert_eq!(again.revision, first.revision);
+    assert!(
+        permissions::list(db)?
+            .iter()
+            .any(|row| row.scope == first.scope
+                && serde_json::to_value(row).unwrap()["automatic"] == true)
+    );
     config.generation += 1;
-    assert_eq!(config.review(&module, db)?.status, Status::Pending);
+    let next = config.review(&module, db)?;
+    assert_ne!(next.scope, first.scope);
+    assert_eq!(next.status, Status::Approved);
+    decide(db, next, Action::Revoke)?;
+    assert_eq!(config.review(&module, db)?.status, Status::Revoked);
+    assert!(config.open(&module, db, live.clone(), || true).is_err());
     config.generation -= 1;
     config.resource = "other".into();
-    assert_eq!(config.review(&module, db)?.status, Status::Pending);
+    assert_ne!(config.review(&module, db)?.scope, first.scope);
     config.resource = "preview".into();
     config.source = Source::Desktop;
-    assert_eq!(config.review(&module, db)?.status, Status::Pending);
+    assert_ne!(config.review(&module, db)?.scope, first.scope);
     config.source = Source::Synthetic;
     config.format.width += 1;
-    assert_eq!(config.review(&module, db)?.status, Status::Pending);
+    assert_ne!(config.review(&module, db)?.scope, first.scope);
     config.format = FORMAT;
     assert!(config.open(&module, db, live.clone(), || false).is_err());
     // Verify independent grants and zero-input synthesis.
     use streaming_host_plugins::interfaces::cpu_processor::Access;
     for access in [Access::Read, Access::Write, Access::Generate] {
         let review = config.review_for(access, &module, db)?;
-        assert_eq!(review.status, Status::Pending);
-        assert!(
-            config
-                .open_for(access, &module, db, live.clone(), || true)
-                .is_err()
-        );
-        decide(db, review, Action::Approve)?;
+        assert_eq!(review.status, Status::Approved);
+        assert_ne!(review.scope, first.scope);
+        assert_eq!(serde_json::to_value(&review)?["automatic"], true);
         let broker = config.open_for(access, &module, db, live.clone(), || true)?;
         assert_eq!(broker.access(), access);
         let output = broker.submit(input.clone(), WAIT)?.wait()?;
@@ -195,7 +203,14 @@ fn run(executable: &Path, db: &Database) -> Result<(), Error> {
         Access::Generate,
     ] {
         let request = config.review_for(access, &module, db)?;
-        if request.status != Status::Approved {
+        if access != Access::Transform {
+            assert_eq!(request.status, Status::Revoked);
+            assert!(
+                config
+                    .open_for(access, &module, db, live.clone(), || true)
+                    .is_err()
+            );
+            assert_ne!(serde_json::to_value(&request)?["automatic"], true);
             decide(db, request, Action::Approve)?;
         }
         let broker = config.open_for(access, &module, db, live.clone(), || true)?;
@@ -240,7 +255,7 @@ fn run(executable: &Path, db: &Database) -> Result<(), Error> {
             outcome::Decision,
         };
         config.source = Source::Desktop;
-        decide(db, config.review(&module, db)?, Action::Approve)?;
+        assert_eq!(config.review(&module, db)?.status, Status::Approved);
         let mut hooks = EncoderHooks::default();
         for (app, session, generation) in [(42, 412, 3), (24, 411, 3), (24, 412, 4)] {
             let p = config.open(&module, db, live.clone(), || true)?;

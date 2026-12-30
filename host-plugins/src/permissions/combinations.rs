@@ -150,6 +150,7 @@ pub(super) fn upgrade(
     if review.combinations != rules {
         return Err(streaming_host_sdk::state::StateError::InvalidValue.into());
     }
+    review.automatic = false;
     if review.status != super::Status::Approved {
         generation = None;
     }

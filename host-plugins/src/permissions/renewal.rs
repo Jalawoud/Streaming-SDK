@@ -252,6 +252,9 @@ fn carry(
         &prior.confirmed_combinations,
     )?;
     let mut review = next.clone();
+    // A carried decision is a renewal, so it must not retain the automatic
+    // marker from an earlier CPU playback grant.
+    review.automatic = false;
     // Intersect with grants the operator actually chose. Newly declared
     // options stay off, even when the deployment can provide them.
     review.approved = prior
@@ -380,6 +383,7 @@ pub(super) fn withdraw_related(
             return Err(StateError::Conflict.into());
         };
         other.status = Status::Revoked;
+        other.automatic = false;
         other.approved.clear();
         other.confirmed_combinations.clear();
         save(tx, &mut other, None)?;

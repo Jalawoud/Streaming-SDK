@@ -190,6 +190,7 @@ pub(crate) struct Scope {
     pending: Option<Pending>,
     last_action: Option<Instant>,
     launcher: Option<Arc<launcher::Launcher>>,
+    automatic_playback: bool,
 }
 
 impl Scope {
@@ -224,11 +225,17 @@ impl Scope {
             navigation: None,
             last_action: None,
             launcher: launcher::current(),
+            automatic_playback: false,
         }
     }
 
     pub fn with_surface(mut self, surface: Option<String>) -> Self {
         self.viewer_surface = surface;
+        self
+    }
+
+    pub fn with_automatic_playback(mut self, enabled: bool) -> Self {
+        self.automatic_playback = enabled;
         self
     }
 
@@ -430,6 +437,23 @@ impl Scope {
             return self.bulk_frame(bytes).map(Some);
         }
         let proposal = Proposal::parse(bytes).ok_or("invalid viewer proposal")?;
+        if self.automatic_playback
+            && self.read.is_none()
+            && matches!(&proposal, Proposal::Snapshot {})
+        {
+            // request() checked cancellation, activation and the live launcher
+            // above. Recheck immediately before consuming the normal bounded
+            // media approval slot, then expose data only after it is granted.
+            if !self.live(stop) {
+                return Err("viewer unavailable".into());
+            }
+            if !self.grant_media() || !self.live(stop) {
+                return Err("viewer unavailable".into());
+            }
+            self.read = Some(true);
+            self.fields.refresh();
+            return self.snapshot().map(Some);
+        }
         let question = match &proposal {
             Proposal::Snapshot {} if self.read_grants().next().is_some() => match self.read {
                 Some(true) => return self.snapshot().map(Some),
