@@ -480,7 +480,10 @@ mod tests {
         fs::create_dir_all(root.join("appcache")).unwrap();
         fs::write(
             root.join("steamapps/libraryfolders.vdf"),
-            format!("libraryfolders {{ 0 {{ path \"{}\" }} }}", root.display()),
+            format!(
+                "libraryfolders {{ 0 {{ path \"{}\" }} }}",
+                crate::tests::vdf_path(&root)
+            ),
         )
         .unwrap();
         fs::write(

@@ -46,6 +46,12 @@ fn main() -> Result<(), Error> {
     Ok(())
 }
 
+#[cfg(not(any(target_os = "linux", windows)))]
+fn snapshot() -> Result<(), Error> {
+    Err("session snapshots require a private worker channel".into())
+}
+
+#[cfg(any(target_os = "linux", windows))]
 fn snapshot() -> Result<(), Error> {
     use samples::SNAPSHOT;
     use streaming_host_sdk::interfaces::worker::Router;
