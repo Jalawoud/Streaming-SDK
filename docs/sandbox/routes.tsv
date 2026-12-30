@@ -975,7 +975,7 @@ rust.base	abi.clipboard	streaming_host_desktop_clipboard::transfer
 rust.base	abi.codecs	streaming_host_encode::update_module streaming_host_encode_pyrowave::PyroWaveProvider::installed_library
 rust.base	abi.console	streaming_host_seat_helpers::Selection::directory streaming_host_seat_helpers::command streaming_host_seat_helpers::selected
 rust.base	abi.console	streaming_host_seat_helpers::updater_module streaming_host_seat_helpers::worker_for_helper streaming_host_web_console::Console::get
-rust.base	abi.console	streaming_host_web_console::Console::selected
+rust.base	abi.console	streaming_host_web_console::Console::from_verified streaming_host_web_console::Console::selected
 rust.base	abi.desktop	streaming_host_layers::plugin_cleanup::warn_within streaming_host_layers::plugin_cleanup::worker_logger
 rust.base	abi.desktop	streaming_host_layers::stream_layers::AudioLayer::request_packet streaming_host_layers::stream_layers::AudioLayer::retire_async
 rust.base	abi.desktop	streaming_host_layers::stream_layers::AudioLayer::start_on_background_thread
@@ -1452,12 +1452,16 @@ rust.base	client.manager	streaming_client_plugins::plugins::packaged::Slot::can_
 rust.base	client.manager	streaming_client_plugins::plugins::repository::release::Cache::artifact
 rust.base	client.manager	streaming_client_plugins::plugins::repository::release::Import::install streaming_client_plugins::plugins::repository::release::imported
 rust.base	client.manager	streaming_client_plugins::plugins::repository::release::load streaming_client_runtime::application::Client::plugins
+rust.base	client.private-hook	streaming_client_plugins::negotiation::Plan::automatic_playback
 rust.base	client.private-hook	streaming_client_plugins::negotiation::Plan::private_viewer
 rust.base	client.scope	streaming_client_plugins::plugins::client_protocol::Share::authorize_connected
 rust.base	client.scope	streaming_client_plugins::plugins::client_protocol::Share::context
 rust.base	client.viewer	streaming_client_plugins::viewer::Proposal::parse
-rust.base	cpu-owner	streaming_host_plugins::module::cpu_processor::Config::open streaming_host_plugins::module::cpu_processor::Config::review
+rust.base	cpu-owner	streaming_host_plugins::module::cpu_processor::Config::open streaming_host_plugins::module::cpu_processor::Config::open_for
+rust.base	cpu-owner	streaming_host_plugins::module::cpu_processor::Config::review streaming_host_plugins::module::cpu_processor::Config::review_for
 rust.base	cpu-owner	streaming_host_plugins::module::cpu_processor::Pending::try_take streaming_host_plugins::module::cpu_processor::Pending::wait
+rust.base	cpu-owner	streaming_host_plugins::module::cpu_processor::Processor::access streaming_host_plugins::module::cpu_processor::Processor::attach_desktop
+rust.base	cpu-owner	streaming_host_plugins::module::cpu_processor::Processor::generate streaming_host_plugins::module::cpu_processor::Processor::process_current
 rust.base	cpu-owner	streaming_host_plugins::module::cpu_processor::Processor::submit streaming_host_sdk::cpu_processor::Channel::open
 rust.base	cpu-owner	streaming_host_sdk::cpu_processor::Channel::process
 rust.base	group.defer_owner	streaming_security::chain::CallChain::defer_user

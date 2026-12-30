@@ -1,6 +1,7 @@
 plugins	streaming_client_plugins::negotiation::Message::accepts	direct	negotiation.message.accepts	The latest answer resolves the key and checks the exact or maximum byte length.
 plugins	streaming_client_plugins::negotiation::Message::belongs	direct	negotiation.message.belongs	The latest answer resolves the key and checks the caller's 16-bit hook owner mask.
 plugins	streaming_client_plugins::negotiation::Message::key	data	negotiation.negotiate	Every negotiated message returns the SDK key including its variant bits.
+plugins	streaming_client_plugins::negotiation::Plan::automatic_playback	owner	negotiation.transport	The client decides whether the negotiated playback grants and polling interval qualify for automatic approval.
 plugins	streaming_client_plugins::negotiation::Plan::needs_worker	data	negotiation.transport	The plan summary includes needs_worker computed from polling, messages and media requirements.
 plugins	streaming_client_plugins::negotiation::Plan::negotiate	adapter	negotiation.negotiate	Validated plan arbitration receives SDP, reserved IDs, Pyro preference and SDK-projected public fields.
 plugins	streaming_client_plugins::negotiation::Plan::poll_interval	data	negotiation.transport	The SDK polling duration is returned in microseconds including sub-millisecond intervals.

@@ -55,9 +55,15 @@ host-plugins	streaming_host_plugins::interfaces::processor::SignedProcessor::pro
 host-plugins	streaming_host_plugins::interfaces::recent_capture_observer_diagnostics	adapter	broker.observer.diagnostics	Returns recent owner-tagged capture diagnostics.
 host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::builtin_for_live_play	owner	broker.consumer	The application binds grants and a current play-generation check when installing the consumer.
 host-plugins	streaming_host_plugins::module::cpu_processor::Config::open	owner	broker.processor.open	Open a distinct signed CPU-only role. The generic broker call accepts Linux GPU descriptors only.
+host-plugins	streaming_host_plugins::module::cpu_processor::Config::open_for	owner	broker.processor.open	Open the signed CPU worker with the reviewed pixel access role.
 host-plugins	streaming_host_plugins::module::cpu_processor::Config::review	owner	broker.processor.review	Review user, source, role and CPU format independently of GPU processing.
+host-plugins	streaming_host_plugins::module::cpu_processor::Config::review_for	owner	broker.processor.review	Bind the access role to the durable decision for this processor and source.
 host-plugins	streaming_host_plugins::module::cpu_processor::Pending::try_take	owner	broker.processor.process	Poll the host-owned bounded CPU work queue without waiting on a frame thread.
 host-plugins	streaming_host_plugins::module::cpu_processor::Pending::wait	owner	broker.processor.process	Take the CPU report on the owning worker-control thread.
+host-plugins	streaming_host_plugins::module::cpu_processor::Processor::access	owner	broker.processor.review	Inspect the pixel access role of the opened CPU processor.
+host-plugins	streaming_host_plugins::module::cpu_processor::Processor::attach_desktop	owner	broker.processor.process	Attach a bounded BGRA hook to the selected desktop session and application.
+host-plugins	streaming_host_plugins::module::cpu_processor::Processor::generate	owner	broker.processor.process	Generate pixels without exposing input frames using host sequence and timing.
+host-plugins	streaming_host_plugins::module::cpu_processor::Processor::process_current	owner	broker.processor.process	Process a matching frame and replace pixels only on a successful write grant.
 host-plugins	streaming_host_plugins::module::cpu_processor::Processor::submit	owner	broker.processor.process	Submit the approved CPU frame through the dedicated signed processor channel.
 host	streaming_host_sdk::cpu_processor::Channel::open	owner	broker.processor.open	Open the dedicated CPU processor pipe for the approved dimensions.
 host	streaming_host_sdk::cpu_processor::Channel::process	owner	broker.processor.process	Send a bounded private software frame and accept only the matching response.
