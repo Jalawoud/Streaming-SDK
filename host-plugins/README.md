@@ -8,6 +8,23 @@ Plugins implement [provider interfaces](../host/README.md) or scoped callbacks.
 
 For pixel changes in a signed User worker, see [processing selected CPU frames](cpu-processor.md).
 
+## Review permission combinations
+
+Show only pairs present in the selected grants for one worker. Require separate
+confirmation for network sending with file reads, video frames, encoded video,
+stream audio or protected records, and for saving protected records to files.
+The host checks named senders and the legacy network grant.
+
+Show a warning without collecting consent IDs for file reads plus writes,
+media plus file writes, network sending plus peer edits, and media or protected
+records plus event publication. Topic subscribers receive only the permitted
+event payload. Metadata observers and pointer sensitivity plans do not grant
+screen contents or arbitrary input. Host policy may impose stricter rules.
+
+A new matching confirmation rule returns the approval to pending review.
+Warnings alone preserve approval. A fresh decision must include all matching
+confirmation IDs and no others.
+
 ## Link the host manager
 
 The [standalone host](../examples/host-plugins/README.md) uses the

@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 pub enum CombinationAction {
     Deny,
     Confirm,
+    /// Display a notice without requiring a confirmation ID.
+    Warn,
 }
 
 /// A match needs at least one exact grant from each side. Rules never add
@@ -64,7 +66,8 @@ impl Combination {
             return Err(InterfaceError::Denied);
         }
         for rule in rules {
-            if rule.matches(grants)
+            if rule.action != CombinationAction::Warn
+                && rule.matches(grants)
                 && (rule.action == CombinationAction::Deny || !consent.remove(&rule.id))
             {
                 return Err(InterfaceError::Denied);

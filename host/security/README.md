@@ -110,7 +110,7 @@ For Linux, set `resources.gpu` to a selected DRM render node and approve `stream
 
 ## Restrict combinations of operations
 
-An embedding host can call `Policy::restrict_combinations` with trusted `Combination` rules. Each rule matches a grant from its `left` list and a grant from its `right` list on the same activation. Use exact operations, a distinct ID, disjoint nonempty lists, and either `CombinationAction::Deny` or `CombinationAction::Confirm`. Validate the operator's final selection with `Combination::check`. A denial always wins.
+An embedding host can call `Policy::restrict_combinations` with trusted `Combination` rules. Each rule matches a grant from its `left` list and a grant from its `right` list on the same activation. Use exact operations, a distinct ID, disjoint nonempty lists, and choose `CombinationAction::Deny`, `Confirm` or `Warn`. Show warnings for selected pairs without collecting a confirmation ID. Validate the operator's final selection with `Combination::check`. A denial always wins.
 
 Pass the exact confirmed IDs from the same decision to `activate_confirmed` or `activate_native_confirmed`. An ordinary `activate` supplies no confirmations. Keep the rules with the deployment across updates. Never accept confirmation from a worker. The SDK checks combinations at issuance and keeps the resulting permissions immutable. A native worker still has its host account's OS privileges. [Examples and tests](tests/combinations.rs)
 
