@@ -512,7 +512,16 @@ pub(crate) fn sdl_output(format: Format) -> Result<Box<dyn Output>> {
         &sdl2::audio::AudioSpecDesired {
             freq: Some(rate),
             channels: Some(ch),
-            samples: Some(512),
+            // The macOS dummy device sleeps once per callback. A longer
+            // dummy period limits timer drift without changing the queue
+            // limit, fixture rate or the latency of real output devices.
+            samples: Some(
+                if cfg!(target_os = "macos") && audio.current_audio_driver() == "dummy" {
+                    1024
+                } else {
+                    512
+                },
+            ),
         },
     )?;
     if q.spec().freq != rate || q.spec().channels != ch {

@@ -153,9 +153,7 @@ fn audio() -> Result<()> {
         });
         let size = encoder.encode(&pcm, &mut packet)?;
         let mut data = vec![b'P'];
-        if index != 8 {
-            data.extend_from_slice(&packet[..size]);
-        }
+        data.extend_from_slice(&packet[..size]);
         encoded.push(data);
     }
     for owner in [
@@ -189,13 +187,38 @@ fn audio() -> Result<()> {
         }
         // Native libopus and the embedded implementation can round
         // differently. Check real signal energy and 40 dB agreement.
-        assert!(energy > 1_000_000_000 && error <= energy / 10_000);
+        assert!(
+            energy > 1_000_000_000 && error <= energy / 10_000,
+            "{owner}: intact Opus signal={energy}, squared error={error}"
+        );
+        // Loss concealment is synthesized independently by each libopus
+        // version. Check duration, non-silence and recovery on both paths
+        // without comparing a prediction to a different codec's prediction.
+        sink.check(&format, &[1])?;
+        for (index, packet) in encoded.iter().enumerate() {
+            let input = if index == 8 {
+                &b"P"[..]
+            } else {
+                packet.as_slice()
+            };
+            for output in [
+                sink.native.request(input, 964)?,
+                sink.worker.call(input, 964)?,
+            ] {
+                assert_eq!(output.len(), 964);
+                assert_eq!(output[..4], 240i32.to_le_bytes());
+                assert!(
+                    output[4..].iter().any(|&byte| byte != 0),
+                    "{owner}: silent packet {index}"
+                );
+            }
+        }
         let mut invalid = format;
         invalid[12] = 2;
         sink.check(&invalid, &[0])?;
         assert!(sink.worker.call(b"P", 964).is_err());
         eprintln!(
-            "{owner}: 15 stereo packets plus loss concealment, 3840 frames, signal={energy} squared error={error}, invalid map retired"
+            "{owner}: 16 intact stereo packets and 16 with one loss, 7680 frames, signal={energy} squared error={error}, invalid map retired"
         );
     }
     Ok(())

@@ -79,6 +79,9 @@ jobs:
           export GNUSTEP_OBJC_INCLUDE=/usr/include/GNUstep
           export OBJC_INCLUDE_PATH="$(gcc -print-file-name=include)"
           test -f "$OBJC_INCLUDE_PATH/objc/objc.h"
+          objc_lib="$(gcc -print-file-name=libobjc.so)"
+          test -f "$objc_lib"
+          export LIBRARY_PATH="$(dirname "$objc_lib")${LIBRARY_PATH:+:$LIBRARY_PATH}"
           export STREAMING_LOOPBACK_SCENARIO=1 STREAMING_WORKER_SCENARIO=1 STREAMING_REPAIR_SCENARIO=1
           tools/check-bindings.sh
           python3 -B tools/package_sdk.py --library target/debug/libstreaming_abi.so \
