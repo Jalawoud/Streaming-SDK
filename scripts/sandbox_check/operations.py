@@ -7,7 +7,7 @@ import ast
 import json
 import re
 
-from .abi import ROOT, SOURCES, Entry, code_tokens, literal, source, where
+from .abi import ROOT, SOURCES, Entry, code_anchor, code_tokens, literal, source, where
 
 
 def compact(text):
@@ -328,7 +328,15 @@ def manifests():
         if project == "Tsuki":
             yield from table("Tsuki/client/src/main.rs", "tsuki.operator", r'"(peers-v\d+)"')
         if project == "Amaterasu":
-            yield from table("Amaterasu/crates/vibeshine-host/src/main.rs", "amaterasu.application",
+            directory = "crates/vibeshine-host/src"
+            entry = f"{project}/{directory}/main.rs"
+            # The linked launcher and the signed entry share the application
+            # declaration. Older checkouts still construct it in main.
+            if (SOURCES[project] / directory / "application.rs").is_file():
+                code_anchor(entry, "mod application;")
+                code_anchor(entry, "application::host().run()")
+                entry = f"{project}/{directory}/application.rs"
+            yield from table(entry, "amaterasu.application",
                              r'^\s*id:\s*"([^"]+)"')
         path = project + "/updates/channels.json"
         modules = json.loads(source(path))["modules"]

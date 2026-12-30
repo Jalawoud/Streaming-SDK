@@ -39,6 +39,31 @@ class SandboxChecks(unittest.TestCase):
         self.assertEqual(review.partial_totals(rows, results, "plugin", "linux", "third_party"),
                          (2, 3))
 
+    def test_amaterasu_application_follows_shared_declaration(self):
+        base = self.root / "crates/vibeshine-host/src"
+        base.mkdir(parents=True)
+        main = base / "main.rs"
+        shared = base / "application.rs"
+        self.addCleanup(abi.source.cache_clear)
+        self.addCleanup(abi.token_index.cache_clear)
+
+        def application():
+            abi.source.cache_clear()
+            abi.token_index.cache_clear()
+            with patch.dict(abi.SOURCES, {"Amaterasu": self.root}, clear=True):
+                return next(operations.manifests())
+
+        main.write_text('id: "original",')
+        self.assertEqual(application().name, "original")
+        shared.write_text('id: "amaterasu",')
+        with self.assertRaisesRegex(ValueError, "missing reviewed source anchor"):
+            application()
+        main.write_text("mod application; fn main() { application::host().run() }")
+        self.assertEqual(application().key, "amaterasu.application/amaterasu")
+        shared.write_text("// missing declaration")
+        with self.assertRaisesRegex(ValueError, "expected a nonempty table"):
+            application()
+
     def test_reviewed_code_anchors_follow_tokens_across_reformatting(self):
         sample = self.root / "command.rs"
         sample.write_text(
