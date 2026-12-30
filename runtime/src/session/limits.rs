@@ -7,7 +7,7 @@ use crate::{
     participation::ViewerHooks,
 };
 use serde::{Deserialize, Serialize};
-use std::{path::Path, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 use streaming_plugin_groups::{Method, inspect};
 
 const PROPOSE: Method<Axes, Advice> = Method::new("streaming.limits", 1, 0, "propose");
@@ -84,7 +84,13 @@ impl Advice {
         )
     }
 
-    fn append(self, axes: Axes, hooks: &mut ViewerHooks, index: usize) -> Result<()> {
+    fn append(
+        self,
+        axes: Axes,
+        hooks: &mut ViewerHooks,
+        index: usize,
+        horizon: Option<Arc<crate::viewer::limits::Horizon>>,
+    ) -> Result<()> {
         if self.kbps.is_some() != (axes != Axes::Pacing)
             || self.horizon_us.is_some() != (axes != Axes::Transport)
         {
@@ -103,11 +109,18 @@ impl Advice {
         }
         if let Some(queue) = self.horizon_us {
             let limit = queue.limits(0, 25_000)?;
+            let live = horizon;
             hooks
                 .pacing_constraints
                 .constrain(
                     Binding::new(format!("approved-horizon-{index}")),
-                    move |_, _| Some(limit),
+                    move |_, _| {
+                        let mut effective = limit;
+                        if let Some(preferred) = live.as_ref().and_then(|h| h.preferred()) {
+                            effective.preferred = Some(preferred);
+                        }
+                        Some(effective)
+                    },
                 )
                 .map_err(|_| "could not bind pacing constraint")?;
         }
@@ -120,14 +133,49 @@ struct Plan {
     hooks: Box<ViewerHooks>,
     proposals: Vec<Advice>,
     confirmation: String,
+    horizon: Option<Arc<crate::viewer::limits::Horizon>>,
 }
 
 impl Plan {
     fn collect(items: impl IntoIterator<Item = Result<(Axes, Advice)>>) -> Result<Self> {
-        let mut plan = Self::default();
-        for (index, item) in items.into_iter().enumerate() {
-            let (axes, advice) = item?;
-            advice.append(axes, &mut plan.hooks, index)?;
+        let mut selected = Vec::new();
+        for item in items {
+            selected.push(item?);
+        }
+        let mut live_range = Limits {
+            min: 0,
+            max: 25_000,
+            preferred: None,
+        };
+        let mut has_horizon = false;
+        for (axes, advice) in &selected {
+            if *axes != Axes::Transport {
+                if let Some(range) = advice.horizon_us {
+                    let candidate = range.limits(0, 25_000)?;
+                    if !live_range.include(candidate) {
+                        has_horizon = false;
+                        break;
+                    }
+                    has_horizon = true;
+                }
+            }
+        }
+        let horizon = has_horizon.then(|| {
+            Arc::new(
+                crate::viewer::limits::Horizon::new(
+                    live_range.min,
+                    live_range.max,
+                    live_range.preferred,
+                )
+                .expect("validated intersected horizon"),
+            )
+        });
+        let mut plan = Self {
+            horizon: horizon.clone(),
+            ..Self::default()
+        };
+        for (index, (axes, advice)) in selected.into_iter().enumerate() {
+            advice.append(axes, &mut plan.hooks, index, horizon.clone())?;
             plan.proposals.push(advice);
             if index != 0 {
                 plan.confirmation.push('+');
@@ -141,7 +189,17 @@ impl Plan {
         if confirmed != self.confirmation {
             return Err("stream constraints changed or were not confirmed".into());
         }
+        // The new ceiling must satisfy every selected transport reviewer.
+        // Missing and disjoint intervals leave no permitted rate revision.
+        options.reviewed_rate = self
+            .proposals
+            .iter()
+            .filter_map(|p| p.kbps)
+            .map(|r| (r.min, r.max))
+            .reduce(|(lo, hi), (a, b)| (lo.max(a), hi.min(b)))
+            .filter(|(lo, hi)| lo <= hi);
         options.constraints = Some(self.hooks);
+        options.live_horizon = self.horizon;
         Ok(())
     }
 }
@@ -223,6 +281,7 @@ impl<'a> Reviews<'a> {
             hooks,
             proposals,
             confirmation,
+            ..
         } = self.collect()?;
         // Preserve the single-worker preview wire format.
         let proposed = if proposals.len() == 1 {
@@ -343,6 +402,27 @@ mod tests {
         let hooks = options.constraints.unwrap();
         assert_eq!(hooks.bitrate_kbps(1, 500, 80_000), 15_000);
         assert_eq!(hooks.horizon_us(3000), 20_000);
+        Ok(())
+    }
+
+    #[test]
+    fn approved_horizon_updates_change_the_selected_queue_within_bounds() -> Result<()> {
+        let advice = proposal();
+        let mut options = Options::default();
+        let confirmation = advice.confirmation(Axes::Both);
+        let plan = Plan::collect([Ok((Axes::Both, advice))])?;
+        plan.activate(&confirmation, &mut options)?;
+        let hooks = options.constraints.as_ref().unwrap();
+        assert_eq!(options.reviewed_rate, Some((500, 40_000)));
+        let horizon = options.live_horizon.as_ref().unwrap();
+        assert_eq!(hooks.horizon_us(3_000), 20_000);
+        assert!(horizon.clone().approve(25_001).is_none());
+        assert_eq!(hooks.horizon_us(3_000), 20_000);
+        let lease = horizon.clone().approve(12_000).unwrap();
+        assert_eq!(hooks.horizon_us(3_000), 12_000);
+        assert_eq!(hooks.bitrate_kbps(1, 500, 80_000), 23_500);
+        drop(lease);
+        assert_eq!(hooks.horizon_us(3_000), 20_000);
         Ok(())
     }
 

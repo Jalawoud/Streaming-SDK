@@ -2,9 +2,10 @@
 // Keep the two fixture joysticks separate from the worker's two mirrors.
 // From the SDK root (Bash):
 // out=$(mktemp -d)
+// cc -std=c11 -Wall -Wextra -Werror -Iruntime/native -Iclient/include -c runtime/native/tests/legacy_pad_provider.c -o "$out/legacy-provider.o"
 // sources=(runtime/native/tests/external_input_sdl.cpp runtime/native/external/input_sdl_{host,worker}.cpp)
 // flags=(-std=c++17 -Wall -Wextra -Werror -Iruntime/native -Iclient/include)
-// g++ "${flags[@]}" "${sources[@]}" $(pkg-config --cflags --libs sdl2) -o "$out/check-pads" && "$out/check-pads"
+// g++ "${flags[@]}" "${sources[@]}" "$out/legacy-provider.o" $(pkg-config --cflags --libs sdl2) -o "$out/check-pads" && "$out/check-pads"
 // clang++ -fsanitize=address,undefined "${flags[@]}" "${sources[@]}" $(pkg-config --cflags --libs sdl2) -o "$out/check-pads-san"
 // ASAN_OPTIONS=detect_leaks=0 "$out/check-pads-san"  # when ptrace is unavailable
 #define SDL_MAIN_HANDLED
@@ -12,8 +13,30 @@
 #include <SDL.h>
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 
 using namespace external;
+
+extern "C" const StreamingMediaV1 *legacy_provider_table(void);
+extern "C" uint32_t legacy_provider_count(const void *context);
+extern "C" int32_t legacy_provider_last(const void *context, StreamingPadSnapshotV1 *out);
+extern "C" void streaming_pad_telemetry_v1(void *context,
+                                            const StreamingPadSnapshotV1 *samples,
+                                            uint32_t count);
+
+extern "C" bool streaming_pad_policy_apply(const void *policy, SDL_GameController *const *,
+                                             uint32_t count, uint16_t *order) {
+  const uint32_t grant_mask = policy ? *static_cast<const uint32_t *>(policy) : 0;
+  for (uint32_t i = 0; i < count; ++i)
+    order[i] = static_cast<uint16_t>(i | 0x4000 | ((grant_mask & (1u << i)) ? 0x8000 : 0));
+  return true;
+}
+extern "C" void streaming_pad_policy_free(void *) {}
+extern "C" void *streaming_pad_payload_hold(const void *policy) {
+  const uint32_t grant_mask = policy ? *static_cast<const uint32_t *>(policy) : 0;
+  return grant_mask ? new uint32_t(grant_mask) : nullptr;
+}
+extern "C" void streaming_pad_payload_release(void *guard) { delete static_cast<uint32_t *>(guard); }
 
 struct Fixture {
   SDL_Joystick *pad;
@@ -73,6 +96,7 @@ int main() {
   assert(snapshot.pads[1].axes[SDL_CONTROLLER_AXIS_RIGHTX] == -12345);
   assert(snapshot.pads[1].axes[SDL_CONTROLLER_AXIS_TRIGGERLEFT] > 0);
   assert(snapshot.pads[0].family == 2 && snapshot.pads[1].family == 1);
+  assert(!snapshot.pads[0].telemetry.token && !snapshot.pads[1].telemetry.token);
 
   void *worker = virtual_open();
   assert(worker && virtual_apply(worker, snapshot));
@@ -137,6 +161,61 @@ int main() {
   reply.token = snapshot.pads[1].token;
   sdl_feedback(host, reply, requested);
   assert(second.pulses == before);
+
+  // An independent legacy provider opts in through its standalone symbol.
+  // The host supplies only the currently approved sample, then clears
+  // the provider's cache on backgrounding or grant withdrawal.
+  const StreamingMediaV1 *legacy = legacy_provider_table();
+  StreamingOpenV1 info{};
+  info.size = sizeof(info);
+  void *provider = legacy->open(&info);
+  assert(provider);
+  uint32_t grant = 1;
+  sdl_policy(host, &grant);
+  assert(sdl_snapshot(host, snapshot, true, true));
+  void *telemetry_guard = sdl_telemetry_hold(host);
+  assert(telemetry_guard && !sdl_payload_hold(host));
+  streaming_pad_payload_release(telemetry_guard);
+  StreamingPadSnapshotV1 approved[16]{};
+  const uint32_t approved_count = approved_telemetry(snapshot, approved);
+  assert(approved_count == 1);
+  streaming_pad_telemetry_v1(provider, approved, approved_count);
+  assert(legacy_provider_count(provider) == 1);
+  StreamingPadSnapshotV1 observed{};
+  assert(legacy_provider_last(provider, &observed));
+  assert(observed.token == snapshot.pads[0].token);
+  assert(observed.family == 2 && (observed.capabilities & STREAMING_PAD_MOTORS));
+
+  assert(sdl_snapshot(host, snapshot, true, false));
+  assert(snapshot.pads[0].buttons == (1u << SDL_CONTROLLER_BUTTON_A));
+  assert(!snapshot.pads[0].telemetry.token && !snapshot.pads[1].telemetry.token);
+  streaming_pad_telemetry_v1(provider, nullptr, 0);
+  assert(legacy_provider_count(provider) == 0);
+  grant = 0;
+  sdl_policy(host, &grant);
+  assert(!sdl_telemetry_hold(host));
+  assert(sdl_snapshot(host, snapshot, true, true));
+  for (const auto &pad : snapshot.pads) assert(!pad.telemetry.token);
+  streaming_pad_telemetry_v1(provider, nullptr, 0);
+  assert(legacy_provider_count(provider) == 0);
+  const uint32_t retired_token = snapshot.pads[0].token;
+  const SDL_JoystickID retired_id = SDL_JoystickInstanceID(first.pad);
+  SDL_JoystickClose(first.pad);
+  for (int i = 0; i < SDL_NumJoysticks(); ++i) {
+    if (SDL_JoystickGetDeviceInstanceID(i) == retired_id) {
+      assert(!SDL_JoystickDetachVirtual(i));
+      break;
+    }
+  }
+  first.connect(0x054c);
+  assert(sdl_snapshot(host, snapshot, true, true));
+  for (const auto &pad : snapshot.pads) {
+    assert(pad.token != retired_token);
+    assert(!pad.telemetry.token);
+  }
+  streaming_pad_telemetry_v1(provider, nullptr, 0);
+  assert(legacy_provider_count(provider) == 0);
+  legacy->close(provider);
   SDL_JoystickClose(first.pad);
   SDL_JoystickClose(second.pad);
   assert(!SDL_JoystickDetachVirtual(1));

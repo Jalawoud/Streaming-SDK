@@ -12,7 +12,24 @@ typedef struct {
     uint32_t seen;
     int16_t count, period_us, peak, report_sum;
     uint8_t percent;
+    int16_t approved_slots;
 } Probe;
+
+// Encode only the slots actually received, then consume the result at poll.
+// -1 distinguishes a missing withdrawal notification from an empty update.
+STREAMING_MEDIA_EXPORT void streaming_pad_telemetry_v1(
+        void *ctx, const StreamingPadSnapshotV1 *samples, uint32_t count) {
+    Probe *s = ctx;
+    s->approved_slots = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!samples || !samples[i].token || samples[i].slot >= 2 ||
+            (s->approved_slots & (1 << samples[i].slot))) {
+            s->approved_slots = -2;
+            return;
+        }
+        s->approved_slots |= (int16_t)(1 << samples[i].slot);
+    }
+}
 
 static void *start(const StreamingOpenV1 *info) {
     return info ? calloc(1, sizeof(Probe)) : NULL;
@@ -50,6 +67,8 @@ static int32_t samples(void *p, StreamingControllerV1 *out, uint32_t capacity) {
     SDL_GetVersion(&v);
     out[1].state.lx = v.minor;
     out[1].state.ly = v.patch;
+    out[1].state.rx = s->approved_slots;
+    s->approved_slots = -1;
     return 2;
 }
 static int32_t battery(void *p, uint8_t *state, uint8_t *percent) {

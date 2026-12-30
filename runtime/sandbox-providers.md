@@ -37,6 +37,20 @@ On Windows a noninteractive station selects the embedded headless dispatcher aut
 
 For headless Windows `audio-output/1` only, a private `SDL2.dll` forwards seven functions to the virtual audio sink. Import only `SDL_AudioInit`, `SDL_AudioQuit`, `SDL_GetCurrentAudioDriver`, `SDL_OpenAudioDevice`, `SDL_PauseAudioDevice`, `SDL_GetAudioDeviceStatus` and `SDL_CloseAudioDevice`. A provider receives no system SDL library or physical device. The worker accepts S16 and F32 callbacks and returns S16 samples to the trusted viewer's playback driver. Interactive Windows sessions retain the regular SDL adapter.
 
+## Focused local actions
+
+An operator can set `STREAMING_LOCAL_SHORTCUTS` in the viewer process environment
+before launching playback. Use comma-separated entries of the form
+`core.desktop-input.example:<lowercase image SHA-256>:show-stats`. Authorize
+each of `show-stats`, `hide-stats`, `windowed` and `borderless` separately.
+An isolated provider has none of these permissions by default. A new binary
+needs a new digest. Remove an entry and restart playback to withdraw it.
+
+The selected keyboard mapper can request one of these actions in a single
+`STREAMING_LOCAL_ACTION` report on a focused key press. A poll, watcher,
+key release or mixed batch cannot switch modes. The trusted viewer rechecks
+focus, stream and provider activation and drops pending work on suspension.
+
 ## Cooperation and timing
 
 For independent processing of decoded GameStream audio, use [viewer audio scopes](viewer.md#process-decoded-game-audio).

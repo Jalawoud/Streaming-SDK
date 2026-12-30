@@ -23,9 +23,21 @@ statistics overlay could use the following projection.
 }
 ```
 
-The first snapshot needs operator consent for the listed read scopes, optional menu participation,
-video sampling, audio controls and visibility control. The trusted launcher identifies the requesting hook and shows the worker image digest
-prefix when available. The decision belongs to that hook and playback. Denial leaves the data
+The first snapshot starts the playback grant. On Linux and Windows a live, private
+sandbox worker can receive it automatically for visibility, stream information,
+controller activity, audio and pacing metrics, video
+samples, monochrome, CPU frame roles, audio samples, levels, mixing and equalization.
+Declare only the features you use. Reading, replacing, transforming and generating
+frames remain distinct. A write-only worker receives no original pixels.
+
+Automatic playback requires a poll interval of at least 10 ms and no additional
+capabilities, channels, settings fields, menu surface, units or H.264 level override.
+Other requests, including in-process hooks, use the launcher review flow.
+Revocation stops access for that activation. The trusted launcher identifies the requesting hook and shows the worker image digest
+prefix when available. A launcher can opt into remembering approval for the
+same sandbox image, hook, host, game and access request. An arrival-driven
+visibility overlay sharing its worker with a filter uses this review path.
+Denial leaves the data
 unavailable for that activation. Each persistent write, reconnect, local disconnect and remote
 end request requires a separate host confirmation. A manifest declaration or another plugin's
 message cannot authorize an effect. A caller with previous read access can intentionally forward
@@ -55,6 +67,8 @@ can be outstanding across the playback child. Other hooks keep running. Review t
 | `{"op":"set","handle":1,"revision":"…","value":175}` | `fields.read`, `fields.change` | `saved` and `confirmed_live` booleans |
 | `{"op":"settings","patch":{"video":{"stats":true}}}` | `stream.settings` | Save the game profile. Graph visibility also changes immediately |
 | `{"op":"reconnect","patch":{"video":{"kbps":23500}}}` | `stream.settings`, `stream.reconnect` | Save, disconnect, revalidate the game and attempt resume |
+| `{"op":"rate","kbps":20000}` | `stream.settings`, `stream.reconnect` and an approved transport range | Confirm and save a lower ceiling, then reconnect to renegotiate |
+| `{"op":"horizon","horizon_us":12000}` | `stream.horizon` plus a current local confirmation | Change this playback's queue horizon inside its approved pacing range |
 | `{"op":"disconnect"}` | `stream.disconnect` | Leave locally. The remote game can keep running |
 | `{"op":"end"}` | `stream.end` | Leave locally and ask the paired host to end the selected game |
 
@@ -68,11 +82,26 @@ approval for stream actions. A closing launcher revokes outstanding review. Bare
 an installed trusted reviewer cannot approve `viewer/1`. Existing ordinary local shortcuts
 continue to work.
 
+`stream.horizon` is an optional active-playback control. The launcher confirmation shows the proposed value and
+the min/max range from the attempt's approved pacing proposal. The runtime rejects missing ranges, values outside
+that range, undeclared grants, stale hooks and denied or revoked confirmations. Playback reads the selected value
+from an atomic session-local control; it performs no file, network or launcher I/O. The setting is not saved to a
+profile and disappears with the playback. Bitrate is fixed during stream negotiation, so changing it uses the
+existing reconnect flow. The rate proposal requires an explicit current bitrate, a lower value inside
+every approved transport interval and a step of 500 kbps (5000 for PyroWave). The launcher receives only
+a video bitrate patch. The next negotiation can select a lower actual rate.
+
+## Request monochrome playback
+
+Declare `video.monochrome` and request snapshot access. After the grant, send
+`{"op":"monochrome","enabled":true}` to neutralize the chroma planes of complete
+8-bit or 10-bit frames before local overlays. Use `false` to withdraw this
+hook's request. Other approved hooks retain their own choices. This grant
+does not return any pixels. It can disable direct presentation while active.
+
 ## Observe decoded game video
 
-Request `video.samples` on a matching private hook and poll `snapshot`. The launcher
-asks for access to potentially private video during this playback. No other scope
-grants video. The first approved request creates a fresh slot. Each subsequent
+Request `video.samples` on a matching private hook and poll `snapshot`. The grant covers potentially private video during this playback. Full-frame access requires a separate frame grant. The first approved request creates a fresh slot. Each subsequent
 snapshot consumes at most one `picture`, omitted when no fresh sample is available.
 The latest sample replaces the last one and expires after one second. Worker
 retirement, launcher withdrawal or a new activation ends access.
@@ -81,9 +110,53 @@ A picture contains `sequence`, `width` (64), `height` (36), `bits` (8 or 10),
 `hdr` and `yuv`. The last field is a row-major JSON array of 2,304 interleaved Y,
 U, V triples at the original code depth, sampled at cell centers. The viewer
 takes up to 20 samples per second before local filters and overlays. It skips
-busy readers, never requests GPU readback and only samples complete CPU planar
-frames. A direct GPU presentation may have no eligible pictures. A plugin needing
+busy readers and only samples complete CPU planar frames. On Windows, an
+approved observer makes the decoder use its CPU output path where supported.
+This can add a copy during hardware decoding. The worker receives no GPU
+handle. Direct presentation becomes eligible again when the last observer
+leaves and no other feature requires pixels. A plugin needing
 every CPU frame can use the separately selected `video-filter/1` role instead.
+
+## Read, replace, transform or generate frames
+
+Use `video.frame.read` for full decoded pixels or `video.frame.write` for blind
+replacement. The `video.frame.transform` grant combines reading with submitting
+a transform. Use `video.frame.generate` to supply an extra picture without
+reading incoming pixels. Request read separately for input-dependent generation. These grants use the same matching private hook and
+per-playback approval model as other local device scopes. No scope implies another.
+
+The request vocabulary is `{"op":"frameinfo"}`, `{"op":"frameread","sequence":N,"offset":O,"length":L}`
+and `{"op":"framewrite","sequence":N,"kind":"write|transform|generate","offset":O,"data":[…],"repeat":R,"commit":B}`.
+After the initial approved `snapshot`, frame info returns `version`, `sequence`,
+`size`, `width`, `height`, `bits`, `full` and `hdr`. The broker samples at most
+20 times per second per format. A pin expires one second after capture. Frames
+contain tightly packed Y, U and V planes. With `full` false each chroma dimension
+is halved and rounded up. Ten-bit samples use little-endian 16-bit words. A successful read returns its requested `data` bytes;
+a successful write returns `accepted: true`. Reads and chunked writes must
+name that exact sequence and format and operate on its pinned copy, even if newer frames
+arrive. Sequence numbers must increase. A frame is limited to 16 MiB and each read to
+16,384 bytes; writes must be contiguous, and commit succeeds only when the full frame is
+assembled. `data` is a repeated byte pattern (`repeat` must be positive); each pattern is
+limited to 192 bytes so the JSON request stays within the 1,024-byte wire limit. Checked
+expansion can reach 16 MiB, but the broker rejects any chunk or assembled output that exceeds
+the announced frame size. Each submission targets the next eligible presentation,
+not a paused source frame. Only one result can be pending. It expires after
+100 ms and is consumed at most once with a matching format and active approval.
+Generation can use a free midpoint slot when no other layer or linked proposal
+has scheduled one. Late results can be dropped. Plugins cannot choose output dimensions. These operations do not grant a
+GPU or decoder handle.
+
+For large transfers, a hook may use the binary `FRM1` request form. Its fixed 22-byte
+little-endian header contains ASCII `FRM1`, one-byte operation, one-byte flag, `u64`
+sequence, `u32` offset, and `u32` length. Operation `0` reads `length` bytes and
+requires flag `0` with no payload. It returns the raw bytes. Operations `1`, `2`, and
+`3` write, transform, and generate respectively. Their payload must contain exactly
+`length` bytes and the flag is the commit bit (`0` or `1`). Binary write requests
+use one repetition of the payload. Length must be 1 through 1 MiB. The same frame
+grant, approval, sequence, offset, and broker checks apply as for JSON requests.
+The [Paint example](../client/examples/viewer/paint/paint.c) processes one
+eight-bit image in chunks. Polling and copying add latency. This interface
+does not promise per-frame processing at the display refresh rate.
 
 Video and audio share four private media slots per playback, one per approved
 hook. The isolated hook cannot share an overlay process, declare transport
@@ -93,9 +166,9 @@ message channels or use authenticated connected requests. See the
 ## Process decoded game audio
 
 The [Quiet and Center examples](../client/examples/viewer/README.md#quiet-and-center)
-use two independent, explicitly approved scopes. Neither follows from `metrics.audio`.
+use two independent scopes. Neither follows from `metrics.audio`.
 Each requires an active `session-hooks/1` binding and a matching protocol declaration.
-Request a snapshot first to show the per-playback consent dialog. Hooks with local
+Request a snapshot first to obtain the playback grant. Hooks with local
 device scopes use a private worker in isolated mode. They cannot join an overlay
 worker, declare transport message channels or make authenticated connected requests.
 
@@ -118,6 +191,17 @@ worker, declare transport message channels or make authenticated connected reque
   from 0 through 100 per set bit, lowest bit first, up to eight speakers.
   Each new trim replaces that hook's previous trim. All 100s clear it.
   Resetting the mix and clearing the trim are independent operations.
+* **`audio.levels`** adds the latest fresh decoded block's per-channel peak and
+  integer RMS magnitudes to a snapshot. Each value is a signed-16 PCM magnitude
+  from 0 through 32,768. The observation is bounded to eight channels and expires
+  after one second and is consumed once. It runs before this viewer's processing
+  instructions. Arrays contain one entry per active channel, in PCM order.
+* **`audio.equalizer`** allows three fixed local bands and stereo crossfeed. Send
+  `{"op":"equalizer","bass":100,"mid":100,"treble":100,"crossfeed":0}`
+  to reset. Band values range from 0 (mute) through 100 (unity), so each band's
+  contribution can only attenuate. Crossfeed ranges from 0 through 50 percent and
+  trades that share from the current channel to the opposite stereo channel.
+  Filtering runs before this hook's mix and trim and clamps output to signed-16 PCM.
 
 Up to four approved hooks per playback can contribute. The viewer applies the current
 instructions in approval order on its decoder thread. Observers always see the same
@@ -169,6 +253,20 @@ encode information in its label. Do not approve publication by a confidential re
 that disclosure is unacceptable. Selections grant no new access to streams, settings, input
 or files. The recipient remains responsible for its own plugin-local behavior.
 
+## Cooperate on a named surface
+
+An SDK worker can use the same bounded contribution and selection flow on one named surface.
+Set `viewer_surface` in its transport plan and request only `ui.surface.contribute` and
+`ui.surface.action` for publishers, or `ui.surface.read` and `ui.surface.activate` for readers.
+Names are lowercase identifiers of up to 64 characters and cannot be `menu`. A plan cannot mix
+named-surface and legacy `ui.menu.*` grants. The selected name is fixed for that worker scope.
+
+Snapshot readers receive their rows under `surfaces`, keyed by the selected name. Publishers
+receive `published` and, when separately approved for actions, `surface_action`. Contribution,
+renewal, replacement, expiry, aliases and activation checks are all limited to that partition.
+The trusted launcher names the surface in both the access prompt and each selection prompt.
+Named surfaces have separate eight-row capacities and do not expose or consume legacy menu rows.
+
 ## Consume snapshots
 
 * `visibility.read` returns `visible` and a numeric `revision`. The menu, focused keyboard and
@@ -198,6 +296,17 @@ or files. The recipient remains responsible for its own plugin-local behavior.
   among ambiguous rows. A refresh, new peer or changed field can invalidate old tokens.
   At most 16 requests and 16 published rows are allowed. Large optional choice lists can be
   omitted to preserve the two observation windows. The total reply limit is 128 KiB.
+
+## Select an additional player
+
+With an SDL snapshot mapper, request `controller.players` and obtain
+snapshot access first. Submit `{"op":"player","player":2,"observe":true,"deadzone":10,"rumble":60}`
+to request approval for player 2. Additional players are numbered 2–16.
+Deadzone and rumble require their respective grants below. Omit either
+field to preserve that limit. The assignment follows the logical slot
+on hotplug. Use `{"op":"activity","player":2}` to consume its latest approved
+sample or read the `players` pairs in a snapshot. A sample is consumed once.
+Only the session's trusted input owner can route a physical effect.
 
 ## Adjust a focused controller
 

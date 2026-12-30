@@ -11,6 +11,37 @@ pub const REPLY_LIMIT: usize = 128 * 1024;
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Proposal {
     Snapshot {},
+    Monochrome {
+        enabled: bool,
+    },
+    FrameInfo {},
+    FrameRead {
+        sequence: u64,
+        offset: usize,
+        length: usize,
+    },
+    FrameWrite {
+        sequence: u64,
+        kind: String,
+        offset: usize,
+        data: Vec<u8>,
+        repeat: usize,
+        commit: bool,
+    },
+    /// Request a separate launcher confirmation for a logical player (2–16).
+    /// This never selects a physical device or changes another player's policy.
+    Player {
+        player: u8,
+        observe: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        deadzone: Option<u8>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rumble: Option<u8>,
+    },
+    /// Consume this hook's latest approved sample for a secondary player.
+    Activity {
+        player: u8,
+    },
     /// Confirm a player-one stick radius or scalar motor limit in percent.
     /// Omitted fields leave this hook's existing limit unchanged.
     Controller {
@@ -26,6 +57,13 @@ pub enum Proposal {
         balance: i8,
         mono: bool,
         ceiling: u16,
+    },
+    /// Percentage gains for three fixed bands, plus stereo crossfeed.
+    Equalizer {
+        bass: u8,
+        mid: u8,
+        treble: u8,
+        crossfeed: u8,
     },
     /// One percentage per set speaker bit, in ascending order.
     Trim {
@@ -56,6 +94,14 @@ pub enum Proposal {
     Settings {
         patch: Value,
     },
+    /// Request a one-session pacing horizon within the operator-approved range.
+    Horizon {
+        horizon_us: u64,
+    },
+    /// Lower a reviewed transport ceiling through a confirmed reconnect.
+    Rate {
+        kbps: u64,
+    },
     Reconnect {
         patch: Value,
     },
@@ -80,6 +126,19 @@ impl Proposal {
         }
         let proposal: Self = serde_json::from_slice(input).ok()?;
         match &proposal {
+            Self::Activity { player } if !(2..=16).contains(player) => None,
+            Self::Player {
+                player,
+                observe,
+                deadzone,
+                rumble,
+            } if !(2..=16).contains(player)
+                || (!observe && deadzone.is_none() && rumble.is_none())
+                || deadzone.is_some_and(|n| n > 25)
+                || rumble.is_some_and(|n| n > 100) =>
+            {
+                None
+            }
             Self::Controller { deadzone, rumble }
                 if (deadzone.is_none() && rumble.is_none())
                     || deadzone.is_some_and(|n| n > 25)
@@ -93,6 +152,12 @@ impl Proposal {
                 ceiling,
                 ..
             } if *gain > 100 || !(-100..=100).contains(balance) || *ceiling > 32768 => None,
+            Self::Equalizer {
+                bass,
+                mid,
+                treble,
+                crossfeed,
+            } if *bass > 100 || *mid > 100 || *treble > 100 || *crossfeed > 50 => None,
             Self::Trim {
                 speaker_mask,
                 gains,
@@ -116,6 +181,25 @@ impl Proposal {
             }
             Self::Activate { revision }
                 if revision.len() != 64 || !revision.bytes().all(|c| c.is_ascii_hexdigit()) =>
+            {
+                None
+            }
+            Self::Rate { kbps }
+                if !(500..=3_000_000).contains(kbps) || !kbps.is_multiple_of(500) =>
+            {
+                None
+            }
+            Self::FrameRead { length, .. } if *length == 0 || *length > 16_384 => None,
+            Self::FrameWrite {
+                kind, data, repeat, ..
+            } if !matches!(kind.as_str(), "write" | "transform" | "generate")
+                || data.is_empty()
+                || data.len() > 192
+                || *repeat == 0
+                || data
+                    .len()
+                    .checked_mul(*repeat)
+                    .is_none_or(|n| n > 16 * 1024 * 1024) =>
             {
                 None
             }
@@ -176,12 +260,25 @@ mod tests {
     #[test]
     fn viewer_proposals_have_a_closed_vocabulary() {
         for bad in [
+            r#"{"op":"player","player":1,"observe":true}"#,
+            r#"{"op":"player","player":17,"observe":true}"#,
+            r#"{"op":"player","player":2,"observe":false}"#,
+            r#"{"op":"player","player":2,"observe":true,"deadzone":26}"#,
+            r#"{"op":"player","player":2,"observe":true,"rumble":101}"#,
+            r#"{"op":"activity","player":0}"#,
+            r#"{"op":"activity","player":17}"#,
             r#"{"op":"controller"}"#,
             r#"{"op":"controller","rumble":101}"#,
             r#"{"op":"controller","deadzone":26}"#,
             r#"{"op":"controller","deadzone":-1}"#,
             r#"{"op":"controller","deadzone":2.5}"#,
             r#"{"op":"controller","rumble":80,"slot":2}"#,
+            r#"{"op":"equalizer","bass":101,"mid":100,"treble":100,"crossfeed":0}"#,
+            r#"{"op":"equalizer","bass":50,"mid":101,"treble":100,"crossfeed":0}"#,
+            r#"{"op":"equalizer","bass":50,"mid":100,"treble":101,"crossfeed":0}"#,
+            r#"{"op":"equalizer","bass":50,"mid":100,"treble":99,"crossfeed":51}"#,
+            r#"{"op":"equalizer","bass":50,"mid":100,"treble":99,"crossfeed":0,"path":"file"}"#,
+            r#"{"op":"equalizer","bass":50,"mid":100,"treble":99}"#,
             r#"{"op":"trim","speaker_mask":0,"gains":[]}"#,
             r#"{"op":"trim","speaker_mask":3,"gains":[100]}"#,
             r#"{"op":"trim","speaker_mask":1,"gains":[102]}"#,
@@ -207,6 +304,7 @@ mod tests {
             r#"{"op":"reconnect","patch":{"video":{"kbps":-500}}}"#,
             r#"{"op":"settings","patch":{"video":{"vsync":1}}}"#,
             r#"{"op":"reconnect","patch":{"video":{"width":1920}}}"#,
+            r#"{"op":"horizon","horizon_us":12000,"approved":{"min":0,"max":25000}}"#,
         ] {
             assert!(Proposal::parse(bad.as_bytes()).is_none(), "{bad}");
         }
@@ -216,6 +314,14 @@ mod tests {
         );
         assert!(Proposal::parse(&[b' '; REQUEST_LIMIT + 1]).is_none());
         assert!(Proposal::parse(br#"{"op":"controller","deadzone":25,"rumble":0}"#).is_some());
+        assert!(Proposal::parse(br#"{"op":"player","player":2,"observe":true}"#).is_some());
+        assert!(
+            Proposal::parse(br#"{"op":"player","player":2,"observe":false,"deadzone":25}"#)
+                .is_some()
+        );
+        assert!(
+            Proposal::parse(br#"{"op":"player","player":2,"observe":false,"rumble":40}"#).is_some()
+        );
         assert!(
             Proposal::parse(
                 br#"{"op":"mix","gain":100,"balance":-100,"mono":true,"ceiling":32768}"#
@@ -223,8 +329,13 @@ mod tests {
             .is_some()
         );
         assert!(
+            Proposal::parse(br#"{"op":"equalizer","bass":0,"mid":100,"treble":75,"crossfeed":50}"#)
+                .is_some()
+        );
+        assert!(
             Proposal::parse(r#"{"op":"contribute","id":"row","label":"表示 1"}"#.as_bytes())
                 .is_some()
         );
+        assert!(Proposal::parse(br#"{"op":"horizon","horizon_us":12000}"#).is_some());
     }
 }

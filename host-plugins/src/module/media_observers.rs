@@ -32,9 +32,14 @@ struct Selector {
     session_id: u64,
     generation: u64,
     source: Source,
+    raw_divisor: Option<u8>,
 }
 
 impl Selector {
+    fn raw_divisor(self) -> u8 {
+        self.raw_divisor.unwrap_or(1)
+    }
+
     fn matches(self, info: &StreamInfo) -> bool {
         self.app_id == info.app_id
             && self.session_id == info.session_id
@@ -210,6 +215,13 @@ impl MediaDeployment {
         if version != 1 || stream.session_id == 0 || stream.generation == 0 {
             return Err("expected one specific session and PLAY generation".into());
         }
+        let sample_label = match (stream.source, stream.raw_divisor) {
+            (_, None) | (Source::RawVideo, Some(1)) => String::new(),
+            (Source::RawVideo, Some(n @ (2 | 4 | 8 | 16 | 32))) => {
+                format!(" · raw grid 1/{n} per axis")
+            }
+            _ => return Err("raw_divisor requires raw_video and 1, 2, 4, 8, 16 or 32".into()),
+        };
         let account = WorkerAccount::select(worker_account)?;
         let observer = observer.verify(stream.source)?;
         let adapter = adapter.verify(stream.source)?;
@@ -219,7 +231,7 @@ impl MediaDeployment {
             return Err("the adapter must have an independent identity and reuse policy".into());
         }
         let label = format!(
-            "Media copy v1 · {application} · app {} · session {} · generation {} · {} · observer {} {} · adapter {} {}",
+            "Media copy v1 · {application} · app {} · session {} · generation {} · {}{sample_label} · observer {} {} · adapter {} {}",
             stream.app_id,
             stream.session_id,
             stream.generation,
@@ -269,6 +281,12 @@ impl MediaDeployment {
     }
 
     fn approved(&self) -> bool {
+        // The sampling policy is part of each independent reviewed scope.
+        // A role approval for the full-resolution stream cannot authorize a
+        // reduced copy, or vice versa.
+        // Role::inspect derives each DB review key from the stable generated
+        // deployment label, which includes the raw divisor. The DB only
+        // returns Approved for that exact scope; no prefix matching here.
         !self.consumed
             && [&self.observer, &self.adapter].into_iter().all(|role| {
                 role.review.status == Status::Approved

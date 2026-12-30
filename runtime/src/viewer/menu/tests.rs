@@ -29,6 +29,15 @@ fn approved(viewer: &Arc<Viewer>, name: &str, grants: &[Grant]) -> Scope {
     scope
 }
 
+fn surface_approved(viewer: &Arc<Viewer>, name: &str, surface: &str, grants: &[Grant]) -> Scope {
+    let stop = Cancellation::default();
+    let mut scope = create(viewer, name, grants).with_surface(Some(surface.to_owned()));
+    assert!(scope.request(&stop, 1, SNAPSHOT).unwrap().is_none());
+    scope.answer("1 allow");
+    assert!(scope.complete(&stop).unwrap().1.is_some());
+    scope
+}
+
 fn apply(scope: &mut Scope, request: &[u8]) -> Value {
     let bytes = scope
         .request(&Cancellation::default(), 2, request)
@@ -38,7 +47,10 @@ fn apply(scope: &mut Scope, request: &[u8]) -> Value {
 }
 
 fn selection(row: &Value) -> Vec<u8> {
-    assert!(row["revision"].is_string());
+    assert!(
+        row["revision"].is_string(),
+        "row has no activation alias: {row}"
+    );
     serde_json::to_vec(&json!({"op":"activate","revision":row["revision"]})).unwrap()
 }
 
@@ -116,6 +128,107 @@ fn only_approved_renderers_can_request_a_current_qualified_row() {
     assert!(apply(&mut second, SNAPSHOT).get("menu_action").is_none());
     assert_ne!(selection(&apply(&mut other, SNAPSHOT)["menu"][1]), own);
     assert!(!viewer.visible());
+}
+
+#[test]
+fn named_surfaces_isolate_publications_and_reject_foreign_aliases() {
+    let stop = Cancellation::default();
+    let viewer = Arc::default();
+    let mut tools = surface_approved(
+        &viewer,
+        "tools",
+        "tools",
+        &[Grant::SurfaceContribute, Grant::SurfaceAction],
+    );
+    let mut stats = surface_approved(
+        &viewer,
+        "stats",
+        "stats",
+        &[Grant::SurfaceContribute, Grant::SurfaceAction],
+    );
+    let mut legacy = approved(&viewer, "legacy", PRODUCER);
+    apply(&mut tools, OFFER);
+    apply(&mut stats, OFFER);
+    apply(&mut legacy, OFFER);
+    let mut tools_view = surface_approved(
+        &viewer,
+        "tools-view",
+        "tools",
+        &[Grant::SurfaceRead, Grant::SurfaceActivate],
+    );
+    let mut stats_view = surface_approved(
+        &viewer,
+        "stats-view",
+        "stats",
+        &[Grant::SurfaceRead, Grant::SurfaceActivate],
+    );
+    let mut legacy_view = approved(&viewer, "legacy-view", RENDERER);
+    let tool_rows = apply(&mut tools_view, SNAPSHOT)["surfaces"]["tools"].clone();
+    let stat_rows = apply(&mut stats_view, SNAPSHOT)["surfaces"]["stats"].clone();
+    let legacy_rows = apply(&mut legacy_view, SNAPSHOT)["menu"].clone();
+    // Reads alternate across partitions. None may erase or invalidate another.
+    assert_eq!(
+        apply(&mut tools_view, SNAPSHOT)["surfaces"]["tools"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        apply(&mut stats_view, SNAPSHOT)["surfaces"]["stats"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        apply(&mut legacy_view, SNAPSHOT)["menu"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        apply(&mut tools_view, SNAPSHOT)["surfaces"]["tools"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(tool_rows.as_array().unwrap().len(), 1);
+    assert_eq!(stat_rows.as_array().unwrap().len(), 1);
+    assert_eq!(legacy_rows.as_array().unwrap().len(), 1);
+    assert_ne!(selection(&tool_rows[0]), selection(&stat_rows[0]));
+    let tool_selection = selection(&tool_rows[0]);
+    let stat_selection = selection(&stat_rows[0]);
+    let legacy_selection = selection(&legacy_rows[0]);
+    assert!(stats_view.request(&stop, 2, &tool_selection).is_err());
+    assert!(legacy_view.request(&stop, 2, &tool_selection).is_err());
+    assert!(
+        tools_view
+            .request(&stop, 2, &tool_selection)
+            .unwrap()
+            .is_none()
+    );
+    let revision = serde_json::from_slice::<Value>(&tool_selection).unwrap()["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        tools_view.menu_question(&revision).unwrap()["surface"],
+        "tools"
+    );
+    tools_view.answer("2 allow");
+    assert!(tools_view.complete(&stop).unwrap().1.is_some());
+    review(&mut stats_view, &stop, &stat_selection);
+    stats_view.answer("2 allow");
+    assert!(stats_view.complete(&stop).unwrap().1.is_some());
+    review(&mut legacy_view, &stop, &legacy_selection);
+    legacy_view.answer("2 allow");
+    assert!(legacy_view.complete(&stop).unwrap().1.is_some());
+    assert_eq!(apply(&mut tools, SNAPSHOT)["surface_action"], "dot");
+    assert_eq!(apply(&mut stats, SNAPSHOT)["surface_action"], "dot");
+    assert_eq!(apply(&mut legacy, SNAPSHOT)["menu_action"], "dot");
 }
 
 #[test]

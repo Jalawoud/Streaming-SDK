@@ -143,6 +143,7 @@ encoder-pipe	host/src/encoder/worker/windows_media.rs	fn send<T: Serialize>(	Ser
 encoder-registry-hints	host-plugins/services/src/encoder.rs	fn set_hint_source(	Install an approved encoder-hints callback in the host
 encoder-registry-roi	host-plugins/services/src/encoder.rs	fn set_region_source(	Install the validated region source in the owning encoder registry
 encoder-wire	host/src/encoder/worker.rs	fn send_frame(	Send a validated frame description with approved plane descriptors
+eq-plan	runtime/src/viewer/pcm/dsp.rs	fn process(	Apply the approved filter on the local decoder thread
 events	host/src/interfaces/extensions.rs	fn next(	Read current or subsequent events with a session cursor
 example-read	groups/adapter/examples/helpers.h	host->read_file(TEXT("input")	Read the granted input alias and hex-encode the result
 example-recall	groups/adapter/examples/helpers.h	host->state_get(TEXT("value")	Read the local percentage if present
@@ -150,6 +151,9 @@ exchange	host/src/interfaces/worker.rs	fn exchange_scoped(	Send one scoped invoc
 external	runtime/src/plugins/external.rs	fn media(	Launch the selected library in the dedicated media adapter
 external-call	runtime/src/plugins/external.rs	fn call(&mut self, request:	Send a bounded copied request and validate the reply
 ffmpeg-update-platform	modules/host/encode/src/lib.rs	#[cfg(all(feature = "updates", target_os = "linux", streaming_ffmpeg))] pub const MODULE	Declare this FFmpeg update manifest for the Linux build
+frame-chunks	runtime/src/viewer/pcm/bulk.rs	fn bulk_frame(	Validate and dispatch bounded binary chunks
+frame-extra	runtime/src/video.rs	fn generated_offset(	Schedule one optional midpoint frame
+frame-receive	runtime/src/viewer/pcm/frames.rs	fn frame_info(	Pin an approved CPU frame to a single private lease
 gpu-approval	host/sandbox/src/lib.rs	if !approval.allows_worker("gpu")	Omit the device without a distinct operator grant
 gpu-deployment	host-plugins/src/permissions/activation.rs	return Err("Windows isolated workers do not support media device grants".into())	Reject a Windows deployment before requesting device approval
 gpu-nonroot	host/src/privileges.rs	"gpu" => level != Level::Root	Reject GPU grants to a Root worker
@@ -251,6 +255,7 @@ isolated-linux	host/sandbox/src/linux.rs	fn spawn<A: Supervision>	Start a superv
 isolated-windows	host/sandbox/src/windows.rs	fn spawn<A: Supervision>	Start a supervised Windows worker with restricted handles
 layer	host/src/interfaces/worker/layer.rs	fn exchange_scoped(	Forward a checked layer invocation and continuation
 legacy-open	runtime/src/plugins/sandbox/worker.rs	fn open(image: Image, config: Config, mode: Mode	Recheck the session and approved local image
+levels	runtime/src/viewer/pcm/dsp.rs	fn accumulate(	Measure decoded channels without exposing individual samples
 library-display	runtime/src/library_view.rs	fn decorate(	Apply checked aliases, display order and visibility through the listing hooks
 library-project	runtime/src/library_view.rs	pub fn project_library(	Review scoped library projection before invoking a dedicated worker
 library-scope	runtime/src/library_view.rs	fn rows(	Select at most 64 public titles and replace identifiers with local slots
@@ -266,6 +271,7 @@ linux-lut	host/src/stream/dmabuf.rs	pub struct GammaLut	Describe the calibration
 live-apply	plugins/src/plugins/live.rs	pub fn apply(&self, key:	Queue a validated edit on this provider
 live-binding	plugins/src/plugins/live.rs	pub fn bind_authority(	Bind delivery to current authority
 live-fields	plugins/src/plugins/live.rs	pub fn fields(	Project the selected provider’s approved editable fields
+live-horizon	runtime/src/viewer/limits.rs	fn approve(	Install a bounded queue preference
 local-admit	plugins/src/plugins/local.rs	fn parse(binding:	Check local package, image type, role and settings
 local-console	plugins/src/plugins/local.rs	fn windows_worker(	Validate architecture and the Windows executable subsystem
 local-dispatch	plugins/src/plugins/protocol.rs	["install-native", binding, library]	Process the explicit package-manager request
@@ -278,6 +284,7 @@ local-log-profile	abi/src/lib.rs	#[cfg_attr(not(feature = "host-managers"), path
 local-log-value	abi/src/logs/values.rs	"parse_log_level" => json(level(&parse(input)?)?)	Reject unsupported thresholds before any output
 local-log-writer	abi/src/logs.rs	"parse_log_level" => return values::call(method, input)	Use the same parser when the full manager is linked
 local-pe	runtime/src/plugins/sandbox/worker/windows.rs	fn spawn(sandbox:	Launch a local console worker through the Windows sandbox
+local-state	runtime/src/desktop/provider.rs	fn apply_shortcut(	Recheck the live focused source before applying one local action
 local-worker	runtime/src/plugins/sandbox/worker.rs	streaming_sandbox::Sandbox::new(owner, image.bytes())	Launch a sealed SDK executable under the selected identity
 manager	plugins/src/plugins/protocol.rs	fn parse<'a>	Validate a trusted client management command
 manager-api	abi/src/managers.rs	fn open(config:	Bind an application-owned manager and its authorized resources
@@ -300,6 +307,7 @@ menu-publish	runtime/src/viewer/menu.rs	fn menu_publish(	Publish or withdraw an 
 meter-sample	groups/adapter/examples/meter.c	host->publish(STATUS_TOPIC	Attempt the optional bounded publication
 meter-save	groups/adapter/examples/meter.c	host->state_put(	Store the percentage under the worker's private key
 meter-scale	groups/adapter/examples/meter.c	2 * n	Scale a validated percentage
+mono-plan	runtime/src/viewer/pcm/picture.rs	fn apply_picture_plan(	Neutralize approved chroma before local overlays
 native	runtime/src/plugins/native.rs	fn isolated(slot:	Select an approved worker adapter without a native retry
 native-app	abi/src/native/media.rs	owner.authorize(&r.contract)	Authorize the application's native media instance
 native-authorize	abi/src/native.rs	fn authorize(&self, contract:	Require an affirmative trusted native.authorize decision
@@ -326,10 +334,8 @@ pcm-grant	runtime/src/viewer/pcm.rs	fn grant_media(	Assign one of four active me
 pcm-native	runtime/src/audio.rs	viewer.pcm(	Apply approved plans to the decoded stream
 pcm-observe	runtime/src/viewer/pcm.rs	fn pcm_snapshot(	Take only the latest approved block and recheck the lease
 pcm-output	runtime/src/local_audio.rs	viewer.pcm(	Apply approved plans before local output
-pcm-trim	runtime/src/viewer/pcm.rs	fn trim(	Set independent speaker attenuation for one exact layout
 pcm-plan	runtime/src/viewer/pcm.rs	fn mix(	Write bounded gain and balance to this hook’s own plan
-picture-observe	runtime/src/viewer/pcm/picture.rs	fn picture_snapshot(	Recheck a private media lease and consume the latest decoded picture once
-picture-source	runtime/src/video.rs	self.viewer.observe_picture(	Sample decoded CPU input before applying local filters or overlays
+pcm-trim	runtime/src/viewer/pcm.rs	fn trim(	Set independent speaker attenuation for one exact layout
 peer	abi/src/common.rs	fn invoke_with(	Invoke the endpoint's own reverse callback
 peer-approval	runtime/src/plugins/native/protocol/peer.rs	fn approve(	Pin one already-connected TCP stream to the approved endpoint
 peer-call	runtime/src/plugins/native/protocol.rs	if let Some(call) = self.host.module().extensions.protocol.call_connected	Dispatch a permitted command with the approved connection
@@ -344,8 +350,13 @@ peer-send	runtime/src/plugins/native/protocol/peer.rs	fn transfer(&self, operati
 peer-session	runtime/src/plugins/native/protocol.rs	.negotiate_connected	Negotiate the active session with this connection
 peer-state_get	groups/adapter/src/services.rs	fn state_get(	Check the state_get arguments and encode the result
 peer-state_put	groups/adapter/src/services.rs	fn state_put(	Check the state_put arguments and encode the result
+picture-observe	runtime/src/viewer/pcm/picture.rs	fn picture_snapshot(	Recheck a private media lease and consume the latest decoded picture once
+picture-source	runtime/src/video.rs	self.viewer.observe_picture(	Sample decoded CPU input before applying local filters or overlays
 pin-owner	modules/updates/src/channels.rs	fn pin(	Select the checked release for the declared module
 pins	plugins/src/workers.rs	static WORKERS	Match the bundled worker owner to the pin table
+player-limits	runtime/src/viewer/controller.rs	fn set_at(	Apply confirmed limits to one player slot
+player-motors	runtime/src/viewer/controller.rs	fn motors_at(	Attenuate the addressed motors
+player-sample	runtime/src/viewer/controller.rs	fn observe_players(	Read focused stick activity by player
 portable-callback	abi/src/portable/peer.rs	impl<const OBSERVE: bool> vs::Plugin	Dispatch local portable peer callbacks through the attached table
 portable-close	abi/src/portable/native.rs	pub(super) fn retire(	Close the one attached instance before retiring the bridge
 portable-current	host-plugins/src/module/portable.rs	pub(crate) fn allow(	Match the approved application, current stream and requested operation
@@ -387,6 +398,7 @@ qt-plugins	client/qt/launcherplugins.h	void run(QString action	Forward a trusted
 qt-probe	client/qt/client.h	void connectivityResult(	Accept the application connectivity summary
 qt-protocol	client/qt/sceneprotocol.h	inline bool invocation(	Validate public field names and supported value types
 qt-public	client/qt/sceneprotocol.h	inline QJsonObject publicReply(	Project allowed reply fields and reject oversize or malformed bodies
+qt-public-test	client/qt/sceneprotocol.h	inline QJsonObject publicConnectivity(	Validate the fixed connectivity result
 qt-qr	client/qt/client.h	void pairingQr(	Expose a QR challenge only to the trusted pairing interface
 qt-scan	client/qt/discovery.h	void scan(	Start discovery using the application-owned network API
 qt-state	client/qt/launcherplugins.h	void showSettings(	Ask the host to open a settings page

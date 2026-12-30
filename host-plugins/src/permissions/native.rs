@@ -141,6 +141,7 @@ mod tests {
     #[test]
     fn pin_follows_the_exact_decision_and_ignores_runtime_observations() {
         let mut review = Review {
+            automatic: false,
             private_defaults: false,
             files: Default::default(),
             previous_grants: None,

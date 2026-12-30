@@ -4,6 +4,7 @@
       "poll_ms": 100,
       "viewer": [
         "controller.activity",
+        "controller.players",
         "controller.deadzone",
         "feedback.attenuate"
       ]

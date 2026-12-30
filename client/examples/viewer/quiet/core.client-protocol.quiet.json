@@ -4,6 +4,7 @@
       "poll_ms": 50,
       "viewer": [
         "audio.samples",
+        "audio.levels",
         "audio.mix"
       ]
     }

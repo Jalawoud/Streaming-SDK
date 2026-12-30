@@ -3,6 +3,8 @@
 // /tmp/streaming-check-input
 #define SDL_MAIN_HANDLED
 #include "external/input_wire.h"
+#include "external/input_sdl.h"
+#include <SDL.h>
 #include <cassert>
 
 using namespace external;
@@ -18,12 +20,20 @@ bool refused = false;
 
 bool external::call(void *, uint32_t op, const Bytes &request, Bytes &reply, size_t max_reply) {
   Reader in(request);
-  if (op == Arrival && !observations) assert(request.size() == sizeof(StreamingArrivalV1));
+  if (op == Arrival && !observations) assert(request.size() == sizeof(StreamingArrivalV1) + 4);
   if (!input_call(worker, op, in, reply) || in.left()) return false;
   assert(reply.size() <= max_reply);
   if (truncate_reply && !reply.empty()) reply.pop_back();
   return true;
 }
+
+bool external::with_report(void *, uint32_t, Buffer, Buffer, Bytes &, size_t) { return false; }
+
+extern "C" bool streaming_pad_policy_apply(const void *, SDL_GameController *const *,
+                                             uint32_t, uint16_t *) { return false; }
+extern "C" void streaming_pad_policy_free(void *) {}
+extern "C" void *streaming_pad_payload_hold(const void *) { return nullptr; }
+extern "C" void streaming_pad_payload_release(void *) {}
 
 int main() {
   StreamingSessionHooksExV1 plugin{};
@@ -32,17 +42,18 @@ int main() {
   api.size = sizeof(plugin);
   api.capabilities = STREAMING_EXTENDED_FACTS;
   plugin.hooks.arrival = [](void *, const StreamingArrivalV1 *arrival, const uint8_t *unit) {
-    assert(arrival->bytes == 4 && !unit);
+    assert(arrival->bytes == 4 && unit && unit[0] == 1 && unit[3] == 4);
     ++observations;
   };
   plugin.hooks.poll = [](void *, uint64_t, StreamingProposalV1 *proposal, uint8_t *, uint32_t size) {
-    assert(!size);
+    assert(size == 16);
     proposal->tag = 43;
     return int32_t(STREAMING_HOOK_REQUEST);
   };
   assert(!input_callbacks(&api)); // Requires a matching result handler.
   plugin.hooks.result = [](void *, uint32_t tag, int32_t accepted, const uint8_t *body, size_t n) {
-    assert(tag == 43 && !accepted && !body && n == 0);
+    (void)body;
+    assert(tag == 43 && !accepted && n == 0);
     refused = true;
   };
   plugin.hooks.message = [](void *, uint32_t, const uint8_t *, size_t) { assert(false); };
@@ -61,7 +72,9 @@ int main() {
   assert(!input_table(&host, 0));
   assert(!input_table(&host, bit(Controllers)));
   assert(!input_table(&host, bit(Arrival) | bit(Map)));
-  assert(input_table(&host, input_callbacks(&api)));
+  const auto selected = bit(Arrival) | bit(Counters) | bit(Poll) | bit(Result);
+  assert((input_callbacks(&api) & selected) == selected);
+  assert(input_table(&host, selected));
   assert(!proxy.hooks.message && !proxy.hooks.connected && !proxy.prepare);
   const uint8_t payload[4] = {1, 2, 3, 4};
   StreamingArrivalV1 arrival{};
@@ -72,8 +85,10 @@ int main() {
   proxy.counters(nullptr, &totals);
   StreamingProposalV1 proposal{};
   uint8_t buffer[16]{};
-  assert(proxy.hooks.poll(nullptr, 100, &proposal, buffer, sizeof(buffer)) == STREAMING_HOOK_IDLE);
-  assert(observations == 2 && refused && !proposal.tag);
+  assert(proxy.hooks.poll(nullptr, 100, &proposal, buffer, sizeof(buffer)) == STREAMING_HOOK_REQUEST);
+  assert(proposal.tag == 43 && !proposal.length);
+  proxy.hooks.result(nullptr, proposal.tag, 0, nullptr, 0);
+  assert(observations == 2 && refused);
   Bytes reply;
   assert(!call(nullptr, Arrival, {1}, reply, 0));
   assert(!call(nullptr, 64, {}, reply, 0));
@@ -92,20 +107,22 @@ int main() {
   StreamingMapperV1 desktop{};
   desktop.base.contract = mapper.base.contract;
   desktop.base.capabilities = mapper.base.capabilities;
+  Host desktop_host{};
+  desktop_host.capabilities = mapper.base.capabilities;
   worker.api = &mapper.base;
   assert(!input_table(&desktop.base, bit(Desktop)));
   assert(input_table(&desktop.base, input_callbacks(worker.api)));
   StreamingFocusedEventV1 event{};
   event.base.kind = STREAMING_FOCUSED_POLL;
   StreamingInputReportV1 report{};
-  assert(desktop.map(nullptr, &event, &report, 0) == STREAMING_DESKTOP_DEFAULT);
+  assert(desktop.map(&desktop_host, &event, &report, 0) == STREAMING_DESKTOP_DEFAULT);
   event.base.width = 2;
-  assert(desktop.map(nullptr, &event, &report, 1) == -1 && !report.base.kind);
+  assert(desktop.map(&desktop_host, &event, &report, 1) == -1 && !report.base.kind);
   event.base.width = 1;
   truncate_reply = true;
-  assert(desktop.map(nullptr, &event, &report, 1) == -1 && !report.base.kind);
+  assert(desktop.map(&desktop_host, &event, &report, 1) == -1 && !report.base.kind);
   truncate_reply = false;
-  assert(desktop.map(nullptr, &event, &report, 1) == 1 && report.base.kind == STREAMING_LOCAL_ACTION);
+  assert(desktop.map(&desktop_host, &event, &report, 1) == 1 && report.base.kind == STREAMING_LOCAL_ACTION);
   assert(!call(nullptr, Arrival, {}, reply, 0));
 
   StreamingPadSourceV2 pad{};

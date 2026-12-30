@@ -280,10 +280,10 @@ impl Producer {
         }
     }
 
-    fn raw(&mut self, frame: &EncoderFrame) {
+    fn raw(&mut self, frame: &EncoderFrame, divisor: u8) {
         // Charge the full slot before validating and copying the active rows.
         self.offer(Source::RawVideo.limit(), |data| match frame {
-            EncoderFrame::Cpu(cpu) => Sample::copy_cpu(cpu, data).ok(),
+            EncoderFrame::Cpu(cpu) => Sample::sample_cpu(cpu, data, divisor).ok(),
             _ => None,
         });
     }
@@ -326,7 +326,8 @@ impl StreamHooks for MediaObserver {
         match self.selector.source {
             Source::RawVideo => {
                 if let Some(mut producer) = self.start(*info, ctx) {
-                    hooks.before(move |frame| producer.raw(frame));
+                    let divisor = self.selector.raw_divisor();
+                    hooks.before(move |frame| producer.raw(frame, divisor));
                 }
             }
             Source::CodedVideo => {

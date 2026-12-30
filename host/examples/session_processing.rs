@@ -14,7 +14,9 @@ fn main() -> std::io::Result<()> {
         AUDIO_PLAN.method(ID, 1, 0, "audio"),
         |info, _, d| {
             d.fulfill(Ok(if info.app_id == 44 {
-                AudioPlan::IDENTITY.with_compression(4000, 25)
+                AudioPlan::IDENTITY
+                    .with_compression(4000, 25)
+                    .and_then(|plan| plan.with_crossfeed(25))
             } else {
                 AudioPlan::new(50, 100)
             }))
@@ -39,6 +41,7 @@ fn main() -> std::io::Result<()> {
         |info, _, d| {
             d.fulfill(Ok(if info.app_id == 44 {
                 GamepadPlan::channels(1, [0, 17000], [100, 25], [100, 10])
+                    .and_then(|plan| plan.analog([50, 75], [50, 25], true))
             } else {
                 GamepadPlan::new(1, 2400, 60, 50)
             }))

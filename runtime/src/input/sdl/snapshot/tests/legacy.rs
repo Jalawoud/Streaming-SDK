@@ -112,15 +112,15 @@ fn exercise_variant(root: &Path, typed: bool, isolated: bool, digest: [u8; 32]) 
         // Absent serials, a partially approved pair and permitted background
         // polling must all leave the callback count unchanged.
         payload(&mut source, typed, 1);
-        read(&mut source, (1, 1))?;
+        assert_eq!(read(&mut source, (1, 1))?[1].rx, 0);
         virtual_devices::install(&mut source, temp.path(), false)?;
-        read(&mut source, (1, 1))?;
+        assert_eq!(read(&mut source, (1, 1))?[1].rx, 1);
         payload(&mut source, typed, 3);
         read(&mut source, (1, 1))?;
         virtual_devices::install(&mut source, temp.path(), true)?;
-        poll(&mut source, true, 2, (1, 1), 29)?;
+        assert_eq!(poll(&mut source, true, 2, (1, 1), 29)?[1].rx, 0);
         payload(&mut source, typed, 5);
-        read(&mut source, (1, 1))?;
+        assert_eq!(read(&mut source, (1, 1))?[1].rx, 3);
     }
     effect(1, 321, 654, 0, &[]);
     effect(2, 777, 888, 0, &[]);
@@ -161,7 +161,8 @@ fn exercise_variant(root: &Path, typed: bool, isolated: bool, digest: [u8; 32]) 
         assert_eq!(output(), strengths);
         Profile::test_layout(&[], &[])?.write(temp.path())?;
         payload(&mut source, typed, 15);
-        read(&mut source, (0x5f, 7))?;
+        assert_eq!(read(&mut source, (0x5f, 7))?[1].rx, 0);
+        println!("legacy telemetry typed={typed} slot masks absent=0 partial=1 background=0 focused=3 revoked=0");
         assert_eq!(output(), strengths);
         println!(
             "legacy denied typed={typed} absent partial background changed-revision altered-motors"

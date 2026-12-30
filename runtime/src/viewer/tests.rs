@@ -190,3 +190,107 @@ fn settings_and_sensitive_actions_need_separate_approval_at_effect_time() {
     stop.stop();
     assert!(local.complete(&stop).unwrap().1.is_none());
 }
+
+#[test]
+fn horizon_updates_require_range_grant_and_current_local_approval() {
+    let stop = Cancellation::default();
+    let state = Arc::new(Viewer::default());
+    let horizon = Arc::new(limits::Horizon::new(2_000, 20_000, Some(8_000)).unwrap());
+    state.install_horizon(horizon.clone()).unwrap();
+    let update = br#"{"op":"horizon","horizon_us":12000}"#;
+
+    let mut undeclared = scope(&state, &[]);
+    assert!(undeclared.request(&stop, 1, update).is_err());
+    assert_eq!(horizon.preferred(), Some(8_000));
+
+    let active = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let mut stale_activation = scope(&state, &[Grant::Horizon]);
+    let current = active.clone();
+    stale_activation.current = Arc::new(move || current.load(Ordering::Acquire));
+    assert!(
+        stale_activation
+            .request(&stop, 6, update)
+            .unwrap()
+            .is_none()
+    );
+    stale_activation.answer("1 allow");
+    assert!(stale_activation.complete(&stop).is_none());
+    active.store(false, Ordering::Release);
+    stale_activation.answer("1 applied");
+    assert!(stale_activation.complete(&stop).unwrap().1.is_none());
+    assert_eq!(horizon.preferred(), Some(8_000));
+    let mut outside = scope(&state, &[Grant::Horizon]);
+    assert!(
+        outside
+            .request(&stop, 2, br#"{"op":"horizon","horizon_us":21000}"#)
+            .is_err()
+    );
+    assert_eq!(horizon.preferred(), Some(8_000));
+
+    let mut pending = scope(&state, &[Grant::Horizon]);
+    assert!(pending.request(&stop, 3, update).unwrap().is_none());
+    pending.answer("1 allow");
+    assert!(pending.complete(&stop).is_none());
+    pending.answer("1 applied");
+    assert_eq!(
+        pending.complete(&stop).unwrap().1.unwrap(),
+        br#"{"version":1,"accepted":true}"#
+    );
+    assert_eq!(horizon.preferred(), Some(12_000));
+
+    let mut competing = scope(&state, &[Grant::Horizon]);
+    assert!(
+        competing
+            .request(&stop, 4, br#"{"op":"horizon","horizon_us":16000}"#)
+            .unwrap()
+            .is_none()
+    );
+    competing.answer("1 allow");
+    assert!(competing.complete(&stop).is_none());
+    competing.answer("1 applied");
+    assert!(competing.complete(&stop).unwrap().1.is_some());
+    assert_eq!(horizon.preferred(), Some(16_000));
+    drop(pending); // A superseded lease cannot restore over the newer owner.
+    assert_eq!(horizon.preferred(), Some(16_000));
+    competing.answer("revoke");
+    assert!(competing.complete(&stop).is_none());
+    assert_eq!(horizon.preferred(), Some(8_000));
+
+    let other = Arc::new(Viewer::default());
+    let mut stale = scope(&other, &[Grant::Horizon]);
+    assert!(stale.request(&stop, 5, update).is_err());
+}
+
+#[test]
+fn rate_revisions_require_confirmed_reconnect_within_every_transport_limit() {
+    let state = Arc::new(Viewer::default());
+    state.profile(40_000, true, None);
+    let stop = Cancellation::default();
+    let rate = br#"{"op":"rate","kbps":20000}"#;
+    let mut hook = scope(&state, &[Grant::Settings, Grant::Reconnect]);
+    assert!(hook.request(&stop, 1, rate).is_err());
+    state.install_rate(15_000, 30_000, 5000).unwrap();
+    for grants in [vec![Grant::Settings], vec![Grant::Reconnect]] {
+        assert!(scope(&state, &grants).request(&stop, 1, rate).is_err());
+    }
+    for bad in [10_000, 15_500, 35_000, 40_000] {
+        assert!(
+            hook.request(
+                &stop,
+                1,
+                format!(r#"{{"op":"rate","kbps":{bad}}}"#).as_bytes()
+            )
+            .is_err()
+        );
+    }
+    assert_eq!(
+        state.rate_patch(20_000).unwrap(),
+        json!({"op":"reconnect","patch":{"video":{"kbps":20000}}})
+    );
+    assert!(hook.request(&stop, 2, rate).unwrap().is_none());
+    hook.answer("1 allow");
+    assert!(hook.complete(&stop).is_none());
+    hook.answer("1 applied");
+    assert!(hook.complete(&stop).unwrap().1.is_some());
+    assert_eq!(state.profile.get().unwrap()["kbps"], 40_000);
+}

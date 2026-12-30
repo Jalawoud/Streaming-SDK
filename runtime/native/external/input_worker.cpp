@@ -168,6 +168,18 @@ bool controllers(Worker &w, Reader &in, Bytes &out) {
   uint32_t capacity;
   if (!in.read(capacity) || capacity > pad_limit || !in.read(snapshot) || in.left() ||
       !virtual_apply(w.extra, snapshot)) return false;
+  if (w.pad_telemetry) {
+    if (!snapshot.generation || snapshot.generation < w.pad_telemetry_generation) {
+      w.pad_telemetry(w.context, nullptr, 0);
+      return false;
+    }
+    w.pad_telemetry_generation = snapshot.generation;
+    StreamingPadSnapshotV1 approved[pad_limit]{};
+    const uint32_t count = approved_telemetry(snapshot, approved);
+    // Withdrawal and focus loss are explicit empty updates so a provider
+    // cannot keep using a previously approved sample.
+    w.pad_telemetry(w.context, approved, count);
+  }
   PadPoll p{};
   const int32_t n = w.api->controllers(w.context, p.pads, capacity);
   if (n < 0 || uint32_t(n) > capacity) return false;

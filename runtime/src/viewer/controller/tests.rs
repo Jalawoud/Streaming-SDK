@@ -22,9 +22,13 @@ fn scope(viewer: &Arc<Viewer>, grants: &[Grant], active: &Arc<AtomicBool>) -> Sc
 }
 
 fn approve(scope: &mut Scope, request: &[u8], decision: &str) -> Option<Value> {
+    approve_ticket(scope, request, decision, 1)
+}
+
+fn approve_ticket(scope: &mut Scope, request: &[u8], decision: &str, ticket: u64) -> Option<Value> {
     let stop = Cancellation::default();
     assert_eq!(scope.request(&stop, 12, request).unwrap(), None);
-    scope.answer(&format!("1 {decision}"));
+    scope.answer(&format!("{ticket} {decision}"));
     let (tag, body) = scope.complete(&stop).unwrap();
     assert_eq!(tag, 12);
     body.map(|bytes| serde_json::from_slice(&bytes).unwrap())
@@ -138,11 +142,85 @@ fn observed_activity_has_no_direction_history_or_cross_session_access() {
         current: Arc::new(|| true),
         revoked: Arc::new(AtomicBool::new(false)),
         start: Instant::now() - Duration::from_millis(FRESH_MS + 1),
-        observing: AtomicBool::new(true),
-        latest: AtomicU64::new((1 << 16) | 0x1234),
-        limits: AtomicU16::new(0),
+        players: Default::default(),
     };
+    expired.watch();
+    expired.players[0]
+        .latest
+        .store((1 << 16) | 0x1234, Ordering::Release);
     assert_eq!(expired.read(), None);
+}
+
+#[test]
+fn player_controls_require_separate_approval_and_stay_on_the_selected_slot() {
+    let viewer = Arc::new(Viewer::default());
+    let active = Arc::new(AtomicBool::new(true));
+    let grants = [
+        Grant::ControllerPlayers,
+        Grant::ControllerDeadzone,
+        Grant::FeedbackAttenuate,
+    ];
+    let mut hook = scope(&viewer, &grants, &active);
+    assert_eq!(
+        approve(&mut hook, READ, "allow"),
+        Some(json!({"version":1}))
+    );
+    assert!(
+        approve_ticket(
+            &mut hook,
+            br#"{"op":"player","player":2,"observe":true,"deadzone":25,"rumble":40}"#,
+            "allow",
+            2
+        )
+        .is_some()
+    );
+    assert!(
+        hook.request(
+            &Cancellation::default(),
+            13,
+            br#"{"op":"player","player":2,"observe":true}"#
+        )
+        .is_err()
+    );
+    let mut unconsented = scope(&viewer, &grants, &active);
+    assert!(
+        unconsented
+            .request(
+                &Cancellation::default(),
+                14,
+                br#"{"op":"player","player":2,"observe":true}"#
+            )
+            .is_err()
+    );
+    let mut denied = scope(&viewer, &[Grant::ControllerPlayers], &active);
+    assert!(
+        denied
+            .request(
+                &Cancellation::default(),
+                3,
+                br#"{"op":"player","player":2,"observe":true,"deadzone":10}"#
+            )
+            .is_err()
+    );
+    let mut cursor = Cursor::default();
+    cursor.refresh(&viewer.controllers);
+    cursor.observe_players(|slot| match slot {
+        0 => Some([32767, 0, 32767, 0]),
+        1 => Some([0, 0, 16384, 0]),
+        _ => None,
+    });
+    let snapshot: Value = serde_json::from_slice(&hook.snapshot().unwrap()).unwrap();
+    assert_eq!(snapshot["players"], json!([[2, {"left":0,"right":50}]]));
+    let (mut p1lx, mut p1ly, mut p1rx, mut p1ry) = (8191, 0, 0, 0);
+    let (mut p2lx, mut p2ly, mut p2rx, mut p2ry) = (8191, 0, 0, 0);
+    cursor.sticks_at(0, &mut p1lx, &mut p1ly, &mut p1rx, &mut p1ry);
+    cursor.sticks_at(1, &mut p2lx, &mut p2ly, &mut p2rx, &mut p2ry);
+    assert_eq!((p1lx, p1ly, p1rx, p1ry), (8191, 0, 0, 0));
+    assert_eq!((p2lx, p2ly, p2rx, p2ry), (0, 0, 0, 0));
+    assert_eq!(cursor.motors_at(0, [1000, 1000]), [1000, 1000]);
+    assert_eq!(cursor.motors_at(1, [1000, 1000]), [400, 400]);
+    active.store(false, Ordering::Release);
+    assert!(hook.snapshot().is_err());
 }
 
 #[test]

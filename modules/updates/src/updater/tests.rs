@@ -132,3 +132,66 @@ fn retired_feeds_keep_policy_and_discard_old_offers() {
         assert!(schedule.results.is_empty() && schedule.last_check.is_none());
     }
 }
+
+#[test]
+fn protocol_update_waits_for_exact_permission_review() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let config = tmp.path().join("modules.json");
+    let key = SigningKey::from_bytes(&[8; 32]);
+    let module = Module {
+        contract: "client-protocol/1",
+        limit: 16384,
+        validate: |_| Ok(()),
+        ..ITEM
+    };
+    fs::write(
+        &config,
+        json!({"demo":{"repository":tmp.path(),"key":hex::encode(key.verifying_key().to_bytes())}})
+            .to_string(),
+    )?;
+    let run = |action, arg, now| run_at("client", &[&module], action, arg, Some(&config), now);
+    let offer = |version: &str, data: Value| -> Result<()> {
+        let data = serde_json::to_vec(&data)?;
+        let hash = hex::encode(Sha256::digest(&data));
+        let manifest=json!({"id":"demo","target":"any","contract":module.contract,"version":version,"sha256":hash,"size":data.len()}).to_string();
+        fs::write(tmp.path().join(hash), data)?;
+        fs::write(tmp.path().join("latest.json"),json!({"manifest":manifest,"signature":hex::encode(key.sign(manifest.as_bytes()).to_bytes())}).to_string())?;
+        Ok(())
+    };
+    run("policy", Some("install"), 1)?;
+    offer(
+        "2.0.0",
+        json!({"extensions":{"transport":{"viewer":["video.frame.read"],"poll_ms":50}}}),
+    )?;
+    assert_eq!(run("tick", None, 1)?["modules"][0]["selected"], "2.0.0");
+    let route = |path: &str| json!({"extensions":{"routes":[{"operation":"stats","path":path,"method":"GET","scope":"paired","write":false,"max_reply":128}]}});
+    offer("3.0.0", route("stats"))?;
+    let held = run("tick", None, 1 + INTERVAL)?;
+    assert_eq!(held["modules"][0]["selected"], "2.0.0");
+    let token = held["modules"][0]["approval"].as_str().unwrap();
+    assert_eq!(
+        run("status", None, 2 + INTERVAL)?["modules"][0]["approval"],
+        token
+    );
+    assert_eq!(
+        run("check", None, 2 + INTERVAL)?["modules"][0]["approval"],
+        token
+    );
+    offer("3.1.0", route("other"))?;
+    let changed = run("approve", Some(token), 3 + INTERVAL)?;
+    assert_eq!(changed["modules"][0]["selected"], "2.0.0");
+    let approved = run(
+        "approve",
+        changed["modules"][0]["approval"].as_str(),
+        4 + INTERVAL,
+    )?;
+    assert_eq!(approved["modules"][0]["selected"], "3.1.0");
+    let mut smaller = route("other");
+    smaller["extensions"]["routes"][0]["max_reply"] = json!(64);
+    offer("4.0.0", smaller)?;
+    assert_eq!(
+        run("update", None, 5 + INTERVAL)?["modules"][0]["selected"],
+        "4.0.0"
+    );
+    Ok(())
+}

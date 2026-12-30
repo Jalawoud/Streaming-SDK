@@ -18,14 +18,14 @@ matrix.rows	json	json	Validate normalized matrix rows and return integer coeffic
 matrix.write	json	json	Pack a color matrix into encoder tuning and preserve unrelated entries.
 matrix.clear	json	json	Remove only color-plan values from encoder tuning.
 matrix.read	json	json	Decode tuning into a matrix, or null for invalid or absent plans.
-audio_plan	json	json	Validate stereo attenuation and return channel percentages.
+audio_plan	json	json	Validate stereo attenuation and optional bounded crossfeed, returning channel percentages.
 input_plan	json	json	Validate and return relative mouse sensitivity percentage.
 launch_plan	json	json	Check a plan against the current application and generation.
 launch.new	json	json	Create a launch policy from app, generation, visibility and vsync flags, or null.
 launch.for_stream	json	json	Create a launch policy from a fresh stream and two flags, or null.
-gamepad.plan	json	json	Validate a slot mask, stick threshold and feedback limits.
-gamepad.input	json	json	Apply selected-slot deadzone to a controller event.
-gamepad.feedback	json	json	Apply selected-slot amplitude limits to a feedback event.
+gamepad.plan	json	json	Validate a slot mask, deadzones, analog attenuation and feedback controls.
+gamepad.input	json	json	Apply selected-slot stick deadzones and bounded axis or trigger attenuation.
+gamepad.feedback	json	json	Apply selected-slot amplitude limits and optional channel swap to feedback.
 screens	json	json	Model screen sharing, usage and slot selection without reserving a display.
 launch.current	empty	json	Probe the linked target key and return an SDK-validated identifier or null.
 workload.generation	empty	json	Read the authorized application's active generation or null.

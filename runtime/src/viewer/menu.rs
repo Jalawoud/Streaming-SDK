@@ -11,6 +11,7 @@ pub(super) struct Row {
     current: Current,
     last: Instant,
     owner: String,
+    surface: String,
     digest: Option<[u8; 32]>,
     id: String,
     label: String,
@@ -52,7 +53,13 @@ impl Scope {
     }
 
     pub(super) fn menu_publish(&self, items: &[(&str, &str)]) -> Result<Vec<u8>> {
-        if self.read != Some(true) || !self.grants.contains(&Grant::MenuContribute) {
+        let surface = self.menu_surface().ok_or("menu contribution unavailable")?;
+        let allowed = if surface == "menu" {
+            self.grants.contains(&Grant::MenuContribute)
+        } else {
+            self.grants.contains(&Grant::SurfaceContribute)
+        };
+        if self.read != Some(true) || !allowed {
             return Err("menu contribution unavailable".into());
         }
         let source = Arc::downgrade(&self.lifetime);
@@ -60,23 +67,31 @@ impl Scope {
         rows.retain(Row::active);
         // Neither a capacity refusal nor a malformed batch may displace an
         // existing contribution. Replace the complete set under one lock.
-        let others = rows.iter().filter(|r| !r.source.ptr_eq(&source)).count();
+        let others = rows
+            .iter()
+            .filter(|r| r.surface == surface && !r.source.ptr_eq(&source))
+            .count();
         if others + items.len() > LIMIT {
             return Err("menu full".into());
         }
         let current = self.menu_guard()?;
         let last = Instant::now();
-        rows.retain(|r| !r.source.ptr_eq(&source));
+        rows.retain(|r| r.surface != surface || !r.source.ptr_eq(&source));
         for &(id, label) in items {
             rows.push(Row {
                 source: source.clone(),
                 current: current.clone(),
                 last,
                 owner: self.id.clone(),
+                surface: surface.to_owned(),
                 digest: self.digest,
                 id: id.to_owned(),
                 label: label.to_owned(),
-                action: self.grants.contains(&Grant::MenuAction),
+                action: if surface == "menu" {
+                    self.grants.contains(&Grant::MenuAction)
+                } else {
+                    self.grants.contains(&Grant::SurfaceAction)
+                },
                 version: Arc::new(()),
                 queued: None,
             });
@@ -89,6 +104,14 @@ impl Scope {
     // Renew only a currently live publication. A slow or restarted producer
     // must publish again and never receives the previous incarnation's click.
     pub(super) fn menu_poll(&self) -> Result<(bool, Option<String>)> {
+        let Some(surface) = self.menu_surface() else {
+            return Ok((false, None));
+        };
+        let can_act = if surface == "menu" {
+            self.grants.contains(&Grant::MenuAction)
+        } else {
+            self.grants.contains(&Grant::SurfaceAction)
+        };
         let source = Arc::downgrade(&self.lifetime);
         let mut rows = self.viewer.menu.lock().map_err(|_| "menu unavailable")?;
         let now = Instant::now();
@@ -96,13 +119,12 @@ impl Scope {
         let mut oldest = None;
         for row in rows
             .iter_mut()
-            .filter(|r| r.source.ptr_eq(&source) && r.active())
+            .filter(|r| r.surface == surface && r.source.ptr_eq(&source) && r.active())
         {
             row.last = now;
             published = true;
             if let Some((at, current)) = &row.queued {
-                if !self.grants.contains(&Grant::MenuAction) || at.elapsed() >= LEASE || !current()
-                {
+                if !can_act || at.elapsed() >= LEASE || !current() {
                     row.queued = None;
                 } else if oldest.as_ref().is_none_or(|(time, _)| at < time) {
                     oldest = Some((*at, row));
@@ -119,16 +141,28 @@ impl Scope {
     // A read-only renderer gets no activation capability. Even two approved
     // renderers looking at the same row receive unrelated, private tokens.
     pub(super) fn menu_list(&mut self) -> Result<Vec<Value>> {
+        let surface = self
+            .menu_surface()
+            .ok_or("menu read unavailable")?
+            .to_owned();
+        let can_activate = if surface == "menu" {
+            self.grants.contains(&Grant::MenuActivate)
+        } else {
+            self.grants.contains(&Grant::SurfaceActivate)
+        };
         let mut rows = self.viewer.menu.lock().map_err(|_| "menu unavailable")?;
+        // Expiry cleanup is global, but a reader can only project its own
+        // partition. Filtering with retain here would let one surface erase
+        // every live row published on another surface.
         rows.retain(Row::active);
         // Keep the token stable across polls of this exact registration.
         // A redraw may be less frequent than polling. Never carry an alias
         // across a stall, busy row, replacement or even an equal-label ABA.
         let previous = std::mem::take(&mut self.menu_aliases);
         let mut list = Vec::with_capacity(rows.len());
-        for row in rows.iter() {
+        for row in rows.iter().filter(|row| row.surface == surface) {
             let mut display = json!({"owner":row.owner,"label":row.label});
-            if self.grants.contains(&Grant::MenuActivate) && row.available() {
+            if can_activate && row.available() {
                 let version = Arc::downgrade(&row.version);
                 let token = previous
                     .iter()
@@ -156,8 +190,15 @@ impl Scope {
 
     fn menu_resolve<'a>(&self, rows: &'a mut [Row], revision: &str) -> Result<&'a mut Row> {
         if self.read != Some(true)
-            || !self.grants.contains(&Grant::MenuRead)
-            || !self.grants.contains(&Grant::MenuActivate)
+            || self.menu_surface().is_none_or(|surface| {
+                if surface == "menu" {
+                    !self.grants.contains(&Grant::MenuRead)
+                        || !self.grants.contains(&Grant::MenuActivate)
+                } else {
+                    !self.grants.contains(&Grant::SurfaceRead)
+                        || !self.grants.contains(&Grant::SurfaceActivate)
+                }
+            })
         {
             return Err("menu activation unavailable".into());
         }
@@ -168,7 +209,10 @@ impl Scope {
             .ok_or("unknown row")?;
         rows.iter_mut()
             .find(|r| {
-                alias.version.ptr_eq(&Arc::downgrade(&r.version)) && r.active() && r.available()
+                Some(r.surface.as_str()) == self.menu_surface()
+                    && alias.version.ptr_eq(&Arc::downgrade(&r.version))
+                    && r.active()
+                    && r.available()
             })
             .ok_or_else(|| "stale row".into())
     }
@@ -183,9 +227,11 @@ impl Scope {
         }
         let mut rows = self.viewer.menu.lock().map_err(|_| "menu unavailable")?;
         let row = self.menu_resolve(&mut rows, revision)?;
-        Ok(
-            json!({"op":"activate","owner":row.owner,"image":row.digest.map(hex::encode),"label":row.label}),
-        )
+        let mut question = json!({"op":"activate","owner":row.owner,"image":row.digest.map(hex::encode),"label":row.label});
+        if row.surface != "menu" {
+            question["surface"] = Value::String(row.surface.clone());
+        }
+        Ok(question)
     }
 
     pub(super) fn menu_activate(&mut self, revision: &str) -> Result<Vec<u8>> {

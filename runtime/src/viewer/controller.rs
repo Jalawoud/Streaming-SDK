@@ -1,4 +1,4 @@
-//! Focused player-one activity and scalar limits for independent viewer hooks.
+//! Focused per-player activity and scalar limits for independent viewer hooks.
 //! A hook owns its lease. The SDL owner retains only weak references. No IPC,
 //! allocation or wait for a subscriber occurs when processing a sample.
 use super::{Current, fields};
@@ -53,11 +53,25 @@ pub(super) struct Lease {
     current: Current,
     revoked: Arc<AtomicBool>,
     start: Instant,
+    players: [Player; 16],
+}
+
+struct Player {
     observing: AtomicBool,
     latest: AtomicU64,
     // Two independently authorized percentages. Only the hook thread
     // writes them, after confirmation of the exact proposed values.
     limits: AtomicU16,
+}
+
+impl Default for Player {
+    fn default() -> Self {
+        Self {
+            observing: AtomicBool::new(false),
+            latest: AtomicU64::new(0),
+            limits: AtomicU16::new(u16::from_le_bytes([0, 100])),
+        }
+    }
 }
 
 #[derive(serde::Serialize, Debug, Eq, PartialEq)]
@@ -77,9 +91,7 @@ impl Bus {
             current,
             revoked,
             start: Instant::now(),
-            observing: AtomicBool::new(false),
-            latest: AtomicU64::new(0),
-            limits: AtomicU16::new(u16::from_le_bytes([0, 100])),
+            players: Default::default(),
         });
         if !lease.active() {
             return None;
@@ -98,22 +110,38 @@ impl Lease {
     }
 
     pub(super) fn watch(&self) {
-        self.observing.store(true, Ordering::Release);
+        self.players[0].observing.store(true, Ordering::Release);
     }
 
     pub(super) fn set(&self, deadzone: Option<u8>, rumble: Option<u8>) -> bool {
+        self.set_at(0, false, deadzone, rumble)
+    }
+
+    pub(super) fn set_at(
+        &self,
+        slot: usize,
+        observe: bool,
+        deadzone: Option<u8>,
+        rumble: Option<u8>,
+    ) -> bool {
+        let Some(player) = self.players.get(slot) else {
+            return false;
+        };
         if !self.active()
-            || (deadzone.is_none() && rumble.is_none())
+            || (!observe && deadzone.is_none() && rumble.is_none())
             || deadzone.is_some_and(|n| n > 25)
             || rumble.is_some_and(|n| n > 100)
         {
             return false;
         }
-        let [d, r] = self.limits.load(Ordering::Relaxed).to_le_bytes();
-        self.limits.store(
+        let [d, r] = player.limits.load(Ordering::Relaxed).to_le_bytes();
+        player.limits.store(
             u16::from_le_bytes([deadzone.unwrap_or(d), rumble.unwrap_or(r)]),
             Ordering::Release,
         );
+        if observe {
+            player.observing.store(true, Ordering::Release);
+        }
         true
     }
 
@@ -122,14 +150,24 @@ impl Lease {
     }
 
     pub(super) fn read(&self) -> Option<Activity> {
-        let latest = self.latest.swap(0, Ordering::AcqRel);
-        if latest == 0 || self.now().saturating_sub(latest >> 16) > FRESH_MS || !self.active() {
+        self.read_at(0).flatten()
+    }
+
+    // Outer None denies an unauthorized request. Inner None means there
+    // was no fresh sample for this player, regardless of device presence.
+    pub(super) fn read_at(&self, slot: usize) -> Option<Option<Activity>> {
+        let player = self.players.get(slot)?;
+        if !player.observing.load(Ordering::Acquire) || !self.active() {
             return None;
         }
-        Some(Activity {
+        let latest = player.latest.swap(0, Ordering::AcqRel);
+        if latest == 0 || self.now().saturating_sub(latest >> 16) > FRESH_MS || !self.active() {
+            return self.active().then_some(None);
+        }
+        Some(Some(Activity {
             left: latest as u8,
             right: (latest >> 8) as u8,
-        })
+        }))
     }
 }
 
@@ -174,16 +212,23 @@ impl Cursor {
     /// Called with the trusted SDL axes before any optional mapper. No
     /// direction, triggers, button masks, sensor data or device handles.
     pub(crate) fn observe(&self, axes: Option<[i16; 4]>) {
+        self.observe_players(|slot| if slot == 0 { axes } else { None });
+    }
+
+    pub(crate) fn observe_players(&self, axes: impl Fn(usize) -> Option<[i16; 4]>) {
         let magnitude = |x, y| {
             let raw = square(x, y).isqrt().min(32767);
             u64::from((raw * 20 + 16383) / 32767 * 5)
         };
         for lease in self.live() {
-            if lease.observing.load(Ordering::Acquire) {
-                let value = axes.map_or(0, |[lx, ly, rx, ry]| {
+            for (slot, player) in lease.players.iter().enumerate() {
+                if !player.observing.load(Ordering::Acquire) {
+                    continue;
+                }
+                let value = axes(slot).map_or(0, |[lx, ly, rx, ry]| {
                     lease.now() << 16 | magnitude(rx, ry) << 8 | magnitude(lx, ly)
                 });
-                lease.latest.store(value, Ordering::Release);
+                player.latest.store(value, Ordering::Release);
             }
         }
     }
@@ -191,9 +236,20 @@ impl Cursor {
     /// Erase only small deflections. Compose all restrictions without
     /// allowing a later contributor to reintroduce suppressed motion.
     pub(crate) fn sticks(&self, lx: &mut i16, ly: &mut i16, rx: &mut i16, ry: &mut i16) {
+        self.sticks_at(0, lx, ly, rx, ry)
+    }
+
+    pub(crate) fn sticks_at(
+        &self,
+        slot: usize,
+        lx: &mut i16,
+        ly: &mut i16,
+        rx: &mut i16,
+        ry: &mut i16,
+    ) {
         let Some(percent) = self
             .live()
-            .map(|lease| lease.limits.load(Ordering::Acquire) as u8)
+            .map(|lease| lease.players[slot].limits.load(Ordering::Acquire) as u8)
             .max()
         else {
             return;
@@ -208,14 +264,22 @@ impl Cursor {
     }
 
     pub(crate) fn rumble(&self) -> u8 {
+        self.rumble_at(0)
+    }
+
+    fn rumble_at(&self, slot: usize) -> u8 {
         self.live()
-            .map(|lease| (lease.limits.load(Ordering::Acquire) >> 8) as u8)
+            .map(|lease| (lease.players[slot].limits.load(Ordering::Acquire) >> 8) as u8)
             .min()
             .unwrap_or(100)
     }
 
     pub(crate) fn motors(&self, values: [u16; 2]) -> [u16; 2] {
-        let percent = u32::from(self.rumble());
+        self.motors_at(0, values)
+    }
+
+    pub(crate) fn motors_at(&self, slot: usize, values: [u16; 2]) -> [u16; 2] {
+        let percent = u32::from(self.rumble_at(slot));
         values.map(|value| (u32::from(value) * percent / 100) as u16)
     }
 }

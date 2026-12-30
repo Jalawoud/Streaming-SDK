@@ -3,6 +3,7 @@
 #include "input_sdl.h"
 #include <SDL.h>
 #include <algorithm>
+#include <cmath>
 #include <new>
 
 extern "C" bool streaming_pad_policy_apply(const void *, SDL_GameController *const *, uint32_t, uint16_t *);
@@ -17,7 +18,9 @@ struct Device {
   uint32_t token = 0;
   bool motors = false, triggers = false;
   bool visible = true;
+  bool telemetry = false;
   uint16_t rank = 0;
+  bool sensor_owned[2]{};
 
   void stop(bool stop_motors, bool stop_triggers) {
     if (stop_motors && motors) {
@@ -32,6 +35,13 @@ struct Device {
   void close() {
     if (!pad) return;
     stop(true, true);
+    for (int sensor = 0; sensor < 2; ++sensor) {
+      const auto type = sensor == 0 ? SDL_SENSOR_ACCEL : SDL_SENSOR_GYRO;
+      if (sensor_owned[sensor] && SDL_GameControllerGetAttached(pad) == SDL_TRUE &&
+          SDL_GameControllerIsSensorEnabled(pad, type) == SDL_TRUE)
+        SDL_GameControllerSetSensorEnabled(pad, type, SDL_FALSE);
+      sensor_owned[sensor] = false;
+    }
     SDL_GameControllerClose(pad);
     *this = {};
   }
@@ -40,6 +50,7 @@ struct Device {
 struct Devices {
   Device slots[16];
   uint32_t next = 1;
+  uint64_t generation = 1;
   bool active = false;
   bool payload = false;
   void *policy = nullptr;
@@ -50,6 +61,7 @@ struct Devices {
       if (dev.pad && !SDL_GameControllerGetAttached(dev.pad)) {
         dev.close();
         configured = false;
+        ++generation;
       }
     const int count = SDL_NumJoysticks();
     for (int i = 0; i < count && next; ++i) {
@@ -67,6 +79,7 @@ struct Devices {
       if (auto *pad = SDL_GameControllerOpen(i)) {
         *free = {pad, id, next++};
         configured = false;
+        ++generation;
       }
     }
     if (!policy || configured) return true;
@@ -86,7 +99,9 @@ struct Devices {
       if (!dev.pad) continue;
       const auto route = order[i++];
       dev.rank = route & 0x3fff;
+      if (dev.rank >= n) return false;
       dev.visible = (route & 0x4000) != 0;
+      dev.telemetry = dev.visible && route != UINT16_MAX && (route & 0x8000) == 0x8000;
       if (dev.visible) {
         visible = true;
         all_approved &= (route & 0x8000) != 0;
@@ -143,6 +158,7 @@ void sdl_policy(void *ctx, void *policy) {
   streaming_pad_policy_free(devices.policy);
   devices.policy = policy;
   devices.configured = false;
+  ++devices.generation;
 }
 
 void sdl_close(void *ctx) {
@@ -154,7 +170,7 @@ void sdl_close(void *ctx) {
   SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
 }
 
-bool sdl_snapshot(void *ctx, Snapshot &state, bool allow_input) {
+bool sdl_snapshot(void *ctx, Snapshot &state, bool allow_input, bool allow_telemetry) {
   state = {};
   if (!ctx) return false;
   auto &devices = *static_cast<Devices *>(ctx);
@@ -165,11 +181,25 @@ bool sdl_snapshot(void *ctx, Snapshot &state, bool allow_input) {
     SDL_UnlockJoysticks();
     return false;
   }
+  state.generation = devices.generation;
   static_assert(SDL_CONTROLLER_AXIS_MAX == 6 && SDL_CONTROLLER_BUTTON_MAX <= 32);
   for (unsigned i = 0; i < 16; ++i) {
     auto &dev = devices.slots[i];
     auto &out = state.pads[i];
-    if (!dev.pad || !dev.visible) continue;
+    if (!dev.pad) continue;
+    const bool sensor_access = allow_telemetry && dev.visible && dev.telemetry;
+    for (int sensor = 0; sensor < 2; ++sensor) {
+      const auto type = sensor == 0 ? SDL_SENSOR_ACCEL : SDL_SENSOR_GYRO;
+      if (SDL_GameControllerHasSensor(dev.pad, type) != SDL_TRUE) continue;
+      const bool enabled = SDL_GameControllerIsSensorEnabled(dev.pad, type) == SDL_TRUE;
+      if (sensor_access && !enabled) {
+        dev.sensor_owned[sensor] = SDL_GameControllerSetSensorEnabled(dev.pad, type, SDL_TRUE) == 0;
+      } else if (!sensor_access && dev.sensor_owned[sensor] && enabled) {
+        if (SDL_GameControllerSetSensorEnabled(dev.pad, type, SDL_FALSE) == 0)
+          dev.sensor_owned[sensor] = false;
+      }
+    }
+    if (!dev.visible) continue;
     out.token = dev.token;
     out.family = family(dev.pad);
     out.rumble = (SDL_GameControllerHasRumble(dev.pad) ? 1 : 0) |
@@ -185,6 +215,58 @@ bool sdl_snapshot(void *ctx, Snapshot &state, bool allow_input) {
     }
     for (int a = 0; a < SDL_CONTROLLER_AXIS_MAX; ++a)
       out.axes[a] = SDL_GameControllerGetAxis(dev.pad, static_cast<SDL_GameControllerAxis>(a));
+    if (!allow_telemetry || !dev.telemetry) continue;
+    auto &telemetry = out.telemetry;
+    telemetry.token = dev.token;
+    telemetry.slot = static_cast<uint8_t>(i);
+    telemetry.family = static_cast<uint8_t>(out.family);
+    if (SDL_GameControllerHasRumble(dev.pad)) telemetry.capabilities |= STREAMING_PAD_MOTORS;
+    if (SDL_GameControllerHasRumbleTriggers(dev.pad)) telemetry.capabilities |= STREAMING_PAD_TRIGGERS;
+    SDL_Joystick *joystick = SDL_GameControllerGetJoystick(dev.pad);
+    const auto power = SDL_JoystickCurrentPowerLevel(joystick);
+    if (power >= SDL_JOYSTICK_POWER_EMPTY && power <= SDL_JOYSTICK_POWER_WIRED) {
+      telemetry.capabilities |= STREAMING_PAD_POWER;
+      telemetry.battery_state = power == SDL_JOYSTICK_POWER_WIRED ? 3 :
+                                power == SDL_JOYSTICK_POWER_FULL ? 2 : 2;
+      telemetry.battery_percent = power == SDL_JOYSTICK_POWER_EMPTY ? 5 :
+                                  power == SDL_JOYSTICK_POWER_LOW ? 20 :
+                                  power == SDL_JOYSTICK_POWER_MEDIUM ? 50 :
+                                  power == SDL_JOYSTICK_POWER_FULL ? 90 : 255;
+    }
+    for (int sensor = 0; sensor < 2; ++sensor) {
+      const auto type = sensor == 0 ? SDL_SENSOR_ACCEL : SDL_SENSOR_GYRO;
+      if (SDL_GameControllerHasSensor(dev.pad, type) != SDL_TRUE) continue;
+      telemetry.capabilities |= sensor == 0 ? STREAMING_PAD_ACCEL : STREAMING_PAD_GYRO;
+      if (SDL_GameControllerIsSensorEnabled(dev.pad, type) != SDL_TRUE) continue;
+      float values[3]{};
+      if (SDL_GameControllerGetSensorData(dev.pad, type, values, 3) == 0) {
+        if (std::all_of(values, values + 3, [](float value) { return std::isfinite(value); })) {
+          telemetry.motion |= static_cast<uint8_t>(1u << sensor);
+          std::copy(values, values + 3, telemetry.sensor[sensor]);
+          if (sensor == 1)
+            for (float &value : telemetry.sensor[sensor]) value *= 57.29577951308232f;
+        }
+      }
+    }
+    const int surfaces = SDL_GameControllerGetNumTouchpads(dev.pad);
+    if (surfaces > 0) telemetry.capabilities |= STREAMING_PAD_TOUCH;
+    if (surfaces > 1) telemetry.capabilities |= STREAMING_PAD_SECOND_TOUCH;
+    for (int surface = 0; surface < std::min(surfaces, 2); ++surface) {
+      const int fingers = SDL_GameControllerGetNumTouchpadFingers(dev.pad, surface);
+      for (int finger = 0; finger < std::min(fingers, 2); ++finger) {
+        Uint8 down = 0;
+        float x = 0, y = 0, pressure = 0;
+        if (SDL_GameControllerGetTouchpadFinger(dev.pad, surface, finger, &down, &x, &y, &pressure) == 0 &&
+            down && std::isfinite(x) && std::isfinite(y) && std::isfinite(pressure) &&
+            x >= 0.0f && x <= 1.0f && y >= 0.0f && y <= 1.0f &&
+            pressure >= 0.0f && pressure <= 1.0f) {
+          telemetry.fingers[surface] |= static_cast<uint8_t>(1u << finger);
+          telemetry.contact[surface][finger][0] = x;
+          telemetry.contact[surface][finger][1] = y;
+          telemetry.contact[surface][finger][2] = pressure;
+        }
+      }
+    }
   }
   SDL_UnlockJoysticks();
   return true;
@@ -195,6 +277,14 @@ void *sdl_payload_hold(void *ctx) {
   if (!devices || !devices->active || !devices->payload || !devices->policy) return nullptr;
   for (const auto &dev : devices->slots)
     if (dev.pad && dev.visible && !SDL_GameControllerGetAttached(dev.pad)) return nullptr;
+  return streaming_pad_payload_hold(devices->policy);
+}
+
+void *sdl_telemetry_hold(void *ctx) {
+  auto *devices = static_cast<Devices *>(ctx);
+  if (!devices || !devices->policy) return nullptr;
+  // The caller holds this revision guard through the synchronous worker call.
+  // Unlike payloads, telemetry is authorized independently per visible pad.
   return streaming_pad_payload_hold(devices->policy);
 }
 

@@ -7,7 +7,7 @@ use host::session::{
     processing::{AudioPlan, GamepadPlan, InputPlan, LaunchPlan},
     screens::{MAX_SCREENS, ScreenUsage, Slot, select_slot},
 };
-use host::stream::{GamepadFeedback, InputEvent};
+use host::stream::{GamepadEffect, GamepadFeedback, InputEvent};
 
 fn slot(name: &str) -> Result<Slot> {
     match name {
@@ -90,17 +90,52 @@ pub(super) fn call(method: &str, input: &[u8]) -> Result<Vec<u8>> {
         }
         "gamepad.input" => {
             let (plan, mut event): (GamepadPlan, InputEvent) = parse(input)?;
-            if event
-                .controller_slot()
-                .is_some_and(|pad| plan.applies_to(pad))
+            if let InputEvent::GamepadState {
+                pad, active_mask, ..
+            } = &event
+                && plan.applies_to(*pad)
+                && *active_mask & (1 << *pad) != 0
             {
-                event.adjust_stick_pair(plan.deadzones(), false, false)
+                event.adjust_stick_pair(plan.deadzones(), false, false);
+                if let InputEvent::GamepadState {
+                    left_x,
+                    left_y,
+                    right_x,
+                    right_y,
+                    left_trigger,
+                    right_trigger,
+                    ..
+                } = &mut event
+                {
+                    let [left, right] = plan.sticks();
+                    *left_x = scale_axis(*left_x, left);
+                    *left_y = scale_axis(*left_y, left);
+                    *right_x = scale_axis(*right_x, right);
+                    *right_y = scale_axis(*right_y, right);
+                    let [left, right] = plan.triggers();
+                    *left_trigger = scale_trigger(*left_trigger, left);
+                    *right_trigger = scale_trigger(*right_trigger, right);
+                }
             }
             json(event)
         }
         "gamepad.feedback" => {
             let (plan, mut event): (GamepadPlan, GamepadFeedback) = parse(input)?;
             if plan.applies_to(event.pad) {
+                if plan.swaps_feedback_channels() {
+                    match &mut event.effect {
+                        GamepadEffect::Rumble { low, high } => {
+                            std::mem::swap(low, high);
+                        }
+                        GamepadEffect::HapticsPcm(pcm) => {
+                            for frame in pcm.as_chunks_mut::<4>().0 {
+                                frame.swap(0, 2);
+                                frame.swap(1, 3);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 event
                     .effect
                     .attenuate_channels(plan.motors(), plan.haptics())
@@ -128,15 +163,45 @@ pub(super) fn call(method: &str, input: &[u8]) -> Result<Vec<u8>> {
     }
 }
 
+fn scale_axis(value: i16, percent: u8) -> i16 {
+    (i32::from(value) * i32::from(percent) / 100) as i16
+}
+
+fn scale_trigger(value: u8, percent: u8) -> u8 {
+    (u16::from(value) * u16::from(percent) / 100) as u8
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::{Value, json};
 
     #[test]
+    fn shared_gamepad_vectors_match_the_session_dispatcher() {
+        let mut cases = 0;
+        for line in include_str!("../../tests/vectors.tsv").lines() {
+            let parts: Vec<_> = line.split('\t').collect();
+            if parts[0] != "session" || !matches!(parts[2], "gamepad.input" | "gamepad.feedback") {
+                continue;
+            }
+            let result = call(parts[2], parts[3].as_bytes()).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&result).unwrap(),
+                serde_json::from_str::<Value>(parts[4]).unwrap(),
+                "{line}"
+            );
+            cases += 1;
+        }
+        assert!(cases >= 4);
+    }
+
+    #[test]
     fn independent_channel_limits_reach_json_gamepad_transforms() {
         let plan = json!({"slots":1, "stick_deadzone":0, "right_deadzone":17000,
-            "rumble_percent":100, "high_percent":25, "haptics_percent":100, "right_haptics_percent":10});
+            "rumble_percent":100, "high_percent":25, "haptics_percent":100,
+            "right_haptics_percent":10, "left_stick_percent":50,
+            "right_stick_percent":75, "right_trigger_percent":50,
+            "swap_feedback_channels":true});
         let transform = |method, event: Value| -> Value {
             let body = serde_json::to_vec(&json!([plan, event])).unwrap();
             serde_json::from_slice(&call(method, &body).unwrap()).unwrap()
@@ -145,13 +210,18 @@ mod tests {
             "left_trigger":9,"right_trigger":7, "left_x":900,"left_y":-1000,
             "right_x":15000,"right_y":-23000}});
         let mut adjusted = state.clone();
+        adjusted["GamepadState"]["left_x"] = json!(450);
+        adjusted["GamepadState"]["left_y"] = json!(-500);
         adjusted["GamepadState"]["right_x"] = json!(0);
+        adjusted["GamepadState"]["right_y"] = json!(-17250);
+        adjusted["GamepadState"]["right_trigger"] = json!(3);
         assert_eq!(transform("gamepad.input", state), adjusted);
         for pad in [0, 1] {
             let effect = json!({"pad":pad,"effect":{"Rumble":{"low":1000,"high":2000}}});
             let mut expected = effect.clone();
             if pad == 0 {
-                expected["effect"]["Rumble"]["high"] = json!(500);
+                expected["effect"]["Rumble"]["low"] = json!(2000);
+                expected["effect"]["Rumble"]["high"] = json!(250);
             }
             assert_eq!(transform("gamepad.feedback", effect), expected);
         }

@@ -1619,14 +1619,14 @@ Verify behavior with the binding and domain tests.
 | `matrix.write` | json | json | Pack a color matrix into encoder tuning and preserve unrelated entries. | `STREAMING_METHOD_SESSION_MATRIX_WRITE` |
 | `matrix.clear` | json | json | Remove only color-plan values from encoder tuning. | `STREAMING_METHOD_SESSION_MATRIX_CLEAR` |
 | `matrix.read` | json | json | Decode tuning into a matrix, or null for invalid or absent plans. | `STREAMING_METHOD_SESSION_MATRIX_READ` |
-| `audio_plan` | json | json | Validate stereo attenuation and return channel percentages. | `STREAMING_METHOD_SESSION_AUDIO_PLAN` |
+| `audio_plan` | json | json | Validate stereo attenuation and optional bounded crossfeed, returning channel percentages. | `STREAMING_METHOD_SESSION_AUDIO_PLAN` |
 | `input_plan` | json | json | Validate and return relative mouse sensitivity percentage. | `STREAMING_METHOD_SESSION_INPUT_PLAN` |
 | `launch_plan` | json | json | Check a plan against the current application and generation. | `STREAMING_METHOD_SESSION_LAUNCH_PLAN` |
 | `launch.new` | json | json | Create a launch policy from app, generation, visibility and vsync flags, or null. | `STREAMING_METHOD_SESSION_LAUNCH_NEW` |
 | `launch.for_stream` | json | json | Create a launch policy from a fresh stream and two flags, or null. | `STREAMING_METHOD_SESSION_LAUNCH_FOR_STREAM` |
-| `gamepad.plan` | json | json | Validate a slot mask, stick threshold and feedback limits. | `STREAMING_METHOD_SESSION_GAMEPAD_PLAN` |
-| `gamepad.input` | json | json | Apply selected-slot deadzone to a controller event. | `STREAMING_METHOD_SESSION_GAMEPAD_INPUT` |
-| `gamepad.feedback` | json | json | Apply selected-slot amplitude limits to a feedback event. | `STREAMING_METHOD_SESSION_GAMEPAD_FEEDBACK` |
+| `gamepad.plan` | json | json | Validate a slot mask, deadzones, analog attenuation and feedback controls. | `STREAMING_METHOD_SESSION_GAMEPAD_PLAN` |
+| `gamepad.input` | json | json | Apply selected-slot stick deadzones and bounded axis or trigger attenuation. | `STREAMING_METHOD_SESSION_GAMEPAD_INPUT` |
+| `gamepad.feedback` | json | json | Apply selected-slot amplitude limits and optional channel swap to feedback. | `STREAMING_METHOD_SESSION_GAMEPAD_FEEDBACK` |
 | `screens` | json | json | Model screen sharing, usage and slot selection without reserving a display. | `STREAMING_METHOD_SESSION_SCREENS` |
 | `launch.current` | empty | json | Probe the linked target key and return an SDK-validated identifier or null. | `STREAMING_METHOD_SESSION_LAUNCH_CURRENT` |
 | `workload.generation` | empty | json | Read the authorized application's active generation or null. | `STREAMING_METHOD_SESSION_WORKLOAD_GENERATION` |

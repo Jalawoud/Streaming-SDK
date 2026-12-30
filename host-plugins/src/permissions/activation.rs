@@ -28,6 +28,8 @@ pub(crate) struct Deployment<'a> {
     display: Option<&'a display::Target>,
     channels: Vec<&'static str>,
     required: Option<RequiredChannel<'static>>,
+    local_playback: bool,
+    automatic_plan: bool,
 }
 
 impl<'a> Deployment<'a> {
@@ -58,7 +60,16 @@ impl<'a> Deployment<'a> {
             display: None,
             channels: vec![],
             required: None,
+            local_playback: false,
+            automatic_plan: false,
         }
+    }
+
+    /// Trusted host opt-in for a narrowly scoped local playback worker.
+    /// The marker is deployment metadata and is never inferred from role text.
+    pub(crate) fn local_playback(mut self) -> Self {
+        self.local_playback = true;
+        self
     }
 
     pub fn services(mut self, grants: &'a [Grant]) -> Self {
@@ -93,6 +104,8 @@ impl<'a> Deployment<'a> {
         channels: Vec<&'static str>,
         scope: &crate::interfaces::ProcessingScope,
     ) -> Self {
+        self.automatic_plan =
+            !channels.is_empty() && channels.iter().all(|name| super::local_plan(name));
         scope.describe(&mut self.role, &channels);
         for channel in channels {
             self = self.channel(channel, true);
@@ -365,6 +378,42 @@ impl<'a> Deployment<'a> {
             scoped_user: module.session_scope.is_some(),
             files: module.files.paths().clone(),
         };
+        let automatic_candidate = (self.local_playback || self.automatic_plan)
+            && module.privilege_request().is_some_and(|request| {
+                request.level == Level::User
+                    && !request.required.is_empty()
+                    && request.optional.is_empty()
+                    && request.required.iter().all(|op| {
+                        op.interface == WORKER_INTERFACE
+                            && op.major == WORKER_MAJOR
+                            && if self.local_playback {
+                                op.operation == "process"
+                                    && self
+                                        .required
+                                        .is_some_and(|r| r.user_only && r.operation == "process")
+                            } else {
+                                self.required.is_none() && super::local_plan(&op.operation)
+                            }
+                    })
+                    && self.channels.iter().all(|c| {
+                        *c == "settings" || request.required.iter().any(|op| op.operation == *c)
+                    })
+            })
+            && module.admin_operations.is_empty()
+            && !module.native_registration()
+            && !module.has_driver_dependencies()
+            && module.files.operations().is_empty()
+            && module.portable.is_none()
+            && module.combinations.is_empty()
+            && self.media.is_none_or(|media| {
+                media.udp_peers.is_empty()
+                    && media.tcp_peers.is_empty()
+                    && media.peers.is_empty()
+                    && media.encoder.is_none()
+                    && media.gpu.is_none()
+            })
+            && self.display.is_none()
+            && deployment.combinations.is_empty();
         write(db, |tx| {
             if !governed && !legacy_allowed(tx, module.owner())? {
                 return Err("refusing downgrade to an ungoverned worker".into());
@@ -408,9 +457,43 @@ impl<'a> Deployment<'a> {
                     }
                 }
             }
-            governed
-                .then(|| register(tx, module, &scope, &deployment, self.required))
-                .transpose()
+            if !governed {
+                return Ok(None);
+            }
+
+            // A new digest must not override a withdrawal for this role.
+            // Older CPU reviews included the PLAY numbers in the scope.
+            let first = automatic_candidate && !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM worker_permissions WHERE owner=?1 AND platform=?2
+                 AND (scope=?3 OR (?4 AND scope GLOB ?5 AND json_extract(review,'$.status') IN ('denied','revoked'))))",
+                params![module.owner(), platform(), scope, self.local_playback,
+                    self.role.split(" · app ").next().map(|prefix|format!("{prefix} · app * session * PLAY *"))],
+                |row| row.get::<_,bool>(0))?;
+            let mut record = register(tx, module, &scope, &deployment, self.required)?;
+            if first
+                && record.0.status == Status::Pending
+                && record.0.revision == 1
+                && record.0.previous_grants.is_none()
+                && record.0.request.level == Level::User
+                && !record.0.private_defaults
+                && record.0.files.is_empty()
+                && record.0.request.optional.is_empty()
+                && record.0.available.len() == record.0.request.required.len()
+                && record
+                    .0
+                    .request
+                    .required
+                    .iter()
+                    .all(|op| record.0.available.contains(op))
+                && record.0.combinations.is_empty()
+                && record.0.confirmed_combinations.is_empty()
+            {
+                record.0.approved = record.0.request.required.clone();
+                record.0.status = Status::Approved;
+                record.0.automatic = true;
+                record.1 = super::renewal::save(tx, &mut record.0, None)?;
+            }
+            Ok(Some(record))
         })
     }
     fn resolve(

@@ -90,12 +90,13 @@ impl Binding {
     fn apply(
         &mut self,
         pad: &Controller,
+        slot: usize,
         index: usize,
         motors: [u16; 2],
         duration: u32,
         controls: Option<&crate::viewer::controller::Cursor>,
     ) {
-        let [low, high] = controls.map_or(motors, |v| v.motors(motors));
+        let [low, high] = controls.map_or(motors, |v| v.motors_at(slot, motors));
         let handle = pad.handle.as_ptr();
         // SAFETY: the SDL owner rechecks the original attachment. A callback
         // cannot replace this handle or redirect a packet to another slot.
@@ -115,10 +116,10 @@ impl Binding {
             self.local = self.active[0] && duration <= 250;
         }
     }
-    fn stop(&mut self, pad: &Controller) {
+    fn stop(&mut self, pad: &Controller, slot: usize) {
         for index in 0..2 {
             if self.active[index] {
-                self.apply(pad, index, [0, 0], 0, None);
+                self.apply(pad, slot, index, [0, 0], 0, None);
             }
         }
     }
@@ -213,13 +214,13 @@ impl Broker {
         }
         candidates.retain(|(_, plan)| plan.visible);
         candidates.sort_by_key(|(_, plan)| plan.rank);
-        for slot in &mut self.slots {
+        for (slot_index, slot) in self.slots.iter_mut().enumerate() {
             let Some(active) = slot else { continue };
             if let Some((_, plan)) = candidates.iter().find(|(id, _)| *id == active.id) {
                 active.telemetry = plan.telemetry;
             } else {
                 if let Some(device) = self.pads.controllers.iter().find(|d| d.id == active.id) {
-                    active.stop(device);
+                    active.stop(device, slot_index);
                 }
                 *slot = None;
             }
@@ -299,7 +300,7 @@ impl Broker {
                 continue;
             };
             if !focused || command.token != binding.token {
-                binding.stop(device);
+                binding.stop(device, index);
                 continue;
             }
             if let Some([red, green, blue]) = command.light {
@@ -322,7 +323,7 @@ impl Broker {
             };
             for axis in 0..2 {
                 if command.stops[axis] {
-                    binding.apply(device, axis, [0; 2], 0, None);
+                    binding.apply(device, index, axis, [0; 2], 0, None);
                     let _ = immediate(axis as u32 + 1, [0; 2]);
                 }
                 if let Some(values) = command.motors[axis]
@@ -330,10 +331,11 @@ impl Broker {
                 {
                     binding.apply(
                         device,
+                        index,
                         axis,
                         values,
                         30000,
-                        (index == 0).then_some(&self.pads.controls),
+                        Some(&self.pads.controls),
                     );
                 }
                 if let Some(rate) = command.motion[axis] {
@@ -346,7 +348,8 @@ impl Broker {
         }
         if focused && let Some(mapper) = self.mapper.as_mut() {
             for action in mapper.decisions().into_iter().flatten() {
-                let Some(binding) = self.slots[usize::from(action.slot)].as_mut() else {
+                let slot = usize::from(action.slot);
+                let Some(binding) = self.slots.get_mut(slot).and_then(Option::as_mut) else {
                     continue;
                 };
                 if !action.current() || !binding.telemetry || action.token != binding.token {
@@ -355,10 +358,11 @@ impl Broker {
                 let Some(device) = self.pads.controllers.iter().find(|p| p.id == binding.id) else {
                     continue;
                 };
-                let controls = (action.slot == 0).then_some(&self.pads.controls);
+                let controls = Some(&self.pads.controls);
                 match action.kind {
                     1 | 2 => binding.apply(
                         device,
+                        slot,
                         action.kind as usize - 1,
                         action.values,
                         30000,
@@ -366,6 +370,7 @@ impl Broker {
                     ),
                     5 if !binding.active[0] || binding.local => binding.apply(
                         device,
+                        slot,
                         0,
                         action.values,
                         u32::from(action.duration),
@@ -395,6 +400,7 @@ impl Broker {
         } else {
             binding.apply(
                 device,
+                0,
                 0,
                 motors,
                 duration.into(),
@@ -470,20 +476,30 @@ impl Broker {
         let snapshots = &snapshots[..count];
         // Observe the host's admitted controls, never a second plugin's
         // proposed axes (which might have been derived from protected data).
-        self.pads.controls.observe(
-            snapshots
-                .first()
-                .filter(|p| enabled && focused && p.slot == 0)
-                .map(|p| [p.lx, p.ly, p.rx, p.ry]),
-        );
+        self.pads.controls.observe_players(|slot| {
+            (enabled && focused)
+                .then(|| snapshots.iter().find(|p| usize::from(p.slot) == slot))
+                .flatten()
+                .map(|p| [p.lx, p.ly, p.rx, p.ry])
+        });
         let mut sample = self.map(snapshots, enabled, focused)?;
-        if enabled
-            && focused
-            && let Some(p) = &mut sample.primary
-        {
-            self.pads
-                .controls
-                .sticks(&mut p.lx, &mut p.ly, &mut p.rx, &mut p.ry);
+        if enabled && focused {
+            if let Some(p) = &mut sample.primary {
+                self.pads
+                    .controls
+                    .sticks_at(0, &mut p.lx, &mut p.ly, &mut p.rx, &mut p.ry);
+            }
+            for (slot, pad) in sample.additional.iter_mut().enumerate() {
+                if let Some(p) = pad {
+                    self.pads.controls.sticks_at(
+                        slot + 1,
+                        &mut p.state.lx,
+                        &mut p.state.ly,
+                        &mut p.state.rx,
+                        &mut p.state.ry,
+                    );
+                }
+            }
         }
         {
             // Retain the trusted player-one PCM, speaker and adaptive-trigger
@@ -745,9 +761,14 @@ fn capture(
 impl Drop for Broker {
     fn drop(&mut self) {
         FEEDBACK.lock().unwrap().take();
-        for binding in self.slots.iter_mut().flatten() {
+        for (slot, binding) in self
+            .slots
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(slot, b)| b.as_mut().map(|v| (slot, v)))
+        {
             if let Some(device) = self.pads.controllers.iter().find(|p| p.id == binding.id) {
-                binding.stop(device);
+                binding.stop(device, slot);
                 for (index, sensor) in [
                     sys::SDL_SensorType::SDL_SENSOR_ACCEL,
                     sys::SDL_SensorType::SDL_SENSOR_GYRO,

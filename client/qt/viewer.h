@@ -3,12 +3,15 @@
 #include <QElapsedTimer>
 #include <QCoreApplication>
 #include <QTimer>
+#include <QSettings>
+#include <QCryptographicHash>
 #include <QJsonArray>
 #include <QProcess>
 #include <QPointer>
 #include <QRegularExpression>
 #include <QUuid>
 #include <functional>
+#include <cmath>
 
 namespace StreamingQt {
 
@@ -19,6 +22,7 @@ struct ViewerHost {
   std::function<void(const QString &, Decision)> ask;
   std::function<void()> dismiss;
   std::function<bool(const QString &, const QString &, const QJsonObject &)> save;
+  bool rememberAccess = false;
 };
 
 struct ViewerFollowup {
@@ -63,19 +67,28 @@ class ViewerSession {
   bool valid(const QJsonObject &request) const {
     const auto op = request["op"].toString();
     static const QRegularExpression key(R"(\A[a-z][a-z0-9_-]{0,63}\z)");
+    static const QRegularExpression surfaceName(R"(\A[a-z][a-z0-9_-]{0,63}\z)");
     if (op == "access") {
       const auto scopes = request["scopes"].toArray();
       const auto fields = request["fields"].toArray();
-      if ((request.size() != 2 && !(request.size() == 3 && request["fields"].isArray())) ||
+      const bool named = request.contains("surface");
+      const auto surface = request["surface"].toString();
+      if ((request.size() != 2 && !(request.size() == 3 && request["fields"].isArray()) &&
+           !(request.size() == 4 && request["fields"].isArray() && named)) ||
           scopes.isEmpty() || scopes.size() > 16 || fields.size() > 16 ||
           (scopes.contains("visibility.change") && !scopes.contains("visibility.read")) ||
           (scopes.contains("ui.menu.action") && !scopes.contains("ui.menu.contribute")) ||
           (scopes.contains("ui.menu.activate") && !scopes.contains("ui.menu.read")) ||
+          (scopes.contains("ui.surface.action") && !scopes.contains("ui.surface.contribute")) ||
+          (scopes.contains("ui.surface.activate") && !scopes.contains("ui.surface.read")) ||
           scopes.contains("fields.read") == fields.isEmpty()) return false;
+      if (named && (surface == "menu" || !surfaceName.match(surface).hasMatch())) return false;
       QStringList seen;
       for (const auto item : scopes) {
         const auto scope = item.toString();
         if (scope.isEmpty() || seen.contains(scope)) return false;
+        if (named && scope.startsWith("ui.menu.")) return false;
+        if (!named && scope.startsWith("ui.surface.")) return false;
         seen << scope;
       }
       for (const auto item : fields) {
@@ -96,10 +109,24 @@ class ViewerSession {
              (!sticks || (0 <= radius && radius <= 25)) &&
              (!motors || (0 <= percent && percent <= 100));
     }
+    if (op == "player") {
+      const int player = request["player"].toInt(-1);
+      const bool observe = request["observe"].isBool() && request["observe"].toBool();
+      const bool sticks = request.contains("deadzone"), motors = request.contains("rumble");
+      const int radius = request["deadzone"].toInt(-1), percent = request["rumble"].toInt(-1);
+      return player >= 2 && player <= 16 && request["observe"].isBool() &&
+             (observe || sticks || motors) && request.size() == 3 + int(sticks) + int(motors) &&
+             (!sticks || (0 <= radius && radius <= 25)) &&
+             (!motors || (0 <= percent && percent <= 100));
+    }
     if (op == "activate") {
       static const QRegularExpression plain(R"(\A[\p{L}\p{N} _.+!?,()-]+\z)");
       const auto label = request["label"].toString();
-      return request.size() == 4 && hookIdentity(request["owner"].toString(), request["image"]) &&
+      const bool named = request.contains("surface");
+      static const QRegularExpression surfaceName(R"(\A[a-z][a-z0-9_-]{0,63}\z)");
+      if (named && (request["surface"].toString() == "menu" ||
+                    !surfaceName.match(request["surface"].toString()).hasMatch())) return false;
+      return request.size() == (named ? 5 : 4) && hookIdentity(request["owner"].toString(), request["image"]) &&
              label.size() <= 96 && label.toUtf8().size() <= 96 && label.trimmed() == label &&
              plain.match(label).hasMatch();
     }
@@ -112,6 +139,14 @@ class ViewerSession {
              (value.isBool() || value.isDouble() ||
               (value.isString() && value.toString().toUtf8().size() <= 128 &&
                !controls.match(value.toString()).hasMatch()));
+    }
+    if (op == "horizon") {
+      const auto approved = request["approved"].toObject();
+      const double value = request["horizon_us"].toDouble(-1);
+      const double min = approved["min"].toDouble(-1), max = approved["max"].toDouble(-1);
+      return request.size() == 3 && approved.size() == 2 && value >= 0 && value <= 25000 &&
+             min >= 0 && min <= value && value <= max && max <= 25000 &&
+             std::floor(value) == value && std::floor(min) == min && std::floor(max) == max;
     }
     if (op == "disconnect") return request.size() == 1;
     if (target.resume.isEmpty()) return false;
@@ -135,15 +170,28 @@ class ViewerSession {
           list << tr("use player one's Start+Y to open its menu and receive D-pad, A and B actions only while its menu has focus");
         else if (key == "controller.activity")
           list << tr("read player one's stick movement in 5% steps while this viewer has focus");
+        else if (key == "controller.players")
+          list << tr("read stick movement in 5% steps for additional players and request separate player-specific stick or motor limits");
         else if (key == "metrics.audio") list << tr("read audio buffer measurements");
+        else if (key == "video.monochrome") list << tr("display incoming video in monochrome during this playback");
         else if (key == "video.samples") list << tr("read 64 x 36 snapshots of incoming video up to 20 times per second, which may show private content");
+        else if (key == "video.frame.read") list << tr("read full decoded video frame pixels, which may show private content");
+        else if (key == "video.frame.write") list << tr("replace decoded video frame pixels with arbitrary data");
+        else if (key == "video.frame.transform") list << tr("read decoded video frame pixels and replace them with arbitrary data");
+        else if (key == "video.frame.generate") list << tr("add generated video frames without reading incoming pixels");
         else if (key == "audio.samples") list << tr("read short samples of decoded game audio, which may include voices");
+        else if (key == "audio.levels") list << tr("read peak and RMS measurements for each game audio channel");
+        else if (key == "audio.equalizer") list << tr("adjust bass, midrange and treble, blend stereo channels or mute game audio");
         else if (key == "audio.mix") list << tr("reduce or mute game audio, adjust stereo balance and blend channels to mono");
         else if (key == "metrics.pacing") list << tr("read frame pacing measurements");
         else if (key == "ui.menu.contribute") list << tr("share a text row with approved menu plugins");
         else if (key == "ui.menu.action") list << tr("receive confirmed selections of its row");
         else if (key == "ui.menu.read") list << tr("read menu labels and contributor names");
         else if (key == "ui.menu.activate") list << tr("request confirmation for menu selections");
+        else if (key == "ui.surface.contribute") list << tr("share a text row on the named “%1” surface").arg(proposal["surface"].toString());
+        else if (key == "ui.surface.action") list << tr("receive confirmed selections from the named “%1” surface").arg(proposal["surface"].toString());
+        else if (key == "ui.surface.read") list << tr("read labels and contributor names on the named “%1” surface").arg(proposal["surface"].toString());
+        else if (key == "ui.surface.activate") list << tr("request confirmation for selections on the named “%1” surface").arg(proposal["surface"].toString());
         else if (key == "fields.read") {
           QStringList fields;
           for (const auto item : proposal["fields"].toArray()) {
@@ -168,9 +216,23 @@ class ViewerSession {
           tr("\nApply these limits to player one's supported controller while this viewer has focus? "
              "They end with this plugin or playback.");
     }
+    if (op == "player") {
+      QStringList limits;
+      if (proposal["observe"].toBool())
+        limits << tr("Read player %1's stick movement in 5% steps while this viewer has focus.").arg(proposal["player"].toInt());
+      if (proposal.contains("deadzone"))
+        limits << tr("Ignore movement within %1% of each stick's center.").arg(proposal["deadzone"].toInt());
+      if (proposal.contains("rumble"))
+        limits << tr("Limit future rumble and trigger vibration to %1% of their strength.").arg(proposal["rumble"].toInt());
+      return text + limits.join("\n") +
+          tr("\nApply these limits only to player %1's supported controller while this viewer has focus? They end with this plugin or playback.")
+              .arg(proposal["player"].toInt());
+    }
     if (op == "activate") {
-      return text + tr("Send one menu selection to %1?\nPlugin label: “%2”")
-          .arg(source(proposal["owner"].toString(), proposal["image"].toString()),
+      const auto surface = proposal["surface"].toString();
+      const auto where = surface.isEmpty() ? tr("the menu") : tr("surface “%1”").arg(surface);
+      return text + tr("Send one selection from %1 to %2?\nPlugin label: “%3”")
+          .arg(where, source(proposal["owner"].toString(), proposal["image"].toString()),
                proposal["label"].toString());
     }
     if (op == "set") {
@@ -180,6 +242,11 @@ class ViewerSession {
                value.isBool() ? (value.toBool() ? tr("on") : tr("off")) : value.toVariant().toString(),
                proposal["owner"].toString());
     }
+    if (op == "horizon")
+      return text + tr("Change this playback's queue horizon to %1 µs? Approved range: %2 to %3 µs. This ends with playback.")
+          .arg(proposal["horizon_us"].toDouble())
+          .arg(proposal["approved"]["min"].toDouble())
+          .arg(proposal["approved"]["max"].toDouble());
     if (op == "disconnect") return text + tr("Disconnect this viewer? The game will keep running.");
     text += tr("Game %1 on %2\n").arg(target.app, target.endpoint);
     if (op == "end")
@@ -254,6 +321,20 @@ public:
         clear();
         return;
       }
+      // Persist access only. Actions such as quit, settings changes and
+      // controller adjustments always require a fresh user decision.
+      QString permission;
+      if (host.rememberAccess && !digest.isEmpty() && proposal["op"] == "access") {
+        const auto subject = QJsonDocument(QJsonArray{id, digest, target.identity,
+            target.endpoint, target.app, proposal}).toJson(QJsonDocument::Compact);
+        permission = "viewerPermissions/v1/" + QString::fromLatin1(
+            QCryptographicHash::hash(subject, QCryptographicHash::Sha256).toHex());
+        if (QSettings().value(permission, false).toBool()) {
+          respond(child, "allow");
+          clear();
+          return;
+        }
+      }
       clock.start();
       auto guard = QPointer<QProcess>(&child);
       auto current = [this, guard, key = nonce, number] {
@@ -265,12 +346,17 @@ public:
         clear();
         if (host.dismiss) host.dismiss();
       });
-      host.ask(text, [this, guard, current](bool yes) {
+      const auto prompt = permission.isEmpty() ? text :
+          text + tr("\nRemember this approval for this plugin and game.");
+      host.ask(prompt, [this, guard, current, permission](bool yes) {
         if (!current() || approved) return;
         approved = yes && !clock.hasExpired(29000);
-        if (!respond(*guard, approved ? "allow" : "deny") || !approved ||
+        const bool sent = respond(*guard, approved ? "allow" : "deny");
+        if (sent && approved && !permission.isEmpty()) QSettings().setValue(permission, true);
+        if (!sent || !approved ||
             proposal["op"] == "access" || proposal["op"] == "set" ||
-            proposal["op"] == "activate" || proposal["op"] == "controller") clear();
+            proposal["op"] == "activate" || proposal["op"] == "controller" ||
+            proposal["op"] == "player") clear();
       });
     } else if (approved && line == commit + ticket && !clock.hasExpired(29000)) {
       const auto op = proposal["op"].toString();
@@ -278,7 +364,7 @@ public:
       bool ok = valid(proposal);
       if (ok && !patch.isEmpty())
         ok = host.save && host.save(target.endpoint, target.app, patch);
-      const bool close = ok && op != "settings";
+      const bool close = ok && op != "settings" && op != "horizon" && op != "player";
       const bool sent = respond(child, ok ? "applied" : "deny");
       clear();
       if (!sent || !close) return;

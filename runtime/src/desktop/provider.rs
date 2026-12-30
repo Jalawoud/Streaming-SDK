@@ -621,7 +621,7 @@ impl InputReport {
                         .all(|v| (0.0..=1.0).contains(v))
             }
             8 => (0..=1).contains(&self.base.x) && (0..=1).contains(&self.base.y),
-            9 => (1..=10).contains(&self.base.x),
+            9 => (1..=14).contains(&self.base.x),
             10 => self.base.x as u32 & !0xf3ff == 0,
             _ => self.base.valid(),
         }
@@ -661,6 +661,44 @@ impl Held {
     }
 }
 impl Capture {
+    // Consume before the next event so a later menu change or shortcut
+    // always wins. Never replay an action across focus or session loss.
+    pub(crate) fn apply_shortcut(&mut self, viewer: &crate::viewer::Viewer) {
+        let Some((index, action)) = self.shortcut_request.take() else {
+            return;
+        };
+        if !self.acquired
+            || !self.input_focused()
+            || !self.link.live()
+            || !self.mappers.running().any(|i| i == index)
+            || !self.mappers[index].shortcut_active(action, &self.shortcut_grants)
+        {
+            return;
+        }
+        match action {
+            11 | 12 => viewer.set(action == 11),
+            13 | 14 => {
+                let target = if action == 13 {
+                    FullscreenType::Off
+                } else {
+                    FullscreenType::Desktop
+                };
+                if self.w.fullscreen_state() != target {
+                    self.release();
+                    if let Err(error) = self.w.set_fullscreen(target) {
+                        crate::incident::warn(
+                            "input.window-mode",
+                            "Window mode change failed",
+                            error,
+                            "Previous mode retained",
+                        );
+                    }
+                    self.sync();
+                }
+            }
+            _ => (),
+        }
+    }
     pub fn take_actions(&mut self) -> u8 {
         let actions = std::mem::take(&mut self.local);
         let keys = [
@@ -702,6 +740,7 @@ impl Capture {
             }
         };
         base.flags |= why;
+        let base_kind = base.kind;
         let mut supported = 0;
         self.link
             .use_active(|h| supported = u32::from((h.output.contacts)()));
@@ -734,6 +773,14 @@ impl Capture {
         };
         if why == WATCH {
             return false;
+        }
+        if let Some(request) = reports.iter().find(|r| r.base.kind == 9 && r.base.x >= 11) {
+            if reports.len() != 1 || base_kind != 1 || why != 0 || self.mappers[index].watches() {
+                self.mapper_failed(index, "invalid local shortcut context");
+            } else {
+                self.shortcut_request = Some((index, request.base.x));
+            }
+            return true;
         }
         for report in reports {
             match report.base.kind {
@@ -863,7 +910,9 @@ fn extended_mapper_batches_eight_transitions_on_a_focused_poll() -> Result<()> {
     };
     assert_eq!(mapper.map(&poll, &mut reports), 7);
     assert!(reports[..7].iter().all(|r| r.valid(true)));
-    reports[5].base.x = 11;
+    reports[5].base.x = 14;
+    assert!(reports[5].valid(true));
+    reports[5].base.x = 15;
     reports[6].base.x = -1;
     assert!(!reports[5].valid(true) && !reports[6].valid(true));
     assert!(out[..8].iter().all(|r| r.valid(false)));

@@ -69,6 +69,10 @@ pub struct Isolation {
 pub struct Review {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isolation: Option<Isolation>,
+    /// True only when the host issued this exact grant under an automatic
+    /// trusted local-playback deployment policy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic: bool,
     pub owner: String,
     pub artifact: String,
     pub platform: String,
@@ -298,6 +302,7 @@ fn candidate(
     }
     let review = Review {
         isolation: None,
+        automatic: false,
         owner: module.owner().into(),
         artifact: module.artifact_digest().into(),
         platform: platform(),
@@ -336,11 +341,22 @@ fn candidate(
     Ok(((review, None), true))
 }
 
+// Only operations implemented by the host itself can be classified here.
+fn local_plan(name: &str) -> bool {
+    matches!(
+        name,
+        "audio_plan" | "frame_plan" | "encoder_plan" | "capture_observe" | "encoder_observe"
+    )
+}
+
+fn safe_addition(op: &Operation) -> bool {
+    op.is_private_storage()
+        || (op.interface == streaming_host_sdk::privileges::WORKER_INTERFACE
+            && op.major == streaming_host_sdk::privileges::WORKER_MAJOR
+            && local_plan(&op.operation))
+}
+
 fn insert_review(tx: &Transaction<'_>, review: &Review) -> Result<(), Error> {
-    let count: usize = tx.query_row("SELECT count(*) FROM worker_permissions", [], |r| r.get(0))?;
-    if count >= 1024 {
-        return Err(StateError::LimitExceeded.into());
-    }
     tx.execute("INSERT INTO worker_permissions(owner,platform,scope,artifact,review) VALUES(?1,?2,?3,?4,?5)",
         params![review.owner, review.platform, review.scope, review.artifact, serde_json::to_string(review)?])?;
     Ok(())
@@ -399,6 +415,7 @@ fn apply(db: &Database, decision: Decision, origin: Origin) -> Result<Record, Er
         if review.revision != decision.revision {
             return Err(StateError::Conflict.into());
         }
+        review.automatic = false;
         if review.status == Status::Unsupported
             || (!matches!(decision.action, Action::Approve | Action::Extend)
                 && (!decision.optional.is_empty() || !decision.confirm_combinations.is_empty()))

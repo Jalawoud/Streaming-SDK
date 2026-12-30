@@ -27,6 +27,26 @@ fn access(viewer: &Arc<Viewer>, grants: &[Grant], expected: bool) -> Scope {
     scope
 }
 
+fn declined(viewer: &Arc<Viewer>, grants: &[Grant]) -> Scope {
+    let mut scope = Scope::new(
+        viewer.clone(),
+        "core.session-hooks.pcmtest".into(),
+        Some([1; 32]),
+        grants.iter().copied().collect(),
+        BTreeSet::new(),
+        Arc::new(|| true),
+    );
+    scope.launcher = Some(Arc::default());
+    scope.answer("hello 0123456789abcdef0123456789abcdef");
+    let stop = Cancellation::default();
+    assert!(scope.request(&stop, 7, READ).unwrap().is_none());
+    scope.answer("1 deny");
+    let (tag, receipt) = scope.complete(&stop).unwrap();
+    assert_eq!(tag, 7);
+    assert!(receipt.is_none());
+    scope
+}
+
 fn packet(channels: usize, data: &[i16]) -> Vec<u8> {
     let mut out = ((data.len() / channels) as i32).to_le_bytes().to_vec();
     out.extend(data.iter().flat_map(|s| s.to_le_bytes()));
@@ -170,5 +190,88 @@ fn speaker_trim_is_scoped_and_resettable() {
     assert!(std::ptr::eq(
         viewer.pcm(format, &original, &mut scratch),
         original.as_slice()
+    ));
+}
+
+#[test]
+fn levels_are_fresh_approved_and_report_per_channel_peak_and_rms() {
+    let viewer = Arc::new(Viewer::default());
+    let levels = access(&viewer, &[Grant::AudioLevels], true);
+    let raw = packet(2, &[3, -4, 12, -5]);
+    let mut scratch = Vec::new();
+    viewer.pcm(STEREO, &raw, &mut scratch);
+    let measured = levels.levels_snapshot().unwrap();
+    assert_eq!(measured.channels, 2);
+    assert_eq!(measured.peak[..2], [12, 5]);
+    assert_eq!(measured.rms[..2], [8, 4]);
+    let json = serde_json::to_value(measured).unwrap();
+    assert_eq!(json["peak"], serde_json::json!([12, 5]));
+    assert_eq!(json["rms"], serde_json::json!([8, 4]));
+    assert!(levels.levels_snapshot().is_none());
+    let declined = declined(&viewer, &[Grant::AudioLevels]);
+    assert!(declined.levels_snapshot().is_none());
+}
+
+#[test]
+fn equalizer_requires_approval_and_has_bounded_local_processing() {
+    let viewer = Arc::new(Viewer::default());
+    let reader = access(&viewer, &[Grant::AudioLevels], true);
+    assert!(reader.equalizer(100, 50, 50, 0).is_err());
+    let eq = access(&viewer, &[Grant::AudioEqualizer], true);
+    let raw = packet(2, &vec![1000, -1000].repeat(32));
+    let mut scratch = Vec::new();
+    assert!(eq.equalizer(50, 100, 100, 0).is_ok());
+    let out = viewer.pcm(STEREO, &raw, &mut scratch);
+    assert_ne!(out, raw);
+    assert_eq!(out.len(), raw.len());
+    eq.equalizer(100, 100, 100, 0).unwrap();
+    assert!(std::ptr::eq(
+        viewer.pcm(STEREO, &raw, &mut scratch),
+        raw.as_slice()
+    ));
+}
+
+#[test]
+fn equalizer_leases_attenuate_independently_and_preserve_full_scale_at_unity() {
+    let viewer = Arc::new(Viewer::default());
+    let first = access(&viewer, &[Grant::AudioEqualizer], true);
+    let second = access(&viewer, &[Grant::AudioEqualizer], true);
+    let full = packet(2, &[i16::MIN, i16::MAX]);
+    let mut scratch = Vec::new();
+    first.equalizer(100, 100, 100, 0).unwrap();
+    assert!(std::ptr::eq(
+        viewer.pcm(STEREO, &full, &mut scratch),
+        full.as_slice()
+    ));
+    first.equalizer(0, 0, 0, 0).unwrap();
+    assert_eq!(viewer.pcm(STEREO, &full, &mut scratch), packet(2, &[0, 0]));
+    first.equalizer(50, 50, 50, 50).unwrap();
+    second.equalizer(50, 50, 50, 50).unwrap();
+    let both = viewer.pcm(STEREO, &full, &mut scratch);
+    assert_eq!(both.len(), full.len());
+    for (actual, original) in both[4..].chunks_exact(2).zip(full[4..].chunks_exact(2)) {
+        let actual = i16::from_le_bytes([actual[0], actual[1]]).unsigned_abs();
+        let original = i16::from_le_bytes([original[0], original[1]]).unsigned_abs();
+        assert!(actual <= original);
+    }
+}
+
+#[test]
+fn equalizer_crossfeed_cannot_restore_muted_input_or_replay_old_state() {
+    let viewer = Arc::new(Viewer::default());
+    let attenuator = access(&viewer, &[Grant::AudioEqualizer], true);
+    let crossfeed = access(&viewer, &[Grant::AudioEqualizer], true);
+    let mut scratch = Vec::new();
+    let full = packet(2, &[i16::MIN, i16::MAX]);
+    attenuator.equalizer(0, 0, 0, 0).unwrap();
+    crossfeed.equalizer(100, 100, 100, 50).unwrap();
+    assert_eq!(viewer.pcm(STEREO, &full, &mut scratch), packet(2, &[0, 0]));
+    let silence = packet(2, &[0; 16]);
+    assert_eq!(viewer.pcm(STEREO, &silence, &mut scratch), silence);
+    attenuator.equalizer(100, 100, 100, 0).unwrap();
+    crossfeed.equalizer(100, 100, 100, 0).unwrap();
+    assert!(std::ptr::eq(
+        viewer.pcm(STEREO, &silence, &mut scratch),
+        silence.as_slice()
     ));
 }

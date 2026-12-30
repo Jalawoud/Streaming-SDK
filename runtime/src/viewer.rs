@@ -20,6 +20,7 @@ use streaming_client_plugins::{
 pub(crate) mod controller;
 pub(crate) mod fields;
 mod launcher;
+pub(crate) mod limits;
 mod menu;
 #[cfg(any(sdl_controllers, test))]
 pub(crate) mod navigation;
@@ -79,6 +80,8 @@ pub(crate) struct Viewer {
     // A read-only projection of the launch request. Never expose argv, paths,
     // endpoints, game IDs, certificates or provider-specific launch fields.
     profile: OnceLock<Value>,
+    rate: OnceLock<(u64, u64, u64)>,
+    horizon: OnceLock<Arc<limits::Horizon>>,
     menu: Mutex<Vec<menu::Row>>,
     pub(crate) controllers: controller::Bus,
     #[cfg(any(sdl_controllers, test))]
@@ -89,6 +92,28 @@ pub(crate) struct Viewer {
 }
 
 impl Viewer {
+    pub(crate) fn install_rate(&self, min: u64, max: u64, step: u64) -> Result<()> {
+        self.rate
+            .set((min, max, step))
+            .map_err(|_| "session rate already installed".into())
+    }
+
+    fn rate_patch(&self, kbps: u64) -> Option<Value> {
+        let &(min, max, step) = self.rate.get()?;
+        let current = self.profile.get()?["kbps"].as_u64()?;
+        (matches!(step, 500 | 5000)
+            && kbps.is_multiple_of(step)
+            && (min..=max).contains(&kbps)
+            && kbps < current)
+            .then(|| json!({"op":"reconnect","patch":{"video":{"kbps":kbps}}}))
+    }
+
+    pub(crate) fn install_horizon(&self, horizon: Arc<limits::Horizon>) -> Result<()> {
+        self.horizon
+            .set(horizon)
+            .map_err(|_| "session horizon already installed".into())
+    }
+
     #[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
     pub(crate) fn history_bytes(&self) -> usize {
         self.audio.lock().unwrap().series.capacity() * size_of::<(Instant, AudioMetrics)>()
@@ -152,7 +177,11 @@ pub(crate) struct Scope {
     #[cfg(any(sdl_controllers, test))]
     navigation: Option<Arc<navigation::Lease>>,
     grants: BTreeSet<Grant>,
+    /// The menu partition selected by the validated transport plan.
+    /// Legacy menu grants always use the `menu` partition.
+    viewer_surface: Option<String>,
     controller: Option<Arc<controller::Lease>>,
+    horizon_lease: Option<limits::Lease>,
     read: Option<bool>,
     fields: fields::Fields,
     audio_cursor: u64,
@@ -161,6 +190,7 @@ pub(crate) struct Scope {
     pending: Option<Pending>,
     last_action: Option<Instant>,
     launcher: Option<Arc<launcher::Launcher>>,
+    automatic_playback: bool,
 }
 
 impl Scope {
@@ -181,7 +211,9 @@ impl Scope {
             lifetime,
             menu_aliases: Vec::new(),
             grants,
+            viewer_surface: None,
             controller: None,
+            horizon_lease: None,
             read: None,
             fields: fields::Fields::new(requests),
             audio_cursor: 0,
@@ -193,6 +225,37 @@ impl Scope {
             navigation: None,
             last_action: None,
             launcher: launcher::current(),
+            automatic_playback: false,
+        }
+    }
+
+    pub fn with_surface(mut self, surface: Option<String>) -> Self {
+        self.viewer_surface = surface;
+        self
+    }
+
+    pub fn with_automatic_playback(mut self, enabled: bool) -> Self {
+        self.automatic_playback = enabled;
+        self
+    }
+
+    fn menu_surface(&self) -> Option<&str> {
+        use Grant::*;
+        if self.grants.iter().any(|g| {
+            matches!(
+                g,
+                SurfaceRead | SurfaceActivate | SurfaceContribute | SurfaceAction
+            )
+        }) {
+            self.viewer_surface.as_deref()
+        } else if self
+            .grants
+            .iter()
+            .any(|g| matches!(g, MenuRead | MenuActivate | MenuContribute | MenuAction))
+        {
+            Some("menu")
+        } else {
+            None
         }
     }
 
@@ -206,6 +269,7 @@ impl Scope {
         self.grants.iter().copied().filter(|g| {
             (cfg!(any(sdl_controllers, test)) && *g == Grant::Navigation)
                 || (controller::SUPPORTED && *g == Grant::ControllerActivity)
+                || (controller::SUPPORTED && *g == Grant::ControllerPlayers)
                 || matches!(
                     g,
                     Grant::Read
@@ -213,7 +277,14 @@ impl Scope {
                         | Grant::Pacing
                         | Grant::Audio
                         | Grant::VideoSamples
+                        | Grant::FrameRead
+                        | Grant::FrameWrite
+                        | Grant::FrameTransform
+                        | Grant::FrameGenerate
+                        | Grant::Monochrome
                         | Grant::AudioSamples
+                        | Grant::AudioLevels
+                        | Grant::AudioEqualizer
                         | Grant::AudioMix
                         | Grant::FieldRead
                         | Grant::StreamRead
@@ -221,6 +292,10 @@ impl Scope {
                         | Grant::MenuAction
                         | Grant::MenuRead
                         | Grant::MenuActivate
+                        | Grant::SurfaceRead
+                        | Grant::SurfaceActivate
+                        | Grant::SurfaceContribute
+                        | Grant::SurfaceAction
                 )
         })
     }
@@ -238,14 +313,43 @@ impl Scope {
         {
             state.serialize_entry("controller", &activity)?;
         }
-        if self.read == Some(true) && self.grants.contains(&Grant::MenuRead) {
-            state.serialize_entry("menu", &self.menu_list()?)?;
+        if self.read == Some(true) && self.grants.contains(&Grant::ControllerPlayers) {
+            if let Some(lease) = &self.controller {
+                let players: Vec<_> = (1..16)
+                    .filter_map(|slot| {
+                        lease
+                            .read_at(slot)
+                            .and_then(|activity| activity.map(|activity| (slot + 1, activity)))
+                    })
+                    .collect();
+                if !players.is_empty() {
+                    state.serialize_entry("players", &players)?;
+                }
+            }
         }
-        if self.read == Some(true) && self.grants.contains(&Grant::MenuContribute) {
+        if self.read == Some(true)
+            && (self.grants.contains(&Grant::MenuRead) || self.grants.contains(&Grant::SurfaceRead))
+        {
+            let rows = self.menu_list()?;
+            if self.grants.contains(&Grant::SurfaceRead) {
+                let surface = self.menu_surface().ok_or("menu surface unavailable")?;
+                state.serialize_entry("surfaces", &json!({(surface): rows}))?;
+            } else {
+                state.serialize_entry("menu", &rows)?;
+            }
+        }
+        if self.read == Some(true)
+            && (self.grants.contains(&Grant::MenuContribute)
+                || self.grants.contains(&Grant::SurfaceContribute))
+        {
             let (published, action) = self.menu_poll()?;
             state.serialize_entry("published", &published)?;
             if let Some(id) = action {
-                state.serialize_entry("menu_action", &id)?;
+                if self.grants.contains(&Grant::SurfaceAction) {
+                    state.serialize_entry("surface_action", &id)?;
+                } else {
+                    state.serialize_entry("menu_action", &id)?;
+                }
             }
         }
         #[cfg(any(sdl_controllers, test))]
@@ -292,6 +396,9 @@ impl Scope {
         if let Some(picture) = self.picture_snapshot() {
             state.serialize_entry("picture", &picture)?;
         }
+        if let Some(levels) = self.levels_snapshot() {
+            state.serialize_entry("levels", &levels)?;
+        }
         if let Some(samples) = self.pcm_snapshot() {
             state.serialize_entry("samples", &samples)?;
         }
@@ -319,16 +426,51 @@ impl Scope {
         tag: u32,
         bytes: &[u8],
     ) -> Result<Option<Vec<u8>>> {
-        if self.waiting() || !self.live(stop) {
+        if !self.live(stop) {
+            self.horizon_lease.take();
             return Err("viewer unavailable".into());
         }
+        if self.waiting() {
+            return Err("viewer unavailable".into());
+        }
+        if bytes.starts_with(b"FRM1") {
+            return self.bulk_frame(bytes).map(Some);
+        }
         let proposal = Proposal::parse(bytes).ok_or("invalid viewer proposal")?;
+        if self.automatic_playback
+            && self.read.is_none()
+            && matches!(&proposal, Proposal::Snapshot {})
+        {
+            // request() checked cancellation, activation and the live launcher
+            // above. Recheck immediately before consuming the normal bounded
+            // media approval slot, then expose data only after it is granted.
+            if !self.live(stop) {
+                return Err("viewer unavailable".into());
+            }
+            let watch = self.grants.contains(&Grant::ControllerActivity);
+            if watch && (!controller::SUPPORTED || self.controller_lease().is_none()) {
+                return Err("controller unavailable".into());
+            }
+            if !self.grant_media() || !self.live(stop) {
+                return Err("viewer unavailable".into());
+            }
+            if watch && let Some(lease) = &self.controller {
+                lease.watch();
+            }
+            self.read = Some(true);
+            self.fields.refresh();
+            return self.snapshot().map(Some);
+        }
         let question = match &proposal {
             Proposal::Snapshot {} if self.read_grants().next().is_some() => match self.read {
                 Some(true) => return self.snapshot().map(Some),
                 Some(false) => return Err("viewer request declined".into()),
                 None => {
-                    json!({"op":"access","scopes":self.read_grants().collect::<Vec<_>>(),"fields":self.fields.requests })
+                    let mut access = json!({"op":"access","scopes":self.read_grants().collect::<Vec<_>>(),"fields":self.fields.requests});
+                    if let Some(surface) = self.viewer_surface.as_deref() {
+                        access["surface"] = Value::String(surface.to_owned());
+                    }
+                    access
                 }
             },
             Proposal::Contribute { id, label } => {
@@ -342,6 +484,85 @@ impl Scope {
                 return self.menu_publish(&rows).map(Some);
             }
             Proposal::Withdraw {} => return self.menu_publish(&[]).map(Some),
+            Proposal::Activity { player }
+                if controller::SUPPORTED
+                    && self.read == Some(true)
+                    && self.grants.contains(&Grant::ControllerPlayers) =>
+            {
+                let activity = self
+                    .controller
+                    .as_ref()
+                    .and_then(|lease| lease.read_at(usize::from(*player - 1)))
+                    .ok_or("player observation unavailable")?;
+                return serde_json::to_vec(
+                    &json!({"version":1,"player":player,"activity":activity}),
+                )
+                .map(Some)
+                .map_err(Into::into);
+            }
+            Proposal::Player {
+                player,
+                observe,
+                deadzone,
+                rumble,
+            } if controller::SUPPORTED && self.read == Some(true) => {
+                if !self.grants.contains(&Grant::ControllerPlayers) {
+                    return Err("undeclared player control".into());
+                }
+                if rumble.is_some() && !self.grants.contains(&Grant::FeedbackAttenuate) {
+                    return Err("undeclared motor adjustment".into());
+                }
+                if deadzone.is_some() && !self.grants.contains(&Grant::ControllerDeadzone) {
+                    return Err("undeclared stick adjustment".into());
+                }
+                if self
+                    .last_action
+                    .is_some_and(|at| at.elapsed() < Duration::from_secs(2))
+                {
+                    return Err("viewer action unavailable".into());
+                }
+                self.last_action = Some(Instant::now());
+                let mut question = serde_json::Map::new();
+                question.insert("op".into(), json!("player"));
+                question.insert("player".into(), json!(player));
+                question.insert("observe".into(), json!(observe));
+                if let Some(deadzone) = deadzone {
+                    question.insert("deadzone".into(), json!(deadzone));
+                }
+                if let Some(rumble) = rumble {
+                    question.insert("rumble".into(), json!(rumble));
+                }
+                Value::Object(question)
+            }
+            Proposal::Monochrome { enabled } => return self.monochrome(*enabled).map(Some),
+            Proposal::FrameInfo {} => return self.frame_info().map(Some),
+            Proposal::FrameRead {
+                sequence,
+                offset,
+                length,
+            } => {
+                return self.frame_read(*sequence, *offset, *length).map(Some);
+            }
+            Proposal::FrameWrite {
+                sequence,
+                kind,
+                offset,
+                data,
+                repeat,
+                commit,
+            } => {
+                return self
+                    .frame_write(*sequence, kind, *offset, data, *repeat, *commit)
+                    .map(Some);
+            }
+            Proposal::Equalizer {
+                bass,
+                mid,
+                treble,
+                crossfeed,
+            } => {
+                return self.equalizer(*bass, *mid, *treble, *crossfeed).map(Some);
+            }
             Proposal::Trim {
                 speaker_mask,
                 gains,
@@ -379,13 +600,31 @@ impl Scope {
                         }
                     }
                     Proposal::Settings { patch } if valid_settings(patch) => Grant::Settings,
+                    Proposal::Horizon { horizon_us }
+                        if self
+                            .viewer
+                            .horizon
+                            .get()
+                            .is_some_and(|h| (h.range().0..=h.range().1).contains(horizon_us)) =>
+                    {
+                        Grant::Horizon
+                    }
+                    Proposal::Rate { .. } if self.grants.contains(&Grant::Settings) => {
+                        Grant::Reconnect
+                    }
                     Proposal::Reconnect { patch }
                         if valid_settings(patch) && self.grants.contains(&Grant::Settings) =>
                     {
                         Grant::Reconnect
                     }
                     Proposal::Set { .. } if self.read == Some(true) => Grant::FieldChange,
-                    Proposal::Activate { .. } if self.read == Some(true) => Grant::MenuActivate,
+                    Proposal::Activate { .. } if self.read == Some(true) => {
+                        if self.viewer_surface.is_some() {
+                            Grant::SurfaceActivate
+                        } else {
+                            Grant::MenuActivate
+                        }
+                    }
                     Proposal::Disconnect {} => Grant::Disconnect,
                     Proposal::End {} => Grant::End,
                     _ => return Err("undeclared viewer proposal".into()),
@@ -397,16 +636,30 @@ impl Scope {
                 {
                     return Err("viewer action unavailable".into());
                 }
-                self.last_action = Some(Instant::now());
-                match &proposal {
+                let question = match &proposal {
                     Proposal::Set {
                         handle,
                         revision,
                         value,
                     } => self.fields.question(*handle, revision, value)?,
                     Proposal::Activate { revision } => self.menu_question(revision)?,
+                    Proposal::Rate { kbps } => self
+                        .viewer
+                        .rate_patch(*kbps)
+                        .ok_or("outside reviewed transport limits")?,
+                    Proposal::Horizon { horizon_us } => {
+                        let h = self
+                            .viewer
+                            .horizon
+                            .get()
+                            .ok_or("no approved pacing range")?;
+                        let (min, max) = h.range();
+                        json!({"op":"horizon","horizon_us":horizon_us,"approved":{"min":min,"max":max}})
+                    }
                     _ => serde_json::to_value(&proposal)?,
-                }
+                };
+                self.last_action = Some(Instant::now());
+                question
             }
         };
         let question = self.launcher.as_ref().ok_or("no launcher")?.ask(
@@ -423,6 +676,9 @@ impl Scope {
     }
 
     pub fn complete(&mut self, stop: &Cancellation) -> Option<(u32, Option<Vec<u8>>)> {
+        if !self.live(stop) {
+            self.horizon_lease.take();
+        }
         let mut pending = self.pending.take()?;
         let access = matches!(pending.proposal, Proposal::Snapshot {});
         let decision = if self.live(stop) {
@@ -433,6 +689,7 @@ impl Scope {
                         Proposal::Set { .. }
                             | Proposal::Activate { .. }
                             | Proposal::Controller { .. }
+                            | Proposal::Player { .. }
                     ),
             )
         } else {
@@ -443,12 +700,16 @@ impl Scope {
             return None;
         };
         let reply = if access {
-            let observe = controller::SUPPORTED && self.grants.contains(&Grant::ControllerActivity);
+            let observe = controller::SUPPORTED
+                && (self.grants.contains(&Grant::ControllerActivity)
+                    || self.grants.contains(&Grant::ControllerPlayers));
             let accepted =
                 accepted && (!observe || self.controller_lease().is_some()) && self.grant_media();
             self.read = Some(accepted);
             if accepted {
-                if observe && let Some(lease) = &self.controller {
+                if self.grants.contains(&Grant::ControllerActivity)
+                    && let Some(lease) = &self.controller
+                {
                     lease.watch();
                 }
                 self.fields.refresh();
@@ -468,6 +729,30 @@ impl Scope {
         } else if accepted && let Proposal::Controller { deadzone, rumble } = pending.proposal {
             self.controller_lease()
                 .is_some_and(|lease| lease.set(deadzone, rumble))
+                .then(|| br#"{"version":1,"accepted":true}"#.to_vec())
+        } else if accepted && let Proposal::Horizon { horizon_us } = pending.proposal {
+            if self.live(stop) {
+                self.horizon_lease = self
+                    .viewer
+                    .horizon
+                    .get()
+                    .and_then(|h| h.approve(horizon_us));
+            }
+            self.horizon_lease
+                .as_ref()
+                .map(|_| br#"{"version":1,"accepted":true}"#.to_vec())
+        } else if accepted
+            && let Proposal::Player {
+                player,
+                observe,
+                deadzone,
+                rumble,
+            } = pending.proposal
+        {
+            self.controller_lease()
+                .is_some_and(|lease| {
+                    lease.set_at(usize::from(player - 1), observe, deadzone, rumble)
+                })
                 .then(|| br#"{"version":1,"accepted":true}"#.to_vec())
         } else if accepted
             && let Proposal::Set {

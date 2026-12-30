@@ -12,7 +12,7 @@ use crate::plugins::{
     packaged::Selection,
 };
 use std::sync::{atomic::AtomicU64, mpsc};
-use streaming_client_plugins::negotiation::{Answer, Message, Plan};
+use streaming_client_plugins::negotiation::{Answer, Message, Plan, ViewerGrant};
 
 static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -543,7 +543,17 @@ impl Session {
             let samples = share.plan.samples;
             let interval = share.plan.poll_interval();
             let poll = !interval.is_zero();
-            let capacity = crate::control::routes::proposal_capacity(protocol.routes());
+            let mut capacity = crate::control::routes::proposal_capacity(protocol.routes());
+            if share.plan.viewer.iter().any(|grant| {
+                matches!(
+                    grant,
+                    ViewerGrant::FrameWrite
+                        | ViewerGrant::FrameTransform
+                        | ViewerGrant::FrameGenerate
+                )
+            }) {
+                capacity = capacity.max((1 << 20) + 22);
+            }
             let (protocol, host) = (protocol.clone(), host.clone());
             thread::Builder::new()
                 .name("session-hooks".into())

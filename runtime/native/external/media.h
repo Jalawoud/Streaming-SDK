@@ -88,6 +88,8 @@ struct Worker {
   const StreamingMediaV1 *api = nullptr;
   void *context = nullptr;
   void *extra = nullptr;
+  StreamingPadTelemetryV1 pad_telemetry = nullptr;
+  uint64_t pad_telemetry_generation = 0;
 };
 
 // Operations 0..9 are reserved for lifecycle and base callbacks. Each

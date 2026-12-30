@@ -15,6 +15,8 @@ pub struct AudioPlan {
     right_percent: u8,
     #[cfg_attr(feature = "json", serde(skip_serializing_if = "Option::is_none"))]
     compression: Option<[u16; 2]>,
+    #[cfg_attr(feature = "json", serde(skip_serializing_if = "Option::is_none"))]
+    crossfeed_percent: Option<u8>,
 }
 
 impl AudioPlan {
@@ -22,6 +24,7 @@ impl AudioPlan {
         left_percent: 100,
         right_percent: 100,
         compression: None,
+        crossfeed_percent: None,
     };
 
     /// Amplitude can only be reduced. No clipping, channel exchange or gain
@@ -34,6 +37,7 @@ impl AudioPlan {
             left_percent,
             right_percent,
             compression: None,
+            crossfeed_percent: None,
         })
     }
 
@@ -48,6 +52,16 @@ impl AudioPlan {
         Some(self)
     }
 
+    /// Mix a bounded share of the opposite channel into each side before
+    /// compression. A convex mix preserves or reduces peak amplitude.
+    pub fn with_crossfeed(mut self, percent: u8) -> Option<Self> {
+        if percent > 50 {
+            return None;
+        }
+        self.crossfeed_percent = (percent != 0).then_some(percent);
+        Some(self)
+    }
+
     /// Combine live contributors conservatively. Take the lower channel
     /// gains, earlier threshold and smaller slope, never cumulative gain.
     pub fn intersect(self, other: Self) -> Self {
@@ -59,6 +73,10 @@ impl AudioPlan {
             left_percent: self.left_percent.min(other.left_percent),
             right_percent: self.right_percent.min(other.right_percent),
             compression,
+            crossfeed_percent: match (self.crossfeed_percent, other.crossfeed_percent) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            },
         }
     }
 
@@ -66,6 +84,13 @@ impl AudioPlan {
     pub fn apply(self, pcm: &mut [[i16; 2]]) {
         let gains = self.percentages().map(i32::from);
         for frame in pcm {
+            if let Some(percent) = self.crossfeed_percent {
+                let [left, right] = *frame;
+                let own = i32::from(100 - percent);
+                let other = i32::from(percent);
+                frame[0] = ((i32::from(left) * own + i32::from(right) * other) / 100) as i16;
+                frame[1] = ((i32::from(right) * own + i32::from(left) * other) / 100) as i16;
+            }
             for (sample, gain) in frame.iter_mut().zip(gains) {
                 let mut v = i32::from(*sample) * gain / 100;
                 if let Some([threshold, retain]) = self.compression {
@@ -90,6 +115,7 @@ struct Levels {
     left_percent: u8,
     right_percent: u8,
     compression: Option<[u16; 2]>,
+    crossfeed_percent: Option<u8>,
 }
 
 #[cfg(feature = "json")]
@@ -99,12 +125,14 @@ impl TryFrom<Levels> for AudioPlan {
     fn try_from(levels: Levels) -> Result<Self, Self::Error> {
         let plan = Self::new(levels.left_percent, levels.right_percent)
             .ok_or("Audio amplitude must be between 0 and 100 percent")?;
-        match levels.compression {
+        let plan = match levels.compression {
             Some([threshold, retain]) => plan
                 .with_compression(threshold, retain)
                 .ok_or("Invalid PCM threshold or compression percentage"),
             None => Ok(plan),
-        }
+        }?;
+        plan.with_crossfeed(levels.crossfeed_percent.unwrap_or(0))
+            .ok_or("Crossfeed must be between 0 and 50 percent")
     }
 }
 
@@ -152,6 +180,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn crossfeed_is_bounded_and_never_exceeds_the_channel_peak() {
+        assert!(AudioPlan::IDENTITY.with_crossfeed(51).is_none());
+        let plan = AudioPlan::IDENTITY.with_crossfeed(25).unwrap();
+        let mut pcm = [[i16::MAX, 0], [i16::MIN, 0], [12000, -4000]];
+        plan.apply(&mut pcm);
+        assert_eq!(pcm[0], [24575, 8191]);
+        assert_eq!(pcm[1], [-24576, -8192]);
+        assert!(
+            pcm.iter()
+                .all(|frame| frame.iter().all(|v| v.unsigned_abs() <= 32767))
+        );
+        let mute = AudioPlan::new(0, 0).unwrap().with_crossfeed(50).unwrap();
+        let mut muted = [[i16::MAX, i16::MIN], [5000, -9000]];
+        mute.apply(&mut muted);
+        assert_eq!(muted, [[0, 0], [0, 0]]);
+    }
+
     #[cfg(feature = "json")]
     #[test]
     fn a_worker_cannot_request_gain_or_choose_the_monitor() {
@@ -170,6 +216,7 @@ mod tests {
             r#"{"left_percent":20,"right_percent":-1}"#,
             r#"{"left_percent":70}"#,
             r#"{"left_percent":0,"right_percent":0,"sink":"other"}"#,
+            r#"{"left_percent":100,"right_percent":100,"crossfeed_percent":51}"#,
         ] {
             assert!(serde_json::from_str::<AudioPlan>(invalid).is_err());
         }

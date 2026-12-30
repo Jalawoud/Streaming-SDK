@@ -67,7 +67,20 @@ fn delivery(root: &Path, sandbox: bool) -> Result<()> {
         super::super::image_digest(mappers[index].module()).is_some(),
         sandbox
     );
+    let grants = if let Some(digest) = super::super::image_digest(mappers[index].module()) {
+        let entry = format!("{}:{}", mappers[index].id(), hex::encode(digest));
+        assert!(!mappers[index].shortcut_active(11, ""));
+        assert!(!mappers[index].shortcut_active(11, &format!("{entry}:hide-stats")));
+        assert!(!mappers[index].shortcut_active(11, &format!("{entry}0:show-stats")));
+        ["show-stats", "hide-stats", "borderless", "windowed"]
+            .map(|name| format!("{entry}:{name}"))
+            .join(",")
+    } else {
+        String::new()
+    };
+    let observed_window = window.clone();
     let mut viewer = Capture::new(link, window, Intent::default(), mappers);
+    viewer.shortcut_grants = grants;
     viewer.sync();
     assert!(viewer.input_focused());
     for down in [true, false] {
@@ -93,6 +106,39 @@ fn delivery(root: &Path, sandbox: bool) -> Result<()> {
         assert!(viewer.event(&key(Scancode::M, down, false)));
     }
     assert_eq!(viewer.take_actions(), 0);
+    let state = crate::viewer::Viewer::default();
+    for (code, visible) in [
+        (Scancode::H, true),
+        (Scancode::H, true),
+        (Scancode::I, false),
+        (Scancode::I, false),
+    ] {
+        for down in [true, false] {
+            assert!(viewer.event(&key(code, down, true)));
+            viewer.apply_shortcut(&state);
+            assert_eq!(state.visible(), visible);
+        }
+    }
+    use sdl2::video::FullscreenType;
+    for (code, target) in [
+        (Scancode::K, FullscreenType::Desktop),
+        (Scancode::J, FullscreenType::Off),
+    ] {
+        for down in [true, false] {
+            assert!(viewer.event(&key(code, down, true)));
+            viewer.apply_shortcut(&state);
+            assert_eq!(observed_window.fullscreen_state(), target);
+        }
+    }
+    // A request queued before suspension cannot be replayed after refocus.
+    assert!(viewer.event(&key(Scancode::H, true, true)));
+    viewer.event(&Event::AppWillEnterBackground { timestamp: 0 });
+    viewer.event(&Event::AppDidEnterForeground { timestamp: 0 });
+    viewer.apply_shortcut(&state);
+    assert!(!state.visible());
+    eprintln!(
+        "isolated={sandbox} explicit stats show/show/hide/hide and focus cancellation checked"
+    );
     let mut expected = vec![
         json!({"kind":"key","code":90,"down":true,"modifiers":0}),
         json!({"kind":"key","code":90,"down":false,"modifiers":0}),
@@ -119,7 +165,10 @@ fn delivery(root: &Path, sandbox: bool) -> Result<()> {
     viewer.event(&Event::AppDidEnterForeground { timestamp: 0 });
     assert!(viewer.event(&motion));
     expected.push(json!({"kind":"move","x":6,"y":7}));
+    assert!(viewer.event(&key(Scancode::H, true, true)));
     drop(live);
+    viewer.apply_shortcut(&state);
+    assert!(!state.visible());
     viewer.sync();
     assert!(!viewer.event(&motion));
     assert_eq!(*sent.lock().unwrap(), expected);

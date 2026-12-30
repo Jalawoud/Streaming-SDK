@@ -11,6 +11,9 @@ const WORDS: usize = 2048;
 #[cfg(test)]
 mod tests;
 
+mod bulk;
+mod dsp;
+mod frames;
 mod picture;
 
 #[derive(Default)]
@@ -24,8 +27,12 @@ struct Lease {
     revoked: Arc<AtomicBool>,
     plan: AtomicU64,
     trim: AtomicU64,
+    levels: Option<Box<dsp::Meter>>,
+    equalizer: Option<Box<dsp::Equalizer>>,
     observer: Option<Box<Observer>>,
     picture: Option<Box<picture::Observer>>,
+    frames: Option<Box<frames::Broker>>,
+    monochrome: AtomicBool,
 }
 
 struct Observer {
@@ -109,13 +116,37 @@ impl Lease {
             && fields::generation() == self.generation
             && (self.current)()
     }
+
+    fn withdraw(&self) {
+        if let Some(frames) = &self.frames {
+            frames.withdraw();
+        }
+        if let Some(picture) = &self.picture {
+            picture.withdraw();
+        }
+    }
 }
 
 impl Scope {
     pub(super) fn grant_media(&mut self) -> bool {
         let samples = self.grants.contains(&Grant::AudioSamples);
         let picture = self.grants.contains(&Grant::VideoSamples);
-        if !picture && !samples && !self.grants.contains(&Grant::AudioMix) {
+        let frames = self.grants.iter().any(|grant| {
+            matches!(
+                grant,
+                Grant::FrameRead | Grant::FrameWrite | Grant::FrameTransform | Grant::FrameGenerate
+            )
+        });
+        let levels = self.grants.contains(&Grant::AudioLevels);
+        let equalizer = self.grants.contains(&Grant::AudioEqualizer);
+        if !self.grants.contains(&Grant::Monochrome)
+            && !picture
+            && !frames
+            && !samples
+            && !levels
+            && !equalizer
+            && !self.grants.contains(&Grant::AudioMix)
+        {
             return true;
         }
         let Some(launcher) = &self.launcher else {
@@ -130,8 +161,17 @@ impl Scope {
             revoked: launcher.revoked.clone(),
             plan: AtomicU64::new(0),
             trim: AtomicU64::new(0),
+            levels: levels.then(Box::default),
+            equalizer: equalizer.then(Box::default),
             observer: samples.then(|| Box::new(Observer::new())),
             picture: picture.then(Box::default),
+            frames: frames.then(|| {
+                Box::new(frames::Broker::new(
+                    self.grants.contains(&Grant::FrameRead)
+                        || self.grants.contains(&Grant::FrameTransform),
+                ))
+            }),
+            monochrome: AtomicBool::new(false),
         };
         for (index, slot) in self.viewer.media_hooks.slots.iter().enumerate() {
             match slot.set(lease) {
@@ -146,15 +186,55 @@ impl Scope {
     }
 
     fn media_lease(&self) -> Option<&Lease> {
-        self.viewer.media_hooks.slots[self.media_slot?]
-            .get()
-            .filter(|v| v.active())
+        let lease = self.viewer.media_hooks.slots[self.media_slot?].get()?;
+        if !lease.active() {
+            lease.withdraw();
+            return None;
+        }
+        Some(lease)
+    }
+
+    pub(super) fn monochrome(&self, enabled: bool) -> Result<Vec<u8>> {
+        if self.read != Some(true) || !self.grants.contains(&Grant::Monochrome) {
+            return Err("monochrome not approved".into());
+        }
+        let lease = self.media_lease().ok_or("inactive picture control")?;
+        lease.monochrome.store(enabled, Ordering::Release);
+        Ok(br#"{"version":1,"accepted":true}"#.to_vec())
     }
 
     pub(super) fn pcm_snapshot(&self) -> Option<Samples> {
         let lease = self.media_lease()?;
         let samples = lease.observer.as_ref()?.take()?;
         lease.active().then_some(samples)
+    }
+
+    pub(super) fn levels_snapshot(&self) -> Option<dsp::Levels> {
+        if self.read != Some(true) || !self.grants.contains(&Grant::AudioLevels) {
+            return None;
+        }
+        let lease = self.media_lease()?;
+        let levels = lease.levels.as_ref()?.take()?;
+        lease.active().then_some(levels)
+    }
+
+    pub(super) fn equalizer(
+        &self,
+        bass: u8,
+        mid: u8,
+        treble: u8,
+        crossfeed: u8,
+    ) -> Result<Vec<u8>> {
+        if self.read != Some(true) || !self.grants.contains(&Grant::AudioEqualizer) {
+            return Err("no approved audio equalizer scope".into());
+        }
+        let lease = self.media_lease().ok_or("audio equalizer inactive")?;
+        lease
+            .equalizer
+            .as_ref()
+            .ok_or("audio equalizer inactive")?
+            .set(bass, mid, treble, crossfeed);
+        Ok(br#"{"version":1,"accepted":true}"#.to_vec())
     }
 
     pub(super) fn trim(&self, speaker_mask: u16, gains: &[u8]) -> Result<Vec<u8>> {
@@ -258,12 +338,30 @@ impl Viewer {
             if let Some(observer) = &lease.observer {
                 observer.publish(format, bytes);
             }
+            if let Some(meter) = &lease.levels {
+                meter.accumulate(format, bytes);
+            }
+            if let Some(eq) = &lease.equalizer
+                && let Some(instruction) = eq.instruction(channels)
+            {
+                if !changed {
+                    scratch.clear();
+                    scratch.extend_from_slice(packet);
+                    changed = true;
+                }
+                eq.process(instruction, format, &mut scratch[4..]);
+            }
+        }
+        // All EQ/crossfeed runs before any gain, mute, ceiling or speaker
+        // trim. A filter tail must not bring back an attenuated channel.
+        for slot in &self.media_hooks.slots {
+            let Some(lease) = slot.get() else { break };
             let plan = lease.plan.load(Ordering::Acquire);
             let trim = lease.trim.load(Ordering::Acquire);
             let matches_layout = trim != 0
                 && u64::from(trim as u16) == format.speaker_mask
                 && format.speaker_mask.count_ones() as usize == channels;
-            if plan == 0 && !matches_layout {
+            if (plan == 0 && !matches_layout) || !lease.active() {
                 continue;
             }
             if !changed {

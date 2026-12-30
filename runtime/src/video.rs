@@ -2043,6 +2043,7 @@ pub struct Stats {
 const MAX_PROPOSALS: usize = 4;
 struct Spare {
     cooperative: bool,
+    generated: bool,
     start: Instant,
     source: Frame,
     keep_for_redraw: bool,
@@ -2051,6 +2052,10 @@ struct Spare {
     offsets: [u32; MAX_PROPOSALS],
     count: usize,
     index: usize,
+}
+
+fn generated_offset(count: usize, interval: u32, complete: bool, ready: bool) -> Option<u32> {
+    (count == 0 && interval > 1 && complete && ready).then_some(interval / 2)
 }
 impl Spare {
     fn at(&self, index: usize) -> Instant {
@@ -2236,7 +2241,11 @@ impl Playback<'_> {
             }
         }
         let quit = self.events.poll_iter().any(|event| {
-            let handled = self.capture.as_mut().is_some_and(|c| c.event(&event));
+            let handled = self.capture.as_mut().is_some_and(|c| {
+                let handled = c.event(&event);
+                c.apply_shortcut(&self.viewer);
+                handled
+            });
             match event {
                 Event::AppTerminating { .. } => return true,
                 Event::AppWillEnterBackground { .. }
@@ -2454,6 +2463,7 @@ impl Playback<'_> {
                 && !crate::HOOKS
                     .get()
                     .is_some_and(|h| h.needs_pixels(&frame.info()))
+                && !self.viewer.picture_download_required()
                 && self.digest.is_none()
                 && self.processed_digest.is_none()
                 && self.oracle.is_none()
@@ -2549,6 +2559,8 @@ impl Playback<'_> {
     fn filter(&mut self, id: u64, frame: &mut Frame) -> Result<()> {
         // Only decoded planar input, before any overlay or local transformation.
         self.viewer.observe_picture(frame.3, frame.2, &frame.0);
+        self.viewer
+            .apply_picture_plan(frame.3, frame.2, &mut frame.0);
         let first = self.post.iter().position(|layer| layer.can_redraw());
         for (i, layer) in self.post.iter_mut().enumerate() {
             if first == Some(i) && !frame.0.is_empty() {
@@ -2677,7 +2689,10 @@ impl Playback<'_> {
             && (!self.post.is_empty()
                 || crate::HOOKS
                     .get()
-                    .is_some_and(|h| !h.frame_proposal.is_empty())))
+                    .is_some_and(|h| !h.frame_proposal.is_empty())
+                || self
+                    .viewer
+                    .generation_ready(self.decoder.mode, self.decoder.profile)))
         .then(Instant::now);
         for layer in &mut self.post {
             layer.submitted(false, accepted);
@@ -2705,13 +2720,24 @@ impl Playback<'_> {
                     && crate::HOOKS
                         .get()
                         .is_some_and(|h| h.frame_proposal.active(&frame.info()));
+                let generated_offset = generated_offset(
+                    count,
+                    interval,
+                    frame.0.len() == frame.2.size(frame.3),
+                    !cooperative && self.viewer.generation_ready(frame.3, frame.2),
+                );
+                let generated = generated_offset.is_some();
                 if cooperative {
                     offsets[0] = interval / 2;
+                    count = 1;
+                } else if let Some(offset) = generated_offset {
+                    offsets[0] = offset;
                     count = 1;
                 }
                 if count > 0 {
                     self.spare = Some(Spare {
                         cooperative,
+                        generated,
                         start,
                         source: self.frames.pop().unwrap(),
                         id: frame_id,
@@ -2823,18 +2849,32 @@ impl Playback<'_> {
             if self.deferred.is_none()
                 && Instant::now() < deadline
                 && self.renderer.handoff_ready()?
-                && (s.cooperative || !self.post.is_empty())
+                && (s.cooperative || s.generated || !self.post.is_empty())
             {
                 // Never feed a synthetic result into a later slot or redraw.
                 let base = &mut s.source;
                 let mut copy;
-                let frame = if s.index == s.count && !s.keep_for_redraw {
+                let frame = if s.generated {
+                    // A replacement buffer will be moved in. Keep the real frame for redraw.
+                    copy = Frame(Vec::new(), base.1, base.2, base.3, 0, base.5);
+                    &mut copy
+                } else if s.index == s.count && !s.keep_for_redraw {
                     base
                 } else {
                     copy = Frame(base.0.clone(), base.1, base.2, base.3, 0, base.5);
                     &mut copy
                 };
-                let supplied = if s.cooperative {
+                let supplied = if s.generated {
+                    if let Some(pixels) = self.viewer.take_generated(frame.3, frame.2)
+                        && pixels.len() == frame.2.size(frame.3)
+                    {
+                        frame.0 = pixels;
+                        self.viewer.apply_monochrome(frame.3, frame.2, &mut frame.0);
+                        true
+                    } else {
+                        false
+                    }
+                } else if s.cooperative {
                     if let Some(pixels) = crate::HOOKS.get().and_then(|h| {
                         h.frame_proposal
                             .first(&frame.info(), &frame.0, |new| new.len() == frame.0.len())
@@ -2866,6 +2906,7 @@ impl Playback<'_> {
                         false
                     };
                     if !s.cooperative
+                        && !s.generated
                         && let Some(layer) = self.post.last_mut()
                     {
                         layer.submitted(true, accepted);
@@ -3349,6 +3390,14 @@ fn read_fixture_unit(input: &mut impl Read, sequence: u32) -> Result<Option<Acce
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sandbox_generation_respects_existing_schedule() {
+        assert_eq!(generated_offset(0, 16_666, true, true), Some(8333));
+        assert_eq!(generated_offset(1, 16_666, true, true), None);
+        assert_eq!(generated_offset(0, 1, true, true), None);
+        assert_eq!(generated_offset(0, 16_666, false, true), None);
+        assert_eq!(generated_offset(0, 16_666, true, false), None);
+    }
     use super::*;
 
     #[test]

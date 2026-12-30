@@ -131,6 +131,10 @@ impl Hook {
 }
 
 fn read(broker: &mut Broker, expected_lx: i16) -> Result<()> {
+    read_with_second(broker, expected_lx, -3277)
+}
+
+fn read_with_second(broker: &mut Broker, expected_lx: i16, expected_second_lx: i16) -> Result<()> {
     let start = Instant::now();
     loop {
         let (sample, _) = broker.read(true, true)?;
@@ -140,13 +144,69 @@ fn read(broker: &mut Broker, expected_lx: i16) -> Result<()> {
             assert_eq!((first.buttons, first.rx), (0x1000, 16384));
             assert_eq!(
                 (second.buttons, second.lx, second.rx),
-                (0x2000, -3277, -24576)
+                (0x2000, expected_second_lx, -24576)
             );
             return Ok(());
         }
         assert!(
             start.elapsed() < Duration::from_secs(2),
             "missing mapped state {first:?}"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+#[ignore = "run exclusively with SDL virtual devices and a C11 compiler"]
+fn virtual_second_player_controls_keep_player_one_unchanged() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let manager = package(temp.path())?;
+    let _sdl = virtual_only()?;
+    assert_eq!(unsafe { sys::SDL_NumJoysticks() }, 0);
+    let devices = controls::twins();
+    let viewer = Arc::new(Viewer::default());
+    let mut owner = Broker::open(None, None)?;
+    let mut hook = Hook::open(&manager, &viewer, false)?;
+    assert_eq!(
+        hook.poll(1, json!({"op":"snapshot"}), Some("1 allow")),
+        Some(json!({"version":1}))
+    );
+    owner.refresh_controls(&viewer.controllers);
+    read(&mut owner, 1638)?;
+    hook.scope.request(
+        &hook.stop,
+        20,
+        br#"{"op":"player","player":2,"observe":true,"deadzone":11,"rumble":40}"#,
+    )?;
+    assert!(hook.scope.waiting());
+    hook.scope.answer("2 allow");
+    let (tag, body) = hook.scope.complete(&hook.stop).expect("player approval");
+    assert_eq!(tag, 20);
+    assert_eq!(
+        serde_json::from_slice::<Value>(body.as_deref().ok_or("player denied")?)?,
+        json!({"version":1,"accepted":true})
+    );
+    unsafe {
+        ml_motors(0, 1000, 2000);
+        ml_motors(1, 1000, 2000);
+    }
+    let start = Instant::now();
+    loop {
+        let (sample, _) = owner.read(true, true)?;
+        if let (Some(first), Some(second)) = (sample.primary, sample.additional[0])
+            && first.buttons == 0x1000
+            && second.state.buttons == 0x2000
+            && first.lx == 1638
+            && second.state.lx == 0
+        {
+            assert_eq!(devices[0].motors(), (1000 << 16) | 2000);
+            assert_eq!(devices[1].motors(), (400 << 16) | 800);
+            println!("test-player-effects trim p1=1638/1000/2000 p2=0/400/800");
+            return Ok(());
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "missing player-specific controls"
         );
         std::thread::sleep(Duration::from_millis(1));
     }
