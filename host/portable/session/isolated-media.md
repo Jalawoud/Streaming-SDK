@@ -31,6 +31,18 @@ samples**. A plugin that imports DMA-BUF, D3D11 or Core Video, modifies the
 stream, needs every frame or looks up host symbols must change its design.
 See [trusted observation](media.md) for the separate native interface.
 
+### Request a smaller CPU frame
+
+For `raw_video`, set `"raw_divisor": 4` in the operator's `stream` object to
+copy every fourth element of every fourth row in each plane. Sampling starts
+at the top left and preserves chroma pairs. Dimensions round up. The worker
+receives packed planes with reduced dimensions. Divisors 2, 4, 8, 16 and 32
+limit the result to 262,144 pixels, with the existing byte ceiling. Oversize
+samples are skipped. Omitting the field or setting 1 retains full size.
+
+A changed grid needs fresh review of both roles. It still exposes private
+image content. This setting never requests a GPU readback or changes capture.
+
 ## Install and authorize
 
 From the SDK root build the adapter for the target host.

@@ -605,14 +605,29 @@ fn signed_endpoint_plans_apply_channel_curves_and_withdraw_together() {
         assert_eq!(
             pcm,
             if active {
-                [[0, 4000], [-4000, 6000], [-11192, 11191]]
+                [[1000, 3000], [0, 4999], [-7096, 7095]]
             } else {
                 original
             }
         );
         let mut expected = stick(0, false);
-        if active && let InputEvent::GamepadState { right_x, .. } = &mut expected {
+        if active
+            && let InputEvent::GamepadState {
+                left_trigger,
+                right_trigger,
+                left_x,
+                left_y,
+                right_x,
+                right_y,
+                ..
+            } = &mut expected
+        {
+            *left_trigger = 9;
+            *right_trigger = 5;
+            *left_x = -1100;
+            *left_y = 6000;
             *right_x = 0;
+            *right_y = -24576;
         }
         let motion = InputEvent::PointerMove { dx: 12, dy: -12 };
         for (source, target) in [
@@ -645,8 +660,8 @@ fn signed_endpoint_plans_apply_channel_curves_and_withdraw_together() {
         let mut expected = effects(false);
         if active {
             expected[0].effect = GamepadEffect::Rumble {
-                low: 1000,
-                high: 500,
+                low: 2000,
+                high: 250,
             };
             if let GamepadEffect::HapticsPcm(samples) = &mut expected[1].effect {
                 for frame in samples.chunks_exact_mut(4) {

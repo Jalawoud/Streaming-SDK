@@ -67,3 +67,4 @@ host	streaming_host_sdk::session::media_copy::Sample::planes	owner	portable.obse
 host	streaming_host_sdk::session::media_copy::Source::limit	owner	portable.observe	Calculate the permitted size of a copy of this media kind.
 host	streaming_host_sdk::session::media_copy::Source::operation	owner	portable.observe	Resolve one of three separately authorized media operations.
 host	streaming_host_sdk::session::media_copy::serve	owner	portable.observe	Receive and validate scoped media copies on the private observer channel.
+host	streaming_host_sdk::session::media_copy::Sample::sample_cpu	owner	portable.observe	Copy validated CPU planes using the reviewed raw sampling grid.

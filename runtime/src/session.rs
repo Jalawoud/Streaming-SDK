@@ -190,6 +190,8 @@ pub struct Options {
     #[cfg(any(target_os = "linux", windows))]
     peer_group: Option<streaming_plugin_groups::Group>,
     constraints: Option<Box<crate::participation::ViewerHooks>>,
+    reviewed_rate: Option<(u64, u64)>,
+    live_horizon: Option<Arc<crate::viewer::limits::Horizon>>,
     pub launcher_handoff: bool,
     pub invocation: Option<Vec<u8>>,
     pub profile_name: Option<String>,
@@ -334,6 +336,15 @@ pub fn stream(
     let result = with_output(false, signal, &options.decoder, output, |playback| {
         if playback.quit_requested(signal) {
             return Ok(());
+        }
+        if let Some((min, max)) = options.reviewed_rate {
+            let step = if profile.0 >= 0x10000 { 5000 } else { 500 };
+            playback
+                .viewer
+                .install_rate(min, max.min(bitrate_kbps), step)?;
+        }
+        if let Some(horizon) = options.live_horizon.clone() {
+            playback.viewer.install_horizon(horizon)?;
         }
         if let Some(path) = &options.timing_file {
             playback.feed = Some(crate::diagnostics::feed::Feed::open(path)?);

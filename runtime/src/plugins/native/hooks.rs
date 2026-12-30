@@ -143,6 +143,7 @@ impl Instance<Stream> {
             plan.viewer_fields.clone(),
             self.module().activation_guard(),
         )
+        .with_surface(plan.viewer_surface.clone())
     }
 
     pub fn active(&self) -> bool {

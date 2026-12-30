@@ -2236,7 +2236,11 @@ impl Playback<'_> {
             }
         }
         let quit = self.events.poll_iter().any(|event| {
-            let handled = self.capture.as_mut().is_some_and(|c| c.event(&event));
+            let handled = self.capture.as_mut().is_some_and(|c| {
+                let handled = c.event(&event);
+                c.apply_shortcut(&self.viewer);
+                handled
+            });
             match event {
                 Event::AppTerminating { .. } => return true,
                 Event::AppWillEnterBackground { .. }
@@ -2454,6 +2458,7 @@ impl Playback<'_> {
                 && !crate::HOOKS
                     .get()
                     .is_some_and(|h| h.needs_pixels(&frame.info()))
+                && !self.viewer.picture_download_required()
                 && self.digest.is_none()
                 && self.processed_digest.is_none()
                 && self.oracle.is_none()
@@ -2549,6 +2554,8 @@ impl Playback<'_> {
     fn filter(&mut self, id: u64, frame: &mut Frame) -> Result<()> {
         // Only decoded planar input, before any overlay or local transformation.
         self.viewer.observe_picture(frame.3, frame.2, &frame.0);
+        self.viewer
+            .apply_picture_plan(frame.3, frame.2, &mut frame.0);
         let first = self.post.iter().position(|layer| layer.can_redraw());
         for (i, layer) in self.post.iter_mut().enumerate() {
             if first == Some(i) && !frame.0.is_empty() {

@@ -59,6 +59,7 @@ fn isolated_viewer_picture() -> Result<()> {
             };
             let mut denied = Hook::open(&manager, &viewer, LIGHT, sandbox)?;
             denied.step(1000, "snapshot", false);
+            assert!(!viewer.picture_download_required());
             viewer.observe_picture(mode, profile, &bytes);
             assert!(denied.scope.picture_snapshot().is_none());
             drop(denied);
@@ -72,6 +73,7 @@ fn isolated_viewer_picture() -> Result<()> {
             }
             light.step(1000, "snapshot", true);
             center.step(1000, "snapshot", true);
+            assert!(viewer.picture_download_required());
             read(&mut light, 51_000, 0, false);
             viewer.observe_picture(mode, profile, &bytes);
             assert!(center.scope.picture_snapshot().is_none());

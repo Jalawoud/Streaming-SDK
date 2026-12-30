@@ -121,10 +121,19 @@ impl Installed {
     }
 
     pub fn configuration(&self, source: &str) -> Result<PathBuf, Error> {
+        self.configuration_with_divisor(source, None)
+    }
+
+    pub fn configuration_with_divisor(
+        &self,
+        source: &str,
+        raw_divisor: Option<u8>,
+    ) -> Result<PathBuf, Error> {
         let path = self.root.join(format!("{source}.json"));
         let config = json!({
             "version":1, "observer":self.observer, "adapter":self.adapter,
-            "stream":{"source":source,"app_id":7,"session_id":33,"generation":81}
+            "stream":{"source":source,"app_id":7,"session_id":33,"generation":81,
+                "raw_divisor":raw_divisor}
         });
         fs::write(&path, serde_json::to_vec(&config)?)?;
         Ok(path)
@@ -132,6 +141,11 @@ impl Installed {
 
     pub fn inspect(&self, source: &str) -> Result<MediaDeployment, Error> {
         let path = self.configuration(source)?;
+        MediaDeployment::inspect("example", &self.db(), &path)
+    }
+
+    pub fn inspect_divisor(&self, source: &str, divisor: u8) -> Result<MediaDeployment, Error> {
+        let path = self.configuration_with_divisor(source, Some(divisor))?;
         MediaDeployment::inspect("example", &self.db(), &path)
     }
 
@@ -162,7 +176,19 @@ impl Installed {
     }
 
     pub fn approve(&self, source: &str) -> Result<MediaObserver, Error> {
-        let first = self.inspect(source)?.summary();
+        self.approve_config(source, None)
+    }
+
+    pub fn approve_divisor(&self, source: &str, divisor: u8) -> Result<MediaObserver, Error> {
+        self.approve_config(source, Some(divisor))
+    }
+
+    fn approve_config(&self, source: &str, divisor: Option<u8>) -> Result<MediaObserver, Error> {
+        let inspect = || match divisor {
+            Some(n) => self.inspect_divisor(source, n),
+            None => self.inspect(source),
+        };
+        let first = inspect()?.summary();
         assert!(first["one_use_receipt"].is_null());
         for role in ["observer", "adapter"] {
             let r: Review = serde_json::from_value(first[role].clone())?;
@@ -171,19 +197,19 @@ impl Installed {
             assert_eq!(r.available[0].operation, format!("media.{source}"));
             self.decide(r, Action::Approve)?;
             if role == "observer" {
-                assert!(self.inspect(source)?.activate("unapproved").is_err());
+                assert!(inspect()?.activate("unapproved").is_err());
             }
         }
-        let approved = self.inspect(source)?;
+        let approved = inspect()?;
         let summary = approved.summary();
         let receipt = summary["one_use_receipt"].as_str().unwrap();
-        assert!(self.inspect(source)?.activate(&"0".repeat(64)).is_err());
+        assert!(inspect()?.activate(&"0".repeat(64)).is_err());
         // A second process could have inspected the same approved revisions
         // before the first one consumed them. Both cannot activate.
-        let parallel = self.inspect(source)?;
+        let parallel = inspect()?;
         let observer = approved.activate(receipt)?;
         assert!(parallel.activate(receipt).is_err());
-        let used = self.inspect(source)?;
+        let used = inspect()?;
         assert_eq!(used.summary()["consumed"], true);
         assert!(used.summary()["one_use_receipt"].is_null());
         assert!(used.activate(receipt).is_err());

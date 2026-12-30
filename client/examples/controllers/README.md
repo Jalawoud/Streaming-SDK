@@ -13,6 +13,13 @@ cc -std=c11 -shared -fPIC -I../../include assist.c -o "$package/core.controller-
 cp controller-source.assist.json "$package/"
 ```
 
+For a legacy table with the optional telemetry callback:
+
+```sh
+cc -std=c11 -shared -fPIC -I../../include legacy-telemetry.c $(pkg-config --cflags --libs sdl2) -o "$package/core.controller-source.legacy-telemetry.so"
+cp controller-source.legacy-telemetry.json "$package/"
+```
+
 Select **Controller assist** as the controller source. In the trusted
 launcher, choose the order, hide any unwanted controllers and explicitly
 approve telemetry on each device whose sensor data you want the mapper to
@@ -87,14 +94,18 @@ and adaptive trigger backend with a mapper selected. No raw endpoint,
 lightbar or trigger report enters the mapper.
 
 Existing V1 and V2 tables can keep polling the virtual SDL mirror in a
-worker. Their optional secondary routing, battery, primary details,
-additional touch surface and arrival descriptor callbacks still work.
-SDL2 virtual devices cannot supply native gyro, battery or touch getters to
-these binaries. Switch to snapshots to consume real sensor data and
-per-device feedback decisions. Legacy waveform and device-report callbacks
-are notifications only, limited to a focused approved destination set.
-Raw HID output from a plugin is unavailable. Older draft symbol names and
-process-global state shared with another plugin require a port.
+worker. Their callback tables and existing binaries remain unchanged. A
+rebuilt provider can also export `streaming_pad_telemetry_v1`; the worker
+passes it only current approved snapshots just before `controllers()`, with
+an empty update on focus loss or approval withdrawal. The values include
+battery, sensor and touch data when the trusted SDL owner can read them, plus
+capability bits. Buttons, axes and triggers stay on the virtual SDL mirror.
+Gyroscope values use degrees per second. Sensor rate changes remain
+controlled by trusted requests.
+Legacy waveform and device-report callbacks are notifications only, limited
+to a focused approved destination set. Raw HID output from a plugin is
+unavailable. Older draft symbol names and process-global state shared with
+another plugin require a port.
 
 See [language-neutral mapping calls](../../../abi/native-pads.md) and
 [qualification on Linux and Windows](../../../runtime/controller-snapshots.md).

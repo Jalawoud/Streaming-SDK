@@ -124,7 +124,13 @@ int32_t controllers(void *ctx, StreamingControllerV1 *out, uint32_t capacity) tr
   Snapshot snapshot{};
   const auto mode = std::exchange(input_mode, 0);
   local.focused = mode == 1;
-  if (!out || capacity > pad_limit || !sdl_snapshot(local.devices, snapshot, mode != 0)) return -1;
+  // Never prepare sensor data for a legacy image without the opt-in
+  // callback. A callback advertisement alone grants no device access.
+  const bool opted_in = (static_cast<Host *>(ctx)->callbacks & input::telemetry_callback) != 0;
+  Consent telemetry(opted_in && mode == 1 ? sdl_telemetry_hold(local.devices) : nullptr,
+                    streaming_pad_payload_release);
+  if (!out || capacity > pad_limit ||
+      !sdl_snapshot(local.devices, snapshot, mode != 0, mode == 1 && bool(telemetry))) return -1;
   Bytes request, reply;
   append(request, capacity);
   append(request, snapshot);
@@ -328,7 +334,7 @@ bool input_table(StreamingMediaV1 *table, uint64_t mask) {
       return true;
     }
     if (caps & ~(STREAMING_ROLE_V2 | STREAMING_CONTROLLER_BATTERY | STREAMING_DATA_VIEW) || !(mask & bit(Controllers)) ||
-        (mask & ~(bit(Controllers) | bit(Battery) | pad_v2)) ||
+        (mask & ~(bit(Controllers) | bit(Battery) | pad_v2 | telemetry_callback)) ||
         (bool(mask & bit(Battery)) != bool(caps & STREAMING_CONTROLLER_BATTERY)) ||
         (bool(mask & bit(Payload)) != bool(caps & STREAMING_DATA_VIEW)) ||
         ((mask & pad_v2) && !(caps & STREAMING_ROLE_V2)) ||

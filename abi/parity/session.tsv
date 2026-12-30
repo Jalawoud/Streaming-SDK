@@ -65,11 +65,16 @@ host	streaming_host_sdk::session::worker::add_capture_observer	owner	session.eve
 host	streaming_host_sdk::session::processing::audio::AudioPlan::apply	adapter	sound.processing.apply	Evaluate stereo gain and optional bounded compression on the active block before encoding.
 host	streaming_host_sdk::session::processing::audio::AudioPlan::intersect	owner	session.publish	Only the host combines independently leased audio proposals for the current PLAY.
 host	streaming_host_sdk::session::processing::audio::AudioPlan::with_compression	data	session.audio_plan	Decode threshold and retained excess percentage before returning the two channel gains.
+host	streaming_host_sdk::session::processing::audio::AudioPlan::with_crossfeed	data	session.audio_plan	Add bounded convex stereo crossfeed before gain and compression without increasing peak amplitude.
 host	streaming_host_sdk::session::processing::input::InputPlan::axes	data	session.input_plan	Validate each axis separately when decoding relative motion sensitivity.
 host	streaming_host_sdk::session::processing::input::InputPlan::percentages	owner	session.publish	A signed input plan supplies both percentages to the host's relative motion filter.
 host	streaming_host_sdk::session::processing::gamepad::GamepadPlan::channels	data	session.publish	The plan reply supplies independent bounded stick, motor and haptic values under the selected slot mask.
 host	streaming_host_sdk::session::processing::gamepad::GamepadPlan::deadzones	direct	session.gamepad.input	Select separate thresholds for the two sticks.
 host	streaming_host_sdk::session::processing::gamepad::GamepadPlan::motors	direct	session.gamepad.feedback	Select the two rumble limits for the addressed controller.
 host	streaming_host_sdk::session::processing::gamepad::GamepadPlan::haptics	direct	session.gamepad.feedback	Select stereo limits for the addressed haptic packet.
+host	streaming_host_sdk::session::processing::gamepad::GamepadPlan::analog	data	session.gamepad.plan	Set independent bounded stick and trigger attenuation plus optional low/high feedback channel swap.
+host	streaming_host_sdk::session::processing::gamepad::GamepadPlan::sticks	direct	session.gamepad.input	Select per-slot left and right stick attenuation.
+host	streaming_host_sdk::session::processing::gamepad::GamepadPlan::triggers	direct	session.gamepad.input	Select per-slot left and right trigger attenuation.
+host	streaming_host_sdk::session::processing::gamepad::GamepadPlan::swaps_feedback_channels	direct	session.gamepad.feedback	Swap low/high rumble and stereo haptic channels only for the selected slot.
 host	streaming_host_sdk::stream::InputEvent::adjust_stick_pair	direct	session.gamepad.input	Filter stick pairs without changing buttons, triggers or slot identity.
 host	streaming_host_sdk::stream::GamepadEffect::attenuate_channels	direct	session.gamepad.feedback	Reduce low and high motors or stereo PCM within the selected slot.

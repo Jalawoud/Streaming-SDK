@@ -6,6 +6,30 @@ use std::sync::atomic::AtomicBool;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 impl Hook {
+    fn reviewed_direct(&mut self, step: u64, request: Value, approved: bool) {
+        assert!(
+            self.scope
+                .request(
+                    &self.stop,
+                    step as u32,
+                    &serde_json::to_vec(&request).unwrap()
+                )
+                .unwrap()
+                .is_none()
+        );
+        assert!(self.scope.waiting());
+        let start = Instant::now();
+        loop {
+            if let Some((tag, output)) = self.scope.complete(&self.stop) {
+                assert_eq!(tag, step as u32);
+                assert_eq!(output.is_some(), approved, "unexpected launcher decision");
+                return;
+            }
+            assert!(start.elapsed() < TIMEOUT, "no launcher decision");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     fn reviewed(&mut self, step: u64, request: Value, approved: bool) {
         assert!(self.request(step, request).is_none());
         assert!(self.scope.waiting());
@@ -49,14 +73,53 @@ fn effects(
         ml_motors(1, 1000, 2000);
         ml_triggers(0, 500, 0);
     }
-    read(owner, x)?;
+    read_with_second(owner, x, if limited { 0 } else { -3277 })?;
     assert_eq!(devices[0].motors(), (low << 16) | high);
     assert_eq!(devices[0].triggers(), trigger << 16);
-    assert_eq!(devices[1].motors(), (1000 << 16) | 2000);
+    let (other_low, other_high) = if limited { (400, 800) } else { (1000, 2000) };
+    assert_eq!(devices[1].motors(), (other_low << 16) | other_high);
     println!(
-        "test-effects trim {stage} lx={x} motors={low}/{high} trigger={trigger}/0 other=1000/2000"
+        "test-effects trim {stage} lx={x} motors={low}/{high} trigger={trigger}/0 other={other_low}/{other_high}"
     );
     Ok(())
+}
+
+fn player_effects(
+    owner: &mut Broker,
+    devices: &[controls::Analog; 2],
+    limited: bool,
+) -> Result<()> {
+    unsafe {
+        ml_motors(0, 1000, 2000);
+        ml_motors(1, 1000, 2000);
+    }
+    let start = Instant::now();
+    loop {
+        let (sample, _) = owner.read(true, true)?;
+        let Some(first) = sample.primary else {
+            continue;
+        };
+        let Some(second) = sample.additional[0] else {
+            continue;
+        };
+        let expected_second = if limited { 0 } else { -3277 };
+        if first.buttons == 0x1000
+            && second.state.buttons == 0x2000
+            && first.lx == 1638
+            && second.state.lx == expected_second
+        {
+            let (other_low, other_high) = if limited { (400, 800) } else { (1000, 2000) };
+            assert_eq!(devices[0].motors(), (1000 << 16) | 2000);
+            assert_eq!(devices[1].motors(), (other_low << 16) | other_high);
+            println!(
+                "test-player-effects trim {} p1=1638/1000/2000 p2={expected_second}/{other_low}/{other_high}",
+                if limited { "approved" } else { "denied" }
+            );
+            return Ok(());
+        }
+        assert!(start.elapsed() < TIMEOUT, "missing per-player controls");
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 pub(super) fn run(
@@ -91,6 +154,13 @@ pub(super) fn run(
             serde_json::from_slice::<Value>(&activity)?,
             json!({"version":1,"controller":{"left":5,"right":50}})
         );
+        hook.reviewed_direct(
+            20,
+            json!({"op":"player","player":2,"observe":true,"deadzone":11,"rumble":40}),
+            approved,
+        );
+        player_effects(&mut owner, devices, approved)?;
+        std::thread::sleep(Duration::from_secs(2));
         hook.reviewed(
             3,
             json!({"op":"controller","deadzone":10,"rumble":40}),

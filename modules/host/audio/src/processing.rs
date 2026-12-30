@@ -98,4 +98,31 @@ mod tests {
         bind().apply(&mut pcm);
         assert_eq!(pcm[0], [-16384, i16::MAX]);
     }
+
+    #[test]
+    fn crossfeed_is_stream_local_and_withdrawal_restores_original_pcm() {
+        let active = Arc::new(AtomicBool::new(true));
+        let logger = Logger::stderr("audio crossfeed test");
+        let plan = AudioPlan::IDENTITY.with_crossfeed(25).unwrap();
+        let mut first = AudioProcessing::new(
+            plan,
+            {
+                let active = active.clone();
+                move || active.load(Ordering::Acquire)
+            },
+            logger.clone(),
+        );
+        let mut independent = AudioProcessing::new(AudioPlan::IDENTITY, || true, logger);
+        let original = [[i16::MAX, 0], [i16::MIN, 0]];
+        let mut mixed = original;
+        first.apply(&mut mixed);
+        assert_eq!(mixed, [[24575, 8191], [-24576, -8192]]);
+        let mut untouched = original;
+        independent.apply(&mut untouched);
+        assert_eq!(untouched, original);
+        active.store(false, Ordering::Release);
+        let mut restored = original;
+        first.apply(&mut restored);
+        assert_eq!(restored, original);
+    }
 }

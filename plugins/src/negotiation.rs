@@ -85,12 +85,20 @@ pub enum ViewerGrant {
     Audio,
     #[serde(rename = "video.samples")]
     VideoSamples,
+    #[serde(rename = "video.monochrome")]
+    Monochrome,
     #[serde(rename = "audio.samples")]
     AudioSamples,
+    #[serde(rename = "audio.levels")]
+    AudioLevels,
+    #[serde(rename = "audio.equalizer")]
+    AudioEqualizer,
     #[serde(rename = "audio.mix")]
     AudioMix,
     #[serde(rename = "controller.activity")]
     ControllerActivity,
+    #[serde(rename = "controller.players")]
+    ControllerPlayers,
     #[serde(rename = "controller.deadzone")]
     ControllerDeadzone,
     #[serde(rename = "feedback.attenuate")]
@@ -111,8 +119,18 @@ pub enum ViewerGrant {
     MenuRead,
     #[serde(rename = "ui.menu.activate")]
     MenuActivate,
+    #[serde(rename = "ui.surface.contribute")]
+    SurfaceContribute,
+    #[serde(rename = "ui.surface.action")]
+    SurfaceAction,
+    #[serde(rename = "ui.surface.read")]
+    SurfaceRead,
+    #[serde(rename = "ui.surface.activate")]
+    SurfaceActivate,
     #[serde(rename = "stream.settings")]
     Settings,
+    #[serde(rename = "stream.horizon")]
+    Horizon,
     #[serde(rename = "stream.disconnect")]
     Disconnect,
     #[serde(rename = "stream.end")]
@@ -125,6 +143,9 @@ pub enum ViewerGrant {
 #[serde(default, deny_unknown_fields)]
 pub struct Plan {
     pub viewer: BTreeSet<ViewerGrant>,
+    /// A named contribution surface is selected by this package's plan,
+    /// never by an individual callback or by a transport aggregate.
+    pub viewer_surface: Option<String>,
     pub viewer_fields: BTreeSet<crate::viewer::LiveRequest>,
     channels: Vec<Channel>,
     pub samples: bool,
@@ -187,6 +208,36 @@ fn offered(sdp: &str, name: &str, expected: u32, mask: Option<u32>, member: bool
 }
 
 impl Plan {
+    fn valid_surface(&self) -> bool {
+        use ViewerGrant::*;
+        let has = |grant| self.viewer.contains(&grant);
+        let requested = [
+            SurfaceRead,
+            SurfaceActivate,
+            SurfaceContribute,
+            SurfaceAction,
+        ]
+        .into_iter()
+        .any(has);
+        let Some(name) = self.viewer_surface.as_deref() else {
+            return !requested;
+        };
+        // The original menu and each selected surface have different
+        // audiences. Do not bridge them with one approved menu channel.
+        requested
+            && name != "menu"
+            && name.len() <= 64
+            && name.starts_with(|c: char| c.is_ascii_lowercase())
+            && name
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_'))
+            && ![MenuRead, MenuActivate, MenuContribute, MenuAction]
+                .into_iter()
+                .any(has)
+            && (!has(SurfaceActivate) || has(SurfaceRead))
+            && (!has(SurfaceAction) || has(SurfaceContribute))
+    }
+
     /// These local device scopes require a separate session-hook worker.
     /// Never let an overlay alias observe its data or lend outgoing routes.
     pub fn private_viewer(&self) -> bool {
@@ -194,9 +245,13 @@ impl Plan {
             matches!(
                 grant,
                 ViewerGrant::VideoSamples
+                    | ViewerGrant::Monochrome
                     | ViewerGrant::AudioSamples
+                    | ViewerGrant::AudioLevels
+                    | ViewerGrant::AudioEqualizer
                     | ViewerGrant::AudioMix
                     | ViewerGrant::ControllerActivity
+                    | ViewerGrant::ControllerPlayers
                     | ViewerGrant::ControllerDeadzone
                     | ViewerGrant::FeedbackAttenuate
             )
@@ -221,18 +276,21 @@ impl Plan {
         let mut ids = BTreeSet::new();
         let mut owners = std::collections::BTreeMap::new();
         let mut flags = 63u32; // native feature bits, even when inactive
-        if self.channels.len() > 16 * files
+        if !self.valid_surface()
+            || self.channels.len() > 16 * files
             || self.private_viewer() && !self.channels.is_empty()
             // Labels reach other menu readers. Approval to observe private
             // samples never grants permission to publish their contents.
-            || (self.viewer.contains(&ViewerGrant::MenuContribute)
+            || ((self.viewer.contains(&ViewerGrant::MenuContribute)
+                || self.viewer.contains(&ViewerGrant::SurfaceContribute))
                 && self.viewer.iter().any(|g| matches!(g,
-                    ViewerGrant::VideoSamples | ViewerGrant::AudioSamples | ViewerGrant::ControllerActivity)))
+                    ViewerGrant::VideoSamples | ViewerGrant::AudioSamples | ViewerGrant::AudioLevels | ViewerGrant::ControllerActivity | ViewerGrant::ControllerPlayers)))
             || (self.poll_ms != 0 && self.poll_us != 0)
             || (!self.viewer.is_empty() && self.poll_interval().as_micros() < 10_000)
             || (self.viewer.contains(&ViewerGrant::Navigation)
                 && self.poll_interval().as_micros() > 100_000)
-            || (self.viewer.contains(&ViewerGrant::MenuContribute)
+            || ((self.viewer.contains(&ViewerGrant::MenuContribute)
+                || self.viewer.contains(&ViewerGrant::SurfaceContribute))
                 && self.poll_interval().as_micros() > 500_000)
             || (self.viewer.contains(&ViewerGrant::MenuAction)
                 && !self.viewer.contains(&ViewerGrant::MenuContribute))
@@ -425,7 +483,13 @@ mod tests {
     use serde_json::json;
     #[test]
     fn private_sample_observers_cannot_publish_to_other_menu_readers() {
-        for scope in ["video.samples", "audio.samples", "controller.activity"] {
+        for scope in [
+            "video.samples",
+            "audio.samples",
+            "audio.levels",
+            "controller.activity",
+            "controller.players",
+        ] {
             let plan: Plan =
                 serde_json::from_value(json!({"viewer":[scope,"ui.menu.contribute"],"poll_ms":50}))
                     .unwrap();
@@ -449,8 +513,11 @@ mod tests {
         for name in [
             "video.samples",
             "audio.samples",
+            "audio.levels",
+            "audio.equalizer",
             "audio.mix",
             "controller.activity",
+            "controller.players",
             "controller.deadzone",
             "feedback.attenuate",
         ] {
@@ -475,6 +542,55 @@ mod tests {
         }
         let metrics: Plan = serde_json::from_value(json!({"viewer":["metrics.audio"]})).unwrap();
         assert!(!metrics.private_viewer());
+    }
+
+    #[test]
+    fn named_surfaces_bind_exactly_one_audience() {
+        let valid = |name: Option<&str>, poll_ms: u32, viewer: &[&str]| {
+            let plan: Plan = serde_json::from_value(json!({
+                "poll_ms": poll_ms, "viewer": viewer, "viewer_surface": name
+            }))
+            .unwrap();
+            plan.validate(std::iter::empty(), &[], 1).is_ok()
+        };
+        let producer = &["ui.surface.contribute", "ui.surface.action"];
+        let reader = &["ui.surface.read", "ui.surface.activate"];
+        assert!(valid(Some("tools"), 50, producer));
+        assert!(valid(Some("hud-panel_2"), 50, reader));
+        assert!(!valid(Some("tools"), 501, producer));
+        assert!(!valid(None, 50, reader));
+        for bad in [
+            "",
+            "menu",
+            "Tools",
+            "tools/config",
+            "tools\n",
+            &"a".repeat(65),
+        ] {
+            assert!(!valid(Some(bad), 50, reader), "{bad:?}");
+        }
+        for scope in [
+            "video.samples",
+            "audio.samples",
+            "controller.activity",
+            "ui.menu.read",
+        ] {
+            assert!(!valid(Some("tools"), 50, &[scope, "ui.surface.contribute"]));
+        }
+        let private_player = |scope: &str, surface: Option<&str>| {
+            let plan: Plan = serde_json::from_value(json!({
+                "poll_ms": 50,
+                "viewer_surface": surface,
+                "viewer": ["controller.players", scope]
+            }))
+            .unwrap();
+            plan.validate(std::iter::empty(), &[], 1).is_err()
+        };
+        assert!(private_player("ui.menu.contribute", None));
+        assert!(private_player("ui.surface.contribute", Some("tools")));
+        for scope in ["ui.surface.activate", "ui.surface.action", "ui.menu.read"] {
+            assert!(!valid(Some("tools"), 50, &[scope]));
+        }
     }
 
     #[test]

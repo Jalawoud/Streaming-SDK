@@ -61,6 +61,87 @@ fn active_rows_exclude_padding_for_every_cpu_format() {
     }
 }
 
+fn sample_frame(format: PixelFormat, width: u32, height: u32) -> CpuFrame {
+    let mut frame = CpuFrame {
+        width,
+        height,
+        format,
+        color: None,
+        sequence: 19,
+        timestamp_ns: 23,
+        bytes: vec![],
+        planes: vec![],
+    };
+    for &(x, y, unit) in format.planes() {
+        let stride = (width as usize).div_ceil(x) * unit + 3;
+        let rows = (height as usize).div_ceil(y);
+        frame.planes.push(CpuPlane {
+            offset: frame.bytes.len(),
+            stride,
+        });
+        for row in 0..rows {
+            for col in 0..stride {
+                frame
+                    .bytes
+                    .push((frame.planes.len() as u8) * 40 + row as u8 * 10 + col as u8);
+            }
+        }
+    }
+    frame
+}
+
+#[test]
+fn sampled_odd_nv12_and_packed_pixels_are_rounded_and_bounded() {
+    let nv12 = sample_frame(PixelFormat::Nv12, 5, 3);
+    let mut out = Vec::with_capacity(Source::RawVideo.limit());
+    let sample = Sample::sample_cpu(&nv12, &mut out, 2).unwrap();
+    assert!(matches!(
+        sample.layout,
+        Layout::Cpu {
+            width: 3,
+            height: 2,
+            format: PixelFormat::Nv12
+        }
+    ));
+    // Y selects (0,0), (2,0), (4,0), then the same columns on row 2.
+    assert_eq!(&out[..6], &[40, 42, 44, 60, 62, 64]);
+    // Odd 5x3 NV12 has a 3-pair chroma plane; the sampled output has two pairs.
+    assert_eq!(&out[6..10], &[80, 81, 84, 85]);
+
+    let bgra = sample_frame(PixelFormat::Bgra8, 5, 3);
+    let sample = Sample::sample_cpu(&bgra, &mut out, 2).unwrap();
+    assert!(matches!(
+        sample.layout,
+        Layout::Cpu {
+            width: 3,
+            height: 2,
+            format: PixelFormat::Bgra8
+        }
+    ));
+    assert_eq!(
+        &out[..12],
+        &[40, 41, 42, 43, 48, 49, 50, 51, 56, 57, 58, 59]
+    );
+    assert_eq!(
+        &out[12..],
+        &[60, 61, 62, 63, 68, 69, 70, 71, 76, 77, 78, 79]
+    );
+    assert!(Sample::sample_cpu(&bgra, &mut out, 3).is_err());
+    assert!(Sample::sample_cpu(&bgra, &mut out, 0).is_err());
+    let too_large = CpuFrame {
+        width: 16_384,
+        height: 16_384,
+        format: PixelFormat::Rgba16Float,
+        color: None,
+        sequence: 1,
+        timestamp_ns: 1,
+        bytes: vec![],
+        planes: vec![],
+    };
+    assert!(Sample::sample_cpu(&too_large, &mut out, 1).is_err());
+    assert!(Sample::sample_cpu(&too_large, &mut out, 2).is_err());
+}
+
 fn info() -> StreamInfo {
     StreamInfo {
         session_id: 3,

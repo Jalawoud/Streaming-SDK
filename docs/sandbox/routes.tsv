@@ -354,23 +354,30 @@ client.manager	client.local-import	install-native(3)
 client.manager	client.manager	channel(4) choose(3) configure(3) disable(2) enable(2) install(3) install-release(5) preview(2) preview(3) refresh(2) remove-repo(2)
 client.manager	client.manager	save-settings(4) state(1) trust(3) uninstall(2) update(2)
 client.operator	data.operation	data-stream-v1
+client.proposal	client.audio.equalizer	Equalizer
 client.proposal	client.audio.mix	Mix Trim
 client.proposal	client.controller-proposal	Controller
+client.proposal	client.controller.players	Player Activity
 client.proposal	client.menu-activate	Activate
 client.proposal	client.menu-contribute	Contribute Contributions Withdraw
+client.proposal	client.video.monochrome	Monochrome
 client.proposal	client.viewer-disconnect	Disconnect
 client.proposal	client.viewer-end	End
+client.proposal	client.viewer-horizon	Horizon
+client.proposal	client.viewer-reconnect	Rate
 client.proposal	client.viewer-reconnect	Reconnect
 client.proposal	client.viewer-set	Set
 client.proposal	client.viewer-settings	Settings
 client.proposal	client.viewer-snapshot	Snapshot
 client.proposal	client.viewer-visibility	Visibility
 client.scope	client.scope	Audio AudioFixture CheckMedia CheckPacing Data Host Input Stream Video
+client.viewer	client.audio.equalizer	audio.equalizer
+client.viewer	client.audio.levels	audio.levels
 client.viewer	client.audio.mix	audio.mix
 client.viewer	client.audio.samples	audio.samples
-client.viewer	client.video.samples	video.samples
 client.viewer	client.controller.activity	controller.activity
 client.viewer	client.controller.deadzone	controller.deadzone
+client.viewer	client.controller.players	controller.players
 client.viewer	client.feedback.attenuate	feedback.attenuate
 client.viewer	client.menu-action	ui.menu.action
 client.viewer	client.menu-activate	ui.menu.activate
@@ -378,10 +385,17 @@ client.viewer	client.menu-contribute	ui.menu.contribute
 client.viewer	client.menu-read	ui.menu.read
 client.viewer	client.navigation	navigation.menu
 client.viewer	client.profile	stream.read
+client.viewer	client.surface-action	ui.surface.action
+client.viewer	client.surface-activate	ui.surface.activate
+client.viewer	client.surface-contribute	ui.surface.contribute
+client.viewer	client.surface-read	ui.surface.read
+client.viewer	client.video.monochrome	video.monochrome
+client.viewer	client.video.samples	video.samples
 client.viewer	client.viewer-audio	metrics.audio
 client.viewer	client.viewer-disconnect	stream.disconnect
 client.viewer	client.viewer-end	stream.end
 client.viewer	client.viewer-fieldread	fields.read
+client.viewer	client.viewer-horizon	stream.horizon
 client.viewer	client.viewer-pacing	metrics.pacing
 client.viewer	client.viewer-reconnect	stream.reconnect
 client.viewer	client.viewer-set	fields.change
@@ -471,6 +485,7 @@ enum.provider_extensions	client.data	STREAMING_DATA_BEGIN STREAMING_DATA_CHUNK S
 enum.provider_extensions	client.desktop	STREAMING_FOCUSED_POLL STREAMING_LOCAL_ACTION STREAMING_LOCAL_CAPTURE STREAMING_LOCAL_CURSOR STREAMING_LOCAL_DISCONNECT
 enum.provider_extensions	client.desktop	STREAMING_LOCAL_FULLSCREEN STREAMING_LOCAL_KEYBOARD_GRAB STREAMING_LOCAL_MINIMIZE STREAMING_LOCAL_MOUSE_MODE STREAMING_LOCAL_OVERLAY
 enum.provider_extensions	client.desktop	STREAMING_LOCAL_REGION STREAMING_LOCAL_STATS STREAMING_SEND_PEN STREAMING_SEND_TOUCH STREAMING_SET_POINTER
+enum.provider_extensions	client.desktop	STREAMING_LOCAL_SHOW_STATS STREAMING_LOCAL_HIDE_STATS STREAMING_LOCAL_WINDOWED STREAMING_LOCAL_BORDERLESS
 enum.provider_extensions	client.feedback	STREAMING_LOCAL_FEEDBACK_SOURCE STREAMING_LOCAL_MOTORS
 enum.provider_extensions	client.lifetime	STREAMING_EXTENDED_ROLE STREAMING_ROLE_V2
 enum.provider_extensions	client.metrics	STREAMING_AUDIO_METRICS
@@ -621,6 +636,7 @@ native.callback_types	abi.native-operation	StreamingHostCall StreamingHostClose 
 native.callback_types	abi.players	StreamingHudFormatV1 StreamingLauncherInputEntry StreamingPadAction StreamingPadReport
 native.callback_types	client.adjust	StreamingPacingAdjustmentPlanV1
 native.callback_types	client.bindings	StreamingSupportV1
+native.callback_types	client.controller	StreamingPadTelemetryV1
 native.callback_types	client.draw	StreamingEffectFn StreamingLayerFn
 native.callback_types	client.feedback	StreamingPollLocalFeedbackV1
 native.callback_types	client.host	StreamingWriteV1
@@ -848,6 +864,7 @@ qt.LauncherPlugins.signal	qt.manager	settingsRequested
 qt.LauncherPlugins.signal	qt.plugins	changed
 qt.policy	qt.policy	applyArgs merged validInput validPatch validVideo validVrr
 qt.protocol	qt.protocol	invocation names pairedRead publicReply
+qt.protocol	qt.protocol	publicConnectivity validConnectivity connectivitySummary
 qt.request	qt.action	clearGame controllers forgetPc loadStream renamePc saveControllers saveStream setAutoDiscovery setDirect setHidden setLaunchPreference wake
 release	release.owner	client.input.policy client.launcher.input client.launcher.ui client.video.pacing client.video.repair host.input.controller host.input.desktop
 release	release.owner	host.input.devices host.input.pointer host.management.console host.video.capture
@@ -1446,8 +1463,8 @@ rust.base	group.one	streaming_plugin_groups::review::Proposal::call_isolated
 rust.base	group.operator	streaming_plugin_groups::command::command
 rust.base	group.pending	streaming_plugin_groups::broker::Group::call streaming_plugin_groups::broker::Group::message_port
 rust.base	group.pending	streaming_plugin_groups::broker::Group::submit streaming_plugin_groups::broker::Pending::cancel
-rust.base	group.pending	streaming_plugin_groups::broker::Pending::try_take streaming_plugin_groups::broker::Pending::wait
 rust.base	group.pending	streaming_plugin_groups::broker::Group::submit_method streaming_plugin_groups::broker::TypedPending::cancel
+rust.base	group.pending	streaming_plugin_groups::broker::Pending::try_take streaming_plugin_groups::broker::Pending::wait
 rust.base	group.pending	streaming_plugin_groups::broker::TypedPending::try_take streaming_plugin_groups::broker::TypedPending::wait
 rust.base	group.review	streaming_plugin_groups::broker::port::MessagePort::active streaming_plugin_groups::broker::port::MessagePort::descriptor
 rust.base	group.review	streaming_plugin_groups::broker::port::MessagePort::identity streaming_plugin_groups::broker::port::MessagePort::revoke
@@ -1535,9 +1552,9 @@ rust.base	local.calibration	streaming_host_sdk::frame_processor::Format::validat
 rust.base	local.calibration	streaming_host_sdk::stream::dmabuf::GammaLut::from_le_bytes streaming_host_sdk::stream::dmabuf::GammaLut::new
 rust.base	local.calibration	streaming_host_sdk::stream::dmabuf::GammaLut::sample streaming_host_sdk::stream::dmabuf::GammaLut::source
 rust.base	local.calibration	streaming_host_sdk::stream::dmabuf::GammaLut::to_le_bytes
-rust.base	local.capture	streaming_host_sdk::stream::InputEvent::adjust_stick_pair
-rust.base	local.capture	streaming_host_sdk::stream::GamepadEffect::attenuate_channels
 rust.base	local.capture	streaming_host_sdk::stream::GamepadEffect::attenuate streaming_host_sdk::stream::InputEvent::adjust_sticks
+rust.base	local.capture	streaming_host_sdk::stream::GamepadEffect::attenuate_channels
+rust.base	local.capture	streaming_host_sdk::stream::InputEvent::adjust_stick_pair
 rust.base	local.capture	streaming_host_sdk::stream::InputEvent::controller_slot streaming_host_sdk::stream::KeyboardText::as_str
 rust.base	local.capture	streaming_host_sdk::stream::KeyboardText::new
 rust.base	local.client	streaming_client_runtime::video::mode::Mode::parse streaming_client_runtime::video::mode::Mode::pixels
@@ -1664,18 +1681,23 @@ rust.base	local.session	streaming_host_sdk::session::color::ColorMatrix::from_tu
 rust.base	local.session	streaming_host_sdk::session::color::ColorMatrix::rows streaming_host_sdk::session::color::ColorMatrix::write_tuning
 rust.base	local.session	streaming_host_sdk::session::processing::audio::AudioPlan::apply
 rust.base	local.session	streaming_host_sdk::session::processing::audio::AudioPlan::intersect
-rust.base	local.session	streaming_host_sdk::session::processing::audio::AudioPlan::with_compression
 rust.base	local.session	streaming_host_sdk::session::processing::audio::AudioPlan::new streaming_host_sdk::session::processing::audio::AudioPlan::percentages
+rust.base	local.session	streaming_host_sdk::session::processing::audio::AudioPlan::with_compression
+rust.base	local.session	streaming_host_sdk::session::processing::audio::AudioPlan::with_crossfeed
+rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::analog
+rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::applies_to
 rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::channels
 rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::deadzones
 rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::haptics
-rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::motors
-rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::applies_to
 rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::haptics_percent
+rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::motors
 rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::new
 rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::rumble_percent
 rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::slots
 rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::stick_deadzone streaming_host_sdk::session::processing::input::InputPlan::new
+rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::sticks
+rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::swaps_feedback_channels
+rust.base	local.session	streaming_host_sdk::session::processing::gamepad::GamepadPlan::triggers
 rust.base	local.session	streaming_host_sdk::session::processing::input::InputPlan::axes
 rust.base	local.session	streaming_host_sdk::session::processing::input::InputPlan::percentages
 rust.base	local.session	streaming_host_sdk::session::processing::input::InputPlan::pointer_percent streaming_host_sdk::session::processing::launch::LaunchPlan::app_id
@@ -1721,6 +1743,7 @@ rust.base	media.owner	streaming_host_plugins::module::media_observers::MediaDepl
 rust.base	media.owner	streaming_host_plugins::module::media_observers::hooks::MediaObserver::metrics
 rust.base	media.owner	streaming_host_plugins::module::media_observers::hooks::MediaObserver::with_source streaming_host_sdk::session::media_copy::Channel::deliver
 rust.base	media.owner	streaming_host_sdk::session::media_copy::Channel::open streaming_host_sdk::session::media_copy::Sample::copy_cpu
+rust.base	media.owner	streaming_host_sdk::session::media_copy::Sample::sample_cpu
 rust.base	media.sample	streaming_host_sdk::session::media_copy::Sample::planes streaming_host_sdk::session::media_copy::Source::limit
 rust.base	media.sample	streaming_host_sdk::session::media_copy::Source::operation streaming_host_sdk::session::media_copy::serve
 rust.base	native.manager	streaming_client_plugins::Manager::open streaming_client_plugins::Manager::open_for streaming_client_plugins::native::Factories::is_empty
@@ -2080,6 +2103,7 @@ tsuki.WorkerBridge.property	tsuki.calibration	calibration
 tsuki.WorkerBridge.property	tsuki.page-state	plugins
 tsuki.WorkerBridge.signal	tsuki.fields	startFields
 tsuki.WorkerBridge.signal	tsuki.legacy-settings	streamProfileChanged
+tsuki.WorkerBridge.signal	tsuki.network	connectivityResult
 tsuki.WorkerBridge.signal	tsuki.no-path	exported
 tsuki.WorkerBridge.signal	tsuki.paired	operationReply
 tsuki.WorkerBridge.signal	tsuki.pairing-secret	pairingPin pairingQr
@@ -2141,6 +2165,7 @@ tsuki.reply	tsuki.action	launcher.reply/1
 tsuki.reply	tsuki.artwork	artwork
 tsuki.reply	tsuki.calibration	calibration.saved/1 calibration.state/1
 tsuki.reply	tsuki.fields	startFields
+tsuki.reply	tsuki.network	connectivityResult/1
 tsuki.reply	tsuki.own-settings	sceneSettings.reply/1
 tsuki.reply	tsuki.page-state	plugins
 tsuki.reply	tsuki.paired	operationReply

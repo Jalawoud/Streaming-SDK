@@ -28,6 +28,16 @@ struct Wire {
     high_percent: Option<u8>,
     #[cfg_attr(feature = "json", serde(skip_serializing_if = "Option::is_none"))]
     right_haptics_percent: Option<u8>,
+    #[cfg_attr(feature = "json", serde(skip_serializing_if = "Option::is_none"))]
+    left_stick_percent: Option<u8>,
+    #[cfg_attr(feature = "json", serde(skip_serializing_if = "Option::is_none"))]
+    right_stick_percent: Option<u8>,
+    #[cfg_attr(feature = "json", serde(skip_serializing_if = "Option::is_none"))]
+    left_trigger_percent: Option<u8>,
+    #[cfg_attr(feature = "json", serde(skip_serializing_if = "Option::is_none"))]
+    right_trigger_percent: Option<u8>,
+    #[cfg_attr(feature = "json", serde(skip_serializing_if = "Option::is_none"))]
+    swap_feedback_channels: Option<bool>,
 }
 
 impl GamepadPlan {
@@ -39,6 +49,11 @@ impl GamepadPlan {
         right_deadzone: None,
         high_percent: None,
         right_haptics_percent: None,
+        left_stick_percent: None,
+        right_stick_percent: None,
+        left_trigger_percent: None,
+        right_trigger_percent: None,
+        swap_feedback_channels: None,
     });
 
     /// Bit n selects client slot n (0..=15) within this stream. At least one
@@ -55,6 +70,11 @@ impl GamepadPlan {
             stick_deadzone,
             rumble_percent,
             haptics_percent,
+            left_stick_percent: None,
+            right_stick_percent: None,
+            left_trigger_percent: None,
+            right_trigger_percent: None,
+            swap_feedback_channels: None,
             ..Self::IDENTITY.0
         })
         .ok()
@@ -75,6 +95,7 @@ impl GamepadPlan {
             right_deadzone: (deadzones[0] != deadzones[1]).then_some(deadzones[1]),
             high_percent: (motors[0] != motors[1]).then_some(motors[1]),
             right_haptics_percent: (pcm[0] != pcm[1]).then_some(pcm[1]),
+            ..Self::IDENTITY.0
         })
         .ok()
     }
@@ -100,6 +121,45 @@ impl GamepadPlan {
                 .right_haptics_percent
                 .unwrap_or(self.0.haptics_percent),
         ]
+    }
+
+    /// Independent attenuation for each player's left and right stick.
+    /// Values are limited to 0..=100 percent; omitted values preserve input.
+    pub fn sticks(self) -> [u8; 2] {
+        [
+            self.0.left_stick_percent.unwrap_or(100),
+            self.0.right_stick_percent.unwrap_or(100),
+        ]
+    }
+
+    /// Independent trigger attenuation for each selected player slot.
+    pub fn triggers(self) -> [u8; 2] {
+        [
+            self.0.left_trigger_percent.unwrap_or(100),
+            self.0.right_trigger_percent.unwrap_or(100),
+        ]
+    }
+
+    pub fn swaps_feedback_channels(self) -> bool {
+        self.0.swap_feedback_channels.unwrap_or(false)
+    }
+
+    /// Add bounded analog input and optional low/high feedback-channel control.
+    pub fn analog(
+        mut self,
+        sticks: [u8; 2],
+        triggers: [u8; 2],
+        swap_feedback_channels: bool,
+    ) -> Option<Self> {
+        if sticks.into_iter().chain(triggers).any(|v| v > 100) {
+            return None;
+        }
+        self.0.left_stick_percent = (sticks[0] != 100).then_some(sticks[0]);
+        self.0.right_stick_percent = (sticks[1] != 100).then_some(sticks[1]);
+        self.0.left_trigger_percent = (triggers[0] != 100).then_some(triggers[0]);
+        self.0.right_trigger_percent = (triggers[1] != 100).then_some(triggers[1]);
+        self.0.swap_feedback_channels = swap_feedback_channels.then_some(true);
+        Some(self)
     }
 
     pub fn slots(self) -> u16 {
@@ -141,8 +201,12 @@ impl TryFrom<Wire> for GamepadPlan {
             || wire.haptics_percent > 100
             || wire.high_percent.is_some_and(|v| v > 100)
             || wire.right_haptics_percent.is_some_and(|v| v > 100)
+            || wire.left_stick_percent.is_some_and(|v| v > 100)
+            || wire.right_stick_percent.is_some_and(|v| v > 100)
+            || wire.left_trigger_percent.is_some_and(|v| v > 100)
+            || wire.right_trigger_percent.is_some_and(|v| v > 100)
         {
-            Err("Controller feedback amplitude exceeds 100 percent")
+            Err("Controller analog attenuation exceeds 100 percent")
         } else {
             Ok(Self(wire))
         }
@@ -164,6 +228,16 @@ mod tests {
         assert!(GamepadPlan::new(1, 32768, 100, 100).is_none());
         assert!(GamepadPlan::new(1, 0, 101, 100).is_none());
         assert!(GamepadPlan::new(1, 0, 100, 101).is_none());
+        assert!(
+            GamepadPlan::IDENTITY
+                .analog([0, 100], [50, 100], true)
+                .is_some()
+        );
+        assert!(
+            GamepadPlan::IDENTITY
+                .analog([0, 101], [50, 100], true)
+                .is_none()
+        );
     }
 
     #[cfg(feature = "json")]
@@ -185,6 +259,10 @@ mod tests {
             ("high_percent", 101),
             ("right_haptics_percent", 101),
             ("right_deadzone", 32768),
+            ("left_stick_percent", 101),
+            ("right_stick_percent", 101),
+            ("left_trigger_percent", 101),
+            ("right_trigger_percent", 101),
         ] {
             let mut body = json.clone();
             body[field] = invalid.into();
@@ -193,5 +271,12 @@ mod tests {
                 "{field}"
             );
         }
+        // Existing plans remain valid: newly added fields are optional and
+        // default to transparent input, unchanged feedback channels.
+        let legacy = r#"{"slots":4,"stick_deadzone":0,"rumble_percent":100,"haptics_percent":100}"#;
+        let parsed: GamepadPlan = serde_json::from_str(legacy).unwrap();
+        assert_eq!(parsed.sticks(), [100; 2]);
+        assert_eq!(parsed.triggers(), [100; 2]);
+        assert!(!parsed.swaps_feedback_channels());
     }
 }

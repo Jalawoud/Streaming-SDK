@@ -1,0 +1,6 @@
+{
+  "id": "core.controller-source.legacy-telemetry",
+  "name": "Legacy controller telemetry",
+  "contract": "controller-source/1",
+  "version": "1.0.0"
+}

@@ -32,7 +32,11 @@ enum { STREAMING_FOCUSED_POLL=10, STREAMING_SEND_TOUCH=6, STREAMING_SEND_PEN=7,
 enum { STREAMING_LOCAL_STATS=1, STREAMING_LOCAL_OVERLAY=2, STREAMING_LOCAL_DISCONNECT=3,
        STREAMING_LOCAL_FULLSCREEN=4, STREAMING_LOCAL_MINIMIZE=5, STREAMING_LOCAL_CAPTURE=6,
        STREAMING_LOCAL_MOUSE_MODE=7, STREAMING_LOCAL_CURSOR=8, STREAMING_LOCAL_REGION=9,
-       STREAMING_LOCAL_KEYBOARD_GRAB=10 };
+       STREAMING_LOCAL_KEYBOARD_GRAB=10,
+       // Explicit, idempotent actions. Return one report on a focused
+       // key press only, never in a poll, key release or mixed batch.
+       STREAMING_LOCAL_SHOW_STATS=11, STREAMING_LOCAL_HIDE_STATS=12,
+       STREAMING_LOCAL_WINDOWED=13, STREAMING_LOCAL_BORDERLESS=14 };
 typedef struct {
     StreamingDesktopEventV1 base;
     float pressure;
@@ -191,6 +195,13 @@ typedef struct {
     float contact[2][2][3];                // Surface, finger, x/y/pressure.
     float sensor[2][3];                    // m/s^2 and deg/s, only when motion bit set.
 } StreamingPadSnapshotV1;
+// Optional controller-source/1 export: streaming_pad_telemetry_v1. The
+// isolated worker calls it immediately before controllers() with only the
+// trusted owner's currently approved, focused samples. The buttons, axes and
+// triggers members stay zero: ordinary controls remain on the legacy SDL
+// mirror. Gyro data is in degrees per second. The callback is synchronous;
+// do not retain the borrowed array.
+typedef void (*StreamingPadTelemetryV1)(void *, const StreamingPadSnapshotV1 *, uint32_t count);
 typedef struct {
     StreamingMediaV1 base;
     // Write exactly count (0..16) mapped states in the supplied order. Return

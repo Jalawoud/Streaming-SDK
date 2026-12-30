@@ -46,10 +46,12 @@ int companion(const QStringList &args) {
   QJsonObject ask{{"op", "end"}};
   if (scenario == "disconnect") ask["op"] = "disconnect";
   if (scenario == "access") ask = {{"op","access"},{"scopes",QJsonArray{"visibility.read","metrics.audio"}}};
+  if (scenario == "eq-access")
+    ask = {{"op","access"},{"scopes",QJsonArray{"audio.levels","audio.equalizer"}}};
   if (scenario == "audio-access")
     ask = {{"op","access"},{"scopes",QJsonArray{"audio.samples","audio.mix"}}};
   if (scenario == "video-access")
-    ask = {{"op","access"},{"scopes",QJsonArray{"video.samples"}}};
+    ask = {{"op","access"},{"scopes",QJsonArray{"video.samples","video.monochrome"}}};
   if (scenario == "bad-video-scope")
     ask = {{"op","access"},{"scopes",QJsonArray{"video.capture"}}};
   if (scenario == "bad-audio-scope")
@@ -57,6 +59,18 @@ int companion(const QStringList &args) {
   if (scenario == "navigation") ask = {{"op","access"},{"scopes",QJsonArray{"navigation.menu"}}};
   if (scenario == "controller-activity")
     ask = {{"op","access"},{"scopes",QJsonArray{"controller.activity"}}};
+  if (scenario == "players-access")
+    ask = {{"op","access"},{"scopes",QJsonArray{"controller.players"}}};
+  if (scenario == "player" || scenario == "player-observe" || scenario == "player-deadzone" ||
+      scenario == "player-rumble" || scenario.startsWith("bad-player")) {
+    ask = {{"op","player"},{"player",2},{"observe",true},{"deadzone",11},{"rumble",40}};
+    if (scenario == "player-observe") { ask.remove("deadzone"); ask.remove("rumble"); }
+    if (scenario == "player-deadzone") { ask["observe"] = false; ask.remove("rumble"); }
+    if (scenario == "player-rumble") { ask["observe"] = false; ask.remove("deadzone"); }
+    if (scenario == "bad-player-slot") ask["player"] = 17;
+    if (scenario == "bad-player-rumble") ask["rumble"] = 101;
+    if (scenario == "bad-player-observe") ask["observe"] = "yes";
+  }
   if (scenario == "controller" || scenario.startsWith("bad-controller")) {
     ask = {{"op","controller"},{"deadzone",10},{"rumble",40}};
     if (scenario == "bad-controller-target") ask["slot"] = 2;
@@ -68,10 +82,16 @@ int companion(const QStringList &args) {
   }
   if (scenario == "menu-access")
     ask = {{"op","access"},{"scopes",QJsonArray{"ui.menu.contribute","ui.menu.action","ui.menu.read","ui.menu.activate"}}};
+  if (scenario == "surface-access")
+    ask = {{"op","access"},{"scopes",QJsonArray{"ui.surface.contribute","ui.surface.action","ui.surface.read","ui.surface.activate"}},
+           {"fields",QJsonArray{}},{"surface","tools"}};
+  if (scenario == "bad-surface-access")
+    ask = {{"op","access"},{"scopes",QJsonArray{"ui.menu.read"}},{"fields",QJsonArray{}},{"surface","tools"}};
   if (scenario == "bad-ui-scope")
     ask = {{"op","access"},{"scopes",QJsonArray{"ui.menu.activate"}}};
-  if (scenario == "selection" || scenario.startsWith("bad-menu")) {
+  if (scenario == "selection" || scenario == "selection-surface" || scenario.startsWith("bad-menu")) {
     ask = {{"op","activate"},{"owner","core.session-hooks.sample"},{"image",QString(64,'b')},{"label","Toggle dot"}};
+    if (scenario == "selection-surface") ask["surface"] = "tools";
     if (scenario == "bad-menu-image") ask["image"] = "123";
     if (scenario == "bad-menu-label") ask["label"] = "Clickable\nEnd the game";
     if (scenario == "bad-menu-direction") ask["label"] = QString("Spoof") + QChar(0x202e);
@@ -91,6 +111,9 @@ int companion(const QStringList &args) {
   if (scenario == "reconnect" || scenario == "settings" || scenario == "invalid" || scenario == "write-error")
     ask = {{"op", scenario == "settings" ? "settings" : "reconnect"},
            {"patch", QJsonObject{{"video", QJsonObject{{"kbps", scenario == "invalid" ? -1 : 23500}}}}}};
+  if (scenario == "horizon")
+    ask = {{"op", "horizon"}, {"horizon_us", 12000},
+           {"approved", QJsonObject{{"min", 2000}, {"max", 20000}}}};
   QJsonObject request{{"ticket", "1"}, {"id","core.session-hooks.example"},
                       {"digest", QString(64,'a')}, {"proposal",ask}};
   auto json = QJsonDocument(request).toJson(QJsonDocument::Compact);
@@ -102,23 +125,24 @@ int companion(const QStringList &args) {
     return reply == "viewer 1 deny" ? 0 : 16;
   }
   if (reply != "viewer 1 allow") return 17;
-  if (scenario == "selection" || scenario == "controller") {
+  if (scenario == "selection" || scenario == "selection-surface" || scenario == "controller") {
     // Selection is only an answer. No later stream commit for that ticket.
     print("ui-viewer-commit " + key + " 1");
     request["ticket"] = "2";
     print("ui-viewer-ask " + key + ' ' + QJsonDocument(request).toJson(QJsonDocument::Compact));
     return readLine() == "viewer 2 deny" ? 0 : 22;
   }
-  if (scenario == "audio-access" || scenario == "video-access") return 0;
+  if (scenario == "eq-access" || scenario == "audio-access" || scenario == "video-access") return 0;
   if (scenario == "controller-activity") return 0;
-  if (scenario == "access" || scenario == "navigation" || scenario == "set" || scenario == "fields" || scenario == "menu-access") return 0;
+  if (scenario == "players-access" || scenario.startsWith("player")) return 0;
+  if (scenario == "access" || scenario == "navigation" || scenario == "set" || scenario == "fields" || scenario == "menu-access" || scenario == "surface-access") return 0;
   print("ui-viewer-commit " + key + " 2"); // wrong outstanding ticket
   if (scenario == "abandoned") return 0;
   print("ui-viewer-commit " + key + " 1");
   const auto applied = readLine();
   if (scenario == "write-error") return applied == "viewer 1 deny" ? 0 : 18;
   if (applied != "viewer 1 applied") return 19;
-  if (scenario == "settings") return 0;
+  if (scenario == "settings" || scenario == "horizon") return 0;
   return readLine().isEmpty() ? 0 : 20;
 }
 } // namespace
@@ -129,11 +153,13 @@ private slots:
   void effects_data() {
     QTest::addColumn<QByteArray>("scenario");
     for (const auto *s : {"access", "navigation", "fields", "set", "bad-field", "settings", "reconnect", "disconnect", "end", "deny",
-                          "audio-access", "bad-audio-scope", "video-access", "bad-video-scope",
-                          "controller-activity", "controller", "bad-controller-target", "bad-controller-rumble",
+                          "eq-access", "audio-access", "bad-audio-scope", "video-access", "bad-video-scope",
+                          "controller-activity", "players-access", "player", "player-observe", "player-deadzone", "player-rumble",
+                          "bad-player-slot", "bad-player-rumble", "bad-player-observe",
+                          "controller", "bad-controller-target", "bad-controller-rumble",
                           "bad-controller-radius", "bad-controller-float", "bad-controller-access",
-                          "menu-access", "selection", "bad-ui-scope", "bad-menu-image", "bad-menu-label", "bad-menu-direction", "bad-menu-command",
-                          "bad-read", "bad-scope", "invalid", "write-error", "abandoned", "another", "gone", "stale"})
+                          "menu-access", "surface-access", "bad-surface-access", "selection", "selection-surface", "bad-ui-scope", "bad-menu-image", "bad-menu-label", "bad-menu-direction", "bad-menu-command",
+                          "bad-read", "bad-scope", "invalid", "write-error", "horizon", "abandoned", "another", "gone", "stale"})
       QTest::newRow(s) << QByteArray(s);
   }
 
@@ -153,24 +179,39 @@ private slots:
         if (scenario == "end") QVERIFY(text.contains("end the game"));
         if (scenario == "disconnect") QVERIFY(text.contains("keep running"));
         if (scenario == "settings" || scenario == "reconnect") QVERIFY(text.contains("23500"));
+        if (scenario == "horizon") QVERIFY(text.contains("12000") && text.contains("2000") && text.contains("20000") && text.contains("queue horizon"));
         if (scenario == "fields") QVERIFY(text.contains("bitrate") && text.contains("video-filter/1 / brightness"));
         if (scenario == "navigation") QVERIFY(text.contains("Start+Y") && text.contains("menu has focus"));
         if (scenario == "controller-activity") QVERIFY(text.contains("stick movement") && text.contains("5%"));
+        if (scenario == "players-access") QVERIFY(text.contains("additional players") && text.contains("player-specific"));
+        if (scenario == "player") {
+          QVERIFY(text.contains("player 2") && text.contains("11%") && text.contains("40%"));
+          QVERIFY(text.contains("only to player 2"));
+        }
+        if (scenario == "player-observe") QVERIFY(text.contains("Read player 2's stick movement"));
+        if (scenario == "player-deadzone") QVERIFY(text.contains("11%") && !text.contains("rumble"));
+        if (scenario == "player-rumble") QVERIFY(text.contains("40%") && !text.contains("Read player 2's"));
         if (scenario == "controller") {
           QVERIFY(text.contains("10%") && text.contains("40%"));
           QVERIFY(text.contains("player one") && text.contains("rumble"));
         }
         if (scenario == "access") QVERIFY(!text.contains("voices") && !text.contains("mute game audio"));
-        if (scenario == "video-access") QVERIFY(text.contains("64 x 36") && text.contains("private content"));
+        if (scenario == "video-access") QVERIFY(text.contains("64 x 36") && text.contains("private content") && text.contains("monochrome"));
+        if (scenario == "eq-access") {
+          QVERIFY(text.contains("bass") && text.contains("peak and RMS") && text.contains("mute game audio"));
+          QVERIFY(!text.contains("voices"));
+        }
         if (scenario == "audio-access") QVERIFY(text.contains("voices") && text.contains("mute game audio"));
         if (scenario == "menu-access") {
           QVERIFY(text.contains("share a text row") && text.contains("receive confirmed selections"));
           QVERIFY(text.contains("read menu labels") && text.contains("request confirmation"));
         }
+        if (scenario == "surface-access") QVERIFY(text.contains("named “tools” surface"));
         if (scenario == "selection") {
           QVERIFY(text.contains("core.session-hooks.sample") && text.contains("Toggle dot"));
           QVERIFY(text.contains(QString(16, 'a')) && text.contains(QString(16, 'b')));
         }
+        if (scenario == "selection-surface") QVERIFY(text.contains("surface “tools”") && text.contains("Toggle dot"));
         if (scenario == "set") QVERIFY(text.contains("core.video-filter.meter") && text.contains("brightness = 175"));
         done(scenario != "deny" && prompts == 1);
       }, {},
@@ -188,7 +229,7 @@ private slots:
     QCOMPARE(done.takeFirst().first().toBool(),
              scenario != "another" && scenario != "gone" && scenario != "stale");
     QCOMPARE(prompts, scenario == "invalid" || scenario.startsWith("bad-") ? 0 :
-             scenario == "selection" || scenario == "controller" ? 2 : 1);
+             scenario == "selection" || scenario == "selection-surface" || scenario == "controller" ? 2 : 1);
     QCOMPARE(writes, scenario == "settings" || scenario == "reconnect" || scenario == "write-error" ? 1 : 0);
     QFile trace(dir.filePath("trace"));
     QVERIFY(trace.open(QFile::ReadOnly));

@@ -120,12 +120,31 @@ impl Sample {
     /// Fill a preallocated host buffer, performing one copy per active byte.
     /// Validate every plane before the first write.
     pub fn copy_cpu(frame: &CpuFrame, out: &mut Vec<u8>) -> io::Result<Self> {
+        Self::sample_cpu(frame, out, 1)
+    }
+
+    /// Copy the top-left element of each divisor-by-divisor block within
+    /// each plane independently. Preserve complete pixels and chroma pairs.
+    /// Divisor one retains the ordinary raw frame budget. Reduced copies
+    /// have a separate work bound, even with a full-size preallocated slot.
+    pub fn sample_cpu(frame: &CpuFrame, out: &mut Vec<u8>, divisor: u8) -> io::Result<Self> {
+        if !matches!(divisor, 1 | 2 | 4 | 8 | 16 | 32)
+            || !(1..=16_384).contains(&frame.width)
+            || !(1..=16_384).contains(&frame.height)
+        {
+            return Err(invalid());
+        }
+        let width = frame.width.div_ceil(u32::from(divisor));
+        let height = frame.height.div_ceil(u32::from(divisor));
+        if divisor != 1 && width.checked_mul(height).is_none_or(|area| area > 262_144) {
+            return Err(invalid());
+        }
         let sample = Self {
             sequence: frame.sequence,
             timestamp_ns: frame.timestamp_ns,
             layout: Layout::Cpu {
-                width: frame.width,
-                height: frame.height,
+                width,
+                height,
                 format: frame.format,
             },
         };
@@ -136,7 +155,10 @@ impl Sample {
             return Err(invalid());
         }
         for (i, plane) in frame.planes.iter().enumerate() {
-            let end = plane.offset + frame.plane_bytes(i).ok_or_else(invalid)?.len();
+            let end = plane
+                .offset
+                .checked_add(frame.plane_bytes(i).ok_or_else(invalid)?.len())
+                .ok_or_else(invalid)?;
             if frame
                 .planes
                 .iter()
@@ -147,13 +169,37 @@ impl Sample {
             }
         }
         out.clear();
-        for (src, dst) in frame.planes.iter().zip(packed) {
+        let step = usize::from(divisor);
+        for ((src, dst), &(_, _, unit)) in
+            frame.planes.iter().zip(packed).zip(frame.format.planes())
+        {
             for row in 0..dst.rows {
-                // CpuFrame::plane_bytes checked through the final active byte.
-                let start = src.offset + row * src.stride;
-                out.extend_from_slice(&frame.bytes[start..start + dst.stride]);
+                // ceil(ceil(n / step) / sub) == ceil(ceil(n / sub) / step).
+                // Each selected unit lies inside the validated active row.
+                let start = src
+                    .offset
+                    .checked_add(
+                        row.checked_mul(step)
+                            .and_then(|r| r.checked_mul(src.stride))
+                            .ok_or_else(invalid)?,
+                    )
+                    .ok_or_else(invalid)?;
+                if step == 1 {
+                    let end = start.checked_add(dst.stride).ok_or_else(invalid)?;
+                    out.extend_from_slice(frame.bytes.get(start..end).ok_or_else(invalid)?);
+                } else {
+                    for offset in (0..dst.stride).step_by(unit) {
+                        let at = start
+                            .checked_add(offset.checked_mul(step).ok_or_else(invalid)?)
+                            .ok_or_else(invalid)?;
+                        let end = at.checked_add(unit).ok_or_else(invalid)?;
+                        let bytes = frame.bytes.get(at..end).ok_or_else(invalid)?;
+                        out.extend_from_slice(bytes);
+                    }
+                }
             }
         }
+        debug_assert_eq!(out.len(), len);
         Ok(sample)
     }
 

@@ -47,6 +47,30 @@ impl Effect {
     }
 }
 impl Instance<Desktop> {
+    pub(crate) fn shortcut_active(&self, action: i32, grants: &str) -> bool {
+        let name = match action {
+            11 => "show-stats",
+            12 => "hide-stats",
+            13 => "windowed",
+            14 => "borderless",
+            _ => return false,
+        };
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(digest) = external::image_digest(self.module()) {
+            let expected = format!("{}:{}:{name}", self.id(), hex::encode(digest));
+            if !grants.split(',').any(|item| item == expected) {
+                return false;
+            }
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let _ = (name, grants);
+        #[cfg(any(windows, target_os = "linux"))]
+        if !external::current_activation(self.module()) {
+            return false;
+        }
+        !self.watches()
+    }
+
     /// It asked for no input of its own, only to see what goes by.
     pub fn watches(&self) -> bool {
         self.module().claims.is_empty()

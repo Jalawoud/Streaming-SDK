@@ -37,6 +37,15 @@ static int valid(const vs_stream *stream, const vs_media *media) {
             if (p->data[row * p->stride] != (uint8_t)row) return 0;
         return p->data[p->size - 1] == 0x36;
     }
+    if (media->width == 2 && media->height == 2) {
+        static const uint8_t sampled_y[] = {1, 3, 7, 9};
+        static const uint8_t sampled_uv[] = {10, 11};
+        return media->format == VS_NV12 && media->plane_count == 2 &&
+               p[0].stride == 2 && p[0].size == sizeof sampled_y &&
+               p[1].stride == 2 && p[1].size == sizeof sampled_uv &&
+               !memcmp(p[0].data, sampled_y, sizeof sampled_y) &&
+               !memcmp(p[1].data, sampled_uv, sizeof sampled_uv);
+    }
     if (media->width != 3 || media->height != 3 || media->format != VS_NV12 ||
         media->plane_count != 2 || p[0].stride != 3 || p[1].stride != 4 ||
         p[0].size != 9 || p[1].size != 8) return 0;

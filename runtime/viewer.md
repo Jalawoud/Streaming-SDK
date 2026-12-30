@@ -55,6 +55,8 @@ can be outstanding across the playback child. Other hooks keep running. Review t
 | `{"op":"set","handle":1,"revision":"…","value":175}` | `fields.read`, `fields.change` | `saved` and `confirmed_live` booleans |
 | `{"op":"settings","patch":{"video":{"stats":true}}}` | `stream.settings` | Save the game profile. Graph visibility also changes immediately |
 | `{"op":"reconnect","patch":{"video":{"kbps":23500}}}` | `stream.settings`, `stream.reconnect` | Save, disconnect, revalidate the game and attempt resume |
+| `{"op":"rate","kbps":20000}` | `stream.settings`, `stream.reconnect` and an approved transport range | Confirm and save a lower ceiling, then reconnect to renegotiate |
+| `{"op":"horizon","horizon_us":12000}` | `stream.horizon` plus a current local confirmation | Change this playback's queue horizon inside its approved pacing range |
 | `{"op":"disconnect"}` | `stream.disconnect` | Leave locally. The remote game can keep running |
 | `{"op":"end"}` | `stream.end` | Leave locally and ask the paired host to end the selected game |
 
@@ -67,6 +69,23 @@ The private launcher pipe uses a per-child nonce, one current ticket and a secon
 approval for stream actions. A closing launcher revokes outstanding review. Bare playback without
 an installed trusted reviewer cannot approve `viewer/1`. Existing ordinary local shortcuts
 continue to work.
+
+`stream.horizon` is an optional active-playback control. The launcher confirmation shows the proposed value and
+the min/max range from the attempt's approved pacing proposal. The runtime rejects missing ranges, values outside
+that range, undeclared grants, stale hooks and denied or revoked confirmations. Playback reads the selected value
+from an atomic session-local control; it performs no file, network or launcher I/O. The setting is not saved to a
+profile and disappears with the playback. Bitrate is fixed during stream negotiation, so changing it uses the
+existing reconnect flow. The rate proposal requires an explicit current bitrate, a lower value inside
+every approved transport interval and a step of 500 kbps (5000 for PyroWave). The launcher receives only
+a video bitrate patch. The next negotiation can select a lower actual rate.
+
+## Request monochrome playback
+
+Declare `video.monochrome` and request snapshot access. After confirmation, send
+`{"op":"monochrome","enabled":true}` to neutralize the chroma planes of complete
+8-bit or 10-bit frames before local overlays. Use `false` to withdraw this
+hook's request. Other approved hooks retain their own choices. This grant
+does not return any pixels. It can disable direct presentation while active.
 
 ## Observe decoded game video
 
@@ -81,8 +100,11 @@ A picture contains `sequence`, `width` (64), `height` (36), `bits` (8 or 10),
 `hdr` and `yuv`. The last field is a row-major JSON array of 2,304 interleaved Y,
 U, V triples at the original code depth, sampled at cell centers. The viewer
 takes up to 20 samples per second before local filters and overlays. It skips
-busy readers, never requests GPU readback and only samples complete CPU planar
-frames. A direct GPU presentation may have no eligible pictures. A plugin needing
+busy readers and only samples complete CPU planar frames. On Windows, an
+approved observer makes the decoder use its CPU output path where supported.
+This can add a copy during hardware decoding. The worker receives no GPU
+handle. Direct presentation becomes eligible again when the last observer
+leaves and no other feature requires pixels. A plugin needing
 every CPU frame can use the separately selected `video-filter/1` role instead.
 
 Video and audio share four private media slots per playback, one per approved
@@ -118,6 +140,17 @@ worker, declare transport message channels or make authenticated connected reque
   from 0 through 100 per set bit, lowest bit first, up to eight speakers.
   Each new trim replaces that hook's previous trim. All 100s clear it.
   Resetting the mix and clearing the trim are independent operations.
+* **`audio.levels`** adds the latest fresh decoded block's per-channel peak and
+  integer RMS magnitudes to a snapshot. Each value is a signed-16 PCM magnitude
+  from 0 through 32,768. The observation is bounded to eight channels and expires
+  after one second and is consumed once. It runs before this viewer's processing
+  instructions. Arrays contain one entry per active channel, in PCM order.
+* **`audio.equalizer`** allows three fixed local bands and stereo crossfeed. Send
+  `{"op":"equalizer","bass":100,"mid":100,"treble":100,"crossfeed":0}`
+  to reset. Band values range from 0 (mute) through 100 (unity), so each band's
+  contribution can only attenuate. Crossfeed ranges from 0 through 50 percent and
+  trades that share from the current channel to the opposite stereo channel.
+  Filtering runs before this hook's mix and trim and clamps output to signed-16 PCM.
 
 Up to four approved hooks per playback can contribute. The viewer applies the current
 instructions in approval order on its decoder thread. Observers always see the same
@@ -169,6 +202,20 @@ encode information in its label. Do not approve publication by a confidential re
 that disclosure is unacceptable. Selections grant no new access to streams, settings, input
 or files. The recipient remains responsible for its own plugin-local behavior.
 
+## Cooperate on a named surface
+
+An SDK worker can use the same bounded contribution and selection flow on one named surface.
+Set `viewer_surface` in its transport plan and request only `ui.surface.contribute` and
+`ui.surface.action` for publishers, or `ui.surface.read` and `ui.surface.activate` for readers.
+Names are lowercase identifiers of up to 64 characters and cannot be `menu`. A plan cannot mix
+named-surface and legacy `ui.menu.*` grants. The selected name is fixed for that worker scope.
+
+Snapshot readers receive their rows under `surfaces`, keyed by the selected name. Publishers
+receive `published` and, when separately approved for actions, `surface_action`. Contribution,
+renewal, replacement, expiry, aliases and activation checks are all limited to that partition.
+The trusted launcher names the surface in both the access prompt and each selection prompt.
+Named surfaces have separate eight-row capacities and do not expose or consume legacy menu rows.
+
 ## Consume snapshots
 
 * `visibility.read` returns `visible` and a numeric `revision`. The menu, focused keyboard and
@@ -198,6 +245,17 @@ or files. The recipient remains responsible for its own plugin-local behavior.
   among ambiguous rows. A refresh, new peer or changed field can invalidate old tokens.
   At most 16 requests and 16 published rows are allowed. Large optional choice lists can be
   omitted to preserve the two observation windows. The total reply limit is 128 KiB.
+
+## Select an additional player
+
+With an SDL snapshot mapper, request `controller.players` and obtain
+snapshot access first. Submit `{"op":"player","player":2,"observe":true,"deadzone":10,"rumble":60}`
+to request approval for player 2. Additional players are numbered 2–16.
+Deadzone and rumble require their respective grants below. Omit either
+field to preserve that limit. The assignment follows the logical slot
+on hotplug. Use `{"op":"activity","player":2}` to consume its latest approved
+sample or read the `players` pairs in a snapshot. A sample is consumed once.
+Only the session's trusted input owner can route a physical effect.
 
 ## Adjust a focused controller
 

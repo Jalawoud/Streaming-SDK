@@ -54,9 +54,11 @@ impl Bindings {
             .filter(|_| self.client.as_ref().is_none_or(|c| c.controller_enabled));
         // Merge limits before transforming. A signed cap cannot amplify,
         // compound or cancel any existing v1 attenuation.
-        let sticks = gamepad
-            .clone()
-            .filter(|g| g.live().any(|p| p.deadzones() != [0; 2]));
+        let sticks = gamepad.clone().filter(|g| {
+            g.live().any(|p| {
+                p.deadzones() != [0; 2] || p.sticks() != [100; 2] || p.triggers() != [100; 2]
+            })
+        });
         if deadzone != 0 || left || right || sticks.is_some() {
             let approvals = approvals.clone();
             input.push_named("vibeshine.gamepad-plan", move |mut event, next, _| {
@@ -78,19 +80,50 @@ impl Bindings {
                             let [l, r] = p.deadzones();
                             [x.max(l), y.max(r)]
                         });
+                    let [left_scale, right_scale, left_trigger, right_trigger] = sticks
+                        .as_ref()
+                        .into_iter()
+                        .flat_map(|g| g.live())
+                        .filter(|p| p.applies_to(pad) && active_mask & (1 << pad) != 0)
+                        .fold([100; 4], |mut scales, p| {
+                            let [left, right] = p.sticks();
+                            let [lt, rt] = p.triggers();
+                            for (dst, src) in scales.iter_mut().zip([left, right, lt, rt]) {
+                                *dst = (*dst).min(src);
+                            }
+                            scales
+                        });
                     event.adjust_stick_pair(
                         threshold,
                         left && approvals.active(Field::Left),
                         right && approvals.active(Field::Right),
                     );
+                    if let InputEvent::GamepadState {
+                        left_x,
+                        left_y,
+                        right_x,
+                        right_y,
+                        left_trigger: lt,
+                        right_trigger: rt,
+                        ..
+                    } = &mut event
+                    {
+                        *left_x = scale_axis(*left_x, left_scale);
+                        *left_y = scale_axis(*left_y, left_scale);
+                        *right_x = scale_axis(*right_x, right_scale);
+                        *right_y = scale_axis(*right_y, right_scale);
+                        *lt = scale_trigger(*lt, left_trigger);
+                        *rt = scale_trigger(*rt, right_trigger);
+                    }
                 }
                 next.call(event)
             });
         }
 
         let limits = gamepad.filter(|g| {
-            g.live()
-                .any(|p| p.motors() != [100; 2] || p.haptics() != [100; 2])
+            g.live().any(|p| {
+                p.motors() != [100; 2] || p.haptics() != [100; 2] || p.swaps_feedback_channels()
+            })
         });
         if rumble < 100 || pcm < 100 || limits.is_some() {
             let approvals = approvals.clone();
@@ -116,6 +149,24 @@ impl Bindings {
                             let cap = |[a, b]: [u8; 2], [c, d]: [u8; 2]| [a.min(c), b.min(d)];
                             (cap(r, p.motors()), cap(h, p.haptics()))
                         });
+                    if limits
+                        .iter()
+                        .flat_map(|g| g.live())
+                        .any(|p| p.applies_to(message.pad) && p.swaps_feedback_channels())
+                    {
+                        match &mut message.effect {
+                            streaming_host_sdk::stream::GamepadEffect::Rumble { low, high } => {
+                                std::mem::swap(low, high);
+                            }
+                            streaming_host_sdk::stream::GamepadEffect::HapticsPcm(pcm) => {
+                                for frame in pcm.as_chunks_mut::<4>().0 {
+                                    frame.swap(0, 2);
+                                    frame.swap(1, 3);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
                     message.effect.attenuate_channels(motors, samples);
                 }
                 Ok(messages)
@@ -130,6 +181,15 @@ fn scale(delta: i32, percent: u16, remainder: &mut i64) -> i32 {
     let value = i64::from(delta) * i64::from(percent) + *remainder;
     *remainder = value % 100;
     (value / 100).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+fn scale_axis(value: i16, percent: u8) -> i16 {
+    (i32::from(value) * i32::from(percent) / 100).clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+        as i16
+}
+
+fn scale_trigger(value: u8, percent: u8) -> u8 {
+    (u16::from(value) * u16::from(percent) / 100).min(255) as u8
 }
 
 #[cfg(test)]
@@ -394,6 +454,65 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn analog_and_feedback_channel_controls_are_limited_to_selected_slots() {
+        let plan = GamepadPlan::new(1 << 2, 0, 100, 100)
+            .unwrap()
+            .analog([50, 100], [0, 50], true)
+            .unwrap();
+        assert_eq!(plan.sticks(), [50, 100]);
+        let (b, _, _) = plans(InputPlan::IDENTITY, plan);
+        let mut route = Route::open(&b, None);
+        assert_eq!(
+            route.submit(report(2, 5)),
+            Some(InputEvent::GamepadState {
+                pad: 2,
+                active_mask: 5,
+                buttons: 0x11009,
+                left_trigger: 0,
+                right_trigger: 127,
+                left_x: -16384,
+                left_y: 16383,
+                right_x: -42,
+                right_y: 17,
+            })
+        );
+        assert_eq!(route.submit(report(0, 5)), Some(report(0, 5)));
+        let feedback = route.feedback();
+        assert_eq!(
+            feedback[0],
+            GamepadFeedback {
+                pad: 2,
+                effect: GamepadEffect::Rumble {
+                    low: 2000,
+                    high: 1000,
+                },
+            }
+        );
+        assert_eq!(feedback[1], rumble(0, 1000));
+        let GamepadEffect::HapticsPcm(pcm) = &feedback[2].effect else {
+            panic!("expected haptic PCM")
+        };
+        assert_eq!(i16::from_le_bytes([pcm[0], pcm[1]]), 32000);
+        assert_eq!(i16::from_le_bytes([pcm[2], pcm[3]]), -32000);
+        assert!(
+            GamepadPlan::IDENTITY
+                .analog([101, 100], [100, 100], false)
+                .is_none()
+        );
+        assert!(
+            GamepadPlan::IDENTITY
+                .analog([100, 100], [100, 101], false)
+                .is_none()
+        );
+
+        let (revocable, _, gate) = plans(InputPlan::IDENTITY, plan);
+        let mut revoked = Route::open(&revocable, Some(gate));
+        revoked.feedback();
+        assert_eq!(revoked.submit(report(2, 5)), Some(report(2, 5)));
+        assert_eq!(revoked.feedback(), batch(1000, 1000, -32000));
     }
 
     #[test]

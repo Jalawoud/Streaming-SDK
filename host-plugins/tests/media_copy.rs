@@ -174,12 +174,51 @@ fn signed_portable_observer() -> Result<(), Error> {
             let live = source.clone();
             o.with_source(move |_| Some(live.clone()), || true)
         };
+        let _full = package.approve("raw_video")?;
+        // A full-resolution approval is bound to its own reviewed scope.
+        // It cannot be replayed as authority for a reduced pixel copy.
+        let sampled = package.inspect_divisor("raw_video", 2)?;
+        let sampled_review = sampled.summary();
+        assert!(sampled_review["one_use_receipt"].is_null());
+        assert!(
+            sampled_review["observer"]["approved"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            sampled_review["adapter"]["approved"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(package.inspect_divisor("raw_video", 3).is_err());
+        // Revoke the full-resolution grants, approve only the sampled scope,
+        // and verify that the reverse pairing also requires fresh consent.
+        package.revoke("raw_video", "observer")?;
+        package.revoke("raw_video", "adapter")?;
+        let sampled = attach(package.approve_divisor("raw_video", 2)?);
+        let reverse = package.inspect("raw_video")?.summary();
+        assert!(reverse["one_use_receipt"].is_null());
+        assert!(
+            reverse["observer"]["approved"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            reverse["adapter"]["approved"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
         let raw = attach(package.approve("raw_video")?);
         let video = attach(package.approve("coded_video")?);
         let opus = attach(package.approve("opus")?);
         let mut scope = ProviderScope::new(Logger::stderr("media-test"));
         let ctx = scope.context();
         let mut rgb = EncoderHooks::default();
+        let mut sampled_rgb = EncoderHooks::default();
         let mut coded = EncoderHooks::default();
         let mut sound = AudioHooks::default();
         for other in [
@@ -220,6 +259,7 @@ fn signed_portable_observer() -> Result<(), Error> {
         assert_eq!(raw.metrics().copies, 0);
         assert_eq!(opus.metrics().copies, 0);
         source.store(true, Ordering::Release);
+        sampled.encoder(&play(), &ctx, &mut sampled_rgb);
         for (name, observer) in [("raw", &raw), ("coded", &video), ("opus", &opus)] {
             wait(observer, |m| m.ready || m.failed);
             assert!(
@@ -228,10 +268,21 @@ fn signed_portable_observer() -> Result<(), Error> {
                 observer.metrics()
             );
         }
+        wait(&sampled, |m| m.ready || m.failed);
+        assert!(
+            sampled.metrics().ready,
+            "sampled startup failed: {:?}",
+            sampled.metrics()
+        );
         encode(&mut rgb, odd(), 17, VIDEO);
+        encode(&mut sampled_rgb, odd(), 17, VIDEO);
         wait(&raw, |m| m.delivered == 1);
         assert_eq!(raw.metrics().bytes, 17);
         assert_eq!(raw.metrics().changed, 0);
+        wait(&sampled, |m| m.delivered == 1 || m.failed);
+        assert!(sampled.metrics().ready && !sampled.metrics().failed);
+        assert_eq!(sampled.metrics().bytes, 6);
+        assert_eq!(sampled.metrics().changed, 0);
         assert_eq!(video.metrics().copies, 0);
         for _ in 0..96 {
             encode(&mut rgb, odd(), 17, VIDEO);
@@ -353,7 +404,7 @@ fn signed_portable_observer() -> Result<(), Error> {
         assert_eq!(fresh.metrics().copies, 1);
         assert_eq!(fresh.metrics().delivered, 1);
         next.finish();
-        for observer in [&raw, &video, &opus, &timeout, &switched, &fresh] {
+        for observer in [&raw, &sampled, &video, &opus, &timeout, &switched, &fresh] {
             wait(observer, |m| m.retired);
         }
         println!(

@@ -12,6 +12,8 @@ enum Op : uint32_t {
   Connected, Message, Prepare, Result,
 };
 constexpr uint64_t bit(Op op) { return uint64_t{1} << op; }
+// Optional legacy callback is invoked as part of Controllers, not a new RPC.
+constexpr uint64_t telemetry_callback = UINT64_C(1) << 53;
 constexpr uint64_t pad_v2 = bit(Attached) | bit(BatteryAt) | bit(Details) | bit(Rumble) |
                             bit(Surface) | bit(Attributes) | bit(Payload);
 constexpr uint64_t samples = bit(Block) | bit(Arrival) | bit(Decoded) | bit(Presentation) |

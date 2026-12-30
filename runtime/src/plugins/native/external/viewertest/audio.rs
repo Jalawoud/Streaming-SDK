@@ -155,6 +155,16 @@ fn run(root: &Path, sandbox: bool, disk: bool) -> Result<()> {
     denied.step(1000, "snapshot", false);
     assert!(denied.scope.request(&denied.stop, 90, SILENCE).is_err());
     assert!(snapshot(&mut denied).is_err());
+    assert!(
+        denied
+            .scope
+            .request(
+                &denied.stop,
+                91,
+                br#"{"op":"equalizer","bass":100,"mid":100,"treble":100,"crossfeed":0}"#
+            )
+            .is_err()
+    );
     check(&viewer, &data, &original)?;
     drop(denied);
     let mut quiet = Hook::open(&manager, &viewer, QUIET, sandbox)?;
@@ -173,6 +183,17 @@ fn run(root: &Path, sandbox: bool, disk: bool) -> Result<()> {
         ));
     }
     center.step(1000, "snapshot", true);
+    assert!(
+        center
+            .scope
+            .request(
+                &center.stop,
+                92,
+                br#"{"op":"equalizer","bass":100,"mid":100,"treble":100,"crossfeed":0}"#
+            )
+            .unwrap()
+            .is_some()
+    );
     center.step(51000, "mix", true);
     check(&viewer, &data, &both)?;
     assert!(snapshot(&mut center)?.get("samples").is_none());
@@ -181,6 +202,8 @@ fn run(root: &Path, sandbox: bool, disk: bool) -> Result<()> {
     assert_eq!(one["samples"]["channels"], 2);
     assert_eq!(one["samples"]["speaker_mask"], 3);
     assert_eq!(one["samples"]["rate"], 48000);
+    assert_eq!(one["levels"]["channels"], 2);
+    assert_eq!(one["levels"]["peak"].as_array().unwrap().len(), 2);
     assert!(snapshot(&mut quiet)?.get("samples").is_none());
     let large = (0..600).map(|i| i - 300).collect::<Vec<i16>>();
     viewer.pcm(FORMAT, &packet(&large), &mut scratch);
@@ -230,6 +253,16 @@ fn run(root: &Path, sandbox: bool, disk: bool) -> Result<()> {
         surround_packet
     );
     center.scope.answer("revoke");
+    assert!(
+        center
+            .scope
+            .request(
+                &center.stop,
+                93,
+                br#"{"op":"equalizer","bass":100,"mid":100,"treble":100,"crossfeed":0}"#
+            )
+            .is_err()
+    );
     assert_eq!(
         viewer.pcm(surround, &surround_packet, &mut scratch),
         surround_packet

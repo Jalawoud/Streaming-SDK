@@ -283,6 +283,8 @@ pub struct Capture {
     mapping_failed: bool,
     viewport: provider::Viewport,
     local: u16,
+    pub(crate) shortcut_grants: String,
+    shortcut_request: Option<(usize, i32)>,
     pub(crate) pad_buttons: u32,
     enabled: bool,
     acquired: bool,
@@ -320,6 +322,8 @@ impl Capture {
             clicked: None,
             viewport: Default::default(),
             local: 0,
+            shortcut_request: None,
+            shortcut_grants: std::env::var("STREAMING_LOCAL_SHORTCUTS").unwrap_or_default(),
             pad_buttons: 0,
             link,
             w,
@@ -345,6 +349,7 @@ impl Capture {
             self.acquired = false;
         }
         self.local = 0;
+        self.shortcut_request = None;
         self.pads.clear();
         self.pad_buttons = 0;
         self.pressed.clear();

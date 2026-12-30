@@ -60,6 +60,12 @@ struct Role {
       if (apply) callbacks |= UINT64_C(1) << 63;
     }
     worker.api = api;
+    worker.pad_telemetry = nullptr;
+    worker.pad_telemetry_generation = 0;
+    if (contract == "controller-source/1" && api->capabilities != STREAMING_PAD_SNAPSHOT)
+      worker.pad_telemetry = reinterpret_cast<StreamingPadTelemetryV1>(
+          symbol(library, "streaming_pad_telemetry_v1"));
+    if (worker.pad_telemetry) callbacks |= input::telemetry_callback;
     append(out, api->capabilities);
     append(out, callbacks);
     return true;

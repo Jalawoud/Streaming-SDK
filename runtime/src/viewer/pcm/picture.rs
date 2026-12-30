@@ -17,6 +17,7 @@ struct Latest {
     at: Option<Instant>,
     pending: bool,
     sequence: u64,
+    mode: Option<(u32, u32, i32, bool)>,
     ten: bool,
     hdr: bool,
     yuv: [u16; WORDS],
@@ -28,6 +29,7 @@ impl Default for Latest {
             at: None,
             pending: false,
             sequence: 0,
+            mode: None,
             ten: false,
             hdr: false,
             yuv: [0; WORDS],
@@ -51,7 +53,8 @@ impl Observer {
         let Ok(mut slot) = self.latest.try_lock() else {
             return;
         };
-        if slot.at.is_some_and(|at| at.elapsed() < PERIOD) {
+        let identity = (mode.width, mode.height, profile.0, profile.1);
+        if slot.mode == Some(identity) && slot.at.is_some_and(|at| at.elapsed() < PERIOD) {
             return;
         }
         let (w, h) = (mode.width as usize, mode.height as usize);
@@ -78,6 +81,7 @@ impl Observer {
         }
         slot.ten = profile.ten();
         slot.hdr = profile.1;
+        slot.mode = Some(identity);
         slot.sequence = slot.sequence.wrapping_add(1);
         slot.pending = true;
         slot.at = Some(Instant::now());
@@ -86,6 +90,9 @@ impl Observer {
     fn take(&self) -> Option<Picture> {
         let mut slot = self.latest.lock().ok()?;
         if !std::mem::take(&mut slot.pending) || slot.at?.elapsed() >= FRESH {
+            if slot.at.is_some_and(|at| at.elapsed() >= FRESH) {
+                slot.at = None;
+            }
             return None;
         }
         Some(Picture {
@@ -108,11 +115,53 @@ impl Scope {
 }
 
 impl Viewer {
-    pub(crate) fn observe_picture(&self, mode: Mode, profile: Profile, bytes: &[u8]) {
-        if self.media_hooks.slots[0].get().is_none()
-            || mode.validate().is_err()
+    /// A live, approved observer needs the decoder's CPU picture buffer. This
+    /// is checked before selecting the GPU-direct route; it never waits for a
+    /// scope, renderer, or worker.
+    pub(crate) fn picture_download_required(&self) -> bool {
+        self.media_hooks.slots.iter().any(|slot| {
+            slot.get().is_some_and(|lease| {
+                lease.active()
+                    && (lease.picture.is_some() || lease.monochrome.load(Ordering::Acquire))
+            })
+        })
+    }
+
+    // Preserve the full luma plane. Only the trusted decoder writes the
+    // two chroma planes. Multiple independent requests compose by union.
+    pub(crate) fn apply_picture_plan(&self, mode: Mode, profile: Profile, bytes: &mut [u8]) {
+        if !self.media_hooks.slots.iter().any(|slot| {
+            slot.get()
+                .is_some_and(|lease| lease.monochrome.load(Ordering::Acquire) && lease.active())
+        }) || mode.validate().is_err()
             || bytes.len() != profile.size(mode)
         {
+            return;
+        }
+        let pixels = mode.width as usize * mode.height as usize;
+        if profile.ten() {
+            bytes[2 * pixels..]
+                .as_chunks_mut::<2>()
+                .0
+                .fill(512u16.to_le_bytes());
+        } else {
+            bytes[pixels..].fill(128);
+        }
+    }
+
+    pub(crate) fn observe_picture(&self, mode: Mode, profile: Profile, bytes: &[u8]) {
+        if !self.picture_download_required() {
+            return;
+        }
+        if mode.validate().is_err() || bytes.len() != profile.size(mode) {
+            for slot in &self.media_hooks.slots {
+                if let Some(lease) = slot.get()
+                    && lease.active()
+                    && let Some(observer) = &lease.picture
+                {
+                    observer.withdraw();
+                }
+            }
             return;
         }
         for slot in &self.media_hooks.slots {
@@ -126,9 +175,135 @@ impl Viewer {
     }
 }
 
+impl Observer {
+    fn withdraw(&self) {
+        if let Ok(mut slot) = self.latest.try_lock() {
+            slot.pending = false;
+            slot.at = None;
+            slot.mode = None;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scope(viewer: &Arc<Viewer>, grants: &[Grant]) -> Scope {
+        let mut scope = Scope::new(
+            viewer.clone(),
+            "core.session-hooks.meter".into(),
+            Some([1; 32]),
+            grants.iter().copied().collect(),
+            BTreeSet::new(),
+            Arc::new(|| true),
+        );
+        scope.launcher = Some(Arc::default());
+        scope.answer("hello 0123456789abcdef0123456789abcdef");
+        let stop = Cancellation::default();
+        assert!(
+            scope
+                .request(&stop, 1, br#"{"op":"snapshot"}"#)
+                .unwrap()
+                .is_none()
+        );
+        scope.answer("1 allow");
+        assert!(scope.complete(&stop).unwrap().1.is_some());
+        scope
+    }
+
+    #[test]
+    fn monochrome_preserves_luma_and_does_not_authorize_readback() {
+        let viewer = Arc::new(Viewer::default());
+        let mut control = scope(&viewer, &[Grant::Monochrome]);
+        assert!(!viewer.picture_download_required());
+        let stop = Cancellation::default();
+        let request = br#"{"op":"monochrome","enabled":true}"#;
+        assert!(control.request(&stop, 2, request).unwrap().is_some());
+        assert!(viewer.picture_download_required());
+        let mode = Mode::parse("513x259x60").unwrap();
+        for name in ["h264", "hevc-444", "hevc10", "av110-444-hdr"] {
+            let profile = Profile::parse(name).unwrap();
+            let mut frame = vec![17; profile.size(mode)];
+            viewer.observe_picture(mode, profile, &frame);
+            assert!(control.picture_snapshot().is_none());
+            viewer.apply_picture_plan(mode, profile, &mut frame[1..]);
+            assert!(frame.iter().all(|v| *v == 17));
+            viewer.apply_picture_plan(mode, profile, &mut frame);
+            let offset = 513 * 259 * if profile.ten() { 2 } else { 1 };
+            assert!(frame[..offset].iter().all(|v| *v == 17));
+            if profile.ten() {
+                assert!(
+                    frame[offset..]
+                        .chunks_exact(2)
+                        .all(|v| v == 512u16.to_le_bytes())
+                );
+            } else {
+                assert!(frame[offset..].iter().all(|v| *v == 128));
+            }
+        }
+        control.answer("revoke");
+        assert!(!viewer.picture_download_required());
+        assert!(control.request(&stop, 3, request).is_err());
+        let mut observer = scope(&viewer, &[Grant::VideoSamples]);
+        assert!(observer.request(&stop, 4, request).is_err());
+        let mut frame = vec![29; Profile::H264.size(mode)];
+        viewer.apply_picture_plan(mode, Profile::H264, &mut frame);
+        assert!(frame.iter().all(|v| *v == 29));
+    }
+
+    #[test]
+    fn download_is_required_only_for_live_approved_picture_observers() {
+        let viewer = Arc::new(Viewer::default());
+        assert!(!viewer.picture_download_required());
+
+        let mut picture = Scope::new(
+            viewer.clone(),
+            "core.session-hooks.meter".into(),
+            Some([1; 32]),
+            [Grant::VideoSamples].into_iter().collect(),
+            BTreeSet::new(),
+            Arc::new(|| true),
+        );
+        picture.launcher = Some(Arc::default());
+        picture.answer("hello 0123456789abcdef0123456789abcdef");
+        let stop = Cancellation::default();
+        assert!(
+            picture
+                .request(&stop, 1, br#"{"op":"snapshot"}"#)
+                .unwrap()
+                .is_none()
+        );
+        assert!(!viewer.picture_download_required());
+        picture.answer("1 allow");
+        assert!(picture.complete(&stop).unwrap().1.is_some());
+        assert!(viewer.picture_download_required());
+
+        let audio = scope(&viewer, &[Grant::AudioSamples, Grant::VideoSamples]);
+        assert!(viewer.picture_download_required());
+        picture.answer("revoke");
+        assert!(picture.request(&stop, 2, br#"{"op":"snapshot"}"#).is_err());
+        assert!(viewer.picture_download_required());
+        audio.answer("revoke");
+        assert!(!viewer.picture_download_required());
+    }
+
+    #[test]
+    fn mode_changes_replace_recent_samples_and_bad_layouts_withdraw_them() {
+        let viewer = Arc::new(Viewer::default());
+        let scope = scope(&viewer, &[Grant::VideoSamples]);
+        let first_mode = Mode::parse("513x259x60").unwrap();
+        let second_mode = Mode::parse("512x260x60").unwrap();
+        let profile = Profile::parse("h264").unwrap();
+
+        viewer.observe_picture(first_mode, profile, &vec![11; profile.size(first_mode)]);
+        assert_eq!(scope.picture_snapshot().unwrap().yuv[0], 11);
+        viewer.observe_picture(second_mode, profile, &vec![77; profile.size(second_mode)]);
+        assert_eq!(scope.picture_snapshot().unwrap().yuv[0], 77);
+
+        viewer.observe_picture(second_mode, profile, &[0; 4]);
+        assert!(scope.picture_snapshot().is_none());
+    }
 
     #[test]
     fn picture_observation_is_scoped_and_does_not_queue_on_the_playback_thread() {
