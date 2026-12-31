@@ -395,6 +395,13 @@ impl Drawing {
             .zip(&which)
             .for_each(|(l, (i, _))| self.slow(*i, l.cpu_us, l.gpu_us));
         if let Some((i, ..)) = effect {
+            #[cfg(target_os = "macos")]
+            if std::env::var_os("STREAMING_DRAW_TIMINGS").is_some() {
+                eprintln!(
+                    "[draw] effect result={} cpu_us={}",
+                    inputs.effect.result, inputs.effect.cpu_us
+                );
+            }
             self.slow(i, inputs.effect.cpu_us, inputs.effect.gpu_us);
         }
         let mut panels: Vec<_> = layers

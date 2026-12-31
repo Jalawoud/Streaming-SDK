@@ -20,7 +20,7 @@ struct LayerContents {
 // Fixed-width metadata. Only the fallback appends packed 4-byte pixels
 // (RGBA8 on GL, native DXGI on D3D). Never serialize
 // StreamingDrawFrameV1, StreamingImageV1, or any GL object names, even as placeholders.
-enum : uint64_t { Layer = 1, Effect = 2, Viewport = 4, Redraw = 8, Plan = 16 };
+enum : uint64_t { Layer = 1, Effect = 2, Viewport = 4, Redraw = 8, Plan = 16, FilterTarget = 32 };
 enum : uint32_t { PaintLayer = 10, PaintEffect, GetViewport, GetRedraw, GetPlan, ShareTextures, ShareLayer };
 static_assert(sizeof(StreamingEffectPlanV1) == 16);
 constexpr size_t MaxImages = 2 + 8; // picture, history, and STREAMING_MAX_SOURCES

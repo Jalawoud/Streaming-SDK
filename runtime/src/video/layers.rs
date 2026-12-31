@@ -333,6 +333,8 @@ impl RenderPolicy {
 }
 
 pub(super) struct SdlRenderer<'a> {
+    #[cfg(target_os = "macos")]
+    pub(super) metal: Option<metal::Presenter>,
     #[cfg(target_os = "linux")]
     pub(super) local: Option<local::Picture>,
     pub(super) policy: &'a mut RenderPolicy,
@@ -496,6 +498,13 @@ impl Renderer for SdlRenderer<'_> {
         let planned = self.drawing.as_mut().is_some_and(|d| d.effect(frame));
         #[cfg(not(sdl_presenter))]
         let planned = false;
+        #[cfg(target_os = "macos")]
+        let planned = if let Some(view) = &mut self.metal {
+            view.begin(frame, self.canvas)?;
+            true
+        } else {
+            planned
+        };
         if !planned {
             self.texture
                 .update(None, &frame.0, frame.3.width as usize)?;
@@ -587,6 +596,17 @@ impl Renderer for SdlRenderer<'_> {
                 u8::from(changed)
             );
         }
+        #[cfg(target_os = "macos")]
+        if let Some(view) = &mut self.metal {
+            view.present(
+                frame,
+                self.canvas,
+                passes & (renderer::STATS | renderer::OVERLAY) != 0,
+            )?;
+        } else {
+            self.canvas.present();
+        }
+        #[cfg(not(target_os = "macos"))]
         self.canvas.present();
         if let Some(f) = &self.feedback {
             // SAFETY: borrow ends before the next window event or present.

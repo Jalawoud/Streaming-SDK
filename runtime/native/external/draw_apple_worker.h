@@ -4,10 +4,12 @@
 #include "draw_gl_read.h"
 #include <OpenGL/CGLRenderers.h>
 #include <cstdlib>
+#include "apple_port.h"
+#include <OpenGL/CGLIOSurface.h>
 
 namespace external::drawing {
 // The worker never receives the window, a host context, or a graphics name.
-// It owns a distinct CGL share group. Only checked pixel rectangles leave it.
+// It owns a distinct CGL share group. Only dedicated output or checked pixel rectangles leave it.
 class Canvas {
   CGLContextObj context = nullptr;
   struct Texture {
@@ -71,10 +73,49 @@ class Canvas {
     if (hardware) info.base.flags |= STREAMING_DRAW_ACCELERATED;
     return true;
   }
-  bool share(const Share &) { return false; }
+  GLuint surfaceTexture = 0;
+  Share agreed{};
+  bool share(const Share &spec) {
+    if (spec.op != ShareTextures || spec.format > 1 || !spec.generation ||
+        spec.generation <= agreed.generation)
+      return false;
+    IOSurfaceRef s = apple_port::receive(spec.generation);
+    if (!s) return false;
+    const bool pq = spec.format == 1;
+    const size_t bpp = pq ? 8 : 4;
+    const bool valid =
+        IOSurfaceGetWidth(s) == spec.width && IOSurfaceGetHeight(s) == spec.height &&
+        IOSurfaceGetPlaneCount(s) == 0 && IOSurfaceGetPixelFormat(s) == (pq ? 'RGhA' : 'BGRA') &&
+        IOSurfaceGetBytesPerElement(s) == bpp && IOSurfaceGetBytesPerRow(s) >= spec.width * bpp &&
+        IOSurfaceGetAllocSize(s) == spec.allocation && spec.allocation <= 128u << 20;
+    if (surfaceTexture) glDeleteTextures(1, &surfaceTexture);
+    surfaceTexture = 0;
+    if (valid) {
+      glGenTextures(1, &surfaceTexture);
+      glBindTexture(GL_TEXTURE_RECTANGLE, surfaceTexture);
+      if (CGLTexImageIOSurface2D(context, GL_TEXTURE_RECTANGLE, pq ? GL_RGBA16F : GL_RGBA8, spec.width,
+                                 spec.height, pq ? GL_RGBA : GL_BGRA,
+                                 pq ? GL_HALF_FLOAT : GL_UNSIGNED_INT_8_8_8_8_REV, s, 0) != kCGLNoError) {
+        glDeleteTextures(1, &surfaceTexture);
+        surfaceTexture = 0;
+      }
+      glBindTexture(GL_TEXTURE_RECTANGLE, 0);
+    }
+    CFRelease(s);
+    agreed = spec;
+    return surfaceTexture && glGetError() == GL_NO_ERROR;
+  }
+  bool matches(const Frame &r) const {
+    return surfaceTexture && r.width == agreed.width && r.height == agreed.height &&
+           r.generation == agreed.generation && r.format == agreed.format && r.colour == agreed.format;
+  }
   bool acquire(const Frame &, StreamingImageV1 &) { return false; }
   bool acquire_layer(const Frame &) { return false; }
-  bool complete(bool, int32_t) { return false; }
+  bool complete(bool layer, int32_t changed) {
+    if (layer) return false;
+    if (changed == 1) glFinish();
+    return glGetError() == GL_NO_ERROR;
+  }
 
   bool image(size_t i, StreamingImageV1 &view, const uint8_t *rgba, size_t bytes, uint32_t format) {
     if (format > 1 || bytes != pixels(view.width, view.height)) return false;
@@ -91,7 +132,7 @@ class Canvas {
   }
 
   bool begin(StreamingDrawFrameV1 &frame, bool layer, uint32_t format, bool shared = false) {
-    if (shared || format > 1) return false;
+    if ((shared && (layer || !surfaceTexture)) || format > 1) return false;
     auto &target = layer ? overlay : effect;
     const bool resize =
         target.texture.width != frame.width || target.texture.height != frame.height ||
@@ -101,8 +142,9 @@ class Canvas {
     if (!shared && !target.texture.bind(frame.width, frame.height, format)) return false;
     if (!target.fbo) glGenFramebuffers(1, &target.fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
-    const GLuint name = target.texture.id;
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, name, 0);
+    const GLuint name = shared ? surfaceTexture : target.texture.id;
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                           shared ? GL_TEXTURE_RECTANGLE : GL_TEXTURE_2D, name, 0);
     if (!target.fbo || glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return false;
     // Match the presenter's GL contract between callbacks. Layers retain
     // their private pixels while an overlay is visible, including on redraw.

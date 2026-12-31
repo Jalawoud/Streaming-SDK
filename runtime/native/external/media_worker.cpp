@@ -3,6 +3,9 @@
 // external code to the built-in worker or the player.
 #include "data_wire.h"
 #include "draw_wire.h"
+#ifdef STREAMING_APPLE_SURFACE_WORKER
+#include "apple_port.h"
+#endif
 #include "video_wire.h"
 #include "input_wire.h"
 #include "planes.h"
@@ -146,6 +149,11 @@ struct Role {
       worker.pad_telemetry = reinterpret_cast<StreamingPadTelemetryV1>(
           symbol(library, "streaming_pad_telemetry_v1"));
     if (worker.pad_telemetry) callbacks |= input::telemetry_callback;
+#ifdef STREAMING_APPLE_SURFACE_WORKER
+    if (worker.gpu_effect && apple_port::inbox && contract == "video-draw/1" &&
+        symbol(library, "streaming_filter_surface_v1") && (callbacks & drawing::Effect) && !api->capabilities)
+      callbacks |= drawing::FilterTarget;
+#endif
     append(out, api->capabilities);
     append(out, callbacks);
     return true;
@@ -422,6 +430,9 @@ int main(int argc, char **argv) try {
     if (leaf && std::strcmp(leaf, ".gamepad") == 0)
       setenv("TSUKI_GAMEPAD_UI_STREAM", "{}", 1);
   }
+#endif
+#ifdef STREAMING_APPLE_SURFACE_WORKER
+  if (gpu_effect && std::getenv("STREAMING_SURFACE_HANDSHAKE")) apple_port::connect();
 #endif
   auto *library = external::load_library(gpu_effect);
   if (!library) return 1;

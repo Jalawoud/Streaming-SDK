@@ -20,6 +20,12 @@ with tempfile.TemporaryDirectory(dir=root.parent) as tmp:
         out.write((root / "src/lib.rs").read_text())
         out.write("""
 #[link(name="streaming_media_broker", kind="static")]
+#[link(name="streaming_metal", kind="static")]
+#[link(name="bsm")]
+#[link(name="Metal", kind="framework")]
+#[link(name="QuartzCore", kind="framework")]
+#[link(name="CoreGraphics", kind="framework")]
+#[link(name="IOSurface", kind="framework")]
 #[link(name="streaming_native", kind="static")]
 #[link(name="moonlight_stream_stats", kind="static")]
 #[link(name="moonlight_dualsense", kind="static")]

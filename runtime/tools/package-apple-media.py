@@ -16,9 +16,9 @@ def build(output, *, virtual_sdl=None):
     if interactive:
         parts += ("input_sdl",)
     flags = subprocess.check_output(["pkg-config", "--cflags", "sdl2"], text=True).split()
-    flags += ["-DGL_SILENCE_DEPRECATION"] if interactive else ["-DSTREAMING_MEDIA_HEADLESS"]
+    flags += ["-DGL_SILENCE_DEPRECATION", "-DSTREAMING_APPLE_SURFACE_WORKER"] if interactive else ["-DSTREAMING_MEDIA_HEADLESS"]
     libs = ([str(Path(virtual_sdl).resolve()), "-framework", "Foundation", "-framework", "CoreFoundation", "-framework", "CoreServices", "-liconv"]
-            + ["-framework", "OpenGL"]) if interactive else []
+            + ["-framework", "OpenGL", "-framework", "IOSurface"]) if interactive else []
     subprocess.run(["clang++", "-std=c++17", "-O2",
                     "-I../client/include", "-Inative", *flags,
                     *(f"native/external/{part}_worker.cpp" for part in parts),

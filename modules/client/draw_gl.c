@@ -580,10 +580,27 @@ int streaming_gl_draw(void *stage, DrawInputs *in, const StreamingFrameMeta *met
         input = &shared_input;
         output = &shared_output;
     }
-    if (e->run && (current = capture(s, saved.draw, id, input)) && ensure(output, w, h)) {
+    // Metal composites its own picture. GL holds only premultiplied SDR UI.
+    int metal = 0, filtered = 0;
+#ifdef STREAMING_APPLE_METAL
+    extern int streaming_metal_active(void);
+    extern void streaming_metal_overlay(void);
+    extern int streaming_apple_filter_target(const EffectInput *);
+    extern _Bool streaming_metal_pq(void);
+    metal = streaming_metal_active();
+    filtered = streaming_apple_filter_target(e);
+    if (metal && filtered && streaming_metal_pq()) {
+        uint64_t start = clock_us();
+        e->result = e->run(e->context, &frame);
+        e->cpu_us = clock_us() - start;
+        bind_target(s, saved.draw);
+    }
+#endif
+    if (!metal && e->run && (filtered || (current = capture(s, saved.draw, id, input))) &&
+        ensure(output, w, h)) {
         int previous = e->flags & STREAMING_DRAW_PREVIOUS;
-        images[0] = picture(current, whole.destination, STREAMING_IMAGE_PICTURE);
-        unsigned count = 1;
+        unsigned count = 0;
+        if (current) images[count++] = picture(current, whole.destination, STREAMING_IMAGE_PICTURE);
         if (previous && s->history.texture)
             images[count++] = picture(&s->history, whole.destination, STREAMING_IMAGE_PREVIOUS);
         memcpy(images + count, extra, n * sizeof(*extra));
@@ -608,7 +625,7 @@ int streaming_gl_draw(void *stage, DrawInputs *in, const StreamingFrameMeta *met
             if (!in->moves) blit(s, current->texture, whole.source);
         }
     }
-    if (in->moves && (current || (current = capture(s, saved.draw, id, &s->picture)))) {
+    if (!metal && in->moves && (current || (current = capture(s, saved.draw, id, &s->picture)))) {
         place(s, saved.draw, current, in);
         frame.picture = in->shown;
         current = NULL;
@@ -620,7 +637,7 @@ int streaming_gl_draw(void *stage, DrawInputs *in, const StreamingFrameMeta *met
         Layer *slot = &s->layers[i];
         p->shown = p->order = 0;
         unsigned count = 0;
-        if (p->flags & STREAMING_DRAW_PICTURE) {
+        if (!metal && (p->flags & STREAMING_DRAW_PICTURE)) {
             if (!current) current = capture(s, saved.draw, id, &s->picture);
             if (current) images[count++] = picture(current, frame.picture.destination, STREAMING_IMAGE_PICTURE);
         }
@@ -657,6 +674,9 @@ int streaming_gl_draw(void *stage, DrawInputs *in, const StreamingFrameMeta *met
         memcpy(l->input->area, a, sizeof(l->input->area));
         l->input = NULL;
     }
+#ifdef STREAMING_APPLE_METAL
+    if (metal && visible) streaming_metal_overlay();
+#endif
     s->turn = turn ? (s->turn + 1) % turn : 0;
     restore(&saved);
     return 1;

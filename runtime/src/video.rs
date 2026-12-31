@@ -17,6 +17,8 @@ mod dxgi;
 #[cfg(linux_pyrowave)]
 mod fsr_trace;
 mod layers;
+#[cfg(target_os = "macos")]
+mod metal;
 #[cfg(streaming_media)]
 mod timing_snapshot;
 #[cfg(linux_pyrowave)]
@@ -1115,6 +1117,11 @@ struct Frame(
 );
 
 impl Frame {
+    fn luma(&self) -> &[u8] {
+        let bytes = if self.2.ten() { 2 } else { 1 };
+        &self.0[..self.3.pixels() * bytes]
+    }
+
     fn info(&self) -> crate::participation::Picture {
         crate::participation::Picture {
             width: self.3.width,
@@ -1453,13 +1460,17 @@ pub fn with_output<T>(
     #[cfg(sdl_presenter)]
     let planar = profile.ten() || profile.full();
     // The SDL texture is IYUV. Keep 10-bit and 4:4:4 samples in their
-    // negotiated layout through decode and filtering, then upload to Vulkan.
+    // negotiated layout through decode and filtering, then upload to Vulkan or Metal.
     #[cfg(sdl_presenter)]
     let vulkan = cfg!(linux_pyrowave)
         && providers.renderer.is_none()
         && (planar || source.gpu_codec(profile));
     #[cfg(sdl_presenter)]
-    if !vulkan && providers.renderer.is_none() && planar {
+    if !vulkan
+        && providers.renderer.is_none()
+        && planar
+        && !(cfg!(target_os = "macos") && profile.ten() && profile.1)
+    {
         return Err(if cfg!(target_os = "linux") {
             "The built-in SDL renderer supports 8-bit YUV 4:2:0. For 10-bit or 4:4:4 use the SDK Vulkan build or a compatible video-render/1 provider."
         } else {
@@ -1777,6 +1788,8 @@ fn prepare_opengl(_video: &sdl2::VideoSubsystem, builder: &mut sdl2::video::Wind
         attrs.set_context_profile(sdl2::video::GLProfile::GLES);
         attrs.set_context_version(3, 0);
     }
+    #[cfg(target_os = "macos")]
+    _video.gl_attr().set_alpha_size(8);
     builder.opengl();
 }
 
@@ -1842,7 +1855,9 @@ impl Output {
             return Err("invalid SDL renderer policy".into());
         }
         #[cfg(sdl_presenter)]
-        let require_gl = gl == 1 || (scheduled && driver == "x11" && pacing.plugin.is_some());
+        let require_gl = (cfg!(target_os = "macos") && decoder.profile.ten() && decoder.profile.1)
+            || gl == 1
+            || (scheduled && driver == "x11" && pacing.plugin.is_some());
         #[cfg(not(sdl_presenter))]
         let require_gl = gl == 1;
         #[cfg(sdl_presenter)]
@@ -2018,6 +2033,12 @@ impl Output {
             drawing.prepare_stream(&self.canvas);
         }
         let renderer = Box::new(SdlRenderer {
+            #[cfg(target_os = "macos")]
+            metal: if self.decoder.profile.ten() && self.decoder.profile.1 {
+                Some(metal::Presenter::open(&window)?)
+            } else {
+                None
+            },
             #[cfg(target_os = "linux")]
             local: None,
             policy: &mut self.render_policy,
@@ -2169,6 +2190,30 @@ pub struct Playback<'a> {
     recovering: bool,
 }
 
+#[test]
+fn motion_observer_covers_the_last_luma_row_and_excludes_chroma() {
+    let mode = Mode {
+        width: 16,
+        height: 8,
+        fps: 60,
+    };
+    for name in ["h264", "hevc10-hdr", "hevc10-444-hdr"] {
+        let p = Profile::parse(name).unwrap();
+        let mut frame = Frame(
+            vec![0; p.size(mode)],
+            FrameMeta::default(),
+            p,
+            mode,
+            0,
+            None,
+        );
+        let end = if name == "h264" { 128 } else { 256 };
+        frame.0[end - 1] = 17;
+        frame.0[end] = 23;
+        assert_eq!(frame.luma().last(), Some(&17));
+    }
+}
+
 struct ObservePresentation<'a> {
     stats: &'a mut Stats,
     created: Instant,
@@ -2182,7 +2227,7 @@ impl PresentHook<Frame, Box<dyn std::error::Error + Send + Sync>> for ObservePre
     ) -> Result<Submission> {
         let value = self.stats.measure_motion.then(|| {
             let mut hash = DefaultHasher::new();
-            frame.0[..frame.3.pixels()].hash(&mut hash);
+            frame.luma().hash(&mut hash);
             hash.finish()
         });
         let outcome = next(frame)?;

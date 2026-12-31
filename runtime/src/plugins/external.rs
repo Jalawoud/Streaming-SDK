@@ -540,16 +540,22 @@ impl External {
         self.share_surfaces(request, &[handle])
     }
 
-    #[cfg(target_os = "macos")]
-    fn share_surfaces(&mut self, _request: &[u8], _handles: &[usize]) -> Result<bool> {
-        Ok(false)
-    }
-
-    #[cfg(not(target_os = "macos"))]
     fn share_surfaces(&mut self, request: &[u8], handles: &[usize]) -> Result<bool> {
+        #[cfg(target_os = "macos")]
+        if !self.process.port.available()
+            || request.len() != 48
+            || handles.len() != 1
+            || !self.draw_gpu
+        {
+            return Ok(false);
+        }
         let (_budget, until) = Budget::enter(2)?;
         self.drain_layer(until)?;
         let socket = self.socket.as_mut().ok_or("media worker retired")?;
+        #[cfg(target_os = "macos")]
+        self.process
+            .port
+            .offer(handles[0], u32::from_ne_bytes(request[20..24].try_into()?))?;
         send(socket, request, &[], until)?;
         #[cfg(target_os = "linux")]
         socket.send_surfaces(handles, until)?;

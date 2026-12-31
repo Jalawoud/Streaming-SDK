@@ -20,6 +20,8 @@ use std::{
 
 #[path = "../../../launch-sdk/src/private_apple.rs"]
 mod private_apple;
+#[path = "apple/surface.rs"]
+mod surface;
 
 #[derive(Clone)]
 pub(crate) struct Local(Arc<AtomicBool>);
@@ -30,6 +32,7 @@ impl Local {
 }
 
 pub(super) struct Process {
+    pub(super) port: surface::Port,
     pub(super) bindings: Vec<String>,
     live: Local,
     monitor: Option<thread::JoinHandle<()>>,
@@ -190,23 +193,24 @@ pub(super) fn spawn_media(
     if let Some(scene) = scene {
         command.env("STREAMING_LAUNCHER_UI", scene);
     }
-    let mut child = ChildGuard(
-        command
-            .env(
-                "STREAMING_PRIVATE_CGL",
-                if gpu { "hardware" } else { "software" },
-            )
-            .env("SDL_JOYSTICK_HIDAPI", "0")
-            .env("SDL_JOYSTICK_MFI", "0")
-            .env("SDL_JOYSTICK_IOKIT", "0")
-            .env("SDL_VIDEODRIVER", "dummy")
-            .env("SDL_AUDIODRIVER", "dummy")
-            .current_dir("/")
-            .stdin(Stdio::from(OwnedFd::from(remote.try_clone()?)))
-            .stdout(Stdio::from(OwnedFd::from(remote)))
-            .stderr(Stdio::null())
-            .spawn()?,
-    );
+    command
+        .env(
+            "STREAMING_PRIVATE_CGL",
+            if gpu { "hardware" } else { "software" },
+        )
+        .env("SDL_JOYSTICK_HIDAPI", "0")
+        .env("SDL_JOYSTICK_MFI", "0")
+        .env("SDL_JOYSTICK_IOKIT", "0")
+        .env("SDL_VIDEODRIVER", "dummy")
+        .env("SDL_AUDIODRIVER", "dummy")
+        .current_dir("/")
+        .stdin(Stdio::from(OwnedFd::from(remote.try_clone()?)))
+        .stdout(Stdio::from(OwnedFd::from(remote)))
+        .stderr(Stdio::null());
+    let (mut child, port) = surface::spawn(
+        &mut command,
+        effect && std::env::var_os("STREAMING_DISABLE_IOSURFACE").is_none(),
+    )?;
     let live = Local(Arc::new(AtomicBool::new(true)));
     let flag = live.clone();
     let epoch = crate::plugins::authority::generation();
@@ -227,6 +231,7 @@ pub(super) fn spawn_media(
     Ok((
         Endpoint::from_socket(socket),
         Process {
+            port,
             bindings,
             live,
             monitor: Some(monitor),

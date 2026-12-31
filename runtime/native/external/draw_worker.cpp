@@ -27,7 +27,11 @@ bool render(Worker &w, Canvas &canvas, const StreamingDrawMediaV1 &api, bool lay
       (layer && (!api.layer || !in.read(state))) || (!layer && !api.effect)) return false;
   const size_t bytes = pixels(req.width, req.height);
   const bool shared = req.generation != 0;
+#ifdef STREAMING_APPLE_SURFACE_WORKER
+  if (!bytes || (shared && (layer || req.count || !canvas.matches(req)))) return false;
+#else
   if (!bytes || (shared && !layer && req.count != 1)) return false;
+#endif
   Image images[MaxImages];
   StreamingImageV1 views[MaxImages]{};
   for (uint32_t i = 0; i < req.count; ++i) {
