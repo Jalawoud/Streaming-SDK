@@ -23,6 +23,10 @@ enum Record {
         overdue: bool,
         outcome: State,
         capture_us: Option<u64>,
+        // Duration within capture → submit, not another timestamp or time
+        // spent executing the provider. Absent unless both marks were seen.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        poll_wait_us: Option<u64>,
         submit_us: Option<u64>,
         output_us: Option<u64>,
         ready_us: Option<u64>,
@@ -118,6 +122,8 @@ impl VideoTrace {
                 overdue: action.overdue,
                 outcome,
                 capture_us: stage("capture.observed"),
+                poll_wait_us: stage("encoder.poll_blocked")
+                    .and_then(|start| stage("encoder.poll_resumed")?.checked_sub(start)),
                 submit_us: stage("encoder.submitted"),
                 output_us: stage("encoder.output_observed"),
                 ready_us: stage("admission.transport_ready"),
@@ -210,7 +216,7 @@ mod tests {
     fn records_fast_frames_before_incident_filtering_and_accounts_for_loss() {
         let now = Instant::now();
         let mut collector = Collector::new(now, 0, "test".into());
-        let (sender, receiver) = mpsc::sync_channel(1);
+        let (sender, receiver) = mpsc::sync_channel(2);
         collector.video_trace = Some(VideoTrace {
             sender,
             duration: Duration::from_secs(1),
@@ -218,7 +224,7 @@ mod tests {
             observed: 0,
             lost: 0,
         });
-        for id in 1..=2 {
+        for id in 1..=3 {
             collector.record(Event::Queued {
                 id,
                 parent: None,
@@ -231,6 +237,15 @@ mod tests {
                 at: now,
                 terminal_lost: Arc::default(),
             });
+            if id == 1 {
+                for (name, us) in [("encoder.poll_blocked", 420), ("encoder.poll_resumed", 435)] {
+                    collector.record(Event::Stage {
+                        id,
+                        name: name.into(),
+                        at: now + Duration::from_micros(us),
+                    });
+                }
+            }
             collector.record(Event::Stage {
                 id,
                 name: "encoder.output_observed".into(),
@@ -248,14 +263,17 @@ mod tests {
         assert!(!trace.checkpoint(end, 5));
         let sample = serde_json::to_value(receiver.try_recv().unwrap()).unwrap();
         assert_eq!(sample["origin"], "presentation");
+        assert_eq!(sample["poll_wait_us"], 15);
         assert_eq!(sample["output_us"], 2050);
         assert_eq!(sample["outcome"], "completed");
         assert!(sample["ready_us"].is_null());
+        let unblocked = serde_json::to_value(receiver.try_recv().unwrap()).unwrap();
+        assert!(unblocked.get("poll_wait_us").is_none());
         assert!(trace.checkpoint(end, 5));
         assert!(matches!(
             receiver.try_recv().unwrap(),
             Record::Checkpoint {
-                observed: 2,
+                observed: 3,
                 export_dropped: 1,
                 diagnostics_dropped: 5,
                 finished: true

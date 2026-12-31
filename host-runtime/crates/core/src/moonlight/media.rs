@@ -1668,6 +1668,9 @@ fn stream(
                 }
             }
             if let Some(result) = ready(&mut poll_pending) {
+                if let Some((_, flow)) = &staged.waiting {
+                    flow.mark("encoder.poll_resumed");
+                }
                 match result {
                     Ok(units) => send_units(
                         ctx,
@@ -1703,7 +1706,7 @@ fn stream(
                             Err(error) => runtime_error(ctx, &encoder, &error),
                         }
                     } else if now >= next_poll {
-                        match encoder.request_output() {
+                        match encoder.request_output_and_wake(&media_thread) {
                             Ok(receipt) => poll_pending = Some(receipt),
                             Err(LayerError::Busy(_)) => (),
                             Err(error) => runtime_error(ctx, &encoder, &error),
@@ -1832,6 +1835,11 @@ fn stream(
                             continue;
                         }
                         capture_mismatch = None;
+                        // Measure only frames that arrive behind an outstanding
+                        // poll, not the entire idle time since the poll began.
+                        if poll_pending.is_some() {
+                            flow.mark("encoder.poll_blocked");
+                        }
                         staged.offer(frame, flow, ctx.logger);
                     }
                     Ok(None) => {}
@@ -1881,7 +1889,7 @@ fn stream(
                         }
                     }
                 } else if now >= next_poll {
-                    match encoder.request_output() {
+                    match encoder.request_output_and_wake(&media_thread) {
                         Ok(receipt) => poll_pending = Some(receipt),
                         Err(LayerError::Busy(_)) => {}
                         Err(error) => runtime_error(ctx, &encoder, &error),
@@ -1969,7 +1977,7 @@ fn stream(
                 // waitable timer sleep, bounded by the 1 ms media poll period.
                 #[cfg(windows)]
                 thread::sleep(delay);
-                // Capture and encode completions wake the loop immediately.
+                // Capture, encode and output poll completions wake the loop.
                 #[cfg(target_os = "linux")]
                 thread::park_timeout(delay);
             }
