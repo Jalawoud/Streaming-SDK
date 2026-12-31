@@ -1,4 +1,4 @@
-"""Exercise client recovery over private loopback with four prebuilt SDK consumers.
+"""Exercise private client scenarios with four prebuilt SDK consumers.
 
 Build the same consumers and DLLs as headless.py. Supply the directory containing
 the ABI library, peer fixture and consumer-{c,cpp,rust} executables. On Windows
@@ -42,7 +42,7 @@ def seal_pending(data):
         release(dest.data)
 
 
-def run(pre, dirs):
+def run(pre, dirs, scenario):
     import headless as h
     from headless_build import EXE, FIXTURE
 
@@ -50,6 +50,14 @@ def run(pre, dirs):
         shutil.copyfile(pre / name, name)
         print(name, h.digest(Path(name)), flush=True)
     env = h.settings([pre, *dirs])
+    for key in ("SDL_XINPUT_ENABLED", "SDL_DIRECTINPUT_ENABLED", "SDL_JOYSTICK_RAWINPUT",
+                "SDL_JOYSTICK_WGI", "SDL_JOYSTICK_HIDAPI"):
+        env[key] = "0"
+    if h.WIN:
+        for key, name in [("LOCALAPPDATA", "Local"), ("APPDATA", "Roaming")]:
+            folder = Path(env["USERPROFILE"]) / "AppData" / name
+            folder.mkdir(parents=True)
+            env[key] = str(folder)
     commands = {}
     for key, code in [("C", "c"), ("C++", "cpp"), ("Rust", "rust")]:
         exe = Path.cwd() / ("consumer-" + code + EXE)
@@ -61,22 +69,24 @@ def run(pre, dirs):
     for i, (key, cmd) in enumerate(commands.items()):
         case = Path.cwd() / f"case{i}"
         case.mkdir(mode=0o700)
+        if scenario == "session":
+            shutil.copytree(pre / "client-stream", case / "client-stream")
         report = case / "summary.tsv"
         env["STREAMING_PEER_REPORT"] = str(report)
-        subprocess.run([sys.executable, "-Bu", Path(__file__).resolve(), "--case", *cmd],
+        subprocess.run([sys.executable, "-Bu", Path(__file__).resolve(), "--case", scenario, *cmd],
                        env=env, cwd=case, timeout=55, check=True)
         rows = report.read_text().splitlines()
         if reference is None:
             reference = rows
         assert rows == reference
-        for name in ("pair_host", "pair", "host_status", "library", "quit_app"):
-            assert f"client\t{name}\tok" in rows
-        for name in ("pair_host", "pair", "quit_app"):
-            assert f"client\t{name}\terror" in rows
-        if h.WIN:
-            assert rows.count("client\tpair\terror") == 4
-        print(f"PASS {key} {len(rows)} calls, declined PIN, authenticated pending pair and "
-              "pair_host, status, library, quit, denial, stale catalog", flush=True)
+        if scenario == "pairing":
+            for name in ("pair_host", "pair", "host_status", "library", "quit_app"):
+                assert f"client\t{name}\tok" in rows
+            for name in ("pair_host", "pair", "quit_app"):
+                assert f"client\t{name}\terror" in rows
+            if h.WIN:
+                assert rows.count("client\tpair\terror") == 4
+        print(f"PASS {key} {len(rows)} calls, {scenario}", flush=True)
     for row in reference:
         print(row)
     print("PASS client loopback 4 consumers and identical reports", flush=True)
@@ -85,20 +95,20 @@ def run(pre, dirs):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Loopback checks require assertions")
+    from client_supplement import CASES
     if sys.argv[1:2] == ["--case"]:
-        from scenarios import Scenario
-        from linux_client import gamestream
-        del sys.argv[1]
-        for label, recover_host in [("pair", False), ("pair_host", True)]:
-            root = Path.cwd() / label
-            root.mkdir(mode=0o700)
-            gamestream(Scenario, root, recover_host=recover_host)
+        test = CASES[sys.argv[2]]
+        del sys.argv[1:3]
+        root = Path.cwd() / "data"
+        root.mkdir(mode=0o700)
+        test(root)
     else:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("prebuilt", type=Path)
         parser.add_argument("--dll-dir", type=Path, action="append", default=[])
+        parser.add_argument("--scenario", choices=CASES, default="pairing")
         args = parser.parse_args()
         prebuilt = args.prebuilt.resolve(strict=True)
         dirs = [d.resolve(strict=True) for d in args.dll_dir]
         with TemporaryDirectory(prefix="loop-") as d, chdir(d):
-            run(prebuilt, dirs)
+            run(prebuilt, dirs, args.scenario)

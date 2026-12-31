@@ -96,7 +96,7 @@ def transcript(raw):
     return raw
 
 
-def callbacks(Scenario, config, sample):
+def callbacks(Scenario, config, sample, *, clip=None):
     s = Scenario("client", dict(config, linked=dict(filter=True, renderer=True)))
     s.call("fixture_options", dict(decoder="software", managed_plugins=True), None)
     size = dict(width=1280, height=720, fps=60, format=1)
@@ -113,7 +113,11 @@ def callbacks(Scenario, config, sample):
         s.peer("client.renderer.frame", lambda b, expected=frame: b == expected)
     s.peer("client.renderer.close")
     s.peer("client.filter.close")
-    s.call("play_fixture_bytes", sample, None)
+    if clip is None:
+        s.call("play_fixture_bytes", sample, None)
+    else:
+        assert clip.read_bytes() == sample
+        s.call("play_fixture", str(clip), None)
     s.run(subset=True, stdout=transcript)
 
 
