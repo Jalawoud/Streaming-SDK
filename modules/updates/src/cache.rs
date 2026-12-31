@@ -73,12 +73,16 @@ fn lookup(root: &Path, digest: &str, limit: usize) -> Option<Vec<u8>> {
 
 fn publish(root: &Path, digest: &str, data: &[u8]) -> Option<()> {
     let _guard = guard(root, digest)?;
-    if root.join(digest).try_exists().ok()? || !matches(data, digest) {
+    // Inspect the leaf itself, never the target of a pre-existing link.
+    let path = root.join(digest);
+    if path.symlink_metadata().err()?.kind() != std::io::ErrorKind::NotFound
+        || !matches(data, digest)
+    {
         return None;
     }
     // Never modify a pre-existing object, including a link or another
     // account's partial write. A truncated entry is just a cache miss.
-    let mut file = File::create_new(root.join(digest)).ok()?;
+    let mut file = File::create_new(path).ok()?;
     file.write_all(data).ok()
 }
 
@@ -120,6 +124,7 @@ mod tests {
             std::fs::write(root.join("other"), data).unwrap();
             std::os::unix::fs::symlink(root.join("other"), root.join(&digest)).unwrap();
             assert!(lookup(root, &digest, 64).is_none());
+            assert!(publish(root, &digest, data).is_none());
         }
     }
 }
