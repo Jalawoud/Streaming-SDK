@@ -2,6 +2,7 @@
 // Hardware consumes a bounded queue and never waits for plugin IPC.
 #include "audio.h"
 #ifdef _WIN32
+#include "directsound.h"
 #include "period_timer.h"
 #include "wave_output.h"
 #endif
@@ -40,7 +41,7 @@ struct Sink {
   uint32_t frames = 0;
   StreamingAudioMetricsV1 latest{}; // accessed only on the submission thread
   SDL_AudioDeviceID device = 0;
-  bool initialized = false;
+  bool initialized = false, started = false;
 #ifdef _WIN32
   std::unique_ptr<WaveOutput> wave;
 #endif
@@ -102,6 +103,11 @@ struct Sink {
                    SDL_GetCurrentAudioDriver(), channels, rate, frames);
       return false;
     }
+#ifdef _WIN32
+    started = prime_directsound(device, channels, stop);
+#else
+    started = false;
+#endif
     std::fprintf(stderr,
                  "[audio] sandboxed SDL output opened: driver=%s channels=%u rate=%u period=%u\n",
                  SDL_GetCurrentAudioDriver(), channels, rate, frames);
@@ -134,7 +140,6 @@ struct Sink {
       const uint32_t limit = rate / 10 * channels * sizeof(int16_t);
       auto next = Clock::time_point::max();
       uint32_t previous = 0;
-      bool started = false;
 #ifdef _WIN32
       PeriodTimer timer;
 #endif
@@ -163,7 +168,6 @@ struct Sink {
           // SDL does not revive a removed device. Drop new input while
           // reopening the system default, with no hardware handles in IPC.
           reconnect();
-          started = false;
           next = Clock::time_point::max();
           continue;
         }
