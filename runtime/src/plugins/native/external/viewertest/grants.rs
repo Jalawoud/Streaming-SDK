@@ -464,3 +464,87 @@ fn isolated_viewer_monochrome() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires SDK worker isolation and a C11 compiler"]
+fn isolated_viewer_navigation_pair() -> Result<()> {
+    use crate::viewer::navigation;
+    let root = tempfile::tempdir()?;
+    let viewer = Arc::new(Viewer::default());
+    let mut a = Probe::open(
+        &viewer,
+        root.path(),
+        PEER,
+        &[
+            "navigation.menu",
+            "navigation.buttons",
+            "navigation.capture",
+        ],
+        None,
+        true,
+    )?;
+    let mut b = Probe::open(
+        &viewer,
+        root.path(),
+        "core.session-hooks.reader",
+        &["navigation.menu", "navigation.buttons"],
+        None,
+        true,
+    )?;
+    assert!(!Arc::ptr_eq(
+        &surface::channel(&a.hook),
+        &surface::channel(&b.hook)
+    ));
+    assert_eq!(a.snapshot()["navigation"], json!([]));
+    let second = b.snapshot();
+    assert_eq!(
+        second["navigation"],
+        json!([]),
+        "approved second hook lost its route: {second}"
+    );
+    let mut cursor = navigation::Cursor::default();
+    for mask in [0, 0x1000, 0] {
+        assert_eq!(cursor.route(&viewer.navigation, true, None, Some(mask)), 0);
+    }
+    for peer in [&mut a, &mut b] {
+        let changes = peer.snapshot()["menu_buttons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item[1].as_u64().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(changes, [0, 0x1000, 0]);
+    }
+    let panel = crate::desktop::Panel {
+        name: ".probe".into(),
+        image: super::super::image_digest(a.hook.active.module()),
+        focus: true,
+        ..Default::default()
+    };
+    cursor.route(&viewer.navigation, true, Some(&panel), Some(0));
+    assert!(cursor.capture_pad);
+    assert_eq!(
+        cursor.route(&viewer.navigation, true, Some(&panel), Some(0x1100)),
+        0x1100
+    );
+    assert_eq!(a.snapshot()["navigation"], json!(["select"]));
+    let hidden = b.snapshot();
+    assert!(hidden.get("menu_buttons").is_none());
+    assert_eq!(hidden["navigation"], json!([]));
+    a.hook.scope.answer("revoke");
+    assert_eq!(
+        cursor.route(&viewer.navigation, true, None, Some(0x1100)),
+        0x1100
+    );
+    assert!(!cursor.capture_pad);
+    cursor.route(&viewer.navigation, true, None, Some(0));
+    assert_eq!(
+        cursor.route(&viewer.navigation, true, None, Some(0x8010)),
+        0x8010
+    );
+    assert_eq!(b.snapshot()["navigation"], json!(["open"]));
+    println!(
+        "PASS two independent navigation workers, focused delivery, held release, revoked owner and remaining chord"
+    );
+    Ok(())
+}

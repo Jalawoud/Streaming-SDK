@@ -295,9 +295,11 @@ Named surfaces have separate eight-row capacities and do not expose or consume l
 * `stream.read` returns `profile` with requested `kbps`, `vsync` and `vrr` when known. Zero
   bitrate means automatic. No process arguments or PC address are present.
 * `navigation.menu` has a separate, explicit entry in the access review. Use a 10–100 ms
-  poll interval. One approved hook per playback can receive `navigation`, a list of up
-  to eight ordered actions. On a focused client with no other focused panel, player one's
-  Start+Y sends `open`. Only when its own topmost focused overlay has the same ID suffix
+  poll interval. Up to 16 approved hooks per playback receive independent `navigation`
+  lists of up to eight ordered actions. A duplicate panel identity or a full table
+  rejects the access request. On a focused client with no focused panel, player one's
+  Start+Y sends `open` to all live subscribers. Only when its own topmost focused
+  overlay has the same ID suffix
   and worker image can it receive `up`, `down`, `left`, `right`, `select` or `back`.
   These map to D-pad, A and B presses. Only consumed buttons are withheld through release.
   Focus loss clears the queue. After a 250 ms poll gap, pending actions expire and capture
