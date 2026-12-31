@@ -549,6 +549,9 @@ impl Drop for Layer {
     }
 }
 #[cfg(test)]
+mod sampled;
+
+#[cfg(test)]
 mod overlay_tests {
     use super::*;
     #[test]
