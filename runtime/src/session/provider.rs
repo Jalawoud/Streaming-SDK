@@ -36,7 +36,7 @@ pub(crate) trait SessionProvider: Send {
     ) -> Option<Box<dyn Outputs>> {
         None
     }
-    fn desktop(&self) -> Link;
+    fn desktop(&self, allow_input: bool) -> Link;
     fn run(self: Box<Self>, io: StreamIo<'_>) -> Result<()>;
 }
 
@@ -237,7 +237,7 @@ pub(crate) fn without_video(
 ) -> Result<()> {
     let cancellation = Cancellation::default();
     let progress = ConnectionProgress::default();
-    let desktop = session.desktop();
+    let desktop = session.desktop(!options.no_input);
     let (sound, mut output) = sound();
     let io = StreamIo {
         cancellation: &cancellation,
