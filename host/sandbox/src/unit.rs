@@ -510,7 +510,7 @@ mod tests {
                 required: vec![op.clone()],
                 ..Default::default()
             },
-            vec![op],
+            vec![op.clone()],
         )?;
         assert!(media().prepare(Some(&admin)).is_err());
         media().prepare(Some(&encoder))?;
@@ -527,8 +527,34 @@ mod tests {
         combined.observer_error_replies = true;
         assert!(combined.prepare(Some(&encoder)).is_err());
         combined.observer_error_replies = false;
+        // An empty table or an unapproved read slot is discarded. The only
+        // additional file access permitted is a separately approved named read.
+        use crate::files::{FileGrant, FileMode};
         combined.files = Some(FileSet::default());
-        assert!(combined.prepare(Some(&encoder)).is_err());
+        combined.prepare(Some(&encoder))?;
+        assert!(combined.files.is_none());
+        let path = std::env::temp_dir().join(format!("encoder-slot-{}", std::process::id()));
+        std::fs::File::create_new(&path)?;
+        let slot = |access| {
+            FileSet::open(&[FileGrant {
+                name: "preset".into(),
+                path: path.clone(),
+                access,
+            }])
+        };
+        combined.files = Some(slot(FileMode::Read)?);
+        combined.prepare(Some(&encoder))?;
+        assert!(combined.files.is_none());
+        let reader = activation("one", vec![op, FileAction::Read.operation("preset")?]);
+        combined.files = Some(slot(FileMode::Read)?);
+        combined.prepare(Some(&reader))?;
+        assert!(combined.files.is_some());
+        for mode in [FileMode::Write, FileMode::ReadWrite] {
+            combined.files = Some(slot(mode)?);
+            assert!(combined.prepare(Some(&reader)).is_err());
+        }
+        drop(combined);
+        std::fs::remove_file(path)?;
 
         let launch = || Sandbox::supervised("one", b"unused", encoder.clone());
         let unit = || TrustUnit::review(vec![member(encoder.clone())], Consent::Alone);
