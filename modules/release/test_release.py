@@ -9,6 +9,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 
 import build
+import check_beta
 import release as r
 
 
@@ -148,6 +149,37 @@ class Publisher(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_job('stable', requested=str(self.now))
         self.assertNotIn('modules-stable', self.releases)
+
+    def test_public_channel_checks_all_artifacts(self):
+        def read(url, limit):
+            tag, name = url.split('/')[-2:]
+            return self.assets[tag][name]['data']
+
+        with patch.object(check_beta, 'read', read):
+            self.run_job('bootstrap')
+            with self.assertRaisesRegex(ValueError, 'missing'):
+                check_beta.channel(self.pins, 'stable')
+            self.run_job('pre-release')
+            self.run_job('stable', requested=str(self.now))
+            self.assertIn('1 verified', check_beta.channel(self.pins, 'stable'))
+            self.assets['modules-stable'][r.digest(b'[123]')]['data'] = b'[456]'
+            with self.assertRaisesRegex(ValueError, 'bad payload'):
+                check_beta.channel(self.pins, 'stable')
+
+    def test_anonymous_installer_check(self):
+        from io import BytesIO
+        data = b'MZdemo'
+        asset = dict(name='TsukiSetup.exe', state='uploaded', size=len(data), digest='sha256:' + r.digest(data))
+        items = [dict(tag_name='v1.0.0', draft=False, assets=[asset])]
+        with patch.object(check_beta, 'read', side_effect=lambda *args: r.encode(items)), \
+                patch.object(check_beta, 'urlopen', side_effect=lambda *args, **kw: BytesIO(data)):
+            self.assertIn('TsukiSetup.exe', check_beta.installer('Nonary/Tsuki'))
+            asset['digest'] = 'sha256:' + '0' * 64
+            with self.assertRaisesRegex(ValueError, 'digest'):
+                check_beta.installer('Nonary/Tsuki')
+            items.clear()
+            with self.assertRaisesRegex(ValueError, 'no public'):
+                check_beta.installer('Nonary/Tsuki')
 
     def test_wrong_key(self):
         self.keys['pre-release'] = self.keys['stable']
