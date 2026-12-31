@@ -19,6 +19,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     const ID: &str = "test.samples";
     let mut router = Router::new(ID, 1, 0);
     let store = private()?;
+    // Never spend a timed media callback waiting for an acknowledgement from
+    // storage. Keep one bounded, ordered queue of metadata. The tests await
+    // each durable receipt independently before checking the next effect.
+    let (tx, rx) = std::sync::mpsc::sync_channel::<(&'static str, serde_json::Value)>(8);
+    let writer = std::thread::Builder::new()
+        .name("sample-receipts".into())
+        .spawn(move || {
+            for (key, value) in rx {
+                if store.put_json(key, &value).is_err() {
+                    return false;
+                }
+            }
+            true
+        })?;
+    let record = move |key, value| {
+        tx.try_send((key, value))
+            .map_err(|_| InterfaceError::ProviderFailed)
+    };
     add_plan(
         &mut router,
         AUDIO_PLAN.method(ID, 1, 0, "gain"),
@@ -45,6 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             })))
         },
     )?;
+    let feedback = record.clone();
     let mut packet = None;
     add_observer(
         &mut router,
@@ -55,12 +74,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let sequence = report.sequence;
             match &report.effect {
                 HapticEffect::Rumble { low, high } => {
-                    store
-                        .put_json(
-                            "rumble",
-                            &(generation, sequence, (*low, *high) == (600, 1200)),
-                        )
-                        .map_err(|_| InterfaceError::ProviderFailed)?;
+                    feedback(
+                        "rumble",
+                        serde_json::json!([generation, sequence, (*low, *high) == (600, 1200)]),
+                    )?;
                 }
                 HapticEffect::Pcm {
                     first_frame,
@@ -76,12 +93,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     assert_eq!(packet, Some((generation, sequence, value, *first_frame)));
                     packet = Some((generation, sequence, value, *first_frame + 80));
                     if *first_frame == 160 {
-                        store
-                            .put_json(
-                                "haptics",
-                                &(generation, sequence, value == [-2500, -2500], 240),
-                            )
-                            .map_err(|_| InterfaceError::ProviderFailed)?;
+                        feedback(
+                            "haptics",
+                            serde_json::json!([generation, sequence, value == [-2500, -2500], 240]),
+                        )?;
                         packet = None;
                     }
                 }
@@ -89,6 +104,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             d.fulfill(Ok(()))
         },
     )?;
+    let marker = record.clone();
     add_pcm_filter(
         &mut router,
         PCM_FILTER.method(ID, 1, 0, "replace"),
@@ -98,17 +114,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if matches!(r.stream.app_id, 43 | 44 | 47 | 48) {
                 if r.first_frame == 0 {
                     let app = r.stream.app_id;
-                    let entered = move || store.put_json("filter_entered", &app);
                     if matches!(app, 44 | 47) {
                         // The test needs a durable marker before a stall or exit.
-                        entered().map_err(|_| InterfaceError::ProviderFailed)?;
-                    } else {
-                        // A disk sync can exceed the entire multi-stage audio
-                        // budget. The parent independently awaits this one-shot
-                        // receipt for malformed and declined replies.
-                        std::thread::Builder::new()
-                            .spawn(entered)
+                        store
+                            .put_json("filter_entered", &app)
                             .map_err(|_| InterfaceError::ProviderFailed)?;
+                    } else {
+                        marker("filter_entered", app.into())?;
                     }
                 }
                 match r.stream.app_id {
@@ -141,6 +153,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Keep disk writes out of the fragment loop. The host offers a synthetic
     // 240-frame mix in three fragments. Check *each* one before committing a
     // single bounded receipt. Fault cases need their receipt before retirement.
+    let audio = record.clone();
     let mut seen = 0u64;
     let mut generation = None;
     let mut expected_frame = 0;
@@ -165,22 +178,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             let matched = value == [5000, -10000];
             block = None;
-            store
-                .put_json(
-                    "pcm",
-                    &(
-                        r.stream.generation,
-                        seen,
-                        r.first_frame,
-                        r.samples.len(),
-                        matched,
-                    ),
-                )
-                .map_err(|_| InterfaceError::ProviderFailed)?;
-            match r.stream.app_id {
-                43 => std::process::exit(37),
-                44 => std::thread::sleep(std::time::Duration::from_secs(3)),
-                _ => {}
+            let receipt = serde_json::json!([
+                r.stream.generation,
+                seen,
+                r.first_frame,
+                r.samples.len(),
+                matched
+            ]);
+            if matches!(r.stream.app_id, 43 | 44) {
+                store
+                    .put_json("pcm", &receipt)
+                    .map_err(|_| InterfaceError::ProviderFailed)?;
+                if r.stream.app_id == 43 {
+                    std::process::exit(37);
+                }
+                std::thread::sleep(std::time::Duration::from_secs(3));
+            } else {
+                audio("pcm", receipt)?;
             }
             d.fulfill(Ok(()))
         },
@@ -207,16 +221,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 } => 3,
                 _ => 0,
             };
-            store
-                .put_json(
-                    "pad",
-                    &(r.stream.generation, received, r.sequence, r.slot, matched),
-                )
-                .map_err(|_| InterfaceError::ProviderFailed)?;
+            record(
+                "pad",
+                serde_json::json!([r.stream.generation, received, r.sequence, r.slot, matched]),
+            )?;
             d.fulfill(Ok(()))
         },
     )?;
-    router.publish()?;
+    let result = router.publish();
+    if !writer.join().map_err(|_| "Sample receipt writer stopped")? {
+        return Err("Sample receipt was not persisted".into());
+    }
+    result?;
     Ok(())
 }
 #[cfg(not(any(target_os = "linux", windows)))]

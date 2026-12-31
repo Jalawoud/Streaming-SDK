@@ -175,6 +175,31 @@ fn settled() {
 }
 
 #[test]
+#[ignore = "requires a separately built signed sample_worker"]
+fn signed_samples_storage_delay_does_not_retire_processing() {
+    let f = fixture(BOTH);
+    let (b, _watch) = begin(&f, CERT, true, 42, None);
+    let generation = b.bound.as_ref().unwrap().info.generation;
+    let mut events = input(&b);
+    let mut db = rusqlite::Connection::open(&f._db.0).unwrap();
+
+    // A slow receipt must not make the broker revoke the other media hooks.
+    // Block only this disposable fixture's own writer beyond the callback budget.
+    let writer = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    audio(&b, true);
+    std::thread::sleep(Duration::from_millis(160));
+    assert!(metadata::<Audio>(&f, "pcm").is_none());
+    drop(writer);
+    wait(|| metadata::<Audio>(&f, "pcm") == Some((generation, 3, 160, 80, true)));
+    submit(&mut events, stick(0, false), stick(0, true));
+    wait(|| metadata::<Pad>(&f, "pad") == Some((generation, 1, 1, 0, 1)));
+    audio(&b, true);
+    wait(|| metadata::<Audio>(&f, "pcm") == Some((generation, 6, 400, 80, true)));
+}
+
+#[test]
 #[ignore = "build host --test sample_worker and set VIBESHINE_TEST_SAMPLE_WORKER"]
 fn signed_samples_scope_composition_and_withdrawal() {
     let f = fixture(BOTH);
