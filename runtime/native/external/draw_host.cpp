@@ -7,7 +7,9 @@
 #include <cmath>
 #include <cstdio>
 #include <memory>
-#ifdef _WIN32
+#if defined(__APPLE__)
+// App Sandbox media helpers support numerical effect plans only.
+#elif defined(_WIN32)
 #include "draw_d3d_host.h"
 #else
 #include "draw_gl_host.h"
@@ -17,6 +19,7 @@ namespace external {
 namespace {
 using namespace drawing;
 
+#ifndef __APPLE__
 struct Session {
   Presenter presenter;
   Bytes request, response;
@@ -177,6 +180,7 @@ int32_t effect(void *ctx, const StreamingDrawFrameV1 *frame) {
   return paint(ctx, frame, nullptr);
 }
 
+#endif
 int32_t plan(void *ctx, StreamingEffectPlanV1 *result) try {
   Bytes out;
   StreamingEffectPlanV1 reply{};
@@ -190,6 +194,7 @@ int32_t plan(void *ctx, StreamingEffectPlanV1 *result) try {
   return -1;
 }
 
+#ifndef __APPLE__
 int32_t redraw(void *ctx, uint64_t now) try {
   Bytes in, out;
   append(in, now);
@@ -212,8 +217,10 @@ void viewport(void *ctx, StreamingViewportV1 *area) try {
   *area = {};
 }
 
+#endif
 } // namespace
 
+#ifndef __APPLE__
 extern "C" void streaming_draw_submit_layer(const void *, const uint8_t *, size_t, size_t);
 
 // An already visible layer with no inputs can paint while the effect
@@ -275,6 +282,8 @@ extern "C" int streaming_external_gl_surfaces(const EffectInput *in, unsigned w,
 }
 #endif
 
+#endif
+
 bool draw_table(StreamingDrawPlanV1 &api, uint64_t callbacks, uint32_t capabilities) {
   using namespace drawing;
   auto &table = api.draw;
@@ -285,6 +294,9 @@ bool draw_table(StreamingDrawPlanV1 &api, uint64_t callbacks, uint32_t capabilit
     api.plan = plan;
     return true;
   }
+#ifdef __APPLE__
+  return false;
+#else
   if (capabilities & ~(STREAMING_DRAW_PICTURE | STREAMING_DRAW_PREVIOUS)) return false;
   if (!(callbacks & (Layer | Effect | Viewport)) || (callbacks & ~(Layer | Effect | Viewport | Redraw)))
     return false;
@@ -294,11 +306,15 @@ bool draw_table(StreamingDrawPlanV1 &api, uint64_t callbacks, uint32_t capabilit
   table.viewport = callbacks & Viewport ? viewport : nullptr;
   table.redraw = callbacks & Redraw ? redraw : nullptr;
   return true;
+#endif
 }
 
 bool draw_open(Host &h, const StreamingDrawOpenV1 &info) {
   if (h.capabilities == STREAMING_DRAW_PLAN)
     return info.backend == STREAMING_DRAW_PLANNING && !info.device;
+#ifdef __APPLE__
+  return false;
+#else
   auto s = std::make_unique<Session>();
   if (!s->presenter.open(h, info)) return false;
   if ((h.callbacks & Layer) && (h.callbacks & Effect)) {
@@ -312,6 +328,7 @@ bool draw_open(Host &h, const StreamingDrawOpenV1 &info) {
 #endif
   h.extra = s.release();
   return true;
+#endif
 }
 
 #ifdef _WIN32
@@ -333,7 +350,9 @@ extern "C" bool streaming_test_draw_transfer(void *ctx, bool shared, bool mapped
 #endif
 
 void draw_close(Host &h) {
+#ifndef __APPLE__
   delete static_cast<Session *>(h.extra);
+#endif
   h.extra = nullptr;
 }
 } // namespace external

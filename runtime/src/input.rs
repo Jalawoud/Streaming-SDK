@@ -7,7 +7,7 @@ use streaming_client_input::policy;
 mod feedback;
 #[cfg(sdl_controllers)]
 pub(crate) mod haptics;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 pub(crate) mod profile;
 #[cfg(sdl_controllers)]
 mod session_output;
@@ -207,7 +207,7 @@ impl Pad {
         requested
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     pub(crate) fn valid_mapping(&self) -> bool {
         // No guide button, reserved bits or undocumented controller actions.
         self.buttons & !(STANDARD_BUTTONS | 0x3f0000) == 0
@@ -921,7 +921,7 @@ mod session_pads {
         fn ml_pad_is_foreground() -> i32;
         #[cfg(windows)]
         fn ml_pad_read(p: *mut Pad) -> u32;
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         fn streaming_external_input_focus(enabled: i32);
         fn ml_pad_attribute_size(family: u8, caps: u16) -> i32;
         fn ml_pad_arrive(
@@ -1008,7 +1008,7 @@ mod session_pads {
         Virtual,
         Local(Option<sdl::Pads>),
         Package(Instance<Controllers>),
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         Broker(Box<sdl::snapshot::Broker>),
     }
     pub type AttributeSize = fn(u8, u16) -> i32;
@@ -1035,12 +1035,12 @@ mod session_pads {
         ) -> Result<Self> {
             let devices = match factory {
                 _ if synthetic => Devices::Virtual,
-                #[cfg(any(target_os = "linux", windows))]
+                #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
                 Some(factory) if factory.maps_snapshots() => Devices::Broker(Box::new(
                     sdl::snapshot::Broker::open(profile::Profile::existing()?, Some(factory))?,
                 )),
                 Some(factory) => Devices::Package(factory.controllers()?),
-                #[cfg(any(target_os = "linux", windows))]
+                #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
                 None if let Some(profile) =
                     profile::Profile::existing()?.filter(profile::Profile::customized) =>
                 {
@@ -1078,7 +1078,7 @@ mod session_pads {
         }
         fn read(&mut self) -> Result<(Sample, Option<&'static str>)> {
             let result = match &mut self.devices {
-                #[cfg(any(target_os = "linux", windows))]
+                #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
                 Devices::Broker(broker) => {
                     // No fallback through XInput may reveal a hidden controller.
                     return broker.read(self.background || self.focused, self.focused);
@@ -1232,7 +1232,7 @@ mod session_pads {
             }
             #[cfg(not(windows))]
             let focused = self.focused;
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
             if matches!(self.devices, Devices::Package(_)) {
                 // Apply focus to the snapshot before it reaches an isolated
                 // provider, in addition to gating the returned reports below.
@@ -1515,7 +1515,7 @@ mod session_pads {
             self.pads.focused = focused;
             match &mut self.pads.devices {
                 Devices::Local(Some(pads)) => pads.controls.refresh(&viewer.controllers),
-                #[cfg(any(target_os = "linux", windows))]
+                #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
                 Devices::Broker(broker) => broker.refresh_controls(&viewer.controllers),
                 _ => (),
             }
@@ -1553,7 +1553,7 @@ mod session_pads {
                 return;
             }
             let (provider, controls) = match &mut self.pads.devices {
-                #[cfg(any(target_os = "linux", windows))]
+                #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
                 Devices::Broker(broker) => {
                     if let Some((motors, duration)) =
                         feedback::local_effect(at, r.low, r.high, r.duration_ms)

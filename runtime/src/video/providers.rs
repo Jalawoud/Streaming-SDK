@@ -20,7 +20,7 @@ pub(crate) struct Providers {
     pub(super) draws: Factories<VideoDraw>,
     #[cfg(streaming_media)]
     pub(super) sources: Factories<VideoSource>,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     pub(super) isolated: Vec<crate::plugins::sandbox::local::SelectedFilter>,
     pub(super) post: Vec<Box<dyn PostProcess>>,
     #[cfg(streaming_media)]
@@ -32,7 +32,7 @@ pub(crate) struct Providers {
 impl Providers {
     pub fn select(prefs: &mut Preferences, selected: Option<Filter>) -> Result<Self> {
         let mut post: Vec<Box<dyn PostProcess>> = Vec::new();
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         let mut isolated = Vec::new();
         let mut stage = selected;
         while let Some(selected) = stage.take() {
@@ -41,7 +41,7 @@ impl Providers {
                     post.push(Box::new(Grayscale::from_preferences(prefs)?));
                     stage = Some(*next);
                 }
-                #[cfg(any(target_os = "linux", windows))]
+                #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
                 Filter::Native(filters) => isolated = filters,
                 Filter::Grayscale => post.push(Box::new(Grayscale::from_preferences(prefs)?)),
                 Filter::Signed(id, lut) => {
@@ -51,9 +51,9 @@ impl Providers {
             }
         }
         let packaged = prefs.arrange(Slot::VideoFilter)?;
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         let local = isolated.as_slice();
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         if let Some(exclusive) = local.iter().find(|f| f.exclusive)
             && let Some(other) = packaged.plugins.first()
         {
@@ -64,9 +64,9 @@ impl Providers {
             )
             .into());
         }
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         let has_managed = !local.is_empty();
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
         let has_managed = false;
         if (!post.is_empty() || has_managed)
             && let Some(stage) = packaged
@@ -151,7 +151,7 @@ impl Providers {
             draws,
             #[cfg(streaming_media)]
             sources,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
             isolated,
             post,
             #[cfg(streaming_media)]
@@ -171,7 +171,7 @@ impl Providers {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 impl PostProcess for Option<crate::plugins::sandbox::worker::Filter> {
     fn apply(&mut self, frame: &mut Frame) -> Result<()> {
         if let Some(worker) = self

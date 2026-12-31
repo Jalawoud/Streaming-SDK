@@ -7,9 +7,15 @@ use std::{
     sync::{Mutex, MutexGuard, TryLockError},
     time::{Duration, Instant},
 };
+#[cfg(not(target_os = "macos"))]
 use streaming_sandbox::{ClientPlugin, Local, Sandbox, WorkerProcess};
+#[cfg(target_os = "macos")]
+#[path = "external/apple.rs"]
+mod apple;
+#[cfg(target_os = "macos")]
+pub(super) use apple::Local;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "external/linux.rs"]
 mod platform;
 #[cfg(windows)]
@@ -94,6 +100,7 @@ impl Drop for Budget {
 // The channel partition supplies the validated overlay suffix. Plans,
 // controllers and private hooks have no such partition, even when loaded
 // from the same image. A changed mapping requires a new grant.
+#[cfg(not(target_os = "macos"))]
 fn draw_selection<'a>(path: &Path, overlay: Option<&str>, grants: &'a str) -> Option<&'a str> {
     let suffix = overlay.filter(|v| !v.is_empty())?;
     let library = path.file_stem()?.to_str()?;
@@ -136,7 +143,7 @@ fn draw_selection<'a>(path: &Path, overlay: Option<&str>, grants: &'a str) -> Op
     selected
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "macos")))]
 #[test]
 fn only_granted_draw_libraries_get_their_own_adapter() {
     let path = Path::new("core.video-draw.panel.dll");
@@ -272,7 +279,10 @@ impl PendingLayer {
 
 pub(crate) struct External {
     pub(super) draw_gpu: bool,
+    #[cfg(not(target_os = "macos"))]
     process: WorkerProcess<Local>,
+    #[cfg(target_os = "macos")]
+    process: apple::Process,
     socket: Option<Endpoint>,
     starting: bool,
     // Reuse storage across frames, even with small metadata calls in between.
@@ -311,71 +321,81 @@ impl External {
         if !valid(id) || !path.file_stem().and_then(|s| s.to_str()).is_some_and(valid) {
             return Err("invalid external media binding or library name".into());
         }
-        let image: &[u8] = include_bytes!(env!("STREAMING_MEDIA_IMAGE"));
-        #[cfg(windows)]
-        let headless = platform::headless();
-        #[cfg(not(windows))]
-        let headless = false;
-        #[cfg(windows)]
-        let image: &[u8] = if headless {
-            include_bytes!(env!("STREAMING_HEADLESS_MEDIA_IMAGE"))
-        } else {
-            image
+        #[cfg(target_os = "macos")]
+        let (socket, process, gpu, gpu_effect) = {
+            let _ = picture;
+            let (socket, process) = apple::spawn(id, library)?;
+            (socket, process, false, false)
         };
-        #[cfg(target_os = "linux")]
-        let node = platform::draw_node(
-            path,
-            _overlay,
-            std::env::var("STREAMING_DRAW_GPU")
-                .as_deref()
-                .unwrap_or_default(),
-        )
-        .unwrap_or_else(|e| {
-            eprintln!(
-                "[plugins] {id}: selected draw GPU unavailable ({e}), using software rendering"
-            );
-            None
-        });
-        #[cfg(target_os = "linux")]
-        let mut sandbox = match &node {
-            Some(node) => Sandbox::for_draw(id, image, node)?,
-            None => Sandbox::new(id, image),
-        };
-        #[cfg(target_os = "linux")]
-        let gpu = sandbox.resources.gpu.is_some();
-        #[cfg(windows)]
-        let gpu = !headless
-            && draw_selection(
+        #[cfg(not(target_os = "macos"))]
+        let (socket, process, gpu, gpu_effect) = {
+            let image: &[u8] = include_bytes!(env!("STREAMING_MEDIA_IMAGE"));
+            #[cfg(windows)]
+            let headless = platform::headless();
+            #[cfg(not(windows))]
+            let headless = false;
+            #[cfg(windows)]
+            let image: &[u8] = if headless {
+                include_bytes!(env!("STREAMING_HEADLESS_MEDIA_IMAGE"))
+            } else {
+                image
+            };
+            #[cfg(target_os = "linux")]
+            let node = platform::draw_node(
                 path,
                 _overlay,
-                &std::env::var("STREAMING_DRAW_GPU").unwrap_or_default(),
-            ) == Some("hardware");
-        #[cfg(windows)]
-        let mut sandbox = if gpu {
-            Sandbox::for_draw(id, image)?
-        } else {
-            Sandbox::new(id, image)
-        };
-        let gpu_effect = picture && gpu;
-        sandbox.resources.client_plugin = Some(ClientPlugin {
-            library,
-            stock_vrr: None,
-            media: !headless,
-            gpu_effect,
-            stats: std::env::args_os().any(|arg| arg == "--stats"),
-            #[cfg(windows)]
-            sdl_proxy: if !headless {
-                Some(include_bytes!(env!("STREAMING_SDL_PROXY_IMAGE")))
-            } else if _audio {
-                Some(include_bytes!(env!("STREAMING_SDL_AUDIO_IMAGE")))
-            } else {
+                std::env::var("STREAMING_DRAW_GPU")
+                    .as_deref()
+                    .unwrap_or_default(),
+            )
+            .unwrap_or_else(|e| {
+                eprintln!(
+                    "[plugins] {id}: selected draw GPU unavailable ({e}), using software rendering"
+                );
                 None
-            },
-        });
-        let (socket, process) = Endpoint::spawn(sandbox)?;
-        if headless {
-            eprintln!("[plugins] {id}: noninteractive station, headless media dispatcher");
-        }
+            });
+            #[cfg(target_os = "linux")]
+            let mut sandbox = match &node {
+                Some(node) => Sandbox::for_draw(id, image, node)?,
+                None => Sandbox::new(id, image),
+            };
+            #[cfg(target_os = "linux")]
+            let gpu = sandbox.resources.gpu.is_some();
+            #[cfg(windows)]
+            let gpu = !headless
+                && draw_selection(
+                    path,
+                    _overlay,
+                    &std::env::var("STREAMING_DRAW_GPU").unwrap_or_default(),
+                ) == Some("hardware");
+            #[cfg(windows)]
+            let mut sandbox = if gpu {
+                Sandbox::for_draw(id, image)?
+            } else {
+                Sandbox::new(id, image)
+            };
+            let gpu_effect = picture && gpu;
+            sandbox.resources.client_plugin = Some(ClientPlugin {
+                library,
+                stock_vrr: None,
+                media: !headless,
+                gpu_effect,
+                stats: std::env::args_os().any(|arg| arg == "--stats"),
+                #[cfg(windows)]
+                sdl_proxy: if !headless {
+                    Some(include_bytes!(env!("STREAMING_SDL_PROXY_IMAGE")))
+                } else if _audio {
+                    Some(include_bytes!(env!("STREAMING_SDL_AUDIO_IMAGE")))
+                } else {
+                    None
+                },
+            });
+            let (socket, process) = Endpoint::spawn(sandbox)?;
+            if headless {
+                eprintln!("[plugins] {id}: noninteractive station, headless media dispatcher");
+            }
+            (socket, process, gpu, gpu_effect)
+        };
         let access = if gpu_effect {
             "selected draw GPU, isolated picture effect"
         } else if gpu {
@@ -450,6 +470,12 @@ impl External {
         self.share_surfaces(request, &[handle])
     }
 
+    #[cfg(target_os = "macos")]
+    fn share_surfaces(&mut self, _request: &[u8], _handles: &[usize]) -> Result<bool> {
+        Ok(false)
+    }
+
+    #[cfg(not(target_os = "macos"))]
     fn share_surfaces(&mut self, request: &[u8], handles: &[usize]) -> Result<bool> {
         let (_budget, until) = Budget::enter(2)?;
         self.drain_layer(until)?;
@@ -552,7 +578,7 @@ impl External {
         let mut short = [0u8; HEADER + 1 + 64];
         let output = if peer {
             self.peer_reply.resize(
-                HEADER + 1 + 4 + streaming_sandbox::peers::MAX_CONNECTED_CHUNK,
+                HEADER + 1 + 4 + super::native::protocol::peer::MAX_CONNECTED_CHUNK,
                 0,
             );
             self.peer_reply.as_mut_slice()

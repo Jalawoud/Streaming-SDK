@@ -9,7 +9,7 @@ inline constexpr auto coreSandboxKey = "launcher/v1/sandboxCorePlugins";
 // Require an explicit opt-out. Missing, malformed and pre-worker settings
 // must all keep the SDK's default User workers.
 inline bool savedCoreSandbox(const QSettings &settings) {
-#if defined(Q_OS_LINUX) || defined(Q_OS_WIN)
+#if defined(Q_OS_LINUX) || defined(Q_OS_WIN) || defined(Q_OS_MACOS)
   return settings.value(coreSandboxKey, true).toString() != "false";
 #else
   Q_UNUSED(settings);
@@ -111,7 +111,7 @@ inline bool initializePluginRuntime(bool smoke) {
     if (pluginGuestFd < 0) qWarning("Cannot create a guest administrator namespace for local filters");
   }
 #endif
-#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
   localFilterWorkersReady = !smoke;
 #else
   Q_UNUSED(smoke);

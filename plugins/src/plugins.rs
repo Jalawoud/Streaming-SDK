@@ -6,7 +6,7 @@ pub(crate) mod claims;
 pub mod client_protocol;
 mod dependencies;
 pub(crate) mod live;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 pub mod local;
 pub mod manifest;
 pub mod packaged;
@@ -99,7 +99,7 @@ pub struct Verified {
     pub operation: Operation,
 }
 pub enum Operation {
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     Native(local::Image),
     Luma(Box<LumaLut>),
     Face(FaceMap),
@@ -107,7 +107,7 @@ pub enum Operation {
 impl Operation {
     pub fn contract(&self) -> &'static str {
         match self {
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
             Self::Native(_) => local::CONTRACT,
             Self::Luma(_) => LUT_CONTRACT,
             Self::Face(_) => PAD_CONTRACT,
@@ -268,7 +268,7 @@ pub fn parse_lut(data: &[u8]) -> Result<LumaLut> {
 }
 
 pub enum Filter {
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     Native(Vec<local::SelectedFilter>),
     Grayscale,
     /// Built-in monochrome conversion precedes managed processing.
@@ -437,7 +437,7 @@ impl Selected {
         let ids = signed
             .into_iter()
             .chain(self.pad.as_ref().map(|(id, _)| id.as_str()));
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         let ids = {
             let local = match filter {
                 Some(Filter::Native(filters)) => filters.as_slice(),

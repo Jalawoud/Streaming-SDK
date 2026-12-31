@@ -7,7 +7,28 @@ use std::{
     sync::{Mutex, OnceLock, Weak},
     time::{Duration, Instant},
 };
-use streaming_sandbox::peers::{MAX_CONNECTED_CHUNK, PeerGrant};
+#[cfg(not(target_os = "macos"))]
+pub(crate) use streaming_sandbox::peers::MAX_CONNECTED_CHUNK;
+#[cfg(not(target_os = "macos"))]
+use streaming_sandbox::peers::PeerGrant;
+#[cfg(target_os = "macos")]
+pub(crate) const MAX_CONNECTED_CHUNK: usize = u16::MAX as usize;
+
+// The Apple dispatcher has no ambient network service. Its sole operation
+// is a connected TCP stream to the literal operator endpoint. Validate both
+// the reviewed address and the socket returned by an embedding resolver.
+#[cfg(target_os = "macos")]
+fn check_endpoint(endpoint: SocketAddr) -> Result<()> {
+    if endpoint.port() == 0
+        || endpoint.ip().is_unspecified()
+        || endpoint.ip().is_multicast()
+        || endpoint.ip().to_canonical() != endpoint.ip()
+        || matches!(endpoint, SocketAddr::V6(v6) if v6.flowinfo() != 0)
+    {
+        return Err("expected exact unicast TCP destination".into());
+    }
+    Ok(())
+}
 
 #[path = "review.rs"]
 pub(crate) mod review;
@@ -90,7 +111,15 @@ impl ProtocolRequest {
         if self.activation != authority::generation() {
             return Err("stale protocol approval".into());
         }
+        #[cfg(not(target_os = "macos"))]
         PeerGrant::connected_tcp("protocol".into(), endpoint, &stream)?;
+        #[cfg(target_os = "macos")]
+        {
+            check_endpoint(endpoint)?;
+            if stream.peer_addr()? != endpoint {
+                return Err("connected socket does not match the approved peer".into());
+            }
+        }
         stream.set_nonblocking(true)?;
         let connection = Arc::new(Mutex::new(Some(Connection {
             stream,

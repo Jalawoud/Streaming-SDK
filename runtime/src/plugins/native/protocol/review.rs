@@ -65,9 +65,13 @@ fn read(path: &Path) -> Result<(Review, String)> {
         {
             return Err("invalid reviewed provider".into());
         }
+        #[cfg(target_os = "macos")]
+        check_endpoint(binding.endpoint)?;
+        #[cfg(not(target_os = "macos"))]
         let grant: PeerGrant = serde_json::from_value(
             json!({"transport":"tcp","name":"protocol","peer":binding.endpoint}),
         )?;
+        #[cfg(not(target_os = "macos"))]
         PeerGrant::operations(&[grant])?;
     }
     let fingerprint = openssl::sha::sha256(&serde_json::to_vec(&(

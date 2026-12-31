@@ -292,7 +292,7 @@ impl Options {
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 pub(crate) fn reviewed_stream(
     address: &str,
     app: &str,
@@ -314,7 +314,7 @@ pub(crate) fn reviewed_stream(
 
 pub fn stream(address: &str, app: &str, signal: &Arc<AtomicBool>, options: Options) -> Result<()> {
     // A reconnect reuses the command scope but never its worker authority.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     crate::plugins::authority::rotate();
     stream_active(address, app, signal, options)
 }

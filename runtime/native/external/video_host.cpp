@@ -4,7 +4,9 @@
 #include "planes.h"
 #include "media_wire.h"
 #include "pixel_surface.h"
+#ifndef __APPLE__
 #include "repair_host.h"
+#endif
 #include <SDL.h>
 #include <algorithm>
 #include <condition_variable>
@@ -361,9 +363,13 @@ int32_t source(void *ctx, uint64_t now, StreamingSourceImageV1 *image) try {
 bool table(StreamingMediaV1 *api, uint64_t callbacks) {
   const auto caps = api->capabilities;
   if (!strcmp(api->contract, "video-repair/1")) {
+#ifdef __APPLE__
+    return false;
+#else
     if (!repair::policy(caps) || callbacks != bit(Repair)) return false;
     api->size = sizeof(StreamingRepairMediaV1);
     reinterpret_cast<StreamingRepairMediaV1 *>(api)->repair = repair::render;
+#endif
   } else if (!strcmp(api->contract, "video-decode/1")) {
     if (caps == STREAMING_DECODE_POLICY && callbacks == bit(ChooseDecoder)) {
       api->size = sizeof(StreamingDecodePolicyV1);
@@ -440,8 +446,12 @@ bool open(Host &h, const StreamingOpenV1 &info) {
   const auto bytes = frame_bytes(info);
   if (!bytes) return false;
   if (h.contract == "video-repair/1") {
+#ifdef __APPLE__
+    return false;
+#else
     h.extra = streaming_repair_policy_open(&info, &h, repair::plan);
     return h.extra != nullptr;
+#endif
   } else if (h.contract == "video-source/1") {
     h.extra = new Source(&h);
   } else {
@@ -456,14 +466,20 @@ bool open(Host &h, const StreamingOpenV1 &info) {
 }
 
 void reset(Host &h) {
+#ifndef __APPLE__
   if (h.contract == "video-repair/1") streaming_repair_broker()->reset(h.extra);
-  else if (h.contract == "video-source/1") static_cast<Source *>(h.extra)->clear();
+  else
+#endif
+  if (h.contract == "video-source/1") static_cast<Source *>(h.extra)->clear();
   else state(&h).pending.clear();
 }
 
 void close(Host &h) {
+#ifndef __APPLE__
   if (h.contract == "video-repair/1") streaming_repair_broker()->close(h.extra);
-  else if (h.contract == "video-source/1") delete static_cast<Source *>(h.extra);
+  else
+#endif
+  if (h.contract == "video-source/1") delete static_cast<Source *>(h.extra);
   else delete static_cast<Video *>(h.extra);
   h.extra = nullptr;
 }

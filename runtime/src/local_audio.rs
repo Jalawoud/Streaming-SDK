@@ -466,7 +466,7 @@ pub(crate) fn open_output(
             };
             // Only this decoded-playback path immediately consumes its
             // report. Protocol sinks poll the clock independently.
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
             output.device.batch_playback_reports();
             Ok(Box::new(output))
         }

@@ -26,8 +26,14 @@ pub(crate) fn hosted_status() -> Result<&'static str> {
     }
 }
 
+enum Backend {
+    Builtin(Builtin),
+    #[cfg(target_os = "macos")]
+    Apple(streaming_client_launch_sdk::apple::Channel, u64),
+}
+
 pub(crate) struct LaunchWorker {
-    backend: Builtin,
+    backend: Backend,
     context: LaunchContext,
 }
 
@@ -35,7 +41,7 @@ impl LaunchWorker {
     #[cfg(any(windows, target_os = "linux"))]
     pub(crate) fn isolated(id: &'static str, context: LaunchContext, image: &[u8]) -> Result<Self> {
         Ok(Self {
-            backend: Builtin::launch(id, image)?,
+            backend: Backend::Builtin(Builtin::launch(id, image)?),
             context,
         })
     }
@@ -49,14 +55,26 @@ impl LaunchWorker {
             }
             #[cfg(any(windows, target_os = "linux"))]
             return Self::isolated(id, context, image);
-            #[cfg(not(any(windows, target_os = "linux")))]
+            #[cfg(target_os = "macos")]
+            {
+                let generation = super::authority::generation();
+                let dir = tempfile::tempdir()?;
+                let worker =
+                    streaming_client_launch_sdk::apple::Channel::start(id, image, dir.path())?;
+                eprintln!("[plugins] {id}: private macOS App Sandbox launch worker");
+                return Ok(Self {
+                    backend: Backend::Apple(worker, generation),
+                    context,
+                });
+            }
+            #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
             {
                 let _ = image;
                 return Err("Launch worker isolation unavailable on this platform".into());
             }
         }
         Ok(Self {
-            backend: Builtin::new(id)?,
+            backend: Backend::Builtin(Builtin::new(id)?),
             context,
         })
     }
@@ -68,7 +86,20 @@ impl Worker for LaunchWorker {
     }
 
     fn request(&mut self, input: &[u8], max_reply: usize) -> Result<Vec<u8>> {
-        self.backend.request(input, max_reply)
+        match &mut self.backend {
+            Backend::Builtin(b) => b.request(input, max_reply),
+            #[cfg(target_os = "macos")]
+            Backend::Apple(worker, epoch) => {
+                if super::authority::generation() != *epoch {
+                    return Err("stale launch activation".into());
+                }
+                let result = worker.request(input, max_reply)?;
+                if super::authority::generation() != *epoch {
+                    return Err("launch activation changed".into());
+                }
+                Ok(result)
+            }
+        }
     }
 }
 

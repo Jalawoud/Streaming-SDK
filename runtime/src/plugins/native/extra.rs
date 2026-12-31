@@ -55,16 +55,16 @@ impl Instance<Desktop> {
             14 => "borderless",
             _ => return false,
         };
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         if let Some(digest) = external::image_digest(self.module()) {
             let expected = format!("{}:{}:{name}", self.id(), hex::encode(digest));
             if !grants.split(',').any(|item| item == expected) {
                 return false;
             }
         }
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
         let _ = (name, grants);
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         if !external::current_activation(self.module()) {
             return false;
         }
@@ -235,7 +235,7 @@ impl Instance<Audio> {
 }
 #[cfg(sdl_controllers)]
 impl Instance<Controllers> {
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     pub(crate) fn map_pads(
         &mut self,
         samples: &[abi::extra::PadSnapshot],
@@ -267,7 +267,7 @@ impl Instance<Controllers> {
         Ok(())
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     pub(crate) fn feedback_at(
         &mut self,
         token: u32,

@@ -28,7 +28,7 @@ pub use library_view::{LibraryDecoration, LibraryTitle, project_library};
 mod launcher_worker;
 mod plugins;
 pub use hosts::*;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 pub use plugins::native::protocol::peer::{
     ProtocolPeer, ProtocolRequest, ProtocolRevocation, install_protocol_peer_resolver,
 };
@@ -107,6 +107,7 @@ const USAGE: &str = "Usage: {program} <command>\n\
     plugins check-media\n\
     plugins lock [COMMIT]\n\
     plugins list\n\
+    plugins connected-v1 inspect FILE | plugins connected-v1 run FILE RECEIPT COMMAND TARGET [APP] (Linux, Windows, macOS)\n\
     plugins peers-v1 inspect FILE | plugins peers-v1 run FILE APPROVED_RECEIPT (Linux, Windows)\n\
     plugins peers-v1 library FILE APPROVED_RECEIPT (approved display rows on stdin)\n\
     plugins peers-v1 limits FILE APPROVED_RECEIPT AXES [and FILE APPROVED_RECEIPT AXES]... preview KBPS STEP HORIZON_US\n\
@@ -252,9 +253,9 @@ fn usage() -> String {
 fn run() -> control::Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     use plugins::native::protocol::peer::review;
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     let (args, peer_review) = match args.as_slice() {
         ["plugins", "connected-v1", "inspect", file] => return review::inspect(Path::new(file)),
         ["plugins", "connected-v1", "run", file, receipt, rest @ ..]
@@ -321,14 +322,14 @@ fn run() -> control::Result<()> {
         _ => (args, None),
     };
     let _scope = plugins::authority::enter(&args)?;
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     if let (Some((file, receipt)), ["stream", address, app]) = (peer_review, args.as_slice()) {
         // A peer receipt is good for one session. No automatic Play retry
         // or transition to an ordinary provider after withdrawal.
         let options = Stream::cli(&[])?;
         return session::reviewed_stream(address, app, &interrupt()?, options, file, receipt);
     }
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     let _peer_grant = peer_review
         .map(|(file, receipt)| review::activate(file, receipt, &args))
         .transpose()?;
@@ -376,7 +377,7 @@ fn run() -> control::Result<()> {
         ["data-stream-v1", target] => plugins::native::extra::transfer(target)?,
         ["fixture"] if fixture() => {}
         ["fixture"] => return Err("unexpected fixture output".into()),
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         [command @ ("ui-controllers-v1" | "ui-controllers-set-v1" | "ui-controller-policy-v1")] => {
             input::profile::command(command)?;
         }

@@ -3,7 +3,7 @@
 //! Handles stay on one thread. The session adapter alone transfers exclusive
 //! ownership of a negotiated session to its worker, as required by its ABI.
 pub(crate) mod draw;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod external;
 pub(crate) mod extra;
 pub(crate) mod hooks;
@@ -101,6 +101,19 @@ unsafe extern "C" {
 fn dispatch(slot: Slot, provider: &Provider) -> Result<abi::Dispatch> {
     // Linked callbacks belong to the application itself. Registration
     // rejects file references, imports and exports on such providers.
+    #[cfg(target_os = "macos")]
+    if !provider.is_linked() {
+        let sealed = provider
+            .path()
+            .extension()
+            .is_some_and(|ext| ext == "media");
+        if authority::isolated() && !sealed {
+            return Err(format!("{} requires a sealed Apple .media package for isolation, refusing in-process loading", provider.id()).into());
+        }
+        if sealed && !authority::isolated() {
+            return Err("Apple media packages require App Sandbox isolation".into());
+        }
+    }
     if provider.is_linked() || !authority::isolated() {
         return Ok(abi::Dispatch {
             grants: authority::callbacks(slot, provider)?,
@@ -114,8 +127,17 @@ fn dispatch(slot: Slot, provider: &Provider) -> Result<abi::Dispatch> {
 // The isolated entry point is also used by integration fixtures to force the
 // same path in test builds, which otherwise default to trusted in-process code.
 fn isolated(slot: Slot, provider: &Provider) -> Result<abi::Dispatch> {
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     let grants = authority::callbacks(slot, provider)?;
+    #[cfg(target_os = "macos")]
+    if slot == Slot::VideoRepair {
+        return Err(format!(
+            "{} requires an unavailable Apple sandbox graphics route for {}",
+            provider.id(),
+            slot.interface()
+        )
+        .into());
+    }
     #[cfg(any(windows, target_os = "linux"))]
     if slot == Slot::VideoRepair
         && provider.id() == "core.video-repair.fsr3"
@@ -145,7 +167,7 @@ fn isolated(slot: Slot, provider: &Provider) -> Result<abi::Dispatch> {
             }),
         });
     }
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     if matches!(
         slot,
         Slot::Decoder
@@ -190,6 +212,10 @@ pub(super) fn install_frame_clock() {
 }
 
 pub(crate) fn preflight(args: &[&str]) -> Result<bool> {
+    #[cfg(target_os = "macos")]
+    if authority::isolated() && matches!(args, ["plugins", "check-pacing" | "check-workers", ..]) {
+        return Err("macOS App Sandbox supports signed media and launch packages only. External pacing and shared core workers are unavailable".into());
+    }
     if args == ["plugins", "check-media"] {
         // SAFETY: check the authority and binding before each load. The
         // broker uses a static repair table and a platform-native path.
@@ -517,7 +543,7 @@ impl Instance<VideoRepair> {
 
 #[cfg(sdl_controllers)]
 impl Factory<Controllers> {
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     pub(crate) fn maps_snapshots(&self) -> bool {
         self.module().extensions.extra.snapshots.map.is_some()
     }
@@ -540,13 +566,13 @@ impl Factory<Controllers> {
 
     pub fn controllers(self) -> Result<Instance<Controllers>> {
         let source = self.open(Open::default())?;
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         {
             let mut source = source;
             crate::input::profile::install_legacy(&mut source)?;
             Ok(source)
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
         Ok(source)
     }
 }
@@ -687,7 +713,7 @@ impl Instance<VideoFilter> {
 
 #[cfg(sdl_controllers)]
 impl Instance<Controllers> {
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     pub(crate) fn image_digest(&self) -> Option<[u8; 32]> {
         external::image_digest(self.module())
     }

@@ -1,10 +1,12 @@
 //! Legacy Linux library admission and the Linux fixed-frame socket transport.
 use super::super::LocalPermissions;
-use super::{Config, Filter, FrameMeta, Image, Mode, Process, Profile, Result, metadata};
+use super::{
+    Config, Filter, FrameMeta, Image, Mode, Process, Profile, Result, metadata, receive, send,
+};
 use std::{
     ffi::{CString, c_char},
     fs::{self, File},
-    io::{IoSlice, Read, Write},
+    io::{Read, Write},
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::{
@@ -84,47 +86,6 @@ pub(super) fn frame_sockets(bytes: usize) -> std::io::Result<(UnixStream, UnixSt
         }
     }
     Ok(pair)
-}
-
-// Absolute deadline even if a worker dribbles bytes to reset a socket timeout.
-fn remaining(until: Instant) -> Result<Duration> {
-    until
-        .checked_duration_since(Instant::now())
-        .filter(|left| !left.is_zero())
-        .ok_or_else(|| "plugin timeout".into())
-}
-
-// Send the fixed prefix and large payload together without copying pixels.
-// Partial writes can stop on either side of the record boundary.
-pub(super) fn send(
-    socket: &mut UnixStream,
-    prefix: &[u8],
-    data: &[u8],
-    until: Instant,
-) -> Result<()> {
-    let mut parts = [IoSlice::new(prefix), IoSlice::new(data)];
-    let mut rest = &mut parts[..];
-    while !rest.is_empty() {
-        socket.set_write_timeout(Some(remaining(until)?))?;
-        let n = socket.write_vectored(rest)?;
-        if n == 0 {
-            return Err("native plugin worker disconnected".into());
-        }
-        IoSlice::advance_slices(&mut rest, n);
-    }
-    Ok(())
-}
-
-pub(super) fn receive(socket: &mut UnixStream, mut bytes: &mut [u8], until: Instant) -> Result<()> {
-    while !bytes.is_empty() {
-        socket.set_read_timeout(Some(remaining(until)?))?;
-        let n = socket.read(bytes)?;
-        if n == 0 {
-            return Err("native plugin worker disconnected".into());
-        }
-        bytes = &mut bytes[n..];
-    }
-    Ok(())
 }
 
 pub(super) fn open(

@@ -140,7 +140,7 @@ impl Manager {
         let filter = if slot == Slot::VideoFilter {
             let mut frame = FilterFrame::layout(&info).ok_or("invalid filter dimensions")?;
             let (ops, _) = self.managed(stream_supports_face_maps())?;
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
             if matches!(ops.filter, Some(Filter::Native(..))) {
                 return Err("local filters require the player sandbox".into());
             }

@@ -3,13 +3,13 @@
 pub(crate) mod authority;
 #[path = "../launch-providers.rs"]
 mod distribution;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 pub(crate) mod external;
 pub(crate) mod launch;
 #[allow(unsafe_code)]
 pub(crate) mod native;
 pub(crate) mod recommendations;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 #[allow(unsafe_code)]
 pub(crate) mod sandbox;
 #[allow(unsafe_code)]

@@ -35,7 +35,9 @@ The trusted Rust application may install [`install_protocol_peer_resolver`](src/
 
 ### Operator review in the Tsuki backend
 
-Linux and Windows operators can authorize connected callbacks for one invocation. This command follows the existing explicit review and receipt pattern. It is available only with isolated providers. No launcher, provider message, settings file or advertised capability automatically activates it. The reviewer must independently verify the exact endpoint with the owner of the paired service. An ordinary GameStream pairing does not authorize a third-party protocol.
+For macOS, use a [sealed media package](sandbox-providers.md#sealed-media-libraries-on-macos) for each role and review the SHA-256 of the entire .media file. Host and session providers use distinct bundle identities, even with the same source library. The Apple broker validates an exact TCP endpoint and checks the connected peer address. The Linux and Windows PeerGrant crate is platform-specific. All three use the same role, image, invocation, operation and lifetime checks in the application.
+
+Linux, Windows and macOS operators can authorize connected callbacks for one invocation. This command follows the existing explicit review and receipt pattern. It is available only with isolated providers. No launcher, provider message, settings file or advertised capability automatically activates it. The reviewer must independently verify the exact endpoint with the owner of the paired service. An ordinary GameStream pairing does not authorize a third-party protocol.
 
 Create a local JSON file containing the exact command and independently approved provider metadata. Replace this illustrative hash and loopback endpoint with verified values.
 

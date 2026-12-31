@@ -1455,7 +1455,7 @@ pub fn with_output<T>(
     let upload = fixture
         || providers.decoder.as_ref().is_some_and(|d| !d.policy_only())
         || profile.0 < 0x10000;
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     let workers = providers
         .isolated
         .into_iter()
@@ -1488,7 +1488,7 @@ pub fn with_output<T>(
         vulkan && !upload && post.is_empty() && providers.filters.is_empty(),
         &mut workers,
     )?;
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     for worker in workers {
         post.push(Box::new(Some(worker)));
     }

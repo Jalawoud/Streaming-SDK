@@ -3,7 +3,7 @@
 use super::packaged::{Provider, Slot};
 use crate::control::Result;
 use std::sync::OnceLock;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use streaming_security::{Mediator, Operation};
 
@@ -24,15 +24,15 @@ static ACTIVE: std::sync::Mutex<Option<Command>> = std::sync::Mutex::new(None);
 
 // Worker registry keys include the actual activation, not just the provider
 // path. A reconnect can leave a retiring observer alive in another thread.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) fn generation() -> u64 {
     GENERATION.load(Ordering::Acquire)
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) fn rotate() {
     GENERATION.fetch_add(1, Ordering::AcqRel);
 }
@@ -43,7 +43,7 @@ pub(crate) struct Scope;
 
 impl Drop for Scope {
     fn drop(&mut self) {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         rotate();
         #[cfg(any(windows, target_os = "linux"))]
         super::sdk_worker::shutdown();
@@ -170,34 +170,40 @@ pub(crate) fn isolated() -> bool {
     }
     static ISOLATED: OnceLock<bool> = OnceLock::new();
     *ISOLATED.get_or_init(|| {
-        cfg!(any(windows, target_os = "linux"))
+        cfg!(any(target_os = "linux", windows, target_os = "macos"))
             && !cfg!(test)
             && std::env::var_os("STREAMING_CORE_SANDBOX").as_deref() != Some("off".as_ref())
     })
 }
 
 pub(crate) fn playback(live: bool, managed: bool) -> Result<Scope> {
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     if managed {
         super::sandbox::prepare_managed();
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     let _ = managed;
     enter(&[if live { "stream" } else { "video-fixture" }])
 }
 
 pub(crate) fn enter(args: &[&str]) -> Result<Scope> {
-    if cfg!(any(windows, target_os = "linux")) && !isolated() && !cfg!(test) {
+    if cfg!(any(target_os = "linux", windows, target_os = "macos")) && !isolated() && !cfg!(test) {
         eprintln!("[plugins] WARNING: native core plugins have full client access");
+    }
+    #[cfg(target_os = "macos")]
+    if isolated() && !cfg!(test) {
+        eprintln!(
+            "[plugins] App Sandbox required for external media, application built-ins remain linked"
+        );
     }
     super::native::install_frame_clock();
     let mut active = ACTIVE.lock().unwrap();
     if active.is_some() {
         return Err("another client command is active".into());
     }
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     super::sandbox::prepare_local(args);
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     rotate();
     *active = Command::select(args);
     Ok(Scope)

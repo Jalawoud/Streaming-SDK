@@ -31,7 +31,7 @@ struct Request {
 pub(crate) fn project(s: sdk::Selected, active: Vec<sdk::ActivePlugin>) -> Result<Vec<u8>> {
     let filter = match s.filter {
         None => None,
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         Some(sdk::Filter::Native(..)) => {
             // A data-only ABI response cannot execute or export an isolated image.
             return Err(Error::failed("local filters require the player sandbox"));

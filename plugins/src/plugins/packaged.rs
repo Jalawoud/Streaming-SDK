@@ -901,6 +901,12 @@ impl Slot {
             return Ok(None);
         }
         let dir = exe.parent().ok_or("cannot locate application package")?;
+        #[cfg(target_os = "macos")]
+        if dir.ends_with("Contents/MacOS") {
+            // The MacOS directory is restricted to signed executables.
+            // Resolve package resources from the containing bundle only.
+            return Ok(Some(dir.parent().unwrap().join("Resources/core-plugins")));
+        }
         Ok(Some(if cfg!(windows) && matches!(self, Self::LauncherUi) {
             dir.join("UI/core-plugins")
         } else {
@@ -1176,6 +1182,20 @@ impl Slot {
         let d = &mut p.descriptor;
         d.packaged = true;
         p.path = root.join(format!("{}.{ext}", p.library.as_ref().unwrap_or(&d.id)));
+        #[cfg(target_os = "macos")]
+        if Self::MEDIA.contains(&self) && ext == "dylib" {
+            let sealed = p.path.with_extension("media");
+            match fs::symlink_metadata(&sealed) {
+                Ok(meta) if meta.is_file() && !p.path.try_exists()? => p.path = sealed,
+                Ok(_) => {
+                    return Err(
+                        format!("ambiguous or invalid Apple media package for {}", d.id).into(),
+                    );
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                Err(error) => return Err(error.into()),
+            }
+        }
         if !fs::symlink_metadata(&p.path).is_ok_and(|m| m.is_file()) {
             return Err(format!("missing {slot} artifact for {}", d.id).into());
         }

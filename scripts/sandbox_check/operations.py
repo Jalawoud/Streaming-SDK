@@ -99,6 +99,7 @@ def client():
     for m in matches(path, manager, start="fn parse<", end="\n}"):
         count = 1 + m[3].count(",")
         platform = {None: "both", 'any(target_os = "linux", windows)': "both",
+                    'any(target_os = "linux", windows, target_os = "macos")': "both",
                     "windows": "windows", 'target_os = "linux"': "linux"}[m[1]]
         yield record(path, "client.manager", f"{m[2]}({count})", m, platform=platform)
     path = "plugins/src/workers.rs"

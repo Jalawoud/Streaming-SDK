@@ -1,4 +1,4 @@
-"""Linux operator CLI, two real isolated providers, no installed profile or device."""
+"""Linux and macOS operator CLI, two real isolated providers, no installed profile or device."""
 import hashlib
 import json
 import os
@@ -18,13 +18,23 @@ with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
     plugins = root / "core-plugins"
     plugins.mkdir()
     host = "core.host-provider.connected"
-    image = plugins / (host + ".so")
+    apple = sys.platform == "darwin"
+    image = plugins / (host + (".media" if apple else ".so"))
+    library = root / "provider.dylib" if apple else image
     subprocess.run(["cc", "-O2", "-std=c11", "-DSTREAMING_REVIEW_FIXTURE", "-Wall",
-                    "-Wextra", "-Werror", "-shared", "-fPIC", "-I", sdk / "client/include",
-                    sdk / "runtime/native/tests/connected_provider.c", "-o", image], check=True)
+                    "-Wextra", "-Werror", "-dynamiclib" if apple else "-shared", "-fPIC", "-I", sdk / "client/include",
+                    sdk / "runtime/native/tests/connected_provider.c", "-o", library], check=True)
+    if apple:
+        import runpy
+        tools = runpy.run_path(str(sdk / "runtime/tools/package-apple-media.py"))
+        worker = root / "worker"
+        tools["build"](worker)
+        tools["package"](worker, library, image, "-")
+        second_image = plugins / "core.session-provider.connected.media"
+        tools["package"](worker, library, second_image, "-")
     for role in ["host-provider", "session-provider"]:
         binding = dict(id=f"core.{role}.connected", name="Review", version="1.2.0", contract=role+"/1")
-        if role == "session-provider":
+        if role == "session-provider" and not apple:
             binding["library"] = host
         (plugins / (role + ".json")).write_text(json.dumps(binding))
     listener.bind(("127.0.0.1", 0))
@@ -110,6 +120,9 @@ with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
         sessions.settimeout(4)
         second = dict(ident, id="core.session-provider.connected",
                       endpoint=f"127.0.0.1:{sessions.getsockname()[1]}")
+
+        if apple:
+            second["sha256"] = hashlib.sha256(second_image.read_bytes()).hexdigest()
 
         def stream_review(session):
             review.write_text(json.dumps(dict(command=command, host=ident, session=session)))

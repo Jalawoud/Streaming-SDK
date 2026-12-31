@@ -86,6 +86,17 @@ impl PacingPlugin {
     fn load_layers(selection: &Arranged, playback: bool) -> Result<Self> {
         #[cfg(any(windows, target_os = "linux"))]
         let mut live_authority = None;
+        #[cfg(target_os = "macos")]
+        if crate::plugins::authority::isolated()
+            && selection
+                .plugins
+                .iter()
+                .any(|layer| !layer.provider.is_linked())
+        {
+            return Err(
+                "external pacing providers are unavailable in macOS App Sandbox mode".into(),
+            );
+        }
         // Check all layers before any libraries or API dependencies are opened.
         #[cfg(any(windows, target_os = "linux"))]
         let (broker, adjustments) = {

@@ -170,3 +170,6 @@ pub struct WindowLayout {
 }
 
 pub mod actions;
+
+#[cfg(target_os = "macos")]
+pub mod apple;

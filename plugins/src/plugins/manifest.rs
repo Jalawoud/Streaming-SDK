@@ -178,7 +178,7 @@ pub(super) fn supports_face_maps(os: &str) -> bool {
 
 fn slot(contract: &str) -> Option<Slot> {
     match contract {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         super::local::CONTRACT => Some(Slot::PostProcess),
         LUT_CONTRACT => Some(Slot::PostProcess),
         PAD_CONTRACT => Some(Slot::FaceMap),
@@ -252,7 +252,7 @@ impl Manifest {
     /// This is the binding allowlist, **not** a generic JSON form language.
     /// A signed declaration doesn't give an arbitrary field runtime meaning.
     fn setting_issue(&self) -> Option<Issue> {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         if self.contract == super::local::CONTRACT && super::settings::supported(&self.settings) {
             return None;
         }
@@ -372,7 +372,7 @@ pub fn relationship_detail(candidate: &Manifest, enabled: &[&Manifest]) -> Optio
         }
     }
     let own_slot = slot(&candidate.contract);
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     let mut local_count = 1;
     for other in enabled {
         if candidate.id == other.id
@@ -393,7 +393,7 @@ pub fn relationship_detail(candidate: &Manifest, enabled: &[&Manifest]) -> Optio
             ));
         }
         // Keep explicit conflicts, aliases and signed operations exclusive.
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         if candidate.contract == super::local::CONTRACT && other.contract == super::local::CONTRACT
         {
             if candidate.exclusive_filter || other.exclusive_filter {

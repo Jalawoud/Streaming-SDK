@@ -142,7 +142,7 @@ enum Command<'a> {
     Trust(&'a str, &'a str),
     Refresh(&'a str),
     RemoveRepo(&'a str),
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     InstallNative(&'a str, &'a str),
     Install(&'a str, &'a str, Option<&'a str>),
     Update(&'a str, Option<&'a str>),
@@ -213,7 +213,7 @@ fn parse<'a>(args: &[&'a str]) -> Result<Command<'a>> {
         }
         ["refresh", a] => Refresh(address(a)?),
         ["remove-repo", a] => RemoveRepo(address(a)?),
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         ["install-native", binding, library] => InstallNative(binding, library),
         ["install", a, i] => Install(address(a)?, id(i)?, None),
         ["install", a, i, pin] if pin.len() == 64 => Install(address(a)?, id(i)?, Some(pin)),
@@ -717,7 +717,7 @@ fn execute(manager: &Manager, command: Command) -> Result<Vec<u8>> {
             s.forget_source(a);
             Ok(())
         }),
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         Command::InstallNative(binding, library) => mutate(
             manager,
             "Unsigned plugin installed. It is off until you enable it.",

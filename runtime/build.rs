@@ -224,6 +224,32 @@ fn main() {
         .file("native/session_clock.c")
         .file("native/transport.c")
         .file("native/wayland_feedback.c");
+    if macos {
+        // No GPU handles or system devices are loaded into the Apple dispatcher.
+        let mut cpp = cc::Build::new();
+        cpp.cpp(true)
+            .std("c++17")
+            .include("../client/include")
+            .include("native")
+            .includes(
+                pkg_config::Config::new()
+                    .probe("sdl2")
+                    .expect("SDL 2 development headers")
+                    .include_paths,
+            );
+        for part in [
+            "media",
+            "input",
+            "input_sdl",
+            "audio",
+            "draw",
+            "video",
+            "stream",
+        ] {
+            cpp.file(format!("native/external/{part}_host.cpp"));
+        }
+        cpp.compile("streaming_media_broker");
+    }
     if windows || linux {
         build_worker(&root, windows);
         if windows {

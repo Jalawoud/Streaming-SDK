@@ -131,14 +131,14 @@ impl Instance<Stream> {
         viewer: std::sync::Arc<crate::viewer::Viewer>,
         plan: &streaming_client_plugins::negotiation::Plan,
     ) -> crate::viewer::Scope {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         let digest = super::external::image_digest(self.module());
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
         let digest = None;
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         let automatic_playback =
             super::external::private_session_hooks(self.module()) && plan.automatic_playback();
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
         let automatic_playback = false;
         crate::viewer::Scope::new(
             viewer,
@@ -156,9 +156,9 @@ impl Instance<Stream> {
         if !self.module().allows("open") {
             return false;
         }
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         return super::external::current_activation(self.module());
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
         true
     }
 
