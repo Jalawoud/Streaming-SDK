@@ -1,6 +1,5 @@
 #pragma once
 #include "media.h"
-#include "filter_locality.h"
 #include <utility>
 #ifdef _WIN32
 #include <windows.h>
@@ -74,5 +73,5 @@ struct PixelSurface {
 
 // Called only by the trusted adapter. Returns 1 on acknowledgement,
 // 0 for byte transport or -1 when a channel has failed.
-int offer_pixels(Host &h, PixelSurface &surface, size_t bytes, FilterPair pair = {});
+int offer_pixels(Host &h, PixelSurface &surface, size_t bytes);
 } // namespace external

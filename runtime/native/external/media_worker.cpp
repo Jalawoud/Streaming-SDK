@@ -28,8 +28,7 @@ namespace external {
 namespace {
 struct PixelViews {
   PixelSurface pixels, scratch;
-  FilterPair pair{};
-  void clear() { scratch.clear(); pixels.clear(); pair = {}; }
+  void clear() { scratch.clear(); pixels.clear(); }
   bool map(uintptr_t handle, size_t n, bool layer) {
     if (layer) return pixels.map_layer(handle, n);
     if (!pixels.map(handle, n, false)) return false;
@@ -276,10 +275,9 @@ struct Role {
         (op == MapLayer && contract == "video-draw/1" && worker.extra)) {
       const bool layer = op == MapLayer;
       uint32_t size;
-      if (!in.read(size) || !in.read(views.pair) || in.left() || !size || size > LIMIT) return false;
+      if (!in.read(size) || in.left() || !size || size > LIMIT) return false;
       if (layer) {
-        if (size != layer_buffer_size(size) || size <= views.pixels.size ||
-            views.pair.first || views.pair.second) return false;
+        if (size != layer_buffer_size(size) || size <= views.pixels.size) return false;
       } else if (views.pixels.data) return false;
       append(out, uint8_t(map_pixels(views, size, layer)));
       return true;
@@ -290,8 +288,6 @@ struct Role {
       const auto size = op == Filter ? in.left() : views.pixels.size;
       const auto *pixels = op == Filter ? in.take(size) : views.pixels.data;
       if (!pixels || !size) return false;
-      FilterLocality locality;
-      if (op == MappedFilter) locality.enter(views.pair);
       auto *local = op == MappedFilter ? views.reset_private() : nullptr;
       if (!local) out.assign(pixels, pixels + size);
       chain::Scope scope(chain, instance, Filter, &frame, size);

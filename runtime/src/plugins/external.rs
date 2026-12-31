@@ -444,7 +444,7 @@ impl External {
     // Fixed storage for the pixel tail of a filter request (read-only)
     // or layer response (writeable). It conveys no graphics device.
     pub(super) fn share_pixels(&mut self, request: &[u8], handle: usize) -> Result<bool> {
-        if self.starting || request.len() != 20 {
+        if self.starting || request.len() != 12 {
             return Err("invalid pixel transfer".into());
         }
         self.share_surfaces(request, &[handle])

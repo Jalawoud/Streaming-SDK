@@ -145,13 +145,9 @@ between calls. The ordinary verified full or changed-range response still
 applies. Unsupported systems and wrappers keep the byte transport. The final
 filter in a chain can still use its own mapping.
 
-For GPU-paired filters at 100 Hz or faster with at least 2 MiB of input,
-Linux can keep the two dispatch threads on sibling hardware threads for
-the synchronous exchange. The viewer selects the pair on its current core
-only when all online CPUs are available and there are at least four. Each
-thread checks its own allowed CPUs before applying the hint and restores its
-previous mask unless another scheduler changed it. This does not change
-process priority or grant a worker any new CPU access.
+The viewer and the filter worker keep their existing CPU affinity during
+the exchange. The operating system can move the threads to available cores
+when another application loads the core used during setup.
 
 The SDL hardware callback never waits for the package. A dedicated pump requests a period when queued playback falls below one period. Decoded playback asks for clock, feedback and metric readings alongside its submission. An extended focused mapper can return a pulse in the same reply as the current poll. The viewer checks the activation again before accepting each sample. Direct protocol sinks retain separate clock reads.
 
