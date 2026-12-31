@@ -1,8 +1,9 @@
-// Trusted end of the audio-output bridge. Only this process owns SDL. Its
-// audio thread consumes a bounded queue and never waits for plugin IPC.
+// Trusted end of the audio-output bridge. Only this process owns the device.
+// Hardware consumes a bounded queue and never waits for plugin IPC.
 #include "audio.h"
 #ifdef _WIN32
 #include "period_timer.h"
+#include "wave_output.h"
 #endif
 #include "data_wire.h"
 #include <SDL_audio.h>
@@ -40,6 +41,9 @@ struct Sink {
   StreamingAudioMetricsV1 latest{}; // accessed only on the submission thread
   SDL_AudioDeviceID device = 0;
   bool initialized = false;
+#ifdef _WIN32
+  std::unique_ptr<WaveOutput> wave;
+#endif
   std::atomic<bool> stop{false}, failed{false}, disconnected{false}, reset{false};
   std::thread thread;
 
@@ -53,24 +57,69 @@ struct Sink {
 
   bool open(const StreamingSettingV1 *settings) {
     const char *selected = driver(settings);
-    if (SDL_AudioInit(selected) != 0 && (!selected || SDL_AudioInit(nullptr) != 0))
-      return false;
+#ifdef _WIN32
+    // SDL2-compat backed by SDL3 omits WinMM. Retain native SDL2's
+    // driver when present. Never select a device from a worker message.
+    if (selected && !strcmp(selected, "winmm")) {
+      bool available = false;
+      for (int i = 0; i < SDL_GetNumAudioDrivers(); ++i) {
+        const char *name = SDL_GetAudioDriver(i);
+        if (name && !strcmp(name, selected)) available = true;
+      }
+      if (!available) {
+        wave = std::make_unique<WaveOutput>();
+        return open_device();
+      }
+    }
+#endif
+    if (SDL_AudioInit(selected) != 0) {
+      std::fprintf(stderr, "[audio] SDL output initialization failed: driver=%s\n",
+                   selected ? selected : "automatic");
+      if (!selected || SDL_AudioInit(nullptr) != 0) return false;
+    }
     initialized = true;
     return open_device();
   }
 
   bool open_device() {
+#ifdef _WIN32
+    if (wave) {
+      if (!wave->open(channels, rate, frames)) return false;
+      std::fprintf(stderr,
+                   "[audio] sandboxed output opened: driver=winmm channels=%u rate=%u period=%u\n",
+                   channels, rate, frames);
+      return true;
+    }
+#endif
     SDL_AudioSpec spec{};
     spec.freq = int(rate);
     spec.channels = Uint8(channels);
     spec.format = AUDIO_S16SYS;
     spec.samples = Uint16(frames);
     device = SDL_OpenAudioDevice(nullptr, 0, &spec, nullptr, 0);
-    if (!device) return false;
+    if (!device) {
+      std::fprintf(stderr, "[audio] SDL output open failed: driver=%s channels=%u rate=%u period=%u\n",
+                   SDL_GetCurrentAudioDriver(), channels, rate, frames);
+      return false;
+    }
     std::fprintf(stderr,
                  "[audio] sandboxed SDL output opened: driver=%s channels=%u rate=%u period=%u\n",
                  SDL_GetCurrentAudioDriver(), channels, rate, frames);
     return true;
+  }
+
+  void reconnect() {
+    disconnected = true;
+#ifdef _WIN32
+    if (wave) wave->close();
+#endif
+    if (device) SDL_CloseAudioDevice(device);
+    device = 0;
+    std::fprintf(stderr, "[audio] default sink lost, reopening sandboxed output\n");
+    while (!stop && !open_device()) {
+      for (int i = 0; i < 100 && !stop; ++i) std::this_thread::sleep_for(10ms);
+    }
+    disconnected = false;
   }
 
   // SDL may drain several provider periods per device callback. Keep the
@@ -91,18 +140,29 @@ struct Sink {
 #endif
       Bytes pcm;
       while (!stop) {
+#ifdef _WIN32
+        if (wave) {
+          if (reset.exchange(false) && !wave->clear()) {
+            reconnect();
+            continue;
+          }
+          const auto state = wave->wait();
+          if (state == WaveOutput::State::Lost) {
+            reconnect();
+            continue;
+          }
+          if (state == WaveOutput::State::Pending || stop || reset) continue;
+          pcm.clear();
+          if (!call(h, audio::Render, {}, pcm, bytes) || pcm.size() != bytes) break;
+          if (!stop && !reset && !wave->write(pcm)) reconnect();
+          continue;
+        }
+#endif
         const auto status = SDL_GetAudioDeviceStatus(device);
         if (status == SDL_AUDIO_STOPPED) {
           // SDL does not revive a removed device. Drop new input while
           // reopening the system default, with no hardware handles in IPC.
-          disconnected = true;
-          SDL_CloseAudioDevice(device);
-          device = 0;
-          std::fprintf(stderr, "[audio] default sink lost, reopening sandboxed output\n");
-          while (!stop && !open_device()) {
-            for (int i = 0; i < 100 && !stop; ++i) std::this_thread::sleep_for(10ms);
-          }
-          disconnected = false;
+          reconnect();
           started = false;
           next = Clock::time_point::max();
           continue;
@@ -150,7 +210,7 @@ struct Sink {
     SDL_TLSCleanup();
     if (!stop) {
       failed = true;
-      std::fprintf(stderr, "[audio] sandboxed SDL output stopped\n");
+      std::fprintf(stderr, "[audio] sandboxed output stopped\n");
     }
   }
 };

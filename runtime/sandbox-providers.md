@@ -93,6 +93,8 @@ On Windows a noninteractive station selects the embedded headless dispatcher aut
 
 For headless Windows `audio-output/1` only, a private `SDL2.dll` forwards seven functions to the virtual audio sink. Import only `SDL_AudioInit`, `SDL_AudioQuit`, `SDL_GetCurrentAudioDriver`, `SDL_OpenAudioDevice`, `SDL_PauseAudioDevice`, `SDL_GetAudioDeviceStatus` and `SDL_CloseAudioDevice`. The facade also supplies a local `SDL_GetError` diagnostic. A provider receives no system SDL library or physical device. The worker accepts S16 and F32 callbacks and returns S16 samples to the trusted viewer's playback driver. Interactive Windows sessions retain the regular SDL adapter. The trusted Windows audio pump uses a private high-resolution timer when available to refill short periods without changing the system clock or adding extra prebuffering.
 
+When the resolved output setting is `WinMM` and SDL lacks that driver, the Windows broker opens the default wave output device. It holds one playing period and one pending period in private storage. Only the broker manages device events, resets and teardown. The provider cannot choose another device, open a recording path or submit a buffer address. Run [the Windows playback test](native/tests/wave_output.cpp) with a default output available to check silent playback, period bounds, reset and close.
+
 ## Focused local actions
 
 An operator can set `STREAMING_LOCAL_SHORTCUTS` in the viewer process environment

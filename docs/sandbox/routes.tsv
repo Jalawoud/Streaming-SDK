@@ -562,6 +562,7 @@ external.video.Operation	client.layer	Extra GetViewport Redraw Schedule Submitte
 external.video.Operation	client.render	Present
 external.video.Operation	client.repair	Repair
 external.video.Operation	client.source	GetSource
+external.wave_output.State	client.audio	Available Lost Pending
 group.client	group.cli.client	peers-v1
 group.client	group.control	peers-v1.stream
 group.client	group.library-owner	peers-v1.library

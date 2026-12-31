@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cassert>
 #include <chrono>
+#include <cstring>
 #include <thread>
 
 using namespace external;
@@ -52,7 +53,7 @@ bool external::transfer(void *, uint32_t op, Buffer metadata, Buffer payload, By
   return true;
 }
 
-int main() {
+int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
   Host h;
   StreamingAudioOutputMetricsV2 table{};
   auto &output = table.output.output;
@@ -101,4 +102,29 @@ int main() {
   assert(base.audio(&h, pcm, 1) < 0);
   audio_close(h);
   assert(!h.extra);
+#ifdef _WIN32
+  // Explicit opt-in for a machine with a default waveOut device. The
+  // render stub returns silence, never the submit probe values above.
+  if (argc == 2 && !std::strcmp(argv[1], "--test-winmm")) {
+    const StreamingSettingV1 selected[] = {{"backend", "WinMM"}, {nullptr, nullptr}};
+    info.settings = selected;
+    for (auto frames : {480u, 960u}) {
+      period_frames = frames;
+      renders = 0;
+      short_period = false;
+      assert(audio_open(h, info));
+      for (unsigned n : {4u, 8u}) {
+        for (int i = 0; renders < n && i < 500; ++i) std::this_thread::sleep_for(1ms);
+        assert(renders >= n && base.audio(&h, pcm, 1) == 0);
+        audio_reset(h);
+      }
+      short_period = true;
+      for (int i = 0; base.audio(&h, pcm, 1) == 0 && i < 500; ++i)
+        std::this_thread::sleep_for(1ms);
+      assert(base.audio(&h, pcm, 1) < 0);
+      audio_close(h);
+      assert(!h.extra);
+    }
+  }
+#endif
 }
