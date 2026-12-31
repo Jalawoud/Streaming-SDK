@@ -211,6 +211,52 @@ fn only_granted_draw_libraries_get_their_own_adapter() {
     }
 }
 
+// Match the public presentation namespace, never an authority or an
+// executable path. A package name cannot confer a permission.
+#[cfg(not(target_os = "macos"))]
+fn companion_launcher<'a>(overlay: Option<&str>, selected: &'a str) -> Option<&'a str> {
+    let (family, _) = overlay?.split_once('.')?;
+    let (owner, scene) = selected
+        .strip_prefix("core.launcher-ui.")?
+        .split_once('.')?;
+    (selected.len() <= 64
+        && owner == family
+        && std::iter::once(owner).chain(scene.split('.')).all(|part| {
+            part.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                && part
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        }))
+    .then_some(selected)
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+#[test]
+fn only_sibling_overlays_get_a_public_launcher_hint() {
+    let selected = "core.launcher-ui.example.gamepad";
+    assert_eq!(
+        companion_launcher(Some("example.chart"), selected),
+        Some(selected)
+    );
+    for overlay in [
+        None,
+        Some("example"),
+        Some("exam.chart"),
+        Some("other.panel"),
+    ] {
+        assert_eq!(companion_launcher(overlay, selected), None);
+    }
+    for name in [
+        "core.launcher-ui",
+        "core.launcher-ui.example..gamepad",
+        "core.launcher-ui.example.foo/bar",
+        "core.launcher-ui.example.test\n",
+        "core.video-draw.example.gamepad",
+    ] {
+        assert_eq!(companion_launcher(Some("example.panel"), name), None);
+    }
+}
+
 // The caller resolves an installed library. The worker never reopens a
 // supplied path or sees a directory containing another package.
 pub(crate) fn snapshot(path: &Path) -> Result<Vec<u8>> {
@@ -336,6 +382,7 @@ impl External {
             let headless = platform::headless();
             #[cfg(not(windows))]
             let headless = false;
+            let launcher = std::env::var("STREAMING_LAUNCHER_UI").unwrap_or_default();
             #[cfg(windows)]
             let image: &[u8] = if headless {
                 include_bytes!(env!("STREAMING_HEADLESS_MEDIA_IMAGE"))
@@ -377,6 +424,9 @@ impl External {
                 Sandbox::new(id, image)
             };
             let gpu_effect = picture && gpu;
+            if !headless && !picture {
+                sandbox.resources.overlay_launcher = companion_launcher(_overlay, &launcher);
+            }
             sandbox.resources.client_plugin = Some(ClientPlugin {
                 library,
                 stock_vrr: None,

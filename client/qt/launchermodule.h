@@ -4,8 +4,14 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
+#include <QRegularExpression>
 
 namespace StreamingQt {
+inline bool validLauncherUiId(const QString &id) {
+  static const QRegularExpression allowed(QStringLiteral(R"(\Acore\.launcher-ui(?:\.[a-z][a-z0-9-]*)*\z)"));
+  return id.size() <= 64 && allowed.match(id).hasMatch();
+}
+
 // Only the trusted, absolute companion resolves installed SDK artifacts.
 // A missing pin, failed verification or invalid reply selects the bundled copy.
 inline QString selectedLauncherModule(const QString &backend, const QString &id) {

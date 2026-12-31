@@ -4,6 +4,18 @@ For macOS see [sealed media libraries](#sealed-media-libraries-on-macos). Linux 
 
 An activation, exact image digest, path and selected role identify the channel. Only matching overlay roles in the *same binary* with the same binding suffix can share state across filter, draw, desktop and session-hook callbacks. Treat those roles as one trust unit. Use distinct libraries for private state. Controllers, sessions, data sinks and declarative effect plans have separate workers. A new command, replacement image or supervisor stop invalidates reuse. Reopening after a failure requires a new instance.
 
+### Automatic overlay style
+
+The trusted launcher can identify its active UI using a public binding
+such as `core.launcher-ui.example.gamepad`. For a related overlay such as
+`core.video-draw.example.chart`, the Linux worker receives this binding in
+`STREAMING_LAUNCHER_UI`. A gamepad launcher also sets a legacy style hint
+with an empty JSON object. The Windows worker receives a private read-only
+`UI/core-plugins/launcher-ui.json` with only the binding ID. Workers never
+read the host's launcher directory or the game's launch request. The name
+match is for presentation alone and cannot authorize any resources.
+An explicit style chosen by the user takes precedence in the provider.
+
 ### Detecting isolation and pairing a frame copy
 
 Check `STREAMING_OPEN_ISOLATED` in the media open flags instead of inferring
@@ -111,6 +123,14 @@ void streaming_pacing_display_v1(Policy *policy, const StreamingPacingDisplayV1 
 The broker delivers the [display record](../client/include/pacing_provider.h) after open and on changes before planning. Copy it during the callback. `nominal_hz` is the scheduling reference from open. `refresh_hz` is compositor feedback or zero. Check `STREAMING_DISPLAY_VRR_KNOWN` before interpreting `STREAMING_DISPLAY_VRR_ACTIVE`. Adaptive scheduling alone does not establish VRR activity. Linux builds with XCB poll Gamescope feedback, including limiter and tearing, about four times a second on the current server or its matching primary on :0. Other environments get the scheduling reference and unknown compositor state. The worker needs no X socket or DRM handle.
 
 For older Linux X11 policies the isolated dispatcher can serve the same refresh, VRR, limiter and tearing properties through a [private XCB reader](../modules/client/core-vrr/display_view.c). The host identifies Gamescope before policy open. The worker receives an availability marker and bounded updates through the timing channel. The reader accepts only its local root and predefined property names. It cannot open a named display, change a property, discover processes or windows, or forward requests to X. A lost connection clears the view. Policies with the display callback use it directly.
+
+Some Linux timing providers select a drawing budget from the stream profile.
+On playback, the broker encodes the negotiated format using the [profile
+table](src/video/profile.rs). The timing worker sees a fixed executable label
+and at most one `--profile` argument in a sealed file at `/proc/self/cmdline`.
+The worker has no procfs mount. The file contains no endpoint, application
+ID, launch options, file paths or credentials. A standalone policy check
+has no stream profile.
 
 Older policies may report completed frames through `tsuki_timestamp_stats_v2`. Only the policy worker reads this structure. It checks the versioned length, open state and latest ring entry against the committed frame and copies one [timing detail](../client/include/pacing_provider.h). The presenter matches both the frame and submission time again. The clock function stays in the worker. A missing queue suffix means the sample has no queue measurement. Access through viewer hooks still requires the pacing metrics scope.
 

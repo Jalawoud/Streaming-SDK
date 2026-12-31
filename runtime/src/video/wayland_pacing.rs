@@ -2,6 +2,8 @@
 use super::{pacing_plugin::PacingPlugin, *};
 
 pub(super) struct Request {
+    #[cfg(target_os = "linux")]
+    pub profile: Profile,
     pub presentation: Option<Presentation>,
     pub vrr: Option<VrrSettings>,
     pub ullm: bool,
@@ -140,7 +142,12 @@ impl Request {
         if plugin.is_none()
             && let Some(selected) = &self.plugin
         {
-            *plugin = PacingPlugin::load(selected)
+            let load = || PacingPlugin::load(selected);
+            #[cfg(target_os = "linux")]
+            let loaded = crate::plugins::sdk_worker::with_pacing_profile(self.profile, load);
+            #[cfg(not(target_os = "linux"))]
+            let loaded = load();
+            *plugin = loaded
                 .map_err(|e| {
                     crate::incident::warn(
                         "pacing.load",
@@ -321,6 +328,8 @@ pub(super) fn wait_for_slot(
 fn explicit_vsync_is_independent_of_plugin_pacing() {
     use SwapTiming::*;
     let mut request = Request {
+        #[cfg(target_os = "linux")]
+        profile: Profile::H264,
         presentation: None,
         vrr: None,
         ullm: false,

@@ -13,7 +13,10 @@ use streaming_host_sdk::{
 
 // Stage only the desktop runtime's known SDL binaries, never an
 // installation tree or an arbitrary package-selected dependency path.
-fn client_files(plugin: ClientPlugin<'_>) -> Result<streaming_worker_windows::ClientFiles, Error> {
+fn client_files(
+    plugin: ClientPlugin<'_>,
+    launcher: Option<&str>,
+) -> Result<streaming_worker_windows::ClientFiles, Error> {
     use std::io::Read;
     use streaming_worker_windows::{ClientFiles, SdlFiles, open_package_file};
 
@@ -69,6 +72,7 @@ fn client_files(plugin: ClientPlugin<'_>) -> Result<streaming_worker_windows::Cl
     };
     Ok(ClientFiles {
         provider: plugin.library.to_vec(),
+        overlay_launcher: launcher.map(str::to_owned),
         gpu_effect: plugin.gpu_effect,
         stock_vrr: plugin.stock_vrr.map(<[u8]>::to_vec),
         sdl,
@@ -200,7 +204,10 @@ pub(crate) fn spawn<A: Supervision>(
     let permit = activation.clone();
     let image = module.artifact.to_vec();
     let logger = module.logger.clone();
-    let package = resources.client_plugin.map(client_files).transpose()?;
+    let package = resources
+        .client_plugin
+        .map(|plugin| client_files(plugin, resources.overlay_launcher))
+        .transpose()?;
     let membership = module.unit.as_ref().map(|unit| unit.membership.clone());
     let launch_members = membership.clone();
     let broker_only = module.broker_only;

@@ -413,6 +413,16 @@ int main(int argc, char **argv) try {
   SDL_SetMainReady();
 #endif
   const bool gpu_effect = argc > 1 && std::strcmp(argv[1], "--isolated-gpu-effect") == 0;
+#ifdef __linux__
+  // Older gamepad launchers marked their streams with a private launch
+  // note. Overlays use its presence to select their TV presentation. Do
+  // not forward the note, its paths or any reply channel to the worker.
+  if (const auto *scene = std::getenv("STREAMING_LAUNCHER_UI")) {
+    const auto *leaf = std::strrchr(scene, '.');
+    if (leaf && std::strcmp(leaf, ".gamepad") == 0)
+      setenv("TSUKI_GAMEPAD_UI_STREAM", "{}", 1);
+  }
+#endif
   auto *library = external::load_library(gpu_effect);
   if (!library) return 1;
   // Close and Release have already run the per-role cleanup callbacks on

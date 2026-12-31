@@ -87,10 +87,9 @@ inline QString launcherBindingId(const QDir &directory) {
   const auto descriptor = QJsonDocument::fromJson(bytes).object();
   const auto id = descriptor.value("id").toString();
   const auto name = descriptor.value("name").toString();
-  static const QRegularExpression allowed(QStringLiteral(R"(\Acore\.launcher-ui(?:\.[a-z][a-z0-9-]*)*\z)"));
   if (descriptor.value("contract").toString() != "launcher-ui/1" ||
       !defaultLauncherPrivileges(descriptor.value("privileges")) ||
-      id.size() > 64 || !allowed.match(id).hasMatch() ||
+      !validLauncherUiId(id) ||
       name.trimmed().isEmpty() || name.toUtf8().size() > 128) return {};
   for (auto ch : name) if (ch.category() == QChar::Other_Control) return {};
   return id;

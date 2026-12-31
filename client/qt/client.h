@@ -31,6 +31,7 @@ class ClientBridge : public QObject {
   QProcess child, exporter, poller;
   QTimer commandDeadline;
   ViewerHost viewerHost;
+  QString launcherBinding;
   ViewerSession viewer;
   ViewerFollowup continuation;
   CalibrationBridge calibrationWorker;
@@ -375,6 +376,10 @@ public:
   }
   // Trusted application only. Never register these operations with a scene.
   void installViewerHost(ViewerHost host) { viewerHost = std::move(host); }
+  // Trusted window setup only. This setter is deliberately absent from QML.
+  void setLauncherBinding(const QString &id) {
+    launcherBinding = validLauncherUiId(id) ? id : QString{};
+  }
   void revokeViewerAccess() {
     continuation = {};
     viewer.stop(viewerHost, child);
@@ -663,7 +668,7 @@ private:
     const auto command = cmd == "pair" ? QStringLiteral("ui-pair-v1")
         : cmd == "refresh-library" ? QStringLiteral("ui-library-v3") : cmd;
 #if defined(Q_OS_LINUX) || defined(Q_OS_WIN)
-    configurePluginWorker(child, command == "stream");
+    configurePluginWorker(child, command == "stream", launcherBinding);
 #endif
     if (command == "ui-library-v3" || !serviceEndpoint.isEmpty()) {
       auto env = child.processEnvironment();

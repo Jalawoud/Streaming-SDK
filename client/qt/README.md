@@ -24,6 +24,13 @@ Use `StreamingQt::Artwork(backendPath, cacheDirectory)` from `<qt/artwork.h>` fo
 
 The [standalone Qt test](tests/test_adapter.cpp) doubles as a local companion fixture. In an empty build directory, run `qmake6 /path/to/sdk/client/qt/tests/adapter.pro && make && ./adapter`. It requires Qt Test and no display, real host or launcher.
 
+When a trusted window successfully opens an external launcher, call
+`client.setLauncherBinding(id)` with its validated public binding. Clear
+it with `client.setLauncherBinding({})` when abandoning or replacing the
+window. This allows related overlays to choose a matching theme during
+playback. The adapter clears inherited selection hints, including on
+non-stream commands. Keep the setter outside all scene interfaces.
+
 ## In-stream controls
 
 Install a `ViewerHost` on the trusted `ClientBridge` before launching playback.

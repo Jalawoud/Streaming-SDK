@@ -21,7 +21,7 @@ def client_plugin(kind, args):
     if kind == "timing-display":
         # A local property cache. There is no X server, socket or address.
         stage(b"X", "/core-plugins/libxcb.so.1")
-    if kind in ("media", "draw", "effect"):
+    if kind in ("media", "draw", "effect", "timing", "timing-display"):
         stage(b"C", "/proc/self/cmdline")
     channel.detach()
     if kind in ("draw", "effect"):

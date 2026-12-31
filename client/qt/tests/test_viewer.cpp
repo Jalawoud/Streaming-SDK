@@ -16,6 +16,15 @@ void print(const QByteArray &line) {
 }
 int companion(const QStringList &args) {
   const auto scenario = qgetenv("VIEWER_CASE");
+#if defined(Q_OS_LINUX) || defined(Q_OS_WIN)
+  if (scenario == "local-vrr") {
+    // Check the initial stream and its resume, with a library refresh between them.
+    const auto binding = qgetenv("STREAMING_LAUNCHER_UI");
+    if (args.first() == "stream" ? binding != "core.launcher-ui.test.gamepad" : !binding.isNull())
+      return 35;
+    if (qEnvironmentVariableIsSet("TSUKI_GAMEPAD_UI_STREAM")) return 36;
+  }
+#endif
   QFile trace(qEnvironmentVariable("VIEWER_TRACE"));
   if (!trace.open(QFile::ReadWrite | QFile::Append)) return 11;
   if (!trace.seek(0)) return 21;
@@ -195,6 +204,24 @@ int companion(const QStringList &args) {
 class ViewerTest : public QObject {
   Q_OBJECT
 private slots:
+  void launcherPresentation() {
+#if defined(Q_OS_LINUX) || defined(Q_OS_WIN)
+    const auto key = QStringLiteral("STREAMING_LAUNCHER_UI");
+    const auto id = QStringLiteral("core.launcher-ui.test.gamepad");
+    QVERIFY(!pluginWorkerEnvironment(false, id).contains(key));
+    QVERIFY(!pluginWorkerEnvironment(true, "").contains(key));
+    QVERIFY(!pluginWorkerEnvironment(true, id + "\n").contains(key));
+    QVERIFY(!pluginWorkerEnvironment(true, id + "/other").contains(key));
+    QVERIFY(!pluginWorkerEnvironment(true, id + QString(64, 'x')).contains(key));
+    if (coreSandboxActive()) {
+      const auto env = pluginWorkerEnvironment(true, id);
+      QCOMPARE(env.value(key), id);
+      QVERIFY(!env.contains("TSUKI_GAMEPAD_UI_STREAM"));
+    }
+    QVERIFY(StreamingQt::ClientBridge::staticMetaObject.indexOfMethod("setLauncherBinding(QString)") < 0);
+#endif
+  }
+
   void localDevices() {
     using StreamingQt::ViewerControl;
     const auto main = ViewerControl::read({{"fields", QJsonArray{}}, {"mouse", QJsonValue::Null},
@@ -287,6 +314,7 @@ private slots:
     qputenv("VIEWER_TRACE", dir.filePath("log").toUtf8());
     qputenv("VIEWER_CASE", scenario);
     ClientBridge bridge(QCoreApplication::applicationFilePath(), dir.path());
+    if (scenario == "local-vrr") bridge.setLauncherBinding("core.launcher-ui.test.gamepad");
     StreamingQt::ViewerHost host;
     int selections = 0, prompts = 0, writes = 0;
     QString profile = "0,6ms,9950,90,750,1";

@@ -1537,6 +1537,8 @@ pub fn with_output<T>(
         .unwrap_or_else(|| VrrSettings::interval_tolerance_us(vrr));
     #[cfg(sdl_presenter)]
     let pacing = wayland_pacing::Request {
+        #[cfg(target_os = "linux")]
+        profile,
         presentation,
         vrr,
         ullm: ultra_low_latency == Ullm::Scheduled,

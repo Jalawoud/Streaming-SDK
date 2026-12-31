@@ -159,6 +159,9 @@ pub(crate) fn spawn<A: Supervision>(
         "3",
         "/worker",
     ]);
+    if let Some(id) = resources.overlay_launcher {
+        launch.args(["--setenv", "STREAMING_LAUNCHER_UI", id]);
+    }
     if let Some(approval) = &activation {
         launch.args([
             "--setenv",
@@ -219,6 +222,13 @@ pub(crate) fn spawn<A: Supervision>(
             if let Some(reader) = resources.pacing_display {
                 send_fd(&host, b"X", sealed_image(reader)?.as_fd())?;
             }
+            let mut args = b"example-client\0".to_vec();
+            if let Some(profile) = resources.pacing_profile {
+                args.extend_from_slice(b"--profile=");
+                args.extend_from_slice(profile.as_bytes());
+                args.push(0);
+            }
+            send_fd(&host, b"C", sealed_image(&args)?.as_fd())?;
         }
         if package.media {
             // Expose the single public HUD flag to existing overlay APIs,

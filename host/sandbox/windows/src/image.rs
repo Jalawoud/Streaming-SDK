@@ -289,6 +289,7 @@ pub fn desktop_sdl() -> io::Result<PathBuf> {
 /// Fixed package layout. No filename or directory is chosen by plugin code.
 pub struct ClientFiles {
     pub provider: Vec<u8>,
+    pub overlay_launcher: Option<String>,
     pub gpu_effect: bool,
     pub stock_vrr: Option<Vec<u8>>,
     /// The trusted adapter exports SDL calls through this proxy. Its real
@@ -357,6 +358,28 @@ impl Image {
                 "provider.dll"
             };
             image.stage(plugins.join(name), &package.provider)?;
+            if let Some(id) = &package.overlay_launcher {
+                if package.gpu_effect
+                    || package.sdl.as_ref().is_none_or(|sdl| sdl.real.is_empty())
+                    || !id.starts_with("core.launcher-ui.")
+                    || id.len() > 64
+                    || !id.bytes().all(|c| {
+                        c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'.' || c == b'-'
+                    })
+                {
+                    return Err(io::ErrorKind::InvalidInput.into());
+                }
+                // Legacy overlays read this fixed relative path. The worker
+                // has no access to the launcher's actual installation.
+                let ui = image.directory.join("UI");
+                image.subdirectory(&ui, &acl)?;
+                let binding = ui.join("core-plugins");
+                image.subdirectory(&binding, &acl)?;
+                image.stage(
+                    binding.join("launcher-ui.json"),
+                    format!(r#"{{"id":"{id}"}}"#).as_bytes(),
+                )?;
+            }
             if let Some(bridge) = &package.stock_vrr {
                 image.stage(plugins.join("core.vrr.dll"), bridge)?;
             }

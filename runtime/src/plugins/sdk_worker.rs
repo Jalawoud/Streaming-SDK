@@ -116,6 +116,8 @@ mod shared;
 mod wire;
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) use shared::shutdown;
+#[cfg(target_os = "linux")]
+pub(crate) use shared::with_pacing_profile;
 
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn check() -> Result<()> {

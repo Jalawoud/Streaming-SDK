@@ -191,10 +191,17 @@ pub struct ClientPlugin<'a> {
 #[derive(Default)]
 pub struct Resources<'a> {
     pub client_plugin: Option<ClientPlugin<'a>>,
+    /// Public launcher binding for a companion overlay. No launch arguments,
+    /// package contents, settings or worker permissions accompany the name.
+    pub overlay_launcher: Option<&'a str>,
     /// Optional SDK-built reader of four compositor timing properties.
     /// Only the dedicated client timing adapter can receive this image.
     #[cfg(target_os = "linux")]
     pub pacing_display: Option<&'a [u8]>,
+    /// Single negotiated video profile for legacy Linux pacing consumers.
+    /// The generic launcher never reads the host command line.
+    #[cfg(target_os = "linux")]
+    pub pacing_profile: Option<&'a str>,
     /// Legacy host-supplied channel on Linux. On Windows only named peers
     /// can provision this channel, after the launcher filters the approval.
     pub network: Option<NetworkChannel>,
@@ -474,18 +481,44 @@ impl WorkerAccount {
 
 impl Resources<'_> {
     fn prepare<A: Supervision>(&mut self, activation: Option<&A>) -> Result<(), Error> {
-        #[cfg(target_os = "linux")]
-        if let Some(image) = self.pacing_display
-            && (image.is_empty()
-                || image.len() > 4 << 20
+        if let Some(id) = self.overlay_launcher {
+            let valid = id.strip_prefix("core.launcher-ui.").is_some_and(|parts| {
+                parts.split('.').all(|part| {
+                    part.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                        && part
+                            .bytes()
+                            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == b'-')
+                })
+            });
+            if id.len() > 64
+                || !valid
                 || !self
                     .client_plugin
                     .as_ref()
-                    .is_some_and(|p| p.stock_vrr.is_some() && !p.media))
-        {
-            return Err(
-                "a timing property reader requires an isolated client pacing adapter".into(),
-            );
+                    .is_some_and(|p| p.media && !p.gpu_effect)
+            {
+                return Err("invalid overlay launcher binding".into());
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if self.pacing_display.is_some() || self.pacing_profile.is_some() {
+            if !self
+                .client_plugin
+                .as_ref()
+                .is_some_and(|p| p.stock_vrr.is_some() && !p.media)
+                || self
+                    .pacing_display
+                    .is_some_and(|image| image.is_empty() || image.len() > 4 << 20)
+                || self.pacing_profile.is_some_and(|name| {
+                    name.len() > 24
+                        || !name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                        || !name
+                            .bytes()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+                })
+            {
+                return Err("invalid isolated client timing projection".into());
+            }
         }
         #[cfg(windows)]
         if self.encoder_channel.is_some()
@@ -644,6 +677,41 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn launcher_hint_only_accepts_a_public_scene_id_for_media() {
+        let mut sandbox = Sandbox::new("overlay", b"worker");
+        let authority = sandbox.authority.as_ref();
+        let resources = &mut sandbox.resources;
+        let name = "core.launcher-ui.vendor.gamepad";
+        resources.overlay_launcher = Some(name);
+        assert!(resources.prepare(authority).is_err());
+        resources.client_plugin = Some(ClientPlugin {
+            library: b"provider",
+            stock_vrr: None,
+            media: true,
+            gpu_effect: false,
+            stats: false,
+        });
+        resources.prepare(authority).unwrap();
+        assert!(resources.gpu.is_none() && resources.network.is_none());
+        for invalid in [
+            "",
+            "core.launcher-ui.",
+            "core.launcher-ui.x..y",
+            "core.controller-source.x.gamepad",
+            "core.launcher-ui.x/../gamepad",
+            "core.launcher-ui.x\0y",
+            "core.launcher-ui.x\n",
+        ] {
+            resources.overlay_launcher = Some(invalid);
+            assert!(resources.prepare(authority).is_err());
+        }
+        resources.overlay_launcher = Some(name);
+        resources.client_plugin.as_mut().unwrap().media = false;
+        assert!(resources.prepare(authority).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn display_view_is_exclusive_to_the_pacing_adapter() {
         let mut sandbox = Sandbox::new("timing", b"worker");
         let authority = sandbox.authority.as_ref();
@@ -666,6 +734,25 @@ mod tests {
         resources.prepare(authority).unwrap();
         assert!(resources.gpu.is_none() && resources.network.is_none());
         resources.pacing_display = Some(&[]);
+        assert!(resources.prepare(authority).is_err());
+        resources.pacing_display = None;
+        for value in [
+            "",
+            "--stats",
+            "a\0--stats",
+            "hevc\n",
+            "x/y",
+            "í",
+            "abcdefghijklmnopqrstuvwxyz",
+        ] {
+            resources.pacing_profile = Some(value);
+            assert!(resources.prepare(authority).is_err());
+        }
+        resources.pacing_profile = Some("pyrowave10-444-hdr");
+        resources.prepare(authority).unwrap();
+        resources.client_plugin.as_mut().unwrap().stock_vrr = None;
+        assert!(resources.prepare(authority).is_err());
+        resources.client_plugin.as_mut().unwrap().media = true;
         assert!(resources.prepare(authority).is_err());
     }
 

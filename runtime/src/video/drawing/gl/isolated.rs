@@ -192,9 +192,31 @@ fn isolated_shader_upscale() -> Result<()> {
     scaler(&mut canvas, dir.path())
 }
 
-fn overlay(canvas: &mut Canvas<Window>, root: &Path, menu: bool) -> Result<()> {
+fn overlay(
+    canvas: &mut Canvas<Window>,
+    root: &Path,
+    menu: bool,
+    style: Option<&str>,
+) -> Result<Vec<u8>> {
     Factories::<VideoDraw>::take_shared_draws();
-    let mut drawing = open(canvas, root)?;
+    let mut drawing = if let Some(style) = style {
+        let mut selected = Slot::VideoDraw.arranged(root, &[])?;
+        assert_eq!(selected.plugins.len(), 1);
+        selected.plugins[0]
+            .config
+            .insert("style".into(), style.into());
+        GlDrawing::open(
+            canvas,
+            Factories::<VideoDraw>::isolated_selection(Slot::VideoDraw, selected)?,
+            Factories::default(),
+            MODE,
+            Profile::H264,
+        )?
+        .ok_or("overlay declined")?
+    } else {
+        open(canvas, root)?
+    };
+    let mut shown = Vec::new();
     let mut keys = Factories::<Desktop>::isolated_fixture(Slot::Desktop, root)?.desktop()?;
     assert_eq!(keys.running().count(), 1);
     assert!(keys[0].watches() && keys[0].extended());
@@ -287,7 +309,12 @@ fn overlay(canvas: &mut Canvas<Window>, root: &Path, menu: bool) -> Result<()> {
                             > 100,
                         "{name} returned a blank surface"
                     );
-                    record(name, &pixels)?;
+                    if let Some(style) = style {
+                        record(&format!("{name}-{style}"), &pixels)?;
+                    } else {
+                        record(name, &pixels)?;
+                    }
+                    shown = pixels;
                 }
                 eprintln!(
                     "{name} visible={visible}, {changed} pixels differ from plain picture, {} focused panels",
@@ -309,22 +336,28 @@ fn overlay(canvas: &mut Canvas<Window>, root: &Path, menu: bool) -> Result<()> {
             "expected one shared texture for {name}"
         );
     }
-    Ok(())
+    Ok(shown)
 }
 
 #[test]
 #[ignore = "requires Linux SDK sandbox, desktop GL 3.3 and the external tsuki-plugins fixture"]
 fn isolated_draw_plugins() -> Result<()> {
-    draw_fixtures(true)
+    draw_fixtures(true, false)
 }
 
 #[test]
 #[ignore = "requires the isolated controller and graphs fixtures, independent of picture effects"]
 fn isolated_draw_overlays() -> Result<()> {
-    draw_fixtures(false)
+    draw_fixtures(false, false)
 }
 
-fn draw_fixtures(include_scaler: bool) -> Result<()> {
+#[test]
+#[ignore = "requires the current controller and graphs fixtures with Automatic, Desktop and TV styles"]
+fn isolated_automatic_overlay_style() -> Result<()> {
+    draw_fixtures(false, true)
+}
+
+fn draw_fixtures(include_scaler: bool, compare_styles: bool) -> Result<()> {
     let root = PathBuf::from(
         std::env::var_os("STREAMING_TEST_PLUGINS").ok_or("set STREAMING_TEST_PLUGINS")?,
     );
@@ -347,8 +380,31 @@ fn draw_fixtures(include_scaler: bool) -> Result<()> {
     if include_scaler {
         scaler(&mut canvas, &root.join("scaler/core-plugins"))?;
     }
-    overlay(&mut canvas, &root.join("controllers/core-plugins"), true)?;
-    overlay(&mut canvas, &root.join("graphs/core-plugins"), false)?;
+    for (folder, menu) in [("controllers", true), ("graphs", false)] {
+        let path = root.join(folder).join("core-plugins");
+        let automatic = overlay(&mut canvas, &path, menu, None)?;
+        if compare_styles {
+            let changed = |pixels: Vec<u8>| {
+                assert_eq!(pixels.len(), automatic.len());
+                pixels
+                    .chunks_exact(3)
+                    .zip(automatic.chunks_exact(3))
+                    .filter(|(a, b)| a != b)
+                    .count()
+            };
+            let desktop = changed(overlay(&mut canvas, &path, menu, Some("Desktop"))?);
+            let tv = changed(overlay(&mut canvas, &path, menu, Some("TV"))?);
+            eprintln!("{folder} Automatic differs from Desktop by {desktop} pixels and TV by {tv}");
+            let gamepad = std::env::var("STREAMING_LAUNCHER_UI").as_deref()
+                == Ok("core.launcher-ui.xanderfrangos.gamepad");
+            let (same, other) = if gamepad {
+                (tv, desktop)
+            } else {
+                (desktop, tv)
+            };
+            assert!(other > 1000 && same * 4 < other);
+        }
+    }
     Ok(())
 }
 

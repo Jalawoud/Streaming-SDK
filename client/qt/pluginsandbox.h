@@ -1,5 +1,6 @@
 #pragma once
 #include <QProcess>
+#include "launchermodule.h"
 #include "permissionsettings.h"
 #include <QRegularExpression>
 #include <QSet>
@@ -25,6 +26,19 @@ inline bool savedCoreSandbox(const QSettings &settings) {
 
 inline bool coreWorkerIsolation = true;
 inline bool coreSandboxActive() { return coreWorkerIsolation; }
+
+// The selected scene's public binding is presentation metadata. Never
+// forward a previous stream or an inherited launcher note to a new child.
+inline QProcessEnvironment pluginWorkerEnvironment(bool stream, const QString &launcher) {
+  auto env = QProcessEnvironment::systemEnvironment();
+  env.remove("STREAMING_LAUNCHER_UI");
+  if (coreSandboxActive()) {
+    env.remove("TSUKI_GAMEPAD_UI_STREAM");
+    if (stream && StreamingQt::validLauncherUiId(launcher))
+      env.insert("STREAMING_LAUNCHER_UI", launcher);
+  }
+  return env;
+}
 
 // Preserve the legacy one-entry spelling. No wildcard, repeated owner,
 // mixed platform or partially parsed list is a valid device selection.
@@ -64,8 +78,8 @@ inline bool localFilterWorkersReady = false;
 // The viewer passes it on only to a worker for a locally installed filter.
 inline int pluginGuestFd = -1;
 inline bool pluginGuestRequested = false;
-inline void configurePluginWorker(QProcess &process, bool stream) {
-  auto env = QProcessEnvironment::systemEnvironment();
+inline void configurePluginWorker(QProcess &process, bool stream, const QString &launcher = {}) {
+  auto env = pluginWorkerEnvironment(stream, launcher);
   env.remove("STREAMING_PLUGIN_USERNS_FD");
   env.remove("STREAMING_PLUGIN_GUEST_ADMIN");
   env.remove("STREAMING_PLUGIN_GPU");
@@ -89,8 +103,8 @@ inline void configurePluginWorker(QProcess &process, bool stream) {
   });
 }
 #elif defined(Q_OS_WIN)
-inline void configurePluginWorker(QProcess &process, bool stream) {
-  auto env = QProcessEnvironment::systemEnvironment();
+inline void configurePluginWorker(QProcess &process, bool stream, const QString &launcher = {}) {
+  auto env = pluginWorkerEnvironment(stream, launcher);
   env.remove("STREAMING_DRAW_GPU");
   if (stream && localFilterWorkersReady && coreSandboxActive()) {
     const auto draw = StreamingQt::PermissionSettings{}.text("launcher/v1/drawGpu");

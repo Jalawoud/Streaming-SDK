@@ -410,6 +410,27 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a packaged Timestamp Pacing provider and SDK User isolation"]
+    fn timestamp_pacing_selects_draw_budget_by_profile() -> Result<()> {
+        use crate::plugins::sdk_worker::with_pacing_profile;
+        for (name, budget) in [
+            ("hevc", 1500),
+            ("hevc10-hdr", 2500),
+            ("av1-444", 2500),
+            ("pyrowave", 2500),
+            ("h264", 1500),
+        ] {
+            let profile = crate::video::Profile::parse(name).unwrap();
+            let (_, samples) = with_pacing_profile(profile, || replay_timestamp(true, true, true))?;
+            let lead = samples.first().ok_or("no timing sample")?.lead_us;
+            eprintln!("Initial drawing lead for {name} was {lead} us");
+            assert_eq!(lead, budget);
+        }
+        Ok(())
+    }
+
     #[test]
     #[ignore = "explicitly trusted test package with detail and liveSettings, stock core.vrr next to test executable and SDK isolation"]
     fn timestamp_pacing_live_matches_trusted() -> Result<()> {

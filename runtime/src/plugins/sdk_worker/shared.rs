@@ -13,6 +13,48 @@ use std::{
 };
 use streaming_sandbox::{Local, Sandbox, WorkerProcess};
 
+// The C loader calls back synchronously on this thread. Give just the next
+// isolated timing open the negotiated video format, with no process-global
+// environment or argument access. Restore the caller's scope even on failure.
+#[cfg(target_os = "linux")]
+thread_local! {
+    static TIMING_VIDEO: std::cell::Cell<Option<crate::video::Profile>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn with_pacing_profile<T>(
+    profile: crate::video::Profile,
+    load: impl FnOnce() -> T,
+) -> T {
+    struct Scope(Option<crate::video::Profile>);
+    impl Drop for Scope {
+        fn drop(&mut self) {
+            TIMING_VIDEO.set(self.0);
+        }
+    }
+    let _restore = Scope(TIMING_VIDEO.replace(Some(profile)));
+    load()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn timing_profile_is_per_open_and_per_thread() {
+    use crate::video::Profile;
+    let other = Profile::parse("av110-444-hdr").unwrap();
+    assert!(TIMING_VIDEO.get().is_none());
+    with_pacing_profile(Profile::H264, || {
+        with_pacing_profile(other, || {
+            std::thread::spawn(|| assert!(TIMING_VIDEO.get().is_none()))
+                .join()
+                .unwrap();
+            assert_eq!(TIMING_VIDEO.take(), Some(other));
+            assert!(TIMING_VIDEO.take().is_none());
+        });
+        assert_eq!(TIMING_VIDEO.get(), Some(Profile::H264));
+    });
+    assert!(TIMING_VIDEO.get().is_none());
+}
+
 #[cfg(test)]
 #[path = "shared/media_tests.rs"]
 mod media_tests;
@@ -237,7 +279,15 @@ impl Channel {
             })
             .ok_or("invalid external pacing library")?;
         let library = crate::plugins::external::snapshot(path)?;
+        #[cfg(target_os = "linux")]
+        let profile = TIMING_VIDEO
+            .take()
+            .and_then(crate::video::Profile::pacing_name);
         let mut sandbox = Sandbox::new(id, include_bytes!(env!("STREAMING_CORE_IMAGE")));
+        #[cfg(target_os = "linux")]
+        {
+            sandbox.resources.pacing_profile = profile.as_deref();
+        }
         sandbox.resources.client_plugin = Some(streaming_sandbox::ClientPlugin {
             library: &library,
             stock_vrr: Some(include_bytes!(env!("STREAMING_VRR_BRIDGE"))),
