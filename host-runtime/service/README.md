@@ -20,13 +20,13 @@ and sign-in options. Service registration belongs to the distributor.
   The Windows ServiceBase adapter and the interactive owner coordinate their
   children in a protected machine profile. Use one signed-in account task.
 * A display manager that has authorized a capture and input session can
-  run `serve DATABASE --greeter-client CLIENT_CERT_SHA256` there. Supply the
-  SHA-256 of a paired client's DER leaf certificate in hexadecimal. Only
-  discovery and that client's desktop list, launch and cancellation are
-  allowed. No new pairing, management console or extension routes are
-  available. Stop the process before retiring the greeter, then restart the
-  ordinary host against the same state. The client reconnects. The flag
-  grants no OS desktop access and cannot make Windows Session 0 interactive.
+  run `serve DATABASE --greeter-client paired` there. Normal device trust,
+  revocation and Desktop permissions apply. To restrict access to one device,
+  replace `paired` with its leaf certificate SHA-256 in hexadecimal. Only
+  discovery, Desktop listing, launch and cancellation are available. New
+  pairing, management and extension routes stay disabled. The flag grants
+  no OS desktop access. Windows and Plasma support supervised handoff of
+  an active stream. LightDM clients reconnect after login.
 
 Run `bash tests/service.sh HOST STATE_BROKER` from host-runtime on Linux to
 exercise service-enabled binaries in a private namespace. The test does not
@@ -38,7 +38,7 @@ The enrolled host's user service monitors that publisher and the user
 desktop publisher. Both peers check the kernel's local socket credentials.
 The wrapper checks the active seat and greeter class with logind, exits on
 greeter loss and never forwards X11 authorization files. The product must
-supply the two distinct UIDs, paired client certificate fingerprint and
+supply the two distinct UIDs, `paired` or a certificate fingerprint and
 host command. See the Amaterasu packaging for an example.
 
 The adapter supports only the X11 greeter on seat0 and the published

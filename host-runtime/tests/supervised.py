@@ -16,7 +16,7 @@ def run(binary, root, port, background):
                STREAMING_WEB_DIR=str(root))
     options = ["--discovery-only" if background is True else "--supervised"]
     if background == "plasma":
-        options += ["--greeter-client", "ab" * 32, "--console-handoff"]
+        options += ["--greeter-client", "paired", "--console-handoff"]
         env["STREAMING_PLASMA_LOGIN"] = "44." + "aa" * 16
     if background == "greeter":
         options += ["--greeter-client", "ab" * 32, "--desktop-source", "x11"]

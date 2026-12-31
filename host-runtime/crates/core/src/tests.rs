@@ -3363,3 +3363,37 @@ fn greeter_only_admits_the_enrolled_desktop_and_observes_revocation() {
     service.pairing.host.forget(&enrolled.cert).unwrap();
     assert!(request(&enrolled, "/applist").contains("status_code=\"403\""));
 }
+
+#[test]
+fn greeter_accepts_all_paired_desktops_but_never_pairs_or_admits_revoked_clients() {
+    let database = Database::new();
+    let mut service = Service::configure(&database, |p| p.for_paired_greeter());
+    service.enable_streaming();
+    let first = Device::new();
+    let second = Device::new();
+    let request = |device: &Device, route| {
+        https(
+            &service.server,
+            &service.pairing.host.cert,
+            Some(device),
+            route,
+        )
+    };
+    for device in [&first, &second] {
+        assert!(request(device, "/applist").contains("status_code=\"403\""));
+        service
+            .pairing
+            .host
+            .trust(&device.cert, Some("paired"))
+            .unwrap();
+        assert_eq!(field(&request(device, "/applist"), "AppTitle"), "Desktop");
+        for route in ["/pair", "/unpair", "/resume", "/actions/clipboard"] {
+            assert!(request(device, route).contains("status_code=\"403\""));
+        }
+    }
+    service.pairing.host.forget(&first.cert).unwrap();
+    assert!(request(&first, "/applist").contains("status_code=\"403\""));
+    let launch =
+        "/launch?appid=1&mode=1280x720x60&rikey=81818181818181818181818181818181&rikeyid=-7";
+    assert!(request(&second, launch).contains("<gamesession>1</gamesession>"));
+}

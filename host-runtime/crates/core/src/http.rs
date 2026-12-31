@@ -657,8 +657,7 @@ impl PairingHandler {
                     if matches!(path.as_str(), "/launch" | "/applist" | "/cancel") =>
                 {
                     wire.leaf().is_ok_and(|leaf| {
-                        crate::moonlight::certificate_id(leaf) == pin
-                            && self.pairing.host.trusted(leaf).unwrap_or(false)
+                        pin.permits(leaf) && self.pairing.host.trusted(leaf).unwrap_or(false)
                     })
                 }
                 _ => false,

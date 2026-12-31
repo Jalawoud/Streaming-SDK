@@ -356,8 +356,8 @@ def transfer(host):
 
 def supervise(greeter, pin, command, handoff=False):
     """Serialize listener ownership across discovery, login and desktop."""
-    if not re.fullmatch("[0-9a-fA-F]{64}", pin) or not command:
-        raise ValueError("expected a paired certificate fingerprint and a host command")
+    if not re.fullmatch("paired|[0-9a-fA-F]{64}", pin) or not command:
+        raise ValueError("expected paired or a certificate fingerprint and a host command")
     connection = None
     host = None
     role = None

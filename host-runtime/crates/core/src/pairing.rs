@@ -30,13 +30,31 @@ pub struct ApprovalRequest {
     pub peer: IpAddr,
 }
 
+/// Optional narrowing of the normal paired-device policy on the login screen.
+#[cfg(moonlight_host)]
+#[derive(Clone, Copy)]
+pub(crate) enum GreeterClient {
+    Paired,
+    One([u8; 32]),
+}
+
+#[cfg(moonlight_host)]
+impl GreeterClient {
+    pub(crate) fn permits(self, certificate: &[u8]) -> bool {
+        match self {
+            Self::Paired => true,
+            Self::One(pin) => crate::moonlight::certificate_id(certificate) == pin,
+        }
+    }
+}
+
 /// Shared by both listeners and the host's local operator interface.
 pub struct Pairing {
     pub(crate) discovery_only: bool,
     #[cfg(moonlight_host)]
     pub(crate) handoff: Option<Arc<crate::handoff::ConsoleHandoff>>,
     #[cfg(moonlight_host)]
-    pub(crate) greeter_client: Option<[u8; 32]>,
+    pub(crate) greeter_client: Option<GreeterClient>,
     #[cfg(any(target_os = "linux", windows))]
     root_trust: streaming_host_module_state::permissions::RootTrust,
     pub(crate) host: Identity,
@@ -439,7 +457,14 @@ impl Pairing {
     /// The normal device grants and revocation checks remain mandatory.
     #[cfg(moonlight_host)]
     pub fn for_greeter(mut self, client: [u8; 32]) -> Self {
-        self.greeter_client = Some(client);
+        self.greeter_client = Some(GreeterClient::One(client));
+        self
+    }
+
+    /// Apply sign-in restrictions to every normally authorized paired device.
+    #[cfg(moonlight_host)]
+    pub fn for_paired_greeter(mut self) -> Self {
+        self.greeter_client = Some(GreeterClient::Paired);
         self
     }
 

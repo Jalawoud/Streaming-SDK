@@ -839,21 +839,18 @@ fn serve_with_operator(
             if args.get(1).is_some_and(|arg| arg == "--portable") {
                 return Err("a portable host cannot serve a login screen".into());
             }
-            if background || pin.len() != 64 {
+            if background || (pin != "paired" && pin.len() != 64) {
                 return Err(
-                    "expected one greeter certificate fingerprint and a desktop session".into(),
+                    "expected paired or a greeter certificate fingerprint and a desktop session"
+                        .into(),
                 );
             }
-            let digest = <[u8; 32]>::try_from(
-                data_encoding::HEXLOWER.decode(pin.to_ascii_lowercase().as_bytes())?,
-            )
-            .map_err(|_| "expected one SHA-256 certificate fingerprint")?;
-            (Some(digest), rest)
+            (Some(pin.as_str()), rest)
         }
         _ => (None, devices),
     };
     #[cfg(not(all(feature = "host-service", moonlight_host)))]
-    let greeter: Option<[u8; 32]> = None;
+    let greeter: Option<&str> = None;
     #[cfg(target_os = "linux")]
     let (desktop, devices) = match devices {
         [flag, value, rest @ ..] if flag == "--desktop-source" => (Some(value), rest),
@@ -919,9 +916,15 @@ fn serve_with_operator(
     };
     #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
     let pairing = portable::attach(pairing, libraries, app.id, database);
-    #[cfg(moonlight_host)]
+    #[cfg(all(feature = "host-service", moonlight_host))]
     let pairing = match greeter {
-        Some(pin) => pairing.for_greeter(pin),
+        Some("paired") => pairing.for_paired_greeter(),
+        Some(pin) => pairing.for_greeter(
+            data_encoding::HEXLOWER
+                .decode(pin.to_ascii_lowercase().as_bytes())?
+                .try_into()
+                .map_err(|_| "expected one SHA-256 certificate fingerprint")?,
+        ),
         None => pairing,
     };
     let stopping = Arc::new(AtomicBool::new(false));

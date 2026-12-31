@@ -566,7 +566,7 @@ impl Sessions {
             ));
         }
         if let Some(allowed) = pairing.greeter_client {
-            return if certificate_id(certificate) == allowed {
+            return if allowed.permits(certificate) {
                 Ok(library::xml(&[], false))
             } else {
                 Err(Failure::Forbidden(
@@ -769,7 +769,7 @@ impl Sessions {
         pairing.authorize_launch(certificate, || Ok(()))?;
         if pairing
             .greeter_client
-            .is_some_and(|allowed| certificate_id(certificate) != allowed)
+            .is_some_and(|allowed| !allowed.permits(certificate))
         {
             return Err(Failure::Forbidden(
                 "This device has no sign-in display grant",
