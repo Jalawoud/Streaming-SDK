@@ -107,6 +107,8 @@ pub(super) struct Session {
     test_now: Option<Instant>,
     #[cfg(target_os = "linux")]
     acquire: crate::linux::AcquireReadiness,
+    #[cfg(target_os = "linux")]
+    layout: crate::linux::LayoutRecovery,
 }
 
 impl Session {
@@ -265,6 +267,8 @@ impl Session {
             test_now: None,
             #[cfg(target_os = "linux")]
             acquire: crate::linux::AcquireReadiness::default(),
+            #[cfg(target_os = "linux")]
+            layout: crate::linux::LayoutRecovery::default(),
         })
     }
 
@@ -417,8 +421,16 @@ impl Session {
             ));
         }
         #[cfg(target_os = "linux")]
-        if matches!(&frame, EncoderFrame::DmaBuf(_)) {
+        if let (Input::DmaBuf(input), EncoderFrame::DmaBuf(source)) = (&mut self.input, &frame) {
             frame.validate()?;
+            // Check capability before speculative import, fence waits or budget charges.
+            if !input.sampleable(source).map_err(failed)? {
+                *decision = self
+                    .layout
+                    .blocked(self.submission_time(), &self.logger)
+                    .map_err(failed)?;
+                return Ok(SubmitResult::Busy(frame));
+            }
         }
         #[cfg(target_os = "linux")]
         let mut prepared = None;
@@ -523,6 +535,8 @@ impl Session {
                 frame_wire_budget: frame_wire_budget.min(usize::MAX as u64) as usize,
             }),
         });
+        #[cfg(target_os = "linux")]
+        self.layout.accepted();
         self.budget.accept_frame(presentation_ns);
         self.low_budget = None;
         Ok(SubmitResult::Accepted)
