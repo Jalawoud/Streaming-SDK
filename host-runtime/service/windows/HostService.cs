@@ -15,12 +15,14 @@ namespace Streaming.Host {
         readonly Func<bool, ProcessStartInfo> prepare;
         readonly Func<ProcessStartInfo> login;
         readonly string directory;
+        readonly string ownerSid;
         readonly bool bootListener;
         readonly ManualResetEvent stop = new ManualResetEvent(false);
         Thread worker;
 
         public HostService(string name, string state, bool boot, Func<bool, ProcessStartInfo> start,
-                           Func<ProcessStartInfo> signIn = null) {
+                           Func<ProcessStartInfo> signIn = null, string enrolledOwner = null) {
+            ownerSid = enrolledOwner;
             login = signIn;
             ServiceName = name;
             CanShutdown = true;
@@ -56,10 +58,14 @@ namespace Streaming.Host {
         public void RunDesktop() {
             using (var service = new ServiceController(ServiceName)) {
                 service.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(45));
-                Supervise(true, () => {
-                    service.Refresh();
-                    return service.Status != ServiceControllerStatus.Running;
-                });
+                using (var identity = WindowsIdentity.GetCurrent())
+                using (var current = Process.GetCurrentProcess()) {
+                    if (ownerSid != null && identity.User.Value != ownerSid) return;
+                    using (var claim = ownerSid == null ? null : Claim(OwnerFile((uint)current.SessionId))) {
+                        if (ownerSid != null && claim == null) return;
+                        Supervise(true, () => !Running(service));
+                    }
+                }
             }
         }
 
@@ -130,13 +136,80 @@ namespace Streaming.Host {
             } finally { CloseHandle(primary); }
             CloseHandle(child.thread);
             try {
+                // The console adapter independently checks its owner grant.
                 while (WaitForSingleObject(child.process, 200) == 258 && !stopped() &&
-                       !DesktopOwnsSession() && LoginConsole() == session) {}
+                       WTSGetActiveConsoleSessionId() == session) {}
                 if (WaitForSingleObject(child.process, 5000) == 258) {
                     TerminateProcess(child.process, 1);
                     WaitForSingleObject(child.process, 2000);
                 }
             } finally { CloseHandle(child.process); }
+        }
+
+        // The elevated scheduled task independently proves enrollment by
+        // holding a session-specific file in the protected machine profile.
+        // A task in another console, including RDP, cannot satisfy this gate.
+        static string OwnerFile(uint session) { return "owner-" + session + ".lock"; }
+
+        internal static bool OwnerMatches(uint id, uint current, string enrolled, string actual,
+                                          bool local, bool claimed) {
+            return local && claimed && id != 0 && id != uint.MaxValue && id == current &&
+                !String.IsNullOrEmpty(enrolled) && String.Equals(enrolled, actual, StringComparison.Ordinal);
+        }
+
+        static string SessionName(uint id, int field) {
+            IntPtr data;
+            int bytes;
+            if (!WTSQuerySessionInformation(IntPtr.Zero, id, field, out data, out bytes)) return null;
+            try { return bytes < 2 ? null : Marshal.PtrToStringUni(data); }
+            finally { WTSFreeMemory(data); }
+        }
+
+        bool OwnerReady(uint session) {
+            if (ownerSid == null || !DesktopOwnsSession()) return false;
+            using (var probe = Claim(OwnerFile(session))) {
+                if (probe != null) return false;
+            }
+            var name = SessionName(session, 5);
+            var domain = SessionName(session, 7);
+            if (String.IsNullOrEmpty(name) || String.IsNullOrEmpty(domain)) return false;
+            IntPtr data;
+            int bytes;
+            if (!WTSQuerySessionInformation(IntPtr.Zero, session, 16, out data, out bytes)) return false;
+            bool local;
+            try { local = bytes == 2 && Marshal.ReadInt16(data) == 0; }
+            finally { WTSFreeMemory(data); }
+            try {
+                var actual = new NTAccount(domain, name).Translate(typeof(SecurityIdentifier)).Value;
+                return OwnerMatches(session, WTSGetActiveConsoleSessionId(), ownerSid, actual, local, true);
+            } catch (IdentityNotMappedException) { return false; }
+        }
+
+        void FollowConsole(Process host, ServiceController service, uint session) {
+            var pipe = host.StandardInput.BaseStream;
+            var elapsed = new Stopwatch();
+            bool authorized = false;
+            while (!host.WaitForExit(100) && Running(service) &&
+                   WTSGetActiveConsoleSessionId() == session) {
+                if (!elapsed.IsRunning) {
+                    if (LoginConsole() == session && !DesktopOwnsSession()) continue;
+                    if (ownerSid == null) return;
+                    pipe.WriteByte((byte)'P');
+                    pipe.Flush();
+                    elapsed.Start();
+                }
+                bool ready = OwnerReady(session);
+                if (authorized) {
+                    if (!ready) return;
+                } else if (elapsed.Elapsed > TimeSpan.FromSeconds(35)) {
+                    return;
+                } else if (ready) {
+                    var grant = Encoding.ASCII.GetBytes("D" + session.ToString("x32"));
+                    pipe.Write(grant, 0, grant.Length);
+                    pipe.Flush();
+                    authorized = true;
+                }
+            }
         }
 
         public void RunLogin() {
@@ -154,8 +227,9 @@ namespace Streaming.Host {
                 start.CreateNoWindow = true;
                 using (var host = Process.Start(start)) {
                     try {
-                        while (!host.WaitForExit(100) && Running(service) &&
-                               LoginConsole() == session && !DesktopOwnsSession()) {}
+                        FollowConsole(host, service, session);
+                    } catch (IOException) {
+                        // The host closes its pipe if there is no active PLAY.
                     } finally {
                         host.StandardInput.Close();
                         if (!host.WaitForExit(2500)) {

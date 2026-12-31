@@ -34,6 +34,8 @@ pub struct ApprovalRequest {
 pub struct Pairing {
     pub(crate) discovery_only: bool,
     #[cfg(moonlight_host)]
+    pub(crate) handoff: Option<Arc<crate::handoff::ConsoleHandoff>>,
+    #[cfg(moonlight_host)]
     pub(crate) greeter_client: Option<[u8; 32]>,
     #[cfg(any(target_os = "linux", windows))]
     root_trust: streaming_host_module_state::permissions::RootTrust,
@@ -291,6 +293,8 @@ impl Pairing {
         Ok(Self {
             discovery_only: false,
             #[cfg(moonlight_host)]
+            handoff: None,
+            #[cfg(moonlight_host)]
             greeter_client: None,
             #[cfg(any(target_os = "linux", windows))]
             root_trust: Default::default(),
@@ -436,6 +440,12 @@ impl Pairing {
     #[cfg(moonlight_host)]
     pub fn for_greeter(mut self, client: [u8; 32]) -> Self {
         self.greeter_client = Some(client);
+        self
+    }
+
+    #[cfg(moonlight_host)]
+    pub fn with_console_handoff(mut self, handoff: Arc<crate::handoff::ConsoleHandoff>) -> Self {
+        self.handoff = Some(handoff);
         self
     }
 

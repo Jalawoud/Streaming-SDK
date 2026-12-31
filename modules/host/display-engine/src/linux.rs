@@ -119,6 +119,47 @@ impl Session {
         self.route == Route::Owned && self.applied.layout != Layout::Exclusive
     }
 
+    /// Reconfigure only the connector already leased by this Plasma Login
+    /// stream. The broker lease and negotiated mode survive the compositor.
+    /// Run off the transport thread, using the exact newly published socket.
+    pub fn handoff_to_owner(&mut self, generation: &str) -> Result<(), Failure> {
+        if !matches!(self.desktop, Desktop::Plasma(_))
+            || self.route != Route::Owned
+            || self.applied.layout != Layout::Monitor
+            || self.hdr != Some(false)
+        {
+            return Err(Failure::Grant);
+        }
+        let desktop = Desktop::published();
+        if !matches!(&desktop, Desktop::Published(path) if path.file_name().and_then(|s| s.to_str()) == Some(generation))
+        {
+            return Err(Failure::DesktopUnavailable);
+        }
+        let (_sender, receiver) = mpsc::channel();
+        let stop = Stop {
+            stop: &receiver,
+            desktop: &desktop,
+            deadline: Instant::now() + PREPARE_LIMIT,
+        };
+        let request = Request {
+            mode: self.applied.mode,
+            ..self.request
+        };
+        let applied = native::prepare(
+            request,
+            &stop,
+            Layout::Monitor,
+            &mut Default::default(),
+            Some(false),
+            &mut Default::default(),
+        )?;
+        if applied.mode != request.mode || desktop.retired() {
+            return Err(Failure::Unverified);
+        }
+        self.desktop = desktop;
+        Ok(())
+    }
+
     /// A retained monitor or a borrowed game output may have moved since
     /// preparation. Check it without changing the user's current arrangement.
     pub fn monitor_ready(&self) -> bool {
@@ -1136,6 +1177,40 @@ mod tests {
                 && warning.action == FailureAction::Degrade
                 && warning.reason.contains("250 ms")
                 && warning.outcome.contains("The stream closes")));
+    }
+
+    #[test]
+    #[ignore = "isolated KWin Virtual-1 in Amaterasu tests/plasma-login.sh"]
+    fn plasma_handoff_rebinds_only_the_published_generation() {
+        let request = Request {
+            connector: 1,
+            ..request()
+        };
+        let (finished, retired) = mpsc::channel();
+        finished.send(()).unwrap();
+        let mut session = Session {
+            desktop: Desktop::Plasma("fixture".into()),
+            logger: Logger::with_diagnostics(|_| Ok(())),
+            stop: None,
+            retired,
+            route: Route::Existing,
+            request,
+            applied: Applied {
+                mode: request.mode,
+                layout: Layout::Monitor,
+            },
+            hdr: Some(false),
+        };
+        let generation = "a".repeat(32);
+        assert_eq!(session.handoff_to_owner(&generation), Err(Failure::Grant));
+        session.route = Route::Owned;
+        assert_eq!(
+            session.handoff_to_owner(&"b".repeat(32)),
+            Err(Failure::DesktopUnavailable)
+        );
+        session.handoff_to_owner(&generation).unwrap();
+        assert!(session.monitor_ready());
+        assert_eq!(session.handoff_to_owner(&generation), Err(Failure::Grant));
     }
 
     #[test]

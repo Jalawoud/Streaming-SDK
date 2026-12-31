@@ -11,6 +11,7 @@ import re
 import select
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -53,7 +54,8 @@ def video(connection):
 
 def retire(process):
     if process and process.stdin:
-        process.stdin.close()
+        with contextlib.suppress(BrokenPipeError):
+            process.stdin.close()
     if process and process.poll() is None:
         process.terminate()
         try:
@@ -299,8 +301,61 @@ def connect(greeter):
         return None, None
 
 
-def supervise(greeter, pin, command):
-    """Serialize host ownership. No greeter stream can survive its publisher."""
+def owner_session():
+    """Identify only this host account's unlocked Plasma console."""
+    session = output("/usr/bin/loginctl", "show-seat", "seat0", "-p", "ActiveSession", "--value")
+    if not re.fullmatch("[a-zA-Z0-9_.-]+", session):
+        return None
+    required = {"User": str(os.getuid()), "Class": "user", "Type": "wayland",
+                "Seat": "seat0", "Remote": "no", "Active": "yes", "State": "active",
+                "LockedHint": "no"}
+    props = output("/usr/bin/loginctl", "show-session", session, "-p", "Service",
+                   *(f"--property={key}" for key in required)).splitlines()
+    if not all(f"{key}={value}" in props for key, value in required.items()):
+        return None
+    if not {"Service=plasmalogin", "Service=plasmalogin-autologin"}.intersection(props):
+        return None
+    published = os.path.join(os.environ["XDG_RUNTIME_DIR"], "vibeshine2-display/current")
+    try:
+        name = os.readlink(published)
+        if not re.fullmatch("[0-9a-f]{32}", name):
+            return None
+        info = os.stat(os.path.join(os.path.dirname(published), name), follow_symlinks=False)
+        if info.st_uid == os.getuid() and stat.S_ISSOCK(info.st_mode):
+            return session, name, info.st_ino
+    except FileNotFoundError:
+        pass
+    return None
+
+
+def transfer(host):
+    """Hold only the existing PLAY. Idle listeners exit upon P."""
+    deadline = time.monotonic() + 35
+    approved = None
+    try:
+        host.stdin.write(b"P")
+        host.stdin.flush()
+        while host.poll() is None:
+            try:
+                current = owner_session()
+            except (OSError, subprocess.SubprocessError):
+                current = None
+            if approved:
+                if current != approved:
+                    return
+            elif time.monotonic() >= deadline:
+                return
+            elif current:
+                host.stdin.write(b"D" + current[1].encode("ascii"))
+                host.stdin.flush()
+                approved = current
+            time.sleep(.15)
+    except BrokenPipeError:
+        pass
+
+
+def supervise(greeter, pin, command, handoff=False):
+    """Serialize listener ownership across discovery, login and desktop."""
     if not re.fullmatch("[0-9a-fA-F]{64}", pin) or not command:
         raise ValueError("expected a paired certificate fingerprint and a host command")
     connection = None
@@ -313,6 +368,11 @@ def supervise(greeter, pin, command):
             elif select.select([connection], [], [], 0)[0]:
                 connection.close()
                 connection = None
+                if role == "plasma" and handoff:
+                    transfer(host)
+                    retire(host)
+                    host = role = None
+                    continue
             if connection:
                 desired = "plasma" if generation else "greeter"
             elif os.path.exists(os.path.join(os.environ["XDG_RUNTIME_DIR"], "vibeshine2-display/current")):
@@ -327,6 +387,8 @@ def supervise(greeter, pin, command):
                 if desired == "plasma":
                     env["STREAMING_PLASMA_LOGIN"] = f"{greeter}.{generation}"
                     options.extend(["--greeter-client", pin])
+                    if handoff:
+                        options.append("--console-handoff")
                 elif desired == "greeter":
                     options.extend(["--greeter-client", pin, "--desktop-source", f"greeter:{greeter}"])
                 elif desired == "discovery":
@@ -336,7 +398,11 @@ def supervise(greeter, pin, command):
                 role = desired
             if host.poll() is not None:
                 return host.returncode or 1
-            time.sleep(.2)
+            if connection and role == "plasma" and handoff:
+                # Retire input as soon as the publisher closes its watch.
+                select.select([connection], [], [], .2)
+            else:
+                time.sleep(.2)
     finally:
         retire(host)
         if connection:
@@ -345,7 +411,7 @@ def supervise(greeter, pin, command):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("role", choices=("wrap", "watch", "plasma"))
+    parser.add_argument("role", choices=("wrap", "watch", "watch-console", "plasma"))
     parser.add_argument("uid", type=int)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -355,7 +421,7 @@ def main():
         wrap(args.uid, args.command)
     else:
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-        return supervise(args.uid, args.command[0], args.command[1:])
+        return supervise(args.uid, args.command[0], args.command[1:], args.role == "watch-console")
 
 
 if __name__ == "__main__":

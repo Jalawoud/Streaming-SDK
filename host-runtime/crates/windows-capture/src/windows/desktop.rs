@@ -113,6 +113,38 @@ pub fn login_active() -> bool {
     })
 }
 
+/// Bind only the approved, ordinary desktop on the fresh input layer
+/// thread. Retain the binding until the provider releases its held keys.
+pub fn bind_owner_input(
+    ctx: &streaming_host_sdk::lifecycle::ProviderContext,
+) -> std::io::Result<()> {
+    let refused = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    let input = Input::open().map_err(|_| refused())?;
+    if input.system_owned() != Some(false)
+        || !input
+            .name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("Default"))
+    {
+        return Err(refused());
+    }
+    // SAFETY: the handle was opened in the caller's own window station.
+    // Provider cleanup and the guard run on this same thread.
+    let original = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+    if original.is_null() || unsafe { SetThreadDesktop(input.0) } == 0 {
+        return Err(refused());
+    }
+    let guard = Binding {
+        original,
+        _input: input,
+        logger: ctx.logger().clone(),
+    };
+    ctx.defer_cleanup(move || {
+        drop(guard);
+        Ok(())
+    });
+    Ok(())
+}
+
 /// A signed media consumer may receive only the ordinary interactive desktop.
 /// A failed query, secure prompt or unknown desktop is grounds to stop delivery.
 pub fn eligible_input_desktop() -> bool {

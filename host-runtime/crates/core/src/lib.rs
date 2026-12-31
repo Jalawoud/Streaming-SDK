@@ -31,6 +31,8 @@ pub mod drivers;
 pub mod encoder;
 #[cfg(moonlight_host)]
 mod frame_limiter;
+#[cfg(moonlight_host)]
+pub mod handoff;
 mod http;
 mod https;
 mod identity;

@@ -36,6 +36,7 @@ use streaming_host_services::{
 };
 
 mod audio;
+mod console;
 mod feedback;
 mod remote_input;
 mod trace;
@@ -187,7 +188,12 @@ impl Context<'_> {
     pub(super) fn stopped(&self) -> bool {
         #[cfg(windows)]
         if self.pairing.greeter_client.is_some() && !crate::capture::desktop::login_active() {
-            return true;
+            use crate::handoff::Phase;
+            match self.pairing.handoff.as_ref() {
+                Some(h) if matches!(h.phase(), Phase::Approved(_) | Phase::Waiting) => (),
+                Some(h) if h.phase() == Phase::Playing && h.suspend() => (),
+                _ => return true,
+            }
         }
         self.cancelled.load(Ordering::Acquire) || self.stopping.load(Ordering::Acquire)
     }
@@ -1360,7 +1366,7 @@ fn stream(
     let mut capture_pending: Option<Pending<Option<SessionFrame>>> = None;
     let mut encode_pending: Option<Pending<Option<Vec<AccessUnit>>>> = None;
     let mut encoding_stamp = None;
-    let mut poll_pending = None;
+    let mut poll_pending: Option<Pending<Vec<AccessUnit>>> = None;
     let mut keyframe_pending = false;
     let mut keyframe_control: Option<
         Pending<
@@ -1381,6 +1387,8 @@ fn stream(
     let mut close_code = 0x80030023;
     let mut terminal = false;
     let mut media_connected = false;
+    let mut playback = None;
+    let mut transition = console::Transition::default();
     let mut paused = false;
     let mut observed_exit = None;
     let mut exit_retry_at = started;
@@ -1450,9 +1458,52 @@ fn stream(
                     audio.tick(ctx, &sockets.audio, remote);
                 }
             }
-            input_delivery.flush(ctx, &encoder, config.haptics_pcm)?;
+            let mut wait_for_owner = false;
+            if let Some(handoff) = &ctx.pairing.handoff {
+                use crate::handoff::Phase;
+                let phase = handoff.phase();
+                if phase == Phase::Closed {
+                    break;
+                }
+                if matches!(phase, Phase::Waiting | Phase::Approved(_)) {
+                    let Some(display) = desktop.as_mut() else {
+                        break;
+                    };
+                    if playback.is_none() {
+                        break;
+                    }
+                    if !transition.suspended() {
+                        transition.suspend(Instant::now());
+                        input_delivery.release_input(ctx.logger);
+                        initial_units.take();
+                        staged.retire();
+                        capture_pending = None;
+                        capture_mismatch = None;
+                        if let Some(old) = capture.take() {
+                            old.retire_async();
+                        }
+                        #[cfg(windows)]
+                        display.recovery.suspend_console();
+                        #[cfg(not(windows))]
+                        {
+                            capture_retry = Instant::now();
+                        }
+                        keyframe_pending = config.pyrowave.is_none();
+                        last_keyframe_request = None;
+                        let _ = ctx
+                            .logger
+                            .info("Console handoff suspended capture and input");
+                    }
+                    wait_for_owner = !transition.poll(phase, display)?;
+                }
+            }
+            if transition.input_enabled() {
+                input_delivery.flush(ctx, &encoder, config.haptics_pcm)?;
+            }
+            // Keep encrypted liveness and disconnect processing active, but
+            // suppress optional client callbacks while no desktop owns input.
             let actions = peer.tick(
-                Some(ctx),
+                transition.input_enabled().then_some(ctx),
                 ControlRoute {
                     socket: &sockets.control,
                     ip: peer_ip,
@@ -1496,7 +1547,15 @@ fn stream(
                 );
                 warned_controller_disabled = true;
             }
-            if actions.input_overflow {
+            if !transition.input_enabled() {
+                for (_, flow) in actions.inputs {
+                    flow.finish(Outcome::Discarded);
+                }
+                if wait_for_owner {
+                    thread::park_timeout(Duration::from_millis(2));
+                    continue;
+                }
+            } else if actions.input_overflow {
                 for (_, flow) in actions.inputs {
                     flow.finish(Outcome::Discarded);
                 }
@@ -1504,7 +1563,9 @@ fn stream(
             } else {
                 input_delivery.queued.extend(actions.inputs);
             }
-            input_delivery.flush(ctx, &encoder, config.haptics_pcm)?;
+            if transition.input_enabled() {
+                input_delivery.flush(ctx, &encoder, config.haptics_pcm)?;
+            }
             if settings.controller && peer.authenticated.is_some() {
                 let mut feedback = input_delivery.poll_feedback(ctx.logger);
                 ctx.hooks.filter_feedback(&mut feedback);
@@ -1534,6 +1595,12 @@ fn stream(
                 continue;
             };
             if !media_connected {
+                if let Some(h) = &ctx.pairing.handoff {
+                    playback = Some(
+                        h.begin()
+                            .ok_or_else(|| io::Error::from(io::ErrorKind::PermissionDenied))?,
+                    );
+                }
                 media_connected = true;
                 let _ = ctx.logger.info(format!("Moonlight connection #{}: control authenticated and UDP video probe received after {} ms", claim.attempt, started.elapsed().as_millis()));
                 if let Some(running) =
@@ -1627,6 +1694,9 @@ fn stream(
                 },
                 |bps| encoder.request_bitrate(bps),
             );
+            if !transition.input_enabled() && config.pyrowave.is_none() {
+                keyframe_pending = true;
+            }
             if keyframe_pending
                 && last_keyframe_request
                     .is_none_or(|time| now.duration_since(time) >= Duration::from_millis(150))
@@ -1657,7 +1727,7 @@ fn stream(
                         &mut frame_clock,
                         &mut video_output,
                         &mut hdr_states,
-                        units.unwrap_or_default(),
+                        transition.filter(units.unwrap_or_default()),
                     )?,
                     Err(error) => {
                         if let Some(stamp) = stamp {
@@ -1676,7 +1746,7 @@ fn stream(
                         &mut frame_clock,
                         &mut video_output,
                         &mut hdr_states,
-                        units,
+                        transition.filter(units),
                     )?,
                     Err(error) => runtime_error(ctx, &encoder, &error),
                 }
@@ -1869,6 +1939,7 @@ fn stream(
                             }
                             let stamp = (sequence, timestamp);
                             video_output.traces.submitted(stamp, flow);
+                            transition.submitted(timestamp);
                             encoding_stamp = Some(stamp);
                             encode_pending = Some(receipt);
                         }
@@ -2304,6 +2375,16 @@ fn open_input(
     haptics_pcm: bool,
     player_one: Option<PlayerOneRoute>,
 ) -> Result<InputLayer, LayerError> {
+    open_input_for_desktop(logger, hooks, haptics_pcm, player_one, false)
+}
+
+fn open_input_for_desktop(
+    logger: &Logger,
+    hooks: super::extensions::Bindings,
+    haptics_pcm: bool,
+    player_one: Option<PlayerOneRoute>,
+    _owner: bool,
+) -> Result<InputLayer, LayerError> {
     if hooks
         .client
         .as_ref()
@@ -2322,6 +2403,10 @@ fn open_input(
         });
     }
     InputLayer::start_with_context(logger.clone(), move |context| {
+        #[cfg(windows)]
+        if _owner {
+            crate::capture::desktop::bind_owner_input(&context)?;
+        }
         #[cfg(target_os = "linux")]
         let provider = LinuxInput::open(context.logger().clone(), haptics_pcm)?
             .with_player_one(player_one)
@@ -3183,7 +3268,12 @@ impl InputDelivery {
             }
             let player_one = self.player_one.clone();
             if let Err(error) = self.reopen(ctx.logger, |logger| {
-                open_input(logger, ctx.hooks.clone(), haptics_pcm, player_one)
+                let owner = ctx
+                    .pairing
+                    .handoff
+                    .as_ref()
+                    .is_some_and(|h| matches!(h.phase(), crate::handoff::Phase::Approved(_)));
+                open_input_for_desktop(logger, ctx.hooks.clone(), haptics_pcm, player_one, owner)
             }) {
                 assess_reopen(
                     ctx,

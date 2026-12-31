@@ -23,6 +23,9 @@ impl Desktop {
         if env::var_os("STREAMING_DISPLAY_HANDOFF").is_none() {
             return Self::Inherited;
         }
+        Self::published()
+    }
+    pub(super) fn published() -> Self {
         env::var_os("XDG_RUNTIME_DIR").map_or(Self::Pending, |dir| {
             Self::read(&PathBuf::from(dir).join("vibeshine2-display"))
         })

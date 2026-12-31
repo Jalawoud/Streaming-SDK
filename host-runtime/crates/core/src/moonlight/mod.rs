@@ -761,6 +761,11 @@ impl Sessions {
     ) -> Result<LaunchReply, Failure> {
         use protocol::hooks::{Outcome, Stage};
         use selection::Role;
+        if pairing.handoff.as_ref().is_some_and(|h| !h.admitting()) {
+            return Err(Failure::Forbidden(
+                "Console handoff already owns this stream",
+            ));
+        }
         pairing.authorize_launch(certificate, || Ok(()))?;
         if pairing
             .greeter_client

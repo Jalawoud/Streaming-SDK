@@ -16,7 +16,7 @@ def run(binary, root, port, background):
                STREAMING_WEB_DIR=str(root))
     options = ["--discovery-only" if background is True else "--supervised"]
     if background == "plasma":
-        options += ["--greeter-client", "ab" * 32]
+        options += ["--greeter-client", "ab" * 32, "--console-handoff"]
         env["STREAMING_PLASMA_LOGIN"] = "44." + "aa" * 16
     if background == "greeter":
         options += ["--greeter-client", "ab" * 32, "--desktop-source", "x11"]
@@ -51,7 +51,13 @@ def run(binary, root, port, background):
             for offset in (1, 21):
                 with socket.socket() as probe:
                     assert (probe.connect_ex(("127.0.0.1", actual + offset)) != 0) == (background is True or (background in ("plasma", "greeter") and offset == 1)), (offset, background, text[-512:])
-            child.stdin.close()
+            if background == "plasma":
+                # No authenticated PLAY. The lifetime pipe stays open, but
+                # a desktop transition must release all listeners immediately.
+                child.stdin.write(b"P")
+                child.stdin.flush()
+            else:
+                child.stdin.close()
             assert child.wait(timeout=15) == 0
             return identity
         finally:
