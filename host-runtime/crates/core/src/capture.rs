@@ -44,6 +44,7 @@ pub struct VirtualScreenModule {
     check_in_progress: Arc<Mutex<()>>,
     diagnostics: CaptureDiagnostics,
     acquisition: Option<Arc<Acquisition>>,
+    pub(crate) desktop: Option<streaming_host_display_engine::capture::desktop::Source>,
 }
 
 enum CaptureSelection {
@@ -63,6 +64,7 @@ impl VirtualScreenModule {
             check_in_progress: Arc::default(),
             diagnostics: CaptureDiagnostics::stderr(),
             acquisition: None,
+            desktop: None,
         })
     }
 
@@ -98,7 +100,25 @@ impl VirtualScreenModule {
         video: &VideoLayer<VirtualFrame, VirtualFrame>,
         observers: Option<&Path>,
         bound: crate::moonlight::extensions::Bindings,
+        mode: streaming_host_display_engine::Mode,
     ) -> Result<CaptureLayer<VirtualFrame>, LayerError> {
+        if let Some(desktop) = self.desktop {
+            return self.start_with_provider(
+                video,
+                CaptureSelection::Pinned(source),
+                move |ctx, _, hooks| hooks.append(bound.capture(ctx)),
+                move |_, ctx| {
+                    streaming_host_display_engine::capture::desktop::DesktopCapture::open(
+                        desktop,
+                        mode.width,
+                        mode.height,
+                        mode.refresh_millihz.div_ceil(1000),
+                        ctx.logger().clone(),
+                    )
+                },
+                std::convert::identity,
+            );
+        }
         self.start_native(
             video,
             observers,

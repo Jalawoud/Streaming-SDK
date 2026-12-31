@@ -76,3 +76,50 @@ pub fn core_store() -> Result<Arc<dyn ProtectedStateStore>, Error> {
 pub mod linux;
 #[cfg(windows)]
 mod windows;
+
+/// Explicit per-user alternative for a standalone Linux host. This never
+/// opens or falls back from the machine broker. Keep the profile outside
+/// directories visible to sandbox workers or served by the web console.
+#[cfg(target_os = "linux")]
+pub fn portable_core_store(directory: &Path) -> Result<Arc<dyn ProtectedStateStore>, Error> {
+    use std::fs::{self, DirBuilder};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let uid = rustix::process::geteuid().as_raw();
+    if !directory.is_absolute()
+        || directory
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err("portable state needs an absolute directory without parent traversal".into());
+    }
+    match DirBuilder::new().mode(0o700).create(directory) {
+        Ok(()) => (),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+        Err(e) => return Err(e.into()),
+    }
+    let stat = directory.symlink_metadata()?;
+    if !stat.is_dir()
+        || stat.uid() != uid
+        || stat.mode() & 0o7777 != 0o700
+        || directory.canonicalize()? != directory
+    {
+        return Err(
+            "portable state needs a private, owner-only directory (0700) without symlinks".into(),
+        );
+    }
+    for name in ["protected.sqlite", "core.sqlite"] {
+        match fs::symlink_metadata(directory.join(name)) {
+            Ok(m)
+                if m.is_file()
+                    && m.uid() == uid
+                    && m.nlink() == 1
+                    && m.mode() & 0o7777 == 0o600 =>
+            {
+                ()
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            _ => return Err("portable state needs private regular files (0600)".into()),
+        }
+    }
+    vault(&directory.join("protected.sqlite"), CORE)
+}

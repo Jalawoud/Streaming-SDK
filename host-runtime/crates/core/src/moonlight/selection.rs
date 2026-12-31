@@ -98,6 +98,16 @@ impl Sessions {
                     resume_profile,
                 )?
                 .filter(|t| !wire_resume || !profile.active || t.id != 0);
+            if pairing.greeter_client.is_some()
+                && (exclusive
+                    || wire_resume
+                    || self.parallel
+                    || !target
+                        .as_ref()
+                        .is_some_and(|t| t.id == 1 && t.special.is_none() && t.control.is_none()))
+            {
+                return Err(Failure::Forbidden("Only the sign-in desktop is available"));
+            }
             if target
                 .as_ref()
                 .is_some_and(|t| t.control == Some(Control::RunningGame))

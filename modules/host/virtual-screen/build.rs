@@ -3,6 +3,7 @@ use std::env;
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(streaming_capture_snapshot)");
     println!("cargo:rerun-if-changed=src/snapshot_native.c");
+    println!("cargo:rerun-if-changed=src/desktop_native.c");
     println!("cargo:rerun-if-changed=src/snapshot_native.h");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
         return;
@@ -18,6 +19,7 @@ fn main() {
     let mut bridge = cc::Build::new();
     bridge
         .file("src/snapshot_native.c")
+        .file("src/desktop_native.c")
         .flag_if_supported("-std=c11");
     for library in libraries {
         bridge.includes(library.include_paths);

@@ -32,6 +32,9 @@ pub struct ApprovalRequest {
 
 /// Shared by both listeners and the host's local operator interface.
 pub struct Pairing {
+    pub(crate) discovery_only: bool,
+    #[cfg(moonlight_host)]
+    pub(crate) greeter_client: Option<[u8; 32]>,
     #[cfg(any(target_os = "linux", windows))]
     root_trust: streaming_host_module_state::permissions::RootTrust,
     pub(crate) host: Identity,
@@ -284,6 +287,9 @@ impl Pairing {
     ) -> Result<Self, Error> {
         let plugin_settings = streaming_host_module_state::Manager::new(db);
         Ok(Self {
+            discovery_only: false,
+            #[cfg(moonlight_host)]
+            greeter_client: None,
             #[cfg(any(target_os = "linux", windows))]
             root_trust: Default::default(),
             #[cfg(target_os = "linux")]
@@ -417,9 +423,33 @@ impl Pairing {
         self
     }
 
+    /// Keep discovery alive while the supervisor waits for a desktop.
+    pub fn for_discovery(mut self) -> Self {
+        self.discovery_only = true;
+        self
+    }
+
+    /// Narrow a display-manager-owned host to one already paired certificate.
+    /// The normal device grants and revocation checks remain mandatory.
+    #[cfg(moonlight_host)]
+    pub fn for_greeter(mut self, client: [u8; 32]) -> Self {
+        self.greeter_client = Some(client);
+        self
+    }
+
     /// Open encoders with a fresh snapshot of the settings edited in the console.
     pub fn encoder(&self) -> &crate::encoder::EncoderModule {
         &self.encoder
+    }
+
+    /// Explicit operator selection for streaming an existing desktop. No
+    /// managed connector is claimed and private monitors are unavailable.
+    #[cfg(target_os = "linux")]
+    pub fn with_desktop_source(mut self, value: &str) -> Result<Self, Error> {
+        self.virtual_screen.desktop =
+            Some(streaming_host_display_engine::capture::desktop::Source::parse(value)?);
+        self.display.desktop = true;
+        Ok(self)
     }
 
     /// Create session-scoped capture layers using the settings edited in the console.

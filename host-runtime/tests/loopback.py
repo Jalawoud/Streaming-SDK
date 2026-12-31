@@ -11,11 +11,12 @@ import time
 import xml.etree.ElementTree as ET
 
 
-def launch(binary, root, port, expected, assets):
+def launch(binary, root, port, expected, assets, portable=False):
     # No inherited module configuration, launcher variables or user data.
     env = dict(PATH=os.environ["PATH"], HOME=str(root), XDG_STATE_HOME=str(root),
                STREAMING_WEB_DIR=str(assets or root))
-    args = [binary, "serve", root / "host.db", "--init-port", str(port)]
+    profile = ["--portable", root / "profile"] if portable else [root / "host.db"]
+    args = [binary, "serve", *profile, "--init-port", str(port)]
     log = root / "startup.log"
     with log.open("wb") as diagnostics, subprocess.Popen(
             args, env=env, cwd=root, stderr=diagnostics) as service:
@@ -95,7 +96,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("name")
-    parser.add_argument("--broker", type=Path, help="start the state broker in a disposable Linux namespace")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--portable", action="store_true", help="use a private profile without a broker")
+    modes.add_argument("--broker", type=Path, help="start the state broker in a disposable Linux namespace")
     parser.add_argument("--assets", type=Path, help="use the packaged console instead of placeholder HTML")
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
@@ -108,8 +111,8 @@ def main():
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        identity = launch(binary, root, port, args.name, assets)
-        if not identity or launch(binary, root, port, args.name, assets) != identity:
+        identity = launch(binary, root, port, args.name, assets, args.portable)
+        if not identity or launch(binary, root, port, args.name, assets, args.portable) != identity:
             raise RuntimeError("host identity changed across restart")
     print(f"{args.name} retained its identity and stopped cleanly after both launches")
 

@@ -695,7 +695,13 @@ pub(super) fn prepare(
         Ok(super::hdr_edid::frame_hooks(source, wayland).wrap(KeepFrame))
     })?;
     let capture = screen
-        .start_pinned(source, &retained, observers.as_deref(), ctx.hooks.clone())
+        .start_pinned(
+            source,
+            &retained,
+            observers.as_deref(),
+            ctx.hooks.clone(),
+            render,
+        )
         .inspect_err(|error| {
             if !ctx.stopped() {
                 let (cause, evidence) = route_failure(CAPTURE_ROUTE, error);
@@ -1901,6 +1907,7 @@ fn stream(
                         &desktop.retained,
                         desktop.observers.as_deref(),
                         ctx.hooks.clone(),
+                        desktop.display.render,
                     );
                     #[cfg(target_os = "macos")]
                     let reopened = desktop.display.open(ctx, &desktop.retained);

@@ -636,6 +636,35 @@ impl PairingHandler {
             }
             Err(RequestReadError::Transport(error)) => return Err(error.into()),
         };
+        if self.pairing.discovery_only
+            && !matches!(&source,
+            streaming_host_sdk::client::Source::Get(path) if path == "/serverinfo")
+        {
+            wire.reply(403, "Waiting for a desktop", "")?;
+            return Ok(refused(
+                "Only discovery is available before desktop handoff",
+                None,
+            ));
+        }
+        #[cfg(moonlight_host)]
+        if let Some(pin) = self.pairing.greeter_client {
+            let allowed = match &source {
+                streaming_host_sdk::client::Source::Get(path) if path == "/serverinfo" => true,
+                streaming_host_sdk::client::Source::Get(path)
+                    if matches!(path.as_str(), "/launch" | "/applist" | "/cancel") =>
+                {
+                    wire.leaf().is_ok_and(|leaf| {
+                        crate::moonlight::certificate_id(leaf) == pin
+                            && self.pairing.host.trusted(leaf).unwrap_or(false)
+                    })
+                }
+                _ => false,
+            };
+            if !allowed {
+                wire.reply(403, "Unavailable on the sign-in display", "")?;
+                return Ok(refused("Request outside the sign-in display grant", None));
+            }
+        }
         #[cfg(moonlight_host)]
         let mut launch = None;
         let incoming = Incoming {

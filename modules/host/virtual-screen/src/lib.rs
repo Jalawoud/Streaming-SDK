@@ -29,3 +29,6 @@ pub struct VirtualScreenSource {
     /// The nonzero number in the authorized DRM connector's `Virtual-N` name.
     pub connector: u32,
 }
+
+#[cfg(target_os = "linux")]
+pub mod desktop;
