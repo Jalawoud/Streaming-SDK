@@ -193,6 +193,7 @@ fn isolated_shader_upscale() -> Result<()> {
 }
 
 fn overlay(canvas: &mut Canvas<Window>, root: &Path, menu: bool) -> Result<()> {
+    Factories::<VideoDraw>::take_shared_draws();
     let mut drawing = open(canvas, root)?;
     let mut keys = Factories::<Desktop>::isolated_fixture(Slot::Desktop, root)?.desktop()?;
     assert_eq!(keys.running().count(), 1);
@@ -300,6 +301,13 @@ fn overlay(canvas: &mut Canvas<Window>, root: &Path, menu: bool) -> Result<()> {
             );
             thread::sleep(Duration::from_millis(20));
         }
+    }
+    if std::env::var_os("STREAMING_REQUIRE_SHARED").is_some() {
+        assert_eq!(
+            Factories::<VideoDraw>::take_shared_draws(),
+            (0, 1),
+            "expected one shared texture for {name}"
+        );
     }
     Ok(())
 }

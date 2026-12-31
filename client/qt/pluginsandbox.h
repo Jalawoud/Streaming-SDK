@@ -25,13 +25,19 @@ inline bool coreSandboxActive() { return coreWorkerIsolation; }
 inline bool validDrawGpuAssignments(const QString &draw) {
   if (draw.isEmpty()) return true;
   if (draw.size() > 4096) return false;
-  static const QRegularExpression id(R"(\Acore\.video-draw\.[a-z][a-z0-9.-]*\z)");
+  static const QRegularExpression id(R"(\Acore(?:\.[a-z][a-z0-9-]*)+\z)");
   QSet<QString> seen;
   for (const auto &grant : draw.split(',')) {
     const auto parts = grant.split('=');
-    if (parts.size() != 2 || parts[0].size() > 64 || !id.match(parts[0]).hasMatch() ||
-        seen.contains(parts[0]) || seen.size() >= 32) return false;
-    seen.insert(parts[0]);
+    if (parts.size() != 2) return false;
+    const auto binding = parts[0].split('@');
+    const auto &owner = binding[0];
+    if (binding.size() > 2 || !owner.startsWith("core.video-draw.") ||
+        seen.contains(owner) || seen.size() >= 32 ||
+        (binding.size() == 2 && owner == binding[1])) return false;
+    for (const auto &name : binding)
+      if (name.size() > 64 || !id.match(name).hasMatch()) return false;
+    seen.insert(owner);
 #ifdef Q_OS_WIN
     if (parts[1] != "hardware") return false;
 #elif defined(Q_OS_LINUX)

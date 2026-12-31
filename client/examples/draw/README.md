@@ -152,7 +152,12 @@ library ID across updates. Direct Windows clients use the value
 to return to software. Multiple choices use comma-separated assignments,
 for example `core.video-draw.scale-luma=hardware,core.video-draw.menu=hardware`.
 Each grants access only to its matching draw library and companion roles.
-Duplicate owners, wildcards and malformed lists disable the entire selection.
+If a draw manifest names a different library, bind both IDs explicitly,
+for example `core.video-draw.menu@core.controller-source.pad=hardware`.
+Neither the bare draw ID nor the library ID grants access to this alias.
+Changing the mapping requires a new choice. A controller, plan or private
+hook in another worker retains its own permissions. Duplicate draw IDs,
+wildcards and malformed lists disable the entire selection.
 
 For a single current picture on the same adapter, look for
 `shared GPU textures` in the log. The presenter allocates a dedicated

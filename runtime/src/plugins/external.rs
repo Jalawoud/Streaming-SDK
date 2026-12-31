@@ -90,35 +90,46 @@ impl Drop for Budget {
     }
 }
 
-// A list of exact, independent grants. Fail closed on malformed or repeated
-// owners. Never turn a plan, alias library or private hook into a GPU worker.
+// Grants for a draw binding in a different library must name both IDs.
+// The channel partition supplies the validated overlay suffix. Plans,
+// controllers and private hooks have no such partition, even when loaded
+// from the same image. A changed mapping requires a new grant.
 fn draw_selection<'a>(path: &Path, overlay: Option<&str>, grants: &'a str) -> Option<&'a str> {
     let suffix = overlay.filter(|v| !v.is_empty())?;
     let library = path.file_stem()?.to_str()?;
-    if library.strip_prefix("core.video-draw.")? != suffix || grants.len() > 4096 {
+    if grants.len() > 4096 {
         return None;
     }
+    let valid = |id: &str, prefix: &str| {
+        id.len() <= 64
+            && id.strip_prefix(prefix).is_some_and(|value| {
+                value.split('.').all(|part| {
+                    part.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                        && part
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                })
+            })
+    };
     let mut selected = None;
     let mut seen = std::collections::BTreeSet::new();
     for entry in grants.split(',') {
-        let (owner, device) = entry.split_once('=')?;
-        let name = owner.strip_prefix("core.video-draw.")?;
-        if name.is_empty()
-            || owner.len() > 64
-            || !name.as_bytes()[0].is_ascii_lowercase()
-            || !name
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+        let (binding, device) = entry.split_once('=')?;
+        let (owner, image) = binding.split_once('@').unwrap_or((binding, binding));
+        let matches = image == library && owner.strip_prefix("core.video-draw.")? == suffix;
+        if !valid(owner, "core.video-draw.")
+            || !valid(image, "core.")
+            || (binding != owner && image == owner)
             || device.is_empty()
             // The selected entry is resolved (and diagnosed) by the local
             // backend. Malformed sibling entries invalidate the whole list.
-            || (owner != library && !platform::valid_draw_device(device))
+            || (!matches && !platform::valid_draw_device(device))
             || !seen.insert(owner)
             || seen.len() > 32
         {
             return None;
         }
-        if owner == library {
+        if matches {
             selected = Some(device);
         }
     }
@@ -162,6 +173,33 @@ fn only_granted_draw_libraries_get_their_own_adapter() {
     );
     assert_eq!(selected(&format!("{list},")), None);
     assert_eq!(selected(&format!("{list},*={device}")), None);
+    let image = Path::new("core.controller-source.pads.dll");
+    let alias = format!("core.video-draw.overlay@core.controller-source.pads={device}");
+    let both = format!("{list},{alias}");
+    assert_eq!(selected(&both), Some(device));
+    assert_eq!(draw_selection(image, Some("overlay"), &both), Some(device));
+    assert_eq!(draw_selection(image, None, &both), None);
+    assert_eq!(draw_selection(image, Some("pads"), &both), None);
+    assert_eq!(draw_selection(path, Some("overlay"), &both), None);
+    assert_eq!(draw_selection(image, Some("panel"), list), None);
+    assert_eq!(
+        draw_selection(
+            Path::new("core.video-draw.overlay.so"),
+            Some("overlay"),
+            &alias
+        ),
+        None
+    );
+    for binding in [
+        "core.video-draw.overlay",
+        "core.video-draw.overlay@core.controller-source.other",
+        "core.video-draw.other@core.video-draw.other",
+        "core.video-draw.other@core..other",
+        "core.video-draw.other@core.pads@core.bad",
+        "core.video-draw.other@../core.pads",
+    ] {
+        assert_eq!(selected(&format!("{both},{binding}={device}")), None);
+    }
 }
 
 // The caller resolves an installed library. The worker never reopens a

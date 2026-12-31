@@ -163,18 +163,19 @@ impl PacingPlugin {
 #[path = "isolated_pacing.rs"]
 mod isolated_pacing;
 
-#[cfg(all(test, target_os = "linux", target_pointer_width = "64"))]
+#[cfg(all(test, any(windows, target_os = "linux"), target_pointer_width = "64"))]
 mod tests {
     use super::*;
     use crate::plugins::packaged::Slot;
-    use std::ptr;
-    use std::{fs, path::Path, process::Command};
+    #[cfg(target_os = "linux")]
+    use std::{fs, path::Path, process::Command, ptr};
 
     type Open = extern "C" fn(i32, i32, i32, i32, i32, i32, *const i32) -> *mut c_void;
     type Plan = extern "C" fn(*mut c_void, *const c_void, u64, u64, *mut i32) -> u64;
     type Close = extern "C" fn(*mut c_void);
 
     /// Open a session and plan one picture at 100 µs, as a presenter does.
+    #[cfg(target_os = "linux")]
     fn target(plugin: &mut PacingPlugin) -> u64 {
         let table: *const *const c_void = plugin.table().cast();
         // SAFETY: StreamingPacingV1 is one header word, then these four in order.
@@ -219,6 +220,8 @@ mod tests {
         // Native execution is only used by the explicit trusted fixture below.
         let broker = sandbox.then_some(&EXTERNAL_BROKER);
         let stack = unsafe { Stack::load_with_broker(&selection, broker)? };
+        // Only the non-Windows API exposes a playout library path.
+        #[cfg(not(windows))]
         if sandbox {
             assert!(stack.planner().is_null());
         }
@@ -359,6 +362,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn an_installed_add_on_runs_in_front_of_core_vrr_with_its_settings() -> Result<()> {
         let tmp = tempfile::tempdir()?;
