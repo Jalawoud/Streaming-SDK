@@ -39,6 +39,8 @@ pub(crate) struct FixtureCli<'a> {
     selection: plugins::Selection<'a>,
     absolute_pacing: bool,
     planar_only: bool,
+    stats: bool,
+    benchmark_seconds: Option<u32>,
 }
 
 impl FixtureOptions {
@@ -46,6 +48,8 @@ impl FixtureOptions {
         let mut request = Self::default();
         let mut absolute_pacing = false;
         let mut planar_only = false;
+        let mut stats = false;
+        let mut benchmark_seconds = None;
         let mut selection = plugins::Selection::default();
         for &flag in flags {
             if selection.accept(flag)? {
@@ -69,6 +73,16 @@ impl FixtureOptions {
                 }
                 "--absolute-pacing" if !absolute_pacing => absolute_pacing = true,
                 "--planar-only" if !planar_only => planar_only = true,
+                "--stats" if !stats => stats = true,
+                _ if benchmark_seconds.is_none()
+                    && let Some(seconds) = flag.strip_prefix("--benchmark-seconds=") =>
+                {
+                    let seconds = seconds.parse::<u32>()?;
+                    if !(1..=600).contains(&seconds) {
+                        return Err("fixture benchmark duration must be 1 to 600 seconds".into());
+                    }
+                    benchmark_seconds = Some(seconds);
+                }
                 "--overlay" if !request.overlay => request.overlay = true,
                 "--wayland-feedback" if !request.wayland_feedback => {
                     request.wayland_feedback = true
@@ -81,7 +95,13 @@ impl FixtureOptions {
                 _ => return Err(crate::usage().into()),
             }
         }
-        if planar_only && (absolute_pacing || request.overlay || request.wayland_feedback) {
+        if planar_only
+            && (absolute_pacing
+                || request.overlay
+                || request.wayland_feedback
+                || stats
+                || benchmark_seconds.is_some())
+        {
             return Err("planar-only checks select package decode and filter callbacks without presentation".into());
         }
         Ok((
@@ -90,6 +110,8 @@ impl FixtureOptions {
                 selection,
                 absolute_pacing,
                 planar_only,
+                stats,
+                benchmark_seconds,
             },
         ))
     }
@@ -113,7 +135,7 @@ impl FixtureOptions {
         )
     }
 
-    fn play_from<R: std::io::Read>(
+    fn play_from<R: std::io::Read + std::io::Seek>(
         self,
         open: impl FnOnce() -> Result<R>,
         stop: &Arc<AtomicBool>,
@@ -132,9 +154,15 @@ impl FixtureOptions {
             (None, Some(name)) => video::DecodePreference::explicit(name)?,
             (None, None) => video::DecodePreference::default(),
         };
-        let absolute_pacing = cli_selection
-            .as_ref()
-            .is_some_and(|cli| cli.absolute_pacing);
+        let display = video::FixtureDisplay {
+            feedback: self.wayland_feedback,
+            overlay: self.overlay,
+            stats: cli_selection.as_ref().is_some_and(|cli| cli.stats),
+            absolute_pacing: cli_selection
+                .as_ref()
+                .is_some_and(|cli| cli.absolute_pacing),
+            benchmark_seconds: cli_selection.as_ref().and_then(|cli| cli.benchmark_seconds),
+        };
         let planar_only = cli_selection.as_ref().is_some_and(|cli| cli.planar_only);
         let selection = match cli_selection {
             Some(cli) => cli.selection,
@@ -166,10 +194,8 @@ impl FixtureOptions {
                 decoder: self.decoder.unwrap_or_default(),
                 ..Default::default()
             },
-            self.wayland_feedback,
-            absolute_pacing,
+            display,
             selected.filter,
-            self.overlay,
         )
     }
 }
@@ -184,7 +210,7 @@ impl crate::Client {
         stop: &Arc<AtomicBool>,
     ) -> Result<()> {
         let _scope = crate::plugins::authority::playback(false, options.managed_plugins)?;
-        options.play_from(|| Ok(clip), stop, None)
+        options.play_from(|| Ok(std::io::Cursor::new(clip)), stop, None)
     }
 }
 
@@ -200,6 +226,22 @@ mod tests {
             FixtureOptions::cli(&["--wayland-feedback", "--absolute-pacing"]).unwrap();
         assert!(flags.absolute_pacing && request.wayland_feedback);
         assert!(FixtureOptions::cli(&["--absolute-pacing", "--absolute-pacing"]).is_err());
+    }
+
+    #[test]
+    fn fixture_benchmark_is_explicit_and_bounded() {
+        let (_, cli) = FixtureOptions::cli(&[]).unwrap();
+        assert!(cli.benchmark_seconds.is_none() && !cli.stats);
+        let (_, cli) = FixtureOptions::cli(&["--stats", "--benchmark-seconds=600"]).unwrap();
+        assert!(cli.stats);
+        assert_eq!(cli.benchmark_seconds, Some(600));
+        for value in ["0", "601", "-1", "3.5", "", "4294967296"] {
+            assert!(FixtureOptions::cli(&[&format!("--benchmark-seconds={value}")]).is_err());
+        }
+        for flag in ["--benchmark-seconds=1", "--stats"] {
+            assert!(FixtureOptions::cli(&[flag, flag]).is_err());
+            assert!(FixtureOptions::cli(&[flag, "--planar-only"]).is_err());
+        }
     }
 
     #[test]
@@ -237,7 +279,6 @@ mod tests {
             "--decoder=unknown",
             "--channels=2",
             "--resume",
-            "--stats",
             "--bitrate=4000",
         ] {
             assert!(FixtureOptions::cli(&[value]).is_err(), "{value}");

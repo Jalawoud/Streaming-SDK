@@ -3226,11 +3226,9 @@ pub(crate) fn planar_fixture(
         if signal.load(Ordering::Acquire) {
             return Err("planar check cancelled".into());
         }
-        let Some(mut unit) = read_fixture_unit(&mut input, sequence)? else {
+        let Some(unit) = read_timed_unit(&mut input, sequence, mode.fps as u32)? else {
             break;
         };
-        unit.rtp = (u64::from(sequence) * 90_000 / mode.fps as u64) as u32;
-        unit.source_us = u64::from(sequence) * 1_000_000 / mode.fps as u64;
         let meta = decoder.metadata(&unit)?;
         decoder.send(&unit, meta)?;
         units += 1;
@@ -3276,16 +3274,29 @@ pub(crate) fn planar_fixture(
     Ok(())
 }
 
-pub fn fixture(
-    mut input: impl Read,
+pub(crate) struct FixtureDisplay {
+    pub feedback: bool,
+    pub overlay: bool,
+    pub stats: bool,
+    pub absolute_pacing: bool,
+    pub benchmark_seconds: Option<u32>,
+}
+
+pub(crate) fn fixture(
+    mut input: impl Read + std::io::Seek,
     signal: &Arc<AtomicBool>,
     preference: &DecodePreference,
     mut config: OutputConfig,
-    feedback: bool,
-    absolute_pacing: bool,
+    display: FixtureDisplay,
     filter: Option<crate::plugins::Filter>,
-    overlay: bool,
 ) -> Result<()> {
+    let FixtureDisplay {
+        feedback,
+        overlay,
+        stats,
+        absolute_pacing,
+        benchmark_seconds,
+    } = display;
     let mode = config.mode;
     config.providers = Providers::select(&mut crate::plugins::preferences(), filter)?;
     config.providers.check_display(feedback, false)?;
@@ -3296,27 +3307,52 @@ pub fn fixture(
         if feedback {
             playback.enable_wayland_feedback();
         }
-        playback.stats.measure_motion = true;
-        playback.processed_digest = Some(openssl::sha::Sha256::new());
-        playback.digest = Some(openssl::sha::Sha256::new());
+        if stats {
+            playback.viewer.set(true);
+        }
+        let fps = mode.fps as u32;
+        let (warmup, frames) = match benchmark_seconds {
+            Some(seconds) => {
+                // Measure playback, not the fixture's two full-frame SHA-256
+                // operations and motion hash. Keep the regular check intact.
+                println!(
+                    "fixture benchmark: {seconds}s at {fps} fps after {fps} warmup frames, no digest or motion checks"
+                );
+                (fps, seconds * fps)
+            }
+            None => {
+                playback.stats.measure_motion = true;
+                playback.processed_digest = Some(openssl::sha::Sha256::new());
+                playback.digest = Some(openssl::sha::Sha256::new());
+                (0, 600)
+            }
+        };
         let mut queue = Queue::default();
-        // Keep the SDK's mode-aware absolute deadlines. The diagnostic flag
-        // reports overruns without changing the requested frame rate.
-        let fixture_start = Instant::now();
+        let mut fixture_start = Instant::now();
         let mut elapsed_deadlines = 0;
-        for sequence in 0..600 {
+        let mut start_counts = (0, 0, 0);
+        for sequence in 0..warmup + frames {
             if playback.quit_requested(signal) {
                 return Err("fixture stopped before completion".into());
             }
-            let Some(mut unit) = read_fixture_unit(&mut input, sequence)? else {
+            if sequence == warmup && benchmark_seconds.is_some() {
+                let s = &playback.stats;
+                start_counts = (s.units, s.decoded, s.presented);
+                println!("fixture benchmark start: submitted {}", s.presented);
+                elapsed_deadlines = 0;
+                fixture_start = Instant::now();
+            }
+            let Some(mut unit) = next_fixture_unit(
+                &mut input,
+                sequence,
+                fps,
+                benchmark_seconds.is_some(),
+                preference.profile().0 != 1,
+            )?
+            else {
                 break;
             };
-            unit.rtp = (u64::from(sequence) * 90_000 / mode.fps as u64) as u32;
-            unit.source_us = u64::from(sequence) * 1_000_000 / mode.fps as u64;
             unit.hdr = preference.profile().1;
-            if sequence == 0 && preference.profile().0 != 1 {
-                unit.idr = true;
-            }
             if !queue.accepts(unit.data.len(), unit.idr) {
                 continue;
             }
@@ -3325,14 +3361,20 @@ pub fn fixture(
             if playback.process(generation, unit)? == DecodeProgress::NeedIdr {
                 queue.break_chain();
             }
+            let index = if sequence >= warmup {
+                sequence - warmup
+            } else {
+                sequence
+            };
             let next = fixture_start
-                + Duration::from_micros((u64::from(sequence) + 1) * 1_000_000 / mode.fps as u64);
+                + Duration::from_nanos((u64::from(index) + 1) * 1_000_000_000 / u64::from(fps));
             match next.checked_duration_since(Instant::now()) {
                 Some(wait) => thread::sleep(wait),
                 None => elapsed_deadlines += 1,
             }
         }
-        if absolute_pacing {
+        let elapsed = fixture_start.elapsed();
+        if absolute_pacing || benchmark_seconds.is_some() {
             println!(
                 "fixture absolute pacing: deadlines already elapsed before wait {elapsed_deadlines}"
             );
@@ -3340,6 +3382,36 @@ pub fn fixture(
         #[cfg(target_os = "android")]
         playback.drain_fixture()?;
         playback.report();
+        queue.close();
+        if playback.recovering() {
+            return Err("fixture ended before software IDR recovery".into());
+        }
+        if benchmark_seconds.is_some() {
+            let s = &playback.stats;
+            let units = s.units - start_counts.0;
+            let decoded = s.decoded - start_counts.1;
+            let submitted = s.presented - start_counts.2;
+            println!(
+                "fixture benchmark: requested {frames}, access units {units}, decoded {decoded}, submitted {submitted}, elapsed_ns {}, submission_fps {:.6}",
+                elapsed.as_nanos(),
+                submitted as f64 / elapsed.as_secs_f64()
+            );
+            if feedback {
+                // Give the last requests a bounded chance to finish. These
+                // callbacks are not part of submission time.
+                for _ in 0..50 {
+                    if signal.load(Ordering::Acquire) {
+                        break;
+                    }
+                    playback.renderer.poll_feedback();
+                    thread::sleep(Duration::from_millis(1));
+                }
+            }
+            if units != u64::from(frames) || submitted == 0 {
+                return Err("incomplete fixture benchmark".into());
+            }
+            return Ok(());
+        }
         println!(
             "canonical planar SHA-256: {}",
             hex::encode(playback.digest.take().expect("fixture digest").finish())
@@ -3358,10 +3430,6 @@ pub fn fixture(
             },
             hex::encode(playback.processed_digest.take().unwrap().finish())
         );
-        queue.close();
-        if playback.recovering() {
-            return Err("fixture ended before software IDR recovery".into());
-        }
         if playback.stats.changes < 2 {
             return Err(
                 "fixture requires at least three successive distinct presented frames".into(),
@@ -3373,7 +3441,34 @@ pub fn fixture(
     Ok(())
 }
 
+fn next_fixture_unit(
+    input: &mut (impl Read + std::io::Seek),
+    sequence: u32,
+    fps: u32,
+    repeat: bool,
+    explicit_idr: bool,
+) -> Result<Option<AccessUnit>> {
+    let mut first = sequence == 0;
+    let mut unit = match read_timed_unit(input, sequence, fps)? {
+        Some(unit) => unit,
+        None if !repeat => return Ok(None),
+        None => {
+            input.rewind()?;
+            first = true;
+            read_timed_unit(input, sequence, fps)?.ok_or("empty benchmark clip")?
+        }
+    };
+    if first && explicit_idr {
+        unit.idr = true;
+    }
+    Ok(Some(unit))
+}
+
 fn read_fixture_unit(input: &mut impl Read, sequence: u32) -> Result<Option<AccessUnit>> {
+    read_timed_unit(input, sequence, 60)
+}
+
+fn read_timed_unit(input: &mut impl Read, sequence: u32, fps: u32) -> Result<Option<AccessUnit>> {
     let mut len = [0; 4];
     if input.read(&mut len[..1])? == 0 {
         return Ok(None);
@@ -3388,10 +3483,11 @@ fn read_fixture_unit(input: &mut impl Read, sequence: u32) -> Result<Option<Acce
     let idr = data
         .windows(4)
         .any(|nalu| nalu[..3] == [0, 0, 1] && nalu[3] & 0x1f == 5);
+    let rtp = (u64::from(sequence) * 90_000 / u64::from(fps)) as u32;
     let assembled = unsafe { ml_frame_clock() };
     #[cfg(streaming_media)]
     unsafe {
-        ml_stats_input(assembled, sequence, sequence * 1500, 0, 0, 0, 0, 0, 0, 0)
+        ml_stats_input(assembled, sequence, rtp, 0, 0, 0, 0, 0, 0, 0)
     };
     Ok(Some(AccessUnit {
         data,
@@ -3399,7 +3495,7 @@ fn read_fixture_unit(input: &mut impl Read, sequence: u32) -> Result<Option<Acce
         critical_packets: 0,
         sequence,
         idr,
-        rtp: sequence * 1500,
+        rtp,
         hdr: false,
         full_range: false,
         #[cfg(linux_pyrowave)]
@@ -3408,13 +3504,28 @@ fn read_fixture_unit(input: &mut impl Read, sequence: u32) -> Result<Option<Acce
         reassembled_us: assembled,
         capture_host_us: 0,
         modeled_lead_us: 0,
-        source_us: u64::from(sequence) * 1_000_000 / 60,
+        source_us: u64::from(sequence) * 1_000_000 / u64::from(fps),
         arrived: Instant::now(),
     }))
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn repeating_fixture_keeps_stream_time_and_rejects_empty_or_truncated_units() -> Result<()> {
+        let mut clip = std::io::Cursor::new([0u8, 0, 0, 1, 7]);
+        let first = next_fixture_unit(&mut clip, 0, 120, true, true)?.unwrap();
+        assert!(first.idr && first.rtp == 0 && first.source_us == 0);
+        let next = next_fixture_unit(&mut clip, 1, 120, true, true)?.unwrap();
+        assert!(next.idr && next.rtp == 750 && next.source_us == 8333);
+        assert!(next_fixture_unit(&mut clip, 2, 120, false, true)?.is_none());
+        let mut empty = std::io::Cursor::new(&[][..]);
+        assert!(next_fixture_unit(&mut empty, 0, 120, true, true).is_err());
+        let mut short = std::io::Cursor::new([0u8, 0, 0, 1]);
+        assert!(next_fixture_unit(&mut short, 0, 120, true, true).is_err());
+        Ok(())
+    }
+
     #[test]
     fn sandbox_generation_respects_existing_schedule() {
         assert_eq!(generated_offset(0, 16_666, true, true), Some(8333));
