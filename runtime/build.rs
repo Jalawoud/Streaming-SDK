@@ -257,6 +257,8 @@ fn main() {
         } else {
             build_linux_media(&root);
         }
+    }
+    if windows || linux || macos {
         let shader = root.join("streaming_repair_shader.h");
         let generated = Command::new("cmake")
             .arg(if windows {
@@ -264,6 +266,7 @@ fn main() {
             } else {
                 "-DSTREAMING_WINDOWS=0"
             })
+            .arg(format!("-DSTREAMING_GL21={}", u8::from(macos)))
             .arg(format!("-DSTREAMING_OUTPUT={}", shader.display()))
             .args(["-P", "../modules/client/core-repair/shader.cmake"])
             .status()
@@ -361,12 +364,14 @@ fn main() {
                     .include_paths,
             );
         }
+        if macos {
+            println!("cargo:rustc-link-lib=framework=OpenGL");
+        }
         if shared_transport.is_none() {
             bridge
                 .file("native/sdl_hud.c")
                 .file("../modules/client/draw_gl.c");
             if macos {
-                println!("cargo:rustc-link-lib=framework=OpenGL");
                 println!("cargo:rustc-link-lib=framework=VideoToolbox");
             } else if android {
                 println!("cargo:rustc-link-lib=GLESv3");

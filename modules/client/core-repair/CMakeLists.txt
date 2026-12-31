@@ -40,6 +40,22 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_link_libraries(test_opengl PRIVATE repair PkgConfig::SDL2)
         add_test(NAME opengl COMMAND test_opengl)
         set_tests_properties(opengl PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=offscreen")
+        # Exercise the same shader and compatibility API used by macOS SDL
+        # with a desktop offscreen context. Apple signing remains a native test.
+        set(STREAMING_GL21 ON)
+        set(STREAMING_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gl21/streaming_repair_shader.h")
+        include(shader.cmake)
+        add_executable(test_gl21 test_opengl.c opengl.c)
+        target_include_directories(test_gl21 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gl21")
+        target_compile_definitions(test_gl21 PRIVATE STREAMING_GL21=1)
+        # GLVND libOpenGL omits the compatibility EXT framebuffer exports.
+        pkg_check_modules(GL21 REQUIRED IMPORTED_TARGET gl)
+        target_link_libraries(test_gl21 PRIVATE PkgConfig::GL21 PkgConfig::SDL2)
+        add_test(NAME gl21 COMMAND test_gl21)
+        # A forced Mesa profile must not reuse SDL shaders cached by a
+        # different GL version. This setting is local to the compatibility test.
+        set_tests_properties(gl21 PROPERTIES ENVIRONMENT
+            "SDL_VIDEODRIVER=offscreen;MESA_GL_VERSION_OVERRIDE=2.1;MESA_GLSL_VERSION_OVERRIDE=120;MESA_SHADER_CACHE_DISABLE=true")
         add_executable(repair_worker worker.c)
         set_target_properties(repair_worker PROPERTIES OUTPUT_NAME "core.video-repair.fsr3.worker")
         add_executable(test_broker test_broker.c ../repair_broker.c)

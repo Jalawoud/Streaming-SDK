@@ -25,6 +25,7 @@ fn apple_media_lifetime() -> Result<()> {
     {
         let _scope = authority::enter(&["input-status"])?;
         assert!(open_worker::<Audio>(&root, Slot::Audio).is_err());
+        assert!(open_worker::<VideoRepair>(&root, Slot::VideoRepair).is_err());
         let mut input = open_worker::<Controllers>(&root, Slot::Controllers)?.controllers()?;
         assert!(input.map_pads(&[sample], &mut out).is_err());
         assert_eq!(out[0], Pad::default());
@@ -32,6 +33,16 @@ fn apple_media_lifetime() -> Result<()> {
     }
     let _scope = authority::enter(&["stream", "offline", "synthetic"])?;
     let mut input = open_worker::<Controllers>(&root, Slot::Controllers)?.controllers()?;
+    super::repairtest::exercise(
+        open_worker::<VideoRepair>(&root, Slot::VideoRepair)?,
+        Mode {
+            width: 256,
+            height: 256,
+            fps: 60,
+        },
+        true,
+    )?;
+    println!("PASS signed repair plan, observation and deadline rejection");
     let fmt = Format {
         channels: 2,
         rate: 48000,

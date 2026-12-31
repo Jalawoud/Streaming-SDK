@@ -79,6 +79,13 @@ with tempfile.TemporaryDirectory() as tmp:
         id=legacy_id, name="Legacy", version="1.0.0", contract="controller-source/1")))
     check("Apple workers require controller snapshots")
     legacy_image.unlink()
+    repair = root / "plan.dylib"
+    owner = "core.video-repair.callbacks"
+    build(sdk / "runtime/native/tests/isolated_callbacks.c", repair)
+    tools["package"](worker, repair, plugins / (owner + ".media"), "-")
+    (plugins / "video-repair.json").write_text(json.dumps(dict(
+        id=owner, name="Schedule", version="1.0.0", contract="video-repair/1",
+        settings=[dict(key="enabled", kind="boolean", label="Enabled", default=True)])))
     mapper = root / "mapping.dylib"
     src = sdk / "client/examples/controllers"
     build(src / "assist.c", mapper)

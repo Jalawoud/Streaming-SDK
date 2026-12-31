@@ -1,8 +1,7 @@
 // Presenter-owned GPU operations shared by the SDK broker and native opt-out.
 // SDL OpenGL invokes the fixed shader here after its video copy. Vulkan runs
 // the pass on the presenter's original GPU planes.
-#define GL_GLEXT_PROTOTYPES
-#include <GL/gl.h>
+#include "../draw_gl_api.h"
 #include <SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,7 +26,11 @@ typedef struct {
 
 static GLuint compile(GLenum kind, const char *source, const char *defines) {
   GLuint id = glCreateShader(kind);
+#ifdef STREAMING_GL21
+  const char *parts[] = {STREAMING_GL_SHADER "#define STREAMING_GL21 1\n", defines, source};
+#else
   const char *parts[] = {"#version 420\n", defines, source};
+#endif
   glShaderSource(id, 3, parts, NULL);
   glCompileShader(id);
   GLint ok;
@@ -41,8 +44,12 @@ static GLuint compile(GLenum kind, const char *source, const char *defines) {
 }
 
 static GLuint program(const char *defines) {
+#ifdef STREAMING_GL21
+  GLuint vs = compile(GL_VERTEX_SHADER, "void main(){gl_Position=gl_Vertex;}", "");
+#else
   GLuint vs = compile(GL_VERTEX_SHADER,
       "void main(){gl_Position=vec4(vec2((gl_VertexID<<1)&2,gl_VertexID&2)*2.-1.,0,1);}", "");
+#endif
   GLuint fs = compile(GL_FRAGMENT_SHADER, shader, defines);
   GLuint id = glCreateProgram();
   if (vs) glAttachShader(id, vs);
@@ -74,7 +81,9 @@ static void close_repair(void *context) {
   if (p->renderer) {
     glDeleteTextures(3, p->images);
     glDeleteFramebuffers(1, &p->fbo);
+#ifndef STREAMING_GL21
     glDeleteVertexArrays(1, &p->vao);
+#endif
     glDeleteProgram(p->motion);
     glDeleteProgram(p->reconstruct);
   }
@@ -103,13 +112,23 @@ static void *open_repair(const StreamingOpenV1 *info) {
     fprintf(stderr, "[judder] FSR Frame Smoothing active, Vulkan, tolerance %u us\n", threshold);
     return p;
   }
+#ifdef STREAMING_GL21
+  if (!SDL_GL_ExtensionSupported("GL_EXT_framebuffer_object") ||
+      (!SDL_GL_ExtensionSupported("GL_ARB_texture_float") &&
+       !SDL_GL_ExtensionSupported("GL_APPLE_float_pixels"))) {
+    close_repair(p);
+    return NULL;
+  }
+#endif
   p->motion = program("#define MOTION\n");
   p->reconstruct = program("");
   if (!p->motion || !p->reconstruct) {
     close_repair(p);
     return NULL;
   }
+#ifndef STREAMING_GL21
   glGenVertexArrays(1, &p->vao);
+#endif
   glGenFramebuffers(1, &p->fbo);
   glGenTextures(3, p->images);
   fprintf(stderr, "[judder] FSR Frame Smoothing active, %s, tolerance %u us\n",
@@ -127,63 +146,102 @@ static int allocate(Repair *p, int w, int h) {
   p->cols = (w+tile-1)/tile;
   p->rows = (h+tile-1)/tile;
   GLint texture, fbo;
+#ifdef STREAMING_GL21
+  const GLint field_format = GL_RGBA16F_ARB;
+#else
+  const GLint field_format = GL_RGBA16F;
+#endif
   glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
-  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fbo);
+  glGetIntegerv(STREAMING_DRAW_BINDING, &fbo);
   for (int i=0; i<3; i++) {
     glBindTexture(GL_TEXTURE_2D, p->images[i]);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, i==2 ? GL_RGBA16F : GL_RGBA8,
+    glTexImage2D(GL_TEXTURE_2D, 0, i==2 ? field_format : GL_RGBA8,
         i==2 ? p->cols : w, i==2 ? p->rows : h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
   }
   glBindTexture(GL_TEXTURE_2D, texture);
-  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, p->fbo);
-  glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, p->images[2], 0);
-  int complete = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+  glBindFramebuffer(STREAMING_DRAW_FBO, p->fbo);
+  glFramebufferTexture2D(STREAMING_DRAW_FBO, STREAMING_COLOR, GL_TEXTURE_2D, p->images[2], 0);
+  int complete = glCheckFramebufferStatus(STREAMING_DRAW_FBO) == STREAMING_COMPLETE;
+  glBindFramebuffer(STREAMING_DRAW_FBO, fbo);
   p->width = w;
   p->height = h;
   reset(p);
   return complete && glGetError() == GL_NO_ERROR;
 }
 
+#ifdef STREAMING_GL21
+static void draw_pass(Repair *p, GLuint id) {
+  glUniform1i(glGetUniformLocation(id, "previous"), 0);
+  glUniform1i(glGetUniformLocation(id, "following"), 1);
+  glUniform1i(glGetUniformLocation(id, "field"), 2);
+  glUniform2i(glGetUniformLocation(id, "pictureSize"), p->width, p->height);
+  glUniform2f(glGetUniformLocation(id, "fieldSize"), (float)p->cols, (float)p->rows);
+  glBegin(GL_TRIANGLES);
+  glVertex2f(-1, -1);
+  glVertex2f(3, -1);
+  glVertex2f(-1, 3);
+  glEnd();
+}
+#else
+static void draw_pass(Repair *p, GLuint id) {
+  (void)p;
+  (void)id;
+  glDrawArrays(GL_TRIANGLES, 0, 3);
+}
+#endif
+
 // Restore state behind SDL's renderer cache, including its YUV bindings.
 static void draw(Repair *p, float phase) {
-  GLint viewport[4], active, program, vao, fbo, textures[3], samplers[3];
+  GLint viewport[4], active, program, fbo, textures[3];
+#ifndef STREAMING_GL21
+  GLint vao, samplers[3];
+#endif
   GLboolean blend = glIsEnabled(GL_BLEND), scissor = glIsEnabled(GL_SCISSOR_TEST);
   glGetIntegerv(GL_VIEWPORT, viewport);
   glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
   glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+#ifndef STREAMING_GL21
   glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
-  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fbo);
+#endif
+  glGetIntegerv(STREAMING_DRAW_BINDING, &fbo);
   glDisable(GL_BLEND);
   glDisable(GL_SCISSOR_TEST);
+#ifndef STREAMING_GL21
   glBindVertexArray(p->vao);
+#endif
   for (int i=0; i<3; i++) {
     glActiveTexture(GL_TEXTURE0+i);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &textures[i]);
+#ifndef STREAMING_GL21
     glGetIntegerv(GL_SAMPLER_BINDING, &samplers[i]);
     glBindSampler(i, 0);
+#endif
     glBindTexture(GL_TEXTURE_2D, p->images[i]);
   }
-  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, p->fbo);
+  glBindFramebuffer(STREAMING_DRAW_FBO, p->fbo);
   glViewport(0, 0, p->cols, p->rows);
   glUseProgram(p->motion);
-  glDrawArrays(GL_TRIANGLES, 0, 3);
-  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+  draw_pass(p, p->motion);
+  glBindFramebuffer(STREAMING_DRAW_FBO, fbo);
   glViewport(0, 0, p->width, p->height);
   glUseProgram(p->reconstruct);
   glUniform1f(glGetUniformLocation(p->reconstruct, "phase"), phase);
-  glDrawArrays(GL_TRIANGLES, 0, 3);
+  draw_pass(p, p->reconstruct);
   glUseProgram(program);
   glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+#ifndef STREAMING_GL21
   glBindVertexArray(vao);
+#endif
   for (int i=0; i<3; i++) {
     glActiveTexture(GL_TEXTURE0+i);
     glBindTexture(GL_TEXTURE_2D, textures[i]);
+#ifndef STREAMING_GL21
     glBindSampler(i, samplers[i]);
+#endif
   }
   glActiveTexture(active);
   if (blend) glEnable(GL_BLEND);

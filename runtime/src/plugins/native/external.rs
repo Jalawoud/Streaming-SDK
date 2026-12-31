@@ -32,6 +32,8 @@ mod apple_tests;
 mod inputtest;
 #[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
 mod parity;
+#[cfg(all(test, streaming_media, any(target_os = "linux", target_os = "macos")))]
+mod repairtest;
 #[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
 mod viewertest;
 #[cfg(all(test, windows))]
@@ -317,6 +319,7 @@ fn bridge_with(
             }
             "video-render/1" => "Apple workers require a host-owned RGBA surface",
             "video-draw/1" => "Apple workers support numerical effect plans only",
+            "video-repair/1" => "Apple workers require a metadata-only repair planner",
             _ => "check the App Sandbox package and callback table",
         };
         #[cfg(target_os = "macos")]

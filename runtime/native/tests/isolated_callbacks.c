@@ -33,7 +33,8 @@ static int32_t repair(void *p, const StreamingRepairFrameV1 *f, uint32_t *rtp) {
     const StreamingAdaptiveRepairFrameV1 *a = (const StreamingAdaptiveRepairFrameV1 *)f;
     if (f->size < sizeof(*a) || !a->base.base.wayland.adaptive || a->base.overlap_us != 17 ||
         a->base.gpu_decode_us != 101 || a->base.gpu_draw_us != 102 ||
-        a->base.handoff_us != 103 || !a->base.earliest_us || !a->base.base.stall)
+        a->base.handoff_us != 103 || !a->base.earliest_us ||
+        !!a->base.base.stall != (f->epoch == 1))
         return -1;
     if (a->observe_only) return s->seen == 2 ? 0 : -1;
     *a->base.earliest_us = f->now_us + 500;
@@ -44,8 +45,10 @@ static int32_t repair(void *p, const StreamingRepairFrameV1 *f, uint32_t *rtp) {
     *rtp = f->frame->tags[1] - 375;
     ((StreamingVulkanRepairScheduleV1 *)f->schedule)->fraction = f->id == 5 ? NAN : 0.75f;
 #ifndef _WIN32
-    a->base.base.stall->wait_us = 7000;
-    a->base.base.stall->fraction = 1.125f;
+    if (a->base.base.stall) {
+        a->base.base.stall->wait_us = 7000;
+        a->base.base.stall->fraction = 1.125f;
+    }
 #endif
     return 1;
 }

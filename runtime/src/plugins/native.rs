@@ -129,15 +129,6 @@ fn dispatch(slot: Slot, provider: &Provider) -> Result<abi::Dispatch> {
 fn isolated(slot: Slot, provider: &Provider) -> Result<abi::Dispatch> {
     #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     let grants = authority::callbacks(slot, provider)?;
-    #[cfg(target_os = "macos")]
-    if slot == Slot::VideoRepair {
-        return Err(format!(
-            "{} requires an unavailable Apple sandbox graphics route for {}",
-            provider.id(),
-            slot.interface()
-        )
-        .into());
-    }
     #[cfg(any(windows, target_os = "linux"))]
     if slot == Slot::VideoRepair
         && provider.id() == "core.video-repair.fsr3"
