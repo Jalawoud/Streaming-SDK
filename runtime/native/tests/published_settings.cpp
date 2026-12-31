@@ -1,5 +1,5 @@
 // Standalone C++17 test of the worker-side legacy table negotiation.
-#include "../external/live_worker.h"
+#include "../../../modules/client/legacy_settings.h"
 #include <cassert>
 
 namespace {

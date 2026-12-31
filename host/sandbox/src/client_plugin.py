@@ -3,7 +3,7 @@
 # one snapshot per descriptor, in order, before any RPC descriptors.
 def client_plugin(kind, args):
     import socket
-    if kind not in ("timing", "media", "library", "draw", "effect"):
+    if kind not in ("timing", "timing-display", "media", "library", "draw", "effect"):
         raise ValueError("Unknown client adapter")
     channel = socket.socket(fileno=2)
     mounts = []
@@ -16,8 +16,11 @@ def client_plugin(kind, args):
     # the general dispatcher or load an extra package from a search path.
     stage(b"P", "/core-plugins/isolated-gpu-effect.so" if kind == "effect"
           else "/core-plugins/provider.so")
-    if kind == "timing":
+    if kind in ("timing", "timing-display"):
         stage(b"V", "/core-plugins/core.vrr.so")
+    if kind == "timing-display":
+        # A local property cache. There is no X server, socket or address.
+        stage(b"X", "/core-plugins/libxcb.so.1")
     if kind in ("media", "draw", "effect"):
         stage(b"C", "/proc/self/cmdline")
     channel.detach()

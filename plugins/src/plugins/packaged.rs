@@ -132,7 +132,7 @@ pub struct Provider {
     pub settings: Vec<Setting>,
     #[serde(default, rename = "liveSettings")]
     pub live_settings: std::collections::BTreeSet<String>,
-    /// A legacy draw table can publish keys only if the file omitted
+    /// A legacy draw or pacing table can publish keys only if the file omitted
     /// liveSettings entirely. An explicit empty list disables publication.
     #[serde(skip)]
     pub(crate) legacy_publication: bool,
@@ -1183,7 +1183,7 @@ impl Slot {
         let mut p: Provider =
             serde_json::from_slice(&bytes).map_err(|_| format!("invalid {slot} binding"))?;
         self.validate_binding(&mut p, name)?;
-        p.legacy_publication = self == Self::VideoDraw
+        p.legacy_publication = matches!(self, Self::VideoDraw | Self::Pacing)
             && !p.effect_plan
             && !p.settings.is_empty()
             && p.live_settings.is_empty()
@@ -2096,6 +2096,15 @@ mod tests {
 
     #[test]
     fn published_draw_settings_obey_the_binding_and_open_order() -> Result<()> {
+        check_publication(Slot::VideoDraw, "video-draw.test")
+    }
+
+    #[test]
+    fn published_pacing_settings_obey_the_binding_and_open_order() -> Result<()> {
+        check_publication(Slot::Pacing, "video-pacing.test")
+    }
+
+    fn check_publication(slot: Slot, name: &str) -> Result<()> {
         use crate::viewer::Live;
         use serde_json::json;
         use std::sync::{Arc, atomic::AtomicBool};
@@ -2109,8 +2118,8 @@ mod tests {
             if let Some(scope) = scope {
                 fields["liveSettings"] = scope;
             }
-            p.add("video-draw.test", fields);
-            Ok(Slot::VideoDraw.read(p.0.path(), "test")?.unwrap())
+            p.add(name, fields);
+            Ok(slot.read(p.0.path(), "test")?.unwrap())
         };
         let absent = bind(None)?;
         assert!(absent.legacy_publication);

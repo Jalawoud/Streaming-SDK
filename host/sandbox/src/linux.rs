@@ -108,6 +108,8 @@ pub(crate) fn spawn<A: Supervision>(
             "draw"
         } else if package.media {
             "media"
+        } else if resources.pacing_display.is_some() {
+            "timing-display"
         } else if package.stock_vrr.is_some() {
             "timing"
         } else {
@@ -214,6 +216,9 @@ pub(crate) fn spawn<A: Supervision>(
         send_fd(&host, b"P", sealed_image(package.library)?.as_fd())?;
         if let Some(bridge) = package.stock_vrr {
             send_fd(&host, b"V", sealed_image(bridge)?.as_fd())?;
+            if let Some(reader) = resources.pacing_display {
+                send_fd(&host, b"X", sealed_image(reader)?.as_fd())?;
+            }
         }
         if package.media {
             // Expose the single public HUD flag to existing overlay APIs,

@@ -2032,9 +2032,10 @@ stock.renderer	stock.dxgi-render	DXGI_MODE DXGI_WINDOW
 stock.renderer	stock.sdl-render	SDL VULKAN_IMAGES VULKAN_SLOTS
 stock.repair.flags	stock.linux-repair	LONG_GAP RX_ADAPTIVE RX_ASYNC_UHD RX_EARLIEST RX_OBSERVE RX_STALL
 stock.repair.flags	stock.repair	CANDIDATE COPY_ORIGINAL REPAIR_WIRE_V1 RUN_REPAIR RX_LARGE RX_RESET RX_SCHEDULE
-stock.vrr.Capability	timing.package	Comparison Configure Detail DisplayAvailable Effective Interval LiveSetting Proposal Recovery Repaint ScoreAvailable TimedReady TimedSlot Window
+stock.vrr.Capability	timing.package	Comparison Configure Detail DisplayAvailable DisplayView Effective Interval LiveSetting Proposal PublishedSettings Recovery Repaint ScoreAvailable TimedReady TimedSlot Window
 stock.vrr.Capability	timing.playable	Playout
 stock.vrr.Op	client.pacing-graph	Draw Graph Points Reader
+stock.vrr.Op	client.pacing-setting	Published
 stock.vrr.Op	stock.vrr	Configure
 stock.vrr.Op	timing.batch	PlanRepair
 stock.vrr.Op	timing.common	Capture Close Commit Counters Disjoint Displayed Effective Feedback Hello Horizon Interval Open Plan Prepared Repaint Repair Reset Score

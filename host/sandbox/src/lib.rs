@@ -191,6 +191,10 @@ pub struct ClientPlugin<'a> {
 #[derive(Default)]
 pub struct Resources<'a> {
     pub client_plugin: Option<ClientPlugin<'a>>,
+    /// Optional SDK-built reader of four compositor timing properties.
+    /// Only the dedicated client timing adapter can receive this image.
+    #[cfg(target_os = "linux")]
+    pub pacing_display: Option<&'a [u8]>,
     /// Legacy host-supplied channel on Linux. On Windows only named peers
     /// can provision this channel, after the launcher filters the approval.
     pub network: Option<NetworkChannel>,
@@ -470,6 +474,19 @@ impl WorkerAccount {
 
 impl Resources<'_> {
     fn prepare<A: Supervision>(&mut self, activation: Option<&A>) -> Result<(), Error> {
+        #[cfg(target_os = "linux")]
+        if let Some(image) = self.pacing_display
+            && (image.is_empty()
+                || image.len() > 4 << 20
+                || !self
+                    .client_plugin
+                    .as_ref()
+                    .is_some_and(|p| p.stock_vrr.is_some() && !p.media))
+        {
+            return Err(
+                "a timing property reader requires an isolated client pacing adapter".into(),
+            );
+        }
         #[cfg(windows)]
         if self.encoder_channel.is_some()
             && (!activation.is_some_and(|a| {
@@ -624,6 +641,33 @@ impl Resources<'_> {
 #[cfg(all(test, any(target_os = "linux", feature = "security")))]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn display_view_is_exclusive_to_the_pacing_adapter() {
+        let mut sandbox = Sandbox::new("timing", b"worker");
+        let authority = sandbox.authority.as_ref();
+        let resources = &mut sandbox.resources;
+        resources.pacing_display = Some(b"view");
+        assert!(resources.prepare(authority).is_err());
+        resources.client_plugin = Some(ClientPlugin {
+            library: b"provider",
+            stock_vrr: None,
+            media: false,
+            gpu_effect: false,
+            stats: false,
+        });
+        assert!(resources.prepare(authority).is_err());
+        resources.client_plugin.as_mut().unwrap().media = true;
+        assert!(resources.prepare(authority).is_err());
+        resources.client_plugin.as_mut().unwrap().stock_vrr = Some(b"core");
+        assert!(resources.prepare(authority).is_err());
+        resources.client_plugin.as_mut().unwrap().media = false;
+        resources.prepare(authority).unwrap();
+        assert!(resources.gpu.is_none() && resources.network.is_none());
+        resources.pacing_display = Some(&[]);
+        assert!(resources.prepare(authority).is_err());
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

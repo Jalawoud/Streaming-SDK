@@ -9,6 +9,13 @@ cc -std=c11 -Wall -Wextra -Werror runtime/native/tests/fixed_handoff.c -o "$scra
 cc -std=c11 -Wall -Wextra -Werror runtime/native/tests/presentation_timing.c -o "$scratch/timing"
 "$scratch/timing"
 "$scratch/handoff"
+c++ -std=c++17 -Wall -Wextra -Werror runtime/native/tests/pacing_legacy.cpp -o "$scratch/legacy"
+"$scratch/legacy"
+if [[ $(uname -s) == Linux ]] && pkg-config --exists xcb; then
+  cc -std=c11 -Wall -Wextra -Werror $(pkg-config --cflags xcb) \
+    runtime/native/tests/pacing_display.c modules/client/core-vrr/display_view.c -o "$scratch/display"
+  "$scratch/display"
+fi
 cc -std=c11 -Wall -Wextra -Werror runtime/native/tests/repair_planning.c -o "$scratch/planning"
 "$scratch/planning"
 cc -std=c11 -Wall -Wextra -Werror runtime/native/tests/wayland_cadence.c -o "$scratch/cadence"

@@ -619,9 +619,12 @@ viewer-observe	runtime/src/viewer.rs	fn snapshot(&mut self)	Read scoped visibili
 viewer-output	runtime/native/external/input_sdl_host.cpp	sdl_feedback(	Require the approved output target before device submission
 viewer-pace	modules/client/pacing_broker.cpp	streaming_pacing_broker_load_external(	Select an independent timing library in its own worker
 viewer-pace-detail	modules/client/core-vrr/worker.cpp	case Op::PlanDetail:	Return measured timing detail with the policy decision
+viewer-pace-display	modules/client/core-vrr/display_view.c	void streaming_update_display_view(	Project four read-only X11 timing properties into the isolated viewer policy
 viewer-pace-graph	modules/client/core-vrr/worker.cpp	case Op::Graph:	Copy graph samples within the bounded timing transport
 viewer-pace-handler	modules/client/core-vrr/worker.cpp	bool load()	Validate the provider table and negotiate optional callbacks
+viewer-pace-legacy	modules/client/core-vrr/worker.cpp	legacy_timing::detail(	Report the latest matching commit from a legacy provider ring
 viewer-pace-plan	modules/client/core-vrr/worker.cpp	case Op::Plan:	Compute the policy decision for the current frame
+viewer-pace-publication	modules/client/core-vrr/worker.cpp	case Op::Published:	Intersect a legacy timing table with host-supplied settings
 viewer-pace-setting	modules/client/core-vrr/worker.cpp	case Op::ApplySetting:	Apply an approved live update to the selected timing policy
 viewer-pace-worker	runtime/src/plugins/sdk_worker/shared.rs	fn external_pacing(	Start the dedicated timing policy channel
 viewer-pacing	runtime/src/viewer.rs	fn pacing(&self, sample:	Append a timestamp pacing sample

@@ -178,6 +178,8 @@ impl Resources<'_> {
         match self {
             Self {
                 client_plugin: None,
+                #[cfg(target_os = "linux")]
+                    pacing_display: None,
                 network: None,
                 named_network: None,
                 gpu: None,

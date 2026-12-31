@@ -150,6 +150,7 @@ fn build_linux_media(root: &Path) {
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(pacing_display_view)");
     println!("cargo:rerun-if-env-changed=MOONLIGHT_COMMON_CHECKOUT");
     println!("cargo:rerun-if-changed=native");
     println!("cargo:rerun-if-changed=../modules/client");
@@ -338,6 +339,29 @@ fn main() {
             cpp.file("../modules/client/pacing_broker.cpp");
             if linux {
                 if let Ok(xcb) = pkg_config::probe_library("xcb") {
+                    // The host uses libxcb. The isolated pacing image gets
+                    // only an SDK property reader with no libxcb dependency.
+                    let mut build = cc::Build::new()
+                        .std("c11")
+                        .pic(true)
+                        .get_compiler()
+                        .to_command();
+                    for path in &xcb.include_paths {
+                        build.arg("-I").arg(path);
+                    }
+                    let status = build
+                        .args([
+                            "-shared",
+                            "-Wl,-soname,libxcb.so.1",
+                            "-Wl,-z,defs",
+                            "../modules/client/core-vrr/display_view.c",
+                            "-o",
+                        ])
+                        .arg(root.join("pacing-display.so"))
+                        .status()
+                        .expect("build timing property reader");
+                    assert!(status.success(), "could not build timing property reader");
+                    println!("cargo:rustc-cfg=pacing_display_view");
                     cpp.includes(xcb.include_paths)
                         .define("STREAMING_XCB_DISPLAY", None);
                 }

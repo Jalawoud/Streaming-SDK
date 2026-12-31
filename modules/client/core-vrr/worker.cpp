@@ -2,6 +2,8 @@
 // Only timing metadata enters the policy. It never owns a frame or a device.
 #include "rpc.h"
 #include "graph_rpc.h"
+#include "legacy_stats.h"
+#include "../legacy_settings.h"
 #include "../pacing.h"
 #include "../provider_settings.h"
 #include "../support_provider.h"
@@ -97,6 +99,9 @@ struct Worker {
   void *output = nullptr;
   uint32_t interval = 0;
   StreamingPacingDetailV1 latest{};
+  legacy_timing::Read legacy_stats = nullptr;
+  external::PublishedSettings published;
+  std::vector<std::pair<std::string, std::string>> configured;
 
   template<class Input, class Output, class Handler>
   bool transact(Header h, Handler handle) {
@@ -128,8 +133,29 @@ struct Worker {
   bool bound = false;
 #ifdef __linux__
   PlayoutApi playout;
+  void (*update_view)(const StreamingPacingDisplayV1 *) = nullptr;
+
+  void set_view(const StreamingPacingDisplayV1 *value) {
+    if (!update_view) return;
+    update_view(value);
+    // The marker signals availability. Never export a display address,
+    // runtime directory, PID or host Xauthority into this worker.
+    if (value && (value->flags & STREAMING_DISPLAY_GAMESCOPE)) {
+      if (!std::getenv("GAMESCOPE_WAYLAND_DISPLAY"))
+        setenv("GAMESCOPE_WAYLAND_DISPLAY", "isolated", 1);
+    } else {
+      unsetenv("GAMESCOPE_WAYLAND_DISPLAY");
+    }
+  }
 #endif
   bool load() {
+#ifdef __linux__
+    // The SDK stages this optional compatibility library by fixed name
+    // only for the private timing process. Its SONAME satisfies both
+    // DT_NEEDED imports and explicit dlopen calls from older policies.
+    if (auto view = dlopen("/core-plugins/libxcb.so.1", RTLD_NOW | RTLD_LOCAL))
+      update_view = exact_symbol<decltype(update_view)>(view, "streaming_update_display_view");
+#endif
     package = load_package();
     if (!package) return false;
     auto get = exact_symbol<StreamingGetPacingV1>(package, "streaming_get_pacing_v1");
@@ -149,6 +175,12 @@ struct Worker {
       api = streaming_get_pacing_v1();
     }
     if (!streaming_pacing_compatible(api)) return adjustment != nullptr;
+    // A legacy export is optional. Never replace a native callback, and
+    // never load another package to find the timing provider's state.
+    if (!streaming_pacing_has_detail(api))
+      legacy_stats = exact_symbol<legacy_timing::Read>(package, "tsuki_timestamp_stats_v2");
+    if (!streaming_pacing_has_apply_setting(api))
+      published.lookup = exact_symbol<external::PublishedSettings::Export>(package, "tsuki_live_v1");
     configure = exact_symbol<StreamingConfigurePacingV1>(package, legacy ? "m7_configure_pacing_v1" : "streaming_configure_pacing_v1");
 #ifdef __linux__
     playout = {
@@ -168,6 +200,9 @@ struct Worker {
   Ack capabilities() const {
     Ack result = 0;
     if (display) result |= DisplayAvailable;
+#ifdef __linux__
+    else if (update_view) result |= DisplayView;
+#endif
     if (configure) result |= Configure;
     if (streaming_pacing_has_capture_window(api)) result |= Window;
     if (streaming_pacing_has_proposal(api)) result |= Proposal;
@@ -181,8 +216,9 @@ struct Worker {
     if (streaming_pacing_has_timed_ready(api)) result |= TimedReady;
     if (streaming_pacing_has_intended_interval(api)) result |= Interval;
     if (streaming_pacing_has_timed_slot(api)) result |= TimedSlot;
-    if (streaming_pacing_has_detail(api)) result |= Detail;
+    if (streaming_pacing_has_detail(api) || legacy_stats) result |= Detail;
     if (streaming_pacing_has_apply_setting(api)) result |= LiveSetting;
+    if (published.lookup) result |= PublishedSettings;
 #ifdef __linux__
     if (playout.complete()) result |= Playout;
 #endif
@@ -198,7 +234,11 @@ struct Worker {
     outer = nullptr;
     stock = {};
     if (policy) api->close(policy);
+#ifdef __linux__
+    set_view(nullptr);
+#endif
     policy = nullptr;
+    latest = {};
     picture = nullptr;
     correlation = {};
   }
@@ -274,6 +314,17 @@ struct Worker {
       });
     }
     if (package && !streaming_pacing_compatible(api)) return false;
+#ifdef __linux__
+    // Old policies check Gamescope at open. Only the private property
+    // reader can accept a snapshot before there is a policy object.
+    if (h.op == Op::DisplayState && update_view && !display) {
+      return transact<StreamingPacingDisplayV1, Ack>(h, [this](const auto &in, Ack &) {
+        if (in.size != sizeof(in)) return false;
+        set_view(&in);
+        return true;
+      });
+    }
+#endif
     switch (h.op) {
       case Op::Hello:
         return transact<Ack, Ack>(h, [this](Ack version, Ack &out) {
@@ -288,11 +339,21 @@ struct Worker {
           out = capabilities();
           return true;
         });
+      case Op::Published:
+        return transact<Publication, Ack>(h, [this](const auto &in, Ack &out) {
+          if (!package || policy || !published.lookup || !in.id[0] || in.id[64] ||
+              in.reserved[0] || in.reserved[1] || in.reserved[2]) return false;
+          out = published.open(in.id, configured);
+          return true;
+        });
       case Op::ApplySetting:
         return transact<PluginSettings::Entry, Ack>(h, [this](const PluginSettings::Entry &field, Ack &out) {
-          if (!package || !policy || !streaming_pacing_has_apply_setting(api) ||
-              !field.key[0] || field.key[64] || field.value[128]) return false;
-          out = api->apply_setting(policy, field.key, field.value) == 1;
+          if (!package || !policy || !field.key[0] || field.key[64] || field.value[128]) return false;
+          if (streaming_pacing_has_apply_setting(api))
+            out = api->apply_setting(policy, field.key, field.value) == 1;
+          else if (published.lookup)
+            out = published.set(field.key, field.value);
+          else return false;
           return true;
         });
       case Op::PluginSettings:
@@ -305,6 +366,12 @@ struct Worker {
             fields[i] = {field.key, field.value};
           }
           out = configure(fields) == 0;
+          if (published.lookup) {
+            published.close();
+            configured.clear();
+            if (out) for (unsigned i = 0; i < in.count; ++i)
+              configured.emplace_back(in.entries[i].key, in.entries[i].value);
+          }
           return true;
         });
       case Op::Configure:
@@ -327,6 +394,9 @@ struct Worker {
 #endif
           policy = api->open(in.fps, in.refresh, in.adaptive, in.scheduled, in.vsync, in.options,
                              in.configured ? in.settings : nullptr);
+#ifdef __linux__
+          if (!policy) set_view(nullptr);
+#endif
           if (policy && wrapper) {
             stock = {sizeof(stock), "core.vrr", "video-pacing/1", nullptr, api, policy};
             // A declined continuation (e.g. Wayland) retains stock policy.
@@ -357,7 +427,7 @@ struct Worker {
           return true;
         });
       case Op::PlanDetail:
-        if (!package || !streaming_pacing_has_detail(api)) return false;
+        if (!package || (!streaming_pacing_has_detail(api) && !legacy_stats)) return false;
         return transact<Plan, DetailDeadline>(h, [this](const Plan &in, DetailDeadline &out) {
           out.detail = latest;
           latest = {};
@@ -395,8 +465,10 @@ struct Worker {
           if (outer) wrapper->commit(outer, in.id, in.submitted, in.success, in.latch, in.scheduled);
           else api->commit(policy, in.id, in.submitted, in.success, in.latch, in.scheduled);
           latest = {};
-          if (package && in.success && streaming_pacing_has_detail(api)
-              && api->detail(policy, &latest) != 1) latest = {};
+          if (package && in.success) {
+            if (legacy_stats) latest = legacy_timing::detail(legacy_stats(), in.id, in.submitted);
+            else if (streaming_pacing_has_detail(api) && api->detail(policy, &latest) != 1) latest = {};
+          }
           const auto us = streaming_pacing_has_intended_interval(api) ? api->intended_interval(policy) : 0;
           interval = us <= 1000000 ? uint32_t(us) : 0;
           return true;

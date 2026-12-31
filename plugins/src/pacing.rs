@@ -192,6 +192,7 @@ mod loader {
         ) -> *mut c_void;
         fn ml_pacing_free(stack: *mut c_void);
         fn ml_pacing_supports_live(api: *const c_void) -> i32;
+        fn ml_pacing_publication(stack: *const c_void, mask: *mut u32) -> i32;
         fn ml_pacing_table(stack: *const c_void) -> *const c_void;
         fn ml_pacing_off(stack: *const c_void) -> u32;
         #[cfg(not(windows))]
@@ -417,13 +418,31 @@ mod loader {
                 live: None,
             };
             plugin.check(&problem);
-            if let [one] = plugins.as_slice()
-                && !one.provider.live_settings.is_empty()
-            {
-                if unsafe { ml_pacing_supports_live(plugin.table()) } == 0 {
-                    return Err("missing pacing live setting callback".into());
+            if let [one] = plugins.as_slice() {
+                let declared = !one.provider.live_settings.is_empty();
+                if declared || (broker.is_some() && one.provider.legacy_publication) {
+                    // SAFETY: this stack and its broker stay alive until Drop.
+                    // Old providers may narrow the selected configuration with
+                    // a 32-bit mask. Explicitly disabled bindings never query it.
+                    let mut mask = 0;
+                    let published =
+                        unsafe { ml_pacing_publication(plugin.stack.as_ptr(), &mut mask) == 1 };
+                    if (declared || published)
+                        && unsafe { ml_pacing_supports_live(plugin.table()) } == 0
+                    {
+                        return Err("missing pacing live setting callback".into());
+                    }
+                    if declared || (published && mask != 0) {
+                        let mut live = crate::viewer::Live::new(&one.provider, None, None)?;
+                        if !published
+                            || std::sync::Arc::get_mut(&mut live)
+                                .expect("unregistered pacing table")
+                                .restrict_to_open(&one.config, mask)
+                        {
+                            plugin.live = Some(live);
+                        }
+                    }
                 }
-                plugin.live = Some(crate::viewer::Live::new(&one.provider, None, None)?);
             }
             Ok(plugin)
         }

@@ -11,7 +11,7 @@
 #include "audio.h"
 #include "platform.h"
 #include "pixel_surface.h"
-#include "live_worker.h"
+#include "../../../modules/client/legacy_settings.h"
 #ifndef _WIN32
 #include <sys/socket.h>
 #endif

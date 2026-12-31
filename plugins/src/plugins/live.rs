@@ -140,7 +140,7 @@ impl Live {
     // names provided by the worker. Called once before registration.
     pub(crate) fn restrict_to_open(&mut self, config: &crate::manifest::Config, mask: u32) -> bool {
         let legacy = std::mem::take(&mut self.legacy_publication);
-        if self.contract != "video-draw/1"
+        if !matches!(self.contract.as_str(), "video-draw/1" | "video-pacing/1")
             || config.len() > 32
             || (config.len() < 32 && (mask >> config.len()) != 0)
         {

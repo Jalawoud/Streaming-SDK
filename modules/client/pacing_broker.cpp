@@ -161,6 +161,14 @@ bool copy_settings(PluginSettings &values, const StreamingSettingV1 *settings) {
   return true;
 }
 
+uint32_t published(const char *id) {
+  Publication requested{};
+  if (!id || !*id || std::strlen(id) >= sizeof(requested.id) || connection.open) return 0;
+  std::memcpy(requested.id, id, std::strlen(id));
+  Ack mask{};
+  return exchange(Op::Published, requested, mask) ? mask : 0;
+}
+
 int configure(const StreamingSettingV1 *settings) {
   if (connection.external) {
     PluginSettings values{};
@@ -187,19 +195,32 @@ Policy *open(int fps, int refresh, int adaptive, int scheduled, int vsync, int o
   }
 #endif
   if (settings) std::copy_n(settings, 6, in.settings);
-  Ack ok;
-  if (!exchange(Op::Open, in, ok) || ok != 1) return nullptr;
-  connection.open = true;
-  if (connection.capabilities & DisplayAvailable) {
-    auto &display = connection.display;
+  auto &display = connection.display;
+  // A legacy X11 provider may inspect its display at open. The named API
+  // receives the normal post-open notification with the same projection.
+  const bool mirror = (connection.capabilities & DisplayView) && in.video_driver == 1;
+  if (mirror || (connection.capabilities & DisplayAvailable)) {
     display = {sizeof(display), adaptive ? uint32_t(STREAMING_DISPLAY_ADAPTIVE) : 0u,
                refresh > 0 ? uint32_t(refresh) : 0u, 0};
 #ifdef STREAMING_XCB_DISPLAY
     connection.source = std::make_unique<PacingDisplay>();
     if (!connection.source->open(display)) connection.source.reset();
+    else if (mirror) {
+      display.flags |= STREAMING_DISPLAY_GAMESCOPE;
+      notify(Op::DisplayState, display);
+    }
 #endif
-    notify(Op::DisplayState, display);
   }
+  Ack ok;
+  if (!exchange(Op::Open, in, ok) || ok != 1) {
+#ifdef STREAMING_XCB_DISPLAY
+    connection.source.reset();
+#endif
+    return nullptr;
+  }
+  connection.open = true;
+  if (connection.capabilities & DisplayAvailable)
+    notify(Op::DisplayState, display);
   return reinterpret_cast<Policy *>(&connection);
 }
 
@@ -539,7 +560,7 @@ extern "C" void *streaming_pacing_broker_load_external(const void *path) {
   if (!(bits & Interval)) table.intended_interval = nullptr;
   if (!(bits & TimedSlot)) table.timed_slot = nullptr;
   if (bits & Detail) table.detail = detail;
-  if (bits & LiveSetting) table.apply_setting = apply_setting;
+  if (bits & (LiveSetting | PublishedSettings)) table.apply_setting = apply_setting;
   connection.external = true;
   return &connection;
 }
@@ -641,6 +662,9 @@ extern "C" void streaming_pacing_broker_unload(void *handle) {
 extern "C" void *streaming_pacing_broker_symbol(void *handle, const char *name) {
   if (handle != &connection || !connection.worker || !name) return nullptr;
   if (!std::strcmp(name, "streaming_get_pacing_v1")) return reinterpret_cast<void *>(query);
+  if (!std::strcmp(name, "streaming_pacing_published_v1"))
+    return connection.external && (connection.capabilities & PublishedSettings)
+        ? reinterpret_cast<void *>(published) : nullptr;
   if (!std::strcmp(name, "streaming_configure_pacing_v1"))
     return !connection.external || (connection.capabilities & Configure)
         ? reinterpret_cast<void *>(configure) : nullptr;

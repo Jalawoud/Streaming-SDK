@@ -399,3 +399,14 @@ int ml_pacing_supports_proposals(const PacingStack *s) { return streaming_pacing
 int ml_pacing_supports_live(const StreamingPacingV1 *api) {
   return streaming_pacing_has_apply_setting(api);
 }
+
+// Only a trusted broker can translate a legacy publication. Resolve the
+// selected layer's identity here, never from a provider-supplied pointer.
+int ml_pacing_publication(const PacingStack *s, uint32_t *mask) {
+  if (!mask || !s || !s->broker || s->count != 1 || s->off || !s->layer[0].module) return 0;
+  typedef uint32_t (*Publication)(const char *);
+  Publication read = (Publication)lookup(s, 0, "streaming_pacing_published_v1");
+  if (!read) return 0;
+  *mask = read(s->layer[0].id);
+  return 1;
+}

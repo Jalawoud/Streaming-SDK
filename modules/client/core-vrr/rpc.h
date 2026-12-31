@@ -18,7 +18,7 @@ enum class Op : uint32_t {
   Displayed, Disjoint, Reader, Capture, Snapshot, Points, Graph, Draw,
   Service, Horizon, Repaint, Repair, Effective, Score, Ready, Interval,
   Counters, Playout, PlanRepair, Panel, Capabilities, PluginSettings,
-  PlanDetail, ApplySetting, Adjustment, ApiBindings, DisplayState,
+  PlanDetail, ApplySetting, Adjustment, ApiBindings, DisplayState, Published,
 };
 struct Header {
   uint32_t version;
@@ -40,13 +40,14 @@ enum Capability : uint32_t {
   Window = 1, Proposal = 2, Recovery = 4, Repaint = 8, Comparison = 16,
   Effective = 32, ScoreAvailable = 64, TimedReady = 128, Interval = 256,
   TimedSlot = 512, Configure = 1024, Playout = 2048, Detail = 4096, LiveSetting = 8192,
-  DisplayAvailable = 16384,
+  DisplayAvailable = 16384, DisplayView = 32768, PublishedSettings = 65536,
 };
 // Mirror the portable settings limit and UTF-8 byte bounds.
 struct PluginSettings {
   uint32_t count;
   struct Entry { char key[65], value[129]; } entries[32];
 };
+struct Publication { char id[65]; uint8_t reserved[3]; };
 struct AdjustmentRequest {
   char id[65], version[129];
   PluginSettings settings;

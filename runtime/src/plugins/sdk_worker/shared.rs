@@ -247,6 +247,13 @@ impl Channel {
             #[cfg(windows)]
             sdl_proxy: None,
         });
+        #[cfg(pacing_display_view)]
+        {
+            sandbox.resources.pacing_display = Some(include_bytes!(concat!(
+                env!("OUT_DIR"),
+                "/pacing-display.so"
+            )));
+        }
         let mut channel = Self::attach(Core::spawn(sandbox)?, "external.video-pacing", false)?;
         channel.external_epoch = Some(epoch);
         eprintln!("[plugins] {id}: independent SDK User pacing worker, no additional grants");

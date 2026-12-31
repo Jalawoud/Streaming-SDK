@@ -92,7 +92,11 @@ impl PacingPlugin {
         for layer in &selection.plugins {
             #[cfg(target_os = "macos")]
             if !layer.provider.is_linked() {
-                let sealed = layer.provider.path().extension().is_some_and(|e| e == "media");
+                let sealed = layer
+                    .provider
+                    .path()
+                    .extension()
+                    .is_some_and(|e| e == "media");
                 if !sealed && authority::isolated() {
                     return Err("pacing isolation requires a sealed Apple .media package".into());
                 }
@@ -209,6 +213,15 @@ mod tests {
         sandbox: bool,
         live: bool,
     ) -> Result<(Vec<u64>, Vec<PacingDetail>)> {
+        replay_with_display(enabled, sandbox, live, |_| Ok(()))
+    }
+
+    fn replay_with_display(
+        enabled: bool,
+        sandbox: bool,
+        live: bool,
+        mut update: impl FnMut(u32) -> Result<()>,
+    ) -> Result<(Vec<u64>, Vec<PacingDetail>)> {
         use streaming_client_plugins::native::FrameMeta;
         const ID: &str = "core.vrr.xanderfrangos.timestamp";
         type Prepared = extern "C" fn(*mut c_void, u64, u64);
@@ -271,6 +284,7 @@ mod tests {
         let mut deadlines = Vec::new();
         let mut now = 0;
         for i in 1..=200u32 {
+            update(i)?;
             now = 5_000_000 + u64::from(i) * 1_000_000 / 60 + u64::from(i % 5) * 500;
             let meta = FrameMeta {
                 tags: [i, 1500 * i, 1, 0],
@@ -342,6 +356,35 @@ mod tests {
         Ok((deadlines, observations))
     }
 
+    // A private X server fixture controls only its own root properties.
+    // After each requested transition it writes the applied value to stdin.
+    // The provider consumes them through its original XCB reader.
+    #[cfg(all(pacing_display_view, sdl_presenter))]
+    #[test]
+    #[ignore = "requires an isolated X11 fixture and Timestamp Pacing with timing details"]
+    fn timestamp_pacing_observes_display_changes() -> Result<()> {
+        let video = sdl2::init()?.video()?;
+        assert_eq!(video.current_video_driver(), "x11");
+        let enabled = std::env::var("STREAMING_TEST_GAMESCOPE")? == "1";
+        let (_, samples) = replay_with_display(true, true, true, |i| {
+            if matches!(i, 1 | 41 | 131) {
+                let flag = u32::from(i != 41);
+                eprintln!("SET VRR {flag}");
+                let mut ack = String::new();
+                std::io::stdin().read_line(&mut ack)?;
+                assert_eq!(ack.trim(), flag.to_string());
+            }
+            Ok(())
+        })?;
+        assert_eq!(samples.len(), 199);
+        for id in [40, 74, 198] {
+            let vrr = samples[id - 1].flags & 4 != 0;
+            eprintln!("Frame {id} VRR {vrr}");
+            assert_eq!(vrr, enabled && id != 74);
+        }
+        Ok(())
+    }
+
     // Optional integration test. STREAMING_TEST_PACING_DIR contains the real plugin,
     // its video-pacing binding, and optionally the stock binding. The worker
     // supplies its own bundled core.vrr, never code from that second package.
@@ -354,6 +397,16 @@ mod tests {
         eprintln!("Timestamp Pacing changed {changed}/{} deadlines", on.len());
         assert!(changed > 10);
         assert!(on.iter().all(|&v| v > 0));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a packaged current or legacy Timestamp Pacing provider and SDK User isolation"]
+    fn timestamp_pacing_isolated_live_and_detail() -> Result<()> {
+        let (deadlines, samples) = replay_timestamp(true, true, true)?;
+        assert_eq!((deadlines.len(), samples.len()), (200, 199));
+        assert_eq!(samples.iter().filter(|s| s.flags & 1 == 0).count(), 50);
+        eprintln!("199 timing observations with 50 disabled frames and live resumption");
         Ok(())
     }
 
