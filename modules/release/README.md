@@ -33,3 +33,34 @@ Disable the distribution workflow to pause new versions. Existing assets
 remain readable. Run `python3 -B modules/release/test_release.py` from the SDK
 with Python and cryptography for offline checks. Private Rust ABI modules use
 the [separate distribution publisher](../README.md).
+
+## Beta acceptance from a clean installation
+
+From **each application checkout**, run `python3 -B sdk/modules/release/check_beta.py`
+with Python and `cryptography`. This read-only check uses no GitHub credentials.
+It downloads the Windows x64 installer from the most recent public release
+(including a beta), checks the GitHub asset size and digest, then verifies both
+signed catalogs, exact target sets, contracts and payloads. It doesn't execute
+anything or establish installer publisher identity. Empty Stable is a valid
+bootstrap state, **not** a passing beta. A green check is only a prerequisite.
+
+On a clean Windows x64 machine without developer tools, record the release tags,
+installer hashes, OS, channel IDs and selected versions alongside the results:
+
+1. As a signed-out visitor find the setup EXE in Releases (not source archives).
+   Verify its Windows publisher, install with defaults, start from the Start menu
+   and pair the two products. Confirm a stream starts without manual module setup.
+2. On a fresh profile expect Stable and Install updates. Verify an automatic
+   first check selects each newer eligible signed target without a manual click.
+   Restart and verify activation. Repeat offline, then reconnect; bundled or last
+   verified versions must still load. An empty feed and a failed check must look different.
+3. Install a signed test plugin, review its identity and access, deny new access,
+   then approve only the intended operation and revoke it. Verify the actual
+   provider behavior after restart. Do not count a preconfigured worker as a fresh install.
+4. Switch modules to Pre-Release, verify a different version applies on next load,
+   then return to Stable. Check independent rollback and that Off persists across
+   restarts and channel changes. Verify application notices and plugin channels
+   separately. Leave a stream active during a scheduled module update.
+5. Verify upgrading an older application preserves pairings, plugin grants and
+   settings. Record whether an installer was required. An available-update notice
+   or a successful module update is not an unattended application upgrade.
