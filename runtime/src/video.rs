@@ -3349,6 +3349,10 @@ pub(crate) fn fixture(
             if sequence == warmup && benchmark_seconds.is_some() {
                 let s = &playback.stats;
                 start_counts = (s.units, s.decoded, s.presented);
+                #[cfg(streaming_media)]
+                if let Some(drawing) = playback.renderer.fixture_drawing() {
+                    drawing.start_benchmark();
+                }
                 println!("fixture benchmark start: submitted {}", s.presented);
                 elapsed_deadlines = 0;
                 fixture_start = Instant::now();
@@ -3387,6 +3391,9 @@ pub(crate) fn fixture(
                 + Duration::from_nanos((u64::from(index) + 1) * 1_000_000_000 / u64::from(fps));
             match next.checked_duration_since(Instant::now()) {
                 Some(wait) => thread::sleep(wait),
+                // Only warmup absorbs further initialization stalls. Once
+                // measured, every delayed return counts against the same clock.
+                None if sequence < warmup => fixture_start += next.elapsed(),
                 None => elapsed_deadlines += 1,
             }
         }
@@ -3408,6 +3415,10 @@ pub(crate) fn fixture(
             let units = s.units - start_counts.0;
             let decoded = s.decoded - start_counts.1;
             let submitted = s.presented - start_counts.2;
+            #[cfg(streaming_media)]
+            if let Some(drawing) = playback.renderer.fixture_drawing() {
+                drawing.report_benchmark();
+            }
             println!(
                 "fixture benchmark: requested {frames}, access units {units}, decoded {decoded}, submitted {submitted}, elapsed_ns {}, submission_fps {:.6}",
                 elapsed.as_nanos(),

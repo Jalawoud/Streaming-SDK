@@ -262,6 +262,9 @@ impl Drop for Dxgi {
     }
 }
 impl Renderer for Dxgi {
+    fn fixture_drawing(&mut self) -> Option<&mut Drawing> {
+        self.drawing.as_mut()
+    }
     fn shared_texture(&mut self, handle: &std::os::windows::io::OwnedHandle, gray: u8) -> bool {
         use std::os::windows::io::AsRawHandle;
         // The presenter imports its own COM reference during this call.

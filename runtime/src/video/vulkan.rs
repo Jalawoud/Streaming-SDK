@@ -1242,6 +1242,9 @@ impl Drop for Presenter {
 }
 
 impl Renderer for Presenter {
+    fn fixture_drawing(&mut self) -> Option<&mut Drawing> {
+        self.drawing.as_mut()
+    }
     fn viewport(&self) -> Option<Viewport> {
         self.drawing.as_ref()?.viewport
     }

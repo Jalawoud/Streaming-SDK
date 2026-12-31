@@ -67,11 +67,34 @@ const _: () = assert!(
 const MAX_LAYERS: usize = 16; // STREAMING_MAX_DRAWS
 const MAX_SOURCES: usize = 8; // STREAMING_MAX_SOURCES
 
+// Counts come from the compositor's results, not the requested plugins.
+// A retained visible layer need not change on every picture.
+#[derive(Default)]
+struct DrawCounts {
+    effects: u64,
+    layers: u64,
+    visible: u64,
+    repaints: u64,
+    max_cpu_us: u64,
+}
+
+impl DrawCounts {
+    fn layer(&mut self, result: i32, area: [f32; 4], cpu_us: u64) {
+        self.layers += 1;
+        if (0..=1).contains(&result) && area[2] > 0. && area[3] > 0. {
+            self.visible += 1;
+            self.repaints += u64::from(result == 1);
+        }
+        self.max_cpu_us = self.max_cpu_us.max(cpu_us);
+    }
+}
+
 /// The video-draw/1 and video-source/1 plugins of one session.
 pub(super) struct Drawing {
     draws: Plugins<VideoDraw>,
     sources: Plugins<VideoSource>,
     load: BTreeMap<String, Load>,
+    benchmark: Option<BTreeMap<String, DrawCounts>>,
     // Longer than this, and a plugin is eating the time that pacing needs to
     // hit its deadline.
     budget_us: u64,
@@ -129,6 +152,7 @@ impl Drawing {
             draws,
             sources,
             load: Default::default(),
+            benchmark: None,
             budget_us: 250_000 / mode.fps.max(1) as u64,
             viewport: None,
             panels: vec![],
@@ -202,6 +226,28 @@ impl Drawing {
         self.sources.turn_off(i);
     }
 
+    #[cfg(streaming_media)]
+    pub(super) fn start_benchmark(&mut self) {
+        self.benchmark = Some(
+            self.draws
+                .running()
+                .map(|i| (self.draws[i].id().to_owned(), DrawCounts::default()))
+                .collect(),
+        );
+    }
+
+    #[cfg(streaming_media)]
+    pub(super) fn report_benchmark(&mut self) {
+        if let Some(counts) = self.benchmark.take() {
+            for (id, c) in counts {
+                println!(
+                    "fixture draw: {id} effects={} layers={} visible={} repaints={} max_cpu_us={}",
+                    c.effects, c.layers, c.visible, c.repaints, c.max_cpu_us
+                );
+            }
+        }
+    }
+
     /// Lend everything to one submit, then act on what each plugin reported.
     pub fn around(&mut self, submit: impl FnOnce(*mut DrawInputs) -> i32) -> i32 {
         let view = loop {
@@ -272,6 +318,19 @@ impl Drawing {
 
         self.raise = None;
         self.viewport = (inputs.moves != 0).then_some(inputs.shown);
+        if let Some(counts) = &mut self.benchmark {
+            if let Some((i, ..)) = effect
+                && let Some(c) = counts.get_mut(self.draws[i].id())
+            {
+                c.effects += u64::from(inputs.effect.result == 1);
+                c.max_cpu_us = c.max_cpu_us.max(inputs.effect.cpu_us);
+            }
+            for (l, (i, _)) in layers.iter().zip(&which) {
+                if let Some(c) = counts.get_mut(self.draws[*i].id()) {
+                    c.layer(l.result, l.area, l.cpu_us);
+                }
+            }
+        }
         #[cfg(test)]
         {
             self.effect_result = inputs.effect.result;
@@ -380,6 +439,25 @@ impl Drawing {
         }
         wanted
     }
+}
+
+#[test]
+fn benchmark_separates_retained_layers_repaints_and_hidden_frames() {
+    let mut counts = DrawCounts::default();
+    let area = [0., 0., 0.5, 1.];
+    counts.layer(1, area, 50);
+    counts.layer(0, area, 15);
+    counts.layer(1, [0.; 4], 5);
+    counts.layer(-1, area, 10);
+    assert_eq!(
+        (
+            counts.layers,
+            counts.visible,
+            counts.repaints,
+            counts.max_cpu_us
+        ),
+        (4, 2, 1, 50)
+    );
 }
 
 #[cfg(all(test, target_os = "linux"))]
