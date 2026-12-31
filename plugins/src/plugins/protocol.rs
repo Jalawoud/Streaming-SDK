@@ -33,6 +33,7 @@ macro_rules! problems {
     }
 }
 problems! {
+    ReviewRequired => ("review_required", "Plugin permissions or package changed. Reload and review before installing."),
     MissingRelease => ("missing_release", "No published release was found for this channel. Try the other channel."),
     MissingZip => ("missing_zip", "No unique plugin ZIP was found. Download the plugin ZIP from the release and choose it locally."),
     ReleaseChanged => ("release_changed", "The release changed. Review the package again before installing."),
@@ -141,8 +142,8 @@ enum Command<'a> {
     RemoveRepo(&'a str),
     #[cfg(any(target_os = "linux", windows))]
     InstallNative(&'a str, &'a str),
-    Install(&'a str, &'a str),
-    Update(&'a str),
+    Install(&'a str, &'a str, Option<&'a str>),
+    Update(&'a str, Option<&'a str>),
     Channel(&'a str, &'a str, bool),
     Enable(&'a str, bool),
     Configure(&'a str, Config),
@@ -212,8 +213,10 @@ fn parse<'a>(args: &[&'a str]) -> Result<Command<'a>> {
         ["remove-repo", a] => RemoveRepo(address(a)?),
         #[cfg(any(target_os = "linux", windows))]
         ["install-native", binding, library] => InstallNative(binding, library),
-        ["install", a, i] => Install(address(a)?, id(i)?),
-        ["update", i] => Update(id(i)?),
+        ["install", a, i] => Install(address(a)?, id(i)?, None),
+        ["install", a, i, pin] if pin.len() == 64 => Install(address(a)?, id(i)?, Some(pin)),
+        ["update", i] => Update(id(i)?, None),
+        ["update", i, pin] if pin.len() == 64 => Update(id(i)?, Some(pin)),
         ["channel", i, a, name @ ("stable" | "pre-release")] => {
             Channel(id(i)?, address(a)?, *name == "pre-release")
         }
@@ -295,11 +298,55 @@ fn repository_row(source: &Source, preview: bool) -> RepositoryRow<'_> {
             .len(),
     }
 }
+// Managed repository operations have fixed rights per contract. Bind the
+// review to the signer, both manifests and the artifact, not a mutable ID.
+#[derive(Serialize)]
+struct Review<'a> {
+    contract: &'a str,
+    pin: String,
+}
+fn review<'a>(
+    source: &Source,
+    old: Option<&Manifest>,
+    next: &'a Manifest,
+) -> Result<Option<Review<'a>>> {
+    if old.is_some_and(|m| m.contract == next.contract) {
+        return Ok(None);
+    }
+    let mut data = serde_json::to_value((&source.address, &source.key, old, next))?;
+    data.sort_all_objects();
+    Ok(Some(Review {
+        contract: &next.contract,
+        pin: hex::encode(openssl::sha::sha256(&serde_json::to_vec(&data)?)),
+    }))
+}
+
+fn check_review(
+    s: &State,
+    repo: &str,
+    id: &str,
+    old: Option<&Manifest>,
+    pin: Option<&str>,
+) -> Result<()> {
+    let source = s.repositories.get(repo).ok_or(Problem::UnknownRepo)?;
+    let next = source
+        .catalog
+        .candidate(id, s.previews(repo, id))
+        .ok_or(Problem::NotAvailable)?;
+    let required = review(source, old, next)?;
+    if required.as_ref().map(|r| r.pin.as_str()) != pin {
+        return Err(Problem::ReviewRequired.into());
+    }
+    Ok(())
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PluginRow<'a> {
     #[serde(flatten)]
     manifest: &'a Manifest,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    review: Option<Review<'a>>,
     dependency_status: Vec<super::dependencies::Status>,
     repo: &'a str,
     repo_name: &'a str,
@@ -467,6 +514,10 @@ fn snapshot<'a>(
             } else {
                 "stable"
             },
+            review: match (source, latest) {
+                (Some(src), Some(next)) => review(src, Some(m), next)?,
+                _ => None,
+            },
             update_available: latest.is_some(),
             latest_version: latest.map_or(m.version.as_str(), |c| c.version.as_str()),
             update_compatible: latest.is_some() && update_reason.is_empty(),
@@ -494,6 +545,7 @@ fn snapshot<'a>(
                 .unwrap_or(("", String::new()));
             available.push(PluginRow {
                 revision: None,
+                review: review(source, None, m)?,
                 manifest: m,
                 dependency_status: dependencies(s, m),
                 repo: &source.address,
@@ -669,23 +721,32 @@ fn execute(manager: &Manager, command: Command) -> Result<Vec<u8>> {
             "Unsigned plugin installed. It is off until you enable it.",
             |s| s.install_native(binding.as_ref(), library.as_ref()),
         ),
-        Command::Install(a, i) => mutate(
+        Command::Install(a, i, pin) => mutate(
             manager,
             "Plugin installed. It is off until you enable it.",
-            |s| s.install(a, i, false),
+            |s| {
+                // Legacy CLI callers explicitly select an install by repo and ID.
+                if pin.is_some() {
+                    check_review(s, a, i, None, pin)?;
+                }
+                s.install(a, i, false)
+            },
         ),
         Command::Channel(i, a, previews) => mutate(manager, "Plugin update channel saved.", |s| {
             s.set_channel(a, i, previews)
         }),
-        Command::Update(i) => mutate(manager, "Plugin updated. Your settings were kept.", |s| {
-            let repo = s
-                .installed
-                .get(i)
-                .ok_or(Problem::NotInstalled)?
-                .repo
-                .clone();
-            s.install(&repo, i, true)
-        }),
+        Command::Update(i, pin) => {
+            mutate(manager, "Plugin updated. Your settings were kept.", |s| {
+                let repo = s
+                    .installed
+                    .get(i)
+                    .ok_or(Problem::NotInstalled)?
+                    .repo
+                    .clone();
+                check_review(s, &repo, i, Some(&s.installed[i].manifest), pin)?;
+                s.install(&repo, i, true)
+            })
+        }
         Command::Enable(i, on) => mutate(
             manager,
             if on {
@@ -985,6 +1046,37 @@ mod tests {
         let cleaned = store::read(&app()).unwrap();
         assert!(cleaned.release_files.is_empty());
         assert!(!cleaned.repositories.contains_key(address));
+    }
+
+    #[test]
+    fn review_pins_install_and_only_changed_contracts_need_update_approval() {
+        let data = tempfile::tempdir().unwrap();
+        let bundle = tempfile::tempdir().unwrap();
+        let app = manager("com.example.review", &data, &bundle);
+        let snapshot = state(&app);
+        let row = &snapshot["available"][0];
+        let id = row["id"].as_str().unwrap();
+        let repo = repository::OFFICIAL;
+        let pin = row["review"]["pin"].as_str().unwrap();
+        assert_eq!(
+            classify(&request(&app, &["install", repo, id, &"0".repeat(64)]).unwrap_err()),
+            Problem::ReviewRequired
+        );
+        assert!(state(&app)["installed"].as_array().unwrap().is_empty());
+        request(&app, &["install", repo, id, pin]).unwrap();
+        let s = store::read(&app).unwrap();
+        let next = &s.installed[id].manifest;
+        let mut old = next.clone();
+        old.version = "0.1.0".into();
+        check_review(&s, repo, id, Some(&old), None).unwrap();
+        old.contract = "different/1".into();
+        assert!(check_review(&s, repo, id, Some(&old), None).is_err());
+        let approval = review(&s.repositories[repo], Some(&old), next)
+            .unwrap()
+            .unwrap();
+        check_review(&s, repo, id, Some(&old), Some(&approval.pin)).unwrap();
+        old.version = "0.2.0".into();
+        assert!(check_review(&s, repo, id, Some(&old), Some(&approval.pin)).is_err());
     }
 
     #[test]

@@ -30,6 +30,8 @@
     <file>Streaming/Ui/OptionLabel.qml</file>
     <file>Streaming/Ui/Pager.qml</file>
     <file>Streaming/Ui/Panel.qml</file>
+    <file>Streaming/Ui/PluginPermissions.qml</file>
+    <file>Streaming/Ui/PluginReview.qml</file>
     <file>Streaming/Ui/PluginRow.qml</file>
     <file>Streaming/Ui/ProgressBar.qml</file>
     <file>Streaming/Ui/RadioButton.qml</file>
