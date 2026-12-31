@@ -34,6 +34,8 @@ impl Providers {
         let mut post: Vec<Box<dyn PostProcess>> = Vec::new();
         let packaged = prefs.arrange(Slot::VideoFilter)?;
         let stages = streaming_client_plugins::FilterStages::try_from((selected, &packaged))?;
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+        crate::plugins::sandbox::check_local(&stages.local)?;
         if stages.grayscale {
             post.push(Box::new(Grayscale::from_preferences(prefs)?));
         }

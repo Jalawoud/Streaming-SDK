@@ -75,5 +75,28 @@ pub(super) fn prepare_managed() {
     }));
 }
 
+/// Validate the operator's permission request before starting *any* stage.
+/// A provider failure may retire one worker. An invalid grant is a startup
+/// error, never a request to silently drop that provider or try another mode.
+pub(crate) fn check_local(filters: &[local::SelectedFilter]) -> crate::control::Result<()> {
+    if filters.is_empty() {
+        return Ok(());
+    }
+    let _permissions = LOCAL
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or("local filters not enabled for this command")?;
+    #[cfg(target_os = "linux")]
+    if filters.iter().any(|f| f.image.sdk_owner().is_none()) {
+        // Executable workers cannot use the legacy loader's grants.
+        worker::render_node(&_permissions.gpu)?;
+        if let Some(Err(e)) = &_permissions.guest {
+            return Err(format!("plugin guest administrator namespace unavailable: {e}").into());
+        }
+    }
+    Ok(())
+}
+
 pub(crate) use streaming_client_plugins::local;
 pub(crate) mod worker;
