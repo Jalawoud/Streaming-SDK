@@ -226,7 +226,9 @@ fn main() {
         .file("native/transport.c")
         .file("native/wayland_feedback.c");
     if macos {
-        // No GPU handles or system devices are loaded into the Apple dispatcher.
+        println!("cargo:rustc-link-lib=framework=IOSurface");
+        println!("cargo:rustc-link-lib=bsm");
+        println!("cargo:rerun-if-changed=native/external");
         let mut cpp = cc::Build::new();
         cpp.cpp(true)
             .std("c++17")
@@ -249,7 +251,20 @@ fn main() {
         ] {
             cpp.file(format!("native/external/{part}_host.cpp"));
         }
+        cpp.file("native/external/apple_port.cpp");
         cpp.compile("streaming_media_broker");
+        bridge.define("STREAMING_APPLE_METAL", None);
+        cc::Build::new()
+            .cpp(true)
+            .std("c++17")
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .includes(pkg_config::probe_library("sdl2").unwrap().include_paths)
+            .file("native/external/metal.mm")
+            .compile("streaming_metal");
+        for framework in ["Metal", "QuartzCore", "Cocoa", "CoreGraphics", "CoreVideo"] {
+            println!("cargo:rustc-link-lib=framework={framework}");
+        }
     }
     if windows || linux {
         build_worker(&root, windows);

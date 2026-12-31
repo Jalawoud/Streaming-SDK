@@ -104,7 +104,6 @@ impl Drop for Budget {
 // The channel partition supplies the validated overlay suffix. Plans,
 // controllers and private hooks have no such partition, even when loaded
 // from the same image. A changed mapping requires a new grant.
-#[cfg(not(target_os = "macos"))]
 fn draw_selection<'a>(path: &Path, overlay: Option<&str>, grants: &'a str) -> Option<&'a str> {
     let suffix = overlay.filter(|v| !v.is_empty())?;
     let library = path.file_stem()?.to_str()?;
@@ -147,19 +146,19 @@ fn draw_selection<'a>(path: &Path, overlay: Option<&str>, grants: &'a str) -> Op
     selected
 }
 
-#[cfg(all(test, not(target_os = "macos")))]
+#[cfg(test)]
 #[test]
 fn only_granted_draw_libraries_get_their_own_adapter() {
     let path = Path::new("core.video-draw.panel.dll");
     fn selected(list: &str) -> Option<&str> {
         draw_selection(Path::new("core.video-draw.panel.dll"), Some("panel"), list)
     }
-    let device = if cfg!(windows) {
+    let device = if cfg!(any(windows, target_os = "macos")) {
         "hardware"
     } else {
         "0000:01:00.0"
     };
-    let other = if cfg!(windows) {
+    let other = if cfg!(any(windows, target_os = "macos")) {
         "hardware"
     } else {
         "0000:04:00.0"
@@ -215,7 +214,6 @@ fn only_granted_draw_libraries_get_their_own_adapter() {
 
 // Match the public presentation namespace, never an authority or an
 // executable path. A package name cannot confer a permission.
-#[cfg(not(target_os = "macos"))]
 fn companion_launcher<'a>(overlay: Option<&str>, selected: &'a str) -> Option<&'a str> {
     let (family, _) = overlay?.split_once('.')?;
     let (owner, scene) = selected
@@ -232,7 +230,7 @@ fn companion_launcher<'a>(overlay: Option<&str>, selected: &'a str) -> Option<&'
     .then_some(selected)
 }
 
-#[cfg(all(test, not(target_os = "macos")))]
+#[cfg(test)]
 #[test]
 fn only_sibling_overlays_get_a_public_launcher_hint() {
     let selected = "core.launcher-ui.example.gamepad";
@@ -343,6 +341,11 @@ pub(crate) struct External {
 }
 
 impl External {
+    #[cfg(target_os = "macos")]
+    pub(super) fn permits_binding(&self, id: &str) -> bool {
+        self.process.bindings.iter().any(|role| role == id)
+    }
+
     /// The supervisor clears this lease on shutdown and on worker exit.
     /// A presenter can inspect the same atomic flag without touching IPC.
     pub(super) fn activation(&self) -> Result<Local> {
@@ -373,9 +376,24 @@ impl External {
         }
         #[cfg(target_os = "macos")]
         let (socket, process, gpu, gpu_effect) = {
-            let _ = picture;
-            let (socket, process) = apple::spawn(id, library)?;
-            (socket, process, false, false)
+            let owner = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .ok_or("missing media owner")?;
+            let gpu = draw_selection(
+                path,
+                _overlay,
+                &std::env::var("STREAMING_DRAW_GPU").unwrap_or_default(),
+            ) == Some("hardware");
+            let launcher = std::env::var("STREAMING_LAUNCHER_UI").unwrap_or_default();
+            let scene = if picture {
+                None
+            } else {
+                companion_launcher(_overlay, &launcher)
+            };
+            let (socket, process) =
+                apple::spawn_media(id, owner, library, gpu, gpu && picture, scene)?;
+            (socket, process, gpu, gpu && picture)
         };
         #[cfg(not(target_os = "macos"))]
         let (socket, process, gpu, gpu_effect) = {
@@ -536,16 +554,22 @@ impl External {
         self.share_surfaces(request, &[handle])
     }
 
-    #[cfg(target_os = "macos")]
-    fn share_surfaces(&mut self, _request: &[u8], _handles: &[usize]) -> Result<bool> {
-        Ok(false)
-    }
-
-    #[cfg(not(target_os = "macos"))]
     fn share_surfaces(&mut self, request: &[u8], handles: &[usize]) -> Result<bool> {
+        #[cfg(target_os = "macos")]
+        if !self.process.port.available()
+            || request.len() != 48
+            || handles.len() != 1
+            || !self.draw_gpu
+        {
+            return Ok(false);
+        }
         let (_budget, until) = Budget::enter(2)?;
         self.drain_layer(until)?;
         let socket = self.socket.as_mut().ok_or("media worker retired")?;
+        #[cfg(target_os = "macos")]
+        self.process
+            .port
+            .offer(handles[0], u32::from_ne_bytes(request[20..24].try_into()?))?;
         send(socket, request, &[], until)?;
         #[cfg(target_os = "linux")]
         socket.send_surfaces(handles, until)?;

@@ -86,9 +86,9 @@ impl Factories<VideoSource> {
 impl Plugins<VideoDraw> {
     /// Recheck every contribution before each presentation, without IPC.
     pub fn effect_plan(&self) -> Option<(usize, EffectPlan)> {
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         let active = external::current_activation;
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         let active = |_: &abi::Module| true;
         self.0.selected_effect_plan(active)
     }
@@ -155,9 +155,9 @@ impl Instance<VideoDraw> {
         self.table().redraw.is_some()
     }
     pub(crate) fn overlay_image(&self) -> Option<[u8; 32]> {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         return super::external::image_digest(self.module());
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
         None
     }
     pub fn redraw(&mut self, now: u64) -> Result<bool> {

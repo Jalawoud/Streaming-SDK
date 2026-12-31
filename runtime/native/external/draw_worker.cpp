@@ -6,6 +6,8 @@
 #include <memory>
 #ifdef _WIN32
 #include "draw_d3d_worker.h"
+#elif defined(__APPLE__)
+#include "draw_apple_worker.h"
 #else
 #include "draw_gl_worker.h"
 #endif
@@ -25,7 +27,11 @@ bool render(Worker &w, Canvas &canvas, const StreamingDrawMediaV1 &api, bool lay
       (layer && (!api.layer || !in.read(state))) || (!layer && !api.effect)) return false;
   const size_t bytes = pixels(req.width, req.height);
   const bool shared = req.generation != 0;
+#ifdef STREAMING_APPLE_SURFACE_WORKER
+  if (!bytes || (shared && (layer || req.count || !canvas.matches(req)))) return false;
+#else
   if (!bytes || (shared && !layer && req.count != 1)) return false;
+#endif
   Image images[MaxImages];
   StreamingImageV1 views[MaxImages]{};
   for (uint32_t i = 0; i < req.count; ++i) {
@@ -121,6 +127,9 @@ bool draw_open(Worker &w, StreamingDrawOpenV1 &info) {
   if (!canvas->open(info, api.effect != nullptr)) return false;
   w.context = w.api->open(&info.base);
   if (!w.context) return false;
+#ifdef STREAMING_APPLE_SURFACE_WORKER
+  if (w.metal && (!w.prepare_metal || !w.prepare_metal(w.context))) w.metal = nullptr;
+#endif
   w.extra = canvas.release();
   return true;
 #endif
@@ -160,33 +169,66 @@ bool draw_call(Worker &w, uint32_t op, Reader &in, Bytes &out, const PixelSurfac
   if (!canvas.current()) return false;
   const auto &api = *reinterpret_cast<const StreamingDrawMediaV1 *>(w.api);
   switch (op) {
-    case ShareLayer:
-    case ShareTextures: {
-      Share spec{};
-      spec.op = op;
-      if ((op == ShareLayer ? !api.layer : !api.effect) || !in.read(reinterpret_cast<uint8_t *>(&spec) + 8, sizeof(spec) - 8) ||
-          in.left() || !spec.generation || !pixels(spec.width, spec.height)) return false;
-      append(out, uint8_t(canvas.share(spec)));
-      return true;
-    }
-    case GetRedraw: {
-      uint64_t now;
-      if (!api.redraw || !in.read(now) || in.left()) return false;
-      append(out, api.redraw(w.context, now));
-      return true;
-    }
-    case GetViewport: {
-      StreamingViewportV1 area;
-      if (!api.viewport || !in.read(area) || in.left()) return false;
-      api.viewport(w.context, &area);
-      append(out, area);
-      return true;
-    }
-    case PaintLayer:
-    case PaintEffect:
-      return render(w, canvas, api, op == PaintLayer, in, out, output);
-    default:
+#ifdef STREAMING_APPLE_SURFACE_WORKER
+  case PaintMetal: {
+    Frame req{};
+    uint32_t generation = 0;
+    if (!w.gpu_effect || !w.metal || !canvas.staged || !canvas.result || !in.read(req) ||
+        !in.read(generation) || in.left() || req.count || !canvas.matches(req) ||
+        generation != canvas.inputSpec.generation || req.format != canvas.inputSpec.format)
       return false;
+    StreamingDrawFrameV1 f{};
+    f.size = sizeof(f);
+    f.frame = &req.meta;
+    f.epoch = req.epoch;
+    f.id = req.id;
+    f.width = req.width;
+    f.height = req.height;
+    f.colour = req.colour;
+    f.picture = req.picture;
+    f.now_us = req.now_us;
+    f.target_us = req.target_us;
+    append(out, w.metal(w.context, &f, canvas.staged, canvas.result));
+    return true;
+  }
+  case ShareInput:
+#endif
+  case ShareLayer:
+  case ShareTextures: {
+    Share spec{};
+    spec.op = op;
+    if ((op == ShareLayer ? !api.layer : !api.effect) ||
+        !in.read(reinterpret_cast<uint8_t *>(&spec) + 8, sizeof(spec) - 8) || in.left() || !spec.generation ||
+        !pixels(spec.width, spec.height))
+      return false;
+#ifdef STREAMING_APPLE_SURFACE_WORKER
+    if (op == ShareInput) {
+      const bool imported = canvas.input(spec);
+      append(out, uint8_t(imported && w.gpu_effect && w.metal));
+      return true;
+    }
+#endif
+    append(out, uint8_t(canvas.share(spec)));
+    return true;
+  }
+  case GetRedraw: {
+    uint64_t now;
+    if (!api.redraw || !in.read(now) || in.left()) return false;
+    append(out, api.redraw(w.context, now));
+    return true;
+  }
+  case GetViewport: {
+    StreamingViewportV1 area;
+    if (!api.viewport || !in.read(area) || in.left()) return false;
+    api.viewport(w.context, &area);
+    append(out, area);
+    return true;
+  }
+  case PaintLayer:
+  case PaintEffect:
+    return render(w, canvas, api, op == PaintLayer, in, out, output);
+  default:
+    return false;
   }
 #endif
 }

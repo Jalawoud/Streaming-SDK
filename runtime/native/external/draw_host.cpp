@@ -8,7 +8,7 @@
 #include <cstdio>
 #include <memory>
 #if defined(__APPLE__)
-// App Sandbox media helpers support numerical effect plans only.
+#include "draw_apple_host.h"
 #elif defined(_WIN32)
 #include "draw_d3d_host.h"
 #else
@@ -19,7 +19,6 @@ namespace external {
 namespace {
 using namespace drawing;
 
-#ifndef __APPLE__
 struct Session {
   Presenter presenter;
   Bytes request, response;
@@ -54,6 +53,10 @@ struct Session {
   }
 
   int prepare(Host &h, const StreamingDrawFrameV1 &frame) {
+#ifdef __APPLE__
+    if ((h.callbacks & FilterTarget) && h.next.empty() && streaming_draw_authorized(h.channel))
+      return connect(h, frame.width, frame.height, presenter.format(frame), &frame);
+#endif
     if (frame.image_count != 1 || !h.next.empty() || !streaming_draw_authorized(h.channel)) return 0;
     const auto &image = *streaming_image(&frame, 0);
     if (image.kind != STREAMING_IMAGE_PICTURE || image.width != frame.width ||
@@ -107,11 +110,32 @@ int32_t paint_to(void *ctx, const StreamingDrawFrameV1 *frame, StreamingLayerV1 
   if (!n || !frame->frame || frame->colour > STREAMING_COLOUR_PQ_BT2020 ||
       frame->image_count > MaxImages || (frame->image_count &&
       (!frame->images || frame->image_size < sizeof(StreamingImageV1)))) return -1;
+#ifdef __APPLE__
+  StreamingDrawFrameV1 outputOnly;
+  if (!layer && streaming_metal_pq() && !(host.callbacks & FilterTarget)) return 0;
+  if (!layer && (host.callbacks & FilterTarget)) {
+    outputOnly = *frame;
+    if (streaming_metal_pq()) outputOnly.colour = STREAMING_COLOUR_PQ_BT2020;
+    outputOnly.image_count = 0;
+    outputOnly.images = nullptr;
+    frame = &outputOnly;
+  }
+#endif
   auto &in = s.request;
   in.clear();
   const int route = layer ? s.prepare_layer(host, *frame) : s.prepare(host, *frame);
   if (route < 0) return -1;
+  uint32_t paintOp = layer ? PaintLayer : PaintEffect;
   const bool shared = route == 1;
+#ifdef __APPLE__
+  // Keep the ten-bit source for the host shader when the worker declines.
+  if (!layer && streaming_metal_pq() && !shared) return 0;
+  if (!layer && streaming_metal_vt()) {
+    if (!shared || !(host.callbacks & MetalTarget)) return 0;
+    if (s.presenter.stage(host) != 1) return -1;
+    paintOp = PaintMetal;
+  }
+#endif
 #ifndef _WIN32
   // Only picture-reading layers and the pixel fallback need Vulkan
   // readback. A shared effect has already published its input on the GPU.
@@ -133,14 +157,14 @@ int32_t paint_to(void *ctx, const StreamingDrawFrameV1 *frame, StreamingLayerV1 
   append(in, Frame{*frame->frame, frame->picture, frame->id, frame->target_us, frame->now_us,
                    frame->epoch, frame->width, frame->height, frame->colour, frame->fresh,
                    frame->image_count, s.presenter.format(*frame), shared ? s.current.generation : 0});
+  if (paintOp == PaintMetal) append(in, uint32_t(1));
   if (layer) append(in, *layer);
   for (uint32_t i = 0; i < frame->image_count; ++i)
     if (!pack_image(s, *streaming_image(frame, i), shared && !layer)) return -1;
   auto &out = s.response;
   out.clear();
   const size_t inline_bytes = shared || (layer && n <= s.output.size) ? 0 : n;
-  if (!call(ctx, layer ? PaintLayer : PaintEffect, in, out,
-            sizeof(int32_t) + (layer ? sizeof(*layer) : 0) + inline_bytes)) return -1;
+  if (!call(ctx, paintOp, in, out, sizeof(int32_t) + (layer ? sizeof(*layer) : 0) + inline_bytes)) return -1;
   Reader reader(out);
   int32_t changed;
   StreamingLayerV1 next{};
@@ -170,6 +194,9 @@ int32_t paint_to(void *ctx, const StreamingDrawFrameV1 *frame, StreamingLayerV1 
       }
     }
 #endif
+#ifdef __APPLE__
+    if (!streaming_draw_authorized(host.channel)) return -1;
+#endif
     if (!borrowed && !s.presenter.consume(*frame, changed != 0)) return -1;
   } else if (bytes) {
     // Only the RGBA texels can change after validation. Layout, length,
@@ -192,7 +219,6 @@ int32_t effect(void *ctx, const StreamingDrawFrameV1 *frame) {
   return paint(ctx, frame, nullptr);
 }
 
-#endif
 int32_t plan(void *ctx, StreamingEffectPlanV1 *result) try {
   Bytes out;
   StreamingEffectPlanV1 reply{};
@@ -206,7 +232,6 @@ int32_t plan(void *ctx, StreamingEffectPlanV1 *result) try {
   return -1;
 }
 
-#ifndef __APPLE__
 int32_t redraw(void *ctx, uint64_t now) try {
   Bytes in, out;
   append(in, now);
@@ -229,9 +254,22 @@ void viewport(void *ctx, StreamingViewportV1 *area) try {
   *area = {};
 }
 
-#endif
 } // namespace
 
+#ifdef __APPLE__
+extern "C" bool streaming_apple_pair(void *ctx, StreamingEffectFn run, const void *filter) {
+  if (!ctx || run != effect || !filter || std::getenv("STREAMING_DISABLE_VT_METAL")) return false;
+  auto &host = *static_cast<Host *>(ctx);
+  return host.channel == filter && host.next.empty() && (host.callbacks & drawing::MetalTarget) &&
+         streaming_draw_authorized(host.channel);
+}
+extern "C" int streaming_apple_filter_target(const EffectInput *in) {
+  if (in->run != effect || !in->context || in->flags) return 0;
+  auto &host = *static_cast<Host *>(in->context);
+  return (host.callbacks & drawing::FilterTarget) && host.next.empty() &&
+         streaming_draw_authorized(host.channel);
+}
+#endif
 #ifndef __APPLE__
 extern "C" void streaming_draw_submit_layer(const void *, const uint8_t *, size_t, size_t);
 
@@ -332,8 +370,15 @@ bool draw_table(StreamingDrawPlanV1 &api, uint64_t callbacks, uint32_t capabilit
     return true;
   }
 #ifdef __APPLE__
-  return false;
-#else
+  if (callbacks & MetalTarget) {
+    if (!(callbacks & FilterTarget)) return false;
+    callbacks &= ~MetalTarget;
+  }
+  if (callbacks & FilterTarget) {
+    if (capabilities || !(callbacks & Effect)) return false;
+    callbacks &= ~FilterTarget;
+  }
+#endif
   if (capabilities & ~(STREAMING_DRAW_PICTURE | STREAMING_DRAW_PREVIOUS)) return false;
   if (!(callbacks & (Layer | Effect | Viewport)) || (callbacks & ~(Layer | Effect | Viewport | Redraw)))
     return false;
@@ -343,15 +388,11 @@ bool draw_table(StreamingDrawPlanV1 &api, uint64_t callbacks, uint32_t capabilit
   table.viewport = callbacks & Viewport ? viewport : nullptr;
   table.redraw = callbacks & Redraw ? redraw : nullptr;
   return true;
-#endif
 }
 
 bool draw_open(Host &h, const StreamingDrawOpenV1 &info) {
   if (h.capabilities == STREAMING_DRAW_PLAN)
     return info.backend == STREAMING_DRAW_PLANNING && !info.device;
-#ifdef __APPLE__
-  return false;
-#else
   auto s = std::make_unique<Session>();
   if (!s->presenter.open(h, info)) return false;
   if ((h.callbacks & Layer) && (h.callbacks & Effect)) {
@@ -360,12 +401,13 @@ bool draw_open(Host &h, const StreamingDrawOpenV1 &info) {
   }
 #ifdef _WIN32
   std::fprintf(stderr, "[draw] isolated callback rendering on private D3D11 device\n");
+#elif defined(__APPLE__)
+  std::fprintf(stderr, "[draw] isolated callback rendering on private CGL context\n");
 #else
   std::fprintf(stderr, "[draw] isolated callback rendering on private EGL context\n");
 #endif
   h.extra = s.release();
   return true;
-#endif
 }
 
 #ifdef _WIN32
@@ -387,9 +429,7 @@ extern "C" bool streaming_test_draw_transfer(void *ctx, bool shared, bool mapped
 #endif
 
 void draw_close(Host &h) {
-#ifndef __APPLE__
   delete static_cast<Session *>(h.extra);
-#endif
   h.extra = nullptr;
 }
 } // namespace external

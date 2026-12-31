@@ -5,8 +5,8 @@ use super::*;
 mod effects;
 #[cfg(all(test, target_os = "linux"))]
 mod history;
-#[cfg(all(test, target_os = "linux"))]
-mod isolated;
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+pub(crate) mod isolated;
 
 #[cfg(target_os = "linux")]
 type PresentLayer =

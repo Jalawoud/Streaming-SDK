@@ -1,6 +1,9 @@
 #pragma once
 
 #include "draw_provider.h"
+#ifdef STREAMING_APPLE_SURFACE_WORKER
+#include <IOSurface/IOSurface.h>
+#endif
 #include <cstring>
 #include <string>
 #include <type_traits>
@@ -86,6 +89,11 @@ struct Host {
 };
 
 struct Worker {
+#ifdef STREAMING_APPLE_SURFACE_WORKER
+  bool gpu_effect = false;
+  int (*prepare_metal)(void *) = nullptr;
+  int32_t (*metal)(void *, const StreamingDrawFrameV1 *, IOSurfaceRef, IOSurfaceRef) = nullptr;
+#endif
   const StreamingMediaV1 *api = nullptr;
   void *context = nullptr;
   void *extra = nullptr;

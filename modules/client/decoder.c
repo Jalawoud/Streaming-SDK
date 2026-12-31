@@ -1,5 +1,5 @@
-// FFmpeg owns codec layouts and hardware surfaces. Only canonical planar pixels
-// and scoped output-frame lease counts cross the ABI.
+// The public ABI exports canonical planar pixels and lease counts. The linked
+// macOS path may privately retain a VideoToolbox frame for the presenter.
 #ifdef _WIN32
 #include <windows.h>
 #elif defined(__APPLE__)
@@ -24,6 +24,10 @@
 enum { MAX_SURFACES = 32 };
 
 typedef struct {
+#if defined(__APPLE__) && defined(STREAMING_APPLE_METAL)
+  CVPixelBufferRef *direct;
+  uint64_t retained, downloaded;
+#endif
 #ifdef _WIN32
   HMODULE dll;
 #endif
@@ -77,6 +81,11 @@ void ml_decoder_close(Decoder *decoder) {
 #ifdef _WIN32
     if (decoder->dll)
       FreeLibrary(decoder->dll);
+#endif
+#if defined(__APPLE__) && defined(STREAMING_APPLE_METAL)
+    if (decoder->hw == AV_PIX_FMT_VIDEOTOOLBOX && getenv("STREAMING_VT_STATS"))
+      fprintf(stderr, "[decode] VideoToolbox retained=%llu downloaded=%llu\n",
+              (unsigned long long)decoder->retained, (unsigned long long)decoder->downloaded);
 #endif
     sws_freeContext(decoder->convert);
     av_frame_free(&decoder->download);
@@ -484,6 +493,25 @@ static int frame_metadata(Decoder *decoder, StreamingFrameMeta *meta) {
   return 0;
 }
 
+#if defined(__APPLE__) && defined(STREAMING_APPLE_METAL)
+static int streaming_vt_compatible(CVPixelBufferRef buf, enum AVPixelFormat pixels, size_t w, size_t h,
+                                   const StreamingFrameMeta *meta) {
+  const OSType fmt = CVPixelBufferGetPixelFormatType(buf);
+  const int ten = pixels == AV_PIX_FMT_YUV420P10LE;
+  if ((!ten && pixels != AV_PIX_FMT_YUV420P) || ten != !!meta->tags[3] ||
+      (ten ? fmt != 'x420' && fmt != 'xf20' : fmt != '420v' && fmt != '420f') ||
+      CVPixelBufferGetWidth(buf) != w || CVPixelBufferGetHeight(buf) != h ||
+      !CVPixelBufferGetIOSurface(buf) || CVPixelBufferGetPlaneCount(buf) != 2 || (w | h) & 1 || w > 8192 ||
+      h > 8192 || (uint64_t)w * h > 16777216)
+    return 0;
+  for (int i = 0; i < 2; i++) {
+    if (CVPixelBufferGetWidthOfPlane(buf, i) != (w >> i) || CVPixelBufferGetHeightOfPlane(buf, i) != (h >> i))
+      return 0;
+  }
+  return 1;
+}
+#endif
+
 int ml_decoder_receive(Decoder *decoder, uint8_t *out, int out_len,
                        StreamingFrameMeta *meta, const StreamingPyroPacket *packets,
                        size_t packet_count, uint32_t critical_packets) {
@@ -529,7 +557,17 @@ int ml_decoder_receive(Decoder *decoder, uint8_t *out, int out_len,
   if (frame->width != decoder->width || frame->height != decoder->height ||
       surface != (decoder->download != NULL)) {
     result = AVERROR_INVALIDDATA;
-  } else if (decoder->download) {
+  }
+#if defined(__APPLE__) && defined(STREAMING_APPLE_METAL)
+  else if (decoder->direct && frame->format == AV_PIX_FMT_VIDEOTOOLBOX && frame->data[3] &&
+           streaming_vt_compatible((CVPixelBufferRef)frame->data[3], decoder->pixels, decoder->width,
+                                   decoder->height, meta)) {
+    ++decoder->retained;
+    *decoder->direct = CVPixelBufferRetain((CVPixelBufferRef)frame->data[3]);
+    result = out_len;
+  }
+#endif
+  else if (decoder->download) {
     // VA-API can often expose a read-only CPU view while we own this
     // frame. Convert that view straight into the requested planar output
     // instead of copying the complete NV12/P010 image through another
@@ -546,6 +584,9 @@ int ml_decoder_receive(Decoder *decoder, uint8_t *out, int out_len,
 #endif
     if (result < 0) {
       av_frame_unref(decoder->download);
+#if defined(__APPLE__) && defined(STREAMING_APPLE_METAL)
+      ++decoder->downloaded;
+#endif
       result = av_hwframe_transfer_data(decoder->download, frame, 0);
       if (result >= 0)
         result = export_frame(decoder, decoder->download, out, out_len);
@@ -566,3 +607,15 @@ void ml_decoder_surface_counts(const Decoder *decoder, uint64_t *acquired,
   *acquired = decoder->acquired;
   *released = decoder->released;
 }
+
+#if defined(__APPLE__) && defined(STREAMING_APPLE_METAL)
+// Private linked-decoder entry point. Package decoders never receive this pointer.
+int ml_decoder_receive_vt(Decoder *decoder, uint8_t *fallback, int size, StreamingFrameMeta *meta,
+                          CVPixelBufferRef *pixel) {
+  *pixel = NULL;
+  decoder->direct = pixel;
+  int status = ml_decoder_receive(decoder, fallback, size, meta, NULL, 0, 0);
+  decoder->direct = NULL;
+  return status;
+}
+#endif

@@ -61,7 +61,7 @@ inline bool validDrawGpuAssignments(const QString &draw) {
     for (const auto &name : binding)
       if (name.size() > 64 || !id.match(name).hasMatch()) return false;
     seen.insert(owner);
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     if (parts[1] != "hardware") return false;
 #elif defined(Q_OS_LINUX)
     static const QRegularExpression pci(R"(\A[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-9a-fA-F]\z)");
@@ -113,7 +113,7 @@ inline void configurePluginWorker(QProcess &process, bool stream, const QString 
     if (fd >= 3 && fcntl(fd, F_SETFD, 0) < 0) _exit(1);
   });
 }
-#elif defined(Q_OS_WIN)
+#elif defined(Q_OS_WIN) || defined(Q_OS_MACOS)
 inline void configurePluginWorker(QProcess &process, bool stream, const QString &launcher = {}) {
   auto env = pluginWorkerEnvironment(stream, launcher);
   if (stream && localFilterWorkersReady)

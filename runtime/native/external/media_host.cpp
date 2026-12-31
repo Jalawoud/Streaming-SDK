@@ -273,6 +273,17 @@ bool build(Broker &b, StreamingMediaV1 *api) {
 }
 } // namespace
 
+#ifdef __APPLE__
+extern "C" const void *streaming_apple_filter_channel(void *ctx, decltype(&filter) run) {
+  if (!ctx || run != filter) return nullptr;
+  auto &host = *static_cast<Host *>(ctx);
+  if (host.contract != "video-filter/1" || !host.next.empty() || host.capabilities ||
+      !streaming_draw_authorized(host.channel))
+    return nullptr;
+  return host.channel;
+}
+#endif
+
 // This is a host function, never an address supplied by the plugin. Only
 // an accepted audio block or a focused desktop poll can request a pulse.
 // The client still owns focus, age, conflicts, device selection and stops.
@@ -477,7 +488,16 @@ static void *open_role(Broker &b, const StreamingOpenV1 *info, bool prepare) {
     if (graphics) {
       // Diagnostic only. An untrusted claim can never authorize a shared
       // handle or replace the checks during the actual texture import.
-      if (out.size() != 1 || out[0] > 1 || (out[0] && !streaming_draw_authorized(h.channel))) return nullptr;
+      if (out.size() != 1 || (out[0] && !streaming_draw_authorized(h.channel))) return nullptr;
+#ifdef __APPLE__
+      // Only downgrade the negotiated target if preparation failed.
+      // A worker cannot grant itself a target or device by setting a flag.
+      if (out[0] == 3 && (h.callbacks & drawing::MetalTarget))
+        out[0] = 1;
+      else
+        h.callbacks &= ~drawing::MetalTarget;
+#endif
+      if (out[0] > 1) return nullptr;
       std::fprintf(stderr, "[draw] worker reports %s rendering\n", out[0] ? "accelerated" : "software");
     }
   }

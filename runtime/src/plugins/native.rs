@@ -686,6 +686,20 @@ impl RenderSession {
 }
 
 impl Instance<VideoFilter> {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn metal_channel(&self) -> Option<NonNull<c_void>> {
+        unsafe extern "C" {
+            fn streaming_apple_filter_channel(
+                ctx: Context,
+                run: unsafe extern "C" fn(Context, *mut u8, usize, *const FrameMeta) -> i32,
+            ) -> *mut c_void;
+        }
+        self.consume_setting();
+        let run = self.module().api.filter?;
+        // SAFETY: the broker checks the callback before inspecting this live instance.
+        NonNull::new(unsafe { streaming_apple_filter_channel(self.raw().as_ptr(), run) })
+    }
+
     pub fn filter(&mut self, bytes: &mut [u8], meta: &FrameMeta) -> Result<()> {
         self.consume_setting();
         self.check(unsafe {

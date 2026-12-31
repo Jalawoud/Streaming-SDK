@@ -451,7 +451,14 @@ pub(crate) struct FocusedEvent {
     now_us: u64,
     viewport: Viewport,
 }
-#[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
+#[cfg(all(
+    test,
+    any(
+        target_os = "macos",
+        target_os = "linux",
+        all(windows, target_env = "gnu")
+    )
+))]
 impl FocusedEvent {
     pub(crate) fn check_poll(
         mapper: &mut crate::plugins::native::Instance<Desktop>,

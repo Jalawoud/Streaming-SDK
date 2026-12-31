@@ -17,6 +17,8 @@ mod dxgi;
 #[cfg(linux_pyrowave)]
 mod fsr_trace;
 mod layers;
+#[cfg(target_os = "macos")]
+mod metal;
 #[cfg(streaming_media)]
 mod timing_snapshot;
 #[cfg(linux_pyrowave)]
@@ -28,7 +30,7 @@ pub(crate) use fsr_trace::trace_ingress;
 #[cfg(linux_pyrowave)]
 pub(crate) use vulkan::Mastering;
 #[cfg(any(streaming_media, test))]
-mod drawing;
+pub(crate) mod drawing;
 #[cfg(streaming_media)]
 pub(crate) mod pacing_plugin;
 mod providers;
@@ -828,7 +830,7 @@ impl Decoder {
     fn frame(&self) -> Frame {
         #[cfg(linux_pyrowave)]
         if matches!(&self.handle, DecoderHandle::Vulkan(display, _) if display.direct()) {
-            return Frame(
+            return Frame::new(
                 Vec::new(),
                 FrameMeta::default(),
                 self.profile,
@@ -837,7 +839,7 @@ impl Decoder {
                 None,
             );
         }
-        Frame(
+        Frame::new(
             vec![0; self.profile.size(self.mode)],
             FrameMeta::default(),
             self.profile,
@@ -1016,8 +1018,26 @@ impl Decoder {
         let direct_result = direct.zip(unit).map_or(0, |((renderer, id), unit)| {
             renderer.receive_pyro_planes(*native, id, &mut frame.1, unit)
         });
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         let direct_result = 0;
+        #[cfg(target_os = "macos")]
+        let direct_result = if let Some(mut vt) = frame.6.take() {
+            // SAFETY: the eligible built-in FFmpeg decoder and this frame
+            // are exclusively borrowed until the receive call returns.
+            let result = unsafe { vt.receive(*native, &mut frame.0, &mut frame.1) };
+            if result == 0 {
+                if let Some(selection) = &self.selection {
+                    selection.check()?;
+                }
+                return Ok(DecodeOutput::Empty);
+            }
+            if vt.ready() {
+                frame.6 = Some(vt);
+            }
+            result
+        } else {
+            0
+        };
         // A delayed MediaCodec frame at EOF has no new packet. Its timestamp
         // and metadata come from the original submission.
         let (packets, critical) = unit.map_or((&[][..], 0), |u| {
@@ -1046,6 +1066,8 @@ impl Decoder {
         }
         match result {
             0 => Ok(DecodeOutput::Empty),
+            #[cfg(target_os = "macos")]
+            n if n > 0 && frame.6.is_some() => Ok(DecodeOutput::Frame),
             n if n == frame.0.len() as i32 => Ok(DecodeOutput::Frame),
             _ => {
                 // SAFETY: optional provider-owned NUL-terminated buffer; read before
@@ -1112,9 +1134,35 @@ struct Frame(
     Mode,
     u64,
     Option<crate::desktop::provider::Viewport>,
+    #[cfg(target_os = "macos")] Option<metal::Decoded>,
 );
 
 impl Frame {
+    fn new(
+        bytes: Vec<u8>,
+        meta: FrameMeta,
+        profile: Profile,
+        mode: Mode,
+        time: u64,
+        viewport: Option<crate::desktop::provider::Viewport>,
+    ) -> Self {
+        Self(
+            bytes,
+            meta,
+            profile,
+            mode,
+            time,
+            viewport,
+            #[cfg(target_os = "macos")]
+            None,
+        )
+    }
+
+    fn luma(&self) -> &[u8] {
+        let bytes = if self.2.ten() { 2 } else { 1 };
+        &self.0[..self.3.pixels() * bytes]
+    }
+
     fn info(&self) -> crate::participation::Picture {
         crate::participation::Picture {
             width: self.3.width,
@@ -1453,13 +1501,17 @@ pub fn with_output<T>(
     #[cfg(sdl_presenter)]
     let planar = profile.ten() || profile.full();
     // The SDL texture is IYUV. Keep 10-bit and 4:4:4 samples in their
-    // negotiated layout through decode and filtering, then upload to Vulkan.
+    // negotiated layout through decode and filtering, then upload to Vulkan or Metal.
     #[cfg(sdl_presenter)]
     let vulkan = cfg!(linux_pyrowave)
         && providers.renderer.is_none()
         && (planar || source.gpu_codec(profile));
     #[cfg(sdl_presenter)]
-    if !vulkan && providers.renderer.is_none() && planar {
+    if !vulkan
+        && providers.renderer.is_none()
+        && planar
+        && !(cfg!(target_os = "macos") && profile.ten() && profile.1)
+    {
         return Err(if cfg!(target_os = "linux") {
             "The built-in SDL renderer supports 8-bit YUV 4:2:0. For 10-bit or 4:4:4 use the SDK Vulkan build or a compatible video-render/1 provider."
         } else {
@@ -1777,6 +1829,8 @@ fn prepare_opengl(_video: &sdl2::VideoSubsystem, builder: &mut sdl2::video::Wind
         attrs.set_context_profile(sdl2::video::GLProfile::GLES);
         attrs.set_context_version(3, 0);
     }
+    #[cfg(target_os = "macos")]
+    _video.gl_attr().set_alpha_size(8);
     builder.opengl();
 }
 
@@ -1842,7 +1896,9 @@ impl Output {
             return Err("invalid SDL renderer policy".into());
         }
         #[cfg(sdl_presenter)]
-        let require_gl = gl == 1 || (scheduled && driver == "x11" && pacing.plugin.is_some());
+        let require_gl = (cfg!(target_os = "macos") && decoder.profile.ten() && decoder.profile.1)
+            || gl == 1
+            || (scheduled && driver == "x11" && pacing.plugin.is_some());
         #[cfg(not(sdl_presenter))]
         let require_gl = gl == 1;
         #[cfg(sdl_presenter)]
@@ -2018,6 +2074,12 @@ impl Output {
             drawing.prepare_stream(&self.canvas);
         }
         let renderer = Box::new(SdlRenderer {
+            #[cfg(target_os = "macos")]
+            metal: if self.decoder.profile.ten() && self.decoder.profile.1 {
+                Some(metal::Presenter::open(&window, true)?)
+            } else {
+                None
+            },
             #[cfg(target_os = "linux")]
             local: None,
             policy: &mut self.render_policy,
@@ -2169,6 +2231,30 @@ pub struct Playback<'a> {
     recovering: bool,
 }
 
+#[test]
+fn motion_observer_covers_the_last_luma_row_and_excludes_chroma() {
+    let mode = Mode {
+        width: 16,
+        height: 8,
+        fps: 60,
+    };
+    for name in ["h264", "hevc10-hdr", "hevc10-444-hdr"] {
+        let p = Profile::parse(name).unwrap();
+        let mut frame = Frame::new(
+            vec![0; p.size(mode)],
+            FrameMeta::default(),
+            p,
+            mode,
+            0,
+            None,
+        );
+        let end = if name == "h264" { 128 } else { 256 };
+        frame.0[end - 1] = 17;
+        frame.0[end] = 23;
+        assert_eq!(frame.luma().last(), Some(&17));
+    }
+}
+
 struct ObservePresentation<'a> {
     stats: &'a mut Stats,
     created: Instant,
@@ -2182,7 +2268,7 @@ impl PresentHook<Frame, Box<dyn std::error::Error + Send + Sync>> for ObservePre
     ) -> Result<Submission> {
         let value = self.stats.measure_motion.then(|| {
             let mut hash = DefaultHasher::new();
-            frame.0[..frame.3.pixels()].hash(&mut hash);
+            frame.luma().hash(&mut hash);
             hash.finish()
         });
         let outcome = next(frame)?;
@@ -2533,6 +2619,30 @@ impl Playback<'_> {
         let limit = if unit.is_none() { 32 + 1 } else { 16 };
         for _ in 0..limit {
             let mut frame = self.frames.pop().unwrap_or_else(|| self.decoder.frame());
+            #[cfg(target_os = "macos")]
+            {
+                if let Some(old) = frame.6.take() {
+                    old.recycle(&mut frame.0);
+                }
+                if self.decoder.hardware
+                    && matches!(self.decoder.handle, DecoderHandle::Linked(..))
+                    && !frame.2.full()
+                    && frame.2.ten() == frame.2.1
+                    && self.digest.is_none()
+                    && self.processed_digest.is_none()
+                    && self.oracle.is_none()
+                    && !self.stats.measure_motion
+                    && !self.viewer.picture_download_required()
+                    && !crate::HOOKS
+                        .get()
+                        .is_some_and(|h| h.needs_pixels(&frame.info()))
+                    && let [filter] = self.post.as_slice()
+                    && let Some(channel) = filter.metal_channel()
+                    && self.renderer.metal_input(channel)
+                {
+                    frame.6 = Some(metal::Decoded::new(channel));
+                }
+            }
             frame.5 = None; // recycled storage still has the last picture's mapping
             // A deferred frame can still own the D3D input planes. Never map
             // over it or bypass a CPU pixel consumer. Frame IDs are assigned
@@ -2594,6 +2704,15 @@ impl Playback<'_> {
             }
             if self.decoder.hardware && !self.hardware_verified {
                 self.hardware_verified = true;
+                #[cfg(target_os = "macos")]
+                if frame.6.is_some() {
+                    println!("[decode] VideoToolbox GPU planes retained, no CPU download");
+                } else {
+                    println!(
+                        "[decode] hardware frame verified and downloaded at negotiated depth/chroma"
+                    );
+                }
+                #[cfg(not(target_os = "macos"))]
                 if frame.0.is_empty() {
                     println!(
                         "[decode] GPU-resident PyroWave {}x{} {} {} HDR active={}",
@@ -2620,11 +2739,18 @@ impl Playback<'_> {
             self.stats.decoded += 1;
             if self.stats.decoded == 1 {
                 println!(
-                    "first decoded planar frame at {} ms",
+                    "first decoded {} frame at {} ms",
+                    if frame.0.is_empty() { "GPU" } else { "planar" },
                     self.created.elapsed().as_millis()
                 );
             }
-            self.filter(self.stats.decoded, &mut frame)?;
+            #[cfg(target_os = "macos")]
+            let resident = frame.6.is_some();
+            #[cfg(not(target_os = "macos"))]
+            let resident = false;
+            if !resident {
+                self.filter(self.stats.decoded, &mut frame)?;
+            }
             if let Some(digest) = self.processed_digest.as_mut() {
                 digest.update(&frame.0);
             }
@@ -2651,7 +2777,7 @@ impl Playback<'_> {
                 // Save each repaint's input under its own decode ID.
                 self.layer_inputs.push_back((
                     id,
-                    Frame(frame.0.clone(), frame.1, frame.2, frame.3, 0, frame.5),
+                    Frame::new(frame.0.clone(), frame.1, frame.2, frame.3, 0, frame.5),
                 ));
             }
             layer.apply(frame)?;
@@ -2939,12 +3065,12 @@ impl Playback<'_> {
                 let mut copy;
                 let frame = if s.generated {
                     // A replacement buffer will be moved in. Keep the real frame for redraw.
-                    copy = Frame(Vec::new(), base.1, base.2, base.3, 0, base.5);
+                    copy = Frame::new(Vec::new(), base.1, base.2, base.3, 0, base.5);
                     &mut copy
                 } else if s.index == s.count && !s.keep_for_redraw {
                     base
                 } else {
-                    copy = Frame(base.0.clone(), base.1, base.2, base.3, 0, base.5);
+                    copy = Frame::new(base.0.clone(), base.1, base.2, base.3, 0, base.5);
                     &mut copy
                 };
                 let supplied = if s.generated {
@@ -3025,7 +3151,7 @@ impl Playback<'_> {
                 self.additional_ids += 1;
                 *id += 1;
                 let (accepted, viewport) = if first.is_some() {
-                    let mut frame = Frame(base.0.clone(), base.1, base.2, base.3, 0, base.5);
+                    let mut frame = Frame::new(base.0.clone(), base.1, base.2, base.3, 0, base.5);
                     for layer in layers.iter_mut() {
                         layer.apply(&mut frame)?;
                     }
@@ -3040,7 +3166,14 @@ impl Playback<'_> {
                     (outcome == Submission::Accepted, frame.5)
                 } else {
                     // Already filtered. Its own metadata no longer applies.
-                    (base.1, base.4) = Default::default();
+                    #[cfg(target_os = "macos")]
+                    if base.6.is_none() {
+                        (base.1, base.4) = Default::default();
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        (base.1, base.4) = Default::default();
+                    }
                     (
                         self.renderer.submit(base, *id, None)? == Submission::Accepted,
                         base.5,
@@ -3266,7 +3399,7 @@ pub(crate) fn planar_fixture(
         .ok_or("planar-only checks require a selected video-decode/1 package")?;
     let mut decoder = Decoder::selected(Some(factory), preference, mode, policy)?;
     let mut filters = Factories::<VideoFilter>::select(&mut prefs)?.filter(mode, profile)?;
-    let mut frame = Frame(
+    let mut frame = Frame::new(
         vec![0; profile.size(mode)],
         FrameMeta::default(),
         profile,
@@ -4045,7 +4178,7 @@ mod tests {
         );
 
         let frame = |seq: u32| {
-            Frame(
+            Frame::new(
                 Vec::new(),
                 FrameMeta {
                     tags: [seq, 0, 0, 0],

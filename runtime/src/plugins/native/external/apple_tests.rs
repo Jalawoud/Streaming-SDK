@@ -32,6 +32,37 @@ fn apple_media_lifetime() -> Result<()> {
         println!("PASS status-only command denied PCM and mapping");
     }
     let _scope = authority::enter(&["stream", "offline", "synthetic"])?;
+    {
+        // A previously started worker is no authority for another binding
+        // with the same suffix. Test both fresh and cached acquisition.
+        use super::{Channel, Domain};
+        let path = root.join("core.audio-output.pcm.media");
+        let alias = || {
+            Channel::acquire(
+                &path,
+                "core.desktop-input.pcm",
+                "desktop-input/1",
+                Domain::Standard,
+            )
+        };
+        assert!(
+            alias()
+                .err()
+                .is_some_and(|e| e.to_string().contains("identity or metadata"))
+        );
+        let _live = Channel::acquire(
+            &path,
+            "core.audio-output.pcm",
+            "session-hooks/1",
+            Domain::Standard,
+        )?;
+        assert!(
+            alias()
+                .err()
+                .is_some_and(|e| e.to_string().contains("undeclared Apple media role"))
+        );
+        println!("PASS rejected undeclared roles before and after worker reuse");
+    }
     let mut input = open_worker::<Controllers>(&root, Slot::Controllers)?.controllers()?;
     super::repairtest::exercise(
         open_worker::<VideoRepair>(&root, Slot::VideoRepair)?,

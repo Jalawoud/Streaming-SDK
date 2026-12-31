@@ -219,35 +219,6 @@ impl Factories<VideoDraw> {
     }
 }
 
-#[cfg(any(target_os = "linux", all(windows, target_env = "gnu")))]
-impl<Role> Factories<Role> {
-    pub(crate) fn isolated_fixture(slot: Slot, root: &Path) -> Result<Self> {
-        Self::isolated_selection(slot, slot.arranged(root, &[])?)
-    }
-
-    pub(crate) fn isolated_selection(slot: Slot, arranged: Arranged) -> Result<Self> {
-        // SAFETY: isolated supplies only host-owned callback tables.
-        let factories = unsafe { abi::Factories::load_with(slot, arranged, Some(isolated))? };
-        assert!(
-            !factories.is_empty(),
-            "no {} worker loaded",
-            slot.interface()
-        );
-        Ok(Self(factories, PhantomData))
-    }
-}
-
-#[cfg(target_os = "linux")]
-impl Plugins<Stream> {
-    pub(crate) fn isolated_hooks(root: &Path, mode: Mode) -> Result<Self> {
-        Factories::<Stream>::isolated_fixture(Slot::SessionHooks, root)?.open(
-            video_open(mode, Profile::H264),
-            ptr::null_mut(),
-            0,
-        )
-    }
-}
-
 fn without_plan(mut decision: abi::Dispatch, provider: &Provider) -> Result<abi::Dispatch> {
     use streaming_security::Operation;
     decision.grants = Mediator::callbacks(

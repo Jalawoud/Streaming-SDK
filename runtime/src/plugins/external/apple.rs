@@ -20,6 +20,8 @@ use std::{
 
 #[path = "../../../launch-sdk/src/private_apple.rs"]
 mod private_apple;
+#[path = "apple/surface.rs"]
+mod surface;
 
 #[derive(Clone)]
 pub(crate) struct Local(Arc<AtomicBool>);
@@ -30,6 +32,8 @@ impl Local {
 }
 
 pub(super) struct Process {
+    pub(super) port: surface::Port,
+    pub(super) bindings: Vec<String>,
     live: Local,
     monitor: Option<thread::JoinHandle<()>>,
 }
@@ -52,7 +56,7 @@ impl Drop for Process {
     }
 }
 
-fn stage(app: &Path, id: &str, image: &[u8]) -> Result<()> {
+fn stage(app: &Path, id: &str, owner: &str, image: &[u8]) -> Result<Vec<String>> {
     let mut bytes = image
         .strip_prefix(b"TSMEDIA1")
         .ok_or("expected a sealed Apple media package")?;
@@ -99,14 +103,34 @@ fn stage(app: &Path, id: &str, image: &[u8]) -> Result<()> {
     if !bytes.is_empty() {
         return Err("unexpected trailing Apple media data".into());
     }
-    let identity = format!("local.streaming.media.{id}");
+    let identity = format!("local.streaming.media.{owner}");
     let info = Command::new("/usr/bin/plutil")
         .env_clear()
         .args(["-convert", "json", "-o", "-"])
         .arg(contents.join("Info.plist"))
         .output()?;
+    // The selected library and every companion role must be in the signed
+    // metadata. Old single-role packages cannot be reused as another role.
+    let mut metadata: serde_json::Value = serde_json::from_slice(&info.stdout)?;
+    let bindings = metadata
+        .as_object_mut()
+        .and_then(|m| m.remove("StreamingBindings"));
+    let roles: Vec<String> = match bindings {
+        None => vec![owner.to_owned()],
+        Some(ids) => serde_json::from_value(ids)?,
+    };
+    let approved = roles.len() <= 32
+        && roles.iter().all(|s| {
+            s.starts_with("core.")
+                && s.len() <= 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
+        })
+        && roles.iter().any(|x| x == owner)
+        && roles.iter().any(|x| x == id);
     if !info.status.success()
-        || serde_json::from_slice::<serde_json::Value>(&info.stdout)?
+        || !approved
+        || metadata
             != serde_json::json!({"CFBundleIdentifier":identity, "CFBundleExecutable":"worker",
             "CFBundlePackageType":"APPL","CFBundleVersion":"1"})
     {
@@ -123,7 +147,7 @@ fn stage(app: &Path, id: &str, image: &[u8]) -> Result<()> {
     {
         return Err("Apple media package seal rejected".into());
     }
-    Ok(())
+    Ok(roles)
 }
 
 // Reap even if creating the monitor thread fails after a successful spawn.
@@ -137,19 +161,56 @@ impl Drop for ChildGuard {
 }
 
 pub(super) fn spawn(id: &str, image: &[u8]) -> Result<(Endpoint, Process)> {
+    spawn_media(id, id, image, false, false, None)
+}
+
+pub(super) fn spawn_media(
+    id: &str,
+    owner: &str,
+    image: &[u8],
+    gpu: bool,
+    effect: bool,
+    scene: Option<&str>,
+) -> Result<(Endpoint, Process)> {
     let directory = tempfile::tempdir()?;
     let app = directory.path().join("Media.app");
-    stage(&app, id, image)?;
+    let bindings = stage(&app, id, owner, image)?;
     let (socket, remote) = UnixStream::pair()?;
-    let mut child = ChildGuard(
-        Command::new(app.join("Contents/MacOS/worker"))
-            .env_clear()
-            .current_dir("/")
-            .stdin(Stdio::from(OwnedFd::from(remote.try_clone()?)))
-            .stdout(Stdio::from(OwnedFd::from(remote)))
-            .stderr(Stdio::null())
-            .spawn()?,
-    );
+    // A draw reply may span several MiB. Reduce short socket transfers
+    // without sharing a mapping or changing the message or deadline limits.
+    if gpu || scene.is_some() {
+        for end in [&socket, &remote] {
+            let sock = socket2::SockRef::from(end);
+            let _ = sock.set_send_buffer_size(512 * 1024);
+            let _ = sock.set_recv_buffer_size(512 * 1024);
+        }
+    }
+    let mut command = Command::new(app.join("Contents/MacOS/worker"));
+    command.env_clear();
+    if effect {
+        command.arg("--isolated-gpu-effect");
+    }
+    if let Some(scene) = scene {
+        command.env("STREAMING_LAUNCHER_UI", scene);
+    }
+    command
+        .env(
+            "STREAMING_PRIVATE_CGL",
+            if gpu { "hardware" } else { "software" },
+        )
+        .env("SDL_JOYSTICK_HIDAPI", "0")
+        .env("SDL_JOYSTICK_MFI", "0")
+        .env("SDL_JOYSTICK_IOKIT", "0")
+        .env("SDL_VIDEODRIVER", "dummy")
+        .env("SDL_AUDIODRIVER", "dummy")
+        .current_dir("/")
+        .stdin(Stdio::from(OwnedFd::from(remote.try_clone()?)))
+        .stdout(Stdio::from(OwnedFd::from(remote)))
+        .stderr(Stdio::null());
+    let (mut child, port) = surface::spawn(
+        &mut command,
+        effect && std::env::var_os("STREAMING_DISABLE_IOSURFACE").is_none(),
+    )?;
     let live = Local(Arc::new(AtomicBool::new(true)));
     let flag = live.clone();
     let epoch = crate::plugins::authority::generation();
@@ -170,6 +231,8 @@ pub(super) fn spawn(id: &str, image: &[u8]) -> Result<(Endpoint, Process)> {
     Ok((
         Endpoint::from_socket(socket),
         Process {
+            port,
+            bindings,
             live,
             monitor: Some(monitor),
         },

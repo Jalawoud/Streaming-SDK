@@ -95,8 +95,11 @@ inline void *load_library(Profile profile) {
       LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
   if (!lib) std::fprintf(stderr, "[plugins] cannot load isolated media library (error %lu)\n", GetLastError());
 #elif defined(__APPLE__)
-  if (profile != Profile::General) return nullptr;
+  // Apple workers load only their sealed provider. The dedicated playback
+  // dispatcher is available on Windows and Linux.
+  if (profile == Profile::AudioOutput) return nullptr;
   auto lib = dlopen("@executable_path/../Frameworks/provider.dylib", RTLD_NOW | RTLD_LOCAL);
+  if (!lib) std::fprintf(stderr, "[plugins] cannot load sealed library: %s\n", dlerror());
 #else
   const char *path = nullptr;
   switch (profile) {

@@ -3,6 +3,9 @@
 // external code to the built-in worker or the player.
 #include "data_wire.h"
 #include "draw_wire.h"
+#ifdef STREAMING_APPLE_SURFACE_WORKER
+#include "apple_port.h"
+#endif
 #include "video_wire.h"
 #include "input_wire.h"
 #include "planes.h"
@@ -147,6 +150,18 @@ struct Role {
       worker.pad_telemetry = reinterpret_cast<StreamingPadTelemetryV1>(
           symbol(library, "streaming_pad_telemetry_v1"));
     if (worker.pad_telemetry) callbacks |= input::telemetry_callback;
+#ifdef STREAMING_APPLE_SURFACE_WORKER
+    worker.gpu_effect = profile == Profile::GpuEffect;
+    if (worker.gpu_effect && apple_port::inbox && contract == "video-draw/1" &&
+        symbol(library, "streaming_filter_surface_v1") && (callbacks & drawing::Effect) && !api->capabilities)
+      callbacks |= drawing::FilterTarget;
+    if (contract == "video-draw/1" && (callbacks & drawing::FilterTarget)) {
+      worker.metal = reinterpret_cast<decltype(worker.metal)>(symbol(library, "streaming_metal_effect_v1"));
+      worker.prepare_metal =
+          reinterpret_cast<decltype(worker.prepare_metal)>(symbol(library, "streaming_metal_prepare_v1"));
+      if (worker.metal && worker.prepare_metal) callbacks |= drawing::MetalTarget;
+    }
+#endif
     append(out, api->capabilities);
     append(out, callbacks);
     return true;
@@ -194,8 +209,13 @@ struct Role {
     if (contract == "video-draw/1") {
       info.size = sizeof(draw);
       if (!draw_open(worker, draw)) return false;
-      if (worker.api->capabilities != STREAMING_DRAW_PLAN)
-        append(out, uint8_t(!!(info.flags & STREAMING_DRAW_ACCELERATED)));
+      if (worker.api->capabilities != STREAMING_DRAW_PLAN) {
+        uint8_t flags = !!(info.flags & STREAMING_DRAW_ACCELERATED);
+#ifdef STREAMING_APPLE_SURFACE_WORKER
+        if (flags && worker.metal) flags |= 2;
+#endif
+        append(out, flags);
+      }
       if (published.lookup) append(out, published.open(worker.api->id, values));
       return true;
     }
@@ -429,7 +449,7 @@ int main(int argc, char **argv) try {
       setenv("MOONLIGHT_VKD3D_SHADER_PATH", translator, 1);
 #endif
   }
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
   // Older gamepad launchers marked their streams with a private launch
   // note. Overlays use its presence to select their TV presentation. Do
   // not forward the note, its paths or any reply channel to the worker.
@@ -438,6 +458,9 @@ int main(int argc, char **argv) try {
     if (leaf && std::strcmp(leaf, ".gamepad") == 0)
       setenv("TSUKI_GAMEPAD_UI_STREAM", "{}", 1);
   }
+#endif
+#ifdef STREAMING_APPLE_SURFACE_WORKER
+  if (profile == Profile::GpuEffect && std::getenv("STREAMING_SURFACE_HANDSHAKE")) apple_port::connect();
 #endif
   auto *library = external::load_library(profile);
   if (!library) return 1;
