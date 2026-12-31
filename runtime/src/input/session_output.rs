@@ -117,6 +117,9 @@ impl Sink for Reports {
         self.events
             .send(json!({"kind":"pad_mouse","x":x,"y":y,"left":left,"right":right}));
     }
+    fn pointer(&mut self, event: crate::desktop::Message<'static>) -> bool {
+        self.events.send(event)
+    }
     fn motion(&mut self, sensor: u8, value: [f32; 3]) -> bool {
         self.events
             .send(json!({"kind":"motion","sensor":sensor,"value":value}))

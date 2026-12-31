@@ -2399,6 +2399,9 @@ impl Playback<'_> {
                             return true;
                         }
                         Keycode::S => self.viewer.toggle(),
+                        Keycode::I if self.focused => {
+                            self.viewer.controls.open();
+                        }
                         Keycode::F => self.renderer.toggle_overlay(),
                         _ => (),
                     }

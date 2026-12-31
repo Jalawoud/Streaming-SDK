@@ -1,5 +1,6 @@
 #pragma once
 #include "streamsettings.h"
+#include "viewercontrols.h"
 #include <QElapsedTimer>
 #include <QCoreApplication>
 #include <QTimer>
@@ -23,6 +24,11 @@ struct ViewerHost {
   std::function<void()> dismiss;
   std::function<bool(const QString &, const QString &, const QJsonObject &)> save;
   bool rememberAccess = false;
+  // Optional native controls. Never implement either callback in a
+  // replaceable scene. A selection alone cannot authorize a change.
+  using Selection = std::function<void(int, int)>;
+  std::function<void(QList<ViewerControl>, Selection)> choose = {};
+  std::function<QString(const QString &, const QString &)> timing = {};
 };
 
 struct ViewerFollowup {
@@ -35,10 +41,11 @@ struct ViewerFollowup {
 
 class ViewerSession {
   QByteArray nonce, ticket;
+  QString reviewedTiming;
   QJsonObject proposal;
   ViewerFollowup target;
   QElapsedTimer clock;
-  bool ready = false, live = false, approved = false;
+  bool ready = false, live = false, approved = false, controls = false, choosing = false;
 
   static QString tr(const char *text) { return QCoreApplication::translate("ViewerSession", text); }
   static bool hookIdentity(const QString &id, const QJsonValue &digest) {
@@ -56,6 +63,7 @@ class ViewerSession {
     if (!ready || !live || !nonce.isEmpty() || child.state() != QProcess::Running) return;
     nonce = QUuid::createUuid().toString(QUuid::Id128).toLatin1();
     child.write("viewer hello " + nonce + '\n');
+    if (controls) child.write("viewer controls " + nonce + '\n');
   }
 
   bool respond(QProcess &child, const QByteArray &command) {
@@ -316,9 +324,83 @@ class ViewerSession {
 
   void clear() {
     ticket.clear();
+    reviewedTiming.clear();
     proposal = {};
     approved = false;
+    choosing = false;
     clock.invalidate();
+  }
+
+  QString timing(const ViewerHost &host) const {
+    if (!host.timing || !host.save || target.resume.isEmpty() ||
+        target.endpoint.isEmpty() || target.app.isEmpty()) return {};
+    const auto profile = host.timing(target.endpoint, target.app);
+    if (!StreamSettings::validVrr(profile)) return {};
+    // Only change the current game's effective profile. A launch with
+    // different or absent timing arguments cannot be reviewed this way.
+    const auto active = profile.startsWith('1') ? profile : QStringLiteral("0");
+    int found = 0;
+    for (const auto &arg : target.resume) {
+      if (!arg.startsWith("--vrr=")) continue;
+      if (arg.mid(6) != active) return {};
+      ++found;
+    }
+    if (found != 1) return {};
+    auto changed = profile;
+    changed[0] = profile.startsWith('1') ? '0' : '1';
+    auto flags = target.resume.mid(1);
+    return StreamSettings::applyArgs(flags, {{"vrr", changed}}) ? profile : QString{};
+  }
+
+  void showControls(const QJsonObject &body, ViewerHost &host, QProcess &child) {
+    if (!controls || !host.choose || !ticket.isEmpty()) return;
+    const auto number = body["ticket"].toString().toLatin1();
+    if (!number.toULongLong() || QByteArray::number(number.toULongLong()) != number) return;
+    ticket = number;
+    const auto profile = timing(host);
+    const auto rows = ViewerControl::read(body, profile);
+    if (rows.isEmpty()) {
+      respond(child, "deny");
+      clear();
+      return;
+    }
+    choosing = true;
+    clock.start();
+    auto guard = QPointer<QProcess>(&child);
+    auto current = [this, guard, key = nonce, number] {
+      return guard && live && key == nonce && number == ticket;
+    };
+    QTimer::singleShot(29000, &child, [this, &host, guard, current] {
+      if (!current()) return;
+      respond(*guard, "deny");
+      clear();
+      if (host.dismiss) host.dismiss();
+    });
+    host.choose(rows, [this, &host, guard, current, rows, profile](int row, int offset) {
+      if (!current() || !choosing) return;
+      choosing = false;
+      const auto item = rows.value(row);
+      const auto text = item.question(offset);
+      if (row < 0 || row >= rows.size() || text.isEmpty() || clock.hasExpired(29000)) {
+        respond(*guard, "deny");
+        clear();
+        return;
+      }
+      host.ask(text, [this, &host, current, guard, item, offset, profile](bool yes) {
+        if (!current() || approved) return;
+        const bool allow = yes && !clock.hasExpired(29000);
+        if (allow && item.kind == ViewerControl::Vrr && profile == timing(host)) {
+          auto changed = profile;
+          changed[0] = offset ? '1' : '0';
+          proposal = {{"op", "reconnect"}, {"patch", QJsonObject{{"vrr", changed}}}};
+          reviewedTiming = profile;
+          approved = valid(proposal);
+          if (approved && respond(*guard, "reconnect")) return;
+        }
+        respond(*guard, allow ? item.command(offset) : QByteArray("deny"));
+        clear();
+      });
+    });
   }
 
 public:
@@ -349,9 +431,19 @@ public:
       hello(child);
       return;
     }
+    if (line == "ui-viewer-controls-ready") {
+      if (host.choose && !controls) {
+        controls = true;
+        if (live && !nonce.isEmpty()) child.write("viewer controls " + nonce + '\n');
+      }
+      return;
+    }
     if (!live || nonce.isEmpty()) return;
     const QByteArray ask = "ui-viewer-ask " + nonce + ' ', commit = "ui-viewer-commit " + nonce + ' ';
-    if (line.startsWith(ask)) {
+    const QByteArray menu = "ui-viewer-controls " + nonce + ' ';
+    if (line.startsWith(menu)) {
+      showControls(QJsonDocument::fromJson(line.mid(menu.size())).object(), host, child);
+    } else if (line.startsWith(ask)) {
       if (!ticket.isEmpty()) return;
       const auto body = QJsonDocument::fromJson(line.mid(ask.size())).object();
       const auto number = body["ticket"].toString().toLatin1();
@@ -421,7 +513,7 @@ public:
     } else if (approved && line == commit + ticket && !clock.hasExpired(29000)) {
       const auto op = proposal["op"].toString();
       const auto patch = proposal.value("patch").toObject();
-      bool ok = valid(proposal);
+      bool ok = valid(proposal) && (reviewedTiming.isEmpty() || reviewedTiming == timing(host));
       if (ok && !patch.isEmpty())
         ok = host.save && host.save(target.endpoint, target.app, patch);
       const bool close = ok && op != "settings" && op != "horizon" && op != "player";

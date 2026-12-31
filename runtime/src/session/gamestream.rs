@@ -739,6 +739,8 @@ impl SessionProvider for Session {
         );
         #[cfg(sdl_controllers)]
         let mut input = crate::input::route(audio_route.pad, pad_feed);
+        #[cfg(sdl_controllers)]
+        input.install_controls(progress.viewer_controls());
         let admission = route
             .filter(|_| !action.is_resume())
             .and_then(|r| r.launch_timeout)
@@ -1317,7 +1319,7 @@ unsafe extern "C" {
     ) -> i32;
 }
 
-fn send_desktop(message: crate::desktop::Message<'_>) -> bool {
+pub(crate) fn send_desktop(message: crate::desktop::Message<'_>) -> bool {
     if extended::active() {
         return extended::desktop(message);
     }

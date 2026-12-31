@@ -5,6 +5,39 @@ Its selection, polling and result callbacks are the same in an isolated worker a
 It does not create a route to a PC or disclose a peer's image, storage, native functions or device.
 See [the standalone examples](../client/examples/viewer/README.md) for independent packages.
 
+## Trusted launcher controls
+
+During playback with a participating launcher, press **Ctrl+Alt+Shift+I** or
+**Start+Back+X** on the primary controller. The latter uses the physical SDL
+snapshot while the viewer has focus and no menu is focused. Release the buttons
+before choosing a command. These gestures open a launcher window. A second
+prompt asks for confirmation of the specific change.
+
+* **Press Guide** sends one 300 ms press to player one. **Gamepad mouse mode**
+  changes the current session, independently of the hold-Start shortcut. Both
+  require the same attached controller with buttons released when focus
+  returns. The request expires after two seconds. A snapshot mapper cannot
+  generate a Guide press or supply the physical gesture.
+  In this mouse mode either stick moves the cursor, A, X and B click left,
+  middle and right, the bumpers use the two side buttons and the D-pad
+  scrolls. Other players remain gamepads. Focus loss releases clicks.
+  Choose mouse mode again to return to gamepad input.
+* **Variable refresh rate** can switch the active game's saved timing profile
+  on or off and reconnect to that game. The launcher checks the effective
+  launch arguments and rechecks the reviewed profile before saving.
+* **Live settings** come from the running providers' published keys. The
+  launcher displays the provider, key and old and new values for review.
+  Only bounded integers, booleans and choices are supported. A missing,
+  replaced or stale row cannot authorize a save. The same live callback
+  and revision checks apply as for an approved edit from a menu.
+
+The launcher and viewer negotiate these controls on their private pipe.
+The launcher gets a bounded list and can return a row and a value index.
+Playback retains the actual instance and revision. A selection cannot approve
+a session hook's request. Workers receive no extra fields, controller data,
+launcher inputs or access to the host display. Older launchers continue to
+use the existing hook protocol.
+
 ## Request only the operations you use
 
 Select both `core.session-hooks.<suffix>` and `core.client-protocol.<suffix>` for this playback.

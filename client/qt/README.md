@@ -24,6 +24,24 @@ Use `StreamingQt::Artwork(backendPath, cacheDirectory)` from `<qt/artwork.h>` fo
 
 The [standalone Qt test](tests/test_adapter.cpp) doubles as a local companion fixture. In an empty build directory, run `qmake6 /path/to/sdk/client/qt/tests/adapter.pro && make && ./adapter`. It requires Qt Test and no display, real host or launcher.
 
+## In-stream controls
+
+Install a `ViewerHost` on the trusted `ClientBridge` before launching playback.
+Supply `ask` for confirmation and `dismiss` to close any outstanding prompt
+or selection window. Set the optional `choose` callback to show
+[`ViewerControl`](viewercontrols.h) rows in a native launcher window.
+Return the selected row index and offset through `Selection`, or `(-1, -1)`
+to cancel. Use `value()` and `allows()` for presentation. Keep these callbacks
+and their data out of replaceable scenes. Let the user review the entire
+question produced by the adapter before authorizing a change.
+
+To offer per-game VRR, provide both `timing` and `save`. For the current
+endpoint and game, return the effective six-field VRR profile including
+the preferred timing values when disabled. Return an empty string when
+the game is ineligible. Persist only the reviewed game patch. The adapter
+and companion check the current ticket before reconnecting.
+See [trusted launcher controls](../../runtime/viewer.md#trusted-launcher-controls).
+
 ## Optional library view
 
 Before running a command or loading a scene, trusted C++ code can call

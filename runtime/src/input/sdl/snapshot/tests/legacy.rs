@@ -13,6 +13,7 @@ type Source = Instance<Controllers>;
 
 unsafe extern "C" {
     fn streaming_external_input_focus(mode: i32);
+    fn streaming_external_input_primary() -> u64;
     fn streaming_pad_effect(
         kind: u32,
         low: u16,
@@ -58,6 +59,15 @@ fn poll(
     }
     let mut out = [Output::default(); LIMIT];
     assert_eq!(source.controllers(&mut out)?, 2);
+    if isolated {
+        // SAFETY: the legacy owner just sampled these same two virtual
+        // pads. Only South is down on the first attachment, even when
+        // the worker reports a callback count in its button field.
+        let raw = unsafe { streaming_external_input_primary() };
+        assert_ne!(raw >> 32, 0);
+        assert_eq!(raw as u32, u32::from(mode != 0));
+        assert_eq!(unsafe { streaming_external_input_primary() }, 0);
+    }
     assert_eq!(
         (out[0].state.buttons, out[0].state.lx),
         expected,

@@ -36,6 +36,10 @@ int companion(const QStringList &args) {
   if (args.first() != "stream") return 13;
   if (after) {
     print("live media connection started");
+    if (scenario == "local-vrr") {
+      return args.contains("--resume") && args.contains("--vrr=1,6ms,9950,90,750,1") &&
+             !args.contains("--launch") && !args.contains("--vrr=0") ? 0 : 34;
+    }
     return args.contains("--resume") && args.contains("--bitrate=23500") &&
            !args.contains("--launch") && !args.contains("--bitrate=20000") ? 0 : 14;
   }
@@ -43,6 +47,22 @@ int companion(const QStringList &args) {
   const auto greeting = readLine();
   if (!greeting.startsWith("viewer hello ") || greeting.size() != 45) return 15;
   const auto key = greeting.right(32);
+  if (scenario.startsWith("local-")) {
+    print("ui-viewer-controls-ready");
+    if (readLine() != "viewer controls " + key) return 31;
+    const QByteArray rows = R"({"ticket":"5","mouse":false,"fields":[{"handle":3,"key":"quality","owner":"core.video-draw.demo","label":"Quality","kind":"choice","range":["Eco","High"],"selected":0}]})";
+    print("ui-viewer-controls invalid " + rows);
+    print("ui-viewer-controls " + key + ' ' + rows);
+    const QByteArray expected = scenario == "local-guide" ? "guide" :
+        scenario == "local-mouse" ? "mouse-on" : scenario == "local-field" ? "field 3 1" :
+        scenario == "local-vrr" || scenario == "local-changed" ? "reconnect" : "deny";
+    if (readLine() != "viewer 5 " + expected) return 32;
+    if (scenario == "local-vrr" || scenario == "local-changed") {
+      print("ui-viewer-commit " + key + " 5");
+      if (readLine() != (scenario == "local-vrr" ? "viewer 5 applied" : "viewer 5 deny")) return 33;
+    }
+    return 0;
+  }
   QJsonObject ask{{"op", "end"}};
   if (scenario == "disconnect") ask["op"] = "disconnect";
   if (scenario == "access" || scenario.startsWith("access-")) ask = {{"op","access"},{"scopes",QJsonArray{"visibility.read","metrics.audio"}}};
@@ -175,6 +195,98 @@ int companion(const QStringList &args) {
 class ViewerTest : public QObject {
   Q_OBJECT
 private slots:
+  void localChoices() {
+    using StreamingQt::ViewerControl;
+    QJsonObject field{{"owner", "core.video-draw.demo"}, {"label","Quality"}, {"key", "quality"},
+                      {"handle", 1}, {"kind", "integer"}, {"range", QJsonArray{-20, 100}}, {"selected", 10}};
+    const auto rows = [&] {
+      return ViewerControl::read({{"mouse", QJsonValue::Null}, {"fields", QJsonArray{field, field}}}, {});
+    };
+    QCOMPARE(rows().size(), 1);
+    const auto row = rows().front();
+    QCOMPARE(row.value(0), "-20");
+    QCOMPARE(row.value(120), "100");
+    QCOMPARE(row.command(120), "field 1 120");
+    for (int i : {-1, 10, 121}) QCOMPARE(row.command(i), "deny");
+    field["range"] = QJsonArray{-2147483647, 2147483647};
+    QVERIFY(rows().isEmpty());
+    field["kind"] = "choice";
+    field["selected"] = 0;
+    field["range"] = QJsonArray{"On", "Off\nIgnore"};
+    QVERIFY(rows().isEmpty());
+    field["kind"] = "boolean";
+    field["range"] = QJsonValue::Null;
+    QCOMPARE(rows().size(), 1);
+    field["owner"] = "core.demo\nGuide";
+    QVERIFY(rows().isEmpty());
+  }
+
+  void localControls_data() {
+    QTest::addColumn<QByteArray>("scenario");
+    for (const auto name : {"local-guide", "local-mouse", "local-field", "local-vrr",
+                            "local-deny", "local-cancel", "local-stale", "local-changed",
+                            "local-mismatch", "local-invalid"})
+      QTest::newRow(name) << QByteArray(name);
+  }
+  void localControls() {
+    QFETCH(QByteArray, scenario);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    qputenv("VIEWER_TRACE", dir.filePath("log").toUtf8());
+    qputenv("VIEWER_CASE", scenario);
+    ClientBridge bridge(QCoreApplication::applicationFilePath(), dir.path());
+    StreamingQt::ViewerHost host;
+    int selections = 0, prompts = 0, writes = 0;
+    QString profile = "0,6ms,9950,90,750,1";
+    if (scenario == "local-mismatch") profile[0] = '1';
+    host.choose = [&](const QList<StreamingQt::ViewerControl> &rows, StreamingQt::ViewerHost::Selection pick) {
+      ++selections;
+      if (scenario == "local-mismatch") {
+        QCOMPARE(rows.size(), 3);
+        QCOMPARE(rows[2].kind, StreamingQt::ViewerControl::Field);
+        pick(-1, -1);
+        return;
+      }
+      QCOMPARE(rows.size(), 4);
+      QCOMPARE(rows[3].label, "Quality");
+      QCOMPARE(rows[2].selected, 0);
+      if (scenario == "local-cancel") pick(-1, -1);
+      else if (scenario == "local-invalid") pick(3, 9);
+      else if (scenario == "local-guide") pick(0, 0);
+      else if (scenario == "local-mouse") pick(1, 1);
+      else if (scenario == "local-vrr" || scenario == "local-stale" || scenario == "local-changed") pick(2, 1);
+      else pick(3, 1);
+      pick(0, 0); // Cannot replay a selection.
+    };
+    host.ask = [&](const QString &text, StreamingQt::ViewerHost::Decision answer) {
+      ++prompts;
+      if (scenario == "local-field")
+        QVERIFY(text.contains("core.video-draw.demo") && text.contains("Eco") && text.contains("High"));
+      if (scenario == "local-stale") profile = "0,10ms,9950,90,750,1";
+      answer(scenario != "local-deny");
+      if (scenario == "local-changed") profile = "0,9ms,9950,90,750,1";
+      answer(true); // A late approval cannot reverse a refusal.
+    };
+    host.timing = [&](const QString &, const QString &) { return profile; };
+    host.save = [&](const QString &ep, const QString &app, const QJsonObject &patch) {
+      ++writes;
+      return ep == "192.0.2.4" && app == "3" &&
+             patch == QJsonObject{{"vrr", "1,6ms,9950,90,750,1"}};
+    };
+    bridge.installViewerHost(host);
+    QSignalSpy done(&bridge, &ClientBridge::done);
+    QVERIFY(bridge.run("ui-library-v3", "192.0.2.4", {}));
+    QVERIFY(done.wait());
+    QVERIFY(done.takeFirst().first().toBool());
+    QVERIFY(bridge.run("stream", "192.0.2.4", {"3", "--resume", "--bitrate=20000", "--vrr=0"}));
+    QVERIFY(done.wait());
+    QVERIFY(done.takeFirst().first().toBool());
+    QCOMPARE(selections, 1);
+    QCOMPARE(prompts, scenario == "local-cancel" || scenario == "local-invalid" ||
+                      scenario == "local-mismatch" ? 0 : 1);
+    QCOMPARE(writes, scenario == "local-vrr" ? 1 : 0);
+  }
+
   void rememberOnlyAccess() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());

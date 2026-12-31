@@ -19,6 +19,7 @@ use streaming_client_plugins::{
 };
 mod combinations;
 pub(crate) mod controller;
+pub(crate) mod controls;
 pub(crate) mod fields;
 mod launcher;
 pub(crate) mod limits;
@@ -87,6 +88,7 @@ pub(crate) struct Viewer {
     horizon: OnceLock<Arc<limits::Horizon>>,
     menu: Mutex<Vec<menu::Row>>,
     pub(crate) controllers: controller::Bus,
+    pub(crate) controls: Arc<controls::Controls>,
     #[cfg(any(sdl_controllers, test))]
     pub(crate) navigation: navigation::Navigation,
     audio: Mutex<History<AudioMetrics>>,

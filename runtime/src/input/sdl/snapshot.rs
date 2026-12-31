@@ -631,6 +631,7 @@ impl Broker {
                 continue;
             }
             sample.add(result, family, true);
+            sample.controls_source = (p.token, p.buttons);
             let surface = |index: usize| Touchpad {
                 device: p.token as i32,
                 fingers: std::array::from_fn(|i| {

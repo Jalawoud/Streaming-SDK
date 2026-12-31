@@ -166,6 +166,18 @@ impl Live {
     pub fn contract(&self) -> &str {
         &self.contract
     }
+    /// Candidate rows for the host's own controls. A viewer hook must use
+    /// its declared requests instead. The live ABI can narrow this set at
+    /// open, including for an image without a manifest publication.
+    pub fn published_requests(&self) -> impl Iterator<Item = LiveRequest> + '_ {
+        self.keys
+            .iter()
+            .map(|key| LiveRequest {
+                contract: self.contract.clone(),
+                key: key.clone(),
+            })
+            .filter(LiveRequest::valid)
+    }
     pub fn active(&self) -> bool {
         !self.closed.load(Ordering::Acquire)
     }

@@ -386,6 +386,8 @@ impl SessionProvider for Native {
             #[cfg(sdl_controllers)]
             let mut pads =
                 crate::input::protocol_route(io.pad, io.pad_feed.clone(), self.events.clone());
+            #[cfg(sdl_controllers)]
+            pads.install_controls(io.progress.viewer_controls());
             let mut presented = 0;
             #[cfg(sdl_controllers)]
             let mut next_poll = std::time::Instant::now();

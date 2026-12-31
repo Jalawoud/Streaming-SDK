@@ -726,7 +726,7 @@ impl Capture {
             _ => (),
         }
     }
-    // Returns true only for locally consumed events. The session owner handles Q/E/F/S.
+    // Returns true only for locally consumed events. The session owns local chords.
     pub fn event(&mut self, e: &Event) -> bool {
         use Event::*;
         match *e {
@@ -770,7 +770,8 @@ impl Capture {
                 {
                     self.offer_watchers(e);
                 }
-                let session = matches!(k, Keycode::Q | Keycode::E | Keycode::F | Keycode::S);
+                let session = matches!(k, Keycode::Q | Keycode::E | Keycode::F | Keycode::S)
+                    || (k == Keycode::I && crate::viewer::controls::available());
                 let action = if session {
                     None
                 } else if let Some(action) =

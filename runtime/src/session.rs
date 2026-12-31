@@ -7,6 +7,8 @@ mod peers;
 pub(crate) mod provider;
 #[cfg(test)]
 use crate::control::Endpoint;
+#[cfg(sdl_controllers)]
+pub(crate) use gamestream::send_desktop;
 #[cfg(test)]
 use gamestream::*;
 pub(crate) use gamestream::{AudioRoute, HOST_MODULE, SESSION_MODULE, TRANSPORT_MODULE};
@@ -168,6 +170,11 @@ pub(crate) struct ConnectionProgress {
 }
 
 impl ConnectionProgress {
+    #[cfg(sdl_controllers)]
+    pub(crate) fn viewer_controls(&self) -> Arc<crate::viewer::controls::Controls> {
+        self.viewer.controls.clone()
+    }
+
     fn allow_startup(&self, now: Instant, budget: Duration) -> Result<()> {
         let until = now
             .checked_add(budget)

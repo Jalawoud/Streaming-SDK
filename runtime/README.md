@@ -2,6 +2,9 @@
 
 See [in-stream controls and observations](viewer.md) to connect an approved
 session hook to statistics, optional timing and audio measurements or a game profile.
+The [trusted launcher controls](viewer.md#trusted-launcher-controls) also let the
+user adjust a running provider without installing a menu or giving it access to
+another provider's settings.
 
 Rust applications use the [`streaming-sdk` binding](../abi/bindings/rust/README.md) to call the [client API](../abi/client.md) through the C ABI. Your app supplies its identity, UI and preferences. The runtime handles pairing, session negotiation, transport, audio, input, decoding, presentation and plugin loading. It also provides the backend commands Tsuki uses. See the [standalone player](../examples/client/README.md) for a working application.
 

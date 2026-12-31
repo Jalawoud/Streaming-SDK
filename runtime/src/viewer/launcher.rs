@@ -20,6 +20,8 @@ enum Response {
     AllowFocusedMenu,
     Deny,
     Applied,
+    User(controls::Selection),
+    Reconnect,
 }
 
 struct Slot {
@@ -31,6 +33,7 @@ struct Slot {
 pub(super) struct Launcher {
     next: AtomicU64,
     nonce: OnceLock<String>,
+    controls: AtomicBool,
     pub(super) revoked: Arc<AtomicBool>,
     slot: Mutex<Option<Slot>>,
     #[cfg(test)]
@@ -51,12 +54,11 @@ impl Launcher {
         }
     }
 
-    pub(super) fn ask(
-        self: &Arc<Self>,
-        id: &str,
-        digest: Option<&str>,
-        proposal: Value,
-    ) -> Result<Question> {
+    pub(super) fn has_controls(&self) -> bool {
+        self.active() && self.controls.load(Ordering::Acquire)
+    }
+
+    fn reserve(self: &Arc<Self>) -> Result<Question> {
         let mut slot = self.slot.lock().map_err(|_| "viewer unavailable")?;
         if !self.active() || slot.is_some() {
             return Err("viewer busy".into());
@@ -64,7 +66,54 @@ impl Launcher {
         let ticket = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let (reply, answer) = mpsc::sync_channel(1);
         *slot = Some(Slot { ticket, reply });
-        drop(slot);
+        Ok(Question {
+            owner: self.clone(),
+            ticket,
+            answer,
+            at: Instant::now(),
+            committing: false,
+            protected_menu: None,
+        })
+    }
+
+    // Only the local controls thread may wait for an answer. Selections
+    // cannot satisfy a plugin request, and an "allow" cannot select a row.
+    pub(super) fn choose(self: &Arc<Self>, mut menu: Value) -> Option<controls::Selection> {
+        if !self.has_controls() {
+            return None;
+        }
+        let question = self.reserve().ok()?;
+        menu["ticket"] = Value::String(question.ticket.to_string());
+        let body = menu.to_string();
+        if body.len() > 4000 {
+            return None;
+        }
+        self.send("controls", &body);
+        match question.answer.recv_timeout(EXPIRY) {
+            Ok(Response::Reconnect) if question.at.elapsed() < EXPIRY && self.active() => {
+                // The launcher owns the game and its saved timing profile.
+                // As with hook proposals, only commit on the original pipe.
+                self.send("commit", &question.ticket.to_string());
+                let _ = question
+                    .answer
+                    .recv_timeout(EXPIRY.saturating_sub(question.at.elapsed()));
+                None
+            }
+            Ok(Response::User(selection)) if question.at.elapsed() < EXPIRY && self.active() => {
+                Some(selection)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn ask(
+        self: &Arc<Self>,
+        id: &str,
+        digest: Option<&str>,
+        proposal: Value,
+    ) -> Result<Question> {
+        let mut question = self.reserve()?;
+        let ticket = question.ticket;
         // Offer a local input policy outside the plugin's requested scopes.
         // Older launchers can authorize navigation as before. Their ordinary
         // "allow" must never authorize suppression of other game controls.
@@ -81,14 +130,8 @@ impl Launcher {
             body["protect_gamepad"] = Value::Bool(true);
         }
         self.send("ask", &body.to_string());
-        Ok(Question {
-            owner: self.clone(),
-            ticket,
-            answer,
-            at: Instant::now(),
-            committing: false,
-            protected_menu: offer.then_some(false),
-        })
+        question.protected_menu = offer.then_some(false);
+        Ok(question)
     }
 
     pub(super) fn receive(&self, line: &str) -> bool {
@@ -104,6 +147,13 @@ impl Launcher {
                 && nonce.bytes().all(|b| b.is_ascii_hexdigit())
                 && self.nonce.set(nonce.to_owned()).is_ok();
         }
+        if let Some(nonce) = body.strip_prefix("controls ") {
+            if !self.active() || self.nonce.get().is_none_or(|n| n != nonce) {
+                return false;
+            }
+            self.controls.store(true, Ordering::Release);
+            return true;
+        }
         let Some((ticket, command)) = body.split_once(' ') else {
             return false;
         };
@@ -115,6 +165,11 @@ impl Launcher {
             "allow-focus" => Response::AllowFocusedMenu,
             "deny" => Response::Deny,
             "applied" => Response::Applied,
+            "reconnect" if self.has_controls() => Response::Reconnect,
+            other if self.has_controls() => match controls::Selection::parse(other) {
+                Some(selection) => Response::User(selection),
+                None => return false,
+            },
             _ => return false,
         };
         if let Ok(guard) = self.slot.lock()
@@ -191,6 +246,7 @@ pub(crate) fn listen(stop: Arc<AtomicBool>) -> Result<()> {
         .spawn(move || {
             let mut input = std::io::stdin().lock();
             println!("ui-viewer-ready");
+            println!("ui-viewer-controls-ready");
             loop {
                 let mut line = String::new();
                 if !matches!(input.by_ref().take(64).read_line(&mut line), Ok(1..=63))
@@ -205,6 +261,71 @@ pub(crate) fn listen(stop: Arc<AtomicBool>) -> Result<()> {
             stop.store(true, Ordering::Release);
         })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const NONCE: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn launcher_must_support_controls_and_a_selection_cannot_approve_a_hook() {
+        let owner = Arc::new(Launcher::default());
+        assert!(owner.receive(&format!("viewer hello {NONCE}")));
+        assert!(!owner.receive("viewer controls invalid"));
+        assert!(!owner.receive("viewer 1 guide"));
+        assert!(owner.choose(json!({})).is_none());
+        assert!(owner.receive(&format!("viewer controls {NONCE}")));
+        let mut access = owner
+            .ask("core.session-hooks.demo", None, json!({"op":"access"}))
+            .unwrap();
+        assert!(owner.receive("viewer 1 guide"));
+        assert_eq!(access.poll(true), Some(false));
+        drop(access);
+        for invalid in [
+            "field 0 1",
+            "field 17 0",
+            "field 1 -1",
+            "field 5 65536",
+            "guide 9",
+        ] {
+            assert!(!owner.receive(&format!("viewer 2 {invalid}")));
+        }
+        owner.revoke();
+        assert!(!owner.has_controls());
+    }
+
+    #[test]
+    fn control_reply_is_one_shot_and_never_uses_an_access_receipt() {
+        let owner = Arc::new(Launcher::default());
+        assert!(owner.receive(&format!("viewer hello {NONCE}")));
+        assert!(owner.receive(&format!("viewer controls {NONCE}")));
+        for (i, command) in ["allow", "allow-focus", "field 3 40", "deny", "guide"]
+            .iter()
+            .enumerate()
+        {
+            owner.lines.lock().unwrap().clear();
+            let selected = std::thread::scope(|scope| {
+                let picker = scope.spawn(|| owner.choose(json!({"fields":[]})));
+                let start = Instant::now();
+                while owner.lines.lock().unwrap().is_empty() {
+                    assert!(start.elapsed() < Duration::from_secs(2));
+                    std::thread::yield_now();
+                }
+                assert!(owner.receive("viewer 0 mouse-on"));
+                assert!(owner.receive(&format!("viewer {} {command}", i + 1)));
+                picker.join().unwrap()
+            });
+            assert_eq!(
+                selected,
+                match i {
+                    2 => Some(controls::Selection::Field(3, 40)),
+                    4 => Some(controls::Selection::Pad(controls::PadAction::Guide)),
+                    _ => None,
+                }
+            );
+        }
+    }
 }
 
 #[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]

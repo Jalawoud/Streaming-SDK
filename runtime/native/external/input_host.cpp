@@ -11,6 +11,9 @@ using namespace input;
 // The viewer owns focus and its 'background input' preference. Its decision
 // applies only to the next controller snapshot on the viewer thread.
 thread_local int input_mode = 0; // 1 foreground, 2 allowed background controls
+// Keep the trusted primary separate from provider reports. One sample is
+// consumed by the corresponding viewer poll, never by a plugin callback.
+thread_local uint64_t primary_input = 0;
 
 template <Op op, typename Event, typename Report>
 int32_t mapping(void *ctx, const Event *event, Report *reports, uint32_t capacity) try {
@@ -145,6 +148,10 @@ int32_t controllers(void *ctx, StreamingControllerV1 *out, uint32_t capacity) tr
   // The viewer also checks the battery, capability, contact and motion
   // records before using them. Never pass a worker-selected array index.
   local.latest = poll;
+  const auto &first = snapshot.pads[0];
+  // The legacy API reports player one by count. attached[] starts at 1.
+  if (first.token && poll.count)
+    primary_input = (uint64_t(first.token) << 32) | first.buttons;
   memcpy(out, poll.pads, sizeof(*out) * poll.count);
   return int32_t(poll.count);
 } catch (...) {
@@ -287,7 +294,12 @@ void result(void *ctx, uint32_t tag, int32_t accepted, const uint8_t *data, size
 }  // namespace
 
 extern "C" void streaming_external_input_focus(int mode) {
+  primary_input = 0;
   input_mode = mode == 1 || mode == 2 ? mode : 0;
+}
+
+extern "C" uint64_t streaming_external_input_primary() {
+  return std::exchange(primary_input, 0);
 }
 
 extern "C" void streaming_external_pad_policy(void *ctx, void *policy) {

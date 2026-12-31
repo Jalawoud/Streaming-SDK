@@ -61,6 +61,55 @@ impl Fields {
         }
     }
 
+    // Never return these requests or the host's row handles to a hook.
+    // Both callers resolve and save against the same image and revision.
+    pub(super) fn for_user() -> Self {
+        let now = generation();
+        let mut requests = BTreeSet::new();
+        if let Ok(open) = OPEN.lock() {
+            for (g, weak) in open.iter() {
+                if *g == now
+                    && let Some(provider) = weak.upgrade()
+                {
+                    requests.extend(provider.published_requests());
+                }
+            }
+        }
+        Self::new(requests)
+    }
+
+    pub(super) fn user_rows(&self) -> impl Iterator<Item = (usize, &LiveField)> {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (weak, field, _))| {
+                (self.generation == generation() && weak.upgrade()?.editable())
+                    .then_some((index + 1, field))
+            })
+    }
+
+    pub(super) fn save_user(
+        &mut self,
+        handle: usize,
+        value: &Value,
+        launcher: &launcher::Launcher,
+    ) -> Result<Vec<u8>> {
+        let revision = self
+            .rows
+            .get(handle.checked_sub(1).ok_or("invalid field")?)
+            .map(|(_, _, token)| token.clone())
+            .ok_or("invalid field")?;
+        let current: Current = Arc::new(|| true);
+        self.save(
+            handle,
+            &revision,
+            value,
+            &Cancellation::default(),
+            launcher,
+            &current,
+        )
+    }
+
     pub fn refresh(&mut self) {
         self.rows.clear();
         self.catalog = CHANGES.load(Ordering::Acquire);

@@ -2,8 +2,10 @@
 //! remains responsible for device ownership, focus, stop events and grants.
 mod abi;
 mod bundled;
+mod pointer;
 use abi::Table;
 pub use abi::{Frame, Motion, Motors};
+pub use pointer::{GamepadPointer, PointerStep};
 use std::sync::OnceLock;
 use streaming_updates::{Module, TARGET};
 

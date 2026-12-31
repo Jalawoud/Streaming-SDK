@@ -332,9 +332,6 @@ impl Controller {
             _ => 0,
         }
     }
-    fn read(&self, map: &Mapping) -> Pad {
-        map.apply(self.raw_sample())
-    }
     #[cfg(sdl_controllers)]
     fn battery(&self) -> Option<(u8, u8)> {
         // SAFETY: this controller owns the live handle and its joystick.
@@ -698,12 +695,16 @@ impl Pads {
         if let Some(map) = &self.mapping {
             for (index, pad) in self.controllers.iter_mut().enumerate() {
                 let (family, label) = identity(pad.model);
-                let state = pad.read(map);
+                let raw = pad.raw_sample();
+                let state = map.apply(raw);
                 sample.add(state, family, index == map.primary);
                 if index != map.primary {
                     sample.local_shortcuts(index, state.buttons);
                     continue;
                 }
+                // SDL's first instance ID can be zero. Reserve zero for
+                // an absent controller in the owner's controls record.
+                sample.controls_source = ((pad.id as u32).wrapping_add(1), raw.moonlight().buttons);
                 sample.dualsense = u16::from(pad.model == SdlModel::DualSense);
                 sample.touchpad = match family {
                     Family::PlayStation | Family::Steam => pad.touchpad(0),

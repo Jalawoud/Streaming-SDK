@@ -182,6 +182,11 @@ pub struct Sample {
     // The trusted device owner has routed player one to a focused panel.
     // Other slots and the host's local shortcuts remain independent.
     menu_captured: bool,
+    // Focus of the playback window, independent of background forwarding.
+    controls_focused: bool,
+    // Physical attachment and buttons from the trusted owner only. Never
+    // derive launcher gestures from a provider response or a feedback ID.
+    controls_source: (u32, u32),
     // Same-image local request, never a network controller button.
     menu_request: Option<[u8; 32]>,
     // Primary-only input backends can still observe local chords on other
@@ -192,6 +197,48 @@ pub struct Sample {
 }
 
 const GRAPH_CHORD: u32 = 0x4320; // Select + L1 + R1 + X, before face remapping.
+
+#[cfg(any(sdl_controllers, test))]
+#[derive(Default)]
+struct ControlsGesture {
+    token: u32,
+    armed: bool,
+    captured: bool,
+}
+
+#[cfg(any(sdl_controllers, test))]
+impl ControlsGesture {
+    fn update(
+        &mut self,
+        (token, buttons): (u32, u32),
+        focused: bool,
+        eligible: bool,
+        open: impl FnOnce() -> bool,
+    ) -> bool {
+        const CHORD: u32 = 0x4030; // Start + Back + X
+        if !focused {
+            // Unfocused snapshots can be neutral even while the user is
+            // still holding the opener in the launcher.
+            self.armed = false;
+            return self.captured && token == self.token;
+        }
+        if token == 0 || self.token != token {
+            self.token = token;
+            self.captured = false;
+            self.armed = false;
+        }
+        if buttons & CHORD == 0 {
+            self.captured = false;
+            self.armed = token != 0 && eligible;
+        } else if !eligible {
+            self.armed = false;
+        } else if self.armed && buttons == CHORD {
+            self.armed = false;
+            self.captured = open();
+        }
+        self.captured
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 struct GraphState {
@@ -400,6 +447,9 @@ impl Source for PadFeed {
 }
 pub trait Sink {
     fn mouse(&mut self, _x: i16, _y: i16, _left: bool, _right: bool) {}
+    fn pointer(&mut self, _event: crate::desktop::Message<'static>) -> bool {
+        false
+    }
     fn arrive(&mut self, family: Family, touchpad: bool, feedback: Feedback) -> bool;
     fn motion(&mut self, _kind: u8, _value: [f32; 3]) -> bool {
         true
@@ -416,6 +466,33 @@ pub trait Sink {
     fn slots(&mut self, _pads: &[Option<IndexedPad>; 15], _forward: bool) {}
     fn report(&mut self, state: Pad, active: bool) -> bool;
 }
+
+struct Pointer {
+    attachment: u32,
+    policy: policy::GamepadPointer,
+    pressed: [bool; 5],
+}
+
+impl Pointer {
+    fn deliver(&mut self, step: policy::PointerStep, sink: &mut impl Sink) {
+        use crate::desktop::Message;
+        let [x, y] = step.movement;
+        if (x, y) != (0, 0) {
+            sink.pointer(Message::Move { x, y });
+        }
+        for (index, down) in step.buttons.into_iter().enumerate() {
+            let button = index as u8 + 1;
+            if self.pressed[index] != down && sink.pointer(Message::Button { button, down }) {
+                self.pressed[index] = down;
+            }
+        }
+        let [x, y] = step.scroll;
+        if (x, y) != (0, 0) {
+            sink.pointer(Message::Scroll { x, y });
+        }
+    }
+}
+
 pub struct Route<S, T> {
     source: S,
     sink: T,
@@ -433,6 +510,9 @@ pub struct Route<S, T> {
     start: Option<Instant>,
     motion_policy: Option<policy::MotionPolicy>,
     mouse_mode: bool,
+    pointer: Option<Pointer>,
+    controls: Option<std::sync::Arc<crate::viewer::controls::Controls>>,
+    guide: Option<(Instant, u32)>,
     graph: GraphState,
     stats_held: bool,
     stats_toggle: bool,
@@ -463,6 +543,9 @@ impl<S: Source, T: Sink> Route<S, T> {
                 None
             },
             mouse_mode: false,
+            pointer: None,
+            controls: None,
+            guide: None,
             graph: GraphState::default(),
             stats_held: false,
             stats_toggle: false,
@@ -471,6 +554,73 @@ impl<S: Source, T: Sink> Route<S, T> {
     /// True means the session owner should disconnect locally, not quit the remote app.
     pub fn poll(&mut self) -> bool {
         self.poll_at(Instant::now())
+    }
+    pub(crate) fn install_controls(
+        &mut self,
+        controls: std::sync::Arc<crate::viewer::controls::Controls>,
+    ) {
+        self.controls = Some(controls);
+    }
+
+    // The Guide bit is never accepted from a mapper. Only the separate
+    // user control can generate a single, time-limited, unmodified press.
+    fn local_controls(&mut self, sample: &mut Sample, now: Instant) -> bool {
+        use crate::viewer::controls::PadAction;
+        let (attachment, physical) = sample.controls_source;
+        if self
+            .pointer
+            .as_ref()
+            .is_some_and(|p| p.attachment != attachment)
+        {
+            self.release_mouse();
+        }
+        let Some(controls) = &self.controls else {
+            return false;
+        };
+        let device = sample
+            .primary
+            .filter(|_| attachment != 0)
+            .map(|_| (attachment, self.mouse_mode));
+        let ready = sample.controls_focused && sample.forward && !sample.menu_captured;
+        let action = controls.poll_pad(
+            device,
+            ready && physical == 0 && sample.primary.is_some_and(|p| p.buttons == 0),
+        );
+        if controls.showing() {
+            sample.menu_captured = true;
+        }
+        if !ready || sample.menu_captured || device.is_none() || sample.suppress_shortcuts {
+            self.guide = None;
+            return false;
+        }
+        match action {
+            Some(PadAction::Guide) => {
+                self.pause_mouse();
+                self.guide = Some((now, attachment));
+            }
+            Some(PadAction::Mouse(enabled)) => {
+                self.guide = None;
+                self.release_mouse();
+                self.mouse_mode = enabled;
+                if enabled {
+                    self.pointer = Some(Pointer {
+                        attachment,
+                        policy: Default::default(),
+                        pressed: [false; 5],
+                    });
+                }
+            }
+            None => (),
+        }
+        if self.guide.is_some_and(|(start, token)| {
+            token == attachment
+                && now.saturating_duration_since(start) < std::time::Duration::from_millis(300)
+        }) {
+            sample.menu_captured = true;
+            return true;
+        }
+        self.guide = None;
+        false
     }
     fn poll_at(&mut self, now: Instant) -> bool {
         let mut sample = self.source.sample();
@@ -489,6 +639,7 @@ impl<S: Source, T: Sink> Route<S, T> {
         };
         // Only the selected pad is routed to player one. Focus loss sends
         // neutral while keeping that player attached.
+        let guide = self.local_controls(&mut sample, now);
         let forward_primary = sample.forward && !sample.menu_captured;
         let state = sample
             .primary
@@ -519,7 +670,7 @@ impl<S: Source, T: Sink> Route<S, T> {
                     mapped: p.buttons,
                     lx: p.lx,
                     ly: p.ly,
-                    enabled: self.intent.mouse.into(),
+                    enabled: (self.intent.mouse || self.mouse_mode).into(),
                     mouse: self.mouse_mode.into(),
                 };
                 let motion = match self.motion_policy {
@@ -527,7 +678,7 @@ impl<S: Source, T: Sink> Route<S, T> {
                     None => policy::controller(frame),
                 };
                 if motion.stats != 0 {
-                    self.start = None;
+                    self.pause_mouse();
                     self.stats_toggle |= !self.stats_held && !sample.suppress_shortcuts;
                     self.stats_held = true;
                     self.release_contacts();
@@ -536,11 +687,13 @@ impl<S: Source, T: Sink> Route<S, T> {
                     self.update(Some(Pad::default()), family, touchpad.is_some(), feedback);
                     return false;
                 }
-                self.start = (motion.hold != 0).then_some(self.start.unwrap_or(now));
+                self.start =
+                    (self.intent.mouse && motion.hold != 0).then_some(self.start.unwrap_or(now));
                 if (motion.mouse != 0) != self.mouse_mode {
-                    self.mouse_mode = motion.mouse != 0;
-                    if !self.mouse_mode {
-                        self.sink.mouse(0, 0, false, false);
+                    if motion.mouse != 0 {
+                        self.mouse_mode = true;
+                    } else {
+                        self.release_mouse();
                     }
                     println!(
                         "[input] controller mouse emulation {}",
@@ -552,16 +705,20 @@ impl<S: Source, T: Sink> Route<S, T> {
                     );
                 }
                 if self.mouse_mode {
-                    self.sink
-                        .mouse(motion.x, motion.y, motion.left != 0, motion.right != 0);
+                    if let Some(pointer) = self.pointer.as_mut() {
+                        let step = pointer
+                            .policy
+                            .step(now, [p.lx, p.ly], [p.rx, p.ry], p.buttons);
+                        pointer.deliver(step, &mut self.sink);
+                    } else {
+                        self.sink
+                            .mouse(motion.x, motion.y, motion.left != 0, motion.right != 0);
+                    }
                     *p = Pad::default();
                 }
             } else {
                 // Never forward a new action or count a hold release on focus loss.
-                self.start = None;
-                if self.mouse_mode {
-                    self.sink.mouse(0, 0, false, false);
-                }
+                self.pause_mouse();
             }
         } else {
             self.release_mouse();
@@ -570,10 +727,13 @@ impl<S: Source, T: Sink> Route<S, T> {
         // Process only real, focused reports after the reserved local chords.
         // Implicit neutral releases and placeholders must bypass every effect.
         if sample.forward
-            && !self.mouse_mode
+            && (!self.mouse_mode || self.pointer.is_some())
             && let Some(hooks) = crate::HOOKS.get()
         {
-            if forward_primary && let Some(p) = &mut state {
+            if forward_primary
+                && !self.mouse_mode
+                && let Some(p) = &mut state
+            {
                 p.cooperate(0, hooks);
             }
             for (index, pad) in sample.additional.iter_mut().enumerate() {
@@ -588,6 +748,12 @@ impl<S: Source, T: Sink> Route<S, T> {
         if (self.live || self.intent.force_xbox()) && state.is_none() {
             state = Some(Pad::default());
         }
+        if guide {
+            state = Some(Pad {
+                buttons: 0x0400,
+                ..Pad::default()
+            });
+        }
         self.update(state, family, touchpad.is_some(), feedback);
         let forwarding = self.announced_surfaces > 0
             && self.last.is_some()
@@ -601,8 +767,10 @@ impl<S: Source, T: Sink> Route<S, T> {
                 .filter(|_| forwarding && self.announced_surfaces > 1),
         );
         if self.live {
-            self.sink
-                .slots(&sample.additional, sample.forward && !self.mouse_mode);
+            self.sink.slots(
+                &sample.additional,
+                sample.forward && (!self.mouse_mode || self.pointer.is_some()),
+            );
         }
         if self.live && self.last.is_some() {
             self.telemetry(feedback, forward_primary && !self.mouse_mode);
@@ -765,14 +933,25 @@ impl<S: Source, T: Sink> Route<S, T> {
             self.failed = true;
         }
     }
-    fn release_mouse(&mut self) {
-        if self.mouse_mode {
+    fn pause_mouse(&mut self) {
+        if let Some(pointer) = self.pointer.as_mut() {
+            pointer.policy = Default::default();
+            pointer.deliver(Default::default(), &mut self.sink);
+        } else if self.mouse_mode {
             self.sink.mouse(0, 0, false, false);
         }
-        self.mouse_mode = false;
         self.start = None;
     }
+    fn release_mouse(&mut self) {
+        self.pause_mouse();
+        self.pointer = None;
+        self.mouse_mode = false;
+    }
     pub fn stop(&mut self) {
+        self.guide = None;
+        if let Some(controls) = &self.controls {
+            controls.poll_pad(None, false);
+        }
         self.release_mouse();
         self.release_contacts();
         self.sink.slots(&[None; 15], false);
@@ -928,6 +1107,8 @@ mod session_pads {
         fn ml_pad_read(p: *mut Pad) -> u32;
         #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         fn streaming_external_input_focus(enabled: i32);
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+        fn streaming_external_input_primary() -> u64;
         fn ml_pad_attribute_size(family: u8, caps: u16) -> i32;
         fn ml_pad_arrive(
             mask: u16,
@@ -1107,6 +1288,17 @@ mod session_pads {
                     let mut devices = [Controller::default(); 16];
                     let n = source.controllers(&mut devices)?;
                     let mut sample = Sample::default();
+                    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+                    {
+                        // SAFETY: take the trusted SDL snapshot once on the
+                        // same viewer thread as streaming_external_input_focus.
+                        let raw = unsafe { streaming_external_input_primary() };
+                        let sdl = streaming_input::sdl::SdlGamepad {
+                            buttons: raw as u32,
+                            ..Default::default()
+                        };
+                        sample.controls_source = ((raw >> 32) as u32, sdl.moonlight().buttons);
+                    }
                     for (index, pad) in devices[..n].iter_mut().enumerate() {
                         // Consume the local bit before any disconnect, launch,
                         // remapping, observation or network path sees it.
@@ -1285,6 +1477,9 @@ mod session_pads {
         slots: [Option<IndexedPad>; 15],
     }
     impl Sink for Network {
+        fn pointer(&mut self, event: crate::desktop::Message<'static>) -> bool {
+            crate::session::send_desktop(event)
+        }
         fn mouse(&mut self, x: i16, y: i16, left: bool, right: bool) {
             if extended::active() {
                 use crate::desktop::Message;
@@ -1462,6 +1657,7 @@ mod session_pads {
         pads: LocalPads,
         feed: PadFeed,
         navigation: crate::viewer::navigation::Cursor,
+        controls_gesture: ControlsGesture,
         haptics: Option<haptics::Endpoint>,
     }
     impl Capture {
@@ -1499,6 +1695,7 @@ mod session_pads {
                     pads,
                     feed: feed.clone(),
                     navigation: Default::default(),
+                    controls_gesture: Default::default(),
                     haptics,
                 },
                 feed,
@@ -1525,7 +1722,20 @@ mod session_pads {
                 _ => (),
             }
             let mut sample = self.pads.sample()?;
+            sample.controls_focused = focused && !sample.suppress_shortcuts;
+            // Use the trusted primary even for a remapped controller.
+            let captured = self.controls_gesture.update(
+                sample.controls_source,
+                sample.controls_focused,
+                sample.forward && !sample.disconnect && panel.is_none(),
+                || viewer.controls.open(),
+            ) || viewer.controls.showing();
+            if captured {
+                sample.menu_request = None;
+                sample.primary = sample.primary.map(|_| Pad::default());
+            }
             sample.route_menu(&mut self.navigation, viewer, focused, panel);
+            sample.menu_captured |= captured;
             sample.contribute(focused, buttons);
             if let Some(output) = &mut self.haptics {
                 if sample.family == Family::PlayStation {
@@ -1638,6 +1848,200 @@ mod tests {
         assert!(pad.take_menu_request());
         assert_eq!(pad.buttons, 0x1000);
         assert!(!pad.take_menu_request());
+    }
+
+    #[test]
+    fn launcher_chord_uses_a_physical_edge_and_requires_focused_release() {
+        let mut gesture = ControlsGesture::default();
+        let closed = || panic!("unexpected launcher request");
+        assert!(!gesture.update((1, 0x4030), true, true, closed));
+        assert!(!gesture.update((1, 0), true, true, closed));
+        assert!(!gesture.update((1, 0x20), true, true, closed));
+        assert!(gesture.update((1, 0x4030), true, true, || true));
+        assert!(gesture.update((1, 0), false, true, closed));
+        assert!(gesture.update((1, 0x4030), true, true, closed));
+        assert!(gesture.update((1, 0x10), true, true, closed));
+        assert!(!gesture.update((1, 0), true, true, closed));
+        assert!(!gesture.update((1, 0x4030), true, false, closed));
+        assert!(!gesture.update((1, 0x4030), true, true, closed));
+        assert!(!gesture.update((1, 0), true, true, closed));
+        assert!(!gesture.update((2, 0x4030), true, true, closed));
+        assert!(!gesture.update((2, 0), true, true, closed));
+        assert!(!gesture.update((2, 0x4030), true, true, || false));
+        assert!(!gesture.update((2, 0x4030), true, true, closed));
+    }
+
+    #[test]
+    fn local_guide_is_a_single_focused_pulse_and_mouse_is_independent_of_hold_start() {
+        use crate::viewer::controls::{Controls, PadAction};
+        let controls = std::sync::Arc::new(Controls::default());
+        let neutral = Pad::default();
+        let mut sample = Sample {
+            forward: true,
+            controls_focused: true,
+            primary: Some(neutral),
+            controls_source: (8, 0),
+            ..Default::default()
+        };
+        let feed = PadFeed::new(sample);
+        let mut route = Route::new(feed.clone(), Recorder::default());
+        route.install_controls(controls.clone());
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        route.poll_at(at(0));
+        assert!(controls.test_pad(PadAction::Guide));
+        sample.controls_focused = false; // background forwarding is insufficient
+        feed.publish(sample);
+        route.poll_at(at(10));
+        assert_eq!(route.sink.0.last(), Some(&(neutral, true)));
+        sample.controls_focused = true;
+        feed.publish(sample);
+        route.poll_at(at(20));
+        let guide = Pad {
+            buttons: 0x400,
+            ..neutral
+        };
+        assert_eq!(route.sink.0.last(), Some(&(guide, true)));
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+        assert!(!guide.valid_mapping());
+        sample.primary = Some(Pad {
+            buttons: 0x1000,
+            lx: 10800,
+            ..neutral
+        });
+        feed.publish(sample);
+        route.poll_at(at(319));
+        assert_eq!(route.sink.0.last(), Some(&(guide, true)));
+        route.poll_at(at(320));
+        assert_eq!(route.sink.0.last(), Some(&(sample.primary.unwrap(), true)));
+        sample.primary = Some(neutral);
+        feed.publish(sample);
+        route.poll_at(at(330));
+        assert!(controls.test_pad(PadAction::Mouse(true)));
+        route.poll_at(at(340));
+        route.poll_at(at(350));
+        assert!(route.mouse_mode && !route.intent.mouse);
+        assert!(controls.test_pad(PadAction::Mouse(false)));
+        route.poll_at(at(360));
+        assert!(!route.mouse_mode);
+        route.poll_at(at(370));
+        assert!(controls.test_pad(PadAction::Guide));
+        route.poll_at(at(380));
+        assert_eq!(route.sink.0.last(), Some(&(guide, true)));
+        sample.controls_source = (9, 0);
+        feed.publish(sample);
+        route.poll_at(at(390));
+        assert_eq!(route.sink.0.last(), Some(&(neutral, true)));
+        assert!(route.guide.is_none());
+        route.stop();
+        assert!(!controls.test_pad(PadAction::Guide));
+    }
+    #[test]
+    fn manual_pointer_tracks_its_attachment_and_releases_at_focus_boundaries() {
+        use crate::desktop::Message;
+        use crate::viewer::controls::{Controls, PadAction};
+        #[derive(Default)]
+        struct Probe {
+            mouse: [bool; 5],
+            movement: Vec<[i16; 2]>,
+            scroll: Vec<[i8; 2]>,
+            second: Option<Pad>,
+            primary: Option<Pad>,
+        }
+        impl Sink for Probe {
+            fn arrive(&mut self, _: Family, _: bool, _: Feedback) -> bool {
+                true
+            }
+            fn report(&mut self, state: Pad, active: bool) -> bool {
+                self.primary = active.then_some(state);
+                true
+            }
+            fn slots(&mut self, pads: &[Option<IndexedPad>; 15], forward: bool) {
+                self.second = pads[0].filter(|_| forward).map(|p| p.state);
+            }
+            fn pointer(&mut self, event: Message<'static>) -> bool {
+                match event {
+                    Message::Move { x, y } => self.movement.push([x, y]),
+                    Message::Scroll { x, y } => self.scroll.push([x, y]),
+                    Message::Button { button, down } => {
+                        let state = &mut self.mouse[usize::from(button - 1)];
+                        assert_ne!(*state, down);
+                        *state = down;
+                    }
+                    _ => panic!("unexpected pointer event"),
+                }
+                true
+            }
+        }
+        let neutral = Pad::default();
+        let second = Pad {
+            buttons: 0x1000,
+            ..neutral
+        };
+        let mut sample = Sample {
+            forward: true,
+            controls_focused: true,
+            primary: Some(neutral),
+            controls_source: (23, 0),
+            ..Default::default()
+        };
+        sample.additional[0] = Some(IndexedPad {
+            state: second,
+            ..Default::default()
+        });
+        let controls = std::sync::Arc::new(Controls::default());
+        let feed = PadFeed::new(sample);
+        let mut route = Route::new(feed.clone(), Probe::default());
+        route.install_controls(controls.clone());
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        route.poll_at(at(0));
+        assert!(controls.test_pad(PadAction::Mouse(true)));
+        route.poll_at(at(5));
+        sample.primary = Some(Pad {
+            buttons: 0x7309,
+            rx: i16::MIN,
+            ..neutral
+        });
+        feed.publish(sample);
+        route.poll_at(at(55));
+        route.poll_at(at(65));
+        assert_eq!(route.sink.primary, Some(neutral));
+        assert_eq!(route.sink.second, Some(second));
+        assert_eq!(route.sink.mouse, [true; 5]);
+        assert_eq!(route.sink.movement[0], [-62, 0]);
+        assert_eq!(route.sink.scroll, [[1, 1]]);
+        sample.forward = false;
+        sample.controls_focused = false;
+        feed.publish(sample);
+        route.poll_at(at(75));
+        assert_eq!(route.sink.mouse, [false; 5]);
+        assert_eq!(route.sink.second, None);
+        sample.forward = true;
+        sample.controls_focused = true;
+        sample.primary = Some(neutral);
+        feed.publish(sample);
+        route.poll_at(at(80));
+        assert!(controls.test_pad(PadAction::Guide));
+        route.poll_at(at(90));
+        assert_eq!(route.sink.primary.unwrap().buttons, 0x400);
+        route.poll_at(at(395));
+        assert!(route.mouse_mode);
+        sample.primary = Some(Pad {
+            buttons: 0x10,
+            ..neutral
+        });
+        feed.publish(sample);
+        route.poll_at(at(400));
+        sample.primary = Some(neutral);
+        feed.publish(sample);
+        route.poll_at(at(1500));
+        assert!(route.mouse_mode); // Hold-Start is disabled.
+        sample.controls_source = (24, 0);
+        feed.publish(sample);
+        route.poll_at(at(1510));
+        assert!(!route.mouse_mode);
+        assert!(route.pointer.is_none());
     }
 
     #[test]
