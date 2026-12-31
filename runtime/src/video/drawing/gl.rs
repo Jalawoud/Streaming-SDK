@@ -52,6 +52,14 @@ unsafe extern "C" {
         sample: *mut c_void,
     ) -> i32;
     #[cfg(target_os = "linux")]
+    fn streaming_external_prepare_gl(
+        context: *mut c_void,
+        effect: Option<EffectFn>,
+        layer: Option<LayerFn>,
+        width: u32,
+        height: u32,
+    );
+    #[cfg(target_os = "linux")]
     fn streaming_external_gl_surfaces(
         effect: *const EffectInput,
         width: u32,
@@ -133,6 +141,29 @@ impl GlDrawing {
             return Ok(None);
         }
         Ok(Some(Self { plugins, stage }))
+    }
+
+    /// Import dedicated textures before the transport starts filling its
+    /// bounded queue. Do not simulate frames or advance any plugin state.
+    #[cfg(target_os = "linux")]
+    pub(in crate::video) fn prepare_stream(&mut self, canvas: &Canvas<Window>) {
+        let Ok((w, h)) = canvas.output_size() else {
+            return;
+        };
+        let draws = &self.plugins.draws;
+        // SAFETY: the owning SDL context is current. Each active callback
+        // identifies the proxy for its own live context. Nothing is retained
+        // by the caller and only the proxy can authorize an import.
+        unsafe {
+            if self.plugins.sources.running().next().is_none()
+                && let Some((i, run, _)) = draws.effect()
+            {
+                streaming_external_prepare_gl(draws[i].context(), Some(run), None, w, h);
+            }
+            for (i, run) in draws.layers() {
+                streaming_external_prepare_gl(draws[i].context(), None, Some(run), w, h);
+            }
+        }
     }
 
     /// Render directly from the negotiated IYUV frame, replacing the SDL
