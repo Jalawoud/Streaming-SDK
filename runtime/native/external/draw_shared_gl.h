@@ -75,7 +75,7 @@ struct SharedGL {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    storage(GL_TEXTURE_2D, 1, GL_RGBA8, spec.width, spec.height, mem, 0);
+    storage(GL_TEXTURE_2D, 1, spec.format ? GL_RGB10_A2 : GL_RGBA8, spec.width, spec.height, mem, 0);
     release(1, &mem);
     return texture && glGetError() == GL_NO_ERROR;
   }

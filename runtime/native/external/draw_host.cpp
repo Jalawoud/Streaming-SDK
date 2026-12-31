@@ -29,12 +29,12 @@ struct Session {
   bool offered = false;
 
   int connect(Host &h, uint32_t width, uint32_t height, uint32_t format,
-              const StreamingDrawFrameV1 *layer = nullptr) {
+              const StreamingDrawFrameV1 *frame = nullptr, bool layer = false) {
     if (current.width != width || current.height != height || current.format != format) {
       shared = false;
       current = {h.instance, layer ? ShareLayer : ShareTextures, width, height, format, current.generation + 1, 0, {}};
       if (!current.generation) return -1;
-      const int result = presenter.share(h, current, layer);
+      const int result = presenter.share(h, current, frame);
       shared = result == 1;
       if (result < 0) return -1;
       std::fprintf(stderr, "[draw] %ux%u %s\n", width, height,
@@ -47,7 +47,7 @@ struct Session {
     if (frame.colour != STREAMING_COLOUR_SRGB || !h.next.empty() ||
         !streaming_draw_authorized(h.channel) || !presenter.layer_eligible(frame)) return 0;
     if (!presenter.retire()) return -1;
-    return connect(h, frame.width, frame.height, presenter.format(frame), &frame);
+    return connect(h, frame.width, frame.height, presenter.format(frame), &frame, true);
   }
 
   int prepare(Host &h, const StreamingDrawFrameV1 &frame) {
@@ -56,8 +56,8 @@ struct Session {
     if (image.kind != STREAMING_IMAGE_PICTURE || image.width != frame.width ||
         image.height != frame.height || !presenter.eligible(frame, image)) return 0;
     const auto format = presenter.format(frame);
-    if (connect(h, frame.width, frame.height, format) < 0) return -1;
-    return !shared ? 0 : presenter.publish(image) ? 1 : -1;
+    if (connect(h, frame.width, frame.height, format, &frame) < 0) return -1;
+    return !shared ? 0 : presenter.publish(frame, image) ? 1 : -1;
   }
 };
 
@@ -106,12 +106,14 @@ int32_t paint_to(void *ctx, const StreamingDrawFrameV1 *frame, StreamingLayerV1 
       (!frame->images || frame->image_size < sizeof(StreamingImageV1)))) return -1;
   auto &in = s.request;
   in.clear();
-#ifndef _WIN32
-  if (!s.presenter.prepare(*frame, layer != nullptr)) return -1;
-#endif
   const int route = layer ? s.prepare_layer(host, *frame) : s.prepare(host, *frame);
   if (route < 0) return -1;
   const bool shared = route == 1;
+#ifndef _WIN32
+  // Only picture-reading layers and the pixel fallback need Vulkan
+  // readback. A shared effect has already published its input on the GPU.
+  if ((layer || !shared) && !s.presenter.prepare(*frame, layer != nullptr)) return -1;
+#endif
   if (layer && !shared && n >= (1u << 20) && !s.offered) {
     s.offered = true;
     const int accepted = offer_pixels(host, s.output, std::min(n, layer_capacity));

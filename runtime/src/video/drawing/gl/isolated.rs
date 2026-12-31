@@ -654,10 +654,12 @@ fn throughput_scaler() -> Result<()> {
     } else {
         None
     };
-    let mut decode_times = Vec::new();
     let run_ms: u128 = std::env::var("BENCH_MS")?.parse()?;
     assert!((100..=600_000).contains(&run_ms));
     let target_frames = run_ms * 120 / 1000;
+    // Do not grow timing buffers on a measured deadline.
+    let capacity = target_frames as usize;
+    let mut decode_times = Vec::with_capacity(capacity);
     let creator = canvas.texture_creator();
     let mut picture = if decoder.is_some() || std::env::var_os("BENCH_PICTURE").is_some() {
         Some(creator.create_texture_streaming(PixelFormatEnum::IYUV, mode.width, mode.height)?)
@@ -668,8 +670,8 @@ fn throughput_scaler() -> Result<()> {
     let mut warmup = 10u32;
     let mut repaints = 0;
     let mut max_bytes = (0, 0);
-    let mut updates = Vec::new();
-    let mut frames = Vec::new();
+    let mut updates = Vec::with_capacity(capacity);
+    let mut frames = Vec::with_capacity(capacity);
     let mut start = Instant::now();
     let mut counters = hooks::Counters::default();
     // SAFETY: read the SDK's monotonic clock used by the draw callbacks.

@@ -85,7 +85,7 @@ int main() {
       context->ClearRenderTargetView(target.Get(), picture);
       StreamingImageV1 src{};
       src.texture = back.Get();
-      CHECK(effect.publish(src));
+      CHECK(effect.publish(frame, src));
       StreamingImageV1 in{};
       CHECK(worker.acquire(request, in) && worker.begin(frame, false, format, true));
       auto *ctx = static_cast<ID3D11DeviceContext *>(frame.context);

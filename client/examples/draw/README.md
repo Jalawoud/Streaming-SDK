@@ -158,8 +158,11 @@ For a single current picture on the same adapter, look for
 `shared GPU textures` in the log. The presenter allocates a dedicated
 input and output per effect and replaces them on resize. The single-effect GL stage
 captures into the shared input and composites the shared output directly.
-D3D11 copies between the private backbuffer and dedicated GPU surfaces. Only metadata crosses
-the draw channel per frame. A companion planar filter still transfers data.
+D3D11 copies between the private backbuffer and dedicated GPU surfaces.
+The Linux Vulkan presenter blits each way to convert between top-down
+Vulkan and bottom-up GL and supports both RGBA8 and packed RGB10A2. This
+requires external memory FD export and compatible blit formats. The worker
+still receives a GL context. Only metadata crosses the draw channel per frame. A companion planar filter still transfers data.
 Linux desktop GL requires RGBA8, GL 4.4, external memory FD import, and a
 matching Vulkan 1.1 device with external memory FD export. Windows requires
 matching adapter LUIDs and D3D11.1 shared NT handles with keyed mutexes.

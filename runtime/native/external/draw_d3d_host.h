@@ -52,7 +52,7 @@ class Presenter {
     return streaming_draw_share(h.channel, reinterpret_cast<const uint8_t *>(&spec),
                                 layer ? UINTPTR_MAX : uintptr_t(a.value), uintptr_t(b.value));
   }
-  bool publish(const StreamingImageV1 &image) {
+  bool publish(const StreamingDrawFrameV1 &, const StreamingImageV1 &image) {
     auto src = static_cast<ID3D11Texture2D *>(image.texture);
     d3d::ComPtr<ID3D11Device> owner;
     src->GetDevice(&owner);

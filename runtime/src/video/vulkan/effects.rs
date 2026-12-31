@@ -207,6 +207,7 @@ fn observe(pq: bool) -> Result<()> {
             device,
             STREAMING_DRAW_VULKAN,
         )?);
+        Factories::<VideoDraw>::take_shared_draws();
         for id in 1..=if pq || count == 2 { 4 } else { 2 } {
             if !pq && id == 3 {
                 leases["core.video-draw.plan"].revoke();
@@ -244,8 +245,24 @@ fn observe(pq: bool) -> Result<()> {
             );
             // The diagnostic layer always transfers an image. A plan adds
             // no frame exchange. A worker callback does transfer an image.
-            let calls = Factories::<VideoDraw>::take_draw_traffic().0;
+            let (calls, _, received) = Factories::<VideoDraw>::take_draw_traffic();
             assert_eq!(calls, 1 + usize::from(pq && isolated));
+            let (pairs, _) = Factories::<VideoDraw>::take_shared_draws();
+            if pq && isolated {
+                let shared = std::env::var_os("STREAMING_REQUIRE_SHARED").is_some();
+                if shared {
+                    assert_eq!(
+                        pairs,
+                        usize::from(id == 1),
+                        "expected one retained effect pair"
+                    );
+                    assert!(received < 4096, "unexpected effect pixel reply");
+                } else if pairs == 0 && id == 1 {
+                    assert!(received >= 256 * 256 * 4, "expected pixel fallback");
+                }
+            } else {
+                assert_eq!(pairs, 0);
+            }
             let panels = &drawing.as_ref().unwrap().panels;
             assert_eq!(panels.len(), 1);
             let codes = panels[0].area.map(|v| (1024. * v).round() as i32);

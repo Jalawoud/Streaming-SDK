@@ -67,6 +67,7 @@ class Presenter {
   }
 
   bool eligible(const StreamingDrawFrameV1 &f, const StreamingImageV1 &image) const {
+    if (vulkan) return vk.eligible(f, image);
     return desktop() && image.texture && image.colour == STREAMING_COLOUR_SRGB && f.colour == STREAMING_COLOUR_SRGB;
   }
 
@@ -74,8 +75,8 @@ class Presenter {
     return vulkan ? vk.layer_eligible(f) : desktop();
   }
 
-  int share(Host &host, Share spec, const StreamingDrawFrameV1 *overlay) {
-    if (vulkan) return overlay ? vk.share(host, spec, *overlay) : 0;
+  int share(Host &host, Share spec, const StreamingDrawFrameV1 *frame) {
+    if (vulkan) return frame ? vk.share(host, spec, *frame) : 0;
 #if __has_include(<vulkan/vulkan_core.h>)
     if (target_fbo) glDeleteFramebuffers(1, &target_fbo);
     target_fbo = 0;
@@ -126,7 +127,8 @@ class Presenter {
 #endif
   }
 
-  bool publish(const StreamingImageV1 &image) {
+  bool publish(const StreamingDrawFrameV1 &frame, const StreamingImageV1 &image) {
+    if (vulkan) return vk.publish(frame, image);
     GLuint src = GLuint(uintptr_t(image.texture));
     if (uintptr_t(image.texture) > UINT32_MAX || !dimensions(src, image.width, image.height)) return false;
     if (src != pair.input)

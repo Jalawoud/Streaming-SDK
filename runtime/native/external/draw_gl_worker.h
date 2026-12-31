@@ -188,7 +188,7 @@ class Canvas {
     if (layer) layer_fresh = true;
     uint8_t uuid[16]{};
     if (tag != 'G' || (msg.msg_flags & MSG_CTRUNC) || !hardware_active || es ||
-        !spec.allocation || spec.allocation > (128u << 20) || spec.format ||
+        !spec.allocation || spec.allocation > (128u << 20) || spec.format > (layer ? 0u : 1u) ||
         !surfaces.load(eglGetProcAddress, uuid) || memcmp(spec.device, uuid, sizeof(uuid))) return false;
     surfaces.spec = spec;
     if ((layer || surfaces.attach(surfaces.input, input)) && surfaces.attach(surfaces.output, output)) return true;
