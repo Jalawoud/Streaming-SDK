@@ -56,6 +56,8 @@ plugins	streaming_client_plugins::native::session::Session::effect_plan	direct	n
 plugins	streaming_client_plugins::pacing::PacingDetail::valid	adapter	native.pacing.detail	Check detail layout and measured timing samples on the optional handoff.
 plugins	streaming_client_plugins::plugins::client_protocol::Share::authorize_connected	owner	native.media.hook.connected	The runtime authorizes each connected scope separately before dispatch. A raw callback does not grant a route.
 plugins	streaming_client_plugins::plugins::client_protocol::Share::context	owner	native.media.hook.connected	The runtime projects connection facts into the permitted provider context before dispatch.
+plugins	streaming_client_plugins::plugins::client_protocol::Share::may_send	owner	native.media.hook.connected	The session broker withholds encoded units before negotiation when the hook could forward viewer data.
+plugins	streaming_client_plugins::plugins::client_protocol::Share::viewer_links	owner	native.media.hook.connected	The session broker checks only the hook’s negotiated directions and parameterized connected requests before forwarding viewer data.
 plugins	streaming_client_plugins::viewer::Proposal::parse	owner	native.media.hook.poll	The application validates a returned viewer action proposal against a bounded typed schema. Only the application executes it.
 plugins	streaming_client_plugins::native::Instance::consume_setting	owner	native.media.apply_setting	Apply a queued live field only on the owning instance thread. The ABI accepts the approved field directly.
 plugins	streaming_client_plugins::native::draw::EffectPlan::valid	adapter	native.media.effect_plan	Validate the plan before returning its checked values.
