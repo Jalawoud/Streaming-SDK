@@ -2,8 +2,11 @@
 from hashlib import sha256
 import json
 import os
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+from broker_cases import pending, processor_fixture
 
 
 # Public signatures from src/packages/tests.rs, for inert data only.
@@ -91,6 +94,41 @@ def _packages(Scenario, root, *, private_only=False):
     s.call("update.configured", result=None)
     s.run(subset=True)
     assert not (root / "other.db").exists()
+    if sys.platform in ("linux", "win32"):
+        _assignments(Scenario, root / "assigned")
+
+
+def _assignments(Scenario, root):
+    """Review a signed image without activating it or authorizing use."""
+    package = processor_fixture(root)["package"]
+    layout = dict(width=2, height=1, format="Bgra8")
+
+    def binding(resource, role="process"):
+        path = root / f"{resource}-{role}.json"
+        config = dict(resource=resource, assignment={role: layout})
+        path.write_text(json.dumps(dict(package=package, config=config)))
+        return str(path)
+
+    artifact = sha256((root / package["executable"]).read_bytes()).hexdigest()
+    resources = ("seat.one", "seat.two")
+
+    def pending_only(raw):
+        reviews = json.loads(raw)
+        return (len(reviews) == len(resources) and
+                all(r["artifact"] == artifact and r["status"] == "pending" and
+                    r["revision"] == 1 and not r["approved"] for r in reviews) and
+                all(any(r["scope"].startswith(f"isolated v1 Process · {res} · ")
+                        for r in reviews) for res in resources))
+
+    s = Scenario("packages", dict(database=str(root / "review.db")))
+    for resource in resources:
+        scope = f"isolated v1 Process · {resource} · " + json.dumps(layout, separators=(",", ":"))
+        s.call("assigned.review", binding(resource), pending("process", scope))
+    s.error("assigned.review", binding("seat.one", "admin_observe"), 2,
+            b"incorrect isolated provider authority")
+    # The rejected role must not create another deployment or change either revision.
+    s.call("permissions.list", result=pending_only)
+    s.run(subset=True)
 
 
 def _database(Scenario, root):
