@@ -47,6 +47,7 @@ struct vibe_snapshot {
     GLint position, sampler;
     struct copy_job job;
     uint32_t width, height, fourcc;
+    uint64_t target_modifier;
     struct vibe_snapshot_output prepared;
 };
 
@@ -280,13 +281,33 @@ static void bind_texture(const struct vibe_snapshot *snapshot, struct image_text
     snapshot->bind_image(target, image->image);
 }
 
+// NVIDIA GBM may return a compressed render-only image even when EGL
+// accepts it. External Vulkan samplers cannot necessarily import that image.
+// Bits 25:23 of the NVIDIA block-linear modifier encode compression.
+static bool compressed_target(uint64_t modifier) {
+    return (modifier >> 56) == DRM_FORMAT_MOD_VENDOR_NVIDIA &&
+           (modifier & (UINT64_C(7) << 23)) != 0;
+}
+
 static bool create_target(struct vibe_snapshot *snapshot, const struct vibe_snapshot_input *input,
                           uint32_t fourcc, uint32_t usage, int precision,
                           struct vibe_snapshot_output *output) {
     struct copy_job *job = &snapshot->job;
     int fd = -1;
     job->buffer = gbm_bo_create(snapshot->gbm, input->width, input->height, fourcc, usage);
-    if (!job->buffer || gbm_bo_get_plane_count(job->buffer) != 1) goto fail;
+    if (job->buffer && compressed_target(gbm_bo_get_modifier(job->buffer))) {
+        gbm_bo_destroy(job->buffer);
+        // Request a fresh allocation with a previously usable layout. Never
+        // change the modifier on an existing image or reinterpret its bytes.
+        uint64_t preferred = snapshot->fourcc == input->fourcc
+                                 ? snapshot->target_modifier : input->modifier;
+        if (compressed_target(preferred) || preferred == DRM_FORMAT_MOD_INVALID)
+            preferred = DRM_FORMAT_MOD_LINEAR;
+        job->buffer = gbm_bo_create_with_modifiers2(snapshot->gbm, input->width, input->height,
+                                                    fourcc, &preferred, 1, usage);
+    }
+    if (!job->buffer || gbm_bo_get_plane_count(job->buffer) != 1 ||
+        compressed_target(gbm_bo_get_modifier(job->buffer))) goto fail;
     // The first PRIME export determines the access mode of the cached DMA-BUF.
     // GBM's FD getter can export it writable, so export the handle directly.
     uint32_t handle = gbm_bo_get_handle_for_plane(job->buffer, 0).u32;
@@ -444,6 +465,7 @@ int vibe_snapshot_copy(struct vibe_snapshot *snapshot, const struct vibe_snapsho
                 snapshot->width = input->width;
                 snapshot->height = input->height;
                 snapshot->fourcc = input->fourcc;
+                snapshot->target_modifier = output->modifier;
                 return VIBE_SNAPSHOT_OK;
             }
             close(fence);
