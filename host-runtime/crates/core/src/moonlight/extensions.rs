@@ -551,6 +551,7 @@ impl Extensions {
         let media_source = media_source.or_else(|| {
             (processing.captures.enabled()
                 || processing.observations.enabled()
+                || processing.pcm_filter.enabled()
                 || processing.pcm.enabled()
                 || processing.pads.enabled()
                 || processing.haptics.enabled())

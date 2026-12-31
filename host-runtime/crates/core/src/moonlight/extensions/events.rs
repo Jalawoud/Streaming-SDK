@@ -281,6 +281,9 @@ impl Listeners {
                 }
                 source.prepare(&mut processing, &info, &self.subject, &generation, deadline);
             }
+            processing
+                .pcm_filter
+                .start(info, &self.subject, generation.clone(), &self.connection);
             processing.pcm.start_samples(
                 info,
                 &self.subject,

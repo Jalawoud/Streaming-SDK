@@ -68,3 +68,10 @@ pub const GAMEPAD_FILTER: Hook<StreamInfo, Option<GamepadFilter>> =
 /// Read-only, best-effort rumble and PCM from the approved feedback route.
 #[cfg(feature = "interfaces")]
 pub const HAPTICS_OBSERVE: Hook<HapticsObservation, ()> = Hook::new("session.haptics_observe.v1");
+
+/// One signed writer may replace the samples of an authorized stereo
+/// fragment before the host applies any channel limits. Return the same
+/// number of frames or None to keep the whole original packet.
+#[cfg(feature = "interfaces")]
+pub const PCM_FILTER: Hook<PcmObservation, Option<Vec<[i16; 2]>>> =
+    Hook::new("session.pcm_filter.v1");

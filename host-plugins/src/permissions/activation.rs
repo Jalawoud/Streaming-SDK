@@ -212,10 +212,11 @@ impl<'a> Deployment<'a> {
             scope.push_str(&format!(" · graph {}", binding.digest));
         }
         let pcm = self.channels.contains(&"pcm_observe");
+        let replace = self.channels.contains(&"pcm_filter");
         let pad = self.channels.contains(&"gamepad_observe");
         let filter = self.channels.contains(&"gamepad_filter");
         let feedback = self.channels.contains(&"haptics_observe");
-        if pcm || pad || filter || feedback {
+        if pcm || replace || pad || filter || feedback {
             let selector = module
                 .session_scope
                 .as_ref()
@@ -236,7 +237,8 @@ impl<'a> Deployment<'a> {
                         && !(op.interface == WORKER_INTERFACE
                             && matches!(
                                 op.operation.as_str(),
-                                "pcm_observe"
+                                "pcm_filter"
+                                    | "pcm_observe"
                                     | "gamepad_observe"
                                     | "gamepad_filter"
                                     | "haptics_observe"
@@ -248,6 +250,9 @@ impl<'a> Deployment<'a> {
                 return Err(
                     "sample observers cannot combine device data with external capabilities".into(),
                 );
+            }
+            if replace {
+                scope.push_str(" · may read and replace desktop stereo PCM including other applications before audio limits");
             }
             if pcm {
                 scope.push_str(" · may read desktop stereo PCM including other applications");
@@ -269,6 +274,7 @@ impl<'a> Deployment<'a> {
                         *name,
                         "encoder_observe"
                             | "capture_observe"
+                            | "pcm_filter"
                             | "pcm_observe"
                             | "gamepad_observe"
                             | "gamepad_filter"

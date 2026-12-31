@@ -28,7 +28,9 @@ use streaming_host_sdk::{
 };
 use streaming_security::session::Subject;
 
+mod filter;
 mod samples;
+pub(super) use filter::PcmFilter;
 use samples::Source;
 
 const CAPACITY: usize = 8;
@@ -46,6 +48,36 @@ struct Destination {
     grants: Vec<Grant>,
     leases: Vec<PlanLease>,
     retry: Option<Instant>,
+}
+
+impl Destination {
+    fn for_play(
+        method: &'static str,
+        graph: &Arc<SessionInterfaces>,
+        grants: &[Grant],
+        stream: &StreamInfo,
+        subject: &Subject,
+    ) -> Option<Self> {
+        let leases: Vec<_> = grants
+            .iter()
+            .filter_map(|g| {
+                graph.plan_lease_for_play(
+                    method,
+                    &g.interface,
+                    g.major,
+                    &g.operation,
+                    stream,
+                    subject,
+                )
+            })
+            .collect();
+        (!leases.is_empty()).then(|| Self {
+            graph: graph.clone(),
+            grants: grants.to_vec(),
+            leases,
+            retry: None,
+        })
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -166,27 +198,9 @@ impl Observers {
         stream: &StreamInfo,
         subject: &Subject,
     ) {
-        let leases: Vec<_> = grants
-            .iter()
-            .filter_map(|g| {
-                graph.plan_lease_for_play(
-                    method,
-                    &g.interface,
-                    g.major,
-                    &g.operation,
-                    stream,
-                    subject,
-                )
-            })
-            .collect();
-        if !leases.is_empty() {
-            self.pending.push(Destination {
-                graph: graph.clone(),
-                grants: grants.to_vec(),
-                leases,
-                retry: None,
-            });
-        }
+        self.pending.extend(Destination::for_play(
+            method, graph, grants, stream, subject,
+        ));
     }
 
     pub(in crate::moonlight::extensions) fn start(

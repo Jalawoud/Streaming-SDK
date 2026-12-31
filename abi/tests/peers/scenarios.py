@@ -254,6 +254,7 @@ def discovery():
         return (set(values) == expected
                 and values[processing + "GAMEPAD_FILTER"] == "session.gamepad_filter.v1"
                 and values[processing + "HAPTICS_OBSERVE"] == "session.haptics_observe.v1"
+                and values[processing + "PCM_FILTER"] == "session.pcm_filter.v1"
                 and values[processing + "PCM_OBSERVE"] == "session.pcm_observe.v1"
                 and values[processing + "GAMEPAD_OBSERVE"] == "session.gamepad_observe.v1"
                 and values[processing + "samples::PcmObservation::MAX_FRAMES"] == 80

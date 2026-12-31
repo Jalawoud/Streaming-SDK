@@ -476,19 +476,23 @@ impl crate::moonlight::extensions::Bindings {
                 )
             });
         #[cfg(any(target_os = "linux", windows))]
-        if let Some(offer) = self.pcm_observer() {
-            return Some(
-                effect
-                    .unwrap_or_else(|| {
-                        streaming_host_audio::AudioProcessing::new(
-                            AudioPlan::IDENTITY,
-                            || true,
-                            logger.clone(),
-                        )
-                    })
-                    .observe(offer),
-            );
-        }
+        let effect = {
+            let identity = || {
+                streaming_host_audio::AudioProcessing::new(
+                    AudioPlan::IDENTITY,
+                    || true,
+                    logger.clone(),
+                )
+            };
+            let mut effect = effect;
+            if let Some(filter) = self.pcm_filter() {
+                effect = Some(effect.unwrap_or_else(identity).filter(filter));
+            }
+            if let Some(offer) = self.pcm_observer() {
+                effect = Some(effect.unwrap_or_else(identity).observe(offer));
+            }
+            effect
+        };
         effect
     }
 }

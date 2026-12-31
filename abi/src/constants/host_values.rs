@@ -293,6 +293,10 @@ fn plans(out: &mut Values<'_>) -> Result<()> {
         processing::GAMEPAD_OBSERVE.name(),
     )?;
     out.put(
+        "streaming_host_sdk::session::processing::PCM_FILTER",
+        processing::PCM_FILTER.name(),
+    )?;
+    out.put(
         "streaming_host_sdk::session::processing::PCM_OBSERVE",
         processing::PCM_OBSERVE.name(),
     )?;

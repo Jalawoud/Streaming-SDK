@@ -1,9 +1,10 @@
-//! Register read-only reports with session::worker::add_observer and filters with add_plan.
+//! Register read-only reports with add_observer, controller masks with add_plan and PCM replacements with add_pcm_filter.
 //! A gap is data loss. Never use reports to drive a device or enforce policy.
 use super::StreamInfo;
 use serde::{Deserialize, Serialize};
 
-/// One post-effect, pre-Opus fragment of the authorized desktop mix. Ordered
+/// A fragment of the authorized desktop mix. PCM_FILTER receives the input
+/// before host plans. PCM_OBSERVE sees the final pre-Opus result. Ordered
 /// stereo pairs at 48 kHz. The mix can contain audio from other applications.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

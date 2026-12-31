@@ -30,6 +30,7 @@ fn fixture(names: &[&str]) -> Signed {
             manifest: br#"{"version":3,"drivers":[],"privileges":{"level":"user","optional":[
             {"interface":"streaming.worker","major":1,"operation":"gamepad_filter"},
             {"interface":"streaming.worker","major":1,"operation":"haptics_observe"},
+            {"interface":"streaming.worker","major":1,"operation":"pcm_filter"},
             {"interface":"streaming.worker","major":1,"operation":"pcm_observe"},
             {"interface":"streaming.worker","major":1,"operation":"gamepad_observe"},
             {"interface":"streaming.worker","major":1,"operation":"audio_plan"},
@@ -38,16 +39,17 @@ fn fixture(names: &[&str]) -> Signed {
         "hooks":[
         {"name":"session.gamepad_filter.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"buttons"}]},
         {"name":"session.haptics_observe.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"feedback"}]},
+        {"name":"session.pcm_filter.v1","timeout_ms":25,"participants":[{"interface":"test.samples","major":1,"operation":"replace"}]},
         {"name":"session.pcm_observe.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"samples"}]},
         {"name":"session.gamepad_observe.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"pad"}]},
         {"name":"session.audio_plan.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"gain"}]},
         {"name":"session.gamepad_plan.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"zone"}]}]}"#,
         },
         names,
-        &[42, 43, 44, 45],
+        &[42, 43, 44, 45, 46, 47, 48],
         3,
         Some(
-            json!({"clients":[client],"seats":["primary"],"applications":[42,43,44],"gamepad_slots":1}),
+            json!({"clients":[client],"seats":["primary"],"applications":[42,43,44,46,47,48],"gamepad_slots":1}),
         ),
         &[CERT, OTHER],
     );
@@ -81,6 +83,9 @@ fn begin(
     ext.gamepads = Some(Arc::new(Synthetic));
     let mut video = config();
     video.haptics_pcm = app == 42;
+    if app == 46 {
+        video.audio_duration_ms = 10;
+    }
     let (mut b, mut watch) = ext.begin(
         video,
         &settings(),
@@ -474,3 +479,5 @@ fn signed_samples_haptics_follow_authorized_post_limit_feedback() {
         "PASS signed feedback: slot 0 rumble 600/1200, 240 post-limit frames, no other slot, stale or unnegotiated PCM"
     );
 }
+
+mod filters;

@@ -13,6 +13,30 @@ pub(super) struct Source {
     pub(super) retired: AtomicBool,
 }
 
+impl Source {
+    pub(super) fn for_play(
+        subject: &Subject,
+        session: &Weak<Session>,
+        controllers: bool,
+        slots: u16,
+    ) -> Option<Arc<Self>> {
+        let client = session.upgrade()?;
+        if subject.client.as_ref() != Some(&client.client.id)
+            || (controllers && !client.controller_allowed())
+            || (!controllers && client.input_only)
+        {
+            return None;
+        }
+        Some(Arc::new(Self {
+            session: session.clone(),
+            controllers,
+            slots,
+            counters: Mutex::default(),
+            retired: AtomicBool::new(false),
+        }))
+    }
+}
+
 impl Availability {
     pub(super) fn can_offer(&self) -> bool {
         let Some(source) = &self.source else {
@@ -50,29 +74,16 @@ impl Observers {
         if self.pending.is_empty() {
             return;
         }
-        let Some(client) = session.upgrade() else {
-            return;
-        };
-        if subject.client.as_ref() != Some(&client.client.id)
-            || (controllers && !client.controller_allowed())
-            || (!controllers && client.input_only)
-        {
-            self.pending.clear();
-            return;
-        }
         let slots = self
             .pending
             .iter()
             .flat_map(|d| &d.leases)
             .fold(0, |mask, l| mask | l.slots());
-        let source = Source {
-            session: session.clone(),
-            controllers,
-            slots,
-            counters: Mutex::default(),
-            retired: AtomicBool::new(false),
+        let Some(source) = Source::for_play(subject, session, controllers, slots) else {
+            self.pending.clear();
+            return;
         };
-        self.start_with(stream, subject, live, Some(Arc::new(source)));
+        self.start_with(stream, subject, live, Some(source));
     }
 
     pub(in crate::moonlight::extensions) fn pcm(

@@ -304,3 +304,4 @@ host	streaming_host_sdk::session::processing::GAMEPAD_OBSERVE	adapter	bridge.con
 host	streaming_host_sdk::session::processing::samples::PcmObservation::MAX_FRAMES	direct	bridge.constants	SDK numeric value.
 host	streaming_host_sdk::session::processing::GAMEPAD_FILTER	adapter	bridge.constants	Request selected controller button suppression on explicitly assigned slots.
 host	streaming_host_sdk::session::processing::HAPTICS_OBSERVE	adapter	bridge.constants	Observe approved controller rumble and stereo haptics.
+host	streaming_host_sdk::session::processing::PCM_FILTER	adapter	bridge.constants	PCM replacement hook name. Raw desktop audio requires independent approval.

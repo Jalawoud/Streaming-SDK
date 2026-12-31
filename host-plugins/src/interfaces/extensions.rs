@@ -175,6 +175,11 @@ impl SessionInterfaces {
         {
             return Err("Invalid, duplicate or excessive hook declaration".into());
         }
+        // The PCM output has one writer. Keep review and runtime selection
+        // unambiguous even when only some participants have a live grant.
+        if hook.plan_channel() == Some("pcm_filter") && hook.participants.len() != 1 {
+            return Err("A PCM filter requires exactly one participant".into());
+        }
         let mut seen = BTreeSet::new();
         for participant in &hook.participants {
             participant
@@ -296,7 +301,7 @@ impl SessionInterfaces {
         Ok(host)
     }
 
-    /// Host-only callback for sensitive reports. Recheck the connection and
+    /// Host-only callback for sensitive reports and PCM filtering. Recheck the connection and
     /// device after waiting for the endpoint, before handing over any samples.
     pub fn builtin_for_observation<'a>(
         &'a self,
@@ -546,7 +551,7 @@ impl Access<'_> {
                 && (operation != "gamepad_filter" || self.play.is_some_and(|p| p.live.is_some()))
                 && (!matches!(
                     operation,
-                    "pcm_observe" | "gamepad_observe" | "haptics_observe"
+                    "pcm_observe" | "pcm_filter" | "gamepad_observe" | "haptics_observe"
                 ) || self
                     .play
                     .is_some_and(|p| p.authorized.is_some() && p.live.is_some()))

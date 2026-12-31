@@ -4,6 +4,7 @@ use streaming_host_sdk::{logging::Logger, session::processing::AudioPlan};
 /// Created by the host when opening a desktop stream. The authorization
 /// callback sees no PCM, cannot select a device and must never block.
 pub struct AudioProcessing {
+    filter: Option<Box<dyn FnMut(&mut [[i16; 2]]) + Send>>,
     observer: Option<Box<dyn Fn(&[[i16; 2]]) + Send>>,
     active: Option<Box<dyn Fn() -> Option<AudioPlan> + Send>>,
     logger: Logger,
@@ -22,10 +23,18 @@ impl AudioProcessing {
         logger: Logger,
     ) -> Self {
         Self {
+            filter: None,
             observer: None,
             active: Some(Box::new(active)),
             logger,
         }
+    }
+
+    /// Install the host's nonblocking, equal-length filter before any
+    /// channel limits. This callback stays in the trusted audio owner.
+    pub fn filter(mut self, replace: impl FnMut(&mut [[i16; 2]]) + Send + 'static) -> Self {
+        self.filter = Some(Box::new(replace));
+        self
     }
 
     /// Attach a trusted, nonblocking copy sink to the post-effect mix. The
@@ -38,6 +47,9 @@ impl AudioProcessing {
     /// Apply once to each newly captured stereo block before Opus encoding.
     /// A withdrawn lease can never be reactivated on this capture thread.
     pub fn apply(&mut self, pcm: &mut [[i16; 2]]) {
+        if let Some(filter) = &mut self.filter {
+            filter(pcm);
+        }
         self.effects(pcm);
         if let Some(offer) = &self.observer {
             offer(pcm);

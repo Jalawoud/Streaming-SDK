@@ -6,7 +6,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         interfaces::{InterfaceError, worker::Router},
         session::{
             processing::*,
-            worker::{add_observer, add_plan},
+            worker::{add_observer, add_pcm_filter, add_plan},
         },
         state::{
             JsonState,
@@ -87,6 +87,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             d.fulfill(Ok(()))
+        },
+    )?;
+    add_pcm_filter(
+        &mut router,
+        PCM_FILTER.method(ID, 1, 0, "replace"),
+        move |r, _, d| {
+            assert_eq!(r.samples.len(), 80);
+            assert!(r.first_frame.is_multiple_of(80));
+            if matches!(r.stream.app_id, 43 | 44 | 47 | 48) {
+                if r.first_frame == 0 {
+                    store
+                        .put_json("filter_entered", &r.stream.app_id)
+                        .map_err(|_| InterfaceError::ProviderFailed)?;
+                }
+                match r.stream.app_id {
+                    43 if r.first_frame % 240 == 80 => {
+                        return d.fulfill(Ok(Some(vec![[0; 2]; 79])));
+                    }
+                    44 => std::thread::sleep(std::time::Duration::from_secs(3)),
+                    47 => std::process::exit(37),
+                    48 => return d.fulfill(Ok(None)),
+                    _ => {}
+                }
+            }
+            d.fulfill(Ok(Some(
+                r.samples
+                    .iter()
+                    .map(|[left, right]| [*right, left.saturating_neg()])
+                    .collect(),
+            )))
         },
     )?;
     // Keep disk writes out of the fragment loop. The host offers a synthetic

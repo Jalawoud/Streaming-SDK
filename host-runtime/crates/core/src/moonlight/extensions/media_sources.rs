@@ -115,6 +115,7 @@ impl Bindings {
         if let Some(bound) = &self.bound {
             bound.processing.captures.bind_desktop(&current);
             bound.processing.pcm.bind_desktop(&current);
+            bound.processing.pcm_filter.bind_desktop(&current);
             bound.processing.pads.bind_desktop(&current);
             bound.processing.haptics.bind_desktop(&current);
             bound.processing.observations.bind_desktop(&current);

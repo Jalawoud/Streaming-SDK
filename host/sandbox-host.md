@@ -130,6 +130,45 @@ trigger, lightbar or motion-rate commands. An observer cannot replace a block
 or event. The Rust callbacks run in Linux and Windows workers. The separate
 controller haptics writer has its own lifetime.
 
+### Filtering desktop PCM before Opus
+
+Request `pcm_filter` independently of `pcm_observe` and `audio_plan`.
+The host shows that this grant can **read and replace the entire desktop
+mix, including audio from other applications**, before channel limits.
+It requires a signed User worker, named clients, seats and applications
+and the same restrictions on external capabilities as sample reports.
+
+Register exactly one participant for `session.pcm_filter.v1`. The broker
+rejects multiple participants. If two approved graphs claim the same PLAY,
+the host skips both filters and keeps all independent plans. For example,
+a worker can exchange stereo channels with a typed callback.
+
+```rust,ignore
+use streaming_host_sdk::session::{processing::PCM_FILTER, worker::add_pcm_filter};
+
+add_pcm_filter(&mut router, PCM_FILTER.method(ID, 1, 0, "exchange"),
+    |fragment, _, decision| {
+        let output = fragment.samples.iter().map(|&[l, r]| [r, l]).collect();
+        decision.fulfill(Ok(Some(output)))
+    })?;
+```
+
+The callback receives 80 stereo pairs of signed 16-bit samples at 48 kHz
+and a frame offset within the PLAY. Return exactly 80 pairs. A missing,
+late, wrong-length or declined fragment discards the whole replacement.
+Use `Ok(None)` to abstain. The host still applies approved channel plans,
+then offers a copy to the independently approved observer before Opus.
+
+An active filter adds one 5 or 10 ms packet of latency. The first packet is
+silence. On each subsequent callback the host uses the completed replacement
+or the matching original packet. The audio thread never waits for IPC.
+One queued request and one queued reply are allowed per endpoint. The host
+limits work to 48,000 frames per second with one packet of tolerance, and
+caps each dispatch at 25 ms even if the hook budget is longer. The next
+capture supersedes unfinished work. A reopened source gets a fresh reply
+channel. Loss of approval immediately bypasses pending replacements.
+A worker has no authority over the sound device, duration, pairing, or codec.
+
 ### Suppressing controller presses
 
 Use `session::worker::add_plan` with `GAMEPAD_FILTER.method(ID, 1, 0,

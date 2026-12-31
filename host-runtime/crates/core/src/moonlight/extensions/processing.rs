@@ -107,6 +107,8 @@ pub(super) struct Plans {
     #[cfg(any(target_os = "linux", windows))]
     pub(super) pcm: observations::Observers,
     #[cfg(any(target_os = "linux", windows))]
+    pub(super) pcm_filter: observations::PcmFilter,
+    #[cfg(any(target_os = "linux", windows))]
     pub(super) pads: observations::Observers,
     #[cfg(any(target_os = "linux", windows))]
     pub(super) haptics: observations::Observers,
@@ -115,6 +117,12 @@ pub(super) struct Plans {
 }
 
 impl Bindings {
+    #[cfg(any(target_os = "linux", windows))]
+    pub(in crate::moonlight) fn pcm_filter(
+        &self,
+    ) -> Option<impl FnMut(&mut [[i16; 2]]) + Send + use<>> {
+        self.bound.as_ref()?.processing.pcm_filter.open()
+    }
     #[cfg(any(target_os = "linux", windows))]
     pub(in crate::moonlight) fn pcm_observer(&self) -> Option<impl Fn(&[[i16; 2]]) + Send + use<>> {
         self.bound.as_ref()?.processing.pcm.pcm()
@@ -151,7 +159,7 @@ mod broker {
             processing::{
                 AUDIO_PLAN, CAPTURE_OBSERVE, ENCODER_OBSERVE, ENCODER_PLAN, GAMEPAD_FILTER,
                 GAMEPAD_OBSERVE, GAMEPAD_PLAN, HAPTICS_OBSERVE, INPUT_PLAN, LAUNCH_PLAN,
-                PCM_OBSERVE,
+                PCM_FILTER, PCM_OBSERVE,
             },
         },
     };
@@ -162,7 +170,7 @@ mod broker {
         grants: [Option<Vec<Grant>>; HOOKS.len()],
     }
 
-    const HOOKS: [&str; 11] = [
+    const HOOKS: [&str; 12] = [
         AUDIO_PLAN.name(),
         INPUT_PLAN.name(),
         GAMEPAD_PLAN.name(),
@@ -170,6 +178,7 @@ mod broker {
         ENCODER_PLAN.name(),
         ENCODER_OBSERVE.name(),
         CAPTURE_OBSERVE.name(),
+        PCM_FILTER.name(),
         PCM_OBSERVE.name(),
         GAMEPAD_OBSERVE.name(),
         GAMEPAD_FILTER.name(),
@@ -223,11 +232,19 @@ mod broker {
                 encoder,
                 observe,
                 capture,
+                pcm_filter,
                 pcm,
                 pads,
                 filter,
                 haptics,
             ] = &self.grants;
+            if info.audio
+                && let Some(grants) = pcm_filter
+            {
+                plans
+                    .pcm_filter
+                    .register(&self.graph, grants, info, subject);
+            }
             if info.audio
                 && let Some(grants) = pcm
             {
