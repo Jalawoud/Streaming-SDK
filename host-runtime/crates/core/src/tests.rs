@@ -3318,3 +3318,48 @@ fn simulated_desktop(
 
 #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
 mod studio_target;
+
+#[cfg(moonlight_host)]
+#[test]
+fn greeter_only_admits_the_enrolled_desktop_and_observes_revocation() {
+    let database = Database::new();
+    let enrolled = Device::new();
+    let other = Device::new();
+    let pin = crate::moonlight::certificate_id(&enrolled.cert);
+    let mut service = Service::configure(&database, |pairing| pairing.for_greeter(pin));
+    service.enable_streaming();
+    for device in [&enrolled, &other] {
+        service
+            .pairing
+            .host
+            .trust(&device.cert, Some("paired"))
+            .unwrap();
+    }
+    let request = |device: &Device, target: &str| {
+        https(
+            &service.server,
+            &service.pairing.host.cert,
+            Some(device),
+            target,
+        )
+    };
+    let launch =
+        "/launch?appid=1&mode=1280x720x60&rikey=81818181818181818181818181818181&rikeyid=-7";
+    for route in ["/applist", launch, "/cancel"] {
+        assert!(request(&other, route).contains("status_code=\"403\""));
+    }
+    for route in ["/pair", "/unpair", "/resume", "/actions/clipboard"] {
+        assert!(request(&enrolled, route).contains("status_code=\"403\""));
+    }
+    let list = request(&enrolled, "/applist");
+    assert_eq!(list.matches("<App>").count(), 1, "{list}");
+    assert_eq!(field(&list, "AppTitle"), "Desktop");
+    assert!(!request(&enrolled, &launch.replace("appid=1", "appid=2")).contains("<gamesession>1"));
+    let response = request(&enrolled, launch);
+    assert!(
+        response.contains("<gamesession>1</gamesession>"),
+        "{response}"
+    );
+    service.pairing.host.forget(&enrolled.cert).unwrap();
+    assert!(request(&enrolled, "/applist").contains("status_code=\"403\""));
+}

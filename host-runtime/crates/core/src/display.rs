@@ -14,6 +14,7 @@ use streaming_host_sdk::{
 };
 
 pub(crate) struct DisplayModule {
+    pub(crate) desktop: bool,
     settings: Reader,
     diagnostics: CaptureDiagnostics,
 }
@@ -21,6 +22,7 @@ pub(crate) struct DisplayModule {
 impl DisplayModule {
     pub(crate) fn register(settings: &PluginSettings) -> Result<Self, Error> {
         Ok(Self {
+            desktop: false,
             settings: settings
                 .register_builtin(MODULE_ID, streaming_host_display_engine::schema())?,
             diagnostics: CaptureDiagnostics::stderr(),
@@ -28,10 +30,12 @@ impl DisplayModule {
     }
 
     pub(crate) fn manages_screen(&self) -> bool {
-        self.settings
-            .snapshot()
-            .and_then(|snapshot| snapshot.decode::<Settings>())
-            .is_ok_and(|s| s.manage)
+        !self.desktop
+            && self
+                .settings
+                .snapshot()
+                .and_then(|snapshot| snapshot.decode::<Settings>())
+                .is_ok_and(|s| s.manage)
     }
 
     pub(crate) fn prepare_hdr(
@@ -67,6 +71,9 @@ impl DisplayModule {
                 }
             }
         };
+        if self.desktop && private {
+            return Err("private monitors require managed Virtual Screen capture".into());
+        }
         let request = Request {
             connector: source.connector,
             card: source.card,
@@ -82,14 +89,14 @@ impl DisplayModule {
         } else {
             prepare_hdr(
                 request,
-                settings.manage,
+                settings.manage && !self.desktop,
                 settings.exclusive,
                 hdr,
                 logger.clone(),
                 cancelled,
             )
         };
-        check_outcome(&logger, settings.manage, &completion);
+        check_outcome(&logger, settings.manage && !self.desktop, &completion);
         preparing.result(&completion.result);
         let session = completion.result?;
         if private && session.route() != Route::Owned {

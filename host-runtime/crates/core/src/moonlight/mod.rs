@@ -565,6 +565,15 @@ impl Sessions {
                 &self.logger,
             ));
         }
+        if let Some(allowed) = pairing.greeter_client {
+            return if certificate_id(certificate) == allowed {
+                Ok(library::xml(&[], false))
+            } else {
+                Err(Failure::Forbidden(
+                    "This device has no sign-in display grant",
+                ))
+            };
+        }
         // A 10-bit encoder alone does not prove that this display can
         // present HDR. Unknown connector capabilities leave the claim off.
         #[cfg(target_os = "linux")]
@@ -753,6 +762,14 @@ impl Sessions {
         use protocol::hooks::{Outcome, Stage};
         use selection::Role;
         pairing.authorize_launch(certificate, || Ok(()))?;
+        if pairing
+            .greeter_client
+            .is_some_and(|allowed| certificate_id(certificate) != allowed)
+        {
+            return Err(Failure::Forbidden(
+                "This device has no sign-in display grant",
+            ));
+        }
         let exclusive = pairing.extensions.exclusive(fields)?;
         if self.parallel
             != pairing

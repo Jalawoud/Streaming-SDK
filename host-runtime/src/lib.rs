@@ -280,15 +280,17 @@ impl Application {
         {
             return Err("expected a single host state directory name".into());
         }
+        let args: Vec<_> = args.into_iter().collect();
+        let portable =
+            matches!(args.as_slice(), [verb, flag, ..] if verb == "serve" && flag == "--portable");
         Product {
             id: self.id,
             name: self.name,
             version: self.version,
             previous_names: self.previous_names,
-            user_service: self.user_service,
+            user_service: if portable { None } else { self.user_service },
         }
         .install()?;
-        let args: Vec<_> = args.into_iter().collect();
         if matches!(args.as_slice(), [flag] if flag == "--version") {
             println!("{} {}", self.name, self.version);
             return Ok(());
@@ -417,6 +419,18 @@ fn dispatch(
                     "uses normal CPU priority because CAP_SYS_NICE is unavailable"
                 }
             );
+        }
+        if database == "--portable" {
+            let [directory, options @ ..] = peers else {
+                return Err("usage: serve --portable ABSOLUTE_DIRECTORY [--init-port PORT] [--lan | PEER_IP ...]".into());
+            };
+            let directory = Path::new(directory);
+            if !directory.is_absolute() {
+                return Err("portable state needs an absolute directory".into());
+            }
+            #[cfg(windows)]
+            std::fs::create_dir_all(directory)?;
+            return serve(app, args, &directory.join("core.sqlite"), options, selected);
         }
         return serve(app, args, Path::new(database), peers, selected);
     }
@@ -755,6 +769,17 @@ fn serve_with_operator(
             "The original built-in plugins will run instead.",
         );
     }
+    // Validate the whole profile before any log or database is created.
+    #[cfg(target_os = "linux")]
+    let portable_store = if args.get(1).is_some_and(|flag| flag == "--portable") {
+        Some(streaming_host_module_state::protected::portable_core_store(
+            database
+                .parent()
+                .ok_or("missing portable state directory")?,
+        )?)
+    } else {
+        None
+    };
     let logs = init_logs(database)?;
     if let Err(error) = logs.start_diagnostics() {
         let _ = streaming_host_module_state::diagnostic_logger("vibeshine-core").log_warning(
@@ -772,6 +797,46 @@ fn serve_with_operator(
                 .into(),
         );
     }
+    // Explicit arguments make older host selections reject supervised startup
+    // rather than silently running an unrestricted process in a service.
+    let (supervised, background, devices) = match devices {
+        [flag, rest @ ..] if matches!(flag.as_str(), "--supervised" | "--discovery-only") => {
+            if !cfg!(feature = "host-service") || args.get(1).is_some_and(|arg| arg == "--portable")
+            {
+                return Err(
+                    "service supervision requires a service-enabled, installed host".into(),
+                );
+            }
+            (true, flag == "--discovery-only", rest)
+        }
+        _ => (false, false, devices),
+    };
+    #[cfg(all(feature = "host-service", moonlight_host))]
+    let (greeter, devices) = match devices {
+        [flag, pin, rest @ ..] if flag == "--greeter-client" => {
+            if args.get(1).is_some_and(|arg| arg == "--portable") {
+                return Err("a portable host cannot serve a login screen".into());
+            }
+            if background || pin.len() != 64 {
+                return Err(
+                    "expected one greeter certificate fingerprint and a desktop session".into(),
+                );
+            }
+            let digest = <[u8; 32]>::try_from(
+                data_encoding::HEXLOWER.decode(pin.to_ascii_lowercase().as_bytes())?,
+            )
+            .map_err(|_| "expected one SHA-256 certificate fingerprint")?;
+            (Some(digest), rest)
+        }
+        _ => (None, devices),
+    };
+    #[cfg(not(all(feature = "host-service", moonlight_host)))]
+    let greeter: Option<[u8; 32]> = None;
+    #[cfg(target_os = "linux")]
+    let (desktop, devices) = match devices {
+        [flag, value, rest @ ..] if flag == "--desktop-source" => (Some(value), rest),
+        _ => (None, devices),
+    };
     let (init_port, devices) = match devices {
         [flag, port, rest @ ..] if flag == "--init-port" => (Some(port.parse::<u16>()?), rest),
         _ => (None, devices),
@@ -795,7 +860,12 @@ fn serve_with_operator(
         return Err("serve expects IPv4 Moonlight peers".into());
     }
     peers.push(loopback.into());
-    let protected = streaming_host_module_state::protected::core_store()?;
+    #[cfg(not(target_os = "linux"))]
+    let portable_store = None;
+    let protected = match portable_store {
+        Some(store) => store,
+        None => streaming_host_module_state::protected::core_store()?,
+    };
     let audit = Arc::new(MemoryAuditRecorder::new(NonZeroUsize::new(1024).unwrap()));
     let host = NetworkHost::new(audit.clone(), Arc::new(StderrEmergencyLog));
     let pairing = Pairing::open_with_protected(database, protected.as_ref(), notify)?
@@ -803,9 +873,26 @@ fn serve_with_operator(
     #[cfg(any(target_os = "linux", windows))]
     let pairing = pairing.with_root_trust(root_trust);
     let pairing = configure_clients(pairing, &host)?;
+    #[cfg(target_os = "linux")]
+    let pairing = match desktop {
+        Some(value) if value.starts_with("greeter:") && greeter.is_none() => {
+            return Err("a display-manager source requires an enrolled greeter client".into());
+        }
+        Some(value) => pairing.with_desktop_source(value)?,
+        None => pairing,
+    };
     #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
     let pairing = portable::attach(pairing, libraries, app.id, database);
-    let pairing = Arc::new(pairing);
+    #[cfg(moonlight_host)]
+    let pairing = match greeter {
+        Some(pin) => pairing.for_greeter(pin),
+        None => pairing,
+    };
+    let pairing = Arc::new(if background {
+        pairing.for_discovery()
+    } else {
+        pairing
+    });
     pairing.apply_log_settings(&logs)?;
     let mut sessions = Vec::new();
     if let Some(path) = std::env::var_os("VIBESHINE_SESSION_HOOKS") {
@@ -858,7 +945,7 @@ fn serve_with_operator(
             "The console could not install its graceful interrupt handler",
         );
     }
-    if session_providers::supervised() {
+    if session_providers::supervised() || supervised {
         // Only the launcher's anonymous stdin pipe keeps this instance alive.
         // Losing the supervisor follows the same shutdown route as Ctrl+C.
         let stopping = stopping.clone();
@@ -897,7 +984,7 @@ fn serve_with_operator(
                         (!lan).then_some(peers.as_slice()),
                     );
                 }
-                let rtsp = (cfg!(moonlight_host) && streaming)
+                let rtsp = (cfg!(moonlight_host) && streaming && !background)
                     .then(|| SocketAddr::from((bind, port + 21)));
                 #[cfg(moonlight_host)]
                 let extra = rtsp
@@ -917,6 +1004,19 @@ fn serve_with_operator(
                 let network = host.plugin_network("vibeshine-core", grants);
                 let mut moonlight =
                     PairingService::bind(pairing.clone(), host.clone(), &network, http, https)?;
+                if background {
+                    // The unattended listener has neither a management console
+                    // nor an application/RTSP endpoint in Session 0.
+                    return Ok(((moonlight, None), None));
+                }
+                #[cfg(moonlight_host)]
+                if greeter.is_some() {
+                    // Keep the greeter independent of management, phone pairing,
+                    // library synchronization and secondary streaming targets.
+                    let rtsp = rtsp.ok_or("a sign-in display requires streaming ports")?;
+                    moonlight.enable_desktop_streaming(&network, rtsp)?;
+                    return Ok(((moonlight, None), None));
+                }
                 let mut console = AdminService::start_managed(
                     pairing.clone(),
                     protected.clone(),
@@ -963,15 +1063,17 @@ fn serve_with_operator(
                 };
                 #[cfg(not(moonlight_host))]
                 let stream_error = None;
-                Ok(((moonlight, console), stream_error))
+                Ok(((moonlight, Some(console)), stream_error))
             })?;
         let moonlight = moonlight.start()?;
         ready(&pairing, moonlight.http_addr())?;
         #[cfg(moonlight_host)]
         let (mut discovery, mut discovery_failed): (Option<Advertisement>, _) = (None, false);
+        if let Some(console) = &console {
+            eprint!("Web console https://{}/  |  ", console.local_addr());
+        }
         eprintln!(
-            "Web console https://{}/  |  Moonlight HTTP {} and HTTPS {}",
-            console.local_addr(),
+            "Moonlight HTTP {} and HTTPS {}",
             moonlight.http_addr(),
             moonlight.https_addr(),
         );
@@ -996,10 +1098,12 @@ fn serve_with_operator(
                 }
                 discovery_failed = result.is_err();
             }
-            updates.tick();
-            core_updates.tick();
-            if let Err(error) = console.sync_game_libraries() {
-                eprintln!("Could not read game integration settings: {error}");
+            if let Some(console) = &console {
+                updates.tick();
+                core_updates.tick();
+                if let Err(error) = console.sync_game_libraries() {
+                    eprintln!("Could not read game integration settings: {error}");
+                }
             }
             match wait.recv_timeout(std::time::Duration::from_secs(60)) {
                 Ok(()) => break,
