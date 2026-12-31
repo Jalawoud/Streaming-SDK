@@ -97,9 +97,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             assert!(r.first_frame.is_multiple_of(80));
             if matches!(r.stream.app_id, 43 | 44 | 47 | 48) {
                 if r.first_frame == 0 {
-                    store
-                        .put_json("filter_entered", &r.stream.app_id)
-                        .map_err(|_| InterfaceError::ProviderFailed)?;
+                    let app = r.stream.app_id;
+                    let entered = move || store.put_json("filter_entered", &app);
+                    if matches!(app, 44 | 47) {
+                        // The test needs a durable marker before a stall or exit.
+                        entered().map_err(|_| InterfaceError::ProviderFailed)?;
+                    } else {
+                        // A disk sync can exceed the entire multi-stage audio
+                        // budget. The parent independently awaits this one-shot
+                        // receipt for malformed and declined replies.
+                        std::thread::Builder::new()
+                            .spawn(entered)
+                            .map_err(|_| InterfaceError::ProviderFailed)?;
+                    }
                 }
                 match r.stream.app_id {
                     43 if r.first_frame % 240 == 80 => {
