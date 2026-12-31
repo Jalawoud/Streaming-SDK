@@ -1431,25 +1431,47 @@ fn moonlight_discovery_publishes_and_retires_the_bound_http_port() {
         .config
         .save(&serde_json::json!({"sunshine_name": name}), false, None)
         .unwrap();
+    let other_db = Database::new();
+    let other = Service::configure(&other_db, apollo::install);
+    other
+        .pairing
+        .config
+        .save(&serde_json::json!({"sunshine_name": name}), false, None)
+        .unwrap();
     let server = s.server.start().unwrap();
     let http = server.http_addr();
+    let other_server = other.server.start().unwrap();
+    let other_port = other_server.http_addr().port();
     let browser = ServiceDaemon::new().unwrap();
     let events = browser.browse("_nvstream._tcp.local.").unwrap();
     let mut advertisement = discovery::Advertisement::start(&s.pairing, http.port()).unwrap();
+    let _other = discovery::Advertisement::start(&other.pairing, other_port).unwrap();
+    let mut expected = std::collections::HashMap::from([
+        (
+            format!("streaming-host-{}.local.", s.pairing.host.id),
+            http.port(),
+        ),
+        (
+            format!("streaming-host-{}.local.", other.pairing.host.id),
+            other_port,
+        ),
+    ]);
+    let mut instances = std::collections::HashMap::new();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    let fullname = loop {
-        let event = events
+    while !expected.is_empty() {
+        if let ServiceEvent::ServiceResolved(info) = events
             .recv_deadline(deadline)
-            .expect("resolve the published host");
-        if let ServiceEvent::ServiceResolved(info) = event
-            && info.get_hostname() == format!("streaming-host-{}.local.", s.pairing.host.id)
+            .expect("resolve both same-name hosts")
+            && let Some(port) = expected.remove(info.get_hostname())
         {
-            assert_eq!(info.get_fullname(), format!("{name}._nvstream._tcp.local."));
-            assert_eq!(info.get_port(), http.port());
+            assert!(info.get_fullname().starts_with(&name));
+            assert_eq!(info.get_port(), port);
             assert!(!info.get_addresses_v4().is_empty());
-            break info.get_fullname().to_owned();
+            instances.insert(port, info.get_fullname().to_owned());
         }
-    };
+    }
+    let fullname = instances.remove(&http.port()).unwrap();
+    assert_ne!(fullname, instances[&other_port]);
     assert_eq!(
         field(&exchange(socket(http), "/serverinfo"), "hostname"),
         name
