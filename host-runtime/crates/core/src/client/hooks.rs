@@ -263,6 +263,11 @@ pub(crate) struct RequestContext {
 }
 
 impl RequestContext {
+    /// Process-local counter, unrelated to client identity or wire credentials.
+    pub(crate) fn log_id(&self) -> u64 {
+        self.id
+    }
+
     pub(crate) fn new() -> Self {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(1);

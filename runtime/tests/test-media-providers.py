@@ -144,8 +144,15 @@ def test(package, backend, runtime):
             json.dumps(dict(binding, id=owner, name=name)), encoding="utf-8")
         change(owner, {"direction": direction, "strength": 25})
     (directory / "video-filter.json").unlink()
-    # Neither knows the other, so the picture stays as it is until the user
-    # picks one. Which of them came first does not matter.
+    # Independent stages compose in stable ID order, even with no peer API.
+    assert not manage("state")["choices"]
+    original, stacked = video()
+    assert original == baseline and stacked != baseline
+    # A single explicit exclusive request stops automatic composition.
+    exclusive = directory / "video-filter.down.json"
+    declared = json.loads(exclusive.read_text(encoding="utf-8"))
+    declared["claims"] = {"video-filter": "exclusive"}
+    exclusive.write_text(json.dumps(declared), encoding="utf-8")
     question, = manage("state")["choices"]
     assert question["claim"] == "video-filter" and question["needed"] and not question["active"]
     assert video() == [baseline, baseline]
@@ -155,7 +162,7 @@ def test(package, backend, runtime):
         assert question["active"] == [owner] and not question["needed"]
         original, results[name] = video()
         assert original == baseline
-    assert len({baseline, *results.values()}) == 3, results
+    assert len({baseline, stacked, *results.values()}) == 4, results
     if not WINDOWS:
         # A broken draw library must leave the active filter and playback intact.
         draw = directory / "video-draw.zoom.json"
@@ -169,7 +176,7 @@ def test(package, backend, runtime):
         report.write_bytes(b"")
     shutil.copy2(EXAMPLES / "video-filter.json", directory)
     assert video() == [baseline, lighter]
-    print("Two filters that do not know each other: the user picks one, and nothing changes before that.")
+    print("Independent filters compose. An exclusive claim requires a choice and both choices work.")
 
     if WINDOWS:
         assert events() == ["video-render opened 0 0", "video-render closed 60 1"]

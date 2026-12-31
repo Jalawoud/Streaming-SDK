@@ -975,6 +975,7 @@ public final class StreamingCatalog {
     public static final String METHOD_PACKAGES_PROTECTED_SERVE_CORE = "protected.serve_core";
     public static final String METHOD_PACKAGES_PROTECTED_SERVE_MODULE = "protected.serve_module";
     public static final String METHOD_PACKAGES_DISPLAY_ACTIVE_TARGETS = "display.active_targets";
+    public static final String METHOD_PACKAGES_ASSIGNED_REVIEW = "assigned.review";
     public static final String METHOD_PACKAGES_ENCODER_REVIEW = "encoder.review";
     public static final String METHOD_PACKAGES_PERMISSIONS_VALIDATE = "permissions.validate";
     public static final String METHOD_PACKAGES_PERMISSIONS_LIST = "permissions.list";

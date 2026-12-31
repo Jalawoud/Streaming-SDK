@@ -92,11 +92,16 @@ pub(super) fn prepare(
     if let Some(record) = &ctx.pairing.extensions.test_first_encoder {
         let _ = record.set(encoder.selected()?);
     }
-    let synthetic = if ctx
-        .hooks
-        .client
-        .as_ref()
-        .is_some_and(|s| s.remote.is_some())
+    #[cfg(all(test, target_os = "linux"))]
+    let continuous = ctx.pairing.extensions.test_synthetic_desktop;
+    #[cfg(not(all(test, target_os = "linux")))]
+    let continuous = false;
+    let synthetic = if continuous
+        || ctx
+            .hooks
+            .client
+            .as_ref()
+            .is_some_and(|s| s.remote.is_some())
     {
         Some(
             CaptureLayer::start_with_context(

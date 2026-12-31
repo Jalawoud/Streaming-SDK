@@ -25,7 +25,7 @@ unsafe_code = "deny"
 lifecycle-tests = []
 json = ["dep:serde", "serde/derive", "dep:serde_json"]
 interfaces = ["json", "serde/rc", "dep:semver"]
-worker = ["interfaces", "dep:rustix", "dep:windows-sys"]
+worker = ["interfaces", "dep:rustix", "dep:windows-sys", "dep:windows"]
 
 [dependencies]
 semver = { version = "1", optional = true }
@@ -36,6 +36,10 @@ serde_json = { version = "1", optional = true }
 rustix = { version = "1.1", features = ["event", "net"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", optional = true, features = [
+    "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common",
+] }
 windows-sys = { version = "0.61", optional = true, features = [
     "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading",
 ] }
@@ -131,4 +135,13 @@ required-features = ["worker"]
 
 [[example]]
 name = "cpu_processor"
+required-features = ["worker"]
+
+[[example]]
+name = "launch_target"
+required-features = ["worker"]
+
+[[test]]
+name = "sample_worker"
+harness = false
 required-features = ["worker"]

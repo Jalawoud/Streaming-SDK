@@ -1072,119 +1072,38 @@ fn repair_test(root: &Path, sandbox: bool) -> Result<()> {
 
 #[cfg(all(streaming_media, not(windows)))]
 fn repair_test(root: &Path, sandbox: bool) -> Result<()> {
-    // Host side layout of StreamingAdaptiveRepairFrameV1 and its tails.
-    #[repr(C)]
-    #[derive(Default)]
-    struct Schedule {
-        decoded: u64,
-        refresh: u32,
-        period: u32,
-        target: u64,
-        fraction: f32,
-    }
-    #[repr(C)]
-    #[derive(Default)]
-    struct Stall {
-        wait: u32,
-        fraction: f32,
-    }
-    #[repr(C)]
-    struct Frame {
-        size: u32,
-        epoch: u32,
-        id: u64,
-        frame: *const FrameMeta,
-        // next, yuv, next_yuv, context, back, target, user, draw_next
-        unused: [Context; 8],
-        previous: u64,
-        now: u64,
-        schedule: *mut Schedule,
-        adaptive: u32,
-        stall: *mut Stall,
-        overlap: u64,
-        decode: u64,
-        draw: u64,
-        handoff: u64,
-        earliest: *mut u64,
-        observe: u32,
-    }
-    let source = factory::<VideoRepair>(root, Slot::VideoRepair, sandbox)?;
-    #[cfg(linux_pyrowave)]
-    let mut planner = source.vulkan_repair(MODE, Profile::H264, 500)?;
-    #[cfg(not(linux_pyrowave))]
-    let mut planner = {
-        let mut open = video_open(MODE, Profile::H264);
-        open.flags |= 8;
-        source.open_with_device(open, ptr::null_mut(), 500)?
-    };
-    assert_eq!(planner.module().api.capabilities, 8 | 16);
-    #[cfg(linux_pyrowave)]
-    assert!(planner.deadline_swap());
-    let (ctx, repair) = planner.callback();
-    for id in 1..=4u64 {
-        let now = id * 16667;
-        let meta = FrameMeta {
-            tags: [id as u32, id as u32 * 1500, 1, 0],
-            receive_us: now - 300,
-            reassembled_us: now - 200,
-            decode_submit_us: now - 150,
-            capture_host_us: 8877,
-            modeled_lead_us: 123,
-            ..Default::default()
-        };
-        let mut schedule = Schedule {
-            decoded: now - 100,
-            refresh: 8000,
-            ..Default::default()
-        };
-        let mut earliest = 0;
-        let mut stall = Stall::default();
-        let request = Frame {
-            size: size_of::<Frame>() as u32,
-            epoch: 1,
-            id,
-            frame: &meta,
-            unused: [ptr::null_mut(); 8],
-            previous: now - 14667,
-            now,
-            schedule: &mut schedule,
-            adaptive: 1,
-            stall: &mut stall,
-            overlap: 17,
-            decode: 101,
-            draw: 102,
-            handoff: 103,
-            earliest: &mut earliest,
-            observe: u32::from(id == 3),
-        };
-        let mut phase = 0;
-        // SAFETY: the request and output slots remain live for this callback.
-        let code = unsafe { repair(ctx, ptr::from_ref(&request).cast(), &mut phase) };
-        if id == 4 {
-            if sandbox {
-                assert!(code < 0);
-                assert_eq!((schedule.target, earliest, phase, stall.wait), (0, 0, 0, 0));
-            } else {
-                assert_eq!(schedule.target, now + 40000);
-            }
-            break;
-        }
-        assert_eq!(code, i32::from(id == 2));
-        if id != 3 {
-            assert_eq!(
-                (schedule.target, schedule.period, earliest),
-                (now + 2000, 16667, now + 500)
-            );
-        }
-        if id == 2 {
-            assert_eq!((phase, schedule.fraction, stall.wait), (2625, 0.75, 7000));
-            assert!((stall.fraction - 1.125).abs() < 0.001);
-        }
-    }
-    eprintln!("sandbox={sandbox} repair metadata, bounded scheduling and rejection passed");
-    eprintln!(
-        "sandbox={sandbox} STREAMING_REPAIR_VULKAN_FSR fraction 0.75 phase 2625 stall 7000, STREAMING_REPAIR_DEADLINE_SWAP advertised, Vulkan selector enabled={}",
-        cfg!(linux_pyrowave)
-    );
-    Ok(())
+    super::repairtest::exercise(
+        factory::<VideoRepair>(root, Slot::VideoRepair, sandbox)?,
+        MODE,
+        sandbox,
+    )
+}
+
+#[cfg(all(streaming_media, target_os = "linux"))]
+#[test]
+#[ignore = "requires Linux offscreen OpenGL, SDK User workers and a C compiler"]
+fn isolated_repair_pixels() -> Result<()> {
+    assert_eq!(std::env::var("SDL_VIDEODRIVER")?, "offscreen");
+    let tmp = tempfile::tempdir()?;
+    fixture(
+        tmp.path(),
+        Slot::VideoRepair,
+        "callbacks",
+        "isolated_callbacks",
+    )?;
+    let source = factory::<VideoRepair>(tmp.path(), Slot::VideoRepair, true)?;
+    let sdl = sdl2::init()?;
+    let video = sdl.video()?;
+    let window = video.window("repair", 256, 256).hidden().opengl().build()?;
+    let driver = sdl2::render::drivers()
+        .position(|d| d.name == "opengl")
+        .ok_or("no GL renderer")?;
+    let mut canvas = window
+        .into_canvas()
+        .index(driver as u32)
+        .accelerated()
+        .build()?;
+    canvas.clear();
+    canvas.present();
+    super::repairtest::run(source, MODE, true, Some(&mut canvas))
 }

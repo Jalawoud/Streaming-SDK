@@ -3,12 +3,13 @@
 use super::packaged::{Provider, Slot};
 use crate::control::Result;
 use std::sync::OnceLock;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use streaming_security::{Mediator, Operation};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Command {
+    Unprivileged,
     Host(String),
     Stream,
     Video,
@@ -24,15 +25,15 @@ static ACTIVE: std::sync::Mutex<Option<Command>> = std::sync::Mutex::new(None);
 
 // Worker registry keys include the actual activation, not just the provider
 // path. A reconnect can leave a retiring observer alive in another thread.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) fn generation() -> u64 {
     GENERATION.load(Ordering::Acquire)
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) fn rotate() {
     GENERATION.fetch_add(1, Ordering::AcqRel);
 }
@@ -43,8 +44,11 @@ pub(crate) struct Scope;
 
 impl Drop for Scope {
     fn drop(&mut self) {
-        #[cfg(any(target_os = "linux", windows))]
-        rotate();
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        {
+            super::sandbox::retire_local();
+            rotate();
+        }
         #[cfg(any(windows, target_os = "linux"))]
         super::sdk_worker::shutdown();
         ACTIVE.lock().unwrap().take();
@@ -59,7 +63,9 @@ impl Command {
             ["video-fixture" | "demo-video", ..] => Self::Video,
             ["--audio-worker" | "--local-audio-worker", ..]
             | ["data-stream-v1", "audio-output"] => Self::Audio,
-            ["audio-fixture"] => Self::AudioFixture,
+            // Both forms delegate output to a separate audio worker. The
+            // fixture process itself holds no package callbacks.
+            ["audio-fixture"] | ["audio-fixture", "--channels=2"] => Self::AudioFixture,
             ["data-stream-v1", "data-output"] => Self::Data,
             ["input-status"] => Self::Input,
             ["plugins", "check-media"] => Self::CheckMedia,
@@ -144,12 +150,26 @@ impl Command {
 // Ordinary library tests use synthetic native fixtures. Permit a serial
 // regression test to exercise the full stock worker startup on its own
 // thread without changing a process environment or any command grants.
-#[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
+#[cfg(all(
+    test,
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, target_env = "gnu")
+    )
+))]
 std::thread_local! {
     static TEST_WORKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
+#[cfg(all(
+    test,
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, target_env = "gnu")
+    )
+))]
 pub(crate) fn test_in_worker<T>(run: impl FnOnce() -> T) -> T {
     struct Restore(bool);
     impl Drop for Restore {
@@ -161,45 +181,89 @@ pub(crate) fn test_in_worker<T>(run: impl FnOnce() -> T) -> T {
     run()
 }
 
-// The launcher supplies its saved Diagnostics preference before spawning a
-// backend. Freeze the choice before any plugin or callback can run.
-pub(crate) fn isolated() -> bool {
-    #[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
-    if TEST_WORKER.get() {
-        return true;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PackageMode {
+    LinkedOnly,
+    Workers,
+    Native,
+}
+
+fn package_mode(available: bool, setting: Option<&std::ffi::OsStr>) -> PackageMode {
+    if !available {
+        PackageMode::LinkedOnly
+    } else if setting == Some("off".as_ref()) {
+        PackageMode::Native
+    } else {
+        PackageMode::Workers
     }
-    static ISOLATED: OnceLock<bool> = OnceLock::new();
-    *ISOLATED.get_or_init(|| {
-        cfg!(any(windows, target_os = "linux"))
-            && !cfg!(test)
-            && std::env::var_os("STREAMING_CORE_SANDBOX").as_deref() != Some("off".as_ref())
+}
+
+// Freeze the launcher preference before the first provider call. A missing
+// worker backend never implies permission to execute downloaded code.
+fn mode() -> PackageMode {
+    #[cfg(all(
+        test,
+        any(
+            target_os = "linux",
+            target_os = "macos",
+            all(windows, target_env = "gnu")
+        )
+    ))]
+    if TEST_WORKER.get() {
+        return PackageMode::Workers;
+    }
+    static MODE: OnceLock<PackageMode> = OnceLock::new();
+    *MODE.get_or_init(|| {
+        if cfg!(test) {
+            return PackageMode::Native;
+        }
+        package_mode(
+            cfg!(any(target_os = "linux", windows, target_os = "macos")),
+            std::env::var_os("STREAMING_CORE_SANDBOX").as_deref(),
+        )
     })
 }
 
+pub(crate) fn isolated() -> bool {
+    mode() == PackageMode::Workers
+}
+
+pub(crate) fn native_packages() -> bool {
+    mode() == PackageMode::Native
+}
+
 pub(crate) fn playback(live: bool, managed: bool) -> Result<Scope> {
-    #[cfg(any(target_os = "linux", windows))]
+    let scope = enter(&[if live { "stream" } else { "video-fixture" }])?;
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     if managed {
         super::sandbox::prepare_managed();
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     let _ = managed;
-    enter(&[if live { "stream" } else { "video-fixture" }])
+    Ok(scope)
 }
 
 pub(crate) fn enter(args: &[&str]) -> Result<Scope> {
-    if cfg!(any(windows, target_os = "linux")) && !isolated() && !cfg!(test) {
+    if native_packages() && !cfg!(test) {
         eprintln!("[plugins] WARNING: native core plugins have full client access");
+    }
+    #[cfg(target_os = "macos")]
+    if isolated() && !cfg!(test) {
+        eprintln!(
+            "[plugins] App Sandbox required for external media, application built-ins remain linked"
+        );
     }
     super::native::install_frame_clock();
     let mut active = ACTIVE.lock().unwrap();
     if active.is_some() {
         return Err("another client command is active".into());
     }
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     super::sandbox::prepare_local(args);
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     rotate();
-    *active = Command::select(args);
+    // An operation with no grants still owns its scope until it exits.
+    *active = Some(Command::select(args).unwrap_or(Command::Unprivileged));
     Ok(Scope)
 }
 
@@ -230,6 +294,29 @@ pub(crate) fn callbacks(slot: Slot, provider: &Provider) -> Result<Mediator> {
 mod tests {
     use super::*;
     use streaming_security::Level;
+
+    #[test]
+    fn absent_worker_backend_never_selects_native_package_code() {
+        for setting in [
+            None,
+            Some("on"),
+            Some("off"),
+            Some("false"),
+            Some("OFF"),
+            Some(""),
+        ] {
+            let value = setting.map(std::ffi::OsStr::new);
+            assert_eq!(package_mode(false, value), PackageMode::LinkedOnly);
+            assert_eq!(
+                package_mode(true, value),
+                if setting == Some("off") {
+                    PackageMode::Native
+                } else {
+                    PackageMode::Workers
+                }
+            );
+        }
+    }
 
     #[test]
     fn only_the_selected_host_action_is_available() {
@@ -323,5 +410,140 @@ mod tests {
         assert!(check.allows("video-pacing", 1, "settings"));
         assert!(!Command::Audio.permits(Slot::Renderer));
         assert!(!Command::Data.permits(Slot::Audio));
+    }
+
+    #[test]
+    fn command_grants_are_exact_and_revocable() {
+        use Slot::*;
+        let all = [
+            LauncherUi,
+            ClientProtocol,
+            Pacing,
+            Host,
+            Session,
+            SessionHooks,
+            Decoder,
+            Renderer,
+            VideoFilter,
+            VideoRepair,
+            VideoSource,
+            VideoDraw,
+            Controllers,
+            Desktop,
+            Audio,
+            Data,
+        ];
+        let media = &all[3..];
+        let video = [
+            Pacing,
+            Decoder,
+            Renderer,
+            VideoFilter,
+            VideoRepair,
+            VideoSource,
+            VideoDraw,
+        ];
+        let cases: &[(&[&str], Command, &[Slot])] = &[
+            (&["plugins", "manage", "state"], Command::Unprivileged, &[]),
+            (
+                &["probe", "127.0.0.1"],
+                Command::Host("probe".into()),
+                &[Host],
+            ),
+            (&["stream", "127.0.0.1", "game"], Command::Stream, &all[2..]),
+            (&["video-fixture", "clip"], Command::Video, &video),
+            (&["demo-video"], Command::Video, &video),
+            (&["--audio-worker"], Command::Audio, &[Audio]),
+            (&["--local-audio-worker", "2"], Command::Audio, &[Audio]),
+            (
+                &["data-stream-v1", "audio-output"],
+                Command::Audio,
+                &[Audio],
+            ),
+            (&["data-stream-v1", "data-output"], Command::Data, &[Data]),
+            (&["audio-fixture"], Command::AudioFixture, &[]),
+            (
+                &["audio-fixture", "--channels=2"],
+                Command::AudioFixture,
+                &[],
+            ),
+            (&["input-status"], Command::Input, &[Controllers]),
+            (&["plugins", "check-media"], Command::CheckMedia, media),
+            (
+                &["plugins", "check-pacing"],
+                Command::CheckPacing,
+                &[Pacing],
+            ),
+        ];
+        for args in [
+            &["audio-fixture", "--channels=6"][..],
+            &["data-stream-v1", "video-render"],
+            &["plugins", "check-media", "extra"],
+        ] {
+            assert!(Command::select(args).is_none());
+        }
+        let mut checks = 0;
+        for (args, command, slots) in cases {
+            let selected = Command::select(args).unwrap_or(Command::Unprivileged);
+            assert_eq!(selected, *command, "{args:?}");
+            for slot in all {
+                for (settings, plan) in [(false, false), (true, false), (false, true), (true, true)]
+                {
+                    checks += 1;
+                    let grant = selected.binding_callbacks(slot, "core.fixture", settings, plan);
+                    if !slots.contains(&slot) {
+                        assert!(grant.is_err(), "{args:?} {slot:?}");
+                        continue;
+                    }
+                    let grant = grant.unwrap();
+                    let mut expected = vec!["inspect"];
+                    match command {
+                        Command::CheckMedia => (),
+                        Command::CheckPacing => {
+                            if settings {
+                                expected.push("settings");
+                            }
+                        }
+                        _ => {
+                            expected.push("open");
+                            if settings {
+                                expected.push("settings");
+                            }
+                            match slot {
+                                Host => expected.push(if *command == Command::Stream {
+                                    "authorize"
+                                } else {
+                                    "probe"
+                                }),
+                                Controllers if *command == Command::Stream => {
+                                    expected.extend(["map", "telemetry", "feedback_at"]);
+                                }
+                                Renderer => expected.push("window"),
+                                Decoder if plan => expected.push("decoder-plan"),
+                                VideoDraw if plan => expected.push("effect-plan"),
+                                VideoDraw | VideoRepair | VideoSource => expected.push("device"),
+                                _ => (),
+                            }
+                        }
+                    }
+                    assert_eq!(grant.grants().level(), Level::User);
+                    assert_eq!(grant.grants().operations().len(), expected.len());
+                    for operation in &expected {
+                        assert!(grant.allows(slot.interface(), 1, operation));
+                        assert!(!grant.allows(slot.interface(), 2, operation));
+                        assert!(!grant.allows_worker(operation));
+                    }
+                    grant.revoke();
+                    for operation in expected {
+                        assert!(!grant.allows(slot.interface(), 1, operation));
+                    }
+                }
+            }
+            eprintln!(
+                "PASS {command:?} {args:?} across {} slots and four grant variants",
+                all.len()
+            );
+        }
+        assert_eq!(checks, 896);
     }
 }

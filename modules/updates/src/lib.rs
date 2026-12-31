@@ -149,6 +149,78 @@ fn read(reader: impl Read, limit: usize) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+
+/// Fetch bounded bytes from an operator-configured HTTPS module repository.
+/// Transport does not authenticate a release. The caller must still verify its
+/// signed metadata, scope, size and content before installation.
+pub fn fetch_https(base: &str, name: &str, limit: usize) -> Result<Vec<u8>> {
+    if !name.split('/').all(coordinate) || !(1..=536_870_912).contains(&limit) {
+        return Err("invalid module resource or size".into());
+    }
+    if !base.starts_with("https://") || base.contains(['?', '#', '@']) {
+        return Err("expected an HTTPS module repository".into());
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .timeout_global(Some(Duration::from_secs(120)))
+        .build()
+        .into();
+    let initial = if github::canonical(base).is_some() {
+        format!(
+            "{}/releases/latest/download/{name}",
+            github::repository(base)
+        )
+    } else {
+        format!("{}/{name}", base.trim_end_matches('/'))
+    };
+    let mut url = initial.clone();
+    let mut response = agent.get(&url).call()?;
+    for _ in 0..2 {
+        if !response.status().is_redirection() {
+            break;
+        }
+        let next = response
+            .headers()
+            .get("location")
+            .ok_or("missing module release location")?
+            .to_str()?;
+        if !github::release_redirect(&initial, &url, next) {
+            return Err("unexpected module release location".into());
+        }
+        url = next.to_string();
+        response = agent.get(&url).call()?;
+    }
+    if response.status() != 200 {
+        return Err("unexpected module response".into());
+    }
+    read(response.body_mut().as_reader(), limit)
+}
+
+#[test]
+fn https_transport_requires_bounded_repository_resources() {
+    for path in [
+        "",
+        "../release.json",
+        "obj//digest",
+        "objects/.",
+        "/absolute",
+        "x?a",
+        "a%2fb",
+    ] {
+        assert!(fetch_https("https://localhost", path, 1).is_err());
+    }
+    for url in [
+        "http://localhost",
+        "/local",
+        "https://x?a",
+        "https://user@x",
+        "https://x#ref",
+    ] {
+        assert!(fetch_https(url, "release.json", 1).is_err());
+    }
+    assert!(fetch_https("https://localhost", "release.json", usize::MAX).is_err());
+}
+
 fn atomic(file: &Path, bytes: &[u8]) -> Result<()> {
     let mut temp = tempfile::NamedTempFile::new_in(file.parent().ok_or("no module directory")?)?;
     temp.write_all(bytes)?;
@@ -242,43 +314,7 @@ impl<'a> Store<'a> {
         if Path::new(base).is_absolute() {
             return read(File::open(Path::new(base).join(name))?, limit);
         }
-        if !base.starts_with("https://") || base.contains(['?', '#', '@']) {
-            return Err("use HTTPS or an absolute repository path".into());
-        }
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(120)))
-            .build()
-            .into();
-        let initial = if github::canonical(base).is_some() {
-            format!(
-                "{}/releases/latest/download/{name}",
-                github::repository(base)
-            )
-        } else {
-            format!("{}/{name}", base.trim_end_matches('/'))
-        };
-        let mut url = initial.clone();
-        let mut response = agent.get(&url).call()?;
-        for _ in 0..2 {
-            if !response.status().is_redirection() {
-                break;
-            }
-            let next = response
-                .headers()
-                .get("location")
-                .ok_or("missing module release location")?
-                .to_str()?;
-            if !github::release_redirect(&initial, &url, next) {
-                return Err("unexpected module release location".into());
-            }
-            url = next.to_string();
-            response = agent.get(&url).call()?;
-        }
-        if response.status() != 200 {
-            return Err("unexpected module response".into());
-        }
-        read(response.body_mut().as_reader(), limit)
+        fetch_https(base, name, limit)
     }
     fn state(&self) -> Result<State> {
         match File::open(self.root.join("state.json")) {

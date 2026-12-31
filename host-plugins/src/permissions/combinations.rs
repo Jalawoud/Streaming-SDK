@@ -6,18 +6,78 @@ use streaming_host_sdk::privileges::{
 };
 use streaming_security::{Combination, CombinationAction};
 
-const BUILTINS: [&str; 4] = [
-    "network-file-read",
-    "network-encoder",
-    "network-process",
-    "network-protected",
+use CombinationAction::{Confirm, Warn};
+use streaming_host_sdk::interfaces::extensions::{EVENTS, MAJOR};
+use streaming_host_sdk::settings::peer;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Network,
+    Read,
+    Write,
+    Encoder,
+    Processor,
+    Protected,
+    Video,
+    Audio,
+    PeerEdit,
+    Publish,
+}
+
+fn classify(op: &Operation) -> Option<Kind> {
+    if op.interface == WORKER_INTERFACE && op.major == WORKER_MAJOR {
+        return Some(match op.operation.as_str() {
+            "encoder" => Encoder,
+            "process" => Processor,
+            "protected" => Protected,
+            "media.raw_video" | "media.coded_video" | "capture" | "capture.admin"
+            | "capture.read" | "capture.read.admin" => Video,
+            "media.opus" => Audio,
+            name if name == "network" || NetworkTransport::parse(name).is_some() => Network,
+            name => match FileAction::parse(name)?.0 {
+                FileAction::Read => Read,
+                FileAction::Write => Write,
+            },
+        });
+    }
+    if peer::field(&op.operation).is_some() {
+        return Some(PeerEdit);
+    }
+    (op.interface == EVENTS && op.major == MAJOR && op.operation.starts_with("publish."))
+        .then_some(Publish)
+}
+
+use Kind::*;
+const BUILTINS: &[(&str, CombinationAction, Kind, Kind)] = &[
+    ("network-file-read", Confirm, Read, Network),
+    ("network-encoder", Confirm, Encoder, Network),
+    ("network-process", Confirm, Processor, Network),
+    ("network-protected", Confirm, Protected, Network),
+    ("network-video", Confirm, Video, Network),
+    ("network-audio", Confirm, Audio, Network),
+    ("write-protected", Confirm, Protected, Write),
+    ("write-video", Warn, Video, Write),
+    ("write-encoder", Warn, Encoder, Write),
+    ("write-process", Warn, Processor, Write),
+    ("write-audio", Warn, Audio, Write),
+    ("write-read", Warn, Read, Write),
+    ("network-peer-edit", Warn, PeerEdit, Network),
+    ("publish-protected", Warn, Protected, Publish),
+    ("publish-video", Warn, Video, Publish),
+    ("publish-encoder", Warn, Encoder, Publish),
+    ("publish-process", Warn, Processor, Publish),
+    ("publish-audio", Warn, Audio, Publish),
 ];
+
+fn builtin(id: &str) -> bool {
+    BUILTINS.iter().any(|rule| rule.0 == id)
+}
 
 pub(crate) fn validate(rules: &[Combination]) -> Result<(), Error> {
     if rules.len() > 32
         || rules
             .iter()
-            .any(|r| BUILTINS.contains(&r.id.as_str()) || r.left.len() + r.right.len() > 128)
+            .any(|r| builtin(&r.id) || r.left.len() + r.right.len() > 128)
     {
         return Err("reserved combination name or deployment policy too large".into());
     }
@@ -41,35 +101,30 @@ pub(super) fn applicable(
         rule.left.retain(|op| available.contains(op));
         rule.right.retain(|op| available.contains(op));
     }
-    let mut network = Vec::new();
-    let mut data: [Vec<Operation>; 4] = Default::default();
-    for op in available {
-        if op.interface != WORKER_INTERFACE || op.major != WORKER_MAJOR {
+    let classified: Vec<_> = available
+        .iter()
+        .filter_map(|op| Some((classify(op)?, op)))
+        .collect();
+    let members = |kind| {
+        classified
+            .iter()
+            .filter(|(k, _)| *k == kind)
+            .map(|(_, op)| (*op).clone())
+            .collect::<Vec<_>>()
+    };
+    for &(id, action, source, destination) in BUILTINS {
+        let left = members(source);
+        if left.is_empty() {
             continue;
         }
-        match op.operation.as_str() {
-            "encoder" => data[1].push(op.clone()),
-            "process" => data[2].push(op.clone()),
-            "protected" => data[3].push(op.clone()),
-            name if matches!(FileAction::parse(name), Some((FileAction::Read, _))) => {
-                data[0].push(op.clone());
-            }
-            name if name == "network" || NetworkTransport::parse(name).is_some() => {
-                network.push(op.clone());
-            }
-            _ => (),
-        }
-    }
-    if !network.is_empty() {
-        for (id, left) in BUILTINS.into_iter().zip(data) {
-            if !left.is_empty() {
-                rules.push(Combination {
-                    id: id.into(),
-                    action: CombinationAction::Confirm,
-                    left,
-                    right: network.clone(),
-                });
-            }
+        let right = members(destination);
+        if !right.is_empty() {
+            rules.push(Combination {
+                id: id.into(),
+                action,
+                left,
+                right,
+            });
         }
     }
     Ok(rules)
@@ -118,21 +173,38 @@ impl DeploymentPolicy {
 /// on the next decision or registration. Do not write during a console GET.
 pub(super) fn project_legacy(review: &mut super::Review) -> Result<(), Error> {
     use streaming_host_sdk::state::StateError;
-    if !review.combinations.is_empty() {
-        return Ok(());
-    }
-    if !review.confirmed_combinations.is_empty() {
+    // Preserve deployment rules and already confirmed pairs. Recompute only
+    // host defaults, including on rows that already have older built-ins.
+    let custom: Vec<_> = review
+        .combinations
+        .iter()
+        .filter(|r| !builtin(&r.id))
+        .cloned()
+        .collect();
+    let rules = applicable(&review.available, &custom)?;
+    if review.combinations.is_empty() && !review.confirmed_combinations.is_empty() {
         return Err(StateError::InvalidValue.into());
     }
-    let rules = applicable(&review.available, &[])?;
-    if rules.is_empty() {
+    if review.combinations == rules {
         return Ok(());
     }
+    if !review.combinations.iter().all(|r| rules.contains(r)) {
+        return Err(StateError::InvalidValue.into());
+    }
+    Combination::check(
+        &review.combinations,
+        &review.approved,
+        &review.confirmed_combinations,
+    )?;
     review.revision = review
         .revision
         .checked_add(1)
         .ok_or(StateError::LimitExceeded)?;
-    if rules.iter().any(|r| r.matches(&review.approved)) {
+    if rules.iter().any(|r| {
+        r.action == Confirm && !review.combinations.contains(r) && r.matches(&review.approved)
+    }) {
+        review.confirmed_combinations.clear();
+        review.automatic = false;
         review.status = super::Status::Pending;
         review.approved.clear();
     }
@@ -222,24 +294,93 @@ mod tests {
             "encoder",
             "process",
             "protected",
-            "audio_plan",
+            "media.raw_video",
+            "media.coded_video",
+            "capture",
+            "capture.admin",
+            "capture.read",
+            "capture.read.admin",
+            "media.opus",
+            "network.udp.video",
+            "network.tcp.reports",
         ]
         .map(worker)
         .to_vec();
-        assert!(applicable(&grants, &[])?.is_empty());
-        grants.push(worker("network.udp.video"));
-        grants.push(worker("network.tcp.reports"));
+        grants.push(Operation {
+            interface: "example.controller".into(),
+            major: 1,
+            operation: "streaming.settings.set.rumble".into(),
+        });
+        grants.push(Operation {
+            interface: EVENTS.into(),
+            major: MAJOR,
+            operation: "publish.status".into(),
+        });
         let rules = applicable(&grants, &[])?;
         assert_eq!(rules.len(), BUILTINS.len());
-        for (rule, id) in rules.iter().zip(BUILTINS) {
+        for (rule, &(id, action, _, _)) in rules.iter().zip(BUILTINS) {
             assert_eq!(rule.id, id);
-            assert_eq!(rule.left.len(), 1);
-            assert_eq!(rule.right.len(), 2);
-            assert_eq!(rule.action, CombinationAction::Confirm);
+            assert_eq!(rule.action, action);
             assert!(validate(std::slice::from_ref(rule)).is_err());
+            for a in &rule.left {
+                for b in &rule.right {
+                    let pair = [a.clone(), b.clone()];
+                    assert_eq!(
+                        Combination::check(&rules, &pair, &[]).is_ok(),
+                        action == Warn
+                    );
+                    assert_eq!(
+                        Combination::check(&rules, &pair, &[id.into()]).is_ok(),
+                        action == Confirm
+                    );
+                }
+            }
         }
-        assert!(Combination::check(&rules, &grants, &["network-encoder".into()]).is_err());
-        Combination::check(&rules, &grants, &BUILTINS.map(String::from))?;
+        let ordinary = [
+            "network",
+            "state",
+            "settings",
+            "observe",
+            "capture_observe",
+            "input_plan",
+            "gamepad_plan",
+            "gpu",
+            "audio_plan",
+        ]
+        .map(worker);
+        assert!(applicable(&ordinary, &[])?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn existing_confirmations_survive_notices_but_not_new_sensitive_pairs() -> Result<(), Error> {
+        let grants = ["network", "encoder", "media.opus", "file.write.output"].map(worker);
+        let db = Database::in_memory()?;
+        let module = candidate(&grants[..2], &grants[2..])?;
+        let deployment = serde_json::from_value(json!([grants, []]))?;
+        let mut old = write(&db, |tx| {
+            super::super::register(tx, &module, "existing", &deployment, None)
+        })?
+        .0;
+        old.combinations.retain(|r| r.id == "network-encoder");
+        old.confirmed_combinations.push("network-encoder".into());
+        old.status = Status::Approved;
+        old.approved = vec![
+            worker("network"),
+            worker("encoder"),
+            worker("file.write.output"),
+        ];
+        let mut safe = old.clone();
+        project_legacy(&mut safe)?;
+        assert_eq!(safe.status, Status::Approved);
+        assert_eq!(safe.confirmed_combinations, ["network-encoder"]);
+        old.approved.push(worker("media.opus"));
+        project_legacy(&mut old)?;
+        assert_eq!(old.status, Status::Pending);
+        assert!(old.approved.is_empty() && old.confirmed_combinations.is_empty());
+        let revision = old.revision;
+        project_legacy(&mut old)?;
+        assert_eq!(old.revision, revision);
         Ok(())
     }
 

@@ -97,6 +97,20 @@ fn local_image_limit_follows_the_client_plugin_feature_and_platform() {
         any(target_os = "linux", windows)
     ))]
     assert_eq!(values[name], streaming_client_plugins::local::MAX_IMAGE);
+    let name = "streaming_client_plugins::plugins::local::MAX_DATA";
+    let data = query(name.as_bytes());
+    assert_eq!(
+        data.contains_key(name),
+        cfg!(all(
+            any(feature = "client-managers", feature = "client"),
+            target_os = "linux"
+        ))
+    );
+    #[cfg(all(
+        any(feature = "client-managers", feature = "client"),
+        target_os = "linux"
+    ))]
+    assert_eq!(data[name], streaming_client_plugins::local::MAX_DATA);
 }
 
 #[test]

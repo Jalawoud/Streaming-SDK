@@ -47,7 +47,12 @@ int main(int argc, char **argv) {
     while (fread(&meta, sizeof(meta), 1, stdin)) {
         CHECK(meta.tags[0] == index && !meta.tags[3] && meta.decode_submit_us);
         CHECK(fread(plane, FRAME, 1, stdin));
+#ifdef STREAMING_FIXTURE_LUMA
+        static const uint8_t luma[] = {STREAMING_FIXTURE_LUMA};
+        CHECK(index < sizeof(luma) && plane[0] == luma[index] && plane[FRAME - 1] == 128);
+#else
         CHECK(plane[0] == 16 + index && plane[FRAME - 1] == 128);
+#endif
         if (active) {
             for (unsigned i = index; i < PIXELS; i += SIDE) plane[i] ^= 127;
         }

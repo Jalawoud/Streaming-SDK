@@ -252,12 +252,12 @@ impl Context<'_> {
     }
 
     fn log_assessment(&self, route: &str, cause: &str, outcome: &str, audit_id: u64) {
-        let mut warning = Warning::new(
-            &format!("{route} could not fulfill a Moonlight operation"),
-            cause,
-            outcome,
-        )
-        .for_operation("moonlight.media", FailureAction::FailOperation);
+        let message = match self.hooks.connection_id {
+            Some(id) => format!("Moonlight connection #{id}: {route} operation failed"),
+            None => format!("{route} could not fulfill a Moonlight operation"),
+        };
+        let mut warning = Warning::new(&message, cause, outcome)
+            .for_operation("moonlight.media", FailureAction::FailOperation);
         warning.audit_id = Some(audit_id);
         let _ = self.logger.record_warning(warning);
     }
@@ -496,6 +496,20 @@ pub(super) fn prepare(
     color_retry: &mut CaptureColorRetry<'_>,
     deadline: Instant,
 ) -> Result<Prepared, Error> {
+    #[cfg(test)]
+    if ctx.pairing.extensions.test_synthetic_desktop {
+        // Use ordinary PLAY, encoding and transport with a black video source.
+        // Never acquire a desktop, lease or input device in this test.
+        assert!(
+            !ctx.hooks
+                .client
+                .as_ref()
+                .unwrap()
+                .grants()
+                .uses_input_provider()
+        );
+        return remote_input::prepare(ctx, remote_input_key.0, config, attempt, settings, deadline);
+    }
     if ctx.hooks.client.as_ref().is_some_and(|s| s.input_only) {
         return remote_input::prepare(ctx, remote_input_key.0, config, attempt, settings, deadline);
     }
@@ -780,6 +794,7 @@ pub(super) fn prepare(
         control.set_hdr(picture_hdr_state(&first, config));
     }
     ctx.hooks.configure_encoder(&mut encode_config);
+    let input_kind = encode_config.input;
     let color = ctx.hooks.prepare_color(&mut encode_config, ctx.logger);
     let mut registry = ctx.pairing.encoder().playback_registry(&encode_config);
     ctx.hooks.attach_encoder_policy(&mut registry);
@@ -818,7 +833,7 @@ pub(super) fn prepare(
         encode_config,
         &mut request,
         ctx.hooks.prefer_encoder(),
-        move |context| hooks.picture_encoder(context, color),
+        move |context| hooks.desktop_encoder(context, color, input_kind),
     )
     .inspect_err(&mut retry_sdr)?;
     encoder
@@ -1210,12 +1225,17 @@ pub(super) fn run(
     prepared: Ready,
     application: Option<super::application::Running>,
 ) {
+    let attempt = claim.attempt;
+    let _ = ctx.logger.info(format!("Moonlight connection #{attempt}: PLAY reply sent; waiting for authenticated control and UDP video probe"));
     if let Err(error) = stream(&ctx, claim, peer_ip, config, prepared, application) {
         let cause = error.downcast_ref::<io::Error>().map_or_else(
             || "A required media or control operation did not complete".to_owned(),
             |io| format!("A stream I/O operation failed ({})", io.kind()),
         );
-        ctx.warn(&cause, "The media worker exits and releases its providers");
+        ctx.warn(
+            &format!("Connection #{attempt}: {cause}"),
+            "The media worker exits and releases its providers",
+        );
     }
 }
 
@@ -1503,6 +1523,7 @@ fn stream(
             };
             if !media_connected {
                 media_connected = true;
+                let _ = ctx.logger.info(format!("Moonlight connection #{}: control authenticated and UDP video probe received after {} ms", claim.attempt, started.elapsed().as_millis()));
                 if let Some(running) =
                     claim.resume_application(desktop.as_ref().map(|d| &d.display))
                 {
@@ -1946,7 +1967,14 @@ fn stream(
     // by encoder recovery. An already recorded critical decision wins over
     // an otherwise graceful stop, and later assessments cannot target it.
     if let Some(action) = settle_termination(&settlement, &termination) {
-        ctx.log_decision(action.reason().as_str(), action.audit_id().get());
+        let cause = format!(
+            "{}; elapsed={} ms; control authenticated={}; video probe received={}; media connected={media_connected}",
+            action.reason().as_str(),
+            started.elapsed().as_millis(),
+            peer.authenticated.is_some(),
+            video_peer.is_some()
+        );
+        ctx.log_decision(&cause, action.audit_id().get());
         close_code = termination_code(action.reason());
         terminal = true;
         // A withdrawal retires this connection. The claim checks whether
@@ -1972,6 +2000,16 @@ fn stream(
             .client
             .as_ref()
             .is_some_and(|s| s.remote_monitor().is_some());
+    #[cfg(all(test, target_os = "linux"))]
+    if paused && ctx.pairing.extensions.test_synthetic_desktop {
+        // Only a real authenticated media disconnect may retain the fixture.
+        assert!(desktop.is_none() && synthetic.is_some() && application.is_none());
+        claim.retain_game(
+            &mut application,
+            DisplayHold::fixture(config.mode, ctx.logger.clone()),
+            None,
+        );
+    }
     if (paused || monitor)
         && let Some(Desktop { display, .. }) = desktop.as_ref()
     {

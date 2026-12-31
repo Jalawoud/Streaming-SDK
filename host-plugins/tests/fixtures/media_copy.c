@@ -72,6 +72,9 @@ static vs_status observe(void *context, const vs_stream *s, const vs_media *m, v
     if (m->sequence == 18) {
         *out = (vs_outcome){ .action = VS_DEGRADED, .reason = "Fixture status changed",
                              .effect = "The original video is unchanged" };
+    } else if (m->sequence == 19) {
+        *out = (vs_outcome){ .action = VS_FALLBACK, .reason = "Fixture selected a fallback",
+                             .effect = "The original video is unchanged" };
     } else {
         out->action = VS_FULFILLED;
     }

@@ -189,7 +189,7 @@ pub(crate) struct Scope {
     read: Option<bool>,
     fields: fields::Fields,
     audio_cursor: u64,
-    media_slot: Option<usize>,
+    media_slot: Option<Arc<pcm::Lease>>,
     pacing_cursor: u64,
     pending: Option<Pending>,
     last_action: Option<Instant>,
@@ -757,6 +757,20 @@ impl Scope {
             let observe = controller::SUPPORTED
                 && (self.grants.contains(&Grant::ControllerActivity)
                     || self.grants.contains(&Grant::ControllerPlayers));
+            #[cfg(any(sdl_controllers, test))]
+            let mut navigation = None;
+            #[cfg(any(sdl_controllers, test))]
+            let accepted = accepted
+                && (!self.grants.contains(&Grant::Navigation) || {
+                    navigation = self.viewer.navigation.grant(
+                        &self.id,
+                        self.digest,
+                        self.launcher.as_ref()?.revoked.clone(),
+                        self.current.clone(),
+                        &self.grants,
+                    );
+                    navigation.is_some()
+                });
             let accepted =
                 accepted && (!observe || self.controller_lease().is_some()) && self.grant_media();
             self.read = Some(accepted);
@@ -768,14 +782,8 @@ impl Scope {
                 }
                 self.fields.refresh();
                 #[cfg(any(sdl_controllers, test))]
-                if self.grants.contains(&Grant::Navigation) {
-                    self.navigation = self.viewer.navigation.grant(
-                        &self.id,
-                        self.digest,
-                        self.launcher.as_ref()?.revoked.clone(),
-                        self.current.clone(),
-                        &self.grants,
-                    );
+                {
+                    self.navigation = navigation;
                 }
                 self.snapshot().ok()
             } else {

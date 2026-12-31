@@ -21,6 +21,8 @@ struct Registration {
     permission_combinations: Vec<streaming_security::Combination>,
     #[serde(default)]
     media: WorkerMedia,
+    #[serde(default)]
+    files: Vec<streaming_sandbox::files::FileGrant>,
 }
 
 fn failed(reason: &str) {
@@ -77,6 +79,9 @@ impl SignedEncoderProvider {
             })?
             .with_configured_drivers(config.package.drivers)
             .inspect_err(|_| failed("The signed package has conflicting driver declarations"))?;
+        if !config.files.is_empty() {
+            module = module.with_files(&config.files)?;
+        }
         module.combinations = config.permission_combinations;
         let provider = match host {
             Some(host) => Self::with_network(module, config.worker_account, config.media, host),

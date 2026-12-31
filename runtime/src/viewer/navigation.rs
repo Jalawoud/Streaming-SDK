@@ -16,10 +16,25 @@ const BUTTONS: [(u32, &str); 6] = [
 const EXPIRY_MS: u64 = 250;
 const OPEN_EVENT: u64 = 7;
 
-#[derive(Default)]
+// Match the approved controller-hook bound. Admission fails visibly at
+// capacity. Input sampling never allocates and never waits for a registrant.
+const MAX_HOOKS: usize = 16;
+
 pub(crate) struct Navigation {
-    owner: Mutex<Weak<Lease>>,
+    id: u64,
+    leases: Mutex<[Weak<Lease>; MAX_HOOKS]>,
     epoch: AtomicU64,
+}
+
+impl Default for Navigation {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            leases: Mutex::default(),
+            epoch: AtomicU64::new(0),
+        }
+    }
 }
 
 pub(super) struct Lease {
@@ -81,10 +96,19 @@ impl Navigation {
         grants: &BTreeSet<Grant>,
     ) -> Option<Arc<Lease>> {
         let suffix = hook.strip_prefix("core.session-hooks")?;
-        let mut owner = self.owner.lock().ok()?;
-        if owner.upgrade().is_some_and(|old| old.current()) {
+        let mut slots = self.leases.lock().ok()?;
+        // Never register the same panel identity twice. Distinct workers
+        // opening different panels need independent input histories.
+        if slots
+            .iter()
+            .filter_map(Weak::upgrade)
+            .any(|old| old.suffix == suffix && old.image == image && old.current())
+        {
             return None;
         }
+        let slot = slots
+            .iter_mut()
+            .find(|old| old.upgrade().is_none_or(|lease| !lease.current()))?;
         let lease = Arc::new(Lease {
             suffix: suffix.into(),
             image,
@@ -103,7 +127,10 @@ impl Navigation {
                 }),
             }),
         });
-        *owner = Arc::downgrade(&lease);
+        if !lease.current() {
+            return None;
+        }
+        *slot = Arc::downgrade(&lease);
         self.epoch.fetch_add(1, Ordering::Release);
         Some(lease)
     }
@@ -185,13 +212,19 @@ impl Lease {
 /// Owned by the trusted sampling thread, before desktop contributions.
 #[derive(Default)]
 pub(crate) struct Cursor {
+    id: u64,
     seen: u64,
-    owner: Weak<Lease>,
-    previous: Option<u32>,
+    routes: [Route; MAX_HOOKS],
     requesting: bool,
     captured: u32,
-    panel: bool,
     pub(crate) capture_pad: bool,
+}
+
+#[derive(Default)]
+struct Route {
+    owner: Weak<Lease>,
+    previous: Option<u32>,
+    panel: bool,
 }
 
 impl Cursor {
@@ -219,75 +252,88 @@ impl Cursor {
         self.capture_pad = false;
         let current = buttons.unwrap_or(0);
         self.captured &= current;
+        if self.id != nav.id {
+            self.id = nav.id;
+            self.seen = 0;
+        }
         let epoch = nav.epoch.load(Ordering::Acquire);
-        if epoch != self.seen {
-            self.previous = None;
-            self.panel = false;
-            let Ok(owner) = nav.owner.try_lock() else {
-                return self.captured;
-            };
-            self.owner = owner.clone();
+        if epoch != self.seen
+            && let Ok(slots) = nav.leases.try_lock()
+        {
+            for (route, lease) in self.routes.iter_mut().zip(slots.iter()) {
+                // Retain a sibling's held button state across unrelated
+                // approvals. A new reader must sample a fresh edge.
+                if self.seen == 0 || !route.owner.ptr_eq(lease) {
+                    *route = Route {
+                        owner: lease.clone(),
+                        ..Default::default()
+                    };
+                }
+            }
             self.seen = epoch;
         }
-        if epoch == 0 {
+        if self.seen == 0 {
             return self.captured;
         }
-        let Some(lease) = self.owner.upgrade() else {
-            return self.captured;
-        };
-        if !focused
-            || buttons.is_none()
-            || !lease.current()
-            || lease
-                .now()
-                .saturating_sub(lease.heartbeat.load(Ordering::Acquire))
-                > EXPIRY_MS
-        {
-            self.previous = None;
-            self.panel = false;
-            lease.pending.store(0, Ordering::Release);
+        let chord_available = self.captured & OPEN == 0;
+        for route in &mut self.routes {
+            let Some(lease) = route.owner.upgrade() else {
+                continue;
+            };
+            if !focused
+                || buttons.is_none()
+                || !lease.current()
+                || lease
+                    .now()
+                    .saturating_sub(lease.heartbeat.load(Ordering::Acquire))
+                    > EXPIRY_MS
+            {
+                route.previous = None;
+                route.panel = false;
+                lease.pending.store(0, Ordering::Release);
+                if let Some(buttons) = &lease.buttons {
+                    buttons.observe(lease.now(), None);
+                }
+                continue;
+            }
+            let own =
+                panel.is_some_and(|p| p.focus && p.name == lease.suffix && p.image == lease.image);
+            if route.panel && !own {
+                // A menu was dismissed or covered before queued input arrived.
+                lease.pending.store(0, Ordering::Release);
+            }
+            let was_open = route.panel;
+            route.panel = own;
             if let Some(buttons) = &lease.buttons {
-                buttons.observe(lease.now(), None);
+                buttons.observe(lease.now(), (own || panel.is_none()).then_some(current));
             }
-            return self.captured;
-        }
-        let own =
-            panel.is_some_and(|p| p.focus && p.name == lease.suffix && p.image == lease.image);
-        if self.panel && !own {
-            // A menu was dismissed or covered before queued input arrived.
-            lease.pending.store(0, Ordering::Release);
-        }
-        let was_open = self.panel;
-        self.panel = own;
-        if let Some(buttons) = &lease.buttons {
-            buttons.observe(lease.now(), (own || panel.is_none()).then_some(current));
-        }
-        self.capture_pad = own && lease.capture;
-        if self.capture_pad {
-            self.captured |= current;
-        }
-        let Some(previous) = self.previous.replace(current) else {
-            return self.captured;
-        };
-        if own {
-            for (index, &(mask, _)) in BUTTONS.iter().enumerate() {
-                if current & mask == 0 {
-                    continue;
-                }
-                self.captured |= mask;
-                if was_open && previous & mask == 0 {
-                    lease.push(index as u64 + 1);
-                }
+            if own && lease.capture {
+                self.capture_pad = true;
+                self.captured |= current;
             }
-        } else if panel.is_none()
-            && current == OPEN
-            && previous & OPEN != OPEN
-            && self.captured & OPEN == 0
-        {
-            self.captured |= OPEN;
-            lease.push(OPEN_EVENT);
-        } else if panel.is_none() && edge && request == lease.image {
-            lease.push(OPEN_EVENT);
+            let Some(previous) = route.previous.replace(current) else {
+                continue;
+            };
+            if own {
+                for (index, &(mask, _)) in BUTTONS.iter().enumerate() {
+                    if current & mask == 0 {
+                        continue;
+                    }
+                    self.captured |= mask;
+                    if was_open && previous & mask == 0 {
+                        lease.push(index as u64 + 1);
+                    }
+                }
+            } else if panel.is_none()
+                && current == OPEN
+                && previous & OPEN != OPEN
+                && chord_available
+            {
+                self.captured |= OPEN;
+                lease.push(OPEN_EVENT);
+            } else if panel.is_none() && edge && request == lease.image {
+                lease.push(OPEN_EVENT);
+            }
         }
         self.captured
     }
@@ -331,6 +377,42 @@ mod tests {
     }
 
     #[test]
+    fn address_and_session_identity_bound_concurrent_routes() {
+        let subscribe = |nav: &Navigation, name: &str, byte: u8| {
+            nav.grant(
+                name,
+                Some([byte; 32]),
+                Default::default(),
+                Arc::new(|| true),
+                &BTreeSet::from([Grant::Navigation]),
+            )
+            .unwrap()
+        };
+        let a = Navigation::default();
+        let b = Navigation::default();
+        let first = subscribe(&a, "core.session-hooks.first", 1);
+        let second = subscribe(&a, "core.session-hooks.second", 2);
+        let third = subscribe(&b, "core.session-hooks.third", 3);
+        let mut cursor = Cursor::default();
+        cursor.route_request(&a, true, None, Some(0), None);
+        cursor.route_request(&a, true, None, Some(0), Some([2; 32]));
+        assert!(first.read().unwrap().is_empty());
+        assert_eq!(second.read().unwrap(), ["open"]);
+        // Never route to an old viewer while a new one is registering.
+        let lock = b.leases.lock().unwrap();
+        cursor.route_request(&b, true, None, Some(0), None);
+        assert_eq!(cursor.route(&b, true, None, Some(OPEN)), 0);
+        assert!(first.read().unwrap().is_empty());
+        assert!(second.read().unwrap().is_empty());
+        drop(lock);
+        assert_eq!(cursor.route(&b, true, None, Some(OPEN)), 0);
+        assert!(third.read().unwrap().is_empty());
+        cursor.route(&b, true, None, Some(0));
+        assert_eq!(cursor.route(&b, true, None, Some(OPEN)), OPEN);
+        assert_eq!(third.read().unwrap(), ["open"]);
+    }
+
+    #[test]
     fn a_slow_consumer_loses_expired_actions_and_capture() {
         let nav = Navigation::default();
         let lease = Arc::new(Lease {
@@ -345,7 +427,7 @@ mod tests {
             capture: false,
             buttons: None,
         });
-        *nav.owner.lock().unwrap() = Arc::downgrade(&lease);
+        nav.leases.lock().unwrap()[0] = Arc::downgrade(&lease);
         nav.epoch.store(1, Ordering::Release);
         let mut cursor = Cursor::default();
         cursor.route(&nav, true, None, Some(0));
@@ -380,8 +462,8 @@ mod tests {
             .unwrap();
         assert!(
             nav.grant(
-                "core.session-hooks.other",
-                None,
+                "core.session-hooks.menu",
+                panel.image,
                 Default::default(),
                 Arc::new(|| true),
                 &BTreeSet::new(),

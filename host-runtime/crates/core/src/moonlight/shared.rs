@@ -27,10 +27,17 @@ impl Channel {
             .as_ref()
             .is_some_and(|launch| launch.pending() && Instant::now() >= launch.expires)
         {
-            *slot = None;
+            let launch = slot.take().expect("expired pending launch");
+            let reason = format!(
+                "Connection #{}: RTSP deadline ({} s) expired; {}",
+                launch.attempt,
+                LAUNCH_TIMEOUT.as_secs(),
+                launch.negotiation.progress()
+            );
+            drop(launch);
             streaming_host_services::plugin_cleanup::warn_within(
                 &self.logger,
-                "The paired client did not finish RTSP negotiation before the deadline",
+                reason,
                 "Moonlight launch expired",
                 "The host released the pending launch so another client can connect",
                 Duration::ZERO,
@@ -95,6 +102,7 @@ impl Sessions {
 /// only borrows the lifetime token. It cannot transfer ownership of a game.
 #[derive(Clone, Default)]
 pub(super) struct Game {
+    pub(super) target: Option<super::extensions::targets::Receipt>,
     pub(super) lifetime: Arc<()>,
     #[cfg(windows)]
     pub(super) activity: streaming_host_sdk::application::windows::Activity,

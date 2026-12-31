@@ -16,6 +16,7 @@ use streaming_client_plugins::{
 };
 mod audio;
 mod bridge;
+mod grants;
 mod picture;
 mod surface;
 

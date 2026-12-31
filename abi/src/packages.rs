@@ -442,6 +442,14 @@ impl Endpoint for Packages {
                 return json(sdk(sdk::interfaces::display::active_targets())?);
             }
             #[cfg(any(target_os = "linux", windows))]
+            "assigned.review" => {
+                let (config, module) =
+                    sdk(sdk::interfaces::assigned::Config::load(&parse::<PathBuf>(
+                        input,
+                    )?))?;
+                return json(sdk(config.review(&module, &self.db))?);
+            }
+            #[cfg(any(target_os = "linux", windows))]
             "encoder.review" => {
                 let settings = sdk::Manager::new(self.db.clone());
                 let (_, provider) = sdk(sdk::interfaces::SignedEncoderProvider::from_config(

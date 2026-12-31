@@ -85,7 +85,28 @@ impl Database {
 }
 impl Drop for Database {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        // A retiring worker can still own the last SQLite connection. If
+        // this fixture unlinks its database first, SQLite may leave the WAL
+        // and shared-memory index behind. Clean only this random test name.
+        if std::fs::remove_file(&self.0).is_ok() {
+            for suffix in ["sqlite-wal", "sqlite-shm", "sqlite-journal"] {
+                let _ = std::fs::remove_file(self.0.with_extension(suffix));
+            }
+        }
+    }
+}
+
+#[test]
+fn disposable_pairing_removes_its_own_sidecars() {
+    let db = Database::new();
+    let files = ["sqlite", "sqlite-wal", "sqlite-shm", "sqlite-journal"]
+        .map(|extension| db.0.with_extension(extension));
+    for path in &files {
+        std::fs::File::create_new(path).unwrap();
+    }
+    drop(db);
+    for path in files {
+        assert!(!path.try_exists().unwrap());
     }
 }
 
@@ -2536,8 +2557,13 @@ mod usbip;
 
 #[cfg(moonlight_host)]
 fn encrypted_h264_play(xml: &str, key: &[u8; 16]) -> String {
-    use crate::moonlight::{TestDirection, TestOpener, TestSealer};
     assert_eq!(field(xml, "gamesession"), "1", "{xml}");
+    encrypted_h264_exchange(xml, key, "640", "480")
+}
+
+#[cfg(moonlight_host)]
+fn encrypted_h264_exchange(xml: &str, key: &[u8; 16], width: &str, height: &str) -> String {
+    use crate::moonlight::{TestDirection, TestOpener, TestSealer};
     let address: SocketAddr = field(xml, "sessionUrl0")
         .strip_prefix("rtspenc://")
         .unwrap()
@@ -2605,7 +2631,10 @@ fn encrypted_h264_play(xml: &str, key: &[u8; 16]) -> String {
         "a=x-nv-general.useReliableUdp:13\r\n",
         "a=x-nv-audio.surround.numChannels:2\r\n",
     );
-    rtsp("ANNOUNCE", "streamid=control/13/0", session, sdp);
+    let sdp = sdp
+        .replace("Wd:640", &format!("Wd:{width}"))
+        .replace("Ht:480", &format!("Ht:{height}"));
+    rtsp("ANNOUNCE", "streamid=control/13/0", session, &sdp);
     rtsp("PLAY", "/", session, "")
 }
 
@@ -3286,3 +3315,6 @@ fn simulated_desktop(
         parent.read_exact(reply)
     }))
 }
+
+#[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
+mod studio_target;

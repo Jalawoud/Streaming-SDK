@@ -23,6 +23,7 @@ pub(crate) type WorkerProcess = sandbox::WorkerProcess<Activation>;
 #[derive(Default)]
 pub(crate) struct Resources<'a> {
     pub activation: Option<Activation>,
+    pub dedicated: Option<&'static str>,
     #[cfg(target_os = "linux")]
     pub network: Option<streaming_host_services::PluginNetwork>,
     pub peers: Option<(
@@ -72,11 +73,20 @@ fn configured<'a>(
         let mut files = module.files.clone();
         if let Some(services) = resources.services.clone() {
             files = files.with_authorizer(move |op| services.permits_file(op));
-        } else if !resources.stdio_settings {
-            // A serving channel must never fall back to a one-shot origin.
-            if resources.activation.as_ref().is_some_and(|a| a.has_files()) {
-                return Err("missing caller tracking for a file-enabled handler".into());
-            }
+        } else if !resources.stdio_settings
+            && let Some(approval) = resources.activation.clone().filter(Activation::has_files)
+        {
+            // Dedicated media workers have one host-owned ingress and no
+            // service callers. Never infer that role from a manifest alone.
+            let channel = resources
+                .dedicated
+                .or_else(|| resources.encoder_channel.as_ref().map(|_| "encoder"))
+                .ok_or("missing caller tracking for a file-enabled handler")?;
+            files = files.with_authorizer(move |op| {
+                approval.active()
+                    && approval.allows_worker(channel)
+                    && approval.allows_worker(&op.operation)
+            });
         }
         launch.resources.files = Some(files);
     }
@@ -86,8 +96,10 @@ fn configured<'a>(
             .clone()
             .ok_or("missing named peer approval")?;
         let services = resources.services.clone();
-        // Only consumers and dedicated encoders are their own ingress.
-        let origin = resources.stdio_settings || resources.encoder_channel.is_some();
+        // Consumers and dedicated workers have a single host-owned ingress.
+        let origin = resources.stdio_settings
+            || resources.encoder_channel.is_some()
+            || resources.dedicated.is_some();
         if services.is_none() && !origin && activation.has_peers() {
             return Err("missing caller tracking for a network-enabled handler".into());
         }

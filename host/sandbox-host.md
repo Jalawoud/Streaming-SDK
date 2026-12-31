@@ -85,3 +85,127 @@ file and publish a status can intentionally encode that file in the status.
 Do not authorize an arbitrary outgoing channel for confidential work. If a
 consumer needs just a yes/no result, compute and constrain it in trusted code.
 Never rely on an untrusted publisher to sanitize its own messages.
+
+## Read-only stereo and local gamepad observations
+
+Linux and Windows Rust hosts can opt into two independent signed User
+callbacks. Existing plans never grant observations. A plugin that needs only
+gain or deadzone settings should keep using a plan. In particular, a desktop
+mix can include sounds from **other applications**. The application selector
+limits which PLAYs may report it. It does not isolate a process's audio.
+
+| Versioned hook | Required streaming.worker v1 operation | Copied data |
+| --- | --- | --- |
+| `session.pcm_observe.v1` | `pcm_observe` | Post-effect desktop stereo before Opus, up to 80 pairs of signed 16-bit samples at 48 kHz per fragment, with first frame offset |
+| `session.gamepad_observe.v1` | `gamepad_observe` | Translated local state, button or axis after the paired input check, with local slot and per-slot sequence |
+| `session.haptics_observe.v1` | `haptics_observe` | Local rumble and negotiated stereo haptics after controller limits. A 5 ms packet uses three 80-frame fragments with a shared sequence and offsets 0, 80 and 160. |
+
+Register `session::worker::add_observer` on the provider router with
+`PCM_OBSERVE.method(ID, 1, 0, "samples")`,
+`HAPTICS_OBSERVE.method(ID, 1, 0, "feedback")` or
+`GAMEPAD_OBSERVE.method(ID, 1, 0, "pad")`. Fulfill the unit response.
+Declare the matching signed operation and hook participant. Every provider
+and applicable layer needs a reviewed `session_scope` with nonempty
+`clients`, `seats` and `applications`. For gamepads include a nonzero
+`gamepad_slots` mask. Bit zero names local slot zero. The broker intersects
+the graph and endpoint masks. Changing a selector needs a fresh review.
+Only private state/settings, these reports, scoped filters and the audio and gamepad plans
+can coexist in this observer request. Operators should treat private storage,
+diagnostics and the reviewed publisher as sensitive. Do not log samples.
+
+Each kind has its own eight-item queue per PLAY. Offers never wait for
+worker IPC. Up to 640 reports per second enter dispatch with a 75 ms maximum
+age and the hook's shorter budget. Reports can be dropped at contention,
+capacity, expiry or retirement. Group by stream and generation. Order is
+local to each queue. No synchronization across devices is implied. The
+broker checks the live connection, generation, original approval and slot
+before delivery. A lost controller grant retires gamepad observation for
+that PLAY. Reapproval cannot revive an old worker. Already delivered copies
+cannot be recalled. Windows requires an eligible signed-in ordinary desktop.
+
+These reports omit microphone sources, raw HID, keyboard and pointer
+events, device handles and controller presence masks. Only the separately
+approved feedback hook can read rumble or haptics. It receives no adaptive
+trigger, lightbar or motion-rate commands. An observer cannot replace a block
+or event. The Rust callbacks run in Linux and Windows workers. The separate
+controller haptics writer has its own lifetime.
+
+### Filtering desktop PCM before Opus
+
+Request `pcm_filter` independently of `pcm_observe` and `audio_plan`.
+The host shows that this grant can **read and replace the entire desktop
+mix, including audio from other applications**, before channel limits.
+It requires a signed User worker, named clients, seats and applications
+and the same restrictions on external capabilities as sample reports.
+
+Register participants for `session.pcm_filter.v1` in execution order.
+The host runs up to eight approved filters per PLAY in graph order, then
+participant order. Each stage receives the preceding complete result.
+Set `processing.exclusive_pcm_filter` to `true` for a graph that needs sole
+access. The review shows this claim. An exclusive graph may declare only
+one filter. If it conflicts with another approved filter on the same PLAY,
+or more than eight participants are active, the host skips the chain and
+keeps independent audio plans. A worker can exchange stereo channels with
+a typed callback.
+
+```rust,ignore
+use streaming_host_sdk::session::{processing::PCM_FILTER, worker::add_pcm_filter};
+
+add_pcm_filter(&mut router, PCM_FILTER.method(ID, 1, 0, "exchange"),
+    |fragment, _, decision| {
+        let output = fragment.samples.iter().map(|&[l, r]| [r, l]).collect();
+        decision.fulfill(Ok(Some(output)))
+    })?;
+```
+
+The callback receives 80 stereo pairs of signed 16-bit samples at 48 kHz
+and a frame offset within the PLAY. Return exactly 80 pairs. A missing,
+wrong-length or declined fragment discards that stage’s entire replacement.
+Use `Ok(None)` to abstain. The host still applies approved channel plans,
+then offers a copy to the independently approved observer before Opus.
+
+An active filter adds 10 ms of latency. A desktop source can supply two
+5 ms packets in a single read. The host primes the first 10 ms with silence,
+then uses the completed replacement or the matching original packet. The
+audio thread never waits for IPC. Each endpoint queues at most two 5 ms
+requests or one 10 ms request, with one reply slot per request. The host
+limits work to 48,000 frames per second with one packet of tolerance, and
+shares a 25 ms ceiling across all stages and fragments. Reusing a slot
+supersedes any unfinished work for that position. A reopened source gets a fresh reply
+channel. A late chain falls back to the matching original packet. Loss of
+approval discards pending results that depend on that stage. Other approved
+stages may continue on subsequent packets.
+A worker has no authority over the sound device, duration, pairing, or codec.
+
+On Linux, build the SDK's `sample_worker` test executable with the `worker`
+feature and the `streaming-host-core` library tests. Run
+`python3 -B scripts/test-private-pulse.py CORE_TEST SAMPLE_WORKER` with the
+two executable paths. This requires Bubblewrap, D-Bus, PipeWire with its
+Pulse server, WirePlumber, Pulse command-line tools and libopus. The test
+uses a private server without access to sound devices. It decodes 5 and
+10 ms Opus packets and checks the channel frequencies on both sides of a
+live withdrawal.
+
+### Suppressing controller presses
+
+Use `session::worker::add_plan` with `GAMEPAD_FILTER.method(ID, 1, 0,
+"buttons")` and register `session.gamepad_filter.v1`. Request the separate
+User operation `gamepad_filter` and the same explicit client, seat, application
+and slot selection. Only stream configuration crosses this hook.
+Return `None` to abstain or a `GamepadFilter` with a nonzero slot mask and
+at least one button selected. In a complete controller report, the host
+clears the selected Moonlight `state_buttons` bits. In an individual button
+event, bit n of `button_usages` suppresses a press of one-based usage n+1
+on HID page 9. Releases, axes, inactive reports and other slots pass through.
+The host applies each live mask after verifying the client's controller
+grant. Losing that grant retires the mask for the rest of the PLAY. A plugin
+cannot inject events, intercept raw devices or suppress unrelated input.
+
+For the device-free tests, build the [test worker](tests/sample_worker.rs)
+with `cargo build --locked --manifest-path host/Cargo.toml --features worker
+--test sample_worker --message-format=json` from the SDK root. Set
+`VIBESHINE_TEST_SAMPLE_WORKER` to the emitted executable path, then run
+`cargo test --locked --manifest-path host-runtime/Cargo.toml -p streaming-host-core
+--lib -- --ignored --test-threads=1 signed_samples_`. The fixture compares
+synthetic values in the worker and stores only counters and match results.
+Its intentional exit and timeout cases are for tests only.

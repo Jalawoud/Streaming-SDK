@@ -41,7 +41,10 @@ mod controls;
 mod fixture;
 mod preferences;
 mod processing;
+pub(super) mod targets;
 pub(crate) use processing::Leased;
+#[cfg(any(target_os = "linux", windows))]
+mod cpu;
 #[cfg(any(windows, all(test, target_os = "linux")))]
 mod desktop;
 mod events;
@@ -60,7 +63,7 @@ pub(super) use streaming_host_sdk::application::windows::{
 };
 pub use streaming_host_sdk::session::ClientFeature;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
 type ControllerPcm = Arc<dyn Fn(streaming_host_input_devices::usbip::SessionPcm) + Send + Sync>;
 
 type DeviceStatus = Arc<dyn Fn(&str) -> &'static str + Send + Sync>;
@@ -96,7 +99,7 @@ impl FeatureRegistration {
 pub(crate) struct Extensions {
     #[cfg(any(target_os = "linux", windows))]
     media_sources: media_sources::Sources,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
     pub(super) controller_pcm: Option<ControllerPcm>,
     pub(super) managed_desktop: bool,
     #[cfg(any(windows, test))]
@@ -104,6 +107,7 @@ pub(crate) struct Extensions {
     #[cfg(windows)]
     pub(super) remote_output: Option<crate::capture::CaptureOutput>,
     features: Vec<FeatureRegistration>,
+    targets: Vec<targets::Offer>,
     pub(crate) parallel: Option<streaming_host_sdk::session::ExclusiveLaunch>,
     #[cfg(windows)]
     pub(super) job_limiter: Option<JobLimiter>,
@@ -119,7 +123,7 @@ pub(crate) struct Extensions {
     pub(super) desktops: Option<ClientDesktopFactory>,
     #[cfg(windows)]
     pub(super) worker: Option<DesktopWorker>,
-    #[cfg(windows)]
+    #[cfg(any(windows, all(test, target_os = "linux")))]
     session_audio: bool,
     #[cfg(all(windows, target_arch = "x86_64"))]
     pub(super) worker_audio_budget: Option<std::time::Duration>,
@@ -127,21 +131,31 @@ pub(crate) struct Extensions {
     #[cfg(all(test, target_os = "linux"))]
     pub(super) test_frame_plan: bool,
     #[cfg(all(test, target_os = "linux"))]
+    pub(super) test_synthetic_desktop: bool,
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) test_first_encoder: Option<Arc<std::sync::OnceLock<String>>>,
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
 impl Pairing {
     /// Supply controller audio from the embedding application instead of
     /// native USB playback. Called for each negotiated input provider. Move
     /// the handle to the audio producer and return promptly. Handles expire
     /// on disconnect or loss of permission and never follow another player.
-    #[cfg(target_os = "macos")]
     pub fn with_controller_pcm(
         mut self,
         open: impl Fn(streaming_host_input_devices::usbip::SessionPcm) + Send + Sync + 'static,
     ) -> Self {
         self.extensions.controller_pcm = Some(Arc::new(open));
+        self
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+impl Pairing {
+    /// No desktop or input devices for the encrypted transport fixture.
+    pub(crate) fn with_synthetic_desktop(mut self) -> Self {
+        self.extensions.test_synthetic_desktop = true;
         self
     }
 
@@ -196,6 +210,9 @@ impl Extensions {
                 ));
             }
         }
+        for offer in &self.targets {
+            offer.advertise(&mut xml);
+        }
         if xml.is_empty() {
             xml
         } else {
@@ -208,16 +225,7 @@ impl Extensions {
             .iter()
             .filter_map(|f| f.declaration.exclusive)
             .any(|b| b.selector == key)
-    }
-
-    pub(crate) fn binding(
-        &self,
-        namespace: &str,
-    ) -> Option<streaming_host_sdk::session::ExclusiveLaunch> {
-        self.features
-            .iter()
-            .filter_map(|f| f.declaration.exclusive)
-            .find(|b| b.namespace == namespace)
+            || self.has_selector(key)
     }
 
     #[cfg(any(windows, test))]
@@ -250,13 +258,14 @@ impl Extensions {
             }
             if requested
                 || !identifier(value)
-                || !self.features.iter().any(|feature| {
-                    feature
-                        .declaration
-                        .exclusive
-                        .is_some_and(|b| b.selector == key.as_ref())
-                        && feature.probe(None) == Some(value.as_ref())
-                })
+                || !(self.resolves(key, value)
+                    || self.features.iter().any(|feature| {
+                        feature
+                            .declaration
+                            .exclusive
+                            .is_some_and(|b| b.selector == key.as_ref())
+                            && feature.probe(None) == Some(value.as_ref())
+                    }))
             {
                 return Err(crate::pairing::Failure::StreamTargetUnavailable(
                     "This host does not provide the requested application target",
@@ -327,7 +336,9 @@ impl Pairing {
                     .is_some_and(|(name, version)| {
                         identifier(name) && version == feature.version.to_string()
                     });
-            if !valid_namespace
+            if self.extensions.is_target(binding.namespace)
+                || self.extensions.has_selector(binding.selector)
+                || !valid_namespace
                 || !identifier(binding.namespace)
                 || selector_version(binding.selector) != Some(feature.version)
                 || self
@@ -341,7 +352,12 @@ impl Pairing {
             }
         }
         let features = &mut self.extensions.features;
-        if features.len() >= 16
+        if features.len() + self.extensions.targets.len() >= 16
+            || self
+                .extensions
+                .targets
+                .iter()
+                .any(|o| o.feature == feature.feature)
             || feature.version == 0
             || ![feature.provider, feature.feature, feature.client]
                 .into_iter()
@@ -453,6 +469,10 @@ impl Extensions {
         primary: bool,
     ) -> Self {
         let mut scoped = self.clone();
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            scoped.listeners.connection = session.map(Arc::downgrade).unwrap_or_default();
+        }
         scoped.listeners.subject = session
             .map(|session| self.subject(session, primary))
             .unwrap_or_default();
@@ -538,13 +558,18 @@ impl Extensions {
         // desktop report, bind it to this exact PLAY's retirement path.
         #[cfg(windows)]
         let media_source = media_source.or_else(|| {
-            (processing.captures.enabled() || processing.observations.enabled())
-                .then(|| Arc::new(media_sources::Source::new()))
+            (processing.captures.enabled()
+                || processing.observations.enabled()
+                || processing.pcm_filter.enabled()
+                || processing.pcm.enabled()
+                || processing.pads.enabled()
+                || processing.haptics.enabled())
+            .then(|| Arc::new(media_sources::Source::new()))
         });
         #[cfg(any(target_os = "linux", windows))]
         let watch = watch.with_media_source(media_source.clone());
         let bound = Bound {
-            #[cfg(windows)]
+            #[cfg(any(target_os = "linux", windows))]
             media_source,
             info,
             native: self.native.clone(),
@@ -574,6 +599,7 @@ impl Extensions {
 
 #[derive(Clone, Default)]
 pub(crate) struct Bindings {
+    pub(super) connection_id: Option<u64>,
     bound: Option<Arc<Bound>>,
     #[cfg(target_os = "macos")]
     pub(super) controller_pcm: Option<ControllerPcm>,
@@ -585,7 +611,7 @@ pub(crate) struct Bindings {
 }
 
 struct Bound {
-    #[cfg(windows)]
+    #[cfg(any(target_os = "linux", windows))]
     media_source: Option<Arc<media_sources::Source>>,
     listeners: Listeners,
     info: StreamInfo,
@@ -780,6 +806,15 @@ impl Bindings {
     ) -> (InputHooks, FeedbackHooks) {
         let mut input = InputHooks::default();
         let mut feedback = FeedbackHooks::default();
+        // Feedback flows out of the nested provider calls. Observe only
+        // what survived the permission check and all attenuation.
+        #[cfg(any(target_os = "linux", windows))]
+        if let Some(bound) = &self.bound {
+            bound
+                .processing
+                .haptics
+                .attach_feedback(&mut feedback, bound.info.haptics_pcm);
+        }
         self.install_controls(&mut input, &mut feedback);
         self.install(
             context,
@@ -809,6 +844,11 @@ impl Bindings {
                 },
                 context.logger().clone(),
             );
+            #[cfg(any(target_os = "linux", windows))]
+            if enabled && let Some(bound) = &self.bound {
+                self.install_button_filter(&mut input);
+                bound.processing.pads.attach_pad(&mut input);
+            }
             // Both backends run inside the translated-event permission
             // check. Keep a failed replacement closed to the default route.
             if enabled {
@@ -858,3 +898,6 @@ impl Bindings {
 
 #[cfg(all(test, any(target_os = "linux", windows)))]
 mod tests;
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod pcm_tests;

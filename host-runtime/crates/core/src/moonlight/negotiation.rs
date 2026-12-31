@@ -343,12 +343,32 @@ enum Step {
     Play,
 }
 
+impl Step {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Options => "OPTIONS",
+            Self::Describe => "DESCRIBE",
+            Self::Audio => "SETUP audio",
+            Self::Video => "SETUP video",
+            Self::Control => "SETUP control",
+            Self::Announce => "ANNOUNCE",
+            Self::Play => "PLAY",
+        }
+    }
+}
+
 pub(super) struct Reply {
     pub response: RtspResponse,
     pub play: Option<Config>,
 }
 
 impl Negotiator {
+    // Only log host-defined steps. Targets, headers and bodies can contain secrets.
+    pub(super) fn progress(&self) -> String {
+        let last = self.previous.as_ref().map_or("none", |p| p.step.label());
+        format!("last accepted={last}; waiting for {}", self.next.label())
+    }
+
     pub fn new(mode: Mode, ports: [u16; 3], seed: [u8; 24]) -> Self {
         let mut token = [0; 16];
         for (byte, source) in token.iter_mut().zip(seed) {
@@ -1215,6 +1235,33 @@ mod tests {
         drop(on_authorized);
         assert!(generation.load(Ordering::Acquire));
         assert!(reserve_desktop(&sessions, &pairing).is_ok());
+    }
+
+    #[test]
+    fn progress_tracks_accepted_steps_not_rejected_or_replayed_input() {
+        let mut n = negotiator(0);
+        let log = Logger::stderr("negotiation-test");
+        let mut request = RtspRequest {
+            method: "OPTIONS".into(),
+            target: "rtsp://private/ticket".into(),
+            cseq: 1,
+            headers: vec![],
+            body: vec![],
+        };
+        assert_eq!(n.progress(), "last accepted=none; waiting for OPTIONS");
+        for _ in 0..2 {
+            n.advance(&request, &log).unwrap();
+            assert_eq!(n.progress(), "last accepted=OPTIONS; waiting for DESCRIBE");
+        }
+        request.method = "PLAY".into();
+        assert!(n.advance(&request, &log).is_err());
+        assert_eq!(n.progress(), "last accepted=OPTIONS; waiting for DESCRIBE");
+        request.method = "DESCRIBE".into();
+        n.advance(&request, &log).unwrap();
+        assert_eq!(
+            n.progress(),
+            "last accepted=DESCRIBE; waiting for SETUP audio"
+        );
     }
 
     fn describe(mut n: Negotiator) -> String {

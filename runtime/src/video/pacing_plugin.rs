@@ -1,12 +1,13 @@
 //! Player diagnostics for the same stack used by plugin-only applications.
 use crate::{control::Result, plugins::packaged::Arranged};
 use std::ffi::c_void;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 use streaming_client_plugins::pacing::{PacingAdjustment, PacingAdjustments};
 use streaming_client_plugins::pacing::{PacingBroker, PacingPlugin as Stack};
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 unsafe extern "C" {
+    #[cfg(not(target_os = "macos"))]
     fn streaming_pacing_broker_load(path: *const c_void) -> *mut c_void;
     fn streaming_pacing_broker_load_external(path: *const c_void) -> *mut c_void;
     fn streaming_pacing_broker_symbol(
@@ -32,12 +33,12 @@ unsafe extern "C" {
     ) -> i32;
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 extern "C" fn epoch() -> u64 {
     crate::plugins::authority::generation()
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 static ADJUSTMENTS: PacingAdjustments = PacingAdjustments {
     resolve: streaming_pacing_adjustment,
     bind: streaming_pacing_broker_bind,
@@ -52,14 +53,13 @@ static BROKER: PacingBroker = PacingBroker {
     unload: streaming_pacing_broker_unload,
 };
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 static EXTERNAL_BROKER: PacingBroker = PacingBroker {
     load: streaming_pacing_broker_load_external,
     symbol: streaming_pacing_broker_symbol,
     unload: streaming_pacing_broker_unload,
 };
 
-#[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn preflight(args: &[&str]) -> Result<bool> {
     let proposals = match args {
         ["plugins", "check-pacing"] => false,
@@ -84,29 +84,38 @@ impl PacingPlugin {
     }
 
     fn load_layers(selection: &Arranged, playback: bool) -> Result<Self> {
-        #[cfg(any(windows, target_os = "linux"))]
+        use crate::plugins::{authority, packaged::Slot};
+        // Check every layer before any libraries or API dependencies open.
+        // A linked callback cannot authorize an accompanying package.
         let mut live_authority = None;
-        // Check all layers before any libraries or API dependencies are opened.
-        #[cfg(any(windows, target_os = "linux"))]
-        let (broker, adjustments) = {
-            let slot = crate::plugins::packaged::Slot::Pacing;
-            for layer in &selection.plugins {
-                let grants = crate::plugins::authority::callbacks(slot, &layer.provider)?;
-                if (playback && !grants.allows(slot.interface(), 1, "open"))
-                    || (!layer.config.is_empty() && !grants.allows(slot.interface(), 1, "settings"))
-                {
-                    return Err("pacing provider not authorized".into());
+        let slot = Slot::Pacing;
+        for layer in &selection.plugins {
+            #[cfg(target_os = "macos")]
+            if !layer.provider.is_linked() {
+                let sealed = layer.provider.path().extension().is_some_and(|e| e == "media");
+                if !sealed && authority::isolated() {
+                    return Err("pacing isolation requires a sealed Apple .media package".into());
                 }
-                if selection.plugins.len() == 1 {
-                    live_authority = Some(grants);
+                if sealed && !authority::isolated() {
+                    return Err("Apple pacing packages require App Sandbox isolation".into());
                 }
             }
-            // A single application callback needs no dynamic library. Never
-            // use that exception to load an accompanying package layer.
-            let linked = matches!(selection.plugins.as_slice(), [one] if one.provider.is_linked());
-            if !crate::plugins::authority::isolated() || linked {
-                (None, None)
-            } else {
+            let grants = authority::callbacks(slot, &layer.provider)?;
+            if (playback && !grants.allows(slot.interface(), 1, "open"))
+                || (!layer.config.is_empty() && !grants.allows(slot.interface(), 1, "settings"))
+            {
+                return Err("pacing provider not authorized".into());
+            }
+            if selection.plugins.len() == 1 {
+                live_authority = Some(grants);
+            }
+        }
+        let linked = matches!(selection.plugins.as_slice(), [one] if one.provider.is_linked());
+        let (broker, adjustments) = if authority::native_packages() || linked {
+            (None, None)
+        } else {
+            #[cfg(any(windows, target_os = "linux"))]
+            {
                 let broker = match selection.plugins.last() {
                     Some(base) if base.provider.id() == "core.vrr" => &BROKER,
                     Some(base) if base.provider.id().starts_with("core.vrr.") => &EXTERNAL_BROKER,
@@ -116,11 +125,13 @@ impl PacingPlugin {
                     selection.plugins.len() > 1 || std::ptr::eq(broker, &EXTERNAL_BROKER);
                 (Some(broker), bindings.then_some(&ADJUSTMENTS))
             }
-        };
-        #[cfg(not(any(windows, target_os = "linux")))]
-        let (broker, adjustments) = {
-            let _ = playback;
-            (None, None)
+            #[cfg(target_os = "macos")]
+            {
+                // Each .media carries its own signed clock or adjustment.
+                (Some(&EXTERNAL_BROKER), Some(&ADJUSTMENTS))
+            }
+            #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+            return Err("no isolated pacing backend for this platform".into());
         };
         // SAFETY: The trusted resolver supplies the slot. In isolated mode
         // only the built-in broker supplies provider callbacks.
@@ -132,7 +143,6 @@ impl PacingPlugin {
             stack.supports_proposals()
         );
         if playback && let Some(live) = stack.live() {
-            #[cfg(any(windows, target_os = "linux"))]
             live.bind_authority(
                 live_authority.ok_or("missing live pacing grant")?,
                 crate::plugins::packaged::Slot::Pacing,

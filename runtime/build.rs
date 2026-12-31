@@ -224,6 +224,32 @@ fn main() {
         .file("native/session_clock.c")
         .file("native/transport.c")
         .file("native/wayland_feedback.c");
+    if macos {
+        // No GPU handles or system devices are loaded into the Apple dispatcher.
+        let mut cpp = cc::Build::new();
+        cpp.cpp(true)
+            .std("c++17")
+            .include("../client/include")
+            .include("native")
+            .includes(
+                pkg_config::Config::new()
+                    .probe("sdl2")
+                    .expect("SDL 2 development headers")
+                    .include_paths,
+            );
+        for part in [
+            "media",
+            "input",
+            "input_sdl",
+            "audio",
+            "draw",
+            "video",
+            "stream",
+        ] {
+            cpp.file(format!("native/external/{part}_host.cpp"));
+        }
+        cpp.compile("streaming_media_broker");
+    }
     if windows || linux {
         build_worker(&root, windows);
         if windows {
@@ -231,6 +257,8 @@ fn main() {
         } else {
             build_linux_media(&root);
         }
+    }
+    if windows || linux || macos {
         let shader = root.join("streaming_repair_shader.h");
         let generated = Command::new("cmake")
             .arg(if windows {
@@ -238,6 +266,7 @@ fn main() {
             } else {
                 "-DSTREAMING_WINDOWS=0"
             })
+            .arg(format!("-DSTREAMING_GL21={}", u8::from(macos)))
             .arg(format!("-DSTREAMING_OUTPUT={}", shader.display()))
             .args(["-P", "../modules/client/core-repair/shader.cmake"])
             .status()
@@ -305,7 +334,7 @@ fn main() {
         if sdl_presenter {
             cpp.file("native/sdl_timing.cpp");
         }
-        if linux || windows {
+        if linux || windows || macos {
             cpp.file("../modules/client/pacing_broker.cpp");
             if linux {
                 if let Ok(xcb) = pkg_config::probe_library("xcb") {
@@ -335,12 +364,14 @@ fn main() {
                     .include_paths,
             );
         }
+        if macos {
+            println!("cargo:rustc-link-lib=framework=OpenGL");
+        }
         if shared_transport.is_none() {
             bridge
                 .file("native/sdl_hud.c")
                 .file("../modules/client/draw_gl.c");
             if macos {
-                println!("cargo:rustc-link-lib=framework=OpenGL");
                 println!("cargo:rustc-link-lib=framework=VideoToolbox");
             } else if android {
                 println!("cargo:rustc-link-lib=GLESv3");

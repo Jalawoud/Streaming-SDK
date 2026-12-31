@@ -409,3 +409,42 @@ fn encoded_units_require_consent_only_with_a_sender() {
     local.review_units(enabled.clone());
     assert!(enabled.load(Ordering::Acquire) && !local.waiting());
 }
+
+#[test]
+fn navigation_capacity_and_duplicate_identity_return_denials_without_displacing_siblings() {
+    let stop = Cancellation::default();
+    let viewer = Arc::new(Viewer::default());
+    let approve = |index: usize, expected: bool| {
+        let mut hook = scope(&viewer, &[Grant::Navigation, Grant::NavigationButtons]);
+        hook.id = format!("core.session-hooks.nav{index}");
+        assert!(hook.request(&stop, 1, READ).unwrap().is_none());
+        hook.answer("1 allow");
+        let response = hook.complete(&stop).expect("review outcome").1;
+        assert_eq!(response.is_some(), expected);
+        assert_eq!(hook.navigation.is_some(), expected);
+        assert_eq!(hook.read, Some(expected));
+        hook
+    };
+    let mut hooks: Vec<_> = (0..16).map(|index| approve(index, true)).collect();
+    let mut excess = approve(16, false);
+    assert!(excess.request(&stop, 2, READ).is_err());
+    let mut cursor = navigation::Cursor::default();
+    let mut sample = |mask| cursor.route(&viewer.navigation, true, None, Some(mask));
+    assert_eq!(sample(0), 0);
+    assert_eq!(sample(0x8010), 0x8010);
+    for hook in &hooks {
+        assert_eq!(hook.navigation.as_ref().unwrap().read().unwrap(), ["open"]);
+    }
+    hooks[2].answer("revoke");
+    let _duplicate = approve(3, false);
+    hooks[2] = approve(16, true);
+    assert_eq!(sample(0x8010), 0x8010);
+    for hook in &hooks {
+        assert!(hook.navigation.as_ref().unwrap().read().unwrap().is_empty());
+    }
+    assert_eq!(sample(0), 0);
+    assert_eq!(sample(0x8010), 0x8010);
+    for hook in &hooks {
+        assert_eq!(hook.navigation.as_ref().unwrap().read().unwrap(), ["open"]);
+    }
+}

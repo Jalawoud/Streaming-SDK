@@ -26,7 +26,9 @@ typedef struct {
 
 static void close_control(RepairControl *control) {
 #ifdef STREAMING_REPAIR_BROKER
+#ifndef STREAMING_REPAIR_EXTERNAL_ONLY
   if (control->worker) streaming_sdk_stop(control->worker);
+#endif
   control->worker = NULL;
   control->owner = NULL;
   control->plan = NULL;
@@ -143,7 +145,9 @@ static int decide(RepairControl *c, const StreamingRepairFrameV1 *f, uint32_t th
         ((const StreamingAdaptiveRepairFrameV1 *)f)->observe_only) r.flags |= RX_OBSERVE;
 #endif
     status = c->plan(c->owner, &r, c->rtp, d, &stall_wait);
-  } else if (c->worker && r.serial) {
+  }
+#ifndef STREAMING_REPAIR_EXTERNAL_ONLY
+  else if (c->worker && r.serial) {
 #ifdef _WIN32
     // A texture allocation can still fail on the first copy or after a
     // resize. Keep planning after that copy until the resources are ready.
@@ -154,6 +158,7 @@ static int decide(RepairControl *c, const StreamingRepairFrameV1 *f, uint32_t th
 #endif
       status = streaming_sdk_call(c->worker, &r, sizeof(r), d, sizeof(*d));
   }
+#endif
   if (status) {
     close_control(c);
     return 0;

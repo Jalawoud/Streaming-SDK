@@ -184,11 +184,13 @@ fn decoded_video() {
                 .unwrap()
                 .try_into()
                 .unwrap();
-            assert_eq!(pending.status, Status::Pending);
-            assert_eq!(
-                decide(store, pending, Action::Approve).status,
-                Status::Approved
-            );
+            // This fixture declares only the isolated User frame plan.
+            // An encoder package still requires separate operator approval.
+            assert_eq!(pending.request.level, Level::User);
+            assert!(pending.automatic);
+            assert_eq!(pending.status, Status::Approved);
+            assert_eq!(pending.approved.len(), 1);
+            assert_eq!(pending.approved[0].operation, "frame_plan");
             pairing = pairing.with_session_workers(&path, host);
         }
         // Only this synthetic qualification source opts into tint. Real

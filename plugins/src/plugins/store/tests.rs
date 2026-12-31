@@ -1,4 +1,5 @@
 use super::*;
+use crate::Filter;
 use openssl::{
     pkey::{PKey, Private},
     sign::Signer,
@@ -72,7 +73,8 @@ fn collection_install_enable_configure_restart_and_cleanup() {
         assert!(!s.installed[LIFT].enabled && !s.installed[EVENING].enabled);
         assert_eq!(s.receipts.len(), 1); // one shared signed snapshot
         s.enable(LIFT, true)?;
-        assert_problem(s.enable(EVENING, true), Problem::Conflict);
+        s.enable(EVENING, true)?;
+        s.enable(EVENING, false)?;
         assert_problem(s.install(OFFICIAL, LIFT, true), Problem::NoUpdate);
         Ok(())
     })
@@ -568,11 +570,9 @@ fn dependent_protection_does_not_trust_unsigned_edits() {
     s.install(OFFICIAL, EVENING, false).unwrap();
     assert_problem(s.enable(LIFT, true), Problem::Dependency);
     s.enable(EVENING, true).unwrap();
-    assert_problem(s.enable(LIFT, true), Problem::Conflict);
-    // Simulate flags edited on disk: authentic dependency still deserves protection,
-    // but the two enabled LUTs are not a valid activation set.
-    s.installed.get_mut(LIFT).unwrap().enabled = true;
-    assert_problem(s.selected(false), Problem::Conflict);
+    s.enable(LIFT, true).unwrap();
+    let (_, ids) = s.snapshot(false).unwrap();
+    assert_eq!(ids, [EVENING, LIFT]);
     assert_problem(s.enable(EVENING, false), Problem::InUse);
     assert_problem(s.uninstall(EVENING), Problem::InUse);
     // A damaged record has no authority to pin someone else's installation.
@@ -675,4 +675,158 @@ fn signed_channels_are_scoped_and_cannot_downgrade() {
     let s = read_at(dir.path(), CLIENT).unwrap();
     assert!(!s.previews(TEST_REPO, LIFT));
     s.verify_installed(LIFT).unwrap();
+}
+
+#[test]
+fn signed_lut_stack_preserves_both_depths_and_all_verified_owners() -> Result<()> {
+    let mut state = enabled_library();
+    state.install(OFFICIAL, EVENING, false)?;
+    state.configure(LIFT, strength(json!(37)))?;
+    let one = |state: &State| {
+        let selected = state.selected(false).unwrap();
+        FilterStages::from(selected.filter.unwrap()).table.unwrap()
+    };
+    let lift = one(&state);
+    state.enable(LIFT, false)?;
+    state.enable(EVENING, true)?;
+    let evening = one(&state);
+    // Check the order explicitly. The second enable is not the order key.
+    state.enable(LIFT, true)?;
+    let (selected, active) = Selected::default().with_state(&state, false)?;
+    assert_eq!(
+        active.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+        [EVENING, LIFT]
+    );
+    let stages = FilterStages::from(selected.filter.unwrap());
+    assert_eq!(stages.signed, [EVENING, LIFT]);
+    let combined = stages.table.unwrap();
+    for ten in [false, true] {
+        let depth = if ten { 1024 } else { 256 };
+        let a = evening.video_table(ten);
+        let b = lift.video_table(ten);
+        let out = combined.video_table(ten);
+        for i in 0..depth {
+            assert_eq!(out[i], b[a[i] as usize]);
+        }
+        assert!((0..depth).any(|i| out[i] != a[b[i] as usize]));
+    }
+    let duplicate = Selected {
+        filter: Some(Filter::Signed(LIFT.into(), lift)),
+        pad: None,
+    };
+    assert!(duplicate.with_state(&state, false).is_err());
+    state.installed.get_mut(EVENING).unwrap().bytes.clear();
+    assert!(Selected::default().with_state(&state, false).is_err());
+    Ok(())
+}
+
+#[test]
+fn signed_exclusive_filter_and_conflicts_are_checked_in_both_directions() -> Result<()> {
+    use crate::plugins::claims::Mode;
+    for explicit in [false, true] {
+        let (mut m, bytes) = artifact();
+        let error = if explicit {
+            m.claims.video_filter = Some(Mode::Exclusive);
+            Problem::ExclusiveFilter
+        } else {
+            m.conflicts.push(EVENING.into());
+            Problem::Conflict
+        };
+        let k = PKey::generate_ed25519()?;
+        let mut state = State::default();
+        state
+            .repositories
+            .insert(OFFICIAL.into(), repository::official()?);
+        state
+            .repositories
+            .insert(TEST_REPO.into(), signed_repo(&k, None, 1, vec![m]));
+        state.install_with(TEST_REPO, LIFT, false, |_, _| {
+            Ok((bytes.clone(), sign(&k, &bytes)))
+        })?;
+        state.install(OFFICIAL, EVENING, false)?;
+        state.enable(LIFT, true)?;
+        assert_problem(state.enable(EVENING, true), error);
+        assert!(!state.installed[EVENING].enabled);
+        if explicit {
+            let manual = Selected {
+                filter: Some(Filter::Grayscale),
+                pad: None,
+            };
+            assert_problem(manual.with_state(&state, false), Problem::ExclusiveFilter);
+        }
+        state.enable(LIFT, false)?;
+        state.enable(EVENING, true)?;
+        assert_problem(state.enable(LIFT, true), error);
+        state.installed.get_mut(LIFT).unwrap().enabled = true;
+        assert_problem(state.selected(false), error);
+    }
+    Ok(())
+}
+
+#[test]
+fn verified_face_maps_follow_dependencies_and_honor_exclusive_claims() -> Result<()> {
+    use crate::{
+        FaceMap,
+        plugins::{PAD_CONTRACT, claims::Mode, dependencies::Required},
+    };
+    let dependency = "z.pad";
+    let consumer = "a.pad";
+    let key = PKey::generate_ed25519()?;
+    for exclusive in [false, true] {
+        let mut manifests = Vec::new();
+        let mut artifacts = Vec::new();
+        for (id, buttons) in [(dependency, [2, 1, 3, 0]), (consumer, [1, 0, 3, 2])] {
+            let mut m = artifact().0;
+            m.id = id.into();
+            m.contract = PAD_CONTRACT.into();
+            m.settings.clear();
+            if id == consumer {
+                m.links.dependencies = Required::Legacy(vec![dependency.into()]);
+            } else if exclusive {
+                m.claims.face_map = Some(Mode::Exclusive);
+            }
+            let mut bytes = format!("streaming-module/1\n{PAD_CONTRACT}\n{id}\n").into_bytes();
+            bytes.extend(buttons);
+            m.sha256 = hex::encode(sha256(&bytes));
+            artifacts.push((id, bytes));
+            manifests.push(m);
+        }
+        let mut s = State::default();
+        s.repositories
+            .insert(TEST_REPO.into(), signed_repo(&key, None, 1, manifests));
+        for (id, bytes) in artifacts {
+            s.install_with(TEST_REPO, id, false, |_, _| {
+                Ok((bytes.clone(), sign(&key, &bytes)))
+            })?;
+        }
+        assert_problem(s.enable(consumer, true), Problem::Dependency);
+        s.enable(dependency, true)?;
+        if exclusive {
+            assert_problem(s.enable(consumer, true), Problem::ExclusiveMap);
+            let first = s.selected(true)?.pad.unwrap().1;
+            assert_problem(FaceMap::SWAP.followed_by(first), Problem::ExclusiveMap);
+            assert_eq!(
+                s.installed[dependency].manifest.conflicting_preference(),
+                "faceSwap"
+            );
+        } else {
+            s.enable(consumer, true)?;
+            let (selected, report) = Selected::default().with_state(&s, true)?;
+            assert_eq!(
+                report.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+                [dependency, consumer]
+            );
+            let composed = selected.pad.unwrap().1;
+            let first = FaceMap::parse(&[2, 1, 3, 0]).unwrap();
+            for face in 0..16 {
+                let input = 0x8431_0a05 | face << 12;
+                assert_eq!(
+                    composed.apply(input),
+                    FaceMap::SWAP.apply(first.apply(input))
+                );
+            }
+            assert_problem(s.selected(false), Problem::Incompatible);
+        }
+    }
+    Ok(())
 }

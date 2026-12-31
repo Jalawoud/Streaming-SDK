@@ -25,12 +25,14 @@ pub(super) fn pump_fixture(session: &Instance<Session>, io: &StreamIo<'_>) -> i3
     // SAFETY: session owns the policy and the table is live during pump.
     unsafe { (api.pump)(session.raw().as_ptr(), ptr::from_ref(&table).cast(), 1500) }
 }
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 pub(crate) mod peer;
 
 const PAIR_ERROR: &str = "host-provider and session-provider must be selected together";
 pub(crate) fn select(prefs: &mut Preferences) -> Result<Option<Box<dyn HostProvider>>> {
     match (prefs.select(Slot::Host)?, prefs.select(Slot::Session)?) {
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+        (None, None) if peer::review::required() => Err(PAIR_ERROR.into()),
         (None, None) => Ok(None),
         (Some(host), Some(session)) => {
             let host = Factory::<Host>::prepare(Slot::Host, host)?.open(Open::default())?;
@@ -102,9 +104,21 @@ impl Package {
         if !self.host.module().allows(operation) {
             return Err("host operation was not authorized".into());
         }
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+        if peer::review::required()
+            && self
+                .host
+                .module()
+                .extensions
+                .protocol
+                .call_connected
+                .is_none()
+        {
+            return Err("approved host lacks a connected callback".into());
+        }
         let f = self.host.module().extensions.protocol.call.unwrap();
         let name = CString::new(operation)?;
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         if let Some(call) = self.host.module().extensions.protocol.call_connected
             && let Some(connection) = peer::resolve(self.host.module(), operation, request)?
         {
@@ -207,7 +221,7 @@ impl HostProvider for Package {
         };
         Ok(Box::new(Native {
             session,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
             peer: None,
             request,
             handoff,
@@ -235,7 +249,7 @@ impl Events {
 }
 struct Native {
     session: Instance<Session>,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     peer: Option<peer::ProtocolPeer>,
     request: Vec<u8>,
     handoff: Vec<u8>,
@@ -265,12 +279,12 @@ impl SessionProvider for Native {
     fn negotiate(&mut self, options: &mut Options) -> Result<Plan> {
         let api = self.session.module().extensions.protocol.session.unwrap();
         let mut bytes = Vec::new();
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         {
             self.peer = peer::resolve(self.session.module(), "negotiate", &self.request)?;
         }
         collect(&mut bytes, 65536, "negotiation", |dest| unsafe {
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
             if let Some(connection) = &self.peer
                 && let Some(negotiate) = self
                     .session
@@ -337,13 +351,13 @@ impl SessionProvider for Native {
         let f = self.session.module().extensions.protocol.session.unwrap();
         let ctx = self.session.raw().as_ptr();
         let mut outputs = io::Outputs::new(&io);
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         let table = self.peer.as_ref().map(peer::ProtocolPeer::table);
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         let peer = table
             .as_ref()
             .map_or(ptr::null(), |p| ptr::from_ref(p).cast());
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
         let peer = ptr::null();
         let api = outputs.table(peer);
         if io.cancellation.stopped() {

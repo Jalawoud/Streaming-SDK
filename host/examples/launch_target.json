@@ -1,0 +1,7 @@
+{
+  "package":{"id":"example.studio","executable":"worker","signature":"plugin.sig","pinned_key":"plugin.pem"},
+  "config":{
+    "assignment":"target","resource":"studio.review",
+    "target":{"provider":"studio","feature":"review","client":"core.review","namespace":"review","version":2}
+  }
+}

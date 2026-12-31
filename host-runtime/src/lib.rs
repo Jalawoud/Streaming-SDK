@@ -26,6 +26,55 @@ mod session_providers;
 /// The core library does not depend on either implementation.
 fn configure_clients(pairing: Pairing, _host: &NetworkHost) -> Result<Pairing, Error> {
     let (pairing, desktop_replaced) = session_providers::configure(pairing, _host)?;
+    #[cfg(any(target_os = "linux", windows))]
+    let pairing = if let Some(path) = std::env::var_os("STREAMING_STEAM_LIBRARY_PROVIDER") {
+        use streaming_host_module_state::interfaces::assigned::{Assignment, Config};
+        let load = || -> Result<_, Error> {
+            let (config, module) = Config::load(Path::new(&path))?;
+            if !matches!(config.assignment, Assignment::Library) {
+                return Err("expected a library worker".into());
+            }
+            let db = pairing.plugin_settings().database();
+            config.review(&module, db)?;
+            config.open_with_network(&module, db, Some(_host))
+        };
+        match load() {
+            Ok(provider) => pairing.with_steam_library_source(Box::new(provider)),
+            Err(_) => {
+                let _ = streaming_host_module_state::diagnostic_logger("vibeshine-host")
+                    .log_warning(
+                        "Signed Steam library unavailable",
+                        "The configured package, review or startup could not be confirmed",
+                        "The existing Steam library provider remains selected.",
+                    );
+                pairing
+            }
+        }
+    } else {
+        pairing
+    };
+    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
+    let pairing = match std::env::var_os("STREAMING_CPU_PROCESSORS") {
+        Some(paths) => std::env::split_paths(&paths)
+            .try_fold(pairing, |p, path| p.with_signed_cpu_processor(&path))?,
+        None => pairing,
+    };
+    #[cfg(not(any(target_os = "linux", all(windows, target_arch = "x86_64"))))]
+    if std::env::var_os("STREAMING_CPU_PROCESSORS").is_some()
+        || std::env::var_os("STREAMING_STEAM_LIBRARY_PROVIDER").is_some()
+    {
+        return Err("Signed CPU and library assignments require Linux or Windows x64".into());
+    }
+    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
+    let pairing = match std::env::var_os("STREAMING_LAUNCH_TARGETS") {
+        Some(paths) => std::env::split_paths(&paths)
+            .try_fold(pairing, |p, path| p.with_signed_launch_target(&path))?,
+        None => pairing,
+    };
+    #[cfg(not(any(target_os = "linux", all(windows, target_arch = "x86_64"))))]
+    if std::env::var_os("STREAMING_LAUNCH_TARGETS").is_some() {
+        return Err("Signed launch targets require Linux or Windows x64".into());
+    }
     let menu = std::env::var_os("STREAMING_SESSION_MENU");
     let protocol = std::env::var_os("STREAMING_CLIENT_PROTOCOL");
     let dialects = std::env::var_os("STREAMING_CLIENT_DIALECTS");
@@ -199,14 +248,28 @@ impl Application {
         console: Vec<u8>,
         ready: fn(SocketAddr) -> Result<(), Error>,
     ) -> Result<(), Error> {
+        self.run_verified_with_updates(args, policy, console, ready, None)
+    }
+
+    /// A distribution can include its signed host selection in the core
+    /// updater. The same callback serves the authenticated console and CLI.
+    /// The SDK supplies the existing updater for independent module actions.
+    pub fn run_verified_with_updates(
+        self,
+        args: impl IntoIterator<Item = String>,
+        policy: &[u8],
+        console: Vec<u8>,
+        ready: fn(SocketAddr) -> Result<(), Error>,
+        updates: Option<DistributionUpdates>,
+    ) -> Result<(), Error> {
         streaming_host_core::install_host_data(policy, console)?;
-        self.run_inner(args, Some(ready))
+        self.run_inner(args, Some(Verified { ready, updates }))
     }
 
     fn run_inner(
         self,
         args: impl IntoIterator<Item = String>,
-        selected: Option<Ready>,
+        selected: Option<Verified>,
     ) -> Result<(), Error> {
         // Confine an inherited capability before any other thread can copy it.
         let elevated = streaming_host_priority::adopt()?;
@@ -264,18 +327,28 @@ impl Application {
     }
 }
 
-type Ready = fn(SocketAddr) -> Result<(), Error>;
+/// Runs the configured SDK updater, including its existing consent and scheduling gates.
+pub type ModuleUpdates = fn(&str, Option<&str>) -> Result<serde_json::Value, Error>;
+/// Receives the SDK updater and the validated operator action and argument.
+pub type DistributionUpdates =
+    fn(ModuleUpdates, &str, Option<&str>) -> Result<serde_json::Value, Error>;
+
+#[derive(Clone, Copy)]
+struct Verified {
+    ready: fn(SocketAddr) -> Result<(), Error>,
+    updates: Option<DistributionUpdates>,
+}
 
 fn dispatch(
     app: &Application,
     elevated: bool,
     args: &[String],
-    selected: Option<Ready>,
+    selected: Option<Verified>,
 ) -> Result<(), Error> {
     if let [command, rest @ ..] = args
         && command == "modules"
     {
-        return modules::command(rest);
+        return modules::command(rest, selected.and_then(|v| v.updates));
     }
     #[cfg(all(windows, target_arch = "x86_64"))]
     if let [command, w, h] = args
@@ -628,7 +701,7 @@ fn serve(
     args: &[String],
     database: &Path,
     devices: &[String],
-    selected: Option<Ready>,
+    selected: Option<Verified>,
 ) -> Result<(), Error> {
     serve_with_operator(
         app,
@@ -641,8 +714,8 @@ fn serve(
                 request.ticket, request.peer
             )
         },
-        |_, address| selected.map_or(Ok(()), |ready| ready(address)),
-        selected.is_some(),
+        |_, address| selected.map_or(Ok(()), |v| (v.ready)(address)),
+        selected,
     )
 }
 
@@ -655,8 +728,9 @@ fn serve_with_operator(
     devices: &[String],
     notify: impl Fn(streaming_host_core::ApprovalRequest) + Send + Sync + 'static,
     ready: impl Fn(&Arc<Pairing>, SocketAddr) -> Result<(), Error>,
-    selected: bool,
+    verified: Option<Verified>,
 ) -> Result<(), Error> {
+    let selected = verified.is_some();
     use std::net::Ipv4Addr;
     use std::sync::atomic::{AtomicBool, Ordering};
     #[cfg(moonlight_host)]
@@ -760,7 +834,10 @@ fn serve_with_operator(
     if let Some(port) = init_port {
         pairing.initialize_port(port)?;
     }
-    let core_updates = streaming_host_core::CoreUpdates::new(modules::updater);
+    let provider = verified.and_then(|v| v.updates);
+    let core_updates = streaming_host_core::CoreUpdates::new(move |action, argument| {
+        modules::run_updates(provider, action, argument)
+    });
     let port_logger = streaming_host_module_state::diagnostic_logger("vibeshine-core");
     #[cfg(moonlight_host)]
     let discovery_logger = streaming_host_module_state::diagnostic_logger("moonlight-discovery");

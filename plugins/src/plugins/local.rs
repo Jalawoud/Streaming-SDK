@@ -3,7 +3,7 @@
 use crate::{
     Result,
     plugins::{
-        manifest::{Manifest, Setting},
+        manifest::{Claims, Manifest, Setting},
         packaged,
         protocol::Problem,
         settings,
@@ -48,6 +48,7 @@ pub(crate) const MAX_FILTERS: usize = 4;
 
 /// One revalidated installation. Settings and identity travel with this image.
 pub struct SelectedFilter {
+    pub exclusive: bool,
     pub id: String,
     pub image: Image,
     pub config: super::manifest::Config,
@@ -56,6 +57,8 @@ pub struct SelectedFilter {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Binding {
+    #[serde(default)]
+    claims: Claims,
     id: String,
     name: String,
     contract: String,
@@ -95,6 +98,26 @@ fn valid_image(image: &[u8], sdk: bool) -> bool {
         && image.starts_with(b"\x7fELF\x02\x01\x01")
         && (image[16..18] == 3u16.to_le_bytes() || (sdk && image[16..18] == 2u16.to_le_bytes()))
         && image[18..20] == machine.to_le_bytes()
+}
+
+// Keep import structural. Check signing identity and sandbox entitlement
+// on the staged, digest-checked executable before any guest code can run.
+#[cfg(any(target_os = "macos", test))]
+fn mac_worker(image: &[u8]) -> bool {
+    let cpu: u32 = match std::env::consts::ARCH {
+        "x86_64" => 0x01000007,
+        "aarch64" => 0x0100000c,
+        _ => return false,
+    };
+    image.len() >= 32
+        && image[..4] == 0xfeedfacfu32.to_le_bytes()
+        && image[4..8] == cpu.to_le_bytes()
+        && image[12..16] == 2u32.to_le_bytes() // MH_EXECUTE, never a library
+}
+
+#[cfg(target_os = "macos")]
+fn valid_image(image: &[u8], sdk: bool) -> bool {
+    sdk && mac_worker(image)
 }
 
 #[cfg(windows)]
@@ -152,7 +175,7 @@ fn parse(binding: &[u8], image: &[u8]) -> Result<(Manifest, String, bool)> {
     };
     let manifest: Manifest = serde_json::from_value(json!({
         "id": format!("local.{}", &b.id[5..]), "name": b.name, "version": b.version,
-        "description": description,
+        "description": description, "claims": b.claims,
         "publisher": "Unsigned local plugin", "category": "Video", "contract": CONTRACT,
         "platforms": [std::env::consts::OS], "settings": b.settings, "sha256": hex::encode(sha256(image))
     }))?;
@@ -160,7 +183,7 @@ fn parse(binding: &[u8], image: &[u8]) -> Result<(Manifest, String, bool)> {
     Ok((manifest, b.id, sdk))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::plugins::bounded_file as read;
 
 #[cfg(windows)]
@@ -330,7 +353,16 @@ mod tests {
             assert_eq!(state.enable(&id, true).is_err(), blocked);
         }
         let (selected, active) = super::super::Selected::default().with_state(&state, true)?;
-        let ids = selected.ids().collect::<Vec<_>>();
+        let stages = super::super::FilterStages::from(selected.filter.unwrap());
+        let ids = stages
+            .local
+            .iter()
+            .map(|f| f.id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            active.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            ids
+        );
         assert_eq!(active.len(), MAX_FILTERS);
         assert_eq!(ids.len(), MAX_FILTERS);
         assert_eq!(ids[0], "local.video-filter.probe0");
@@ -341,7 +373,32 @@ mod tests {
         Ok(())
     }
 
+    fn macho() -> Vec<u8> {
+        let mut image = vec![0; 32];
+        image[..4].copy_from_slice(&0xfeedfacfu32.to_le_bytes());
+        image[4] = if cfg!(target_arch = "aarch64") { 12 } else { 7 };
+        image[7] = 1;
+        image[12] = 2;
+        image
+    }
+
+    #[test]
+    fn mac_filter_requires_native_executable() {
+        let image = macho();
+        assert!(mac_worker(&image));
+        for n in 0..image.len() {
+            assert!(!mac_worker(&image[..n]));
+        }
+        for i in [0, 4, 12] {
+            let mut invalid = image.clone();
+            invalid[i] ^= 4;
+            assert!(!mac_worker(&invalid));
+        }
+    }
+
     fn header() -> Vec<u8> {
+        #[cfg(target_os = "macos")]
+        let image = macho();
         // A header suffices for admission. No executable code is needed here.
         #[cfg(windows)]
         let image = console();
@@ -386,7 +443,7 @@ mod tests {
             });
             std::fs::write(&binding, serde_json::to_vec(&descriptor)?)?;
             assert!(import(&binding, other).is_err());
-            if cfg!(windows) && owner.is_none() {
+            if cfg!(any(windows, target_os = "macos")) && owner.is_none() {
                 assert!(import(&binding, file).is_err());
                 continue;
             }

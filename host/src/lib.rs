@@ -11,7 +11,11 @@ pub mod encoder;
 pub mod frame_limiter;
 #[cfg(all(feature = "worker", target_os = "linux"))]
 pub mod frame_processor;
+#[cfg(all(feature = "worker", any(target_os = "linux", windows)))]
+pub mod gpu;
 pub mod hooks;
+#[cfg(all(feature = "worker", any(target_os = "linux", windows)))]
+pub mod isolated;
 // Keep contracts shared with the viewer inside the standalone worker archive.
 #[path = "../shared/launch.rs"]
 pub mod launch;

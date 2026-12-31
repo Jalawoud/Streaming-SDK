@@ -1,0 +1,1 @@
+runtime/launch-sdk	streaming_client_launch_sdk::apple::Channel::start	owner	client.stream	The application checks the embedded launch helper identity and App Sandbox entitlement before opening a bounded control channel.

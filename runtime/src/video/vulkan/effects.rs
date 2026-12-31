@@ -235,6 +235,7 @@ fn observe(pq: bool) -> Result<()> {
             STREAMING_DRAW_VULKAN,
         )?);
         Factories::<VideoDraw>::take_shared_draws();
+        drawing.as_mut().unwrap().start_counts();
         for id in 1..=if pq || count == 2 { 4 } else { 2 } {
             if !pq && id == 3 {
                 leases["core.video-draw.plan"].revoke();
@@ -331,6 +332,14 @@ fn observe(pq: bool) -> Result<()> {
                 assert_eq!(codes, [764, 764, 128, 144]);
             }
         }
+        // Count each shader pass once, even with two contributors. Neither
+        // an ordinary callback nor a revoked plan should count as a plan.
+        let expected = match (pq, count) {
+            (false, 1) => (2, 2, 2, 2),
+            (false, 2) => (3, 3, 3, 2),
+            _ => (0, 0, 0, 0),
+        };
+        assert_eq!(drawing.as_ref().unwrap().measured_plans(), expected);
         unsafe { streaming_display_finish_draw(display) };
         drop(drawing);
         unsafe { streaming_display_close(display) };

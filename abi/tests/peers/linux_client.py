@@ -70,7 +70,7 @@ def declined(Scenario, root, ad, plugins):
     assert pending.is_file() and not pending.with_suffix(".pair").exists()
 
 
-def gamestream(Scenario, root):
+def gamestream(Scenario, root, *, recover_host=False):
     f = SimpleNamespace(**runpy.run_path(str(TESTS / "test-client-protocol.py")))
     with HTTPServer(LOCAL, Advertisement) as ad, HTTPServer(LOCAL, f.Peer) as tls:
         f.pair(root, tls, storage_id=APP)
@@ -88,11 +88,25 @@ def gamestream(Scenario, root):
         fingerprint = sha256(bytes.fromhex(identity[-1])).hexdigest()
         pending = fixture.rename(private / f"127.0.0.1_{ad.server_port}.pending")
         pending.write_text("\n".join(["streaming-pending-v1", address, host_id,
-                                      fingerprint, *identity, ""]))
+                                      fingerprint, *identity, ""]), newline="\n")
         plugins = root / "empty"
         plugins.mkdir(mode=0o700)
         declined(Scenario, root / "declined", ad, plugins)
         ad.requests.clear()
+        request = dict(address=address, host_id=host_id, fingerprint=fingerprint)
+        if os.name == "nt":
+            # Only a user-bound DPAPI blob is a valid Windows pending profile.
+            # Exercise refusal of our own cleartext fixture before sealing it.
+            from client_loopback import seal_pending
+            refusal = Scenario("client", config(root, plugins))
+            refusal.error("pair", request, 2, lambda error: b"(os error 13)" in error)
+            clear = pending.read_bytes()
+            with serving(ad):
+                refusal.run(subset=True)
+            assert ad.requests == ["/serverinfo"] and not tls.requests
+            assert pending.read_bytes() == clear and not pending.with_suffix(".pair").exists()
+            ad.requests.clear()
+            pending.write_bytes(seal_pending(clear))
         s = Scenario("client", config(root, plugins))
         idle = dict(fields=None, run=None, name="Test", id=f.HOST, state="TEST_SERVER_FREE",
                     app=0, version="7.1.0.0", gfe_version=None, codecs=0, https_port=ad.port,
@@ -104,8 +118,10 @@ def gamestream(Scenario, root):
         s.call("session_action", [42, False], dict(action="Launch", resume=False))
         s.error("session_action", [42, True], 2,
                 b"the app is no longer reported running; refresh the library to launch it")
-        request = dict(address=address, host_id=host_id, fingerprint=fingerprint)
-        s.call("pair", request, None)
+        if recover_host:
+            s.call("pair_host", address, None)
+        else:
+            s.call("pair", request, None)
         s.error("pair", request, 2,
                 b"a pairing profile already exists and was left intact; use list to verify it")
         s.call("host_status", address, dict(status="paired", identity=f.HOST))
@@ -128,9 +144,16 @@ def gamestream(Scenario, root):
             s.run(subset=True)
         # OpenSSL versions can encode the same generated private key differently.
         # The authenticated requests above prove the key matches the client cert.
-        saved = pending.with_suffix(".pair").read_text().splitlines()
-        assert not pending.exists() and len(saved) == 7
-        assert saved[:5] == original.splitlines()[:5] and saved[-1] == identity[-1]
+        assert not pending.exists()
+        profile = pending.with_suffix(".pair").read_bytes()
+        if os.name == "nt":
+            # The successful subsequent TLS operations check the real SDK reader.
+            assert profile and b"streaming-profile-v1" not in profile
+            assert all(item.encode() not in profile for item in identity)
+        else:
+            saved = profile.decode().splitlines()
+            assert len(saved) == 7
+            assert saved[:5] == original.splitlines()[:5] and saved[-1] == identity[-1]
         assert ad.requests == ["/serverinfo"] * 3, ad.requests
         info, listing = ("/serverinfo", {}), ("/applist", {})
         assert tls.requests == [info, info, info, listing, info, listing, info,

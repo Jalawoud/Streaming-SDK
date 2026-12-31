@@ -485,6 +485,17 @@ impl Sessions {
                 "No retained stream supports resume",
             ))?;
             game = retained.game.clone();
+            let requested = pairing.extensions.receipt(fields);
+            match (&game.target, requested) {
+                (None, None) => {}
+                (Some(previous), Some(next))
+                    if previous.matches(&next) && retained.owner == Some(owner) => {}
+                _ => {
+                    return Err(Failure::StreamTargetUnavailable(
+                        "The paused application belongs to another launch target",
+                    ));
+                }
+            }
             #[cfg(windows)]
             if (game.match_display_on_resume || !profile.selection.resize_stream)
                 && client_virtual.is_some_and(|virtual_display| {
@@ -556,6 +567,9 @@ impl Sessions {
             // A display preference can itself trigger protocol detection.
             // Pin ordinary Moonlight semantics before any later resume.
             game.match_display_on_resume = !profile.selection.resize_stream;
+        }
+        if !extra && !resume {
+            game.target = pairing.extensions.receipt(fields);
         }
         let requested_display = if fields.contains_key("mode") {
             profile.selection.display

@@ -103,7 +103,24 @@ def exercise(Scenario, domain, root, server, fingerprint, releases):
     config = profile(root, domain)
     server.requests = []
     server.release = releases[0]
+    # Ordinary filters compose. A selection for a nonexistent conflict
+    # must fail and must not become a remembered pick for a later conflict.
     s = Scenario(domain, config)
+    s.call(method("state"), result=lambda raw: not any(
+        item["claim"] == "video-filter" for item in json.loads(raw)["choices"]))
+    s.error(method("choose"), ["video-filter", PICK], 2,
+            lambda raw: (raw.startswith(b"stale_settings: ") if domain == "repository"
+                         else b"settings changed" in raw))
+    s.run(subset=True)
+
+    for path in Path(config["bundled_plugins"]).glob("video-filter.*.json"):
+        manifest = json.loads(path.read_text())
+        manifest["claims"] = {"video-filter": "exclusive"}
+        path.write_text(json.dumps(manifest))
+    s = Scenario(domain, config)
+    s.call(method("state"), result=lambda raw: any(
+        item["claim"] == "video-filter" and item["needed"]
+        for item in json.loads(raw)["choices"]))
     s.call(method("choose"), ["video-filter", PICK], selected)
     s.call(method("preview"), address, lambda raw: json.loads(raw)["fingerprint"] == fingerprint)
     s.call(method("trust"), [address, fingerprint], lambda raw: any(

@@ -1,6 +1,6 @@
 # Independent client providers in SDK User workers
 
-Linux and Windows GNU backends isolate independently packaged libraries by default. The application chooses the provider, release, settings and callbacks for the current command. It snapshots up to 64 MiB of the selected image, launches an embedded dispatcher and checks each reply before using it. This path is separate from the stock policy worker. Linked application callbacks still execute in the trusted application. A missing dispatcher, unsupported table, timeout or invalid answer never authorizes a native retry.
+For macOS see [sealed media libraries](#sealed-media-libraries-on-macos). Linux and Windows GNU backends isolate independently packaged libraries by default. The application chooses the provider, release, settings and callbacks for the current command. It snapshots up to 64 MiB of the selected image, launches an embedded dispatcher and checks each reply before using it. This path is separate from the stock policy worker. Linked application callbacks still execute in the trusted application. A missing dispatcher, unsupported table, timeout or invalid answer never authorizes a native retry.
 
 An activation, exact image digest, path and selected role identify the channel. Only matching overlay roles in the *same binary* with the same binding suffix can share state across filter, draw, desktop and session-hook callbacks. Treat those roles as one trust unit. Use distinct libraries for private state. Controllers, sessions, data sinks and declarative effect plans have separate workers. A new command, replacement image or supervisor stop invalidates reuse. Reopening after a failure requires a new instance.
 
@@ -45,6 +45,27 @@ Read a little-endian 32-bit length and that many bytes of JSON containing `contr
 ### Combining local filters
 
 The player accepts up to four enabled local filters in ascending installed-ID order. Each has its own checked image, settings, process and deadline. Full-frame filters run in sequence; a failed transfer discards only that stage. Explicit conflicts still apply. A signed luma table or manual post-process still occupies the whole post-process slot. The standalone manager cannot execute local images. Rust consumers matching `Filter::Native` now receive a vector of `local::SelectedFilter` records rather than one `(id, image, config)` tuple.
+
+### Live data for Linux local library filters
+
+A local `video-filter/1` library can export `streaming_filter_data_v1` from
+[sampled_overlay.h](../client/include/sampled_overlay.h). The broker reads
+`<native-id>.data` under the active profile's plugin directory at startup
+and every five seconds. It sends changed, nonempty snapshots up to 128 KiB
+before a frame or sample. Only the latest pending snapshot survives a pause.
+A deleted, empty or oversized file cancels a pending update. Keep the last
+accepted state if the callback rejects the new bytes. The file path and the
+profile directory stay with the broker. Executable filter workers use their
+existing fixed frame protocol.
+
+Run this check on Linux with a C compiler and a player built from the same
+checkout. It takes five polling intervals and starts a new application.
+
+```sh
+STREAMING_TEST_LOCAL_PLAYER=/absolute/path/to/tsuki \
+  cargo test --manifest-path runtime/Cargo.toml --lib \
+  isolated_native_snapshot_resume_and_rotation -- --ignored --test-threads=1
+```
 
 ### Sampled overlays on Linux PyroWave
 
@@ -230,6 +251,7 @@ Run the [loopback connected-peer test](src/plugins/native/protocol/peer_tests.rs
 | `isolated_hook_projection` | Two installed hook declarations, their separate route and sample scopes, and a paired TLS loopback target. |
 | `isolated_pacing_callbacks` and `isolated_pacing_adjustment` | All 28 table callbacks, capture clock, graph primitives and selected wrappers. On Linux the independent fixture also implements the eight optional Wayland playout exports. |
 | `isolated_stock_pacing` | Compare stock native and worker policy decisions across 240 synthetic presentations, capture endpoints, repair and GPU timing. Linux exercises playout through RTP wrap. Windows GNU compares 144 repair decisions with individual requests. Exactly 142 ready frames must pair when both roles are embedded. A signed replacement for either role requires separate workers and zero paired requests. |
+| `isolated_repair_pixels` | Linux offscreen SDL OpenGL. A real user worker asks for a phase shift, observes without changing a frame and proposes an invalid deadline. Read back both the reconstructed frame and the untouched originals. `modules/client/core-repair` also has a `gl21` CTest for the compatibility shaders. |
 | `isolated_stock_repair` | Compare all fields in 288 native and worker repair decisions under reset, changing picture size, loss and clock wrap. Linux also exercises stall plans, earliest deadlines and observation-only frames. No graphics resources are allocated. |
 | `isolated_stock_media` and `isolated_stock_close` | Check grayscale tables, desktop preferences, controller selection maps, input policy, HUD layout, 3,840 decoded stereo frames including packet loss, and denial after closing a role while its sibling remains active. |
 | `isolated_stock_desktop` | Set `SDL_VIDEODRIVER=dummy` and `SDL_AUDIODRIVER=dummy`. Compare native and isolated desktop setup with nine local event kinds, five output reports, direct and trackpad gestures and release on focus loss. |
@@ -255,3 +277,29 @@ On Linux, use `c++ -std=c++17 -pthread -Iclient/include runtime/native/tests/gl_
 Use `c++ -std=c++17 -Iclient/include runtime/native/tests/layer_buffer.cpp -o check-layer && ./check-layer` on Linux or Windows GNU to check mapping growth, failed upgrades and separation of old and new pixels. The [layer test](native/tests/layer_buffer.cpp) uses anonymous OS mappings without a graphics device.
 
 Run the [planar codec checks](native/tests/planar_ranges.cpp) from the SDK root with `c++ -std=c++17 -Iclient/include runtime/native/tests/planar_ranges.cpp -o check-ranges && ./check-ranges`. They cover unchanged, disjoint, fragmented and dense images and reject malformed spans before changing any destination pixel.
+
+### Local filter executables on macOS
+
+Use a native thin Mach-O executable with the existing `video-filter-worker/1` binding. Import the binding and .worker in the trusted manager and explicitly enable its local ID. Codesign the helper with a matching embedded Info.plist identifier of `local.streaming.filter.local.video-filter.NAME` and only `com.apple.security.app-sandbox=true`. Signing proves consistency, not publisher trust. The user still chooses the exact local artifact. Distribution signing and notarization remain the distributor's responsibility.
+
+One private socket pair carries settings, 56-byte metadata and tightly packed frames for that filter. Activation rotation expires the channel. No extra network, file, audio or input privileges are requested. A failed signature, protocol or deadline retires only that process. Other approved filters retain their order. Local libraries, direct GPU access and sampled overlays are unavailable on this route. Packaged libraries use the separate sealed media route below.
+
+Run `python3 runtime/tests/test-apple-filters.py /absolute/path/to/tsuki` in a fresh developer build. The test creates temporary ad hoc helpers and a disposable portable profile. Signed decoder and renderer helpers process synthetic pictures without a display.
+
+### Sealed media libraries on macOS
+
+Build one native thin dylib exporting the usual SDK media provider ABI for each selected role. Use a private output directory and run `python3 runtime/tools/package-apple-media.py provider.dylib core.audio-output.pcm.media --sign -` from the SDK root for local testing. The example assumes that exact provider ID. Substitute the actual ID for other bindings. This requires clang++, SDL2 development headers, pkg-config and Apple's signing tools. Ad hoc signing checks local consistency only. The distributor must authenticate the entire package and qualify any release signing and notarization separately.
+
+Place the .media and matching JSON binding in core-plugins beside a standalone backend or in Contents/Resources/core-plugins before signing a bundled application. Use a separate artifact per binding. The SDK never signs an image during activation. A .media file and a bare dylib for the same library are ambiguous and refused.
+
+The operator selects a trusted package. The application checks the command and grants before dispatch. The 64 MiB bounded snapshot contains TSMEDIA1 followed by four little-endian u32 length-prefixed fields in order, Info.plist, MacOS/worker, Frameworks/provider.dylib and _CodeSignature/CodeResources. The broker selects all paths. It verifies the native image types, exact local.streaming.media.PROVIDER identifier, metadata, sole App Sandbox entitlement and code signature seal. It starts a temporary helper with a cleared environment and one private socket, and retains its staging directory until the child is reaped. Media callbacks use the existing bounded media protocol. Application callbacks keep their normal grant, caller, generation and deadline checks. Losing a channel retires it. Reopen a new instance after failure.
+
+Package a `video-pacing/1` policy as `core.vrr.NAME.media` with a matching binding. The packager automatically builds the timing helper for this name or `core.vrr.media` and also needs libavutil headers. The viewer keeps the clock, presentation and graph canvas. Each signed policy or adjustment receives bounded values through its own socket. Replies must match the request, activation, serial number and deadline before the broker can accept them. No display, shared memory or GPU entitlement is added. Run `plugins check-pacing --require-timing-proposals` on the packaged backend to check the selected stack.
+
+A sealed `video-repair/1` planner can advertise `STREAMING_REPAIR_VULKAN_FSR`. This selects the metadata contract. The planner receives a null device and no frames, textures or shader code. The trusted SDL presenter accepts only validated timing, phase and stall decisions for the current originals. Rendering on macOS uses OpenGL 2.1, GLSL 1.20, EXT framebuffer objects, floating-point textures and 8-bit 4:2:0 input. The planner cannot replace a renderer or skip those prerequisites. A rejected decision leaves the current original visible and disables repair for that stream.
+
+The headless worker can process PCM, controller snapshots, planar frames, RGBA results and [reviewed connected I/O](stream-providers.md). The trusted application owns devices, dialed peers and presentation. Legacy SDL controller mirrors, direct render devices and external QML scenes are unavailable in isolated mode. A bare dylib is refused. An explicit Diagnostics opt-out permits trusted native libraries with full access and refuses .media workers. The built-in application policies remain linked on macOS. They are separate from the signed external providers. App Sandbox alone does not establish publisher trust, isolate arbitrary application secrets already given to a role or qualify shared storage across versions of one identity.
+
+Run `python3 runtime/tests/test-connected-review.py /path/to/tsuki` and `python3 runtime/tests/test-apple-filters.py /path/to/tsuki`. Build the runtime test executable with `cargo test --manifest-path runtime/Cargo.toml --lib --no-run` and pass its path as the second argument to `python3 runtime/tests/test-apple-media.py /path/to/tsuki /path/to/runtime-test`. The last suite uses a synthetic controller and in-memory PCM samples.
+
+Run `python3 runtime/tests/test-sealed-pacing.py /path/to/runtime-test --player /path/to/tsuki` on macOS for sealed pacing preflight, callback and fault tests. The same test without `--player` on Linux exercises the framing, broker and cleanup in a User worker. It cannot verify Apple bundle loading, code signatures or App Sandbox enforcement.

@@ -244,6 +244,23 @@ pub struct VerifiedModule {
     reuse: manifest::WorkerReuse,
 }
 impl VerifiedModule {
+    /// Pin dedicated data files before review. The worker sees only aliases.
+    #[cfg(any(target_os = "linux", windows))]
+    pub fn with_files(
+        mut self,
+        files: &[streaming_sandbox::files::FileGrant],
+    ) -> Result<Self, Error> {
+        if self.graph.is_some()
+            || self
+                .privilege_request()
+                .is_none_or(|r| r.level == streaming_host_sdk::privileges::Level::Root)
+        {
+            return Err("file bindings require a signed isolated worker outside a graph".into());
+        }
+        self.files = streaming_sandbox::files::FileSet::open(files)?;
+        Ok(self)
+    }
+
     /// The ID and public key come from trusted host configuration. Verification
     /// binds the worker ABI, executable, and any appended driver declarations.
     pub fn verify(

@@ -12,12 +12,19 @@ use streaming_host_sdk::session::{
     FRAME_PLAN, StreamInfo,
     processing::{
         AUDIO_PLAN, CAPTURE_OBSERVE, CaptureObservation, ENCODER_OBSERVE, ENCODER_PLAN,
-        EncoderObservation, GAMEPAD_PLAN, INPUT_PLAN, LAUNCH_PLAN,
+        EncoderObservation, GAMEPAD_FILTER, GAMEPAD_OBSERVE, GAMEPAD_PLAN, GamepadObservation,
+        HAPTICS_OBSERVE, HapticEffect, HapticsObservation, INPUT_PLAN, LAUNCH_PLAN, PCM_FILTER,
+        PCM_OBSERVE, PcmObservation,
     },
 };
 use streaming_security::session::{Play, Subject};
 
-const PLAN_CHANNELS: [(&str, &str); 8] = [
+const PLAN_CHANNELS: [(&str, &str); 13] = [
+    (PCM_FILTER.name(), "pcm_filter"),
+    (GAMEPAD_FILTER.name(), "gamepad_filter"),
+    (HAPTICS_OBSERVE.name(), "haptics_observe"),
+    (PCM_OBSERVE.name(), "pcm_observe"),
+    (GAMEPAD_OBSERVE.name(), "gamepad_observe"),
     (FRAME_PLAN.name(), "frame_plan"),
     (AUDIO_PLAN.name(), "audio_plan"),
     (INPUT_PLAN.name(), "input_plan"),
@@ -33,9 +40,21 @@ const PLAN_CHANNELS: [(&str, &str); 8] = [
 pub(crate) struct ProcessingScope {
     applications: Option<Vec<u32>>,
     gamepad_slots: Option<u16>,
+    #[serde(default)]
+    exclusive_pcm_filter: bool,
 }
 
 impl ProcessingScope {
+    pub(crate) fn check_exclusive(&self, hook: &HookConfig) -> Result<(), Error> {
+        if self.exclusive_pcm_filter
+            && hook.name == PCM_FILTER.name()
+            && hook.participants.len() > 1
+        {
+            return Err("An exclusive PCM filter needs exactly one participant".into());
+        }
+        Ok(())
+    }
+
     // The graph digest binds the entire policy. Also show the concrete
     // targets in the operator's existing approval dialog and CLI review.
     pub(crate) fn describe(&self, role: &mut String, channels: &[&str]) {
@@ -49,7 +68,15 @@ impl ProcessingScope {
             Some(ids) => format!("{:?} and {} more in graph", &ids[..16], ids.len() - 16),
         };
         role.push_str(&format!(" · processing apps {apps}"));
-        if channels.contains(&"gamepad_plan") {
+        if self.exclusive_pcm_filter && channels.contains(&"pcm_filter") {
+            role.push_str(" · exclusive desktop PCM filter");
+        }
+        if channels.iter().any(|name| {
+            matches!(
+                *name,
+                "gamepad_plan" | "gamepad_observe" | "gamepad_filter" | "haptics_observe"
+            )
+        }) {
             let slots = match self.gamepad_slots.unwrap_or(u16::MAX) {
                 0 => "none".into(),
                 u16::MAX => "all authorized".into(),
@@ -77,6 +104,62 @@ impl ProcessingScope {
         }
         let stream =
             match channel {
+                "pcm_observe" | "pcm_filter" => {
+                    let Ok(r) = serde_json::from_str::<PcmObservation>(&run.payload) else {
+                        return false;
+                    };
+                    return run.mode == Mode::Broadcast
+                        && r.stream.audio
+                        && (channel != "pcm_filter"
+                            || (matches!(r.stream.audio_duration_ms, 5 | 10)
+                                && r.samples.len() == PcmObservation::MAX_FRAMES
+                                && r.first_frame
+                                    .is_multiple_of(PcmObservation::MAX_FRAMES as u64)))
+                        && (1..=PcmObservation::MAX_FRAMES).contains(&r.samples.len())
+                        && r.first_frame.checked_add(r.samples.len() as u64).is_some()
+                        && play.is_some_and(|p| p.stream == &r.stream)
+                        && self.slots(r.stream.app_id).is_some();
+                }
+                "haptics_observe" => {
+                    let Ok(r) = serde_json::from_str::<HapticsObservation>(&run.payload) else {
+                        return false;
+                    };
+                    return run.mode == Mode::Broadcast
+                        && r.stream.controller
+                        && r.sequence != 0
+                        && r.slot < 16
+                        && play.is_some_and(|p| p.stream == &r.stream)
+                        && self
+                            .slots(r.stream.app_id)
+                            .is_some_and(|mask| mask & (1 << r.slot) != 0)
+                        && match r.effect {
+                            HapticEffect::Rumble { .. } => true,
+                            HapticEffect::Pcm {
+                                first_frame,
+                                samples,
+                            } => {
+                                let offset = usize::from(first_frame);
+                                r.stream.haptics_pcm
+                                    && offset.is_multiple_of(PcmObservation::MAX_FRAMES)
+                                    && samples.len() == PcmObservation::MAX_FRAMES
+                                    && offset + samples.len()
+                                        <= streaming_host_sdk::stream::GAMEPAD_HAPTICS_BYTES / 4
+                            }
+                        };
+                }
+                "gamepad_observe" => {
+                    let Ok(r) = serde_json::from_str::<GamepadObservation>(&run.payload) else {
+                        return false;
+                    };
+                    return run.mode == Mode::Broadcast
+                        && r.stream.controller
+                        && r.sequence != 0
+                        && r.slot < 16
+                        && play.is_some_and(|p| p.stream == &r.stream)
+                        && self
+                            .slots(r.stream.app_id)
+                            .is_some_and(|mask| mask & (1 << r.slot) != 0);
+                }
                 "encoder_observe" => serde_json::from_str::<EncoderObservation>(&run.payload)
                     .map(|report| report.stream),
                 "capture_observe" => serde_json::from_str::<CaptureObservation>(&run.payload)
@@ -91,11 +174,12 @@ impl ProcessingScope {
                 channel,
                 "encoder_plan" | "encoder_observe" | "capture_observe"
             ) || play.is_some())
+            && (channel != "gamepad_filter" || (info.controller && play.is_some()))
             && play.is_none_or(|p| p.stream == &info)
             && (channel == "frame_plan"
-                || self
-                    .slots(info.app_id)
-                    .is_some_and(|mask| channel != "gamepad_plan" || mask != 0))
+                || self.slots(info.app_id).is_some_and(|mask| {
+                    !matches!(channel, "gamepad_plan" | "gamepad_filter") || mask != 0
+                }))
     }
 }
 
@@ -178,7 +262,10 @@ impl HookConfig {
                 .plan_channel()
                 .ok_or("a scoped worker can participate only in session plan hooks")?;
             matched = true;
-            gamepad |= channel == "gamepad_plan";
+            gamepad |= matches!(
+                channel,
+                "gamepad_plan" | "gamepad_observe" | "gamepad_filter" | "haptics_observe"
+            );
         }
         if !matched || (scope.gamepad_slots.is_some() && !gamepad) {
             return Err("a session scope requires the corresponding plan hook".into());
@@ -272,6 +359,24 @@ impl Provider {
         };
         let mut gates = Vec::with_capacity(1 + self.layers.len());
         let mut add = |endpoint: &crate::interfaces::Endpoint| {
+            if matches!(
+                channel,
+                "pcm_filter"
+                    | "pcm_observe"
+                    | "gamepad_observe"
+                    | "gamepad_filter"
+                    | "haptics_observe"
+            ) {
+                let scope = endpoint.session_scope.as_ref()?;
+                if scope.clients.is_none()
+                    || scope.seats.is_none()
+                    || scope.applications.is_none()
+                    || (!matches!(channel, "pcm_observe" | "pcm_filter")
+                        && scope.gamepad_slots.is_none())
+                {
+                    return None;
+                }
+            }
             if let Some(scope) = &endpoint.session_scope {
                 slots = scope.narrow(play?, slots)?;
             }
@@ -290,7 +395,12 @@ impl Provider {
             gates: gates.into(),
             slots,
         };
-        (lease.active() && (channel != "gamepad_plan" || slots != 0)).then_some(lease)
+        (lease.active()
+            && (!matches!(
+                channel,
+                "gamepad_plan" | "gamepad_observe" | "gamepad_filter" | "haptics_observe"
+            ) || slots != 0))
+            .then_some(lease)
     }
 }
 
@@ -305,8 +415,17 @@ impl SessionInterfaces {
     }
 
     pub(crate) fn set_processing_scope(&mut self, scope: ProcessingScope) -> Result<(), Error> {
-        self.configuring()?.extensions.processing = scope;
+        let extensions = &mut self.configuring()?.extensions;
+        for hook in extensions.hooks.values() {
+            scope.check_exclusive(hook)?;
+        }
+        extensions.processing = scope;
         Ok(())
+    }
+
+    /// Whether this graph's approved PCM stage explicitly requires sole access.
+    pub fn exclusive_pcm_filter(&self) -> bool {
+        self.routes.extensions.processing.exclusive_pcm_filter
     }
 
     /// Application scope for audio, input, gamepad and launch plans.
@@ -467,6 +586,47 @@ mod tests {
     }
 
     #[test]
+    fn pcm_filters_compose_unless_the_operator_claims_exclusive_access() {
+        let mut registry = SessionInterfaces::new(WorkerAccount::for_test()).unwrap();
+        let participants = |name: &str| HookConfig {
+            name: name.to_owned(),
+            participants: ["test.one", "test.two"]
+                .into_iter()
+                .map(|id| Participant {
+                    interface: id.to_owned(),
+                    major: 1,
+                    min_minor: 0,
+                    operation: "mix".to_owned(),
+                })
+                .collect(),
+            timeout_ms: 25,
+        };
+        let exclusive = || ProcessingScope {
+            exclusive_pcm_filter: true,
+            ..Default::default()
+        };
+        assert!(!registry.exclusive_pcm_filter());
+        registry
+            .register_hook(participants(PCM_FILTER.name()))
+            .unwrap();
+        assert!(registry.set_processing_scope(exclusive()).is_err());
+        assert!(!registry.exclusive_pcm_filter());
+        let mut registry = SessionInterfaces::new(WorkerAccount::for_test()).unwrap();
+        registry.set_processing_scope(exclusive()).unwrap();
+        assert!(registry.exclusive_pcm_filter());
+        let error = registry
+            .register_hook(participants(PCM_FILTER.name()))
+            .unwrap_err();
+        assert!(error.to_string().contains("exactly one participant"));
+        registry
+            .register_hook(participants(PCM_OBSERVE.name()))
+            .unwrap();
+        let mut single = participants(PCM_FILTER.name());
+        single.participants.pop();
+        registry.register_hook(single).unwrap();
+    }
+
+    #[test]
     fn offered_channels_match_exact_provider_and_layer_operations() {
         let mut registry = SessionInterfaces::new(WorkerAccount::for_test()).unwrap();
         let hooks = PLAN_CHANNELS
@@ -493,9 +653,14 @@ mod tests {
                 "encoder_observe",
                 "encoder_plan",
                 "frame_plan",
+                "gamepad_filter",
+                "gamepad_observe",
                 "gamepad_plan",
+                "haptics_observe",
                 "input_plan",
-                "launch_plan"
+                "launch_plan",
+                "pcm_filter",
+                "pcm_observe"
             ]
         );
         for hook in hooks {
@@ -520,6 +685,87 @@ mod tests {
         }
     }
 
+    fn test_run() -> Run {
+        Run {
+            mode: Mode::Broadcast,
+            payload: serde_json::json!({
+                "session_id":1,"generation":2,"resuming":false,"app_id":41,
+                "width":1280,"height":720,"fps":60,"bitrate_bps":2000000,
+                "codec":"H264","bit_depth":"Eight","chroma":"Yuv420",
+                "hdr_requested":false,"audio":true,"audio_duration_ms":5,
+                "controller":true,"haptics_pcm":false
+            })
+            .to_string(),
+        }
+    }
+
+    #[test]
+    fn pcm_stages_require_hook_membership_and_the_full_operator_grant_set() {
+        use std::{
+            sync::atomic::AtomicBool,
+            time::{Duration, Instant},
+        };
+        use streaming_host_sdk::interfaces::InterfaceError;
+        let mut registry = SessionInterfaces::new(WorkerAccount::for_test()).unwrap();
+        for hook in [PCM_FILTER.name(), PCM_OBSERVE.name()] {
+            registry
+                .register_hook(HookConfig {
+                    name: hook.to_string(),
+                    participants: ["left", "right"]
+                        .into_iter()
+                        .map(|operation| Participant {
+                            interface: "test.pcm".into(),
+                            major: 1,
+                            min_minor: 0,
+                            operation: operation.into(),
+                        })
+                        .collect(),
+                    timeout_ms: 25,
+                })
+                .unwrap();
+        }
+        let stream: StreamInfo = serde_json::from_str(&test_run().payload).unwrap();
+        let subject = Subject::default();
+        let play = Play {
+            stream: &stream,
+            subject: &subject,
+        };
+        let block = PcmObservation {
+            stream,
+            first_frame: 0,
+            samples: vec![[1, -2]; 80],
+        };
+        let live = AtomicBool::new(true);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let grants = registry.hook_grants(PCM_FILTER.name()).unwrap();
+        let unbound = registry
+            .builtin_for_observation(&grants, &stream, &subject, &live, &|| true, deadline)
+            .unwrap();
+        assert!(matches!(
+            PCM_FILTER.broadcast(&unbound, &block),
+            Err(InterfaceError::Denied)
+        ));
+        // The invocation grant is not a participant. A valid participant
+        // cannot be used to avoid checking its sibling's grant either.
+        for (stage, allowed) in [(&grants[0], &grants[..]), (&grants[1], &grants[..2])] {
+            let host = registry
+                .builtin_for_pcm_stage(allowed, stage, play, &live, &|| true, deadline)
+                .unwrap();
+            assert!(matches!(
+                PCM_FILTER.broadcast(&host, &block),
+                Err(InterfaceError::Denied)
+            ));
+        }
+        let grants = registry.hook_grants(PCM_OBSERVE.name()).unwrap();
+        let wrong = registry
+            .builtin_for_pcm_stage(&grants, &grants[1], play, &live, &|| true, deadline)
+            .unwrap();
+        assert!(matches!(
+            PCM_OBSERVE.broadcast(&wrong, &block),
+            Err(InterfaceError::Denied)
+        ));
+    }
+
     #[test]
     fn application_and_slot_restrictions_are_independent_and_exclude_frame_plans() {
         use serde_json::json;
@@ -533,17 +779,7 @@ mod tests {
             .unwrap();
         assert_eq!(registry.processing_slots(41), Some(5));
         assert_eq!(registry.processing_slots(43), None);
-        let mut run = Run {
-            mode: Mode::Broadcast,
-            payload: json!({
-                "session_id":1,"generation":2,"resuming":false,"app_id":41,
-                "width":1280,"height":720,"fps":60,"bitrate_bps":2000000,
-                "codec":"H264","bit_depth":"Eight","chroma":"Yuv420",
-                "hdr_requested":false,"audio":true,"audio_duration_ms":5,
-                "controller":true,"haptics_pcm":false
-            })
-            .to_string(),
-        };
+        let mut run = test_run();
         let disabled = scope(json!({"applications":[]})).unwrap();
         let no_pads = scope(json!({"gamepad_slots":0})).unwrap();
         let info = serde_json::from_str::<StreamInfo>(&run.payload).unwrap();
@@ -552,6 +788,54 @@ mod tests {
             stream: &info,
             subject: &subject,
         });
+        let restricted = scope(json!({"gamepad_slots":1,"applications":[41]})).unwrap();
+        assert!(!restricted.permits("gamepad_filter", &run, None));
+        assert!(restricted.permits("gamepad_filter", &run, play));
+        assert!(!no_pads.permits("gamepad_filter", &run, play));
+        let packet = |n, first_frame| Run {
+            mode: Mode::Broadcast,
+            payload: serde_json::to_string(&PcmObservation {
+                stream: info,
+                first_frame,
+                samples: vec![[i16::MIN, i16::MIN]; n],
+            })
+            .unwrap(),
+        };
+        assert!(
+            packet(80, 0).payload.len()
+                <= streaming_host_sdk::interfaces::extensions::MAX_CONTRIBUTION
+        );
+        assert!(no_pads.permits("pcm_filter", &packet(80, 0), play));
+        assert!(!no_pads.permits("pcm_filter", &packet(80, 0), None));
+        assert!(!no_pads.permits("pcm_filter", &packet(79, 0), play));
+        assert!(!no_pads.permits("pcm_filter", &packet(80, 1), play));
+        assert!(!no_pads.permits("pcm_filter", &packet(80, u64::MAX), play));
+        assert!(!disabled.permits("pcm_filter", &packet(80, 0), play));
+        let feedback = |slot, effect| Run {
+            mode: Mode::Broadcast,
+            payload: serde_json::to_string(&HapticsObservation {
+                stream: info,
+                sequence: 1,
+                slot,
+                effect,
+            })
+            .unwrap(),
+        };
+        let rumble = || HapticEffect::Rumble { low: 1, high: 2 };
+        assert!(restricted.permits("haptics_observe", &feedback(0, rumble()), play));
+        assert!(!restricted.permits("haptics_observe", &feedback(1, rumble()), play));
+        assert!(!restricted.permits("haptics_observe", &feedback(16, rumble()), play));
+        let waveform = feedback(
+            0,
+            HapticEffect::Pcm {
+                first_frame: 0,
+                samples: vec![[i16::MIN, i16::MIN]; 80],
+            },
+        );
+        assert!(
+            waveform.payload.len() <= streaming_host_sdk::interfaces::extensions::MAX_CONTRIBUTION
+        );
+        assert!(!restricted.permits("haptics_observe", &waveform, play));
         assert!(!no_pads.permits("encoder_plan", &run, None));
         assert!(no_pads.permits("encoder_plan", &run, play));
         assert!(!disabled.permits("encoder_plan", &run, play));

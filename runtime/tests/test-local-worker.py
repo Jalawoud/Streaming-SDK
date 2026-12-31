@@ -135,6 +135,63 @@ def run(player, root):
     manage("disable", OWNER)
     playback(False, disabled=True)
     assert not manage("uninstall", OWNER)["installed"]
+    # Independently derive the output of the signed catalog. Include values
+    # at which the two curves differ if their order is reversed.
+    collection = SDK / "plugins/assets/plugin-collection"
+    catalog = json.loads(json.loads((collection / "index.json").read_bytes())["catalog"])
+    signed = ("tsuki.evening", "tsuki.shadow-lift")
+    tables = {}
+    for name in reversed(signed):
+        item = next(p for p in catalog["plugins"] if p["id"] == name)
+        image = (collection / "artifacts" / (item["sha256"] + ".stream")).read_bytes()
+        assert hashlib.sha256(image).hexdigest() == item["sha256"]
+        tables[name] = image.split(b"\n", 3)[-1][:256]
+        manage("install", "streaming:collection", name)
+        manage("enable", name)
+    manage("configure", signed[1], '{"strength":100}')
+    levels = [32, 98, 137, 158, 208]
+    evening, lift = [tables[i] for i in signed]
+    mapped = [lift[evening[y]] for y in levels]
+    assert mapped != [evening[lift[y]] for y in levels]
+    clip.write_bytes(b"".join(bytes([0, 0, 0, 5, 0, 0, 1, 0x65, y]) for y in levels))
+    subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                    *(["-static-libgcc", "-mconsole"] if WINDOWS else []),
+                    "-DSTREAMING_FIXTURE_LUMA=" + ",".join(map(str, mapped)),
+                    "-I", SDK / "client/include", SDK / "runtime/native/tests/local_worker.c",
+                    "-o", worker], check=True)
+    binding.write_text(json.dumps(dict(manifest, contract=CONTRACT)))
+    manage("install-native", binding, worker)
+    manage("enable", OWNER)
+    bundled = plugins / "video-filter.json"
+    effect = dict(id="core.video-filter.planar", contract="video-filter/1",
+                  name="Planar", library="core.video-decode.planar")
+    bundled.write_text(json.dumps(effect))
+    run_args = ("video-fixture", clip, "--mode=256x256x60", "--profile=h264",
+                "--grayscale", "--managed-plugins")
+    result = command(*run_args)
+    before, after = hashlib.sha256(), hashlib.sha256()
+    for i, (y, level) in enumerate(zip(levels, mapped, strict=True)):
+        before.update(bytes([y]) * PIXELS + bytes([128]) * (PIXELS // 2))
+        plane = bytearray([level]) * PIXELS
+        plane[i::SIDE] = bytes([level ^ 127]) * SIDE
+        plane[0] += 1
+        after.update(plane + bytes([128]) * (PIXELS // 2))
+    hashes = re.findall(r"SHA-256: ([0-9a-f]{64})", result.stdout)
+    assert hashes == [before.hexdigest(), after.hexdigest()], (hashes, result)
+    assert OWNER + ": independent SDK User worker" in result.stderr, result
+    assert all("[post-process] verified " + name in result.stdout for name in signed), result
+    bundled.write_text(json.dumps(dict(effect, claims={"video-filter": "exclusive"})))
+    blocked = subprocess.run([exe, *run_args], cwd=root, env=env, text=True,
+                             capture_output=True, timeout=30)
+    assert blocked.returncode and "exclusive video-filter access" in blocked.stderr, blocked
+    assert "submitted 5" not in blocked.stdout and OWNER + ":" not in blocked.stderr, blocked
+    print("PASS grayscale, two signed LUTs, User worker and packaged filter", *hashes,
+          "exclusive packaged owner blocks before activation")
+    bundled.unlink()
+    for name in (OWNER, *signed):
+        manage("disable", name)
+        manage("uninstall", name)
+    clip.write_bytes(b"".join(bytes([0, 0, 0, 5, 0, 0, 1, 0x65, y]) for y in range(16, 21)))
     if not WINDOWS:
         # The Linux legacy library worker has no dependency imports. Its
         # core clock must still use the same epoch as frame metadata.
@@ -152,7 +209,9 @@ def run(player, root):
                                      "--profile=h264", "--managed-plugins"], cwd=root,
                                     env=env, text=True, capture_output=True, timeout=30)
             if refuse:
-                assert result.returncode != 0 and "rejected core API binding" in result.stderr, result
+                assert result.returncode == 0 and "rejected core API binding" in result.stderr, result
+                hashes = re.findall(r"SHA-256: ([0-9a-f]{64})", result.stdout)
+                assert hashes == [hashlib.sha256(b"".join(frames(False))).hexdigest()] * 2, result
             else:
                 assert result.returncode == 0, result
                 hashes = re.findall(r"SHA-256: ([0-9a-f]{64})", result.stdout)

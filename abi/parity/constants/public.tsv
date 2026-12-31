@@ -286,6 +286,7 @@ runtime/streaming	streaming_compat::video::MAX_BYTES	direct	bridge.constants	SDK
 runtime/streaming	streaming_compat::video::MAX_PACKETS	direct	bridge.constants	SDK numeric value.
 runtime/streaming	streaming_compat::video::RECORD_START	direct	bridge.constants	SDK numeric value.
 plugins	streaming_client_plugins::plugins::local::MAX_IMAGE	direct	bridge.constants	Linux and Windows local filter image limit in bytes.
+plugins	streaming_client_plugins::plugins::local::MAX_DATA	direct	bridge.constants	Linux local filter snapshot limit in bytes.
 runtime/multiseat	streaming_client_multiseat::MODULE	owner	client.stream	Linked multiseat descriptor containing application-local function pointers. The client selects it during launch.
 plugins	streaming_client_plugins::native::extra::PAD_SNAPSHOT	direct	bridge.constants	Optional controller snapshot capability bit.
 plugins	streaming_client_plugins::viewer::REQUEST_LIMIT	direct	bridge.constants	Maximum bytes accepted in a viewer action request.
@@ -296,3 +297,11 @@ host	streaming_host_sdk::network::streaming::MAX_CHUNK	direct	bridge.constants	M
 host	streaming_host_sdk::encoder::worker::REGION_HINTS_MINOR	direct	bridge.constants	Minimum encoder worker minor version for frame region metadata.
 host	streaming_host_sdk::cpu_processor::OPERATION	direct	bridge.constants	Approved CPU processor grant. The CPU role has its own source and format scope.
 host	streaming_host_sdk::session::processing::CAPTURE_OBSERVE	adapter	bridge.constants	Registered capture observation hook name.
+host	streaming_host_sdk::gpu::SELECTOR_ENV	owner	packages.assigned.review	Native worker transport constant for reviewed assignments.
+host	streaming_host_sdk::isolated::MAX_ARTWORK	owner	packages.assigned.review	Native worker transport constant for reviewed assignments.
+host	streaming_host_sdk::session::processing::PCM_OBSERVE	adapter	bridge.constants	Registered PCM observation hook name. Sample access requires separate review.
+host	streaming_host_sdk::session::processing::GAMEPAD_OBSERVE	adapter	bridge.constants	Registered local gamepad observation hook name. Event access requires separate review.
+host	streaming_host_sdk::session::processing::samples::PcmObservation::MAX_FRAMES	direct	bridge.constants	SDK numeric value.
+host	streaming_host_sdk::session::processing::GAMEPAD_FILTER	adapter	bridge.constants	Request selected controller button suppression on explicitly assigned slots.
+host	streaming_host_sdk::session::processing::HAPTICS_OBSERVE	adapter	bridge.constants	Observe approved controller rumble and stereo haptics.
+host	streaming_host_sdk::session::processing::PCM_FILTER	adapter	bridge.constants	PCM replacement hook name. Raw desktop audio requires independent approval.

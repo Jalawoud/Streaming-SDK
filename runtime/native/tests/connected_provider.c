@@ -3,6 +3,9 @@
 #include "stream_provider.h"
 #include <stdlib.h>
 #include <string.h>
+#ifdef STREAMING_REVIEW_FIXTURE
+#include <time.h>
+#endif
 
 typedef struct {
   int step;
@@ -29,10 +32,37 @@ static int send_code(const StreamingTransportPeerV1 *peer, uint8_t code) {
 }
 static int receive_code(const StreamingTransportPeerV1 *peer, uint8_t code) {
   uint8_t byte = 0;
+#ifdef STREAMING_REVIEW_FIXTURE
+  // The operator connects at dispatch time. The peer may not have scheduled
+  // its first write yet. Respect the nonblocking retry result.
+  for (unsigned i = 0; peer && i < 256; ++i) {
+    int32_t n = peer->read(peer->context, &byte, 1);
+    if (n != -2) return n == 1 && byte == code ? 0 : -1;
+  }
+  return -1;
+#else
   return peer && peer->read(peer->context, &byte, 1) == 1 && byte == code ? 0 : -1;
+#endif
 }
 static int32_t authorize(void *p, const char *op, const uint8_t *data, size_t n,
                          StreamingWriteV1 write, void *dest, const StreamingTransportPeerV1 *peer) {
+#ifdef STREAMING_REVIEW_FIXTURE
+  if (p && data && n && (!strcmp(op, "list-apps") || !strcmp(op, "resume-status"))) {
+    if (send_code(peer, *op == 'l' ? 'L' : 'R')) return -1;
+    return write(dest, (const uint8_t *)op, strlen(op));
+  }
+  if (p && data && n && !strcmp(op, "probe")) {
+    if (send_code(peer, 'P')) return -1;
+    // Give the loopback test a bounded window to withdraw its review file.
+    struct timespec start, now;
+    if (!timespec_get(&start, TIME_UTC)) return -1;
+    do {
+      if (!timespec_get(&now, TIME_UTC)) return -1;
+    } while ((now.tv_sec-start.tv_sec)*1000000000LL + now.tv_nsec-start.tv_nsec < 350000000LL);
+    if (send_code(peer, 'Q')) return -1;
+    return write(dest, (const uint8_t *)"approved", 8);
+  }
+#endif
   if (!p || !data || !n || strcmp(op, "authorize") || send_code(peer, 'A') || receive_code(peer, 'H')) return -1;
   const uint8_t ticket[] = {3, 0, 2, 0, 1};
   return write(dest, ticket, sizeof(ticket));
@@ -62,6 +92,10 @@ static int32_t pump(void *p, const StreamingStreamIoV1 *io, uint64_t wait) {
   const StreamingTransportPeerV1 *peer = connection(io);
   State *s = p;
   const size_t length = STREAMING_TRANSPORT_PEER_MAX_BYTES;
+#ifdef STREAMING_REVIEW_FIXTURE
+  // The noninteractive CLI test has no input devices to trigger an event.
+  if (s->step == 1) s->step = 2;
+#endif
   if (s->step != 2 || !wait || !peer || ++s->attempts > 256) return -1;
   if (s->attempts == 1 &&
       (peer->read(peer->context, s->buffer, 0) != -1 ||

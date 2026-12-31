@@ -35,3 +35,20 @@ The test builds the [example worker](../host/examples/cpu_processor.rs), runs it
 For direct encoder integration, call `Processor::attach_desktop` on the selected PLAY's management path with its exact app, session and generation IDs. It rejects synthetic sources, Generate access, expired leases, invalid timeouts and identity mismatches before installing the named hook. The hook only processes matching CPU BGRA frames and continues other frame kinds unchanged. Its wait is bounded by the supplied timeout (at most 500 ms). On failure it leaves the original CPU frame in place. Use `process_current` for the same in-place behavior outside the hook. `generate(sequence, timestamp_ns, timeout)` is the separate no-input path and is available only with Generate access.
 
 Version 1 accepts BGRA8 and the SDK's default SDR interpretation or explicit full-range sRGB. Hardware surfaces, YUV and HDR require another negotiated path. No GPU handle crosses this channel. Opening the SDK processor does not select a capture target or install a filter in an existing stream.
+
+## Select a desktop filter at PLAY
+
+In a trusted host environment set `STREAMING_CPU_PROCESSORS` to one or more operator JSON paths, separated by the platform path separator. The host appends filters in that order. For example, replace the sample fingerprint with the paired client's lowercase certificate hash.
+
+```json
+{
+  "package":{"id":"example.invert","executable":"worker","signature":"worker.sig","pinned_key":"plugin.pem"},
+  "selection":{"client":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "seat":"primary","app_id":42,"format":{"width":1280,"height":720},
+    "access":"transform","timeout_ms":8}
+}
+```
+
+Choose `read`, `write` or `transform`. Generate is a separate source operation. A privileged Linux service must also supply a non-root `selection.account`. A matching session uses the existing signed local processor approval, including its automatic grant policy for isolated User process-only packages. Denial and revocation persist. A different client, channel, role, app or layout is a different scope. Pause and replacement retire the source. Resume opens a fresh worker. Up to eight filters may be configured, 1–100 ms each and 200 ms total. The encoder owner waits for each selected filter in order. Set a total budget appropriate for the frame rate.
+
+Only negotiated CPU BGRA8 desktop pictures are eligible. Linux normally supplies DMA-BUF and Windows may select D3D11. A filter never forces fallback or GPU readback. Incompatible input or a failed filter emits a warning and preserves the image for subsequent hooks. Input-only handshake pictures are excluded. This path does not convey source selection or driver privileges.

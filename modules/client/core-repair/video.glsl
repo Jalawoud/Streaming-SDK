@@ -10,6 +10,21 @@ ivec2 DisplaySize() { return outputSize; }
 bool videoMatch(vec3 a, vec3 b) {
     return all(lessThanEqual(abs(a-b),vec3(.14)));
 }
+#elif defined(STREAMING_GL21)
+// SDL on macOS exposes the compatibility profile. All samplers point to
+// presenter-owned, single-level textures. Integer samples hit texel centers.
+uniform sampler2D previous;
+uniform sampler2D following;
+uniform sampler2D field;
+uniform ivec2 pictureSize;
+uniform vec2 fieldSize;
+uniform float phase;
+#define color gl_FragColor
+ivec2 DisplaySize() { return pictureSize; }
+ivec2 MotionSize() { return pictureSize; }
+#define LoadPreviousBackbuffer(p) texture2D(previous,(vec2(p)+.5)/vec2(pictureSize)).rgb
+#define LoadCurrentBackbuffer(p) texture2D(following,(vec2(p)+.5)/vec2(pictureSize)).rgb
+#define textureLod(image,uv,level) texture2D(image,uv)
 #else
 layout(binding=0) uniform sampler2D previous;
 layout(binding=1) uniform sampler2D following;
@@ -34,8 +49,14 @@ float errorAt(ivec2 center, ivec2 d) {
     for (int y=-1; y<=0; ++y)
     for (int x=-1; x<=0; ++x) {
         ivec2 p = center + ivec2(x,y);
+#ifdef STREAMING_GL21
+        // GL_CLAMP_TO_EDGE is already set on both originals.
+        vec3 a = LoadPreviousBackbuffer(p+d);
+        vec3 b = LoadCurrentBackbuffer(p-d);
+#else
         vec3 a = LoadPreviousBackbuffer(clamp(p+d,ivec2(0),limit));
         vec3 b = LoadCurrentBackbuffer(clamp(p-d,ivec2(0),limit));
+#endif
         sum += dot(abs(a-b), vec3(.25,.5,.25));
     }
     return sum/4 + .0005 * dot(abs(vec2(d)),vec2(1));
@@ -164,7 +185,11 @@ bool stationaryChroma(vec2 uv, vec2 d, bool stillLuma) {
 #endif
 
 bool reconstruct(ivec2 p, vec2 coords) {
+#ifdef STREAMING_GL21
+    vec4 v = texture2D(field, (floor(vec2(p)/float(tileSize()))+.5)/fieldSize);
+#else
     vec4 v = texelFetch(field,p/tileSize(),0);
+#endif
 #ifdef SOOKI_VULKAN
     if (v.w<=0. || v.xy==vec2(0)) return false;
     flow = .5*v.xy;
@@ -183,7 +208,11 @@ bool reconstruct(ivec2 p, vec2 coords) {
     if (v.z>.065 || v.z+.008>=v.w*.8 || v.xy==vec2(0)) return false;
     flow = v.xy;
     ivec2 d = ivec2(flow);
+#ifdef STREAMING_GL21
+    ivec2 border = (phase>1.5 ? 4 : phase>1 ? 3 : 2)*ivec2(abs(flow));
+#else
     ivec2 border = (phase>1.5 ? 4 : phase>1 ? 3 : 2)*abs(d);
+#endif
 #endif
     if (any(lessThan(p,border)) || any(greaterThanEqual(p+border,MotionSize()))) return false;
 #ifdef SOOKI_VULKAN

@@ -54,7 +54,14 @@ pub fn release_redirect(request: &str, from: &str, to: &str) -> bool {
         .split_once("/releases/download/")
         .and_then(|(repo, tail)| {
             let (tag, asset) = tail.split_once('/')?;
-            matches!(tag, "modules-pre-release" | "modules-stable").then_some((repo, asset))
+            matches!(
+                tag,
+                "modules-pre-release"
+                    | "modules-stable"
+                    | "host-v1-linux-x64"
+                    | "host-v1-windows-x64"
+            )
+            .then_some((repo, asset))
         });
     if fixed.is_some()
         && (from != request || !to.starts_with("https://release-assets.githubusercontent.com/"))
@@ -101,10 +108,14 @@ fn github_release_download_does_not_enable_general_redirects() {
     let req = "https://github.com/example/test/releases/latest/download/index.json";
     let tag = "https://github.com/example/test/releases/download/v1.2/index.json";
     let asset = "https://release-assets.githubusercontent.com/assets/123?token=example";
-    for channel in ["stable", "pre-release"] {
-        let url = format!(
-            "https://github.com/example/test/releases/download/modules-{channel}/latest.json"
-        );
+    for channel in [
+        "modules-stable",
+        "modules-pre-release",
+        "host-v1-linux-x64",
+        "host-v1-windows-x64",
+    ] {
+        let url =
+            format!("https://github.com/example/test/releases/download/{channel}/latest.json");
         assert!(release_redirect(&url, &url, asset));
         assert!(!release_redirect(&url, &url, tag));
         assert!(!release_redirect(

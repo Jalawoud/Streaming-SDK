@@ -158,6 +158,7 @@ struct Broker {
   Bytes prepared;
   bool live = false, published = false;
   uint32_t fields = 0;
+  bool wraps_filter = false;
   std::string id;
   Table table;
   ~Broker() {
@@ -319,6 +320,10 @@ extern "C" void *streaming_external_media(void *channel, uint32_t instance, cons
     broker->live = broker->published || (h.callbacks & AppliesSettings);
     h.callbacks &= ~(AppliesSettings | PublishesSettings);
   }
+  if (h.contract == "video-filter/1") {
+    broker->wraps_filter = (h.callbacks & WrapsFilter) != 0;
+    h.callbacks &= ~WrapsFilter;
+  }
   if (h.contract == "controller-source/1" && h.capabilities == STREAMING_PAD_SNAPSHOT)
     api = &broker->table.emplace<StreamingPadSnapshotSourceV1>().base;
   if (!build(*broker, api)) return nullptr;
@@ -348,6 +353,9 @@ extern "C" int32_t streaming_external_support(void *broker, const StreamingSuppo
                                               uint32_t count) try {
   if (!broker || !next || !count || count > 8) return -1;
   auto &h = static_cast<Broker *>(broker)->host;
+  // Only the broker can signal an independent transform. A wrapper
+  // rejecting its continuation still fails activation.
+  if (h.contract == "video-filter/1" && !static_cast<Broker *>(broker)->wraps_filter) return 1;
   if (!h.next.empty() || (h.contract != "video-filter/1" && h.contract != "desktop-input/1" &&
                           h.contract != "video-draw/1"))
     return -1;

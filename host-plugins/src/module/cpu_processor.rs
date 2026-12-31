@@ -36,7 +36,8 @@ pub enum Source {
 }
 
 /// The selected worker behavior is part of the approval scope.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Access {
     /// Inspect submitted pixels; returned pixels are discarded.
     Read,
@@ -458,44 +459,60 @@ impl Processor {
         {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        hooks.push_named("signed-cpu-processor", move |input, next, _decision| {
-            let mut frame = match input {
-                EncoderFrame::Cpu(frame) => frame,
-                other => return next.call(other),
+        let logger =
+            crate::diagnostic_logger(self.lease.owner().ok_or(io::ErrorKind::PermissionDenied)?);
+        let mut warned = false;
+        hooks.push_named("signed-cpu-processor", move |mut input, next, _decision| {
+            let result = match &mut input {
+                EncoderFrame::Cpu(frame) => self.process_checked(frame, timeout),
+                _ => Err(io::ErrorKind::InvalidInput.into()),
             };
-            self.process_current(&mut frame, timeout);
-            next.call(EncoderFrame::Cpu(frame))
+            if let Err(error) = result
+                && !warned
+            {
+                warned = true;
+                let reason = match error.kind() {
+                    io::ErrorKind::InvalidInput => {
+                        "Frame format differs from the reviewed CPU source"
+                    }
+                    _ => "The processor did not return an eligible result before its deadline",
+                };
+                let _ = logger.log_warning(
+                    "Signed CPU hook skipped",
+                    reason,
+                    "The next hook receives the unchanged frame.",
+                );
+            }
+            next.call(input)
         });
         Ok(())
     }
 
     /// Process a frame in place. On timeout, denial, or worker failure the
-    /// caller's frame remains unchanged. `Read` always leaves it unchanged.
+    /// caller's frame remains unchanged. Read access never replaces input.
     pub fn process_current(&self, frame: &mut CpuFrame, timeout: Duration) -> bool {
+        self.process_checked(frame, timeout).unwrap_or(false)
+    }
+
+    fn process_checked(&self, frame: &mut CpuFrame, timeout: Duration) -> io::Result<bool> {
         if self.access == Access::Generate || !self.format.accepts(frame) {
-            return false;
+            return Err(io::ErrorKind::InvalidInput.into());
         }
-        let pending = match self.queue_frame(frame, self.access == Access::Write, timeout) {
-            Ok(pending) => pending,
-            Err(_) => return false,
-        };
-        let Ok(report) = pending.wait() else {
-            return false;
-        };
+        let report = self
+            .queue_frame(frame, self.access == Access::Write, timeout)?
+            .wait()?;
         if report.decision.disposition() != streaming_host_sdk::outcome::Disposition::Fulfilled {
-            return false;
+            return Err(io::ErrorKind::InvalidData.into());
         }
         if self.access == Access::Read {
-            return false;
+            return Ok(false);
         }
-        let Some(output) = report.result else {
-            return false;
-        };
+        let output = report.result.ok_or(io::ErrorKind::InvalidData)?;
         if output.sequence != frame.sequence || output.timestamp_ns != frame.timestamp_ns {
-            return false;
+            return Err(io::ErrorKind::InvalidData.into());
         }
         *frame = output;
-        true
+        Ok(true)
     }
 
     /// Generate a frame without accepting input pixels. Only Generate access

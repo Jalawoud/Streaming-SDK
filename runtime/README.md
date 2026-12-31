@@ -168,17 +168,24 @@ pacing request as a stream with those settings. The client repeats the clip
 with continuous timestamps, allows the first frame to initialize the renderer,
 paces one second of warmup and reports submission time and counts. It skips both
 digest passes and motion hashing. This mode measures the normal playback
-work without checking pixel content. Deadlines count returns from the
-processing call. A submission count cannot prove display cadence.
+work without checking pixel content. On Linux, PyroWave benchmarks use
+the normal Vulkan decoder path. A package decoder that returns planes
+still requires upload, and CPU filters can require readback. Omit the
+benchmark flag for a digest run with CPU-visible frames. Compare the two
+paths with `tests/test-pyro-benchmark.py` on a private Vulkan display.
+Deadlines count returns from the processing call. A submission count cannot prove display cadence.
 
 For each draw binding on the built-in compositor, the benchmark reports
-how many effects succeeded, how many layer passes ran, how often the
+how many effect callbacks succeeded, how many layer passes ran, how often the
 clipped layer had a visible area, how many visible passes repainted and
 the longest CPU callback in microseconds. A retained layer can stay visible
 for several frames between updates. `visible_tail` counts consecutive
 visible passes ending at the final pass, including retained pixels. A
 hidden or failed pass resets it. Verify the pixels separately. These
 counters exclude warmup and do not measure scanout or shader execution time.
+The separate `fixture effect plans` line counts successful numerical passes
+and the frames that used sharp scaling, debanding or dithering. Two cooperating
+providers can contribute to one pass with no per-frame effect callbacks.
 
 For a live stream, pass `--wayland-feedback` to collect the same draw
 counters over the whole session, including startup. At shutdown,

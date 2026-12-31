@@ -27,9 +27,13 @@ const PREPARE_BUDGET: Duration = Duration::from_millis(100);
 pub(super) struct Listeners {
     pub(super) cooperative: Option<Arc<streaming_host_sdk::participation::HostHooks>>,
     active: Arc<Vec<Listener>>,
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) connection: std::sync::Weak<crate::client::stream::Session>,
     pub(super) subject: streaming_security::session::Subject,
     #[cfg(any(target_os = "linux", windows))]
     pub(super) processors: Arc<Vec<super::processing::Source>>,
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) cpu: Arc<Vec<super::cpu::Binding>>,
     #[cfg(any(target_os = "linux", windows))]
     pub(super) frames: Arc<Vec<super::graph::FramePlanSource>>,
     #[cfg(any(target_os = "linux", windows))]
@@ -185,7 +189,7 @@ impl Listeners {
             return true;
         }
         #[cfg(any(target_os = "linux", windows))]
-        if !self.frames.is_empty() || !self.processors.is_empty() {
+        if !self.frames.is_empty() || !self.processors.is_empty() || !self.cpu.is_empty() {
             return true;
         }
         self.cooperative.is_some() || !self.active.is_empty()
@@ -210,6 +214,17 @@ impl Listeners {
         }
         let now = Instant::now();
         let deadline = now + PREPARE_BUDGET;
+        let mut processing = super::processing::Plans::default();
+        // Collect the authorized observation leases before any synchronous
+        // request can consume the PLAY budget. This step never calls a worker.
+        // Delivery still starts below and rechecks the live PLAY and scope.
+        #[cfg(any(target_os = "linux", windows))]
+        for source in self.processors.iter() {
+            if deadline >= until || Instant::now() >= deadline {
+                break;
+            }
+            source.register_observers(&mut processing, &info, &self.subject);
+        }
         let mut replies = Vec::with_capacity(self.active.len());
         for listener in self.active.iter() {
             if !listener.callbacks.permits(Callback::Prepare) {
@@ -261,7 +276,6 @@ impl Listeners {
             }
             source.prepare(&info, &self.subject, generation.as_ref()?, deadline)
         });
-        let mut processing = super::processing::Plans::default();
         if let (Some(gate), Some(points)) = (&generation, linked) {
             processing.add_linked(info, points.clone(), gate.clone());
         }
@@ -277,6 +291,34 @@ impl Listeners {
                 }
                 source.prepare(&mut processing, &info, &self.subject, &generation, deadline);
             }
+            processing.pcm_filter.start(
+                info,
+                &self.subject,
+                generation.clone(),
+                &self.connection,
+                deadline,
+            );
+            processing.pcm.start_samples(
+                info,
+                &self.subject,
+                generation.clone(),
+                &self.connection,
+                false,
+            );
+            processing.haptics.start_samples(
+                info,
+                &self.subject,
+                generation.clone(),
+                &self.connection,
+                true,
+            );
+            processing.pads.start_samples(
+                info,
+                &self.subject,
+                generation.clone(),
+                &self.connection,
+                true,
+            );
             processing
                 .captures
                 .start(info, &self.subject, generation.clone());

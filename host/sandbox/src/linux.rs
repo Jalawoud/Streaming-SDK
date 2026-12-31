@@ -190,6 +190,11 @@ pub(crate) fn spawn<A: Supervision>(
             }
         }
     }
+    if let Some(node) = resources.gpu {
+        launch
+            .args(["--setenv", streaming_host_sdk::gpu::SELECTOR_ENV])
+            .arg(node);
+    }
     let (host, diagnostics) = UnixStream::pair()?;
     send_fd(&host, b"I", image.as_fd())?;
     let membership = module.unit.as_ref().map(|unit| unit.membership.clone());

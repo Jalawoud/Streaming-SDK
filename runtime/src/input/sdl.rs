@@ -7,12 +7,12 @@ use streaming_input::sdl::{SdlGamepad, SdlModel};
 
 #[cfg(all(sdl_controllers, any(target_os = "linux", windows)))]
 mod power;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 pub(super) mod snapshot;
 
 #[cfg(sdl_controllers)]
 unsafe extern "C" {
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     fn ml_pad_feedback_select(
         handle: *mut sys::SDL_GameController,
         is_dualsense: i32,

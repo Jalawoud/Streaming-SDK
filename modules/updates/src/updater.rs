@@ -356,6 +356,11 @@ fn run_at_with(
         .map(sources)
         .transpose()?
         .unwrap_or_default();
+    // Count only custom sources for this product. A shared configuration
+    // may also contain the other application's modules. Do not expose URLs,
+    // keys or unrecognized names in a management response.
+    let prefix = format!("{app}.");
+    let mut unmatched = pins.keys().filter(|id| id.starts_with(&prefix)).count();
     let mut ids = BTreeSet::new();
     let mut inventory = Vec::new();
     for &module in modules {
@@ -375,6 +380,9 @@ fn run_at_with(
             }
             None => None,
         };
+        if store.is_some() && module.id.starts_with(&prefix) {
+            unmatched = unmatched.saturating_sub(1);
+        }
         inventory.push((module, store));
     }
     if let Some(id) = target
@@ -468,10 +476,19 @@ fn run_at_with(
         schedule.results = results;
         atomic(&file, &serde_json::to_vec(&schedule)?)?;
     }
-    Ok(
-        json!({"channel":release.as_ref().map(|r| &r.channel),"mode":schedule.mode, "last_check":schedule.last_check,
-              "next_check":schedule.next_check, "modules":entries}),
-    )
+    let mut report = json!({"channel":release.as_ref().map(|r| &r.channel),"mode":schedule.mode,
+        "last_check":schedule.last_check, "next_check":schedule.next_check, "modules":entries});
+    if unmatched > 0 {
+        report["unmatched_sources"] = json!(unmatched);
+    }
+    // A distribution that shares our schedule must never infer permission to
+    // install from a saved mode or a wall clock. Only the lock winner ran it.
+    if action == "tick"
+        && let Some(job) = job
+    {
+        report["scheduled_action"] = json!(job);
+    }
+    Ok(report)
 }
 
 #[cfg(test)]

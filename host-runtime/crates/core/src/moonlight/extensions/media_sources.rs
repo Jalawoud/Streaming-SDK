@@ -19,7 +19,7 @@ type Index = Mutex<BTreeMap<Key, Weak<Source>>>;
 pub(super) struct Sources(Arc<OnceLock<Index>>);
 
 pub(super) struct Source {
-    current: Arc<AtomicBool>,
+    pub(super) current: Arc<AtomicBool>,
     // Pending sources can activate once. Retire also consumes the opportunity
     // to activate, including when a PLAY is cancelled during capture setup.
     #[cfg(any(windows, test))]
@@ -54,6 +54,10 @@ impl Source {
 }
 
 impl Sources {
+    pub(super) fn enable(&self) {
+        self.0.get_or_init(Default::default);
+    }
+
     pub(super) fn begin(&self, info: &StreamInfo) -> Option<Arc<Source>> {
         let mut entries = self.0.get()?.lock().ok()?;
         entries.retain(|(session, _), old| {
@@ -83,7 +87,7 @@ impl Pairing {
     ) -> impl Fn(&StreamInfo) -> Option<Arc<AtomicBool>> + Clone + Send + Sync + 'static + use<>
     {
         let index = &self.extensions.media_sources.0;
-        index.get_or_init(Default::default);
+        self.extensions.media_sources.enable();
         let index = Arc::downgrade(index);
         move |info| {
             let index = index.upgrade()?;
@@ -110,6 +114,10 @@ impl Bindings {
         };
         if let Some(bound) = &self.bound {
             bound.processing.captures.bind_desktop(&current);
+            bound.processing.pcm.bind_desktop(&current);
+            bound.processing.pcm_filter.bind_desktop(&current);
+            bound.processing.pads.bind_desktop(&current);
+            bound.processing.haptics.bind_desktop(&current);
             bound.processing.observations.bind_desktop(&current);
         }
         current

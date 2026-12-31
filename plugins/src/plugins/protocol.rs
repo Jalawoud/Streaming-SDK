@@ -60,6 +60,9 @@ problems! {
     SourceConflict => ("source_conflict", "A plugin with this ID is installed from a different repository. It has not been replaced."),
     Incompatible => ("incompatible", "This plugin is not compatible with this client or platform. Check its requirements."),
     Dependency => ("dependency", "A required plugin is missing or disabled. Enable the listed requirements first."),
+    FilterCapacity => ("filter_capacity", "All four local video filter workers are in use. Disable a local filter before enabling another."),
+    ExclusiveFilter => ("exclusive_filter", "An enabled filter or this filter claims exclusive access to video-filter. Review the conflicting IDs in Plugins. The authors must make their filters stackable to run together."),
+    ExclusiveMap => ("exclusive_map", "A controller map claims exclusive access to face-map. Review the conflicting IDs and ask the authors to narrow their claims."),
     Conflict => ("conflict", "This choice conflicts with another enabled plugin. Review the requirements and disable the conflicting plugin first."),
     InUse => ("in_use", "Other plugins still need this item. Review installed plugins and remove or disable dependents first."),
     RepoInUse => ("repo_in_use", "This repository still has installed plugins. Uninstall them before removing their repository."),
@@ -140,7 +143,7 @@ enum Command<'a> {
     Trust(&'a str, &'a str),
     Refresh(&'a str),
     RemoveRepo(&'a str),
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     InstallNative(&'a str, &'a str),
     Install(&'a str, &'a str, Option<&'a str>),
     Update(&'a str, Option<&'a str>),
@@ -211,7 +214,7 @@ fn parse<'a>(args: &[&'a str]) -> Result<Command<'a>> {
         }
         ["refresh", a] => Refresh(address(a)?),
         ["remove-repo", a] => RemoveRepo(address(a)?),
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         ["install-native", binding, library] => InstallNative(binding, library),
         ["install", a, i] => Install(address(a)?, id(i)?, None),
         ["install", a, i, pin] if pin.len() == 64 => Install(address(a)?, id(i)?, Some(pin)),
@@ -715,7 +718,7 @@ fn execute(manager: &Manager, command: Command) -> Result<Vec<u8>> {
             s.forget_source(a);
             Ok(())
         }),
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         Command::InstallNative(binding, library) => mutate(
             manager,
             "Unsigned plugin installed. It is off until you enable it.",
@@ -1116,6 +1119,7 @@ mod tests {
             let owner = format!("core.video-filter.{name}");
             let binding = json!({
                 "id": owner, "name": name, "contract": "video-filter/1",
+                "claims":{"video-filter":"exclusive"},
                 "settings": [{"key": "amount", "label": "Amount", "kind": "integer",
                               "min": 0, "max": 100, "default": 5}]
             });
@@ -1169,7 +1173,7 @@ mod tests {
         assert_eq!(available["packageStatus"], "not_installed");
         assert_eq!(available["compatible"], true);
         assert_eq!(available["installable"], true);
-        assert_eq!(available["conflictingPreference"], "grayscale");
+        assert_eq!(available["conflictingPreference"], "");
         s.install(repository::OFFICIAL, ID, false).unwrap();
         let installed = rows(&s);
         assert!(
@@ -1206,7 +1210,7 @@ mod tests {
         assert_eq!(row["configurable"], false);
     }
     #[test]
-    fn snapshot_separates_installability_from_enable_conflicts() {
+    fn inventory_advertises_independent_signed_filters_together() {
         let mut s = sample();
         s.install(repository::OFFICIAL, "tsuki.shadow-lift", false)
             .unwrap();
@@ -1219,8 +1223,17 @@ mod tests {
             .find(|m| m["id"] == "tsuki.evening")
             .unwrap();
         assert_eq!(other["installable"], true);
-        assert_eq!(other["compatible"], false);
-        assert_eq!(other["reasonCode"], "contract_conflict");
-        assert!(other["reason"].as_str().unwrap().contains("Shadow Lift"));
+        assert_eq!(other["compatible"], true);
+        assert_eq!(other["conflictingPreference"], "");
+        s.install(repository::OFFICIAL, "tsuki.evening", false)
+            .unwrap();
+        s.enable("tsuki.evening", true).unwrap();
+        assert!(
+            rows(&s)["installed"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["enabled"] == true && item["compatible"] == true)
+        );
     }
 }

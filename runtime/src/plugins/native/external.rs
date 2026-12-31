@@ -3,6 +3,8 @@
 //! A role never receives another library's descriptor or channel.
 use super::abi;
 use crate::plugins::authority;
+#[cfg(target_os = "macos")]
+use crate::plugins::external::Local;
 use crate::{
     control::Result,
     plugins::external::{Budget, External},
@@ -17,16 +19,21 @@ use std::{
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
 };
+#[cfg(not(target_os = "macos"))]
 use streaming_sandbox::{Local, Supervision};
 
 #[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
 mod decodertest;
 #[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
 mod drawtest;
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
+mod apple_tests;
+#[cfg(all(test, not(target_os = "macos")))]
 mod inputtest;
 #[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
 mod parity;
+#[cfg(all(test, streaming_media, any(target_os = "linux", target_os = "macos")))]
+mod repairtest;
 #[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
 mod viewertest;
 #[cfg(all(test, windows))]
@@ -307,6 +314,21 @@ fn bridge_with(
         )
     };
     if broker.is_null() {
+        #[cfg(target_os = "macos")]
+        let reason = match contract {
+            "controller-source/1" => {
+                "Apple workers require controller snapshots. Legacy SDL handles are unavailable"
+            }
+            "video-render/1" => "Apple workers require a host-owned RGBA surface",
+            "video-draw/1" => "Apple workers support numerical effect plans only",
+            "video-repair/1" => "Apple workers require a metadata-only repair planner",
+            _ => "check the App Sandbox package and callback table",
+        };
+        #[cfg(target_os = "macos")]
+        return Err(
+            format!("isolated media preflight failed for {id} ({contract}), {reason}").into(),
+        );
+        #[cfg(not(target_os = "macos"))]
         return Err(format!("isolated media preflight failed for {id} ({contract})").into());
     }
     let owner = Box::new(Owner {

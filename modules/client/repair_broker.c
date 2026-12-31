@@ -12,6 +12,11 @@ static void *missing_identity(const StreamingOpenV1 *info) {
 }
 
 #define STREAMING_REPAIR_BROKER 1
+#ifdef __APPLE__
+// Signed external packages use only the ordinary media callback adapter.
+// There is no embedded Apple policy process to open or retire.
+#define STREAMING_REPAIR_EXTERNAL_ONLY 1
+#endif
 #define REPAIR_OPEN missing_identity
 #ifdef _WIN32
 #include "core-repair/plugin.c"
@@ -19,6 +24,7 @@ static void *missing_identity(const StreamingOpenV1 *info) {
 #include "core-repair/opengl.c"
 #endif
 
+#ifndef STREAMING_REPAIR_EXTERNAL_ONLY
 static void *start_policy(const void *path) {
   void *worker = streaming_sdk_start("core.video-repair.fsr3", path);
   if (!worker) return NULL;
@@ -40,6 +46,8 @@ int streaming_repair_probe(const void *path) {
   return 0;
 }
 
+#endif
+
 void *streaming_repair_policy_open(const StreamingOpenV1 *info, void *owner, StreamingRepairPlanFn plan) {
   if (!owner || !plan) return NULL;
   Repair *repair = open_repair(info);
@@ -49,6 +57,7 @@ void *streaming_repair_policy_open(const StreamingOpenV1 *info, void *owner, Str
   return repair;
 }
 
+#ifndef STREAMING_REPAIR_EXTERNAL_ONLY
 void *streaming_repair_open(const void *path, const StreamingOpenV1 *info) {
   Repair *repair = open_repair(info);
   if (!repair) return NULL;
@@ -59,3 +68,4 @@ void *streaming_repair_open(const void *path, const StreamingOpenV1 *info) {
   }
   return repair;
 }
+#endif

@@ -63,7 +63,16 @@ struct Owner {
 struct Watch<A: Supervision> {
     activation: A,
     membership: Option<unit::Membership>,
-    owner: Arc<Mutex<Option<Owner>>>,
+    slot: Arc<Mutex<Slot>>,
+}
+
+#[derive(Default)]
+struct Slot {
+    owner: Option<Owner>,
+    // Supervision may reap a worker between its last reply and retire().
+    // Keep only the observed status for the original handle, under the
+    // same lock as the transfer of responsibility for cleanup.
+    observed_exit: Option<ExitStatus>,
 }
 
 impl<A: Supervision> Watch<A> {
@@ -77,9 +86,9 @@ impl<A: Supervision> Watch<A> {
         let watch = Self {
             activation: activation.clone(),
             membership: membership.clone(),
-            owner: Arc::new(Mutex::new(None)),
+            slot: Arc::default(),
         };
-        let pending = Arc::downgrade(&watch.owner);
+        let pending = Arc::downgrade(&watch.slot);
         // Query the durable policy only on this thread, never while holding
         // the ownership lock. Local decisions also close broker gates directly.
         thread::Builder::new()
@@ -93,13 +102,18 @@ impl<A: Supervision> Watch<A> {
                         let mut current = slot.lock().unwrap_or_else(|e| e.into_inner());
                         // A dead provider may still have a published endpoint.
                         // Retire its claim even if nobody calls it again.
-                        if revoked
-                            || current
+                        let exited = if revoked {
+                            None
+                        } else {
+                            current
+                                .owner
                                 .as_mut()
-                                .is_some_and(|o| matches!(o.child.try_wait(), Ok(Some(_))))
-                        {
+                                .and_then(|o| o.child.try_wait().ok().flatten())
+                        };
+                        if revoked || exited.is_some() {
+                            current.observed_exit = exited;
                             activation.stop();
-                            current.take()
+                            current.owner.take()
                         } else {
                             None
                         }
@@ -210,8 +224,9 @@ impl<A: Supervision> WorkerProcess<A> {
         source: std::os::windows::io::BorrowedHandle<'_>,
     ) -> std::io::Result<usize> {
         let watch = self.watch.as_ref().ok_or(std::io::ErrorKind::BrokenPipe)?;
-        let owner = watch.owner.lock().unwrap_or_else(|e| e.into_inner());
-        let owner = owner
+        let slot = watch.slot.lock().unwrap_or_else(|e| e.into_inner());
+        let owner = slot
+            .owner
             .as_ref()
             .filter(|_| self.active())
             .ok_or(std::io::ErrorKind::BrokenPipe)?;
@@ -234,7 +249,11 @@ impl<A: Supervision> WorkerProcess<A> {
         drop(self.stdout.take());
         let owner = if let Some(watch) = self.watch.take() {
             watch.activation.stop();
-            watch.owner.lock().unwrap_or_else(|e| e.into_inner()).take()
+            let mut slot = watch.slot.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(status) = slot.observed_exit.take() {
+                return Some(status);
+            }
+            slot.owner.take()
         } else {
             self.owner.take()
         }?;
@@ -535,7 +554,7 @@ fn supervise<A: Supervision>(
     if let Some(watch) = watch {
         // Revocation during startup can invalidate the grant before there is
         // an owner to take. In that case Drop immediately retires this child.
-        *watch.owner.lock().unwrap_or_else(|e| e.into_inner()) = process.owner.take();
+        watch.slot.lock().unwrap_or_else(|e| e.into_inner()).owner = process.owner.take();
         process.watch = Some(watch);
         if !process.active() {
             return Err("Worker approval was withdrawn during startup".into());

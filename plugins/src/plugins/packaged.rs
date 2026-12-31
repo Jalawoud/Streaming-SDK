@@ -905,6 +905,12 @@ impl Slot {
             return Ok(None);
         }
         let dir = exe.parent().ok_or("cannot locate application package")?;
+        #[cfg(target_os = "macos")]
+        if dir.ends_with("Contents/MacOS") {
+            // The MacOS directory is restricted to signed executables.
+            // Resolve package resources from the containing bundle only.
+            return Ok(Some(dir.parent().unwrap().join("Resources/core-plugins")));
+        }
         Ok(Some(if cfg!(windows) && matches!(self, Self::LauncherUi) {
             dir.join("UI/core-plugins")
         } else {
@@ -1187,6 +1193,20 @@ impl Slot {
         let d = &mut p.descriptor;
         d.packaged = true;
         p.path = root.join(format!("{}.{ext}", p.library.as_ref().unwrap_or(&d.id)));
+        #[cfg(target_os = "macos")]
+        if (Self::MEDIA.contains(&self) || self == Self::Pacing) && ext == "dylib" {
+            let sealed = p.path.with_extension("media");
+            match fs::symlink_metadata(&sealed) {
+                Ok(meta) if meta.is_file() && !p.path.try_exists()? => p.path = sealed,
+                Ok(_) => {
+                    return Err(
+                        format!("ambiguous or invalid Apple media package for {}", d.id).into(),
+                    );
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                Err(error) => return Err(error.into()),
+            }
+        }
         if !fs::symlink_metadata(&p.path).is_ok_and(|m| m.is_file()) {
             return Err(format!("missing {slot} artifact for {}", d.id).into());
         }
@@ -1250,7 +1270,16 @@ impl Slot {
             None => self
                 .default_claims()
                 .into_iter()
-                .map(|k| (k, Mode::Exclusive))
+                .map(|k| {
+                    (
+                        k,
+                        if self == Self::VideoFilter {
+                            Mode::Stackable
+                        } else {
+                            Mode::Exclusive
+                        },
+                    )
+                })
                 .collect(),
             Some(Declaration::Names(names)) => names
                 .iter()
@@ -1426,6 +1455,11 @@ impl Provider {
         }
     }
 
+    /// Check the same operation mode when combining managed and packaged stages.
+    pub fn exclusive_claim(&self, claim: &str) -> bool {
+        self.modes.get(claim) == Some(&Mode::Exclusive)
+    }
+
     /// What it wants to control alone, unless its own switch is off.
     pub fn claims(&self, off: bool) -> Vec<String> {
         if off {
@@ -1470,6 +1504,15 @@ fn wanted<'a>(
             map.entry(claim.clone())
                 .or_default()
                 .push(provider.claimant(&claim));
+        }
+    }
+    // Plain transforms need no knowledge of other packages. Keep legacy
+    // versioned supports graphs intact when a package declares one.
+    if let Some(filters) = map.get_mut("video-filter")
+        && filters.iter().all(|c| c.supports.is_empty())
+    {
+        for filter in filters {
+            filter.explicit = true;
         }
     }
     // Legacy effects hand a frame to a continuation. Plan-only providers
@@ -2052,42 +2095,6 @@ mod tests {
     }
 
     #[test]
-    fn module_list_uses_only_versioned_distribution_bindings() {
-        let package = Package::new();
-        let manager = Manager::new(
-            "example.client",
-            "1.0.0",
-            crate::Paths {
-                private_data: None,
-                bundled_plugins: Some(package.0.path().to_owned()),
-            },
-        )
-        .unwrap();
-        let list = || manager.module("list", "").unwrap()["modules"].take();
-        assert_eq!(list(), serde_json::json!([]));
-        package.add("video-pacing", serde_json::json!({}));
-        package.add("video-draw.zoom", serde_json::json!({}));
-        package.add("video-filter", serde_json::json!({"version": null}));
-        let owner = "core.video-draw.zoom";
-        package.add("desktop-input.zoom", serde_json::json!({"library": owner}));
-        assert_eq!(
-            list(),
-            serde_json::json!([
-                {"id": "client.video.pacing", "contract": "video-pacing/1",
-                 "target": streaming_updates::TARGET, "bundled": "1.9.7"},
-                {"id": owner, "contract": "video-draw/1",
-                 "target": streaming_updates::TARGET, "bundled": "1.9.7"}
-            ])
-        );
-        let shared = manager
-            .module("update", "core.desktop-input.zoom")
-            .unwrap_err();
-        assert!(shared.to_string().contains(owner));
-        assert!(manager.module("status", "core.video-filter").is_err());
-        assert!(manager.module("status", "tsuki.shadow-lift").is_err());
-    }
-
-    #[test]
     fn published_draw_settings_obey_the_binding_and_open_order() -> Result<()> {
         use crate::viewer::Live;
         use serde_json::json;
@@ -2150,6 +2157,42 @@ mod tests {
             assert!(edit("a", json!(true)).is_err());
         }
         Ok(())
+    }
+
+    #[test]
+    fn module_list_uses_only_versioned_distribution_bindings() {
+        let package = Package::new();
+        let manager = Manager::new(
+            "example.client",
+            "1.0.0",
+            crate::Paths {
+                private_data: None,
+                bundled_plugins: Some(package.0.path().to_owned()),
+            },
+        )
+        .unwrap();
+        let list = || manager.module("list", "").unwrap()["modules"].take();
+        assert_eq!(list(), serde_json::json!([]));
+        package.add("video-pacing", serde_json::json!({}));
+        package.add("video-draw.zoom", serde_json::json!({}));
+        package.add("video-filter", serde_json::json!({"version": null}));
+        let owner = "core.video-draw.zoom";
+        package.add("desktop-input.zoom", serde_json::json!({"library": owner}));
+        assert_eq!(
+            list(),
+            serde_json::json!([
+                {"id": "client.video.pacing", "contract": "video-pacing/1",
+                 "target": streaming_updates::TARGET, "bundled": "1.9.7"},
+                {"id": owner, "contract": "video-draw/1",
+                 "target": streaming_updates::TARGET, "bundled": "1.9.7"}
+            ])
+        );
+        let shared = manager
+            .module("update", "core.desktop-input.zoom")
+            .unwrap_err();
+        assert!(shared.to_string().contains(owner));
+        assert!(manager.module("status", "core.video-filter").is_err());
+        assert!(manager.module("status", "tsuki.shadow-lift").is_err());
     }
 
     #[test]
@@ -2763,7 +2806,7 @@ mod tests {
             json!({"claims":{"video-pacing":"exclusive"}}),
         );
         p.add("video-pacing.filter", json!({"supports":{"core.vrr":"*"}}));
-        assert_eq!(p.arranged(Slot::Pacing, &[]).0, ["vrr"]);
+        assert!(p.arranged(Slot::Pacing, &[]).0.is_empty());
         assert_eq!(p.questions(Slot::Pacing, &[]).len(), 1);
     }
 
@@ -2812,10 +2855,10 @@ mod tests {
             "video-pacing.steady",
             json!({"optionalDependencies":{url:">=1.9, <2"},"claims":{"video-pacing":"stackable"}}),
         );
-        assert_eq!(p.arranged(Slot::Pacing, &[]).0, ["vrr"]);
+        assert!(p.arranged(Slot::Pacing, &[]).0.is_empty());
         assert_eq!(
             p.questions(Slot::Pacing, &[]),
-            [("video-pacing".into(), true, vec!["core.vrr".into()])]
+            [("video-pacing".into(), true, vec![])]
         );
         p.add(
             "video-pacing",

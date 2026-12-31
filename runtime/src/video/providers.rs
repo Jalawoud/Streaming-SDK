@@ -20,7 +20,7 @@ pub(crate) struct Providers {
     pub(super) draws: Factories<VideoDraw>,
     #[cfg(streaming_media)]
     pub(super) sources: Factories<VideoSource>,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     pub(super) isolated: Vec<crate::plugins::sandbox::local::SelectedFilter>,
     pub(super) post: Vec<Box<dyn PostProcess>>,
     #[cfg(streaming_media)]
@@ -32,17 +32,18 @@ pub(crate) struct Providers {
 impl Providers {
     pub fn select(prefs: &mut Preferences, selected: Option<Filter>) -> Result<Self> {
         let mut post: Vec<Box<dyn PostProcess>> = Vec::new();
-        #[cfg(any(target_os = "linux", windows))]
-        let mut isolated = Vec::new();
-        match selected {
-            #[cfg(any(target_os = "linux", windows))]
-            Some(Filter::Native(filters)) => isolated = filters,
-            Some(Filter::Grayscale) => post.push(Box::new(Grayscale::from_preferences(prefs)?)),
-            Some(Filter::Signed(id, lut)) => {
+        let packaged = prefs.arrange(Slot::VideoFilter)?;
+        let stages = streaming_client_plugins::FilterStages::try_from((selected, &packaged))?;
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+        crate::plugins::sandbox::check_local(&stages.local)?;
+        if stages.grayscale {
+            post.push(Box::new(Grayscale::from_preferences(prefs)?));
+        }
+        if let Some(lut) = stages.table {
+            for id in stages.signed {
                 println!("[post-process] verified {id}");
-                post.push(lut);
             }
-            None => (),
+            post.push(lut);
         }
         let renderer = Factory::<VideoRenderer>::select(prefs)?;
         #[cfg(streaming_media)]
@@ -114,13 +115,13 @@ impl Providers {
         Ok(Self {
             decoder: Factory::<VideoDecoder>::select(prefs)?,
             renderer,
-            filters: Factories::<VideoFilter>::select(prefs)?,
+            filters: Factories::<VideoFilter>::load(Slot::VideoFilter, packaged)?,
             #[cfg(streaming_media)]
             draws,
             #[cfg(streaming_media)]
             sources,
-            #[cfg(any(target_os = "linux", windows))]
-            isolated,
+            #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+            isolated: stages.local,
             post,
             #[cfg(streaming_media)]
             pacing,
@@ -139,7 +140,7 @@ impl Providers {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 impl PostProcess for Option<crate::plugins::sandbox::worker::Filter> {
     fn apply(&mut self, frame: &mut Frame) -> Result<()> {
         if let Some(worker) = self
@@ -147,11 +148,12 @@ impl PostProcess for Option<crate::plugins::sandbox::worker::Filter> {
         {
             // Failed transfers never swap the frame. Stop the worker once
             // and continue with the original picture for this session.
+            let reason = format!("{}: {error}", worker.owner);
             *self = None;
             crate::incident::warn(
                 "video.filter.worker",
                 "Local filter stopped responding",
-                error,
+                reason,
                 "Continuing playback without the local filter",
             );
         }
@@ -162,25 +164,24 @@ impl PostProcess for Option<crate::plugins::sandbox::worker::Filter> {
 const FILTER: &str = "video-filter";
 impl PostProcess for Plugins<VideoFilter> {
     fn apply(&mut self, frame: &mut Frame) -> Result<()> {
-        let Some(front) = self.answer(FILTER, |_| true) else {
-            return Ok(());
-        };
         let run = |filter: &mut Instance<VideoFilter>, frame: &mut Frame| -> Result<()> {
             filter.filter(&mut frame.0, &frame.1)?;
             Ok(())
         };
-        if let Err(e) = run(&mut self[front], frame) {
-            let id = self[front].id().to_string();
-            if !self.turn_off(front) {
-                return Err(e);
+        for front in self.filter_stages() {
+            if let Err(e) = run(&mut self[front], frame) {
+                let id = self[front].id().to_string();
+                if !self.turn_off(front) {
+                    return Err(e);
+                }
+                crate::incident::warn(
+                    "video.filter",
+                    "Video filter turned off",
+                    format!("{id}: {e}"),
+                    "Remaining filters continue on the next frame",
+                );
+                return Ok(());
             }
-            crate::incident::warn(
-                "video.filter",
-                "Video filter turned off",
-                format!("{id}: {e}"),
-                "The filter it supports carries on alone",
-            );
-            return Ok(());
         }
         if let Some(i) = self.answer(FILTER, Instance::<VideoFilter>::moves_picture) {
             frame.5 = stack(frame.5, self[i].viewport()?);

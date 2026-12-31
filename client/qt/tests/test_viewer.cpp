@@ -45,7 +45,7 @@ int companion(const QStringList &args) {
   const auto key = greeting.right(32);
   QJsonObject ask{{"op", "end"}};
   if (scenario == "disconnect") ask["op"] = "disconnect";
-  if (scenario == "access") ask = {{"op","access"},{"scopes",QJsonArray{"visibility.read","metrics.audio"}}};
+  if (scenario == "access" || scenario.startsWith("access-")) ask = {{"op","access"},{"scopes",QJsonArray{"visibility.read","metrics.audio"}}};
   if (scenario == "eq-access")
     ask = {{"op","access"},{"scopes",QJsonArray{"audio.levels","audio.equalizer"}}};
   if (scenario == "audio-access")
@@ -122,11 +122,17 @@ int companion(const QStringList &args) {
            {"approved", QJsonObject{{"min", 2000}, {"max", 20000}}}};
   QJsonObject request{{"ticket", "1"}, {"id","core.session-hooks.example"},
                       {"digest", QString(64,'a')}, {"proposal",ask}};
+  if (scenario == "access-digest") request["digest"] = QString(64, 'b');
+  if (scenario == "access-provider") request["id"] = "core.session-hooks.other";
+  if (scenario == "access-scope") {
+    ask["scopes"] = QJsonArray{"visibility.read"};
+    request["proposal"] = ask;
+  }
   auto json = QJsonDocument(request).toJson(QJsonDocument::Compact);
   print("ui-viewer-ask invalid " + json); // another process/session
   print("ui-viewer-ask " + key + ' ' + json);
   auto reply = readLine();
-  if (scenario == "deny" || scenario == "invalid" || scenario.startsWith("bad-")) {
+  if (scenario == "deny" || scenario.startsWith("access-") || scenario == "invalid" || scenario.startsWith("bad-")) {
     print("ui-viewer-commit " + key + " 1"); // no authorization
     return reply == "viewer 1 deny" ? 0 : 16;
   }
@@ -192,6 +198,63 @@ private slots:
       QVERIFY(done.takeFirst().first().toBool());
     }
     QCOMPARE(prompts, 8);
+  }
+
+  void savedAccessRequiresExplicitConsent() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    for (auto scope : {QSettings::UserScope, QSettings::SystemScope})
+      QSettings::setPath(QSettings::IniFormat, scope, dir.path());
+    QCoreApplication::setOrganizationName("ViewerConsentTest");
+    QSettings profile;
+    profile.setFallbacksEnabled(false);
+    QVERIFY(QDir::fromNativeSeparators(profile.fileName()).startsWith(dir.path() + '/'));
+    int launches = 0;
+    auto request = [&](bool approve, int expectedPrompts,
+                       const char *scenario = "access-denied", const QString &endpoint = "192.0.2.4") {
+      qputenv("VIEWER_TRACE", dir.filePath(QString::number(++launches)).toUtf8());
+      qputenv("VIEWER_CASE", approve ? "access" : scenario);
+      int prompts = 0;
+      ClientBridge bridge(QCoreApplication::applicationFilePath(), dir.path());
+      bridge.installViewerHost({[&](const QString &text, StreamingQt::ViewerHost::Decision answer) {
+        QVERIFY(text.contains("Remember this approval"));
+        ++prompts;
+        answer(approve);
+      }, {}, {}, true});
+      QSignalSpy done(&bridge, &ClientBridge::done);
+      QVERIFY(bridge.run("ui-library-v3", endpoint, {}));
+      QVERIFY(done.wait());
+      QVERIFY(done.takeFirst().first().toBool());
+      QVERIFY(bridge.run("stream", endpoint, {"3", "--resume", "--bitrate=20000"}));
+      QVERIFY(done.wait());
+      QCOMPARE(prompts, expectedPrompts);
+      QVERIFY(done.takeFirst().first().toBool());
+    };
+    request(false, 1);
+    QVERIFY(profile.allKeys().isEmpty());
+    request(true, 1);
+    QCOMPARE(profile.allKeys().size(), 1);
+    const auto key = profile.allKeys().first();
+    QVERIFY(key.startsWith("viewerPermissions/v1/"));
+    request(true, 0);
+    for (const auto *changed : {"access-digest", "access-provider", "access-scope"})
+      request(false, 1, changed);
+    request(false, 1, "access-denied", "192.0.2.5");
+    profile.setValue(key, QStringLiteral("true")); // INI round-trip
+    request(true, 0);
+    for (const auto &invalid : QVariantList{false, 1, "1", "yes", "TRUE", "true ",
+                                            QByteArray("true"), QStringList{"true"}}) {
+      profile.setValue(key, invalid);
+      request(false, 1);
+      QCOMPARE(profile.value(key), invalid);
+    }
+    profile.remove(key);
+    QSettings inherited(QSettings::IniFormat, QSettings::UserScope, profile.organizationName());
+    inherited.setValue(key, true);
+    QVERIFY(QSettings().value(key).toBool());
+    request(false, 1);
+    QVERIFY(!profile.contains(key));
   }
 
   void effects_data() {

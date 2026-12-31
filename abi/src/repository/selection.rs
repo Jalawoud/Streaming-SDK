@@ -29,20 +29,40 @@ struct Request {
 }
 
 pub(crate) fn project(s: sdk::Selected, active: Vec<sdk::ActivePlugin>) -> Result<Vec<u8>> {
-    let filter = match s.filter {
-        None => None,
-        #[cfg(any(target_os = "linux", windows))]
-        Some(sdk::Filter::Native(..)) => {
-            // A data-only ABI response cannot execute or export an isolated image.
-            return Err(Error::failed("local filters require the player sandbox"));
+    let stages = s.filter.map(sdk::FilterStages::from).unwrap_or_default();
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+    if !stages.local.is_empty() {
+        // A data-only ABI response cannot execute or export an isolated image.
+        return Err(Error::failed("local filters require the player sandbox"));
+    }
+    let filter = if let Some(table) = stages.table {
+        let mut result = object!({"kind":"signed","id":stages.signed[0],
+            "eight": &table.video_table(false)[..256],"ten": &table.video_table(true)[..]});
+        if stages.signed.len() > 1 {
+            result["ids"] = object!(&stages.signed);
         }
-        Some(sdk::Filter::Grayscale) => Some(object!({"kind":"grayscale"})),
-        Some(sdk::Filter::Signed(id, table)) => Some(object!({"kind":"signed","id":id,
-            "eight": &table.video_table(false)[..256],"ten": &table.video_table(true)[..]})),
+        if stages.grayscale {
+            result["grayscale_first"] = true.into();
+        }
+        Some(result)
+    } else {
+        stages.grayscale.then(|| object!({"kind":"grayscale"}))
     };
     let pad = s.pad.map(|(id, map)| {
         let destinations = [0, 1, 2, 3].map(|i| map.apply(1 << (12 + i)).trailing_zeros() - 12);
-        object!({"id":id,"destinations":destinations})
+        let mut result = object!({"id":id,"destinations":destinations});
+        let ids: Vec<_> = std::iter::once(&id)
+            .chain(
+                active
+                    .iter()
+                    .map(|p| &p.id)
+                    .filter(|other| **other != id && !stages.signed.contains(*other)),
+            )
+            .collect();
+        if ids.len() > 1 {
+            result["ids"] = object!(ids);
+        }
+        result
     });
     json(object!({"active":active,"filter":filter,"pad":pad}))
 }

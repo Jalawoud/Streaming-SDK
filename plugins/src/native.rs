@@ -635,7 +635,7 @@ impl Module {
         if !behind.is_empty()
             && self.extensions.support.is_none()
             && self.external.is_none()
-            && self.slot != Slot::Desktop
+            && !matches!(self.slot, Slot::Desktop | Slot::VideoFilter)
         {
             return Err(format!(
                 "{} supports other plugins but does not export streaming_support_v1",
@@ -754,8 +754,8 @@ impl Factory {
         )
     }
 
-    fn open_before(self, behind: Vec<Supported>, args: OwnerOpen) -> Result<Instance> {
-        let context = self.module.open(&self.config, &behind, args)?;
+    fn open_before(self, mut behind: Vec<Supported>, args: OwnerOpen) -> Result<Instance> {
+        let context = self.module.open(&self.config, &mut behind, args)?;
         let mut instance = Instance {
             module: self.module,
             context,
@@ -957,6 +957,28 @@ impl Plugins {
         (0..self.list.len()).filter(|i| !self.list[*i].off)
     }
 
+    /// Invoke independent filters in dependency order. A continuation
+    /// belongs to its live wrapper and must never be dispatched twice.
+    pub fn filter_stages(&self) -> Vec<usize> {
+        self.list
+            .iter()
+            .enumerate()
+            .rev()
+            .filter_map(|(index, entry)| {
+                (!entry.off
+                    && entry.module.slot == Slot::VideoFilter
+                    && !self.list.iter().any(|other| {
+                        !other.off
+                            && other.behind.iter().any(|b| {
+                                b.table == entry.module.extensions.table.cast()
+                                    && b.context == entry.context.as_ptr()
+                            })
+                    }))
+                .then_some(index)
+            })
+            .collect()
+    }
+
     /// Stop calling one. False if nobody else can do what it was there for.
     pub fn turn_off(&mut self, index: usize) -> bool {
         self.disable(index, false)
@@ -1003,7 +1025,7 @@ impl Module {
     fn open(
         &self,
         config: &Config,
-        behind: &[Supported],
+        behind: &mut Vec<Supported>,
         mut info: OwnerOpen,
     ) -> Result<NonNull<c_void>> {
         if self.slot == Slot::Renderer {
@@ -1061,7 +1083,12 @@ impl Module {
                     0
                 }
             };
-            if code != 0 {
+            if self.slot == Slot::VideoFilter
+                && ((self.external.is_some() && code == 1)
+                    || (self.external.is_none() && self.extensions.support.is_none()))
+            {
+                behind.clear();
+            } else if code != 0 {
                 return Err(
                     format!("{} declined the plugins it supports ({code})", self.id).into(),
                 );

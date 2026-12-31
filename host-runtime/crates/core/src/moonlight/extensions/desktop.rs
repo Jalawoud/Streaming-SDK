@@ -150,6 +150,49 @@ impl Pairing {
         true
     }
 
+    /// Approve a trusted linked provider's resource declaration. Audio
+    /// verification is a shared constraint. Only controller ownership is
+    /// exclusive, including against existing managed desktop registrations.
+    pub fn with_stream_provider(
+        mut self,
+        hooks: impl StreamHooks,
+        resources: streaming_host_sdk::session::Resources,
+        environment: &'static [(&'static str, &'static str)],
+    ) -> Result<Self, Error> {
+        if resources.exclusive_controller {
+            use streaming_security::callbacks::Callback;
+            let factory: Arc<dyn StreamHooks> = Arc::new(hooks);
+            self.register_windows_providers(
+                "linked.stream",
+                [Provider::Gamepads {
+                    hooks: factory.clone(),
+                    game_environment: environment,
+                }],
+            )?;
+            // Apply and feedback belong only to the gated controller backend.
+            // Preserve the provider's other hooks in normal registration order.
+            Arc::make_mut(&mut self.extensions.native).push(super::StreamRegistration::trusted(
+                factory,
+                "linked.stream",
+                &[
+                    Callback::Application,
+                    Callback::Audio,
+                    Callback::Capture,
+                    Callback::Encoder,
+                ],
+            ));
+        } else {
+            if !environment.is_empty() {
+                return Err(
+                    "Controller environment requires the exclusive controller claim".into(),
+                );
+            }
+            self = self.with_stream_hooks(hooks);
+        }
+        self.extensions.session_audio |= resources.verified_audio_capture;
+        Ok(self)
+    }
+
     /// Replace the Windows controller backend for this host, including early
     /// attachment. Only input and feedback hooks are used. Settings are static
     /// and limited to direct game launches with controller access.

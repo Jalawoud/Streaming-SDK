@@ -1,23 +1,31 @@
 use crate::control::Result;
+#[cfg(target_os = "linux")]
 pub(super) use crate::plugins::sandbox::worker::valid_render_id as valid_draw_device;
+#[cfg(target_os = "linux")]
+use std::os::fd::OwnedFd;
 use std::{
     fs::{File, OpenOptions},
     io::{self, Read, Write},
-    os::{
-        fd::OwnedFd,
-        unix::{fs::OpenOptionsExt, net::UnixStream},
-    },
+    os::unix::{fs::OpenOptionsExt, net::UnixStream},
     path::Path,
     time::{Duration, Instant},
 };
+#[cfg(target_os = "linux")]
 use streaming_sandbox::{Local, Sandbox, WorkerProcess};
 
+#[cfg(target_os = "macos")]
+pub(super) const EXTENSION: &str = "media";
+#[cfg(target_os = "macos")]
+pub(super) const MAGIC: &[u8] = b"TSMEDIA1";
+#[cfg(target_os = "linux")]
 pub(super) const EXTENSION: &str = "so";
+#[cfg(target_os = "linux")]
 pub(super) const MAGIC: &[u8] = b"\x7fELF";
 
 // The user selects each library, including its same-image overlay halves.
 // A worker for a plan, controller, private hook or another suffix never
 // inherits this permission, even if it loads the same bytes.
+#[cfg(target_os = "linux")]
 pub(super) fn draw_node(
     path: &Path,
     overlay: Option<&str>,
@@ -60,6 +68,12 @@ fn transfer(
 pub(super) struct Endpoint(UnixStream);
 
 impl Endpoint {
+    #[cfg(target_os = "macos")]
+    pub(super) fn from_socket(socket: UnixStream) -> Self {
+        Self(socket)
+    }
+
+    #[cfg(target_os = "linux")]
     #[allow(unsafe_code)]
     pub(super) fn send_surfaces(&self, handles: &[usize], until: Instant) -> Result<()> {
         use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
@@ -91,6 +105,7 @@ impl Endpoint {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     pub(super) fn spawn(sandbox: Sandbox<'_>) -> Result<(Self, WorkerProcess<Local>)> {
         let (socket, child) = UnixStream::pair()?;
         // Reduce short transfers on full video frames. The kernel caps
@@ -119,7 +134,7 @@ impl Endpoint {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::super::{exchange, snapshot};
     use super::*;

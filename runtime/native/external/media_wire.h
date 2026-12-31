@@ -10,6 +10,7 @@ enum Operation : uint32_t { Inspect, Open, Close, Reset, Release, Filter, LocalF
 // returns a 32-bit positional mask on a successful graphics Open.
 constexpr uint64_t AppliesSettings = UINT64_C(1) << 63;
 constexpr uint64_t PublishesSettings = UINT64_C(1) << 62;
+constexpr uint64_t WrapsFilter = UINT64_C(1) << 61;
 
 inline bool is_input(const std::string &contract) {
   return contract == "controller-source/1" || contract == "desktop-input/1" ||

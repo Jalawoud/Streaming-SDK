@@ -104,9 +104,29 @@ pub(super) struct Plans {
     pub(super) observations: observations::Observers,
     #[cfg(any(target_os = "linux", windows))]
     pub(super) captures: observations::Observers,
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) pcm: observations::Observers,
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) pcm_filter: observations::PcmFilter,
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) pads: observations::Observers,
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) haptics: observations::Observers,
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) filter: Option<Leased<streaming_host_sdk::session::processing::GamepadFilter>>,
 }
 
 impl Bindings {
+    #[cfg(any(target_os = "linux", windows))]
+    pub(in crate::moonlight) fn pcm_filter(
+        &self,
+    ) -> Option<impl FnMut(&mut [[i16; 2]]) + Send + use<>> {
+        self.bound.as_ref()?.processing.pcm_filter.open()
+    }
+    #[cfg(any(target_os = "linux", windows))]
+    pub(in crate::moonlight) fn pcm_observer(&self) -> Option<impl Fn(&[[i16; 2]]) + Send + use<>> {
+        self.bound.as_ref()?.processing.pcm.pcm()
+    }
     pub(in crate::moonlight) fn audio_plan(&self) -> Option<Leased<AudioPlan>> {
         self.bound.as_ref()?.processing.audio.clone()
     }
@@ -137,8 +157,9 @@ mod broker {
         session::{
             StreamInfo,
             processing::{
-                AUDIO_PLAN, CAPTURE_OBSERVE, ENCODER_OBSERVE, ENCODER_PLAN, GAMEPAD_PLAN,
-                INPUT_PLAN, LAUNCH_PLAN,
+                AUDIO_PLAN, CAPTURE_OBSERVE, ENCODER_OBSERVE, ENCODER_PLAN, GAMEPAD_FILTER,
+                GAMEPAD_OBSERVE, GAMEPAD_PLAN, HAPTICS_OBSERVE, INPUT_PLAN, LAUNCH_PLAN,
+                PCM_FILTER, PCM_OBSERVE,
             },
         },
     };
@@ -146,38 +167,101 @@ mod broker {
     #[derive(Clone)]
     pub(in crate::moonlight::extensions) struct Source {
         graph: Arc<SessionInterfaces>,
-        grants: [Option<Vec<Grant>>; HOOKS.len()],
+        plans: [Option<Vec<Grant>>; PLANS.len()],
+        observers: [Option<Vec<Grant>>; OBSERVERS.len()],
     }
 
-    const HOOKS: [&str; 7] = [
+    const PLANS: [&str; 7] = [
         AUDIO_PLAN.name(),
         INPUT_PLAN.name(),
         GAMEPAD_PLAN.name(),
         LAUNCH_PLAN.name(),
         ENCODER_PLAN.name(),
+        PCM_FILTER.name(),
+        GAMEPAD_FILTER.name(),
+    ];
+    const OBSERVERS: [&str; 5] = [
         ENCODER_OBSERVE.name(),
         CAPTURE_OBSERVE.name(),
+        PCM_OBSERVE.name(),
+        GAMEPAD_OBSERVE.name(),
+        HAPTICS_OBSERVE.name(),
     ];
 
     impl Source {
         pub(in crate::moonlight::extensions) fn configured(graph: &SessionInterfaces) -> bool {
-            HOOKS.iter().any(|name| graph.hook_grants(name).is_some())
+            PLANS
+                .iter()
+                .chain(&OBSERVERS)
+                .any(|name| graph.hook_grants(name).is_some())
         }
 
         pub(in crate::moonlight::extensions) fn bind(
             graph: &Arc<SessionInterfaces>,
         ) -> Result<Option<Self>, crate::Error> {
-            let grants = HOOKS.map(|name| graph.hook_grants(name));
-            if grants.iter().all(Option::is_none) {
+            let plans = PLANS.map(|name| graph.hook_grants(name));
+            let observers = OBSERVERS.map(|name| graph.hook_grants(name));
+            let grants = plans.iter().chain(&observers);
+            if grants.clone().all(Option::is_none) {
                 return Ok(None);
             }
-            for methods in grants.iter().flatten() {
+            for methods in grants.flatten() {
                 graph.builtin(CALLER, methods)?;
             }
             Ok(Some(Self {
                 graph: graph.clone(),
-                grants,
+                plans,
+                observers,
             }))
+        }
+
+        pub(in crate::moonlight::extensions) fn register_observers(
+            &self,
+            plans: &mut Plans,
+            info: &StreamInfo,
+            subject: &Subject,
+        ) {
+            let Some(mask) = self.graph.processing_slots(info.app_id) else {
+                return;
+            };
+            let [observe, capture, pcm, pads, haptics] = &self.observers;
+            if info.audio
+                && let Some(grants) = pcm
+            {
+                plans
+                    .pcm
+                    .register(PCM_OBSERVE.name(), &self.graph, grants, info, subject);
+            }
+            if info.controller
+                && mask != 0
+                && let Some(grants) = pads
+            {
+                plans
+                    .pads
+                    .register(GAMEPAD_OBSERVE.name(), &self.graph, grants, info, subject);
+            }
+            if info.controller
+                && mask != 0
+                && let Some(grants) = haptics
+            {
+                plans
+                    .haptics
+                    .register(HAPTICS_OBSERVE.name(), &self.graph, grants, info, subject);
+            }
+            if let Some(grants) = observe {
+                plans.observations.register(
+                    ENCODER_OBSERVE.name(),
+                    &self.graph,
+                    grants,
+                    info,
+                    subject,
+                );
+            }
+            if let Some(grants) = capture {
+                plans
+                    .captures
+                    .register(CAPTURE_OBSERVE.name(), &self.graph, grants, info, subject);
+            }
         }
 
         pub(in crate::moonlight::extensions) fn prepare(
@@ -198,7 +282,14 @@ mod broker {
                 generation,
                 deadline,
             };
-            let [audio, input, gamepad, launch, encoder, observe, capture] = &self.grants;
+            let [audio, input, gamepad, launch, encoder, pcm_filter, filter] = &self.plans;
+            if info.audio
+                && let Some(grants) = pcm_filter
+            {
+                plans
+                    .pcm_filter
+                    .register(&self.graph, grants, info, subject);
+            }
             if info.audio {
                 request.append(&mut plans.audio, audio, &AUDIO_PLAN, |_, _| true);
             }
@@ -206,6 +297,11 @@ mod broker {
             if info.controller && mask != 0 {
                 request.append(&mut plans.gamepad, gamepad, &GAMEPAD_PLAN, |plan, slots| {
                     plan.slots() & !slots == 0
+                });
+                request.append(&mut plans.filter, filter, &GAMEPAD_FILTER, |plan, slots| {
+                    plan.slots != 0
+                        && plan.slots & !slots == 0
+                        && (plan.state_buttons != 0 || plan.button_usages != 0)
                 });
             }
             if !info.resuming && info.app_id > 1 {
@@ -216,20 +312,6 @@ mod broker {
             request.append(&mut plans.encoder, encoder, &ENCODER_PLAN, |plan, _| {
                 plan.matches(info)
             });
-            if let Some(grants) = observe {
-                plans.observations.register(
-                    ENCODER_OBSERVE.name(),
-                    &self.graph,
-                    grants,
-                    info,
-                    subject,
-                );
-            }
-            if let Some(grants) = capture {
-                plans
-                    .captures
-                    .register(CAPTURE_OBSERVE.name(), &self.graph, grants, info, subject);
-            }
         }
     }
 

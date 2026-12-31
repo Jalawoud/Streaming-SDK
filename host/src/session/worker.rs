@@ -149,3 +149,40 @@ pub fn add_capture_observer<'a>(
         observe(&observation, context, decision)
     })
 }
+
+/// Register a read-only typed PLAY callback such as PCM_OBSERVE or GAMEPAD_OBSERVE.
+/// The host additionally binds the caller, channel, selectors and live permission.
+pub fn add_observer<'a, T: serde::de::DeserializeOwned>(
+    router: &mut Router<'a>,
+    method: crate::interfaces::MethodRef<'_, T, ()>,
+    mut observe: impl FnMut(&T, &ProviderContext, &mut Decision) -> Result<(), InterfaceError> + 'a,
+) -> Result<(), InterfaceError> {
+    router.add_with_context(method, move |caller, observation, context, decision| {
+        authorize(caller, context, decision)?;
+        observe(&observation, context, decision)
+    })
+}
+
+/// Register an ordered stage for an approved PCM route. The host keeps
+/// timing, packet size and channel layout. Return exactly one stereo pair
+/// per input frame or abstain with Ok(None). A late, invalid or incomplete
+/// replacement cannot change any part of the corresponding output packet.
+pub fn add_pcm_filter<'a>(
+    router: &mut Router<'a>,
+    method: crate::interfaces::MethodRef<
+        '_,
+        super::processing::PcmObservation,
+        Option<Vec<[i16; 2]>>,
+    >,
+    mut filter: impl FnMut(
+        &super::processing::PcmObservation,
+        &ProviderContext,
+        &mut Decision,
+    ) -> Result<Option<Vec<[i16; 2]>>, InterfaceError>
+    + 'a,
+) -> Result<(), InterfaceError> {
+    router.add_with_context(method, move |caller, block, context, decision| {
+        authorize(caller, context, decision)?;
+        filter(&block, context, decision)
+    })
+}

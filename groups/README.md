@@ -138,6 +138,14 @@ printf '%s\n' '[{"title":"Co-op: Maze","running":false}]' | \
   tsuki plugins peers-v1 library "$PWD/view/review.json" APPROVED_RECEIPT
 ```
 
+To combine independently approved projections, append
+`and SECOND_REVIEW SECOND_RECEIPT` to the library command for each
+additional worker, up to eight in total. Each sees the original titles
+and its own temporary slots. The first changed title and first nonzero
+order win independently in argument order. A negative visibility vote
+hides a non-running entry. A stale approval or invalid reply discards
+the entire result.
+
 The expected application reply is `[{"alias":"Maze","order":-10,"visible":true}]`.
 The companion retains running state and sends only
 `[{"slot":1,"title":"Co-op: Maze"}]` to the worker. The worker replies with

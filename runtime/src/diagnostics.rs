@@ -7,7 +7,11 @@ use std::{
     fs::{self, File},
     io::{self, BufWriter, Read, Write},
     path::{Path, PathBuf},
-    sync::mpsc::{self, SyncSender},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, SyncSender},
+    },
     time::Duration,
 };
 use tempfile::{Builder, NamedTempFile};
@@ -60,7 +64,9 @@ pub struct Trace {
     pending: VecDeque<Record>,
     queue: Option<SyncSender<Record>>,
     done: mpsc::Receiver<()>,
-    lost: u64,
+    lost: Arc<AtomicU64>,
+    #[cfg(all(test, linux_pyrowave))]
+    written: Arc<AtomicU64>,
 }
 impl Trace {
     pub fn start(root: &Path, description: String) -> Result<Self> {
@@ -77,6 +83,12 @@ impl Trace {
         let mut csv = BufWriter::new(File::create(dir.path().join("frames.csv"))?);
         let (queue, rx) = mpsc::sync_channel::<Record>(256);
         let (finished, done) = mpsc::channel();
+        let lost = Arc::new(AtomicU64::new(0));
+        let queue_losses = Arc::clone(&lost);
+        #[cfg(all(test, linux_pyrowave))]
+        let written = Arc::new(AtomicU64::new(0));
+        #[cfg(all(test, linux_pyrowave))]
+        let progress = Arc::clone(&written);
         std::thread::Builder::new().name("trace-writer".into()).spawn(move || {
             let write=||->Result<()> {
                 // Append fields so tools reading the original named columns still work.
@@ -99,12 +111,18 @@ impl Trace {
                         csv.write_all(&row)?;
                         bytes += row.len() as u64;
                         written += 1;
+                        #[cfg(all(test, linux_pyrowave))]
+                        progress.store(written, Ordering::Release);
                     } else {
                         full = true;
                     }
                 }
                 csv.flush()?;
-                writeln!(log,"Recorded {written} of {rows} presentation reports received by the writer ({bytes} bytes).")?;
+                // Disconnection follows the final nonblocking send, including
+                // any reports dropped while flushing unresolved display IDs.
+                let dropped = queue_losses.load(Ordering::Acquire);
+                writeln!(log,"Recorded {written} of {} presentation reports ({bytes} bytes).", rows + dropped)?;
+                writeln!(log,"Queue drops: {dropped}. File size limit drops: {}.", rows - written)?;
                 log.flush()?;
                 File::create(dir.path().join("closed"))?;let _=dir.keep();Ok(())
             };
@@ -117,7 +135,9 @@ impl Trace {
             pending: VecDeque::with_capacity(64),
             queue: Some(queue),
             done,
-            lost: 0,
+            lost,
+            #[cfg(all(test, linux_pyrowave))]
+            written,
         })
     }
     pub fn observe(&mut self, id: u64, meta: [u32; 4], status: i32, sample: Sample) {
@@ -144,6 +164,21 @@ impl Trace {
             self.emit_front();
         }
     }
+    #[cfg(all(test, linux_pyrowave))]
+    pub(crate) fn wait_for_export_batch(&self, reports: u64) {
+        // A synthetic 100x producer must allow the writer to run on busy
+        // builders. Never slow down playback or relax the no-loss assertion.
+        let start = std::time::Instant::now();
+        while self.written.load(Ordering::Acquire) < reports {
+            assert_eq!(self.lost.load(Ordering::Acquire), 0);
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "trace writer stalled"
+            );
+            std::thread::sleep(Duration::from_micros(200));
+        }
+    }
+
     fn emit_front(&mut self) {
         let record = self.pending.pop_front().unwrap();
         if self
@@ -151,7 +186,7 @@ impl Trace {
             .as_ref()
             .is_some_and(|q| q.try_send(record).is_err())
         {
-            self.lost += 1;
+            self.lost.fetch_add(1, Ordering::Release);
         }
     }
 }
@@ -163,8 +198,9 @@ impl Drop for Trace {
         if self.done.recv_timeout(Duration::from_millis(250)).is_err() {
             eprintln!("[diagnostics] writer has not finished; viewer teardown continues");
         }
-        if self.lost > 0 {
-            eprintln!("[diagnostics] {} reports not recorded", self.lost);
+        let lost = self.lost.load(Ordering::Acquire);
+        if lost > 0 {
+            eprintln!("[diagnostics] {lost} reports not recorded");
         }
     }
 }
@@ -211,6 +247,49 @@ pub fn export(root: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn full_queue_is_nonblocking_and_exports_the_missing_reports() {
+        let root = tempfile::tempdir().unwrap();
+        let mut trace = Trace::start(root.path(), "saturation".into()).unwrap();
+        // Hold a one-slot queue without a reader. Forward the sole accepted
+        // record to the real writer, then resume normal capture.
+        let (queue, held) = mpsc::sync_channel(1);
+        let writer = trace.queue.replace(queue).unwrap();
+        for id in 1..=3 {
+            trace.observe(id, [0; 4], 0, Sample::default());
+            trace.resolve(|_, _| true);
+        }
+        assert_eq!(trace.lost.load(Ordering::Acquire), 2);
+        writer.try_send(held.try_recv().unwrap()).unwrap();
+        assert!(held.try_recv().is_err());
+        trace.queue = Some(writer);
+        trace.observe(4, [0; 4], 0, Sample::default());
+        drop(trace);
+
+        let zip = export(root.path()).unwrap();
+        let mut archive = zip::ZipArchive::new(File::open(zip).unwrap()).unwrap();
+        let mut report = String::new();
+        archive
+            .by_name("session.txt")
+            .unwrap()
+            .read_to_string(&mut report)
+            .unwrap();
+        assert!(report.contains("Recorded 2 of 4 presentation reports"));
+        assert!(report.contains("Queue drops: 2. File size limit drops: 0."));
+        let mut csv = String::new();
+        archive
+            .by_name("frames.csv")
+            .unwrap()
+            .read_to_string(&mut csv)
+            .unwrap();
+        let ids: Vec<_> = csv
+            .lines()
+            .skip(1)
+            .map(|row| row.split(',').next().unwrap())
+            .collect();
+        assert_eq!(ids, ["1", "4"]);
+    }
+
     #[test]
     fn timed_vrr_waits_for_matching_flip_without_a_fixed_mode() {
         let dir = tempfile::tempdir().unwrap();

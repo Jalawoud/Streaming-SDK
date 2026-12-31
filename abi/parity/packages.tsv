@@ -60,3 +60,24 @@ host-plugins	streaming_host_plugins::updates::Package::verified_version	direct	p
 host-plugins	streaming_host_plugins::updates::Package::verify_release	direct	packages.update.verify_release	Validate signed document bytes before retaining release
 host-plugins	streaming_host_plugins::updates::Release::filename	data	packages.update.verify_release	Return filename from verified release
 host-plugins	streaming_host_plugins::updates::Release::version	data	packages.update.verify_release	Return version from verified release
+host	streaming_host_sdk::isolated::Layout::size	owner	packages.assigned.review	The native owner handles Layout::size for a reviewed assignment. The package endpoint exposes review only.
+host	streaming_host_sdk::isolated::Client::open	owner	packages.assigned.review	The native owner handles Client::open for a reviewed assignment. The package endpoint exposes review only.
+host	streaming_host_sdk::isolated::Client::close	owner	packages.assigned.review	The native owner handles Client::close for a reviewed assignment. The package endpoint exposes review only.
+host	streaming_host_sdk::isolated::Client::exchange	owner	packages.assigned.review	The native owner handles Client::exchange for a reviewed assignment. The package endpoint exposes review only.
+host	streaming_host_sdk::isolated::publish_capture	owner	packages.assigned.review	The native owner handles publish_capture for a reviewed assignment. The package endpoint exposes review only.
+host	streaming_host_sdk::isolated::publish_observer	owner	packages.assigned.review	The native owner handles publish_observer for a reviewed assignment. The package endpoint exposes review only.
+host	streaming_host_sdk::isolated::publish_processor	owner	packages.assigned.review	The native owner handles publish_processor for a reviewed assignment. The package endpoint exposes review only.
+host	streaming_host_sdk::isolated::publish_library	owner	packages.assigned.review	The native owner handles publish_library for a reviewed assignment. The package endpoint exposes review only.
+host-plugins	streaming_host_plugins::interfaces::assigned::Config::load	owner	packages.assigned.review	The native owner handles Config::load for a reviewed assignment. The package endpoint exposes review only.
+host-plugins	streaming_host_plugins::interfaces::assigned::Config::review	direct	packages.assigned.review	The native owner handles Config::review for a reviewed assignment. The package endpoint exposes review only.
+host-plugins	streaming_host_plugins::interfaces::assigned::Config::open	owner	packages.assigned.review	The native owner handles Config::open for a reviewed assignment. The package endpoint exposes review only.
+host-plugins	streaming_host_plugins::interfaces::assigned::Config::open_with_network	owner	packages.assigned.review	The native owner handles Config::open_with_network for a reviewed assignment. The package endpoint exposes review only.
+host-plugins	streaming_host_plugins::interfaces::assigned::Provider::append	owner	packages.assigned.review	The native owner handles Provider::append for a reviewed assignment. The package endpoint exposes review only.
+host-plugins	streaming_host_plugins::interfaces::assigned::Provider::frame	owner	packages.assigned.review	The native owner handles Provider::frame for a reviewed assignment. The package endpoint exposes review only.
+host-plugins	streaming_host_plugins::module::VerifiedModule::with_files	owner	packages.assigned.review	The native owner handles with_files for a reviewed assignment. The package endpoint exposes review only.
+host	streaming_host_sdk::gpu::assigned	owner	packages.assigned.review	The native owner handles assigned for a reviewed assignment. The package endpoint exposes review only.
+host	streaming_host_sdk::gpu::valid_dxgi	owner	packages.assigned.review	The native owner handles valid_dxgi for a reviewed assignment. The package endpoint exposes review only.
+host	streaming_host_sdk::gpu::render_node	owner	packages.assigned.review	The native owner handles render_node for a reviewed assignment. The package endpoint exposes review only.
+host	streaming_host_sdk::isolated::publish_target	owner	packages.assigned.review	The operator reviews the target contract. The native host owns resolution and admission.
+host-plugins	streaming_host_plugins::interfaces::assigned::Target::contract	owner	packages.assigned.review	The operator reviews the target contract. The native host owns resolution and admission.
+host-plugins	streaming_host_plugins::interfaces::assigned::Provider::resolve_target	owner	packages.assigned.review	The operator reviews the target contract. The native host owns resolution and admission.

@@ -318,3 +318,97 @@ fn worker_quit_rechecks_generation_and_addresses_only_the_isolated_session() -> 
     }
     Ok(())
 }
+
+// Run only with the signed_review_target host test's disposable pairing.
+// The fixture deliberately ends at the authenticated reservation boundary.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the companion studio_target fixture and compiled review_worker"]
+fn studio_worker_reservation() -> Result<()> {
+    use crate::plugins::launch::LaunchWorker;
+    use streaming_client_launch_sdk::{Contract, actions};
+    let phase = std::env::var("STREAMING_TEST_REVIEW_PHASE")?;
+    let port: u16 = std::env::var("STREAMING_TEST_REVIEW_PORT")?.parse()?;
+    assert!(matches!(phase.as_str(), "launch" | "resume" | "withdrawn"));
+    let _app = crate::Application::new("Tsuki", "tsuki").initialize()?;
+    let endpoint = Endpoint(format!("127.0.0.1:{port}").parse()?);
+    let paired = Paired::open(endpoint)?;
+    let image = std::fs::read(std::env::var_os("STREAMING_TEST_REVIEW_IMAGE").unwrap())?;
+    let contract = Contract {
+        provider: "studio",
+        feature: "review",
+        client: "core.review",
+        namespace: "review",
+        version: 2,
+    };
+    let mut worker = LaunchWorker::isolated(contract.client, paired.launch_context(), &image)?;
+    let settings = Default::default();
+    let source = paired.launch_server()?;
+    let menu = actions::describe(
+        &mut worker,
+        contract,
+        "mix",
+        &source.features,
+        Some(&settings),
+    )?;
+    if phase == "withdrawn" {
+        assert!(menu.is_empty());
+        assert!(!source.features.iter().any(|f| f.matches(contract, "mix")));
+        println!("PASS withdrawn studio action rejected, no ordinary Play request");
+        return Ok(());
+    }
+    assert!(source.paired_session_control);
+    assert_eq!(menu.len(), 1);
+    assert_eq!(menu[0].label, "Review the mix");
+    assert_eq!(menu[0].id, "listen");
+    assert!(actions::describe(&mut worker, contract, "mix", &source.features, None)?.is_empty());
+    let target = paired.with_status("review-v2/mix/serverinfo");
+    let fresh = target.launch_server()?;
+    assert!(fresh.paired_session_control);
+    assert_eq!(
+        menu,
+        actions::describe(
+            &mut worker,
+            contract,
+            "mix",
+            &fresh.features,
+            Some(&settings)
+        )?
+    );
+    let resume = phase == "resume";
+    let route = contract.path("mix", resume).unwrap();
+    let args = "appid=1&mode=1280x720x60&rikey=88888888888888888888888888888888&rikeyid=5";
+    let query = if resume {
+        format!("pairedSessionApp=1&{args}")
+    } else {
+        args.into()
+    };
+    let xml = target.secure(&route, &query, TIMEOUT, None)?;
+    let doc = document(&xml)?;
+    let root = doc.root_element();
+    assert_eq!(
+        field(root, if resume { "resume" } else { "gamesession" })?,
+        "1"
+    );
+    let reservation = field(root, "sessionUrl0")?;
+    validate_session_url(reservation, endpoint)?;
+    // A Linux loopback test may hand the validated URI to the parent fixture
+    // for encrypted PLAY. Never print the URI or reuse a previous reservation.
+    if std::env::var("STREAMING_TEST_STUDIO_PLAY").as_deref() == Ok("1") {
+        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        let root = std::path::PathBuf::from(
+            std::env::var_os("STREAMING_TEST_STUDIO_ROOT").ok_or("missing studio fixture root")?,
+        );
+        if !root.is_absolute() || std::env::var_os("HOME").as_deref() != Some(root.as_os_str()) {
+            return Err("unexpected studio fixture root".into());
+        }
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(root.join("reservation.url"))?
+            .write_all(reservation.as_bytes())?;
+    }
+    println!("PASS authenticated feature → SDK User menu → fresh preflight → {route} reservation");
+    Ok(())
+}

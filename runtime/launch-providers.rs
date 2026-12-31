@@ -1,4 +1,9 @@
 //! Trusted launch modules selected by the distributor.
+/// Optional distributor-pinned launch executables, by exact registered ID.
+/// Missing roles use the linked module's normal policy. An image that fails
+/// to open must never be replaced with another policy.
+pub(super) const LAUNCH_IMAGES: &[(&str, &[u8])] = &[];
+
 pub(super) const LAUNCH_PROVIDERS: &[streaming_client_launch_sdk::Module] = &[
     #[cfg(feature = "multiseat")]
     streaming_client_multiseat::MODULE,
@@ -15,7 +20,11 @@ fn linked_provider_accepts_only_unambiguous_metadata() {
         features(doc.root_element())
     };
 
-    assert!(super::launch::Request::parse("--seat=console").is_some());
+    assert!(
+        super::launch::Request::parse("--seat=console")
+            .unwrap()
+            .is_some()
+    );
     let provider = &streaming_client_multiseat::MODULE;
     let storage = tempfile::tempdir().unwrap();
     let manager = streaming_client_plugins::Manager::new(
@@ -44,6 +53,10 @@ fn linked_provider_accepts_only_unambiguous_metadata() {
 #[test]
 fn absent_provider_has_no_action_or_catalog_page() {
     assert!(super::launch::hosted_status().is_err());
-    assert!(super::launch::Request::parse("--seat=console").is_none());
+    assert!(
+        super::launch::Request::parse("--seat=console")
+            .unwrap()
+            .is_none()
+    );
     assert!(!super::compiled().any(|d| d.id == "core.multiseat"));
 }

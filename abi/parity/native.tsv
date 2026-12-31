@@ -43,6 +43,7 @@ plugins	streaming_client_plugins::pacing::loader::PacingPlugin::table	callback	n
 plugins	streaming_client_plugins::Manager::check_media_with	owner	native.check_media	The Rust player supplies the isolated dispatch adapter. The common native preflight by itself only checks trusted package execution.
 plugins	streaming_client_plugins::Manager::with_bundled_providers_only	owner	native.@open	The embedding player sets worker versus native update policy before selection. The ABI config does not choose that policy.
 plugins	streaming_client_plugins::native::Factories::load_with	owner	native.factories.load	The player supplies a per-provider dispatch function. ABI factories alone do not install an isolation adapter.
+plugins	streaming_client_plugins::native::Factories::prepare_frame_copy	owner	native.factories.load	The player alone pairs a permitted draw provider with its filter before opening a decoder. The ABI does not supply policy or graphics callbacks.
 plugins	streaming_client_plugins::native::Factory::prepare_with	owner	native.factory.prepare	The player chooses the role-specific broker before opening a native package.
 plugins	streaming_client_plugins::native::Module::allows	owner	native.factory.module	The player tests the module's live callback grant before dispatch. Module metadata alone grants nothing.
 plugins	streaming_client_plugins::native::apis::ApiBindings::pacing	owner	native.pacing.load	Direct dependencies pin trusted libraries and entry tables until teardown. Workers do not receive native tables.
@@ -56,6 +57,8 @@ plugins	streaming_client_plugins::native::session::Session::effect_plan	direct	n
 plugins	streaming_client_plugins::pacing::PacingDetail::valid	adapter	native.pacing.detail	Check detail layout and measured timing samples on the optional handoff.
 plugins	streaming_client_plugins::plugins::client_protocol::Share::authorize_connected	owner	native.media.hook.connected	The runtime authorizes each connected scope separately before dispatch. A raw callback does not grant a route.
 plugins	streaming_client_plugins::plugins::client_protocol::Share::context	owner	native.media.hook.connected	The runtime projects connection facts into the permitted provider context before dispatch.
+plugins	streaming_client_plugins::plugins::client_protocol::Share::may_send	owner	native.media.hook.connected	The session broker withholds encoded units before negotiation when the hook could forward viewer data.
+plugins	streaming_client_plugins::plugins::client_protocol::Share::viewer_links	owner	native.media.hook.connected	The session broker checks only the hook’s negotiated directions and parameterized connected requests before forwarding viewer data.
 plugins	streaming_client_plugins::viewer::Proposal::parse	owner	native.media.hook.poll	The application validates a returned viewer action proposal against a bounded typed schema. Only the application executes it.
 plugins	streaming_client_plugins::native::Instance::consume_setting	owner	native.media.apply_setting	Apply a queued live field only on the owning instance thread. The ABI accepts the approved field directly.
 plugins	streaming_client_plugins::native::draw::EffectPlan::valid	adapter	native.media.effect_plan	Validate the plan before returning its checked values.
@@ -88,3 +91,4 @@ plugins	streaming_client_plugins::native::session::Session::decoder_plan	adapter
 plugins	streaming_client_plugins::native::Module::activation_guard	owner	native.media.open	The application retains a liveness check for the current module and its approved activation.
 plugins	streaming_client_plugins::plugins::live::Live::save_scoped	owner	native.media.apply_setting	The application rechecks the caller, target and current file revision before committing an approved setting.
 plugins	streaming_client_plugins::plugins::packaged::Provider::isolated_bindings	owner	native.media.open	The client validates and serializes compatible library-local API imports for its worker.
+plugins	streaming_client_plugins::native::Plugins::filter_stages	owner	native.plugins.chain	The client schedules enabled filter roots independently and excludes explicit continuation children from duplicate dispatch.

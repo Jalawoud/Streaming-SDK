@@ -479,6 +479,9 @@ fn parse(config: &Path) -> Result<Session, Error> {
     }
     let mut peers = crate::interfaces::PeerBindings::default();
     validate_portable(&mut session)?;
+    for hook in &session.hooks {
+        session.processing.check_exclusive(hook)?;
+    }
     for provider in &session.providers {
         let (interface, major, layers) = match provider {
             Registration::Signed(provider) => {

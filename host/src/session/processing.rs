@@ -43,3 +43,35 @@ pub const ENCODER_OBSERVE: Hook<EncoderObservation, ()> = Hook::new("session.enc
 /// A host-owned capture attempt settled. No image, target identity or device access.
 #[cfg(feature = "interfaces")]
 pub const CAPTURE_OBSERVE: Hook<CaptureObservation, ()> = Hook::new("session.capture_observe.v1");
+
+#[cfg(feature = "interfaces")]
+mod samples;
+#[cfg(feature = "interfaces")]
+pub use samples::{
+    GamepadControl, GamepadFilter, GamepadObservation, HapticEffect, HapticsObservation,
+    PcmObservation,
+};
+
+/// Optional signed User observation of stereo samples. Independent of AUDIO_PLAN.
+#[cfg(feature = "interfaces")]
+pub const PCM_OBSERVE: Hook<PcmObservation, ()> = Hook::new("session.pcm_observe.v1");
+/// Optional signed User observation of translated local controller events.
+#[cfg(feature = "interfaces")]
+pub const GAMEPAD_OBSERVE: Hook<GamepadObservation, ()> = Hook::new("session.gamepad_observe.v1");
+
+/// The provider may request suppression for specific buttons on its assigned
+/// controller slots. No event is disclosed by this operation.
+#[cfg(feature = "interfaces")]
+pub const GAMEPAD_FILTER: Hook<StreamInfo, Option<GamepadFilter>> =
+    Hook::new("session.gamepad_filter.v1");
+
+/// Read-only, best-effort rumble and PCM from the approved feedback route.
+#[cfg(feature = "interfaces")]
+pub const HAPTICS_OBSERVE: Hook<HapticsObservation, ()> = Hook::new("session.haptics_observe.v1");
+
+/// Each signed stage may replace the samples of an authorized stereo
+/// fragment before the host applies any channel limits. Return the same
+/// number of frames or None to keep this stage's entire input packet.
+#[cfg(feature = "interfaces")]
+pub const PCM_FILTER: Hook<PcmObservation, Option<Vec<[i16; 2]>>> =
+    Hook::new("session.pcm_filter.v1");

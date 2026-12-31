@@ -91,6 +91,9 @@ pub(crate) struct Session {
     pub(crate) connected: AtomicBool,
     pub(crate) cancelled: Arc<AtomicBool>,
     grants: AtomicU32,
+    // Withdrawing controller input also retires observation for this PLAY.
+    #[cfg(any(target_os = "linux", windows))]
+    pub(crate) controller_observation_retired: AtomicBool,
     pub(crate) pointers: crate::moonlight::PointerRoute,
     warned: AtomicBool,
     reset_input: AtomicBool,
@@ -159,6 +162,8 @@ impl Session {
             terminate_on_pause: false,
             connected: AtomicBool::new(false),
             grants: AtomicU32::new(grants.0),
+            #[cfg(any(target_os = "linux", windows))]
+            controller_observation_retired: AtomicBool::new(false),
             pointers: Default::default(),
             warned: AtomicBool::new(false),
             reset_input: AtomicBool::new(false),
@@ -277,6 +282,11 @@ impl Session {
 
     pub(crate) fn update(&self, grants: Grants) {
         self.channels.invalidate();
+        #[cfg(any(target_os = "linux", windows))]
+        if !grants.allows(access::CONTROLLER) {
+            self.controller_observation_retired
+                .store(true, Ordering::Release);
+        }
         // Withdrawing view retires this connection. A later edit can
         // restore access on a new launch, never on a retiring generation.
         let Ok(previous) = self

@@ -220,6 +220,7 @@ fn thirty_minute_diagnostics_export() {
         }
         if id % 60 == 0 {
             thread::sleep(Duration::from_millis(5));
+            trace.wait_for_export_batch(id);
         }
     }
     drop(session);
@@ -228,6 +229,14 @@ fn thirty_minute_diagnostics_export() {
     let zip = crate::diagnostics::export(root.path()).unwrap();
     let mut archive = zip::ZipArchive::new(File::open(&zip).unwrap()).unwrap();
     assert_eq!(archive.len(), 3);
+    let mut summary = String::new();
+    archive
+        .by_name("session.txt")
+        .unwrap()
+        .read_to_string(&mut summary)
+        .unwrap();
+    assert!(summary.contains(&format!("Recorded {N} of {N} presentation reports")));
+    assert!(summary.contains("Queue drops: 0. File size limit drops: 0."));
     let mut csv = String::new();
     archive
         .by_name("frames.csv")

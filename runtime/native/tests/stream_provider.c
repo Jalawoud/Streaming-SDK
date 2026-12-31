@@ -1,25 +1,41 @@
-// Standalone POSIX SDK consumer. Only the test peer understands these frames.
+// Standalone SDK consumer on POSIX and Windows. Only the test peer understands these frames.
 // The loopback test ticket is a correlation marker, not real authentication.
 #ifdef __APPLE__
 #define _DARWIN_C_SOURCE
-#else
+#elif !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "provider_outputs.h"
 #include "stream_provider.h"
 #include "stream_compat.h"
+#include <limits.h>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+typedef SOCKET FixtureSocket;
+#define FIXTURE_INVALID INVALID_SOCKET
+#define fixture_close closesocket
+#define fixture_poll WSAPoll
+#define FIXTURE_SEND_FLAGS 0
+#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <poll.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
+typedef int FixtureSocket;
+#define FIXTURE_INVALID (-1)
+#define fixture_close close
+#define fixture_poll poll
+#define FIXTURE_SEND_FLAGS MSG_NOSIGNAL
+#endif
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 typedef struct {
-  int fd;
+  FixtureSocket fd;
   uint32_t next;
 } Peer;
 static void mark(const char *what) {
@@ -34,15 +50,25 @@ static void *create(const StreamingOpenV1 *o) {
     return NULL;
   Peer *p = calloc(1, sizeof(*p));
   if (p) {
-    p->fd = -1;
+#ifdef _WIN32
+    WSADATA state;
+    if (WSAStartup(MAKEWORD(2, 2), &state)) {
+      free(p);
+      return NULL;
+    }
+#endif
+    p->fd = FIXTURE_INVALID;
     mark("open");
   }
   return p;
 }
 static void destroy(void *ctx) {
   Peer *p = ctx;
-  if (p->fd >= 0)
-    close(p->fd);
+  if (p->fd != FIXTURE_INVALID)
+    fixture_close(p->fd);
+#ifdef _WIN32
+  WSACleanup();
+#endif
   free(p);
   mark("close");
 }
@@ -51,17 +77,23 @@ static int dial(Peer *p) {
                           .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
                           .sin_port =
                               htons((uint16_t)atoi(getenv("TEST_PORT")))};
+#ifdef _WIN32
+  DWORD limit = 1000;
+#else
   struct timeval limit = {1, 0};
+#endif
   p->fd = socket(AF_INET, SOCK_STREAM, 0);
-  return p->fd < 0 ||
-         setsockopt(p->fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit)) ||
-         setsockopt(p->fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit)) ||
+  return p->fd == FIXTURE_INVALID ||
+         setsockopt(p->fd, SOL_SOCKET, SO_RCVTIMEO, (const char *)&limit, sizeof(limit)) ||
+         setsockopt(p->fd, SOL_SOCKET, SO_SNDTIMEO, (const char *)&limit, sizeof(limit)) ||
          connect(p->fd, (struct sockaddr *)&a, sizeof(a));
 }
-static int send_all(int fd, const void *buf, size_t n) {
+static int send_all(FixtureSocket fd, const void *buf, size_t n) {
   const uint8_t *s = buf;
+  if (n > INT_MAX)
+    return -1;
   while (n) {
-    ssize_t done = send(fd, s, n, MSG_NOSIGNAL);
+    int done = (int)send(fd, (const char *)s, (int)n, FIXTURE_SEND_FLAGS);
     if (done <= 0)
       return -1;
     s += done;
@@ -76,13 +108,13 @@ static int frame(Peer *p, const char *name, const void *buf, size_t n) {
 }
 static int read_frame(Peer *p, uint8_t **data, size_t *bytes) {
   uint32_t length = 0;
-  if (recv(p->fd, &length, 4, MSG_WAITALL) != 4)
+  if (recv(p->fd, (char *)&length, 4, MSG_WAITALL) != 4)
     return -1;
   *bytes = ntohl(length);
   if (!*bytes || *bytes > 2000000)
     return -1;
   *data = malloc(*bytes);
-  if (!*data || recv(p->fd, *data, *bytes, MSG_WAITALL) != (ssize_t)*bytes) {
+  if (!*data || recv(p->fd, (char *)*data, (int)*bytes, MSG_WAITALL) != (int)*bytes) {
     free(*data);
     return -1;
   }
@@ -128,7 +160,7 @@ static int32_t event(void *ctx, const StreamingStreamIoV1 *io, const uint8_t *da
 static int32_t pump(void *ctx, const StreamingStreamIoV1 *io, uint64_t wait_us) {
   Peer *p = ctx;
   struct pollfd fd = {.fd = p->fd, .events = POLLIN};
-  int ready = poll(&fd, 1, (int)((wait_us + 999) / 1000));
+  int ready = fixture_poll(&fd, 1, (int)((wait_us + 999) / 1000));
   if (ready <= 0)
     return ready;
   uint8_t *buf;

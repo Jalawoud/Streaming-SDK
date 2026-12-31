@@ -3,7 +3,7 @@
 //! Handles stay on one thread. The session adapter alone transfers exclusive
 //! ownership of a negotiated session to its worker, as required by its ABI.
 pub(crate) mod draw;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
 mod external;
 pub(crate) mod extra;
 pub(crate) mod hooks;
@@ -101,7 +101,20 @@ unsafe extern "C" {
 fn dispatch(slot: Slot, provider: &Provider) -> Result<abi::Dispatch> {
     // Linked callbacks belong to the application itself. Registration
     // rejects file references, imports and exports on such providers.
-    if provider.is_linked() || !authority::isolated() {
+    #[cfg(target_os = "macos")]
+    if !provider.is_linked() {
+        let sealed = provider
+            .path()
+            .extension()
+            .is_some_and(|ext| ext == "media");
+        if authority::isolated() && !sealed {
+            return Err(format!("{} requires a sealed Apple .media package for isolation, refusing in-process loading", provider.id()).into());
+        }
+        if sealed && !authority::isolated() {
+            return Err("Apple media packages require App Sandbox isolation".into());
+        }
+    }
+    if provider.is_linked() || authority::native_packages() {
         return Ok(abi::Dispatch {
             grants: authority::callbacks(slot, provider)?,
             repair: None,
@@ -114,7 +127,7 @@ fn dispatch(slot: Slot, provider: &Provider) -> Result<abi::Dispatch> {
 // The isolated entry point is also used by integration fixtures to force the
 // same path in test builds, which otherwise default to trusted in-process code.
 fn isolated(slot: Slot, provider: &Provider) -> Result<abi::Dispatch> {
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     let grants = authority::callbacks(slot, provider)?;
     #[cfg(any(windows, target_os = "linux"))]
     if slot == Slot::VideoRepair
@@ -145,7 +158,7 @@ fn isolated(slot: Slot, provider: &Provider) -> Result<abi::Dispatch> {
             }),
         });
     }
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     if matches!(
         slot,
         Slot::Decoder
@@ -190,6 +203,10 @@ pub(super) fn install_frame_clock() {
 }
 
 pub(crate) fn preflight(args: &[&str]) -> Result<bool> {
+    #[cfg(target_os = "macos")]
+    if authority::isolated() && matches!(args, ["plugins", "check-workers", ..]) {
+        return Err("Shared core workers are unavailable on macOS. The app links its built-ins and isolates sealed packages".into());
+    }
     if args == ["plugins", "check-media"] {
         // SAFETY: check the authority and binding before each load. The
         // broker uses a static repair table and a platform-native path.
@@ -200,13 +217,10 @@ pub(crate) fn preflight(args: &[&str]) -> Result<bool> {
         println!("checked {} package media providers", checked.len());
         return Ok(true);
     }
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(streaming_media)]
     return crate::video::pacing_plugin::preflight(args);
-    #[cfg(not(any(windows, target_os = "linux")))]
-    // SAFETY: only explicit distributor checks run trusted package code.
-    unsafe {
-        crate::plugins::manager().run_preflight(args)
-    }
+    #[cfg(not(streaming_media))]
+    Ok(false)
 }
 
 // The same ABI table is used for every slot. Keep the role in the Rust type
@@ -294,6 +308,9 @@ impl<Role> Plugins<Role> {
     }
     pub fn running(&self) -> impl Iterator<Item = usize> {
         self.0.running()
+    }
+    pub fn filter_stages(&self) -> Vec<usize> {
+        self.0.filter_stages()
     }
     pub fn turn_off(&mut self, index: usize) -> bool {
         self.0.turn_off(index)
@@ -514,7 +531,7 @@ impl Instance<VideoRepair> {
 
 #[cfg(sdl_controllers)]
 impl Factory<Controllers> {
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     pub(crate) fn maps_snapshots(&self) -> bool {
         self.module().extensions.extra.snapshots.map.is_some()
     }
@@ -537,13 +554,13 @@ impl Factory<Controllers> {
 
     pub fn controllers(self) -> Result<Instance<Controllers>> {
         let source = self.open(Open::default())?;
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         {
             let mut source = source;
             crate::input::profile::install_legacy(&mut source)?;
             Ok(source)
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
         Ok(source)
     }
 }
@@ -684,7 +701,7 @@ impl Instance<VideoFilter> {
 
 #[cfg(sdl_controllers)]
 impl Instance<Controllers> {
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     pub(crate) fn image_digest(&self) -> Option<[u8; 32]> {
         external::image_digest(self.module())
     }

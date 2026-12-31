@@ -481,7 +481,9 @@ impl Resources<'_> {
                 || self.gpu.is_some()
                 || self.network.is_some()
                 || self.named_network.is_some()
-                || self.files.is_some()
+                // CPU encoders may read pinned data via the private RPC.
+                // No file handle, write or device access crosses this channel.
+                || self.files.as_ref().is_some_and(|files| !files.read_only())
                 || self.services.is_some()
                 || self.scoped_calls
                 || self.client_plugin.is_some()

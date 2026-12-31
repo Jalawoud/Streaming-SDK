@@ -1,5 +1,6 @@
 //! Only bundled roles share an SDK User process. Host-owned handles,
 //! credentials and native objects never form part of the worker protocol.
+#[cfg(not(target_os = "macos"))]
 use super::authority;
 use crate::control::Result;
 use std::borrow::Cow;
@@ -36,8 +37,19 @@ impl std::fmt::Debug for Builtin {
 }
 
 impl Builtin {
+    #[cfg(any(windows, target_os = "linux"))]
+    pub(super) fn launch(owner: &'static str, image: &[u8]) -> Result<Self> {
+        Ok(Self {
+            owner,
+            mode: Execution::User(shared::Channel::launch(owner, image)?),
+        })
+    }
+
     pub(crate) fn new(owner: &'static str) -> Result<Self> {
         let native = handler(owner).ok_or("unknown core plugin")?;
+        // Apple isolation applies only to external media and launch helpers.
+        // The fixed compiled handler above has no package or library lookup.
+        #[cfg(not(target_os = "macos"))]
         if authority::isolated() {
             #[cfg(any(windows, target_os = "linux"))]
             return Self::start_user(owner);

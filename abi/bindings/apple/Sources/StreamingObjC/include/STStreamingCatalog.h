@@ -972,6 +972,7 @@
 #define ST_METHOD_PACKAGES_PROTECTED_SERVE_CORE @"protected.serve_core"
 #define ST_METHOD_PACKAGES_PROTECTED_SERVE_MODULE @"protected.serve_module"
 #define ST_METHOD_PACKAGES_DISPLAY_ACTIVE_TARGETS @"display.active_targets"
+#define ST_METHOD_PACKAGES_ASSIGNED_REVIEW @"assigned.review"
 #define ST_METHOD_PACKAGES_ENCODER_REVIEW @"encoder.review"
 #define ST_METHOD_PACKAGES_PERMISSIONS_VALIDATE @"permissions.validate"
 #define ST_METHOD_PACKAGES_PERMISSIONS_LIST @"permissions.list"

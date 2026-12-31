@@ -69,6 +69,7 @@ host/security	streaming_security::client::permits_action	direct	security.client.
 host/security	streaming_security::combinations::Combination::check	direct	security.combinations.review	Preflight proposed grants and confirmations. Activation independently enforces all constraints.
 host/security	streaming_security::combinations::Combination::matches	direct	security.combinations.review	Return the IDs and actions of every matching combination rule in configuration order.
 host/security	streaming_security::combinations::Combination::validate	adapter	security.@open	Reject invalid restrictions before registering the policy.
+host/security	streaming_security::combinations::matches_pair	adapter	security.combinations.review	Check both sides against one selected operation set through Combination::matches. Generic client selections use the typed SDK helper.
 host/security	streaming_security::session::Scope::narrow	direct	security.session.narrow	Intersect the slot mask with the host-bound session and identity scope.
 host/security	streaming_security::chain::Principal::with_file_scope	owner	security.chain.check	The host binds the approved file identity and access mode for every caller-chain check.
 host/security	streaming_security::chain::CallChain::defer_user	owner	security.chain.defer	The application can delay one direct User-scoped operation under the original authority. A worker cannot broaden its caller chain.

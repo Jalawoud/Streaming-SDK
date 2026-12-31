@@ -2,6 +2,7 @@
 //! register only the publisher-pinned modules approved to own each interface.
 pub use crate::module::cpu_processor;
 mod access;
+pub mod assigned;
 mod authority;
 pub(crate) use access::Dependencies;
 pub use authority::{CallAudit, CallStage, DeferredDelegation, Delegation, ParticipantAudit};
@@ -507,7 +508,7 @@ pub struct WorkerMedia {
     /// Individually reviewable peers. Do not combine with the legacy lists.
     pub peers: Vec<PeerGrant>,
     pub encoder: Option<EncoderDevice>,
-    /// A separately reviewable render node. No encoder stream is implied.
+    /// A separately reviewable Linux render node or Windows DXGI adapter. No encoder stream is implied.
     pub gpu: Option<std::path::PathBuf>,
 }
 
@@ -1415,6 +1416,20 @@ impl Access<'_> {
                     .ok_or(InterfaceError::Denied)
             })
             .transpose()?;
+        if matches!(plan, Some("gamepad_observe" | "haptics_observe")) {
+            // Recheck the report against this provider and every participating layer.
+            use streaming_host_sdk::session::processing::{GamepadObservation, HapticsObservation};
+            let slot = match plan {
+                Some("gamepad_observe") => {
+                    serde_json::from_str::<GamepadObservation>(payload).map(|r| r.slot)
+                }
+                _ => serde_json::from_str::<HapticsObservation>(payload).map(|r| r.slot),
+            }
+            .map_err(|_| InterfaceError::InvalidPayload)?;
+            if slot >= 16 || lease.as_ref().is_none_or(|l| l.slots() & (1 << slot) == 0) {
+                return Err(InterfaceError::Denied);
+            }
+        }
         let mut deadline = deadline;
         let _permit = if let Some(limit) = self.request_deadline {
             deadline = deadline.min(limit);
@@ -1537,7 +1552,12 @@ impl Provider {
         if Instant::now() >= deadline {
             return Err(InterfaceError::Unavailable);
         }
-        if !chain.active() || (chain.is_deferred() && !chain.refresh()) {
+        // A layer may have waited before forwarding a report. Recheck the
+        // original connection and generation at each provider boundary.
+        if !access.play.is_none_or(extensions::BoundPlay::active)
+            || !chain.active()
+            || (chain.is_deferred() && !chain.refresh())
+        {
             return Err(InterfaceError::Denied);
         }
         let entry = Grant {
@@ -1731,7 +1751,6 @@ impl Endpoint {
         operation: &str,
         error: &io::Error,
     ) {
-        let deadline = Instant::now() + streaming_host_services::plugin_cleanup::CLEANUP_GRACE;
         // A late reply must never be reused. Close intake and RPC before reporting
         // the transition so other callers can see the endpoint is unavailable.
         let ProviderProcess {
@@ -1739,6 +1758,14 @@ impl Endpoint {
             mut worker,
         } = slot.take().expect("the failed exchange owns this worker");
         drop(slot);
+        // The call's deadline includes failure handling. Closing a stalled
+        // endpoint must not start another full grace period on the caller.
+        // The sandbox retains the child for termination and final reaping.
+        let now = Instant::now();
+        let deadline = transport.deadline.clamp(
+            now,
+            now + streaming_host_services::plugin_cleanup::CLEANUP_GRACE,
+        );
         drop(transport);
         let (name, outcome) = match self.role {
             Role::Provider => (
@@ -1898,6 +1925,56 @@ mod tests {
             assert!(forward.send(DiagnosticMessage::Flush(done)).is_ok());
             flushed.recv_timeout(Duration::from_secs(2)).unwrap();
         }
+    }
+
+    #[test]
+    fn stalled_exchange_does_not_restart_the_callers_budget() {
+        let (socket, mut peer) = UnixStream::pair().unwrap();
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("2")
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lifetime = child.stdout.take().unwrap();
+        let worker = crate::module::backend::WorkerProcess::test_child(child);
+        let descriptor = Descriptor {
+            id: "example.display".into(),
+            major: 1,
+            minor: 0,
+            client_crate: None,
+            operations: vec![],
+        };
+        let start = Instant::now();
+        let deadline = start + Duration::from_millis(60);
+        let transport = TimedStream::new(socket, deadline).unwrap();
+        let endpoint = Endpoint {
+            portable: None,
+            session_scope: None,
+            channel: None,
+            activation: None,
+            role: Role::Provider,
+            process: Mutex::new(Some(ProviderProcess { transport, worker })),
+            owner: "stalled-provider".into(),
+            logger: Logger::stderr("stalled-provider"),
+        };
+        // Keep the peer open without sending a response. Wait for a real
+        // transport timeout and require the exact child to exit as well.
+        let reply = endpoint.exchange(&descriptor, "create", deadline, |io| {
+            io.read_exact(&mut [0])?;
+            unreachable!("the peer never writes")
+        });
+        assert!(matches!(reply, Err(InterfaceError::Unavailable)));
+        assert!(endpoint.process.try_lock().unwrap().is_none());
+        peer.set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+        assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(200),
+            "exchange took {elapsed:?}"
+        );
+        assert_eq!(lifetime.read(&mut [0]).unwrap(), 0);
+        assert!(start.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

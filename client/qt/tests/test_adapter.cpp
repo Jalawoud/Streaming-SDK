@@ -86,6 +86,32 @@ private slots:
     QCOMPARE(display.last(), games.last());
     QCOMPARE(view.finish(games, valid), games);
   }
+  void libraryViewMultipleApprovalsAndStaleTitle() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto path = [&](int i) { return dir.filePath(QString::number(i) + ".json"); };
+    const QStringList scope{"192.0.2.4", "61", "3"};
+    const QStringList first{path(0), QString(64, 'a')};
+    const QStringList second{path(1), QString(64, 'b')};
+    StreamingQt::LibraryView view;
+    QVERIFY(!view.configure(first + QStringList{"and"} + first + scope));
+    QVERIFY(!view.configure(first + QStringList{"and", path(1), "bad"} + scope));
+    auto approvals = first + QStringList{"and"} + second;
+    for (int i = 2; i < 8; ++i) approvals << "and" << path(i) << QString(64, QChar('0' + i));
+    QVERIFY(!view.configure(approvals + QStringList{"and", path(8), QString(64, '9')} + scope));
+    QVERIFY(view.configure(approvals + scope));
+    QCOMPARE(view.endpoint(), scope[0]);
+    QCOMPARE(view.command(), (QStringList{"plugins", "peers-v1", "library"} + approvals));
+    QVariantMap row{{"appid", "3"}, {"name", "First"}, {"running", false}};
+    QVERIFY(!view.prepare(scope[0], scope[1], {row}).isEmpty());
+    row["name"] = "Replaced";
+    const QByteArray valid = R"([{"alias":"Old","order":-1,"visible":false}])";
+    QCOMPARE(view.finish({row}, valid), QVariantList{row});
+    QVERIFY(!view.pending());
+    StreamingQt::LibraryView server;
+    QVERIFY(server.configure(first + QStringList{"and", "61", "3"}));
+    QCOMPARE(server.endpoint(), QString("and"));
+  }
   void libraryViewCompletion() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());

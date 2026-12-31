@@ -465,15 +465,35 @@ impl crate::moonlight::extensions::Bindings {
         &self,
         logger: &Logger,
     ) -> Option<streaming_host_audio::AudioProcessing> {
-        let lease = self.audio_plan()?;
         use streaming_host_sdk::session::processing::AudioPlan;
-        if !lease.live().any(|p| p != AudioPlan::IDENTITY) {
-            return None;
-        }
-        Some(streaming_host_audio::AudioProcessing::from_live_plans(
-            move || lease.live().reduce(AudioPlan::intersect),
-            logger.clone(),
-        ))
+        let effect = self
+            .audio_plan()
+            .filter(|lease| lease.live().any(|p| p != AudioPlan::IDENTITY))
+            .map(|lease| {
+                streaming_host_audio::AudioProcessing::from_live_plans(
+                    move || lease.live().reduce(AudioPlan::intersect),
+                    logger.clone(),
+                )
+            });
+        #[cfg(any(target_os = "linux", windows))]
+        let effect = {
+            let identity = || {
+                streaming_host_audio::AudioProcessing::new(
+                    AudioPlan::IDENTITY,
+                    || true,
+                    logger.clone(),
+                )
+            };
+            let mut effect = effect;
+            if let Some(filter) = self.pcm_filter() {
+                effect = Some(effect.unwrap_or_else(identity).filter(filter));
+            }
+            if let Some(offer) = self.pcm_observer() {
+                effect = Some(effect.unwrap_or_else(identity).observe(offer));
+            }
+            effect
+        };
+        effect
     }
 }
 

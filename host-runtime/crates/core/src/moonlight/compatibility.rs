@@ -507,6 +507,27 @@ impl ConnectedFixture {
 
 #[cfg(test)]
 impl Sessions {
+    pub(crate) fn has_pending_reservation(&self) -> bool {
+        self.lock().as_ref().is_some_and(|l| l.pending())
+    }
+    #[cfg(target_os = "linux")]
+    pub(crate) fn has_paused_target(&self) -> bool {
+        self.lock().is_none()
+            && self
+                .paused()
+                .as_ref()
+                .is_some_and(|p| p.game.target.is_some())
+    }
+
+    pub(crate) fn has_pending_target(&self) -> bool {
+        let pending = self
+            .lock()
+            .as_ref()
+            .filter(|l| l.pending())
+            .and_then(|l| l.game.target.clone());
+        pending.is_some_and(|receipt| receipt.current())
+    }
+
     // The HTTP tests exercise the same pending -> active -> connected transitions
     // as PLAY, without opening a desktop on the machine running the test.
     pub(crate) fn connect_fixture(self: &Arc<Self>) -> ConnectedFixture {

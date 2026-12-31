@@ -143,14 +143,18 @@ def pending(operation, role):
     return check
 
 
+def processor_fixture(root):
+    return fixture(root, "process",
+                   "007fc72a9456a6940574c8310f8077b05dac8a3a59314991d1539834b0e7c796"
+                   "2b0dc98d5be264fa9d08bb99e07a7ea0898ef78845badb59fc45c5cc52be7003")
+
+
 def media(Scenario):
     root = Path.cwd()
     enc = fixture(root / "broker-encoder", "encoder",
                   "5d971bedd1b720722893f3ea15619a511830faf81170ba4aefd2bbe00421194d"
                   "b1828d0d0e3f46d6790878d8a4a56e90c0fd776ceea2f946c0d6006691f6230d")
-    proc = fixture(root / "broker-processor", "process",
-                   "007fc72a9456a6940574c8310f8077b05dac8a3a59314991d1539834b0e7c796"
-                   "2b0dc98d5be264fa9d08bb99e07a7ea0898ef78845badb59fc45c5cc52be7003")
+    proc = processor_fixture(root / "broker-processor")
     path = str(root / "broker-encoder/config.json")
     entry = grant("example.video", "bitrate")
     s = Scenario("broker", dict(database=str(root / "broker.db"), grants=[entry]))

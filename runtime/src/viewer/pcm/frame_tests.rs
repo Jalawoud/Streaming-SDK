@@ -226,3 +226,124 @@ fn frame_queued_outputs_expire_and_cannot_survive_revocation() {
         assert_eq!(source, out);
     }
 }
+
+#[test]
+fn conflicting_ready_outputs_are_drained_and_revoked_media_leases_are_reusable() {
+    use serde_json::json;
+    fn independent_scope(slot: u8, viewer: &Arc<Viewer>, grants: &[Grant]) -> Scope {
+        let mut scope = Scope::new(
+            viewer.clone(),
+            format!("core.session-hooks.meter{slot}"),
+            Some([slot; 32]),
+            grants.iter().copied().collect(),
+            BTreeSet::new(),
+            Arc::new(|| true),
+        );
+        scope.launcher = Some(Arc::default());
+        scope.answer("hello 0123456789abcdef0123456789abcdef");
+        let stop = Cancellation::default();
+        assert!(
+            scope
+                .request(&stop, 1, br#"{"op":"snapshot"}"#)
+                .unwrap()
+                .is_none()
+        );
+        scope.answer("1 allow");
+        assert!(scope.complete(&stop).unwrap().1.is_some());
+        scope
+    }
+
+    let mode = Mode::parse("256x256x60").unwrap();
+    let profile = Profile::parse("h264").unwrap();
+    let source = vec![50; profile.size(mode)];
+    for kind in ["transform", "generate"] {
+        for values in [[71u8, 83u8], [83, 71]] {
+            let viewer = Arc::new(Viewer::default());
+            let mut a = independent_scope(
+                1,
+                &viewer,
+                &[if kind == "transform" {
+                    Grant::FrameTransform
+                } else {
+                    Grant::FrameGenerate
+                }],
+            );
+            let mut b = independent_scope(
+                2,
+                &viewer,
+                &[if kind == "transform" {
+                    Grant::FrameTransform
+                } else {
+                    Grant::FrameGenerate
+                }],
+            );
+            viewer.observe_picture(mode, profile, &source);
+            for (s, v) in [(&mut b, values[1]), (&mut a, values[0])] {
+                let seq = invoke(s, json!({"op":"frameinfo"})).unwrap()["sequence"].clone();
+                assert!(invoke(s,json!({"op":"framewrite","kind":kind,"sequence":seq,"offset":0,"data":[v],"repeat":source.len(),"commit":true})).is_some());
+            }
+            for _ in 0..2 {
+                if kind == "generate" {
+                    assert!(viewer.take_generated(mode, profile).is_none());
+                } else {
+                    let mut out = source.clone();
+                    viewer.apply_picture_plan(mode, profile, &mut out);
+                    assert_eq!(out, source);
+                }
+            }
+        }
+    }
+    let viewer = Arc::new(Viewer::default());
+    let mut retired = vec![];
+    for _ in 0..100 {
+        let a = frame_scope(&viewer, "video.frame.read");
+        a.answer("revoke");
+        retired.push(a);
+    }
+    let mut b = Scope::new(
+        viewer.clone(),
+        "core.session-hooks.sound".into(),
+        Some([2; 32]),
+        [Grant::AudioLevels].into_iter().collect(),
+        BTreeSet::new(),
+        Arc::new(|| true),
+    );
+    b.launcher = Some(Arc::default());
+    b.answer("hello 0123456789abcdef0123456789abcdef");
+    assert!(b.grant_media());
+    assert!(retired.iter().all(|s| s.media_lease().is_none()));
+}
+
+#[test]
+fn disjoint_frame_edits_compose_in_either_order() {
+    let mode = Mode::parse("256x256x60").unwrap();
+    let profile = Profile::parse("h264").unwrap();
+    let src = vec![50; profile.size(mode)];
+    for indices in [[11, 17], [17, 11]] {
+        let viewer = Arc::new(Viewer::default());
+        let hooks = [
+            frame_scope(&viewer, "video.frame.transform"),
+            frame_scope(&viewer, "video.frame.transform"),
+        ];
+        viewer.observe_picture(mode, profile, &src);
+        for (s, i) in hooks.iter().zip(indices) {
+            let seq: serde_json::Value = serde_json::from_slice(&s.frame_info().unwrap()).unwrap();
+            let mut data = src.clone();
+            data[i] = i as u8;
+            assert!(s.media_lease().unwrap().frames.as_ref().unwrap().write(
+                seq["sequence"].as_u64().unwrap(),
+                "transform",
+                0,
+                &data,
+                1,
+                true
+            ));
+        }
+        let mut output = src.clone();
+        viewer.apply_picture_plan(mode, profile, &mut output);
+        let mut expected = src.clone();
+        expected[11] = 11;
+        expected[17] = 17;
+        assert_eq!(output, expected);
+    }
+}

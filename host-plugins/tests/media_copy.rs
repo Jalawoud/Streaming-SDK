@@ -301,7 +301,19 @@ fn signed_portable_observer() -> Result<(), Error> {
         println!("media_copy source=video {:?}", video.metrics());
         println!("media_copy source=opus {:?}", opus.metrics());
         encode(&mut coded, odd(), 18, VIDEO);
-        wait(&video, |m| m.changed == 1);
+        wait(&video, |m| m.delivered == 49);
+        assert_eq!(video.metrics().changed, 1);
+        encode(&mut coded, odd(), 19, VIDEO);
+        wait(&video, |m| m.delivered == 50);
+        assert_eq!(video.metrics().changed, 2);
+        // The changed dispositions apply to one observation each. A later
+        // fulfilled response must still reach the same observer.
+        encode(&mut coded, odd(), 17, VIDEO);
+        wait(&video, |m| m.delivered == 51);
+        assert_eq!(video.metrics().changed, 2);
+        assert_eq!(video.metrics().bytes, 51 * VIDEO.len() as u64);
+        assert!(!video.metrics().failed);
+        println!("PASS media receipts: degraded, fallback, fulfilled on the same observer");
         let copies = video.metrics().copies;
         encode(&mut coded, odd(), 17, &vec![0; (4 << 20) + 1]);
         assert_eq!(video.metrics().copies, copies);
@@ -341,7 +353,7 @@ fn signed_portable_observer() -> Result<(), Error> {
         wait(&video, |m| !m.ready);
         encode(&mut coded, odd(), 17, VIDEO);
         assert_eq!(video.metrics().copies, after.copies);
-        assert_eq!(video.metrics().delivered, 49);
+        assert_eq!(video.metrics().delivered, 51);
         audio(&mut sound, OPUS);
         wait(&opus, |m| m.delivered == 49);
         package.revoke("raw_video", "observer")?;

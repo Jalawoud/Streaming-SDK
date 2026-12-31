@@ -267,10 +267,11 @@ mod loader {
                 if provider.descriptor.contract != "video-pacing/1" {
                     return Err("invalid video-pacing/1 selection".into());
                 }
-                #[cfg(any(windows, target_os = "linux"))]
+                #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
                 if broker.is_some()
                     && provider.requires_native_api()
-                    && (adjustments.is_none() || provider.id() == "core.vrr")
+                    && (adjustments.is_none()
+                        || (!cfg!(target_os = "macos") && provider.id() == "core.vrr"))
                 {
                     return Err("isolated pacing workers cannot share native API tables".into());
                 }
@@ -360,13 +361,13 @@ mod loader {
                 .collect::<Result<Vec<_>>>()?;
             // The ownership of each metadata buffer stays with this stack
             // frame until the synchronous worker preflight completes.
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             let declarations = plugins
                 .iter()
                 .filter(|_| adjustments.is_some())
                 .map(|selected| selected.provider.isolated_bindings())
                 .collect::<Result<Vec<_>>>()?;
-            #[cfg(not(any(windows, target_os = "linux")))]
+            #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
             let declarations: Vec<Vec<u8>> = Vec::new();
             let views = declarations
                 .iter()

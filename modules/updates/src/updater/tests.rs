@@ -73,7 +73,11 @@ fn due_time_and_operator_changes_are_durable_and_scoped() -> Result<()> {
     assert_eq!(current["modules"][0]["changed"], false);
     assert_eq!(run("policy", Some("check"), 101)?["next_check"], 101);
     offer("1.0.1", b"ok")?;
-    let tick = run("tick", None, 101)?;
+    let mut tick = run("tick", None, 101)?;
+    assert_eq!(
+        tick.as_object_mut().unwrap().remove("scheduled_action"),
+        Some(json!("check"))
+    );
     assert_eq!(tick["modules"][0]["available"], "1.0.1");
     assert_eq!(tick["next_check"], 101 + INTERVAL);
     assert_eq!(
@@ -102,6 +106,7 @@ fn due_time_and_operator_changes_are_durable_and_scoped() -> Result<()> {
     pins(tmp.path())?;
     run("policy", Some("install"), 104 + INTERVAL)?;
     let installed = run("tick", None, 104 + INTERVAL)?;
+    assert_eq!(installed["scheduled_action"], "update");
     assert_eq!(installed["modules"][0]["changed"], true);
     assert_eq!(installed["modules"][0]["selected"], "1.0.2");
     let blob = tmp
@@ -193,5 +198,29 @@ fn protocol_update_waits_for_exact_permission_review() -> Result<()> {
         run("update", None, 5 + INTERVAL)?["modules"][0]["selected"],
         "4.0.0"
     );
+    Ok(())
+}
+
+#[test]
+fn custom_inventory_reports_stale_pins_without_disclosing_source_data() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let config = root.path().join("modules.json");
+    let src = json!({"repository":"/private-source","key":"ab".repeat(32)});
+    fs::write(
+        &config,
+        json!({
+            "host.current":src, "host.old":src, "client.other":src,
+        })
+        .to_string(),
+    )?;
+    let current = Module {
+        id: "host.current",
+        ..ITEM
+    };
+    let report = run_at("host", &[&current], "status", None, Some(&config), 1)?;
+    assert_eq!(report["unmatched_sources"], 1);
+    assert_eq!(report["modules"][0]["configured"], true);
+    assert!(!report.to_string().contains("private-source"));
+    assert!(!report.to_string().contains("host.old"));
     Ok(())
 }

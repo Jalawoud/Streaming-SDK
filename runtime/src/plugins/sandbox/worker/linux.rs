@@ -1,10 +1,12 @@
 //! Legacy Linux library admission and the Linux fixed-frame socket transport.
 use super::super::LocalPermissions;
-use super::{Config, Filter, FrameMeta, Image, Mode, Process, Profile, Result, metadata};
+use super::{
+    Config, Filter, FrameMeta, Image, Mode, Process, Profile, Result, metadata, receive, send,
+};
 use std::{
     ffi::{CString, c_char},
     fs::{self, File},
-    io::{IoSlice, Read, Write},
+    io::{Read, Write},
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::{
@@ -14,6 +16,7 @@ use std::{
         },
     },
     process::{Command, Stdio},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use streaming_client_plugins::native::{KeyValue, with_settings};
@@ -86,61 +89,27 @@ pub(super) fn frame_sockets(bytes: usize) -> std::io::Result<(UnixStream, UnixSt
     Ok(pair)
 }
 
-// Absolute deadline even if a worker dribbles bytes to reset a socket timeout.
-fn remaining(until: Instant) -> Result<Duration> {
-    until
-        .checked_duration_since(Instant::now())
-        .filter(|left| !left.is_zero())
-        .ok_or_else(|| "plugin timeout".into())
-}
-
-// Send the fixed prefix and large payload together without copying pixels.
-// Partial writes can stop on either side of the record boundary.
-pub(super) fn send(
-    socket: &mut UnixStream,
-    prefix: &[u8],
-    data: &[u8],
-    until: Instant,
-) -> Result<()> {
-    let mut parts = [IoSlice::new(prefix), IoSlice::new(data)];
-    let mut rest = &mut parts[..];
-    while !rest.is_empty() {
-        socket.set_write_timeout(Some(remaining(until)?))?;
-        let n = socket.write_vectored(rest)?;
-        if n == 0 {
-            return Err("native plugin worker disconnected".into());
-        }
-        IoSlice::advance_slices(&mut rest, n);
-    }
-    Ok(())
-}
-
-pub(super) fn receive(socket: &mut UnixStream, mut bytes: &mut [u8], until: Instant) -> Result<()> {
-    while !bytes.is_empty() {
-        socket.set_read_timeout(Some(remaining(until)?))?;
-        let n = socket.read(bytes)?;
-        if n == 0 {
-            return Err("native plugin worker disconnected".into());
-        }
-        bytes = &mut bytes[n..];
-    }
-    Ok(())
-}
-
 pub(super) fn open(
     image: Image,
     config: Config,
     mode: Mode,
     profile: Profile,
     permissions: &LocalPermissions,
+    generation: u64,
 ) -> Result<Filter> {
     let bytes = profile.size(mode);
     let gpu = &permissions.gpu;
     render_node(gpu)?;
-    let guest = permissions.guest;
-    if guest == Some(-1) {
-        return Err("plugin guest administrator namespace unavailable".into());
-    }
+    let guest = permissions
+        .guest
+        .as_ref()
+        .map(|result| {
+            result
+                .as_ref()
+                .map(AsRawFd::as_raw_fd)
+                .map_err(|_| "plugin guest administrator namespace unavailable")
+        })
+        .transpose()?;
     let options = serde_json::to_vec(&(
         image.id(),
         config,
@@ -156,7 +125,10 @@ pub(super) fn open(
         unsafe { streaming_worker_clock_origin(crate::session::wire::ml_frame_clock) },
     ))?;
     let (socket, worker) = frame_sockets(bytes)?;
-    let mut command = Command::new(std::env::current_exe()?);
+    let executable = std::env::current_exe()?;
+    #[cfg(test)]
+    let executable = std::env::var_os("STREAMING_TEST_LOCAL_PLAYER").map_or(executable, Into::into);
+    let mut command = Command::new(executable);
     command
         .arg("--native-filter-worker")
         .env_clear()
@@ -184,6 +156,8 @@ pub(super) fn open(
     }
     let child = command.spawn()?;
     let mut filter = Filter {
+        owner: image.id().into(),
+        generation,
         feed: None,
         child: Process::Library(child),
         socket,
@@ -193,6 +167,7 @@ pub(super) fn open(
     };
     let until = Instant::now() + Duration::from_secs(4);
     for blob in [options.as_slice(), image.bytes()] {
+        filter.active()?;
         send(
             &mut filter.socket,
             &(blob.len() as u32).to_ne_bytes(),
@@ -202,8 +177,9 @@ pub(super) fn open(
     }
     let mut status = [0];
     receive(&mut filter.socket, &mut status, until)?;
+    filter.active()?;
     if status[0] == WITH_DATA {
-        filter.feed = Some(Feed::start(image.id().to_owned())?);
+        filter.feed = Some(Feed::start(image.id().to_owned(), generation)?);
         status[0] = 0;
     }
     match status[0] {
@@ -214,6 +190,7 @@ pub(super) fn open(
                 receive(&mut filter.socket, &mut offer, until)?;
                 filter.sample = super::overlay::Kind::parse(offer[0])?;
             }
+            filter.active()?;
             Ok(filter)
         }
         1 => Err("could not establish native plugin restrictions".into()),
@@ -332,37 +309,62 @@ pub(crate) fn serve() -> Result<()> {
 // Only an opted-in library gets length-prefixed snapshots. Keep file I/O off
 // the presentation path and bound pending work to a single update.
 const WITH_DATA: u8 = 0x80;
+// Presenters can stop requesting frames while hidden. Replace the pending
+// snapshot instead of delivering an old one on the first frame after resume.
+#[derive(Default)]
+struct PendingData(Mutex<Option<Vec<u8>>>);
+
+impl PendingData {
+    fn replace(&self, data: &[u8]) {
+        // Only the polling thread allocates and copies the new snapshot.
+        let next = (!data.is_empty()).then(|| data.to_vec());
+        if let Ok(mut slot) = self.0.lock() {
+            *slot = next;
+        }
+    }
+
+    fn take(&self) -> Vec<u8> {
+        // Never wait for the polling thread. A contended update can wait
+        // until the next frame. Zero length preserves the last accepted data.
+        self.0
+            .try_lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+            .unwrap_or_default()
+    }
+}
+
 pub(super) struct Feed {
-    updates: std::sync::mpsc::Receiver<Vec<u8>>,
+    updates: Arc<PendingData>,
     _stop: std::sync::mpsc::Sender<()>,
 }
 
 impl Feed {
-    fn start(id: String) -> Result<Self> {
-        use std::sync::mpsc::{RecvTimeoutError, TrySendError, channel, sync_channel};
-        let (tx, updates) = sync_channel(1);
+    fn start(id: String, generation: u64) -> Result<Self> {
+        use std::sync::mpsc::{RecvTimeoutError, channel};
+        let updates = Arc::new(PendingData::default());
+        let pending = updates.clone();
         let (stop, stopped) = channel();
         let read = move || {
             super::super::local::filter_data(crate::application::manager(), &id).unwrap_or_default()
         };
         let mut last = read();
-        if !last.is_empty() {
-            tx.send(last.clone())?;
-        }
+        pending.replace(&last);
         std::thread::Builder::new()
             .name("filter-data".into())
             .spawn(move || {
                 while let Err(RecvTimeoutError::Timeout) =
                     stopped.recv_timeout(Duration::from_secs(5))
                 {
-                    let next = read();
-                    if next.is_empty() || next == last {
-                        continue;
+                    if generation != crate::plugins::authority::generation() {
+                        break;
                     }
-                    match tx.try_send(next.clone()) {
-                        Ok(()) => last = next,
-                        Err(TrySendError::Full(_)) => continue,
-                        Err(TrySendError::Disconnected(_)) => break,
+                    let next = read();
+                    if next != last {
+                        // Deletion or a rejected file cancels a pending update,
+                        // without changing the worker's last good state.
+                        pending.replace(&next);
+                        last = next;
                     }
                 }
             })?;
@@ -375,8 +377,9 @@ impl Feed {
 
 impl Filter {
     pub(super) fn send_data(&mut self, until: Instant) -> Result<()> {
+        self.active()?;
         if let Some(feed) = &self.feed {
-            let data = feed.updates.try_recv().unwrap_or_default();
+            let data = feed.updates.take();
             send(
                 &mut self.socket,
                 &(data.len() as u32).to_ne_bytes(),
@@ -403,6 +406,130 @@ pub(super) fn receive_data(socket: &mut UnixStream, enabled: bool) -> Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "run alone with STREAMING_TEST_LOCAL_PLAYER and a C compiler, five real polls"]
+    fn isolated_native_snapshot_resume_and_rotation() -> Result<()> {
+        use crate::plugins::authority;
+        use streaming_client_plugins::{FilterStages, Paths, storage};
+
+        // The Rust test executable has no player dispatch entry point.
+        assert!(std::env::var_os("STREAMING_TEST_LOCAL_PLAYER").is_some());
+        let root = tempfile::tempdir()?;
+        let base = root.path().canonicalize()?;
+        let id = "org.example.snapshot";
+        let _client = crate::Application::new("Snapshot", id).initialize_with_paths(Paths {
+            private_data: Some(base.clone()),
+            bundled_plugins: None,
+        })?;
+        let manager = crate::application::manager();
+        let binding = base.join("snapshot.json");
+        let library = base.join("snapshot.so");
+        fs::write(&binding, br#"{"id":"core.video-filter.data","name":"Snapshot","version":"1.0.0","contract":"video-filter/1"}"#)?;
+        assert!(
+            crate::fixture_compiler()?
+                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .args([
+                    "-std=c11",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-shared",
+                    "-fPIC",
+                    "-I../client/include",
+                    "native/tests/filtered_data.c",
+                    "-o"
+                ])
+                .arg(&library)
+                .status()?
+                .success()
+        );
+        let reply: serde_json::Value = serde_json::from_slice(&manager.request(&[
+            "install-native",
+            binding.to_str().unwrap(),
+            library.to_str().unwrap(),
+        ])?)?;
+        assert_eq!(reply["ok"], true, "{reply}");
+        manager.set_enabled("local.video-filter.data", true)?;
+        let folder = storage::ensure_plugin_root(manager.paths(), id)?;
+        let path = folder.join("core.video-filter.data.data");
+        fs::write(&path, [21])?;
+        let _scope = authority::playback(false, true)?;
+        let selected = FilterStages::from(manager.managed(false)?.0.filter.unwrap())
+            .local
+            .pop()
+            .unwrap();
+        let mut worker = Filter::open(
+            selected.image,
+            selected.config,
+            Mode::parse("256x256x60")?,
+            Profile(1, false),
+        )?;
+        let pending = worker.feed.as_ref().expect("opt-in worker").updates.clone();
+        let update = |bytes: &[u8], expected: Option<u8>| -> Result<()> {
+            let tmp = folder.join("next");
+            fs::write(&tmp, bytes)?;
+            fs::rename(tmp, &path)?;
+            // Poll the broker slot without draining it. Never substitute a
+            // simulated feed or guess when the filesystem thread has run.
+            let until = Instant::now() + Duration::from_secs(12);
+            loop {
+                let observed = pending.0.lock().unwrap().as_ref().map(|v| v[0]);
+                if observed == expected {
+                    return Ok(());
+                }
+                assert!(
+                    Instant::now() < until,
+                    "snapshot {expected:?} still {observed:?}"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let picture = |worker: &mut Filter, value: u8, calls: u8| -> Result<()> {
+            let mut bytes = vec![128; 98304];
+            worker.apply(&mut bytes, FrameMeta::default())?;
+            assert_eq!(&bytes[..2], &[value, calls]);
+            assert!(bytes[2..].iter().all(|&x| x == 128));
+            Ok(())
+        };
+        picture(&mut worker, 21, 1)?;
+        picture(&mut worker, 21, 1)?;
+        update(&[42], Some(42))?;
+        update(&vec![63; super::super::super::local::MAX_DATA], Some(63))?;
+        picture(&mut worker, 63, 2)?;
+        update(&[77], Some(77))?;
+        update(&vec![88; super::super::super::local::MAX_DATA + 1], None)?;
+        picture(&mut worker, 63, 2)?;
+        update(&[0], Some(0))?;
+        picture(&mut worker, 63, 3)?;
+        let mut bytes = vec![128; 98304];
+        worker.exchange(&bytes, FrameMeta::default())?;
+        authority::rotate();
+        assert!(worker.publish(&mut bytes).is_err());
+        assert!(bytes.iter().all(|&v| v == 128));
+        eprintln!(
+            "PASS real snapshot worker accepted latest 128 KiB, skipped stale and oversized data, preserved state on rejection, denied publication after rotation"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn paused_filter_receives_only_the_newest_snapshot_without_waiting() {
+        let pending = PendingData::default();
+        pending.replace(b"earlier");
+        pending.replace(b"newest");
+        {
+            let _writer = pending.0.lock().unwrap();
+            assert!(pending.take().is_empty());
+        }
+        assert_eq!(pending.take(), b"newest");
+        assert!(pending.take().is_empty());
+        pending.replace(b"cancelled");
+        pending.replace(&[]);
+        assert!(pending.take().is_empty());
+        pending.replace(b"renewed");
+        assert_eq!(pending.take(), b"renewed");
+    }
 
     #[test]
     fn optional_snapshot_framing_does_not_consume_unrelated_pixels() -> Result<()> {

@@ -45,3 +45,4 @@ host/sandbox	streaming_sandbox::unit::TrustUnit::review	owner	sandbox.combinatio
 host/sandbox	streaming_sandbox::Supervision::unit_scope	owner	sandbox.spawn	The trusted supervisor supplies the exact effective scope for a reviewed shared process.
 host/sandbox	streaming_sandbox::peers::PeerGrant::connected_tcp	owner	sandbox.resources	The broker verifies an already-connected transport and its selected endpoint.
 groups	streaming_plugin_groups::broker::port::MessagePort::revoke	owner	sandbox.revoke	The application invalidates the dedicated stream port. This does not grant plugin management authority.
+host/sandbox	streaming_sandbox::Sandbox::for_draw	owner	sandbox.resources	The client binds a User draw process to the approved renderer identity and its one GPU operation. No raw hardware selector is exposed to other plugins.

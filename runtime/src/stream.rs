@@ -260,7 +260,7 @@ impl Stream {
             if selection.accept(flag)? {
                 continue;
             }
-            if let Some(action) = plugins::launch::Request::parse(flag) {
+            if let Some(action) = plugins::launch::Request::parse(flag)? {
                 if launch_action.replace(action).is_some() {
                     return Err("Only one launch action may be selected".into());
                 }
