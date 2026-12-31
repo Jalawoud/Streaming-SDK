@@ -167,7 +167,7 @@ bool controllers(Worker &w, Reader &in, Bytes &out) {
   Snapshot snapshot;
   uint32_t capacity;
   if (!in.read(capacity) || capacity > pad_limit || !in.read(snapshot) || in.left() ||
-      !virtual_apply(w.extra, snapshot)) return false;
+      !virtual_apply(w.extra, snapshot, !w.pad_telemetry)) return false;
   if (w.pad_telemetry) {
     if (!snapshot.generation || snapshot.generation < w.pad_telemetry_generation) {
       w.pad_telemetry(w.context, nullptr, 0);

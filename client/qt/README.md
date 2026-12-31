@@ -35,6 +35,14 @@ to cancel. Use `value()` and `allows()` for presentation. Keep these callbacks
 and their data out of replaceable scenes. Let the user review the entire
 question produced by the adapter before authorizing a change.
 
+A `Controllers` row opens a second selection on the companion's private
+channel. The controller list includes a local display name, player number,
+power status and current sharing state. The adapter supplies an independent
+confirmation for identifying a controller or starting or stopping sharing.
+Display the full provider ID and binding in the confirmation. Selecting
+a device never changes the saved controller layout. Keep the device rows
+and the answer in the trusted launcher.
+
 To offer per-game VRR, provide both `timing` and `save`. For the current
 endpoint and game, return the effective six-field VRR profile including
 the preferred timing values when disabled. Return an empty string when

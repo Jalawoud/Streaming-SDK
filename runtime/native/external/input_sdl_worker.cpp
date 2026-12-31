@@ -18,6 +18,9 @@ int rumble_success() {
 struct VirtualPad {
   SDL_GameController *controller = nullptr;
   uint32_t token = 0;
+  SDL_Joystick *joystick = nullptr;
+  StreamingPadSnapshotV1 sample{};
+  bool enabled[2]{};
   Feedback *pending = nullptr;
 
   static int SDLCALL rumble(void *ctx, uint16_t low, uint16_t high) {
@@ -53,6 +56,7 @@ struct VirtualPad {
     if (index < 0) return false;
     controller = SDL_GameControllerOpen(index);
     if (!controller) SDL_JoystickDetachVirtual(index);
+    else joystick = SDL_GameControllerGetJoystick(controller);
     return controller != nullptr;
   }
 
@@ -75,7 +79,7 @@ struct VirtualPad {
     if (token != state.token) detach();
     if (!state.token) return true;
     if (!controller && !attach(state, reply)) return false;
-    auto *joystick = SDL_GameControllerGetJoystick(controller);
+    if (!joystick) return false;
     for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX; ++b) {
       if (SDL_JoystickSetVirtualButton(joystick, b, (state.buttons >> b) & 1)) return false;
     }
@@ -95,6 +99,9 @@ struct VirtualDevices {
   VirtualPad pads[16];
   Feedback pending{};
 };
+// One controller activation lives on the media dispatch thread. The
+// provider's other threads have no ambient access to this input snapshot.
+thread_local VirtualDevices *current_mirror = nullptr;
 } // namespace
 
 void *virtual_open() {
@@ -109,19 +116,38 @@ void *virtual_open() {
 void virtual_close(void *ctx) {
   auto *devices = static_cast<VirtualDevices *>(ctx);
   if (!devices) return;
+  if (current_mirror == devices) current_mirror = nullptr;
   for (auto &pad : devices->pads) pad.detach();
   delete devices;
   SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
 }
 
-bool virtual_apply(void *ctx, const Snapshot &state) {
+bool virtual_apply(void *ctx, const Snapshot &state, bool mirror_queries) {
   if (!ctx) return false;
   auto &devices = *static_cast<VirtualDevices *>(ctx);
   // No OS viewer event loop runs in the worker. Retire the last poll's
   // virtual joystick events before publishing the current sample.
   SDL_FlushEvents(SDL_JOYAXISMOTION, SDL_CONTROLLERSENSORUPDATE);
-  for (unsigned i = 0; i < 16; ++i)
-    if (!devices.pads[i].apply(state.pads[i], devices.pending)) return false;
+  current_mirror = nullptr;
+  // SDL consumers cache capabilities at open. Refresh the changed
+  // controller and subsequent mirrors together to keep enumeration order.
+  // The real handles and their attachment tokens stay with the viewer.
+  constexpr uint16_t shape = STREAMING_PAD_TOUCH | STREAMING_PAD_SECOND_TOUCH |
+                             STREAMING_PAD_ACCEL | STREAMING_PAD_GYRO;
+  bool refresh = false;
+  for (unsigned i = 0; i < 16; ++i) {
+    auto &pad = devices.pads[i];
+    const auto &input = state.pads[i];
+    const auto &observed = input.telemetry;
+    const bool shared = mirror_queries && input.token && observed.token == input.token && observed.slot == i;
+    const auto next = shared ? observed : StreamingPadSnapshotV1{};
+    if (pad.controller && pad.token == input.token &&
+        ((pad.sample.capabilities ^ next.capabilities) & shape)) refresh = true;
+    if (refresh) pad.detach();
+    if (!pad.apply(input, devices.pending)) return false;
+    pad.sample = next;
+  }
+  if (mirror_queries) current_mirror = &devices;
   SDL_GameControllerUpdate();
   devices.pending = {};
   return true;
@@ -135,3 +161,5 @@ void virtual_feedback(void *ctx, Feedback &reply) {
   devices.pending = {};
 }
 } // namespace external
+
+#include "input_sdl_queries.h"

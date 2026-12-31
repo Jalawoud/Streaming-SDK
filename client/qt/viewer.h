@@ -380,6 +380,12 @@ class ViewerSession {
       if (!current() || !choosing) return;
       choosing = false;
       const auto item = rows.value(row);
+      if (item.kind == ViewerControl::Controllers && item.allows(offset) && !clock.hasExpired(29000)) {
+        // A private submenu, with no device operation or new authority.
+        respond(*guard, "controllers");
+        clear();
+        return;
+      }
       const auto text = item.question(offset);
       if (row < 0 || row >= rows.size() || text.isEmpty() || clock.hasExpired(29000)) {
         respond(*guard, "deny");

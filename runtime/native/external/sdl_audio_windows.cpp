@@ -27,18 +27,40 @@ T sink(const char *name) {
 }
 } // namespace
 
-#define AUDIO_PROXY(type, name, args, call) \
+#define WORKER_PROXY(type, name, args, call) \
   extern "C" type SDLCALL name args { \
     static auto fn = sink<decltype(&name)>(#name); \
     return fn call; \
   }
 
-AUDIO_PROXY(int, SDL_AudioInit, (const char *driver), (driver))
-AUDIO_PROXY(void, SDL_AudioQuit, (), ())
-AUDIO_PROXY(const char *, SDL_GetCurrentAudioDriver, (), ())
-AUDIO_PROXY(SDL_AudioDeviceID, SDL_OpenAudioDevice,
+WORKER_PROXY(int, SDL_AudioInit, (const char *driver), (driver))
+WORKER_PROXY(void, SDL_AudioQuit, (), ())
+WORKER_PROXY(const char *, SDL_GetCurrentAudioDriver, (), ())
+WORKER_PROXY(SDL_AudioDeviceID, SDL_OpenAudioDevice,
     (const char *device, int capture, const SDL_AudioSpec *want, SDL_AudioSpec *have, int changes),
     (device, capture, want, have, changes))
-AUDIO_PROXY(void, SDL_PauseAudioDevice, (SDL_AudioDeviceID id, int pause), (id, pause))
-AUDIO_PROXY(SDL_AudioStatus, SDL_GetAudioDeviceStatus, (SDL_AudioDeviceID id), (id))
-AUDIO_PROXY(void, SDL_CloseAudioDevice, (SDL_AudioDeviceID id), (id))
+WORKER_PROXY(void, SDL_PauseAudioDevice, (SDL_AudioDeviceID id, int pause), (id, pause))
+WORKER_PROXY(SDL_AudioStatus, SDL_GetAudioDeviceStatus, (SDL_AudioDeviceID id), (id))
+WORKER_PROXY(void, SDL_CloseAudioDevice, (SDL_AudioDeviceID id), (id))
+
+#ifndef STREAMING_AUDIO_ONLY
+#include <SDL_gamecontroller.h>
+WORKER_PROXY(int, SDL_GameControllerGetNumTouchpads,
+    (SDL_GameController *g), (g))
+WORKER_PROXY(int, SDL_GameControllerGetNumTouchpadFingers,
+    (SDL_GameController *g, int surface), (g, surface))
+WORKER_PROXY(int, SDL_GameControllerGetTouchpadFinger,
+    (SDL_GameController *g, int surface, int finger, Uint8 *down, float *x, float *y, float *pressure), (g, surface, finger, down, x, y, pressure))
+WORKER_PROXY(SDL_bool, SDL_GameControllerHasSensor,
+    (SDL_GameController *g, SDL_SensorType type), (g, type))
+WORKER_PROXY(int, SDL_GameControllerSetSensorEnabled,
+    (SDL_GameController *g, SDL_SensorType type, SDL_bool enabled), (g, type, enabled))
+WORKER_PROXY(SDL_bool, SDL_GameControllerIsSensorEnabled,
+    (SDL_GameController *g, SDL_SensorType type), (g, type))
+WORKER_PROXY(int, SDL_GameControllerGetSensorData,
+    (SDL_GameController *g, SDL_SensorType type, float *data, int count), (g, type, data, count))
+WORKER_PROXY(int, SDL_GameControllerGetSensorDataWithTimestamp,
+    (SDL_GameController *g, SDL_SensorType type, Uint64 *time, float *data, int count), (g, type, time, data, count))
+WORKER_PROXY(SDL_JoystickPowerLevel, SDL_JoystickCurrentPowerLevel,
+    (SDL_Joystick *joy), (joy))
+#endif

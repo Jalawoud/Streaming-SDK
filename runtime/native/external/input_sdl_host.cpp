@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <new>
+#include <utility>
 
 extern "C" bool streaming_pad_policy_apply(const void *, SDL_GameController *const *, uint32_t, uint16_t *);
 extern "C" void streaming_pad_policy_free(void *);
@@ -21,6 +22,7 @@ struct Device {
   bool telemetry = false;
   uint16_t rank = 0;
   bool sensor_owned[2]{};
+  bool local_pulse = false;
 
   void stop(bool stop_motors, bool stop_triggers) {
     if (stop_motors && motors) {
@@ -170,10 +172,13 @@ void sdl_close(void *ctx) {
   SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
 }
 
-bool sdl_snapshot(void *ctx, Snapshot &state, bool allow_input, bool allow_telemetry) {
+bool sdl_snapshot(void *ctx, Snapshot &state, bool allow_input, bool allow_telemetry,
+                  DeviceReview *review, bool focused, uint8_t features) {
   state = {};
   if (!ctx) return false;
   auto &devices = *static_cast<Devices *>(ctx);
+  const auto identify = review ? std::exchange(review->identify, 0) : 0;
+  const auto share = review ? std::exchange(review->share, 0) : 0;
   devices.active = allow_input;
   SDL_GameControllerUpdate();
   SDL_LockJoysticks();
@@ -186,8 +191,15 @@ bool sdl_snapshot(void *ctx, Snapshot &state, bool allow_input, bool allow_telem
   for (unsigned i = 0; i < 16; ++i) {
     auto &dev = devices.slots[i];
     auto &out = state.pads[i];
+    if (review && (!dev.pad || !dev.visible)) review->rows[i] = {};
     if (!dev.pad) continue;
-    const bool sensor_access = allow_telemetry && dev.visible && dev.telemetry;
+    const bool selected = allow_input && focused && review && dev.visible &&
+                          review->tokens[i] == dev.token;
+    // A temporary selection never substitutes for a failed saved-profile
+    // lease. Opaque feedback payloads still require all saved approvals.
+    const bool approved = dev.visible && features &&
+                          (dev.telemetry ? allow_telemetry : selected && (share & (1u << i)));
+    const bool sensor_access = approved && (features & Sensors);
     for (int sensor = 0; sensor < 2; ++sensor) {
       const auto type = sensor == 0 ? SDL_SENSOR_ACCEL : SDL_SENSOR_GYRO;
       if (SDL_GameControllerHasSensor(dev.pad, type) != SDL_TRUE) continue;
@@ -204,6 +216,22 @@ bool sdl_snapshot(void *ctx, Snapshot &state, bool allow_input, bool allow_telem
     out.family = family(dev.pad);
     out.rumble = (SDL_GameControllerHasRumble(dev.pad) ? 1 : 0) |
                  (SDL_GameControllerHasRumbleTriggers(dev.pad) ? 2 : 0);
+    if (review) {
+      auto &row = review->rows[i];
+      if (row.token != dev.token) {
+        row = {};
+        row.token = dev.token;
+        row.percent = 255;
+        if (const char *name = SDL_GameControllerName(dev.pad))
+          SDL_strlcpy(row.name, name, sizeof(row.name));
+      }
+      row.rumble = out.rumble & 1;
+      row.saved = dev.telemetry && features;
+      // A local identification pulse cannot replace a game's rumble.
+      if (selected && (identify & (1u << i)) && row.rumble && (!dev.motors || dev.local_pulse) &&
+          SDL_GameControllerRumble(dev.pad, 12000, 18000, 180) == 0)
+        dev.motors = dev.local_pulse = true;
+    }
     if (!allow_input) {
       dev.stop(true, true);
       continue;
@@ -215,24 +243,32 @@ bool sdl_snapshot(void *ctx, Snapshot &state, bool allow_input, bool allow_telem
     }
     for (int a = 0; a < SDL_CONTROLLER_AXIS_MAX; ++a)
       out.axes[a] = SDL_GameControllerGetAxis(dev.pad, static_cast<SDL_GameControllerAxis>(a));
-    if (!allow_telemetry || !dev.telemetry) continue;
+    if (!approved && !review) continue;
+    SDL_Joystick *joystick = SDL_GameControllerGetJoystick(dev.pad);
+    const auto power = SDL_JoystickCurrentPowerLevel(joystick);
+    const bool known = power >= SDL_JOYSTICK_POWER_EMPTY && power <= SDL_JOYSTICK_POWER_WIRED;
+    const uint8_t status = !known ? 0 : power == SDL_JOYSTICK_POWER_WIRED ? 3 : 2;
+    const uint8_t percent = power == SDL_JOYSTICK_POWER_EMPTY ? 5 :
+                            power == SDL_JOYSTICK_POWER_LOW ? 20 :
+                            power == SDL_JOYSTICK_POWER_MEDIUM ? 50 :
+                            power == SDL_JOYSTICK_POWER_FULL ? 90 : 255;
+    if (review) {
+      review->rows[i].power = status;
+      review->rows[i].percent = percent;
+    }
+    if (!approved) continue;
     auto &telemetry = out.telemetry;
     telemetry.token = dev.token;
     telemetry.slot = static_cast<uint8_t>(i);
     telemetry.family = static_cast<uint8_t>(out.family);
     if (SDL_GameControllerHasRumble(dev.pad)) telemetry.capabilities |= STREAMING_PAD_MOTORS;
     if (SDL_GameControllerHasRumbleTriggers(dev.pad)) telemetry.capabilities |= STREAMING_PAD_TRIGGERS;
-    SDL_Joystick *joystick = SDL_GameControllerGetJoystick(dev.pad);
-    const auto power = SDL_JoystickCurrentPowerLevel(joystick);
-    if (power >= SDL_JOYSTICK_POWER_EMPTY && power <= SDL_JOYSTICK_POWER_WIRED) {
+    if (known && (features & Power)) {
       telemetry.capabilities |= STREAMING_PAD_POWER;
-      telemetry.battery_state = power == SDL_JOYSTICK_POWER_WIRED ? 3 :
-                                power == SDL_JOYSTICK_POWER_FULL ? 2 : 2;
-      telemetry.battery_percent = power == SDL_JOYSTICK_POWER_EMPTY ? 5 :
-                                  power == SDL_JOYSTICK_POWER_LOW ? 20 :
-                                  power == SDL_JOYSTICK_POWER_MEDIUM ? 50 :
-                                  power == SDL_JOYSTICK_POWER_FULL ? 90 : 255;
+      telemetry.battery_state = status;
+      telemetry.battery_percent = percent;
     }
+    if (!sensor_access) continue;
     for (int sensor = 0; sensor < 2; ++sensor) {
       const auto type = sensor == 0 ? SDL_SENSOR_ACCEL : SDL_SENSOR_GYRO;
       if (SDL_GameControllerHasSensor(dev.pad, type) != SDL_TRUE) continue;
@@ -314,6 +350,7 @@ void sdl_feedback(void *ctx, const Feedback &reply, const StreamingFeedbackV1 &r
     if (motors && SDL_GameControllerHasRumble(dev.pad)) {
       SDL_GameControllerRumble(dev.pad, requested.low, requested.high, duration);
       dev.motors = true;
+      dev.local_pulse = requested.kind == STREAMING_LOCAL_MOTORS;
     }
     if (triggers && SDL_GameControllerHasRumbleTriggers(dev.pad)) {
       SDL_GameControllerRumbleTriggers(dev.pad, requested.low, requested.high, duration);

@@ -442,14 +442,20 @@ session-publication	abi/src/session/worker.rs	fn router(id:	Build the declared c
 share	abi/src/shared.rs	fn streaming_open_shared_v1(	Open from a process-local shared service
 snapshot-action	runtime/src/control/snapshot.rs	pub fn session_action(	Decide whether the snapshot admits a new session or a resume request
 snapshot-activity	runtime/src/control/snapshot.rs	pub fn activity(&self)	Read the activity state in an already supplied server snapshot
-snapshot-approve	runtime/src/input/sdl/snapshot.rs	if focused && binding.telemetry	Require the telemetry callback and per-device approval
+snapshot-approve	runtime/src/input/sdl/snapshot.rs	if focused && binding.shares_samples()	Check focus, provider selection and the saved or temporary device decision before sharing samples
+snapshot-decision	runtime/src/viewer/controls/devices.rs	fn apply_device(	Revalidate the trusted directory and bind one decision to the live attachment
+snapshot-effect	runtime/src/input/sdl/snapshot.rs	if !action.current() || !binding.telemetry || action.token != binding.token	Require a current saved approval and matching token for feedback proposals
 snapshot-feedback	runtime/src/input/sdl/snapshot.rs	fn local(&mut self, motors:	Route a checked output only to the matching current device
 snapshot-idle	runtime/src/control/snapshot.rs	pub fn require_idle(&self)	Require the supplied server snapshot to be idle
 snapshot-layout	runtime/src/input/profile.rs	fn plan(&self, pads:	Recover stored controller order, visibility and telemetry choices
+snapshot-legacy	runtime/src/input/sdl/snapshot/legacy.rs	fn prepare(&self, provider:	Send one reviewed choice through the viewer’s private controller owner
+snapshot-mirror	runtime/native/external/input_sdl_worker.cpp	bool virtual_apply(	Refresh virtual capabilities for the matching slot and token in the worker
 snapshot-policy	runtime/src/input/profile.rs	fn command(cmd:	Read or save the trusted controller policy
+snapshot-query	runtime/native/external/input_sdl_queries.h	surface_count(const external::VirtualPad	Expose approved legacy SDL readings on the callback thread only
 snapshot-resume	runtime/src/control/snapshot.rs	pub fn is_resume(self)	Read the resume classification from a local decision
 snapshot-role	runtime/src/input/profile.rs	fn for_source(	Match the selected controller provider identity and digest
 snapshot-save	runtime/src/input/profile.rs	fn apply(	Validate stored aliases and resolve current attachments
+snapshot-select	runtime/native/external/input_host.cpp	uint8_t pad_features(	Match sensor and battery projection to the installed controller callbacks
 snapshot-token	runtime/src/input/sdl/snapshot.rs	fn read(	Sample only live selected devices and assign per-attachment tokens
 software-approval	host/sandbox/src/lib.rs	!approval.allows_worker("encoder")	Strip unapproved encoder libraries and channels before launch
 software-grants	abi/src/sandbox/resources.rs	require("encoder");	Request the encoder role for the selected Linux media libraries
@@ -516,6 +522,7 @@ tsuki-confirm	Tsuki/ui/windows/confirmation.h	class Confirmation	Request a decis
 tsuki-control	runtime/src/application.rs	pub fn stream_with_peers(	Require explicit stream control arguments from the application
 tsuki-controller	Tsuki/ui/windows/launcherbroker.h	void startControllers(	Request current controller rows from the trusted companion
 tsuki-controls	Tsuki/ui/windows/streamcontrols.h	class StreamControls	Map navigation keys in the native viewer window
+tsuki-controls-devices	client/qt/viewercontrols.h	static QList<ViewerControl> readDevices(	Validate selections for up to sixteen connected controllers in the trusted launcher
 tsuki-controls-input	Tsuki/ui/windows/main.cpp	qobject_cast<Isolated::StreamControls *>	Restrict routing during a session to the active native viewer window
 tsuki-controls-owner	runtime/src/viewer/controls.rs	fn run(&self, launcher:	Revalidate the selected live field or attached controller on the original private pipe
 tsuki-cover	Tsuki/ui/windows/isolated/workerbridge.h	class WorkerArtwork	Receive cover data without a path to the cache

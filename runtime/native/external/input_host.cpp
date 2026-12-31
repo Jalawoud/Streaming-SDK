@@ -43,6 +43,7 @@ int32_t mapping(void *ctx, const Event *event, Report *reports, uint32_t capacit
 struct Pads {
   void *devices;
   PadPoll latest{};
+  DeviceReview review{};
   bool focused = false;
   ~Pads() { sdl_close(devices); }
 };
@@ -122,18 +123,27 @@ void payload(void *ctx, uint32_t kind, uint32_t sequence, const StreamingDataVie
   // No direct physical effect may result from a failed worker notification.
 }
 
+// A legacy controller table can request samples via its existing SDL2
+// details and battery queries. The operation grant and attachment approval
+// still come from the viewer. Never send data for a missing interface.
+uint8_t pad_features(void *ctx) {
+  const auto mask = static_cast<const Host *>(ctx)->callbacks;
+  if (mask & input::telemetry_callback) return Both;
+  return ((mask & bit(Details)) ? Sensors : 0) |
+         ((mask & (bit(Battery) | bit(BatteryAt))) ? Power : 0);
+}
+
 int32_t controllers(void *ctx, StreamingControllerV1 *out, uint32_t capacity) try {
   Pads &local = pads(ctx);
   Snapshot snapshot{};
   const auto mode = std::exchange(input_mode, 0);
   local.focused = mode == 1;
-  // Never prepare sensor data for a legacy image without the opt-in
-  // callback. A callback advertisement alone grants no device access.
-  const bool opted_in = (static_cast<Host *>(ctx)->callbacks & input::telemetry_callback) != 0;
-  Consent telemetry(opted_in && mode == 1 ? sdl_telemetry_hold(local.devices) : nullptr,
+  const auto features = pad_features(ctx);
+  Consent telemetry(features && mode == 1 ? sdl_telemetry_hold(local.devices) : nullptr,
                     streaming_pad_payload_release);
   if (!out || capacity > pad_limit ||
-      !sdl_snapshot(local.devices, snapshot, mode != 0, mode == 1 && bool(telemetry))) return -1;
+      !sdl_snapshot(local.devices, snapshot, mode != 0, mode == 1 && bool(telemetry),
+                    &local.review, local.focused, features)) return -1;
   Bytes request, reply;
   append(request, capacity);
   append(request, snapshot);
@@ -300,6 +310,22 @@ extern "C" void streaming_external_input_focus(int mode) {
 
 extern "C" uint64_t streaming_external_input_primary() {
   return std::exchange(primary_input, 0);
+}
+
+// Called only by the owner of an isolated legacy source. Copy values in
+// both directions. No borrowed buffer or SDL handle survives the call.
+extern "C" void streaming_external_input_choices(void *ctx, const uint32_t *tokens,
+                                                  uint16_t identify, uint16_t share) {
+  auto &review = pads(ctx).review;
+  memcpy(review.tokens, tokens, sizeof(review.tokens));
+  review.identify = identify;
+  review.share = share;
+}
+
+extern "C" bool streaming_external_input_devices(void *ctx, DeviceView *rows) {
+  const auto &review = pads(ctx).review;
+  memcpy(rows, review.rows, sizeof(review.rows));
+  return pad_features(ctx) != 0;
 }
 
 extern "C" void streaming_external_pad_policy(void *ctx, void *policy) {

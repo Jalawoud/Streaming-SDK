@@ -3,6 +3,7 @@
 //! visible device and optionally veto an authorized scalar effect. It cannot
 //! address a device, manufacture a motor command or select a sensor rate.
 use super::{Controller, JoystickLock, Mapping, Pads, identity, sys};
+use crate::viewer::controls::devices::{Attachment, Directory};
 use crate::{
     control::Result,
     input::{
@@ -11,8 +12,10 @@ use crate::{
     },
     plugins::native::{Controllers, Factory, Instance, extra::Details},
 };
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use streaming_client_plugins::native::extra::PadSnapshot;
+#[cfg(sdl_controllers)]
+pub(crate) mod legacy;
 mod mapper;
 use mapper::{Action, Mapper, Scope};
 
@@ -81,12 +84,17 @@ struct Binding {
     id: sys::SDL_JoystickID,
     token: u32,
     telemetry: bool,
+    temporary: bool,
     rates: [u16; 2],
     active: [bool; 2],
     local: bool,
 }
 
 impl Binding {
+    fn shares_samples(&self) -> bool {
+        self.telemetry || self.temporary
+    }
+
     fn apply(
         &mut self,
         pad: &Controller,
@@ -130,6 +138,7 @@ pub(crate) struct Broker {
     mapper: Option<Mapper>,
     profile: Option<Profile>,
     approval: Option<Approval>,
+    pub(crate) devices: Arc<Directory>,
     slots: [Option<Binding>; LIMIT],
     topology: Vec<sys::SDL_JoystickID>,
     attachments: Attachments,
@@ -160,6 +169,7 @@ impl Broker {
             mapper,
             profile,
             approval,
+            devices: Arc::default(),
             slots: [None; LIMIT],
             topology: Vec::new(),
             attachments: Attachments::default(),
@@ -241,6 +251,7 @@ impl Broker {
                 id,
                 token,
                 telemetry: plan.telemetry,
+                temporary: false,
                 rates: [0; 2],
                 active: [false; 2],
                 local: false,
@@ -265,6 +276,45 @@ impl Broker {
                 Some(Mapping::request(classes)?)
             };
         }
+        // Issue a fresh list on a topology change. A matching token belongs
+        // to this attachment only. A reconnect always has a new token, even
+        // with the same USB name, serial, SDL index and player position.
+        let _lock = JoystickLock::acquire();
+        let slots = std::array::from_fn(|i| {
+            let binding = self.slots[i]?;
+            if let Some(prior) = &self.devices.slots[i]
+                && prior.token == binding.token
+                && prior.saved == binding.telemetry
+            {
+                return Some(prior.clone());
+            }
+            let pad = self.pads.controllers.iter().find(|p| p.id == binding.id)?;
+            let handle = pad.handle.as_ptr();
+            // SAFETY: the owner holds the live SDL handle and joystick lock.
+            // Copy the display label before releasing either.
+            let (name, rumble) = unsafe {
+                let name = sys::SDL_GameControllerName(handle);
+                let label = if name.is_null() {
+                    ""
+                } else {
+                    std::ffi::CStr::from_ptr(name).to_str().unwrap_or("")
+                };
+                (
+                    label,
+                    sys::SDL_GameControllerHasRumble(handle) == sys::SDL_bool::SDL_TRUE,
+                )
+            };
+            Some(Arc::new(Attachment::new(
+                binding.token,
+                binding.telemetry,
+                name,
+                rumble,
+            )))
+        });
+        self.devices = Arc::new(Directory {
+            source: self.approval.as_ref().map(Approval::display_binding),
+            slots,
+        });
         self.topology = self.pads.controllers.iter().map(|p| p.id).collect();
         Ok(())
     }
@@ -306,6 +356,8 @@ impl Broker {
                     }
                 }
             }
+            // Only the durable profile can delegate effect decisions. Live
+            // sharing covers the selected pad's input samples exclusively.
             let (approved, token) = (binding.telemetry, binding.token);
             let mut immediate = |kind, values| {
                 if approved && let Some(mapper) = &mut self.mapper {
@@ -448,6 +500,16 @@ impl Broker {
         };
         drop(retired);
         self.reconcile()?;
+        for (binding, row) in self.slots.iter_mut().zip(&self.devices.slots) {
+            if let Some(binding) = binding {
+                binding.temporary = row.as_ref().is_some_and(|row| {
+                    row.token == binding.token
+                        && !row.saved
+                        && row.telemetry()
+                        && self.approval.is_some()
+                });
+            }
+        }
         if let Some(mapper) = self.mapper.as_mut() {
             let mut scope = Scope {
                 focused,
@@ -457,7 +519,7 @@ impl Broker {
                 for (i, slot) in self.slots.iter().enumerate() {
                     if let Some(binding) = slot {
                         scope.tokens[i] = binding.token;
-                        if focused && binding.telemetry {
+                        if focused && binding.shares_samples() {
                             scope.approved |= 1 << i;
                         }
                     }
@@ -466,6 +528,28 @@ impl Broker {
             mapper.scope(scope)?;
         }
         self.effects(focused);
+        if enabled && focused {
+            // Local identification cannot be created, redirected or
+            // extended by a provider. Never interrupt remote rumble.
+            for (index, row) in self.devices.slots.iter().enumerate() {
+                if let Some(row) = row
+                    && row.take_pulse()
+                    && let Some(binding) = &mut self.slots[index]
+                    && binding.token == row.token
+                    && (!binding.active[0] || binding.local)
+                    && let Some(pad) = self.pads.controllers.iter().find(|p| p.id == binding.id)
+                {
+                    binding.apply(
+                        pad,
+                        index,
+                        0,
+                        [12000, 18000],
+                        180,
+                        Some(&self.pads.controls),
+                    );
+                }
+            }
+        }
 
         let mut snapshots = [PadSnapshot::default(); LIMIT];
         let mut dualsense = 0;
@@ -492,6 +576,10 @@ impl Broker {
                     self.pads.mapping.as_ref(),
                     enabled,
                 );
+                if enabled && let Some(row) = &self.devices.slots[index] {
+                    let state = &snapshots[count];
+                    row.update_power(state.battery_state, state.battery_percent);
+                }
                 count += 1;
             }
         }
@@ -582,7 +670,7 @@ impl Broker {
                     output.capabilities &= !RGB;
                     let approved = focused
                         && self.slots[usize::from(p.slot)]
-                            .is_some_and(|s| s.token == p.token && s.telemetry);
+                            .is_some_and(|s| s.token == p.token && s.shares_samples());
                     if !approved {
                         output.capabilities = 0;
                         output.battery_state = 0;

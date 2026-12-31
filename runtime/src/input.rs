@@ -1203,6 +1203,8 @@ mod session_pads {
     }
     pub struct LocalPads {
         attributes: Option<AttributeSize>,
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+        review: Option<sdl::snapshot::legacy::Review>,
         #[cfg(windows)]
         xinput: XInput,
         devices: Devices,
@@ -1253,6 +1255,11 @@ mod session_pads {
             Ok(Self {
                 #[cfg(windows)]
                 xinput: XInput::default(),
+                #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+                review: match &devices {
+                    Devices::Package(p) => sdl::snapshot::legacy::Review::open(p),
+                    _ => None,
+                },
                 devices,
                 attributes,
                 background,
@@ -1286,7 +1293,17 @@ mod session_pads {
                     .unwrap_or_default(),
                 Devices::Package(source) => {
                     let mut devices = [Controller::default(); 16];
+                    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+                    if self.focused
+                        && let Some(review) = &self.review
+                    {
+                        review.prepare(source);
+                    }
                     let n = source.controllers(&mut devices)?;
+                    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+                    if let Some(review) = &mut self.review {
+                        review.observe(source);
+                    }
                     let mut sample = Sample::default();
                     #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
                     {
@@ -1722,6 +1739,12 @@ mod session_pads {
                 _ => (),
             }
             let mut sample = self.pads.sample()?;
+            #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+            if let Devices::Broker(broker) = &self.pads.devices {
+                viewer.controls.publish_devices(&broker.devices);
+            } else if let Some(review) = &self.pads.review {
+                viewer.controls.publish_devices(&review.directory);
+            }
             sample.controls_focused = focused && !sample.suppress_shortcuts;
             // Use the trusted primary even for a remapped controller.
             let captured = self.controls_gesture.update(

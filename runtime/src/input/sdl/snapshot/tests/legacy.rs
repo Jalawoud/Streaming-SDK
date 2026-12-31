@@ -119,17 +119,44 @@ fn exercise_variant(root: &Path, typed: bool, isolated: bool, digest: [u8; 32]) 
     read(&mut source, (1, 1))?;
 
     if isolated {
+        // Anonymous, identically named pads can be shared for exactly one
+        // stream. Match real device tokens on both sides of the local FFI.
+        // No profile or opaque report approval is installed here.
+        let controls = crate::viewer::controls::Controls::default();
+        let revoked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut review = super::super::legacy::Review::open(&source).unwrap();
+        review.observe(&mut source);
+        controls.publish_devices(&review.directory);
+        assert!(review.directory.source.is_some());
+        controls.test_device("device 2 share", &revoked);
+        review.prepare(&mut source);
+        assert_eq!(read(&mut source, (1, 1))?[1].rx, 2);
+        // The C++ owner consumes a decision once even if focus is lost.
+        review.prepare(&mut source);
+        assert_eq!(poll(&mut source, true, 2, (1, 1), 29)?[1].rx, 0);
+        assert_eq!(read(&mut source, (1, 1))?[1].rx, 0);
+        controls.test_device("device 1 share", &revoked);
+        review.prepare(&mut source);
+        assert_eq!(read(&mut source, (1, 1))?[1].rx, 3);
+        payload(&mut source, typed, 1);
+        controls.test_device("device 2 stop", &revoked);
+        review.prepare(&mut source);
+        assert_eq!(read(&mut source, (1, 1))?[1].rx, 1);
+        revoked.store(true, std::sync::atomic::Ordering::Release);
+        review.prepare(&mut source);
+        assert_eq!(read(&mut source, (1, 1))?[1].rx, 0);
+        println!("legacy live choices typed={typed} masks=2,0,0,3,1,0 no opaque payload");
         // Absent serials, a partially approved pair and permitted background
         // polling must all leave the callback count unchanged.
-        payload(&mut source, typed, 1);
+        payload(&mut source, typed, 3);
         assert_eq!(read(&mut source, (1, 1))?[1].rx, 0);
         virtual_devices::install(&mut source, temp.path(), false)?;
         assert_eq!(read(&mut source, (1, 1))?[1].rx, 1);
-        payload(&mut source, typed, 3);
+        payload(&mut source, typed, 5);
         read(&mut source, (1, 1))?;
         virtual_devices::install(&mut source, temp.path(), true)?;
         assert_eq!(poll(&mut source, true, 2, (1, 1), 29)?[1].rx, 0);
-        payload(&mut source, typed, 5);
+        payload(&mut source, typed, 7);
         assert_eq!(read(&mut source, (1, 1))?[1].rx, 3);
     }
     effect(1, 321, 654, 0, &[]);

@@ -36,7 +36,23 @@ inline uint32_t approved_telemetry(const Snapshot &state, StreamingPadSnapshotV1
 void *sdl_open();
 void sdl_policy(void *ctx, void *policy);
 void sdl_close(void *ctx);
-bool sdl_snapshot(void *ctx, Snapshot &state, bool allow_input = false, bool allow_telemetry = false);
+
+// Viewer-local only. This is separate from the serialized Snapshot. Each
+// command applies to one poll and to one still-attached device per slot.
+struct DeviceView {
+  uint32_t token;
+  uint8_t saved, rumble, power, percent;
+  char name[64];
+};
+static_assert(sizeof(DeviceView) == 72);
+struct DeviceReview {
+  DeviceView rows[16]{};
+  uint32_t tokens[16]{};
+  uint16_t identify = 0, share = 0;
+};
+enum PadFeatures : uint8_t { Sensors = 1, Power = 2, Both = Sensors | Power };
+bool sdl_snapshot(void *ctx, Snapshot &state, bool allow_input = false, bool allow_telemetry = false,
+                  DeviceReview *review = nullptr, bool focused = false, uint8_t features = Both);
 void sdl_feedback(void *ctx, const Feedback &reply, const StreamingFeedbackV1 &requested);
 void *sdl_payload_hold(void *ctx);
 void *sdl_telemetry_hold(void *ctx);
@@ -44,6 +60,6 @@ extern "C" void streaming_pad_payload_release(void *guard);
 
 void *virtual_open();
 void virtual_close(void *ctx);
-bool virtual_apply(void *ctx, const Snapshot &state);
+bool virtual_apply(void *ctx, const Snapshot &state, bool mirror_queries = false);
 void virtual_feedback(void *ctx, Feedback &reply);
 } // namespace external

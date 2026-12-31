@@ -543,6 +543,7 @@ external.input.Op	client.pad-payload	Payload
 external.input.Op	client.pad-surface	Surface
 external.input.Op	client.snapshot	PadMap
 external.input.Op	client.snapshot-feedback	PadEffect
+external.input_sdl.PadFeatures	client.controller	Both Power Sensors
 external.media.Operation	client.bindings	Bind Support
 external.media.Operation	client.draw	MapLayer
 external.media.Operation	client.feedback	LocalFeedback

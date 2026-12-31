@@ -81,6 +81,16 @@ serials. A new controller image or selection requires fresh consent. If
 the saved approval changes while the mapper is active, reconnect to apply
 the new layout.
 
+With a paired launcher, the user can also open **Connected controllers**
+in the native stream controls. The viewer can identify a visible controller
+with a short local vibration. The user can share touch, motion and power
+samples for one attachment, even when two devices have the same name and
+neither reports a serial. This choice stays in memory and expires on
+unplug, launcher disconnect or stream close. Changing the list while a
+question is open invalidates the selection. Background input never includes
+these samples. Temporary sharing leaves feedback decisions, waveform and
+device-report permissions and saved profile entries unchanged.
+
 The public data uses acceleration in m/s², angular velocity in degrees per
 second and normalized touch coordinates and pressure. On Linux and Windows,
 SDL2-compat can supply device-reported charge state and percentage from
@@ -94,8 +104,19 @@ and adaptive trigger backend with a mapper selected. No raw endpoint,
 lightbar or trigger report enters the mapper.
 
 Existing V1 and V2 tables can keep polling the virtual SDL mirror in a
-worker. Their callback tables and existing binaries remain unchanged. A
-rebuilt provider can also export `streaming_pad_telemetry_v1`; the worker
+worker. On Windows and Linux the worker supplies approved readings through
+SDL2 queries on the controller callback thread. A details callback makes
+touch and motion available. A battery callback makes power levels available.
+The viewer checks the operation permission, focus and attachment approval
+before sending data. SDL2 reports gyroscope readings in radians per second.
+Enabling a sensor on the mirror changes only the worker's local interest.
+Handle virtual controller removal and arrival when the set of available
+sensors or touch surfaces changes. Reopen the device and query its
+capabilities again. The controller table and library stay loaded.
+
+For direct access to the same readings in SDK units, a provider can
+export `streaming_pad_telemetry_v1`. When present it takes precedence over
+the SDL2 sensor, touch and power queries. The worker
 passes it only current approved snapshots just before `controllers()`, with
 an empty update on focus loss or approval withdrawal. The values include
 battery, sensor and touch data when the trusted SDL owner can read them, plus

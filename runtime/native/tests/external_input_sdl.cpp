@@ -12,6 +12,7 @@
 #include "external/input_sdl.h"
 #include <SDL.h>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -149,16 +150,40 @@ int main() {
   virtual_close(worker);
   assert(SDL_NumJoysticks() == 2);
 
+  DeviceReview review{};
+  review.tokens[1] = reply.token;
+  review.share = review.identify = 2;
+  assert(sdl_snapshot(host, snapshot, true, false, &review, true, true));
+  assert(!snapshot.pads[0].telemetry.token && snapshot.pads[1].telemetry.token == reply.token);
+  assert(!review.share && !review.identify && review.rows[1].rumble && !review.rows[1].saved);
+  assert(second.low == 123 && second.high == 456); // preserve active remote motors
+  assert(!sdl_payload_hold(host));
+  review.share = 2;
+  assert(sdl_snapshot(host, snapshot, true, false, &review, false, true));
+  assert(!snapshot.pads[1].telemetry.token);
+  review.share = 2;
+  assert(sdl_snapshot(host, snapshot, true, false, &review, true, false));
+  assert(!snapshot.pads[1].telemetry.token);
+
   SDL_JoystickClose(second.pad);
   assert(!SDL_JoystickDetachVirtual(1));
   second.connect(0x045e, 0x028e);
-  assert(sdl_snapshot(host, snapshot, true));
+  review.identify = review.share = 2;
+  assert(sdl_snapshot(host, snapshot, true, false, &review, true, true));
   assert(snapshot.pads[1].token != reply.token);
+  assert(!snapshot.pads[1].telemetry.token);
   unsigned before = second.pulses;
   sdl_feedback(host, reply, requested);
   assert(second.pulses == before);
+  review.tokens[1] = review.rows[1].token;
+  review.identify = 2;
+  assert(sdl_snapshot(host, snapshot, true, false, &review, true, false));
+  assert(second.pulses == before + 1 && second.low == 12000 && second.high == 18000);
+  assert(!snapshot.pads[1].telemetry.token);
   assert(sdl_snapshot(host, snapshot, false));
   assert(!first.low && !first.high);
+  assert(!second.low && !second.high);
+  before = second.pulses;
   reply.token = snapshot.pads[1].token;
   sdl_feedback(host, reply, requested);
   assert(second.pulses == before);
@@ -190,6 +215,10 @@ int main() {
   assert(sdl_snapshot(host, snapshot, true, false));
   assert(snapshot.pads[0].buttons == (1u << SDL_CONTROLLER_BUTTON_A));
   assert(!snapshot.pads[0].telemetry.token && !snapshot.pads[1].telemetry.token);
+  review.tokens[0] = snapshot.pads[0].token;
+  review.share = 1;
+  assert(sdl_snapshot(host, snapshot, true, false, &review, true, true));
+  assert(review.rows[0].saved && !snapshot.pads[0].telemetry.token);
   streaming_pad_telemetry_v1(provider, nullptr, 0);
   assert(legacy_provider_count(provider) == 0);
   grant = 0;
@@ -222,5 +251,56 @@ int main() {
   assert(!SDL_JoystickDetachVirtual(1));
   assert(!SDL_JoystickDetachVirtual(0));
   sdl_close(host);
+
+  // An unchanged SDL2 source queries its own virtual controller. Mirror
+  // grants must not migrate across slots or survive an empty update.
+  worker = virtual_open();
+  assert(worker && SDL_NumJoysticks() == 0);
+  Snapshot exposed{};
+  exposed.pads[0].token = 41;
+  exposed.pads[1].token = 42;
+  exposed.pads[0].family = exposed.pads[1].family = 2;
+  auto &sample = exposed.pads[0].telemetry;
+  sample.token = 41;
+  sample.capabilities = STREAMING_PAD_TOUCH | STREAMING_PAD_GYRO | STREAMING_PAD_POWER;
+  sample.battery_state = 2;
+  sample.battery_percent = 50;
+  sample.fingers[0] = 1;
+  sample.contact[0][0][0] = 0.75f;
+  sample.contact[0][0][1] = 0.25f;
+  sample.contact[0][0][2] = 0.625f;
+  sample.motion = 2;
+  sample.sensor[1][0] = 180;
+  exposed.pads[1].telemetry = sample; // belongs to the wrong device
+  assert(virtual_apply(worker, exposed, true));
+  a = SDL_GameControllerOpen(0);
+  b = SDL_GameControllerOpen(1);
+  assert(a && b && a != b);
+  assert(SDL_GameControllerGetNumTouchpads(a) == 1 && !SDL_GameControllerGetNumTouchpads(b));
+  assert(SDL_GameControllerGetNumTouchpadFingers(a, 0) == 2);
+  assert(!SDL_GameControllerGetNumTouchpadFingers(a, 1));
+  Uint8 down = 0;
+  float x, y, pressure, rate[3]{};
+  assert(!SDL_GameControllerGetTouchpadFinger(a, 0, 0, &down, &x, &y, &pressure));
+  assert(down && x == 0.75f && y == 0.25f && pressure == 0.625f);
+  assert(!SDL_GameControllerGetTouchpadFinger(a, 0, 1, &down, &x, &y, &pressure));
+  assert(!down && !x && !y && !pressure);
+  assert(SDL_GameControllerHasSensor(a, SDL_SENSOR_GYRO) && !SDL_GameControllerHasSensor(b, SDL_SENSOR_GYRO));
+  assert(SDL_GameControllerGetSensorData(a, SDL_SENSOR_GYRO, rate, 3) < 0);
+  assert(!SDL_GameControllerSetSensorEnabled(a, SDL_SENSOR_GYRO, SDL_TRUE));
+  assert(SDL_GameControllerIsSensorEnabled(a, SDL_SENSOR_GYRO));
+  assert(!SDL_GameControllerGetSensorData(a, SDL_SENSOR_GYRO, rate, 3));
+  assert(std::abs(rate[0] - 3.14159265f) < 0.00001f && !rate[1] && !rate[2]);
+  assert(SDL_JoystickCurrentPowerLevel(SDL_GameControllerGetJoystick(a)) == SDL_JOYSTICK_POWER_MEDIUM);
+  assert(SDL_JoystickCurrentPowerLevel(SDL_GameControllerGetJoystick(b)) == SDL_JOYSTICK_POWER_UNKNOWN);
+  sample = {};
+  assert(virtual_apply(worker, exposed, true));
+  assert(!SDL_GameControllerGetAttached(a) && SDL_NumJoysticks() == 2);
+  assert(!SDL_GameControllerHasSensor(a, SDL_SENSOR_GYRO));
+  assert(SDL_GameControllerGetSensorData(a, SDL_SENSOR_GYRO, rate, 3) < 0);
+  assert(!SDL_GameControllerGetNumTouchpads(a));
+  SDL_GameControllerClose(a);
+  SDL_GameControllerClose(b);
+  virtual_close(worker);
   std::puts("Isolated controller mirror, focus, rumble and hotplug passed.");
 }

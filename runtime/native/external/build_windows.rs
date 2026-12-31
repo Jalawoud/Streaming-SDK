@@ -24,6 +24,19 @@ const AUDIO: [&str; 7] = [
     "SDL_CloseAudioDevice",
 ];
 
+// Only the interactive helper has SDL virtual controller mirrors.
+const CONTROLLER: [&str; 9] = [
+    "SDL_GameControllerGetNumTouchpads",
+    "SDL_GameControllerGetNumTouchpadFingers",
+    "SDL_GameControllerGetTouchpadFinger",
+    "SDL_GameControllerHasSensor",
+    "SDL_GameControllerSetSensorEnabled",
+    "SDL_GameControllerIsSensorEnabled",
+    "SDL_GameControllerGetSensorData",
+    "SDL_GameControllerGetSensorDataWithTimestamp",
+    "SDL_JoystickCurrentPowerLevel",
+];
+
 pub fn build(root: &Path) {
     let sdl = pkg_config::probe_library("sdl2").expect("SDL2 development files");
     let mut cpp = cc::Build::new();
@@ -68,8 +81,18 @@ pub fn build(root: &Path) {
         format!("EXPORTS\n  {}\n", AUDIO.join("\n  ")),
     )
     .expect("write virtual audio exports");
+    let interactive_exports = root.join("interactive-exports.def");
+    fs::write(
+        &interactive_exports,
+        format!(
+            "EXPORTS\n  {}\n  {}\n",
+            AUDIO.join("\n  "),
+            CONTROLLER.join("\n  ")
+        ),
+    )
+    .expect("write interactive worker exports");
     let status = worker
-        .arg(&audio_exports)
+        .arg(&interactive_exports)
         .arg(&import)
         .args(["-O2", "-static", "-ld3d11", "-ldxguid", "-o"])
         .arg(&image)
@@ -146,7 +169,7 @@ pub fn build(root: &Path) {
     );
     let mut def = String::from("LIBRARY SDL2.dll\nEXPORTS\n");
     for name in exports {
-        if AUDIO.contains(&name) {
+        if AUDIO.contains(&name) || CONTROLLER.contains(&name) {
             def.push_str(&format!("  {name}\n"));
         } else {
             def.push_str(&format!("  {name}=SDL2_real.{name}\n"));

@@ -195,6 +195,58 @@ int companion(const QStringList &args) {
 class ViewerTest : public QObject {
   Q_OBJECT
 private slots:
+  void localDevices() {
+    using StreamingQt::ViewerControl;
+    const auto main = ViewerControl::read({{"fields", QJsonArray{}}, {"mouse", QJsonValue::Null},
+                                            {"controllers", true}}, {});
+    QCOMPARE(main.size(), 1);
+    QCOMPARE(main.first().command(0), "controllers");
+    QVERIFY(main.first().question(0).isEmpty());
+    QJsonObject row{{"slot", 2}, {"name", "My Pad (USB)"}, {"power", QJsonArray{2, 71}},
+                    {"saved", false}, {"shared", false}, {"identify", true}};
+    QJsonObject body{{"source", QJsonArray{"core.controller-source.demo", "0123456789abcdef"}}};
+    const auto read = [&]() {
+      body["devices"] = QJsonArray{row};
+      return ViewerControl::read(body, "1,6ms,9950,90,750,1");
+    };
+    QCOMPARE(read().size(), 1);
+    auto item = read().first();
+    QCOMPARE(item.kind, ViewerControl::Device);
+    QVERIFY(item.label.contains("P2") && item.owner.contains("71%"));
+    QCOMPARE(item.command(0), "deny");
+    QCOMPARE(item.command(1), "device 2 identify");
+    QCOMPARE(item.command(2), "device 2 share");
+    QVERIFY(item.question(2).contains("0123456789abcdef") && item.question(2).contains("P2"));
+    row["shared"] = true;
+    QCOMPARE(read().first().command(2), "device 2 stop");
+    row["saved"] = true;
+    QCOMPARE(read().first().command(2), "deny");
+    row["identify"] = false;
+    QCOMPARE(read().first().command(1), "deny");
+    row["shared"] = false;
+    QVERIFY(read().isEmpty());
+    row["saved"] = false;
+    QCOMPARE(read().first().command(1), "device 2 share");
+    body["source"] = QJsonArray{"core.controller-source.demo", "bad"};
+    QVERIFY(read().isEmpty());
+    body["source"] = QJsonValue::Null;
+    QCOMPARE(read().first().command(1), "deny");
+    body["devices"] = QJsonArray{row, row};
+    QVERIFY(ViewerControl::read(body, {}).isEmpty());
+    body["fields"] = QJsonArray{};
+    QVERIFY(read().isEmpty());
+    body.remove("fields");
+    row["power"] = QJsonArray{1, 150};
+    QVERIFY(read().isEmpty());
+    row["power"] = QJsonArray{3, 255};
+    QVERIFY(read().first().owner.contains("Wired"));
+    row["name"] = "My Pad\nApprove";
+    QVERIFY(read().isEmpty());
+    row["name"] = "Pad";
+    row["slot"] = 17;
+    QVERIFY(read().isEmpty());
+  }
+
   void localChoices() {
     using StreamingQt::ViewerControl;
     QJsonObject field{{"owner", "core.video-draw.demo"}, {"label","Quality"}, {"key", "quality"},

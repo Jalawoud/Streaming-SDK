@@ -4,6 +4,11 @@
 use super::*;
 use std::sync::atomic::AtomicBool;
 use streaming_client_plugins::viewer::LiveField;
+#[cfg(all(
+    any(sdl_controllers, test),
+    any(target_os = "linux", windows, target_os = "macos")
+))]
+pub(crate) mod devices;
 
 pub(crate) fn available() -> bool {
     launcher::current().is_some_and(|l| l.has_controls())
@@ -13,6 +18,16 @@ pub(crate) fn available() -> bool {
 pub(super) enum Selection {
     Field(usize, u16),
     Pad(PadAction),
+    #[cfg(all(
+        any(sdl_controllers, test),
+        any(target_os = "linux", windows, target_os = "macos")
+    ))]
+    Devices,
+    #[cfg(all(
+        any(sdl_controllers, test),
+        any(target_os = "linux", windows, target_os = "macos")
+    ))]
+    Device(usize, devices::Action),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +42,16 @@ impl Selection {
             "guide" => Some(Self::Pad(PadAction::Guide)),
             "mouse-on" => Some(Self::Pad(PadAction::Mouse(true))),
             "mouse-off" => Some(Self::Pad(PadAction::Mouse(false))),
+            #[cfg(all(
+                any(sdl_controllers, test),
+                any(target_os = "linux", windows, target_os = "macos")
+            ))]
+            "controllers" => Some(Self::Devices),
+            #[cfg(all(
+                any(sdl_controllers, test),
+                any(target_os = "linux", windows, target_os = "macos")
+            ))]
+            _ if command.starts_with("device ") => devices::selection(command),
             _ => {
                 let (row, offset) = command.strip_prefix("field ")?.split_once(' ')?;
                 let row = row.parse().ok()?;
@@ -117,6 +142,11 @@ pub(crate) struct Controls {
     showing: AtomicBool,
     last: Mutex<Option<Instant>>,
     pad: Mutex<Pad>,
+    #[cfg(all(
+        any(sdl_controllers, test),
+        any(target_os = "linux", windows, target_os = "macos")
+    ))]
+    devices: Mutex<std::sync::Weak<devices::Directory>>,
 }
 
 impl Controls {
@@ -189,10 +219,24 @@ impl Controls {
             (pad.generation, pad.current.map(|(_, mouse)| mouse))
         };
         let menu = json!({"fields":rows,"mouse":mouse});
+        #[cfg(all(
+            any(sdl_controllers, test),
+            any(target_os = "linux", windows, target_os = "macos")
+        ))]
+        let (menu, directory) = self.with_devices(menu);
         let Some(choice) = launcher.choose(menu) else {
             return;
         };
         match choice {
+            #[cfg(all(
+                any(sdl_controllers, test),
+                any(target_os = "linux", windows, target_os = "macos")
+            ))]
+            Selection::Devices => {
+                if let Some(devices) = directory {
+                    self.review_devices(launcher, &devices);
+                }
+            }
             Selection::Pad(action) if mouse.is_some() && launcher.active() => {
                 if let Ok(mut pad) = self.pad.lock() {
                     pad.select(pad_at_open, action, launcher.revoked.clone());
@@ -240,7 +284,10 @@ mod tests {
         launcher::listen(stop.clone())?;
         let start = Instant::now();
         let wait = || {
-            assert!(start.elapsed() < Duration::from_secs(15), "launcher timeout");
+            assert!(
+                start.elapsed() < Duration::from_secs(15),
+                "launcher timeout"
+            );
             std::thread::sleep(Duration::from_millis(5));
         };
         while !available() {

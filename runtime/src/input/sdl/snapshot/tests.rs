@@ -572,6 +572,22 @@ fn isolated_snapshot_two_touch_surfaces() -> Result<()> {
         assert_eq!(left.device, right.device);
         assert_eq!(left.fingers[0].unwrap().pressure, 0.625);
         assert_eq!(right.fingers[1].unwrap().pressure, 0.5);
+        if isolated {
+            let controls = crate::viewer::controls::Controls::default();
+            let revoked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            controls.publish_devices(&owner.devices);
+            controls.test_device("device 1 share", &revoked);
+            sample(&mut owner, 0xd000)?;
+            let binding = owner.slots[0].unwrap();
+            assert!(binding.temporary && !binding.telemetry);
+            controls.test_device("device 1 stop", &revoked);
+            sample(&mut owner, 0x1000)?;
+            controls.test_device("device 1 share", &revoked);
+            sample(&mut owner, 0xd000)?;
+            revoked.store(true, std::sync::atomic::Ordering::Release);
+            sample(&mut owner, 0x1000)?;
+            assert!(!owner.slots[0].unwrap().shares_samples());
+        }
         // Anonymous virtual devices have no stored permission. Grant this
         // one test attachment at the trusted delivery boundary only.
         owner.slots[0].as_mut().unwrap().telemetry = true;

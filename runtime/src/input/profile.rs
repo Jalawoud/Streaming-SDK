@@ -35,6 +35,10 @@ pub(super) struct Approval {
 }
 
 impl Approval {
+    pub(super) fn display_binding(&self) -> (String, String) {
+        (self.id.clone(), self.image.chars().take(16).collect())
+    }
+
     fn new(id: &str, digest: [u8; 32], revision: Option<&str>) -> Self {
         // A binding update can keep the same shared binary. Expire approval
         // when either the declared release or the loaded image changes.

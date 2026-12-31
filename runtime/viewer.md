@@ -25,6 +25,13 @@ prompt asks for confirmation of the specific change.
 * **Variable refresh rate** can switch the active game's saved timing profile
   on or off and reconnect to that game. The launcher checks the effective
   launch arguments and rechecks the reviewed profile before saving.
+* **Connected controllers** shows visible players and local power status
+  when the SDL broker is active. Choose **Identify** to request a single
+  short vibration. Choose **Share this stream** to share supported touch,
+  motion and power readings with the named provider while focused. **Stop
+  sharing** withdraws that choice. The launcher confirms each action,
+  including on identical controllers. A replacement never inherits the old
+  controller's choice. Persistent grants are managed in the saved profile.
 * **Live settings** come from the running providers' published keys. The
   launcher displays the provider, key and old and new values for review.
   Only bounded integers, booleans and choices are supported. A missing,
