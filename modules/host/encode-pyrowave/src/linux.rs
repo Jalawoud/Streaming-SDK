@@ -765,7 +765,13 @@ impl DmaBufInput {
         })
     }
 
-    fn check_format(&mut self, frame: &DmaBufFrame, format: u32) -> Result<(), &'static str> {
+    pub(super) fn sampleable(&mut self, frame: &DmaBufFrame) -> Result<bool, &'static str> {
+        let (format, _) = pixel_format(frame.fourcc)
+            .ok_or("The DMA-BUF fourcc is unsupported for PyroWave GPU conversion")?;
+        self.check_format(frame, format)
+    }
+
+    fn check_format(&mut self, frame: &DmaBufFrame, format: u32) -> Result<bool, &'static str> {
         // These queries describe a device capability, not an individual buffer.
         // The backing, plane descriptors, fences and Vulkan import itself are
         // still verified on every frame, including buffers with this layout.
@@ -776,7 +782,7 @@ impl DmaBufInput {
             extent: (frame.width, frame.height),
         };
         if self.checked_layout == Some(layout) {
-            return Ok(());
+            return Ok(true);
         }
         let mut list = ModifierList {
             s_type: 1_000_158_000,
@@ -804,7 +810,7 @@ impl DmaBufInput {
                 && entry.tiling_features & format_sampled != 0
                 && entry.planes as usize == frame.planes.len()
         }) {
-            return Err("The exact DMA-BUF format, modifier and plane layout cannot be sampled");
+            return Ok(false);
         }
         let external = ExternalImageInfo {
             s_type: 1_000_071_000,
@@ -851,7 +857,7 @@ impl DmaBufInput {
             return Err("The selected Vulkan device cannot import this DMA-BUF extent");
         }
         self.checked_layout = Some(layout);
-        Ok(())
+        Ok(true)
     }
 
     /// Exercise device conversion on synthetic GPU pixels. The caller reads and
@@ -901,7 +907,9 @@ impl DmaBufInput {
         let (format, _) = pixel_format(frame.fourcc)
             .ok_or("The DMA-BUF fourcc is unsupported for PyroWave GPU conversion")?;
         let backing = presentation_backing(frame)?;
-        self.check_format(frame, format)?;
+        if !self.check_format(frame, format)? {
+            return Err(UNSAMPLEABLE);
+        }
         streaming_host_sdk::trace::stage("pyrowave.import_begin");
         let image = self.import(frame, backing, format)?;
         streaming_host_sdk::trace::stage("pyrowave.import_end");
@@ -1571,6 +1579,47 @@ fn device_identity(
     (drm.has_render == 1).then_some(((drm.render_major, drm.render_minor), identity.device_uuid))
 }
 
+const UNSAMPLEABLE: &str = "The exact DMA-BUF format, modifier and plane layout cannot be sampled";
+
+// A compositor transition can briefly replace a working scanout layout.
+// Busy keeps the lease unread until the host's frame deadline. Bound the
+// entire interruption across retries and different buffers, not each frame.
+#[derive(Default)]
+pub(super) struct LayoutRecovery {
+    streaming: bool,
+    blocked: Option<(Instant, Decision)>,
+}
+
+impl LayoutRecovery {
+    pub(super) fn accepted(&mut self) {
+        self.streaming = true;
+        self.blocked = None;
+    }
+
+    pub(super) fn blocked(
+        &mut self,
+        now: Instant,
+        logger: &Logger,
+    ) -> Result<Decision, &'static str> {
+        if !self.streaming {
+            return Err(UNSAMPLEABLE);
+        }
+        let (start, decision) = self.blocked.get_or_insert_with(|| {
+            let warning = Warning::new(
+                "PyroWave cannot sample a changed capture layout",
+                UNSAMPLEABLE,
+                "The host can drop this unread frame and wait briefly for a compatible layout.",
+            )
+            .for_operation("pyrowave.capture_layout", FailureAction::Degrade);
+            (now, Decision::explained(logger, warning))
+        });
+        if now.duration_since(*start) >= Duration::from_secs(1) {
+            return Err(UNSAMPLEABLE);
+        }
+        Ok(decision.clone())
+    }
+}
+
 /// Keep an unread capture lease with the caller until its producer fences
 /// succeed. A failed fence is a property of this frame, not of the encoder.
 #[derive(Default)]
@@ -1729,6 +1778,36 @@ mod tests {
     use super::*;
     use std::mem::{align_of, offset_of, size_of};
     use streaming_host_sdk::stream::dmabuf::{GammaLut, GammaLutSource};
+
+    #[test]
+    fn layout_grace_requires_output_and_only_new_output_resets_it() {
+        let logger = Logger::with_diagnostics(|_| Ok(()));
+        let mut recovery = LayoutRecovery::default();
+        let now = Instant::now();
+        assert_eq!(recovery.blocked(now, &logger).unwrap_err(), UNSAMPLEABLE);
+        recovery.accepted();
+        let first = recovery.blocked(now, &logger).unwrap();
+        first.validate().unwrap();
+        assert_eq!(
+            first.explanation().unwrap().operation,
+            "pyrowave.capture_layout"
+        );
+        let retry = recovery
+            .blocked(now + Duration::from_millis(900), &logger)
+            .unwrap();
+        assert_eq!(
+            retry.explanation().unwrap().audit_id,
+            first.explanation().unwrap().audit_id
+        );
+        let later = now + Duration::from_secs(1);
+        assert_eq!(recovery.blocked(later, &logger).unwrap_err(), UNSAMPLEABLE);
+        recovery.accepted();
+        recovery
+            .blocked(later, &logger)
+            .unwrap()
+            .validate()
+            .unwrap();
+    }
 
     #[test]
     fn pending_planes_prepare_once_and_still_require_success_on_each_fence() {
@@ -2159,6 +2238,45 @@ mod tests {
                 actual.abs_diff(expected) <= 4,
                 "band {band}: {actual} vs {expected}"
             );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a DRM render node and installed PyroWave runtime"]
+    fn actual_dmabuf_recovers_after_unsampleable_layout() {
+        use crate::session::Session;
+        use streaming_host_sdk::encoder::{EncoderFrame, EncoderSession, SubmitResult};
+        use streaming_host_sdk::lifecycle::ProviderScope;
+
+        let frame = linear_pq_fixture();
+        let config = dmabuf_config(&frame, Some(RtxHdrSettings::default()));
+        let scope = ProviderScope::new(Logger::stderr("pyrowave-layout-test"));
+        let path = std::env::var_os("STREAMING_PYROWAVE_LIBRARY").unwrap();
+        let mut session =
+            Session::open(std::path::Path::new(&path), &config, &scope.context()).unwrap();
+        for sequence in 1..=3 {
+            let mut capture = repeated_frame(&frame, sequence, 16_666_667);
+            if sequence == 2 {
+                // Unknown vendor modifier must never reach Vulkan import.
+                capture.modifier = 0xfe00_0000_0000_0001;
+            }
+            let mut decision = Decision::default();
+            let result = session
+                .submit_reported(EncoderFrame::DmaBuf(capture), &mut decision)
+                .unwrap();
+            if sequence == 2 {
+                assert!(
+                    matches!(result, SubmitResult::Busy(returned) if returned.sequence() == sequence)
+                );
+                assert_eq!(
+                    decision.explanation().unwrap().operation,
+                    "pyrowave.capture_layout"
+                );
+                assert!(session.poll().unwrap().is_none());
+            } else {
+                assert!(matches!(result, SubmitResult::Accepted));
+                assert_eq!(session.poll().unwrap().unwrap().sequence, sequence);
+            }
         }
     }
 
