@@ -29,12 +29,12 @@ extern "C" bool streaming_external_exchange(const void *channel, const uint8_t *
 
 extern "C" int streaming_pixel_share(const void *, const uint8_t *, uintptr_t);
 
-int offer_pixels(Host &h, PixelSurface &surface, size_t size, FilterPair pair) {
+int offer_pixels(Host &h, PixelSurface &surface, size_t size) {
   const bool layer = h.contract == "video-draw/1";
   if (!size || size > LIMIT || surface.data ||
       (layer ? !(h.callbacks & drawing::Layer) || size != layer_buffer_size(size) : h.contract != "video-filter/1"))
     return 0;
-  const uint32_t req[] = {h.instance, layer ? MapLayer : MapFilter, uint32_t(size), pair.first, pair.second};
+  const uint32_t req[] = {h.instance, layer ? MapLayer : MapFilter, uint32_t(size)};
   const auto *header = reinterpret_cast<const uint8_t *>(req);
   int result = 0;
 #ifdef _WIN32
@@ -177,8 +177,7 @@ int32_t filter(void *ctx, uint8_t *pixels, size_t size, const StreamingFrameMeta
   auto &host = *static_cast<Host *>(ctx);
   PlaneBuffer dest{pixels, size};
   if (host.next.empty()) {
-    FilterLocality locality;
-    const int ready = video::stage_filter(host, pixels, size, locality);
+    const int ready = video::stage_filter(host, pixels, size);
     if (ready < 0) return -1;
     return transfer(ctx, ready ? MappedFilter : Filter, {meta, sizeof(*meta)},
                     ready ? Buffer{} : Buffer{pixels, size}, &dest, replace, size) ? 0 : -1;

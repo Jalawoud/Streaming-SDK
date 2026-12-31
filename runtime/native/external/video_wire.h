@@ -1,12 +1,11 @@
 #pragma once
 #include "draw_wire.h"
-#include "filter_locality.h"
 #include "repair_provider.h"
 
 namespace external::video {
 // Returns 1 when the exact frame was staged, 0 for ordinary IPC and -1
 // for a broken exchange. Only unwrapped filter requests use this path.
-int stage_filter(Host &host, const uint8_t *pixels, size_t size, FilterLocality &locality);
+int stage_filter(Host &host, const uint8_t *pixels, size_t size);
 
 // All operations are relative to an inspected role, never selected by a peer.
 // The base Filter response can be unchanged, checked spans or a full picture.

@@ -490,10 +490,10 @@ unsafe extern "C" fn streaming_pixel_share(
     packet: *const u8,
     handle: usize,
 ) -> i32 {
-    // SAFETY: the host lends the current channel, five u32s and a sealed
+    // SAFETY: the host lends the current channel, three u32s and a sealed
     // pixel descriptor (or reduced-access section) for this exchange.
     let channel = unsafe { &*channel.cast::<Channel>() };
-    let request = unsafe { std::slice::from_raw_parts(packet, 20) };
+    let request = unsafe { std::slice::from_raw_parts(packet, 12) };
     let Some(mut guard) = Budget::acquire(&channel.process, || active(channel)) else {
         return -1;
     };

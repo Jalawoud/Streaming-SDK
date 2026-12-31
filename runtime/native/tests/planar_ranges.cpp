@@ -1,63 +1,12 @@
 // Build with c++ -std=c++17 -Wall -Wextra -Werror -Iclient/include.
 // Independent of SDL or a display. Exercise both ends of the private codec.
 #include "../external/planes.h"
-#include "../external/filter_locality.h"
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
 
-#ifdef __linux__
-static void check_locality() {
-  auto current = [] {
-    cpu_set_t mask{};
-    assert(!sched_getaffinity(0, sizeof(mask), &mask));
-    return mask;
-  };
-  const auto before = current();
-  if (CPU_COUNT(&before) < 4 || CPU_COUNT(&before) != sysconf(_SC_NPROCESSORS_ONLN)) return;
-  unsigned first = 0;
-  while (!CPU_ISSET(first, &before)) ++first;
-  unsigned second = first + 1;
-  while (!CPU_ISSET(second, &before)) ++second;
-  const external::FilterPair pair{first, second};
-  cpu_set_t reduced{};
-  CPU_SET(first, &reduced);
-  CPU_SET(second, &reduced);
-  {
-    external::FilterLocality guard;
-    guard.enter(pair);
-    const auto selected = current();
-    assert(CPU_EQUAL(&reduced, &selected));
-  }
-  const auto restored = current();
-  assert(CPU_EQUAL(&before, &restored));
-  // A new external policy during a callback wins, including later calls.
-  unsigned third = second + 1;
-  while (!CPU_ISSET(third, &before)) ++third;
-  CPU_SET(third, &reduced);
-  {
-    external::FilterLocality guard;
-    guard.enter(pair);
-    assert(!sched_setaffinity(0, sizeof(reduced), &reduced));
-  }
-  const auto policy = current();
-  assert(CPU_EQUAL(&reduced, &policy));
-  {
-    external::FilterLocality guard;
-    guard.enter(pair);
-    const auto unchanged = current();
-    assert(CPU_EQUAL(&policy, &unchanged));
-  }
-  assert(!sched_setaffinity(0, sizeof(before), &before));
-  std::puts("filter scheduling and affinity restoration passed");
-}
-#endif
-
 int main() {
   using namespace external;
-#ifdef __linux__
-  check_locality();
-#endif
   for (size_t size : {1, 4095, 4096, 8191, 8192, 8193, 98304, 3110400}) {
     Bytes original(size, 0x35);
     for (size_t offset : {size_t{0}, size / 2, size - 1, size}) {
