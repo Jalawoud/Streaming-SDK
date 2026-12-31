@@ -168,6 +168,7 @@ struct Pending {
     proposal: Proposal,
     question: launcher::Question,
     confirmation: Option<Value>,
+    protected_menu: bool,
 }
 
 /// Never shared between hooks or carried to a subsequent activation.
@@ -709,6 +710,7 @@ impl Scope {
             proposal,
             question,
             confirmation,
+            protected_menu: false,
         });
         Ok(None) // Continue observations while the trusted user prompt is open.
     }
@@ -737,6 +739,7 @@ impl Scope {
             self.pending = Some(pending);
             return None;
         };
+        pending.protected_menu |= pending.question.protected_menu();
         // A second independent ticket is required before releasing any
         // snapshot. A stale answer to the ordinary prompt cannot satisfy it.
         if accepted && let Some(confirm) = pending.confirmation.take() {
@@ -768,6 +771,7 @@ impl Scope {
                         self.launcher.as_ref()?.revoked.clone(),
                         self.current.clone(),
                         &self.grants,
+                        pending.protected_menu,
                     );
                     navigation.is_some()
                 });

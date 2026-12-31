@@ -15,6 +15,7 @@ const BUTTONS: [(u32, &str); 6] = [
 ];
 const EXPIRY_MS: u64 = 250;
 const OPEN_EVENT: u64 = 7;
+const BACK_EVENT: u64 = 6;
 
 // Match the approved controller-hook bound. Admission fails visibly at
 // capacity. Input sampling never allocates and never waits for a registrant.
@@ -47,6 +48,7 @@ pub(super) struct Lease {
     heartbeat: AtomicU64,
     pending: AtomicU64,
     capture: bool,
+    protected_menu: bool,
     buttons: Option<Buttons>,
 }
 
@@ -94,6 +96,7 @@ impl Navigation {
         revoked: Arc<AtomicBool>,
         worker: Current,
         grants: &BTreeSet<Grant>,
+        protected_menu: bool,
     ) -> Option<Arc<Lease>> {
         let suffix = hook.strip_prefix("core.session-hooks")?;
         let mut slots = self.leases.lock().ok()?;
@@ -119,6 +122,7 @@ impl Navigation {
             heartbeat: AtomicU64::new(0),
             pending: AtomicU64::new(0),
             capture: grants.contains(&Grant::NavigationCapture),
+            protected_menu,
             buttons: grants.contains(&Grant::NavigationButtons).then(|| Buttons {
                 valid: AtomicBool::new(false),
                 history: Mutex::new(History {
@@ -307,7 +311,7 @@ impl Cursor {
             if let Some(buttons) = &lease.buttons {
                 buttons.observe(lease.now(), (own || panel.is_none()).then_some(current));
             }
-            if own && lease.capture {
+            if own && (lease.capture || lease.protected_menu) {
                 self.capture_pad = true;
                 self.captured |= current;
             }
@@ -315,6 +319,15 @@ impl Cursor {
                 continue;
             };
             if own {
+                // Back is a semantic event for this focused menu alone.
+                // Holding the opener as focus changes must not close it.
+                if lease.protected_menu
+                    && was_open
+                    && ((current == OPEN && previous & OPEN != OPEN)
+                        || (edge && request == lease.image))
+                {
+                    lease.push(BACK_EVENT);
+                }
                 for (index, &(mask, _)) in BUTTONS.iter().enumerate() {
                     if current & mask == 0 {
                         continue;
@@ -355,6 +368,7 @@ mod tests {
                 revoked.clone(),
                 Arc::new(|| true),
                 &BTreeSet::from([Grant::Navigation]),
+                false,
             )
             .unwrap();
         let mut request = |focused, image| {
@@ -385,6 +399,7 @@ mod tests {
                 Default::default(),
                 Arc::new(|| true),
                 &BTreeSet::from([Grant::Navigation]),
+                false,
             )
             .unwrap()
         };
@@ -425,6 +440,7 @@ mod tests {
             heartbeat: AtomicU64::new(0),
             pending: AtomicU64::new(OPEN_EVENT),
             capture: false,
+            protected_menu: false,
             buttons: None,
         });
         nav.leases.lock().unwrap()[0] = Arc::downgrade(&lease);
@@ -458,6 +474,7 @@ mod tests {
                 revoked.clone(),
                 Arc::new(|| true),
                 &BTreeSet::new(),
+                false,
             )
             .unwrap();
         assert!(
@@ -467,6 +484,7 @@ mod tests {
                 Default::default(),
                 Arc::new(|| true),
                 &BTreeSet::new(),
+                false,
             )
             .is_none()
         );
@@ -519,6 +537,7 @@ mod tests {
                 Default::default(),
                 Arc::new(|| true),
                 &BTreeSet::new(),
+                false,
             )
             .unwrap();
         cursor.route(&nav, true, Some(&panel), Some(0x1000));

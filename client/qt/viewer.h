@@ -359,8 +359,19 @@ public:
       if (!number.toULongLong() || QByteArray::number(number.toULongLong()) != number) return;
       ticket = number;
       proposal = body["proposal"].toObject();
-      const auto text = hookIdentity(id, body["digest"]) && valid(proposal)
+      auto text = hookIdentity(id, body["digest"]) && valid(proposal)
           ? question(id, digest) : QString{};
+      // Only the trusted viewer can offer to withhold game input. No new
+      // button data is sent to the scene. An old receipt covers navigation
+      // alone, so keep its answer and its saved identity separate.
+      const bool protect = body.contains("protect_gamepad");
+      if (protect && !text.isEmpty()) {
+        const auto scopes = proposal["scopes"].toArray();
+        if (body["protect_gamepad"] != true || proposal["op"] != "access" ||
+            !scopes.contains("navigation.menu") || scopes.contains("navigation.buttons") ||
+            scopes.contains("navigation.capture")) text.clear();
+        else text += tr(" Menu focus pauses player one's game input. Start+Y goes back.");
+      }
       if (text.isEmpty()) {
         respond(child, "deny");
         clear();
@@ -368,15 +379,17 @@ public:
       }
       // Persist access only. Actions such as quit, settings changes and
       // controller adjustments always require a fresh user decision.
+      const QByteArray allow = protect ? "allow-focus" : "allow";
       QString permission;
       if (host.rememberAccess && !digest.isEmpty() && proposal["op"] == "access" &&
           !proposal.contains("combinations")) {
-        const auto subject = QJsonDocument(QJsonArray{id, digest, target.identity,
-            target.endpoint, target.app, proposal}).toJson(QJsonDocument::Compact);
+        QJsonArray identity{id, digest, target.identity, target.endpoint, target.app, proposal};
+        if (protect) identity.append("protect_gamepad");
+        const auto subject = QJsonDocument(identity).toJson(QJsonDocument::Compact);
         permission = "viewerPermissions/v1/" + QString::fromLatin1(
             QCryptographicHash::hash(subject, QCryptographicHash::Sha256).toHex());
         if (permissionMatches(PermissionSettings{}, permission, true)) {
-          respond(child, "allow");
+          respond(child, allow);
           clear();
           return;
         }
@@ -394,10 +407,10 @@ public:
       });
       const auto prompt = permission.isEmpty() ? text :
           text + tr("\nRemember this approval for this plugin and game.");
-      host.ask(prompt, [this, guard, current, permission](bool yes) {
+      host.ask(prompt, [this, guard, current, permission, allow](bool yes) {
         if (!current() || approved) return;
         approved = yes && !clock.hasExpired(29000);
-        const bool sent = respond(*guard, approved ? "allow" : "deny");
+        const bool sent = respond(*guard, approved ? allow : QByteArray("deny"));
         if (sent && approved && !permission.isEmpty()) PermissionSettings{}.setValue(permission, true);
         if (!sent || !approved ||
             proposal["op"] == "access" || proposal["op"] == "confirm-settings-transfer" ||

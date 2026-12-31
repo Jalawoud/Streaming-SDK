@@ -17,6 +17,7 @@ pub(super) fn current() -> Option<Arc<Launcher>> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Response {
     Allow,
+    AllowFocusedMenu,
     Deny,
     Applied,
 }
@@ -64,7 +65,21 @@ impl Launcher {
         let (reply, answer) = mpsc::sync_channel(1);
         *slot = Some(Slot { ticket, reply });
         drop(slot);
-        let body = json!({"ticket":ticket.to_string(),"id":id,"digest":digest,"proposal":proposal});
+        // Offer a local input policy outside the plugin's requested scopes.
+        // Older launchers can authorize navigation as before. Their ordinary
+        // "allow" must never authorize suppression of other game controls.
+        let offer = proposal["op"] == "access"
+            && proposal["scopes"].as_array().is_some_and(|s| {
+                s.iter().any(|v| v == "navigation.menu")
+                    && !s
+                        .iter()
+                        .any(|v| v == "navigation.capture" || v == "navigation.buttons")
+            });
+        let mut body =
+            json!({"ticket":ticket.to_string(),"id":id,"digest":digest,"proposal":proposal});
+        if offer {
+            body["protect_gamepad"] = Value::Bool(true);
+        }
         self.send("ask", &body.to_string());
         Ok(Question {
             owner: self.clone(),
@@ -72,6 +87,7 @@ impl Launcher {
             answer,
             at: Instant::now(),
             committing: false,
+            protected_menu: offer.then_some(false),
         })
     }
 
@@ -96,6 +112,7 @@ impl Launcher {
         };
         let reply = match command {
             "allow" => Response::Allow,
+            "allow-focus" => Response::AllowFocusedMenu,
             "deny" => Response::Deny,
             "applied" => Response::Applied,
             _ => return false,
@@ -122,14 +139,25 @@ pub(super) struct Question {
     answer: mpsc::Receiver<Response>,
     at: Instant,
     committing: bool,
+    protected_menu: Option<bool>,
 }
 
 impl Question {
+    pub(super) fn protected_menu(&self) -> bool {
+        self.protected_menu == Some(true)
+    }
+
     pub(super) fn poll(&mut self, access: bool) -> Option<bool> {
         if self.at.elapsed() >= EXPIRY || !self.owner.active() {
             return Some(false);
         }
         match self.answer.try_recv() {
+            Ok(Response::AllowFocusedMenu)
+                if access && !self.committing && self.protected_menu.is_some() =>
+            {
+                self.protected_menu = Some(true);
+                Some(true)
+            }
             Ok(Response::Allow) if !self.committing && access => Some(true),
             Ok(Response::Allow) if !self.committing => {
                 self.committing = true;

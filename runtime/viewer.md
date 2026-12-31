@@ -301,16 +301,29 @@ Named surfaces have separate eight-row capacities and do not expose or consume l
   Start+Y sends `open` to all live subscribers. Only when its own topmost focused
   overlay has the same ID suffix
   and worker image can it receive `up`, `down`, `left`, `right`, `select` or `back`.
-  These map to D-pad, A and B presses. Only consumed buttons are withheld through release.
+  These map to D-pad, A and B presses. Consumed buttons stay withheld through release.
   Focus loss clears the queue. After a 250 ms poll gap, pending actions expire and capture
   stops until the next poll. Revocation and teardown release the route. The disconnect
   and visibility chords remain host controls. Navigation cannot confirm a launcher prompt.
+* For menus that request only semantic navigation, the trusted viewer can
+  also offer to pause player one's game input during menu focus. It sends
+  `protect_gamepad: true` in the launcher envelope outside the plugin's
+  proposal. The launcher describes this behavior in its prompt and returns
+  `allow-focus` only on approval. The receipt is separate from ordinary
+  navigation. Older launchers can still answer `allow` to withhold only the
+  buttons consumed by navigation. With focus protection active, pressing
+  Start+Y again in the focused menu sends one `back` action. The viewer
+  keeps all other controls local. The plugin receives no extra button data
+  or grants. A menu that requests raw buttons or explicit capture keeps its
+  declared behavior.
 * Isolated `controller-source/1` providers that see `STREAMING_OPEN_ISOLATED`
   can pulse `STREAMING_PAD_REQUEST_MENU` in player one's `controllers()`
   result instead of synthesizing Start+Y. Release it between requests. The
   viewer strips this bit from every player. During focused playback with
   no panel open, a rising edge delivers `open` to a live, approved
-  `navigation.menu` hook from the same image. Otherwise it is discarded.
+  `navigation.menu` hook from the same image. The same edge can send
+  `back` while that hook's menu has approved focus protection. Otherwise
+  it is discarded.
   No approval information flows back to the controller. The request alone
   does not suppress any physical buttons or grant capture.
 * To recognize custom shortcuts, add `navigation.buttons` alongside `navigation.menu`.

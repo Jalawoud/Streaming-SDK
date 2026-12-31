@@ -54,6 +54,103 @@ fn navigation_consent_ends_with_this_hook() {
 }
 
 #[test]
+fn protected_menu_needs_a_distinct_answer_and_shares_only_semantic_events() {
+    let stop = Cancellation::default();
+    let panel = crate::desktop::Panel {
+        name: ".test".into(),
+        focus: true,
+        image: Some([0; 32]),
+        ..Default::default()
+    };
+    for (answer, protect) in [("1 allow", false), ("1 allow-focus", true)] {
+        let state = Arc::new(Viewer::default());
+        let mut menu = scope(&state, &[Grant::Navigation]);
+        assert!(menu.request(&stop, 1, READ).unwrap().is_none());
+        menu.answer(answer);
+        assert!(menu.complete(&stop).unwrap().1.is_some());
+        let mut cursor = navigation::Cursor::default();
+        cursor.route(&state.navigation, true, None, Some(0));
+        assert_eq!(
+            cursor.route(&state.navigation, true, None, Some(0x8010)),
+            0x8010
+        );
+        assert!(!cursor.capture_pad);
+        let mut read = || serde_json::from_slice::<Value>(&menu.snapshot().unwrap()).unwrap();
+        assert_eq!(read(), json!({"version":1,"navigation":["open"]}));
+        // No phantom Back while the opening chord is still held.
+        for mask in [0x8010, 0, 0x0400, 0] {
+            cursor.route(&state.navigation, true, Some(&panel), Some(mask));
+            assert_eq!(cursor.capture_pad, protect);
+        }
+        assert_eq!(read(), json!({"version":1,"navigation":[]}));
+        for mask in [0x8010, 0x8010, 0] {
+            cursor.route(&state.navigation, true, Some(&panel), Some(mask));
+        }
+        let expected = if protect { vec!["back"] } else { vec![] };
+        assert_eq!(read(), json!({"version":1,"navigation":expected}));
+        let other = crate::desktop::Panel {
+            image: Some([1; 32]),
+            ..panel.clone()
+        };
+        cursor.route(&state.navigation, true, Some(&other), Some(0x4000));
+        assert!(!cursor.capture_pad);
+        cursor.route(&state.navigation, false, Some(&panel), Some(0x4000));
+        assert!(!cursor.capture_pad);
+        menu.answer("revoke");
+        cursor.route(&state.navigation, true, Some(&panel), Some(0x4000));
+        assert!(!cursor.capture_pad);
+    }
+    for grants in [
+        vec![Grant::Read],
+        vec![Grant::Navigation, Grant::NavigationButtons],
+        vec![Grant::Navigation, Grant::NavigationCapture],
+    ] {
+        let state = Arc::new(Viewer::default());
+        let mut menu = scope(&state, &grants);
+        assert!(menu.request(&stop, 1, READ).unwrap().is_none());
+        menu.answer("1 allow-focus");
+        assert!(menu.complete(&stop).unwrap().1.is_none());
+        assert!(menu.navigation.is_none());
+    }
+}
+
+#[test]
+fn protected_focus_stays_with_the_approved_menu_across_subscribers() {
+    let state = Arc::new(Viewer::default());
+    let stop = Cancellation::default();
+    let mut a = scope(&state, &[Grant::Navigation]);
+    let mut b = scope(&state, &[Grant::Navigation]);
+    b.id = "core.session-hooks.other".into();
+    b.digest = Some([1; 32]);
+    for (menu, answer) in [(&mut a, "1 allow-focus"), (&mut b, "1 allow")] {
+        assert!(menu.request(&stop, 1, READ).unwrap().is_none());
+        menu.answer(answer);
+        assert!(menu.complete(&stop).unwrap().1.is_some());
+    }
+    let first = crate::desktop::Panel {
+        name: ".test".into(),
+        focus: true,
+        image: a.digest,
+        ..Default::default()
+    };
+    let next = crate::desktop::Panel {
+        name: ".other".into(),
+        image: b.digest,
+        ..first.clone()
+    };
+    let mut cursor = navigation::Cursor::default();
+    for (owner, protect) in [(&first, true), (&next, false), (&first, true)] {
+        cursor.route(&state.navigation, true, Some(owner), Some(0));
+        cursor.route(&state.navigation, true, Some(owner), Some(0x8010));
+        assert_eq!(cursor.capture_pad, protect);
+        let actions = if protect { vec!["back"] } else { vec![] };
+        let read = |s: &mut Scope| serde_json::from_slice::<Value>(&s.snapshot().unwrap()).unwrap();
+        assert_eq!(read(&mut a), json!({"version":1,"navigation":actions}));
+        assert_eq!(read(&mut b), json!({"version":1,"navigation":[]}));
+    }
+}
+
+#[test]
 fn menu_buttons_preserve_taps_and_capture_only_the_owning_panel() {
     let stop = Cancellation::default();
     let state = Arc::new(Viewer::default());
