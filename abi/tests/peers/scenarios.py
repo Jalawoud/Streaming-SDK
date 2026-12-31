@@ -237,6 +237,9 @@ def discovery():
     if os.name == "nt":
         # Linux-only definitions in src/constants and the GNU Windows additions.
         linux = {
+            # Local filter snapshots are an optional Linux library export.
+            # Windows imports independent worker executables only.
+            "streaming_client_plugins::plugins::local::MAX_DATA",
             "streaming_host_encode::MODULE",
             "streaming_host_encode_pyrowave::PyroWaveProvider::PREPARE_RTX_HDR",
             "streaming_host_plugins::observers::MAX_CONFIG",
@@ -258,7 +261,9 @@ def discovery():
                 and values[processing + "PCM_OBSERVE"] == "session.pcm_observe.v1"
                 and values[processing + "GAMEPAD_OBSERVE"] == "session.gamepad_observe.v1"
                 and values[processing + "samples::PcmObservation::MAX_FRAMES"] == 80
-                and values["streaming_client_plugins::plugins::local::MAX_IMAGE"] == 3 * 1024 * 1024)
+                and values["streaming_client_plugins::plugins::local::MAX_IMAGE"] == 3 * 1024 * 1024
+                and values.get("streaming_client_plugins::plugins::local::MAX_DATA")
+                == (None if os.name == "nt" else 128 * 1024))
 
     s.call("constants", result=valid_constants)
     s.run(prefix=("catalog", "domains", "constants"))
