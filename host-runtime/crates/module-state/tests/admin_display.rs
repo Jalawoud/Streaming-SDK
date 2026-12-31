@@ -127,11 +127,15 @@ mod qualification {
         let seat = dir.join("seat-a");
         File::create_new(&seat)?;
         let opened = Arc::new(AtomicUsize::new(0));
+        let delay_next = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cancelled_after_lock = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let session = |resource: &str| -> Result<SessionInterfaces, Error> {
             let mut graph =
                 SessionInterfaces::new(None)?.with_settings(PluginSettings::new(db.clone()));
             let path = dir.join(resource);
             let calls = opened.clone();
+            let delay = delay_next.clone();
+            let observed = cancelled_after_lock.clone();
             graph.register_display_adapter(
                 "fixture.mock",
                 resource,
@@ -155,6 +159,15 @@ mod qualification {
                         drop(lock);
                         Ok(())
                     });
+                    if delay.swap(false, Ordering::AcqRel) {
+                        let end = Instant::now() + Duration::from_secs(3);
+                        while !cancelled() && Instant::now() < end {
+                            std::thread::sleep(Duration::from_millis(2));
+                        }
+                        observed.store(cancelled(), Ordering::Release);
+                        // Simulate an OS completion racing a withdrawal. The
+                        // broker must discard it and let cleanup release the lock.
+                    }
                     decision.fulfill(Ok(()))
                 },
             )?;
@@ -344,6 +357,28 @@ mod qualification {
             assert!(OPEN.call(&fresh, &()).is_err());
         }
         wait_released(&seat);
+        {
+            let pending = provider(&admin, "seat-a")?;
+            let approval = review(&db, &admin, "seat-a");
+            delay_next.store(true, Ordering::Release);
+            std::thread::scope(|scope| -> Result<(), Error> {
+                let waiting = scope.spawn(|| {
+                    let caller = pending.builtin("fixture.host", &calls).unwrap();
+                    OPEN.call(&caller, &())
+                });
+                let until = Instant::now() + Duration::from_secs(2);
+                while !held(&seat) {
+                    assert!(Instant::now() < until, "the temporary lease never opened");
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                permissions::decide(&db, decision(&approval, Action::Revoke))?;
+                assert!(waiting.join().unwrap().is_err());
+                Ok(())
+            })?;
+            wait_released(&seat);
+            assert!(cancelled_after_lock.load(Ordering::Acquire));
+            assert_eq!(opened.load(Ordering::Relaxed), 6);
+        }
         let consumer = signed(Level::Admin, false)?;
         let run = || session("seat-a")?.run_consumer(&db, &consumer, &grants());
         assert!(run().is_err());
@@ -353,9 +388,9 @@ mod qualification {
         )?;
         run()?;
         wait_released(&seat);
-        assert_eq!(opened.load(Ordering::Relaxed), 6);
+        assert_eq!(opened.load(Ordering::Relaxed), 7);
         println!(
-            "Admin display grants, scoped preparation, release, live revocation, replacement, idle exit and one-shot cleanup passed."
+            "Admin display grants, scoped preparation, release, live and mid-prepare revocation, late completion, replacement, idle exit and one-shot cleanup passed."
         );
         Ok(())
     }

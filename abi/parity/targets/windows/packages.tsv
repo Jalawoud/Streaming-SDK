@@ -1,2 +1,3 @@
 host-plugins	streaming_host_plugins::interfaces::display::active_targets	direct	packages.display.active_targets	Enumerate active display targets through the SDK display interface.
 host-plugins	streaming_host_plugins::protected::builtin_store	lifecycle	packages.@share.protected_builtin	Export the approved local operator store restricted to the configured built-in module identity.
+host	streaming_host_sdk::gpu::d3d11	owner	packages.assigned.review	The native owner handles d3d11 for a reviewed assignment. The package endpoint exposes review only.

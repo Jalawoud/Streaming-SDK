@@ -28,6 +28,10 @@ windows-sys = { version = "0.61", features = [
 [target.'cfg(all(windows, target_arch = "x86_64"))'.dev-dependencies]
 streaming-host-services.workspace = true
 
+streaming-host-module-state = { path = "../module-state" }
+ed25519-dalek = { version = "2", features = ["pem"] }
+getrandom = { version = "0.3", features = ["std"] }
+
 [dev-dependencies]
 streaming-host-sdk = { workspace = true, features = ["lifecycle-tests", "json"] }
 serde = { version = "1", features = ["derive"] }
@@ -42,3 +46,7 @@ unused_must_use = "deny"
 
 [lints.clippy]
 disallowed_methods = "deny"
+
+[[test]]
+name = "live_desktop"
+harness = false

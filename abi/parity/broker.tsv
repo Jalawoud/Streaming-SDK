@@ -73,3 +73,4 @@ host	streaming_host_sdk::cpu_processor::Processor::process	owner	broker.processo
 host	streaming_host_sdk::cpu_processor::serve	owner	broker.processor.process	Receive one approved software stream in the restricted CPU processor worker.
 groups/adapter	streaming_peer_worker::TrustedTable::query	owner	broker.builtin	Query the explicitly trusted resident peer table. Loading arbitrary libraries remains outside this API.
 groups/adapter	streaming_peer_worker::trusted_router	owner	broker.builtin	Adapt an already trusted table to a scoped router for host registration. This entry point accepts no filesystem path.
+host-plugins	streaming_host_plugins::interfaces::SessionInterfaces::builtin_for_observation	owner	broker.consumer	The host supplies a live PLAY and connection check for observation dispatch. Only trusted code can bind an authenticated caller.

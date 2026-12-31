@@ -927,6 +927,7 @@ pub(in crate::moonlight) fn prepare(
             earlier_encode_inconclusive = true;
             let hooks = ctx.hooks.clone();
             hooks.configure_encoder(&mut encode_config);
+            let input_kind = encode_config.input;
             let color = hooks.prepare_color(&mut encode_config, ctx.logger);
             cause = "encoder initialization failed for the captured format";
             let encoder = EncoderModule::start_configured(
@@ -935,7 +936,7 @@ pub(in crate::moonlight) fn prepare(
                 encode_config,
                 &mut request,
                 ctx.hooks.prefer_encoder(),
-                move |context| hooks.picture_encoder(context, color),
+                move |context| hooks.desktop_encoder(context, color, input_kind),
             )?;
             cause = "the encoder could not bind to the pending PLAY request";
             encoder.bind_admission(attempt.target())?;

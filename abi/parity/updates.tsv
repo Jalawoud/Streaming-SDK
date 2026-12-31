@@ -9,6 +9,7 @@ modules/updates	streaming_updates::configured	direct	updates.configured	Resolve 
 modules/updates	streaming_updates::describe	direct	updates.describe	Print the SDK's tab-separated coordinates for one approved module.
 modules/updates	streaming_updates::execute	direct	updates.execute	Dispatch one named action against a pinned component or native module and serialize the SDK Outcome.
 modules/updates	streaming_updates::execute_with	callback	updates.execute	For peer-validated modules the scoped validator can reject installation after signature and digest checks. The signed fixture verifies retry.
+modules/updates	streaming_updates::fetch_https	owner	updates.execute	The trusted distribution selects the repository and byte limit. Its bounded HTTPS fetch requires separate release verification and is not exposed as a worker network service.
 modules/updates	streaming_updates::library_format	direct	updates.library_format	Pass raw bytes to the current platform's library format check.
 modules/updates	streaming_updates::selected	direct	updates.selected	Recheck the active selection for built-in validators. Return metadata or null, with payload available through selected_bytes.
 modules/updates	streaming_updates::selected_with	callback	updates.selected	Recheck a peer-validated package on each read. The fixture verifies that a changed validator can refuse access after installation.

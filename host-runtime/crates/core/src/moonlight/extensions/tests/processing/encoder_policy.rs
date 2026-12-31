@@ -98,7 +98,7 @@ fn report(s: &Signed) -> Option<EncoderObservation> {
     metadata(s, "last-keyframe")
 }
 
-fn metadata<T: serde::de::DeserializeOwned>(s: &Signed, key: &str) -> Option<T> {
+pub(super) fn metadata<T: serde::de::DeserializeOwned>(s: &Signed, key: &str) -> Option<T> {
     rusqlite::Connection::open_with_flags(&s._db.0, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .unwrap()
         .query_row(

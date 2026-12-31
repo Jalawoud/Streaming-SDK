@@ -43,3 +43,15 @@ pub const ENCODER_OBSERVE: Hook<EncoderObservation, ()> = Hook::new("session.enc
 /// A host-owned capture attempt settled. No image, target identity or device access.
 #[cfg(feature = "interfaces")]
 pub const CAPTURE_OBSERVE: Hook<CaptureObservation, ()> = Hook::new("session.capture_observe.v1");
+
+#[cfg(feature = "interfaces")]
+mod samples;
+#[cfg(feature = "interfaces")]
+pub use samples::{GamepadControl, GamepadObservation, PcmObservation};
+
+/// Optional signed User observation of stereo samples. Independent of AUDIO_PLAN.
+#[cfg(feature = "interfaces")]
+pub const PCM_OBSERVE: Hook<PcmObservation, ()> = Hook::new("session.pcm_observe.v1");
+/// Optional signed User observation of translated local controller events.
+#[cfg(feature = "interfaces")]
+pub const GAMEPAD_OBSERVE: Hook<GamepadObservation, ()> = Hook::new("session.gamepad_observe.v1");

@@ -973,6 +973,7 @@ pub const METHOD_PACKAGES_MODULE_RUN_PROTECTED: &str = "module.run_protected";
 pub const METHOD_PACKAGES_PROTECTED_SERVE_CORE: &str = "protected.serve_core";
 pub const METHOD_PACKAGES_PROTECTED_SERVE_MODULE: &str = "protected.serve_module";
 pub const METHOD_PACKAGES_DISPLAY_ACTIVE_TARGETS: &str = "display.active_targets";
+pub const METHOD_PACKAGES_ASSIGNED_REVIEW: &str = "assigned.review";
 pub const METHOD_PACKAGES_ENCODER_REVIEW: &str = "encoder.review";
 pub const METHOD_PACKAGES_PERMISSIONS_VALIDATE: &str = "permissions.validate";
 pub const METHOD_PACKAGES_PERMISSIONS_LIST: &str = "permissions.list";

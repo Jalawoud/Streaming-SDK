@@ -44,12 +44,11 @@ fn without_device(root: &Path) -> Result<(), Error> {
         let err = session
             .register_with_media(&module, CHECK.interface, CHECK.major, &selected)
             .unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "Windows isolated workers do not support media device grants"
-        );
+        assert_eq!(err.to_string(), "expected a canonical DXGI adapter LUID");
         assert!(streaming_host_plugins::permissions::list(&db)?.is_empty());
-        fixture::report("PASS signed GPU Windows device grant declined before approval or launch");
+        fixture::report(
+            "PASS signed GPU Windows malformed adapter selector declined before approval or launch",
+        );
     }
     #[cfg(target_os = "linux")]
     let selected = WorkerMedia {

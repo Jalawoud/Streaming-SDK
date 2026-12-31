@@ -1157,7 +1157,7 @@ impl PairingHandler {
             if path == "/serverinfo" && alias.is_some() && worker_entry.is_none() {
                 self.pairing
                     .authorize_launch(transport.leaf()?, || Ok(()))?;
-                if !parallel {
+                if !parallel && !alias.is_some_and(|(namespace, _)| ext.is_target(namespace)) {
                     return Err(Failure::Invalid);
                 }
                 ext.exclusive(&fields)?;

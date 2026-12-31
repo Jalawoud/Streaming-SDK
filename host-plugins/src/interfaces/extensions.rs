@@ -24,12 +24,15 @@ use streaming_security::session::{Play, Subject};
 pub(super) struct BoundPlay<'a> {
     pub(super) play: Play<'a>,
     live: Option<&'a std::sync::atomic::AtomicBool>,
+    authorized: Option<&'a (dyn Fn() -> bool + Sync)>,
 }
 
 impl BoundPlay<'_> {
     pub(super) fn active(self) -> bool {
-        self.live
-            .is_none_or(|gate| gate.load(std::sync::atomic::Ordering::Acquire))
+        self.authorized.is_none_or(|check| check())
+            && self
+                .live
+                .is_none_or(|gate| gate.load(std::sync::atomic::Ordering::Acquire))
     }
 }
 
@@ -269,6 +272,7 @@ impl SessionInterfaces {
         host.play = Some(BoundPlay {
             play: Play { stream, subject },
             live: None,
+            authorized: None,
         });
         Ok(host)
     }
@@ -287,6 +291,27 @@ impl SessionInterfaces {
         host.play = Some(BoundPlay {
             play: Play { stream, subject },
             live: Some(live),
+            authorized: None,
+        });
+        Ok(host)
+    }
+
+    /// Host-only callback for sensitive reports. Recheck the connection and
+    /// device after waiting for the endpoint, before handing over any samples.
+    pub fn builtin_for_observation<'a>(
+        &'a self,
+        grants: &'a [Grant],
+        stream: &'a StreamInfo,
+        subject: &'a Subject,
+        live: &'a std::sync::atomic::AtomicBool,
+        authorized: &'a (dyn Fn() -> bool + Sync),
+        deadline: Instant,
+    ) -> Result<impl Services + 'a, Error> {
+        let mut host = self.scoped_builtin("moonlight", grants, Some(deadline))?;
+        host.play = Some(BoundPlay {
+            play: Play { stream, subject },
+            live: Some(live),
+            authorized: Some(authorized),
         });
         Ok(host)
     }
@@ -518,6 +543,10 @@ impl Access<'_> {
                 && self.play.is_none_or(BoundPlay::active)
                 && (!matches!(operation, "encoder_observe" | "capture_observe")
                     || self.play.is_some_and(|p| p.live.is_some()))
+                && (!matches!(operation, "pcm_observe" | "gamepad_observe")
+                    || self
+                        .play
+                        .is_some_and(|p| p.authorized.is_some() && p.live.is_some()))
                 && self.routes.extensions.processing.permits(
                     operation,
                     &run,

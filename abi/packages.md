@@ -54,7 +54,8 @@ A local operator can explicitly share `protected_core` on Linux, macOS and Windo
 
 * On Linux and Windows, `module.session_scope` applies the [session selector](../host-plugins/src/interfaces/extensions/plans.rs) to a verified signed User provider. Each change requires approval. Invalid selectors clear the selection.
 * On Linux, local-only `module.run_protected` uses the protected-state service. Local-only `protected.serve_core` takes the numeric client UID and `protected.serve_module` takes `{"uid":1000,"id":"example","pinned_key":"/trusted/example.pem"}`. These calls block while serving. The SDK retains its native operator and identity checks.
-* `encoder.review` on Linux takes a signed playback encoder configuration path and returns its review. `display.active_targets` on Windows returns active display targets.
+* `assigned.review` accepts a trusted [assignment file](../host-plugins/assigned.md) path. Only the host can attach a worker to a resource.
+* `encoder.review` on Linux and Windows takes a signed playback encoder configuration path and returns its review. `display.active_targets` on Windows returns active display targets.
 
 ## Administration
 

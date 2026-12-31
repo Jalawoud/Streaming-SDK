@@ -496,6 +496,20 @@ pub(super) fn prepare(
     color_retry: &mut CaptureColorRetry<'_>,
     deadline: Instant,
 ) -> Result<Prepared, Error> {
+    #[cfg(test)]
+    if ctx.pairing.extensions.test_synthetic_desktop {
+        // Use ordinary PLAY, encoding and transport with a black video source.
+        // Never acquire a desktop, lease or input device in this test.
+        assert!(
+            !ctx.hooks
+                .client
+                .as_ref()
+                .unwrap()
+                .grants()
+                .uses_input_provider()
+        );
+        return remote_input::prepare(ctx, remote_input_key.0, config, attempt, settings, deadline);
+    }
     if ctx.hooks.client.as_ref().is_some_and(|s| s.input_only) {
         return remote_input::prepare(ctx, remote_input_key.0, config, attempt, settings, deadline);
     }
@@ -780,6 +794,7 @@ pub(super) fn prepare(
         control.set_hdr(picture_hdr_state(&first, config));
     }
     ctx.hooks.configure_encoder(&mut encode_config);
+    let input_kind = encode_config.input;
     let color = ctx.hooks.prepare_color(&mut encode_config, ctx.logger);
     let mut registry = ctx.pairing.encoder().playback_registry(&encode_config);
     ctx.hooks.attach_encoder_policy(&mut registry);
@@ -818,7 +833,7 @@ pub(super) fn prepare(
         encode_config,
         &mut request,
         ctx.hooks.prefer_encoder(),
-        move |context| hooks.picture_encoder(context, color),
+        move |context| hooks.desktop_encoder(context, color, input_kind),
     )
     .inspect_err(&mut retry_sdr)?;
     encoder
@@ -1985,6 +2000,16 @@ fn stream(
             .client
             .as_ref()
             .is_some_and(|s| s.remote_monitor().is_some());
+    #[cfg(all(test, target_os = "linux"))]
+    if paused && ctx.pairing.extensions.test_synthetic_desktop {
+        // Only a real authenticated media disconnect may retain the fixture.
+        assert!(desktop.is_none() && synthetic.is_some() && application.is_none());
+        claim.retain_game(
+            &mut application,
+            DisplayHold::fixture(config.mode, ctx.logger.clone()),
+            None,
+        );
+    }
     if (paused || monitor)
         && let Some(Desktop { display, .. }) = desktop.as_ref()
     {

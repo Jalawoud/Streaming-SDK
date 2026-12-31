@@ -149,3 +149,16 @@ pub fn add_capture_observer<'a>(
         observe(&observation, context, decision)
     })
 }
+
+/// Register a read-only typed PLAY callback such as PCM_OBSERVE or GAMEPAD_OBSERVE.
+/// The host additionally binds the caller, channel, selectors and live permission.
+pub fn add_observer<'a, T: serde::de::DeserializeOwned>(
+    router: &mut Router<'a>,
+    method: crate::interfaces::MethodRef<'_, T, ()>,
+    mut observe: impl FnMut(&T, &ProviderContext, &mut Decision) -> Result<(), InterfaceError> + 'a,
+) -> Result<(), InterfaceError> {
+    router.add_with_context(method, move |caller, observation, context, decision| {
+        authorize(caller, context, decision)?;
+        observe(&observation, context, decision)
+    })
+}

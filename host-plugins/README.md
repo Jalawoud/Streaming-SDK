@@ -1,5 +1,7 @@
 # Add plugins to an existing host
 
+See [assigned workers](assigned.md) for isolated capture, desktop pixels, GPU selection, processing and library providers.
+
 Open [`managers`](../abi/managers.md#host) through the
 [shared C API](../abi/README.md) or a language binding. Keep your capture
 devices, frame types, encoder, input handling, session decisions and

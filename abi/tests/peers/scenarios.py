@@ -250,7 +250,11 @@ def discovery():
         expected.update(row[1] for line in keys if (row := line.split("\t"))[3] == "bridge.constants")
     def valid_constants(data):
         values = json.loads(data)
+        processing = "streaming_host_sdk::session::processing::"
         return (set(values) == expected
+                and values[processing + "PCM_OBSERVE"] == "session.pcm_observe.v1"
+                and values[processing + "GAMEPAD_OBSERVE"] == "session.gamepad_observe.v1"
+                and values[processing + "samples::PcmObservation::MAX_FRAMES"] == 80
                 and values["streaming_client_plugins::plugins::local::MAX_IMAGE"] == 3 * 1024 * 1024)
 
     s.call("constants", result=valid_constants)

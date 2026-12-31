@@ -213,7 +213,7 @@ abi.output	owner.close	@close
 abi.output	owner.shared	@share.module_desktop @share.module_pointer @share.module_vhf
 abi.packages	abi.packages	@open database.driver_dependencies database.initialize_builtin database.open database.prepare_secret_migration database.read_builtin
 abi.packages	abi.packages	database.record_driver_dependencies database.remove_module_data database.store.apply database.store.get database.store.list
-abi.packages	abi.packages	display.active_targets encoder.review file.read log_directory log_level module.configured module.drivers module.inspect_files module.metadata
+abi.packages	abi.packages	assigned.review display.active_targets encoder.review file.read log_directory log_level module.configured module.drivers module.inspect_files module.metadata
 abi.packages	abi.packages	module.package module.package_files module.prepare_launch module.read_artifact module.review module.run module.run_protected
 abi.packages	abi.packages	module.session_scope module.signing_message module.verify module.verify_files permissions.approve_root permissions.decide
 abi.packages	abi.packages	permissions.decide_local permissions.list permissions.validate protected.serve_core protected.serve_module session.audit session.close
@@ -2420,3 +2420,43 @@ worker.request	worker.settings	SettingsPublish SettingsSnapshot
 worker.request	worker.state	Apply Get List
 worker.settings.Change	worker.edit	Revision Set
 worker.settings.Reply	worker.edit	Conflict Revision
+worker.grant	host.assigned	capture capture.admin capture.read capture.read.admin library
+worker.policy	host.assigned	capture capture.admin capture.read capture.read.admin library
+rust.base	host.assigned	streaming_host_sdk::isolated::Layout::size
+rust.base	host.assigned	streaming_host_sdk::isolated::Client::open
+rust.base	host.assigned	streaming_host_sdk::isolated::Client::close
+rust.base	host.assigned	streaming_host_sdk::isolated::Client::exchange
+rust.base	host.assigned	streaming_host_sdk::isolated::publish_capture
+rust.base	host.assigned	streaming_host_sdk::isolated::publish_observer
+rust.base	host.assigned	streaming_host_sdk::isolated::publish_processor
+rust.base	host.assigned	streaming_host_sdk::isolated::publish_library
+rust.base	host.assigned	streaming_host_plugins::interfaces::assigned::Config::load
+rust.base	host.assigned	streaming_host_plugins::interfaces::assigned::Config::review
+rust.base	host.assigned	streaming_host_plugins::interfaces::assigned::Config::open
+rust.base	host.assigned	streaming_host_plugins::interfaces::assigned::Config::open_with_network
+rust.base	host.assigned	streaming_host_plugins::interfaces::assigned::Provider::append
+rust.base	host.assigned	streaming_host_plugins::interfaces::assigned::Provider::frame
+rust.base	abi.packages	streaming_host_plugins::module::VerifiedModule::with_files
+rust.base	host.gpu	streaming_host_sdk::gpu::assigned
+rust.base	host.gpu	streaming_host_sdk::gpu::valid_dxgi
+rust.base	host.gpu	streaming_host_sdk::gpu::render_node
+rust.windows	host.gpu	streaming_host_sdk::gpu::d3d11
+value.public	local.bridge	streaming_host_sdk::gpu::SELECTOR_ENV
+value.public	local.bridge	streaming_host_sdk::isolated::MAX_ARTWORK
+worker.environment	host.gpu	STREAMING_GPU_ADAPTER
+worker.grant	host.target	launch.resolve
+worker.policy	host.target	launch.resolve
+rust.base	host.target	streaming_host_sdk::isolated::publish_target
+rust.base	host.target	streaming_host_plugins::interfaces::assigned::Target::contract
+rust.base	host.target	streaming_host_plugins::interfaces::assigned::Provider::resolve_target
+host.session	host.pcm_observe	session.pcm_observe.v1
+host.session	host.gamepad_observe	session.gamepad_observe.v1
+worker.grant	host.pcm_observe	pcm_observe
+worker.grant	host.gamepad_observe	gamepad_observe
+worker.policy	host.pcm_observe	pcm_observe
+worker.policy	host.gamepad_observe	gamepad_observe
+rust.base	host.sample-owner	streaming_host_plugins::interfaces::SessionInterfaces::builtin_for_observation streaming_host_audio::processing::AudioProcessing::observe
+rust.base	host.sample-handler	streaming_host_sdk::session::worker::add_observer
+value.public	local.bridge	streaming_host_sdk::session::processing::GAMEPAD_OBSERVE streaming_host_sdk::session::processing::PCM_OBSERVE streaming_host_sdk::session::processing::samples::PcmObservation::MAX_FRAMES
+rust.base	abi.security	streaming_security::combinations::matches_pair
+rust.base	abi.updates	streaming_updates::fetch_https

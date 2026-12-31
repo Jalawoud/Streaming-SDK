@@ -90,7 +90,21 @@ pub fn worker(grants: EffectiveGrants) -> Result<(), Error> {
             ),
             Err(InterfaceError::InvalidPayload)
         );
-        let reply = PREPARE.call_reported(host, &())?;
+        let reply = PREPARE.call_reported(host, &()).map_err(|error| {
+            *decision = streaming_host_sdk::outcome::Decision::explained(
+                ctx.logger(),
+                streaming_host_sdk::logging::Warning::new(
+                    "Display preparation interrupted",
+                    "The broker did not confirm acquisition",
+                    "The fixture leaves the assigned display with its owner",
+                )
+                .for_operation(
+                    "open",
+                    streaming_host_sdk::logging::FailureAction::FailOperation,
+                ),
+            );
+            error
+        })?;
         *decision = reply.decision;
         let lease = reply.result?;
         assert_eq!(PREPARE.call(host, &()), Err(InterfaceError::Busy));

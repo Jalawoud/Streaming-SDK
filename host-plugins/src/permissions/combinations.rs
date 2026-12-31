@@ -30,7 +30,8 @@ fn classify(op: &Operation) -> Option<Kind> {
             "encoder" => Encoder,
             "process" => Processor,
             "protected" => Protected,
-            "media.raw_video" | "media.coded_video" => Video,
+            "media.raw_video" | "media.coded_video" | "capture" | "capture.admin"
+            | "capture.read" | "capture.read.admin" => Video,
             "media.opus" => Audio,
             name if name == "network" || NetworkTransport::parse(name).is_some() => Network,
             name => match FileAction::parse(name)?.0 {
@@ -295,6 +296,10 @@ mod tests {
             "protected",
             "media.raw_video",
             "media.coded_video",
+            "capture",
+            "capture.admin",
+            "capture.read",
+            "capture.read.admin",
             "media.opus",
             "network.udp.video",
             "network.tcp.reports",

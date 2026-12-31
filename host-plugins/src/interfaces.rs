@@ -2,6 +2,7 @@
 //! register only the publisher-pinned modules approved to own each interface.
 pub use crate::module::cpu_processor;
 mod access;
+pub mod assigned;
 mod authority;
 pub(crate) use access::Dependencies;
 pub use authority::{CallAudit, CallStage, DeferredDelegation, Delegation, ParticipantAudit};
@@ -507,7 +508,7 @@ pub struct WorkerMedia {
     /// Individually reviewable peers. Do not combine with the legacy lists.
     pub peers: Vec<PeerGrant>,
     pub encoder: Option<EncoderDevice>,
-    /// A separately reviewable render node. No encoder stream is implied.
+    /// A separately reviewable Linux render node or Windows DXGI adapter. No encoder stream is implied.
     pub gpu: Option<std::path::PathBuf>,
 }
 
@@ -1415,6 +1416,17 @@ impl Access<'_> {
                     .ok_or(InterfaceError::Denied)
             })
             .transpose()?;
+        if plan == Some("gamepad_observe") {
+            let report: streaming_host_sdk::session::processing::GamepadObservation =
+                serde_json::from_str(payload).map_err(|_| InterfaceError::InvalidPayload)?;
+            if report.slot >= 16
+                || lease
+                    .as_ref()
+                    .is_none_or(|l| l.slots() & (1 << report.slot) == 0)
+            {
+                return Err(InterfaceError::Denied);
+            }
+        }
         let mut deadline = deadline;
         let _permit = if let Some(limit) = self.request_deadline {
             deadline = deadline.min(limit);
@@ -1537,7 +1549,12 @@ impl Provider {
         if Instant::now() >= deadline {
             return Err(InterfaceError::Unavailable);
         }
-        if !chain.active() || (chain.is_deferred() && !chain.refresh()) {
+        // A layer may have waited before forwarding a report. Recheck the
+        // original connection and generation at each provider boundary.
+        if !access.play.is_none_or(extensions::BoundPlay::active)
+            || !chain.active()
+            || (chain.is_deferred() && !chain.refresh())
+        {
             return Err(InterfaceError::Denied);
         }
         let entry = Grant {

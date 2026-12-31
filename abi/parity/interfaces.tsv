@@ -87,3 +87,4 @@ groups	streaming_plugin_groups::broker::port::MessagePort::descriptor	owner	inte
 groups	streaming_plugin_groups::broker::port::MessagePort::identity	owner	interfaces.call_reported	The application retains the caller identity of the dedicated port.
 groups	streaming_plugin_groups::broker::port::MessagePort::active	owner	interfaces.call_reported	The application checks the current approval and peer lifetime.
 groups	streaming_plugin_groups::broker::port::MessagePort::submit	owner	interfaces.invoke_reported_raw	Submit one authenticated, bounded control request on the selected port.
+host	streaming_host_sdk::session::worker::add_observer	owner	interfaces.provider.serve	Bind a typed read-only callback for approved PLAY reports. The host authorizes the provider and original caller.

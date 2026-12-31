@@ -124,6 +124,14 @@ impl FileSet {
         &self.table.operations
     }
 
+    #[cfg(any(windows, test))]
+    pub(super) fn read_only(&self) -> bool {
+        self.table
+            .slots
+            .values()
+            .all(|slot| slot.mode == FileMode::Read)
+    }
+
     /// Host-only resource comparison for every hop of a scoped operation.
     /// Equal operation labels alone do not imply access to the same file.
     /// The scope includes alias, path, mode and the OS identity pinned at open.
@@ -337,6 +345,14 @@ mod tests {
             assert!(FileSet::open(&[bind("data", Path::new("/dev/null"))]).is_err());
         }
         let files = FileSet::open(&[grant()])?;
+        assert!(!files.read_only());
+        assert!(
+            !FileSet::open(&[FileGrant {
+                access: FileMode::Write,
+                ..grant()
+            }])?
+            .read_only()
+        );
         let approval = Local::new(EffectiveGrants::new(
             Level::User,
             1,
@@ -367,6 +383,7 @@ mod tests {
             access: FileMode::Read,
             ..grant()
         }])?;
+        assert!(readonly.read_only());
         assert!(files.overlaps(&readonly));
         assert_ne!(
             files.operation_scope(&read),

@@ -85,7 +85,7 @@ pub(crate) fn spawn<A: Supervision>(
 ) -> Result<WorkerProcess<A>, Error> {
     WorkerAccount::select(account)?;
     let activation = activation.ok_or("Windows workers require a current approval")?;
-    if resources.gpu.is_some() || resources.encoder.is_some() {
+    if resources.encoder.is_some() {
         return Err("Windows worker device channels are unavailable".into());
     }
     let trace = Trace::bind(module.owner);
@@ -104,6 +104,16 @@ pub(crate) fn spawn<A: Supervision>(
         approval_env.to_owned(),
         serde_json::to_string(&activation.snapshot())?,
     )];
+    if let Some(node) = resources.gpu {
+        let id = node
+            .to_str()
+            .filter(|id| streaming_host_sdk::gpu::valid_dxgi(id))
+            .ok_or("invalid DXGI adapter")?;
+        if native || !activation.allows_worker("gpu") {
+            return Err("missing GPU approval".into());
+        }
+        env.push((streaming_host_sdk::gpu::SELECTOR_ENV.into(), id.into()));
+    }
     let mut enable = |key: &str| env.push((key.into(), "1".into()));
     for k in [
         "STREAMING_STRUCTURED_WARNINGS",

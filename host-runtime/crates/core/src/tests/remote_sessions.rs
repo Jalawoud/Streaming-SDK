@@ -665,7 +665,7 @@ fn receiver_service(db: &Database, disposable: bool) -> Service {
     configure_receiver(db, disposable, |p| p)
 }
 
-fn configure_receiver(
+pub(super) fn configure_receiver(
     db: &Database,
     disposable: bool,
     configure: impl FnOnce(Pairing) -> Pairing,

@@ -4,12 +4,15 @@ use crate::wire::{Degradation, Picture, SDR_COLOR};
 #[cfg(test)]
 use streaming_host_sdk::encoder::FrameKind;
 
+#[path = "windows/assigned.rs"]
+mod assigned;
 #[path = "windows/desktop.rs"]
 pub mod desktop;
 #[path = "windows/desktop_duplication.rs"]
 mod desktop_duplication;
 #[path = "windows/gdi.rs"]
 mod gdi;
+pub use assigned::DesktopPictures;
 #[path = "windows/graphics_capture.rs"]
 mod graphics_capture;
 #[cfg(test)]

@@ -1571,3 +1571,47 @@ impl Extensions {
         bind(self, None)
     }
 }
+
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn stream_provider_stacks_audio_checks_and_claims_only_the_controller() {
+    use streaming_host_sdk::session::Resources;
+    let order = Arc::default();
+    let provider = || Native(Arc::clone(&order), "linked");
+    let filters = Resources {
+        exclusive_controller: false,
+        verified_audio_capture: true,
+    };
+    let controller = Resources {
+        exclusive_controller: true,
+        verified_audio_capture: false,
+    };
+    let setup = || Pairing::temporary().unwrap();
+    assert!(
+        setup()
+            .with_stream_provider(provider(), filters, &[("TEST", "1")])
+            .is_err()
+    );
+    let pairing = setup()
+        .with_stream_provider(provider(), filters, &[])
+        .unwrap()
+        .with_stream_provider(provider(), filters, &[])
+        .unwrap();
+    assert!(pairing.extensions.session_audio);
+    assert!(pairing.windows_provider_owners().is_empty());
+    let pairing = pairing
+        .with_stream_provider(provider(), controller, &[("TEST", "1")])
+        .unwrap();
+    assert_eq!(pairing.extensions.native.len(), 3);
+    assert_eq!(pairing.windows_provider_owners().len(), 1);
+    assert!(pairing.extensions.replaces_gamepads());
+    let selected = &pairing.extensions.native[2].callbacks;
+    assert!(selected.permits(Callback::Audio));
+    assert!(!selected.permits(Callback::Input));
+    assert!(!selected.permits(Callback::Feedback));
+    assert!(
+        pairing
+            .with_stream_provider(provider(), controller, &[])
+            .is_err()
+    );
+}

@@ -170,10 +170,7 @@ impl<'a> Deployment<'a> {
             {
                 return Err("A Windows CPU encoder cannot receive network channels".into());
             }
-            if self
-                .media
-                .is_some_and(|m| m.encoder.is_some() || m.gpu.is_some())
-            {
+            if self.media.is_some_and(|m| m.encoder.is_some()) {
                 return Err("Windows isolated workers do not support media device grants".into());
             }
             format!(
@@ -214,9 +211,51 @@ impl<'a> Deployment<'a> {
         if let Some(binding) = &module.graph {
             scope.push_str(&format!(" · graph {}", binding.digest));
         }
+        let pcm = self.channels.contains(&"pcm_observe");
+        let pad = self.channels.contains(&"gamepad_observe");
+        if pcm || pad {
+            let selector = module
+                .session_scope
+                .as_ref()
+                .ok_or("sample observers require a session scope")?;
+            if selector.clients.as_ref().is_none_or(Vec::is_empty)
+                || selector.seats.as_ref().is_none_or(Vec::is_empty)
+                || selector.applications.as_ref().is_none_or(Vec::is_empty)
+                || (pad && selector.gamepad_slots.unwrap_or(0) == 0)
+            {
+                return Err("sample observers require clients, seats, applications and explicit controller slots for gamepad observation".into());
+            }
+            let request = module
+                .privilege_request()
+                .ok_or("sample observers require a signed User worker")?;
+            if request.level != Level::User
+                || request.required.iter().chain(&request.optional).any(|op| {
+                    !op.is_private_storage()
+                        && !(op.interface == WORKER_INTERFACE
+                            && matches!(
+                                op.operation.as_str(),
+                                "pcm_observe" | "gamepad_observe" | "audio_plan" | "gamepad_plan"
+                            ))
+                })
+            {
+                return Err(
+                    "sample observers cannot combine device data with external capabilities".into(),
+                );
+            }
+            if pcm {
+                scope.push_str(" · may read desktop stereo PCM including other applications");
+            }
+            if pad {
+                scope.push_str(" · may read normalized controller buttons and axes");
+            }
+        }
         if let Some(selector) = &module.session_scope {
             if !self.channels.iter().any(|name| {
-                name.ends_with("_plan") || matches!(*name, "encoder_observe" | "capture_observe")
+                name.ends_with("_plan")
+                    || matches!(
+                        *name,
+                        "encoder_observe" | "capture_observe" | "pcm_observe" | "gamepad_observe"
+                    )
             }) {
                 return Err("a session scope requires a registered session plan".into());
             }
@@ -253,14 +292,25 @@ impl<'a> Deployment<'a> {
                 );
             }
             if let Some(node) = &media.gpu {
-                let minor = node
+                #[cfg(windows)]
+                if !node
                     .to_str()
-                    .and_then(|s| s.strip_prefix("/dev/dri/renderD"))
-                    .and_then(|s| s.parse::<u32>().ok())
-                    .filter(|&minor| minor >= 128)
-                    .ok_or("expected a DRM render node")?;
-                if node.as_os_str() != std::ffi::OsStr::new(&format!("/dev/dri/renderD{minor}")) {
-                    return Err("expected a canonical DRM render node".into());
+                    .is_some_and(streaming_host_sdk::gpu::valid_dxgi)
+                {
+                    return Err("expected a canonical DXGI adapter LUID".into());
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    let minor = node
+                        .to_str()
+                        .and_then(|s| s.strip_prefix("/dev/dri/renderD"))
+                        .and_then(|s| s.parse::<u32>().ok())
+                        .filter(|&minor| minor >= 128)
+                        .ok_or("expected a DRM render node")?;
+                    if node.as_os_str() != std::ffi::OsStr::new(&format!("/dev/dri/renderD{minor}"))
+                    {
+                        return Err("expected a canonical DRM render node".into());
+                    }
                 }
                 scope.push_str(&format!(" · GPU {}", node.display()));
             }

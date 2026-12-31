@@ -93,3 +93,7 @@ path = "tests/fixtures/qualification_worker.rs"
 [[example]]
 name = "https_worker"
 path = "tests/fixtures/https_worker.rs"
+
+[[test]]
+name = "assigned"
+harness = false

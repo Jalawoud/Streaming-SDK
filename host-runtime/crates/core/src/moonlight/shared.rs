@@ -102,6 +102,7 @@ impl Sessions {
 /// only borrows the lifetime token. It cannot transfer ownership of a game.
 #[derive(Clone, Default)]
 pub(super) struct Game {
+    pub(super) target: Option<super::extensions::targets::Receipt>,
     pub(super) lifetime: Arc<()>,
     #[cfg(windows)]
     pub(super) activity: streaming_host_sdk::application::windows::Activity,

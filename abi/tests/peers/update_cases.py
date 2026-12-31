@@ -112,7 +112,7 @@ def registrations(Scenario, root):
     s.call("configured", "demo", True)
     record = dict(id="demo", contract="demo/1", target=TARGET, bundled="1.0.0",
                   configured=True, selected="1.0.0", can_rollback=False,
-                  available=None, approval=None, error=None, changed=False)
+                  available=None, published=None, approval=None, error=None, changed=False)
     s.call("run", dict(app="host", action="status"),
            dict(channel="stable", mode="off", last_check=None, next_check=None, modules=[record]))
     s.run(subset=True)

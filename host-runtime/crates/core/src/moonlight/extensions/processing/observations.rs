@@ -19,12 +19,17 @@ use streaming_host_sdk::{
     session::{
         CaptureFrame, StreamInfo,
         processing::{
-            CAPTURE_OBSERVE, CaptureObservation, CaptureStatus, ENCODER_OBSERVE, EncoderObservation,
+            CAPTURE_OBSERVE, CaptureObservation, CaptureStatus, ENCODER_OBSERVE,
+            EncoderObservation, GAMEPAD_OBSERVE, GamepadControl, GamepadObservation, PCM_OBSERVE,
+            PcmObservation,
         },
     },
     stream::CaptureHooks,
 };
 use streaming_security::session::Subject;
+
+mod samples;
+use samples::Source;
 
 const CAPACITY: usize = 8;
 const MAX_AGE: Duration = Duration::from_millis(75);
@@ -45,8 +50,21 @@ struct Destination {
 
 #[derive(Clone, Copy)]
 enum Record {
-    Capture { attempt: u64, status: CaptureStatus },
+    Capture {
+        attempt: u64,
+        status: CaptureStatus,
+    },
     Encoded(Encoded),
+    Pcm {
+        first_frame: u64,
+        count: usize,
+        samples: [[i16; 2]; PcmObservation::MAX_FRAMES],
+    },
+    Pad {
+        sequence: u64,
+        slot: u8,
+        control: GamepadControl,
+    },
 }
 
 #[derive(Clone)]
@@ -59,6 +77,7 @@ struct Sender {
 #[derive(Clone)]
 struct Availability {
     play: Arc<AtomicBool>,
+    source: Option<Arc<Source>>,
     #[cfg(any(windows, test))]
     desktop: Arc<std::sync::OnceLock<Arc<AtomicBool>>>,
 }
@@ -164,6 +183,16 @@ impl Observers {
         subject: &Subject,
         live: Arc<AtomicBool>,
     ) {
+        self.start_with(stream, subject, live, None);
+    }
+
+    fn start_with(
+        &mut self,
+        stream: StreamInfo,
+        subject: &Subject,
+        live: Arc<AtomicBool>,
+        source: Option<Arc<Source>>,
+    ) {
         if self.pending.is_empty() {
             return;
         }
@@ -173,6 +202,7 @@ impl Observers {
         let missed = Arc::new(AtomicBool::default());
         let live = Availability {
             play: live,
+            source,
             #[cfg(any(windows, test))]
             desktop: Arc::default(),
         };
@@ -295,7 +325,12 @@ fn dispatch(
     logger: Logger,
 ) {
     let mut window = Instant::now();
-    let mut remaining = REPORTS_PER_SECOND;
+    let limit = if live.source.is_some() {
+        640
+    } else {
+        REPORTS_PER_SECOND
+    };
+    let mut remaining = limit;
     while live.active() {
         let next = receive.recv_timeout(MAX_AGE);
         destinations.retain(|entry| entry.leases.iter().any(PlanLease::active));
@@ -307,11 +342,11 @@ fn dispatch(
                 let _ = logger.log_warning(
                     "Media reports skipped",
                     "The reporting queue, rate or age limit was reached",
-                    "The video was unaffected. Observations may have gaps.",
+                    "The stream continues. Observations may have gaps.",
                 );
             }
             window = Instant::now();
-            remaining = REPORTS_PER_SECOND;
+            remaining = limit;
         }
         let (at, unit) = match next {
             Ok(item) => item,
@@ -327,6 +362,8 @@ fn dispatch(
         let name = match unit {
             Record::Capture { .. } => CAPTURE_OBSERVE.name(),
             Record::Encoded(_) => ENCODER_OBSERVE.name(),
+            Record::Pcm { .. } => PCM_OBSERVE.name(),
+            Record::Pad { .. } => GAMEPAD_OBSERVE.name(),
         };
         for destination in &mut destinations {
             if Instant::now() >= deadline || !live.ready() {
@@ -339,13 +376,23 @@ fn dispatch(
             {
                 continue;
             }
+            if let Record::Pad { slot, .. } = unit
+                && !destination
+                    .leases
+                    .iter()
+                    .any(|l| l.active() && l.slots() & (1 << slot) != 0)
+            {
+                continue;
+            }
+            let authorized = || live.source.is_none() || live.can_offer();
             let replies = destination
                 .graph
-                .builtin_for_live_play(
+                .builtin_for_observation(
                     &destination.grants,
                     &stream,
                     &subject,
                     live.delivery(),
+                    &authorized,
                     deadline,
                 )
                 .map_err(|_| InterfaceError::Unavailable)
@@ -358,20 +405,53 @@ fn dispatch(
                             status,
                         },
                     ),
+                    Record::Pcm {
+                        first_frame,
+                        count,
+                        samples,
+                    } => PCM_OBSERVE.broadcast(
+                        &host,
+                        &PcmObservation {
+                            stream,
+                            first_frame,
+                            samples: samples[..count].to_vec(),
+                        },
+                    ),
+                    Record::Pad {
+                        sequence,
+                        slot,
+                        control,
+                    } => GAMEPAD_OBSERVE.broadcast(
+                        &host,
+                        &GamepadObservation {
+                            stream,
+                            sequence,
+                            slot,
+                            control,
+                        },
+                    ),
                     Record::Encoded(unit) => {
                         ENCODER_OBSERVE.broadcast(&host, &EncoderObservation { stream, unit })
                     }
                 });
             let mut outcome = Decision::fulfilled();
-            SessionPlugins::report(&logger, name, &mut outcome, replies, |(), _, _| None);
+            let mut delivered = false;
+            SessionPlugins::report(&logger, name, &mut outcome, replies, |(), _, _| {
+                delivered = true;
+                None
+            });
             // A failed observer gets a later fresh report, never a replay.
-            destination.retry = outcome
-                .explanation()
-                .is_some()
+            // A revoked or differently scoped sibling cannot suspend a live
+            // recipient of PCM or controller events on the same graph.
+            destination.retry = (outcome.explanation().is_some()
+                && !(live.source.is_some() && delivered))
                 .then(|| Instant::now() + Duration::from_secs(1));
         }
         // Slow graphs cannot permanently starve the last one.
         destinations.rotate_left(1);
+    }
+    if let Some(source) = &live.source {
+        source.retired.store(true, Ordering::Release);
     }
 }
 
@@ -379,6 +459,7 @@ fn dispatch(
 fn retiring_a_desktop_cancels_pending_reports_and_cannot_rebind() {
     let live = Availability {
         play: Arc::new(AtomicBool::new(true)),
+        source: None,
         desktop: Arc::default(),
     };
     let queued = live.clone();

@@ -2,6 +2,7 @@
 //! this fixture injects input, opens a sound device, or starts a game.
 mod encoder_policy;
 mod launch;
+mod samples;
 use super::*;
 use ed25519_dalek::{Signer, SigningKey, pkcs8::EncodePublicKey};
 use std::{fs, num::NonZeroUsize, path::PathBuf};
@@ -674,4 +675,157 @@ fn signed_endpoint_plans_apply_channel_curves_and_withdraw_together() {
         assert_eq!(result, expected);
         assert_eq!(decision, Decision::fulfilled());
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "set STREAMING_TEST_CPU_PROCESSOR to the SDK cpu_processor example"]
+fn signed_cpu_play_matches_authorized_source_and_retires_each_generation() {
+    use crate::{client::stream::Session, moonlight::certificate_id};
+    use streaming_host_sdk::encoder::{CpuFrame, CpuPlane, EncoderFrame, FrameKind, PixelFormat};
+    let primary = b"paired processor client";
+    let other = b"second processor client";
+    let (db, pairing) = crate::tests::moonlight_pairing_fixture();
+    let mut pairing = Arc::into_inner(pairing).unwrap();
+    for cert in [primary.as_slice(), other.as_slice()] {
+        pairing.host.trust(cert, None).unwrap();
+    }
+    let root = db.0.with_extension("signed-pixels");
+    fs::create_dir(&root).unwrap();
+    let _files = Package(root.clone());
+    let key = SigningKey::from_bytes(&[61; 32]);
+    let path = PathBuf::from(std::env::var_os("STREAMING_TEST_CPU_PROCESSOR").unwrap());
+    let package = package_worker(
+        VerifiedModule::read_artifact(&path).unwrap(),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../host/examples/cpu_processor.manifest.json"
+        )),
+    )
+    .unwrap();
+    fs::write(
+        root.join("plugin.pem"),
+        key.verifying_key()
+            .to_public_key_pem(Default::default())
+            .unwrap(),
+    )
+    .unwrap();
+    fs::write(root.join("worker"), &package).unwrap();
+    let path = root.join("deploy.json");
+    for (id, access) in [("example.blank", "write"), ("example.invert", "transform")] {
+        fs::write(
+            root.join("plugin.sig"),
+            key.sign(&signing_message(id, &package).unwrap()).to_bytes(),
+        )
+        .unwrap();
+        let config = serde_json::json!({
+            "package":{"id":id,"executable":"worker","signature":"plugin.sig","pinned_key":"plugin.pem"},
+            "selection":{"client":data_encoding::HEXLOWER.encode(&certificate_id(primary)), "seat":"primary","app_id":42,
+              "format":{"width":2,"height":1}, "access":access,"timeout_ms":100}
+        });
+        fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+        pairing = pairing.with_signed_cpu_processor(&path).unwrap();
+    }
+    let pairing = Arc::new(pairing);
+    let scope = ProviderScope::new(Logger::stderr("play-cpu"));
+    let begin = |cert: &[u8], main, app, retained, kind| {
+        let device = pairing
+            .client(Some(cert), streaming_host_sdk::client::Signal::Ordinary)
+            .unwrap();
+        let session = Arc::new(Session::new(device, Default::default()));
+        let ext = pairing
+            .extensions
+            .for_connection(&pairing, Some(&session), main);
+        let mut request = config();
+        request.mode.width = 2;
+        request.mode.height = 1;
+        let (bindings, watch) = ext.begin(
+            request,
+            &settings(),
+            app,
+            retained,
+            Instant::now() + Duration::from_secs(3),
+        );
+        (
+            bindings.desktop_encoder(&scope.context(), None, kind),
+            watch,
+        )
+    };
+    let run = |hooks: &mut EncoderHooks| {
+        let frame = EncoderFrame::Cpu(CpuFrame {
+            width: 2,
+            height: 1,
+            format: PixelFormat::Bgra8,
+            color: None,
+            sequence: 71,
+            timestamp_ns: 99,
+            bytes: vec![12; 8],
+            planes: vec![CpuPlane {
+                offset: 0,
+                stride: 8,
+            }],
+        });
+        let mut out = Vec::new();
+        hooks
+            .run(
+                frame,
+                &mut Decision::default(),
+                streaming_host_sdk::stream::frame_observation,
+                |frame, d| {
+                    let EncoderFrame::Cpu(cpu) = frame else {
+                        panic!()
+                    };
+                    assert_eq!((cpu.sequence, cpu.timestamp_ns), (71, 99));
+                    out = cpu.bytes;
+                    d.fulfill(Ok(None))
+                },
+            )
+            .unwrap();
+        out
+    };
+    let kind = FrameKind::Cpu(PixelFormat::Bgra8);
+    for (who, main, app, input) in [
+        (other.as_slice(), true, 42, kind),
+        (primary, false, 42, kind),
+        (primary, true, 43, kind),
+        (primary, true, 42, FrameKind::DmaBuf),
+    ] {
+        let (mut hooks, _watch) = begin(who, main, app, None, input);
+        assert_eq!(run(&mut hooks), [12; 8]);
+    }
+    let rows = || {
+        permissions::list(&pairing.host.database)
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.scope.contains("CPU processor"))
+            .collect::<Vec<_>>()
+    };
+    assert!(rows().is_empty());
+    let (mut hooks, mut watch) = begin(primary, true, 42, None, kind);
+    let id = watch.session_id().unwrap();
+    watch.activate();
+    watch.connected();
+    // Zero input, invert twice. A reversed stack would leave white RGB.
+    assert_eq!(run(&mut hooks), [0; 8]);
+    assert_eq!(rows().len(), 2);
+    watch.pause();
+    assert_eq!(run(&mut hooks), [12; 8]);
+    let (mut resumed, _watch) = begin(primary, true, 42, Some(id), kind);
+    assert_eq!(run(&mut resumed), [0; 8]);
+    assert_eq!(run(&mut hooks), [12; 8]);
+    let write = rows()
+        .into_iter()
+        .find(|r| r.owner.ends_with(":example.blank"))
+        .unwrap();
+    assert!(write.scope.contains("write from zeroed input"));
+    decide(&pairing, &write, Action::Revoke, &[]);
+    assert_eq!(run(&mut resumed), [243, 243, 243, 12, 243, 243, 243, 12]);
+    let invert = rows()
+        .into_iter()
+        .find(|r| r.owner.ends_with(":example.invert"))
+        .unwrap();
+    decide(&pairing, &invert, Action::Revoke, &[]);
+    assert_eq!(run(&mut resumed), [12; 8]);
+    let (mut denied, _watch) = begin(primary, true, 42, Some(id), kind);
+    assert_eq!(run(&mut denied), [12; 8]);
 }

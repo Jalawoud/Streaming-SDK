@@ -972,6 +972,7 @@ public enum StreamingCatalog {
     public static let METHOD_PACKAGES_PROTECTED_SERVE_CORE = "protected.serve_core"
     public static let METHOD_PACKAGES_PROTECTED_SERVE_MODULE = "protected.serve_module"
     public static let METHOD_PACKAGES_DISPLAY_ACTIVE_TARGETS = "display.active_targets"
+    public static let METHOD_PACKAGES_ASSIGNED_REVIEW = "assigned.review"
     public static let METHOD_PACKAGES_ENCODER_REVIEW = "encoder.review"
     public static let METHOD_PACKAGES_PERMISSIONS_VALIDATE = "permissions.validate"
     public static let METHOD_PACKAGES_PERMISSIONS_LIST = "permissions.list"

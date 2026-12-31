@@ -104,9 +104,17 @@ pub(super) struct Plans {
     pub(super) observations: observations::Observers,
     #[cfg(any(target_os = "linux", windows))]
     pub(super) captures: observations::Observers,
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) pcm: observations::Observers,
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) pads: observations::Observers,
 }
 
 impl Bindings {
+    #[cfg(any(target_os = "linux", windows))]
+    pub(in crate::moonlight) fn pcm_observer(&self) -> Option<impl Fn(&[[i16; 2]]) + Send + use<>> {
+        self.bound.as_ref()?.processing.pcm.pcm()
+    }
     pub(in crate::moonlight) fn audio_plan(&self) -> Option<Leased<AudioPlan>> {
         self.bound.as_ref()?.processing.audio.clone()
     }
@@ -137,8 +145,8 @@ mod broker {
         session::{
             StreamInfo,
             processing::{
-                AUDIO_PLAN, CAPTURE_OBSERVE, ENCODER_OBSERVE, ENCODER_PLAN, GAMEPAD_PLAN,
-                INPUT_PLAN, LAUNCH_PLAN,
+                AUDIO_PLAN, CAPTURE_OBSERVE, ENCODER_OBSERVE, ENCODER_PLAN, GAMEPAD_OBSERVE,
+                GAMEPAD_PLAN, INPUT_PLAN, LAUNCH_PLAN, PCM_OBSERVE,
             },
         },
     };
@@ -149,7 +157,7 @@ mod broker {
         grants: [Option<Vec<Grant>>; HOOKS.len()],
     }
 
-    const HOOKS: [&str; 7] = [
+    const HOOKS: [&str; 9] = [
         AUDIO_PLAN.name(),
         INPUT_PLAN.name(),
         GAMEPAD_PLAN.name(),
@@ -157,6 +165,8 @@ mod broker {
         ENCODER_PLAN.name(),
         ENCODER_OBSERVE.name(),
         CAPTURE_OBSERVE.name(),
+        PCM_OBSERVE.name(),
+        GAMEPAD_OBSERVE.name(),
     ];
 
     impl Source {
@@ -198,7 +208,32 @@ mod broker {
                 generation,
                 deadline,
             };
-            let [audio, input, gamepad, launch, encoder, observe, capture] = &self.grants;
+            let [
+                audio,
+                input,
+                gamepad,
+                launch,
+                encoder,
+                observe,
+                capture,
+                pcm,
+                pads,
+            ] = &self.grants;
+            if info.audio
+                && let Some(grants) = pcm
+            {
+                plans
+                    .pcm
+                    .register(PCM_OBSERVE.name(), &self.graph, grants, info, subject);
+            }
+            if info.controller
+                && mask != 0
+                && let Some(grants) = pads
+            {
+                plans
+                    .pads
+                    .register(GAMEPAD_OBSERVE.name(), &self.graph, grants, info, subject);
+            }
             if info.audio {
                 request.append(&mut plans.audio, audio, &AUDIO_PLAN, |_, _| true);
             }

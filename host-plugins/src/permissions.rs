@@ -243,11 +243,14 @@ fn policy(
             Access::Admin
         } else if op.interface == WORKER_INTERFACE {
             match op.operation.as_str() {
-                "protected" => Access::Admin,
+                "protected" | "capture.admin" | "capture.read.admin" => Access::Admin,
+                "capture" | "capture.read" | "library" | "launch.resolve" => Access::Ordinary,
                 "process" | "audio_plan" | "frame_plan" | "input_plan" | "gamepad_plan"
                 | "launch_plan" | "encoder_plan" | "encoder_observe" | "capture_observe"
-                | "portable.prepare" | "portable.event" | "portable.invoke" | "media.raw_video"
-                | "media.coded_video" | "media.opus" => Access::UserOnly,
+                | "pcm_observe" | "gamepad_observe" | "portable.prepare" | "portable.event"
+                | "portable.invoke" | "media.raw_video" | "media.coded_video" | "media.opus" => {
+                    Access::UserOnly
+                }
                 "settings" | "state" | "observe" | "network" | "encoder" | "gpu" => {
                     Access::Ordinary
                 }

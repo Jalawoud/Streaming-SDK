@@ -545,7 +545,7 @@ fn automatic_playback_excludes_optional_storage_and_device_roles() -> Result<(),
                 review
                     .expect_err("Windows must reject DRM device grants")
                     .to_string(),
-                "Windows isolated workers do not support media device grants"
+                "expected a canonical DXGI adapter LUID"
             );
             continue;
         }

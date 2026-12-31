@@ -296,3 +296,8 @@ host	streaming_host_sdk::network::streaming::MAX_CHUNK	direct	bridge.constants	M
 host	streaming_host_sdk::encoder::worker::REGION_HINTS_MINOR	direct	bridge.constants	Minimum encoder worker minor version for frame region metadata.
 host	streaming_host_sdk::cpu_processor::OPERATION	direct	bridge.constants	Approved CPU processor grant. The CPU role has its own source and format scope.
 host	streaming_host_sdk::session::processing::CAPTURE_OBSERVE	adapter	bridge.constants	Registered capture observation hook name.
+host	streaming_host_sdk::gpu::SELECTOR_ENV	owner	packages.assigned.review	Native worker transport constant for reviewed assignments.
+host	streaming_host_sdk::isolated::MAX_ARTWORK	owner	packages.assigned.review	Native worker transport constant for reviewed assignments.
+host	streaming_host_sdk::session::processing::PCM_OBSERVE	adapter	bridge.constants	Registered PCM observation hook name. Sample access requires separate review.
+host	streaming_host_sdk::session::processing::GAMEPAD_OBSERVE	adapter	bridge.constants	Registered local gamepad observation hook name. Event access requires separate review.
+host	streaming_host_sdk::session::processing::samples::PcmObservation::MAX_FRAMES	direct	bridge.constants	SDK numeric value.

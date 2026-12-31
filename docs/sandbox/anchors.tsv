@@ -155,9 +155,9 @@ frame-chunks	runtime/src/viewer/pcm/bulk.rs	fn bulk_frame(	Validate and dispatch
 frame-extra	runtime/src/video.rs	fn generated_offset(	Schedule one optional midpoint frame
 frame-receive	runtime/src/viewer/pcm/frames.rs	fn frame_info(	Pin an approved CPU frame to a single private lease
 gpu-approval	host/sandbox/src/lib.rs	if !approval.allows_worker("gpu")	Omit the device without a distinct operator grant
-gpu-deployment	host-plugins/src/permissions/activation.rs	return Err("Windows isolated workers do not support media device grants".into())	Reject a Windows deployment before requesting device approval
+gpu-deployment	host-plugins/src/permissions/activation.rs	streaming_host_sdk::gpu::valid_dxgi	Validate the Windows adapter LUID before review
 gpu-nonroot	host/src/privileges.rs	"gpu" => level != Level::Root	Reject GPU grants to a Root worker
-gpu-rejected	host/sandbox/src/windows.rs	if resources.gpu.is_some()	Refuse the host GPU device channel during Windows activation
+gpu-rejected	host/sandbox/src/windows.rs	if native || !activation.allows_worker("gpu")	Refuse an unapproved Windows adapter selector
 gpu-selected	host/sandbox/src/linux.rs	if let Some(node) = resources.gpu	Provide the single selected Linux render resource to the isolation adapter
 group-call	groups/src/broker.rs	fn execute(	Bind caller chain and scoped exchange ID before invoking the worker
 group-client	runtime/src/lib.rs	streaming_plugin_groups::command(	Dispatch the trusted client operator command
@@ -664,3 +664,13 @@ windows-encoder-owner	abi/src/broker/media.rs	self.pinned.playback_attempt()	The
 windows-encoder-selection	host-runtime/crates/core/src/encoder/playback.rs	pub(crate) fn cpu_capture_registry(	Require a provider-qualified preference and a current approval
 with-report	runtime/native/external/media_host.cpp	transfer(ctx, WithReport	Combine the permitted callback and its report into one worker exchange
 worker	host/src/interfaces/worker.rs	fn publish_with_context	Serve the negotiated descriptor and bounded worker requests
+assigned-open	host-plugins/src/interfaces/assigned.rs	fn start(	Revalidate the selected deployment before launch
+assigned-role	host-plugins/src/interfaces/assigned.rs	if !approval.allows_worker(op)	Require the selected role
+assigned-call	host/src/isolated.rs	pub fn exchange(	Bound and check each role-specific transaction
+assigned-worker	host/src/isolated.rs	fn serve(	Serve only the negotiated assignment
+sample-gate	host-plugins/src/interfaces/extensions.rs	fn builtin_for_observation	Bind the current connection and generation
+sample-approval	host-plugins/src/permissions/activation.rs	let pcm = self.channels.contains(&"pcm_observe")	Require a scoped User observer and disallow external capabilities
+sample-router	host/src/session/worker.rs	fn add_observer	Register the typed read-only handler and require the authenticated host
+sample-pcm	modules/host/audio/src/processing.rs	pub fn observe(	Attach a host-owned post-effect stereo copy sink
+sample-pad	host-runtime/crates/core/src/moonlight/extensions/processing/observations/samples.rs	fn attach_pad(	Select authorized translated controller events at the device boundary
+sample-queue	host-runtime/crates/core/src/moonlight/extensions/processing/observations.rs	fn dispatch(	Send fresh approved observations from a bounded queue

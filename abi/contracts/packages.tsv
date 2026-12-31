@@ -21,6 +21,7 @@ module.run_protected	empty	json	Linux local operator supervised protected-state 
 protected.serve_core	json	json	Linux local operator Core state service for numeric UID
 protected.serve_module	json	json	Linux local operator state service with uid, id and pinned_key file
 display.active_targets	empty	json	Windows active display targets
+assigned.review	json	json	Review an isolated capture, processing, library or launch target assignment from an operator configuration path on Linux or Windows.
 encoder.review	json	json	Signed Linux or Windows CPU playback encoder review for a configuration path.
 permissions.validate	json	json	Parse SDK decision without mutating permissions
 permissions.list	empty	json	List current permission reviews

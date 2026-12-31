@@ -85,3 +85,52 @@ file and publish a status can intentionally encode that file in the status.
 Do not authorize an arbitrary outgoing channel for confidential work. If a
 consumer needs just a yes/no result, compute and constrain it in trusted code.
 Never rely on an untrusted publisher to sanitize its own messages.
+
+## Read-only stereo and local gamepad observations
+
+Linux and Windows Rust hosts can opt into two independent signed User
+callbacks. Existing plans never grant observations. A plugin that needs only
+gain or deadzone settings should keep using a plan. In particular, a desktop
+mix can include sounds from **other applications**. The application selector
+limits which PLAYs may report it. It does not isolate a process's audio.
+
+| Versioned hook | Required streaming.worker v1 operation | Copied data |
+| --- | --- | --- |
+| `session.pcm_observe.v1` | `pcm_observe` | Post-effect desktop stereo before Opus, up to 80 pairs of signed 16-bit samples at 48 kHz per fragment, with first frame offset |
+| `session.gamepad_observe.v1` | `gamepad_observe` | Translated local state, button or axis after the paired input check, with local slot and per-slot sequence |
+
+Register `session::worker::add_observer` on the provider router with
+`PCM_OBSERVE.method(ID, 1, 0, "samples")` or
+`GAMEPAD_OBSERVE.method(ID, 1, 0, "pad")`. Fulfill the unit response.
+Declare the matching signed operation and hook participant. Every provider
+and applicable layer needs a reviewed `session_scope` with nonempty
+`clients`, `seats` and `applications`. For gamepads include a nonzero
+`gamepad_slots` mask. Bit zero names local slot zero. The broker intersects
+the graph and endpoint masks. Changing a selector needs a fresh review.
+Only private state/settings, these reports and the audio and gamepad plans
+can coexist in this observer request. Operators should treat private storage,
+diagnostics and the reviewed publisher as sensitive. Do not log samples.
+
+Each kind has its own eight-item queue per PLAY. Offers never wait for
+worker IPC. Up to 640 reports per second enter dispatch with a 75 ms maximum
+age and the hook's shorter budget. Reports can be dropped at contention,
+capacity, expiry or retirement. Group by stream and generation. Order is
+local to each queue. No synchronization across devices is implied. The
+broker checks the live connection, generation, original approval and slot
+before delivery. A lost controller grant retires gamepad observation for
+that PLAY. Reapproval cannot revive an old worker. Already delivered copies
+cannot be recalled. Windows requires an eligible signed-in ordinary desktop.
+
+The worker receives no microphone source, raw HID access, keyboard, pointer,
+feedback, device handle or controller presence mask. A report cannot replace
+the block or event. No C binding or macOS worker transport is provided by
+these Rust hooks. The separate controller haptics writer has its own lifetime.
+
+For the device-free tests, build the [test worker](tests/sample_worker.rs)
+with `cargo build --locked --manifest-path host/Cargo.toml --features worker
+--test sample_worker --message-format=json` from the SDK root. Set
+`VIBESHINE_TEST_SAMPLE_WORKER` to the emitted executable path, then run
+`cargo test --locked --manifest-path host-runtime/Cargo.toml -p streaming-host-core
+--lib -- --ignored --test-threads=1 signed_samples_`. The fixture compares
+synthetic values in the worker and stores only counters and match results.
+Its intentional exit and timeout cases are for tests only.

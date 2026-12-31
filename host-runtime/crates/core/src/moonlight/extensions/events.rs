@@ -27,9 +27,13 @@ const PREPARE_BUDGET: Duration = Duration::from_millis(100);
 pub(super) struct Listeners {
     pub(super) cooperative: Option<Arc<streaming_host_sdk::participation::HostHooks>>,
     active: Arc<Vec<Listener>>,
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) connection: std::sync::Weak<crate::client::stream::Session>,
     pub(super) subject: streaming_security::session::Subject,
     #[cfg(any(target_os = "linux", windows))]
     pub(super) processors: Arc<Vec<super::processing::Source>>,
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) cpu: Arc<Vec<super::cpu::Binding>>,
     #[cfg(any(target_os = "linux", windows))]
     pub(super) frames: Arc<Vec<super::graph::FramePlanSource>>,
     #[cfg(any(target_os = "linux", windows))]
@@ -185,7 +189,7 @@ impl Listeners {
             return true;
         }
         #[cfg(any(target_os = "linux", windows))]
-        if !self.frames.is_empty() || !self.processors.is_empty() {
+        if !self.frames.is_empty() || !self.processors.is_empty() || !self.cpu.is_empty() {
             return true;
         }
         self.cooperative.is_some() || !self.active.is_empty()
@@ -277,6 +281,20 @@ impl Listeners {
                 }
                 source.prepare(&mut processing, &info, &self.subject, &generation, deadline);
             }
+            processing.pcm.start_samples(
+                info,
+                &self.subject,
+                generation.clone(),
+                &self.connection,
+                false,
+            );
+            processing.pads.start_samples(
+                info,
+                &self.subject,
+                generation.clone(),
+                &self.connection,
+                true,
+            );
             processing
                 .captures
                 .start(info, &self.subject, generation.clone());

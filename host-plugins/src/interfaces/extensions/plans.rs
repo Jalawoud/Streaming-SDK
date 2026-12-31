@@ -12,12 +12,15 @@ use streaming_host_sdk::session::{
     FRAME_PLAN, StreamInfo,
     processing::{
         AUDIO_PLAN, CAPTURE_OBSERVE, CaptureObservation, ENCODER_OBSERVE, ENCODER_PLAN,
-        EncoderObservation, GAMEPAD_PLAN, INPUT_PLAN, LAUNCH_PLAN,
+        EncoderObservation, GAMEPAD_OBSERVE, GAMEPAD_PLAN, GamepadObservation, INPUT_PLAN,
+        LAUNCH_PLAN, PCM_OBSERVE, PcmObservation,
     },
 };
 use streaming_security::session::{Play, Subject};
 
-const PLAN_CHANNELS: [(&str, &str); 8] = [
+const PLAN_CHANNELS: [(&str, &str); 10] = [
+    (PCM_OBSERVE.name(), "pcm_observe"),
+    (GAMEPAD_OBSERVE.name(), "gamepad_observe"),
     (FRAME_PLAN.name(), "frame_plan"),
     (AUDIO_PLAN.name(), "audio_plan"),
     (INPUT_PLAN.name(), "input_plan"),
@@ -49,7 +52,7 @@ impl ProcessingScope {
             Some(ids) => format!("{:?} and {} more in graph", &ids[..16], ids.len() - 16),
         };
         role.push_str(&format!(" · processing apps {apps}"));
-        if channels.contains(&"gamepad_plan") {
+        if channels.contains(&"gamepad_plan") || channels.contains(&"gamepad_observe") {
             let slots = match self.gamepad_slots.unwrap_or(u16::MAX) {
                 0 => "none".into(),
                 u16::MAX => "all authorized".into(),
@@ -77,6 +80,30 @@ impl ProcessingScope {
         }
         let stream =
             match channel {
+                "pcm_observe" => {
+                    let Ok(r) = serde_json::from_str::<PcmObservation>(&run.payload) else {
+                        return false;
+                    };
+                    return run.mode == Mode::Broadcast
+                        && r.stream.audio
+                        && (1..=PcmObservation::MAX_FRAMES).contains(&r.samples.len())
+                        && r.first_frame.checked_add(r.samples.len() as u64).is_some()
+                        && play.is_some_and(|p| p.stream == &r.stream)
+                        && self.slots(r.stream.app_id).is_some();
+                }
+                "gamepad_observe" => {
+                    let Ok(r) = serde_json::from_str::<GamepadObservation>(&run.payload) else {
+                        return false;
+                    };
+                    return run.mode == Mode::Broadcast
+                        && r.stream.controller
+                        && r.sequence != 0
+                        && r.slot < 16
+                        && play.is_some_and(|p| p.stream == &r.stream)
+                        && self
+                            .slots(r.stream.app_id)
+                            .is_some_and(|mask| mask & (1 << r.slot) != 0);
+                }
                 "encoder_observe" => serde_json::from_str::<EncoderObservation>(&run.payload)
                     .map(|report| report.stream),
                 "capture_observe" => serde_json::from_str::<CaptureObservation>(&run.payload)
@@ -178,7 +205,7 @@ impl HookConfig {
                 .plan_channel()
                 .ok_or("a scoped worker can participate only in session plan hooks")?;
             matched = true;
-            gamepad |= channel == "gamepad_plan";
+            gamepad |= matches!(channel, "gamepad_plan" | "gamepad_observe");
         }
         if !matched || (scope.gamepad_slots.is_some() && !gamepad) {
             return Err("a session scope requires the corresponding plan hook".into());
@@ -272,6 +299,16 @@ impl Provider {
         };
         let mut gates = Vec::with_capacity(1 + self.layers.len());
         let mut add = |endpoint: &crate::interfaces::Endpoint| {
+            if matches!(channel, "pcm_observe" | "gamepad_observe") {
+                let scope = endpoint.session_scope.as_ref()?;
+                if scope.clients.is_none()
+                    || scope.seats.is_none()
+                    || scope.applications.is_none()
+                    || (channel == "gamepad_observe" && scope.gamepad_slots.is_none())
+                {
+                    return None;
+                }
+            }
             if let Some(scope) = &endpoint.session_scope {
                 slots = scope.narrow(play?, slots)?;
             }
@@ -290,7 +327,8 @@ impl Provider {
             gates: gates.into(),
             slots,
         };
-        (lease.active() && (channel != "gamepad_plan" || slots != 0)).then_some(lease)
+        (lease.active() && (!matches!(channel, "gamepad_plan" | "gamepad_observe") || slots != 0))
+            .then_some(lease)
     }
 }
 
@@ -493,9 +531,11 @@ mod tests {
                 "encoder_observe",
                 "encoder_plan",
                 "frame_plan",
+                "gamepad_observe",
                 "gamepad_plan",
                 "input_plan",
-                "launch_plan"
+                "launch_plan",
+                "pcm_observe"
             ]
         );
         for hook in hooks {

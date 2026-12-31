@@ -26,6 +26,55 @@ mod session_providers;
 /// The core library does not depend on either implementation.
 fn configure_clients(pairing: Pairing, _host: &NetworkHost) -> Result<Pairing, Error> {
     let (pairing, desktop_replaced) = session_providers::configure(pairing, _host)?;
+    #[cfg(any(target_os = "linux", windows))]
+    let pairing = if let Some(path) = std::env::var_os("STREAMING_STEAM_LIBRARY_PROVIDER") {
+        use streaming_host_module_state::interfaces::assigned::{Assignment, Config};
+        let load = || -> Result<_, Error> {
+            let (config, module) = Config::load(Path::new(&path))?;
+            if !matches!(config.assignment, Assignment::Library) {
+                return Err("expected a library worker".into());
+            }
+            let db = pairing.plugin_settings().database();
+            config.review(&module, db)?;
+            config.open_with_network(&module, db, Some(_host))
+        };
+        match load() {
+            Ok(provider) => pairing.with_steam_library_source(Box::new(provider)),
+            Err(_) => {
+                let _ = streaming_host_module_state::diagnostic_logger("vibeshine-host")
+                    .log_warning(
+                        "Signed Steam library unavailable",
+                        "The configured package, review or startup could not be confirmed",
+                        "The existing Steam library provider remains selected.",
+                    );
+                pairing
+            }
+        }
+    } else {
+        pairing
+    };
+    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
+    let pairing = match std::env::var_os("STREAMING_CPU_PROCESSORS") {
+        Some(paths) => std::env::split_paths(&paths)
+            .try_fold(pairing, |p, path| p.with_signed_cpu_processor(&path))?,
+        None => pairing,
+    };
+    #[cfg(not(any(target_os = "linux", all(windows, target_arch = "x86_64"))))]
+    if std::env::var_os("STREAMING_CPU_PROCESSORS").is_some()
+        || std::env::var_os("STREAMING_STEAM_LIBRARY_PROVIDER").is_some()
+    {
+        return Err("Signed CPU and library assignments require Linux or Windows x64".into());
+    }
+    #[cfg(any(target_os = "linux", all(windows, target_arch = "x86_64")))]
+    let pairing = match std::env::var_os("STREAMING_LAUNCH_TARGETS") {
+        Some(paths) => std::env::split_paths(&paths)
+            .try_fold(pairing, |p, path| p.with_signed_launch_target(&path))?,
+        None => pairing,
+    };
+    #[cfg(not(any(target_os = "linux", all(windows, target_arch = "x86_64"))))]
+    if std::env::var_os("STREAMING_LAUNCH_TARGETS").is_some() {
+        return Err("Signed launch targets require Linux or Windows x64".into());
+    }
     let menu = std::env::var_os("STREAMING_SESSION_MENU");
     let protocol = std::env::var_os("STREAMING_CLIENT_PROTOCOL");
     let dialects = std::env::var_os("STREAMING_CLIENT_DIALECTS");

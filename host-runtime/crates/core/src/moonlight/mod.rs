@@ -1504,6 +1504,7 @@ impl Sessions {
             extension,
             limiter,
             limiter_backend,
+            target_receipt,
             claim,
         ) = {
             let mut slot = channel.lock();
@@ -1600,6 +1601,7 @@ impl Sessions {
                 launch.extension.clone(),
                 launch.limiter.clone(),
                 launch.limiter_backend.clone(),
+                launch.game.target.clone(),
                 PlayClaim::take(self, &channel, launch),
             )
         };
@@ -1607,6 +1609,15 @@ impl Sessions {
         let attempt = claim.attempt;
         let _ = self.logger.info(format!("Moonlight connection #{attempt}: RTSP PLAY received; preparing {:?} {:?} {:?} at {} bps", config.video.codec, config.video.chroma, config.video.bit_depth, config.bitrate_bps));
         let deadline = expires.min(started + PLAY_PREPARATION);
+        // No provider call while holding a session or registration lock.
+        if target_receipt
+            .as_ref()
+            .is_some_and(|target| !target.current())
+        {
+            return Ok(claim.refusal(RtspRefusal::Unauthorized(
+                "The selected launch target was withdrawn before PLAY",
+            )));
+        }
         if config.encoding_millihz.is_some()
             && let Some(session) = &extension
         {
@@ -1890,6 +1901,14 @@ impl Sessions {
         };
         if stopped() || Instant::now() >= deadline {
             return Ok(claim.preparation_ended(deadline));
+        }
+        if target_receipt
+            .as_ref()
+            .is_some_and(|target| !target.current())
+        {
+            return Ok(claim.refusal(RtspRefusal::Unauthorized(
+                "The selected launch target was withdrawn during PLAY",
+            )));
         }
         let resources = (claim, ready_session, running);
         Ok(RtspExchangeReply::AfterWrite(
