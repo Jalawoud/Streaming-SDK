@@ -5,22 +5,33 @@ use super::*;
 use crate::client::stream::Session;
 use std::sync::{Weak, atomic::AtomicU64};
 use streaming_host_sdk::{
+    interfaces::extensions::MAX_PARTICIPANTS,
     logging::{FailureAction, Warning},
     session::processing::PCM_FILTER,
 };
+use streaming_security::session::Play;
 
 const MAX_FRAMES: usize = 480;
+const _: () = assert!(MAX_PARTICIPANTS <= u8::BITS as usize);
 const MAX_DISPATCH: Duration = Duration::from_millis(25);
 
 #[derive(Default)]
 pub(in crate::moonlight::extensions) struct PcmFilter {
-    candidates: Vec<Destination>,
+    candidates: Vec<Stage>,
     selected: Option<(Arc<Route>, SyncSender<Job>)>,
+}
+
+struct Stage {
+    graph: Arc<SessionInterfaces>,
+    grants: Arc<[Grant]>,
+    participant: Grant,
+    lease: PlanLease,
+    retry: Option<Instant>,
 }
 
 struct Route {
     live: Availability,
-    lease: PlanLease,
+    leases: Vec<PlanLease>,
     frames: usize,
     next: AtomicU64,
     in_use: AtomicBool,
@@ -29,13 +40,22 @@ struct Route {
 
 impl Route {
     fn active(&self) -> bool {
-        self.lease.active() && self.live.can_offer()
+        self.leases.iter().any(PlanLease::active) && self.live.can_offer()
+    }
+
+    // Never hand out a queued packet that still depends on a retired stage.
+    fn valid(&self, applied: u8) -> bool {
+        self.leases
+            .iter()
+            .enumerate()
+            .all(|(i, lease)| applied & (1 << i) == 0 || lease.active())
     }
 }
 
 #[derive(Clone, Copy)]
 struct Packet {
     first: u64,
+    applied: u8,
     samples: [[i16; 2]; MAX_FRAMES],
 }
 
@@ -62,13 +82,30 @@ impl PcmFilter {
         stream: &StreamInfo,
         subject: &Subject,
     ) {
-        self.candidates.extend(Destination::for_play(
-            PCM_FILTER.name(),
-            graph,
-            grants,
-            stream,
-            subject,
-        ));
+        // hook_grants follows the operator's declaration order. Ignore the
+        // invocation grant itself and endpoints outside this PLAY's scope.
+        let grants: Arc<[Grant]> = grants.into();
+        for participant in grants.iter() {
+            if self.candidates.len() > MAX_PARTICIPANTS {
+                break;
+            }
+            if let Some(lease) = graph.plan_lease_for_play(
+                PCM_FILTER.name(),
+                &participant.interface,
+                participant.major,
+                &participant.operation,
+                stream,
+                subject,
+            ) {
+                self.candidates.push(Stage {
+                    graph: graph.clone(),
+                    grants: grants.clone(),
+                    participant: participant.clone(),
+                    lease,
+                    retry: None,
+                });
+            }
+        }
     }
 
     pub(in crate::moonlight::extensions) fn start(
@@ -78,25 +115,22 @@ impl PcmFilter {
         play: Arc<AtomicBool>,
         session: &Weak<Session>,
     ) {
-        let mut candidates = std::mem::take(&mut self.candidates);
-        let Some(target) = candidates.pop() else {
+        let stages = std::mem::take(&mut self.candidates);
+        if stages.is_empty() || !stream.audio || !matches!(stream.audio_duration_ms, 5 | 10) {
             return;
-        };
+        }
         let Some(source) = Source::for_play(subject, session, false, 0) else {
             return;
         };
         let logger = streaming_host_module_state::diagnostic_logger("vibeshine-core.session");
-        // Count writers, not the broker's own hook invocation grant.
-        // Registration permits just one participant per filter graph.
-        if !candidates.is_empty() || target.leases.len() != 1 {
+        if stages.len() > MAX_PARTICIPANTS
+            || (stages.len() > 1 && stages.iter().any(|s| s.graph.exclusive_pcm_filter()))
+        {
             let _ = logger.log_warning(
                 "Desktop audio filter skipped",
-                "More than one approved writer claims this PLAY",
+                "The PLAY exceeds the participant limit or conflicts with an exclusive filter",
                 "The host retains the original mix and applies the remaining audio plans",
             );
-            return;
-        }
-        if !stream.audio || !matches!(stream.audio_duration_ms, 5 | 10) {
             return;
         }
         let route = Arc::new(Route {
@@ -106,7 +140,7 @@ impl PcmFilter {
                 #[cfg(any(windows, test))]
                 desktop: Arc::default(),
             },
-            lease: target.leases[0].clone(),
+            leases: stages.iter().map(|s| s.lease.clone()).collect(),
             frames: stream.audio_duration_ms as usize * 48,
             next: AtomicU64::default(),
             in_use: AtomicBool::default(),
@@ -118,7 +152,7 @@ impl PcmFilter {
         let subject = subject.clone();
         match std::thread::Builder::new()
             .name("session-pcm-filter".into())
-            .spawn(move || run(worker, receive, target, stream, subject, log))
+            .spawn(move || run(worker, receive, stages, stream, subject, log))
         {
             Ok(_) => self.selected = Some((route, send)),
             Err(_) => {
@@ -152,7 +186,8 @@ impl PcmFilter {
         &self,
     ) -> Option<impl FnMut(&mut [[i16; 2]]) + Send + use<>> {
         let (route, queue) = self.selected.as_ref()?;
-        if !route.lease.active() || route.in_use.swap(true, Ordering::AcqRel) {
+        if !route.leases.iter().any(PlanLease::active) || route.in_use.swap(true, Ordering::AcqRel)
+        {
             return None;
         }
         let (reply, receive) = mpsc::sync_channel(1);
@@ -193,6 +228,7 @@ impl Endpoint {
         }
         let completed = self.receive.try_recv().ok();
         let mut input = Packet {
+            applied: 0,
             first: route.next.fetch_add(route.frames as u64, Ordering::AcqRel),
             samples: [[0; 2]; MAX_FRAMES],
         };
@@ -219,7 +255,7 @@ impl Endpoint {
         }
         if let Some(original) = previous {
             let output = completed
-                .filter(|p| p.first == original.first)
+                .filter(|p| p.first == original.first && route.valid(p.applied))
                 .unwrap_or_else(|| {
                     route.missed.store(true, Ordering::Release);
                     original
@@ -235,15 +271,15 @@ impl Endpoint {
 fn run(
     route: Arc<Route>,
     receive: Receiver<Job>,
-    target: Destination,
+    mut stages: Vec<Stage>,
     stream: StreamInfo,
     subject: Subject,
     logger: Logger,
 ) {
     let mut window = Instant::now();
     let mut frames = 0usize;
-    let mut retry = None;
-    while route.live.active() && route.lease.active() {
+    let count = stages.len();
+    while route.live.active() && route.leases.iter().any(PlanLease::active) {
         let job = match receive.recv_timeout(MAX_AGE) {
             Ok(job) => job,
             Err(RecvTimeoutError::Timeout) => continue,
@@ -267,85 +303,124 @@ fn run(
             continue;
         }
         frames += route.frames;
-        // Back off after invalid responses. A legitimate abstention leaves the
-        // next packet eligible. Do not flood diagnostics or retry this packet.
-        let result = if retry.is_some_and(|at| Instant::now() < at) {
-            job.input
-        } else {
-            transform(&job, &route, &target, &stream, &subject, &logger).unwrap_or_else(|()| {
-                retry = Some(Instant::now() + Duration::from_secs(1));
-                job.input
-            })
-        };
-        if job.current(&route) && route.live.ready() && Instant::now() < job.deadline {
+        let mut result = job.input;
+        for (index, stage) in stages.iter_mut().enumerate() {
+            let now = Instant::now();
+            if !job.current(&route) || now >= job.deadline || !route.valid(result.applied) {
+                break;
+            }
+            if !stage.lease.active() || stage.retry.is_some_and(|at| now < at) {
+                continue;
+            }
+            // All fragments and participants share one ceiling. Give later
+            // stages the remaining time after earlier stages finish.
+            let deadline = now + (job.deadline - now) / (count - index) as u32;
+            let dispatch = Dispatch {
+                job: &job,
+                route: &route,
+                play: Play {
+                    stream: &stream,
+                    subject: &subject,
+                },
+                logger: &logger,
+                deadline,
+            };
+            match dispatch.transform(stage, result) {
+                Ok(Some(mut packet)) => {
+                    packet.applied |= 1 << index;
+                    result = packet;
+                }
+                Ok(None) => {}
+                // Invalid replies back off independently. A normal abstention
+                // or a superseded packet never disables the next attempt.
+                Err(()) if job.current(&route) => {
+                    stage.retry = Some(Instant::now() + Duration::from_secs(1));
+                }
+                Err(()) => break,
+            }
+        }
+        if job.current(&route)
+            && route.live.ready()
+            && route.valid(result.applied)
+            && Instant::now() < job.deadline
+        {
             let _ = job.reply.try_send(result);
         }
     }
 }
 
-fn transform(
-    job: &Job,
-    route: &Route,
-    target: &Destination,
-    stream: &StreamInfo,
-    subject: &Subject,
-    logger: &Logger,
-) -> Result<Packet, ()> {
-    let mut output = job.input;
-    let authorized = || job.current(route);
-    for (i, chunk) in output.samples[..route.frames]
-        .chunks_exact_mut(PcmObservation::MAX_FRAMES)
-        .enumerate()
-    {
-        if !authorized() || Instant::now() >= job.deadline || !route.live.ready() {
-            return Ok(job.input);
-        }
-        let input = PcmObservation {
-            stream: *stream,
-            first_frame: job.input.first + (i * PcmObservation::MAX_FRAMES) as u64,
-            samples: chunk.to_vec(),
+struct Dispatch<'a> {
+    job: &'a Job,
+    route: &'a Route,
+    play: Play<'a>,
+    logger: &'a Logger,
+    deadline: Instant,
+}
+
+impl Dispatch<'_> {
+    fn transform(&self, target: &Stage, mut output: Packet) -> Result<Option<Packet>, ()> {
+        let route = self.route;
+        let applied = output.applied;
+        let authorized = || {
+            self.job.current(route)
+                && target.lease.active()
+                && route.valid(applied)
+                && Instant::now() < self.deadline
         };
-        let replies = target
-            .graph
-            .builtin_for_observation(
-                &target.grants,
-                stream,
-                subject,
-                route.live.delivery(),
-                &authorized,
-                job.deadline,
-            )
-            .map_err(|_| InterfaceError::Unavailable)
-            .and_then(|host| PCM_FILTER.broadcast(&host, &input));
-        let mut accepted = None;
-        SessionPlugins::report(
-            logger,
-            PCM_FILTER.name(),
-            &mut Decision::default(),
-            replies,
-            |replacement, audit, _| {
-                let Some(samples) = replacement else {
-                    accepted = Some(false);
-                    return None;
-                };
-                if samples.len() != chunk.len() {
-                    let mut warning = Warning::new(
-                        "Desktop audio replacement rejected",
-                        "The response changed the number of stereo frames",
-                        "The host retains the entire original packet",
-                    )
-                    .for_operation(PCM_FILTER.name(), FailureAction::Degrade);
-                    warning.audit_id = audit;
-                    return Some(Decision::explained(logger, warning));
-                }
-                chunk.copy_from_slice(&samples);
-                accepted = Some(true);
-                None
-            },
-        );
-        if !accepted.ok_or(())? {
-            return Ok(job.input);
+        for (i, chunk) in output.samples[..route.frames]
+            .chunks_exact_mut(PcmObservation::MAX_FRAMES)
+            .enumerate()
+        {
+            if !authorized() || !route.live.ready() {
+                return Ok(None);
+            }
+            let input = PcmObservation {
+                stream: *self.play.stream,
+                first_frame: output.first + (i * PcmObservation::MAX_FRAMES) as u64,
+                samples: chunk.to_vec(),
+            };
+            let replies = target
+                .graph
+                .builtin_for_pcm_stage(
+                    &target.grants,
+                    &target.participant,
+                    self.play,
+                    route.live.delivery(),
+                    &authorized,
+                    self.deadline,
+                )
+                .map_err(|_| InterfaceError::Unavailable)
+                .and_then(|host| PCM_FILTER.broadcast(&host, &input));
+            let mut accepted = None;
+            SessionPlugins::report(
+                self.logger,
+                PCM_FILTER.name(),
+                &mut Decision::default(),
+                replies,
+                |replacement, audit, _| {
+                    let Some(samples) = replacement else {
+                        accepted = Some(false);
+                        return None;
+                    };
+                    if samples.len() != chunk.len() {
+                        let mut warning = Warning::new(
+                            "Desktop audio replacement rejected",
+                            "The response changed the number of stereo frames",
+                            "The host retains the entire input packet for this stage",
+                        )
+                        .for_operation(PCM_FILTER.name(), FailureAction::Degrade);
+                        warning.audit_id = audit;
+                        return Some(Decision::explained(self.logger, warning));
+                    }
+                    chunk.copy_from_slice(&samples);
+                    accepted = Some(true);
+                    None
+                },
+            );
+            if !accepted.ok_or(())? {
+                return Ok(None);
+            }
         }
+        Ok(authorized().then_some(output))
     }
-    Ok(output)
 }

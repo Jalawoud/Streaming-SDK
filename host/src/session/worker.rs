@@ -163,7 +163,7 @@ pub fn add_observer<'a, T: serde::de::DeserializeOwned>(
     })
 }
 
-/// Register the single writer for an approved PCM route. The host keeps
+/// Register an ordered stage for an approved PCM route. The host keeps
 /// timing, packet size and channel layout. Return exactly one stereo pair
 /// per input frame or abstain with Ok(None). A late, invalid or incomplete
 /// replacement cannot change any part of the corresponding output packet.

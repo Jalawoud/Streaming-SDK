@@ -22,6 +22,33 @@ type Audio = (u64, u64, u64, usize, bool);
 type Pad = (u64, u64, u64, u8, u8);
 
 fn fixture(names: &[&str]) -> Signed {
+    with_filters(names, &["replace"], false)
+}
+
+fn with_filters(names: &[&str], methods: &[&str], exclusive: bool) -> Signed {
+    let mut graph: serde_json::Value = serde_json::from_str(r#"{"processing":{},"providers":[{"package":{"id":"test.samples","pinned_key":"plugin.pem","signature":"plugin.sig","executable":"worker"},"interface":"test.samples","major":1}],
+        "hooks":[
+        {"name":"session.gamepad_filter.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"buttons"}]},
+        {"name":"session.haptics_observe.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"feedback"}]},
+        {"name":"session.pcm_filter.v1","timeout_ms":25,"participants":[{"interface":"test.samples","major":1,"operation":"replace"}]},
+        {"name":"session.pcm_observe.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"samples"}]},
+        {"name":"session.gamepad_observe.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"pad"}]},
+        {"name":"session.audio_plan.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"gain"}]},
+        {"name":"session.gamepad_plan.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"zone"}]}]}"#).unwrap();
+    let filter = graph["hooks"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|hook| hook["name"] == "session.pcm_filter.v1")
+        .unwrap();
+    filter["participants"] = methods
+        .iter()
+        .map(|operation| json!({"interface":"test.samples","major":1,"operation":operation}))
+        .collect();
+    if exclusive {
+        graph["processing"]["exclusive_pcm_filter"] = true.into();
+    }
+    let graph = graph.to_string();
     let client = data_encoding::HEXLOWER.encode(&crate::moonlight::certificate_id(CERT));
     let signed = Signed::from_example(
         Example {
@@ -35,15 +62,7 @@ fn fixture(names: &[&str]) -> Signed {
             {"interface":"streaming.worker","major":1,"operation":"gamepad_observe"},
             {"interface":"streaming.worker","major":1,"operation":"audio_plan"},
             {"interface":"streaming.worker","major":1,"operation":"gamepad_plan"}]}}"#,
-            graph: r#"{"processing":{},"providers":[{"package":{"id":"test.samples","pinned_key":"plugin.pem","signature":"plugin.sig","executable":"worker"},"interface":"test.samples","major":1}],
-        "hooks":[
-        {"name":"session.gamepad_filter.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"buttons"}]},
-        {"name":"session.haptics_observe.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"feedback"}]},
-        {"name":"session.pcm_filter.v1","timeout_ms":25,"participants":[{"interface":"test.samples","major":1,"operation":"replace"}]},
-        {"name":"session.pcm_observe.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"samples"}]},
-        {"name":"session.gamepad_observe.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"pad"}]},
-        {"name":"session.audio_plan.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"gain"}]},
-        {"name":"session.gamepad_plan.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"zone"}]}]}"#,
+            graph: &graph,
         },
         names,
         &[42, 43, 44, 45, 46, 47, 48],

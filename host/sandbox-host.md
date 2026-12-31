@@ -138,10 +138,15 @@ mix, including audio from other applications**, before channel limits.
 It requires a signed User worker, named clients, seats and applications
 and the same restrictions on external capabilities as sample reports.
 
-Register exactly one participant for `session.pcm_filter.v1`. The broker
-rejects multiple participants. If two approved graphs claim the same PLAY,
-the host skips both filters and keeps all independent plans. For example,
-a worker can exchange stereo channels with a typed callback.
+Register participants for `session.pcm_filter.v1` in execution order.
+The host runs up to eight approved filters per PLAY in graph order, then
+participant order. Each stage receives the preceding complete result.
+Set `processing.exclusive_pcm_filter` to `true` for a graph that needs sole
+access. The review shows this claim. An exclusive graph may declare only
+one filter. If it conflicts with another approved filter on the same PLAY,
+or more than eight participants are active, the host skips the chain and
+keeps independent audio plans. A worker can exchange stereo channels with
+a typed callback.
 
 ```rust,ignore
 use streaming_host_sdk::session::{processing::PCM_FILTER, worker::add_pcm_filter};
@@ -155,7 +160,7 @@ add_pcm_filter(&mut router, PCM_FILTER.method(ID, 1, 0, "exchange"),
 
 The callback receives 80 stereo pairs of signed 16-bit samples at 48 kHz
 and a frame offset within the PLAY. Return exactly 80 pairs. A missing,
-late, wrong-length or declined fragment discards the whole replacement.
+wrong-length or declined fragment discards that stage’s entire replacement.
 Use `Ok(None)` to abstain. The host still applies approved channel plans,
 then offers a copy to the independently approved observer before Opus.
 
@@ -164,9 +169,11 @@ silence. On each subsequent callback the host uses the completed replacement
 or the matching original packet. The audio thread never waits for IPC.
 One queued request and one queued reply are allowed per endpoint. The host
 limits work to 48,000 frames per second with one packet of tolerance, and
-caps each dispatch at 25 ms even if the hook budget is longer. The next
+shares a 25 ms ceiling across all stages and fragments. The next
 capture supersedes unfinished work. A reopened source gets a fresh reply
-channel. Loss of approval immediately bypasses pending replacements.
+channel. A late chain falls back to the matching original packet. Loss of
+approval discards pending results that depend on that stage. Other approved
+stages may continue on subsequent packets.
 A worker has no authority over the sound device, duration, pairing, or codec.
 
 ### Suppressing controller presses

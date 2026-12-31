@@ -23,6 +23,7 @@ use streaming_security::session::{Play, Subject};
 #[derive(Clone, Copy)]
 pub(super) struct BoundPlay<'a> {
     pub(super) play: Play<'a>,
+    pcm_stage: Option<&'a Grant>,
     live: Option<&'a std::sync::atomic::AtomicBool>,
     authorized: Option<&'a (dyn Fn() -> bool + Sync)>,
 }
@@ -60,6 +61,12 @@ impl Participant {
             min_minor: method.min_minor,
             operation: method.operation.into(),
         }
+    }
+
+    fn matches(&self, stage: &Grant) -> bool {
+        self.major == stage.major
+            && self.interface == stage.interface
+            && self.operation == stage.operation
     }
 
     fn requirement(&self) -> Requirement {
@@ -166,7 +173,8 @@ impl SessionInterfaces {
     /// All contributions share one deadline. Each invocation enters its normal
     /// layer stack with the original authenticated identity.
     pub fn register_hook(&mut self, hook: HookConfig) -> Result<(), Error> {
-        let hooks = &mut self.configuring()?.extensions.hooks;
+        let extensions = &mut self.configuring()?.extensions;
+        let hooks = &mut extensions.hooks;
         Requirement::new(HOOKS, MAJOR, 0).validate_call(&hook.name, "")?;
         if hooks.len() >= 64
             || hooks.contains_key(&hook.name)
@@ -175,11 +183,7 @@ impl SessionInterfaces {
         {
             return Err("Invalid, duplicate or excessive hook declaration".into());
         }
-        // The PCM output has one writer. Keep review and runtime selection
-        // unambiguous even when only some participants have a live grant.
-        if hook.plan_channel() == Some("pcm_filter") && hook.participants.len() != 1 {
-            return Err("A PCM filter requires exactly one participant".into());
-        }
+        extensions.processing.check_exclusive(&hook)?;
         let mut seen = BTreeSet::new();
         for participant in &hook.participants {
             participant
@@ -276,6 +280,7 @@ impl SessionInterfaces {
         let mut host = self.scoped_builtin("moonlight", grants, Some(deadline))?;
         host.play = Some(BoundPlay {
             play: Play { stream, subject },
+            pcm_stage: None,
             live: None,
             authorized: None,
         });
@@ -295,13 +300,14 @@ impl SessionInterfaces {
         let mut host = self.scoped_builtin("moonlight", grants, Some(deadline))?;
         host.play = Some(BoundPlay {
             play: Play { stream, subject },
+            pcm_stage: None,
             live: Some(live),
             authorized: None,
         });
         Ok(host)
     }
 
-    /// Host-only callback for sensitive reports and PCM filtering. Recheck the connection and
+    /// Host-only callback for sensitive reports. Recheck the connection and
     /// device after waiting for the endpoint, before handing over any samples.
     pub fn builtin_for_observation<'a>(
         &'a self,
@@ -315,6 +321,28 @@ impl SessionInterfaces {
         let mut host = self.scoped_builtin("moonlight", grants, Some(deadline))?;
         host.play = Some(BoundPlay {
             play: Play { stream, subject },
+            pcm_stage: None,
+            live: Some(live),
+            authorized: Some(authorized),
+        });
+        Ok(host)
+    }
+
+    /// Select one ordered filter without narrowing or manufacturing grants.
+    /// The broker still checks the complete declared hook on every fragment.
+    pub fn builtin_for_pcm_stage<'a>(
+        &'a self,
+        grants: &'a [Grant],
+        stage: &'a Grant,
+        play: Play<'a>,
+        live: &'a std::sync::atomic::AtomicBool,
+        authorized: &'a (dyn Fn() -> bool + Sync),
+        deadline: Instant,
+    ) -> Result<impl Services + 'a, Error> {
+        let mut host = self.scoped_builtin("moonlight", grants, Some(deadline))?;
+        host.play = Some(BoundPlay {
+            play,
+            pcm_stage: Some(stage),
             live: Some(live),
             authorized: Some(authorized),
         });
@@ -506,6 +534,16 @@ impl Access<'_> {
                 if !self.authorize_participants(hook) {
                     return Err(InterfaceError::Denied);
                 }
+                // Reject ambiguous fan-out. Each stage receives only the previous
+                // stage's complete accepted packet and has its own live lease.
+                let stage = self.play.and_then(|p| p.pcm_stage);
+                if hook.plan_channel() == Some("pcm_filter") {
+                    if !stage.is_some_and(|s| hook.participants.iter().any(|p| p.matches(s))) {
+                        return Err(InterfaceError::Denied);
+                    }
+                } else if stage.is_some() {
+                    return Err(InterfaceError::Denied);
+                }
                 let run: Run =
                     serde_json::from_str(payload).map_err(|_| InterfaceError::InvalidPayload)?;
                 validate_json(&run.payload, extensions::MAX_CONTRIBUTION)?;
@@ -563,6 +601,13 @@ impl Access<'_> {
         });
         let mut path = self.chain.clone();
         for target in &hook.participants {
+            if self
+                .play
+                .and_then(|p| p.pcm_stage)
+                .is_some_and(|s| !target.matches(s))
+            {
+                continue;
+            }
             let reply = if !permitted {
                 Err(InterfaceError::Denied)
             } else {

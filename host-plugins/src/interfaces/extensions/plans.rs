@@ -40,9 +40,21 @@ const PLAN_CHANNELS: [(&str, &str); 13] = [
 pub(crate) struct ProcessingScope {
     applications: Option<Vec<u32>>,
     gamepad_slots: Option<u16>,
+    #[serde(default)]
+    exclusive_pcm_filter: bool,
 }
 
 impl ProcessingScope {
+    pub(crate) fn check_exclusive(&self, hook: &HookConfig) -> Result<(), Error> {
+        if self.exclusive_pcm_filter
+            && hook.name == PCM_FILTER.name()
+            && hook.participants.len() > 1
+        {
+            return Err("An exclusive PCM filter needs exactly one participant".into());
+        }
+        Ok(())
+    }
+
     // The graph digest binds the entire policy. Also show the concrete
     // targets in the operator's existing approval dialog and CLI review.
     pub(crate) fn describe(&self, role: &mut String, channels: &[&str]) {
@@ -56,6 +68,9 @@ impl ProcessingScope {
             Some(ids) => format!("{:?} and {} more in graph", &ids[..16], ids.len() - 16),
         };
         role.push_str(&format!(" · processing apps {apps}"));
+        if self.exclusive_pcm_filter && channels.contains(&"pcm_filter") {
+            role.push_str(" · exclusive desktop PCM filter");
+        }
         if channels.iter().any(|name| {
             matches!(
                 *name,
@@ -400,8 +415,17 @@ impl SessionInterfaces {
     }
 
     pub(crate) fn set_processing_scope(&mut self, scope: ProcessingScope) -> Result<(), Error> {
-        self.configuring()?.extensions.processing = scope;
+        let extensions = &mut self.configuring()?.extensions;
+        for hook in extensions.hooks.values() {
+            scope.check_exclusive(hook)?;
+        }
+        extensions.processing = scope;
         Ok(())
+    }
+
+    /// Whether this graph's approved PCM stage explicitly requires sole access.
+    pub fn exclusive_pcm_filter(&self) -> bool {
+        self.routes.extensions.processing.exclusive_pcm_filter
     }
 
     /// Application scope for audio, input, gamepad and launch plans.
@@ -562,7 +586,7 @@ mod tests {
     }
 
     #[test]
-    fn pcm_writers_are_exclusive_but_readers_compose() {
+    fn pcm_filters_compose_unless_the_operator_claims_exclusive_access() {
         let mut registry = SessionInterfaces::new(WorkerAccount::for_test()).unwrap();
         let participants = |name: &str| HookConfig {
             name: name.to_owned(),
@@ -577,6 +601,19 @@ mod tests {
                 .collect(),
             timeout_ms: 25,
         };
+        let exclusive = || ProcessingScope {
+            exclusive_pcm_filter: true,
+            ..Default::default()
+        };
+        assert!(!registry.exclusive_pcm_filter());
+        registry
+            .register_hook(participants(PCM_FILTER.name()))
+            .unwrap();
+        assert!(registry.set_processing_scope(exclusive()).is_err());
+        assert!(!registry.exclusive_pcm_filter());
+        let mut registry = SessionInterfaces::new(WorkerAccount::for_test()).unwrap();
+        registry.set_processing_scope(exclusive()).unwrap();
+        assert!(registry.exclusive_pcm_filter());
         let error = registry
             .register_hook(participants(PCM_FILTER.name()))
             .unwrap_err();
@@ -648,6 +685,87 @@ mod tests {
         }
     }
 
+    fn test_run() -> Run {
+        Run {
+            mode: Mode::Broadcast,
+            payload: serde_json::json!({
+                "session_id":1,"generation":2,"resuming":false,"app_id":41,
+                "width":1280,"height":720,"fps":60,"bitrate_bps":2000000,
+                "codec":"H264","bit_depth":"Eight","chroma":"Yuv420",
+                "hdr_requested":false,"audio":true,"audio_duration_ms":5,
+                "controller":true,"haptics_pcm":false
+            })
+            .to_string(),
+        }
+    }
+
+    #[test]
+    fn pcm_stages_require_hook_membership_and_the_full_operator_grant_set() {
+        use std::{
+            sync::atomic::AtomicBool,
+            time::{Duration, Instant},
+        };
+        use streaming_host_sdk::interfaces::InterfaceError;
+        let mut registry = SessionInterfaces::new(WorkerAccount::for_test()).unwrap();
+        for hook in [PCM_FILTER.name(), PCM_OBSERVE.name()] {
+            registry
+                .register_hook(HookConfig {
+                    name: hook.to_string(),
+                    participants: ["left", "right"]
+                        .into_iter()
+                        .map(|operation| Participant {
+                            interface: "test.pcm".into(),
+                            major: 1,
+                            min_minor: 0,
+                            operation: operation.into(),
+                        })
+                        .collect(),
+                    timeout_ms: 25,
+                })
+                .unwrap();
+        }
+        let stream: StreamInfo = serde_json::from_str(&test_run().payload).unwrap();
+        let subject = Subject::default();
+        let play = Play {
+            stream: &stream,
+            subject: &subject,
+        };
+        let block = PcmObservation {
+            stream,
+            first_frame: 0,
+            samples: vec![[1, -2]; 80],
+        };
+        let live = AtomicBool::new(true);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let grants = registry.hook_grants(PCM_FILTER.name()).unwrap();
+        let unbound = registry
+            .builtin_for_observation(&grants, &stream, &subject, &live, &|| true, deadline)
+            .unwrap();
+        assert!(matches!(
+            PCM_FILTER.broadcast(&unbound, &block),
+            Err(InterfaceError::Denied)
+        ));
+        // The invocation grant is not a participant. A valid participant
+        // cannot be used to avoid checking its sibling's grant either.
+        for (stage, allowed) in [(&grants[0], &grants[..]), (&grants[1], &grants[..2])] {
+            let host = registry
+                .builtin_for_pcm_stage(allowed, stage, play, &live, &|| true, deadline)
+                .unwrap();
+            assert!(matches!(
+                PCM_FILTER.broadcast(&host, &block),
+                Err(InterfaceError::Denied)
+            ));
+        }
+        let grants = registry.hook_grants(PCM_OBSERVE.name()).unwrap();
+        let wrong = registry
+            .builtin_for_pcm_stage(&grants, &grants[1], play, &live, &|| true, deadline)
+            .unwrap();
+        assert!(matches!(
+            PCM_OBSERVE.broadcast(&wrong, &block),
+            Err(InterfaceError::Denied)
+        ));
+    }
+
     #[test]
     fn application_and_slot_restrictions_are_independent_and_exclude_frame_plans() {
         use serde_json::json;
@@ -661,17 +779,7 @@ mod tests {
             .unwrap();
         assert_eq!(registry.processing_slots(41), Some(5));
         assert_eq!(registry.processing_slots(43), None);
-        let mut run = Run {
-            mode: Mode::Broadcast,
-            payload: json!({
-                "session_id":1,"generation":2,"resuming":false,"app_id":41,
-                "width":1280,"height":720,"fps":60,"bitrate_bps":2000000,
-                "codec":"H264","bit_depth":"Eight","chroma":"Yuv420",
-                "hdr_requested":false,"audio":true,"audio_duration_ms":5,
-                "controller":true,"haptics_pcm":false
-            })
-            .to_string(),
-        };
+        let mut run = test_run();
         let disabled = scope(json!({"applications":[]})).unwrap();
         let no_pads = scope(json!({"gamepad_slots":0})).unwrap();
         let info = serde_json::from_str::<StreamInfo>(&run.payload).unwrap();

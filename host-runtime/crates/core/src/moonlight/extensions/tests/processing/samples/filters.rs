@@ -174,8 +174,37 @@ fn signed_samples_pcm_filter_conflict_and_concurrent_play() {
         left.apply(&mut raw);
         assert_eq!(raw, packet(240, 7000));
     }
-    let mut first = fixture(&["pcm_filter"]);
+    {
+        let mut over_limit = fixture(&["pcm_filter"]);
+        let processors = Arc::make_mut(
+            &mut Arc::get_mut(&mut over_limit.pairing)
+                .unwrap()
+                .extensions
+                .listeners
+                .processors,
+        );
+        let original = processors[0].clone();
+        for _ in 0..streaming_host_sdk::interfaces::extensions::MAX_PARTICIPANTS {
+            processors.push(original.clone());
+        }
+        let (b, _watch) = begin(&over_limit, CERT, true, 42, None);
+        assert!(b.audio_processing(&log).is_none());
+    }
+    let mut first = with_filters(&["pcm_filter"], &["replace"], true);
+    assert!(first.review.scope.contains("exclusive desktop PCM filter"));
     let second = fixture(&["pcm_filter"]);
+    join(&mut first, &second);
+    let (conflict, _watch) = begin(&first, CERT, true, 42, None);
+    assert!(conflict.audio_processing(&log).is_none());
+    second.revoke();
+    let (single, _watch) = begin(&first, CERT, true, 42, None);
+    assert!(single.pcm_filter().is_some());
+    println!(
+        "PASS independent concurrent PLAYs, lost VIEW, explicit writer conflict and fresh selection"
+    );
+}
+
+fn join(first: &mut Signed, second: &Signed) {
     let processors = &mut Arc::get_mut(&mut first.pairing)
         .unwrap()
         .extensions
@@ -190,12 +219,85 @@ fn signed_samples_pcm_filter_conflict_and_concurrent_play() {
             .iter()
             .cloned(),
     );
-    let (conflict, _watch) = begin(&first, CERT, true, 42, None);
-    assert!(conflict.audio_processing(&log).is_none());
+}
+
+#[test]
+#[ignore = "requires a signed sample_worker and native OS isolation"]
+fn signed_samples_pcm_filter_orders_stages_and_retires_only_revoked_contributions() {
+    let log = Logger::stderr("pcm-order");
+    for (operations, app) in [
+        (["replace", "scale"], 42),
+        (["scale", "replace"], 42),
+        (["replace", "scale"], 43),
+        (["replace", "scale"], 48),
+    ] {
+        let f = with_filters(&["pcm_filter"], &operations, false);
+        assert!(!f.review.scope.contains("exclusive desktop PCM filter"));
+        let (b, _watch) = begin(&f, CERT, true, app, None);
+        let mut effect = b.audio_processing(&log).unwrap();
+        let mut observed = 0;
+        for i in 0..=9 {
+            let mut mix = packet(240, 9001 + i);
+            effect.apply(&mut mix);
+            if i == 0 {
+                assert_eq!(mix, vec![[0, 0]; 240]);
+            } else {
+                let prior = packet(240, 9000 + i);
+                let wanted = if app != 42 {
+                    // Abstention or an invalid second fragment must preserve
+                    // the complete input to the remaining scale stage.
+                    expected(&prior, true, false)
+                } else if operations[0] == "scale" {
+                    expected(&expected(&prior, true, false), false, true)
+                } else {
+                    expected(&prior, true, true)
+                };
+                if mix == wanted {
+                    observed += 1;
+                } else {
+                    assert_eq!(mix, prior);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(observed > 0, "no complete ordered output");
+        println!(
+            "PASS ordered PCM {operations:?} app {app}: {observed}/9 matching complete packets"
+        );
+    }
+
+    let mut first = with_filters(&["pcm_filter"], &["replace"], false);
+    let second = with_filters(&["pcm_filter"], &["scale"], false);
+    join(&mut first, &second);
+    let (b, _watch) = begin(&first, CERT, true, 42, None);
+    let mut effect = b.audio_processing(&log).unwrap();
+    let mut seen = [false; 2];
+    for i in 0..=16 {
+        if i == 8 {
+            first.revoke();
+        }
+        let mut mix = packet(240, 6600 + i);
+        effect.apply(&mut mix);
+        if i == 0 {
+            assert_eq!(mix, vec![[0, 0]; 240]);
+        } else {
+            let prior = packet(240, 6599 + i);
+            if i == 8 {
+                assert_eq!(mix, prior, "queued output depended on a retired grant");
+            } else if mix == expected(&prior, true, i < 8) {
+                seen[usize::from(i > 8)] = true;
+            } else {
+                assert_eq!(mix, prior);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert_eq!(seen, [true, true]);
     second.revoke();
-    let (single, _watch) = begin(&first, CERT, true, 42, None);
-    assert!(single.pcm_filter().is_some());
+    let mut mix = packet(240, 3000);
+    effect.apply(&mut mix);
+    assert_eq!(mix, packet(240, 3000));
     println!(
-        "PASS independent concurrent PLAYs, lost VIEW, explicit writer conflict and fresh selection"
+        "PASS two independent signed workers, queued result withdrawn, surviving stage, immediate final bypass"
     );
 }

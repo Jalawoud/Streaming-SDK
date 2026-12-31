@@ -36,11 +36,11 @@ struct Signed {
     _db: crate::tests::Database,
 }
 
-struct Example {
+struct Example<'a> {
     variable: &'static str,
     id: &'static str,
     manifest: &'static [u8],
-    graph: &'static str,
+    graph: &'a str,
 }
 
 fn decide(pairing: &Pairing, r: &Review, action: Action, names: &[&str]) -> Review {
@@ -95,7 +95,7 @@ impl Signed {
     }
 
     fn from_example(
-        example: Example,
+        example: Example<'_>,
         names: &[&str],
         applications: &[u32],
         slots: u16,

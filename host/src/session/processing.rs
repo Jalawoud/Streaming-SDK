@@ -69,9 +69,9 @@ pub const GAMEPAD_FILTER: Hook<StreamInfo, Option<GamepadFilter>> =
 #[cfg(feature = "interfaces")]
 pub const HAPTICS_OBSERVE: Hook<HapticsObservation, ()> = Hook::new("session.haptics_observe.v1");
 
-/// One signed writer may replace the samples of an authorized stereo
+/// Each signed stage may replace the samples of an authorized stereo
 /// fragment before the host applies any channel limits. Return the same
-/// number of frames or None to keep the whole original packet.
+/// number of frames or None to keep this stage's entire input packet.
 #[cfg(feature = "interfaces")]
 pub const PCM_FILTER: Hook<PcmObservation, Option<Vec<[i16; 2]>>> =
     Hook::new("session.pcm_filter.v1");

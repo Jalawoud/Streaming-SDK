@@ -119,6 +119,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )))
         },
     )?;
+    add_pcm_filter(
+        &mut router,
+        PCM_FILTER.method(ID, 1, 0, "scale"),
+        |r, _, d| {
+            d.fulfill(Ok(Some(
+                r.samples.iter().map(|[l, r]| [l / 2, *r]).collect(),
+            )))
+        },
+    )?;
     // Keep disk writes out of the fragment loop. The host offers a synthetic
     // 240-frame mix in three fragments. Check *each* one before committing a
     // single bounded receipt. Fault cases need their receipt before retirement.
