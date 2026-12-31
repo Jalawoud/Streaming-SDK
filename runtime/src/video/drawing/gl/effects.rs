@@ -499,6 +499,7 @@ fn cooperative(
             assert_eq!(drawing.plugins.draws[index].module().id, first);
             assert_eq!((plan.scale, plan.deband, plan.dither), (1, 8, 2));
             Factories::<VideoDraw>::take_draw_traffic();
+            drawing.plugins.start_benchmark();
             for (id, expected) in [(1, combined), (2, finishing)] {
                 if id == 2 {
                     leases[SCALE].revoke();
@@ -513,6 +514,9 @@ fn cooperative(
             }
             leases[FINISH].revoke();
             assert!(!drawing.effect(frame));
+            assert_eq!(drawing.plugins.measured_plans(), (2, 1, 2, 2));
+            let counts = drawing.plugins.benchmark.as_ref().unwrap();
+            assert!(counts.bindings.values().all(|c| c.effects == 0));
             assert_eq!(Factories::<VideoDraw>::take_draw_traffic(), (0, 0, 0));
             eprintln!(
                 "sandbox={sandbox}, first={first}: combined and surviving pixels matched their single-provider references without IPC"

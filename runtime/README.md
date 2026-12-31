@@ -172,11 +172,14 @@ work without checking pixel content. Deadlines count returns from the
 processing call. A submission count cannot prove display cadence.
 
 For each draw binding on the built-in compositor, the benchmark reports
-how many effects succeeded, how many layer passes ran, how often the
+how many effect callbacks succeeded, how many layer passes ran, how often the
 clipped layer had a visible area, how many visible passes repainted and
 the longest CPU callback in microseconds. A retained layer can stay visible
 for several frames between updates. Verify the pixels separately. These
 counters exclude warmup and do not measure scanout or shader execution time.
+The separate `fixture effect plans` line counts successful numerical passes
+and the frames that used sharp scaling, debanding or dithering. Two cooperating
+providers can contribute to one pass with no per-frame effect callbacks.
 
 Use `--wayland-feedback` to log actual compositor callbacks. The client reuses an existing pacing or timing subscription. A missing callback stays unmeasured. Use `--timing-feed=NEW-FILE` for the JSON Lines feed and `--trace-dir=ABSOLUTE-DIRECTORY` for diagnostics. Linux PyroWave builds also run SDR decoder calibration. HDR recommendations require the Windows display probe.
 
