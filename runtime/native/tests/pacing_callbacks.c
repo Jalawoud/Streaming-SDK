@@ -3,6 +3,9 @@
 #include "pacing_provider.h"
 #include "provider_settings.h"
 #include "plugin_api.h"
+#include "provider_helpers.h"
+
+const StreamingPacingV1 *streaming_get_pacing_v1(void);
 #include <string.h>
 
 struct Policy {
@@ -45,6 +48,10 @@ static Policy *start(int fps, int refresh, int adaptive, int scheduled, int vsyn
         fps != 60 || refresh != 120 || !adaptive || !scheduled ||
         vsync || opts != required || !settings || settings[0] != 6 || settings[5] != 1) return NULL;
     state = (Policy){.open=1};
+    if (!fixture_helpers(streaming_get_pacing_v1(), &state)) {
+        state.open = 0;
+        return NULL;
+    }
     return &state;
 }
 static void finish(Policy *p) {
