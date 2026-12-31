@@ -292,15 +292,39 @@ impl Options {
     }
 }
 
-pub fn stream(
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) fn reviewed_stream(
+    address: &str,
+    app: &str,
+    signal: &Arc<AtomicBool>,
+    options: Options,
+    file: &std::path::Path,
+    receipt: &str,
+) -> Result<()> {
+    // Bind both grants after session rotation. A subsequent rotation revokes
+    // the activation and can never renew it on behalf of the caller.
+    crate::plugins::authority::rotate();
+    let _grant = crate::plugins::native::protocol::peer::review::activate(
+        file,
+        receipt,
+        &["stream", address, app],
+    )?;
+    stream_active(address, app, signal, options)
+}
+
+pub fn stream(address: &str, app: &str, signal: &Arc<AtomicBool>, options: Options) -> Result<()> {
+    // A reconnect reuses the command scope but never its worker authority.
+    #[cfg(any(target_os = "linux", windows))]
+    crate::plugins::authority::rotate();
+    stream_active(address, app, signal, options)
+}
+
+fn stream_active(
     address: &str,
     app: &str,
     signal: &Arc<AtomicBool>,
     mut options: Options,
 ) -> Result<()> {
-    // A reconnect reuses the command scope but never its worker authority.
-    #[cfg(any(target_os = "linux", windows))]
-    crate::plugins::authority::rotate();
     #[cfg(sdl_controllers)]
     use crate::plugins::native::Controllers;
     use crate::plugins::native::{Desktop, Factories, Factory};

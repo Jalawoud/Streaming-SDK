@@ -9,6 +9,8 @@ use std::{
 };
 use streaming_sandbox::peers::{MAX_CONNECTED_CHUNK, PeerGrant};
 
+#[path = "review.rs"]
+pub(crate) mod review;
 #[cfg(all(test, any(target_os = "linux", target_env = "gnu")))]
 #[path = "peer_tests.rs"]
 mod tests;
@@ -113,6 +115,11 @@ pub(super) fn resolve(
     operation: &str,
     request: &[u8],
 ) -> Result<Option<ProtocolPeer>> {
+    if let Some(approval) = review::current() {
+        return resolve_with(module, operation, request, &move |req| approval.decide(req))?
+            .map(Some)
+            .ok_or_else(|| "required connected role unavailable".into());
+    }
     let Some(resolver) = RESOLVER.get() else {
         return Ok(None);
     };

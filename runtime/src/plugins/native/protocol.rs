@@ -31,6 +31,8 @@ pub(crate) mod peer;
 const PAIR_ERROR: &str = "host-provider and session-provider must be selected together";
 pub(crate) fn select(prefs: &mut Preferences) -> Result<Option<Box<dyn HostProvider>>> {
     match (prefs.select(Slot::Host)?, prefs.select(Slot::Session)?) {
+        #[cfg(any(target_os = "linux", windows))]
+        (None, None) if peer::review::required() => Err(PAIR_ERROR.into()),
         (None, None) => Ok(None),
         (Some(host), Some(session)) => {
             let host = Factory::<Host>::prepare(Slot::Host, host)?.open(Open::default())?;
@@ -101,6 +103,18 @@ impl Package {
     fn call(&self, operation: &str, request: &[u8], out: &mut dyn Write, limit: u64) -> Result<()> {
         if !self.host.module().allows(operation) {
             return Err("host operation was not authorized".into());
+        }
+        #[cfg(any(target_os = "linux", windows))]
+        if peer::review::required()
+            && self
+                .host
+                .module()
+                .extensions
+                .protocol
+                .call_connected
+                .is_none()
+        {
+            return Err("approved host lacks a connected callback".into());
         }
         let f = self.host.module().extensions.protocol.call.unwrap();
         let name = CString::new(operation)?;

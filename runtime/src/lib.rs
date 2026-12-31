@@ -253,6 +253,25 @@ fn run() -> control::Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     #[cfg(any(windows, target_os = "linux"))]
+    use plugins::native::protocol::peer::review;
+    #[cfg(any(windows, target_os = "linux"))]
+    let (args, peer_review) = match args.as_slice() {
+        ["plugins", "connected-v1", "inspect", file] => return review::inspect(Path::new(file)),
+        ["plugins", "connected-v1", "run", file, receipt, rest @ ..]
+            if matches!(
+                rest,
+                ["probe" | "list-apps" | "resume-status", _] | ["stream", _, _]
+            ) =>
+        {
+            (rest.to_vec(), Some((Path::new(*file), *receipt)))
+        }
+        ["plugins", "connected-v1", ..] => return Err(
+            "expected plugins connected-v1 inspect FILE or run FILE RECEIPT COMMAND ADDRESS [APP]"
+                .into(),
+        ),
+        _ => (args, None),
+    };
+    #[cfg(any(windows, target_os = "linux"))]
     enum Approval<'a> {
         Group(&'a Path, &'a str),
         Limits(session::limits::Reviews<'a>, &'a str),
@@ -302,6 +321,17 @@ fn run() -> control::Result<()> {
         _ => (args, None),
     };
     let _scope = plugins::authority::enter(&args)?;
+    #[cfg(any(windows, target_os = "linux"))]
+    if let (Some((file, receipt)), ["stream", address, app]) = (peer_review, args.as_slice()) {
+        // A peer receipt is good for one session. No automatic Play retry
+        // or transition to an ordinary provider after withdrawal.
+        let options = Stream::cli(&[])?;
+        return session::reviewed_stream(address, app, &interrupt()?, options, file, receipt);
+    }
+    #[cfg(any(windows, target_os = "linux"))]
+    let _peer_grant = peer_review
+        .map(|(file, receipt)| review::activate(file, receipt, &args))
+        .transpose()?;
     if plugins::manager().run_command(&args)? || plugins::native::preflight(&args)? {
         return Ok(());
     }
