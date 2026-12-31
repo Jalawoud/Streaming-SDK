@@ -44,11 +44,28 @@ impl streaming_host_sdk::encoder::worker::EncoderPipe for TimedStream {
     }
 }
 
-const START_TIMEOUT: Duration = Duration::from_secs(2);
+// A cold launch can spend most of two seconds staging a locked image and
+// creating its isolated process. Share the original four seconds across
+// staging, descriptor and first request. Neither IPC step gets over two
+// seconds. Leave the last second available for the first request even on
+// slow starts, and retain headroom under the enclosing five-second limit.
+const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(3);
+const DESCRIPTOR_TIMEOUT: Duration = Duration::from_secs(2);
 // Leave time for a 250 ms retirement before the enclosing layer deadline.
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(2);
 const FRAME_TIMEOUT: Duration = Duration::from_millis(1_500);
 static DIAGNOSTICS: LazyLock<Option<DiagnosticForwarder>> = LazyLock::new(diagnostic_forwarder);
+
+fn descriptor_deadline(initialize_by: Instant, spawned: Instant) -> Instant {
+    initialize_by.min(spawned + DESCRIPTOR_TIMEOUT)
+}
+
+fn exchange_deadline(now: Instant, timeout: Duration, first_by: &mut Option<Instant>) -> Instant {
+    let deadline = now + timeout;
+    first_by
+        .take()
+        .map_or(deadline, |cutoff| cutoff.min(deadline))
+}
 
 /// A signed, operator-selected implementation of the normal encoder SDK.
 /// Direct calls start separate workers. Live playback may stage a single
@@ -128,7 +145,8 @@ impl SignedEncoderProvider {
                 .module
                 .prepare_launch(db, &self.logger)?
                 .ok_or("The worker's required driver is unavailable")?;
-            let deadline = Instant::now() + START_TIMEOUT;
+            let started = Instant::now();
+            let deadline = started + INITIALIZE_TIMEOUT;
             let activation = self.deployment().authorize(module.module(), db)?;
             let call = activation
                 .as_ref()
@@ -161,6 +179,7 @@ impl SignedEncoderProvider {
                     .interfaces
                     .resources(module.module(), &self.media, activation)?
             };
+            control.remaining()?;
             let mut connection = Connection {
                 call,
                 #[cfg(windows)]
@@ -175,17 +194,24 @@ impl SignedEncoderProvider {
                     output,
                 )?,
                 logger: self.logger.clone(),
+                first_exchange_by: Some(started + DESCRIPTOR_TIMEOUT + CONTROL_TIMEOUT),
                 minor: 0,
                 handoff: false,
                 output_due: None,
             };
             #[cfg(target_os = "linux")]
             drop(media_endpoint);
-            let initializing = connection
-                .worker
-                .trace
-                .action("worker.encoder.initialize", START_TIMEOUT);
+            let spawned = Instant::now();
+            connection.control.deadline = descriptor_deadline(deadline, spawned);
+            let initializing = connection.worker.trace.action(
+                "worker.encoder.initialize",
+                connection
+                    .control
+                    .deadline
+                    .saturating_duration_since(spawned),
+            );
             let _scope = initializing.enter();
+            connection.control.remaining()?;
             let descriptor = read_descriptor(&mut connection.control)?;
             validate_descriptor(&descriptor)?;
             connection.minor = descriptor.minor;
@@ -286,6 +312,7 @@ struct Connection {
     // Close both channels before waiting for process retirement. Control EOF
     // gives the provider its normal cleanup path.
     control: TimedStream,
+    first_exchange_by: Option<Instant>,
     client: Client,
     worker: WorkerProcess,
     call: Option<streaming_security::Call>,
@@ -332,11 +359,18 @@ impl Connection {
                 "The isolated encoder permission or source was withdrawn",
             ));
         }
-        let activity = self.worker.trace.action(operation, timeout);
+        let now = Instant::now();
+        let deadline = exchange_deadline(now, timeout, &mut self.first_exchange_by);
+        let activity = self
+            .worker
+            .trace
+            .action(operation, deadline.saturating_duration_since(now));
         let _scope = activity.enter();
-        let deadline = Instant::now() + timeout;
         self.control.deadline = deadline;
-        match invoke(&self.client, &mut self.control, deadline)
+        match self
+            .control
+            .remaining()
+            .and_then(|_| invoke(&self.client, &mut self.control, deadline))
             .and_then(|reply| self.control.remaining().map(|_| reply))
         {
             Ok(_) if !self.authorized() => {
@@ -584,5 +618,51 @@ impl EncoderSession for Session {
     fn cleanup(&mut self) -> CleanupResult {
         self.connection.take();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod startup_deadlines {
+    use super::*;
+
+    #[test]
+    fn cold_process_creation_shares_the_first_operation_budget() {
+        let started = Instant::now();
+        let at = |ms| started + Duration::from_millis(ms);
+        let initialize_by = started + INITIALIZE_TIMEOUT;
+        assert_eq!(descriptor_deadline(initialize_by, at(0)), at(2000));
+        // A valid descriptor arriving 20 ms after a 2.1 s cold launch
+        // must still be examined. Late processes cannot reset the deadline.
+        assert_eq!(descriptor_deadline(initialize_by, at(2100)), at(3000));
+        assert_eq!(descriptor_deadline(initialize_by, at(3500)), at(3000));
+        let mut first_by = Some(started + DESCRIPTOR_TIMEOUT + CONTROL_TIMEOUT);
+        assert_eq!(
+            exchange_deadline(at(2120), CONTROL_TIMEOUT, &mut first_by),
+            at(4000)
+        );
+        // The handoff keeps an ordinary control timeout after enumeration.
+        assert_eq!(
+            exchange_deadline(at(3200), CONTROL_TIMEOUT, &mut first_by),
+            at(5200)
+        );
+        assert_eq!(
+            exchange_deadline(at(5100), FRAME_TIMEOUT, &mut first_by),
+            at(6600)
+        );
+    }
+
+    #[test]
+    fn prompt_start_never_extends_an_ipc_wait_or_revives_expired_work() {
+        let now = Instant::now();
+        let mut first_by = Some(now + DESCRIPTOR_TIMEOUT + CONTROL_TIMEOUT);
+        assert_eq!(
+            exchange_deadline(now, CONTROL_TIMEOUT, &mut first_by),
+            now + CONTROL_TIMEOUT
+        );
+        let mut expired = Some(now);
+        assert_eq!(
+            exchange_deadline(now + Duration::from_secs(5), CONTROL_TIMEOUT, &mut expired),
+            now
+        );
     }
 }
