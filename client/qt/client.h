@@ -449,6 +449,9 @@ protected:
   QString companionPath() const { return executable; }
   QString libraryEndpoint() const { return endpointOfLibrary; }
   virtual bool prepareStream(const QString &, QStringList &) const { return true; }
+  // The application owns this preference. Do not project it into scene
+  // settings or let a scene supply the recording destination.
+  virtual bool recordPresentation(const QString &) const { return false; }
   // Storage belongs to the embedding application. A missing identity cannot
   // authorize a restore, and calibration reports success only after a save.
   virtual QString restoreIdentity() const { return {}; }
@@ -616,6 +619,10 @@ private:
       if (library.identity.isEmpty() || endpoint != endpointOfLibrary ||
           args.isEmpty())
         return false;
+      if (!launcherBinding.isEmpty() &&
+          std::any_of(args.cbegin() + 1, args.cend(), [](const QString &arg) {
+            return arg == "--trace-dir" || arg.startsWith("--trace-dir=");
+          })) return false;
       if (!prepareStream(endpoint, args)) return false;
       if (!approved.isEmpty()) {
         auto flags = args.mid(1);
@@ -660,6 +667,11 @@ private:
       args.append("--library-host=" + library.identity);
       args.append("--launcher-pipe");
       args.append(pluginManager.streamArgs());
+      // Append only after saving the resume arguments. Recheck the
+      // preference on a verified reconnect, just as on a fresh launch.
+      if (!launcherBinding.isEmpty() && serviceEndpoint.isEmpty() &&
+          QDir::isAbsolutePath(exportDirectory) && recordPresentation(endpoint))
+        args.append("--trace-dir=" + exportDirectory);
     }
     output.clear();
     stderrTail.clear();

@@ -20,6 +20,14 @@ The return value of `run` reports whether the command started. Wait for `done(bo
 
 The app chooses storage. Pass an optional diagnostics directory as the second constructor argument to enable export. Override `libraryLoaded` to remember the validated `librarySnapshot()` and return a selected app ID. Override `restoreIdentity` to supply the previously saved identity for `restore-library`, and `saveCalibration` to persist a calibration profile. Without these overrides, restoring and saving fail closed. The `videoStarting`, `videoOutput`, and `videoFinished` signals support optional stream logs.
 
+For an isolated launcher on Linux or Windows, bind the active scene with
+`setLauncherBinding` and clear it when the window closes. The trusted app can
+override `recordPresentation(endpoint)` to honor its own frame recording
+preference. Recording is off by default. The SDK checks the preference for
+each local stream and verified resume. Only the application’s absolute
+diagnostics directory can be used. Keep the setting, path and export action
+out of the scene protocol.
+
 Use `StreamingQt::Artwork(backendPath, cacheDirectory)` from `<qt/artwork.h>` for validated thumbnails. For optional discovery, include `client/qt/discovery.pri`, set `MDNS_PREFIX` to an installed static qmdnsengine prefix or set `MDNS` and `MDNS_LIB` for a source build, and use `StreamingQt::Discovery(backendPath)` from `<qt/discovery.h>`. Treat candidates as suggestions until paired.
 
 The [standalone Qt test](tests/test_adapter.cpp) doubles as a local companion fixture. In an empty build directory, run `qmake6 /path/to/sdk/client/qt/tests/adapter.pro && make && ./adapter`. It requires Qt Test and no display, real host or launcher.
@@ -319,8 +327,11 @@ For local inspection, pass the current output of `ControllerPolicy::filter`
 to `PadDevices::inspect`. The bundled SDL3 adapter reads the open handles
 only. Keep the display name, battery, connection and product details in
 trusted UI. The native input ABI and the launcher scene receive no extra
-fields. Check `inspectorPressed` on each active poll for Start + Back + the
-west face button. A held chord at attachment or refocus has no effect.
+fields. Call `localShortcut` on each active poll. Start + Back + the west
+face button requests controller inspection (`inspectorPressed`). Start +
+Back + the north button requests local launcher tools. The application
+decides which windows offer those actions. Held chords at attachment or
+refocus and ambiguous chords with both face buttons have no effect.
 On an explicit Identify action, pass the selected row and current filtered
 samples to `identify`. Reopening a controller invalidates previous rows.
 Call `stopIdentify` on dismissal, `suspend` on loss of input and

@@ -24,8 +24,9 @@ static int inspector() {
   desc.name = "Display\xE2\x80\xAE pad\n1";
   desc.vendor_id = 0xabcd;
   desc.product_id = 0x1234;
-  desc.nbuttons = 4;
+  desc.nbuttons = 5;
   desc.button_mask = (1u << SDL_GAMEPAD_BUTTON_SOUTH) | (1u << SDL_GAMEPAD_BUTTON_WEST) |
+                     (1u << SDL_GAMEPAD_BUTTON_NORTH) |
                      (1u << SDL_GAMEPAD_BUTTON_BACK) | (1u << SDL_GAMEPAD_BUTTON_START);
   desc.userdata = &motors;
   desc.Rumble = [](void *data, Uint16 low, Uint16 high) {
@@ -50,17 +51,31 @@ static int inspector() {
   auto *pad = SDL_GetGamepadFromID(id);
   auto *joy = SDL_GetGamepadJoystick(pad);
   if (!joy || !SDL_SetJoystickVirtualButton(joy, 1, true) ||
-      !SDL_SetJoystickVirtualButton(joy, 2, true) ||
-      !SDL_SetJoystickVirtualButton(joy, 3, true)) return 13;
+      !SDL_SetJoystickVirtualButton(joy, 3, true) ||
+      !SDL_SetJoystickVirtualButton(joy, 4, true)) return 13;
   visible = sample();
   if (!devices.inspectorPressed(visible) || devices.inspectorPressed({}) ||
       devices.inspectorPressed(sample())) return 14;
+  const auto inactive = LocalShortcut::Inactive;
+  // Hold both, drop one, then release the chord. Only a new press may
+  // open a local window. A filtered-out pad never authorizes a shortcut.
+  if (!SDL_SetJoystickVirtualButton(joy, 2, true) || devices.localShortcut(sample()) != inactive ||
+      !SDL_SetJoystickVirtualButton(joy, 1, false) || devices.localShortcut(sample()) != inactive ||
+      !SDL_SetJoystickVirtualButton(joy, 2, false) || devices.localShortcut(sample()) != inactive ||
+      !SDL_SetJoystickVirtualButton(joy, 2, true)) return 21;
+  visible = sample();
+  if (devices.localShortcut(visible) != LocalShortcut::Tools || devices.inspectorPressed(visible) ||
+      devices.localShortcut({}) != inactive || devices.localShortcut(sample()) != inactive) return 22;
+  if (!SDL_SetJoystickVirtualButton(joy, 2, false) || devices.localShortcut(sample()) != inactive ||
+      !SDL_SetJoystickVirtualButton(joy, 1, true) || !SDL_SetJoystickVirtualButton(joy, 2, true) ||
+      devices.localShortcut(sample()) != inactive || !SDL_SetJoystickVirtualButton(joy, 1, false) ||
+      devices.localShortcut(sample()) != inactive) return 23;
   if (devices.identify(first, {}) || pulses || !devices.identify(first, visible) || pulses != 1) return 15;
   devices.suspend();
   if (!stops || devices.identify(first, visible)) return 16;
   visible = sample();
   const auto again = devices.inspect(visible).value(0);
-  if (devices.inspectorPressed(visible) || again.id != id || !again.attachment ||
+  if (devices.localShortcut(visible) != inactive || again.id != id || !again.attachment ||
       again.attachment == first.attachment || devices.identify(first, visible) ||
       !devices.identify(again, visible) || pulses != 2) return 17;
   devices.stopIdentify();
@@ -68,7 +83,7 @@ static int inspector() {
       !sample().isEmpty() || !devices.inspect(visible).isEmpty()) return 18;
   devices.releaseForPlayback();
   if (devices.inspectorAvailable() || devices.identify(again, visible)) return 19;
-  qInfo("Passed private controller inspection, filtered shortcut, identify, suspend, reopen and unplug");
+  qInfo("Passed private inspection, filtered shortcuts, held and ambiguous chords, identify, suspend, reopen and unplug");
   return 0;
 }
 #endif
@@ -84,7 +99,8 @@ int main(int argc, char **argv) {
   const auto mode = app.arguments().at(2);
   if (mode == "bundled") return devices.action() == defaultAction ? 0 : 2;
   if (devices.action() == defaultAction) return 3;
-  if (devices.inspectorAvailable() || !devices.inspect({{1, "xbox", 0}}).isEmpty()) return 20;
+  if (devices.inspectorAvailable() || !devices.inspect({{1, "xbox", 0}}).isEmpty() ||
+      devices.localShortcut({{1, "xbox", 0}}) != LocalShortcut::Inactive) return 20;
   if (mode == "poll-error") {
     if (!devices.samples().isEmpty()) return 4;
     return devices.action() == defaultAction ? 0 : 5;

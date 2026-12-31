@@ -52,6 +52,7 @@ struct PadInfo {
   QString name, power, details;
   bool identify = false;
 };
+enum class LocalShortcut { Inactive, Controllers, Tools };
 
 // Launcher-only adapter. It neither owns nor injects playback input.
 namespace Bundled {
@@ -101,9 +102,9 @@ public:
 #ifdef LAUNCHER_SDL_GAMEPAD
   bool inspectorAvailable() const { return sdl; }
 
-  bool inspectorPressed(unsigned id) const {
+  LocalShortcut shortcut(unsigned id) const {
     const auto it = pads.constFind(id);
-    return it != pads.cend() && it->pressed;
+    return it == pads.cend() ? LocalShortcut::Inactive : it->pressed;
   }
 
   PadInfo info(unsigned id) const {
@@ -155,7 +156,7 @@ public:
   }
 #else
   bool inspectorAvailable() const { return false; }
-  bool inspectorPressed(unsigned) const { return false; }
+  LocalShortcut shortcut(unsigned) const { return LocalShortcut::Inactive; }
   PadInfo info(unsigned) const { return {}; }
   bool identify(const PadInfo &) { return false; }
   void stopIdentify() {}
@@ -183,10 +184,16 @@ public:
           pads.insert(id, {pad, ++generation});
         }
         auto &device = pads[id];
-        const bool chord = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START) &&
-                           SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK) &&
-                           SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_WEST);
-        device.pressed = chord && !opened && !device.held;
+        const bool pair = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START) &&
+                          SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK);
+        const bool west = pair && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_WEST);
+        const bool north = pair && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_NORTH);
+        const bool chord = west || north;
+        // A held or ambiguous combination cannot switch to a different
+        // trusted window when one of the face buttons is released.
+        device.pressed = LocalShortcut::Inactive;
+        if (!opened && !device.held && west != north)
+          device.pressed = west ? LocalShortcut::Controllers : LocalShortcut::Tools;
         device.held = chord;
         constexpr SDL_GamepadButton buttons[] = {
             SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST,
@@ -248,7 +255,8 @@ private:
   struct Device {
     SDL_Gamepad *pad = nullptr;
     quint64 attachment = 0;
-    bool held = false, pressed = false;
+    bool held = false;
+    LocalShortcut pressed = LocalShortcut::Inactive;
   };
   quint64 generation = 0;
   SDL_Gamepad *vibrating = nullptr;

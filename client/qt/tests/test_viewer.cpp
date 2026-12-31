@@ -6,6 +6,14 @@
 // No sockets, live games or installed profiles are used.
 using StreamingQt::ClientBridge;
 namespace {
+class RecordingBridge : public ClientBridge {
+public:
+  using ClientBridge::ClientBridge;
+  bool record = false;
+  bool recordPresentation(const QString &endpoint) const override {
+    return record && endpoint == "192.0.2.4";
+  }
+};
 QByteArray readLine() {
   char data[128];
   return std::fgets(data, sizeof(data), stdin) ? QByteArray(data).trimmed() : QByteArray();
@@ -26,6 +34,11 @@ int companion(const QStringList &args) {
   }
 #endif
   QFile trace(qEnvironmentVariable("VIEWER_TRACE"));
+  if (scenario == "local-vrr") {
+    const auto expected = "--trace-dir=" + QFileInfo(trace).absolutePath();
+    const int count = args.first() == "stream" ? 1 : 0;
+    if (args.count(expected) != count || args.filter("--trace-dir").size() != count) return 37;
+  }
   if (!trace.open(QFile::ReadWrite | QFile::Append)) return 11;
   if (!trace.seek(0)) return 21;
   const bool after = trace.readAll().contains("stream ");
@@ -43,6 +56,7 @@ int companion(const QStringList &args) {
   if (args.first() == "ui-quit-session-v1")
     return args.mid(1) == QStringList{"192.0.2.4", "3", "61"} ? 0 : 12;
   if (args.first() != "stream") return 13;
+  if (scenario == "recording") return 0;
   if (after) {
     print("live media connection started");
     if (scenario == "local-vrr") {
@@ -358,6 +372,41 @@ private slots:
     QVERIFY(rows().isEmpty());
   }
 
+  void trustedRecording() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto location = dir.filePath("private recording");
+    qputenv("VIEWER_TRACE", dir.filePath("log").toUtf8());
+    qputenv("VIEWER_CASE", "recording");
+    RecordingBridge bridge(QCoreApplication::applicationFilePath(), location);
+    QVERIFY(bridge.metaObject()->indexOfMethod("recordPresentation(QString)") < 0);
+    QSignalSpy done(&bridge, &ClientBridge::done);
+    const auto ep = QStringLiteral("192.0.2.4");
+    QVERIFY(bridge.run("ui-library-v3", ep, {}));
+    QVERIFY(done.wait());
+    QVERIFY(done.takeFirst().first().toBool());
+    const auto binding = QStringLiteral("core.launcher-ui.sample");
+    const QStringList args{"3", "--resume"};
+    bridge.setLauncherBinding(binding);
+    QVERIFY(!bridge.run("stream", ep, args + QStringList{"--trace-dir=/untrusted"}));
+    QVERIFY(!bridge.run("stream", ep, args + QStringList{"--trace-dir", "/untrusted"}));
+    for (int pass = 0; pass != 4; ++pass) {
+      bridge.record = pass != 0;
+      if (pass == 2) bridge.setLauncherBinding(binding + "/other");
+      if (pass == 3) bridge.setLauncherBinding({});
+      QVERIFY(bridge.run("stream", ep, args));
+      QVERIFY(done.wait());
+      QVERIFY(done.takeFirst().first().toBool());
+      QFile log(dir.filePath("log"));
+      QVERIFY(log.open(QIODevice::ReadOnly));
+      const auto lines = log.readAll().trimmed().split('\n');
+      QCOMPARE(lines.size(), pass + 2);
+      QVERIFY(!lines.first().contains("--trace-dir"));
+      QCOMPARE(lines.last().count("--trace-dir"), pass == 1 ? 1 : 0);
+      QCOMPARE(lines.last().contains(("--trace-dir=" + location).toUtf8()), pass == 1);
+    }
+  }
+
   void localControls_data() {
     QTest::addColumn<QByteArray>("scenario");
     for (const auto name : {"local-guide", "local-mouse", "local-field", "local-vrr",
@@ -371,7 +420,8 @@ private slots:
     QVERIFY(dir.isValid());
     qputenv("VIEWER_TRACE", dir.filePath("log").toUtf8());
     qputenv("VIEWER_CASE", scenario);
-    ClientBridge bridge(QCoreApplication::applicationFilePath(), dir.path());
+    RecordingBridge bridge(QCoreApplication::applicationFilePath(), dir.path());
+    bridge.record = true;
     if (scenario == "local-vrr") bridge.setLauncherBinding("core.launcher-ui.test.gamepad");
     StreamingQt::ViewerHost host;
     int selections = 0, prompts = 0, writes = 0;

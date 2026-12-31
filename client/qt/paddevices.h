@@ -39,11 +39,15 @@ public:
   bool inspectorAvailable() const {
     return bundled() && bundled()->inspectorAvailable();
   }
-  bool inspectorPressed(const QVector<Sample> &visible) const {
+  LocalShortcut localShortcut(const QVector<Sample> &visible) const {
     if (const auto *source = bundled())
       for (const auto &sample : visible)
-        if (source->inspectorPressed(sample.id)) return true;
-    return false;
+        if (const auto key = source->shortcut(sample.id); key != LocalShortcut::Inactive)
+          return key;
+    return LocalShortcut::Inactive;
+  }
+  bool inspectorPressed(const QVector<Sample> &visible) const {
+    return localShortcut(visible) == LocalShortcut::Controllers;
   }
   QVector<PadInfo> inspect(const QVector<Sample> &visible) const {
     QVector<PadInfo> result;
