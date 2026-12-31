@@ -484,7 +484,11 @@ pub(in crate::moonlight) fn prepare(
             "The host tries Graphics Capture and Desktop Duplication on the selected monitor",
         );
     }
-    let requested_hdr = config.hdr_requested && config.video.bit_depth == BitDepth::Ten;
+    let greeter = ctx.pairing.greeter_client.is_some();
+    if greeter && !crate::capture::desktop::login_active() {
+        return Err("The Windows sign-in desktop has retired".into());
+    }
+    let requested_hdr = !greeter && config.hdr_requested && config.video.bit_depth == BitDepth::Ten;
     let private = ctx
         .hooks
         .client
@@ -619,10 +623,11 @@ pub(in crate::moonlight) fn prepare(
         };
         let requested_mode = ctx.hooks.base_display_mode(config.mode);
         let physical_policy = option("dd_configuration_option");
-        let requested_manage = matches!(
-            physical_policy,
-            Some("ensure_active" | "ensure_primary" | "ensure_only_display")
-        );
+        let requested_manage = !greeter
+            && matches!(
+                physical_policy,
+                Some("ensure_active" | "ensure_primary" | "ensure_only_display")
+            );
         if matches!(
             physical_policy,
             Some("ensure_primary" | "ensure_only_display")
@@ -772,7 +777,7 @@ pub(in crate::moonlight) fn prepare(
     register_builtin(&mut registry);
     ctx.hooks.attach_encoder_policy(&mut registry);
     let desktop_state = crate::capture::desktop::observe();
-    let secure = desktop_state.secure == Some(true);
+    let secure = greeter || desktop_state.secure == Some(true);
     let temporary = secure || desktop_state.saver == Some(true);
     if temporary && !display.prefer_ddx {
         ctx.warn(

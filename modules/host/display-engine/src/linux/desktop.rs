@@ -13,9 +13,13 @@ pub(super) enum Desktop {
     Inherited,
     Pending,
     Published(PathBuf),
+    Plasma(String),
 }
 impl Desktop {
     pub(super) fn current() -> Self {
+        if let Ok(generation) = env::var("STREAMING_PLASMA_LOGIN") {
+            return Self::Plasma(generation);
+        }
         if env::var_os("STREAMING_DISPLAY_HANDOFF").is_none() {
             return Self::Inherited;
         }
@@ -72,6 +76,7 @@ impl Desktop {
                 fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_socket())
             }
             Desktop::Pending => false,
+            Desktop::Plasma(_) => true,
             Desktop::Inherited => {
                 env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
                     || env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland")

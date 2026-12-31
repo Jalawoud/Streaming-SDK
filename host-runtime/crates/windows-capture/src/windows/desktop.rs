@@ -103,6 +103,16 @@ impl Input {
     }
 }
 
+/// Only the sign-in desktop in the worker's own interactive window station.
+/// In particular, do not follow a desktop switch into a user's session.
+pub fn login_active() -> bool {
+    Input::open().is_ok_and(|input| {
+        input
+            .name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("Winlogon"))
+    })
+}
+
 /// A signed media consumer may receive only the ordinary interactive desktop.
 /// A failed query, secure prompt or unknown desktop is grounds to stop delivery.
 pub fn eligible_input_desktop() -> bool {

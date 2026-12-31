@@ -37,8 +37,8 @@ time.sleep(10)
             def connect(_):
                 if published.is_set():
                     published.clear()
-                    return receiver
-                return None
+                    return receiver, None
+                return None, None
 
             def wait(count):
                 until = time.monotonic() + 4
@@ -79,6 +79,76 @@ time.sleep(10)
                     thread.join(5)
                     sender.close()
                     receiver.close()
+                self.assertFalse(thread.is_alive())
+
+    def test_plasma_session_requires_local_active_greeter(self):
+        good = ("User=44\nName=plasmalogin\nClass=greeter\nService=plasmalogin-greeter\n"
+                "Type=wayland\nRemote=no\nActive=yes\nState=active\nSeat=seat0")
+        for prop in good.splitlines():
+            with patch.object(adapter, "output", side_effect=["g1", good.replace(prop, "")]):
+                self.assertIsNone(adapter.plasma_session(44), prop)
+        with patch.object(adapter, "output", side_effect=["g1", good]):
+            self.assertEqual(adapter.plasma_session(44), "g1")
+
+    def test_plasma_requests_are_connector_scoped(self):
+        target = ["output.Virtual-2.enable", "output.Virtual-2.mode.3"]
+        self.assertTrue(adapter.display_request(["--json"]))
+        self.assertTrue(adapter.display_request(target + ["output.Virtual-2.position.3840,0",
+                                                         "output.Virtual-2.priority.2"]))
+        for extra in ("output.HDMI-A-1.disable", "output.Virtual-2.disable",
+                      "output.Virtual-3.priority.1", "--help", "output.1.hdr.enable",
+                      "output.Virtual-2.mode.1\n", None):
+            self.assertFalse(adapter.display_request(target + [extra]))
+
+    def test_plasma_broker_and_compositor_retirement(self):
+        uid = os.getuid()
+        # The fake greeter has the test runner's real kernel identity. No
+        # Wayland compositor, system configuration or login session is used.
+        with subprocess.Popen(["sleep", "15"]) as compositor:
+            ready = threading.Event()
+            address = "\0test.plasma." + str(os.getpid())
+            def session(_):
+                ready.set()
+                return "g1"
+
+            def command(args, **kwargs):
+                self.assertEqual(args, ["/usr/bin/kscreen-doctor", "--json"])
+                self.assertEqual(kwargs["env"]["WAYLAND_DISPLAY"], "wayland-11")
+                return subprocess.CompletedProcess(args, 0, b'{"outputs":[]}', b"")
+
+            with patch.object(adapter, "endpoint", return_value=address), \
+                 patch.object(adapter, "output", return_value=str(compositor.pid)), \
+                 patch.object(adapter, "plasma_display", return_value="wayland-11"), \
+                 patch.object(adapter, "plasma_session", session), \
+                 patch.object(adapter, "peer", return_value=uid + 1), \
+                 patch.object(adapter.os, "getuid", return_value=uid + 2), \
+                 patch.object(subprocess, "run", side_effect=command) as run:
+                thread = threading.Thread(target=adapter.plasma, args=(uid + 1,))
+                thread.start()
+                try:
+                    self.assertTrue(ready.wait(2))
+                    for _ in range(50):
+                        watch, generation = adapter.connect(uid + 1)
+                        if watch:
+                            break
+                        time.sleep(.02)
+                    self.assertIsNotNone(watch)
+                    with watch:
+                        self.assertRegex(generation, "^[0-9a-f]{32}$")
+                        for query, result in [(b'["output.1.disable"]', b''),
+                                              (b'["--json"]', b'OK\n{"outputs":[]}')]:
+                            with socket.socket(socket.AF_UNIX) as channel:
+                                channel.settimeout(2)
+                                channel.connect(address + "." + generation)
+                                channel.sendall(query + b"\n")
+                                self.assertEqual(channel.makefile("rb").read(), result)
+                        self.assertEqual(run.call_count, 1)
+                        compositor.terminate()
+                        self.assertEqual(watch.recv(1), b"")
+                finally:
+                    if compositor.poll() is None:
+                        compositor.kill()
+                    thread.join(2)
                 self.assertFalse(thread.is_alive())
 
     def test_wrong_session_and_non_greeter_are_refused(self):

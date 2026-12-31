@@ -15,6 +15,9 @@ def run(binary, root, port, background):
     env = dict(PATH=os.environ["PATH"], HOME=str(root), XDG_STATE_HOME=str(root),
                STREAMING_WEB_DIR=str(root))
     options = ["--discovery-only" if background is True else "--supervised"]
+    if background == "plasma":
+        options += ["--greeter-client", "ab" * 32]
+        env["STREAMING_PLASMA_LOGIN"] = "44." + "aa" * 16
     if background == "greeter":
         options += ["--greeter-client", "ab" * 32, "--desktop-source", "x11"]
     with (root / "log").open("wb") as log, subprocess.Popen(
@@ -47,7 +50,7 @@ def run(binary, root, port, background):
                 connection.close()
             for offset in (1, 21):
                 with socket.socket() as probe:
-                    assert (probe.connect_ex(("127.0.0.1", actual + offset)) != 0) == (background is True or (background == "greeter" and offset == 1)), (offset, background, text[-512:])
+                    assert (probe.connect_ex(("127.0.0.1", actual + offset)) != 0) == (background is True or (background in ("plasma", "greeter") and offset == 1)), (offset, background, text[-512:])
             child.stdin.close()
             assert child.wait(timeout=15) == 0
             return identity
@@ -63,6 +66,6 @@ if __name__ == "__main__":
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        identities = [run(sys.argv[1], root, port, mode) for mode in (True, "greeter", False, True)]
+        identities = [run(sys.argv[1], root, port, mode) for mode in (True, "greeter", "plasma", False, True)]
         assert len(set(identities)) == 1
         print("Boot, desktop and logout listeners reused one identity and released all ports")

@@ -1,10 +1,11 @@
-"""Opt-in X11 display-manager wrapper and matching host-side session watcher.
+"""Opt-in Plasma Login and LightDM adapters and matching host-side session watcher.
 
-One non-root greeter offers only rendered frames. It never exports X11
+The non-root greeter provides virtual output control or X11 frames, never X11
 authority, an X socket, login fields or the display manager's control fds.
 """
 import argparse
 import contextlib
+import json
 import os
 import re
 import select
@@ -14,6 +15,7 @@ import struct
 import subprocess
 import sys
 import time
+import threading
 
 WATCH = b"watch\n"
 VIDEO = b"video\n"
@@ -126,6 +128,152 @@ def wrap(owner, command):
     os.execvp(command[0], command)
 
 
+
+PLASMA = b"plasm\n"
+KWIN_UNIT = "plasma-login-kwin_wayland.service"
+LOGIN_UNIT = "plasma-login.service"
+
+
+def output(*command):
+    return subprocess.check_output(command, timeout=1, text=True, stderr=subprocess.DEVNULL).strip()
+
+
+def plasma_session(uid):
+    session = output("/usr/bin/loginctl", "show-seat", "seat0", "-p", "ActiveSession", "--value")
+    if not re.fullmatch("[a-zA-Z0-9_.-]+", session):
+        return None
+    required = {"User": str(uid), "Name": "plasmalogin", "Class": "greeter",
+                "Service": "plasmalogin-greeter", "Type": "wayland", "Remote": "no",
+                "Active": "yes", "State": "active", "Seat": "seat0"}
+    props = output("/usr/bin/loginctl", "show-session", session,
+                   *(f"--property={key}" for key in required))
+    if all(f"{key}={value}" in props.splitlines() for key, value in required.items()):
+        return session
+    return None
+
+
+def plasma_display(kwin):
+    # The user manager can precede KWin's choice of WAYLAND_DISPLAY.
+    # Only use a socket served by the compositor pinned to this greeter.
+    directory = os.environ["XDG_RUNTIME_DIR"]
+    for name in os.listdir(directory):
+        if not re.fullmatch("wayland-[0-9]+", name):
+            continue
+        with socket.socket(socket.AF_UNIX) as probe:
+            try:
+                probe.settimeout(.2)
+                probe.connect(os.path.join(directory, name))
+                pid, uid, _ = struct.unpack("3i", probe.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+                if pid == kwin and uid == os.getuid():
+                    return name
+            except OSError:
+                continue
+    raise RuntimeError("Plasma Login compositor unavailable")
+
+
+def display_request(args):
+    # The host can inspect the layout or enable and size ONE virtual output.
+    # Never accept a physical output, arbitrary command, or disable operation.
+    if args == ["--json"]:
+        return True
+    if not isinstance(args, list) or not 2 <= len(args) <= 10:
+        return False
+    target = None
+    for arg in args:
+        if not isinstance(arg, str):
+            return False
+        match = re.fullmatch(
+            r"output\.(Virtual-[0-9]{1,10})\.(enable|mode\.[0-9]{1,10}|"
+            r"position\.-?[0-9]{1,6},-?[0-9]{1,6}|priority\.[0-9]{1,3}|"
+            r"scale\.[1-5](?:\.[0-9]{1,2})?|rotation\.none|mirror\.none|(?:hdr|wcg)\.disable)", arg)
+        if not match or target and target != match[1]:
+            return False
+        target = match[1]
+    return args[0].endswith(".enable") and ".mode." in args[1]
+
+
+def kscreen(channel, display):
+    channel.settimeout(.5)
+    with channel.makefile("rb") as stream:
+        line = stream.readline(2049)
+    if not line.endswith(b"\n") or len(line) > 2048:
+        return
+    try:
+        args = json.loads(line)
+    except (ValueError, RecursionError):
+        return
+    if not display_request(args):
+        return
+    env = dict(os.environ, WAYLAND_DISPLAY=display, QT_QPA_PLATFORM="wayland",
+               XDG_SESSION_TYPE="wayland")
+    env.pop("WAYLAND_SOCKET", None)
+    result = subprocess.run(["/usr/bin/kscreen-doctor", *args], env=env, timeout=1.5,
+                            stdin=subprocess.DEVNULL, capture_output=True)
+    if result.returncode == 0 and len(result.stdout) <= 1024 * 1024:
+        channel.sendall(b"OK\n" + result.stdout)
+
+
+def run_kscreen(channel, display):
+    with channel, contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        kscreen(channel, display)
+
+
+def plasma(owner):
+    uid = os.getuid()
+    if uid <= 0 or owner <= 0 or uid == owner:
+        raise ValueError("distinct non-root greeter and host accounts required")
+    with contextlib.ExitStack() as lifetime:
+        def listen(address):
+            server = lifetime.enter_context(socket.socket(socket.AF_UNIX))
+            server.bind(address)
+            server.listen(4)
+            return server
+
+        session = plasma_session(uid)
+        if not session:
+            raise RuntimeError("inactive Plasma Login session")
+        pids = []
+        for unit in (KWIN_UNIT, LOGIN_UNIT):
+            pid = int(output("/usr/bin/systemctl", "--user", "show", unit, "-p", "MainPID", "--value"))
+            fd = os.pidfd_open(pid)
+            lifetime.callback(os.close, fd)
+            pids.append(fd)
+            if unit == KWIN_UNIT:
+                display = plasma_display(pid)
+
+        # Keep lifecycle checks independent of compositor command latency.
+        # A new publisher cannot satisfy an old generation's requests.
+        server = listen(endpoint(uid))
+        generation = os.urandom(16).hex().encode()
+        broker = listen(endpoint(uid) + "." + generation.decode())
+        watch = worker = None
+        while True:
+            incoming = [*pids, server] if not watch else [*pids, watch]
+            if watch and (not worker or not worker.is_alive()):
+                incoming.append(broker)
+            ready = select.select(incoming, [], [], .04 if worker else .2)[0]
+            if worker and not worker.is_alive():
+                worker = None
+            if any(fd in ready for fd in pids) or plasma_session(uid) != session:
+                return
+            if watch in ready:
+                return
+            if server in ready:
+                channel, _ = server.accept()
+                with channel, contextlib.suppress(OSError):
+                    channel.settimeout(.25)
+                    if not watch and peer(channel) == owner and channel.recv(6, socket.MSG_WAITALL) == WATCH:
+                        channel.sendall(PLASMA + generation)
+                        watch = lifetime.enter_context(channel.dup())
+            if broker in ready:
+                channel, _ = broker.accept()
+                if peer(channel) != owner:
+                    channel.close()
+                    continue
+                worker = threading.Thread(target=run_kscreen, args=(channel, display), daemon=True)
+                worker.start()
+
+
 def connect(greeter):
     if not greeter or greeter == os.getuid():
         raise ValueError("unexpected greeter identity")
@@ -136,12 +284,19 @@ def connect(greeter):
         if peer(connection) != greeter:
             raise PermissionError("wrong greeter identity")
         connection.sendall(WATCH)
-        if connection.recv(6, socket.MSG_WAITALL) != WATCH:
+        with connection.makefile("rb") as replies:
+            reply = replies.read(6)
+            generation = replies.read(32) if reply == PLASMA else None
+        if generation is not None:
+            if not re.fullmatch(b"[0-9a-f]{32}", generation):
+                raise ConnectionError("invalid display generation")
+            return connection, generation.decode()
+        if reply != WATCH:
             raise ConnectionError("greeter not active")
-        return connection
+        return connection, None
     except OSError:
         connection.close()
-        return None
+        return None, None
 
 
 def supervise(greeter, pin, command):
@@ -154,12 +309,12 @@ def supervise(greeter, pin, command):
     try:
         while True:
             if connection is None:
-                connection = connect(greeter)
+                connection, generation = connect(greeter)
             elif select.select([connection], [], [], 0)[0]:
                 connection.close()
                 connection = None
             if connection:
-                desired = "greeter"
+                desired = "plasma" if generation else "greeter"
             elif os.path.exists(os.path.join(os.environ["XDG_RUNTIME_DIR"], "vibeshine2-display/current")):
                 desired = "desktop"
             else:
@@ -167,12 +322,17 @@ def supervise(greeter, pin, command):
             if role != desired:
                 retire(host)
                 options = ["--supervised"]
-                if desired == "greeter":
+                env = os.environ.copy()
+                env.pop("STREAMING_PLASMA_LOGIN", None)
+                if desired == "plasma":
+                    env["STREAMING_PLASMA_LOGIN"] = f"{greeter}.{generation}"
+                    options.extend(["--greeter-client", pin])
+                elif desired == "greeter":
                     options.extend(["--greeter-client", pin, "--desktop-source", f"greeter:{greeter}"])
                 elif desired == "discovery":
                     options = ["--discovery-only"]
                 host = subprocess.Popen([*command, *options, "--init-port", "48989", "--lan"],
-                                        stdin=subprocess.PIPE)
+                                        stdin=subprocess.PIPE, env=env)
                 role = desired
             if host.poll() is not None:
                 return host.returncode or 1
@@ -185,10 +345,12 @@ def supervise(greeter, pin, command):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("role", choices=("wrap", "watch"))
+    parser.add_argument("role", choices=("wrap", "watch", "plasma"))
     parser.add_argument("uid", type=int)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
+    if args.role == "plasma":
+        return plasma(args.uid)
     if args.role == "wrap":
         wrap(args.uid, args.command)
     else:
