@@ -320,7 +320,7 @@ abi.viewer	local.viewer	plugins.resolve plugins.status plugins.unique plugins.va
 abi.viewer	owner.close	@close
 amaterasu.application	group.cli.host	amaterasu
 amaterasu.module	abi.console	host.management.console@web-console/1
-amaterasu.module	abi.devices.linux	host.input.devices@vk-hid-evdev/1
+amaterasu.module	abi.keymap	host.input.devices@vk-hid-evdev/1
 amaterasu.module	abi.output	host.input.desktop@desktop-input/1 host.input.pointer@pointer-output/1
 amaterasu.module	abi.output.windows	host.input.controller@vhf-port/1
 amaterasu.module	host.module-capture	host.video.capture@windows-capture/1
