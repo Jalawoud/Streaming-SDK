@@ -6,6 +6,14 @@ use crate::{Error, Pairing};
 
 const SERVICE: &str = "_nvstream._tcp.local.";
 
+// DNS-SD keys the SRV record by instance, not by its target hostname.
+// Reserve space in the 63-byte label for a stable hint, never a pairing ID.
+fn instance_name(name: &str, host_id: &str) -> String {
+    let suffix = format!(" ({})", &host_id[..8]);
+    let prefix = &name[..name.floor_char_boundary(63 - suffix.len())];
+    format!("{prefix}{suffix}")
+}
+
 pub struct Advertisement {
     publisher: Option<Publisher>,
 }
@@ -49,10 +57,9 @@ impl Advertisement {
             return Ok(());
         }
         let name = pairing.config.snapshot()?.value.sunshine_name;
-        let name = &name[..name.floor_char_boundary(63)];
         let service = ServiceInfo::new(
             SERVICE,
-            name,
+            &instance_name(&name, &pairing.host.id),
             &format!("{}-{}.local.", crate::product().id, pairing.host.id),
             "",
             http_port,
@@ -142,4 +149,14 @@ fn disabled_discovery_starts_without_an_mdns_publisher() {
     assert!(advertisement.publisher.is_none());
     advertisement.refresh(&pairing, 48000).unwrap();
     assert!(advertisement.publisher.is_none());
+}
+
+#[test]
+fn duplicate_names_keep_distinct_suffixes_even_at_the_dns_label_limit() {
+    let name = "界".repeat(21);
+    let first = instance_name(&name, "12345678");
+    let second = instance_name(&name, "abcdef01");
+    assert_eq!(first, format!("{} (12345678)", "界".repeat(17)));
+    assert_ne!(first, second);
+    assert_eq!(instance_name(&"x".repeat(64), "12345678").len(), 63);
 }
