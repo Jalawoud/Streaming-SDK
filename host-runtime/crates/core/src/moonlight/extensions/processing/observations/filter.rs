@@ -121,6 +121,7 @@ impl PcmFilter {
         subject: &Subject,
         play: Arc<AtomicBool>,
         session: &Weak<Session>,
+        deadline: Instant,
     ) {
         let stages = std::mem::take(&mut self.candidates);
         if stages.is_empty() || !stream.audio || !matches!(stream.audio_duration_ms, 5 | 10) {
@@ -130,12 +131,21 @@ impl PcmFilter {
             return;
         };
         let logger = streaming_host_module_state::diagnostic_logger("vibeshine-core.session");
-        if stages.len() > MAX_PARTICIPANTS
+        // A partial scan can hide an exclusive writer or a ninth stage.
+        // Do not publish a prefix after the shared preparation budget expires.
+        let refuse = if Instant::now() >= deadline {
+            Some("The PLAY budget expired before desktop audio filter selection completed")
+        } else if stages.len() > MAX_PARTICIPANTS
             || (stages.len() > 1 && stages.iter().any(|s| s.graph.exclusive_pcm_filter()))
         {
+            Some("The PLAY exceeds the participant limit or conflicts with an exclusive filter")
+        } else {
+            None
+        };
+        if let Some(reason) = refuse {
             let _ = logger.log_warning(
                 "Desktop audio filter skipped",
-                "The PLAY exceeds the participant limit or conflicts with an exclusive filter",
+                reason,
                 "The host retains the original mix and applies the remaining audio plans",
             );
             return;

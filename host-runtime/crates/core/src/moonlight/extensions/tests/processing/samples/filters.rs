@@ -158,6 +158,32 @@ fn signed_samples_pcm_filter_conflict_and_concurrent_play() {
         let first = fixture(&["pcm_filter"]);
         let (a, _a) = begin(&first, CERT, true, 42, None);
         let (b, _b) = begin(&first, CERT, true, 46, None);
+        // Model an exhausted PLAY budget after one source was registered.
+        // A later source may be exclusive or push the chain over the limit.
+        // Use the actual approved participant and paired subject for both cases.
+        let bound = a.bound.as_ref().unwrap();
+        let listeners = &bound.listeners;
+        let partial_scan = |deadline| {
+            let mut plans = crate::moonlight::extensions::processing::Plans::default();
+            let play = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            listeners.processors[0].prepare(
+                &mut plans,
+                &bound.info,
+                &listeners.subject,
+                &play,
+                Instant::now() + Duration::from_secs(1),
+            );
+            plans.pcm_filter.start(
+                bound.info,
+                &listeners.subject,
+                play,
+                &listeners.connection,
+                deadline,
+            );
+            plans.pcm_filter.open().is_some()
+        };
+        assert!(partial_scan(Instant::now() + Duration::from_secs(1)));
+        assert!(!partial_scan(Instant::now()));
         let mut left = a.audio_processing(&log).unwrap();
         let mut right = b.audio_processing(&log).unwrap();
         let mut matched = [false; 2];
