@@ -270,21 +270,18 @@ impl Options {
         }
     }
 
-    /// Resolve the baseline controller binding conflict before opening a host
-    /// or display. A bad selection never silently falls back to stock playback.
+    /// Resolve controller permutations before opening a host or display.
+    /// A bad selection never silently falls back to stock playback.
     pub fn apply_plugins(
         &mut self,
         modules: crate::plugins::Selected,
         managed_plugins: Vec<crate::plugins::ActivePlugin>,
     ) -> Result<()> {
-        if let Some((id, map)) = modules.pad {
-            if self.pad.face_map.is_some() {
-                if managed_plugins.iter().any(|p| p.id == id) {
-                    return Err("Turn off ‘Swap A/B and X/Y’ in Input settings, or disable the enabled controller map in Plugins.".into());
-                }
-                return Err("choose either the built-in face swap or --pad-map, not both".into());
-            }
-            self.pad.face_map = Some(map);
+        if let Some((_, map)) = modules.pad {
+            self.pad.face_map = Some(match self.pad.face_map {
+                Some(first) => first.followed_by(map)?,
+                None => map,
+            });
         }
         self.filter = modules.filter;
         self.managed_plugins = managed_plugins;
@@ -981,7 +978,7 @@ mod tests {
     }
 
     #[test]
-    fn controller_map_and_baseline_swap_cannot_both_bind() {
+    fn baseline_swap_precedes_signed_controller_permutation() {
         let module = || crate::plugins::Selected {
             pad: Some((
                 "test.pad".into(),
@@ -996,8 +993,12 @@ mod tests {
         }];
         let mut options = Options::default();
         options.pad = crate::input::Intent::parse("1,0,0,0").unwrap();
-        assert!(options.apply_plugins(module(), ids.clone()).is_err());
-        assert!(options.managed_plugins.is_empty());
+        options.apply_plugins(module(), ids.clone()).unwrap();
+        assert_eq!(
+            options.pad.face_map.unwrap().apply(0xa001_5001),
+            0xa001_6001
+        );
+        assert_eq!(options.managed_plugins, ids);
         options.pad = crate::input::Intent::default();
         options.apply_plugins(module(), ids.clone()).unwrap();
         assert!(options.pad.face_map.is_some());

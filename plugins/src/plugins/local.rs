@@ -3,7 +3,7 @@
 use crate::{
     Result,
     plugins::{
-        manifest::{Manifest, Setting},
+        manifest::{Claims, Manifest, Setting},
         packaged,
         protocol::Problem,
         settings,
@@ -65,20 +65,6 @@ struct Binding {
     version: String,
     #[serde(default)]
     settings: Vec<Setting>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Claims {
-    #[serde(default, rename = "video-filter")]
-    filter: FilterMode,
-}
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum FilterMode {
-    #[default]
-    Stackable,
-    Exclusive,
 }
 
 /// Immutable image admitted from the local store. Only the player sends
@@ -189,7 +175,7 @@ fn parse(binding: &[u8], image: &[u8]) -> Result<(Manifest, String, bool)> {
     };
     let manifest: Manifest = serde_json::from_value(json!({
         "id": format!("local.{}", &b.id[5..]), "name": b.name, "version": b.version,
-        "description": description, "exclusive_filter": matches!(b.claims.filter,FilterMode::Exclusive),
+        "description": description, "claims": b.claims,
         "publisher": "Unsigned local plugin", "category": "Video", "contract": CONTRACT,
         "platforms": [std::env::consts::OS], "settings": b.settings, "sha256": hex::encode(sha256(image))
     }))?;
@@ -367,7 +353,16 @@ mod tests {
             assert_eq!(state.enable(&id, true).is_err(), blocked);
         }
         let (selected, active) = super::super::Selected::default().with_state(&state, true)?;
-        let ids = selected.ids().collect::<Vec<_>>();
+        let stages = super::super::FilterStages::from(selected.filter.unwrap());
+        let ids = stages
+            .local
+            .iter()
+            .map(|f| f.id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            active.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            ids
+        );
         assert_eq!(active.len(), MAX_FILTERS);
         assert_eq!(ids.len(), MAX_FILTERS);
         assert_eq!(ids[0], "local.video-filter.probe0");

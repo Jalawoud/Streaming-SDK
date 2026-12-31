@@ -4,6 +4,7 @@ plugins	streaming_client_plugins::Manager::register_media	callback	native.regist
 plugins	streaming_client_plugins::Manager::register_media_with_feedback	callback	native.register.media	The optional feedback resource binds the provider's local feedback poll function.
 plugins	streaming_client_plugins::Manager::register_pacing	callback	native.register.pacing	The native client registers pinned pacing and optional configure entry points.
 plugins	streaming_client_plugins::plugins::FaceMap::apply	direct	repository.face.apply	The SDK maps only the face bits and preserves other button bits.
+plugins	streaming_client_plugins::plugins::FaceMap::followed_by	adapter	repository.selection.resolve	A verified combination returns each contributing map ID and a single destination permutation. An exclusive claim prevents composition.
 plugins	streaming_client_plugins::plugins::FaceMap::parse	direct	repository.face.apply	Four destinations must form a permutation before applying the mapping.
 plugins	streaming_client_plugins::plugins::LumaLut::map_luma	direct	repository.luma8	Eight-bit planes use the verified table. The luma10 counterpart accepts complete words.
 plugins	streaming_client_plugins::plugins::LumaLut::set_strength	adapter	repository.artifact	The optional percent is applied once to a newly verified luma table. The signed fixture tests the zero percent identity.

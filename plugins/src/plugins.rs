@@ -10,10 +10,12 @@ pub(crate) mod live;
 pub mod local;
 pub mod manifest;
 pub mod packaged;
+mod processing;
 pub mod protocol;
 pub mod repository;
 mod revision;
 mod settings;
+pub use processing::FilterStages;
 pub use revision::ActivePlugin;
 pub mod store;
 
@@ -41,22 +43,43 @@ pub struct Descriptor<S = &'static str> {
 /// Each face button maps to exactly one face button; no system button,
 /// disconnect chord, axis or trigger is writable through this contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FaceMap([u8; 4]);
+pub struct FaceMap {
+    destinations: [u8; 4],
+    exclusive: bool,
+}
 impl FaceMap {
     pub fn parse(bytes: &[u8]) -> Option<Self> {
         let map: [u8; 4] = bytes.try_into().ok()?;
         let mut sorted = map;
         sorted.sort_unstable();
-        (sorted == [0, 1, 2, 3]).then_some(Self(map))
+        (sorted == [0, 1, 2, 3]).then_some(Self {
+            destinations: map,
+            exclusive: false,
+        })
     }
     pub fn apply(self, buttons: u32) -> u32 {
         let mut out = buttons & !0xf000;
-        for (src, dst) in self.0.into_iter().enumerate() {
+        for (src, dst) in self.destinations.into_iter().enumerate() {
             out |= ((buttons >> (12 + src)) & 1) << (12 + dst);
         }
         out
     }
-    pub const SWAP: Self = Self([1, 0, 3, 2]);
+    /// Compose adjacent verified permutations without touching other input bits.
+    pub fn followed_by(self, next: Self) -> Result<Self> {
+        if self.exclusive || next.exclusive {
+            return Err(protocol::Problem::ExclusiveMap.into());
+        }
+        Ok(Self {
+            destinations: self
+                .destinations
+                .map(|to| next.destinations[usize::from(to)]),
+            exclusive: false,
+        })
+    }
+    pub const SWAP: Self = Self {
+        destinations: [1, 0, 3, 2],
+        exclusive: false,
+    };
 }
 /// A built-in or publisher-signed video filter for one stream.
 pub enum PostProcess {
@@ -271,8 +294,8 @@ pub enum Filter {
     #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     Native(Vec<local::SelectedFilter>),
     Grayscale,
-    /// Built-in monochrome conversion precedes managed processing.
-    GrayscaleThen(Box<Filter>),
+    /// Immutable stages in processing order, including individual owners.
+    Composed(Box<FilterStages>),
     Signed(String, Box<LumaLut>),
 }
 
@@ -423,29 +446,16 @@ pub struct Selected {
 }
 
 impl Selected {
-    /// External IDs carried by the actual verified operations, not the
-    /// repository catalog or launcher preferences.
-    fn ids(&self) -> impl Iterator<Item = &str> {
-        let filter = match &self.filter {
-            Some(Filter::GrayscaleThen(stage)) => Some(stage.as_ref()),
-            other => other.as_ref(),
-        };
-        let signed = match filter {
+    // Only manual selections enter with_state. Keep the identity of each
+    // managed operation separately even after reducing several to one table.
+    fn manual_ids(&self) -> impl Iterator<Item = &str> {
+        let video = match &self.filter {
             Some(Filter::Signed(id, _)) => Some(id.as_str()),
             _ => None,
         };
-        let ids = signed
+        video
             .into_iter()
-            .chain(self.pad.as_ref().map(|(id, _)| id.as_str()));
-        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
-        let ids = {
-            let local = match filter {
-                Some(Filter::Native(filters)) => filters.as_slice(),
-                _ => &[],
-            };
-            local.iter().map(|f| f.id.as_str()).chain(ids)
-        };
-        ids
+            .chain(self.pad.as_ref().map(|(id, _)| id.as_str()))
     }
 
     /// Build the report from the *same* snapshot whose verified operations are
@@ -455,12 +465,12 @@ impl Selected {
         state: &store::State,
         allow_pad: bool,
     ) -> Result<(Selected, Vec<ActivePlugin>)> {
-        let enabled = state.selected(allow_pad)?;
+        let (enabled, ids) = state.snapshot(allow_pad)?;
         for module in state.installed.values().filter(|module| module.enabled) {
-            if let Some(id) = self
-                .ids()
-                .find(|id| module.manifest.conflicts.iter().any(|c| c.as_str() == *id))
-            {
+            if let Some(id) = self.manual_ids().find(|id| {
+                module.manifest.id == *id
+                    || module.manifest.conflicts.iter().any(|c| c.as_str() == *id)
+            }) {
                 return Err(format!(
                     "{} conflicts with the selected module {id}",
                     module.manifest.id
@@ -468,15 +478,7 @@ impl Selected {
                 .into());
             }
         }
-        if matches!(self.filter, Some(Filter::Grayscale))
-            && state
-                .installed
-                .values()
-                .any(|p| p.enabled && p.manifest.exclusive_filter)
-        {
-            return Err(protocol::Problem::ExclusiveFilter.into());
-        }
-        let (selected, ids) = self.merge(enabled)?;
+        let selected = self.merge(enabled)?;
         let active = ids
             .iter()
             .map(|id| {
@@ -493,35 +495,33 @@ impl Selected {
 
     /// Keep the origins distinct: the launcher may report only managed
     /// modules actually used by this child. A matching manual ID isn't one.
-    fn merge(self, managed: Selected) -> Result<(Selected, Vec<String>)> {
-        if self.filter.is_some()
-            && managed.filter.is_some()
-            && !matches!(self.filter, Some(Filter::Grayscale))
-        {
-            return Err(
-                "choose either the enabled video filter or the selected post-process, not both"
-                    .into(),
-            );
-        }
-        if self.pad.is_some() && managed.pad.is_some() {
-            return Err("choose either the enabled controller map or --pad-map, not both".into());
-        }
-        if self.ids().any(|id| managed.ids().any(|other| id == other)) {
-            return Err("duplicate plugin ID in manual and managed selections".into());
-        }
-        let ids = managed.ids().map(str::to_owned).collect();
-        Ok((
-            Selected {
-                filter: match (self.filter, managed.filter) {
-                    (Some(Filter::Grayscale), Some(stage)) => {
-                        Some(Filter::GrayscaleThen(Box::new(stage)))
+    fn merge(self, managed: Selected) -> Result<Selected> {
+        let filter = match (self.filter, managed.filter) {
+            (Some(manual), Some(others)) => {
+                let mut stages = FilterStages::from(others);
+                if stages.exclusive {
+                    return Err(protocol::Problem::ExclusiveFilter.into());
+                }
+                match manual {
+                    Filter::Grayscale => stages.grayscale = true,
+                    Filter::Signed(id, mut table) => {
+                        if let Some(next) = &stages.table {
+                            table.followed_by(next);
+                        }
+                        stages.table = Some(table);
+                        stages.signed.insert(0, id);
                     }
-                    (manual, managed) => manual.or(managed),
-                },
-                pad: self.pad.or(managed.pad),
-            },
-            ids,
-        ))
+                    _ => return Err("expected one manual post-process".into()),
+                }
+                stages.finish()
+            }
+            (manual, managed) => manual.or(managed),
+        };
+        let pad = match (self.pad, managed.pad) {
+            (Some((id, first)), Some((_, second))) => Some((id, first.followed_by(second)?)),
+            (manual, managed) => manual.or(managed),
+        };
+        Ok(Selected { filter, pad })
     }
 }
 
@@ -610,7 +610,7 @@ mod tests {
     }
 
     #[test]
-    fn mixed_origin_snapshot_reports_only_loaded_managed_ops_and_rejects_collisions() {
+    fn manual_operations_precede_managed_operations() {
         let video = |id: &str| Selected {
             filter: Some(Filter::Signed(id.into(), invert_lut())),
             pad: None,
@@ -619,24 +619,28 @@ mod tests {
             filter: None,
             pad: Some((id.into(), FaceMap::parse(&[1, 0, 3, 2]).unwrap())),
         };
-        let (snapshot, managed) = video("manual.lut").merge(pad("managed.pad")).unwrap();
+        let snapshot = video("manual.lut").merge(pad("managed.pad")).unwrap();
         assert_eq!(
-            snapshot.ids().collect::<Vec<_>>(),
+            snapshot.manual_ids().collect::<Vec<_>>(),
             ["manual.lut", "managed.pad"]
         );
-        assert_eq!(managed, ["managed.pad"]);
-        assert!(video("example.lut").merge(pad("example.lut")).is_err());
-        assert!(video("manual.lut").merge(video("managed.lut")).is_err());
-        assert!(pad("manual.pad").merge(pad("managed.pad")).is_err());
+        let combined = video("manual.lut").merge(video("managed.lut")).unwrap();
+        let stages = FilterStages::from(combined.filter.unwrap());
+        assert_eq!(stages.signed, ["manual.lut", "managed.lut"]);
+        assert_eq!(
+            &stages.table.unwrap().video_table(false)[..256],
+            &(0..256).collect::<Vec<_>>()
+        );
+        let combined = pad("manual.pad").merge(pad("managed.pad")).unwrap();
+        assert_eq!(combined.pad.unwrap().1.apply(0xa2345678), 0xa2345678);
         let baseline = Selected {
             filter: Some(Filter::Grayscale),
             pad: None,
         };
-        let (merged, ids) = baseline.merge(video("managed.lut")).unwrap();
-        assert!(matches!(merged.filter, Some(Filter::GrayscaleThen(_))));
-        assert_eq!(ids, ["managed.lut"]);
-        let (_, stock) = Selected::default().merge(Selected::default()).unwrap();
-        assert!(stock.is_empty());
+        let merged = baseline.merge(video("managed.lut")).unwrap();
+        let stages = FilterStages::from(merged.filter.unwrap());
+        assert!(stages.grayscale);
+        assert_eq!(stages.signed, ["managed.lut"]);
         let mut flags = Selection::default();
         assert!(flags.accept("--managed-plugins").unwrap());
         assert!(flags.accept("--managed-plugins").is_err());

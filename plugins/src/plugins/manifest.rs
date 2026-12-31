@@ -25,6 +25,41 @@ pub struct Catalog {
     pub plugins: Vec<Manifest>,
 }
 
+/// Resource claims are declarations, never permission grants. Independent
+/// picture transforms and controller permutations compose unless reserved.
+#[derive(Clone, Default, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub(super) struct Claims {
+    #[serde(
+        default,
+        deserialize_with = "mode",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub video_filter: Option<super::claims::Mode>,
+    #[serde(
+        default,
+        deserialize_with = "mode",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub face_map: Option<super::claims::Mode>,
+}
+
+fn mode<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<super::claims::Mode>, D::Error> {
+    super::claims::Mode::deserialize(d).map(Some)
+}
+
+impl Claims {
+    fn empty(&self) -> bool {
+        self.video_filter.is_none() && self.face_map.is_none()
+    }
+    pub(super) fn exclusive(&self) -> bool {
+        use super::claims::Mode::Exclusive;
+        self.video_filter == Some(Exclusive) || self.face_map == Some(Exclusive)
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Manifest {
     pub id: String,
@@ -46,8 +81,8 @@ pub struct Manifest {
     // Existing signed schema-1 packages can also exclude specific managed IDs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conflicts: Vec<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(super) exclusive_filter: bool,
+    #[serde(default, skip_serializing_if = "Claims::empty")]
+    pub(super) claims: Claims,
     #[serde(default, rename = "supports", skip_serializing_if = "Option::is_none")]
     retired_support: Option<Value>,
     #[serde(default)]
@@ -165,8 +200,7 @@ pub(super) fn valid_setting(field: &Setting) -> bool {
             }))
 }
 
-/// Exclusivity comes from the stream's actual operation slots, not category
-/// names, dependency declarations or a publisher's opinion of compatibility.
+/// Each data operation may reserve only its own resource.
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum Slot {
     PostProcess,
@@ -235,6 +269,9 @@ impl Manifest {
             || !self.links.valid(&self.id, true)
             || matches!(&self.links.dependencies,Required::Legacy(ids) if !strings(ids,64,valid_id))
             || self.retired_support.is_some()
+            || (self.claims.video_filter.is_some()
+                && slot(&self.contract) != Some(Slot::PostProcess))
+            || (self.claims.face_map.is_some() && slot(&self.contract) != Some(Slot::FaceMap))
             || !strings(&self.conflicts, 64, |id| {
                 id != self.id && valid_id(id) && !self.links.required().any(|(k, _)| k == id)
             })
@@ -281,10 +318,9 @@ impl Manifest {
     /// Endpoint preferences are not part of the local plugin store.
     pub fn conflicting_preference(&self) -> &'static str {
         match slot(&self.contract) {
-            Some(Slot::PostProcess) if self.exclusive_filter => "grayscale",
-            Some(Slot::PostProcess) => "",
-            Some(Slot::FaceMap) => "faceSwap",
-            None => "",
+            Some(Slot::PostProcess) if self.claims.exclusive() => "grayscale",
+            Some(Slot::FaceMap) if self.claims.exclusive() => "faceSwap",
+            _ => "",
         }
     }
 
@@ -392,19 +428,25 @@ pub fn relationship_detail(candidate: &Manifest, enabled: &[&Manifest]) -> Optio
                 ),
             ));
         }
-        // Keep explicit conflicts, aliases and signed operations exclusive.
+        if let Some(slot_id) = own_slot
+            && own_slot == slot(&other.contract)
+            && (candidate.claims.exclusive() || other.claims.exclusive())
+        {
+            let (code, resource) = match slot_id {
+                Slot::PostProcess => ("exclusive_filter", "video-filter"),
+                Slot::FaceMap => ("exclusive_map", "face-map"),
+            };
+            return Some(Issue::new(
+                code,
+                format!(
+                    "{} and {} cannot share {resource}. An owner declares exclusive access. Ask the authors to narrow the claim.",
+                    candidate.id, other.id
+                ),
+            ));
+        }
         #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
         if candidate.contract == super::local::CONTRACT && other.contract == super::local::CONTRACT
         {
-            if candidate.exclusive_filter || other.exclusive_filter {
-                return Some(Issue::new(
-                    "exclusive_filter",
-                    format!(
-                        "{} and {} cannot share video-filter. An owner declares exclusive access. Ask the authors to narrow the claim.",
-                        candidate.id, other.id
-                    ),
-                ));
-            }
             local_count += 1;
             if local_count > super::local::MAX_FILTERS {
                 return Some(Issue::new(
@@ -415,21 +457,6 @@ pub fn relationship_detail(candidate: &Manifest, enabled: &[&Manifest]) -> Optio
                     ),
                 ));
             }
-            continue;
-        }
-        if own_slot.is_some() && own_slot == slot(&other.contract) {
-            return Some(Issue::new(
-                "contract_conflict",
-                format!(
-                    "Disable {} first; only one {} can be enabled.",
-                    other.name,
-                    if own_slot == Some(Slot::FaceMap) {
-                        "controller map"
-                    } else {
-                        "video filter"
-                    }
-                ),
-            ));
         }
     }
     // Updating an enabled dependency can introduce a cycle even if the set
@@ -794,13 +821,38 @@ mod tests {
         assert!(relationship_detail(&lift, &[&pad]).is_none()); // category is not a slot
         pad.category = "Tools".into();
         pad.contract = LUT_CONTRACT.into();
+        assert!(relationship_detail(&lift, &[&pad]).is_none());
+        pad.claims.video_filter = Some(super::super::claims::Mode::Exclusive);
+        assert_eq!(pad.conflicting_preference(), "grayscale");
         assert_eq!(
             relationship_detail(&lift, &[&pad]).unwrap().code,
-            "contract_conflict"
+            "exclusive_filter"
         );
         assert_eq!(
             relationship_detail(&pad, &[&lift]).unwrap().code,
-            "contract_conflict"
+            "exclusive_filter"
         );
+    }
+}
+
+#[test]
+fn resource_claims_are_strict_and_scoped_to_the_contract() {
+    use serde_json::json;
+    let source = super::repository::official().unwrap();
+    let item = source
+        .catalog
+        .plugins
+        .iter()
+        .find(|p| p.contract == LUT_CONTRACT)
+        .unwrap();
+    for invalid in [
+        json!({"video-filter": null}),
+        json!({"video-filter":"unknown"}),
+        json!({"face-map":"exclusive"}),
+        json!({"audio":"stackable"}),
+    ] {
+        let mut value = serde_json::to_value(item).unwrap();
+        value["claims"] = invalid;
+        assert!(!serde_json::from_value::<Manifest>(value).is_ok_and(|m| m.validate().is_ok()));
     }
 }

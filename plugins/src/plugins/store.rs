@@ -1,7 +1,7 @@
 //! The manager publishes one complete snapshot. Readers (including streams) never take
 //! the writer lock, contact a repository, or reopen a package after admission.
 use super::{
-    Filter, Operation, Selected, Verified,
+    FilterStages, Operation, Selected, Verified,
     manifest::{self, Config, Issue, Manifest},
     protocol::{Problem, progress},
     repository::{self, OFFICIAL, Source},
@@ -422,6 +422,10 @@ impl State {
     }
 
     pub fn selected(&self, allow_pad: bool) -> Result<Selected> {
+        self.snapshot(allow_pad).map(|(ops, _)| ops)
+    }
+
+    pub(super) fn snapshot(&self, allow_pad: bool) -> Result<(Selected, Vec<String>)> {
         self.resolve_enabled(None, allow_pad)
     }
 
@@ -429,7 +433,7 @@ impl State {
         &self,
         replacement: Option<(&str, &Installed, Option<&Receipt>)>,
         allow_pad: bool,
-    ) -> Result<Selected> {
+    ) -> Result<(Selected, Vec<String>)> {
         let mut candidates = Vec::new();
         for (id, p) in &self.installed {
             if p.enabled && !replacement.is_some_and(|(k, _, _)| id == k) {
@@ -437,7 +441,10 @@ impl State {
             }
         }
         candidates.extend(replacement);
+        candidates.sort_unstable_by_key(|&(id, _, _)| id);
+        let mut validated = Vec::with_capacity(candidates.len());
         let mut selected = Selected::default();
+        let mut stages = FilterStages::default();
         for &(id, p, receipt) in &candidates {
             let v = if let Some(receipt) = receipt {
                 let source = self
@@ -461,6 +468,7 @@ impl State {
                     "dependency" => Problem::Dependency,
                     "filter_capacity" => Problem::FilterCapacity,
                     "exclusive_filter" => Problem::ExclusiveFilter,
+                    "exclusive_map" => Problem::ExclusiveMap,
                     _ => Problem::Conflict,
                 }
                 .into());
@@ -468,26 +476,38 @@ impl State {
             p.manifest
                 .validate_config(&p.config)
                 .map_err(|_| Problem::BadConfig)?;
+            validated.push((p, v));
+        }
+        // A dependency runs before its consumer. Break independent ties by
+        // canonical ID, including during update and enable preflight.
+        let mut ids = Vec::with_capacity(validated.len());
+        while !validated.is_empty() {
+            let next = validated
+                .iter()
+                .position(|(p, _)| {
+                    p.manifest.links.required().all(|(key, _)| {
+                        !validated
+                            .iter()
+                            .any(|(other, _)| other.manifest.identifies(key))
+                    })
+                })
+                .ok_or(Problem::Dependency)?;
+            let (p, v) = validated.remove(next);
+            ids.push(v.id.clone());
+            let exclusive = p.manifest.claims.exclusive();
             match v.operation {
                 #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
                 Operation::Native(image) => {
-                    let Filter::Native(filters) = selected
-                        .filter
-                        .get_or_insert_with(|| Filter::Native(Vec::new()))
-                    else {
-                        return Err(Problem::Conflict.into());
-                    };
-                    filters.push(super::local::SelectedFilter {
-                        exclusive: p.manifest.exclusive_filter,
+                    stages.exclusive |= exclusive;
+                    stages.local.push(super::local::SelectedFilter {
+                        exclusive,
                         id: v.id,
                         image,
                         config: manifest::effective_config(&p.manifest, &p.config),
                     });
                 }
                 Operation::Luma(mut lut) => {
-                    if selected.filter.is_some() {
-                        return Err(Problem::Conflict.into());
-                    }
+                    stages.exclusive |= exclusive;
                     let config = manifest::effective_config(&p.manifest, &p.config);
                     if let Some(setting) = config.get("strength") {
                         let n = setting
@@ -496,20 +516,23 @@ impl State {
                             .ok_or(Problem::BadConfig)?;
                         lut.set_strength(n as u8);
                     }
-                    selected.filter = Some(Filter::Signed(v.id, lut));
+                    stages.append(v.id, lut);
                 }
-                Operation::Face(map) => {
+                Operation::Face(mut map) => {
                     if !allow_pad {
                         return Err(Problem::Incompatible.into());
                     }
-                    if selected.pad.is_some() {
-                        return Err(Problem::Conflict.into());
+                    map.exclusive = exclusive;
+                    if let Some((_, prior)) = &mut selected.pad {
+                        *prior = prior.followed_by(map)?;
+                    } else {
+                        selected.pad = Some((v.id, map));
                     }
-                    selected.pad = Some((v.id, map));
                 }
             }
         }
-        Ok(selected)
+        selected.filter = stages.finish();
+        Ok((selected, ids))
     }
 }
 

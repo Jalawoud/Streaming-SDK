@@ -32,49 +32,16 @@ pub(crate) struct Providers {
 impl Providers {
     pub fn select(prefs: &mut Preferences, selected: Option<Filter>) -> Result<Self> {
         let mut post: Vec<Box<dyn PostProcess>> = Vec::new();
-        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
-        let mut isolated = Vec::new();
-        let mut stage = selected;
-        while let Some(selected) = stage.take() {
-            match selected {
-                Filter::GrayscaleThen(next) => {
-                    post.push(Box::new(Grayscale::from_preferences(prefs)?));
-                    stage = Some(*next);
-                }
-                #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
-                Filter::Native(filters) => isolated = filters,
-                Filter::Grayscale => post.push(Box::new(Grayscale::from_preferences(prefs)?)),
-                Filter::Signed(id, lut) => {
-                    println!("[post-process] verified {id}");
-                    post.push(lut);
-                }
-            }
-        }
         let packaged = prefs.arrange(Slot::VideoFilter)?;
-        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
-        let local = isolated.as_slice();
-        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
-        if let Some(exclusive) = local.iter().find(|f| f.exclusive)
-            && let Some(other) = packaged.plugins.first()
-        {
-            return Err(format!(
-                "{} claims exclusive video-filter access and cannot compose with {}",
-                exclusive.id,
-                other.provider.id()
-            )
-            .into());
+        let stages = streaming_client_plugins::FilterStages::try_from((selected, &packaged))?;
+        if stages.grayscale {
+            post.push(Box::new(Grayscale::from_preferences(prefs)?));
         }
-        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
-        let has_managed = !local.is_empty();
-        #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
-        let has_managed = false;
-        if (!post.is_empty() || has_managed)
-            && let Some(stage) = packaged
-                .plugins
-                .iter()
-                .find(|s| s.provider.exclusive_claim(FILTER))
-        {
-            return Err(format!("{} claims exclusive video-filter access and cannot compose with local or built-in stages",stage.provider.id()).into());
+        if let Some(lut) = stages.table {
+            for id in stages.signed {
+                println!("[post-process] verified {id}");
+            }
+            post.push(lut);
         }
         let renderer = Factory::<VideoRenderer>::select(prefs)?;
         #[cfg(streaming_media)]
@@ -152,7 +119,7 @@ impl Providers {
             #[cfg(streaming_media)]
             sources,
             #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
-            isolated,
+            isolated: stages.local,
             post,
             #[cfg(streaming_media)]
             pacing,

@@ -1,6 +1,6 @@
 //! Direct application integration, independent of any playback engine.
 use super::*;
-use crate::{Filter, LumaLut, stream_supports_face_maps};
+use crate::{FilterStages, LumaLut, stream_supports_face_maps};
 
 /// A selected native provider that passed ABI preflight.
 #[derive(Debug, serde::Serialize)]
@@ -140,13 +140,12 @@ impl Manager {
         let filter = if slot == Slot::VideoFilter {
             let mut frame = FilterFrame::layout(&info).ok_or("invalid filter dimensions")?;
             let (ops, _) = self.managed(stream_supports_face_maps())?;
+            let stages = FilterStages::try_from((ops.filter, &selected))?;
             #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
-            if matches!(ops.filter, Some(Filter::Native(..))) {
+            if !stages.local.is_empty() {
                 return Err("local filters require the player sandbox".into());
             }
-            if let Some(Filter::Signed(_, lut)) = ops.filter {
-                frame.lut = Some(lut);
-            }
+            frame.lut = stages.table;
             Some(frame)
         } else {
             None

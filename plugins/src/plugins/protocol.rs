@@ -62,6 +62,7 @@ problems! {
     Dependency => ("dependency", "A required plugin is missing or disabled. Enable the listed requirements first."),
     FilterCapacity => ("filter_capacity", "All four local video filter workers are in use. Disable a local filter before enabling another."),
     ExclusiveFilter => ("exclusive_filter", "An enabled filter or this filter claims exclusive access to video-filter. Review the conflicting IDs in Plugins. The authors must make their filters stackable to run together."),
+    ExclusiveMap => ("exclusive_map", "A controller map claims exclusive access to face-map. Review the conflicting IDs and ask the authors to narrow their claims."),
     Conflict => ("conflict", "This choice conflicts with another enabled plugin. Review the requirements and disable the conflicting plugin first."),
     InUse => ("in_use", "Other plugins still need this item. Review installed plugins and remove or disable dependents first."),
     RepoInUse => ("repo_in_use", "This repository still has installed plugins. Uninstall them before removing their repository."),
@@ -1209,7 +1210,7 @@ mod tests {
         assert_eq!(row["configurable"], false);
     }
     #[test]
-    fn snapshot_separates_installability_from_enable_conflicts() {
+    fn inventory_advertises_independent_signed_filters_together() {
         let mut s = sample();
         s.install(repository::OFFICIAL, "tsuki.shadow-lift", false)
             .unwrap();
@@ -1222,8 +1223,17 @@ mod tests {
             .find(|m| m["id"] == "tsuki.evening")
             .unwrap();
         assert_eq!(other["installable"], true);
-        assert_eq!(other["compatible"], false);
-        assert_eq!(other["reasonCode"], "contract_conflict");
-        assert!(other["reason"].as_str().unwrap().contains("Shadow Lift"));
+        assert_eq!(other["compatible"], true);
+        assert_eq!(other["conflictingPreference"], "");
+        s.install(repository::OFFICIAL, "tsuki.evening", false)
+            .unwrap();
+        s.enable("tsuki.evening", true).unwrap();
+        assert!(
+            rows(&s)["installed"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["enabled"] == true && item["compatible"] == true)
+        );
     }
 }
