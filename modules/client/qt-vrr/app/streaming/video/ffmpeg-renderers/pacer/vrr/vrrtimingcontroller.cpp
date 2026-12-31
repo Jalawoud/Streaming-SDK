@@ -793,7 +793,8 @@ uint64_t VrrTimingController::sourceMappingUs(const PacedFrame& frame) const
 }
 
 VrrTimingDecision VrrTimingController::schedule(const PacedFrame& frame,
-                                                 uint64_t nowUs, uint64_t playoutPeriodUs)
+                                                 uint64_t nowUs, uint64_t playoutPeriodUs,
+                                                 bool fixedPrepared)
 {
     m_Pending = PendingFrame {};
     learnDecodeGpu(frame);
@@ -2008,7 +2009,12 @@ VrrTimingDecision VrrTimingController::schedule(const PacedFrame& frame,
             // The frame goes to the compositor as soon as it is ready, held
             // only until its predecessor's refresh with Frame Pacing. Its
             // deadline is the cutoff of the refresh it is planned on.
-            const auto plan = m_RefreshSlots.plan(readyTargetUs, decision.sourceTimeUs, nowUs);
+            // A presenter planning after the draw has already paid for
+            // preparation. Projecting another render here can move the
+            // handoff to the next refresh and hold every following frame.
+            // RefreshSlots still accounts for the measured compositor cutoff.
+            const auto plan = m_RefreshSlots.plan(fixedPrepared ? nowUs : readyTargetUs,
+                                                   decision.sourceTimeUs, nowUs);
             decision.trajectory.resyncRecommended = plan.valid &&
                 plan.release != Vrr13::RefreshSlots::Release::None;
             decision.replacementWaitUs = 0;

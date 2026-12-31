@@ -36,6 +36,9 @@ enum {
   // settings[1] still uses thousandths of a frame. Resolve it once using
   // the negotiated FPS, independently of subsequent source cadence changes.
   STREAMING_FIXED_BUFFER_TIME = 1 << 5,
+  // At fixed refresh, plan() runs after the CPU has issued the draw.
+  // The compositor cutoff and GPU completion still apply.
+  STREAMING_FIXED_PREPARED = 1 << 6,
 };
 
 // Optional, borrowed for one plan_with_proposal call. The accompanying

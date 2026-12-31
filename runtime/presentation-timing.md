@@ -43,6 +43,12 @@ To validate a layout before playback, pass its JSON bytes to [`timing.layout.par
 
 For a hosted viewer, `stream_stats` uses the remote client’s network report while it is fresh. This avoids presenting local loopback latency as the remote round trip. After three seconds without a report, the viewer returns to local network measurements. Decode and rendering times describe the viewer itself.
 
+## Fixed refresh with Frame Pacing
+
+For ordinary fixed-refresh V-Sync, the Wayland and X11 presenters pass `STREAMING_FIXED_PREPARED` when opening the pacing policy. They call `plan` after issuing the draw, including any scaling and overlays. The current time already includes CPU preparation. The policy still spaces early frames and accounts for the compositor cutoff. The flag says nothing about GPU completion or display feedback.
+
+DXGI plans before drawing and retains its preparation estimate. Scheduled presentation and adaptive refresh use their own timing models.
+
 ## Interpreting the VRR budget
 
 The CLI accepts a fixed allowance in whole milliseconds from 1 to 50. For example, `--vrr=1,8ms,9950,120,500,1` enables VRR with an 8 ms allowance, a 99.50% target, 120 seconds of history, 500 µs tolerance and smoothing enabled. A bare number in the second field is still measured in thousandths of a source frame. The [pacing API](../client/include/pacing_provider.h) uses `STREAMING_FIXED_BUFFER_TIME` for a fixed budget and receives the equivalent frame-relative value at the negotiated rate.

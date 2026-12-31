@@ -11,7 +11,8 @@ static Policy *open_x11(int fps, int hz, int adaptive, int scheduled, int vsync,
 {
     assert(fps == 60 && hz == 120 && !scheduled);
     assert(adaptive == !!settings[0]);
-    assert(vsync == !adaptive && flags == (vsync ? STREAMING_FIXED_PACING : STREAMING_FIXED_BUFFER_TIME));
+    const int fixed = STREAMING_FIXED_PACING | STREAMING_FIXED_PREPARED;
+    assert(vsync == !adaptive && flags == (vsync ? fixed : STREAMING_FIXED_BUFFER_TIME));
     ++opened;
     return (Policy *)&policy;
 }
