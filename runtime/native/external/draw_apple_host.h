@@ -3,6 +3,9 @@
 #include <OpenGL/gl.h>
 #include <OpenGL/glext.h>
 #include "apple_surface.h"
+#include <CoreVideo/CoreVideo.h>
+extern "C" bool streaming_metal_stage(const void *, CVPixelBufferRef *);
+extern "C" bool streaming_metal_vt();
 
 extern "C" bool streaming_metal_take(IOSurfaceRef);
 extern "C" bool streaming_metal_pq();
@@ -11,6 +14,8 @@ namespace external::drawing {
 // name or trusts the other party to supply dimensions or a transfer stride.
 class Presenter {
   AppleSurface output;
+  CVPixelBufferRef staging = nullptr;
+  bool inputReady = false;
   bool dimensions(GLuint name, uint32_t w, uint32_t h) {
     if (!glIsTexture(name)) return false;
     glBindTexture(GL_TEXTURE_2D, name);
@@ -20,6 +25,36 @@ class Presenter {
     return width == GLint(w) && height == GLint(h);
   }
  public:
+   ~Presenter() {
+     if (staging) CVPixelBufferRelease(staging);
+   }
+   // Only one input slot per session. No handles or layouts from the worker.
+   int stage(Host &h) {
+     if (!streaming_draw_authorized(h.channel) || !streaming_metal_stage(h.channel, &staging)) return -1;
+     if (inputReady) return 1;
+     auto s = CVPixelBufferGetIOSurface(staging);
+     const auto bytes = IOSurfaceGetAllocSize(s);
+     if (!bytes || bytes > (128u << 20)) return -1;
+     auto port = IOSurfaceCreateMachPort(s);
+     if (!port) return -1;
+     Share request{h.instance,
+                   ShareInput,
+                   uint32_t(IOSurfaceGetWidth(s)),
+                   uint32_t(IOSurfaceGetHeight(s)),
+                   uint32_t(streaming_metal_pq()),
+                   1,
+                   bytes,
+                   {}};
+     int accepted =
+         streaming_draw_share(h.channel, reinterpret_cast<const uint8_t *>(&request), UINTPTR_MAX, port);
+     mach_port_deallocate(mach_task_self(), port);
+     if (accepted == 1) {
+       inputReady = true;
+       std::fprintf(stderr, "[draw] Metal private GPU input %ux%u %s, no CPU planes\n", request.width,
+                    request.height, request.format ? "P010" : "NV12");
+     }
+     return accepted;
+   }
   bool open(Host &, const StreamingDrawOpenV1 &info) {
     return info.backend == STREAMING_DRAW_GL21 && info.device;
   }
@@ -89,7 +124,8 @@ class Presenter {
     if (!output.surface || IOSurfaceGetWidth(output.surface) != f.width ||
         IOSurfaceGetHeight(output.surface) != f.height)
       return false;
-    if (f.colour == STREAMING_COLOUR_PQ_BT2020) return streaming_metal_take(output.surface);
+    if (streaming_metal_vt() || f.colour == STREAMING_COLOUR_PQ_BT2020)
+      return streaming_metal_take(output.surface);
     GLint saved = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &saved);
     if (!saved || uintptr_t(saved) != uintptr_t(f.target) || !output.fbo) return false;

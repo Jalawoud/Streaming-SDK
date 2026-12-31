@@ -153,6 +153,12 @@ struct Role {
     if (worker.gpu_effect && apple_port::inbox && contract == "video-draw/1" &&
         symbol(library, "streaming_filter_surface_v1") && (callbacks & drawing::Effect) && !api->capabilities)
       callbacks |= drawing::FilterTarget;
+    if (contract == "video-draw/1" && (callbacks & drawing::FilterTarget)) {
+      worker.metal = reinterpret_cast<decltype(worker.metal)>(symbol(library, "streaming_metal_effect_v1"));
+      worker.prepare_metal =
+          reinterpret_cast<decltype(worker.prepare_metal)>(symbol(library, "streaming_metal_prepare_v1"));
+      if (worker.metal && worker.prepare_metal) callbacks |= drawing::MetalTarget;
+    }
 #endif
     append(out, api->capabilities);
     append(out, callbacks);
@@ -201,8 +207,13 @@ struct Role {
     if (contract == "video-draw/1") {
       info.size = sizeof(draw);
       if (!draw_open(worker, draw)) return false;
-      if (worker.api->capabilities != STREAMING_DRAW_PLAN)
-        append(out, uint8_t(!!(info.flags & STREAMING_DRAW_ACCELERATED)));
+      if (worker.api->capabilities != STREAMING_DRAW_PLAN) {
+        uint8_t flags = !!(info.flags & STREAMING_DRAW_ACCELERATED);
+#ifdef STREAMING_APPLE_SURFACE_WORKER
+        if (flags && worker.metal) flags |= 2;
+#endif
+        append(out, flags);
+      }
       if (published.lookup) append(out, published.open(worker.api->id, values));
       return true;
     }

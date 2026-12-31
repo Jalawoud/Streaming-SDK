@@ -23,6 +23,7 @@ with tempfile.TemporaryDirectory(dir=root.parent) as tmp:
 #[link(name="streaming_metal", kind="static")]
 #[link(name="bsm")]
 #[link(name="Metal", kind="framework")]
+#[link(name="CoreVideo", kind="framework")]
 #[link(name="QuartzCore", kind="framework")]
 #[link(name="CoreGraphics", kind="framework")]
 #[link(name="IOSurface", kind="framework")]

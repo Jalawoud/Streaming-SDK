@@ -262,7 +262,7 @@ fn main() {
             .includes(pkg_config::probe_library("sdl2").unwrap().include_paths)
             .file("native/external/metal.mm")
             .compile("streaming_metal");
-        for framework in ["Metal", "QuartzCore", "Cocoa", "CoreGraphics"] {
+        for framework in ["Metal", "QuartzCore", "Cocoa", "CoreGraphics", "CoreVideo"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
     }

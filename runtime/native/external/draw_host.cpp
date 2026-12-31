@@ -125,10 +125,16 @@ int32_t paint_to(void *ctx, const StreamingDrawFrameV1 *frame, StreamingLayerV1 
   in.clear();
   const int route = layer ? s.prepare_layer(host, *frame) : s.prepare(host, *frame);
   if (route < 0) return -1;
+  uint32_t paintOp = layer ? PaintLayer : PaintEffect;
   const bool shared = route == 1;
 #ifdef __APPLE__
   // Keep the ten-bit source for the host shader when the worker declines.
   if (!layer && streaming_metal_pq() && !shared) return 0;
+  if (!layer && streaming_metal_vt()) {
+    if (!shared || !(host.callbacks & MetalTarget)) return 0;
+    if (s.presenter.stage(host) != 1) return -1;
+    paintOp = PaintMetal;
+  }
 #endif
 #ifndef _WIN32
   // Only picture-reading layers and the pixel fallback need Vulkan
@@ -151,14 +157,14 @@ int32_t paint_to(void *ctx, const StreamingDrawFrameV1 *frame, StreamingLayerV1 
   append(in, Frame{*frame->frame, frame->picture, frame->id, frame->target_us, frame->now_us,
                    frame->epoch, frame->width, frame->height, frame->colour, frame->fresh,
                    frame->image_count, s.presenter.format(*frame), shared ? s.current.generation : 0});
+  if (paintOp == PaintMetal) append(in, uint32_t(1));
   if (layer) append(in, *layer);
   for (uint32_t i = 0; i < frame->image_count; ++i)
     if (!pack_image(s, *streaming_image(frame, i), shared && !layer)) return -1;
   auto &out = s.response;
   out.clear();
   const size_t inline_bytes = shared || (layer && n <= s.output.size) ? 0 : n;
-  if (!call(ctx, layer ? PaintLayer : PaintEffect, in, out,
-            sizeof(int32_t) + (layer ? sizeof(*layer) : 0) + inline_bytes)) return -1;
+  if (!call(ctx, paintOp, in, out, sizeof(int32_t) + (layer ? sizeof(*layer) : 0) + inline_bytes)) return -1;
   Reader reader(out);
   int32_t changed;
   StreamingLayerV1 next{};
@@ -251,6 +257,12 @@ void viewport(void *ctx, StreamingViewportV1 *area) try {
 } // namespace
 
 #ifdef __APPLE__
+extern "C" bool streaming_apple_pair(void *ctx, StreamingEffectFn run, const void *filter) {
+  if (!ctx || run != effect || !filter || std::getenv("STREAMING_DISABLE_VT_METAL")) return false;
+  auto &host = *static_cast<Host *>(ctx);
+  return host.channel == filter && host.next.empty() && (host.callbacks & drawing::MetalTarget) &&
+         streaming_draw_authorized(host.channel);
+}
 extern "C" int streaming_apple_filter_target(const EffectInput *in) {
   if (in->run != effect || !in->context || in->flags) return 0;
   auto &host = *static_cast<Host *>(in->context);
@@ -358,6 +370,10 @@ bool draw_table(StreamingDrawPlanV1 &api, uint64_t callbacks, uint32_t capabilit
     return true;
   }
 #ifdef __APPLE__
+  if (callbacks & MetalTarget) {
+    if (!(callbacks & FilterTarget)) return false;
+    callbacks &= ~MetalTarget;
+  }
   if (callbacks & FilterTarget) {
     if (capabilities || !(callbacks & Effect)) return false;
     callbacks &= ~FilterTarget;

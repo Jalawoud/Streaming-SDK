@@ -587,13 +587,14 @@ int streaming_gl_draw(void *stage, DrawInputs *in, const StreamingFrameMeta *met
     extern void streaming_metal_overlay(void);
     extern int streaming_apple_filter_target(const EffectInput *);
     extern _Bool streaming_metal_pq(void);
+    extern _Bool streaming_metal_vt(void);
     metal = streaming_metal_active();
     filtered = streaming_apple_filter_target(e);
-    if (metal && filtered && streaming_metal_pq()) {
-        uint64_t start = clock_us();
-        e->result = e->run(e->context, &frame);
-        e->cpu_us = clock_us() - start;
-        bind_target(s, saved.draw);
+    if (metal && filtered && (streaming_metal_pq() || streaming_metal_vt())) {
+      uint64_t start = clock_us();
+      e->result = e->run(e->context, &frame);
+      e->cpu_us = clock_us() - start;
+      bind_target(s, saved.draw);
     }
 #endif
     if (!metal && e->run && (filtered || (current = capture(s, saved.draw, id, input))) &&

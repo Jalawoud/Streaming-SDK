@@ -47,11 +47,20 @@ class Canvas {
   bool uses_es() const { return false; }
 
   bool current() { return context && CGLSetCurrentContext(context) == kCGLNoError; }
+  IOSurfaceRef staged = nullptr, result = nullptr;
+  Share inputSpec{};
+  uint32_t inputWidth = 0, inputHeight = 0;
+  bool tenBit = false;
   ~Canvas() {
+    if (staged) CFRelease(staged);
+    if (result) CFRelease(result);
     if (context && CGLGetCurrentContext() == context) CGLSetCurrentContext(nullptr);
     if (context) CGLReleaseContext(context);
   }
   bool open(StreamingDrawOpenV1 &info, bool) {
+    inputWidth = info.base.width;
+    inputHeight = info.base.height;
+    tenBit = (info.base.format & STREAMING_FORMAT_TEN_BIT) != 0;
     const char *grant = std::getenv("STREAMING_PRIVATE_CGL");
     const bool hardware = grant && !strcmp(grant, "hardware");
     const auto profile = CGLPixelFormatAttribute(kCGLOGLPVersion_GL4_Core);
@@ -75,6 +84,33 @@ class Canvas {
   }
   GLuint surfaceTexture = 0;
   Share agreed{};
+  bool input(const Share &spec) {
+    if (spec.width != inputWidth || spec.height != inputHeight || spec.format != uint32_t(tenBit) ||
+        !spec.generation || spec.generation <= inputSpec.generation)
+      return false;
+    IOSurfaceRef s = apple_port::receive(spec.generation);
+    if (!s) return false;
+    auto fmt = IOSurfaceGetPixelFormat(s);
+    bool valid = IOSurfaceGetWidth(s) == spec.width && IOSurfaceGetHeight(s) == spec.height &&
+                 IOSurfaceGetPlaneCount(s) == 2 &&
+                 (tenBit ? (fmt == 'x420' || fmt == 'xf20') : (fmt == '420v' || fmt == '420f')) &&
+                 IOSurfaceGetAllocSize(s) == spec.allocation && spec.allocation <= (128u << 20);
+    for (unsigned i = 0; i < 2 && valid; i++) {
+      const size_t bpp = (tenBit ? 2 : 1) << i;
+      valid = IOSurfaceGetWidthOfPlane(s, i) == (spec.width >> i) &&
+              IOSurfaceGetHeightOfPlane(s, i) == (spec.height >> i) &&
+              IOSurfaceGetBytesPerElementOfPlane(s, i) == bpp &&
+              IOSurfaceGetBytesPerRowOfPlane(s, i) >= (spec.width >> i) * bpp;
+    }
+    if (!valid) {
+      CFRelease(s);
+      return false;
+    }
+    if (staged) CFRelease(staged);
+    staged = s;
+    inputSpec = spec;
+    return true;
+  }
   bool share(const Share &spec) {
     if (spec.op != ShareTextures || spec.format > 1 || !spec.generation ||
         spec.generation <= agreed.generation)
@@ -101,6 +137,8 @@ class Canvas {
       }
       glBindTexture(GL_TEXTURE_RECTANGLE, 0);
     }
+    if (result) CFRelease(result);
+    result = valid ? (IOSurfaceRef)CFRetain(s) : nullptr;
     CFRelease(s);
     agreed = spec;
     return surfaceTexture && glGetError() == GL_NO_ERROR;

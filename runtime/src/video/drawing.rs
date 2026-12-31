@@ -138,6 +138,25 @@ pub(super) struct Drawing {
     pub before_close: Option<Box<dyn Fn()>>,
 }
 impl Drawing {
+    #[cfg(target_os = "macos")]
+    pub(super) fn metal_input(&self, channel: NonNull<c_void>) -> bool {
+        unsafe extern "C" {
+            fn streaming_apple_pair(ctx: *mut c_void, run: EffectFn, channel: *mut c_void) -> bool;
+        }
+        let Some((i, run, 0)) = self.draws.effect() else {
+            return false;
+        };
+        if self
+            .draws
+            .layers()
+            .any(|(j, _)| self.draws[j].wants_picture() != 0)
+        {
+            return false;
+        }
+        // SAFETY: only compared for identity against the current broker channel.
+        unsafe { streaming_apple_pair(self.draws[i].context(), run, channel.as_ptr()) }
+    }
+
     #[cfg(any(windows, all(test, target_os = "linux")))]
     pub fn open(
         draws: Factories<VideoDraw>,

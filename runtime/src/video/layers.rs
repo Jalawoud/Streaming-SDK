@@ -3,6 +3,11 @@ use super::*;
 use crate::plugins::sdk_worker::{Builtin, grayscale, renderer};
 
 pub(super) trait PostProcess {
+    #[cfg(target_os = "macos")]
+    fn metal_channel(&self) -> Option<NonNull<c_void>> {
+        None
+    }
+
     #[cfg(windows)]
     fn dxgi_desaturation(&self) -> Option<u8> {
         None
@@ -135,6 +140,11 @@ impl PostProcess for crate::plugins::LumaLut {
 // SDL feedback is optional. A future native presenter must own its own
 // swapchain and report correlated display feedback separately from submit.
 pub(super) trait Renderer {
+    #[cfg(target_os = "macos")]
+    fn metal_input(&self, _: NonNull<c_void>) -> bool {
+        false
+    }
+
     #[cfg(streaming_media)]
     fn measured_drawing(&mut self) -> Option<&mut drawing::Drawing> {
         None
@@ -367,6 +377,15 @@ crate::plugins::builtin!(
 );
 
 impl Renderer for SdlRenderer<'_> {
+    #[cfg(target_os = "macos")]
+    fn metal_input(&self, channel: NonNull<c_void>) -> bool {
+        self.repair.is_none()
+            && self
+                .drawing
+                .as_ref()
+                .is_some_and(|d| d.plugins.metal_input(channel))
+    }
+
     #[cfg(sdl_presenter)]
     fn measured_drawing(&mut self) -> Option<&mut drawing::Drawing> {
         Some(&mut self.drawing.as_mut()?.plugins)
@@ -498,6 +517,14 @@ impl Renderer for SdlRenderer<'_> {
         let planned = self.drawing.as_mut().is_some_and(|d| d.effect(frame));
         #[cfg(not(sdl_presenter))]
         let planned = false;
+        #[cfg(target_os = "macos")]
+        {
+            if frame.6.is_some() && self.metal.is_none() {
+                self.metal = Some(metal::Presenter::open(self.canvas.window(), frame.2.1)?);
+            } else if !frame.2.1 && frame.6.is_none() {
+                self.metal = None;
+            }
+        }
         #[cfg(target_os = "macos")]
         let planned = if let Some(view) = &mut self.metal {
             view.begin(frame, self.canvas)?;
@@ -762,7 +789,7 @@ mod tests {
     #[test]
     fn render_policy_reuses_plans_only_for_matching_frame_and_pass_conditions() -> Result<()> {
         let mut policy = RenderPolicy::new("core.sdl-render")?;
-        let mut frame = Frame(
+        let mut frame = Frame::new(
             Vec::new(),
             FrameMeta::default(),
             Profile::H264,
@@ -827,7 +854,7 @@ mod tests {
 
     #[test]
     fn grayscale_preserves_luma_and_neutralizes_both_planes() {
-        let mut f = Frame(
+        let mut f = Frame::new(
             vec![19; FRAME_BYTES],
             Default::default(),
             Profile::H264,
@@ -850,7 +877,7 @@ mod tests {
         for format in ["hevc10", "hevc10-444", "h264", "h264-444"] {
             let profile = Profile::parse(format).unwrap();
             let depth = if profile.ten() { 2 } else { 1 };
-            let mut f = Frame(
+            let mut f = Frame::new(
                 vec![0; profile.size(mode)],
                 Default::default(),
                 profile,

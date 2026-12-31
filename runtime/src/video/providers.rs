@@ -163,6 +163,16 @@ impl PostProcess for Option<crate::plugins::sandbox::worker::Filter> {
 
 const FILTER: &str = "video-filter";
 impl PostProcess for Plugins<VideoFilter> {
+    #[cfg(target_os = "macos")]
+    fn metal_channel(&self) -> Option<NonNull<c_void>> {
+        let mut stages = self.running();
+        let i = stages.next()?;
+        if stages.next().is_some() || self.can_redraw() {
+            return None;
+        }
+        self[i].metal_channel()
+    }
+
     fn apply(&mut self, frame: &mut Frame) -> Result<()> {
         let run = |filter: &mut Instance<VideoFilter>, frame: &mut Frame| -> Result<()> {
             filter.filter(&mut frame.0, &frame.1)?;
@@ -394,7 +404,7 @@ mod tests {
             .filter(mode, Profile::H264)
         };
         let run = |filters: &mut Plugins<VideoFilter>, value: u8| -> Result<u8> {
-            let mut frame = Frame(
+            let mut frame = Frame::new(
                 vec![0; Profile::H264.size(mode)],
                 FrameMeta::default(),
                 Profile::H264,

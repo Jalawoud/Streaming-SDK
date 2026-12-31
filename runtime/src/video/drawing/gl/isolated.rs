@@ -384,7 +384,7 @@ fn apple_frame() -> Frame {
             };
         }
     }
-    Frame(
+    Frame::new(
         yuv,
         FrameMeta {
             tags: [1, 1500, 3, 0],
