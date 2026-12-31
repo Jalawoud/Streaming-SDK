@@ -109,7 +109,7 @@ const USAGE: &str = "Usage: {program} <command>\n\
     plugins list\n\
     plugins connected-v1 inspect FILE | plugins connected-v1 run FILE RECEIPT COMMAND TARGET [APP] (Linux, Windows, macOS)\n\
     plugins peers-v1 inspect FILE | plugins peers-v1 run FILE APPROVED_RECEIPT (Linux, Windows)\n\
-    plugins peers-v1 library FILE APPROVED_RECEIPT (approved display rows on stdin)\n\
+    plugins peers-v1 library FILE APPROVED_RECEIPT [and FILE APPROVED_RECEIPT]... (approved display rows on stdin)\n\
     plugins peers-v1 limits FILE APPROVED_RECEIPT AXES [and FILE APPROVED_RECEIPT AXES]... preview KBPS STEP HORIZON_US\n\
     plugins peers-v1 limits FILE APPROVED_RECEIPT AXES [and FILE APPROVED_RECEIPT AXES]... stream CONFIRMATION ADDRESS APP-ID [STREAM OPTIONS]\n\
         AXES = transport, pacing or both. Linux and Windows only.\n\
@@ -313,8 +313,8 @@ fn run() -> control::Result<()> {
             stream.extend_from_slice(flags);
             (stream, Some(Approval::Group(Path::new(*file), receipt)))
         }
-        ["plugins", "peers-v1", "library", file, receipt] => {
-            return library_view::command(Path::new(file), receipt);
+        ["plugins", "peers-v1", "library", args @ ..] => {
+            return library_view::command(args);
         }
         ["plugins", "peers-v1", rest @ ..] => {
             return streaming_plugin_groups::command(application().id, rest);

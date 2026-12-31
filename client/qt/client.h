@@ -381,8 +381,11 @@ public:
   }
   // Set once by the trusted launcher before loading a UI provider.
   bool configureLibraryView(const QStringList &args) {
-    return task.isEmpty() && serviceEndpoint.isEmpty() && validEndpoint(args.value(2)) &&
-           libraryView.configure(args);
+    if (!task.isEmpty() || !serviceEndpoint.isEmpty() || libraryView.enabled()) return false;
+    LibraryView view;
+    if (!view.configure(args) || !validEndpoint(view.endpoint())) return false;
+    libraryView = std::move(view);
+    return true;
   }
   bool configureService(const QVariantMap &request, const QByteArray &grant) {
     if (!acceptsLaunchRows || provider || !serviceEndpoint.isEmpty() || libraryView.enabled()) return false;

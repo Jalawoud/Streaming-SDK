@@ -28,6 +28,13 @@ The [standalone Qt test](tests/test_adapter.cpp) doubles as a local companion fi
 
 Before running a command or loading a scene, trusted C++ code can call
 `client.configureLibraryView({reviewPath, approvedReceipt, endpoint, hostIdHex, "42", "43"})`.
+To combine up to eight distinct reviewed deployments, insert
+`"and", secondReviewPath, secondApprovedReceipt` before the endpoint for
+each additional worker. Each receives only the original selected titles
+and temporary slots. The first changed title and first nonzero order win
+independently in the listed order. Visibility requires agreement. A stale
+title, incomplete reply or failed worker discards all edits.
+
 Use a [reviewed display worker](../../groups/README.md#one-approved-application-call)
 and an independently approved selection of 1–64 exact app IDs. The endpoint
 and lowercase hex host identity must match the validated snapshot. All
