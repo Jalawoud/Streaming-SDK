@@ -123,7 +123,7 @@ descriptor	host/src/interfaces/worker.rs	fn read_hello(	Require the expected pro
 device-events-platform	modules/device-output/src/lib.rs	#[cfg(target_os = "linux")] #[path = "linux.rs"] pub mod platform	Select the Linux device-event layout
 dispatch	runtime/src/plugins/native.rs	fn dispatch(slot:	Choose the explicit native or isolated implementation
 draw-d3d-backend	runtime/native/external/draw_d3d_worker.h	info.backend = STREAMING_DRAW_D3D11	Use a separate Windows Direct3D rendering target
-draw-d3d-host	runtime/native/external/draw_host.cpp	#ifdef _WIN32 #include "draw_d3d_host.h"	Present the Direct3D overlay only on a Windows host
+draw-d3d-host	runtime/native/external/draw_host.cpp	#elif defined(_WIN32) #include "draw_d3d_host.h"	Present the Direct3D overlay only on a Windows host
 draw-d3d-worker	runtime/native/external/draw_worker.cpp	#ifdef _WIN32 #include "draw_d3d_worker.h"	Select the Windows drawing worker
 draw-device	runtime/src/plugins/external.rs	fn draw_selection	Match the exact library and approved device in the trusted viewer
 draw-effect-approval	runtime/src/plugins/external.rs	let gpu_effect = picture && gpu;	Use the effect dispatcher only for a hardware selection on the eligible binding
@@ -671,6 +671,26 @@ windows-encoder-selection	host-runtime/crates/core/src/encoder/playback.rs	pub(c
 with-report	runtime/native/external/media_host.cpp	transfer(ctx, WithReport	Combine the permitted callback and its report into one worker exchange
 worker	host/src/interfaces/worker.rs	fn publish_with_context	Serve the negotiated descriptor and bounded worker requests
 qt-updates	client/qt/coreupdates.h	class CoreUpdates final	Keep core updates and viewer permission resets in the trusted application
+peer-cli	runtime/src/lib.rs	["plugins", "connected-v1", ..]	Reject incomplete operator commands
+peer-cli-activate	runtime/src/plugins/native/protocol/review.rs	fn activate(	Require isolation and current review for the exact command
+peer-cli-connect	runtime/src/plugins/native/protocol/review.rs	TcpStream::connect_timeout(&binding.endpoint	Connect only to the approved numeric TCP endpoint once per role
+peer-cli-inspect	runtime/src/plugins/native/protocol/review.rs	fn inspect(	Display the review and its application-specific receipt without connecting
+peer-cli-read	runtime/src/plugins/native/protocol/review.rs	fn read(path: &Path)	Check bounded operator input and validate peer grants
+launch-image	runtime/src/plugins/launch.rs	super::distribution::LAUNCH_IMAGES	Select one distributor-bound image for this owner
+launch-query	runtime/launch-sdk/src/actions.rs	fn describe(	Validate one matching advertisement and supplied settings
+launch-wire	runtime/src/plugins/launch.rs	fn request(&mut self, input:	Reject a retired generation and bound each response
+launch-propose	runtime/launch-sdk/src/actions.rs	fn serve(	Propose only explicit same-library actions through a single owner channel
+launch-isolate	runtime/src/plugins/sdk_worker/shared.rs	fn launch(owner:	Start one private launch worker without extra broker grants
+filter-roots	plugins/src/native.rs	fn filter_stages(	Select the active filter roots without dispatching a continuation twice
+filter-claim	plugins/src/plugins/packaged.rs	fn exclusive_claim(	Check the selected operation for explicit exclusivity
+launch-apple-check	runtime/launch-sdk/src/private_apple.rs	fn verify(path: &Path, identity:	Check signed helper identity and require only the App Sandbox entitlement
+launch-apple-open	runtime/launch-sdk/src/apple.rs	pub fn start(owner:	Stage the approved image and open its private control channel
+launch-apple-request	runtime/launch-sdk/src/apple.rs	let reply = self.exchange(2, input, max)	Reject oversized replies and retire a failed channel
+filter-apple-start	runtime/src/plugins/sandbox/worker.rs	let (socket, child) = private_apple::start(	Open one explicitly enabled macOS filter channel per checked image
+map-combine	plugins/src/plugins.rs	pub fn followed_by(self, next: Self)	Compose verified face-button destinations while preserving unrelated inputs
+stage-order	plugins/src/plugins/store.rs	fn resolve_enabled(	Verify each receipt and visit dependencies before a consumer
+stage-claims	plugins/src/plugins/manifest.rs	pub fn relationship_detail(	Reject explicit exclusive claims, ID conflicts, missing dependencies, cycles and excess local workers
+draw-supervisor	host/sandbox/src/lib.rs	pub fn for_draw(	Create a User draw supervisor under a trusted device selection
 assigned-open	host-plugins/src/interfaces/assigned.rs	fn start(	Revalidate the selected deployment before launch
 assigned-role	host-plugins/src/interfaces/assigned.rs	if !approval.allows_worker(op)	Require the selected role
 assigned-call	host/src/isolated.rs	pub fn exchange(	Bound and check each role-specific transaction

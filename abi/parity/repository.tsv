@@ -81,3 +81,4 @@ plugins	streaming_client_plugins::plugins::repository::release::Import::install	
 plugins	streaming_client_plugins::plugins::repository::release::imported	owner	repository.preview	The manager handles signed release inputs and channel selection. Preview metadata confers no trust.
 plugins	streaming_client_plugins::plugins::repository::release::load	owner	repository.preview	The manager handles signed release inputs and channel selection. Preview metadata confers no trust.
 plugins	streaming_client_plugins::plugins::packaged::Provider::exclusive_claim	owner	repository.slot.beside	The player checks the selected operation for an explicit exclusive declaration before composing local and managed stages.
+plugins	streaming_client_plugins::plugins::packaged::Provider::standalone_picture	owner	repository.slot.beside	The trusted selector checks the eligible picture-only library and optional copy partner before partitioning the worker. This cannot grant device access.

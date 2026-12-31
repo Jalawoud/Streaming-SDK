@@ -2423,6 +2423,15 @@ worker.request	worker.settings	SettingsPublish SettingsSnapshot
 worker.request	worker.state	Apply Get List
 worker.settings.Change	worker.edit	Revision Set
 worker.settings.Reply	worker.edit	Conflict Revision
+client.operator	peer.inspect	connected-v1.inspect
+client.operator	peer.run	connected-v1.run
+client.operator	peer.usage	connected-v1
+rust.base	client.propose	streaming_client_launch_sdk::actions::describe streaming_client_launch_sdk::actions::serve
+rust.base	client.compose	streaming_client_plugins::native::Plugins::filter_stages streaming_client_plugins::plugins::packaged::Provider::exclusive_claim
+rust.macos	client.apple-launch	streaming_client_launch_sdk::apple::Channel::start
+rust.base	client.scope	streaming_client_plugins::plugins::client_protocol::Share::may_send streaming_client_plugins::plugins::client_protocol::Share::viewer_links
+rust.base	client.permute	streaming_client_plugins::plugins::FaceMap::followed_by
+rust.base	client.picture-scope	streaming_sandbox::Sandbox::for_draw streaming_client_plugins::plugins::packaged::Provider::standalone_picture
 worker.grant	host.assigned	capture capture.admin capture.read capture.read.admin library
 worker.policy	host.assigned	capture capture.admin capture.read capture.read.admin library
 rust.base	host.assigned	streaming_host_sdk::isolated::Layout::size
