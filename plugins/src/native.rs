@@ -804,7 +804,8 @@ impl Factories {
         draws: &mut Self,
         mut info: Open,
         companion: impl Fn(&Module) -> Option<&str>,
-        prepare: impl Fn(&Module, &Module, &Open) -> bool,
+        paired: impl Fn(&Module, &Module) -> bool,
+        prepare: impl Fn(&Module, &Open) -> bool,
     ) -> Result<()> {
         let [filter] = self.list.as_slice() else {
             return Ok(());
@@ -815,7 +816,7 @@ impl Factories {
         let Some(id) = companion(&filter.module) else {
             return Ok(());
         };
-        if let Some(i) = draws.list.iter().position(|d| d.module.id == id) {
+        let reason = if let Some(i) = draws.list.iter().position(|d| d.module.id == id) {
             let draw = &draws.list[i];
             if draw.module.slot != Slot::VideoDraw
                 || !draw.next.is_empty()
@@ -825,15 +826,17 @@ impl Factories {
                     .any(|other| other.next.contains(&draw.module.id))
                 || draw.module.claims != ["picture.effect"]
                 || draw.module.extensions.draw.plan.is_some()
+                || !paired(&filter.module, &draw.module)
             {
                 return Ok(());
             }
-            if draw.module.allows("open")
+            let allowed = draw.module.allows("open")
                 && draw.module.allows("device")
-                && (draw.config.is_empty() || draw.module.allows("settings"))
+                && (draw.config.is_empty() || draw.module.allows("settings"));
+            if allowed
                 && with_settings(&draw.config, |settings| {
                     info.settings = settings;
-                    prepare(&filter.module, &draw.module, &info)
+                    prepare(&draw.module, &info)
                 })?
             {
                 return Ok(());
@@ -843,11 +846,18 @@ impl Factories {
                 chain.retain(|name| name != id);
                 !chain.is_empty()
             });
-        }
+            if allowed {
+                "could not open on the private canvas"
+            } else {
+                "lacks permission for its drawing callbacks"
+            }
+        } else {
+            "is inactive"
+        };
         crate::incident::warn(
             "video.filter.pair",
             "Frame copy disabled",
-            format!("{id} is inactive or declined isolated drawing"),
+            format!("{id} {reason}"),
             "Continuing without the paired video filter",
         );
         *self = Self::default();

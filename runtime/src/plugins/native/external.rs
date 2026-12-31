@@ -158,17 +158,22 @@ impl super::Factories<super::VideoFilter> {
             &mut draws.0,
             super::video_open(mode, profile),
             |filter| filter.external_owner::<Owner>()?.frame_copy_for.as_deref(),
-            |filter, module, info| {
+            |filter, module| {
                 let Some(copy) = filter.external_owner::<Owner>() else {
                     return false;
                 };
                 let Some(owner) = module.external_owner::<Owner>() else {
                     return false;
                 };
+                Arc::ptr_eq(&copy._channel, &owner._channel)
+            },
+            |module, info| {
+                let Some(owner) = module.external_owner::<Owner>() else {
+                    return false;
+                };
                 // SAFETY: Only the validated broker and borrowed scalar settings
                 // enter this synchronous request. No presenter device is passed.
-                Arc::ptr_eq(&copy._channel, &owner._channel)
-                    && active(&owner._channel)
+                active(&owner._channel)
                     && unsafe { streaming_external_prepare_draw(owner.broker, info) }
             },
         )

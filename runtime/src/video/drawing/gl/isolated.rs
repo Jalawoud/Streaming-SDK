@@ -126,6 +126,21 @@ fn isolated_paired_scaler() -> Result<()> {
 #[ignore = "requires a paired provider that explicitly declines isolated draw"]
 fn isolated_declined_pair_skips_frame_copy() -> Result<()> {
     let root = PathBuf::from(std::env::var("STREAMING_TEST_DECLINED_PAIR_DIR")?);
+    // Same IDs, same bytes, distinct installation paths. Neither provider
+    // can establish that the other depends on its worker.
+    let other = tempfile::tempdir()?;
+    for file in std::fs::read_dir(&root)? {
+        let file = file?;
+        if file.file_type()?.is_file() {
+            std::fs::copy(file.path(), other.path().join(file.file_name()))?;
+        }
+    }
+    let mut filters = Factories::<VideoFilter>::isolated_fixture(Slot::VideoFilter, &root)?;
+    let mut draws = Factories::<VideoDraw>::isolated_fixture(Slot::VideoDraw, other.path())?;
+    filters.prepare_frame_copy(&mut draws, MODE, Profile::H264)?;
+    assert!(!filters.is_empty() && !draws.is_empty());
+    drop((filters, draws));
+
     for selected in [false, true] {
         let mut filters = Factories::<VideoFilter>::isolated_fixture(Slot::VideoFilter, &root)?;
         let mut draws = if selected {
