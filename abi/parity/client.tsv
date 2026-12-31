@@ -59,3 +59,5 @@ runtime/launch-sdk	streaming_client_launch_sdk::Worker::request	owner	client.str
 runtime/multiseat	streaming_client_multiseat::policy::request	owner	client.stream	The stock multiseat worker accepts the private launch protocol. The application validates and executes the resulting plan.
 plugins	streaming_client_plugins::plugins::live::Live::save	owner	client.plugins.save_settings	Validate the active revision and persist an approved setting.
 runtime	streaming_client_runtime::application::Client::stream_with_peers	owner	client.stream	The operator supplies the reviewed deployment receipt and source to the session. The ordinary stream entry point cannot approve or start a peer group.
+runtime/launch-sdk	streaming_client_launch_sdk::actions::describe	owner	client.stream	The trusted client validates one paired advertisement and sends bounded settings to the selected private launch channel.
+runtime/launch-sdk	streaming_client_launch_sdk::actions::serve	owner	client.stream	The distributor-selected helper returns same-library menu proposals over a private channel. The application retains selection, pairing and transport.

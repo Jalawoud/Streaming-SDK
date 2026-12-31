@@ -26,13 +26,35 @@ pub(crate) fn hosted_status() -> Result<&'static str> {
     }
 }
 
-pub(super) struct LaunchWorker {
+pub(crate) struct LaunchWorker {
     backend: Builtin,
     context: LaunchContext,
 }
 
 impl LaunchWorker {
+    #[cfg(any(windows, target_os = "linux"))]
+    pub(crate) fn isolated(id: &'static str, context: LaunchContext, image: &[u8]) -> Result<Self> {
+        Ok(Self {
+            backend: Builtin::launch(id, image)?,
+            context,
+        })
+    }
     pub(super) fn new(id: &'static str, context: LaunchContext) -> Result<Self> {
+        let mut images = super::distribution::LAUNCH_IMAGES
+            .iter()
+            .filter(|(owner, _)| *owner == id);
+        if let Some((_, image)) = images.next() {
+            if images.next().is_some() {
+                return Err(format!("Duplicate launch worker for {id}").into());
+            }
+            #[cfg(any(windows, target_os = "linux"))]
+            return Self::isolated(id, context, image);
+            #[cfg(not(any(windows, target_os = "linux")))]
+            {
+                let _ = image;
+                return Err("Launch worker isolation unavailable on this platform".into());
+            }
+        }
         Ok(Self {
             backend: Builtin::new(id)?,
             context,
@@ -237,14 +259,22 @@ pub(crate) fn project(endpoint: Endpoint, server: &Server, context: LaunchContex
 }
 
 impl Request {
-    pub fn parse(flag: &str) -> Option<Self> {
-        LAUNCH_PROVIDERS.iter().find_map(|provider| {
+    pub fn parse(flag: &str) -> Result<Option<Self>> {
+        let mut matching = LAUNCH_PROVIDERS.iter().filter_map(|provider| {
             flag.strip_prefix(provider.argument_prefix)
                 .map(|value| Self {
                     provider,
                     value: value.into(),
                 })
-        })
+        });
+        let selected = matching.next();
+        if matching.next().is_some() {
+            return Err(
+                "Ambiguous launch action prefix. Resolve conflicting provider registrations."
+                    .into(),
+            );
+        }
+        Ok(selected)
     }
 
     pub fn prepare(
@@ -360,4 +390,54 @@ fn retry_only_replays_confirmed_busy_responses() {
     assert_eq!(delays, [1, 2]);
     assert!(play(busy, |_, _| false).is_ok());
     assert!(play(|| Err("transport lost".into()), |_, _| panic!()).is_err());
+}
+
+#[cfg(all(test, any(windows, target_os = "linux")))]
+#[test]
+#[ignore = "requires STREAMING_TEST_REVIEW_IMAGE built from launch-sdk/examples/review_worker.rs, run alone"]
+fn private_launch_worker_lifetime() -> Result<()> {
+    use streaming_client_launch_sdk::{Contract, Feature, actions};
+    let image = std::fs::read(std::env::var_os("STREAMING_TEST_REVIEW_IMAGE").unwrap())?;
+    let contract = Contract {
+        provider: "studio",
+        feature: "review",
+        client: "core.review",
+        namespace: "review",
+        version: 2,
+    };
+    let ad = Feature {
+        provider: contract.provider.into(),
+        id: contract.feature.into(),
+        client: contract.client.into(),
+        version: contract.version,
+        capability: "mix".into(),
+    };
+    let open = |id| LaunchWorker::isolated(id, LaunchContext::default(), &image);
+    let menu = |worker: &mut LaunchWorker, features: &[Feature]| {
+        actions::describe(worker, contract, "mix", features, Some(&Default::default()))
+    };
+    let one = std::slice::from_ref(&ad);
+    assert!(open("core.different").is_err());
+    let mut first = open(contract.client)?;
+    assert_eq!(menu(&mut first, one)?[0].id, "listen");
+    assert!(menu(&mut first, &[ad.clone(), ad.clone()])?.is_empty());
+    assert!(menu(&mut first, &[])?.is_empty());
+    assert!(
+        menu(
+            &mut first,
+            &[Feature {
+                version: 1,
+                ..ad.clone()
+            }]
+        )?
+        .is_empty()
+    );
+    let mut other = open(contract.client)?;
+    assert!(other.request(b"{}", 1024).is_err());
+    assert!(menu(&mut other, one).is_err());
+    assert_eq!(menu(&mut first, one)?[0].id, "listen");
+    super::authority::rotate();
+    assert!(menu(&mut first, one).is_err());
+    assert_eq!(menu(&mut open(contract.client)?, one)?[0].id, "listen");
+    Ok(())
 }

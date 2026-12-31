@@ -36,6 +36,14 @@ impl std::fmt::Debug for Builtin {
 }
 
 impl Builtin {
+    #[cfg(any(windows, target_os = "linux"))]
+    pub(super) fn launch(owner: &'static str, image: &[u8]) -> Result<Self> {
+        Ok(Self {
+            owner,
+            mode: Execution::User(shared::Channel::launch(owner, image)?),
+        })
+    }
+
     pub(crate) fn new(owner: &'static str) -> Result<Self> {
         let native = handler(owner).ok_or("unknown core plugin")?;
         if authority::isolated() {

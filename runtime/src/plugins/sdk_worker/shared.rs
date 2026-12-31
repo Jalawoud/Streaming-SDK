@@ -49,6 +49,13 @@ impl Core {
     }
 
     fn spawn(sandbox: Sandbox<'_>) -> Result<Arc<Self>> {
+        Self::spawn_with_media(sandbox, true)
+    }
+
+    // On Windows the stock media worker can upgrade its duplex pipes to
+    // mailboxes. A control-only worker stays on the primary pipe and is
+    // never offered any mappings or synchronization handles.
+    fn spawn_with_media(sandbox: Sandbox<'_>, _negotiate_media: bool) -> Result<Arc<Self>> {
         let (transport, requests, responses) = transport::Transport::pipes()?;
         #[cfg(target_os = "linux")]
         let (requests, responses) = (requests.into(), responses.into());
@@ -65,7 +72,9 @@ impl Core {
             .spawn(requests, responses)
             .map_err(|e| format!("cannot start SDK User core sandbox: {e}"))?;
         #[cfg(windows)]
-        transport.connect(inherited, proof)?;
+        if _negotiate_media {
+            transport.connect(inherited, proof)?;
+        }
         Ok(Arc::new(Self {
             transport,
             next: AtomicU32::new(1),
@@ -134,6 +143,20 @@ pub(super) struct Channel {
     frame: Vec<u8>,
 }
 impl Channel {
+    // Distributor-selected image, never a path or command supplied by an ad.
+    // A refusal must not select a bundled fallback for a saved action.
+    pub(super) fn launch(owner: &str, image: &[u8]) -> Result<Self> {
+        let generation = crate::plugins::authority::generation();
+        let mut channel = Self::attach(
+            Core::spawn_with_media(Sandbox::new(owner, image), false)?,
+            owner,
+            false,
+        )?;
+        channel.external_epoch = Some(generation);
+        eprintln!("[plugins] {owner}: independent SDK User launch worker, no additional grants");
+        Ok(channel)
+    }
+
     pub(super) fn open(owner: &'static str) -> Result<Self> {
         let mut pool = POOL.lock().unwrap();
         if let Some(Some((core, _))) = pool.roles.get(owner) {
@@ -339,7 +362,7 @@ impl Channel {
             .is_some_and(|e| e != super::authority::generation())
         {
             self.failed = true;
-            return Err("pacing activation changed".into());
+            return Err("worker activation changed".into());
         }
         self.failed = result.is_err();
         self.frame = result?;
