@@ -120,6 +120,7 @@ unsafe extern "C" {
     ) -> i32;
     fn streaming_external_open(broker: abi::Context, info: *const abi::Open) -> abi::Context;
     fn streaming_external_audio_reports(context: abi::Context);
+    fn streaming_external_prepare_draw(broker: abi::Context, info: *const abi::Open) -> bool;
 }
 
 #[unsafe(no_mangle)]
@@ -142,6 +143,36 @@ struct Owner {
     broker: abi::Context,
     alive: Arc<AtomicBool>,
     private_session_hooks: bool,
+    frame_copy_for: Option<String>,
+}
+
+#[cfg(streaming_media)]
+impl super::Factories<super::VideoFilter> {
+    pub(crate) fn prepare_frame_copy(
+        &mut self,
+        draws: &mut super::Factories<super::VideoDraw>,
+        mode: super::Mode,
+        profile: super::Profile,
+    ) -> Result<()> {
+        self.0.prepare_frame_copy(
+            &mut draws.0,
+            super::video_open(mode, profile),
+            |filter| filter.external_owner::<Owner>()?.frame_copy_for.as_deref(),
+            |filter, module, info| {
+                let Some(copy) = filter.external_owner::<Owner>() else {
+                    return false;
+                };
+                let Some(owner) = module.external_owner::<Owner>() else {
+                    return false;
+                };
+                // SAFETY: Only the validated broker and borrowed scalar settings
+                // enter this synchronous request. No presenter device is passed.
+                Arc::ptr_eq(&copy._channel, &owner._channel)
+                    && active(&owner._channel)
+                    && unsafe { streaming_external_prepare_draw(owner.broker, info) }
+            },
+        )
+    }
 }
 
 pub(super) fn image_digest(module: &abi::Module) -> Option<[u8; 32]> {
@@ -251,6 +282,10 @@ fn bridge_with(
         broker,
         alive: Arc::new(AtomicBool::new(true)),
         private_session_hooks: contract == "session-hooks/1" && private,
+        frame_copy_for: id.strip_prefix("core.video-filter.").and_then(|suffix| {
+            let draw = format!("core.video-draw.{suffix}");
+            (path.file_stem()?.to_str()? == draw).then_some(draw)
+        }),
     });
     // SAFETY: the metadata and broker live through the synchronous bind.
     if !unsafe { streaming_external_bind(broker, bindings.as_ptr(), bindings.len()) } {

@@ -796,6 +796,64 @@ impl Factories {
         self.list.is_empty()
     }
 
+    /// A same-suffix video filter supplied by its draw library can copy
+    /// frames to a private effect. Resolve simple pairs before choosing a
+    /// decoder. Never alter a continuation chain or open an unapproved role.
+    pub fn prepare_frame_copy(
+        &mut self,
+        draws: &mut Self,
+        mut info: Open,
+        companion: impl Fn(&Module) -> Option<&str>,
+        prepare: impl Fn(&Module, &Module, &Open) -> bool,
+    ) -> Result<()> {
+        let [filter] = self.list.as_slice() else {
+            return Ok(());
+        };
+        if filter.module.slot != Slot::VideoFilter || !filter.next.is_empty() {
+            return Ok(());
+        }
+        let Some(id) = companion(&filter.module) else {
+            return Ok(());
+        };
+        if let Some(i) = draws.list.iter().position(|d| d.module.id == id) {
+            let draw = &draws.list[i];
+            if draw.module.slot != Slot::VideoDraw
+                || !draw.next.is_empty()
+                || draws
+                    .list
+                    .iter()
+                    .any(|other| other.next.contains(&draw.module.id))
+                || draw.module.claims != ["picture.effect"]
+                || draw.module.extensions.draw.plan.is_some()
+            {
+                return Ok(());
+            }
+            if draw.module.allows("open")
+                && draw.module.allows("device")
+                && (draw.config.is_empty() || draw.module.allows("settings"))
+                && with_settings(&draw.config, |settings| {
+                    info.settings = settings;
+                    prepare(&filter.module, &draw.module, &info)
+                })?
+            {
+                return Ok(());
+            }
+            draws.list.remove(i);
+            draws.chain.retain(|_, chain| {
+                chain.retain(|name| name != id);
+                !chain.is_empty()
+            });
+        }
+        crate::incident::warn(
+            "video.filter.pair",
+            "Frame copy disabled",
+            format!("{id} is inactive or declined isolated drawing"),
+            "Continuing without the paired video filter",
+        );
+        *self = Self::default();
+        Ok(())
+    }
+
     /// # Safety
     /// Use arguments appropriate to this contract and keep any device and
     /// window on this thread until the returned collection closes.

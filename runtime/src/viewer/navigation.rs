@@ -188,12 +188,14 @@ pub(crate) struct Cursor {
     seen: u64,
     owner: Weak<Lease>,
     previous: Option<u32>,
+    requesting: bool,
     captured: u32,
     panel: bool,
     pub(crate) capture_pad: bool,
 }
 
 impl Cursor {
+    #[cfg(test)]
     pub(crate) fn route(
         &mut self,
         nav: &Navigation,
@@ -201,6 +203,19 @@ impl Cursor {
         panel: Option<&Panel>,
         buttons: Option<u32>,
     ) -> u32 {
+        self.route_request(nav, focused, panel, buttons, None)
+    }
+
+    pub(crate) fn route_request(
+        &mut self,
+        nav: &Navigation,
+        focused: bool,
+        panel: Option<&Panel>,
+        buttons: Option<u32>,
+        request: Option<[u8; 32]>,
+    ) -> u32 {
+        let edge = request.is_some() && !self.requesting;
+        self.requesting = request.is_some();
         self.capture_pad = false;
         let current = buttons.unwrap_or(0);
         self.captured &= current;
@@ -271,6 +286,8 @@ impl Cursor {
         {
             self.captured |= OPEN;
             lease.push(OPEN_EVENT);
+        } else if panel.is_none() && edge && request == lease.image {
+            lease.push(OPEN_EVENT);
         }
         self.captured
     }
@@ -279,6 +296,39 @@ impl Cursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_requests_require_a_fresh_focused_same_image_owner() {
+        let nav = Navigation::default();
+        let mut cursor = Cursor::default();
+        let revoked = Arc::new(AtomicBool::new(false));
+        let lease = nav
+            .grant(
+                "core.session-hooks.menu",
+                Some([7; 32]),
+                revoked.clone(),
+                Arc::new(|| true),
+                &BTreeSet::from([Grant::Navigation]),
+            )
+            .unwrap();
+        let mut request = |focused, image| {
+            assert_eq!(cursor.route_request(&nav, focused, None, Some(0), image), 0);
+        };
+        request(true, None);
+        request(true, Some([8; 32]));
+        request(true, None);
+        request(false, Some([7; 32]));
+        request(true, Some([7; 32]));
+        assert!(lease.read().unwrap().is_empty());
+        request(true, None);
+        request(true, Some([7; 32]));
+        request(true, Some([7; 32]));
+        assert_eq!(lease.read().unwrap(), ["open"]);
+        revoked.store(true, Ordering::Release);
+        request(true, None);
+        request(true, Some([7; 32]));
+        assert_eq!(lease.pending.load(Ordering::Acquire), 0);
+    }
 
     #[test]
     fn a_slow_consumer_loses_expired_actions_and_capture() {

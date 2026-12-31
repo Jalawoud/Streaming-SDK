@@ -146,17 +146,17 @@ impl<'a> Page<'a> {
     ) -> Result<Self> {
         let empty = Config::default();
         let saved = prefs.get(&d.id).unwrap_or(&empty);
-        // Versions through 0.3.0 stored a separate correction threshold.
-        // Ignore only this retired pin, in the editor and at playback.
-        // The next save of this page will drop it from the store.
-        if d.id == "core.video-repair.fsr3"
-            && d.contract == "video-repair/1"
-            && saved.contains_key("threshold_us")
-            && !fields.iter().any(|field| field.key == "threshold_us")
+        // A packaged upgrade can retire fields (including the old FSR
+        // threshold). Keep only declared overrides for playback and editing.
+        // Still bind revisions to the original stored document, and keep
+        // strict validation for current fields and every new write.
+        if saved
+            .keys()
+            .any(|key| !fields.iter().any(|f| &f.key == key))
         {
             let mut current = saved.clone();
-            current.remove("threshold_us");
-            return Self::new(&d.id, &d.name, &d.contract, fields, &current, d);
+            current.retain(|key, _| fields.iter().any(|f| &f.key == key));
+            return Self::new(&d.id, &d.name, &d.contract, fields, &current, (d, saved));
         }
         Self::new(&d.id, &d.name, &d.contract, fields, saved, d)
     }
@@ -183,6 +183,32 @@ mod tests {
             {"key":"mode","kind":"choice","label":"Mode","choices":["Warm","Cool"],"default":"Warm"}
         ]))
         .unwrap()
+    }
+
+    #[test]
+    fn retired_overrides_are_inert_but_still_invalidate_old_edit_tokens() {
+        let descriptor: Descriptor<String> = serde_json::from_value(json!({
+            "id":"core.controller-source.sample", "name":"Sample", "contract":"controller-source/1"
+        }))
+        .unwrap();
+        let fields = fields();
+        let page = |value: Value| {
+            let prefs =
+                serde_json::from_value(json!({"core.controller-source.sample":value})).unwrap();
+            Page::core(&descriptor, &fields, &prefs).unwrap()
+        };
+        let current = page(json!({"on":false,"retired":true}));
+        assert!(!current.invalid);
+        assert_eq!(current.config["on"], false);
+        assert!(!current.config.contains_key("retired"));
+        assert_eq!(current.overridden, ["on"]);
+        assert_ne!(
+            current.revision,
+            page(json!({"on":false,"retired":false})).revision
+        );
+        let bad = serde_json::from_value(json!({"retired":true})).unwrap();
+        assert!(current.check(&current.revision, &bad).is_err());
+        assert!(page(json!({"on":"false","retired":false})).invalid);
     }
 
     #[test]

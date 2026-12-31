@@ -27,6 +27,9 @@ enum {
   STREAMING_VIDEO_HDR = 1,
   STREAMING_VIDEO_VSYNC = 2,
   STREAMING_VIDEO_PACING = 4,
+  // A private media worker is calling open. Informational only. This
+  // grants no access and absence on an older SDK does not imply trust.
+  STREAMING_OPEN_ISOLATED = 1u << 21,
   // video-render/1 only. Advertise in capabilities and check the matching
   // open flag before reading StreamingRenderFrameV1 from the submit argument.
   STREAMING_RENDER_DECODE_OUTPUT = 16,
@@ -74,7 +77,7 @@ typedef struct {
 } StreamingRenderPixelsV1;
 
 typedef struct {
-  uint32_t buttons; // Moonlight button mask
+  uint32_t buttons; // Moonlight button mask, plus the local request below when negotiated
   uint8_t lt, rt;
   int16_t lx, ly, rx, ry;
 } StreamingPadV1;
@@ -82,6 +85,13 @@ typedef struct {
   StreamingPadV1 state;
   uint32_t family; // 0 unknown, 1 Xbox, 2 PlayStation, 3 Nintendo, 4 Steam
 } StreamingControllerV1;
+
+// Isolated controller-source/1 controllers() only. When open flags include
+// STREAMING_OPEN_ISOLATED, player one can pulse this bit instead of emitting
+// synthetic game buttons. The viewer strips it from all players and sends
+// one "open" edge only to an approved navigation.menu hook of the same
+// image while focused. Absent or revoked menus consume no game input.
+enum { STREAMING_PAD_REQUEST_MENU = 1u << 30 };
 
 typedef struct {
   uint32_t version, size;

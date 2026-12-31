@@ -180,6 +180,8 @@ pub struct Sample {
     // The trusted device owner has routed player one to a focused panel.
     // Other slots and the host's local shortcuts remain independent.
     menu_captured: bool,
+    // Same-image local request, never a network controller button.
+    menu_request: Option<[u8; 32]>,
     // Primary-only input backends can still observe local chords on other
     // physical pads. Never combine buttons across devices.
     local_graph_down: u16,
@@ -197,6 +199,14 @@ struct GraphState {
 }
 
 impl Pad {
+    #[cfg(any(target_os = "linux", windows))]
+    fn take_menu_request(&mut self) -> bool {
+        const REQUEST: u32 = 1 << 30; // STREAMING_PAD_REQUEST_MENU
+        let requested = self.buttons & REQUEST != 0;
+        self.buttons &= !REQUEST;
+        requested
+    }
+
     #[cfg(any(target_os = "linux", windows))]
     pub(crate) fn valid_mapping(&self) -> bool {
         // No guide button, reserved bits or undocumented controller actions.
@@ -235,11 +245,12 @@ impl Sample {
         focused: bool,
         panel: Option<&crate::desktop::Panel>,
     ) {
-        let captured = cursor.route(
+        let captured = cursor.route_request(
             &viewer.navigation,
             focused && self.forward && !self.suppress_shortcuts && !self.disconnect,
             panel,
             self.primary.map(|p| p.buttons),
+            self.menu_request.take(),
         );
         self.menu_captured = cursor.capture_pad;
         if let Some(primary) = self.primary.as_mut() {
@@ -1091,7 +1102,13 @@ mod session_pads {
                     let mut devices = [Controller::default(); 16];
                     let n = source.controllers(&mut devices)?;
                     let mut sample = Sample::default();
-                    for (index, pad) in devices[..n].iter().enumerate() {
+                    for (index, pad) in devices[..n].iter_mut().enumerate() {
+                        // Consume the local bit before any disconnect, launch,
+                        // remapping, observation or network path sees it.
+                        #[cfg(any(target_os = "linux", windows))]
+                        if pad.state.take_menu_request() && index == 0 {
+                            sample.menu_request = source.image_digest();
+                        }
                         let family = match pad.family {
                             0 => Family::Unknown,
                             1 => Family::Xbox,
@@ -1605,6 +1622,19 @@ mod tests {
             self.3 = pads[0].filter(|_| forward).map(|pad| pad.state);
         }
     }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn local_menu_request_never_becomes_a_game_button() {
+        let mut pad = Pad {
+            buttons: (1 << 30) | 0x1000,
+            ..Default::default()
+        };
+        assert!(pad.take_menu_request());
+        assert_eq!(pad.buttons, 0x1000);
+        assert!(!pad.take_menu_request());
+    }
+
     #[test]
     fn focused_menu_releases_only_player_one_and_resumes_after_close() {
         let primary = Pad {

@@ -37,6 +37,9 @@ static int32_t keep(void *p, uint8_t *data, size_t size, const StreamingFrameMet
 static Quad shader;
 static GLuint plane;
 static void *start_draw(const StreamingOpenV1 *p) {
+#ifdef REQUIRE_ISOLATION
+    if (!(p->flags & STREAMING_OPEN_ISOLATED)) return NULL;
+#endif
 #ifdef REQUIRE_HARDWARE
     const char *renderer = (const char *)glGetString(GL_RENDERER);
     if (!(p->flags & STREAMING_DRAW_ACCELERATED) || !renderer ||

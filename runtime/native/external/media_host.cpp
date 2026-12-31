@@ -112,6 +112,7 @@ using Table = std::variant<StreamingMediaV1, StreamingDecodePolicyV1, StreamingD
                            StreamingConnectedHostV1, StreamingConnectedSessionV1>;
 struct Broker {
   Host host;
+  Bytes prepared;
   bool live = false;
   std::string id;
   Table table;
@@ -343,8 +344,10 @@ extern "C" bool streaming_external_bind(void *broker, const uint8_t *bindings, s
   return false;
 }
 
-extern "C" void *streaming_external_open(void *broker, const StreamingOpenV1 *info) try {
-  auto &h = static_cast<Broker *>(broker)->host;
+// Negotiate a paired effect on the worker's own canvas before the
+// decoder chooses its memory path. Release closes an unused preparation.
+static void *open_role(Broker &b, const StreamingOpenV1 *info, bool prepare) {
+  auto &h = b.host;
   const bool renderer = h.contract == "video-render/1";
   const bool target = renderer && (h.capabilities & STREAMING_RENDER_RGBA);
   if (!info || info->size < sizeof(*info) || (bool(info->window) != (renderer && !target)) ||
@@ -380,7 +383,14 @@ extern "C" void *streaming_external_open(void *broker, const StreamingOpenV1 *in
   for (auto p = info->settings; p && p->key; ++p) {
     if (!put_string(in, p->key) || !put_string(in, p->value)) return nullptr;
   }
-  if (!call(&h, Open, in, out, 0)) return nullptr;
+  const bool reuse = !b.prepared.empty() && b.prepared == in;
+  if (!b.prepared.empty() && !reuse && !call(&h, Close, {}, out, 0)) return nullptr;
+  b.prepared.clear();
+  if (!reuse && !call(&h, Open, in, out, 0)) return nullptr;
+  if (prepare) {
+    b.prepared = std::move(in);
+    return &h;
+  }
   bool ok = true;
   if (h.contract == "video-draw/1") {
     if (info->size < sizeof(StreamingDrawOpenV1)) return nullptr;
@@ -400,6 +410,22 @@ extern "C" void *streaming_external_open(void *broker, const StreamingOpenV1 *in
     return nullptr;
   }
   return &h;
+}
+
+extern "C" bool streaming_external_prepare_draw(void *broker, const StreamingOpenV1 *info) try {
+  auto &b = *static_cast<Broker *>(broker);
+  if (!info || b.host.contract != "video-draw/1" || b.host.capabilities == STREAMING_DRAW_PLAN ||
+      !b.host.next.empty() || !(b.host.callbacks & drawing::Effect)) return false;
+  StreamingDrawOpenV1 draw{};
+  draw.base = *info;
+  draw.base.size = sizeof(draw);
+  return open_role(b, &draw.base, true) != nullptr;
+} catch (...) {
+  return false;
+}
+
+extern "C" void *streaming_external_open(void *broker, const StreamingOpenV1 *info) try {
+  return open_role(*static_cast<Broker *>(broker), info, false);
 } catch (...) {
   return nullptr;
 }

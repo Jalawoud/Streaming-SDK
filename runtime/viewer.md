@@ -303,6 +303,14 @@ Named surfaces have separate eight-row capacities and do not expose or consume l
   Focus loss clears the queue. After a 250 ms poll gap, pending actions expire and capture
   stops until the next poll. Revocation and teardown release the route. The disconnect
   and visibility chords remain host controls. Navigation cannot confirm a launcher prompt.
+* Isolated `controller-source/1` providers that see `STREAMING_OPEN_ISOLATED`
+  can pulse `STREAMING_PAD_REQUEST_MENU` in player one's `controllers()`
+  result instead of synthesizing Start+Y. Release it between requests. The
+  viewer strips this bit from every player. During focused playback with
+  no panel open, a rising edge delivers `open` to a live, approved
+  `navigation.menu` hook from the same image. Otherwise it is discarded.
+  No approval information flows back to the controller. The request alone
+  does not suppress any physical buttons or grant capture.
 * To recognize custom shortcuts, add `navigation.buttons` alongside `navigation.menu`.
   This requires explicit approval and works even while the menu is closed. Each
   `viewer/1` snapshot can include `"menu_buttons":[[34,0],[45,48],[59,0]]`.

@@ -26,6 +26,16 @@ extern "C" STREAMING_EXPORT const StreamingPacingV1 *streaming_get_pacing_v1() {
   return &api;
 }
 
+#ifdef STREAMING_EMBEDDED
+// Older v1 wrappers load this staged stock dependency by its original ABI.
+extern "C" STREAMING_EXPORT const StreamingPacingV1 *m7_get_pacing_v1() {
+  return streaming_get_pacing_v1();
+}
+extern "C" STREAMING_EXPORT int m7_configure_pacing_v1(const StreamingSettingV1 *settings) {
+  return streaming_configure_pacing_v1(settings);
+}
+#endif
+
 #if defined(__linux__)
 #include "../predictive_fifo.h"
 #include <algorithm>
@@ -140,4 +150,19 @@ extern "C" STREAMING_EXPORT uint64_t streaming_vrr_deadline_v1(const StreamingWh
   if (desired + band < buffered) desired += tolerance/8;
   return std::min(desired, expiry);
 }
+#endif
+
+#if defined(STREAMING_EMBEDDED) && defined(__linux__)
+// Keep playout callbacks in lockstep with the stock clock implementation.
+#define LEGACY_CLOCK(old, current) \
+  extern "C" STREAMING_EXPORT decltype(current) old __attribute__((alias(#current)));
+LEGACY_CLOCK(m7_vrr_deadline_v1, streaming_vrr_deadline_v1)
+LEGACY_CLOCK(m7_vrr_playout_v1, streaming_vrr_playout_v1)
+LEGACY_CLOCK(m7_vrr_playout_v2, streaming_vrr_playout_v2)
+LEGACY_CLOCK(m7_vrr_playout_v3, streaming_vrr_playout_v3)
+LEGACY_CLOCK(m7_vrr_playout_v4, streaming_vrr_playout_v4)
+LEGACY_CLOCK(m7_vrr_playout_v5, streaming_vrr_playout_v5)
+LEGACY_CLOCK(m7_vrr_playout_v6, streaming_vrr_playout_v6)
+LEGACY_CLOCK(m7_vrr_playout_v6_smooth, streaming_vrr_playout_v6_smooth)
+#undef LEGACY_CLOCK
 #endif

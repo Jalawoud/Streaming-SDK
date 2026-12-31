@@ -42,16 +42,22 @@ fn poll(hook: &mut Instance<Stream>, scope: &mut Scope, now: u64, expected: &str
 #[test]
 #[ignore = "requires the optional migrated menu with navigation.menu, Linux isolation and GL 3.3"]
 fn isolated_viewer_menu_navigation() -> Result<()> {
-    exercise_menu("STREAMING_TEST_MENU_DIR", false)
+    exercise_menu("STREAMING_TEST_MENU_DIR", false, false)
+}
+
+#[test]
+#[ignore = "requires the optional isolated menu fixture and GL 3.3"]
+fn isolated_viewer_menu_local_request() -> Result<()> {
+    exercise_menu("STREAMING_TEST_MENU_DIR", false, true)
 }
 
 #[test]
 #[ignore = "requires an isolated menu configured for Start+Select and both navigation extensions"]
 fn isolated_viewer_menu_shortcut() -> Result<()> {
-    exercise_menu("STREAMING_TEST_MENU_SHORTCUT_DIR", true)
+    exercise_menu("STREAMING_TEST_MENU_SHORTCUT_DIR", true, false)
 }
 
-fn exercise_menu(variable: &str, custom: bool) -> Result<()> {
+fn exercise_menu(variable: &str, custom: bool, local: bool) -> Result<()> {
     let root = PathBuf::from(std::env::var(variable)?).canonicalize()?;
     let tmp = tempfile::tempdir()?;
     let manager = Arc::new(Manager::new(
@@ -111,7 +117,14 @@ fn exercise_menu(variable: &str, custom: bool) -> Result<()> {
     assert_eq!(cursor.route(&state.navigation, true, None, Some(0x8010)), 0);
     poll(&mut hooks[0], &mut scope, 1, "snapshot")?;
     cursor.route(&state.navigation, true, None, Some(0));
-    if custom {
+    if local {
+        let image = drawing.plugins.draws[0].overlay_image();
+        assert!(image.is_some());
+        assert_eq!(
+            cursor.route_request(&state.navigation, true, None, Some(0), image),
+            0
+        );
+    } else if custom {
         // Entire tap between polls. Neither button is a semantic open event.
         for mask in [0x10, 0x30, 0] {
             assert_eq!(cursor.route(&state.navigation, true, None, Some(mask)), 0);
@@ -173,7 +186,13 @@ fn exercise_menu(variable: &str, custom: bool) -> Result<()> {
     cursor.route(&state.navigation, true, None, Some(0));
     assert!(!cursor.capture_pad);
     assert_eq!(cursor.route(&state.navigation, true, None, Some(0x8010)), 0);
-    let shortcut = if custom { "Start+Select" } else { "Start+Y" };
+    let shortcut = if local {
+        "Local request"
+    } else if custom {
+        "Start+Select"
+    } else {
+        "Start+Y"
+    };
     eprintln!(
         "{shortcut} opened isolated menu ({changed} changed pixels), Down Down A A toggled visibility, panel closed and revocation suppressed reopening"
     );

@@ -57,10 +57,13 @@ fn open(canvas: &Canvas<Window>, root: &Path) -> Result<GlDrawing> {
 }
 
 fn scaler(canvas: &mut Canvas<Window>, root: &Path) -> Result<()> {
-    let mut filter = Factories::<VideoFilter>::isolated_fixture(Slot::VideoFilter, root)?
-        .filter(MODE, Profile::H264)?;
+    let mut filters = Factories::<VideoFilter>::isolated_fixture(Slot::VideoFilter, root)?;
+    let mut draws = Factories::<VideoDraw>::isolated_fixture(Slot::VideoDraw, root)?;
+    filters.prepare_frame_copy(&mut draws, MODE, Profile::H264)?;
+    let mut filter = filters.filter(MODE, Profile::H264)?;
     assert_eq!(filter.running().count(), 1);
-    let mut drawing = open(canvas, root)?;
+    let mut drawing = GlDrawing::open(canvas, draws, Factories::default(), MODE, Profile::H264)?
+        .ok_or("worker declined the OpenGL presenter")?;
     let mut yuv = vec![128; Profile::H264.size(MODE)];
     let mut samples = Vec::new();
     for n in 1..=12 {
@@ -120,11 +123,29 @@ fn isolated_paired_scaler() -> Result<()> {
 }
 
 #[test]
+#[ignore = "requires a paired provider that explicitly declines isolated draw"]
+fn isolated_declined_pair_skips_frame_copy() -> Result<()> {
+    let root = PathBuf::from(std::env::var("STREAMING_TEST_DECLINED_PAIR_DIR")?);
+    for selected in [false, true] {
+        let mut filters = Factories::<VideoFilter>::isolated_fixture(Slot::VideoFilter, &root)?;
+        let mut draws = if selected {
+            Factories::<VideoDraw>::isolated_fixture(Slot::VideoDraw, &root)?
+        } else {
+            Factories::default()
+        };
+        filters.prepare_frame_copy(&mut draws, MODE, Profile::H264)?;
+        assert!(filters.is_empty() && draws.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "requires isolated Linux media workers and GL 3.3"]
 fn isolated_shader_upscale() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../client/examples/draw/upscale");
     let mut cc = crate::fixture_compiler()?;
+    cc.arg("-DREQUIRE_ISOLATION");
     if std::env::var("STREAMING_DRAW_GPU")
         .is_ok_and(|s| s.starts_with("core.video-draw.scale-luma="))
     {
@@ -271,6 +292,16 @@ fn overlay(canvas: &mut Canvas<Window>, root: &Path, menu: bool) -> Result<()> {
 #[test]
 #[ignore = "requires Linux SDK sandbox, desktop GL 3.3 and the external tsuki-plugins fixture"]
 fn isolated_draw_plugins() -> Result<()> {
+    draw_fixtures(true)
+}
+
+#[test]
+#[ignore = "requires the isolated controller and graphs fixtures, independent of picture effects"]
+fn isolated_draw_overlays() -> Result<()> {
+    draw_fixtures(false)
+}
+
+fn draw_fixtures(include_scaler: bool) -> Result<()> {
     let root = PathBuf::from(
         std::env::var_os("STREAMING_TEST_PLUGINS").ok_or("set STREAMING_TEST_PLUGINS")?,
     );
@@ -290,7 +321,9 @@ fn isolated_draw_plugins() -> Result<()> {
         .accelerated()
         .build()?;
     canvas.present();
-    scaler(&mut canvas, &root.join("scaler/core-plugins"))?;
+    if include_scaler {
+        scaler(&mut canvas, &root.join("scaler/core-plugins"))?;
+    }
     overlay(&mut canvas, &root.join("controllers/core-plugins"), true)?;
     overlay(&mut canvas, &root.join("graphs/core-plugins"), false)?;
     Ok(())

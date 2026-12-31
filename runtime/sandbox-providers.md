@@ -4,6 +4,21 @@ Linux and Windows GNU backends isolate independently packaged libraries by defau
 
 An activation, exact image digest, path and selected role identify the channel. Only matching overlay roles in the *same binary* with the same binding suffix can share state across filter, draw, desktop and session-hook callbacks. Treat those roles as one trust unit. Use distinct libraries for private state. Controllers, sessions, data sinks and declarative effect plans have separate workers. A new command, replacement image or supervisor stop invalidates reuse. Reopening after a failure requires a new instance.
 
+### Detecting isolation and pairing a frame copy
+
+Check `STREAMING_OPEN_ISOLATED` in the media open flags instead of inferring
+execution mode from a path. Older runtimes can omit this flag. Check draw
+acceleration separately. Neither flag conveys a host graphics handle.
+For controller menus see [viewer navigation](viewer.md).
+
+A single unchained `core.video-filter.<suffix>` in a library named
+`core.video-draw.<suffix>` is treated as the frame copy for that picture
+effect. Put a standalone filter in its own library. The isolated viewer
+prepares the selected effect on a private canvas before decoder selection
+and skips the copy if its companion is inactive or declines open. Chains,
+declarative plans and independent filters do not use this early open.
+A successful open cannot guarantee later presentation or device availability.
+
 ### Updating a stock role
 
 An isolated player can stage and roll back a signed native module marked `requires_native_mode`. The staged library stays inactive in isolated execution. For stock policies, publish the matching signed `client-worker/3` image. For example, `client.worker.vrr`, `client.worker.video-repair.fsr3` and `client.worker.input-policy` update the corresponding timing, repair and input policies. Each replacement runs in its own SDK User process. A stock policy update does not replace the viewer's device code. Use a separate provider ID and an explicit binding for an independent implementation.

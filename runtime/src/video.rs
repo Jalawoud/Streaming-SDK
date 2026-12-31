@@ -1442,6 +1442,14 @@ pub fn with_output<T>(
         }.into());
     }
     let mut startup = DisplayStartup::watch(signal)?;
+    #[cfg(all(streaming_media, any(target_os = "linux", windows)))]
+    let providers = {
+        let mut providers = providers;
+        providers
+            .filters
+            .prepare_frame_copy(&mut providers.draws, mode, preference.profile())?;
+        providers
+    };
     let mut post = providers.post;
     #[cfg(linux_pyrowave)]
     let upload = fixture
