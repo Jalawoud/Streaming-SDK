@@ -29,8 +29,8 @@ struct PixelViews {
   FilterPair pair{};
   void clear() { scratch.clear(); pixels.clear(); pair = {}; }
   bool map(uintptr_t handle, size_t n, bool layer) {
-    if (!pixels.map(handle, n, layer)) return false;
-    if (layer) return true;
+    if (layer) return pixels.map_layer(handle, n);
+    if (!pixels.map(handle, n, false)) return false;
 #ifdef __linux__
     // A failed private mapping falls back to the ordinary writable copy.
     scratch.map(handle, n, true, true);
@@ -267,9 +267,11 @@ struct Role {
         (op == MapLayer && contract == "video-draw/1" && worker.extra)) {
       const bool layer = op == MapLayer;
       uint32_t size;
-      if (!in.read(size) || !in.read(views.pair) || in.left() || !size || size > LIMIT ||
-          views.pixels.data || (layer && (size > layer_capacity || views.pair.first || views.pair.second)))
-        return false;
+      if (!in.read(size) || !in.read(views.pair) || in.left() || !size || size > LIMIT) return false;
+      if (layer) {
+        if (size != layer_buffer_size(size) || size <= views.pixels.size ||
+            views.pair.first || views.pair.second) return false;
+      } else if (views.pixels.data) return false;
       append(out, uint8_t(map_pixels(views, size, layer)));
       return true;
     }

@@ -26,7 +26,7 @@ struct Session {
   Share current{};
   bool shared = false, sampled = false;
   PixelSurface output;
-  bool offered = false;
+  size_t offered = 0;
 
   int connect(Host &h, uint32_t width, uint32_t height, uint32_t format,
               const StreamingDrawFrameV1 *frame = nullptr, bool layer = false) {
@@ -114,11 +114,18 @@ int32_t paint_to(void *ctx, const StreamingDrawFrameV1 *frame, StreamingLayerV1 
   // readback. A shared effect has already published its input on the GPU.
   if ((layer || !shared) && !s.presenter.prepare(*frame, layer != nullptr)) return -1;
 #endif
-  if (layer && !shared && n >= (1u << 20) && !s.offered) {
-    s.offered = true;
-    const int accepted = offer_pixels(host, s.output, std::min(n, layer_capacity));
+  const size_t capacity = layer && !shared ? layer_buffer_size(n) : 0;
+  if (capacity > s.offered) {
+    // Offer each tier at most once. Keep the old mapping on both sides
+    // until an upgrade succeeds, including across a failed allocation.
+    s.offered = capacity;
+    PixelSurface next;
+    const int accepted = offer_pixels(host, next, capacity);
     if (accepted < 0) return -1;
-    if (accepted) std::fprintf(stderr, "[draw] shared overlay pixel buffer (%zu bytes)\n", s.output.size);
+    if (accepted) {
+      s.output.swap(next);
+      std::fprintf(stderr, "[draw] shared overlay pixel buffer (%zu bytes)\n", s.output.size);
+    }
   }
   append(in, Frame{*frame->frame, frame->picture, frame->id, frame->target_us, frame->now_us,
                    frame->epoch, frame->width, frame->height, frame->colour, frame->fresh,
@@ -128,8 +135,9 @@ int32_t paint_to(void *ctx, const StreamingDrawFrameV1 *frame, StreamingLayerV1 
     if (!pack_image(s, *streaming_image(frame, i), shared && !layer)) return -1;
   auto &out = s.response;
   out.clear();
+  const size_t inline_bytes = shared || (layer && n <= s.output.size) ? 0 : n;
   if (!call(ctx, layer ? PaintLayer : PaintEffect, in, out,
-            sizeof(int32_t) + (layer ? sizeof(*layer) : 0) + (shared ? 0 : n))) return -1;
+            sizeof(int32_t) + (layer ? sizeof(*layer) : 0) + inline_bytes)) return -1;
   Reader reader(out);
   int32_t changed;
   StreamingLayerV1 next{};
@@ -226,7 +234,7 @@ extern "C" void streaming_external_begin_layer(const EffectInput *e, const Layer
     if (s.current.width != frame->width || s.current.height != frame->height ||
         s.current.format != format || !streaming_draw_authorized(h.channel) ||
         !s.presenter.retire(false)) return;
-  } else if (streaming_draw_authorized(h.channel) || (!s.offered && n >= (1u << 20))) return;
+  } else if (streaming_draw_authorized(h.channel) || layer_buffer_size(n) > s.offered) return;
   struct Packet {
     uint32_t instance, op;
     drawing::Frame meta;
@@ -238,7 +246,8 @@ extern "C" void streaming_external_begin_layer(const EffectInput *e, const Layer
        frame->width, frame->height, STREAMING_COLOUR_SRGB, 0, 0, format, s.shared ? s.current.generation : 0},
       *prior};
   streaming_draw_submit_layer(h.channel, reinterpret_cast<const uint8_t *>(&request),
-                              sizeof(request), sizeof(int32_t) + sizeof(*prior) + (s.shared ? 0 : n));
+                              sizeof(request), sizeof(int32_t) + sizeof(*prior) +
+                              (s.shared || n <= s.output.size ? 0 : n));
 }
 
 // Only the trusted proxy can lend its own layer. Direct callbacks retain

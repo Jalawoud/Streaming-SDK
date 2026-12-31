@@ -113,13 +113,16 @@ different role calling into the layer's worker first drains and saves the
 pending reply. Only the original instance with identical frame metadata can
 consume it. The compositor still waits for the current frame.
 
-Software overlay workers can use a private, fixed-length output mapping on
-Linux and Windows. The broker supplies it only to an opened layer. Each
-mapping holds at most 8 MiB of RGBA texels, separate from the control
-channel, all filter mappings and the other layers. The viewer derives the
-rectangle and transfer size from checked private metadata. If the mapping
-is unavailable or the rectangle is larger, it expects exactly that
-rectangle in the response instead.
+Software overlay workers can use a private output mapping on Linux and
+Windows. Only an opened layer can receive one. The broker selects a power
+of two from 1 to 32 MiB, enough for a full 3840×2160 RGBA menu. Each
+mapping has a fixed length. Resizing can replace it with a larger mapping
+only after acknowledgement. The broker offers each size at most once
+per open layer, so all offers together stay below 64 MiB. Only pixels
+are shared, separate from the control channel, filter mappings and other
+layers. The viewer derives the rectangle and transfer size from checked
+private metadata. If the mapping is unavailable or the rectangle is
+larger, it expects exactly that rectangle in the response instead.
 
 On Linux and Windows, an unwrapped filter input of at least 256 KiB can
 use one fixed-size mapping per open instance. The viewer copies only the
@@ -223,8 +226,11 @@ Run the [loopback connected-peer test](src/plugins/native/protocol/peer_tests.rs
 | `isolated_draw_overlay_pixels` and `isolated_vulkan_overlay_pixels` | Exercise repaint, retained movement, unchanged frames, hide and show. The GL test also checks resize and can require the software pixel mapping with `STREAMING_REQUIRE_MAPPED_LAYER=1`. Run first without GPU grants, then with `STREAMING_DRAW_GPU=core.video-draw.marker=<PCI address>` and `STREAMING_REQUIRE_SHARED=1`. |
 | `throughput_scaler` | Linux offscreen with a released Scaler. Set `BENCH_ROOT` to the absolute core-plugins folder, `BENCH_RES=2560x1440x3840x2160`, `BENCH_MS=60000`, `STREAMING_DRAW_GPU=core.video-draw.xanderfrangos.scaler=<PCI address>` and `STREAMING_REQUIRE_SHARED=1`. Add `BENCH_PACED=1` to submit at 120 Hz. To test a stack, include Graphs and the controller menu in the same folder, select Graphs separately and set `BENCH_OVERLAYS=visible` or `hidden`. `BENCH_PICTURE=1` adds SDL IYUV upload. `BENCH_REQUIRE_120=1` requires every paced frame to complete by its absolute deadline. SAMPLE records filter (including arrival and optional decode), draw, synchronized present, total, elapsed, effect and first two layer callbacks in microseconds. The last column is elapsed nanoseconds, used for deadline checks. Callback durations can overlap. To include hardware decoding and upload set `MOONLIGHT_TEST_RENDER_NODE` to a VA-API render node and `BENCH_BITSTREAM` to a clip of access units, each prefixed by its four-byte big-endian length. Set `BENCH_CODEC` to `h264` (default), `hevc` or `av1`. Use one independently decodable GOP (first frame is the only key frame, no reordering, alternating neutral luma 60/191 at the first quarter and 191/60 at five eighths across the center row). Hook reports include simulated transport, decode and present-call events. No scanout feedback is synthesized. |
 | `throughput_scaler` on Wayland | With a dedicated Wayland display set `SDL_VIDEODRIVER=wayland` and `BENCH_WAYLAND=1` to present fullscreen with V-Sync and request real presentation feedback. Match the measured frame IDs from `warmup + 1` through `submitted - 1` to the `[wayland] presented` records. Reject missing, duplicate or out-of-order IDs and check their timestamp intervals. `BENCH_REQUIRE_120` still measures the synchronous caller deadline, which includes any wait for V-Sync. Evaluate that separately offscreen. |
+| `BENCH_TRACE_STAGES=1` | Split the first `SAMPLE` column of the Linux Scaler benchmark. Each `INPUT_STAGE` row gives the frame ID followed by elapsed microseconds for display polling, arrival hooks and metadata, decoder submission, decoder output, decoded hooks and counters, and the video filter. These are wall times, including any waits. |
 | `BENCH_VERIFY_PIXELS=1` | Optional additional readback for the 4K decode fixture with the default visible right-hand Graphs panel. Check both alternating brightness controls and a dark region of the panel on every measured frame. `PIXEL` logs give the frame ID, both red values, dark pixel count and a diagnostic fingerprint of the bandwidth strip on redraws. Use the `UPDATE` indices to identify redraws. This adds work before the swap. |
 | `isolated_draw_windows` | With a compatible Scaler release in `STREAMING_TEST_PLUGINS`, set `STREAMING_DRAW_GPU=core.video-draw.xanderfrangos.scaler=hardware` and `STREAMING_REQUIRE_SHARED=1` to require hardware texture sharing. Set `BENCH_OVERLAYS=visible` to test 4K composition and removal of Graphs. Leave GPU and sharing options unset for WARP. For hardware pacing, select both draw libraries, or select only Scaler and set `STREAMING_REQUIRE_MAPPED_LAYER=1` to require a software overlay. Set `BENCH_REQUIRE_120=1` for strict deadlines. |
 | `isolated_viewer_menu_navigation` and `isolated_viewer_menu_shortcut` | Optional Linux in-stream menu fixture. Point `STREAMING_TEST_MENU_DIR` at its core-plugins directory for Start+Y. For `STREAMING_TEST_MENU_SHORTCUT_DIR`, enable both [navigation extensions](viewer.md) and configure Start+Select. The test taps both buttons between polls, checks focused capture, drives menu actions and revokes access. |
+
+Use `c++ -std=c++17 -Iclient/include runtime/native/tests/layer_buffer.cpp -o check-layer && ./check-layer` on Linux or Windows GNU to check mapping growth, failed upgrades and separation of old and new pixels. The [layer test](native/tests/layer_buffer.cpp) uses anonymous OS mappings without a graphics device.
 
 Run the [planar codec checks](native/tests/planar_ranges.cpp) from the SDK root with `c++ -std=c++17 -Iclient/include runtime/native/tests/planar_ranges.cpp -o check-ranges && ./check-ranges`. They cover unchanged, disjoint, fragmented and dense images and reject malformed spans before changing any destination pixel.

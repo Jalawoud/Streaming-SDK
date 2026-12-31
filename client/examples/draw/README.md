@@ -184,8 +184,9 @@ in one provider retain separate surfaces.
 
 The pixel fallback transfers the visible rectangle with a one-texel sampling
 border. Layers with a canvas of at least 1 MiB can use a separate pixel
-buffer of up to 8 MiB. Larger updates and systems without mapping support
-use the byte channel. Changing the clip can expose cached pixels even if
+buffer of up to 32 MiB, including a full 4K repaint. When the canvas grows,
+the viewer can replace the buffer with a larger one. Larger updates and
+systems without mapping support use the byte channel. Changing the clip can expose cached pixels even if
 the layer returns zero. Hide the layer with a zero-sized area and repaint
 on `frame->fresh`.
 

@@ -688,6 +688,8 @@ fn throughput_scaler() -> Result<()> {
     // Do not grow timing buffers on a measured deadline.
     let capacity = target_frames as usize;
     let mut decode_times = Vec::with_capacity(capacity);
+    let trace = std::env::var_os("BENCH_TRACE_STAGES").is_some();
+    let mut stages = Vec::with_capacity(if trace { capacity } else { 0 });
     let creator = canvas.texture_creator();
     let mut picture = if decoder.is_some() || std::env::var_os("BENCH_PICTURE").is_some() {
         Some(creator.create_texture_streaming(PixelFormatEnum::IYUV, mode.width, mode.height)?)
@@ -725,9 +727,11 @@ fn throughput_scaler() -> Result<()> {
                     start.elapsed().as_millis() >= run_ms
                 };
         let t = Instant::now();
+        let mark = || if trace { t.elapsed().as_micros() } else { 0 };
         if let Some(display) = &mut display {
             display.poll()?;
         }
+        let polled = mark();
         let at = clock();
         let mut meta = FrameMeta {
             tags: [n, n * 750, 1, 0],
@@ -754,6 +758,8 @@ fn throughput_scaler() -> Result<()> {
                 Vec::new(),
             ));
         }
+        let arrival = mark();
+        let mut submitted = arrival;
         let yuv = if let Some((decoder, units, frame)) = &mut decoder {
             let idx = (n - 1) as usize % units.len();
             let unit = &mut units[idx];
@@ -764,6 +770,7 @@ fn throughput_scaler() -> Result<()> {
             unit.source_us = u64::from(n) * 1_000_000 / 120;
             let metadata = decoder.metadata(unit)?;
             decoder.send(unit, metadata)?;
+            submitted = mark();
             assert!(matches!(
                 decoder.receive(frame, Some(unit))?,
                 DecodeOutput::Frame
@@ -778,6 +785,7 @@ fn throughput_scaler() -> Result<()> {
             meta.decode_submit_us = clock();
             &mut inputs[phase]
         };
+        let received = mark();
         let output_us = clock();
         counters.assembled += 1;
         counters.decoded += 1;
@@ -794,8 +802,20 @@ fn throughput_scaler() -> Result<()> {
                 hooks[k].counters(|| counters);
             }
         }
+        let notified = mark();
         filter[0].filter(yuv, &meta)?;
         let a = t.elapsed().as_micros();
+        if trace && n > warmup && !check {
+            stages.push((
+                n,
+                polled,
+                arrival - polled,
+                submitted - arrival,
+                received - submitted,
+                notified - received,
+                a - notified,
+            ));
+        }
         Factories::<VideoDraw>::take_draw_traffic();
         canvas.set_draw_color(Color::RGB(0, 128, 0));
         if let Some(texture) = &mut picture {
@@ -995,6 +1015,12 @@ fn throughput_scaler() -> Result<()> {
             eprintln!("DECODE {us}");
         }
     }
+    if trace {
+        assert_eq!(stages.len(), frames.len());
+        for (id, poll, arrival, submit, receive, hooks, filter) in stages {
+            eprintln!("INPUT_STAGE {id} {poll} {arrival} {submit} {receive} {hooks} {filter}");
+        }
+    }
     if verify {
         assert_eq!(pixels.len(), frames.len());
         for pixel in pixels {
@@ -1074,13 +1100,15 @@ fn isolated_draw_overlay_pixels() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     Factories::<VideoDraw>::take_shared_draws();
     Factories::<VideoDraw>::draw_fixture(tmp.path(), "marker")?;
-    let (_sdl, mut canvas) = effects::offscreen(512, 512)?;
+    let (_sdl, mut canvas) = effects::offscreen(3840, 2160)?;
     let mut drawing = open(&canvas, tmp.path())?;
     let shared = std::env::var_os("STREAMING_REQUIRE_SHARED").is_some();
     // Start with small inline updates, then exercise mapped pixel output
-    // and a smaller canvas on the same worker. Both use the same clip.
+    // before and after a full UHD resize. This clip at 3840x2160 no
+    // longer fits the mapping negotiated on the first 512x512 canvas.
     let mut mapped = false;
-    for (w, h) in [(512, 256), (256, 512), (512, 512), (512, 256)] {
+    let sizes = [(512, 256), (256, 512), (512, 512), (3840, 2160), (512, 256)];
+    for (w, h) in sizes {
         canvas.window_mut().set_size(w, h)?;
         canvas.present();
         assert_eq!(canvas.output_size()?, (w, h));
@@ -1127,7 +1155,10 @@ fn isolated_draw_overlay_pixels() -> Result<()> {
         }
     }
     if shared {
-        assert_eq!(Factories::<VideoDraw>::take_shared_draws(), (0, 4));
+        assert_eq!(
+            Factories::<VideoDraw>::take_shared_draws(),
+            (0, sizes.len())
+        );
     }
     Ok(())
 }

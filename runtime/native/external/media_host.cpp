@@ -32,7 +32,7 @@ extern "C" int streaming_pixel_share(const void *, const uint8_t *, uintptr_t);
 int offer_pixels(Host &h, PixelSurface &surface, size_t size, FilterPair pair) {
   const bool layer = h.contract == "video-draw/1";
   if (!size || size > LIMIT || surface.data ||
-      (layer ? !(h.callbacks & drawing::Layer) || size > layer_capacity : h.contract != "video-filter/1"))
+      (layer ? !(h.callbacks & drawing::Layer) || size != layer_buffer_size(size) : h.contract != "video-filter/1"))
     return 0;
   const uint32_t req[] = {h.instance, layer ? MapLayer : MapFilter, uint32_t(size), pair.first, pair.second};
   const auto *header = reinterpret_cast<const uint8_t *>(req);

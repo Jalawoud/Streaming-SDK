@@ -1,6 +1,7 @@
 #pragma once
 #include "media.h"
 #include "filter_locality.h"
+#include <utility>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -10,6 +11,17 @@
 #endif
 
 namespace external {
+// The broker may grow one open layer through these six fixed sizes.
+// Even retaining every earlier mapping yields less than one 64 MiB frame.
+constexpr size_t layer_capacity = 32u << 20;
+static_assert(layer_capacity * 2 <= LIMIT);
+constexpr size_t layer_buffer_size(size_t canvas) {
+  size_t bytes = 1u << 20;
+  if (canvas < bytes) return 0;
+  while (bytes < canvas && bytes < layer_capacity) bytes *= 2;
+  return bytes;
+}
+
 // Dedicated fixed-length pixels per open role, never protocol metadata,
 // decoder memory or another role's canvas. A filter gets read-only input.
 // A layer gets a separate output area that only it writes.
@@ -20,6 +32,17 @@ struct PixelSurface {
   PixelSurface(const PixelSurface &) = delete;
   PixelSurface &operator=(const PixelSurface &) = delete;
   ~PixelSurface() { clear(); }
+  void swap(PixelSurface &other) noexcept {
+    std::swap(data, other.data);
+    std::swap(size, other.size);
+  }
+  bool map_layer(uintptr_t handle, size_t n) {
+    if (n <= size || n != layer_buffer_size(n)) return false;
+    PixelSurface next;
+    if (!next.map(handle, n, true)) return false;
+    swap(next);
+    return true;
+  }
   void clear() {
     if (!data) return;
 #ifdef _WIN32
@@ -48,7 +71,7 @@ struct PixelSurface {
     return true;
   }
 };
-constexpr size_t layer_capacity = 8u << 20;
+
 // Called only by the trusted adapter. Returns 1 on acknowledgement,
 // 0 for byte transport or -1 when a channel has failed.
 int offer_pixels(Host &h, PixelSurface &surface, size_t bytes, FilterPair pair = {});
