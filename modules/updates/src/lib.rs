@@ -150,6 +150,12 @@ fn read(reader: impl Read, limit: usize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 fn atomic(file: &Path, bytes: &[u8]) -> Result<()> {
+    // tempfile calls MoveFileExW with the supplied paths. Use the verbatim
+    // directory for both names on Windows: the digest alone adds 72 characters
+    // and the destination need not exist yet.
+    #[cfg(windows)]
+    let file = fs::canonicalize(file.parent().ok_or("no module directory")?)?
+        .join(file.file_name().ok_or("no module file name")?);
     let mut temp = tempfile::NamedTempFile::new_in(file.parent().ok_or("no module directory")?)?;
     temp.write_all(bytes)?;
     temp.as_file().sync_all()?;
@@ -573,4 +579,19 @@ fn native_modules_use_the_target_library_format() {
             assert!(!has_library_header(os, &magic[..magic.len() - 1]));
         }
     }
+}
+
+#[test]
+fn replace_module_beyond_windows_max_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir
+        .path()
+        .join("nested-profile".repeat(9))
+        .join("deep-module".repeat(10));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(format!("{}.worker", "a".repeat(64)));
+    assert!(path.as_os_str().len() > 260);
+    atomic(&path, b"previous").unwrap();
+    atomic(&path, b"replacement").unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"replacement");
 }
