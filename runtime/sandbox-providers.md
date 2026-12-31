@@ -126,6 +126,14 @@ different role calling into the layer's worker first drains and saves the
 pending reply. Only the original instance with identical frame metadata can
 consume it. The compositor still waits for the current frame.
 
+On Linux, desktop GL presenters on the same render thread, context and
+physical GPU can keep one private Vulkan allocation device until the last
+participating presenter closes. Driver setup and teardown run on a helper
+thread without a GL context. This device only allocates memory. Each worker
+still receives fresh dedicated textures after authorization and clearing,
+including on a return to a previously used size. A failed allocation drops
+the device so a subsequent request can initialize it again.
+
 Software overlay workers can use a private output mapping on Linux and
 Windows. Only an opened layer can receive one. The broker selects a power
 of two from 1 to 32 MiB, enough for a full 3840×2160 RGBA menu. Each
@@ -239,6 +247,8 @@ Run the [loopback connected-peer test](src/plugins/native/protocol/peer_tests.rs
 | `BENCH_VERIFY_PIXELS=1` | Optional additional readback for the 4K decode fixture with the default visible right-hand Graphs panel. Check both alternating brightness controls and a dark region of the panel on every measured frame. `PIXEL` logs give the frame ID, both red values, dark pixel count and a diagnostic fingerprint of the bandwidth strip on redraws. Use the `UPDATE` indices to identify redraws. This adds work before the swap. |
 | `isolated_draw_windows` | With a compatible Scaler release in `STREAMING_TEST_PLUGINS`, set `STREAMING_DRAW_GPU=core.video-draw.xanderfrangos.scaler=hardware` and `STREAMING_REQUIRE_SHARED=1` to require hardware texture sharing. Set `BENCH_OVERLAYS=visible` to test 4K composition and removal of Graphs. Leave GPU and sharing options unset for WARP. For hardware pacing, select both draw libraries, or select only Scaler and set `STREAMING_REQUIRE_MAPPED_LAYER=1` to require a software overlay. Set `BENCH_REQUIRE_120=1` for strict deadlines. |
 | `isolated_viewer_menu_navigation` and `isolated_viewer_menu_shortcut` | Optional Linux in-stream menu fixture. Point `STREAMING_TEST_MENU_DIR` at its core-plugins directory for Start+Y. For `STREAMING_TEST_MENU_SHORTCUT_DIR`, enable both [navigation extensions](viewer.md) and configure Start+Select. The test taps both buttons between polls, checks focused capture, drives menu actions and revokes access. |
+
+On Linux, use `c++ -std=c++17 -pthread -Iclient/include runtime/native/tests/gl_allocator.cpp -o check-allocator && ./check-allocator` to test context and device matching, distinct descriptors, failure recovery and off-thread teardown with a [stand-in allocator](native/tests/gl_allocator.cpp).
 
 Use `c++ -std=c++17 -Iclient/include runtime/native/tests/layer_buffer.cpp -o check-layer && ./check-layer` on Linux or Windows GNU to check mapping growth, failed upgrades and separation of old and new pixels. The [layer test](native/tests/layer_buffer.cpp) uses anonymous OS mappings without a graphics device.
 
