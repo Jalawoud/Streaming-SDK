@@ -515,6 +515,9 @@ tsuki-choice	Tsuki/ui/windows/isolated/hostbridge.h	op == "selection/1"	Check th
 tsuki-confirm	Tsuki/ui/windows/confirmation.h	class Confirmation	Request a decision in an application-owned window
 tsuki-control	runtime/src/application.rs	pub fn stream_with_peers(	Require explicit stream control arguments from the application
 tsuki-controller	Tsuki/ui/windows/launcherbroker.h	void startControllers(	Request current controller rows from the trusted companion
+tsuki-controls	Tsuki/ui/windows/streamcontrols.h	class StreamControls	Map navigation keys in the native viewer window
+tsuki-controls-input	Tsuki/ui/windows/main.cpp	qobject_cast<Isolated::StreamControls *>	Restrict routing during a session to the active native viewer window
+tsuki-controls-owner	runtime/src/viewer/controls.rs	fn run(&self, launcher:	Revalidate the selected live field or attached controller on the original private pipe
 tsuki-cover	Tsuki/ui/windows/isolated/workerbridge.h	class WorkerArtwork	Receive cover data without a path to the cache
 tsuki-display	Tsuki/ui/windows/isolated/worker.cpp	displayWatcher.start(	Send the bounded scene-local display settings snapshot
 tsuki-host	Tsuki/ui/windows/isolated/hostbridge.h	void handle(const QJsonObject &request)	Parse the bounded request on the active host bridge

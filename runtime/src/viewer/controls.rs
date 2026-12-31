@@ -223,6 +223,40 @@ impl Controls {
 mod tests {
     use super::*;
 
+    // Use the actual private control channel. Only the launcher knows the
+    // effective game profile. Its final response, followed by EOF, is the
+    // only way an approved timing change can close this session.
+    #[test]
+    #[ignore = "requires the paired Tsuki viewer_worker timing test"]
+    fn qt_launcher_timing() -> Result<()> {
+        let case = std::env::var("STREAMING_VIEWER_TEST_CASE")?;
+        let expect_close = match case.as_str() {
+            "timing-on" | "timing-off" | "timing-replaced" => true,
+            "timing-deny" | "timing-cancel" | "timing-stale" => false,
+            _ => return Err("unknown launcher timing test".into()),
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        println!("\nlive media connection started");
+        launcher::listen(stop.clone())?;
+        let start = Instant::now();
+        let wait = || {
+            assert!(start.elapsed() < Duration::from_secs(15), "launcher timeout");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        while !available() {
+            wait();
+        }
+        let controls = Arc::new(Controls::default());
+        assert!(controls.open());
+        while controls.showing() || (expect_close && !stop.load(Ordering::Acquire)) {
+            wait();
+        }
+        assert_eq!(stop.load(Ordering::Acquire), expect_close);
+        assert_ne!(available(), expect_close);
+        println!("test-effects controls closed={expect_close}");
+        Ok(())
+    }
+
     #[test]
     fn direct_pad_choices_are_live_only_once_and_bound_to_the_attachment() {
         let mut pad = Pad::default();

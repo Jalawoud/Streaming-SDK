@@ -2096,6 +2096,7 @@ tsuki.LauncherUpdates.signal	tsuki.owner.LauncherUpdates	automaticChecksChanged 
 tsuki.SceneWindow.method	tsuki.input	markPhysicalInput routePadButton
 tsuki.SceneWindow.property	tsuki.input	gamepadConnected sessionOwnsInput
 tsuki.SceneWindow.signal	tsuki.builtin-settings	builtInRequested
+tsuki.StreamControls.method	tsuki.owner.StreamControls	routePadButton
 tsuki.WorkerArtwork.method	tsuki.artwork	cached queue reset setRevisions
 tsuki.WorkerArtwork.signal	tsuki.artwork	ready
 tsuki.WorkerBridge.method	tsuki.cancel	cancelPeerOperation
