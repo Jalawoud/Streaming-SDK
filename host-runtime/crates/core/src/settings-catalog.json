@@ -501,7 +501,7 @@
   },
   "notify_pre_releases": {
     "kind": "boolean",
-    "default": true
+    "default": false
   },
   "nvenc_h264_cavlc": {
     "kind": "boolean",
