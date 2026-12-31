@@ -530,8 +530,10 @@ external.audio.Callback	client.metrics	Metrics
 external.audio.Operation	client.audio	Clock Period Render Submit
 external.audio.Operation	client.data	Data
 external.draw.uint32_t	client.draw	GetRedraw GetViewport PaintEffect PaintLayer ShareLayer ShareTextures
+external.draw.uint32_t	client.draw-metal	PaintMetal ShareInput
 external.draw.uint32_t	client.effect	GetPlan
 external.draw.uint64_t	client.draw	Effect Layer Redraw Viewport
+external.draw.uint64_t	client.draw-metal	FilterTarget MetalTarget
 external.draw.uint64_t	client.effect	Plan
 external.input.Op	client.controller	Attached Battery BatteryAt Controllers Details
 external.input.Op	client.controller-output	Rumble

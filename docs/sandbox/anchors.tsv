@@ -125,6 +125,10 @@ dispatch	runtime/src/plugins/native.rs	fn dispatch(slot:	Choose the explicit nat
 draw-d3d-backend	runtime/native/external/draw_d3d_worker.h	info.backend = STREAMING_DRAW_D3D11	Use a separate Windows Direct3D rendering target
 draw-d3d-host	runtime/native/external/draw_host.cpp	#elif defined(_WIN32) #include "draw_d3d_host.h"	Present the Direct3D overlay only on a Windows host
 draw-d3d-worker	runtime/native/external/draw_worker.cpp	#ifdef _WIN32 #include "draw_d3d_worker.h"	Select the Windows drawing worker
+draw-metal-grant	runtime/native/external/media_worker.cpp	if (worker.metal && worker.prepare_metal) callbacks |= drawing::MetalTarget;	Check the isolated effect role and the Metal callback pair
+draw-metal-source	runtime/native/external/draw_apple_host.h	if (!streaming_draw_authorized(h.channel) || !streaming_metal_stage(h.channel, &staging)) return -1;	Stage a private input only while the selected library remains authorized
+draw-metal-planes	runtime/native/external/draw_apple_worker.h	bool input(const Share &spec) {	Check the IOSurface generation, layout, allocation and both planes
+draw-metal-submit	runtime/native/external/draw_worker.cpp	case PaintMetal: {	Match the input generation and selected format before invoking the worker callback
 draw-device	runtime/src/plugins/external.rs	fn draw_selection	Match the exact library and approved device in the trusted viewer
 draw-effect-approval	runtime/src/plugins/external.rs	let gpu_effect = picture && gpu;	Use the effect dispatcher only for a hardware selection on the eligible binding
 draw-effect-domain	runtime/src/plugins/native/external.rs	domain == Domain::Picture	Keep the same-library picture and copy in a different channel from ordinary overlays
