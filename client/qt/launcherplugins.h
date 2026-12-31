@@ -543,7 +543,7 @@ public:
       const QFileInfo binding(dir + "/" + name + ".json");
       if (!binding.isFile() || binding.isSymLink() || binding.isJunction()) continue;
       const bool workerFile = file.endsWith(".worker");
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
       if (!workerFile) continue;
 #endif
       if (QFileInfo::exists(dir + "/" + name + (workerFile ? ".so" : ".worker"))) continue;
