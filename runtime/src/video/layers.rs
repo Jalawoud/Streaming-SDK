@@ -171,6 +171,16 @@ pub(super) trait Renderer {
     fn overlap_input_with_decode(&self) -> bool {
         false
     }
+    // Only a presenter without a per-packet admission decision may allow
+    // the linked VA decoder to submit a successor before the current draw.
+    #[cfg(target_os = "linux")]
+    fn overlap_packet_with_draw(&self) -> bool {
+        false
+    }
+    #[cfg(target_os = "linux")]
+    fn fixed_queue(&self) -> bool {
+        false
+    }
     fn prepare_handoff(&mut self, _: &Frame, _: u64, _: bool) -> Result<()> {
         Ok(())
     }
@@ -205,7 +215,7 @@ pub(super) trait Renderer {
         false
     }
     fn check_next_upload(&mut self) {}
-    fn decoder_output(&mut self, _: &FrameMeta) -> u64 {
+    fn decoder_output(&mut self, _: &FrameMeta, _: Option<u64>) -> u64 {
         0
     }
     #[cfg(windows)]
@@ -350,6 +360,8 @@ pub(super) struct SdlRenderer<'a> {
     pub(super) policy: &'a mut RenderPolicy,
     pub(super) trace_sample: Option<crate::diagnostics::Sample>,
     #[cfg(sdl_presenter)]
+    pub(super) swap_lead: u64,
+    #[cfg(sdl_presenter)]
     pub(super) scheduled: bool,
     #[cfg(sdl_presenter)]
     pub(super) adaptive: bool,
@@ -384,6 +396,20 @@ impl Renderer for SdlRenderer<'_> {
                 .drawing
                 .as_ref()
                 .is_some_and(|d| d.plugins.metal_input(channel))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn overlap_packet_with_draw(&self) -> bool {
+        true
+    }
+    #[cfg(all(target_os = "linux", sdl_presenter))]
+    fn fixed_queue(&self) -> bool {
+        self.feedback.is_some()
+            && !self.auto_feedback
+            && !self.adaptive
+            && !self.scheduled
+            && self.repair.is_none()
+            && self.canvas.window().subsystem().current_video_driver() == "wayland"
     }
 
     #[cfg(sdl_presenter)]
@@ -471,8 +497,8 @@ impl Renderer for SdlRenderer<'_> {
         true
     }
     #[cfg(sdl_presenter)]
-    fn decoder_output(&mut self, meta: &FrameMeta) -> u64 {
-        let now = unsafe { ml_frame_clock() };
+    fn decoder_output(&mut self, meta: &FrameMeta, completed: Option<u64>) -> u64 {
+        let now = completed.unwrap_or_else(|| unsafe { ml_frame_clock() });
         unsafe { sdl_hud::ml_stats_decode(now, meta.reassembled_us, meta.decode_submit_us) };
         now
     }
@@ -596,6 +622,7 @@ impl Renderer for SdlRenderer<'_> {
             wayland_pacing::wait_for_slot(
                 gate,
                 self.scheduled,
+                self.swap_lead,
                 &mut self.hud,
                 repair.as_deref_mut(),
                 frame,

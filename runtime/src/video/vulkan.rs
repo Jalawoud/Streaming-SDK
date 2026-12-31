@@ -1331,7 +1331,7 @@ impl Renderer for Presenter {
             0
         }
     }
-    fn decoder_output(&mut self, meta: &FrameMeta) -> u64 {
+    fn decoder_output(&mut self, meta: &FrameMeta, _: Option<u64>) -> u64 {
         let now = unsafe { ml_frame_clock() };
         if !self.display.direct() {
             // The first GPU query measures upload, not the plugin's decode.
@@ -1860,6 +1860,7 @@ impl Renderer for Presenter {
             let target = wayland_pacing::wait_for_slot(
                 self.feedback.as_ref().filter(|_| !self.auto_feedback),
                 self.scheduled,
+                wayland_pacing::SUBMIT_LEAD_US,
                 &mut self.hud,
                 self.repair.as_mut().filter(|_| !generated && !whole_frame),
                 frame,

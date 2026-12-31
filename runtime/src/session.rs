@@ -49,6 +49,28 @@ const POLL: Duration = Duration::from_millis(5);
 static INGRESS: Mutex<Option<Queue>> = Mutex::new(None);
 static VIDEO_AVAILABLE: Condvar = Condvar::new();
 
+// A packet being decoded already has a consumer. Dequeue it once and
+// release the transport lock before any decoder or rendering work.
+#[cfg(target_os = "linux")]
+pub(crate) fn take_vaapi_successor(
+    generation: u64,
+    current: &AccessUnit,
+) -> Option<(u64, AccessUnit)> {
+    let mut guard = INGRESS.try_lock().ok()?;
+    let queue = guard.as_mut()?;
+    let unit = queue.take_vaapi_successor(generation, current)?;
+    queue.observe();
+    Some(unit)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn vaapi_backlog(generation: u64, next: &AccessUnit) -> bool {
+    INGRESS.try_lock().ok().is_some_and(|slot| {
+        slot.as_ref()
+            .is_some_and(|queue| queue.backlogged(generation, next))
+    })
+}
+
 // A live Vulkan handoff can finish or receive its successor first. Keep
 // the wakeup independent of INGRESS: the presentation worker must never
 // queue behind a transport copying a multi-megabyte picture.
@@ -776,6 +798,10 @@ fn stream_active(
                 .expect("queue lock")
                 .as_mut()
                 .map_or((0, 0), Queue::close_counts);
+            // A decoded successor has already left INGRESS, but the viewer
+            // has not offered it to the renderer. It is pending on stop.
+            #[cfg(target_os = "linux")]
+            let pending = pending + u64::from(playback.has_pending_download());
             let dropped = lost + pending;
             cancellation.stop();
             let stopping = Instant::now();

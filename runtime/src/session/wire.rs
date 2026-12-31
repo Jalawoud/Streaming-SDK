@@ -273,11 +273,11 @@ pub fn arrival(seq: u32, rtp: u32, idr: bool, first_us: u64, assembled_us: u64, 
         }
     })
 }
-pub fn decoded(frame: u32, rtp: u32, submitted_us: u64) {
+pub fn decoded(frame: u32, rtp: u32, submitted_us: u64, completed: Option<u64>) {
     if !ENABLED.load(Ordering::Relaxed) {
         return;
     }
-    let output_us = unsafe { ml_frame_clock() };
+    let output_us = completed.unwrap_or_else(|| unsafe { ml_frame_clock() });
     measure(|m| {
         m.totals.decoded += 1;
         m.totals.decode_us += output_us.saturating_sub(submitted_us);
@@ -870,7 +870,8 @@ mod tests {
         streaming_block(42, 0, 1, 6, 2, 5, 1, 2);
         streaming_rtt(15, 3);
         arrival(42, 90, true, 20, 22, &data);
-        decoded(42, 90, 33);
+        decoded(42, 90, 33, Some(49));
+        assert_eq!(snapshot().decode_us, 16);
         submitted(77, [42, 90, 0, 0], true);
         streaming_presentation(77, 88, 89, 1, 0, 0);
         let mut report = crate::local_audio::WorkerReport::default();
@@ -1148,7 +1149,7 @@ mod tests {
                 log("local").matches("unit").count() == i as usize + 2
             });
         }
-        decoded(42, 90, 33);
+        decoded(42, 90, 33, None);
         super::message(6000, &[1]);
         super::message(6001, &[1]);
         wait("their messages", &|| log("a").contains("got 6000"));

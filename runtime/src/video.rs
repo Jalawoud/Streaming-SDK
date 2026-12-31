@@ -370,8 +370,47 @@ impl Queue {
         Some((self.generation, unit))
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn peek_successor(
+        &self,
+        generation: u64,
+        current: &AccessUnit,
+    ) -> Option<&AccessUnit> {
+        let next = self.units.front()?;
+        (!self.closed
+            && !self.needs_idr
+            && self.generation == generation
+            && current.critical_packets == 0
+            && current.pyro_packets.is_empty()
+            && next.sequence == current.sequence.wrapping_add(1)
+            && next.hdr == current.hdr
+            && next.full_range == current.full_range
+            && next.critical_packets == 0
+            && next.pyro_packets.is_empty()
+            && (1..=MAX_UNIT_BYTES).contains(&next.data.len()))
+        .then_some(next)
+    }
+
     pub fn observe(&self) {
         crate::session::wire::ingress(self.units.len(), self.dropped);
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn take_vaapi_successor(
+        &mut self,
+        generation: u64,
+        current: &AccessUnit,
+    ) -> Option<(u64, AccessUnit)> {
+        self.peek_successor(generation, current)?;
+        self.pop()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn backlogged(&self, generation: u64, next: &AccessUnit) -> bool {
+        self.units.len() >= QUEUE_ITEMS - 2
+            && self
+                .peek_successor(generation, next)
+                .is_some_and(|first| !first.idr)
     }
 
     // A user stop can leave perfectly valid access units in the queue.
@@ -493,7 +532,7 @@ enum DecodeOutput {
 }
 
 type DecodeApi = streaming_client_decode::Api<FrameMeta, PyroPacket>;
-const LINKED: DecodeApi = DecodeApi {
+static LINKED: DecodeApi = DecodeApi {
     open: ml_decoder_open,
     close: ml_decoder_close,
     reset: ml_decoder_reset,
@@ -532,6 +571,8 @@ enum DecoderHandle {
     #[cfg(linux_pyrowave)]
     Vulkan(std::rc::Rc<vulkan::Display>, Option<FrameMeta>),
     Linked(NonNull<c_void>, &'static DecodeApi),
+    #[cfg(target_os = "linux")]
+    Downloading,
     Package(Instance<VideoDecoder>),
 }
 
@@ -864,6 +905,8 @@ impl Decoder {
         // SAFETY: self owns the live decoder and has exclusive access.
         match &mut self.handle {
             DecoderHandle::Linked(native, api) => unsafe { (api.reset)(native.as_ptr()) },
+            #[cfg(target_os = "linux")]
+            DecoderHandle::Downloading => unreachable!("reset during linked decoder transfer"),
             DecoderHandle::Package(d) => d.reset(),
             #[cfg(linux_pyrowave)]
             DecoderHandle::Vulkan(_, pending) => *pending = None,
@@ -951,6 +994,8 @@ impl Decoder {
         let len = i32::try_from(unit.data.len())?;
         let (native, api) = match &mut self.handle {
             DecoderHandle::Linked(native, api) => (native, *api),
+            #[cfg(target_os = "linux")]
+            DecoderHandle::Downloading => return Err("linked decoder is busy".into()),
             #[cfg(linux_pyrowave)]
             DecoderHandle::Vulkan(_, pending) => {
                 *pending = Some(meta);
@@ -988,6 +1033,8 @@ impl Decoder {
         }
         let (native, api) = match &mut self.handle {
             DecoderHandle::Linked(native, api) => (native, *api),
+            #[cfg(target_os = "linux")]
+            DecoderHandle::Downloading => return Err("linked decoder is busy".into()),
             #[cfg(linux_pyrowave)]
             DecoderHandle::Vulkan(display, pending) => {
                 let Some(meta) = pending.take() else {
@@ -1064,6 +1111,22 @@ impl Decoder {
             // Revocation can race a blocking hardware output or download.
             selection.check()?;
         }
+        Self::check_output(
+            *native,
+            api,
+            result,
+            frame,
+            self.profile.0 & 0xf0000 != 0 && !packets.is_empty(),
+        )
+    }
+
+    fn check_output(
+        native: NonNull<c_void>,
+        api: &DecodeApi,
+        result: i32,
+        frame: &Frame,
+        pyro: bool,
+    ) -> Result<DecodeOutput> {
         match result {
             0 => Ok(DecodeOutput::Empty),
             #[cfg(target_os = "macos")]
@@ -1080,7 +1143,7 @@ impl Decoder {
                 let reason = reason.filter(|s| !s.is_empty());
                 // STREAMING_PYRO_SKIP_FRAME belongs only to this mapped PyroWave ABI;
                 // FFmpeg errors (including -2) retain their usual handling.
-                if result == -2 && self.profile.0 & 0xf0000 != 0 && !packets.is_empty() {
+                if result == -2 && pyro {
                     return Ok(DecodeOutput::Skipped(
                         reason.unwrap_or_else(|| "PyroWave rejected the access unit".into()),
                     ));
@@ -2067,7 +2130,7 @@ impl Output {
         )?;
         let window = self.canvas.window().clone();
         #[cfg(sdl_presenter)]
-        let (feedback, scheduled, adaptive) =
+        let (feedback, scheduled, adaptive, swap_lead) =
             self.pacing.open(&mut self.canvas, self.decoder.mode)?;
         #[cfg(all(sdl_presenter, target_os = "linux"))]
         if let Some(drawing) = &mut self.drawing {
@@ -2084,6 +2147,8 @@ impl Output {
             local: None,
             policy: &mut self.render_policy,
             trace_sample: None,
+            #[cfg(sdl_presenter)]
+            swap_lead,
             #[cfg(sdl_presenter)]
             scheduled,
             #[cfg(sdl_presenter)]
@@ -2142,6 +2207,8 @@ impl<'a> Playback<'a> {
             layer_inputs: VecDeque::new(),
             remapped: false,
             overlap_input: false,
+            #[cfg(target_os = "linux")]
+            early_packet: Default::default(),
             stats: Stats::default(),
             last_pyro_skip_warning: None,
             created: Instant::now(),
@@ -2161,6 +2228,7 @@ pub struct Stats {
     pub decoded: u64,
     pyro_skipped: u64,
     superseded: u64,
+    replaced_after_decode: u64,
     pub presented: u64,
     pub changes: u64,
     measure_motion: bool,
@@ -2218,6 +2286,8 @@ pub struct Playback<'a> {
     remapped: bool,
     additional_ids: u64,
     overlap_input: bool,
+    #[cfg(target_os = "linux")]
+    early_packet: EarlyPacket,
     trace: Option<crate::diagnostics::Trace>,
     pub feed: Option<crate::diagnostics::feed::Feed>,
     pub stats: Stats,
@@ -2299,6 +2369,48 @@ impl PresentHook<Frame, Box<dyn std::error::Error + Send + Sync>> for ObservePre
 pub enum DecodeProgress {
     Normal,
     NeedIdr,
+}
+
+#[cfg(target_os = "linux")]
+mod vaapi_download;
+
+// Keep a send failure with its access unit. It must neither reject the
+// current picture nor be replayed after a generation reset.
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct EarlyPacket {
+    enabled: bool,
+    next: Option<(u64, AccessUnit)>,
+    submitted: Option<(u32, u32, Result<()>)>,
+    download: vaapi_download::Download,
+}
+
+#[cfg(target_os = "linux")]
+impl EarlyPacket {
+    fn claim(&mut self, unit: &AccessUnit) -> Result<Option<Result<()>>> {
+        match self.submitted.take() {
+            Some((seq, rtp, sent)) if (seq, rtp) == (unit.sequence, unit.rtp) => Ok(Some(sent)),
+            Some(_) => Err("queued video changed before decoder handoff".into()),
+            None => Ok(None),
+        }
+    }
+
+    // A fast sender and a fixed display can gradually drift apart even
+    // with regular arrivals. Only consider a catch-up at the last free
+    // ingress slot. Use local arrival times, never a remote timestamp.
+    fn pressured(current: &AccessUnit, next: &AccessUnit, fps: i32, now: Instant) -> bool {
+        if fps <= 0
+            || next.sequence != current.sequence.wrapping_add(1)
+            || current.arrived > next.arrived
+            || current.idr
+            || next.idr
+        {
+            return false;
+        }
+        let period = Duration::from_nanos(1_000_000_000 / fps as u64);
+        now.saturating_duration_since(current.arrived) >= period * (QUEUE_ITEMS as u32 - 1)
+            && now.saturating_duration_since(next.arrived) >= period * (QUEUE_ITEMS as u32 - 2)
+    }
 }
 
 impl Playback<'_> {
@@ -2533,6 +2645,38 @@ impl Playback<'_> {
     // during that work, keeping presentation behind the feedback gate.
     pub fn enable_input_overlap(&mut self) {
         self.overlap_input = self.renderer.overlap_input_with_decode();
+        #[cfg(target_os = "linux")]
+        {
+            self.early_packet.enabled = self.renderer.overlap_packet_with_draw();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn can_overlap_packet(&self) -> bool {
+        self.early_packet.enabled
+            && self.hardware_verified
+            && self.decoder.hardware
+            && self.decoder.profile.0 & 0xf0000 == 0
+            && self.decoder.selection.is_none()
+            && matches!(self.decoder.handle, DecoderHandle::Linked(_, api) if std::ptr::eq(api, &LINKED))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn submit_successor(&mut self, current: &AccessUnit) -> Result<bool> {
+        let Some((generation, next)) = self
+            .generation
+            .and_then(|generation| crate::session::take_vaapi_successor(generation, current))
+        else {
+            return Ok(false);
+        };
+        // Identical plain formats use the current packet's cached tags.
+        // This cannot ask an external policy or expose the input to a worker.
+        let meta = self.decoder.metadata(&next)?;
+        let sent = self.decoder.send(&next, meta);
+        let accepted = sent.is_ok();
+        self.early_packet.submitted = Some((next.sequence, next.rtp, sent));
+        self.early_packet.next = Some((generation, next));
+        Ok(accepted)
     }
 
     pub fn process(&mut self, generation: u64, unit: AccessUnit) -> Result<DecodeProgress> {
@@ -2574,6 +2718,14 @@ impl Playback<'_> {
             self.layer_inputs.clear();
             self.renderer.reset_timing();
             self.decoder.reset();
+            #[cfg(target_os = "linux")]
+            {
+                self.early_packet.next = None;
+                self.early_packet.submitted = None;
+                if let Some((frame, _)) = self.early_packet.download.take() {
+                    self.frames.push(frame);
+                }
+            }
             self.generation = Some(generation);
         }
         if self.renderer.before_decode(unit)? {
@@ -2583,8 +2735,18 @@ impl Playback<'_> {
         }
         // A failed policy exchange is not a hardware decode error. It must
         // stop playback without triggering an automatic backend change.
-        let meta = self.decoder.metadata(unit)?;
-        if let Err(error) = self.decoder.send(unit, meta) {
+        #[cfg(target_os = "linux")]
+        let prior = self.early_packet.claim(unit)?;
+        #[cfg(not(target_os = "linux"))]
+        let prior: Option<Result<()>> = None;
+        let sent = match prior {
+            Some(result) => result,
+            None => {
+                let meta = self.decoder.metadata(unit)?;
+                self.decoder.send(unit, meta)
+            }
+        };
+        if let Err(error) = sent {
             crate::session::wire::decode_error();
             return self.decoder_error(error);
         }
@@ -2617,59 +2779,96 @@ impl Playback<'_> {
         // At EOF allow every outstanding Android surface (MAX_SURFACES in
         // decoder.c) and one terminal empty result. Preserve the live bound.
         let limit = if unit.is_none() { 32 + 1 } else { 16 };
-        for _ in 0..limit {
-            let mut frame = self.frames.pop().unwrap_or_else(|| self.decoder.frame());
-            #[cfg(target_os = "macos")]
-            {
-                if let Some(old) = frame.6.take() {
-                    old.recycle(&mut frame.0);
+        #[cfg(target_os = "linux")]
+        let mut prepared = None;
+        for _index in 0..limit {
+            #[cfg(target_os = "linux")]
+            let ahead = self.early_packet.download.take();
+            #[cfg(not(target_os = "linux"))]
+            let ahead: Option<(Frame, Result<DecodeOutput>)> = None;
+            let completed = ahead.as_ref().map(|(frame, _)| frame.4);
+            let (mut frame, output) = if let Some(done) = ahead {
+                done
+            } else {
+                let mut frame = self.frames.pop().unwrap_or_else(|| self.decoder.frame());
+                #[cfg(target_os = "macos")]
+                {
+                    if let Some(old) = frame.6.take() {
+                        old.recycle(&mut frame.0);
+                    }
+                    if self.decoder.hardware
+                        && matches!(self.decoder.handle, DecoderHandle::Linked(..))
+                        && !frame.2.full()
+                        && frame.2.ten() == frame.2.1
+                        && self.digest.is_none()
+                        && self.processed_digest.is_none()
+                        && self.oracle.is_none()
+                        && !self.stats.measure_motion
+                        && !self.viewer.picture_download_required()
+                        && !crate::HOOKS
+                            .get()
+                            .is_some_and(|h| h.needs_pixels(&frame.info()))
+                        && let [filter] = self.post.as_slice()
+                        && let Some(channel) = filter.metal_channel()
+                        && self.renderer.metal_input(channel)
+                    {
+                        frame.6 = Some(metal::Decoded::new(channel));
+                    }
                 }
-                if self.decoder.hardware
-                    && matches!(self.decoder.handle, DecoderHandle::Linked(..))
-                    && !frame.2.full()
-                    && frame.2.ten() == frame.2.1
-                    && self.digest.is_none()
-                    && self.processed_digest.is_none()
-                    && self.oracle.is_none()
-                    && !self.stats.measure_motion
-                    && !self.viewer.picture_download_required()
+                frame.5 = None; // recycled storage still has the last picture's mapping
+                // A deferred frame can still own the D3D input planes. Never map
+                // over it or bypass a CPU pixel consumer. Frame IDs are assigned
+                // only on successful decode, including across decoder resets.
+                #[cfg(windows)]
+                let next_id = self.presentation_id(self.stats.decoded + 1);
+                #[cfg(windows)]
+                let direct = (frame.2.0 & 0xc0000 != 0
+                    && self.deferred.is_none()
+                    && self.post.is_empty()
                     && !crate::HOOKS
                         .get()
                         .is_some_and(|h| h.needs_pixels(&frame.info()))
-                    && let [filter] = self.post.as_slice()
-                    && let Some(channel) = filter.metal_channel()
-                    && self.renderer.metal_input(channel)
+                    && !self.viewer.picture_download_required()
+                    && self.digest.is_none()
+                    && self.processed_digest.is_none()
+                    && self.oracle.is_none()
+                    && !self.stats.measure_motion)
+                    .then_some((&mut *self.renderer as &mut dyn Renderer, next_id));
+                let output = self.decoder.receive(
+                    &mut frame,
+                    unit,
+                    #[cfg(windows)]
+                    direct,
+                );
+                (frame, output)
+            };
+            // Drain the current packet before feeding another one. The GPU
+            // can decode during composition and the refresh wait. An extra
+            // output from the same packet is delivered in its original order.
+            #[cfg(target_os = "linux")]
+            if let Some((id, picture)) = prepared.take() {
+                if matches!(output, Ok(DecodeOutput::Empty))
+                    && let Some(unit) = unit
+                    && self.submit_successor(unit)?
                 {
-                    frame.6 = Some(metal::Decoded::new(channel));
+                    // The empty receive just returned our spare planar
+                    // buffer. It and the decoder move together. A failed
+                    // draw must also recover the exclusive decoder.
+                    let spare = self.early_packet.download.start(&mut self.decoder, frame)?;
+                    let offered = self.finish_decoded(id, picture, spare.is_none().then_some(unit));
+                    if let Some(frame) = spare {
+                        self.frames.push(frame);
+                    } else {
+                        self.early_packet.download.finish(&mut self.decoder)?;
+                    }
+                    offered?;
+                    return Ok(DecodeProgress::Normal);
                 }
+                self.finish_decoded(id, picture, None)?;
             }
-            frame.5 = None; // recycled storage still has the last picture's mapping
-            // A deferred frame can still own the D3D input planes. Never map
-            // over it or bypass a CPU pixel consumer. Frame IDs are assigned
-            // only on successful decode, including across decoder resets.
-            #[cfg(windows)]
-            let next_id = self.presentation_id(self.stats.decoded + 1);
-            #[cfg(windows)]
-            let direct = (frame.2.0 & 0xc0000 != 0
-                && self.deferred.is_none()
-                && self.post.is_empty()
-                && !crate::HOOKS
-                    .get()
-                    .is_some_and(|h| h.needs_pixels(&frame.info()))
-                && !self.viewer.picture_download_required()
-                && self.digest.is_none()
-                && self.processed_digest.is_none()
-                && self.oracle.is_none()
-                && !self.stats.measure_motion)
-                .then_some((&mut *self.renderer as &mut dyn Renderer, next_id));
-            match self.decoder.receive(
-                &mut frame,
-                unit,
-                #[cfg(windows)]
-                direct,
-            ) {
+            match output {
                 Ok(DecodeOutput::Frame) => {
-                    frame.4 = self.renderer.decoder_output(&frame.1);
+                    frame.4 = self.renderer.decoder_output(&frame.1, completed);
                 }
                 Ok(DecodeOutput::Empty) => {
                     self.frames.push(frame);
@@ -2735,6 +2934,7 @@ impl Playback<'_> {
                 frame.1.tags[0],
                 frame.1.tags[1],
                 frame.1.decode_submit_us,
+                completed,
             );
             self.stats.decoded += 1;
             if self.stats.decoded == 1 {
@@ -2744,18 +2944,12 @@ impl Playback<'_> {
                     self.created.elapsed().as_millis()
                 );
             }
-            #[cfg(target_os = "macos")]
-            let resident = frame.6.is_some();
-            #[cfg(not(target_os = "macos"))]
-            let resident = false;
-            if !resident {
-                self.filter(self.stats.decoded, &mut frame)?;
+            #[cfg(target_os = "linux")]
+            if _index + 1 < limit && self.can_overlap_packet() {
+                prepared = Some((self.stats.decoded, frame));
+                continue;
             }
-            if let Some(digest) = self.processed_digest.as_mut() {
-                digest.update(&frame.0);
-            }
-            self.discard_spare();
-            self.offer_decoded(self.stats.decoded, frame)?;
+            self.finish_decoded(self.stats.decoded, frame, None)?;
         }
         Err(if unit.is_some() {
             "decoder exceeded the output budget for one access unit"
@@ -2763,6 +2957,61 @@ impl Playback<'_> {
             "decoder exceeded the outstanding frame limit at end of stream"
         }
         .into())
+    }
+
+    // The linked decoder can work on the next packet while the current
+    // frame visits the filters. Keep all callbacks on the presenter and
+    // finish them even for a picture superseded at the output.
+    fn finish_decoded(
+        &mut self,
+        id: u64,
+        mut frame: Frame,
+        _current: Option<&AccessUnit>,
+    ) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        let resident = frame.6.is_some();
+        #[cfg(not(target_os = "macos"))]
+        let resident = false;
+        if !resident {
+            self.filter(id, &mut frame)?;
+        }
+        if let Some(digest) = self.processed_digest.as_mut() {
+            digest.update(&frame.0);
+        }
+        self.discard_spare();
+        #[cfg(target_os = "linux")]
+        if let Some(current) = _current
+            && let Some((generation, next)) = &self.early_packet.next
+            && self.stats.presented != 0
+            && self.oracle.is_none()
+            && self.deferred.is_none()
+            && frame.1.lost_packets == 0
+            && frame.1.tags[..2] == [current.sequence, current.rtp]
+            && EarlyPacket::pressured(current, next, frame.3.fps, Instant::now())
+            && self.renderer.fixed_queue()
+            && crate::session::vaapi_backlog(*generation, next)
+            && self
+                .early_packet
+                .download
+                .ready_for(next.sequence, next.rtp)
+        {
+            // Keep the codec references intact. Retire only the local
+            // display opportunity, reporting the decision to each observer.
+            let shown = self.presentation_id(id);
+            self.layer_inputs.retain(|(saved, _)| *saved != id);
+            for layer in &mut self.post {
+                layer.submitted(false, false);
+            }
+            if let Some(trace) = &mut self.trace {
+                trace.observe(shown, frame.1.tags, 1, frame.trace_sample(0));
+            }
+            crate::session::wire::skipped();
+            crate::session::wire::submitted(shown, frame.1.tags, false);
+            self.stats.replaced_after_decode += 1;
+            self.frames.push(frame);
+            return Ok(());
+        }
+        self.offer_decoded(id, frame)
     }
 
     fn filter(&mut self, id: u64, frame: &mut Frame) -> Result<()> {
@@ -3013,7 +3262,16 @@ impl Playback<'_> {
         }
     }
 
-    pub fn take_predecoded(&self) -> Option<(u64, AccessUnit)> {
+    #[cfg(target_os = "linux")]
+    pub fn has_pending_download(&self) -> bool {
+        self.early_packet.next.is_some()
+    }
+
+    pub fn take_predecoded(&mut self) -> Option<(u64, AccessUnit)> {
+        #[cfg(target_os = "linux")]
+        if self.has_pending_download() {
+            return self.early_packet.next.take();
+        }
         #[cfg(linux_pyrowave)]
         if let DecoderHandle::Vulkan(display, _) = &self.decoder.handle {
             return display.take_predecoded();
@@ -3288,6 +3546,12 @@ impl Playback<'_> {
             println!(
                 "[judder] Late originals replaced: {}",
                 self.stats.superseded
+            );
+        }
+        if self.stats.replaced_after_decode != 0 {
+            println!(
+                "[decode] late pictures replaced after decode: {}",
+                self.stats.replaced_after_decode
             );
         }
     }
@@ -3872,6 +4136,144 @@ mod tests {
             mastering: None,
             arrived: Instant::now(),
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn vaapi_lookahead_leaves_capacity_and_the_current_generation_intact() {
+        let mut q = Queue::default();
+        let mut current = unit(32, true);
+        current.sequence = u32::MAX;
+        assert!(q.peek_successor(0, &current).is_none());
+        let next = unit(17, true);
+        q.push(next);
+        assert_eq!(q.peek_successor(0, &current).unwrap().data.len(), 17);
+        assert_eq!((q.bytes, q.units.len(), q.dropped), (17, 1, 0));
+        assert!(q.peek_successor(1, &current).is_none());
+        for seq in 1..QUEUE_ITEMS {
+            let mut extra = unit(17, false);
+            extra.sequence = seq as u32;
+            q.push(extra);
+        }
+        assert_eq!(q.peek_successor(0, &current).unwrap().sequence, 0);
+        assert!(!q.accepts(17, false));
+        assert_eq!((q.bytes, q.generation), (0, 1));
+        q.push(unit(17, true));
+        assert!(q.peek_successor(0, &current).is_none());
+        assert!(q.peek_successor(1, &current).is_some());
+        assert_eq!(q.pop().unwrap().1.sequence, 0);
+        assert!(q.empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn vaapi_lookahead_skips_gaps_format_changes_and_packet_maps() {
+        let mut q = Queue::default();
+        let current = unit(10, true);
+        let mut next = unit(10, true);
+        next.sequence = 1;
+        for edit in [
+            (|u: &mut AccessUnit| u.sequence += 1) as fn(&mut AccessUnit),
+            |u| u.full_range = true,
+            |u| u.hdr = true,
+            |u| u.critical_packets = 1,
+            |u| u.pyro_packets.push(PyroPacket::default()),
+        ] {
+            let mut changed = unit(10, true);
+            changed.sequence = next.sequence;
+            edit(&mut changed);
+            q.push(changed);
+            assert!(q.peek_successor(0, &current).is_none());
+            assert!(q.pop().is_some());
+        }
+        q.push(next);
+        assert!(q.peek_successor(0, &current).is_some());
+        q.close();
+        assert!(q.peek_successor(0, &current).is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn vaapi_in_flight_packet_leaves_the_fifo_once_and_keeps_its_epoch() {
+        let mut q = Queue::default();
+        let mut current = unit(3, true);
+        current.sequence = u32::MAX;
+        let next = unit(17, true);
+        let storage = next.data.as_ptr();
+        q.push(next);
+        assert!(q.take_vaapi_successor(1, &current).is_none());
+        for n in 1..QUEUE_ITEMS {
+            let mut other = unit(17, false);
+            other.sequence = n as u32;
+            q.push(other);
+        }
+        let (epoch, packet) = q.take_vaapi_successor(0, &current).unwrap();
+        assert_eq!(packet.data.as_ptr(), storage);
+        assert!(q.take_vaapi_successor(0, &current).is_none());
+        assert!(q.accepts(17, false));
+        assert_eq!(q.bytes, (QUEUE_ITEMS - 1) * 17);
+        assert_eq!(q.pop().unwrap().1.sequence, 1);
+        q.break_chain();
+        assert_ne!(q.generation, epoch);
+        assert_eq!(q.dropped, (QUEUE_ITEMS - 2) as u64);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn vaapi_catch_up_requires_an_old_contiguous_pair_and_real_backlog() {
+        let mut current = unit(5, false);
+        let mut next = unit(5, false);
+        current.sequence = u32::MAX;
+        next.arrived = current.arrived + Duration::from_millis(10);
+        let now = current.arrived + Duration::from_millis(30);
+        assert!(EarlyPacket::pressured(&current, &next, 100, now));
+        assert!(!EarlyPacket::pressured(
+            &current,
+            &next,
+            100,
+            now - Duration::from_nanos(1)
+        ));
+        assert!(!EarlyPacket::pressured(&current, &next, 0, now));
+        assert!(!EarlyPacket::pressured(&current, &next, 60, now));
+        current.idr = true;
+        assert!(!EarlyPacket::pressured(&current, &next, 100, now));
+        current.idr = false;
+        next.sequence = 4;
+        assert!(!EarlyPacket::pressured(&current, &next, 100, now));
+        let mut q = Queue::default();
+        q.push(unit(5, true));
+        q.pop();
+        for seq in 5..=6 {
+            let mut packet = unit(5, false);
+            packet.sequence = seq;
+            q.push(packet);
+            assert_eq!(q.backlogged(0, &next), seq == 6);
+        }
+        assert!(!q.backlogged(1, &next));
+        q.break_chain();
+        assert!(!q.backlogged(0, &next));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn vaapi_prepared_send_is_consumed_once_by_its_own_packet() -> Result<()> {
+        let packet = unit(15, true);
+        let mut early = EarlyPacket::default();
+        assert!(early.claim(&packet)?.is_none());
+        early.submitted = Some((0, 0, Err("send failed".into())));
+        assert_eq!(
+            early.claim(&packet)?.unwrap().unwrap_err().to_string(),
+            "send failed"
+        );
+        assert!(early.claim(&packet)?.is_none());
+        for (seq, rtp) in [(0, 1), (1, 0)] {
+            early.submitted = Some((seq, rtp, Ok(())));
+            assert!(early.claim(&packet).is_err());
+        }
+        early.submitted = Some((0, 0, Ok(())));
+        early.claim(&packet)?.unwrap()?;
+        assert!(early.claim(&packet)?.is_none());
+        Ok(())
     }
 
     #[test]

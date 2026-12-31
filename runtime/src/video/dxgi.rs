@@ -378,7 +378,7 @@ impl Renderer for Dxgi {
         unsafe { ml_dxgi_local_skip(self.p.as_ptr(), &frame.1, frame.4, &mut self.sample) };
         Some(self.sample)
     }
-    fn decoder_output(&mut self, meta: &FrameMeta) -> u64 {
+    fn decoder_output(&mut self, meta: &FrameMeta, _: Option<u64>) -> u64 {
         let decoded = unsafe { ml_dxgi_clock(self.p.as_ptr()) };
         unsafe { ml_stats_decode(decoded, meta.reassembled_us, meta.decode_submit_us) };
         decoded

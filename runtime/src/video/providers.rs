@@ -237,7 +237,7 @@ impl Renderer for PackageRenderer {
     fn observation(&self) -> Option<crate::diagnostics::Sample> {
         self.trace_sample
     }
-    fn decoder_output(&mut self, _: &FrameMeta) -> u64 {
+    fn decoder_output(&mut self, _: &FrameMeta, _: Option<u64>) -> u64 {
         if self.trace_sample.is_some() || self.session.wants_decoder_output() {
             unsafe { ml_frame_clock() }
         } else {

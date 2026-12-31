@@ -62,6 +62,20 @@ enum SwapTiming {
     Adaptive,
 }
 
+pub(super) const SUBMIT_LEAD_US: u64 = 1600;
+
+// With one source picture per fixed refresh the EGL swap already waits
+// for the preceding compositor callback. Leave room for that second wait
+// before the same deadline. Never move by more than one submission lead
+// or issue a fixed request more than half a refresh in advance.
+fn egl_lead(timing: SwapTiming, interval: i32, fps: i32, hz: i32) -> u64 {
+    if timing == SwapTiming::Deadlines && interval == 1 && fps > 0 && fps == hz {
+        (500_000 / hz as u64).clamp(SUBMIT_LEAD_US, 2 * SUBMIT_LEAD_US)
+    } else {
+        SUBMIT_LEAD_US
+    }
+}
+
 impl Request {
     pub fn requested(&self) -> bool {
         self.ullm
@@ -97,8 +111,9 @@ impl Request {
         &self,
         canvas: &mut Canvas<Window>,
         mode: Mode,
-    ) -> Result<(Option<WaylandFeedback>, bool, bool)> {
+    ) -> Result<(Option<WaylandFeedback>, bool, bool, u64)> {
         let (feedback, scheduled, adaptive) = self.tracker(canvas.window(), mode)?;
+        let mut swap_lead = SUBMIT_LEAD_US;
         let driver = canvas.window().subsystem().current_video_driver();
         let renderer = canvas.info().name;
         let timing = match (feedback.is_some(), adaptive) {
@@ -114,9 +129,18 @@ impl Request {
                 );
             } else {
                 println!("[display] {renderer} accepted SDL swap interval {interval}");
+                if driver == "wayland" && renderer == "opengl" && !scheduled {
+                    let window = canvas.window();
+                    let hz = window
+                        .display_index()
+                        .ok()
+                        .and_then(|d| window.subsystem().current_display_mode(d).ok())
+                        .map_or(0, |m| m.refresh_rate);
+                    swap_lead = egl_lead(timing, interval, mode.fps, hz);
+                }
             }
         }
-        Ok((feedback, scheduled, adaptive))
+        Ok((feedback, scheduled, adaptive, swap_lead))
     }
 
     /// Both presenters use the same policy. Only Wayland can set scheduled
@@ -257,6 +281,7 @@ fn finish_hold(release: u64, mut clock: impl FnMut() -> u64) {
 pub(super) fn wait_for_slot(
     gate: Option<&WaylandFeedback>,
     scheduled: bool,
+    swap_lead: u64,
     hud: &mut sdl_hud::Hud,
     repair: Option<&mut smoothing::Smoothing>,
     frame: &Frame,
@@ -264,9 +289,10 @@ pub(super) fn wait_for_slot(
     minimum: u64,
     start: &mut u64,
 ) -> u64 {
-    let (plan, period, phase, lead, earliest) = repair.as_ref().map_or((0, 0, 0, 1600, 0), |r| {
-        (r.target, r.period, r.phase, r.lead, r.earliest)
-    });
+    let (plan, period, phase, lead, earliest) =
+        repair.as_ref().map_or((0, 0, 0, swap_lead, 0), |r| {
+            (r.target, r.period, r.phase, r.lead, r.earliest)
+        });
     let mut target = plan;
     if let Some(f) = gate {
         target = unsafe {
@@ -321,6 +347,25 @@ pub(super) fn wait_for_slot(
     }
     *start += after.saturating_sub(before);
     present
+}
+
+#[cfg(test)]
+#[test]
+fn matching_fixed_egl_swap_has_bounded_lead_only_with_interval_one() {
+    use SwapTiming::*;
+    assert_eq!(egl_lead(Deadlines, 1, 120, 120), 3200);
+    assert_eq!(egl_lead(Deadlines, 1, 240, 240), 2083);
+    assert_eq!(egl_lead(Deadlines, 1, 480, 480), SUBMIT_LEAD_US);
+    for (kind, interval, fps, hz) in [
+        (Deadlines, 0, 120, 120),
+        (Adaptive, 1, 120, 120),
+        (Unmanaged, 1, 120, 120),
+        (Deadlines, 1, 60, 120),
+        (Deadlines, 1, 120, 60),
+        (Deadlines, 1, 0, 0),
+    ] {
+        assert_eq!(egl_lead(kind, interval, fps, hz), SUBMIT_LEAD_US);
+    }
 }
 
 #[cfg(test)]
