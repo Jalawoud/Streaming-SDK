@@ -97,9 +97,15 @@ int companion(const QStringList &args) {
     if (scenario == "bad-menu-direction") ask["label"] = QString("Spoof") + QChar(0x202e);
     if (scenario == "bad-menu-command") ask["command"] = "end";
   }
-  if (scenario == "fields")
+  if (scenario == "fields" || scenario == "transfer")
     ask = {{"op","access"},{"scopes",QJsonArray{"stream.read","fields.read"}},
            {"fields",QJsonArray{QJsonObject{{"contract","video-filter/1"},{"key","brightness"}}}}};
+  if (scenario == "video-transfer") ask = {{"op","confirm-video-transfer"}};
+  if (scenario == "transfer") ask["combinations"] = QJsonArray{"send-fields"};
+  if (scenario == "navigation-send" || scenario == "bad-combination" || scenario == "bad-duplicate")
+    ask = {{"op","access"},{"scopes",QJsonArray{"navigation.menu"}},{"fields",QJsonArray{}},
+           {"combinations",scenario == "bad-combination" ? QJsonArray{"unknown"} :
+              scenario == "bad-duplicate" ? QJsonArray{"send-navigation","send-navigation"} : QJsonArray{"send-navigation"}}};
   if (scenario == "bad-read")
     ask = {{"op","access"},{"scopes",QJsonArray{"fields.read"}},
            {"fields",QJsonArray{QJsonObject{{"contract","video-filter/1"},{"key","bright\nness"}}}}};
@@ -125,6 +131,13 @@ int companion(const QStringList &args) {
     return reply == "viewer 1 deny" ? 0 : 16;
   }
   if (reply != "viewer 1 allow") return 17;
+  if (scenario == "navigation-send" || scenario == "video-transfer") return 0;
+  if (scenario == "transfer") {
+    request["ticket"] = "2";
+    request["proposal"] = QJsonObject{{"op","confirm-settings-transfer"},{"fields",ask.value("fields")}};
+    print("ui-viewer-ask " + key + ' ' + QJsonDocument(request).toJson(QJsonDocument::Compact));
+    return readLine() == "viewer 2 allow" ? 0 : 25;
+  }
   if (scenario == "selection" || scenario == "selection-surface" || scenario == "controller") {
     // Selection is only an answer. No later stream commit for that ticket.
     print("ui-viewer-commit " + key + " 1");
@@ -157,11 +170,16 @@ private slots:
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
     QCoreApplication::setOrganizationName("ViewerPermissionTest");
     int prompts = 0;
-    for (auto scenario : {"access", "access", "fields", "disconnect", "disconnect"}) {
+    for (auto scenario : {"access", "access", "fields", "transfer", "transfer", "disconnect", "disconnect"}) {
       qputenv("VIEWER_TRACE", dir.filePath(QString::number(prompts) + "-" + scenario).toUtf8());
       qputenv("VIEWER_CASE", scenario);
       ClientBridge bridge(QCoreApplication::applicationFilePath(), dir.path());
-      bridge.installViewerHost({[&](const QString &, StreamingQt::ViewerHost::Decision answer) {
+      bridge.installViewerHost({[&](const QString &text, StreamingQt::ViewerHost::Decision answer) {
+        if (QByteArray(scenario) == "transfer") {
+          QVERIFY(text.contains("192.0.2.4") && text.contains("brightness"));
+          QVERIFY(!text.contains("Remember this approval"));
+          QVERIFY(text.contains(prompts % 2 == 0 ? "Separate confirmation" : "Allow this combination"));
+        }
         ++prompts;
         answer(true);
       }, {}, {}, true});
@@ -173,12 +191,12 @@ private slots:
       QVERIFY(done.wait());
       QVERIFY(done.takeFirst().first().toBool());
     }
-    QCOMPARE(prompts, 4);
+    QCOMPARE(prompts, 8);
   }
 
   void effects_data() {
     QTest::addColumn<QByteArray>("scenario");
-    for (const auto *s : {"access", "navigation", "fields", "set", "bad-field", "settings", "reconnect", "disconnect", "end", "deny",
+    for (const auto *s : {"access", "navigation", "video-transfer", "navigation-send", "bad-combination", "bad-duplicate", "fields", "set", "bad-field", "settings", "reconnect", "disconnect", "end", "deny",
                           "eq-access", "audio-access", "bad-audio-scope", "video-access", "bad-video-scope",
                           "controller-activity", "players-access", "player", "player-observe", "player-deadzone", "player-rumble",
                           "bad-player-slot", "bad-player-rumble", "bad-player-observe",
@@ -202,6 +220,8 @@ private slots:
       [&](const QString &text, StreamingQt::ViewerHost::Decision done) {
         ++prompts;
         QVERIFY(text.contains("core.session-hooks.example"));
+        if (scenario == "video-transfer") QVERIFY(text.contains("compressed video") && text.contains("192.0.2.4"));
+        if (scenario == "navigation-send") QVERIFY(text.contains("menu button presses to 192.0.2.4"));
         if (scenario == "end") QVERIFY(text.contains("end the game"));
         if (scenario == "disconnect") QVERIFY(text.contains("keep running"));
         if (scenario == "settings" || scenario == "reconnect") QVERIFY(text.contains("23500"));

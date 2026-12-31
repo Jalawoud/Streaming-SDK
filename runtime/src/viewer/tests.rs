@@ -294,3 +294,52 @@ fn rate_revisions_require_confirmed_reconnect_within_every_transport_limit() {
     assert!(hook.complete(&stop).unwrap().1.is_some());
     assert_eq!(state.profile.get().unwrap()["kbps"], 40_000);
 }
+
+#[test]
+fn settings_transfer_needs_a_fresh_second_ticket_before_the_first_snapshot() {
+    let stop = Cancellation::default();
+    let viewer = Arc::new(Viewer::default());
+    for allow in [false, true] {
+        let mut hook = scope(&viewer, &[Grant::FieldRead]).with_links(ViewerLinks {
+            send: true,
+            receive: false,
+        });
+        assert!(hook.request(&stop, 43, READ).unwrap().is_none());
+        hook.answer("1 allow");
+        assert!(hook.complete(&stop).is_none());
+        assert!(hook.read.is_none());
+        hook.answer("1 allow");
+        assert!(hook.complete(&stop).is_none());
+        hook.answer(if allow { "2 allow" } else { "2 deny" });
+        let (tag, reply) = hook.complete(&stop).unwrap();
+        assert_eq!(tag, 43);
+        assert_eq!(reply.is_some(), allow);
+        assert_eq!(hook.read, Some(allow));
+    }
+}
+
+#[test]
+fn encoded_units_require_consent_only_with_a_sender() {
+    use std::sync::atomic::AtomicBool;
+    let viewer = Arc::new(Viewer::default());
+    let stop = Cancellation::default();
+    for allow in [true, false] {
+        let enabled = Arc::new(AtomicBool::new(false));
+        let mut hook = scope(&viewer, &[]).with_links(ViewerLinks {
+            send: true,
+            receive: false,
+        });
+        hook.review_units(enabled.clone());
+        assert!(hook.waiting() && !enabled.load(Ordering::Acquire));
+        hook.answer(if allow { "1 allow" } else { "1 deny" });
+        hook.poll_units(&stop);
+        assert_eq!(enabled.load(Ordering::Acquire), allow);
+        assert!(!hook.waiting());
+        hook.answer("revoke");
+        assert!(!hook.units_live(&stop));
+    }
+    let enabled = Arc::new(AtomicBool::new(false));
+    let mut local = scope(&viewer, &[]);
+    local.review_units(enabled.clone());
+    assert!(enabled.load(Ordering::Acquire) && !local.waiting());
+}

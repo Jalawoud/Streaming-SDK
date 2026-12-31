@@ -14,6 +14,8 @@ Use the [transport operations](../abi/transport.md) to handle video packets and 
 
 The [native headers](include) describe the versioned C interfaces for trusted providers. Keep the ABI version, structure sizes, lifetime rules and operation IDs in the headers. The runtime loads native providers with the privileges of the viewer.
 
+Linux local `video-filter/1` libraries can opt into [sampled PyroWave overlays](../runtime/sandbox-providers.md#sampled-overlays-on-linux-pyrowave) using [sampled_overlay.h](include/sampled_overlay.h). Only the restricted worker loads a local library.
+
 See [plugin dependencies and authority](../plugins.md) for GitHub sources, public APIs, operation claims and release locks.
 
 ## Build a filter

@@ -21,10 +21,7 @@ pub(crate) struct Providers {
     #[cfg(streaming_media)]
     pub(super) sources: Factories<VideoSource>,
     #[cfg(any(target_os = "linux", windows))]
-    pub(super) isolated: Option<(
-        crate::plugins::sandbox::local::Image,
-        crate::plugins::manifest::Config,
-    )>,
+    pub(super) isolated: Vec<crate::plugins::sandbox::local::SelectedFilter>,
     pub(super) post: Vec<Box<dyn PostProcess>>,
     #[cfg(streaming_media)]
     pub(super) pacing: Option<crate::plugins::packaged::Arranged>,
@@ -36,10 +33,10 @@ impl Providers {
     pub fn select(prefs: &mut Preferences, selected: Option<Filter>) -> Result<Self> {
         let mut post: Vec<Box<dyn PostProcess>> = Vec::new();
         #[cfg(any(target_os = "linux", windows))]
-        let mut isolated = None;
+        let mut isolated = Vec::new();
         match selected {
             #[cfg(any(target_os = "linux", windows))]
-            Some(Filter::Native(_, image, config)) => isolated = Some((image, config)),
+            Some(Filter::Native(filters)) => isolated = filters,
             Some(Filter::Grayscale) => post.push(Box::new(Grayscale::from_preferences(prefs)?)),
             Some(Filter::Signed(id, lut)) => {
                 println!("[post-process] verified {id}");

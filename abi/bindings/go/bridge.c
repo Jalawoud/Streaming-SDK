@@ -58,7 +58,8 @@ void go_sdk_reply(streaming_write write, void *writer, const uint8_t *data,
 
 int32_t go_sdk_bind(streaming_endpoint *endpoint, const uint8_t *name, size_t n,
                     const uint8_t *kind, size_t k, const void *address, size_t len,
-                    uintptr_t id, uintptr_t result) {
+                    uintptr_t token, uintptr_t id, uintptr_t result) {
+    if (token) address = (const void *)token;
     streaming_resource resource = {STREAMING_ABI_V1, sizeof(streaming_resource),
         {kind, k}, address, len, (void *)id, retain, release};
     return streaming_bind_v1(endpoint, (streaming_bytes){name, n},
@@ -66,12 +67,16 @@ int32_t go_sdk_bind(streaming_endpoint *endpoint, const uint8_t *name, size_t n,
 }
 
 int32_t go_sdk_view(const uint8_t *name, size_t n, const uint8_t *kind, size_t k,
-                    streaming_view *out) {
+                    streaming_view *out, uintptr_t *token) {
     streaming_view view = {0};
     int32_t status = streaming_view_v1((streaming_bytes){name, n}, (streaming_bytes){kind, k}, &view);
     /* Only byte views permit an empty sentinel. Opaque handles can have
      * zero length with a meaningful address. */
     if (!view.len && k == 5 && !memcmp(kind, "bytes", 5)) view.address = NULL;
+    if (token) {
+        *token = (uintptr_t)view.address;
+        view.address = NULL;
+    }
     *out = view;
     return status;
 }

@@ -5,8 +5,10 @@ use super::drawing::{DrawInputs, Drawing};
 use super::*;
 use crate::desktop::{Panel, provider::Viewport};
 use crate::plugins::native::{VideoDraw, VideoSource};
+use crate::plugins::sandbox::worker::overlay::{Overlay, SamplePlane};
 use crate::plugins::sdk_worker::{Builtin, decoder as codec, renderer};
 use crate::session::decode_window::SUCCESSOR;
+use std::cell::UnsafeCell;
 use std::rc::Rc;
 macro_rules! trace_line {
     ($fmt:literal, $($args:tt)*) => {
@@ -55,9 +57,18 @@ impl Mastering {
     }
 }
 
+// Private presenter ABI, matching StreamingSampler in present.h.
+#[repr(C)]
+struct Sampler {
+    owner: *mut c_void,
+    poll: unsafe extern "C" fn(*mut c_void, *const SamplePlane, u32, *mut u32, usize) -> bool,
+    color: i32,
+}
+
 unsafe extern "C" {
     fn LiGetHdrMetadata(metadata: *mut Mastering) -> bool;
     fn streaming_display_hdr(display: *mut c_void, metadata: *const Mastering);
+    #[cfg(test)]
     fn streaming_display_open_input(
         window: *mut c_void,
         profile: i32,
@@ -71,6 +82,21 @@ unsafe extern "C" {
         timed_images: i32,
         fps: i32,
         input: Input,
+    ) -> *mut c_void;
+    fn streaming_display_open_sampled(
+        window: *mut c_void,
+        profile: i32,
+        width: i32,
+        height: i32,
+        hdr: i32,
+        vsync: i32,
+        smoothing: i32,
+        desaturate: u32,
+        luma: *const u32,
+        timed_images: i32,
+        fps: i32,
+        input: Input,
+        sampler: *const Sampler,
     ) -> *mut c_void;
     fn streaming_display_readback(
         display: *mut c_void,
@@ -254,6 +280,9 @@ struct Predecoded {
 }
 
 pub(super) struct Display {
+    // The presenter polls synchronously on the display thread. Keep the
+    // address stable and retain the relays through streaming_display_close.
+    _overlay: Option<Box<UnsafeCell<Overlay>>>,
     input: Input,
     ptr: NonNull<c_void>,
     decode_policy: Option<std::cell::RefCell<Builtin>>,
@@ -290,6 +319,7 @@ impl Display {
         pacing: &wayland_pacing::Request,
         smoothing: bool,
         filters: &Filters,
+        overlay: Option<Overlay>,
         initially_hidden: bool,
     ) -> Result<Rc<Self>> {
         let sdl = sdl2::init()?;
@@ -340,8 +370,15 @@ impl Display {
             builder.fullscreen_desktop();
         }
         let window = builder.build()?;
+        let color = overlay.as_ref().is_some_and(Overlay::wants_color);
+        let overlay = overlay.map(|o| Box::new(UnsafeCell::new(o)));
+        let sampler = overlay.as_ref().map(|state| Sampler {
+            owner: state.get().cast(),
+            poll: Overlay::sample,
+            color: color.into(),
+        });
         let ptr = NonNull::new(unsafe {
-            streaming_display_open_input(
+            streaming_display_open_sampled(
                 window.raw().cast(),
                 plane_layout(profile),
                 mode.width as i32,
@@ -357,11 +394,15 @@ impl Display {
                 timed_images.into(),
                 mode.fps,
                 filters.input,
+                sampler
+                    .as_ref()
+                    .map_or(std::ptr::null(), std::ptr::from_ref),
             )
         })
         .ok_or_else(|| format!("Vulkan presentation failed: {}", sdl2::get_error()))?;
         Ok(Rc::new(Self {
             input: filters.input,
+            _overlay: overlay,
             decode_policy,
             render_policy: render_policy.into(),
             early: Default::default(),

@@ -14,6 +14,26 @@ For `video-filter-worker/1`, import one disabled `.worker` image and a matching 
 
 Read a little-endian 32-bit length and that many bytes of JSON containing `contract`, `id`, `settings`, `width`, `height`, `fps`, `format`, `hdr` and `bytes`. Reply with `STFILT01`. Read a 56-byte timing record and exactly `bytes` bytes per frame. Return the same number of pixels in the original layout and flush. Failure or an incomplete reply retires the filter and preserves the input frame. Test the actual player with `python3 -B runtime/tests/test-local-worker.py PATH_TO_PLAYER`. Its [fixed-size C fixture](native/tests/local_worker.c) covers one synthetic format and two settings.
 
+### Combining local filters
+
+The player accepts up to four enabled local filters in ascending installed-ID order. Each has its own checked image, settings, process and deadline. Full-frame filters run in sequence; a failed transfer discards only that stage. Explicit conflicts still apply. A signed luma table or manual post-process still occupies the whole post-process slot. The standalone manager cannot execute local images. Rust consumers matching `Filter::Native` now receive a vector of `local::SelectedFilter` records rather than one `(id, image, config)` tuple.
+
+### Sampled overlays on Linux PyroWave
+
+For a Linux local `video-filter/1` library, keep the required `streaming_get_media_v1` or provider entry and ordinary `filter` callback. Optionally export a function from [sampled_overlay.h](../client/include/sampled_overlay.h) using C linkage and `STREAMING_MEDIA_EXPORT`. No manifest or permission changes are needed. The confined loader selects the first available export:
+
+| Export | Input | Output |
+| --- | --- | --- |
+| `streaming_yuv_overlay_v1` | Original planar Y, Cb, Cr and this picture's PQ/range flags | Rectangle list |
+| `streaming_luma_overlay_v2` | Full-resolution 8-bit luma | Rectangle list |
+| `streaming_luma_overlay_v1` | Full-resolution 8-bit luma | One ARGB badge |
+
+Only direct Vulkan PyroWave playback with **all** local filters opting in and no other CPU filter uses this path. An executable worker, ordinary filter, planar upload or different renderer retains whole-frame processing. `video-filter-worker/1` and its handshake are unchanged.
+
+The presenter reuses completed GPU slots and requests at most one sample every 60 ms. Each worker receives its own unpainted input, not a previous worker's output. Chroma is copied only if needed. Retain state in the open instance, never pointers. Return the complete layer each time; a zero count clears it. The viewer checks the bounds, 512-rectangle and 1,048,576-pixel limits before compositing in source coordinates. Layers share a bounded atlas of 16×16 tiles. The most recent valid layer persists between samples. A disconnected, invalid or timed-out worker loses its own layer without terminating playback. The viewer does not lend its GPU handles.
+
+To compare retired samples against the CPU decoder on a machine with Vulkan encode and decode, run `TEST_PYRO_SAMPLING=1 sh modules/client/tests/draw-vulkan.sh` from the SDK root. The fixture checks 8/10-bit, 4:2:0/4:4:4, changing PQ/range flags, SDR/HDR overlay pixels and the luma-only path.
+
 ## Choosing the interface
 
 | Provider | Supported path and migration |

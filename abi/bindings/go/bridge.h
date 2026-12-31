@@ -9,10 +9,10 @@ int32_t go_sdk_call(streaming_endpoint *, const uint8_t *, size_t,
                     const uint8_t *, size_t, uintptr_t);
 void go_sdk_reply(streaming_write, void *, const uint8_t *, size_t);
 int32_t go_sdk_bind(streaming_endpoint *, const uint8_t *, size_t,
-                    const uint8_t *, size_t, const void *, size_t,
+                    const uint8_t *, size_t, const void *, size_t, uintptr_t,
                     uintptr_t, uintptr_t);
 int32_t go_sdk_view(const uint8_t *, size_t, const uint8_t *, size_t,
-                    streaming_view *);
+                    streaming_view *, uintptr_t *);
 int32_t go_sdk_service(const uint8_t *, size_t, const uint8_t *, size_t, uintptr_t);
 int32_t go_sdk_share(streaming_endpoint *, const uint8_t *, size_t,
                      streaming_shared **, uintptr_t);

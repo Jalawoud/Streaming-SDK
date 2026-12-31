@@ -119,6 +119,9 @@ the C ABI both to perform operations and to register Go callbacks. Query
   on another thread after endpoint close. Keep eligible Go memory pinned
   with `runtime.Pinner` until release. Opaque handles have length zero.
   Borrowed views must never escape the synchronous consumer.
+  For `dmabuf.fd` and `sync.fd`, use `endpoint.UnsafeBindFD` and
+  `sdk.UnsafeWithFD` with the actual descriptor number. The bridge handles
+  the ABI encoding. Never convert a descriptor to a Go pointer.
 - `source.Share("store")` returns an opaque capability. Pass it to
   `sdk.OpenShared("bridge", nil, nil, service)` on any goroutine. Close the
   service once all intended opens are complete. Each destination retains

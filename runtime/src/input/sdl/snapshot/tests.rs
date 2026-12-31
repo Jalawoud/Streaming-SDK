@@ -640,6 +640,15 @@ fn isolated_snapshot_two_identical_sdl_controllers_and_hotplug() -> Result<()> {
         }
     };
     let sample = read(&mut broker)?;
+    #[cfg(target_os = "linux")]
+    assert!(
+        broker
+            .pads
+            .controllers
+            .iter()
+            .all(|pad| !pad.pointer.requested()),
+        "an external mapper cannot claim a pointer"
+    );
     assert_eq!(sample.primary.unwrap().buttons, 0x1000);
     let second = sample.additional[0].unwrap();
     assert_eq!((second.family, second.state.buttons), (2, 0x2000));
@@ -758,5 +767,59 @@ fn isolated_snapshot_two_identical_sdl_controllers_and_hotplug() -> Result<()> {
     assert_eq!(devices.send(1, 4), (17 << 16) | 29);
     drop(broker);
     assert_eq!(devices.send(1, 4), 0);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires SDL2-compat, SDL3 development files and no physical pads"]
+fn isolated_snapshot_pointer_tracks_only_the_visible_focused_primary() -> Result<()> {
+    let _sdl = virtual_only()?;
+    assert_eq!(unsafe { sys::SDL_NumJoysticks() }, 0);
+    let temp = tempfile::tempdir()?;
+    let devices = Virtual::open(temp.path())?;
+    for index in 0..2 {
+        assert_eq!(devices.send(index, 1), 1);
+        assert_eq!(devices.send(index, 2), 1);
+    }
+    let claims = |pads: &Pads| {
+        pads.controllers
+            .iter()
+            .map(|p| p.pointer.requested())
+            .collect::<Vec<_>>()
+    };
+    let mut local = Pads::open()?;
+    let (sample, _) = local.viewer_read(true)?;
+    assert!(sample.touchpad.unwrap().fingers[0].is_some());
+    assert_eq!(claims(&local), [true, false]);
+    local.viewer_read(false)?;
+    assert_eq!(claims(&local), [false, false]);
+    let hardware = {
+        let _lock = JoystickLock::acquire();
+        local
+            .controllers
+            .iter()
+            .map(|p| Hardware::read(p.handle))
+            .collect::<Vec<_>>()
+    };
+    drop(local);
+
+    // The profile makes device two player one and hides the other pad.
+    let profile = Profile::test_layout(&hardware, &[(1, true), (0, false)])?;
+    let mut broker = Broker::open(Some(profile), None)?;
+    let (sample, _) = broker.read(true, true)?;
+    assert!(sample.touchpad.unwrap().fingers[0].is_some());
+    assert_eq!(sample.primary.unwrap().buttons, 0x2000);
+    assert_eq!(claims(&broker.pads), [false, true]);
+    broker.read(true, false)?; // background forwarding is not focus
+    assert_eq!(claims(&broker.pads), [false, false]);
+    broker.read(true, true)?;
+    assert_eq!(claims(&broker.pads), [false, true]);
+    broker.read(false, true)?;
+    assert_eq!(claims(&broker.pads), [false, false]);
+    broker.read(true, true)?;
+    assert_eq!(devices.send(1, 0), 1);
+    broker.read(true, true)?;
+    assert_eq!(claims(&broker.pads), [false]);
     Ok(())
 }

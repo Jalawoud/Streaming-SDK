@@ -13,10 +13,11 @@ use std::{
 };
 use streaming_client_plugins::{
     native::extra::AudioMetrics,
-    negotiation::ViewerGrant as Grant,
+    negotiation::{ViewerGrant as Grant, ViewerLinks},
     pacing::PacingDetail,
     viewer::{Current, Proposal, REPLY_LIMIT},
 };
+mod combinations;
 pub(crate) mod controller;
 pub(crate) mod fields;
 mod launcher;
@@ -74,6 +75,8 @@ impl<T: Copy + PartialEq> History<T> {
 
 #[derive(Default)]
 pub(crate) struct Viewer {
+    #[cfg(test)]
+    test_launcher: Option<Arc<launcher::Launcher>>,
     // Low bit = visible. The whole word is an opaque monotonically advancing
     // revision. A stale menu write never overwrites a newer hotkey event.
     state: AtomicU64,
@@ -164,6 +167,7 @@ struct Pending {
     tag: u32,
     proposal: Proposal,
     question: launcher::Question,
+    confirmation: Option<Value>,
 }
 
 /// Never shared between hooks or carried to a subsequent activation.
@@ -191,6 +195,8 @@ pub(crate) struct Scope {
     last_action: Option<Instant>,
     launcher: Option<Arc<launcher::Launcher>>,
     automatic_playback: bool,
+    links: ViewerLinks,
+    unit_review: Option<(launcher::Question, Arc<std::sync::atomic::AtomicBool>)>,
 }
 
 impl Scope {
@@ -205,6 +211,10 @@ impl Scope {
         let lifetime = Arc::new(());
         let alive = Arc::downgrade(&lifetime);
         Self {
+            #[cfg(test)]
+            launcher: viewer.test_launcher.clone().or_else(launcher::current),
+            #[cfg(not(test))]
+            launcher: launcher::current(),
             viewer,
             id,
             current: Arc::new(move || alive.strong_count() != 0 && current()),
@@ -224,8 +234,9 @@ impl Scope {
             #[cfg(any(sdl_controllers, test))]
             navigation: None,
             last_action: None,
-            launcher: launcher::current(),
             automatic_playback: false,
+            links: ViewerLinks::default(),
+            unit_review: None,
         }
     }
 
@@ -236,6 +247,11 @@ impl Scope {
 
     pub fn with_automatic_playback(mut self, enabled: bool) -> Self {
         self.automatic_playback = enabled;
+        self
+    }
+
+    pub(crate) fn with_links(mut self, links: ViewerLinks) -> Self {
+        self.links = links;
         self
     }
 
@@ -417,7 +433,7 @@ impl Scope {
     }
 
     pub fn waiting(&self) -> bool {
-        self.pending.is_some()
+        self.pending.is_some() || self.unit_review.is_some()
     }
 
     pub fn request(
@@ -438,6 +454,8 @@ impl Scope {
         }
         let proposal = Proposal::parse(bytes).ok_or("invalid viewer proposal")?;
         if self.automatic_playback
+            && !self.links.send
+            && !self.links.receive
             && self.read.is_none()
             && matches!(&proposal, Proposal::Snapshot {})
         {
@@ -461,12 +479,24 @@ impl Scope {
             self.fields.refresh();
             return self.snapshot().map(Some);
         }
+        let mut confirmation = None;
         let question = match &proposal {
             Proposal::Snapshot {} if self.read_grants().next().is_some() => match self.read {
                 Some(true) => return self.snapshot().map(Some),
                 Some(false) => return Err("viewer request declined".into()),
                 None => {
-                    let mut access = json!({"op":"access","scopes":self.read_grants().collect::<Vec<_>>(),"fields":self.fields.requests});
+                    let scopes = self.read_grants().collect::<Vec<_>>();
+                    let mut access =
+                        json!({"op":"access","scopes":scopes,"fields":self.fields.requests});
+                    let risks = combinations::review(&scopes, self.links);
+                    if !risks.is_empty() {
+                        access["combinations"] = json!(risks);
+                        if risks.contains(&"send-fields") {
+                            confirmation = Some(
+                                json!({"op":"confirm-settings-transfer","fields":self.fields.requests}),
+                            );
+                        }
+                    }
                     if let Some(surface) = self.viewer_surface.as_deref() {
                         access["surface"] = Value::String(surface.to_owned());
                     }
@@ -671,6 +701,7 @@ impl Scope {
             tag,
             proposal,
             question,
+            confirmation,
         });
         Ok(None) // Continue observations while the trusted user prompt is open.
     }
@@ -699,6 +730,22 @@ impl Scope {
             self.pending = Some(pending);
             return None;
         };
+        // A second independent ticket is required before releasing any
+        // snapshot. A stale answer to the ordinary prompt cannot satisfy it.
+        if accepted && let Some(confirm) = pending.confirmation.take() {
+            drop(pending.question);
+            if let Some(launcher) = &self.launcher
+                && self.live(stop)
+                && let Ok(question) =
+                    launcher.ask(&self.id, self.digest.map(hex::encode).as_deref(), confirm)
+            {
+                pending.question = question;
+                self.pending = Some(pending);
+                return None;
+            }
+            self.read = Some(false);
+            return Some((pending.tag, None));
+        }
         let reply = if access {
             let observe = controller::SUPPORTED
                 && (self.grants.contains(&Grant::ControllerActivity)

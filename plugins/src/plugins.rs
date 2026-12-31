@@ -269,7 +269,7 @@ pub fn parse_lut(data: &[u8]) -> Result<LumaLut> {
 
 pub enum Filter {
     #[cfg(any(target_os = "linux", windows))]
-    Native(String, local::Image, manifest::Config),
+    Native(Vec<local::SelectedFilter>),
     Grayscale,
     Signed(String, Box<LumaLut>),
 }
@@ -424,15 +424,22 @@ impl Selected {
     /// External IDs carried by the actual verified operations, not the
     /// repository catalog or launcher preferences.
     fn ids(&self) -> impl Iterator<Item = &str> {
-        let video = match &self.filter {
-            #[cfg(any(target_os = "linux", windows))]
-            Some(Filter::Native(id, ..)) => Some(id.as_str()),
+        let signed = match &self.filter {
             Some(Filter::Signed(id, _)) => Some(id.as_str()),
             _ => None,
         };
-        video
+        let ids = signed
             .into_iter()
-            .chain(self.pad.as_ref().map(|(id, _)| id.as_str()))
+            .chain(self.pad.as_ref().map(|(id, _)| id.as_str()));
+        #[cfg(any(target_os = "linux", windows))]
+        let ids = {
+            let local = match &self.filter {
+                Some(Filter::Native(filters)) => filters.as_slice(),
+                _ => &[],
+            };
+            local.iter().map(|f| f.id.as_str()).chain(ids)
+        };
+        ids
     }
 
     /// Build the report from the *same* snapshot whose verified operations are

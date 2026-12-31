@@ -44,6 +44,26 @@ message cannot authorize an effect. A caller with previous read access can inten
 what it learned through any independently authorized outgoing channel. Avoid granting both
 capabilities where that disclosure would be unacceptable.
 
+## Combined permissions
+
+The launcher reviews combinations for one hook and one playback. Only negotiated
+messages belonging to that hook count. A connected request with a variable path,
+query, header or body also counts as a way to send data to the paired host.
+
+* Sending plus access to selected plugin settings requires a second confirmation
+  before the first snapshot. Sending plus compressed video units requires a
+  separate decision before the hook receives video bytes. Missing or denied
+  consent leaves those bytes unavailable. Independently granted timing samples
+  can continue. A local recorder without a sender needs no extra prompt.
+* The access prompt warns about sending navigation events or shared labels,
+  incoming messages combined with label publication, and publishing labels
+  while reading settings. The launcher never remembers combined approvals.
+* Private decoded video, audio and controller hooks still cannot declare
+  transport channels or call connected routes. Private observations cannot be
+  combined with publishing menu or surface labels.
+
+## Requests
+
 A hook returns `STREAMING_HOOK_VIEWER` from `poll`, sets `message = 0`, chooses a correlation
 `tag` and writes a single UTF-8 JSON object of up to 1024 bytes. Set one positive poll interval
 of at least 10 ms. Copy replies before `result` returns. A negative decision, absent grant,

@@ -162,6 +162,13 @@ pub struct Plan {
     poll_us: u64,
     pub max_h264_level: Option<u8>,
 }
+/// Peer communication available to a single connected session hook.
+#[derive(Default, Clone, Copy)]
+pub struct ViewerLinks {
+    pub send: bool,
+    pub receive: bool,
+}
+
 #[derive(Default)]
 pub struct Answer {
     pub flags: u32,
@@ -332,16 +339,27 @@ impl Plan {
         let mut ids = BTreeSet::new();
         let mut owners = std::collections::BTreeMap::new();
         let mut flags = 63u32; // native feature bits, even when inactive
+        if self.private_viewer() && !self.channels.is_empty() {
+            return Err("private video, audio or controller access cannot share a hook with transport channels".into());
+        }
+        use ViewerGrant::*;
+        if streaming_security::matches_pair(
+            &self.viewer.iter().copied().collect::<Vec<_>>(),
+            &[
+                VideoSamples,
+                FrameRead,
+                FrameTransform,
+                AudioSamples,
+                AudioLevels,
+                ControllerActivity,
+                ControllerPlayers,
+            ],
+            &[MenuContribute, SurfaceContribute],
+        ) {
+            return Err("private video, audio or controller observations cannot be published to menu or surface readers".into());
+        }
         if !self.valid_surface()
             || self.channels.len() > 16 * files
-            || self.private_viewer() && !self.channels.is_empty()
-            // Labels reach other menu readers. Approval to observe private
-            // samples never grants permission to publish their contents.
-            || ((self.viewer.contains(&ViewerGrant::MenuContribute)
-                || self.viewer.contains(&ViewerGrant::SurfaceContribute))
-                && self.viewer.iter().any(|g| matches!(g,
-                    ViewerGrant::VideoSamples | ViewerGrant::FrameRead | ViewerGrant::FrameTransform
-                    | ViewerGrant::AudioSamples | ViewerGrant::AudioLevels | ViewerGrant::ControllerActivity | ViewerGrant::ControllerPlayers)))
             || (self.poll_ms != 0 && self.poll_us != 0)
             || (!self.viewer.is_empty() && self.poll_interval().as_micros() < 10_000)
             || (self.viewer.contains(&ViewerGrant::Navigation)
@@ -466,6 +484,12 @@ impl Plan {
     pub fn requires_transport(&self) -> bool {
         self.needs_worker() || self.max_h264_level.is_some() || !self.channels.is_empty()
     }
+    pub(crate) fn declares_sender(&self) -> bool {
+        self.channels
+            .iter()
+            .any(|c| c.messages.iter().any(|m| m.send))
+    }
+
     pub fn needs_worker(&self) -> bool {
         self.channels.iter().any(|c| !c.messages.is_empty())
             || self.units
@@ -590,7 +614,13 @@ mod tests {
             plan.poll_ms = 20;
             assert!(plan.validate(std::iter::empty(), &[], 1).is_ok());
             plan.channels.clone_from(&outbound.channels);
-            assert!(plan.validate(std::iter::empty(), &[], 1).is_err(), "{name}");
+            assert!(
+                plan.validate(std::iter::empty(), &[], 1)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("transport channels"),
+                "{name}"
+            );
             // The same route remains eligible for another owner in the
             // aggregate. It is never made available to the private hook.
             let mut aggregate = Plan::default();

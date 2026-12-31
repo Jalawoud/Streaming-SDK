@@ -44,6 +44,9 @@ constexpr size_t lutWords = 1024;
 constexpr size_t toneWords = 1024 + 4096;
 constexpr size_t counterOffset = hudWords + toneWords; // relative to Slot::mapped
 constexpr size_t counterWords = 256;
+// See worker/overlay.rs. Keep the same tile base with and without MEASURE.
+constexpr size_t tileOffset = counterOffset + counterWords;
+constexpr size_t tileWords = 4 + 40960 + 8192 * 256;
 constexpr VkShaderStageFlags videoStages =
     VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 constexpr VkPipelineStageFlags2 videoReads =
@@ -140,7 +143,8 @@ struct Slot {
   VkFence fence{}, decoded{};
   VkSemaphore acquired{};
   VkSemaphore planesReady{}, historyDone{};
-  bool decodePending{};
+  bool decodePending{}, capture{}, sampled{};
+  uint32_t sampleFlags{};
   Image planes[3]{};
   pyrowave_gpu_buffers buffers{};
   VkBuffer hud{};
@@ -238,7 +242,12 @@ struct StreamingDisplay {
   unsigned projectedSteps{};
   bool measurePixels{};
   uint32_t retiredPixels{}, changedPixels{};
-  uint32_t filterSettings[2]{};
+  uint32_t filterSettings[3]{};
+  StreamingSampler sampling{};
+  unsigned samplePlanes{};
+  VkDeviceSize sampleOffset[3]{};
+  size_t sampleBytes[3]{};
+  uint64_t nextSample{};
   unsigned current{};
   uint64_t decodeSubmit{}, traceDecodeSubmit{}, acquireStart{}, acquireEnd{}, drawSubmit{}, traceId{};
   PFN_vkGetCalibratedTimestampsKHR deviceClock{};
@@ -871,8 +880,9 @@ struct StreamingDisplay {
     VK(vkCreateShaderModule(device, &shader, nullptr, &frag));
     // Specialize once so disabled filters have no per-pixel work.
     const VkSpecializationMapEntry entries[] = {
-        {0, 0, sizeof(uint32_t)}, {1, sizeof(uint32_t), sizeof(uint32_t)}};
-    const VkSpecializationInfo filters{2, entries, sizeof filterSettings,
+        {0, 0, sizeof(uint32_t)}, {1, sizeof(uint32_t), sizeof(uint32_t)},
+        {2, 2 * sizeof(uint32_t), sizeof(uint32_t)}};
+    const VkSpecializationInfo filters{3, entries, sizeof filterSettings,
                                        filterSettings};
     graphicsPipeline(device, out, layout, output, vert, frag, &filters, false);
     vkDestroyShaderModule(device, frag, nullptr);
@@ -938,15 +948,25 @@ struct StreamingDisplay {
                   VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                       VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                       (input == STREAMING_INPUT_DIRECT ? 0 : VK_IMAGE_USAGE_TRANSFER_DST_BIT) |
-                      (window ? 0 : VK_IMAGE_USAGE_TRANSFER_SRC_BIT), compute != VK_NULL_HANDLE);
+                      (window && unsigned(i) >= samplePlanes ? 0 : VK_IMAGE_USAGE_TRANSFER_SRC_BIT),
+                  compute != VK_NULL_HANDLE);
       p.image = s.planes[i].image;
       imgs[i] = {sampler, s.planes[i].view,
                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     }
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    bi.size = (lutWords + counterOffset + (measurePixels ? counterWords : 0)) * sizeof(uint32_t);
+    bi.size = (lutWords + tileOffset + (samplePlanes ? tileWords : 1)) * sizeof(uint32_t);
     bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-    const auto hudSize = bi.size;
+    const auto hudSize = bi.size; // exclude the readback planes from shader access
+    if (samplePlanes) {
+      bi.usage |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+      for (unsigned i = 0; i < samplePlanes; ++i) {
+        const auto &p = s.buffers.planes[i];
+        sampleOffset[i] = (bi.size + 3) & ~VkDeviceSize(3);
+        sampleBytes[i] = size_t(p.width) * p.height * (ten ? 2 : 1);
+        bi.size = sampleOffset[i] + sampleBytes[i];
+      }
+    }
     if (input != STREAMING_INPUT_DIRECT) {
       bi.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
       for (int i = 0; i < 3; ++i) {
@@ -959,13 +979,24 @@ struct StreamingDisplay {
     VK(vkCreateBuffer(device, &bi, nullptr, &s.hud));
     VkMemoryRequirements req;
     vkGetBufferMemoryRequirements(device, s.hud, &req);
-    allocate(s.memory, req,
-             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                 VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    VkMemoryPropertyFlags flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                  VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    // Prefer cached readback on discrete GPUs without requiring a new memory type.
+    if (samplePlanes) {
+      VkPhysicalDeviceMemoryProperties props;
+      vkGetPhysicalDeviceMemoryProperties(gpu, &props);
+      auto cached = flags | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+      for (unsigned i = 0; i < props.memoryTypeCount; ++i)
+        if ((req.memoryTypeBits & (1u << i)) &&
+            (props.memoryTypes[i].propertyFlags & cached) == cached)
+          flags = cached;
+    }
+    allocate(s.memory, req, flags);
     VK(vkBindBufferMemory(device, s.hud, s.memory, 0));
     void *ptr = nullptr;
     VK(vkMapMemory(device, s.memory, 0, VK_WHOLE_SIZE, 0, &ptr));
     s.mapped = static_cast<uint32_t *>(ptr) + lutWords;
+    s.mapped[tileOffset] = 0;
     VkDescriptorSetAllocateInfo alloc{
         VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     alloc.descriptorPool = descriptors;
@@ -1065,6 +1096,19 @@ struct StreamingDisplay {
       reading = nullptr;
     }
     VK(vkWaitForFences(device, 1, &s.fence, VK_TRUE, timeout));
+    if (samplePlanes) {
+      // Reuse the existing fence. Do not wait for a worker or the current picture.
+      auto base = reinterpret_cast<const uint8_t *>(s.mapped - lutWords);
+      StreamingSamplePlane planes[3]{};
+      for (unsigned i = 0; i < samplePlanes; ++i)
+        planes[i] = {base + sampleOffset[i], sampleBytes[i]};
+      bool ready = sampling.poll(sampling.owner, s.sampled ? planes : nullptr,
+                                 s.sampleFlags, s.mapped + tileOffset, tileWords);
+      s.sampled = false;
+      uint64_t now = SDL_GetTicks64();
+      s.capture = ready && now >= nextSample;
+      if (s.capture) nextSample = now + 60;
+    }
     // The coherent, per-slot buffer is already retired for decoder reuse.
     // Originals count in the denominator without running a comparison.
     retiredPixels = s.measuredPixels;
@@ -1361,6 +1405,38 @@ struct StreamingDisplay {
     for (int i = 0; i < count; ++i)
       s.mapped[w * h + i] = graph[i];
     beginDraw(s);
+    if (s.capture) {
+      // Graphics queue after planesReady. Return the source to the history
+      // layout before any original, motion or projection reads.
+      for (unsigned i = 0; i < samplePlanes; ++i) {
+        const auto &p = s.buffers.planes[i];
+        auto image = s.planes[i].image;
+        transition(s.draw, image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+            VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+        VkBufferImageCopy copy{};
+        copy.bufferOffset = sampleOffset[i];
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageExtent = {p.width, p.height, 1};
+        vkCmdCopyImageToBuffer(s.draw, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.hud, 1, &copy);
+        transition(s.draw, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+            VK_ACCESS_2_TRANSFER_READ_BIT, videoReads, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+      }
+      // Hold metadata with its own slot, not the next frame to be decoded.
+      s.sampleFlags = uint32_t(pq) & 3;
+      VkMemoryBarrier2 visible{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+      visible.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+      visible.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+      visible.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+      visible.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+      VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+      dep.memoryBarrierCount = 1;
+      dep.pMemoryBarriers = &visible;
+      vkCmdPipelineBarrier2(s.draw, &dep);
+      s.sampled = true;
+      s.capture = false;
+    }
     s.interpolated = fraction > 0 && fraction < 1;
     if (measurePixels) {
       s.measuredPixels = extent.width*extent.height;
@@ -1626,6 +1702,15 @@ StreamingDisplay *streaming_display_open_input(SDL_Window *window, int profile, 
                                  int height, int hdr, int vsync, int smoothing,
                                  uint32_t desaturate, const uint32_t *luma,
                                  int timedImages, int fps, int input) {
+  return streaming_display_open_sampled(window, profile, width, height, hdr, vsync,
+                                       smoothing, desaturate, luma, timedImages,
+                                       fps, input, nullptr);
+}
+StreamingDisplay *streaming_display_open_sampled(SDL_Window *window, int profile, int width,
+                                 int height, int hdr, int vsync, int smoothing,
+                                 uint32_t desaturate, const uint32_t *luma,
+                                 int timedImages, int fps, int input,
+                                 const StreamingSampler *sampler) {
   StreamingDisplay *out = nullptr;
   protect([&]() {
     require(profile == 0x10000 || profile == 0x20000 || profile == 0x40000 ||
@@ -1649,6 +1734,13 @@ StreamingDisplay *streaming_display_open_input(SDL_Window *window, int profile, 
       d->smoothing = smoothing;
       d->filterSettings[0] = desaturate;
       d->filterSettings[1] = luma != nullptr;
+      if (sampler) {
+        require(input == STREAMING_INPUT_DIRECT && sampler->poll && sampler->owner,
+                "sampling requires a direct decoder and a host callback");
+        d->sampling = *sampler;
+        d->samplePlanes = sampler->color ? 3 : 1;
+        d->filterSettings[2] = 1;
+      }
       d->bufferedFifo = timedImages >= 5;
       try {
         d->init(width, height, profile == 0x20000 || profile == 0x80000,

@@ -2,6 +2,14 @@ package main
 
 // #cgo linux,!android LDFLAGS: -lpeer_fixture
 // #include "fixture/slots.h"
+// #include <stdint.h>
+// #ifndef _WIN32
+// #include <fcntl.h>
+// static int descriptor_open(int fd) { return fcntl(fd, F_GETFD) >= 0; }
+// #else
+// static int descriptor_open(int fd) { (void)fd; return 0; }
+// #endif
+// static int slot_fd(const PeerSlot *slot) { return (int)((uintptr_t)slot->address - 1); }
 import "C"
 
 import (
@@ -48,7 +56,18 @@ func main() {
 	peer := func(method string, data []byte) ([]byte, error) {
 		record(method, data)
 		reply := read(fmt.Sprintf("reply%d", sequence.Add(1)-1))
-		if method == "hooks.enter.wrap" {
+		if method == "session.native" {
+			// This fixture lends both descriptors only for the callback.
+			verify := func(fd int) error {
+				runtime.GC()
+				if C.descriptor_open(C.int(fd)) == 0 {
+					return fmt.Errorf("closed session descriptor %d", fd)
+				}
+				return nil
+			}
+			check(sdk.UnsafeWithFD("plane0", "dmabuf.fd", verify))
+			check(sdk.UnsafeWithFD("fence0", "sync.fd", verify))
+		} else if method == "hooks.enter.wrap" {
 			result, err := sdk.Service("hooks.next", data)
 			check(err)
 			record("hooks.next", result)
@@ -80,7 +99,12 @@ func run(endpoint *sdk.Endpoint) error {
 		if slot == nil {
 			break
 		}
-		check(endpoint.UnsafeBindNative(C.GoString(slot.name), C.GoString(slot.kind),
+		name, kind := C.GoString(slot.name), C.GoString(slot.kind)
+		if kind == "dmabuf.fd" || kind == "sync.fd" {
+			check(endpoint.UnsafeBindFD(name, kind, int(C.slot_fd(slot)), func() {}))
+			continue
+		}
+		check(endpoint.UnsafeBindNative(name, kind,
 			slot.address, uintptr(slot.length), func() {}))
 	}
 	control := os.Getenv("STREAMING_TEST_CONTROL_METHOD")

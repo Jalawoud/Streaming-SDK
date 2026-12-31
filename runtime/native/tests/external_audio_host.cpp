@@ -29,11 +29,22 @@ bool external::call(void *, uint32_t op, const Bytes &in, Bytes &out, size_t lim
     assert(in.empty() && limit == period_frames * 4);
     out.resize(limit - (short_period ? 1 : 0));
     ++renders;
-  } else if (op == audio::Submit) {
-    assert(in.size() == 4 && limit == sizeof(submit_result));
+  } else {
+    return false;
+  }
+  return true;
+}
+
+extern "C" bool streaming_external_active(const void *) { return true; }
+bool external::with_report(void *, uint32_t, Buffer, Buffer, Bytes &, size_t) { return false; }
+
+bool external::transfer(void *, uint32_t op, Buffer metadata, Buffer payload, Bytes &out, size_t limit) {
+  assert(!metadata.size && payload.data);
+  if (op == audio::Submit) {
+    assert(payload.size == 4 && limit == sizeof(submit_result));
     append(out, submit_result);
   } else if (op == audio::Clock) {
-    assert(in.size() == 8 && limit == sizeof(clock_value));
+    assert(payload.size == 8 && limit == sizeof(clock_value));
     append(out, clock_value);
   } else {
     return false;
@@ -43,8 +54,9 @@ bool external::call(void *, uint32_t op, const Bytes &in, Bytes &out, size_t lim
 
 int main() {
   Host h;
-  StreamingAudioOutputExV2 table{};
-  auto &base = table.output.base;
+  StreamingAudioOutputMetricsV2 table{};
+  auto &output = table.output.output;
+  auto &base = output.base;
   assert(!audio_table(table, 0));
   assert(!audio_table(table, audio::Samples | audio::Position));
   assert(audio_table(table, audio::Samples));
@@ -69,10 +81,10 @@ int main() {
   assert(base.audio(&h, pcm, 1) < 0);
   StreamingAudioClockV1 clock{};
   clock_value = {12, 100, 48000, 1};
-  assert(table.output.clock(&h, 99, &clock) == 0 && !clock.position);
-  assert(table.output.clock(&h, 101, &clock) == 1 && clock.position == 12);
+  assert(output.clock(&h, 99, &clock) == 0 && !clock.position);
+  assert(output.clock(&h, 101, &clock) == 1 && clock.position == 12);
   clock_value.rate = 44100;
-  assert(table.output.clock(&h, 101, &clock) == 0);
+  assert(output.clock(&h, 101, &clock) == 0);
   audio_reset(h);
   using namespace std::chrono_literals;
   for (int i = 0; renders < 3 && i < 500; ++i) std::this_thread::sleep_for(1ms);

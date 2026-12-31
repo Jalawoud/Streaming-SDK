@@ -32,6 +32,22 @@ func (e *Endpoint) BindBytes(name string, data []byte) error {
 // on any thread. For a non-nil release, this method consumes one reference
 // even on failure. Release runs once after the last use, possibly after Close.
 func (e *Endpoint) UnsafeBindNative(name, kind string, address unsafe.Pointer, length uintptr, release func()) error {
+	return e.bindOwned(name, kind, address, length, 0, release)
+}
+
+func descriptorKind(kind string) bool { return kind == "dmabuf.fd" || kind == "sync.fd" }
+
+// UnsafeBindFD binds a trusted DMA-BUF or sync descriptor, including fd zero.
+// The owner must keep fd open until release, as for UnsafeBindNative.
+func (e *Endpoint) UnsafeBindFD(name, kind string, fd int, release func()) error {
+	var token uintptr
+	if descriptorKind(kind) && fd >= 0 && fd <= 1<<31-1 {
+		token = uintptr(fd) + 1
+	}
+	return e.bindOwned(name, kind, nil, 0, token, release)
+}
+
+func (e *Endpoint) bindOwned(name, kind string, address unsafe.Pointer, length, token uintptr, release func()) error {
 	if release == nil {
 		return &Error{Invalid, "missing native resource owner"}
 	}
@@ -39,23 +55,23 @@ func (e *Endpoint) UnsafeBindNative(name, kind string, address unsafe.Pointer, l
 	cb.refs.Store(1)
 	id := C.uintptr_t(cgo.NewHandle(cb))
 	defer cb.drop(cgo.Handle(id))
-	if address == nil {
+	if token == 0 && (address == nil || descriptorKind(kind)) {
 		return &Error{Invalid, "missing native resource address"}
 	}
-	return e.bind([]byte(name), []byte(kind), address, length, id)
+	return e.bind([]byte(name), []byte(kind), address, length, token, id)
 }
 
 // Unbind removes the named slot. In-flight uses keep their own references.
 func (e *Endpoint) Unbind(name string) error {
-	return e.bind([]byte(name), nil, nil, 0, 0)
+	return e.bind([]byte(name), nil, nil, 0, 0, 0)
 }
 
-func (e *Endpoint) bind(name, kind []byte, address unsafe.Pointer, length uintptr, id C.uintptr_t) error {
+func (e *Endpoint) bind(name, kind []byte, address unsafe.Pointer, length, token uintptr, id C.uintptr_t) error {
 	_, err := e.send(func(endpoint *C.streaming_endpoint) response {
 		var diag []byte
 		h := cgo.NewHandle(&diag)
 		defer h.Delete()
-		status := C.go_sdk_bind(endpoint, bytesPtr(name), C.size_t(len(name)), bytesPtr(kind), C.size_t(len(kind)), address, C.size_t(length), id, C.uintptr_t(h))
+		status := C.go_sdk_bind(endpoint, bytesPtr(name), C.size_t(len(name)), bytesPtr(kind), C.size_t(len(kind)), address, C.size_t(length), C.uintptr_t(token), id, C.uintptr_t(h))
 		if status != C.STREAMING_OK {
 			return response{err: &Error{int32(status), string(diag)}}
 		}
@@ -82,14 +98,33 @@ func ViewBytes(name string) ([]byte, error) {
 // synchronization and bounds of the named kind. Do not save, transfer,
 // close or rebind the address. All work must finish before use returns.
 func UnsafeWithView(name, kind string, use func(unsafe.Pointer, uintptr) error) error {
-	if use == nil {
-		return &Error{Invalid, "missing view consumer"}
+	if use == nil || descriptorKind(kind) {
+		return &Error{Invalid, "expected pointer view consumer"}
 	}
+	return withView(name, kind, nil, use)
+}
+
+// UnsafeWithFD lends a DMA-BUF or sync descriptor for one synchronous callback.
+// Do not close it or keep it after use returns.
+func UnsafeWithFD(name, kind string, use func(int) error) error {
+	if use == nil || !descriptorKind(kind) {
+		return &Error{Invalid, "expected descriptor view consumer"}
+	}
+	var token C.uintptr_t
+	return withView(name, kind, &token, func(_ unsafe.Pointer, length uintptr) error {
+		if token == 0 || token > 1<<31 || length != 0 {
+			return &Error{Invalid, "invalid descriptor view"}
+		}
+		return use(int(token - 1))
+	})
+}
+
+func withView(name, kind string, token *C.uintptr_t, use func(unsafe.Pointer, uintptr) error) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	n, k := []byte(name), []byte(kind)
 	var view C.streaming_view
-	status := C.go_sdk_view(bytesPtr(n), C.size_t(len(n)), bytesPtr(k), C.size_t(len(k)), &view)
+	status := C.go_sdk_view(bytesPtr(n), C.size_t(len(n)), bytesPtr(k), C.size_t(len(k)), &view, token)
 	if status != C.STREAMING_OK {
 		return &Error{int32(status), "native view unavailable"}
 	}

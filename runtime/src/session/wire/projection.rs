@@ -91,6 +91,7 @@ fn isolated_hook_projection() -> Result<()> {
         let protocol = Protocol::select(&mut prefs)?;
         let selections = prefs.arrange(Slot::SessionHooks)?.plugins;
         assert_eq!(selections.len(), 2);
+        let viewer = crate::viewer::Viewer::test_reviewable();
         let mut session = Session::start_with(
             selections,
             Default::default(),
@@ -99,7 +100,7 @@ fn isolated_hook_projection() -> Result<()> {
             Arc::new(host),
             42,
             None,
-            Default::default(),
+            viewer.clone(),
             if sandbox {
                 Instance::<Stream>::isolated_fixture
             } else {
@@ -112,6 +113,22 @@ fn isolated_hook_projection() -> Result<()> {
                 "FieldA":["firstSample"], "FieldB":["secondSample"], "other":["unselected"]
             }}
         }))?;
+        let units = ACTIVE
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .listeners
+            .iter()
+            .map(|listener| listener.units.clone())
+            .collect::<Vec<_>>();
+        assert!(units.iter().all(|gate| !gate.load(Ordering::Acquire)));
+        viewer.test_confirm_video("core.session-hooks.first");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !units.iter().any(|gate| gate.load(Ordering::Acquire)) {
+            assert!(Instant::now() < deadline, "video approval was not applied");
+            thread::sleep(Duration::from_millis(2));
+        }
         message(6000, &[10]);
         message(6001, &[11]);
         arrival(12, 42, true, 2, 3, b"ab");

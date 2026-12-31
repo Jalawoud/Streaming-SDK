@@ -1,5 +1,5 @@
 //! One independent process per approved filter. No plugin pointers, callbacks, paths or sizes
-//! are accepted by the viewer. Only a complete, host-sized frame is returned.
+//! are accepted by the viewer. Replies have fixed host-selected sizes.
 use super::local::Image;
 use crate::{
     control::Result,
@@ -9,6 +9,8 @@ use crate::{
 use std::time::{Duration, Instant};
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(linux_pyrowave)]
+pub(crate) mod overlay;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::serve;
 #[cfg(target_os = "linux")]
@@ -30,6 +32,8 @@ pub(crate) struct Filter {
     child: Process,
     socket: Socket,
     output: Vec<u8>,
+    #[cfg(linux_pyrowave)]
+    sample: Option<overlay::Kind>,
 }
 
 // StreamingFrameMeta has no padding or pointers. The wire record is exactly 56 bytes.
@@ -65,6 +69,8 @@ impl Filter {
                 child: Process::Sdk(Box::new(process)),
                 socket,
                 output: vec![0; bytes],
+                #[cfg(linux_pyrowave)]
+                sample: None,
             };
             let options = serde_json::to_vec(&serde_json::json!({
                 "contract": "video-filter-worker/1", "id": owner, "settings": config,

@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #include "plugin_sandbox.h"
 #include "media_provider.h"
+#include "sampled_overlay.h"
 #include "plugin_api.h"
 #include <time.h>
 #include <dlfcn.h>
@@ -84,6 +85,9 @@ static uint64_t frame_clock_us(void) {
 // Child owns precisely one instance. Cache nothing in the parent.
 static const StreamingMediaV1 *table;
 static void *instance;
+static StreamingYuvOverlayV1 yuv;
+static StreamingLumaOverlayV2 luma;
+static StreamingLumaOverlayV1 badge;
 int streaming_worker_open(const char *image, const char *id, const StreamingSettingV1 *settings,
                    const uint32_t *mode, const char *node, uint64_t origin) {
   if (prctl(PR_SET_DUMPABLE, 0) || limit(RLIMIT_CORE, 0) ||
@@ -111,8 +115,24 @@ int streaming_worker_open(const char *image, const char *id, const StreamingSett
   }
   StreamingOpenV1 info = {.size=sizeof(info), .width=mode[0], .height=mode[1],
                    .fps=mode[2], .format=mode[3], .flags=mode[4], .settings=settings};
+  // Optional exports are discovered only here, under the same restrictions
+  // as the provider factory. They never replace the required filter ABI.
+  yuv = dlsym(lib, "streaming_yuv_overlay_v1");
+  luma = dlsym(lib, "streaming_luma_overlay_v2");
+  badge = dlsym(lib, "streaming_luma_overlay_v1");
   instance = table->open(&info);
   return instance ? 0 : -4;
+}
+
+// Private negotiation byte, shared with sandbox/worker/overlay.rs.
+uint8_t streaming_worker_overlay_kind(void) {
+  return yuv ? 3 : luma ? 2 : badge ? 1 : 0;
+}
+int streaming_worker_overlay(const uint8_t *src, size_t bytes, uint32_t flags,
+                             uint32_t *out, size_t words) {
+  if (yuv) return yuv(instance, src, bytes, flags, out, words);
+  if (luma) return luma(instance, src, bytes, out, words);
+  return badge ? badge(instance, src, bytes, out, words) : -1;
 }
 
 int streaming_worker_filter(uint8_t *data, size_t length, const StreamingFrameMeta *meta) {

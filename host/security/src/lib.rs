@@ -10,7 +10,7 @@ pub mod session;
 pub use chain::{
     Call, CallChain, CallSlot, Deferred, DeferredQueue, DeferredState, Exchange, Hop, Principal,
 };
-pub use combinations::{Combination, CombinationAction};
+pub use combinations::{Combination, CombinationAction, matches_pair};
 
 use std::{
     collections::BTreeMap,

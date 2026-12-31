@@ -375,6 +375,9 @@ mod tests {
             assert_eq!(response["pluginCount"], 1);
             assert_eq!(response["items"].as_array().unwrap().len(), 1);
             assert_eq!(response["items"][0]["version"], version);
+            let signed = &official()?.catalog.plugins[0];
+            assert_eq!(response["items"][0]["contract"], signed.contract);
+            assert_eq!(response["items"][0]["publisher"], signed.publisher);
         }
         let id = stable["items"][0]["id"].as_str().unwrap();
         let pin = stable["pin"].as_str().unwrap();

@@ -593,6 +593,7 @@ fn execute(manager: &Manager, command: Command) -> Result<Vec<u8>> {
                 .map(|m| {
                     json!({
                         "id":m.id,"name":m.name,"version":m.version,
+                        "contract":m.contract,"publisher":m.publisher,
                         "channel": if m.is_preview() { "pre-release" } else { "stable" }
                     })
                 })

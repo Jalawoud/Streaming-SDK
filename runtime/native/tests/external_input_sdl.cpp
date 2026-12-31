@@ -51,7 +51,7 @@ struct Fixture {
     SDL_GetVersion(&version);
     return version.minor == 32 && version.patch >= 50;
   }
-  void connect(uint16_t vendor) {
+  void connect(uint16_t vendor, uint16_t product) {
     SDL_VirtualJoystickDesc desc{};
     desc.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
     desc.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
@@ -59,6 +59,7 @@ struct Fixture {
     desc.nbuttons = SDL_CONTROLLER_BUTTON_MAX;
     desc.name = "Test controller";
     desc.vendor_id = vendor;
+    desc.product_id = product;
     desc.userdata = this;
     desc.Rumble = rumble;
     desc.RumbleTriggers = rumble;
@@ -79,8 +80,8 @@ int main() {
     return 77;
   }
   Fixture first{}, second{};
-  first.connect(0x054c);
-  second.connect(0x045e);
+  first.connect(0x054c, 0x0ce6);
+  second.connect(0x045e, 0x028e);
   assert(!SDL_JoystickSetVirtualButton(first.pad, SDL_CONTROLLER_BUTTON_A, 1));
   assert(!SDL_JoystickSetVirtualButton(first.pad, SDL_CONTROLLER_BUTTON_GUIDE, 1));
   assert(!SDL_JoystickSetVirtualAxis(second.pad, SDL_CONTROLLER_AXIS_RIGHTX, -12345));
@@ -150,7 +151,7 @@ int main() {
 
   SDL_JoystickClose(second.pad);
   assert(!SDL_JoystickDetachVirtual(1));
-  second.connect(0x045e);
+  second.connect(0x045e, 0x028e);
   assert(sdl_snapshot(host, snapshot, true));
   assert(snapshot.pads[1].token != reply.token);
   unsigned before = second.pulses;
@@ -207,7 +208,7 @@ int main() {
       break;
     }
   }
-  first.connect(0x054c);
+  first.connect(0x054c, 0x0ce6);
   assert(sdl_snapshot(host, snapshot, true, true));
   for (const auto &pad : snapshot.pads) {
     assert(pad.token != retired_token);
