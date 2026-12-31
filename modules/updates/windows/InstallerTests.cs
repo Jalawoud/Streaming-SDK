@@ -11,7 +11,25 @@ namespace Streaming.Distribution {
                 name = product + "Setup.exe", state = "uploaded", digest = "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", size = 3,
                 browser_download_url = "https://github.com/Nonary/" + product + "/releases/download/" + version + "/" + product + "Setup.exe" }} };
         }
+        static void CheckFeed() {
+            // An empty release array never asks .NET Framework for the nested contracts.
+            var asset = Make("v80.1.0").assets[0];
+            string json = "[{\"tag_name\":\"v80.1.0\",\"draft\":false,\"prerelease\":false,\"immutable\":true,"
+                + "\"assets\":[{\"name\":\"" + asset.name + "\",\"state\":\"uploaded\",\"size\":3,"
+                + "\"digest\":\"" + asset.digest + "\",\"browser_download_url\":\"" + asset.browser_download_url + "\"}]}]";
+            using (var feed = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json))) {
+                var offer = I.ReadOffer(feed, "Stable");
+                Expect(offer != null && offer.Version == new Version("80.1.0"));
+                Expect(offer.File.digest == asset.digest && offer.File.size == asset.size);
+            }
+            foreach (var invalid in new [] {"draft", "prerelease"}) {
+                string flagged = json.Replace(invalid + "\":false", invalid + "\":true");
+                using (var feed = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(flagged)))
+                    Expect(I.ReadOffer(feed, "Stable") == null);
+            }
+        }
         static void Main(string[] args) {
+            CheckFeed();
             var release = Make("v80.1.0");
             var preview = Make("v80.2.0-beta.1");
             var list = new [] {Make("v0.0.1"), preview, release, Make(Distribution.Version)};

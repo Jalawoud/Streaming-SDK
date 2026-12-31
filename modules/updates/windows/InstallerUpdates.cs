@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -29,14 +30,16 @@ namespace Streaming.Distribution {
             internal Asset File;
         }
 #pragma warning disable 0649
+        [DataContract]
         public sealed class Release {
-            public string tag_name;
-            public bool draft, prerelease, immutable;
-            public Asset[] assets;
+            [DataMember] public string tag_name;
+            [DataMember] public bool draft, prerelease, immutable;
+            [DataMember] public Asset[] assets;
         }
+        [DataContract]
         public sealed class Asset {
-            public string name, digest, state, browser_download_url;
-            public long size;
+            [DataMember] public string name, digest, state, browser_download_url;
+            [DataMember] public long size;
         }
 #pragma warning restore 0649
         internal static Offer Select(Release[] releases, string channel) {
@@ -89,13 +92,16 @@ namespace Streaming.Distribution {
                 output.Write(bytes, 0, n);
             }
         }
-        internal static Offer Check(string channel) {
-            using (var response = Get("https://api.github.com/repos/" + Repo + "/releases?per_page=30", false))
+        internal static Offer ReadOffer(Stream input, string channel) {
             using (var data = new MemoryStream()) {
-                Copy(response.GetResponseStream(), data, 8 << 20);
+                Copy(input, data, 8 << 20);
                 data.Position = 0;
                 return Select((Release[])new DataContractJsonSerializer(typeof(Release[])).ReadObject(data), channel);
             }
+        }
+        internal static Offer Check(string channel) {
+            using (var response = Get("https://api.github.com/repos/" + Repo + "/releases?per_page=30", false))
+                return ReadOffer(response.GetResponseStream(), channel);
         }
         internal static bool Matches(Stream file, Asset asset) {
             file.Position = 0;
