@@ -63,7 +63,9 @@ impl Command {
             ["video-fixture" | "demo-video", ..] => Self::Video,
             ["--audio-worker" | "--local-audio-worker", ..]
             | ["data-stream-v1", "audio-output"] => Self::Audio,
-            ["audio-fixture"] => Self::AudioFixture,
+            // Both forms delegate output to a separate audio worker. The
+            // fixture process itself holds no package callbacks.
+            ["audio-fixture"] | ["audio-fixture", "--channels=2"] => Self::AudioFixture,
             ["data-stream-v1", "data-output"] => Self::Data,
             ["input-status"] => Self::Input,
             ["plugins", "check-media"] => Self::CheckMedia,
@@ -408,5 +410,140 @@ mod tests {
         assert!(check.allows("video-pacing", 1, "settings"));
         assert!(!Command::Audio.permits(Slot::Renderer));
         assert!(!Command::Data.permits(Slot::Audio));
+    }
+
+    #[test]
+    fn command_grants_are_exact_and_revocable() {
+        use Slot::*;
+        let all = [
+            LauncherUi,
+            ClientProtocol,
+            Pacing,
+            Host,
+            Session,
+            SessionHooks,
+            Decoder,
+            Renderer,
+            VideoFilter,
+            VideoRepair,
+            VideoSource,
+            VideoDraw,
+            Controllers,
+            Desktop,
+            Audio,
+            Data,
+        ];
+        let media = &all[3..];
+        let video = [
+            Pacing,
+            Decoder,
+            Renderer,
+            VideoFilter,
+            VideoRepair,
+            VideoSource,
+            VideoDraw,
+        ];
+        let cases: &[(&[&str], Command, &[Slot])] = &[
+            (&["plugins", "manage", "state"], Command::Unprivileged, &[]),
+            (
+                &["probe", "127.0.0.1"],
+                Command::Host("probe".into()),
+                &[Host],
+            ),
+            (&["stream", "127.0.0.1", "game"], Command::Stream, &all[2..]),
+            (&["video-fixture", "clip"], Command::Video, &video),
+            (&["demo-video"], Command::Video, &video),
+            (&["--audio-worker"], Command::Audio, &[Audio]),
+            (&["--local-audio-worker", "2"], Command::Audio, &[Audio]),
+            (
+                &["data-stream-v1", "audio-output"],
+                Command::Audio,
+                &[Audio],
+            ),
+            (&["data-stream-v1", "data-output"], Command::Data, &[Data]),
+            (&["audio-fixture"], Command::AudioFixture, &[]),
+            (
+                &["audio-fixture", "--channels=2"],
+                Command::AudioFixture,
+                &[],
+            ),
+            (&["input-status"], Command::Input, &[Controllers]),
+            (&["plugins", "check-media"], Command::CheckMedia, media),
+            (
+                &["plugins", "check-pacing"],
+                Command::CheckPacing,
+                &[Pacing],
+            ),
+        ];
+        for args in [
+            &["audio-fixture", "--channels=6"][..],
+            &["data-stream-v1", "video-render"],
+            &["plugins", "check-media", "extra"],
+        ] {
+            assert!(Command::select(args).is_none());
+        }
+        let mut checks = 0;
+        for (args, command, slots) in cases {
+            let selected = Command::select(args).unwrap_or(Command::Unprivileged);
+            assert_eq!(selected, *command, "{args:?}");
+            for slot in all {
+                for (settings, plan) in [(false, false), (true, false), (false, true), (true, true)]
+                {
+                    checks += 1;
+                    let grant = selected.binding_callbacks(slot, "core.fixture", settings, plan);
+                    if !slots.contains(&slot) {
+                        assert!(grant.is_err(), "{args:?} {slot:?}");
+                        continue;
+                    }
+                    let grant = grant.unwrap();
+                    let mut expected = vec!["inspect"];
+                    match command {
+                        Command::CheckMedia => (),
+                        Command::CheckPacing => {
+                            if settings {
+                                expected.push("settings");
+                            }
+                        }
+                        _ => {
+                            expected.push("open");
+                            if settings {
+                                expected.push("settings");
+                            }
+                            match slot {
+                                Host => expected.push(if *command == Command::Stream {
+                                    "authorize"
+                                } else {
+                                    "probe"
+                                }),
+                                Controllers if *command == Command::Stream => {
+                                    expected.extend(["map", "telemetry", "feedback_at"]);
+                                }
+                                Renderer => expected.push("window"),
+                                Decoder if plan => expected.push("decoder-plan"),
+                                VideoDraw if plan => expected.push("effect-plan"),
+                                VideoDraw | VideoRepair | VideoSource => expected.push("device"),
+                                _ => (),
+                            }
+                        }
+                    }
+                    assert_eq!(grant.grants().level(), Level::User);
+                    assert_eq!(grant.grants().operations().len(), expected.len());
+                    for operation in &expected {
+                        assert!(grant.allows(slot.interface(), 1, operation));
+                        assert!(!grant.allows(slot.interface(), 2, operation));
+                        assert!(!grant.allows_worker(operation));
+                    }
+                    grant.revoke();
+                    for operation in expected {
+                        assert!(!grant.allows(slot.interface(), 1, operation));
+                    }
+                }
+            }
+            eprintln!(
+                "PASS {command:?} {args:?} across {} slots and four grant variants",
+                all.len()
+            );
+        }
+        assert_eq!(checks, 896);
     }
 }
