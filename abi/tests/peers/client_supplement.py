@@ -101,4 +101,86 @@ def catalog(root):
     s.run(subset=True)
 
 
-CASES = {"pairing": pairing, "session": session, "renderer": renderer, "catalog": catalog}
+def upgrade(root):
+    """Cache two signed data-only releases, then update offline after channel approval."""
+    from tempfile import TemporaryDirectory
+    from plugin_repository_cases import PLUGIN, openssl, release
+    private, bundled = root / "profile", root / "bundle"
+    private.mkdir(mode=0o700)
+    bundled.mkdir(mode=0o700)
+    config = dict(id="org.example.upgrade", version="1.0.0", private_data=str(private),
+                  bundled_plugins=str(bundled))
+    archive = root / "local.zip"
+    with TemporaryDirectory(dir=root) as work:
+        keys = Path(work)
+        openssl(keys, "genpkey", "-algorithm", "Ed25519", "-out", "publisher")
+        public = openssl(keys, "pkey", "-in", "publisher", "-pubout", "-outform", "der")[-32:]
+        first = release(keys, public, 1, [1, 0, 3, 2])
+        second = release(keys, public, 2, [2, 3, 0, 1])
+        stable, candidate = (json.loads(json.loads(x.pop("/index.json"))["catalog"])
+                             for x in (first, second))
+        candidate["plugins"][0]["version"] = "2.0.0-rc.1"
+        candidate["plugins"].extend(stable["plugins"])
+        catalog = json.dumps(candidate)
+        (keys / "message").write_bytes(catalog.encode())
+        signature = openssl(keys, "pkeyutl", "-sign", "-rawin", "-inkey", "publisher",
+                            "-in", "message")
+        index = dict(key=public.hex(), catalog=catalog, signature=signature.hex())
+        with zipfile.ZipFile(archive, "w") as bundle:
+            bundle.writestr("index.json", json.dumps(index))
+            for path, data in {**first, **second}.items():
+                bundle.writestr(path.removeprefix("/"), data)
+
+    preview = {}
+
+    def reviewed(raw):
+        preview.update(json.loads(raw)["preview"])
+        return preview["items"][0]["version"] == "1.0.0"
+
+    s = Scenario("client", dict(config, name="Update test"))
+    s.call("plugins.request", ["preview", str(archive), "zip"], reviewed)
+    s.run(subset=True)
+    s = Scenario("client", dict(config, name="Update test"))
+    s.call("plugins.request", ["install-release", str(archive), "zip", preview["pin"], PLUGIN],
+           lambda raw: json.loads(raw)["state"]["installed"][0]["version"] == "1.0.0")
+    s.error("plugins.update", PLUGIN, 2, lambda msg: b"no newer version" in msg)
+    s.run(subset=True)
+    archive.unlink()
+    s = Scenario("client", dict(config, name="Update test"))
+    s.call("plugins.request", ["channel", PLUGIN, preview["address"], "pre-release"],
+           lambda raw: json.loads(raw)["state"]["installed"][0]["updateAvailable"] is True)
+    s.call("plugins.update", PLUGIN, lambda raw: all(
+        json.loads(raw)["installed"][0][key] == value for key, value in
+        [("version", "2.0.0-rc.1"), ("packageStatus", "verified"), ("updateAvailable", False)]))
+    s.run(subset=True)
+    installed = {}
+
+    def receipt(raw):
+        installed.update(json.loads(raw)["installed"][PLUGIN])
+        return (installed["key"] == public.hex() and installed["repo"] == preview["address"]
+                and installed["manifest"]["sha256"] == candidate["plugins"][0]["sha256"])
+
+    s = Scenario("repository", config)
+    s.call("store.verify", PLUGIN, None)
+    s.call("store.read", result=receipt)
+    s.error("artifact", [preview["address"], PLUGIN, None], 2,
+            lambda msg: msg.startswith(b"reimport: "))
+    s.error("map", 0x1000, 1, b"no matching verified operation")
+    s.run(subset=True)
+    pinned = dict(id=PLUGIN, contract="controller/face-map/1", publisher_key=list(public),
+                  sha256=list(bytes.fromhex(installed["manifest"]["sha256"])))
+    data = {key: list(bytes.fromhex(installed[key])) for key in ("bytes", "signature")}
+    s = Scenario("repository", dict(offline=pinned, artifact=data), peer=False)
+    s.call("map", 0x1000, 0x4000)
+    s.call("release", result=None)
+    s.error("map", 0x1000, 1, b"no matching verified operation")
+    s.run(subset=True)
+    s = Scenario("client", dict(config, name="Update test"))
+    s.call("plugins.uninstall", PLUGIN, lambda raw: json.loads(raw)["installed"] == [])
+    s.call("plugins.remove_repository", preview["address"],
+           lambda raw: all(row["official"] for row in json.loads(raw)["repositories"]))
+    s.run(subset=True)
+
+
+CASES = {"upgrade": upgrade, "pairing": pairing, "session": session,
+         "renderer": renderer, "catalog": catalog}
