@@ -1554,8 +1554,38 @@ static void timed_slot_provider_test(const char *path)
 #endif
 }
 
+static void slow_feedback_output(void)
+{
+    FILE *output = tmpfile();
+    assert(output);
+    // Hold the writer at its first write. The tracker must still finish
+    // filling the queue, with a complete, ordered prefix and no torn lines.
+    flockfile(output);
+    struct feedback_log *log = feedback_log_open(output);
+    assert(log);
+    feedback_print(log, "%0500d\n", 1);
+    for (unsigned i = 0; i <= FEEDBACK_LOG_CAPACITY; ++i)
+        feedback_print(log, "event %u\n", i);
+    assert(log->omitted == 2);
+    funlockfile(output);
+    // Reuse the same slots after draining and finish with work outstanding.
+    while (SDL_SemValue(log->free_slots) != FEEDBACK_LOG_CAPACITY) SDL_Delay(1);
+    for (unsigned i = FEEDBACK_LOG_CAPACITY; i < FEEDBACK_LOG_CAPACITY * 2; ++i)
+        feedback_print(log, "event %u\n", i);
+    assert(log->omitted == 2);
+    feedback_log_close(log);
+    rewind(output);
+    for (unsigned i = 0; i < FEEDBACK_LOG_CAPACITY * 2; ++i) {
+        unsigned id;
+        assert(fscanf(output, "event %u\n", &id) == 1 && id == i);
+    }
+    assert(fgetc(output) == EOF && !ferror(output));
+    fclose(output);
+}
+
 int main(int argc, char **argv)
 {
+    slow_feedback_output();
     buffer_hud_test();
     ordinary_hud_test();
     for (int deferred=0; deferred<=1; ++deferred) {
@@ -1624,7 +1654,8 @@ int main(int argc, char **argv)
     for (unsigned i = 2; i <= 10; ++i) {
         ml_feedback_request(tracker, i);
     }
-    assert(ml_feedback_enable_logging(tracker));
+    struct feedback_log *active = tracker->log_frames;
+    assert(ml_feedback_enable_logging(tracker) && tracker->log_frames == active);
     assert(tracker->requested == 8 && tracker->capacity == 1);
     assert(wl_display_flush(fixture.client) >= 0);
     assert(wl_event_loop_dispatch(wl_display_get_event_loop(fixture.server), 0) == 0);

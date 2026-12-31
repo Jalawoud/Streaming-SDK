@@ -22,6 +22,7 @@ typedef uint64_t (*StreamingReadHeader)(uint32_t sequence, uint32_t rtp, uint64_
 #include "commit-timing-client.h"
 #include "repair_planning.h"
 #include "wayland_cadence.h"
+#include "wayland_log.h"
 #include "fifo_trials.h"
 #include "presentation_timing.h"
 #include "stream_stats.h"
@@ -73,7 +74,8 @@ struct tracker {
     int clock_known;
     // Diagnostics can share a pacing or timing tracker without changing
     // whether surface transitions reset or permanently stop correlation.
-    int reset_on_suspend, log_frames;
+    int reset_on_suspend;
+    struct feedback_log *log_frames;
     int scheduled, adaptive, latch;
     StreamingFixedHistory flips;
     uint64_t hud_receive, hud_last, hud_last_id, hud_committed;
@@ -467,9 +469,8 @@ static int retire_callback(struct feedback *sample)
         return 0;
     }
     ++sample->owner->retired_callbacks;
-    printf("[wayland] retired callback frame=%" PRIu64 " generation=%" PRIu64 " feedback=%u\n",
+    feedback_print(sample->owner->log_frames, "[wayland] retired callback frame=%" PRIu64 " generation=%" PRIu64 " feedback=%u\n",
            sample->frame, sample->generation, wl_proxy_get_id((struct wl_proxy *)sample->proxy));
-    fflush(stdout);
     finish(sample);
     return 1;
 }
@@ -652,12 +653,11 @@ static void presented(void *data, struct wp_presentation_feedback *proxy,
         whole_feedback(t, 0, 0);
     }
     if (!t->log_frames) { finish(sample); return; }
-    printf("[wayland] presented frame=%" PRIu64 " feedback=%u clock=%u seconds=%" PRIu64
+    feedback_print(t->log_frames, "[wayland] presented frame=%" PRIu64 " feedback=%u clock=%u seconds=%" PRIu64
            " nanoseconds=%u refresh_ns=%u sequence=%" PRIu64 " flags=0x%x generation=%" PRIu64 "\n",
            sample->frame, wl_proxy_get_id((struct wl_proxy *)proxy), sample->owner->clock,
            (uint64_t)sec_hi << 32 | sec_lo, nsec, refresh,
            (uint64_t)seq_hi << 32 | seq_lo, flags, sample->generation);
-    fflush(stdout);
     finish(sample);
 }
 
@@ -678,9 +678,8 @@ static void discarded(void *data, struct wp_presentation_feedback *proxy)
     drop_deferred(sample->owner, "discard_overlap");
     sample->owner->sync = (StreamingFlipSync){0};
     if (!sample->owner->log_frames) { finish(sample); return; }
-    printf("[wayland] discarded frame=%" PRIu64 " feedback=%u generation=%" PRIu64 "\n",
+    feedback_print(sample->owner->log_frames, "[wayland] discarded frame=%" PRIu64 " feedback=%u generation=%" PRIu64 "\n",
            sample->frame, wl_proxy_get_id((struct wl_proxy *)proxy), sample->generation);
-    fflush(stdout);
     finish(sample);
 }
 
@@ -694,7 +693,7 @@ static void clock_id(void *data, struct wp_presentation *proxy, uint32_t clock)
     struct tracker *tracker = data;
     tracker->clock = clock;
     tracker->clock_known = 1;
-    printf("[wayland] compositor clock=%u generation=%" PRIu64 "\n", clock, tracker->generation);
+    feedback_print(tracker->log_frames, "[wayland] compositor clock=%u generation=%" PRIu64 "\n", clock, tracker->generation);
 }
 
 static const struct wp_presentation_listener presentation_listener = { clock_id };
@@ -742,7 +741,7 @@ static void dispose_pending(struct tracker *tracker)
                 trace_result(tracker->pending[i].trace_id, "disposed");
                 ++tracker->disposed;
                 if (tracker->log_frames)
-                    printf("[wayland] disposed frame=%" PRIu64 " feedback=%u generation=%" PRIu64 "\n",
+                    feedback_print(tracker->log_frames, "[wayland] disposed frame=%" PRIu64 " feedback=%u generation=%" PRIu64 "\n",
                            tracker->pending[i].frame,
                            wl_proxy_get_id((struct wl_proxy *)tracker->pending[i].proxy),
                            tracker->pending[i].generation);
@@ -787,14 +786,13 @@ void ml_feedback_resize(struct tracker *tracker)
                 if (sample->proxy && !sample->retired) {
                     sample->retired = 1;
                     ++tracker->disposed;
-                    printf("[wayland] retired frame=%" PRIu64 " feedback=%u generation=%" PRIu64 "\n",
+                    feedback_print(tracker->log_frames, "[wayland] retired frame=%" PRIu64 " feedback=%u generation=%" PRIu64 "\n",
                            sample->frame, wl_proxy_get_id((struct wl_proxy *)sample->proxy),
                            sample->generation);
                 }
             }
-            printf("[wayland] resize generation=%" PRIu64 "; withholding until drawable settles\n",
+            feedback_print(tracker->log_frames, "[wayland] resize generation=%" PRIu64 "; withholding until drawable settles\n",
                    tracker->generation);
-            fflush(stdout);
         }
         // Old proxies still consume their slots until the compositor responds.
         // Rapid resizes cannot accumulate unbounded server-side objects.
@@ -809,7 +807,7 @@ static int same_surface(struct tracker *tracker, struct wl_display *display,
     if (display != tracker->display || surface != tracker->surface ||
         wl_proxy_get_id((struct wl_proxy *)surface) != tracker->surface_id) {
         suspend_tracker(tracker);
-        printf("[wayland] SDL surface identity changed; further correlation disabled\n");
+        feedback_print(tracker->log_frames, "[wayland] SDL surface identity changed; further correlation disabled\n");
         return 0;
     }
     return 1;
@@ -835,8 +833,7 @@ static int observe_window(struct tracker *tracker)
     int error = wl_display_get_error(tracker->display);
     if (error) {
         suspend_tracker(tracker);
-        printf("[wayland] display error=%d; further correlation disabled\n", error);
-        fflush(stdout);
+        feedback_print(tracker->log_frames, "[wayland] display error=%d; further correlation disabled\n", error);
         return 0;
     }
     // SDL owns socket reads. Check only terminal readiness, without consuming
@@ -846,9 +843,8 @@ static int observe_window(struct tracker *tracker)
     if (status < 0 || (connection.revents & (POLLHUP | POLLERR | POLLNVAL))) {
         int probe_error = connection.fd < 0 ? EBADF : (status < 0 ? errno : 0);
         suspend_tracker(tracker);
-        printf("[wayland] display socket unavailable; revents=0x%x probe_error=%d; further correlation disabled\n",
+        feedback_print(tracker->log_frames, "[wayland] display socket unavailable; revents=0x%x probe_error=%d; further correlation disabled\n",
                (unsigned)connection.revents, probe_error);
-        fflush(stdout);
         return 0;
     }
     if (!tracker->window) {
@@ -881,9 +877,8 @@ void ml_feedback_after_present(struct tracker *tracker)
     }
     if (tracker->submitted_width == tracker->width &&
         tracker->submitted_height == tracker->height && --tracker->settling == 0) {
-        printf("[wayland] drawable stable generation=%" PRIu64 " width=%d height=%d\n",
+        feedback_print(tracker->log_frames, "[wayland] drawable stable generation=%" PRIu64 " width=%d height=%d\n",
                tracker->generation, tracker->width, tracker->height);
-        fflush(stdout);
     }
 }
 
@@ -964,6 +959,7 @@ void ml_feedback_close(struct tracker *tracker)
     if (tracker->queue) {
         wl_event_queue_destroy(tracker->queue);
     }
+    feedback_log_close(tracker->log_frames);
     if (tracker->scheduled)
         printf("[ullm] peak pending=%u waits=%" PRIu64 " timeouts=%" PRIu64 "\n",
                tracker->high_water, tracker->waits, tracker->timeouts);
@@ -1054,9 +1050,12 @@ struct tracker *ml_feedback_rebind(void *window, void *display, uint64_t generat
         return NULL;
     }
     t->generation = generation + 1;
-    t->log_frames = 1;
-    printf("[wayland] owned replacement tracker opened generation=%" PRIu64 "\n", t->generation);
-    fflush(stdout);
+    t->log_frames = feedback_log_open(stdout);
+    if (!t->log_frames) {
+        ml_feedback_close(t);
+        return NULL;
+    }
+    feedback_print(t->log_frames, "[wayland] owned replacement tracker opened generation=%" PRIu64 "\n", t->generation);
     return t;
 }
 
@@ -1065,8 +1064,8 @@ int ml_feedback_enable_logging(struct tracker *t)
     // Registry discovery is asynchronous. A new Wayland tracker can still
     // be waiting for wp_presentation and its clock when logging is enabled.
     if (!t || t->x11.policy || t->suspended) return 0;
-    t->log_frames = 1;
-    return 1;
+    if (!t->log_frames) t->log_frames = feedback_log_open(stdout);
+    return t->log_frames != NULL;
 }
 
 void ml_feedback_suspend(struct tracker *tracker)
@@ -1087,7 +1086,7 @@ void ml_feedback_suspend(struct tracker *tracker)
     }
     if ((tracker->requested || ml_feedback_diagnostic(tracker)) && !tracker->suspended) {
         suspend_tracker(tracker);
-        printf("[wayland] surface transition; further correlation suspended\n");
+        feedback_print(tracker->log_frames, "[wayland] surface transition; further correlation suspended\n");
     }
 }
 
@@ -2052,12 +2051,11 @@ static void request_frame(struct tracker *tracker, uint64_t frame, int inactive,
                     tracker->high_water = tracker->outstanding;
             }
             if (!tracker->log_frames) return;
-            printf("[wayland] requested frame=%" PRIu64 " surface=%u feedback=%u generation=%" PRIu64
+            feedback_print(tracker->log_frames, "[wayland] requested frame=%" PRIu64 " surface=%u feedback=%u generation=%" PRIu64
                    " width=%d height=%d\n",
                    frame, wl_proxy_get_id((struct wl_proxy *)tracker->surface),
                    wl_proxy_get_id((struct wl_proxy *)sample->proxy), tracker->generation,
                    tracker->width, tracker->height);
-            fflush(stdout);
             return;
         }
     }

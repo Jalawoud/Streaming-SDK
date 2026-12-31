@@ -175,7 +175,9 @@ For each draw binding on the built-in compositor, the benchmark reports
 how many effects succeeded, how many layer passes ran, how often the
 clipped layer had a visible area, how many visible passes repainted and
 the longest CPU callback in microseconds. A retained layer can stay visible
-for several frames between updates. Verify the pixels separately. These
+for several frames between updates. `visible_tail` counts consecutive
+visible passes ending at the final pass, including retained pixels. A
+hidden or failed pass resets it. Verify the pixels separately. These
 counters exclude warmup and do not measure scanout or shader execution time.
 
 For a live stream, pass `--wayland-feedback` to collect the same draw
@@ -187,6 +189,14 @@ both. The compositor reports discarded presentations separately.
 On Linux the OpenGL presenter prepares eligible, approved shared textures
 at the initial output size before the receive queue starts filling. This
 does not submit a frame. A later resize still requires new textures.
+
+Wayland frame diagnostics use a separate writer only when enabled. Each
+tracker queues up to 1,024 messages so a stalled output file does not stop
+the presentation thread. Accepted messages drain before the totals at
+shutdown. An `incomplete feedback log` warning means the queue overflowed,
+a message did not fit or the writer encountered an error. Discard that run
+for per-frame timing analysis. Correlate by frame ID and compositor time
+because log delivery can lag presentation.
 
 Use `--wayland-feedback` to log actual compositor callbacks. The client reuses an existing pacing or timing subscription. A missing callback stays unmeasured. Use `--timing-feed=NEW-FILE` for the JSON Lines feed and `--trace-dir=ABSOLUTE-DIRECTORY` for diagnostics. Linux PyroWave builds also run SDR decoder calibration. HDR recommendations require the Windows display probe.
 
