@@ -181,6 +181,16 @@ The separate `fixture effect plans` line counts successful numerical passes
 and the frames that used sharp scaling, debanding or dithering. Two cooperating
 providers can contribute to one pass with no per-frame effect callbacks.
 
+For a live stream, pass `--wayland-feedback` to collect the same draw
+counters over the whole session, including startup. At shutdown,
+`stream ingress` separates units discarded during playback from units
+still pending when the client stopped. The older transport total includes
+both. The compositor reports discarded presentations separately.
+
+On Linux the OpenGL presenter prepares eligible, approved shared textures
+at the initial output size before the receive queue starts filling. This
+does not submit a frame. A later resize still requires new textures.
+
 Use `--wayland-feedback` to log actual compositor callbacks. The client reuses an existing pacing or timing subscription. A missing callback stays unmeasured. Use `--timing-feed=NEW-FILE` for the JSON Lines feed and `--trace-dir=ABSOLUTE-DIRECTORY` for diagnostics. Linux PyroWave builds also run SDR decoder calibration. HDR recommendations require the Windows display probe.
 
 A replacement renderer owns final presentation, including any drawing, HUD, pacing and repair. The runtime rejects incompatible timing feeds and stats layouts. See the [provider headers](../client/include).

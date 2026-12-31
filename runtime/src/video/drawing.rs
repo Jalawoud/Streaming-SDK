@@ -92,7 +92,7 @@ impl DrawCounts {
 // Several providers can contribute to one numerical shader pass. The
 // compositor reports a single result, never one effect callback per plan.
 #[derive(Default)]
-struct DrawBenchmark {
+struct CompositorCounts {
     bindings: BTreeMap<String, DrawCounts>,
     plans: u64,
     sharp: u64,
@@ -100,7 +100,7 @@ struct DrawBenchmark {
     dither: u64,
 }
 
-impl DrawBenchmark {
+impl CompositorCounts {
     fn applied(&mut self, plan: EffectPlan) {
         self.plans += 1;
         self.sharp += u64::from(plan.scale != 0);
@@ -114,7 +114,7 @@ pub(super) struct Drawing {
     draws: Plugins<VideoDraw>,
     sources: Plugins<VideoSource>,
     load: BTreeMap<String, Load>,
-    benchmark: Option<DrawBenchmark>,
+    counts: Option<CompositorCounts>,
     // Longer than this, and a plugin is eating the time that pacing needs to
     // hit its deadline.
     budget_us: u64,
@@ -172,7 +172,7 @@ impl Drawing {
             draws,
             sources,
             load: Default::default(),
-            benchmark: None,
+            counts: None,
             budget_us: 250_000 / mode.fps.max(1) as u64,
             viewport: None,
             panels: vec![],
@@ -247,8 +247,8 @@ impl Drawing {
     }
 
     #[cfg(streaming_media)]
-    pub(super) fn start_benchmark(&mut self) {
-        self.benchmark = Some(DrawBenchmark {
+    pub(super) fn start_counts(&mut self) {
+        self.counts = Some(CompositorCounts {
             bindings: self
                 .draws
                 .running()
@@ -260,20 +260,20 @@ impl Drawing {
 
     #[cfg(all(test, target_os = "linux", streaming_media))]
     pub(super) fn measured_plans(&self) -> (u64, u64, u64, u64) {
-        let c = self.benchmark.as_ref().unwrap();
+        let c = self.counts.as_ref().unwrap();
         (c.plans, c.sharp, c.deband, c.dither)
     }
 
     #[cfg(streaming_media)]
-    pub(super) fn report_benchmark(&mut self) {
-        if let Some(counts) = self.benchmark.take() {
+    pub(super) fn report_counts(&mut self, source: &'static str) {
+        if let Some(counts) = self.counts.take() {
             println!(
-                "fixture effect plans: applied={} sharp={} deband={} dither={}",
+                "{source} effect plans: applied={} sharp={} deband={} dither={}",
                 counts.plans, counts.sharp, counts.deband, counts.dither
             );
             for (id, c) in counts.bindings {
                 println!(
-                    "fixture draw: {id} effects={} layers={} visible={} repaints={} max_cpu_us={}",
+                    "{source} draw: {id} effects={} layers={} visible={} repaints={} max_cpu_us={}",
                     c.effects, c.layers, c.visible, c.repaints, c.max_cpu_us
                 );
             }
@@ -350,7 +350,7 @@ impl Drawing {
 
         self.raise = None;
         self.viewport = (inputs.moves != 0).then_some(inputs.shown);
-        if let Some(benchmark) = &mut self.benchmark {
+        if let Some(benchmark) = &mut self.counts {
             // Vulkan and D3D report numerical plan completion here. GL
             // applies it earlier, during the planar upload.
             if inputs.effect.result == 1

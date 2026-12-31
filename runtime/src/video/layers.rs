@@ -136,7 +136,7 @@ impl PostProcess for crate::plugins::LumaLut {
 // swapchain and report correlated display feedback separately from submit.
 pub(super) trait Renderer {
     #[cfg(streaming_media)]
-    fn fixture_drawing(&mut self) -> Option<&mut drawing::Drawing> {
+    fn measured_drawing(&mut self) -> Option<&mut drawing::Drawing> {
         None
     }
     #[cfg(windows)]
@@ -366,7 +366,7 @@ crate::plugins::builtin!(
 
 impl Renderer for SdlRenderer<'_> {
     #[cfg(sdl_presenter)]
-    fn fixture_drawing(&mut self) -> Option<&mut drawing::Drawing> {
+    fn measured_drawing(&mut self) -> Option<&mut drawing::Drawing> {
         Some(&mut self.drawing.as_mut()?.plugins)
     }
     #[cfg(target_os = "linux")]

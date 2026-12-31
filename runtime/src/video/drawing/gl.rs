@@ -189,7 +189,7 @@ impl GlDrawing {
             };
         if !ok {
             self.plugins.drop_plans("effect plan failed on OpenGL");
-        } else if let Some(counts) = &mut self.plugins.benchmark {
+        } else if let Some(counts) = &mut self.plugins.counts {
             counts.applied(plan);
         }
         ok

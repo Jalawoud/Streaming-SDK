@@ -1242,7 +1242,7 @@ impl Drop for Presenter {
 }
 
 impl Renderer for Presenter {
-    fn fixture_drawing(&mut self) -> Option<&mut Drawing> {
+    fn measured_drawing(&mut self) -> Option<&mut Drawing> {
         self.drawing.as_mut()
     }
     fn viewport(&self) -> Option<Viewport> {

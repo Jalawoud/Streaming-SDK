@@ -235,7 +235,7 @@ fn observe(pq: bool) -> Result<()> {
             STREAMING_DRAW_VULKAN,
         )?);
         Factories::<VideoDraw>::take_shared_draws();
-        drawing.as_mut().unwrap().start_benchmark();
+        drawing.as_mut().unwrap().start_counts();
         for id in 1..=if pq || count == 2 { 4 } else { 2 } {
             if !pq && id == 3 {
                 leases["core.video-draw.plan"].revoke();

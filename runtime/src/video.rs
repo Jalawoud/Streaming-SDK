@@ -372,6 +372,13 @@ impl Queue {
         crate::session::wire::ingress(self.units.len(), self.dropped);
     }
 
+    // A user stop can leave perfectly valid access units in the queue.
+    // Report these separately from losses that interrupted playback.
+    pub(crate) fn close_counts(&mut self) -> (u64, u64) {
+        let discarded = self.dropped;
+        (discarded, self.close() - discarded)
+    }
+
     pub fn close(&mut self) -> u64 {
         self.closed = true;
         self.break_chain();
@@ -2190,6 +2197,20 @@ pub enum DecodeProgress {
 }
 
 impl Playback<'_> {
+    pub(crate) fn start_draw_counts(&mut self) {
+        #[cfg(streaming_media)]
+        if let Some(drawing) = self.renderer.measured_drawing() {
+            drawing.start_counts();
+        }
+    }
+    pub(crate) fn report_draw_counts(&mut self, source: &'static str) {
+        #[cfg(streaming_media)]
+        if let Some(drawing) = self.renderer.measured_drawing() {
+            drawing.report_counts(source);
+        }
+        #[cfg(not(streaming_media))]
+        let _ = source;
+    }
     pub fn enable_wayland_feedback(&mut self) {
         self.renderer.enable_feedback();
     }
@@ -3353,11 +3374,8 @@ pub(crate) fn fixture(
             if sequence == warmup && benchmark_seconds.is_some() {
                 let s = &playback.stats;
                 start_counts = (s.units, s.decoded, s.presented);
-                #[cfg(streaming_media)]
-                if let Some(drawing) = playback.renderer.fixture_drawing() {
-                    drawing.start_benchmark();
-                }
-                println!("fixture benchmark start: submitted {}", s.presented);
+                playback.start_draw_counts();
+                println!("fixture benchmark start: submitted {}", start_counts.2);
                 elapsed_deadlines = 0;
                 fixture_start = Instant::now();
             }
@@ -3419,10 +3437,7 @@ pub(crate) fn fixture(
             let units = s.units - start_counts.0;
             let decoded = s.decoded - start_counts.1;
             let submitted = s.presented - start_counts.2;
-            #[cfg(streaming_media)]
-            if let Some(drawing) = playback.renderer.fixture_drawing() {
-                drawing.report_benchmark();
-            }
+            playback.report_draw_counts("fixture");
             println!(
                 "fixture benchmark: requested {frames}, access units {units}, decoded {decoded}, submitted {submitted}, elapsed_ns {}, submission_fps {:.6}",
                 elapsed.as_nanos(),
@@ -3794,6 +3809,18 @@ mod tests {
             "PASS reviewed 20000 us kept frame 1 of 2, rejected gap and expiry, ordinary 3000 us chose frame 2"
         );
         Ok(())
+    }
+
+    #[test]
+    fn ingress_distinguishes_playback_losses_from_stop() {
+        let mut q = Queue::default();
+        assert!(!q.accepts(1, false));
+        q.push(unit(1, true));
+        q.push(unit(1, false));
+        assert_eq!(q.close_counts(), (1, 2));
+        assert_eq!(q.dropped, 3);
+        assert!(q.empty());
+        assert!(!q.accepts(1, true));
     }
 
     #[test]
