@@ -1316,10 +1316,9 @@ struct StreamingDisplay {
     begin(s.draw);
     return true;
   }
-  // An isolated effect can only receive pixels. Finish the commands that
-  // produced those pixels before calling its worker. No swapchain image has
-  // been touched yet: retain the acquire wait for the final composite. Only
-  // this first submission consumes a pending decoder signal.
+  // Finish a private transfer before handing pixels or an exported
+  // allocation to the worker. Leave the swapchain acquire wait for the
+  // final composite. Only the first submission consumes a decoder signal.
   void submitReadback(Slot &s, VkCommandBuffer cmd) {
     const bool prediction = cmd == speculative;
     require(prediction || cmd == s.draw, "invalid draw readback command");

@@ -145,13 +145,16 @@ struct Composite {
   void render(VkCommandBuffer cmd, VkImageView dst, const Settings &settings,
               const Slot &slot, unsigned slotIndex, VkImageView picture,
               const float *source, const float *destination,
-              const VkImageView *layers, unsigned count, const float *areas) {
+              const VkImageView *layers, unsigned count, const float *areas,
+              uint32_t bottomUp = 0) {
+    static_assert(STREAMING_MAX_DRAWS <= 32, "bottom-up layer mask");
     require(slotIndex < groups && count <= STREAMING_MAX_DRAWS, "invalid Vulkan composite inputs");
     auto *group = sets + slotIndex * perGroup;
     VkDescriptorBufferInfo buffer{slot.hud, 0, VK_WHOLE_SIZE};
     for (unsigned i = 0; i <= count; ++i) {
+      const bool external = i && (bottomUp & (1u << (i - 1)));
       VkDescriptorImageInfo image{nullptr, i ? layers[i - 1] : picture,
-                                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+                                  external ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
       VkWriteDescriptorSet writes[] = {
           {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, group[i], 0, 0, 1,
            VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &image, nullptr, nullptr},
@@ -199,7 +202,8 @@ struct Composite {
       int x = int(std::floor(w * a[0])), y = int(std::floor(h * a[1]));
       int right = int(std::ceil(w * (a[0] + a[2])));
       int bottom = int(std::ceil(h * (a[1] + a[3])));
-      draw(1, i + 1, {{x, y}, {uint32_t(right - x), uint32_t(bottom - y)}});
+      draw(bottomUp & (1u << i) ? 3 : 1, i + 1,
+           {{x, y}, {uint32_t(right - x), uint32_t(bottom - y)}});
     }
     if ((settings.w && settings.h) || settings.graph >= 0)
       draw(2, 0, ri.renderArea);

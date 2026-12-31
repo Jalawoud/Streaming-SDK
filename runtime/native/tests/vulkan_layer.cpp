@@ -16,7 +16,22 @@ struct Probe {
 };
 int32_t capture(void *opaque, const StreamingDrawFrameV1 *frame, StreamingLayerV1 *layer) {
   auto &p = *static_cast<Probe *>(opaque);
-  auto result = p.input.run(p.input.context, frame, layer);
+  auto context = *static_cast<const StreamingVulkanBrokerFrame *>(frame->context);
+  if (!p.pixels) {
+    // Exercise the normal composite. Only a visible layer may lend a view.
+    auto result = p.input.run(p.input.context, frame, layer);
+    const auto *sample = context.layer;
+    const bool visible = layer->area[2] > 0 && layer->area[3] > 0 && (!frame->fresh || result);
+    p.captured = result >= 0 && sample && sample->completion &&
+                 bool(sample->image) == visible && bool(sample->view) == visible;
+    return result;
+  }
+  // Explicitly request the private target, including on a retained frame
+  // after sampling the shared allocation directly.
+  context.layer = nullptr;
+  auto request = *frame;
+  request.context = &context;
+  auto result = p.input.run(p.input.context, &request, layer);
   if (result < 0) return result;
   StreamingImageV1 src{};
   src.texture = frame->target;
@@ -34,9 +49,9 @@ int32_t capture(void *opaque, const StreamingDrawFrameV1 *frame, StreamingLayerV
 
 extern "C" int streaming_test_vk_layer(StreamingDisplay *d, DrawInputs *in,
                                         const StreamingFrameMeta *frame, uint8_t *pixels, size_t length) {
-  if (!in || in->layers != 1 || !pixels) return -1;
+  if (!in || in->layers != 1 || (!pixels && length)) return -1;
   Probe p{in->layer[0], {}, pixels, length};
-  if (!p.vk.open(streaming_display_draw_device(d))) return -1;
+  if (pixels && !p.vk.open(streaming_display_draw_device(d))) return -1;
   in->layer[0].run = capture;
   in->layer[0].context = &p;
   streaming_display_set_draw(d, in, frame->tags[0], 0);

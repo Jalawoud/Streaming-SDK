@@ -143,12 +143,17 @@ class Presenter {
   // The worker may write again only after our final sample has retired.
   // Wait solely on a local fence, never one supplied by the worker.
   bool retire(bool wait = true) {
+    if (vulkan) return vk.retire(wait);
     if (!sampled) return true;
     const GLenum status = glClientWaitSync(sampled, GL_SYNC_FLUSH_COMMANDS_BIT, wait ? 32000000 : 0);
     if (!wait && status != GL_ALREADY_SIGNALED && status != GL_CONDITION_SATISFIED) return false;
     glDeleteSync(sampled);
     sampled = nullptr;
     return status == GL_ALREADY_SIGNALED || status == GL_CONDITION_SATISFIED;
+  }
+
+  bool lend_vulkan(const StreamingDrawFrameV1 &frame, bool visible) {
+    return vulkan && vk.lend(frame, visible);
   }
 
   bool sample(StreamingLayerSample &out) {
@@ -164,8 +169,8 @@ class Presenter {
   }
 
   bool consume(const StreamingDrawFrameV1 &frame, bool changed) {
+    if (vulkan) return vk.consume(frame, changed);
     if (!changed) return true;
-    if (vulkan) return vk.consume(frame);
     GLint target = 0, type = 0, name = 0;
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &target);
     if (!target || GLuint(target) != uintptr_t(frame.target)) return false;

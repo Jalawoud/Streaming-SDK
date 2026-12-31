@@ -19,10 +19,14 @@ void main() {
     if (pass == 0) {
         // The source picture has already been converted to display RGB.
         color = vec4(textureLod(image, source.xy + uv * source.zw, 0.).rgb, 1.);
-    } else if (pass == 1) {
+    } else if (pass == 1 || pass == 3) {
         // Layer surfaces use premultiplied sRGB. Convert straight RGB, then
         // premultiply again before blending onto a BT.2020 PQ target.
-        color = texelFetch(image, ivec2(gl_FragCoord.xy), 0);
+        // The private GL worker uses the opposite row order. Flip its
+        // texel lookup only, preserving the destination clip and input area.
+        ivec2 at = ivec2(gl_FragCoord.xy);
+        if (pass == 3) at.y = textureSize(image, 0).y - 1 - at.y;
+        color = texelFetch(image, at, 0);
         if (hdrOutput != 0 && color.a > 0.) {
             vec3 s = clamp(color.rgb / color.a, 0., 1.);
             vec3 linear = mix(pow((s + .055) / 1.055, vec3(2.4)), s / 12.92,

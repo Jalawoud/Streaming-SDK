@@ -178,10 +178,14 @@ The viewer never imports a worker-provided resource. Measure the whole path
 at the intended resolution.
 
 A visible layer can use its own dedicated RGBA texture on the same GPU.
-Look for `shared overlay texture`. Desktop GL and D3D11 sample that texture
-directly during composition. The Vulkan presenter uses a device-local blit
-to convert the GL row order on repaint. No layer receives the backbuffer,
-another layer, or the effect's writable texture. Picture requests and
+Look for `shared overlay texture`. Desktop GL, D3D11 and Linux Vulkan can
+sample that texture directly during composition. A Vulkan presenter reports
+`direct Vulkan overlay sampling` when it first borrows the view. Its
+compositor flips the GL row order in the shader and the presenter waits for
+its own completion fence before returning the texture for another paint.
+If the view is unavailable, the presenter can still blit into a private
+target. No layer receives the backbuffer, another layer or the effect's
+writable texture. Picture requests and
 explicit sources use the existing checked image path. An effect and a layer
 in one provider retain separate surfaces.
 

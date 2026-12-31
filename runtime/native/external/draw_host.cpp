@@ -149,13 +149,25 @@ int32_t paint_to(void *ctx, const StreamingDrawFrameV1 *frame, StreamingLayerV1 
   const bool mapped = layer && bytes && bytes <= s.output.size;
   if (reader.left() != (mapped ? 0 : bytes)) return -1;
   if (shared) {
-    // Fresh + unchanged has no visible pixels. Complete the handoff
-    // without lending a view or fencing a sample that will never run.
+    // A fresh, unchanged layer has no visible pixels. Do not fence a
+    // Vulkan sample that the compositor will skip.
+    bool borrowed = false;
     if (sample && !(frame->fresh && !changed)) {
       if (!s.presenter.sample(*sample)) return -1;
       if (!s.sampled) std::fprintf(stderr, "[draw] direct shared overlay sampling\n");
-      s.sampled = true;
-    } else if (!s.presenter.consume(*frame, changed != 0)) return -1;
+      s.sampled = borrowed = true;
+    }
+#ifndef _WIN32
+    else if (layer) {
+      const bool visible = next.area[2] > 0 && next.area[3] > 0 && (!frame->fresh || changed);
+      borrowed = s.presenter.lend_vulkan(*frame, visible);
+      if (borrowed && visible && !s.sampled) {
+        std::fprintf(stderr, "[draw] direct Vulkan overlay sampling\n");
+        s.sampled = true;
+      }
+    }
+#endif
+    if (!borrowed && !s.presenter.consume(*frame, changed != 0)) return -1;
   } else if (bytes) {
     // Only the RGBA texels can change after validation. Layout, length,
     // coordinates and the destination always come from private storage.

@@ -139,6 +139,27 @@ struct PluginStage {
                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
   }
+  // The external GL allocation stays in GENERAL layout. Acquire it only
+  // around the final sample, after clipping and sorting every visible layer.
+  static void ownership(VkCommandBuffer cmd, VkImage image, uint32_t family, bool acquire) {
+    VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    b.oldLayout = b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    b.image = image;
+    b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    b.srcQueueFamilyIndex = acquire ? VK_QUEUE_FAMILY_EXTERNAL : family;
+    b.dstQueueFamilyIndex = acquire ? family : VK_QUEUE_FAMILY_EXTERNAL;
+    if (acquire) {
+      b.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+      b.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+    } else {
+      b.srcStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+      b.srcAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+    }
+    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.imageMemoryBarrierCount = 1;
+    dep.pImageMemoryBarriers = &b;
+    vkCmdPipelineBarrier2(cmd, &dep);
+  }
   static bool area(float *a) {
     for (unsigned i = 0; i < 4; ++i)
       if (!std::isfinite(a[i])) return false;
@@ -203,7 +224,7 @@ struct PluginStage {
             r.failed = true;
             return false;
           }
-        }, d.qci[0].queueFamilyIndex};
+        }, d.qci[0].queueFamilyIndex, nullptr};
     StreamingDrawFrameV1 frame{};
     frame.size = sizeof(frame);
     frame.epoch = epoch;
@@ -310,7 +331,7 @@ struct PluginStage {
     }
     images[1] = describe(*picture, STREAMING_IMAGE_PICTURE, frame.id);
     frame.colour = STREAMING_COLOUR_SRGB;
-    struct Visible { Layer *layer; LayerInput *input; };
+    struct Visible { Layer *layer; LayerInput *input; StreamingVulkanLayer sample; };
     std::array<Visible, STREAMING_MAX_DRAWS> stack{};
     unsigned count = 0;
     for (unsigned i=0; i<in.layers; ++i) {
@@ -337,7 +358,12 @@ struct PluginStage {
       frame.image_count = n + wants;
       frame.target = &s.info;
       auto state = l->state;
+      // Only our broker fills this loan. A speculative command retires on
+      // the prediction fence, independent of presenting the guessed frame.
+      StreamingVulkanLayer sample{cmd == d.speculative ? d.rendered : slot.fence, {}, {}};
+      context.layer = &sample;
       input.result = invoke(input.cpu_us, [&] { return input.run(input.context, &frame, &state); });
+      context.layer = nullptr;
       require(!readback.failed, "Vulkan layer readback failed");
       barrier(cmd, s, general, sampled);
       if (!area(state.area)) input.result = -1;
@@ -349,7 +375,7 @@ struct PluginStage {
       l->state = state;
       if (input.raise || frame.fresh) l->raised = tick;
       l->valid = state.area[2] > 0 && state.area[3] > 0 && (l->valid || input.result == 1);
-      if (l->valid) stack[count++] = {l, &input};
+      if (l->valid) stack[count++] = {l, &input, sample};
     }
     std::sort(stack.begin(), stack.begin()+count, [](const Visible &x, const Visible &y) {
       auto &a = *x.layer, &b = *y.layer;
@@ -357,6 +383,7 @@ struct PluginStage {
       if (a.raised != b.raised) return a.raised < b.raised;
       return a.id < b.id;
     });
+    uint32_t bottomUp = 0;
     VkImageView views[STREAMING_MAX_DRAWS];
     float areas[4*STREAMING_MAX_DRAWS];
     for (unsigned i=0; i<count; ++i) {
@@ -366,14 +393,24 @@ struct PluginStage {
       input.order = i;
       std::copy_n(l.state.area, 4, input.area);
       std::copy_n(l.state.area, 4, areas + 4*i);
-      views[i] = l.surface.info.view;
+      const auto &sample = stack[i].sample;
+      if (sample.view && sample.image) {
+        ownership(cmd, sample.image, context.graphics_family, true);
+        views[i] = sample.view;
+        bottomUp |= 1u << i;
+      } else {
+        views[i] = l.surface.info.view;
+      }
     }
     barrier(cmd, *picture, general, sampled);
     transition(cmd, target.image, discard, attachment,
                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0,
                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
     composite.render(cmd, target.view, settings, slot, index, picture->info.view,
-                     viewport.source, viewport.destination, views, count, areas);
+                     viewport.source, viewport.destination, views, count, areas, bottomUp);
+    for (unsigned i=0; i<count; ++i) {
+      if (bottomUp & (1u << i)) ownership(cmd, stack[i].sample.image, context.graphics_family, false);
+    }
     barrier(cmd, *picture, sampled, general);
   }
 };
