@@ -163,8 +163,10 @@ that check on a moving clip.
 
 For throughput, add `--benchmark-seconds=N` (1–600) and specify the input
 mode and codec. Use a loopable, length-prefixed clip beginning with a key
-frame. The client repeats it with continuous timestamps, warms up for one
-second of frames and reports submission time and counts. It skips both
+frame. Set `--presentation=borderless,1,1` for the same window, V-Sync and
+pacing request as a stream with those settings. The client repeats the clip
+with continuous timestamps, allows the first frame to initialize the renderer,
+paces one second of warmup and reports submission time and counts. It skips both
 digest passes and motion hashing. This mode measures the normal playback
 work without checking pixel content. Deadlines count returns from the
 processing call. A submission count cannot prove display cadence.

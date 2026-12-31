@@ -3361,6 +3361,12 @@ pub(crate) fn fixture(
             if playback.process(generation, unit)? == DecodeProgress::NeedIdr {
                 queue.break_chain();
             }
+            // A cold decoder or shader compiler can occupy dozens of refresh
+            // periods. Start the warmup cadence here so those slots never
+            // turn into a burst of back-to-back submissions.
+            if sequence == 0 && warmup != 0 {
+                fixture_start = Instant::now();
+            }
             let index = if sequence >= warmup {
                 sequence - warmup
             } else {

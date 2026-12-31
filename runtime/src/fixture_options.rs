@@ -40,6 +40,7 @@ pub(crate) struct FixtureCli<'a> {
     absolute_pacing: bool,
     planar_only: bool,
     stats: bool,
+    presentation: Option<video::Presentation>,
     benchmark_seconds: Option<u32>,
 }
 
@@ -49,6 +50,7 @@ impl FixtureOptions {
         let mut absolute_pacing = false;
         let mut planar_only = false;
         let mut stats = false;
+        let mut presentation = None;
         let mut benchmark_seconds = None;
         let mut selection = plugins::Selection::default();
         for &flag in flags {
@@ -74,6 +76,11 @@ impl FixtureOptions {
                 "--absolute-pacing" if !absolute_pacing => absolute_pacing = true,
                 "--planar-only" if !planar_only => planar_only = true,
                 "--stats" if !stats => stats = true,
+                _ if presentation.is_none()
+                    && let Some(value) = flag.strip_prefix("--presentation=") =>
+                {
+                    presentation = Some(video::Presentation::parse(value)?)
+                }
                 _ if benchmark_seconds.is_none()
                     && let Some(seconds) = flag.strip_prefix("--benchmark-seconds=") =>
                 {
@@ -100,6 +107,7 @@ impl FixtureOptions {
                 || request.overlay
                 || request.wayland_feedback
                 || stats
+                || presentation.is_some()
                 || benchmark_seconds.is_some())
         {
             return Err("planar-only checks select package decode and filter callbacks without presentation".into());
@@ -111,6 +119,7 @@ impl FixtureOptions {
                 absolute_pacing,
                 planar_only,
                 stats,
+                presentation,
                 benchmark_seconds,
             },
         ))
@@ -164,6 +173,7 @@ impl FixtureOptions {
             benchmark_seconds: cli_selection.as_ref().and_then(|cli| cli.benchmark_seconds),
         };
         let planar_only = cli_selection.as_ref().is_some_and(|cli| cli.planar_only);
+        let presentation = cli_selection.as_ref().and_then(|cli| cli.presentation);
         let selection = match cli_selection {
             Some(cli) => cli.selection,
             None => plugins::Selection::for_request(
@@ -191,6 +201,7 @@ impl FixtureOptions {
             &preference,
             video::OutputConfig {
                 mode,
+                presentation,
                 decoder: self.decoder.unwrap_or_default(),
                 ..Default::default()
             },
@@ -242,6 +253,19 @@ mod tests {
             assert!(FixtureOptions::cli(&[flag, flag]).is_err());
             assert!(FixtureOptions::cli(&[flag, "--planar-only"]).is_err());
         }
+    }
+
+    #[test]
+    fn fixture_can_match_stream_presentation_without_changing_defaults() {
+        assert!(FixtureOptions::cli(&[]).unwrap().1.presentation.is_none());
+        let flag = "--presentation=borderless,1,1";
+        let (_, cli) = FixtureOptions::cli(&[flag, "--benchmark-seconds=1"]).unwrap();
+        let presentation = cli.presentation.unwrap();
+        assert_eq!(presentation.window, video::WindowMode::Borderless);
+        assert!(presentation.vsync && presentation.pacing);
+        assert!(FixtureOptions::cli(&[flag, flag]).is_err());
+        assert!(FixtureOptions::cli(&[flag, "--planar-only"]).is_err());
+        assert!(FixtureOptions::cli(&["--presentation=borderless,1,2"]).is_err());
     }
 
     #[test]
