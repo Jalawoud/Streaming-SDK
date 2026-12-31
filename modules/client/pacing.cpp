@@ -296,7 +296,7 @@ struct Policy {
   }
   bool observe_delivery, onePending = false, havePlan = false;
   const unsigned fixedDxgiHz;
-  const bool adaptive, scheduledVrr, captureBounds, dxgiWindow;
+  const bool adaptive, scheduledVrr, captureBounds, dxgiWindow, fixedPrepared;
   const VrrSessionConfig config;
   std::unique_ptr<Policy> ordinary;
   RepairComparison comparison{};
@@ -323,6 +323,7 @@ struct Policy {
         captureBounds((capabilities & STREAMING_ACCEPTS_CAPTURE_BOUNDS) != 0),
         dxgiWindow(!scheduled && ((!vsync && (capabilities & STREAMING_ACCEPTS_DXGI_PRESENT_WINDOW)) ||
                                  (vrr && captureBounds))),
+        fixedPrepared(c.fixedRefresh && !scheduled && (capabilities & STREAMING_FIXED_PREPARED)),
         config(c), controller(c, vsync, presentationParameters(c, vrr, vsync, scheduled, budgetUs)) {
     graph.points.reserve(Overlay::TimingGraphHistory::SnapshotPoints);
     hudGraph.snapshot.points.reserve(Overlay::TimingGraphHistory::SnapshotPoints);
@@ -408,7 +409,7 @@ uint64_t ml_pace_plan_with_proposal(Policy *p, const StreamingFrameMeta *meta, u
       meta->receive_us - meta->modeled_lead_us : 0;
   p->recoverableAt = 0;
   p->ready = decoded;
-  p->plan = p->controller.schedule(f, now, cadence ? proposal->source_period_us : 0);
+  p->plan = p->controller.schedule(f, now, cadence ? proposal->source_period_us : 0, p->fixedPrepared);
   p->havePlan = true;
   const auto& d = p->plan;
   auto& g = p->point;

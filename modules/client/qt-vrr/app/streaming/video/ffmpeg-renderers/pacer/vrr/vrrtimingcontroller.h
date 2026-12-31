@@ -469,7 +469,8 @@ public:
 
     // An explicit playout interval applies only to this incoming interval.
     // Keep the producer clock intact for delivery and readiness estimates.
-    VrrTimingDecision schedule(const PacedFrame& frame, uint64_t nowUs, uint64_t playoutPeriodUs = 0);
+    VrrTimingDecision schedule(const PacedFrame& frame, uint64_t nowUs, uint64_t playoutPeriodUs = 0,
+                               bool fixedPrepared = false);
 
     // Samples affect subsequent frames only. The current presentation target
     // never moves after rendering has begun.

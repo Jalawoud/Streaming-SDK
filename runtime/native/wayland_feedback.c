@@ -1187,10 +1187,12 @@ int ml_feedback_schedule(struct tracker *t, int hz, int fps, int ullm, int pacin
     int adaptive = vrr[0] && fps < hz;
     if (stack && streaming_pacing_compatible(table)) {
         t->pacing_stack = stack;
+        // Both fixed-refresh submitters enter ml_feedback_plan after drawing.
+        const int prepared = pacing && !adaptive && !ullm ? STREAMING_FIXED_PREPARED : 0;
         t->api = table;
         t->policy = table->open(fps, hz, adaptive, ullm, 1,
             (pacing ? STREAMING_FIXED_PACING : 0) | (ullm ? STREAMING_FIXED_ONE_PENDING : 0) |
-            (fixed_budget ? STREAMING_FIXED_BUFFER_TIME : 0), vrr);
+            (fixed_budget ? STREAMING_FIXED_BUFFER_TIME : 0) | prepared, vrr);
     }
     t->adaptive = t->policy && adaptive;
     // Only the SDK broker can retain a commit's interval across the next
@@ -2236,8 +2238,9 @@ struct tracker *ml_x11_pacing_open(int hz, int fps, int vsync, int pacing, const
     x->refresh_us = 1000000 / hz;
     x->adaptive = vrr[0] && fps < hz;
     x->api = table;
+    const int prepared = pacing && vsync && !x->adaptive ? STREAMING_FIXED_PREPARED : 0;
     x->policy = table->open(fps, hz, x->adaptive, 0, vsync,
-        (pacing ? STREAMING_FIXED_PACING : 0) | (fixed_budget ? STREAMING_FIXED_BUFFER_TIME : 0), vrr);
+        (pacing ? STREAMING_FIXED_PACING : 0) | (fixed_budget ? STREAMING_FIXED_BUFFER_TIME : 0) | prepared, vrr);
     if (!x->policy) {
         free(t);
         return NULL;

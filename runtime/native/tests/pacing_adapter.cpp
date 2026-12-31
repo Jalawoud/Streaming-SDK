@@ -60,6 +60,46 @@ static void check_display_smoothness() {
   assert(plan.quality_ppm == 994999);
   assert(!score.snapshot(now+window,window).severity.duration_us);
 }
+// The same 120 Hz source can be scheduled either before drawing (DXGI)
+// or after issuing the draw (Wayland). Render time is already in the latter
+// timestamp. Keep the compositor cutoff and spacing of a genuinely early
+// picture, even when there is no more rendering to predict.
+static void check_fixed_prepared(const StreamingPacingV1 *api) {
+  for (bool after : {false, true}) {
+    const int flags = STREAMING_FIXED_PACING | (after ? STREAMING_FIXED_PREPARED : 0);
+    auto *policy = api->open(120, 120, 0, 0, 1, flags, nullptr);
+    assert(policy);
+    for (unsigned id = 1; id <= 65; ++id) {
+      const uint64_t receive = 1000000 + id * 1000000ULL / 120;
+      const uint64_t decoded = receive + 2200;
+      const uint64_t ready = receive + 4400;
+      StreamingFrameMeta frame = {{id, id * 750, 1, 0}, receive, receive, receive + 50, 0, 0, 0};
+      int latch = 0;
+      const auto target = api->plan(policy, &frame, decoded, ready, &latch);
+      if (id >= 32) {
+        assert(latch && target >= ready && target <= ready + 8333);
+        assert(after ? target == ready : target > ready);
+      }
+      api->prepared(policy, decoded, ready);
+      const uint64_t submit = ready + 100;
+      api->commit(policy, id, submit, 1, latch, std::max(target, submit));
+      if (id == 65 && after) {
+        // A burst can deliver the next picture before this one is visible.
+        // Its completed CPU work does not reserve the preceding refresh.
+        const uint64_t early = receive + 5800;
+        StreamingFrameMeta next = {{id + 1, (id + 1) * 750, 1, 0}, submit, submit, submit, 0, 0, 0};
+        const auto spaced = api->plan(policy, &next, submit + 600, early, &latch);
+        assert(latch && spaced >= receive + 8333 && spaced < receive + 9000);
+        api->prepared(policy, submit + 600, early);
+        api->commit(policy, id + 1, spaced, 1, latch, spaced);
+        break;
+      }
+      api->displayed(policy, id, receive + 8333, receive + 8343);
+    }
+    api->close(policy);
+  }
+}
+
 // The decoder is three frames behind the source. On recovery some source
 // frames were lost, so the next original arrives with a shorter queue. It
 // must not reserve refreshes for the pictures which never reached the viewer.
@@ -237,6 +277,7 @@ int main(int argc, char **argv) {
   check_fixed_recovery(api, 120, true);
   check_fixed_recovery(api, 120, false);
   check_fixed_recovery(api, 60, true);
+  check_fixed_prepared(api);
   // Run through the viewer ABI: scheduled fixed refresh must assign distinct
   // windows on the actual display grid even with patterned decoder jitter.
   const int legacyLow[6]={0,500,9900,60,250,0}, legacyHigh[6]={0,4000,9995,300,2000,1};
