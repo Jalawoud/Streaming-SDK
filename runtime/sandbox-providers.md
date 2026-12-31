@@ -78,7 +78,7 @@ The broker delivers the [display record](../client/include/pacing_provider.h) af
 
 On Windows a noninteractive station selects the embedded headless dispatcher automatically. Libraries importing USER32, general SDL APIs or D3D can fail there. Pure host/session, data, codec, filter, hook, focused desktop, CPU source, windowless RGBA, snapshot and planning callbacks can run without a display. The trusted viewer can separately verify hardware decoder output without presenting a window.
 
-For headless Windows `audio-output/1` only, a private `SDL2.dll` forwards seven functions to the virtual audio sink. Import only `SDL_AudioInit`, `SDL_AudioQuit`, `SDL_GetCurrentAudioDriver`, `SDL_OpenAudioDevice`, `SDL_PauseAudioDevice`, `SDL_GetAudioDeviceStatus` and `SDL_CloseAudioDevice`. A provider receives no system SDL library or physical device. The worker accepts S16 and F32 callbacks and returns S16 samples to the trusted viewer's playback driver. Interactive Windows sessions retain the regular SDL adapter.
+For headless Windows `audio-output/1` only, a private `SDL2.dll` forwards seven functions to the virtual audio sink. Import only `SDL_AudioInit`, `SDL_AudioQuit`, `SDL_GetCurrentAudioDriver`, `SDL_OpenAudioDevice`, `SDL_PauseAudioDevice`, `SDL_GetAudioDeviceStatus` and `SDL_CloseAudioDevice`. The facade also supplies a local `SDL_GetError` diagnostic. A provider receives no system SDL library or physical device. The worker accepts S16 and F32 callbacks and returns S16 samples to the trusted viewer's playback driver. Interactive Windows sessions retain the regular SDL adapter. The trusted Windows audio pump uses a private high-resolution timer when available to refill short periods without changing the system clock or adding extra prebuffering.
 
 ## Focused local actions
 
@@ -106,6 +106,36 @@ Use manifest dependencies for discovery. A media or external pacing provider can
 For stackable filters and legacy draw effects or viewports, implement `streaming_support_v1`. The trusted selection fixes the immediate neighbor and its claim. During a callback each eligible continuation may run once for the current frame. A filter can change pixels before and after the call. A drawing wrapper receives the result in its own private target. The desktop mapper can return `STREAMING_DESKTOP_DEFAULT` to delegate to the application's normal path. [The optional filter example](native/tests/isolated_stack.c) runs with or without its neighbor.
 
 ### Thread and copy costs
+
+The viewer may start a retained layer with no image inputs while a separate
+worker processes the effect. Each channel serializes its own replies. A
+different role calling into the layer's worker first drains and saves the
+pending reply. Only the original instance with identical frame metadata can
+consume it. The compositor still waits for the current frame.
+
+Software overlay workers can use a private, fixed-length output mapping on
+Linux and Windows. The broker supplies it only to an opened layer. Each
+mapping holds at most 8 MiB of RGBA texels, separate from the control
+channel, all filter mappings and the other layers. The viewer derives the
+rectangle and transfer size from checked private metadata. If the mapping
+is unavailable or the rectangle is larger, it expects exactly that
+rectangle in the response instead.
+
+On Linux and Windows, an unwrapped filter input of at least 256 KiB can
+use one fixed-size mapping per open instance. The viewer copies only the
+declared planar pixels into this allocation. The worker gets read-only access
+and runs mutable callbacks on private storage. Linux discards private pages
+between calls. The ordinary verified full or changed-range response still
+applies. Unsupported systems and wrappers keep the byte transport. The final
+filter in a chain can still use its own mapping.
+
+For GPU-paired filters at 100 Hz or faster with at least 2 MiB of input,
+Linux can keep the two dispatch threads on sibling hardware threads for
+the synchronous exchange. The viewer selects the pair on its current core
+only when all online CPUs are available and there are at least four. Each
+thread checks its own allowed CPUs before applying the hint and restores its
+previous mask unless another scheduler changed it. This does not change
+process priority or grant a worker any new CPU access.
 
 The SDL hardware callback never waits for the package. A dedicated pump requests a period when queued playback falls below one period. Decoded playback asks for clock, feedback and metric readings alongside its submission. An extended focused mapper can return a pulse in the same reply as the current poll. The viewer checks the activation again before accepting each sample. Direct protocol sinks retain separate clock reads.
 
@@ -160,9 +190,9 @@ python3 runtime/tests/test-media-peer.py /path/to/tsuki /path/to/streaming-peer-
 
 The optional measurement hashes 120 synthetic 1080p YUV420p8 frames before and after filtering. Elapsed time includes startup and shutdown. Linux reports child CPU and samples process-tree RSS every 5 ms. Shared pages count for each process. On Windows the script uses the existing player process handle to report backend CPU time and peak working set when available. Those Windows values exclude workers.
 
-The traffic counter totals all framed messages sent and received in the fixture's decode loop, excluding setup, teardown and local copies. The fixture changes one luma byte. The decoder reply and filter input each carry a full picture. A filter returning identical pixels needs no reply pixels. When it saves at least 25%, the worker returns up to 64 ordered spans covering the changed 4 KiB blocks. The receiver checks the complete table, lengths and bounds before writing any pixels. Scheduled candidate frames use the same sparse replies and distinguish accepted duplicates from declined frames. Other changes use a full reply. This test measures software overhead without presentation, live network or GPU execution.
+The traffic counter totals all framed messages sent and received in the fixture's decode loop, excluding setup, teardown and local copies. The fixture changes one luma byte. The decoder reply carries a full picture. An eligible filter receives the picture through the separate mapping, so that copy is excluded from the traffic counter. A filter returning identical pixels needs no reply pixels. When it saves at least 25%, the worker returns up to 64 ordered spans covering the changed 4 KiB blocks. The receiver checks the complete table, lengths and bounds before writing any pixels. Scheduled candidate frames use the same sparse replies and distinguish accepted duplicates from declined frames. Other changes use a full reply. This test measures software overhead without presentation, live network or GPU execution.
 
-`--measure-stack` also exercises a wrapper that changes pixels before and after a selected filter. Each frame takes six exchanges, including five full pictures and two sparse updates. The viewer lends the original filter input to the transport and reuses the wrapper's own reply buffer for the checked neighbor call. No worker receives another worker's storage. The test checks both hashes against independently computed values in each mode.
+`--measure-stack` also exercises a wrapper that changes pixels before and after a selected filter. Each frame takes six exchanges, including four full pictures and two sparse updates when the last filter uses a mapping, or five full pictures with byte transport. A mapping offer adds one initial exchange. The viewer lends the original filter input to the transport and reuses the wrapper's own reply buffer for the checked neighbor call. No worker receives another worker's storage. The test checks both hashes against independently computed values in each mode.
 
 Run the [loopback connected-peer test](src/plugins/native/protocol/peer_tests.rs) with `cargo test --manifest-path runtime/Cargo.toml --locked --lib isolated_connected_provider -- --ignored --test-threads=1`. Substitute one of the following names for other checks. All require real SDK User isolation. The tests use synthetic inputs and do not certify physical devices.
 
@@ -186,8 +216,9 @@ Run the [loopback connected-peer test](src/plugins/native/protocol/peer_tests.rs
 | `isolated_viewer_audio` and `isolated_pcm_device` | Verify observer and mix grants with two independent hooks, exact packet transformations before output, denial and revocation. The device variant records only the SDL disk driver in a private child. |
 | `isolated_draw_continuation` and `isolated_draw_layers` | Linux only. Set `SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1` for pixel comparisons with and without the neighboring effect or secondary source. The layer test also checks F8, redraw, focus and viewport composition. |
 | `isolated_shader_upscale` | Same Linux offscreen setup. Checks 12 alternating 480×270 frames drawn at 960×540. Set `STREAMING_DRAW_GPU=core.video-draw.scale-luma=<PCI address>` to require worker hardware acceleration. |
-| `throughput_scaler` | Linux offscreen with a released Scaler. Set `BENCH_ROOT` to the absolute core-plugins folder, `BENCH_RES=2560x1440x3840x2160`, `BENCH_MS=60000`, `STREAMING_DRAW_GPU=core.video-draw.xanderfrangos.scaler=<PCI address>` and `STREAMING_REQUIRE_SHARED=1`. Add `BENCH_PACED=1` to submit at 120 Hz. Each SAMPLE gives filter, draw, synchronized present, total and elapsed microseconds after warmup. |
-| `isolated_draw_windows` | With a compatible Scaler release in `STREAMING_TEST_PLUGINS`, set `STREAMING_DRAW_GPU=core.video-draw.xanderfrangos.scaler=hardware` and `STREAMING_REQUIRE_SHARED=1` to require hardware texture sharing. With both unset, exercise the WARP fixtures. |
+| `isolated_draw_overlay_pixels` and `isolated_vulkan_overlay_pixels` | Exercise repaint, retained movement, unchanged frames, hide and show. The GL test also checks resize and can require the software pixel mapping with `STREAMING_REQUIRE_MAPPED_LAYER=1`. Run first without GPU grants, then with `STREAMING_DRAW_GPU=core.video-draw.marker=<PCI address>` and `STREAMING_REQUIRE_SHARED=1`. |
+| `throughput_scaler` | Linux offscreen with a released Scaler. Set `BENCH_ROOT` to the absolute core-plugins folder, `BENCH_RES=2560x1440x3840x2160`, `BENCH_MS=60000`, `STREAMING_DRAW_GPU=core.video-draw.xanderfrangos.scaler=<PCI address>` and `STREAMING_REQUIRE_SHARED=1`. Add `BENCH_PACED=1` to submit at 120 Hz. To test a stack, include Graphs and the controller menu in the same folder, select Graphs separately and set `BENCH_OVERLAYS=visible` or `hidden`. `BENCH_PICTURE=1` adds SDL IYUV upload. `BENCH_REQUIRE_120=1` requires every paced frame to complete by its absolute deadline. SAMPLE records filter (including arrival and optional decode), draw, synchronized present, total, elapsed, effect and first two layer callbacks in microseconds. The last column is elapsed nanoseconds, used for deadline checks. Callback durations can overlap. To include hardware decoding and upload set `MOONLIGHT_TEST_RENDER_NODE` to a VA-API render node and `BENCH_BITSTREAM` to a length-prefixed H.264 fixture (one IDR-led loop without B pictures, alternating neutral luma 60/191 at the first quarter and 191/60 at five eighths across the center row). Hook reports include simulated transport, decode and present-call events. No scanout feedback is synthesized. |
+| `isolated_draw_windows` | With a compatible Scaler release in `STREAMING_TEST_PLUGINS`, set `STREAMING_DRAW_GPU=core.video-draw.xanderfrangos.scaler=hardware` and `STREAMING_REQUIRE_SHARED=1` to require hardware texture sharing. For the paced 4K stack select both draw libraries and set `BENCH_OVERLAYS=visible`. Set `BENCH_REQUIRE_120=1` for strict deadlines. With the GPU and sharing options unset, exercise the WARP fixtures. |
 | `isolated_viewer_menu_navigation` and `isolated_viewer_menu_shortcut` | Optional Linux in-stream menu fixture. Point `STREAMING_TEST_MENU_DIR` at its core-plugins directory for Start+Y. For `STREAMING_TEST_MENU_SHORTCUT_DIR`, enable both [navigation extensions](viewer.md) and configure Start+Select. The test taps both buttons between polls, checks focused capture, drives menu actions and revokes access. |
 
 Run the [planar codec checks](native/tests/planar_ranges.cpp) from the SDK root with `c++ -std=c++17 -Iclient/include runtime/native/tests/planar_ranges.cpp -o check-ranges && ./check-ranges`. They cover unchanged, disjoint, fragmented and dense images and reject malformed spans before changing any destination pixel.

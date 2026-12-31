@@ -24,7 +24,8 @@ namespace external::drawing {
 // shared even between different contexts on that thread. Terminate once,
 // after closing the last context, not when removing a single overlay.
 class Canvas {
-  SharedGL pair;
+  SharedGL pair, layer_pair;
+  bool layer_fresh = true;
   bool hardware_active = false;
   inline static unsigned users = 0;
   bool es = false;
@@ -172,22 +173,26 @@ class Canvas {
     msg.msg_controllen = sizeof(control);
     ssize_t received;
     do { received = recvmsg(wire::input, &msg, MSG_CMSG_CLOEXEC); } while (received < 0 && errno == EINTR);
+    const bool layer = spec.op == ShareLayer;
+    const size_t bytes = (layer ? 1 : 2) * sizeof(int);
     auto c = CMSG_FIRSTHDR(&msg);
     if (received != 1 || !c || c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS ||
-        c->cmsg_len != CMSG_LEN(2 * sizeof(int))) return false;
-    int fds[2];
-    memcpy(fds, CMSG_DATA(c), sizeof(fds));
+        c->cmsg_len != CMSG_LEN(bytes)) return false;
+    int fds[2] = {-1, -1};
+    memcpy(fds + int(layer), CMSG_DATA(c), bytes);
     DrawFd input, output;
     input.fd = fds[0];
     output.fd = fds[1];
-    pair.reset();
+    auto &surfaces = layer ? layer_pair : pair;
+    surfaces.reset();
+    if (layer) layer_fresh = true;
     uint8_t uuid[16]{};
     if (tag != 'G' || (msg.msg_flags & MSG_CTRUNC) || !hardware_active || es ||
         !spec.allocation || spec.allocation > (128u << 20) || spec.format ||
-        !pair.load(eglGetProcAddress, uuid) || memcmp(spec.device, uuid, sizeof(uuid))) return false;
-    pair.spec = spec;
-    if (pair.attach(pair.input, input) && pair.attach(pair.output, output)) return true;
-    pair.reset();
+        !surfaces.load(eglGetProcAddress, uuid) || memcmp(spec.device, uuid, sizeof(uuid))) return false;
+    surfaces.spec = spec;
+    if ((layer || surfaces.attach(surfaces.input, input)) && surfaces.attach(surfaces.output, output)) return true;
+    surfaces.reset();
     return false;
   }
 
@@ -198,7 +203,14 @@ class Canvas {
     return true;
   }
 
-  bool complete() {
+  bool acquire_layer(const Frame &req) const {
+    const auto &s = layer_pair.spec;
+    return layer_pair.output && req.generation == s.generation && req.width == s.width &&
+           req.height == s.height && req.format == s.format;
+  }
+
+  bool complete(bool layer, int32_t changed) {
+    if (layer && !changed) return true;
     glFinish();
     return glGetError() == GL_NO_ERROR;
   }
@@ -220,12 +232,16 @@ class Canvas {
   bool begin(StreamingDrawFrameV1 &frame, bool layer, uint32_t format, bool shared = false) {
     if (format > 1) return false;
     auto &target = layer ? overlay : effect;
-    bool clear = !layer || frame.fresh || target.texture.width != frame.width || target.texture.height != frame.height;
+    const bool resize = shared ? layer_fresh :
+        target.texture.width != frame.width || target.texture.height != frame.height;
+    const bool clear = !layer || frame.fresh || resize;
+    if (shared && layer) layer_fresh = false;
     glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
     if (!shared && !target.texture.bind(frame.width, frame.height, format)) return false;
     if (!target.fbo) glGenFramebuffers(1, &target.fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, shared ? pair.output : target.texture.id, 0);
+    const GLuint name = shared ? (layer ? layer_pair.output : pair.output) : target.texture.id;
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, name, 0);
     if (!target.fbo || glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return false;
     // Match the presenter's GL contract between callbacks. Layers retain
     // their private pixels while an overlay is visible, including on redraw.
@@ -256,8 +272,8 @@ class Canvas {
     return glGetError() == GL_NO_ERROR;
   }
 
-  bool read(const StreamingDrawFrameV1 &frame, bool layer, uint8_t *rgba, size_t bytes) {
-    if (bytes != pixels(frame.width, frame.height)) return false;
+  bool read(const StreamingDrawFrameV1 &frame, bool layer, uint8_t *rgba, size_t bytes, Region r) {
+    if (!r.inside(frame.width, frame.height) || bytes != r.bytes()) return false;
     glBindFramebuffer(GL_READ_FRAMEBUFFER, layer ? overlay.fbo : effect.fbo);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
@@ -265,7 +281,7 @@ class Canvas {
     glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
     glPixelStorei(GL_PACK_SKIP_ROWS, 0);
     const bool ten = (layer ? overlay : effect).texture.format != 0;
-    glReadPixels(0, 0, frame.width, frame.height, GL_RGBA,
+    glReadPixels(r.x, frame.height - r.y - r.h, r.w, r.h, GL_RGBA,
                  ten ? GL_UNSIGNED_INT_2_10_10_10_REV : GL_UNSIGNED_BYTE, rgba);
     return glGetError() == GL_NO_ERROR;
   }

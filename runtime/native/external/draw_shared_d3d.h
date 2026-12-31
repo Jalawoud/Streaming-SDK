@@ -32,14 +32,21 @@ struct Surface {
     device->GetImmediateContext(&context);
     const float black[4] = {};
     context->ClearRenderTargetView(clear.Get(), black);
-    return mutex->ReleaseSync(0) == S_OK &&
+    // Submit the initial clear before transferring ownership. A keyed
+    // mutex is not a substitute for flushing the writing D3D11 context.
+    context->Flush();
+    return mutex->ReleaseSync(3) == S_OK &&
            SUCCEEDED(resource->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
                                                  nullptr, &handle.value));
   }
 
   bool open(ID3D11Device1 *device, const Share &s, HANDLE h) {
     return SUCCEEDED(device->OpenSharedResource1(h, IID_PPV_ARGS(&texture))) &&
-           matches(texture.Get(), s.width, s.height, DXGI_FORMAT(s.format)) && SUCCEEDED(texture.As(&mutex));
+           matches(texture.Get(), s.width, s.height, DXGI_FORMAT(s.format)) &&
+           SUCCEEDED(texture.As(&mutex)) &&
+           // Only an alias of the offered surface can acquire the initial
+           // key. Fail negotiation before advertising the accelerated path.
+           mutex->AcquireSync(3, 32) == S_OK && mutex->ReleaseSync(0) == S_OK;
   }
 };
 

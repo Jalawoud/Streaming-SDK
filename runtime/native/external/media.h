@@ -117,7 +117,8 @@ uint64_t draw_callbacks(const StreamingMediaV1 *api);
 bool draw_open(Worker &w, StreamingDrawOpenV1 &info);
 void draw_close(Worker &w);
 bool draw_reset(Worker &w);
-bool draw_call(Worker &w, uint32_t op, Reader &in, Bytes &out);
+struct PixelSurface;
+bool draw_call(Worker &w, uint32_t op, Reader &in, Bytes &out, const PixelSurface &output);
 
 int32_t submit_data(void *ctx, const StreamingDataViewV1 *view);
 bool audio_table(StreamingAudioOutputMetricsV2 &table, uint64_t callbacks);

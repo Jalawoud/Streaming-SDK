@@ -6,11 +6,9 @@
 #if __has_include(<vulkan/vulkan_core.h>)
 #include <vulkan/vulkan_core.h>
 namespace external::drawing {
-// Vulkan is an optional allocation API here, never a second presenter.
-// Import each dedicated allocation into GL on both sides. The imported
-// references keep it alive after the allocation device is released.
-struct ExportGL {
-  void *loader = dlopen("libvulkan.so.1", RTLD_LOCAL | RTLD_NOW);
+// Common allocation rules for an existing Vulkan presenter or a private
+// temporary device supplying allocations to two GL contexts.
+struct VulkanExport {
   VkInstance instance{};
   VkDevice device{};
   VkPhysicalDevice physical{};
@@ -20,64 +18,7 @@ struct ExportGL {
 
   template<class T> T vk(const char *name) { return reinterpret_cast<T>(get(instance, name)); }
   template<class T> T dev(const char *name) { return reinterpret_cast<T>(proc(device, name)); }
-  ~ExportGL() {
-    if (device) dev<PFN_vkDestroyDevice>("vkDestroyDevice")(device, nullptr);
-    if (instance) vk<PFN_vkDestroyInstance>("vkDestroyInstance")(instance, nullptr);
-    if (loader) dlclose(loader);
-  }
-  bool open(const uint8_t *uuid) {
-    if (!loader) return false;
-    get = reinterpret_cast<decltype(get)>(dlsym(loader, "vkGetInstanceProcAddr"));
-    if (!get) return false;
-    VkApplicationInfo app{};
-    app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    app.apiVersion = VK_API_VERSION_1_1;
-    VkInstanceCreateInfo ci{};
-    ci.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-    ci.pApplicationInfo = &app;
-    auto create = vk<PFN_vkCreateInstance>("vkCreateInstance");
-    if (!create || create(&ci, nullptr, &instance) != VK_SUCCESS) return false;
-    proc = vk<PFN_vkGetDeviceProcAddr>("vkGetDeviceProcAddr");
-    auto enumerate = vk<PFN_vkEnumeratePhysicalDevices>("vkEnumeratePhysicalDevices");
-    auto query = vk<PFN_vkGetPhysicalDeviceProperties2>("vkGetPhysicalDeviceProperties2");
-    uint32_t n = 32;
-    VkPhysicalDevice devices[32];
-    if (!proc || !enumerate || !query || enumerate(instance, &n, devices) != VK_SUCCESS) return false;
-    for (uint32_t i = 0; i < n; ++i) {
-      VkPhysicalDeviceIDProperties id{};
-      id.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
-      VkPhysicalDeviceProperties2 props{};
-      props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-      props.pNext = &id;
-      query(devices[i], &props);
-      if (props.properties.apiVersion >= VK_API_VERSION_1_1 && !memcmp(id.deviceUUID, uuid, 16)) {
-        physical = devices[i];
-        break;
-      }
-    }
-    if (!physical) return false;
-    vk<PFN_vkGetPhysicalDeviceMemoryProperties>("vkGetPhysicalDeviceMemoryProperties")(physical, &properties);
-    VkQueueFamilyProperties families[32];
-    n = 32;
-    vk<PFN_vkGetPhysicalDeviceQueueFamilyProperties>("vkGetPhysicalDeviceQueueFamilyProperties")(physical, &n, families);
-    float priority = 0;
-    VkDeviceQueueCreateInfo q{};
-    q.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-    while (q.queueFamilyIndex < n && !(families[q.queueFamilyIndex].queueFlags & VK_QUEUE_GRAPHICS_BIT))
-      ++q.queueFamilyIndex;
-    if (q.queueFamilyIndex == n) return false;
-    q.queueCount = 1;
-    q.pQueuePriorities = &priority;
-    const char *ext = VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
-    VkDeviceCreateInfo dc{};
-    dc.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-    dc.queueCreateInfoCount = dc.enabledExtensionCount = 1;
-    dc.pQueueCreateInfos = &q;
-    dc.ppEnabledExtensionNames = &ext;
-    return vk<PFN_vkCreateDevice>("vkCreateDevice")(physical, &dc, nullptr, &device) == VK_SUCCESS;
-  }
-
-  bool allocate(Share &spec, DrawFd &fd) {
+  bool allocate(Share &spec, DrawFd &fd, VkImage *keep_image = nullptr, VkDeviceMemory *keep_memory = nullptr) {
     constexpr auto kind = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
     VkExternalMemoryImageCreateInfo external{};
     external.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
@@ -137,12 +78,80 @@ struct ExportGL {
       if (export_fd(device, &desc, &out) == VK_SUCCESS) {
         fd.fd = out;
         spec.allocation = req.size;
+        if (keep_image && keep_memory) {
+          *keep_image = image;
+          *keep_memory = memory;
+          return true;
+        }
       }
       break;
     }
     dev<PFN_vkDestroyImage>("vkDestroyImage")(device, image, nullptr);
     if (memory) dev<PFN_vkFreeMemory>("vkFreeMemory")(device, memory, nullptr);
     return fd.fd >= 0;
+  }
+};
+
+// Vulkan is an optional allocation API here, never a second presenter.
+// Import each dedicated allocation into GL on both sides. The imported
+// references keep it alive after the allocation device is released.
+struct ExportGL : VulkanExport {
+  void *loader = dlopen("libvulkan.so.1", RTLD_LOCAL | RTLD_NOW);
+  ~ExportGL() {
+    if (device) dev<PFN_vkDestroyDevice>("vkDestroyDevice")(device, nullptr);
+    if (instance) vk<PFN_vkDestroyInstance>("vkDestroyInstance")(instance, nullptr);
+    if (loader) dlclose(loader);
+  }
+  bool open(const uint8_t *uuid) {
+    if (!loader) return false;
+    get = reinterpret_cast<decltype(get)>(dlsym(loader, "vkGetInstanceProcAddr"));
+    if (!get) return false;
+    VkApplicationInfo app{};
+    app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    app.apiVersion = VK_API_VERSION_1_1;
+    VkInstanceCreateInfo ci{};
+    ci.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    ci.pApplicationInfo = &app;
+    auto create = vk<PFN_vkCreateInstance>("vkCreateInstance");
+    if (!create || create(&ci, nullptr, &instance) != VK_SUCCESS) return false;
+    proc = vk<PFN_vkGetDeviceProcAddr>("vkGetDeviceProcAddr");
+    auto enumerate = vk<PFN_vkEnumeratePhysicalDevices>("vkEnumeratePhysicalDevices");
+    auto query = vk<PFN_vkGetPhysicalDeviceProperties2>("vkGetPhysicalDeviceProperties2");
+    uint32_t n = 32;
+    VkPhysicalDevice devices[32];
+    if (!proc || !enumerate || !query || enumerate(instance, &n, devices) != VK_SUCCESS) return false;
+    for (uint32_t i = 0; i < n; ++i) {
+      VkPhysicalDeviceIDProperties id{};
+      id.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
+      VkPhysicalDeviceProperties2 props{};
+      props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+      props.pNext = &id;
+      query(devices[i], &props);
+      if (props.properties.apiVersion >= VK_API_VERSION_1_1 && !memcmp(id.deviceUUID, uuid, 16)) {
+        physical = devices[i];
+        break;
+      }
+    }
+    if (!physical) return false;
+    vk<PFN_vkGetPhysicalDeviceMemoryProperties>("vkGetPhysicalDeviceMemoryProperties")(physical, &properties);
+    VkQueueFamilyProperties families[32];
+    n = 32;
+    vk<PFN_vkGetPhysicalDeviceQueueFamilyProperties>("vkGetPhysicalDeviceQueueFamilyProperties")(physical, &n, families);
+    float priority = 0;
+    VkDeviceQueueCreateInfo q{};
+    q.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+    while (q.queueFamilyIndex < n && !(families[q.queueFamilyIndex].queueFlags & VK_QUEUE_GRAPHICS_BIT))
+      ++q.queueFamilyIndex;
+    if (q.queueFamilyIndex == n) return false;
+    q.queueCount = 1;
+    q.pQueuePriorities = &priority;
+    const char *ext = VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
+    VkDeviceCreateInfo dc{};
+    dc.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    dc.queueCreateInfoCount = dc.enabledExtensionCount = 1;
+    dc.pQueueCreateInfos = &q;
+    dc.ppEnabledExtensionNames = &ext;
+    return vk<PFN_vkCreateDevice>("vkCreateDevice")(physical, &dc, nullptr, &device) == VK_SUCCESS;
   }
 };
 }

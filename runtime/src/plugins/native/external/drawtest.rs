@@ -6,7 +6,15 @@ use streaming_security::Mediator;
 
 thread_local! {
     static TRAFFIC: Cell<(usize, usize, usize)> = const { Cell::new((0, 0, 0)) };
+    #[cfg(target_os = "linux")]
+    static SURFACES: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
     static LEASES: RefCell<BTreeMap<String, Mediator>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn record_shared(layer: bool) {
+    let (effects, layers) = SURFACES.get();
+    SURFACES.set((effects + usize::from(!layer), layers + usize::from(layer)));
 }
 
 pub(super) fn record_request(size: usize) {
@@ -20,6 +28,48 @@ pub(super) fn record_response(size: usize) {
 }
 
 impl Factories<VideoDraw> {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn take_shared_draws() -> (usize, usize) {
+        SURFACES.take()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn draw_fixture(root: &Path, name: &str) -> Result<()> {
+        if name == "marker" {
+            fs::write(
+                root.join("video-draw.marker.json"),
+                r#"{"contract":"video-draw/1","id":"core.video-draw.marker","name":"Moving marker"}"#,
+            )?;
+        }
+        let file = root.join(format!("core.video-draw.{name}.so"));
+        assert!(
+            Command::new("cc")
+                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .args([
+                    "-std=c11",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-shared",
+                    "-fPIC",
+                    "-I../client/include"
+                ])
+                .arg(format!("native/tests/draw_vulkan_{name}.c"))
+                .args(["-lGL", "-o"])
+                .arg(&file)
+                .status()?
+                .success()
+        );
+        eprintln!(
+            "external {name} SHA256 {}",
+            openssl::sha::sha256(&fs::read(file)?)
+                .iter()
+                .map(|v| format!("{v:02x}"))
+                .collect::<String>()
+        );
+        Ok(())
+    }
+
     pub(crate) fn draw_package(root: &Path, name: &str) -> Result<()> {
         let role = if name == "pattern" {
             "video-source"

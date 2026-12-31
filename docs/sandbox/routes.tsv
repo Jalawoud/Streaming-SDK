@@ -529,7 +529,7 @@ external.audio.Callback	client.data	View
 external.audio.Callback	client.metrics	Metrics
 external.audio.Operation	client.audio	Clock Period Render Submit
 external.audio.Operation	client.data	Data
-external.draw.uint32_t	client.draw	GetRedraw GetViewport PaintEffect PaintLayer ShareTextures
+external.draw.uint32_t	client.draw	GetRedraw GetViewport PaintEffect PaintLayer ShareLayer ShareTextures
 external.draw.uint32_t	client.effect	GetPlan
 external.draw.uint64_t	client.draw	Effect Layer Redraw Viewport
 external.draw.uint64_t	client.effect	Plan
@@ -544,8 +544,9 @@ external.input.Op	client.pad-surface	Surface
 external.input.Op	client.snapshot	PadMap
 external.input.Op	client.snapshot-feedback	PadEffect
 external.media.Operation	client.bindings	Bind Support
+external.media.Operation	client.draw	MapLayer
 external.media.Operation	client.feedback	LocalFeedback
-external.media.Operation	client.filter	Filter
+external.media.Operation	client.filter	Filter MapFilter MappedFilter
 external.media.Operation	client.lifetime	Close Inspect Open Release Reset
 external.media.Operation	client.live	ApplySettings
 external.media.Operation	client.reports	WithReport

@@ -2,6 +2,23 @@
 // a window, swap chain or change to the caller's station. No driver fallback.
 #include "../draw_stage.h"
 
+// Exercise the actual final composite while two independent AppContainer
+// workers use different shared textures on the same hardware device.
+void *streaming_test_compositor_open(void) {
+  return calloc(1, sizeof(DrawStage));
+}
+
+void streaming_test_compositor_close(void *stage) {
+  if (stage) draw_stage_close((DrawStage *)stage);
+  free(stage);
+}
+
+int streaming_test_compositor_draw(void *stage, ID3D11Device *device, ID3D11DeviceContext *context,
+                                  ID3D11Texture2D *texture, ID3D11RenderTargetView *target,
+                                  StreamingDrawFrameV1 *frame, DrawInputs *in) {
+  return draw_stage_run((DrawStage *)stage, device, context, texture, target, frame, in);
+}
+
 ID3D11Device *streaming_test_callback_device(int hardware) {
   int result = 0;
   ID3D11Device *dev = NULL;

@@ -407,7 +407,8 @@ unsafe extern "C" fn streaming_draw_share(
     b: usize,
 ) -> i32 {
     // SAFETY: the trusted presenter lends a fixed 48-byte setup record
-    // and two freshly exported handles for the duration of this call.
+    // and either one dedicated layer or the effect input/output pair.
+    // usize::MAX is the absent input, never a native handle.
     let channel = unsafe { &*channel.cast::<Channel>() };
     let request = unsafe { std::slice::from_raw_parts(packet, 48) };
     let Some(mut guard) = Budget::acquire(&channel.process, || active(channel)) else {
@@ -419,12 +420,73 @@ unsafe extern "C" fn streaming_draw_share(
     let Some(worker) = guard.as_mut() else {
         return -1;
     };
-    match worker.share_draw(request, [a, b]) {
+    let handles = [a, b];
+    let start = usize::from(a == usize::MAX);
+    match worker.share_draw(request, &handles[start..]) {
+        Ok(accepted) if active(channel) => {
+            #[cfg(all(test, target_os = "linux"))]
+            if accepted {
+                drawtest::record_shared(start == 1);
+            }
+            i32::from(accepted)
+        }
+        _ => {
+            *guard = None;
+            -1
+        }
+    }
+}
+
+// The native pixel adapter supplies a dedicated, fixed-size section
+// used by this role. Worker messages can never request a handle transfer.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn streaming_pixel_share(
+    channel: *const c_void,
+    packet: *const u8,
+    handle: usize,
+) -> i32 {
+    // SAFETY: the host lends the current channel, five u32s and a sealed
+    // pixel descriptor (or reduced-access section) for this exchange.
+    let channel = unsafe { &*channel.cast::<Channel>() };
+    let request = unsafe { std::slice::from_raw_parts(packet, 20) };
+    let Some(mut guard) = Budget::acquire(&channel.process, || active(channel)) else {
+        return -1;
+    };
+    let Some(worker) = guard.as_mut().filter(|_| active(channel)) else {
+        return -1;
+    };
+    match worker.share_pixels(request, handle) {
         Ok(accepted) if active(channel) => i32::from(accepted),
         _ => {
             *guard = None;
             -1
         }
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn streaming_draw_submit_layer(
+    channel: *const c_void,
+    request: *const u8,
+    size: usize,
+    max_reply: usize,
+) {
+    use crate::plugins::external::LAYER_REQUEST;
+    if size != LAYER_REQUEST || max_reply > 64 << 20 {
+        return;
+    }
+    // SAFETY: the presenter supplies the live channel and fixed-size
+    // request, both borrowed only for the duration of this call.
+    let channel = unsafe { &*channel.cast::<Channel>() };
+    let packet = unsafe { &*request.cast::<[u8; LAYER_REQUEST]>() };
+    let Some(mut guard) = Budget::acquire(&channel.process, || active(channel)) else {
+        return;
+    };
+    if let Some(worker) = guard.as_mut().filter(|_| active(channel))
+        && let Err(e) = worker.submit_layer(packet, max_reply + 9)
+    {
+        eprintln!("[plugins] isolated layer submit failed: {e}");
+        *guard = None;
     }
 }
 
@@ -687,7 +749,13 @@ fn isolated_filter_adjusts_luma_and_rejects_incorrect_identity() -> Result<()> {
     // A mismatched second binding fails its own inspection without changing
     // the first role's effective settings or interrupting its next callback.
     assert!(bridge("core.video-filter.other", "video-filter/1", &image).is_err());
-    let mut pixels = vec![48u8; Profile::H264.size(mode)];
+    // Levels writes every luma byte even if already saturated. The next
+    // call must not see any private pages retained from this frame.
+    let mut pixels = vec![255u8; Profile::H264.size(mode)];
+    assert!(pixels.len() >= 256 * 1024);
+    filters[0].filter(&mut pixels, &FrameMeta::default())?;
+    assert!(pixels.iter().all(|v| *v == 255));
+    pixels.fill(48);
     filters[0].filter(&mut pixels, &FrameMeta::default())?;
     let (luma, chroma) = pixels.split_at(mode.pixels());
     assert!(luma.iter().all(|v| *v == 61));

@@ -1,6 +1,8 @@
 #pragma once
 #include <QProcess>
 #include <QSettings>
+#include <QRegularExpression>
+#include <QSet>
 
 inline constexpr auto coreSandboxKey = "launcher/v1/sandboxCorePlugins";
 
@@ -17,6 +19,30 @@ inline bool savedCoreSandbox(const QSettings &settings) {
 
 inline bool coreWorkerIsolation = true;
 inline bool coreSandboxActive() { return coreWorkerIsolation; }
+
+// Preserve the legacy one-entry spelling. No wildcard, repeated owner,
+// mixed platform or partially parsed list is a valid device selection.
+inline bool validDrawGpuAssignments(const QString &draw) {
+  if (draw.isEmpty()) return true;
+  if (draw.size() > 4096) return false;
+  static const QRegularExpression id(R"(\Acore\.video-draw\.[a-z][a-z0-9.-]*\z)");
+  QSet<QString> seen;
+  for (const auto &grant : draw.split(',')) {
+    const auto parts = grant.split('=');
+    if (parts.size() != 2 || parts[0].size() > 64 || !id.match(parts[0]).hasMatch() ||
+        seen.contains(parts[0]) || seen.size() >= 32) return false;
+    seen.insert(parts[0]);
+#ifdef Q_OS_WIN
+    if (parts[1] != "hardware") return false;
+#elif defined(Q_OS_LINUX)
+    static const QRegularExpression pci(R"(\A[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-9a-fA-F]\z)");
+    if (!pci.match(parts[1]).hasMatch()) return false;
+#else
+    return false;
+#endif
+  }
+  return true;
+}
 
 inline bool localFilterWorkersReady = false;
 #ifdef Q_OS_LINUX
@@ -37,7 +63,7 @@ inline void configurePluginWorker(QProcess &process, bool stream) {
     const auto gpu = QSettings().value("launcher/v1/pluginGpu").toString();
     if (!gpu.isEmpty()) env.insert("STREAMING_PLUGIN_GPU", gpu);
     const auto draw = QSettings().value("launcher/v1/drawGpu").toString();
-    if (coreSandboxActive() && !draw.isEmpty()) env.insert("STREAMING_DRAW_GPU", draw);
+    if (coreSandboxActive() && !draw.isEmpty() && validDrawGpuAssignments(draw)) env.insert("STREAMING_DRAW_GPU", draw);
     if (pluginGuestRequested) {
       fd = pluginGuestFd;
       env.insert("STREAMING_PLUGIN_GUEST_ADMIN", "on");
@@ -55,7 +81,7 @@ inline void configurePluginWorker(QProcess &process, bool stream) {
   env.remove("STREAMING_DRAW_GPU");
   if (stream && localFilterWorkersReady && coreSandboxActive()) {
     const auto draw = QSettings().value("launcher/v1/drawGpu").toString();
-    if (draw.endsWith("=hardware")) env.insert("STREAMING_DRAW_GPU", draw);
+    if (!draw.isEmpty() && validDrawGpuAssignments(draw)) env.insert("STREAMING_DRAW_GPU", draw);
   }
   process.setProcessEnvironment(env);
 }

@@ -2,10 +2,13 @@
 // output allocation, decoder clock or graphics API object in the viewer.
 #include "video_wire.h"
 #include "planes.h"
+#include "media_wire.h"
+#include "pixel_surface.h"
 #include "repair_host.h"
 #include <SDL.h>
 #include <algorithm>
 #include <condition_variable>
+#include <cstdio>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -18,6 +21,10 @@ struct Video {
   uint32_t width, height;
   SDL_Window *window;
   std::deque<StreamingFrameMeta> pending;
+  PixelSurface input;
+  uint32_t fps;
+  FilterPair pair{};
+  bool attempted = false;
 };
 Video &state(void *ctx) { return *static_cast<Video *>(static_cast<Host *>(ctx)->extra); }
 
@@ -390,6 +397,45 @@ bool table(StreamingMediaV1 *api, uint64_t callbacks) {
   return true;
 }
 
+static FilterPair same_core() {
+#ifdef __linux__
+  const int cpu = sched_getcpu();
+  cpu_set_t allowed{};
+  if (cpu < 0 || cpu >= CPU_SETSIZE || sched_getaffinity(0, sizeof(allowed), &allowed) ||
+      CPU_COUNT(&allowed) < 4 || CPU_COUNT(&allowed) != sysconf(_SC_NPROCESSORS_ONLN)) return {};
+  char path[128];
+  std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list", cpu);
+  auto *file = std::fopen(path, "re");
+  if (!file) return {};
+  unsigned a = 0, b = 0;
+  char separator = 0, end = 0;
+  const int n = std::fscanf(file, "%u%c%u%c", &a, &separator, &b, &end);
+  std::fclose(file);
+  if (n == 4 && end == '\n' && (separator == ',' || (separator == '-' && b == a + 1)) &&
+      a < b && b < CPU_SETSIZE && (unsigned(cpu) == a || unsigned(cpu) == b) &&
+      CPU_ISSET(a, &allowed) && CPU_ISSET(b, &allowed)) return {a, b};
+#endif
+  return {};
+}
+
+int stage_filter(Host &host, const uint8_t *pixels, size_t size, FilterLocality &locality) {
+  if (host.contract != "video-filter/1" || !host.extra || size < (256u << 10) || size > LIMIT) return 0;
+  auto &s = state(&host);
+  if (size != s.bytes || !streaming_external_active(host.channel)) return 0;
+  if (!s.attempted) {
+    s.attempted = true;
+    if (s.fps >= 100 && size >= (2u << 20) && streaming_draw_authorized(host.channel))
+      s.pair = same_core();
+    const int ready = offer_pixels(host, s.input, size, s.pair);
+    if (ready != 1) return ready;
+    std::fprintf(stderr, "[filter] shared read-only input (%zu bytes)\n", size);
+  }
+  if (!s.input.data || s.input.size != size) return 0;
+  locality.enter(s.pair);
+  memcpy(s.input.data, pixels, size);
+  return 1;
+}
+
 bool open(Host &h, const StreamingOpenV1 &info) {
   const auto bytes = frame_bytes(info);
   if (!bytes) return false;
@@ -404,7 +450,7 @@ bool open(Host &h, const StreamingOpenV1 &info) {
     if (legacy != (window != nullptr)) return false;
     if (window)
       SDL_Log("[plugins] isolated video renderer uses a private software SDL surface and RGBA copy");
-    h.extra = new Video{bytes, info.width, info.height, window, {}};
+    h.extra = new Video{bytes, info.width, info.height, window, {}, {}, info.fps};
   }
   return true;
 }

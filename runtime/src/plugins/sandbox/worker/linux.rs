@@ -34,18 +34,21 @@ unsafe extern "C" {
     fn streaming_worker_data(bytes: *const u8, len: usize) -> i32;
 }
 
+pub(crate) fn valid_render_id(pci: &str) -> bool {
+    pci.len() == 12
+        && pci.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b':',
+            10 => b == b'.',
+            _ => b.is_ascii_hexdigit(),
+        })
+}
+
 // Only PCI identities selected by the operator. A module never chooses a path.
 pub(crate) fn render_node(pci: &str) -> Result<Option<std::path::PathBuf>> {
     if pci.is_empty() {
         return Ok(None);
     }
-    if pci.len() != 12
-        || !pci.bytes().enumerate().all(|(i, b)| match i {
-            4 | 7 => b == b':',
-            10 => b == b'.',
-            _ => b.is_ascii_hexdigit(),
-        })
-    {
+    if !valid_render_id(pci) {
         return Err("invalid GPU identity".into());
     }
     let node = fs::canonicalize(format!("/dev/dri/by-path/pci-{pci}-render"))?;

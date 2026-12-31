@@ -14,7 +14,7 @@ pub(crate) mod overlay;
 #[cfg(target_os = "linux")]
 use linux::{frame_sockets, receive, send};
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{render_node, serve};
+pub(crate) use linux::{render_node, serve, valid_render_id};
 #[cfg(target_os = "linux")]
 use std::os::{fd::OwnedFd, unix::net::UnixStream as Socket};
 

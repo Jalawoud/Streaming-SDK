@@ -8,4 +8,7 @@ struct StreamingVulkanBrokerFrame {
   StreamingVulkanFrameV1 base;
   void *owner;
   bool (*submit)(void *owner, VkCommandBuffer command);
+  // Optional tail for transferring a dedicated external image. The public
+  // command and device ABI is unchanged. Older presenters still use pixels.
+  uint32_t graphics_family;
 };

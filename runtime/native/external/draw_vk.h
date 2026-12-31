@@ -4,6 +4,7 @@
 
 #if defined(__linux__) && __has_include(<vulkan/vulkan_core.h>)
 #include "draw_vulkan.h"
+#include "draw_export_gl.h"
 #include "../../../modules/client/pyro/draw_readback.h"
 #include <dlfcn.h>
 
@@ -13,7 +14,119 @@ namespace external {
 // separate upload storage per retired draw slot. Readback storage is shared
 // across slots because the trusted presenter submits and waits for that
 // part of the command buffer before the worker receives any pixel data.
+// Vulkan uses top-left rows. Import only an RGBA layer into the private
+// GL worker, then flip it on the GPU into the presenter's retained layer
+// on repaint. The worker never receives the presenter's image or queue.
+class ExternalLayer : private drawing::VulkanExport {
+  VkImage image{};
+  VkDeviceMemory memory{};
+  PFN_vkCmdPipelineBarrier barrier{};
+  PFN_vkCmdClearColorImage clear{};
+  PFN_vkCmdBlitImage blit{};
+  static constexpr VkImageLayout general = VK_IMAGE_LAYOUT_GENERAL;
+  static constexpr VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+
+  void reset() {
+    if (image) dev<PFN_vkDestroyImage>("vkDestroyImage")(device, image, nullptr);
+    if (memory) dev<PFN_vkFreeMemory>("vkFreeMemory")(device, memory, nullptr);
+    image = {};
+    memory = {};
+  }
+
+  static const StreamingVulkanBrokerFrame *broker(const StreamingDrawFrameV1 &frame) {
+    auto *b = static_cast<const StreamingVulkanBrokerFrame *>(frame.context);
+    return b && b->base.size == sizeof(*b) && b->owner && b->submit && b->base.command ? b : nullptr;
+  }
+
+  void transition(const StreamingVulkanBrokerFrame &b, bool acquire, bool initialize = false) {
+    VkImageMemoryBarrier x{};
+    x.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    x.oldLayout = initialize ? VK_IMAGE_LAYOUT_UNDEFINED : general;
+    x.newLayout = general;
+    x.srcQueueFamilyIndex = acquire ? VK_QUEUE_FAMILY_EXTERNAL : b.graphics_family;
+    x.dstQueueFamilyIndex = acquire ? b.graphics_family : VK_QUEUE_FAMILY_EXTERNAL;
+    if (initialize) x.srcQueueFamilyIndex = x.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    x.srcAccessMask = initialize || acquire ? 0 : VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    x.dstAccessMask = initialize ? VK_ACCESS_TRANSFER_WRITE_BIT : acquire ? VK_ACCESS_TRANSFER_READ_BIT : 0;
+    x.image = image;
+    x.subresourceRange = range;
+    barrier(b.base.command, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+            0, 0, nullptr, 0, nullptr, 1, &x);
+  }
+
+ public:
+  ~ExternalLayer() { reset(); }
+  void init(const StreamingVulkanDeviceV1 &api, PFN_vkGetInstanceProcAddr lookup,
+            const VkPhysicalDeviceMemoryProperties &props) {
+    get = lookup;
+    proc = api.get_proc;
+    instance = api.instance;
+    physical = api.physical;
+    device = api.device;
+    properties = props;
+    if (!get || !dev<PFN_vkGetMemoryFdKHR>("vkGetMemoryFdKHR")) return;
+    auto formats = vk<PFN_vkGetPhysicalDeviceFormatProperties>("vkGetPhysicalDeviceFormatProperties");
+    if (!formats) return;
+    VkFormatProperties support{};
+    formats(physical, VK_FORMAT_R8G8B8A8_UNORM, &support);
+    const auto flags = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
+    if ((support.optimalTilingFeatures & flags) != flags) return;
+    barrier = dev<PFN_vkCmdPipelineBarrier>("vkCmdPipelineBarrier");
+    clear = dev<PFN_vkCmdClearColorImage>("vkCmdClearColorImage");
+    blit = dev<PFN_vkCmdBlitImage>("vkCmdBlitImage");
+  }
+
+  bool eligible(const StreamingDrawFrameV1 &frame) const {
+    const auto *dst = static_cast<const StreamingVulkanImageV1 *>(frame.target);
+    return barrier && clear && blit && broker(frame) && dst && dst->size >= sizeof(*dst) &&
+           dst->image && dst->format == VK_FORMAT_R8G8B8A8_UNORM;
+  }
+
+  int offer(Host &host, drawing::Share spec, const StreamingDrawFrameV1 &frame) {
+    reset();
+    if (!eligible(frame) || spec.op != drawing::ShareLayer) return 0;
+    auto query = vk<PFN_vkGetPhysicalDeviceProperties2>("vkGetPhysicalDeviceProperties2");
+    if (!query) return 0;
+    VkPhysicalDeviceIDProperties id{};
+    id.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
+    VkPhysicalDeviceProperties2 info{};
+    info.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    info.pNext = &id;
+    query(physical, &info);
+    memcpy(spec.device, id.deviceUUID, sizeof(spec.device));
+    drawing::DrawFd output;
+    if (!allocate(spec, output, &image, &memory)) return 0;
+    const auto &b = *broker(frame);
+    transition(b, false, true);
+    VkClearColorValue zero{};
+    clear(b.base.command, image, general, &zero, 1, &range);
+    transition(b, false);
+    if (!b.submit(b.owner, b.base.command)) return -1;
+    const int accepted = streaming_draw_share(host.channel, reinterpret_cast<const uint8_t *>(&spec),
+                                              UINTPTR_MAX, uintptr_t(output.fd));
+    if (accepted != 1) reset();
+    return accepted;
+  }
+
+  bool copy(const StreamingDrawFrameV1 &frame) {
+    if (!image || !eligible(frame)) return false;
+    const auto &b = *broker(frame);
+    const auto &dst = *static_cast<const StreamingVulkanImageV1 *>(frame.target);
+    transition(b, true);
+    VkImageBlit region{};
+    region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.srcOffsets[0].y = int32_t(frame.height);
+    region.srcOffsets[1] = {int32_t(frame.width), 0, 1};
+    region.dstOffsets[1] = {int32_t(frame.width), int32_t(frame.height), 1};
+    blit(b.base.command, image, general, dst.image, general, 1, &region, VK_FILTER_NEAREST);
+    transition(b, false);
+    // Retire this read before the next callback may change its own image.
+    return b.submit(b.owner, b.base.command);
+  }
+};
+
 class VulkanUpload {
+  ExternalLayer overlay;
   struct Slot {
     VkBuffer buffer{};
     VkDeviceMemory memory{};
@@ -142,7 +255,10 @@ class VulkanUpload {
     auto proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(loader, "vkGetInstanceProcAddr"));
     auto query = proc ? reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
         proc(api->instance, "vkGetPhysicalDeviceMemoryProperties")) : nullptr;
-    if (query) query(api->physical, &properties);
+    if (query) {
+      query(api->physical, &properties);
+      overlay.init(*api, proc, properties);
+    }
     dlclose(loader);
     if (!query) return false;
 #define STREAMING_RESOLVE(member, command) \
@@ -170,6 +286,12 @@ class VulkanUpload {
     return encoding(target->format);
   }
 
+  bool layer_eligible(const StreamingDrawFrameV1 &frame) const { return overlay.eligible(frame); }
+  int share(Host &host, drawing::Share spec, const StreamingDrawFrameV1 &frame) {
+    return overlay.offer(host, spec, frame);
+  }
+  bool consume(const StreamingDrawFrameV1 &frame) { return overlay.copy(frame); }
+
   bool prepare_read(const StreamingDrawFrameV1 &frame) {
     count = 0;
     auto *recording = static_cast<const StreamingVulkanFrameV1 *>(frame.context);
@@ -177,7 +299,7 @@ class VulkanUpload {
         !recording->command || recording->slot >= STREAMING_VULKAN_DRAW_SLOTS ||
         !drawing::pixels(frame.width, frame.height) || format(frame) > 1) return false;
     if (!frame.image_count) return true;
-    if (recording->size != sizeof(StreamingVulkanBrokerFrame) || !frame.images ||
+    if (recording->size < offsetof(StreamingVulkanBrokerFrame, graphics_family) || !frame.images ||
         frame.image_size < sizeof(StreamingImageV1) || frame.image_count > drawing::MaxImages)
       return false;
     auto *broker = static_cast<const StreamingVulkanBrokerFrame *>(frame.context);
@@ -231,19 +353,20 @@ class VulkanUpload {
     return true;
   }
 
-  bool upload(const StreamingDrawFrameV1 &frame, const uint8_t *rgba, size_t bytes, bool layer = true) {
+  bool upload(const StreamingDrawFrameV1 &frame, const uint8_t *rgba, size_t bytes, bool layer, drawing::Region r) {
     auto *recording = static_cast<const StreamingVulkanFrameV1 *>(frame.context);
     auto *target = static_cast<const StreamingVulkanImageV1 *>(frame.target);
     if (!device || !recording || recording->size < sizeof(*recording) ||
         !recording->command || recording->slot >= STREAMING_VULKAN_DRAW_SLOTS ||
         format(frame) > 1 || !rgba || !bytes ||
-        bytes != drawing::pixels(frame.width, frame.height)) return false;
+        !r.inside(frame.width, frame.height) || bytes != r.bytes()) return false;
     auto &slot = uploads[recording->slot][layer];
     if (!prepare(slot, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) return false;
-    transfer(static_cast<uint8_t *>(slot.mapped), rgba, frame.width, frame.height, target->format);
+    transfer(static_cast<uint8_t *>(slot.mapped), rgba, r.w, r.h, target->format);
     VkBufferImageCopy region{};
     region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    region.imageExtent = {frame.width, frame.height, 1};
+    region.imageOffset = {int32_t(r.x), int32_t(r.y), 0};
+    region.imageExtent = {r.w, r.h, 1};
     copy(recording->command, slot.buffer, target->image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
     return true;
   }
@@ -252,11 +375,14 @@ class VulkanUpload {
 #else
 namespace external {
 struct VulkanUpload {
+  bool layer_eligible(const StreamingDrawFrameV1 &) const { return false; }
+  int share(Host &, drawing::Share, const StreamingDrawFrameV1 &) { return 0; }
+  bool consume(const StreamingDrawFrameV1 &) { return false; }
   bool open(const void *) { return false; }
   uint32_t format(const StreamingDrawFrameV1 &) const { return 2; }
   bool prepare_read(const StreamingDrawFrameV1 &) { return false; }
   bool read(size_t, const StreamingImageV1 &, uint8_t *, size_t, uint32_t &) { return false; }
-  bool upload(const StreamingDrawFrameV1 &, const uint8_t *, size_t, bool = true) { return false; }
+  bool upload(const StreamingDrawFrameV1 &, const uint8_t *, size_t, bool, drawing::Region) { return false; }
 };
 } // namespace external
 #endif

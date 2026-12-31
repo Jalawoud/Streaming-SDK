@@ -1,6 +1,7 @@
 // Executes inside the library's isolated worker. The private device is never
 // the presenter's. Draw and filter callbacks in one library share one process.
 #include "draw_wire.h"
+#include "pixel_surface.h"
 #ifndef STREAMING_MEDIA_HEADLESS
 #include <memory>
 #ifdef _WIN32
@@ -16,14 +17,15 @@ namespace external {
 namespace {
 using namespace drawing;
 
-bool render(Worker &w, Canvas &canvas, const StreamingDrawMediaV1 &api, bool layer, Reader &in, Bytes &out) {
+bool render(Worker &w, Canvas &canvas, const StreamingDrawMediaV1 &api, bool layer, Reader &in, Bytes &out,
+            const PixelSurface &output) {
   Frame req;
   StreamingLayerV1 state{};
   if (!in.read(req) || req.count > MaxImages || req.colour > STREAMING_COLOUR_PQ_BT2020 ||
       (layer && (!api.layer || !in.read(state))) || (!layer && !api.effect)) return false;
   const size_t bytes = pixels(req.width, req.height);
   const bool shared = req.generation != 0;
-  if (!bytes || (shared && (layer || req.count != 1))) return false;
+  if (!bytes || (shared && !layer && req.count != 1)) return false;
   Image images[MaxImages];
   StreamingImageV1 views[MaxImages]{};
   for (uint32_t i = 0; i < req.count; ++i) {
@@ -31,7 +33,7 @@ bool render(Worker &w, Canvas &canvas, const StreamingDrawMediaV1 &api, bool lay
     if (!in.read(image) || image.kind > STREAMING_IMAGE_SOURCE || image.colour > STREAMING_COLOUR_PQ_BT2020 ||
         image.name[64]) return false;
     const size_t size = pixels(image.width, image.height);
-    if (!size || (!shared && size > in.left())) return false;
+    if (!size || ((layer || !shared) && size > in.left())) return false;
     auto &view = views[i];
     view.kind = image.kind;
     view.width = image.width;
@@ -40,7 +42,7 @@ bool render(Worker &w, Canvas &canvas, const StreamingDrawMediaV1 &api, bool lay
     view.name = image.name[0] ? image.name : nullptr;
     view.id = image.id;
     memcpy(view.content, image.content, sizeof(view.content));
-    if (shared) {
+    if (shared && !layer) {
       if (image.width != req.width || image.height != req.height || image.format != req.format ||
           image.kind != STREAMING_IMAGE_PICTURE || !canvas.acquire(req, view)) return false;
     } else if (!canvas.image(i, view, in.take(size), size, image.format)) return false;
@@ -61,19 +63,25 @@ bool render(Worker &w, Canvas &canvas, const StreamingDrawMediaV1 &api, bool lay
   f.images = views;
   f.image_count = req.count;
   f.image_size = sizeof(*views);
+  if (shared && layer && !canvas.acquire_layer(req)) return false;
   if (!canvas.begin(f, layer, req.format, shared)) return false;
   if (!layer && chain::Scope::active) {
     chain::Scope::active->draw = &f;
     chain::Scope::active->format = req.format;
   }
+  const StreamingLayerV1 prior = state;
   const int32_t changed = layer ? api.layer(w.context, &f, &state) : api.effect(w.context, &f);
-  if (shared && !canvas.complete()) return false;
+  if (shared && !canvas.complete(layer, changed)) return false;
   append(out, changed);
   if (layer) append(out, state);
-  if (shared || changed != 1) return true;
+  if (shared || (changed != 0 && changed != 1)) return true;
+  const auto region = updates(req.width, req.height, layer ? &prior : nullptr, state, changed != 0, req.fresh != 0);
+  if (!region.bytes()) return true;
+  if (layer && region.bytes() <= output.size)
+    return canvas.read(f, true, output.data, region.bytes(), region);
   const size_t offset = out.size();
-  out.resize(offset + bytes);
-  return canvas.read(f, layer, out.data() + offset, bytes);
+  out.resize(offset + region.bytes());
+  return canvas.read(f, layer, out.data() + offset, region.bytes(), region);
 }
 } // namespace
 #endif
@@ -135,7 +143,7 @@ bool draw_reset(Worker &w) {
   return true;
 }
 
-bool draw_call(Worker &w, uint32_t op, Reader &in, Bytes &out) {
+bool draw_call(Worker &w, uint32_t op, Reader &in, Bytes &out, const PixelSurface &output) {
   using namespace drawing;
   if (!w.extra) {
     if (op != GetPlan || in.left() || w.api->capabilities != STREAMING_DRAW_PLAN) return false;
@@ -151,9 +159,11 @@ bool draw_call(Worker &w, uint32_t op, Reader &in, Bytes &out) {
   if (!canvas.current()) return false;
   const auto &api = *reinterpret_cast<const StreamingDrawMediaV1 *>(w.api);
   switch (op) {
+    case ShareLayer:
     case ShareTextures: {
       Share spec{};
-      if (!api.effect || !in.read(reinterpret_cast<uint8_t *>(&spec) + 8, sizeof(spec) - 8) ||
+      spec.op = op;
+      if ((op == ShareLayer ? !api.layer : !api.effect) || !in.read(reinterpret_cast<uint8_t *>(&spec) + 8, sizeof(spec) - 8) ||
           in.left() || !spec.generation || !pixels(spec.width, spec.height)) return false;
       append(out, uint8_t(canvas.share(spec)));
       return true;
@@ -173,7 +183,7 @@ bool draw_call(Worker &w, uint32_t op, Reader &in, Bytes &out) {
     }
     case PaintLayer:
     case PaintEffect:
-      return render(w, canvas, api, op == PaintLayer, in, out);
+      return render(w, canvas, api, op == PaintLayer, in, out, output);
     default:
       return false;
   }

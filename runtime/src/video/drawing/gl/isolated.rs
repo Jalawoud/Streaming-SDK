@@ -552,6 +552,9 @@ fn throughput_scaler() -> Result<()> {
     unsafe extern "C" {
         fn glFinish();
     }
+    // A short reply alone is ambiguous. Software layers can use a
+    // mapping too. Require successful GPU imports for each role.
+    Factories::<VideoDraw>::take_shared_draws();
     let root = PathBuf::from(std::env::var("BENCH_ROOT")?).canonicalize()?;
     let res = std::env::var("BENCH_RES")?
         .split('x')
@@ -575,6 +578,37 @@ fn throughput_scaler() -> Result<()> {
     assert_eq!(filter.running().count(), 1);
     let mut drawing = GlDrawing::open(&canvas, draws, Factories::default(), mode, Profile::H264)?
         .ok_or("worker declined the OpenGL presenter")?;
+    // Optionally load the two overlay libraries together with their input
+    // and hook roles. Open Graphs through the real keyboard callback.
+    let selection = std::env::var("BENCH_OVERLAYS").unwrap_or_else(|_| "absent".into());
+    let visible = selection == "visible";
+    assert!(matches!(
+        selection.as_str(),
+        "absent" | "hidden" | "visible"
+    ));
+    let mut keys = Plugins::<Desktop>::default();
+    let mut hooks = Plugins::<Stream>::default();
+    let mut nh = 0;
+    let mut expected = 1;
+    let toggle_graphs = |keys: &mut Plugins<Desktop>| {
+        for down in [true, false] {
+            let ev = FocusedEvent::shortcut(Scancode::S, down, w, h);
+            for k in 0..2 {
+                keys[k].map(&ev, &mut [InputReport::default(); 16]);
+            }
+        }
+    };
+    if selection != "absent" {
+        keys = Factories::<Desktop>::isolated_fixture(Slot::Desktop, &root)?.desktop()?;
+        hooks = Plugins::<Stream>::isolated_hooks(&root, mode)?;
+        nh = hooks.running().count();
+        assert!(nh > 0);
+        assert_eq!(keys.running().count(), 2);
+        expected = 3;
+        if visible {
+            toggle_graphs(&mut keys);
+        }
+    }
     let mut inputs = Vec::new();
     for phase in 0..8 {
         let mut yuv = vec![128; Profile::H264.size(mode)];
@@ -583,7 +617,8 @@ fn throughput_scaler() -> Result<()> {
             .enumerate()
         {
             for (x, c) in row.iter_mut().enumerate() {
-                *c = if (x % (mode.width as usize / 2)).abs_diff(mode.width as usize / 4) < 48
+                *c = if ((x % (mode.width as usize / 2)).abs_diff(mode.width as usize / 4) < 48
+                    || x.abs_diff(mode.width as usize * 5 / 8) < 48)
                     && y.abs_diff(mode.height as usize / 2) < 48
                 {
                     if (x < mode.width as usize / 2) == (phase % 2 == 0) {
@@ -598,43 +633,164 @@ fn throughput_scaler() -> Result<()> {
         }
         inputs.push(yuv);
     }
+    // An optional length-prefixed Annex B clip exercises the actual
+    // hardware decoder as well. It starts at an IDR, has no B frames and
+    // uses the same two alternating reference levels as the raw fixture.
+    let mut decoder = if let Some(path) = std::env::var_os("BENCH_BITSTREAM") {
+        let device = PathBuf::from(
+            std::env::var_os("MOONLIGHT_TEST_RENDER_NODE").ok_or("specify a VA-API render node")?,
+        );
+        let pref = DecodePreference::vaapi(crate::VaapiDevice::Path(device), None)?;
+        let decoder = Decoder::selected(None, &pref, mode, DecoderPolicy::Hardware)?;
+        assert!(decoder.hardware);
+        let mut input = std::io::BufReader::new(std::fs::File::open(path)?);
+        let mut units = Vec::new();
+        while let Some(unit) = read_fixture_unit(&mut input, units.len() as u32)? {
+            units.push(unit);
+        }
+        assert!(!units.is_empty() && units[0].idr && units.len() % 2 == 0);
+        let frame = decoder.frame();
+        Some((decoder, units, frame))
+    } else {
+        None
+    };
+    let mut decode_times = Vec::new();
     let run_ms: u128 = std::env::var("BENCH_MS")?.parse()?;
     assert!((100..=600_000).contains(&run_ms));
     let target_frames = run_ms * 120 / 1000;
+    let creator = canvas.texture_creator();
+    let mut picture = if decoder.is_some() || std::env::var_os("BENCH_PICTURE").is_some() {
+        Some(creator.create_texture_streaming(PixelFormatEnum::IYUV, mode.width, mode.height)?)
+    } else {
+        None
+    };
     let mut n = 0u32;
+    let mut warmup = 10u32;
+    let mut repaints = 0;
+    let mut max_bytes = (0, 0);
+    let mut updates = Vec::new();
     let mut frames = Vec::new();
     let mut start = Instant::now();
+    let mut counters = hooks::Counters::default();
+    // SAFETY: read the SDK's monotonic clock used by the draw callbacks.
+    let clock = || unsafe { ml_frame_clock() };
     loop {
         let phase = n as usize % 8;
         n += 1;
-        let meta = FrameMeta {
-            tags: [n, n * 750, 1, 0],
-            ..Default::default()
-        };
-        let slot = u64::from(n.saturating_sub(11));
+        let slot = u64::from(n.saturating_sub(warmup + 1));
         let due = |i| start + std::time::Duration::from_nanos(i * 1_000_000_000u64 / 120);
-        if paced && n > 10 {
+        if paced && n > warmup {
             std::thread::sleep(due(slot).saturating_duration_since(Instant::now()));
         }
         let check = n <= 2
-            || n > 10
+            || n > warmup
                 && if paced {
                     u128::from(slot) >= target_frames
                 } else {
                     start.elapsed().as_millis() >= run_ms
                 };
         let t = Instant::now();
-        filter[0].filter(&mut inputs[phase], &meta)?;
+        let at = clock();
+        let mut meta = FrameMeta {
+            tags: [n, n * 750, 1, 0],
+            receive_us: at,
+            reassembled_us: at,
+            ..Default::default()
+        };
+        let (bytes, idr) = decoder.as_ref().map_or((32, 0), |(_, units, _)| {
+            let unit = &units[(n - 1) as usize % units.len()];
+            (unit.data.len() as u32, u32::from(unit.idr))
+        });
+        for k in 0..nh {
+            hooks[k].dispatch(hooks::Event::Arrival(
+                hooks::Arrival {
+                    frame: n,
+                    rtp: n * 750,
+                    bytes,
+                    idr,
+                    rtt_ms: 12,
+                    variance_ms: 1,
+                    first_us: at,
+                    assembled_us: at,
+                },
+                Vec::new(),
+            ));
+        }
+        let yuv = if let Some((decoder, units, frame)) = &mut decoder {
+            let idx = (n - 1) as usize % units.len();
+            let unit = &mut units[idx];
+            unit.sequence = n;
+            unit.rtp = n * 750;
+            unit.receive_us = at;
+            unit.reassembled_us = at;
+            unit.source_us = u64::from(n) * 1_000_000 / 120;
+            let metadata = decoder.metadata(unit)?;
+            decoder.send(unit, metadata)?;
+            assert!(matches!(
+                decoder.receive(frame, Some(unit))?,
+                DecodeOutput::Frame
+            ));
+            assert_eq!(frame.1.tags[0], n);
+            meta = frame.1;
+            if n > warmup && !check {
+                decode_times.push(t.elapsed().as_micros());
+            }
+            &mut frame.0
+        } else {
+            meta.decode_submit_us = clock();
+            &mut inputs[phase]
+        };
+        let output_us = clock();
+        counters.assembled += 1;
+        counters.decoded += 1;
+        counters.wire_bytes += u64::from(bytes);
+        counters.decode_us += output_us.saturating_sub(meta.decode_submit_us);
+        for k in 0..nh {
+            hooks[k].dispatch(hooks::Event::Decoded(hooks::Decoded {
+                frame: n,
+                rtp: n * 750,
+                submitted_us: meta.decode_submit_us,
+                output_us,
+            }));
+            if n % 12 == 0 {
+                hooks[k].counters(|| counters);
+            }
+        }
+        filter[0].filter(yuv, &meta)?;
         let a = t.elapsed().as_micros();
         Factories::<VideoDraw>::take_draw_traffic();
         canvas.set_draw_color(Color::RGB(0, 128, 0));
-        canvas.clear();
+        if let Some(texture) = &mut picture {
+            texture.update(None, yuv, mode.width as usize)?;
+            canvas.clear();
+            canvas.copy(texture, None, None)?;
+        } else {
+            canvas.clear();
+        }
         assert!(drawing.draw(&meta, n as u64, 0));
-        assert_eq!(drawing.plugins.draws.running().count(), 1);
+        assert_eq!(
+            drawing.plugins.effect_result, 1,
+            "expected active Scaler on frame {n}"
+        );
+        assert_eq!(drawing.plugins.draws.running().count(), expected);
         let b = t.elapsed().as_micros();
         let (calls, tx, rx) = Factories::<VideoDraw>::take_draw_traffic();
         if n == 2 {
             eprintln!("draw IPC: {calls} calls, {tx} sent, {rx} received");
+        }
+        let (shown, changed) = drawing.plugins.layer_stats;
+        assert_eq!(calls, expected);
+        if n > warmup && !check {
+            assert_eq!(
+                shown,
+                usize::from(visible),
+                "unexpected overlay count on frame {n}"
+            );
+            repaints += changed;
+            if changed != 0 {
+                updates.push(slot + 1);
+            }
+            max_bytes = (tx.max(max_bytes.0), rx.max(max_bytes.1));
         }
         if shared {
             assert!(
@@ -642,9 +798,19 @@ fn throughput_scaler() -> Result<()> {
                 "unexpected draw IPC {calls} {tx} {rx}"
             );
         }
+        let mut reference = None;
         if check {
             let pixels = canvas.read_pixels(None, PixelFormatEnum::RGB24)?;
-            for (x, low) in [(w / 4, phase % 2 == 0), (3 * w / 4, phase % 2 == 1)] {
+            if n > warmup
+                && let Some(dir) = std::env::var_os("STREAMING_DRAW_RECORD")
+            {
+                use std::io::Write;
+                let mut ppm = std::fs::File::create(PathBuf::from(dir).join("bench.ppm"))?;
+                write!(ppm, "P6\n{w} {h}\n255\n")?;
+                ppm.write_all(&pixels)?;
+            }
+            // Keep both reference patches clear of the right-hand graph.
+            for (x, low) in [(w / 4, phase % 2 == 0), (5 * w / 8, phase % 2 == 1)] {
                 let i = ((h / 2 * w + x) * 3) as usize;
                 let band = if low { 44..=58 } else { 197..=211 };
                 assert!(
@@ -653,25 +819,146 @@ fn throughput_scaler() -> Result<()> {
                     &pixels[i..i + 3]
                 );
             }
+            if visible && n > warmup {
+                reference = Some(pixels);
+            }
         }
+        let present_us = clock();
         canvas.present();
+        let observed_us = clock();
         // SAFETY: the offscreen presenter still owns the current GL context. Include its GPU work.
         unsafe { glFinish() };
-        let c = t.elapsed().as_micros();
-        if n == 10 {
+        // Deliver the real submit and present-call samples. Offscreen
+        // rendering does not generate display refresh observations.
+        for k in 0..nh {
+            for kind in [0, 3] {
+                hooks[k].dispatch(hooks::Event::Presentation(hooks::Presentation {
+                    kind,
+                    frame: n,
+                    rtp: n * 750,
+                    id: u64::from(n),
+                    time_us: present_us,
+                    observed_us,
+                    accepted: 1,
+                    ..Default::default()
+                }));
+            }
+        }
+        let done = Instant::now();
+        let c = done.duration_since(t).as_micros();
+        if n == warmup && visible && shown == 0 {
+            assert!(start.elapsed().as_secs() < 5, "Graphs never appeared");
+            warmup += 1;
+        } else if n == warmup {
             start = Instant::now();
         }
-        if n > 10 {
+        if n > warmup {
             if check {
+                // Outside the timed run, hide through the real shortcut
+                // and recompose the same frame. Check actual pixel changes
+                // in the default right-hand Graphs area.
+                if let Some(with_overlay) = reference {
+                    toggle_graphs(&mut keys);
+                    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+                    loop {
+                        canvas.clear();
+                        if let Some(texture) = &picture {
+                            canvas.copy(texture, None, None)?;
+                        }
+                        assert!(drawing.draw(&meta, n as u64, 0));
+                        assert_eq!(drawing.plugins.effect_result, 1);
+                        if drawing.plugins.layer_stats.0 == 0 {
+                            break;
+                        }
+                        assert!(Instant::now() < deadline, "Graphs did not close");
+                        canvas.present();
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    let plain = canvas.read_pixels(None, PixelFormatEnum::RGB24)?;
+                    let mut changes = [0usize; 2];
+                    for (i, (on, off)) in with_overlay
+                        .chunks_exact(3)
+                        .zip(plain.chunks_exact(3))
+                        .enumerate()
+                    {
+                        if on.iter().zip(off).any(|(&a, &b)| a.abs_diff(b) > 8) {
+                            changes[usize::from(i % w as usize >= (w / 2) as usize)] += 1;
+                        }
+                    }
+                    eprintln!("GRAPH_PIXELS left={} right={}", changes[0], changes[1]);
+                    assert!(
+                        changes[1] > 1_000 && changes[1] > changes[0],
+                        "no visible graph"
+                    );
+                }
                 break;
             }
-            let completed = start.elapsed().as_micros();
-            frames.push((a, b - a, c - b, c, completed));
+            let completed = done.duration_since(start).as_nanos();
+            frames.push((
+                a,
+                b - a,
+                c - b,
+                c,
+                completed,
+                drawing.plugins.callback_times,
+            ));
         }
     }
     assert!(!frames.is_empty());
-    for (a, b, c, total, elapsed) in frames {
-        eprintln!("SAMPLE {a} {b} {c} {total} {elapsed}");
+    let (effects, layers) = Factories::<VideoDraw>::take_shared_draws();
+    eprintln!("SHARED_GPU effect_pairs={effects} layer_textures={layers}");
+    if shared {
+        assert!(
+            effects > 0 && (!visible || layers > 0),
+            "missing GPU texture transfer"
+        );
+    }
+    if visible && std::env::var_os("STREAMING_REQUIRE_MAPPED_LAYER").is_some() {
+        assert_eq!(layers, 0, "expected software overlay");
+        assert!(effects > 0 && max_bytes.1 < 4096);
+    }
+    assert_eq!(keys.running().count(), if expected == 3 { 2 } else { 0 });
+    assert_eq!(hooks.running().count(), nh);
+    eprintln!(
+        "OVERLAYS {selection} frames={} hooks={nh} updates={repaints} max_sent={} max_received={}",
+        frames.len(),
+        max_bytes.0,
+        max_bytes.1
+    );
+    if visible {
+        assert!(
+            repaints as u128 + 1 >= run_ms * 4 / 1000,
+            "Graphs stopped repainting"
+        );
+    }
+    if let Some((decoder, _, _)) = decoder {
+        assert_eq!(decode_times.len(), frames.len());
+        let counts = decoder.surface_counts();
+        eprintln!("VA-API acquired={} released={}", counts.0, counts.1);
+        assert_eq!(counts, (u64::from(n), u64::from(n)));
+        for us in decode_times {
+            eprintln!("DECODE {us}");
+        }
+    }
+    for i in updates {
+        eprintln!("UPDATE {i}");
+    }
+    let missed = frames
+        .iter()
+        .enumerate()
+        .filter(|(i, r)| r.4 * 120 > (*i as u128 + 1) * 1_000_000_000)
+        .count();
+    if paced {
+        eprintln!("DEADLINES 120Hz missed={missed}");
+    }
+    for (a, b, c, total, elapsed, [effect, layer1, layer2]) in frames {
+        let micros = elapsed / 1000;
+        eprintln!("SAMPLE {a} {b} {c} {total} {micros} {effect} {layer1} {layer2} {elapsed}");
+    }
+    if std::env::var_os("BENCH_REQUIRE_120").is_some() {
+        assert!(paced);
+        assert_eq!(u128::from(n - warmup - 1), target_frames);
+        assert_eq!(missed, 0);
     }
     Ok(())
 }
@@ -710,6 +997,68 @@ fn isolated_draw_texture_resize() -> Result<()> {
             assert!(output.chunks_exact(3).all(|rgb| rgb == [180, 100, b / 2]));
             canvas.present();
         }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated workers, cc and an offscreen GL presenter"]
+fn isolated_draw_overlay_pixels() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    Factories::<VideoDraw>::take_shared_draws();
+    Factories::<VideoDraw>::draw_fixture(tmp.path(), "marker")?;
+    let (_sdl, mut canvas) = effects::offscreen(512, 512)?;
+    let mut drawing = open(&canvas, tmp.path())?;
+    let shared = std::env::var_os("STREAMING_REQUIRE_SHARED").is_some();
+    // Start with small inline updates, then exercise mapped pixel output
+    // and a smaller canvas on the same worker. Both use the same clip.
+    let mut mapped = false;
+    for (w, h) in [(512, 256), (256, 512), (512, 512), (512, 256)] {
+        canvas.window_mut().set_size(w, h)?;
+        canvas.present();
+        assert_eq!(canvas.output_size()?, (w, h));
+        for id in 1..=5 {
+            let frame = FrameMeta {
+                tags: [id, id * 1500, 1, 0],
+                ..Default::default()
+            };
+            Factories::<VideoDraw>::take_draw_traffic();
+            let output = screen(&mut canvas, &mut drawing, &frame)?;
+            let (calls, tx, rx) = Factories::<VideoDraw>::take_draw_traffic();
+            assert_eq!(calls, 1);
+            assert!(tx < 512);
+            let rect = (w / 2 + 2) as usize * (h / 4 + 2) as usize * 4;
+            if !shared && w * h == 512 * 512 && id == 1 {
+                // Old kernels without sealed mappings keep byte transport.
+                mapped = rx < 128;
+                if std::env::var_os("STREAMING_REQUIRE_MAPPED_LAYER").is_some() {
+                    assert!(mapped, "software overlay did not use the pixel mapping");
+                }
+            }
+            if shared || mapped || id == 3 || id == 4 {
+            } else {
+                assert!((rect..rect + 128).contains(&rx));
+            }
+            let top = if id == 1 || id == 5 { h / 8 } else { h * 5 / 8 };
+            let ink = match id {
+                1 => [255, 0, 0],
+                5 => [255, 0, 255],
+                _ => [0, 255, 0],
+            };
+            for (i, pixel) in output.chunks_exact(3).enumerate() {
+                let (x, y) = (i as u32 % w, i as u32 / w);
+                let inside =
+                    id != 4 && (w / 4..3 * w / 4).contains(&x) && (top..top + h / 4).contains(&y);
+                assert_eq!(
+                    pixel,
+                    if inside { ink } else { [0, 128, 0] },
+                    "frame {id}, x={x}, y={y}"
+                );
+            }
+        }
+    }
+    if shared {
+        assert_eq!(Factories::<VideoDraw>::take_shared_draws(), (0, 4));
     }
     Ok(())
 }

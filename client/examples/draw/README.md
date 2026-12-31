@@ -121,8 +121,8 @@ not qualify sandbox enforcement on macOS or Android.
 ### Custom upscaling
 
 Custom shaders work in the worker's own graphics context. Windows defaults
-to D3D11 WARP and Linux to software Mesa. Select one draw library and GPU
-in the trusted launcher to request acceleration. The SDK sets
+to D3D11 WARP and Linux to software Mesa. Request acceleration in the
+trusted launcher for each draw library that needs a GPU. The SDK sets
 `info->flags & STREAMING_DRAW_ACCELERATED` after opening a hardware GL
 context or D3D11 device. Check the actual backend for shader support.
 If the device is unavailable, the worker tries software rendering. A provider
@@ -149,7 +149,10 @@ GPU's PCI address. This gives that library and its same-worker companions
 access to the selected render device and driver. The choice follows the
 library ID across updates. Direct Windows clients use the value
 `core.video-draw.example=hardware` with their library ID. Clear the setting
-to return to software.
+to return to software. Multiple choices use comma-separated assignments,
+for example `core.video-draw.scale-luma=hardware,core.video-draw.menu=hardware`.
+Each grants access only to its matching draw library and companion roles.
+Duplicate owners, wildcards and malformed lists disable the entire selection.
 
 For a single current picture on the same adapter, look for
 `shared GPU textures` in the log. The presenter allocates a dedicated
@@ -162,6 +165,21 @@ matching Vulkan 1.1 device with external memory FD export. Windows requires
 matching adapter LUIDs and D3D11.1 shared NT handles with keyed mutexes.
 The viewer never imports a worker-provided resource. Measure the whole path
 at the intended resolution.
+
+A visible layer can use its own dedicated RGBA texture on the same GPU.
+Look for `shared overlay texture`. Desktop GL and D3D11 sample that texture
+directly during composition. The Vulkan presenter uses a device-local blit
+to convert the GL row order on repaint. No layer receives the backbuffer,
+another layer, or the effect's writable texture. Picture requests and
+explicit sources use the existing checked image path. An effect and a layer
+in one provider retain separate surfaces.
+
+The pixel fallback transfers the visible rectangle with a one-texel sampling
+border. Layers with a canvas of at least 1 MiB can use a separate pixel
+buffer of up to 8 MiB. Larger updates and systems without mapping support
+use the byte channel. Changing the clip can expose cached pixels even if
+the layer returns zero. Hide the layer with a zero-sized area and repaint
+on `frame->fresh`.
 
 ## Linux package
 
@@ -188,7 +206,7 @@ colours ensures that Warm colours runs first when both are installed. The
 and borrowed handles.
 
 Existing callback tables keep their ABI. Software devices, unsupported sharing,
-history, layers and chains retain bounded pixel transfer. A Vulkan-only callback expecting a borrowed device
+picture history, explicit inputs and chains retain bounded pixel transfer. A Vulkan-only callback expecting a borrowed device
 cannot use that adapter. Migrate supported operations to a plan for the
 GPU path. Plans cannot load a shader, reproduce an arbitrary vendor scaler
 or grant direct hardware access. In trusted execution package code runs

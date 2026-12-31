@@ -203,7 +203,7 @@ struct PluginStage {
             r.failed = true;
             return false;
           }
-        }};
+        }, d.qci[0].queueFamilyIndex};
     StreamingDrawFrameV1 frame{};
     frame.size = sizeof(frame);
     frame.epoch = epoch;

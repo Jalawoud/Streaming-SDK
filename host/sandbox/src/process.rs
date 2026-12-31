@@ -199,13 +199,23 @@ impl<A: Supervision> WorkerProcess<A> {
         &self,
         source: std::os::windows::io::BorrowedHandle<'_>,
     ) -> std::io::Result<usize> {
+        self.duplicate_media_surface(source)
+    }
+
+    /// Duplicate only host-created media surfaces into this worker. The
+    /// caller reduces a filter input to FILE_MAP_READ before transfer.
+    #[cfg(windows)]
+    pub fn duplicate_media_surface(
+        &self,
+        source: std::os::windows::io::BorrowedHandle<'_>,
+    ) -> std::io::Result<usize> {
         let watch = self.watch.as_ref().ok_or(std::io::ErrorKind::BrokenPipe)?;
         let owner = watch.owner.lock().unwrap_or_else(|e| e.into_inner());
         let owner = owner
             .as_ref()
             .filter(|_| self.active())
             .ok_or(std::io::ErrorKind::BrokenPipe)?;
-        owner.child.duplicate_draw_texture(source)
+        owner.child.duplicate_media_surface(source)
     }
 
     /// Take the private pipes created by Sandbox::spawn_piped.

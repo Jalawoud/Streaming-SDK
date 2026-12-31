@@ -18,12 +18,15 @@ typedef struct {
     StreamingLayerV1 state;
     uint64_t raised;
     LayerInput *input;
+    StreamingLayerSample sample;
 } Layer;
 
 typedef struct {
     SDL_Renderer *renderer;
     SDL_GLContext context;
     StreamingGlSurfaces surfaces;
+    StreamingPresentLayer present_layer;
+    StreamingBeginLayer begin_layer;
     GLuint program, vao;
     GLuint effect_program, planes[3];
     GLint effect_source, effect_size, effect_settings, effect_range;
@@ -262,8 +265,11 @@ void *streaming_gl_open(SDL_Renderer *renderer) {
 
 void *streaming_gl_device(void *stage) { return ((Stage *)stage)->context; }
 
-void streaming_gl_set_surfaces(void *stage, StreamingGlSurfaces surfaces) {
+void streaming_gl_set_surfaces(void *stage, StreamingGlSurfaces surfaces, StreamingPresentLayer layer,
+                               StreamingBeginLayer begin) {
     ((Stage *)stage)->surfaces = surfaces;
+    ((Stage *)stage)->present_layer = layer;
+    ((Stage *)stage)->begin_layer = begin;
 }
 
 void streaming_gl_reset(void *stage) {
@@ -442,7 +448,8 @@ static int layer(Stage *s, Layer *slot, LayerInput *in, StreamingDrawFrameV1 *fr
     if (frame->fresh) glClear(GL_COLOR_BUFFER_BIT);
     int measure = start_gpu(s, turn, in->id);
     uint64_t start = clock_us();
-    in->result = in->run(in->context, frame, &slot->state);
+    in->result = s->present_layer ? s->present_layer(in, frame, &slot->state, &slot->sample)
+                                  : in->run(in->context, frame, &slot->state);
     in->cpu_us = clock_us() - start;
     stop_gpu(s, measure);
     bind_target(s, 0);
@@ -545,12 +552,24 @@ int streaming_gl_draw(void *stage, DrawInputs *in, const StreamingFrameMeta *met
 
     Image *current = NULL;
     EffectInput *e = &in->effect;
+    if (s->begin_layer && e->run && !n && !in->moves) {
+        for (uint32_t i = 0; i < in->layers; ++i) {
+            Layer *slot = &s->layers[i];
+            if (!slot->surface.texture || slot->surface.w != w || slot->surface.h != h ||
+                strcmp(slot->surface.owner, in->layer[i].id)) continue;
+            frame.target = handle(slot->surface.fbo);
+            s->begin_layer(e, &in->layer[i], &frame, &slot->state);
+        }
+    }
     Image shared_input, shared_output;
     Image *input = &s->picture, *output = &s->effect;
     unsigned names[3];
     // Never use worker-writable storage as history or as another layer's
     // input. Capture directly and composite directly for a single effect.
-    if (e->run && s->surfaces && !n && !in->layers && !in->moves &&
+    int lend_picture = 0;
+    for (unsigned i = 0; i < in->layers; ++i)
+        lend_picture |= in->layer[i].flags & STREAMING_DRAW_PICTURE;
+    if (e->run && s->surfaces && !n && !lend_picture && !in->moves &&
         !(e->flags & STREAMING_DRAW_PREVIOUS) && s->surfaces(e, w, h, names)) {
         shared_input = (Image){.texture = names[0], .w = w, .h = h};
         shared_output = (Image){.texture = names[1], .fbo = names[2], .w = w, .h = h};
@@ -603,7 +622,10 @@ int streaming_gl_draw(void *stage, DrawInputs *in, const StreamingFrameMeta *met
         }
         memcpy(images + count, extra, n * sizeof(*extra));
         frame.image_count = count + n;
-        if (!layer(s, slot, p, &frame, turn++)) continue;
+        if (!layer(s, slot, p, &frame, turn++)) {
+            if (!streaming_sample_done(&slot->sample)) p->result = -1;
+            continue;
+        }
         unsigned pos = visible++;
         while (pos && below(slot, order[pos - 1])) {
             order[pos] = order[pos - 1];
@@ -623,7 +645,9 @@ int streaming_gl_draw(void *stage, DrawInputs *in, const StreamingFrameMeta *met
         int x = floorf(a[0]*w), y = floorf(a[1]*h);
         int right = ceilf((a[0]+a[2])*w), bottom = ceilf((a[1]+a[3])*h);
         glScissor(x, h-bottom, right-x, bottom-y);
-        blit(s, l->surface.texture, whole.source);
+        GLuint name = l->sample.view ? (GLuint)(uintptr_t)l->sample.view : l->surface.texture;
+        blit(s, name, whole.source);
+        if (!streaming_sample_done(&l->sample)) l->input->result = -1;
         l->input->order = i;
         l->input->shown = l->state.flags;
         memcpy(l->input->area, a, sizeof(l->input->area));

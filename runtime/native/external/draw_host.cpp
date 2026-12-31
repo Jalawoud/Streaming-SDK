@@ -1,6 +1,9 @@
 // Presenter-side callbacks. Only dedicated surfaces can be shared. Even a
 // successful draw can replace only this callback's designated surface.
 #include "draw_wire.h"
+#include "pixel_surface.h"
+#include <algorithm>
+#include "../../../modules/client/draw_inputs.h"
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -8,7 +11,6 @@
 #include "draw_d3d_host.h"
 #else
 #include "draw_gl_host.h"
-#include "../../../modules/client/draw_inputs.h"
 #endif
 
 namespace external {
@@ -18,21 +20,34 @@ using namespace drawing;
 struct Session {
   Presenter presenter;
   Bytes request, response;
+  // A single provider can own both callbacks. Never alias retained layer
+  // contents with transient picture input/output or the presenter's spare.
+  std::unique_ptr<Session> overlay;
   Share current{};
-  bool shared = false;
+  bool shared = false, sampled = false;
+  PixelSurface output;
+  bool offered = false;
 
-  int connect(Host &h, uint32_t width, uint32_t height, uint32_t format) {
+  int connect(Host &h, uint32_t width, uint32_t height, uint32_t format,
+              const StreamingDrawFrameV1 *layer = nullptr) {
     if (current.width != width || current.height != height || current.format != format) {
       shared = false;
-      current = {h.instance, ShareTextures, width, height, format, current.generation + 1, 0, {}};
+      current = {h.instance, layer ? ShareLayer : ShareTextures, width, height, format, current.generation + 1, 0, {}};
       if (!current.generation) return -1;
-      const int result = presenter.share(h, current);
+      const int result = presenter.share(h, current, layer);
       shared = result == 1;
       if (result < 0) return -1;
       std::fprintf(stderr, "[draw] %ux%u %s\n", width, height,
-                   shared ? "shared GPU textures" : "sharing unavailable, using pixel transfer");
+                   shared ? (layer ? "shared overlay texture" : "shared GPU textures") : "sharing unavailable, using pixel transfer");
     }
     return shared ? 1 : 0;
+  }
+
+  int prepare_layer(Host &h, const StreamingDrawFrameV1 &frame) {
+    if (frame.colour != STREAMING_COLOUR_SRGB || !h.next.empty() ||
+        !streaming_draw_authorized(h.channel) || !presenter.layer_eligible(frame)) return 0;
+    if (!presenter.retire()) return -1;
+    return connect(h, frame.width, frame.height, presenter.format(frame), &frame);
   }
 
   int prepare(Host &h, const StreamingDrawFrameV1 &frame) {
@@ -80,8 +95,11 @@ bool valid(const StreamingLayerV1 &layer) {
   return true;
 }
 
-int32_t paint(void *ctx, const StreamingDrawFrameV1 *frame, StreamingLayerV1 *layer) try {
-  auto &s = *static_cast<Session *>(static_cast<Host *>(ctx)->extra);
+int32_t paint_to(void *ctx, const StreamingDrawFrameV1 *frame, StreamingLayerV1 *layer,
+                 StreamingLayerSample *sample) try {
+  auto &host = *static_cast<Host *>(ctx);
+  auto &base = *static_cast<Session *>(host.extra);
+  auto &s = layer && base.overlay ? *base.overlay : base;
   const size_t n = pixels(frame->width, frame->height);
   if (!n || !frame->frame || frame->colour > STREAMING_COLOUR_PQ_BT2020 ||
       frame->image_count > MaxImages || (frame->image_count &&
@@ -91,15 +109,21 @@ int32_t paint(void *ctx, const StreamingDrawFrameV1 *frame, StreamingLayerV1 *la
 #ifndef _WIN32
   if (!s.presenter.prepare(*frame, layer != nullptr)) return -1;
 #endif
-  const int route = layer ? 0 : s.prepare(*static_cast<Host *>(ctx), *frame);
+  const int route = layer ? s.prepare_layer(host, *frame) : s.prepare(host, *frame);
   if (route < 0) return -1;
   const bool shared = route == 1;
+  if (layer && !shared && n >= (1u << 20) && !s.offered) {
+    s.offered = true;
+    const int accepted = offer_pixels(host, s.output, std::min(n, layer_capacity));
+    if (accepted < 0) return -1;
+    if (accepted) std::fprintf(stderr, "[draw] shared overlay pixel buffer (%zu bytes)\n", s.output.size);
+  }
   append(in, Frame{*frame->frame, frame->picture, frame->id, frame->target_us, frame->now_us,
                    frame->epoch, frame->width, frame->height, frame->colour, frame->fresh,
                    frame->image_count, s.presenter.format(*frame), shared ? s.current.generation : 0});
   if (layer) append(in, *layer);
   for (uint32_t i = 0; i < frame->image_count; ++i)
-    if (!pack_image(s, *streaming_image(frame, i), shared)) return -1;
+    if (!pack_image(s, *streaming_image(frame, i), shared && !layer)) return -1;
   auto &out = s.response;
   out.clear();
   if (!call(ctx, layer ? PaintLayer : PaintEffect, in, out,
@@ -108,14 +132,33 @@ int32_t paint(void *ctx, const StreamingDrawFrameV1 *frame, StreamingLayerV1 *la
   int32_t changed;
   StreamingLayerV1 next{};
   if (!reader.read(changed) || (changed != 0 && changed != 1) ||
-      (layer && (!reader.read(next) || !valid(next))) ||
-      reader.left() != (changed && !shared ? n : 0)) return -1;
-  if (shared) return s.presenter.consume(*frame, changed != 0) ? changed : -1;
-  if (changed && !s.presenter.upload(*frame, reader.take(n), n)) return -1;
+      (layer && (!reader.read(next) || !valid(next)))) return -1;
+  const auto region = shared ? Region{} :
+      updates(frame->width, frame->height, layer, next, changed != 0, frame->fresh != 0);
+  const size_t bytes = region.bytes();
+  const bool mapped = layer && bytes && bytes <= s.output.size;
+  if (reader.left() != (mapped ? 0 : bytes)) return -1;
+  if (shared) {
+    if (sample) {
+      if (!s.presenter.sample(*sample)) return -1;
+      if (!s.sampled) std::fprintf(stderr, "[draw] direct shared overlay sampling\n");
+      s.sampled = true;
+    } else if (!s.presenter.consume(*frame, changed != 0)) return -1;
+  } else if (bytes) {
+    // Only the RGBA texels can change after validation. Layout, length,
+    // coordinates and the destination always come from private storage.
+    const auto *source = mapped ? s.output.data : reader.take(bytes);
+    if (!region.inside(frame->width, frame->height) ||
+        !s.presenter.upload(*frame, source, bytes, region)) return -1;
+  }
   if (layer) *layer = next;
   return changed;
 } catch (...) {
   return -1;
+}
+
+int32_t paint(void *ctx, const StreamingDrawFrameV1 *frame, StreamingLayerV1 *layer) {
+  return paint_to(ctx, frame, layer, nullptr);
 }
 
 int32_t effect(void *ctx, const StreamingDrawFrameV1 *frame) {
@@ -158,6 +201,49 @@ void viewport(void *ctx, StreamingViewportV1 *area) try {
 }
 
 } // namespace
+
+extern "C" void streaming_draw_submit_layer(const void *, const uint8_t *, size_t, size_t);
+
+// An already visible layer with no inputs can paint while the effect
+// works. Only send fixed metadata. The regular layer pass still validates
+// and consumes this frame's response, never a previous frame's image.
+extern "C" void streaming_external_begin_layer(const EffectInput *e, const LayerInput *in,
+                                               const StreamingDrawFrameV1 *frame,
+                                               const StreamingLayerV1 *prior) {
+  if (in->run != paint || in->flags || e->run != effect || !frame->frame || !frame->target) return;
+  auto &h = *static_cast<Host *>(in->context);
+  const auto &other = *static_cast<Host *>(e->context);
+  const size_t n = drawing::pixels(frame->width, frame->height);
+  if (!n || !h.next.empty() || !other.next.empty() || h.channel == other.channel ||
+      (h.callbacks & drawing::Effect)) return;
+  auto &s = *static_cast<Session *>(h.extra);
+  const uint32_t format = s.presenter.format(*frame);
+  if (s.shared) {
+    if (s.current.width != frame->width || s.current.height != frame->height ||
+        s.current.format != format || !streaming_draw_authorized(h.channel) ||
+        !s.presenter.retire(false)) return;
+  } else if (streaming_draw_authorized(h.channel) || (!s.offered && n >= (1u << 20))) return;
+  struct Packet {
+    uint32_t instance, op;
+    drawing::Frame meta;
+    StreamingLayerV1 layer;
+  };
+  static_assert(sizeof(Packet) == 176);
+  const Packet request{h.instance, drawing::PaintLayer,
+      {*frame->frame, frame->picture, frame->id, frame->target_us, frame->now_us, frame->epoch,
+       frame->width, frame->height, STREAMING_COLOUR_SRGB, 0, 0, format, s.shared ? s.current.generation : 0},
+      *prior};
+  streaming_draw_submit_layer(h.channel, reinterpret_cast<const uint8_t *>(&request),
+                              sizeof(request), sizeof(int32_t) + sizeof(*prior) + (s.shared ? 0 : n));
+}
+
+// Only the trusted proxy can lend its own layer. Direct callbacks retain
+// the ordinary ABI and cannot supply or even see a sample/finish pointer.
+extern "C" int32_t streaming_external_present_layer(const LayerInput *in, const StreamingDrawFrameV1 *frame,
+                                                     StreamingLayerV1 *layer, StreamingLayerSample *sample) {
+  if (in->run != paint) return in->run(in->context, frame, layer);
+  return paint_to(in->context, frame, layer, sample);
+}
 
 #ifndef _WIN32
 extern "C" int streaming_external_gl_surfaces(const EffectInput *in, unsigned w, unsigned h,
@@ -202,6 +288,10 @@ bool draw_open(Host &h, const StreamingDrawOpenV1 &info) {
     return info.backend == STREAMING_DRAW_PLANNING && !info.device;
   auto s = std::make_unique<Session>();
   if (!s->presenter.open(h, info)) return false;
+  if ((h.callbacks & Layer) && (h.callbacks & Effect)) {
+    s->overlay = std::make_unique<Session>();
+    if (!s->overlay->presenter.open(h, info)) return false;
+  }
 #ifdef _WIN32
   std::fprintf(stderr, "[draw] isolated callback rendering on private D3D11 device\n");
 #else

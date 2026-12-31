@@ -1,4 +1,5 @@
 use crate::control::Result;
+pub(super) use crate::plugins::sandbox::worker::valid_render_id as valid_draw_device;
 use std::{
     fs::{File, OpenOptions},
     io::{self, Read, Write},
@@ -14,7 +15,7 @@ use streaming_sandbox::{Local, Sandbox, WorkerProcess};
 pub(super) const EXTENSION: &str = "so";
 pub(super) const MAGIC: &[u8] = b"\x7fELF";
 
-// The user selects one library, including its same-image overlay halves.
+// The user selects each library, including its same-image overlay halves.
 // A worker for a plan, controller, private hook or another suffix never
 // inherits this permission, even if it loads the same bytes.
 pub(super) fn draw_node(
@@ -22,15 +23,9 @@ pub(super) fn draw_node(
     overlay: Option<&str>,
     selection: &str,
 ) -> Result<Option<std::path::PathBuf>> {
-    let (Some(suffix), Some((owner, pci))) = (overlay, selection.split_once('=')) else {
+    let Some(pci) = super::draw_selection(path, overlay, selection) else {
         return Ok(None);
     };
-    if suffix.is_empty()
-        || owner.strip_prefix("core.video-draw.") != Some(suffix)
-        || path.file_stem().and_then(|s| s.to_str()) != Some(owner)
-    {
-        return Ok(None);
-    }
     crate::plugins::sandbox::worker::render_node(pci)
 }
 
@@ -66,19 +61,16 @@ pub(super) struct Endpoint(UnixStream);
 
 impl Endpoint {
     #[allow(unsafe_code)]
-    pub(super) fn send_draw(&self, handles: [usize; 2], until: Instant) -> Result<()> {
+    pub(super) fn send_surfaces(&self, handles: &[usize], until: Instant) -> Result<()> {
         use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
         use std::{io::IoSlice, mem::MaybeUninit, os::fd::BorrowedFd};
-        let [input, output] = handles;
-        let (input, output) = (i32::try_from(input)?, i32::try_from(output)?);
-        // SAFETY: the synchronous presenter keeps both exported allocations
-        // and their open descriptors alive through the worker acknowledgement.
-        let fds = unsafe {
-            [
-                BorrowedFd::borrow_raw(input),
-                BorrowedFd::borrow_raw(output),
-            ]
-        };
+        let mut fds = Vec::with_capacity(handles.len());
+        for &handle in handles {
+            let fd = i32::try_from(handle)?;
+            // SAFETY: the host retains each exported allocation and
+            // descriptor until the worker acknowledges the transfer.
+            fds.push(unsafe { BorrowedFd::borrow_raw(fd) });
+        }
         let sent = transfer(until, |timeout| {
             let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
             let mut control = SendAncillaryBuffer::new(&mut space);
@@ -94,7 +86,7 @@ impl Endpoint {
             )?)
         })?;
         if sent != 1 {
-            return Err("draw descriptor transfer failed".into());
+            return Err("surface descriptor transfer failed".into());
         }
         Ok(())
     }
@@ -144,7 +136,50 @@ mod tests {
         );
         assert!(draw_node(path, Some("sample"), "").unwrap().is_none());
         assert!(draw_node(path, Some("sample"), value).is_err());
+        assert!(draw_node(path, Some("sample"), "core.video-draw.sample=hardware").is_err());
     }
+    #[test]
+    fn early_layer_preserves_its_reply_across_sibling_calls() -> Result<()> {
+        use super::super::{LAYER_REQUEST, PendingLayer, send};
+        let until = Instant::now() + Duration::from_secs(1);
+        let (host, worker) = UnixStream::pair()?;
+        let (mut host, mut worker) = (Endpoint(host), Endpoint(worker));
+        let mut request = [1u8; LAYER_REQUEST];
+        request[4..8].copy_from_slice(&10u32.to_le_bytes());
+        let pending = || PendingLayer {
+            request,
+            until,
+            limit: 37,
+            length: None,
+        };
+        let mut layer = pending();
+        let mut saved = Vec::new();
+        let mut sibling = request[..8].to_vec();
+        sibling[0] += 1;
+        send(&mut worker, &request[..8], &[2; 29], until)?;
+        send(&mut worker, &sibling, &[3], until)?;
+        layer.drain(&mut host, until, &mut saved)?;
+        assert_eq!(layer.response(&sibling, &[], 9)?, None);
+        // A second drain must leave the sibling's reply on the socket.
+        layer.drain(&mut host, until, &mut saved)?;
+        let mut reply = Vec::new();
+        assert_eq!(exchange(&mut host, &sibling, &[], 9, until, &mut reply)?, 9);
+        assert_eq!(&reply[..8], &sibling);
+        assert_eq!(reply[8], 3);
+        assert_eq!(layer.response(&request[..8], &request[8..], 37)?, Some(37));
+        assert_eq!(&saved[8..], &[2; 29]);
+        assert!(layer.response(&request[..8], &request[9..], 37).is_err());
+        assert!(layer.response(&request[..8], &request[8..], 36).is_err());
+        send(&mut worker, &sibling, &[4], until)?;
+        assert!(pending().drain(&mut host, until, &mut saved).is_err());
+        assert!(
+            pending()
+                .drain(&mut host, Instant::now(), &mut saved)
+                .is_err()
+        );
+        Ok(())
+    }
+
     #[test]
     fn interrupted_transfer_keeps_its_original_budget() {
         let mut calls = 0;

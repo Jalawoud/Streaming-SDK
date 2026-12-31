@@ -13,6 +13,10 @@ unsafe extern "C" {
         draw_channel: abi::Context,
         aux: *const c_void,
         aux_channel: abi::Context,
+        overlay: *const c_void,
+        overlay_channel: abi::Context,
+        keyboard: *const c_void,
+        keyboard_channel: abi::Context,
     ) -> i32;
 }
 
@@ -55,15 +59,51 @@ fn isolated_draw_windows() -> crate::control::Result<()> {
             &format!("{role}/1"),
             &path,
         )?;
-        // SAFETY: both tables and contexts remain live until the presenter
-        // has released its two instances and all of the WARP resources.
+        let graphs = if shared && std::env::var("BENCH_OVERLAYS").as_deref() == Ok("visible") {
+            let panel = root.join("graphs/core-plugins/core.video-draw.xanderfrangos.graphs.dll");
+            Some((
+                bridge(
+                    "core.video-draw.xanderfrangos.graphs",
+                    "video-draw/1",
+                    &panel,
+                )?,
+                bridge(
+                    "core.desktop-input.xanderfrangos.graphs",
+                    "desktop-input/1",
+                    &panel,
+                )?,
+            ))
+        } else {
+            None
+        };
+        let (panel, panel_ctx, keys, keys_ctx) = match &graphs {
+            Some((p, k)) => (p.table.cast(), p.context, k.table.cast(), k.context),
+            None => (
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+            ),
+        };
+        // SAFETY: all tables and contexts remain live until the presenter
+        // has released every callback instance and D3D11 resource.
         let line = unsafe {
             streaming_test_external_draw(
-                if shared { 3 } else { mode },
+                if graphs.is_some() {
+                    4
+                } else if shared {
+                    3
+                } else {
+                    mode
+                },
                 draw.table.cast(),
                 draw.context,
                 aux.table.cast(),
                 aux.context,
+                panel,
+                panel_ctx,
+                keys,
+                keys_ctx,
             )
         };
         assert_eq!(line, 0, "{folder} failed at external_draw_warp.cpp:{line}");

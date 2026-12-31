@@ -39,20 +39,27 @@ class Readback {
  public:
   bool copy(ID3D11Device *device, ID3D11DeviceContext *ctx, ID3D11Texture2D *from,
             uint32_t w, uint32_t h, uint8_t *dest, size_t bytes) {
-    if (!from || !dest || !bytes || pixels(w, h) != bytes) return false;
+    return copy(device, ctx, from, w, h, dest, bytes, Region{0, 0, w, h});
+  }
+  bool copy(ID3D11Device *device, ID3D11DeviceContext *ctx, ID3D11Texture2D *from,
+            uint32_t w, uint32_t h, uint8_t *dest, size_t bytes, Region r) {
+    if (!from || !dest || !r.inside(w, h) || !bytes || r.bytes() != bytes) return false;
     D3D11_TEXTURE2D_DESC src{};
     from->GetDesc(&src);
     if (!packed(src.Format) || !matches(from, w, h, src.Format)) return false;
     ComPtr<ID3D11Device> owner;
     from->GetDevice(&owner);
     if (owner.Get() != device) return false;
+    w = r.w;
+    h = r.h;
     if (!matches(staging.Get(), w, h, src.Format)) {
       auto d = descriptor(w, h, src.Format, 0);
       d.Usage = D3D11_USAGE_STAGING;
       d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
       if (FAILED(device->CreateTexture2D(&d, nullptr, &staging))) return false;
     }
-    ctx->CopyResource(staging.Get(), from);
+    const D3D11_BOX box{r.x, r.y, 0, r.x + w, r.y + h, 1};
+    ctx->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, from, 0, &box);
     D3D11_MAPPED_SUBRESOURCE mapped{};
     if (FAILED(ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return false;
     const size_t pitch = size_t(w) * 4;

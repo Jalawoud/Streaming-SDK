@@ -566,6 +566,15 @@ impl Child {
     pub fn duplicate_draw_texture(
         &self,
         source: std::os::windows::io::BorrowedHandle<'_>,
+    ) -> std::io::Result<usize> {
+        self.duplicate_media_surface(source)
+    }
+
+    /// Duplicate only host-created media surfaces into this worker. The
+    /// caller reduces a filter input to FILE_MAP_READ before transfer.
+    pub fn duplicate_media_surface(
+        &self,
+        source: std::os::windows::io::BorrowedHandle<'_>,
     ) -> io::Result<usize> {
         use windows_sys::Win32::{
             Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle},

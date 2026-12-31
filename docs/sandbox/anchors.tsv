@@ -125,6 +125,7 @@ dispatch	runtime/src/plugins/native.rs	fn dispatch(slot:	Choose the explicit nat
 draw-d3d-backend	runtime/native/external/draw_d3d_worker.h	info.backend = STREAMING_DRAW_D3D11	Use a separate Windows Direct3D rendering target
 draw-d3d-host	runtime/native/external/draw_host.cpp	#ifdef _WIN32 #include "draw_d3d_host.h"	Present the Direct3D overlay only on a Windows host
 draw-d3d-worker	runtime/native/external/draw_worker.cpp	#ifdef _WIN32 #include "draw_d3d_worker.h"	Select the Windows drawing worker
+draw-device	runtime/src/plugins/external.rs	fn draw_selection	Match the exact library and approved device in the trusted viewer
 draw-gl-backend	runtime/native/external/draw_gl_worker.h	info.backend = STREAMING_DRAW_OPENGL	Use a separate OpenGL context in the worker
 draw-gl-compat	runtime/native/external/draw_gl_worker.h	info.backend == STREAMING_DRAW_GL21	Provide a private software compatibility context for GL 2.1 providers
 draw-gl-es	runtime/native/external/draw_gl_worker.h	info.backend == STREAMING_DRAW_GLES	Provide a private software ES context
@@ -132,6 +133,7 @@ draw-gl-profile	runtime/native/external/media_worker.cpp	tag == DrawGL21 || tag 
 draw-gl-source	runtime/native/external/video_worker.cpp	drawing::read_es(GLuint(name), width, height, dest)	Read a worker-owned ES texture through a local framebuffer
 draw-gl-worker	runtime/native/external/draw_worker.cpp	#else #include "draw_gl_worker.h"	Select the OpenGL worker outside Windows
 draw-source-pixels	runtime/native/external/video_worker.cpp	if (pixels_only && v.view) return false;	Reject device-backed results on an explicit CPU-only Linux source open
+draw-transfer	runtime/src/plugins/external.rs	fn share_draw(	Offer only the dedicated host surfaces to the active GPU worker
 draw-vulkan-host	runtime/native/external/draw_vk.h	#if defined(__linux__) && __has_include(<vulkan/vulkan_core.h>)	Build the Vulkan upload bridge for Linux with Vulkan headers
 drm-id	abi/src/reporting.rs	"driver.linux_streaming_drm" =>	Return the public driver identifier
 drm-observer-platform	host-plugins/src/lib.rs	#[cfg(target_os = "linux")] pub mod observers	Gate this specific observer configuration by platform
@@ -583,7 +585,8 @@ viewer-draw	runtime/native/external/draw_worker.cpp	bool draw_call(	Render the s
 viewer-effect	plugins/src/native/draw.rs	fn checked_plan(	Require the supported immutable value layout and permitted ranges
 viewer-feedback	runtime/native/external/media_worker.cpp	if (op == LocalFeedback	Read a bounded local feedback pulse
 viewer-fields	plugins/src/plugins/live.rs	fn fields(	Resolve the read grant and selected provider revision
-viewer-filter	runtime/native/external/media_worker.cpp	if (op == Filter	Validate the frame and run the selected filter
+viewer-filter	runtime/native/external/media_worker.cpp	if ((op == Filter || op == MappedFilter) && contract == "video-filter/1")	Validate the frame or fixed mapped input and run the selected filter
+viewer-filter-map	runtime/native/external/video_host.cpp	int stage_filter(	Stage only the authorized planar input in a dedicated fixed-length allocation
 viewer-gl	modules/client/effect_gl.h	streaming_gl_effect(	Submit the approved shader effect in the trusted GL presenter
 viewer-hook	runtime/native/external/input_worker.cpp	bool sample(	Decode the hook message and issue the declared callback
 viewer-input	runtime/native/external/input_worker.cpp	bool input_call(	Dispatch a validated controller, desktop or hook message
@@ -641,7 +644,7 @@ viewer-shortcuts	runtime/native/external/input_worker.cpp	void shortcut(	Map app
 viewer-source	runtime/native/external/video_worker.cpp	bool snapshot(	Copy the approved source into bounded image storage
 viewer-stream	runtime/native/external/stream_worker.cpp	bool run(	Dispatch one bounded stream-provider request
 viewer-support	runtime/native/external/apis_worker.h	bind(	Bind same-library entries and the bounded core callback surface
-viewer-upload	runtime/native/external/draw_host.cpp	paint(	Composite the bounded result in the trusted presenter
+viewer-upload	runtime/native/external/draw_host.cpp	int32_t paint_to(	Validate the layer and composite its dedicated surface or bounded pixel rectangle
 viewer-visible	runtime/src/viewer.rs	fn set(&self, visible:	Set the authoritative graph visibility
 viewer-vrr	modules/client/pacing_broker.cpp	streaming_pacing_broker_load(	Open the stock timing implementation
 viewer-wire	runtime/src/session/wire.rs	fn streaming_pacing_detail(	Publish checked handoff timing into the active viewer

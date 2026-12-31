@@ -1,6 +1,9 @@
 // Trusted end of the audio-output bridge. Only this process owns SDL. Its
 // audio thread consumes a bounded queue and never waits for plugin IPC.
 #include "audio.h"
+#ifdef _WIN32
+#include "period_timer.h"
+#endif
 #include "data_wire.h"
 #include <SDL_audio.h>
 #include <SDL_thread.h>
@@ -76,6 +79,9 @@ struct Sink {
     try {
       const uint32_t bytes = frames * channels * sizeof(int16_t);
       bool started = false;
+#ifdef _WIN32
+      PeriodTimer timer;
+#endif
       Bytes pcm;
       while (!stop) {
         if (SDL_GetAudioDeviceStatus(device) == SDL_AUDIO_STOPPED) {
@@ -94,6 +100,11 @@ struct Sink {
         }
         if (reset.exchange(false)) SDL_ClearQueuedAudio(device);
         if (SDL_GetQueuedAudioSize(device) >= bytes) {
+          // A coarse sleep may run past the entire queued period. Keep
+          // the provider's requested latency, even on a 15 ms timer tick.
+#ifdef _WIN32
+          if (timer.wait(std::chrono::steady_clock::now() + 1ms)) continue;
+#endif
           std::this_thread::sleep_for(1ms);
           continue;
         }

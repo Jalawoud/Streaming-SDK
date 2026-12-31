@@ -10,7 +10,10 @@ class Canvas {
   d3d::ComPtr<ID3D11DeviceContext> context;
   d3d::Readback readback;
   d3d::Pair pair;
-  Share spec{};
+  Share spec{}, layer_spec{};
+  d3d::Surface layer_surface;
+  d3d::ComPtr<ID3D11RenderTargetView> layer_target;
+  bool layer_fresh = true;
   bool accelerated = false;
   d3d::ComPtr<ID3D11ShaderResourceView> input;
   d3d::ComPtr<ID3D11RenderTargetView> output;
@@ -40,20 +43,31 @@ class Canvas {
   bool current() const { return device && SUCCEEDED(device->GetDeviceRemovedReason()); }
 
   bool share(const Share &s) {
-    uint64_t ids[2];
-    if (!read_exact(ids, sizeof(ids))) return false;
+    const bool layer = s.op == ShareLayer;
+    uint64_t ids[2]{};
+    if (!read_exact(ids + int(layer), (layer ? 1 : 2) * sizeof(uint64_t))) return false;
     d3d::Handle a, b;
     a.value = reinterpret_cast<HANDLE>(uintptr_t(ids[0]));
     b.value = reinterpret_cast<HANDLE>(uintptr_t(ids[1]));
     d3d::ComPtr<ID3D11Device1> dev;
     uint8_t luid[16]{};
+    if (!accelerated || !d3d::packed(s.format) || !d3d::adapter_id(device.Get(), luid) ||
+        memcmp(s.device, luid, sizeof(luid)) || FAILED(device.As(&dev))) return false;
+    if (layer) {
+      layer_spec = {};
+      layer_target.Reset();
+      layer_surface = {};
+      layer_fresh = true;
+      if (!layer_surface.open(dev.Get(), s, b.value) ||
+          FAILED(device->CreateRenderTargetView(layer_surface.texture.Get(), nullptr, &layer_target))) return false;
+      layer_spec = s;
+      return true;
+    }
     input.Reset();
     output.Reset();
     pair = {};
     spec = {};
-    if (!accelerated || !d3d::packed(s.format) || !d3d::adapter_id(device.Get(), luid) ||
-        memcmp(s.device, luid, sizeof(luid)) || FAILED(device.As(&dev)) ||
-        !pair.input.open(dev.Get(), s, a.value) || !pair.output.open(dev.Get(), s, b.value) ||
+    if (!pair.input.open(dev.Get(), s, a.value) || !pair.output.open(dev.Get(), s, b.value) ||
         FAILED(device->CreateShaderResourceView(pair.input.texture.Get(), nullptr, &input)) ||
         FAILED(device->CreateRenderTargetView(pair.output.texture.Get(), nullptr, &output))) return false;
     spec = s;
@@ -66,9 +80,16 @@ class Canvas {
     view.view = input.Get();
     return true;
   }
-  bool complete() {
+  bool acquire_layer(const Frame &req) {
+    return layer_target && req.generation == layer_spec.generation && req.width == layer_spec.width &&
+           req.height == layer_spec.height && req.format == layer_spec.format &&
+           layer_surface.mutex->AcquireSync(0, 32) == S_OK;
+  }
+  bool complete(bool layer, int32_t) {
     context->ClearState();
-    return pair.release(2) && current();
+    // Publish all work, including a fresh layer clear, before key two.
+    context->Flush();
+    return (layer ? layer_surface.mutex->ReleaseSync(2) == S_OK : pair.release(2)) && current();
   }
   bool image(size_t i, StreamingImageV1 &img, const uint8_t *data, size_t bytes, uint32_t format) {
     if (i >= MaxImages || !data || !bytes || bytes != pixels(img.width, img.height) ||
@@ -99,11 +120,12 @@ class Canvas {
       if (FAILED(device->CreateTexture2D(&d, nullptr, &out.texture)) ||
           FAILED(device->CreateRenderTargetView(out.texture.Get(), nullptr, &out.target))) return false;
     }
-    auto *target = shared ? output.Get() : out.target.Get();
-    if (resize || frame.fresh || !layer) {
+    auto *target = shared ? (layer ? layer_target.Get() : output.Get()) : out.target.Get();
+    if (!layer || frame.fresh || (shared ? layer_fresh : resize)) {
       const float clear[4] = {};
       context->ClearRenderTargetView(target, clear);
     }
+    if (shared && layer) layer_fresh = false;
     const D3D11_VIEWPORT port{0, 0, float(frame.width), float(frame.height), 0, 1};
     context->OMSetRenderTargets(1, &target, nullptr);
     context->RSSetViewports(1, &port);
@@ -112,10 +134,10 @@ class Canvas {
     return true;
   }
 
-  bool read(const StreamingDrawFrameV1 &frame, bool layer, uint8_t *dest, size_t bytes) {
+  bool read(const StreamingDrawFrameV1 &frame, bool layer, uint8_t *dest, size_t bytes, Region r) {
     context->ClearState();
     auto &out = layer ? overlay : effect;
-    return readback.copy(device.Get(), context.Get(), out.texture.Get(), frame.width, frame.height, dest, bytes);
+    return readback.copy(device.Get(), context.Get(), out.texture.Get(), frame.width, frame.height, dest, bytes, r);
   }
 };
 } // namespace external::drawing

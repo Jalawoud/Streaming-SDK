@@ -126,6 +126,8 @@ fn build_linux_media(root: &Path) {
         cpp.file(format!("native/external/{part}_host.cpp"));
         worker.arg(format!("native/external/{part}_worker.cpp"));
     }
+    // This archive member is referenced only by the Vulkan pixel tests.
+    cpp.file("native/tests/vulkan_layer.cpp");
     cpp.compile("streaming_media_broker");
     println!("cargo:rustc-link-lib=GL");
     let exe = root.join("streaming-media-worker");

@@ -1,10 +1,10 @@
 #pragma once
-#include "draw_vk.h"
 #define GL_GLEXT_PROTOTYPES
 #include <GL/gl.h>
 #include <GL/glext.h>
 #include "draw_gl_read.h"
 #include "draw_export_gl.h"
+#include "draw_vk.h"
 #include <thread>
 
 namespace external::drawing {
@@ -15,6 +15,7 @@ namespace external::drawing {
 class Presenter {
   SharedGL pair;
   GLuint target_fbo = 0;
+  GLsync sampled = nullptr;
   void *owner_context = nullptr;
   VulkanUpload vk;
   bool vulkan = false, es = false, legacy = false;
@@ -47,13 +48,14 @@ class Presenter {
  public:
   ~Presenter() {
     if (owner_context && SDL_GL_GetCurrentContext() == owner_context) {
+      if (sampled) glDeleteSync(sampled);
       if (target_fbo) glDeleteFramebuffers(1, &target_fbo);
       pair.reset();
     }
   }
 
-  // Only the ordinary, single-picture effect is eligible. Keep history,
-  // overlay, chain, ES and Vulkan layouts on their existing checked path.
+  // Desktop GL shares one dedicated output per layer, and a separate
+  // pair for a single-picture effect. Other APIs use checked uploads.
   bool desktop() const {
     return !vulkan && !es && !legacy && owner_context && SDL_GL_GetCurrentContext() == owner_context;
   }
@@ -68,7 +70,12 @@ class Presenter {
     return desktop() && image.texture && image.colour == STREAMING_COLOUR_SRGB && f.colour == STREAMING_COLOUR_SRGB;
   }
 
-  int share(Host &host, Share spec) {
+  bool layer_eligible(const StreamingDrawFrameV1 &f) const {
+    return vulkan ? vk.layer_eligible(f) : desktop();
+  }
+
+  int share(Host &host, Share spec, const StreamingDrawFrameV1 *overlay) {
+    if (vulkan) return overlay ? vk.share(host, spec, *overlay) : 0;
 #if __has_include(<vulkan/vulkan_core.h>)
     if (target_fbo) glDeleteFramebuffers(1, &target_fbo);
     target_fbo = 0;
@@ -80,19 +87,23 @@ class Presenter {
     if (major < 4 || (major == 4 && minor < 4)) return 0;
     // Some Vulkan ICDs change the calling thread's GL dispatch on teardown.
     // Keep all allocator operations off the presenter's current context.
+    const bool layer_only = spec.op == ShareLayer;
     DrawFd input, output;
     std::thread allocate([&] {
       ExportGL exporter;
-      if (exporter.open(spec.device) && exporter.allocate(spec, input))
+      if (exporter.open(spec.device) && (layer_only || exporter.allocate(spec, input)))
         exporter.allocate(spec, output);
     });
     allocate.join();
-    if (input.fd < 0 || output.fd < 0) return 0;
+    if ((!layer_only && input.fd < 0) || output.fd < 0) return 0;
     pair.spec = spec;
     DrawFd a, b;
-    a.fd = fcntl(input.fd, F_DUPFD_CLOEXEC, 3);
+    if (!layer_only) {
+      a.fd = fcntl(input.fd, F_DUPFD_CLOEXEC, 3);
+      if (a.fd < 0 || !pair.attach(pair.input, a)) return 0;
+    }
     b.fd = fcntl(output.fd, F_DUPFD_CLOEXEC, 3);
-    if (a.fd < 0 || b.fd < 0 || !pair.attach(pair.input, a) || !pair.attach(pair.output, b)) return 0;
+    if (b.fd < 0 || !pair.attach(pair.output, b)) return 0;
     GLint previous = 0;
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previous);
     glGenFramebuffers(1, &target_fbo);
@@ -104,11 +115,12 @@ class Presenter {
     if (!complete) return 0;
     // Clear the entire visible allocation before sharing. Never export
     // an existing decoder surface, backbuffer or application texture.
-    glClearTexImage(pair.input, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    if (!layer_only) glClearTexImage(pair.input, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     glClearTexImage(pair.output, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     glFinish();
     if (glGetError() != GL_NO_ERROR) return 0;
-    return streaming_draw_share(host.channel, reinterpret_cast<const uint8_t *>(&spec), input.fd, output.fd);
+    return streaming_draw_share(host.channel, reinterpret_cast<const uint8_t *>(&spec),
+                                layer_only ? UINTPTR_MAX : uintptr_t(input.fd), output.fd);
 #else
     return 0;
 #endif
@@ -126,8 +138,32 @@ class Presenter {
     return glGetError() == GL_NO_ERROR;
   }
 
+  // The worker may write again only after our final sample has retired.
+  // Wait solely on a local fence, never one supplied by the worker.
+  bool retire(bool wait = true) {
+    if (!sampled) return true;
+    const GLenum status = glClientWaitSync(sampled, GL_SYNC_FLUSH_COMMANDS_BIT, wait ? 32000000 : 0);
+    if (!wait && status != GL_ALREADY_SIGNALED && status != GL_CONDITION_SATISFIED) return false;
+    glDeleteSync(sampled);
+    sampled = nullptr;
+    return status == GL_ALREADY_SIGNALED || status == GL_CONDITION_SATISFIED;
+  }
+
+  bool sample(StreamingLayerSample &out) {
+    if (!pair.output || pair.spec.op != ShareLayer || sampled) return false;
+    out.view = reinterpret_cast<void *>(uintptr_t(pair.output));
+    out.owner = this;
+    out.finish = [](void *ctx) -> int {
+      auto &self = *static_cast<Presenter *>(ctx);
+      self.sampled = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+      return self.sampled != nullptr;
+    };
+    return true;
+  }
+
   bool consume(const StreamingDrawFrameV1 &frame, bool changed) {
     if (!changed) return true;
+    if (vulkan) return vk.consume(frame);
     GLint target = 0, type = 0, name = 0;
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &target);
     if (!target || GLuint(target) != uintptr_t(frame.target)) return false;
@@ -139,6 +175,9 @@ class Presenter {
     if (type != GL_TEXTURE || !dimensions(name, frame.width, frame.height)) return false;
     glCopyImageSubData(pair.output, GL_TEXTURE_2D, 0, 0, 0, 0, name, GL_TEXTURE_2D, 0, 0, 0, 0,
                        frame.width, frame.height, 1);
+    // A layer has no subsequent input publication to retire this read.
+    // Snapshot only a changed layer into the presenter's own clipping slot.
+    if (pair.spec.op == ShareLayer) glFinish();
     return glGetError() == GL_NO_ERROR;
   }
 
@@ -187,9 +226,10 @@ class Presenter {
     return glGetError() == GL_NO_ERROR && complete;
   }
 
-  bool upload(const StreamingDrawFrameV1 &frame, const uint8_t *rgba, size_t bytes) {
-    if (vulkan) return vk.upload(frame, rgba, bytes, layer);
-    if (frame.colour != STREAMING_COLOUR_SRGB || bytes != pixels(frame.width, frame.height)) return false;
+  bool upload(const StreamingDrawFrameV1 &frame, const uint8_t *rgba, size_t bytes, Region r) {
+    if (vulkan) return vk.upload(frame, rgba, bytes, layer, r);
+    if (frame.colour != STREAMING_COLOUR_SRGB || !r.inside(frame.width, frame.height) ||
+        bytes != r.bytes()) return false;
     GLint target = 0, kind = 0, name = 0;
     glGetIntegerv(legacy ? GL_FRAMEBUFFER_BINDING_EXT : GL_DRAW_FRAMEBUFFER_BINDING, &target);
     if (!target || GLuint(target) != uintptr_t(frame.target)) return false;
@@ -200,7 +240,7 @@ class Presenter {
     attachment(GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &kind);
     attachment(GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &name);
     if (kind != GL_TEXTURE || !dimensions(name, frame.width, frame.height)) return false;
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, frame.width, frame.height, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, r.x, frame.height - r.y - r.h, r.w, r.h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     return glGetError() == GL_NO_ERROR;
   }
 };

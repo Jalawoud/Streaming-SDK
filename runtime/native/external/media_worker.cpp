@@ -9,6 +9,10 @@
 #include "stream_wire.h"
 #include "audio.h"
 #include "platform.h"
+#include "pixel_surface.h"
+#ifndef _WIN32
+#include <sys/socket.h>
+#endif
 #include "apis_worker.h"
 #include "chain_worker.h"
 #if defined(_WIN32) && !defined(STREAMING_MEDIA_HEADLESS)
@@ -20,7 +24,59 @@
 
 namespace external {
 namespace {
+struct PixelViews {
+  PixelSurface pixels, scratch;
+  FilterPair pair{};
+  void clear() { scratch.clear(); pixels.clear(); pair = {}; }
+  bool map(uintptr_t handle, size_t n, bool layer) {
+    if (!pixels.map(handle, n, layer)) return false;
+    if (layer) return true;
+#ifdef __linux__
+    // A failed private mapping falls back to the ordinary writable copy.
+    scratch.map(handle, n, true, true);
+#endif
+    return true;
+  }
+  uint8_t *reset_private() {
+#ifdef __linux__
+    // Even if the worker wrote and restored the same bytes last time,
+    // discard every private page before exposing a new input frame.
+    if (scratch.data && !madvise(scratch.data, scratch.size, MADV_DONTNEED)) return scratch.data;
+#endif
+    return nullptr;
+  }
+};
+
+bool map_pixels(PixelViews &views, size_t size, bool layer) {
+#ifdef _WIN32
+  uint64_t handle;
+  if (!read_exact(&handle, sizeof(handle))) return false;
+  const bool ready = views.map(uintptr_t(handle), size, layer);
+  CloseHandle(reinterpret_cast<HANDLE>(uintptr_t(handle)));
+#else
+  char tag;
+  iovec iov{&tag, 1};
+  alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))]{};
+  msghdr msg{};
+  msg.msg_iov = &iov;
+  msg.msg_iovlen = 1;
+  msg.msg_control = control;
+  msg.msg_controllen = sizeof(control);
+  ssize_t n;
+  do { n = recvmsg(wire::input, &msg, MSG_CMSG_CLOEXEC); } while (n < 0 && errno == EINTR);
+  const auto *c = CMSG_FIRSTHDR(&msg);
+  if (n != 1 || !c || c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS ||
+      c->cmsg_len != CMSG_LEN(sizeof(int))) return false;
+  int fd;
+  memcpy(&fd, CMSG_DATA(c), sizeof(fd));
+  const bool ready = tag == 'G' && !(msg.msg_flags & MSG_CTRUNC) && views.map(uintptr_t(fd), size, layer);
+  ::close(fd);
+#endif
+  return ready;
+}
+
 struct Role {
+  PixelViews views;
   Worker worker;
   chain::Chain chain;
   bool bound = false;
@@ -129,6 +185,7 @@ struct Role {
 
   void close() {
     if (!worker.context) return;
+    views.clear();
     if (contract == "video-draw/1") draw_close(worker);
     else if (video::handles(contract)) video::close(worker);
     else if (contract == "audio-output/1") audio_close(worker);
@@ -206,14 +263,34 @@ struct Role {
       }
       return true;
     }
-    if (op == Filter && contract == "video-filter/1") {
+    if ((op == MapFilter && contract == "video-filter/1") ||
+        (op == MapLayer && contract == "video-draw/1" && worker.extra)) {
+      const bool layer = op == MapLayer;
+      uint32_t size;
+      if (!in.read(size) || !in.read(views.pair) || in.left() || !size || size > LIMIT ||
+          views.pixels.data || (layer && (size > layer_capacity || views.pair.first || views.pair.second)))
+        return false;
+      append(out, uint8_t(map_pixels(views, size, layer)));
+      return true;
+    }
+    if ((op == Filter || op == MappedFilter) && contract == "video-filter/1") {
       StreamingFrameMeta frame;
-      if (!in.read(frame) || !in.left()) return false;
-      const auto size = in.left();
-      const auto *pixels = in.take(size);
-      out.assign(pixels, pixels + size);
-      chain::Scope scope(chain, instance, op, &frame, size);
-      if (worker.api->filter(worker.context, out.data(), size, &frame) != 0) return false;
+      if (!in.read(frame) || (op == MappedFilter && in.left())) return false;
+      const auto size = op == Filter ? in.left() : views.pixels.size;
+      const auto *pixels = op == Filter ? in.take(size) : views.pixels.data;
+      if (!pixels || !size) return false;
+      FilterLocality locality;
+      if (op == MappedFilter) locality.enter(views.pair);
+      auto *local = op == MappedFilter ? views.reset_private() : nullptr;
+      if (!local) out.assign(pixels, pixels + size);
+      chain::Scope scope(chain, instance, Filter, &frame, size);
+      if (worker.api->filter(worker.context, local ? local : out.data(), size, &frame) != 0) return false;
+      if (local) {
+        if (!memcmp(local, pixels, size)) return true;
+        out.assign(local, local + size);
+        // Full-frame writers are faster on the preallocated writable path.
+        views.scratch.clear();
+      }
       planes::compact(pixels, out);
       return true;
     }
@@ -235,7 +312,7 @@ struct Role {
     }
     if (contract == "video-draw/1") {
       chain::Scope scope(chain, instance, op, nullptr, 0);
-      return draw_call(worker, op, in, out);
+      return draw_call(worker, op, in, out, views.pixels);
     }
     if (video::handles(contract)) return video::run(worker, op, in, out);
     if (contract == "audio-output/1") return audio_call(worker, op, in, out);

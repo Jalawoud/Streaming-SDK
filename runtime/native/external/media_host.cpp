@@ -5,6 +5,7 @@
 #include "chain_host.h"
 #include "video_wire.h"
 #include "planes.h"
+#include "pixel_surface.h"
 #include "stream_wire.h"
 #include "audio.h"
 #include <memory>
@@ -25,6 +26,43 @@ extern "C" bool streaming_external_exchange(const void *channel, const uint8_t *
                                      size_t len, const void *payload, size_t bytes,
                                      size_t max_reply, void *output,
                                      bool (*receive)(void *, const uint8_t *, size_t));
+
+extern "C" int streaming_pixel_share(const void *, const uint8_t *, uintptr_t);
+
+int offer_pixels(Host &h, PixelSurface &surface, size_t size, FilterPair pair) {
+  const bool layer = h.contract == "video-draw/1";
+  if (!size || size > LIMIT || surface.data ||
+      (layer ? !(h.callbacks & drawing::Layer) || size > layer_capacity : h.contract != "video-filter/1"))
+    return 0;
+  const uint32_t req[] = {h.instance, layer ? MapLayer : MapFilter, uint32_t(size), pair.first, pair.second};
+  const auto *header = reinterpret_cast<const uint8_t *>(req);
+  int result = 0;
+#ifdef _WIN32
+  HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, DWORD(size), nullptr);
+  if (!section) return 0;
+  HANDLE peer = nullptr;
+  if (surface.map(uintptr_t(section), size, !layer) &&
+      DuplicateHandle(GetCurrentProcess(), section, GetCurrentProcess(), &peer,
+                      layer ? FILE_MAP_WRITE : FILE_MAP_READ, FALSE, 0)) {
+    result = streaming_pixel_share(h.channel, header, uintptr_t(peer));
+    CloseHandle(peer);
+  }
+  CloseHandle(section);
+#elif defined(__linux__) && defined(F_SEAL_FUTURE_WRITE) && defined(MFD_NOEXEC_SEAL)
+  const int fd = memfd_create(layer ? "layer-output" : "filter-input",
+                              MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL);
+  if (fd < 0) return 0;
+  // Seal the size and keep the file non-executable. Only a layer can
+  // be shared writable. Seal the filter after mapping the host writer.
+  const int seals = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL | (layer ? 0 : F_SEAL_FUTURE_WRITE);
+  if (!ftruncate(fd, off_t(size)) && surface.map(uintptr_t(fd), size, !layer) &&
+      !fcntl(fd, F_ADD_SEALS, seals))
+    result = streaming_pixel_share(h.channel, header, uintptr_t(fd));
+  ::close(fd);
+#endif
+  if (result != 1) surface.clear();
+  return result;
+}
 
 static bool receive(void *dest, const uint8_t *data, size_t size) try {
   static_cast<Bytes *>(dest)->assign(data, data + size);
@@ -135,10 +173,15 @@ bool replace(void *dest, const uint8_t *data, size_t size) {
 int32_t filter(void *ctx, uint8_t *pixels, size_t size, const StreamingFrameMeta *meta) try {
   static_assert(sizeof(StreamingFrameMeta) == 56);
   if (!pixels || !size || !meta || size > LIMIT - sizeof(*meta)) return -1;
-  const auto &host = *static_cast<Host *>(ctx);
+  auto &host = *static_cast<Host *>(ctx);
   PlaneBuffer dest{pixels, size};
-  if (host.next.empty())
-    return transfer(ctx, Filter, {meta, sizeof(*meta)}, {pixels, size}, &dest, replace, size) ? 0 : -1;
+  if (host.next.empty()) {
+    FilterLocality locality;
+    const int ready = video::stage_filter(host, pixels, size, locality);
+    if (ready < 0) return -1;
+    return transfer(ctx, ready ? MappedFilter : Filter, {meta, sizeof(*meta)},
+                    ready ? Buffer{} : Buffer{pixels, size}, &dest, replace, size) ? 0 : -1;
+  }
   // A nested invocation owns a separate header on its own stack. The
   // receiver changes these pixels only after transport finishes borrowing.
   const uint32_t prefix[] = {host.instance, uint32_t(Filter)};
