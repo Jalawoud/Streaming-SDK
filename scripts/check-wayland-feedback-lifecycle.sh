@@ -28,6 +28,10 @@ cc -Wall -Wextra -Werror -I"$scratch" "$repo/runtime/native/tests/wayland_feedba
     "$scratch/presentation-time.c" "$scratch/commit-timing.c" -ldl "${flags[@]}" -o "$scratch/test"
 timeout 5s "$scratch/test" "$@" > "$scratch/result" 2> "$scratch/trace" || { cat "$scratch/trace" >&2; exit 1; }
 cat "$scratch/trace" >&2
+# The deliberately blocked sink loses the one overlong line and one excess
+# line. All actual frame reports from the test compositor must arrive.
+[[ $(grep -c '^\[wayland\] incomplete feedback log' "$scratch/trace") == 1 ]]
+grep -Fqx '[wayland] incomplete feedback log omitted=2 output_error=0' "$scratch/trace"
 grep -Fq '[fsr-v1] id=102 result=original ' "$scratch/trace"
 grep -Fq '[fsr-v1] id=104 result=sent_id ' "$scratch/trace"
 grep -Fq '[fsr-v1] id=105 result=discarded ' "$scratch/trace"
