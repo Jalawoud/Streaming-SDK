@@ -630,15 +630,24 @@ def private_pulse(stack, label):
     start(stack, ["dbus-daemon", "--session",
                   f"--address=unix:path={runtime / 'bus'}", "--nofork"], env, work / "bus.log")
     start(stack, ["pipewire"], env, work / "pipewire.log")
+    # WirePlumber exits if its private PipeWire socket is still starting.
+    # Waiting only for pactl misses that failure and leaves no sink policy.
+    wait_for(f"private {label} audio services", 6,
+             lambda: True if (runtime / "bus").is_socket() and (runtime / "pipewire-0").is_socket() else None)
     start(stack, ["wireplumber"], env, work / "policy.log")
     pulse = start(stack, ["pipewire-pulse"], env, work / "pulse.log")
     wait_for(f"private {label} Pulse socket", 6,
              lambda: True if pactl("info").returncode == 0 else None)
     check(pactl("load-module", "module-null-sink", f"sink_name={name}").returncode == 0,
           f"Private {label} Pulse null sink did not start")
-    # PipeWire can acknowledge module creation before the sink is selectable.
-    wait_for(f"private {label} Pulse null sink selection", 6,
-             lambda: True if pactl("set-default-sink", name).returncode == 0 else None)
+    # Module creation and default selection can both complete asynchronously.
+    def selected():
+        if pactl("set-default-sink", name).returncode != 0:
+            return None
+        current = pactl("get-default-sink")
+        return True if current.returncode == 0 and current.stdout.strip() == name.encode() else None
+
+    wait_for(f"private {label} Pulse null sink selection", 6, selected)
     return settings, pulse, pactl
 
 
