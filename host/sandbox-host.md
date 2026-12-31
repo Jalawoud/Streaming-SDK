@@ -164,17 +164,27 @@ wrong-length or declined fragment discards that stage’s entire replacement.
 Use `Ok(None)` to abstain. The host still applies approved channel plans,
 then offers a copy to the independently approved observer before Opus.
 
-An active filter adds one 5 or 10 ms packet of latency. The first packet is
-silence. On each subsequent callback the host uses the completed replacement
-or the matching original packet. The audio thread never waits for IPC.
-One queued request and one queued reply are allowed per endpoint. The host
+An active filter adds 10 ms of latency. A desktop source can supply two
+5 ms packets in a single read. The host primes the first 10 ms with silence,
+then uses the completed replacement or the matching original packet. The
+audio thread never waits for IPC. Each endpoint queues at most two 5 ms
+requests or one 10 ms request, with one reply slot per request. The host
 limits work to 48,000 frames per second with one packet of tolerance, and
-shares a 25 ms ceiling across all stages and fragments. The next
-capture supersedes unfinished work. A reopened source gets a fresh reply
+shares a 25 ms ceiling across all stages and fragments. Reusing a slot
+supersedes any unfinished work for that position. A reopened source gets a fresh reply
 channel. A late chain falls back to the matching original packet. Loss of
 approval discards pending results that depend on that stage. Other approved
 stages may continue on subsequent packets.
 A worker has no authority over the sound device, duration, pairing, or codec.
+
+On Linux, build the SDK's `sample_worker` test executable with the `worker`
+feature and the `streaming-host-core` library tests. Run
+`python3 -B scripts/test-private-pulse.py CORE_TEST SAMPLE_WORKER` with the
+two executable paths. This requires Bubblewrap, D-Bus, PipeWire with its
+Pulse server, WirePlumber, Pulse command-line tools and libopus. The test
+uses a private server without access to sound devices. It decodes 5 and
+10 ms Opus packets and checks the channel frequencies on both sides of a
+live withdrawal.
 
 ### Suppressing controller presses
 

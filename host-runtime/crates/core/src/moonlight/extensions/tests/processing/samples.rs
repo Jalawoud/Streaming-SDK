@@ -500,3 +500,6 @@ fn signed_samples_haptics_follow_authorized_post_limit_feedback() {
 }
 
 mod filters;
+
+#[cfg(target_os = "linux")]
+mod private_pulse;

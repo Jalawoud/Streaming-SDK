@@ -39,26 +39,30 @@ fn signed_samples_pcm_filter_is_atomic_scoped_and_live() {
         let (b, mut watch) = begin(&f, CERT, true, app, None);
         let mut audio = b.audio_processing(&log).unwrap();
         assert!(b.pcm_filter().is_none(), "only one active capture per PLAY");
-        let mut previous = None;
+        let delay = (480 / frames) as i16;
         let mut changed = 0;
         let mut original = 0;
-        for i in 0..=36 {
+        for i in 0..36 + delay {
             let current = packet(frames, 10_000 + 2 * i);
             let mut actual = current.clone();
             audio.apply(&mut actual);
-            if let Some(last) = previous.as_deref() {
-                if actual == expected(last, true, true) {
+            if i >= delay {
+                let last = packet(frames, 10_000 + 2 * (i - delay));
+                if actual == expected(&last, true, true) {
                     changed += 1;
                 } else {
                     // A deadline miss must use the whole corresponding packet.
-                    assert_eq!(actual, expected(last, true, false));
+                    assert_eq!(actual, expected(&last, true, false));
                     original += 1;
                 }
             } else {
                 assert_eq!(actual, vec![[0, 0]; frames]);
             }
-            previous = Some(current);
-            std::thread::sleep(Duration::from_millis(ms));
+            // The Linux desktop monitor can deliver 480 frames in one read.
+            // Exercise two adjacent 5 ms callbacks before the worker runs.
+            if (i + 1) % delay == 0 {
+                std::thread::sleep(Duration::from_millis(ms * delay as u64));
+            }
         }
         assert!(changed > 0, "no matching transformed packet");
         println!(
@@ -111,6 +115,11 @@ fn signed_samples_pcm_filter_abstains_rejects_partial_and_never_waits_for_failur
         wait(|| metadata::<u32>(&f, "filter_entered") == Some(app));
         if matches!(app, 44 | 47) {
             let start = Instant::now();
+            let mut pending = packet(240, 1000);
+            effect.apply(&mut pending);
+            // The extra 5 ms slot primes with silence unless the worker
+            // has already exited and the capture has resumed direct output.
+            assert!(pending == vec![[0, 0]; 240] || pending == packet(240, 1000));
             for _ in 0..250 {
                 let mut input = packet(240, 1000);
                 effect.apply(&mut input);
@@ -126,6 +135,9 @@ fn signed_samples_pcm_filter_abstains_rejects_partial_and_never_waits_for_failur
             assert_eq!(raw, packet(240, 3000));
         } else {
             std::thread::sleep(Duration::from_millis(40));
+            let mut pending = packet(240, 1100);
+            effect.apply(&mut pending);
+            assert_eq!(pending, vec![[0, 0]; 240]);
             let mut next = packet(240, 1200);
             effect.apply(&mut next);
             assert_eq!(
@@ -155,11 +167,12 @@ fn signed_samples_pcm_filter_conflict_and_concurrent_play() {
             {
                 let mut audio = packet(frames, base + step);
                 processor.apply(&mut audio);
-                if step == 0 {
+                let delay = (480 / frames) as i16;
+                if step < delay {
                     assert_eq!(audio, vec![[0, 0]; frames]);
                     continue;
                 }
-                let prior = packet(frames, base + step - 1);
+                let prior = packet(frames, base + step - delay);
                 if audio == expected(&prior, false, true) {
                     matched[idx] = true;
                 } else {
@@ -236,13 +249,13 @@ fn signed_samples_pcm_filter_orders_stages_and_retires_only_revoked_contribution
         let (b, _watch) = begin(&f, CERT, true, app, None);
         let mut effect = b.audio_processing(&log).unwrap();
         let mut observed = 0;
-        for i in 0..=9 {
+        for i in 0..=10 {
             let mut mix = packet(240, 9001 + i);
             effect.apply(&mut mix);
-            if i == 0 {
+            if i < 2 {
                 assert_eq!(mix, vec![[0, 0]; 240]);
             } else {
-                let prior = packet(240, 9000 + i);
+                let prior = packet(240, 8999 + i);
                 let wanted = if app != 42 {
                     // Abstention or an invalid second fragment must preserve
                     // the complete input to the remaining scale stage.
@@ -278,11 +291,11 @@ fn signed_samples_pcm_filter_orders_stages_and_retires_only_revoked_contribution
         }
         let mut mix = packet(240, 6600 + i);
         effect.apply(&mut mix);
-        if i == 0 {
+        if i < 2 {
             assert_eq!(mix, vec![[0, 0]; 240]);
         } else {
-            let prior = packet(240, 6599 + i);
-            if i == 8 {
+            let prior = packet(240, 6598 + i);
+            if matches!(i, 8 | 9) {
                 assert_eq!(mix, prior, "queued output depended on a retired grant");
             } else if mix == expected(&prior, true, i < 8) {
                 seen[usize::from(i > 8)] = true;

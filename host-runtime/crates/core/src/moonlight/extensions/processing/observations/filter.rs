@@ -1,6 +1,6 @@
-//! Opt-in one-packet PCM pipeline. The audio owner copies fixed-size packets
+//! Opt-in 10 ms PCM pipeline. The audio owner copies fixed-size packets
 //! and never waits for a broker, a worker, a database or a completion. Only
-//! the matching, still authorized result may replace the previous packet.
+//! the matching, still authorized result may replace a queued packet.
 use super::*;
 use crate::client::stream::Session;
 use std::sync::{Weak, atomic::AtomicU64};
@@ -11,7 +11,9 @@ use streaming_host_sdk::{
 };
 use streaming_security::session::Play;
 
-const MAX_FRAMES: usize = 480;
+// A desktop source can emit two 5 ms packets in one 10 ms read. Let both
+// reach the worker before consuming either reply. Never wait in capture.
+const WINDOW_FRAMES: usize = 480;
 const _: () = assert!(MAX_PARTICIPANTS <= u8::BITS as usize);
 const MAX_DISPATCH: Duration = Duration::from_millis(25);
 
@@ -56,7 +58,7 @@ impl Route {
 struct Packet {
     first: u64,
     applied: u8,
-    samples: [[i16; 2]; MAX_FRAMES],
+    samples: [[i16; 2]; WINDOW_FRAMES],
 }
 
 struct Job {
@@ -69,7 +71,12 @@ struct Job {
 impl Job {
     fn current(&self, route: &Route) -> bool {
         self.open.load(Ordering::Acquire)
-            && route.next.load(Ordering::Acquire) == self.input.first + route.frames as u64
+            && (route.frames as u64..=WINDOW_FRAMES as u64).contains(
+                &route
+                    .next
+                    .load(Ordering::Acquire)
+                    .wrapping_sub(self.input.first),
+            )
             && route.active()
     }
 }
@@ -146,7 +153,7 @@ impl PcmFilter {
             in_use: AtomicBool::default(),
             missed: AtomicBool::default(),
         });
-        let (send, receive) = mpsc::sync_channel(1);
+        let (send, receive) = mpsc::sync_channel(WINDOW_FRAMES / route.frames);
         let worker = route.clone();
         let log = logger.clone();
         let subject = subject.clone();
@@ -190,13 +197,20 @@ impl PcmFilter {
         {
             return None;
         }
-        let (reply, receive) = mpsc::sync_channel(1);
         let mut endpoint = Endpoint {
             route: route.clone(),
             queue: queue.clone(),
-            reply,
-            receive,
-            previous: None,
+            slots: (0..WINDOW_FRAMES / route.frames)
+                .map(|_| {
+                    let (reply, receive) = mpsc::sync_channel(1);
+                    Slot {
+                        reply,
+                        receive,
+                        previous: None,
+                    }
+                })
+                .collect(),
+            next: 0,
             open: Arc::new(AtomicBool::new(true)),
         };
         Some(move |mix: &mut [[i16; 2]]| endpoint.apply(mix))
@@ -207,6 +221,13 @@ struct Endpoint {
     route: Arc<Route>,
     queue: SyncSender<Job>,
     open: Arc<AtomicBool>,
+    slots: Vec<Slot>,
+    next: usize,
+}
+
+// A separate one-deep mailbox per position prevents a delayed reply from
+// displacing the next position. All storage is allocated when capture opens.
+struct Slot {
     reply: SyncSender<Packet>,
     receive: Receiver<Packet>,
     previous: Option<Packet>,
@@ -220,37 +241,46 @@ impl Drop for Endpoint {
 }
 
 impl Endpoint {
+    fn clear(&mut self) {
+        for slot in &mut self.slots {
+            slot.previous = None;
+        }
+        self.next = 0;
+    }
+
     fn apply(&mut self, mix: &mut [[i16; 2]]) {
         let route = &self.route;
         if mix.len() != route.frames || !route.active() {
-            self.previous = None;
+            self.clear();
             return;
         }
-        let completed = self.receive.try_recv().ok();
+        let slot = &mut self.slots[self.next];
+        let completed = slot.receive.try_recv().ok();
         let mut input = Packet {
             applied: 0,
             first: route.next.fetch_add(route.frames as u64, Ordering::AcqRel),
-            samples: [[0; 2]; MAX_FRAMES],
+            samples: [[0; 2]; WINDOW_FRAMES],
         };
         input.samples[..mix.len()].copy_from_slice(mix);
         let request = Job {
             input,
             deadline: Instant::now() + MAX_DISPATCH,
             open: self.open.clone(),
-            reply: self.reply.clone(),
+            reply: slot.reply.clone(),
         };
         match self.queue.try_send(request) {
             Err(TrySendError::Disconnected(_)) => {
-                self.previous = None;
+                self.clear();
                 return;
             }
             Err(TrySendError::Full(_)) => route.missed.store(true, Ordering::Release),
             Ok(()) => {}
         }
         // No late reply can spill into another packet, PLAY or source reopen.
-        let previous = self.previous.replace(input);
+        let previous = slot.previous.replace(input);
+        self.next = (self.next + 1) % self.slots.len();
         if !route.active() {
-            self.previous = None;
+            self.clear();
             return;
         }
         if let Some(original) = previous {
@@ -262,7 +292,7 @@ impl Endpoint {
                 });
             mix.copy_from_slice(&output.samples[..route.frames]);
         } else {
-            // Prime exactly one packet of fixed latency, only after opt-in.
+            // Prime exactly 10 ms of fixed latency, only after opt-in.
             mix.fill([0; 2]);
         }
     }
@@ -296,7 +326,7 @@ fn run(
             window = Instant::now();
             frames = 0;
         }
-        if frames + route.frames > 48_000 + MAX_FRAMES
+        if frames + route.frames > 48_000 + WINDOW_FRAMES
             || !job.current(&route)
             || !route.live.ready()
         {
@@ -391,6 +421,11 @@ impl Dispatch<'_> {
                 )
                 .map_err(|_| InterfaceError::Unavailable)
                 .and_then(|host| PCM_FILTER.broadcast(&host, &input));
+            // A superseded block is already accounted for by the capture
+            // deadline diagnostic. Do not log it again as a grant refusal.
+            if !self.job.current(route) {
+                return Ok(None);
+            }
             let mut accepted = None;
             SessionPlugins::report(
                 self.logger,
