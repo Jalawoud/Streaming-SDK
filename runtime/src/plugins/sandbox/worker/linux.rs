@@ -16,6 +16,7 @@ use std::{
         },
     },
     process::{Command, Stdio},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use streaming_client_plugins::native::{KeyValue, with_settings};
@@ -305,23 +306,47 @@ pub(crate) fn serve() -> Result<()> {
 // Only an opted-in library gets length-prefixed snapshots. Keep file I/O off
 // the presentation path and bound pending work to a single update.
 const WITH_DATA: u8 = 0x80;
+// Presenters can stop requesting frames while hidden. Replace the pending
+// snapshot instead of delivering an old one on the first frame after resume.
+#[derive(Default)]
+struct PendingData(Mutex<Option<Vec<u8>>>);
+
+impl PendingData {
+    fn replace(&self, data: &[u8]) {
+        // Only the polling thread allocates and copies the new snapshot.
+        let next = (!data.is_empty()).then(|| data.to_vec());
+        if let Ok(mut slot) = self.0.lock() {
+            *slot = next;
+        }
+    }
+
+    fn take(&self) -> Vec<u8> {
+        // Never wait for the polling thread. A contended update can wait
+        // until the next frame. Zero length preserves the last accepted data.
+        self.0
+            .try_lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+            .unwrap_or_default()
+    }
+}
+
 pub(super) struct Feed {
-    updates: std::sync::mpsc::Receiver<Vec<u8>>,
+    updates: Arc<PendingData>,
     _stop: std::sync::mpsc::Sender<()>,
 }
 
 impl Feed {
     fn start(id: String, generation: u64) -> Result<Self> {
-        use std::sync::mpsc::{RecvTimeoutError, TrySendError, channel, sync_channel};
-        let (tx, updates) = sync_channel(1);
+        use std::sync::mpsc::{RecvTimeoutError, channel};
+        let updates = Arc::new(PendingData::default());
+        let pending = updates.clone();
         let (stop, stopped) = channel();
         let read = move || {
             super::super::local::filter_data(crate::application::manager(), &id).unwrap_or_default()
         };
         let mut last = read();
-        if !last.is_empty() {
-            tx.send(last.clone())?;
-        }
+        pending.replace(&last);
         std::thread::Builder::new()
             .name("filter-data".into())
             .spawn(move || {
@@ -332,13 +357,11 @@ impl Feed {
                         break;
                     }
                     let next = read();
-                    if next.is_empty() || next == last {
-                        continue;
-                    }
-                    match tx.try_send(next.clone()) {
-                        Ok(()) => last = next,
-                        Err(TrySendError::Full(_)) => continue,
-                        Err(TrySendError::Disconnected(_)) => break,
+                    if next != last {
+                        // Deletion or a rejected file cancels a pending update,
+                        // without changing the worker's last good state.
+                        pending.replace(&next);
+                        last = next;
                     }
                 }
             })?;
@@ -353,7 +376,7 @@ impl Filter {
     pub(super) fn send_data(&mut self, until: Instant) -> Result<()> {
         self.active()?;
         if let Some(feed) = &self.feed {
-            let data = feed.updates.try_recv().unwrap_or_default();
+            let data = feed.updates.take();
             send(
                 &mut self.socket,
                 &(data.len() as u32).to_ne_bytes(),
@@ -380,6 +403,24 @@ pub(super) fn receive_data(socket: &mut UnixStream, enabled: bool) -> Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paused_filter_receives_only_the_newest_snapshot_without_waiting() {
+        let pending = PendingData::default();
+        pending.replace(b"earlier");
+        pending.replace(b"newest");
+        {
+            let _writer = pending.0.lock().unwrap();
+            assert!(pending.take().is_empty());
+        }
+        assert_eq!(pending.take(), b"newest");
+        assert!(pending.take().is_empty());
+        pending.replace(b"cancelled");
+        pending.replace(&[]);
+        assert!(pending.take().is_empty());
+        pending.replace(b"renewed");
+        assert_eq!(pending.take(), b"renewed");
+    }
 
     #[test]
     fn optional_snapshot_framing_does_not_consume_unrelated_pixels() -> Result<()> {
