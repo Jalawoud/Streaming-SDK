@@ -126,6 +126,10 @@ draw-d3d-backend	runtime/native/external/draw_d3d_worker.h	info.backend = STREAM
 draw-d3d-host	runtime/native/external/draw_host.cpp	#ifdef _WIN32 #include "draw_d3d_host.h"	Present the Direct3D overlay only on a Windows host
 draw-d3d-worker	runtime/native/external/draw_worker.cpp	#ifdef _WIN32 #include "draw_d3d_worker.h"	Select the Windows drawing worker
 draw-device	runtime/src/plugins/external.rs	fn draw_selection	Match the exact library and approved device in the trusted viewer
+draw-effect-approval	runtime/src/plugins/external.rs	let gpu_effect = picture && gpu;	Use the effect dispatcher only for a hardware selection on the eligible binding
+draw-effect-domain	runtime/src/plugins/native/external.rs	domain == Domain::Picture	Keep the same-library picture and copy in a different channel from ordinary overlays
+draw-effect-roles	runtime/native/external/media_worker.cpp	if (worker.gpu_effect && contract != "video-draw/1" && contract != "video-filter/1")	Limit the dedicated dispatcher to draw and filter callbacks
+draw-effect-select	plugins/src/plugins/packaged.rs	pub fn standalone_picture(	Check the isolated picture library and its companion bindings
 draw-gl-backend	runtime/native/external/draw_gl_worker.h	info.backend = STREAMING_DRAW_OPENGL	Use a separate OpenGL context in the worker
 draw-gl-compat	runtime/native/external/draw_gl_worker.h	info.backend == STREAMING_DRAW_GL21	Provide a private software compatibility context for GL 2.1 providers
 draw-gl-es	runtime/native/external/draw_gl_worker.h	info.backend == STREAMING_DRAW_GLES	Provide a private software ES context
@@ -619,7 +623,7 @@ viewer-point	client/src/participation.rs	pub struct ViewerHooks	Invoke only the 
 viewer-policy	plugins/src/plugins/local.rs	fn checked(item:	Verify the approved Linux-only local module before activation
 viewer-prepare	runtime/src/plugins/launch.rs	(self.provider.prepare)(	Apply the linked routing provider's validated launch plan
 viewer-private	plugins/src/negotiation.rs	pub fn private_viewer(	Identify an activation requesting a private device or audio scope
-viewer-private-open	runtime/src/plugins/native/external.rs	p.private_hook,	Require an independent worker for the private hook
+viewer-private-open	runtime/src/plugins/native/external.rs	if p.effect_plan || p.control_peer.is_some() || p.private_hook {	Require an independent worker for the private hook
 viewer-private-select	runtime/src/session/wire.rs	selection.provider.private_hook = private	Derive the process requirement from the selected hook’s own grants
 viewer-profile	runtime/src/viewer.rs	if self.grants.contains(&Grant::StreamRead)	Project only the active stream profile for a permitted snapshot
 viewer-project	runtime/src/plugins/launch.rs	fn project(endpoint:	Project the approved library row

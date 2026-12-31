@@ -32,6 +32,13 @@ mod viewertest;
 #[cfg(all(test, windows))]
 mod windows_drawtest;
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Domain {
+    Private,
+    Standard,
+    Picture,
+}
+
 struct Channel {
     draw_gpu: bool,
     process: Mutex<Option<External>>,
@@ -44,7 +51,7 @@ struct Channel {
 }
 
 impl Channel {
-    fn acquire(path: &Path, id: &str, contract: &str, private: bool) -> Result<Arc<Self>> {
+    fn acquire(path: &Path, id: &str, contract: &str, domain: Domain) -> Result<Arc<Self>> {
         // Digest the exact bounded image passed to the supervisor. An update
         // at the same path must not inherit an existing channel. A session
         // provider can dispatch callbacks into another role during a call,
@@ -54,7 +61,14 @@ impl Channel {
         let generation = authority::generation();
         let image = crate::plugins::external::snapshot(path)?;
         let digest = openssl::sha::sha256(&image);
+        let private = domain == Domain::Private;
         let partition = match contract {
+            // The host never lends a GPU effect's channel to input or
+            // session code. Only this image's matching frame copy joins it.
+            "video-draw/1" | "video-filter/1" if domain == Domain::Picture => {
+                format!("picture/{}", id.splitn(3, '.').nth(2).unwrap_or(""))
+            }
+            _ if domain == Domain::Picture => return Err("invalid picture worker role".into()),
             // A plan binding cannot receive pixels or focused input even
             // through a companion binding resolving to the same library.
             "video-draw/1" if private => format!("plan/{id}"),
@@ -82,7 +96,10 @@ impl Channel {
             path,
             &image,
             contract == "audio-output/1",
-            key.3.strip_prefix("overlay/"),
+            key.3
+                .strip_prefix("overlay/")
+                .or_else(|| key.3.strip_prefix("picture/")),
+            domain == Domain::Picture,
         )?;
         let channel = Arc::new(Self {
             draw_gpu: worker.draw_gpu,
@@ -246,13 +263,19 @@ pub(super) fn bridge_provider(p: &super::Provider) -> Result<abi::ExternalBroker
         &p.descriptor.contract,
         p.path(),
         &bindings,
-        p.effect_plan || p.control_peer.is_some() || p.private_hook,
+        if p.effect_plan || p.control_peer.is_some() || p.private_hook {
+            Domain::Private
+        } else if p.standalone_picture() {
+            Domain::Picture
+        } else {
+            Domain::Standard
+        },
     )
 }
 
 #[cfg(test)]
 fn bridge(id: &str, contract: &str, path: &Path) -> Result<abi::ExternalBroker> {
-    bridge_with(id, contract, path, &[0; 12], false)
+    bridge_with(id, contract, path, &[0; 12], Domain::Standard)
 }
 
 fn bridge_with(
@@ -260,9 +283,9 @@ fn bridge_with(
     contract: &str,
     path: &Path,
     bindings: &[u8],
-    private: bool,
+    domain: Domain,
 ) -> Result<abi::ExternalBroker> {
-    let channel = Channel::acquire(path, id, contract, private)?;
+    let channel = Channel::acquire(path, id, contract, domain)?;
     let instance = channel
         .next
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
@@ -288,7 +311,7 @@ fn bridge_with(
         _channel: channel,
         broker,
         alive: Arc::new(AtomicBool::new(true)),
-        private_session_hooks: contract == "session-hooks/1" && private,
+        private_session_hooks: contract == "session-hooks/1" && domain == Domain::Private,
         frame_copy_for: id.strip_prefix("core.video-filter.").and_then(|suffix| {
             let draw = format!("core.video-draw.{suffix}");
             (path.file_stem()?.to_str()? == draw).then_some(draw)

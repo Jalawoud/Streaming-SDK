@@ -1363,6 +1363,42 @@ impl Provider {
         &self.path
     }
 
+    /// Only a picture-only library can run in the dedicated effect domain.
+    /// Check a filter's companion in either load order. This is a partition
+    /// hint, never a grant: activation, digest and the enabled bindings are
+    /// checked separately by the runtime. Ordinary overlays, libraries that
+    /// also handle input or session hooks, and plans keep their usual workers.
+    pub fn standalone_picture(&self) -> bool {
+        let Some(root) = self.path.parent() else {
+            return false;
+        };
+        let Some(name) = self
+            .path
+            .file_stem()
+            .and_then(|id| id.to_str())
+            .and_then(|id| id.strip_prefix("core.video-draw."))
+        else {
+            return false;
+        };
+        let pure = |p: &Provider| {
+            !p.effect_plan && p.path == self.path && p.claims(false) == ["picture.effect"]
+        };
+        let picture = match self.descriptor.contract.as_str() {
+            "video-draw/1" if self.id().strip_prefix("core.video-draw.") == Some(name) => {
+                pure(self)
+            }
+            "video-filter/1" if self.id().strip_prefix("core.video-filter.") == Some(name) => {
+                matches!(Slot::VideoDraw.read(root, name), Ok(Some(p)) if pure(&p))
+            }
+            _ => false,
+        };
+        picture
+            && [Slot::Desktop, Slot::SessionHooks].into_iter().all(|slot| {
+                slot.read(root, name)
+                    .is_ok_and(|other| other.is_none_or(|p| p.path != self.path))
+            })
+    }
+
     pub(super) fn claimant(&self, claim: &str) -> Claimant<'_> {
         Claimant {
             id: &self.descriptor.id,
@@ -1961,6 +1997,46 @@ mod tests {
                 .map(|c| (c.claim, c.needed, c.active))
                 .collect()
         }
+    }
+
+    #[test]
+    fn dedicated_effect_requires_a_pure_picture_binding_in_either_load_order() {
+        use serde_json::json;
+        let package = Package::new();
+        let owner = "core.video-draw.zoom";
+        let root = package.0.path();
+        let isolated = |slot: Slot| {
+            slot.read(root, "zoom")
+                .unwrap()
+                .unwrap()
+                .standalone_picture()
+        };
+        package.add("video-draw.zoom", json!({"claims":[]}));
+        package.add("video-filter.zoom", json!({"library":owner}));
+        assert!(!isolated(Slot::VideoDraw));
+        assert!(!isolated(Slot::VideoFilter));
+        package.add("video-draw.zoom", json!({"claims":["picture.effect"]}));
+        assert!(isolated(Slot::VideoFilter));
+        assert!(isolated(Slot::VideoDraw));
+        package.add("video-filter.zoom", json!({}));
+        assert!(!isolated(Slot::VideoFilter));
+        package.add("video-filter.zoom", json!({"library":owner}));
+        package.add("desktop-input.zoom", json!({}));
+        assert!(isolated(Slot::VideoDraw));
+        package.add("desktop-input.zoom", json!({"library":owner}));
+        assert!(!isolated(Slot::VideoFilter));
+        assert!(!isolated(Slot::VideoDraw));
+        package.add("desktop-input.zoom", json!({}));
+        package.add("session-hooks.zoom", json!({"library":owner}));
+        assert!(!isolated(Slot::VideoDraw));
+        assert!(!isolated(Slot::VideoFilter));
+        package.add("session-hooks.zoom", json!({}));
+        package.add(
+            "video-draw.zoom",
+            json!({"claims":["picture.effect"],"effectPlan":true}),
+        );
+        assert!(!isolated(Slot::VideoDraw));
+        assert!(!isolated(Slot::VideoFilter));
     }
 
     #[test]

@@ -49,21 +49,37 @@ fn isolated_draw_windows() -> crate::control::Result<()> {
             .join(folder)
             .join("core-plugins")
             .join(format!("core.{library}.dll"));
-        let draw = bridge(
-            &format!("core.video-draw.xanderfrangos.{name}"),
-            "video-draw/1",
-            &path,
-        )?;
-        let role = if mode == 0 {
-            "video-filter"
+        // Resolve the effect and copy through the same binding and
+        // authorization code as playback, in the same order.
+        let (draw, aux) = if mode == 0 {
+            use super::super::Slot;
+            let package = path.parent().ok_or("missing fixture directory")?;
+            let mut draw = Slot::VideoDraw.arranged(package, &[])?.plugins;
+            let mut copy = Slot::VideoFilter.arranged(package, &[])?.plugins;
+            assert_eq!((draw.len(), copy.len()), (1, 1));
+            let draw = draw.remove(0).provider;
+            let copy = copy.remove(0).provider;
+            assert_eq!(draw.path(), path);
+            assert_eq!(copy.path(), path);
+            assert!(draw.standalone_picture() && copy.standalone_picture());
+            (
+                super::bridge_provider(&draw)?,
+                super::bridge_provider(&copy)?,
+            )
         } else {
-            "desktop-input"
+            (
+                bridge(
+                    &format!("core.video-draw.xanderfrangos.{name}"),
+                    "video-draw/1",
+                    &path,
+                )?,
+                bridge(
+                    &format!("core.desktop-input.xanderfrangos.{name}"),
+                    "desktop-input/1",
+                    &path,
+                )?,
+            )
         };
-        let aux = bridge(
-            &format!("core.{role}.xanderfrangos.{name}"),
-            &format!("{role}/1"),
-            &path,
-        )?;
         let graphs = if mode == 0 && visible {
             let panel = root.join("graphs/core-plugins/core.video-draw.xanderfrangos.graphs.dll");
             Some((

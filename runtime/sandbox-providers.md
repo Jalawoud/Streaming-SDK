@@ -11,6 +11,19 @@ execution mode from a path. Older runtimes can omit this flag. Check draw
 acceleration separately. Neither flag conveys a host graphics handle.
 For controller menus see [viewer navigation](viewer.md).
 
+The broker places a standalone `picture.effect` in a separate channel from
+ordinary overlay groups. A matching private frame copy can join that
+channel, in either load order. An approved GPU selection uses a dedicated
+`--isolated-gpu-effect` worker with a single read-only image named
+`isolated-gpu-effect.so` or `isolated-gpu-effect.dll`. Its dispatcher accepts
+only `video-draw/1` with an effect callback and `video-filter/1`. A draw
+can also paint a layer. A library sharing its draw with a desktop or session
+callback keeps the general worker so the callbacks keep their shared state.
+Plans never enter the GPU worker. Neither the profile nor the filename
+grants a device. The launcher still checks the binding, user grant and
+selected adapter. The device can fall back to software and the isolated
+flag stays set. Never use the staged name as a capability test.
+
 A single unchained `core.video-filter.<suffix>` in a library named
 `core.video-draw.<suffix>` is treated as the frame copy for that picture
 effect. Put a standalone filter in its own library. The isolated viewer

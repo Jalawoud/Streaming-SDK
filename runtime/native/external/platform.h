@@ -75,7 +75,7 @@ inline bool write_all(const void *buf, size_t len) {
 }
 
 // Only the launcher chooses the staged image. A request never names a file.
-inline void *load_library() {
+inline void *load_library(bool gpu_effect) {
 #ifdef _WIN32
   std::wstring path(32768, L'\0');
   const DWORD n = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
@@ -84,12 +84,13 @@ inline void *load_library() {
   const auto pos = path.find_last_of(L"\\/");
   if (pos == std::wstring::npos) return nullptr;
   path.resize(pos + 1);
-  path += L"core-plugins\\provider.dll";
+  path += gpu_effect ? L"core-plugins\\isolated-gpu-effect.dll" : L"core-plugins\\provider.dll";
   auto lib = LoadLibraryExW(path.c_str(), nullptr,
       LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
   if (!lib) std::fprintf(stderr, "[plugins] cannot load isolated media library (error %lu)\n", GetLastError());
 #else
-  auto lib = dlopen("/core-plugins/provider.so", RTLD_NOW | RTLD_LOCAL);
+  const char *path = gpu_effect ? "/core-plugins/isolated-gpu-effect.so" : "/core-plugins/provider.so";
+  auto lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
   if (!lib) std::fprintf(stderr, "[plugins] cannot load isolated media library: %s\n", dlerror());
 #endif
   return lib;

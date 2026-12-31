@@ -2,6 +2,7 @@
 // exported by one library. This preserves shared state without admitting
 // external code to the built-in worker or the player.
 #include "data_wire.h"
+#include "draw_wire.h"
 #include "video_wire.h"
 #include "input_wire.h"
 #include "planes.h"
@@ -19,6 +20,7 @@
 #include <SDL_main.h>
 #endif
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <utility>
 
@@ -87,6 +89,7 @@ struct Role {
   bool inspect(void *library, Reader &in, Bytes &out) {
     std::string id;
     if (!get_string(in, id) || !get_string(in, contract) || in.left()) return false;
+    if (worker.gpu_effect && contract != "video-draw/1" && contract != "video-filter/1") return false;
     auto get = reinterpret_cast<StreamingGetProviderV1>(symbol(library, "streaming_get_provider_v1"));
     auto single = reinterpret_cast<const StreamingMediaV1 *(*)()>(symbol(library, "streaming_get_media_v1"));
     // Original v1 packages predate the SDK rename. Resolve only in this
@@ -117,6 +120,9 @@ struct Role {
     else if (contract == "audio-output/1") callbacks = audio_callbacks(api);
     else if (is_input(contract)) callbacks = input_callbacks(api);
     if (!callbacks) return false;
+    // A picture effect may also paint its own layer. It may not use a
+    // layer-only or a planning table to enter this worker.
+    if (worker.gpu_effect && contract == "video-draw/1" && !(callbacks & drawing::Effect)) return false;
     if (contract == "video-draw/1" || contract == "video-filter/1") {
       apply = reinterpret_cast<StreamingApplySettingV1>(symbol(library, "streaming_apply_setting_v1"));
       if (apply) callbacks |= UINT64_C(1) << 63;
@@ -133,7 +139,7 @@ struct Role {
     return true;
   }
 
-  bool open(Reader &in) {
+  bool open(Reader &in, Bytes &out) {
     StreamingDrawOpenV1 draw{};
     auto &info = draw.base;
     if (!in.read(info.flags) || !in.read(info.width) || !in.read(info.height) ||
@@ -174,7 +180,10 @@ struct Role {
     if (contract == "video-repair/1") return repair::open(worker, info, tolerance);
     if (contract == "video-draw/1") {
       info.size = sizeof(draw);
-      return draw_open(worker, draw);
+      if (!draw_open(worker, draw)) return false;
+      if (worker.api->capabilities != STREAMING_DRAW_PLAN)
+        append(out, uint8_t(!!(info.flags & STREAMING_DRAW_ACCELERATED)));
+      return true;
     }
     if (video::handles(contract)) return video::open(worker, draw);
     if (contract == "audio-output/1") return audio_open(worker, info);
@@ -241,7 +250,7 @@ struct Role {
   }
 
   bool run(uint32_t instance, uint32_t op, Reader &in, Bytes &out) {
-    if (op == Open) return !worker.context && open(in);
+    if (op == Open) return !worker.context && open(in, out);
     if (!worker.context) return false;
     if (op == Close) {
       close();
@@ -324,13 +333,16 @@ struct Role {
 
 struct Server {
   void *library;
+  bool gpu_effect;
   std::map<uint32_t, Role> roles;
 
   bool dispatch(uint32_t instance, uint32_t op, Reader &in, Bytes &out) {
     if (op == Inspect) {
       if (roles.size() >= 256) return false;
       auto [it, created] = roles.try_emplace(instance);
-      return created && it->second.inspect(library, in, out);
+      if (!created) return false;
+      it->second.worker.gpu_effect = gpu_effect;
+      return it->second.inspect(library, in, out);
     }
     auto it = roles.find(instance);
     if (it == roles.end()) return false;
@@ -383,18 +395,19 @@ struct Server {
 } // namespace
 } // namespace external
 
-int main() try {
+int main(int argc, char **argv) try {
   if (!external::setup_pipes()) return 1;
 #if defined(_WIN32) && !defined(STREAMING_MEDIA_HEADLESS)
   SDL_SetMainReady();
 #endif
-  auto *library = external::load_library();
+  const bool gpu_effect = argc > 1 && std::strcmp(argv[1], "--isolated-gpu-effect") == 0;
+  auto *library = external::load_library(gpu_effect);
   if (!library) return 1;
   // Close and Release have already run the per-role cleanup callbacks on
   // normal shutdown. On EOF the private worker has no more services to
   // provide. Do not run arbitrary library exit handlers or global C++
   // destructors after the host has closed the only channel.
-  const int status = external::Server{library, {}}.serve();
+  const int status = external::Server{library, gpu_effect, {}}.serve();
   std::_Exit(status);
 } catch (...) {
   return 1;

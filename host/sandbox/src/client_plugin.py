@@ -3,7 +3,7 @@
 # one snapshot per descriptor, in order, before any RPC descriptors.
 def client_plugin(kind, args):
     import socket
-    if kind not in ("timing", "media", "library", "draw"):
+    if kind not in ("timing", "media", "library", "draw", "effect"):
         raise ValueError("Unknown client adapter")
     channel = socket.socket(fileno=2)
     mounts = []
@@ -12,13 +12,16 @@ def client_plugin(kind, args):
         fd = descriptor(channel, tag)
         mounts.extend(["--perms", "0400", "--ro-bind-data", str(fd), path])
 
-    stage(b"P", "/core-plugins/provider.so")
+    # One fixed image per domain. An effect worker cannot fall through to
+    # the general dispatcher or load an extra package from a search path.
+    stage(b"P", "/core-plugins/isolated-gpu-effect.so" if kind == "effect"
+          else "/core-plugins/provider.so")
     if kind == "timing":
         stage(b"V", "/core-plugins/core.vrr.so")
-    if kind in ("media", "draw"):
+    if kind in ("media", "draw", "effect"):
         stage(b"C", "/proc/self/cmdline")
     channel.detach()
-    if kind == "draw":
+    if kind in ("draw", "effect"):
         mounts += client_runtime(Path(args[0]))
         args = args[1:]
     elif kind == "media":

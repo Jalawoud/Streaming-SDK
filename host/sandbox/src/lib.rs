@@ -176,6 +176,9 @@ pub struct ClientPlugin<'a> {
     pub stock_vrr: Option<&'a [u8]>,
     /// Include the software rendering and SDL runtime for media providers.
     pub media: bool,
+    /// A dedicated picture effect, with only its own optional frame copy.
+    /// Requires a separate GPU approval. This field cannot grant one.
+    pub gpu_effect: bool,
     /// A presentation preference, never the player's full command line.
     pub stats: bool,
     /// The host-built SDL facade exporting the worker's broker callbacks.
@@ -239,13 +242,14 @@ pub struct Sandbox<'a, A = Local> {
 }
 
 impl<'a> Sandbox<'a> {
-    /// Client has explicitly selected this draw library and render node.
-    /// Reuse the ordinary GPU grant, without encoder or frame-channel rights.
-    #[cfg(target_os = "linux")]
+    /// Client has explicitly selected this draw library and GPU. Linux
+    /// provisions one render node. Windows continues to use AppContainer
+    /// and a private D3D device, never an encoder or a frame channel.
+    #[cfg(any(target_os = "linux", windows))]
     pub fn for_draw(
         owner: &'a str,
         image: &'a [u8],
-        node: &'a std::path::Path,
+        #[cfg(target_os = "linux")] node: &'a std::path::Path,
     ) -> Result<Self, Error> {
         let gpu = streaming_host_sdk::privileges::Operation {
             interface: WORKER_INTERFACE.into(),
@@ -253,8 +257,13 @@ impl<'a> Sandbox<'a> {
             operation: "gpu".into(),
         };
         let grants = EffectiveGrants::new(Level::User, 1, vec![gpu])?;
-        let mut sandbox = Self::supervised(owner, image, Local::new(grants));
-        sandbox.resources.gpu = Some(node);
+        let sandbox = Self::supervised(owner, image, Local::new(grants));
+        #[cfg(target_os = "linux")]
+        let sandbox = {
+            let mut sandbox = sandbox;
+            sandbox.resources.gpu = Some(node);
+            sandbox
+        };
         Ok(sandbox)
     }
 
@@ -493,6 +502,10 @@ impl Resources<'_> {
                     .stock_vrr
                     .is_some_and(|v| v.is_empty() || v.len() > 64 << 20)
                 || (package.media && package.stock_vrr.is_some())
+                || (package.gpu_effect
+                    && (!package.media
+                        || (cfg!(target_os = "linux") && self.gpu.is_none())
+                        || !activation.is_some_and(|a| a.allows_worker("gpu"))))
                 || (self.gpu.is_some()
                     && (!cfg!(target_os = "linux")
                         || !package.media
@@ -621,11 +634,18 @@ mod tests {
             library: b"provider",
             stock_vrr: None,
             media: true,
+            gpu_effect: false,
             stats: false,
         });
         assert!(resources.prepare(plain.authority.as_ref()).is_err());
         resources.prepare(sandbox.authority.as_ref()).unwrap();
         assert_eq!(resources.gpu, Some(node));
+        resources.client_plugin.as_mut().unwrap().gpu_effect = true;
+        resources.prepare(sandbox.authority.as_ref()).unwrap();
+        resources.gpu = None;
+        assert!(resources.prepare(sandbox.authority.as_ref()).is_err());
+        assert!(resources.prepare(plain.authority.as_ref()).is_err());
+        resources.gpu = Some(node);
         resources.client_plugin.as_mut().unwrap().media = false;
         assert!(resources.prepare(sandbox.authority.as_ref()).is_err());
     }

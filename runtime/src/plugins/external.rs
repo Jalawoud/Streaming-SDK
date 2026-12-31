@@ -297,6 +297,7 @@ impl External {
         library: &[u8],
         _audio: bool,
         _overlay: Option<&str>,
+        picture: bool,
     ) -> Result<Self> {
         // The library of a multi-role package may be named for a different
         // role. Launch under the selected binding, never an alias supplied
@@ -340,12 +341,27 @@ impl External {
             Some(node) => Sandbox::for_draw(id, image, node)?,
             None => Sandbox::new(id, image),
         };
+        #[cfg(target_os = "linux")]
+        let gpu = sandbox.resources.gpu.is_some();
         #[cfg(windows)]
-        let mut sandbox = Sandbox::new(id, image);
+        let gpu = !headless
+            && draw_selection(
+                path,
+                _overlay,
+                &std::env::var("STREAMING_DRAW_GPU").unwrap_or_default(),
+            ) == Some("hardware");
+        #[cfg(windows)]
+        let mut sandbox = if gpu {
+            Sandbox::for_draw(id, image)?
+        } else {
+            Sandbox::new(id, image)
+        };
+        let gpu_effect = picture && gpu;
         sandbox.resources.client_plugin = Some(ClientPlugin {
             library,
             stock_vrr: None,
             media: !headless,
+            gpu_effect,
             stats: std::env::args_os().any(|arg| arg == "--stats"),
             #[cfg(windows)]
             sdl_proxy: if !headless {
@@ -356,20 +372,13 @@ impl External {
                 None
             },
         });
-        #[cfg(target_os = "linux")]
-        let gpu = sandbox.resources.gpu.is_some();
-        #[cfg(windows)]
-        let gpu = !headless
-            && draw_selection(
-                path,
-                _overlay,
-                &std::env::var("STREAMING_DRAW_GPU").unwrap_or_default(),
-            ) == Some("hardware");
         let (socket, process) = Endpoint::spawn(sandbox)?;
         if headless {
             eprintln!("[plugins] {id}: noninteractive station, headless media dispatcher");
         }
-        let access = if gpu {
+        let access = if gpu_effect {
+            "selected draw GPU, isolated picture effect"
+        } else if gpu {
             "selected draw GPU"
         } else {
             "no additional grants"

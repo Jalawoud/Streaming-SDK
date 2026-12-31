@@ -125,6 +125,9 @@ to D3D11 WARP and Linux to software Mesa. Request acceleration in the
 trusted launcher for each draw library that needs a GPU. The SDK sets
 `info->flags & STREAMING_DRAW_ACCELERATED` after opening a hardware GL
 context or D3D11 device. Check the actual backend for shader support.
+The dedicated [isolated effect worker](../../../runtime/sandbox-providers.md#detecting-isolation-and-pairing-a-frame-copy)
+keeps `STREAMING_OPEN_ISOLATED` set, including for hardware draws. A package
+must never infer isolation or driver access from its staged library name.
 If the device is unavailable, the worker tries software rendering. A provider
 that requires acceleration can decline the draw role. The presenter never
 executes plugin-supplied shader code.

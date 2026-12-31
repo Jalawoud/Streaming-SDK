@@ -437,7 +437,16 @@ static void *open_role(Broker &b, const StreamingOpenV1 *info, bool prepare) {
   const bool reuse = !b.prepared.empty() && b.prepared == in;
   if (!b.prepared.empty() && !reuse && !call(&h, Close, {}, out, 0)) return nullptr;
   b.prepared.clear();
-  if (!reuse && !call(&h, Open, in, out, 0)) return nullptr;
+  if (!reuse) {
+    const bool graphics = h.contract == "video-draw/1" && h.capabilities != STREAMING_DRAW_PLAN;
+    if (!call(&h, Open, in, out, graphics ? 1 : 0)) return nullptr;
+    if (graphics) {
+      // Diagnostic only. An untrusted claim can never authorize a shared
+      // handle or replace the checks during the actual texture import.
+      if (out.size() != 1 || out[0] > 1 || (out[0] && !streaming_draw_authorized(h.channel))) return nullptr;
+      std::fprintf(stderr, "[draw] worker reports %s rendering\n", out[0] ? "accelerated" : "software");
+    }
+  }
   if (prepare) {
     b.prepared = std::move(in);
     return &h;
