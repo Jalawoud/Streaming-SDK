@@ -49,7 +49,12 @@ fn wire_bytes(words: &mut [u32]) -> &mut [u8] {
 
 // Child end of the private library protocol. A declined offer switches to the
 // original whole-frame filter loop on the same live instance.
-pub(super) fn serve(socket: &mut Socket, frame: &mut [u8], mode: Mode) -> Result<bool> {
+pub(super) fn serve(
+    socket: &mut Socket,
+    frame: &mut [u8],
+    mode: Mode,
+    enabled: bool,
+) -> Result<bool> {
     // SAFETY: the library was just opened in this restricted worker.
     let offer = unsafe { streaming_worker_overlay_kind() };
     socket.write_all(&[offer])?;
@@ -71,7 +76,10 @@ pub(super) fn serve(socket: &mut Socket, frame: &mut [u8], mode: Mode) -> Result
     };
     let mut out = vec![0u32; kind.words()];
     let mut flags = [0; 4];
-    while socket.read_exact(&mut flags).is_ok() && socket.read_exact(src).is_ok() {
+    while super::linux::receive_data(socket, enabled).is_ok()
+        && socket.read_exact(&mut flags).is_ok()
+        && socket.read_exact(src).is_ok()
+    {
         let picture = u32::from_le_bytes(flags);
         if picture & !3 != 0 {
             break;
@@ -357,7 +365,11 @@ impl Overlay {
                         unorm_to_ten(&mut frame);
                     }
                     let until = Instant::now() + Duration::from_millis(250);
-                    let result = send(&mut filter.socket, &flags.to_le_bytes(), &frame, until)
+                    let result = filter
+                        .send_data(until)
+                        .and_then(|()| {
+                            send(&mut filter.socket, &flags.to_le_bytes(), &frame, until)
+                        })
                         .and_then(|()| receive(&mut filter.socket, wire_bytes(&mut wire), until));
                     if let Err(e) = result {
                         eprintln!("[plugins] overlay stopped: {e}");

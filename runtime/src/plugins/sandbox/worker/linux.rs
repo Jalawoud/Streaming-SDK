@@ -30,6 +30,8 @@ unsafe extern "C" {
     ) -> i32;
     fn streaming_worker_filter(data: *mut u8, len: usize, meta: *const FrameMeta) -> i32;
     fn streaming_worker_close();
+    fn streaming_worker_accepts_data() -> i32;
+    fn streaming_worker_data(bytes: *const u8, len: usize) -> i32;
 }
 
 // Only PCI identities selected by the operator. A module never chooses a path.
@@ -179,6 +181,7 @@ pub(super) fn open(
     }
     let child = command.spawn()?;
     let mut filter = Filter {
+        feed: None,
         child: Process::Library(child),
         socket,
         output: vec![0; bytes],
@@ -196,6 +199,10 @@ pub(super) fn open(
     }
     let mut status = [0];
     receive(&mut filter.socket, &mut status, until)?;
+    if status[0] == WITH_DATA {
+        filter.feed = Some(Feed::start(image.id().to_owned())?);
+        status[0] = 0;
+    }
     match status[0] {
         0 => {
             #[cfg(linux_pyrowave)]
@@ -285,18 +292,27 @@ pub(crate) fn serve() -> Result<()> {
             origin,
         )
     })?;
-    socket.write_all(&[status.unsigned_abs() as u8])?;
+    // SAFETY: only query a successfully opened library in this child.
+    let enabled = status == 0 && unsafe { streaming_worker_accepts_data() != 0 };
+    socket.write_all(&[if enabled {
+        WITH_DATA
+    } else {
+        status.unsigned_abs() as u8
+    }])?;
     if status != 0 {
         return Err("worker startup failed".into());
     }
     #[cfg(linux_pyrowave)]
-    if super::overlay::serve(&mut socket, &mut frame, mode)? {
+    if super::overlay::serve(&mut socket, &mut frame, mode, enabled)? {
         // SAFETY: the sampled loop has finished with this instance.
         unsafe { streaming_worker_close() };
         return Ok(());
     }
     let mut meta = FrameMeta::default();
-    while socket.read_exact(metadata(&mut meta)).is_ok() && socket.read_exact(&mut frame).is_ok() {
+    while receive_data(&mut socket, enabled).is_ok()
+        && socket.read_exact(metadata(&mut meta)).is_ok()
+        && socket.read_exact(&mut frame).is_ok()
+    {
         // SAFETY: the child owns the whole frame and live ABI instance.
         if unsafe { streaming_worker_filter(frame.as_mut_ptr(), frame.len(), &meta) } != 0
             || socket.write_all(&frame).is_err()
@@ -308,9 +324,96 @@ pub(crate) fn serve() -> Result<()> {
     Ok(())
 }
 
+// Only an opted-in library gets length-prefixed snapshots. Keep file I/O off
+// the presentation path and bound pending work to a single update.
+const WITH_DATA: u8 = 0x80;
+pub(super) struct Feed {
+    updates: std::sync::mpsc::Receiver<Vec<u8>>,
+    _stop: std::sync::mpsc::Sender<()>,
+}
+
+impl Feed {
+    fn start(id: String) -> Result<Self> {
+        use std::sync::mpsc::{RecvTimeoutError, TrySendError, channel, sync_channel};
+        let (tx, updates) = sync_channel(1);
+        let (stop, stopped) = channel();
+        let read = move || {
+            super::super::local::filter_data(crate::application::manager(), &id).unwrap_or_default()
+        };
+        let mut last = read();
+        if !last.is_empty() {
+            tx.send(last.clone())?;
+        }
+        std::thread::Builder::new()
+            .name("filter-data".into())
+            .spawn(move || {
+                while let Err(RecvTimeoutError::Timeout) =
+                    stopped.recv_timeout(Duration::from_secs(5))
+                {
+                    let next = read();
+                    if next.is_empty() || next == last {
+                        continue;
+                    }
+                    match tx.try_send(next.clone()) {
+                        Ok(()) => last = next,
+                        Err(TrySendError::Full(_)) => continue,
+                        Err(TrySendError::Disconnected(_)) => break,
+                    }
+                }
+            })?;
+        Ok(Self {
+            updates,
+            _stop: stop,
+        })
+    }
+}
+
+impl Filter {
+    pub(super) fn send_data(&mut self, until: Instant) -> Result<()> {
+        if let Some(feed) = &self.feed {
+            let data = feed.updates.try_recv().unwrap_or_default();
+            send(
+                &mut self.socket,
+                &(data.len() as u32).to_ne_bytes(),
+                &data,
+                until,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn receive_data(socket: &mut UnixStream, enabled: bool) -> Result<()> {
+    if enabled {
+        let data = read(socket, super::super::local::MAX_DATA)?;
+        if !data.is_empty() {
+            // Rejection keeps the last good state and does not end playback.
+            // SAFETY: the instance is open and the bytes live through this call.
+            let _ = unsafe { streaming_worker_data(data.as_ptr(), data.len()) };
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optional_snapshot_framing_does_not_consume_unrelated_pixels() -> Result<()> {
+        let (mut host, mut worker) = UnixStream::pair()?;
+        let until = Instant::now() + Duration::from_secs(1);
+        send(&mut host, &0u32.to_ne_bytes(), &[], until)?;
+        host.write_all(&[42])?;
+        receive_data(&mut worker, false)?;
+        receive_data(&mut worker, true)?;
+        let mut pixel = [0];
+        worker.read_exact(&mut pixel)?;
+        assert_eq!(pixel, [42]);
+        host.write_all(&(super::super::super::local::MAX_DATA as u32 + 1).to_ne_bytes())?;
+        assert!(receive_data(&mut worker, true).is_err());
+        Ok(())
+    }
 
     #[test]
     fn frame_transfer_preserves_prefix_and_partial_payloads() -> Result<()> {

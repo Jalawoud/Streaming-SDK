@@ -537,7 +537,7 @@ fn regular(meta: &fs::Metadata) -> bool {
     true
 }
 
-fn open_regular(path: &Path, lock: bool) -> Result<Option<File>> {
+pub(super) fn open_regular(path: &Path, lock: bool) -> Result<Option<File>> {
     match fs::symlink_metadata(path) {
         Ok(m) if !regular(&m) => return Err(Problem::Storage.into()),
         Ok(_) => (),
