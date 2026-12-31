@@ -701,3 +701,8 @@ sample-router	host/src/session/worker.rs	fn add_observer	Register the typed read
 sample-pcm	modules/host/audio/src/processing.rs	pub fn observe(	Attach a host-owned post-effect stereo copy sink
 sample-pad	host-runtime/crates/core/src/moonlight/extensions/processing/observations/samples.rs	fn attach_pad(	Select authorized translated controller events at the device boundary
 sample-queue	host-runtime/crates/core/src/moonlight/extensions/processing/observations.rs	fn dispatch(	Send fresh approved observations from a bounded queue
+frame-pair	plugins/src/native.rs	pub fn prepare_frame_copy(	Pair only a simple filter with the approved same-library drawing role before decoder selection
+local-snapshot	plugins/src/plugins/local.rs	pub fn filter_data(	Read only the bounded regular snapshot identified by the selected native library
+local-refresh	runtime/src/plugins/sandbox/worker/linux.rs	fn start(id: String, generation: u64)	Stop scheduling private updates at the end of a worker activation
+local-limit	abi/src/constants.rs	MAX_DATA	Publish the Linux snapshot byte limit with the client plugin feature
+scope-empty	runtime/src/plugins/authority.rs	unwrap_or(Command::Unprivileged)	Keep a command without grants exclusive until teardown

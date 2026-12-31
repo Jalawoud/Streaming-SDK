@@ -2472,3 +2472,7 @@ rust.base	host.sample-handler	streaming_host_sdk::session::worker::add_observer
 value.public	local.bridge	streaming_host_sdk::session::processing::GAMEPAD_OBSERVE streaming_host_sdk::session::processing::PCM_OBSERVE streaming_host_sdk::session::processing::samples::PcmObservation::MAX_FRAMES
 rust.base	abi.security	streaming_security::combinations::matches_pair
 rust.base	abi.updates	streaming_updates::fetch_https
+client.scope	client.no-grants	Unprivileged
+rust.base	client.picture-scope	streaming_client_plugins::native::Factories::prepare_frame_copy
+rust.base	client.filter-snapshot	streaming_client_plugins::plugins::local::filter_data
+value.public	client.snapshot-limit	streaming_client_plugins::plugins::local::MAX_DATA
