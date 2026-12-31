@@ -13,6 +13,17 @@ int main() {
   assert(!output.open(2, 44100, 480));
   assert(!output.open(2, 48000, 119));
   assert(!output.open(2, 48000, 4801));
+  assert(!WaveOutput::capacity(2, 0, 0));
+  assert(WaveOutput::capacity(2, 48000, 480) == 5);
+  assert(WaveOutput::capacity(2, 48000, 960) == 3);
+  for (auto rate : {8000u, 12000u, 16000u, 24000u, 48000u}) {
+    for (auto n = rate / 400; n <= rate / 10; ++n) {
+      const auto count = WaveOutput::capacity(8, rate, n);
+      assert(count >= 2 && count <= 17);
+      assert((count - 1) * n >= rate / 25 && (count - 1) * n <= rate / 10);
+      assert((count - 2) * n < rate / 25);
+    }
+  }
   for (uint32_t frames : {480u, 960u}) {
     external::Bytes silence(frames * 4);
     assert(output.open(2, 48000, frames));

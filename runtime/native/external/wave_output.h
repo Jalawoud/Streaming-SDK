@@ -12,12 +12,13 @@
 namespace external {
 class WaveOutput {
   using Clock = std::chrono::steady_clock;
-  // One playing period and one pending period. Each header points only to
-  // stable, broker-owned storage until reset and unprepare complete.
+  // Each header points only to stable, broker-owned storage until reset
+  // and unprepare complete. Allocate the whole ring before preparing it.
   struct Slot {
     WAVEHDR header{};
     Bytes data;
-  } slots[2];
+  };
+  std::vector<Slot> slots;
   unsigned cursor = 0;
   HANDLE ready = nullptr;
   HWAVEOUT device = nullptr;
@@ -29,8 +30,18 @@ class WaveOutput {
   WaveOutput &operator=(const WaveOutput &) = delete;
   ~WaveOutput() { close(); }
 
+  static uint32_t capacity(uint32_t channels, uint32_t rate, uint32_t frames) {
+    if (!audio::format(channels, rate) || !audio::period(frames, rate)) return 0;
+    // waveOut may return several headers at once after 30-40 ms. Cover
+    // that interval in whole callback periods plus the playing period.
+    // 2..17 headers, with at most 100 ms queued beyond the one playing.
+    return 1 + (rate / 25 + frames - 1) / frames;
+  }
+
   bool open(uint32_t channels, uint32_t rate, uint32_t frames) {
-    if (ready || !audio::format(channels, rate) || !audio::period(frames, rate)) return false;
+    const auto count = capacity(channels, rate, frames);
+    if (ready || !count) return false;
+    slots.resize(count);
     WAVEFORMATEXTENSIBLE spec{};
     auto &fmt = spec.Format;
     fmt.wFormatTag = WAVE_FORMAT_PCM;
@@ -90,6 +101,7 @@ class WaveOutput {
     if (ready) CloseHandle(ready);
     ready = nullptr;
     cursor = 0;
+    slots.clear();
   }
 
   enum class State { Available, Pending, Lost };
@@ -107,7 +119,7 @@ class WaveOutput {
     if (!device || pcm.size() != s.data.size() || (s.header.dwFlags & WHDR_INQUEUE)) return false;
     std::memcpy(s.data.data(), pcm.data(), pcm.size());
     if (waveOutWrite(device, &s.header, sizeof(s.header)) != MMSYSERR_NOERROR) return false;
-    cursor ^= 1;
+    if (++cursor == slots.size()) cursor = 0;
     deadline = Clock::now() + std::chrono::seconds(1);
     return true;
   }
