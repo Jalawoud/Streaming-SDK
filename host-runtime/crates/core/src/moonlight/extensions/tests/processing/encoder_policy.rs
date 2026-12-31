@@ -194,6 +194,34 @@ fn verify_coded_effect(baseline: &AccessUnit, approved: &AccessUnit) {
 
 #[test]
 #[ignore = "requires the independently built encoder_policy worker and libx264"]
+fn signed_encoder_authority_survives_delayed_private_storage() {
+    let s = fixture(&["encoder_plan", "encoder_observe"]);
+    let ext = &s.pairing.extensions;
+    let (first, watch) = begin(ext, 42, None);
+    let session = watch.session_id().unwrap();
+
+    // Hold the writer on this fixture's private database for longer than the
+    // callback budget. The observer must acknowledge the metadata without
+    // waiting for durable storage, then process another PLAY on the same graph.
+    let mut db = rusqlite::Connection::open(&s._db.0).unwrap();
+    let writer = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    let unit = encode(&first, 0);
+    std::thread::sleep(Duration::from_millis(160));
+    assert!(report(&s).is_none());
+    drop(writer);
+    check_report(&s, &first, &unit);
+
+    drop(watch);
+    let (resumed, _watch) = begin(ext, 42, Some(session));
+    let next = encode(&resumed, 200);
+    check_report(&s, &resumed, &next);
+    println!("PASS deferred private storage and fresh encoder report after resume");
+}
+
+#[test]
+#[ignore = "requires the independently built encoder_policy worker and libx264"]
 fn signed_encoder_authority_independent_reports_and_live_withdrawal() {
     let baseline = encode(&Bindings::default(), 0);
     let (trusted, _watch) = linked();
