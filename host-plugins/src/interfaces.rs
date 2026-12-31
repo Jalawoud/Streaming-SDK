@@ -1751,7 +1751,6 @@ impl Endpoint {
         operation: &str,
         error: &io::Error,
     ) {
-        let deadline = Instant::now() + streaming_host_services::plugin_cleanup::CLEANUP_GRACE;
         // A late reply must never be reused. Close intake and RPC before reporting
         // the transition so other callers can see the endpoint is unavailable.
         let ProviderProcess {
@@ -1759,6 +1758,14 @@ impl Endpoint {
             mut worker,
         } = slot.take().expect("the failed exchange owns this worker");
         drop(slot);
+        // The call's deadline includes failure handling. Closing a stalled
+        // endpoint must not start another full grace period on the caller.
+        // The sandbox retains the child for termination and final reaping.
+        let now = Instant::now();
+        let deadline = transport.deadline.clamp(
+            now,
+            now + streaming_host_services::plugin_cleanup::CLEANUP_GRACE,
+        );
         drop(transport);
         let (name, outcome) = match self.role {
             Role::Provider => (
@@ -1918,6 +1925,56 @@ mod tests {
             assert!(forward.send(DiagnosticMessage::Flush(done)).is_ok());
             flushed.recv_timeout(Duration::from_secs(2)).unwrap();
         }
+    }
+
+    #[test]
+    fn stalled_exchange_does_not_restart_the_callers_budget() {
+        let (socket, mut peer) = UnixStream::pair().unwrap();
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("2")
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lifetime = child.stdout.take().unwrap();
+        let worker = crate::module::backend::WorkerProcess::test_child(child);
+        let descriptor = Descriptor {
+            id: "example.display".into(),
+            major: 1,
+            minor: 0,
+            client_crate: None,
+            operations: vec![],
+        };
+        let start = Instant::now();
+        let deadline = start + Duration::from_millis(60);
+        let transport = TimedStream::new(socket, deadline).unwrap();
+        let endpoint = Endpoint {
+            portable: None,
+            session_scope: None,
+            channel: None,
+            activation: None,
+            role: Role::Provider,
+            process: Mutex::new(Some(ProviderProcess { transport, worker })),
+            owner: "stalled-provider".into(),
+            logger: Logger::stderr("stalled-provider"),
+        };
+        // Keep the peer open without sending a response. Wait for a real
+        // transport timeout and require the exact child to exit as well.
+        let reply = endpoint.exchange(&descriptor, "create", deadline, |io| {
+            io.read_exact(&mut [0])?;
+            unreachable!("the peer never writes")
+        });
+        assert!(matches!(reply, Err(InterfaceError::Unavailable)));
+        assert!(endpoint.process.try_lock().unwrap().is_none());
+        peer.set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+        assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(200),
+            "exchange took {elapsed:?}"
+        );
+        assert_eq!(lifetime.read(&mut [0]).unwrap(), 0);
+        assert!(start.elapsed() < Duration::from_secs(1));
     }
 
     #[test]
