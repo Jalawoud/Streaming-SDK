@@ -3,6 +3,7 @@
 #include <qt/launcherscene.h>
 #include <qt/launcheractions.h>
 #include <qt/paddevices.h>
+#include <qt/sceneprotocol.h>
 #include <QLibraryInfo>
 #include <QPointer>
 #include <QStandardPaths>
@@ -17,6 +18,30 @@ using StreamingQt::ClientBridge;
 class AdapterTest : public QObject {
   Q_OBJECT
 private slots:
+  void isolatedWakeAvailability() {
+    using namespace StreamingQt::SceneProtocol;
+    const QVariantMap saved{{"mac", "02:12:34:56:78:9a"}, {"id", "private"}, {"httpsPort", 47984},
+                            {"game", "42"}, {"sleep", true}, {"canWake", true}};
+    const auto message = publicPcInfo(saved, true);
+    QCOMPARE(message, (QJsonObject{{"game", "42"}, {"sleep", true}, {"canWake", true}}));
+    const auto view = scenePcInfo(message);
+    QCOMPARE(view.size(), 4);
+    QCOMPARE(view.value("mac").metaType().id(), int(QMetaType::Bool));
+    QVERIFY(view.value("mac").toBool() && view.value("canWake").toBool());
+    QCOMPARE(view.value("game").toString(), "42");
+    QVERIFY(view.value("sleep").toBool());
+    const auto unavailable = scenePcInfo(publicPcInfo(saved, false));
+    QVERIFY(unavailable.contains("canWake") && !unavailable.value("canWake").toBool());
+    QVERIFY(!unavailable.contains("mac"));
+    QVERIFY(scenePcInfo({}).isEmpty());
+    for (auto bad : QJsonArray{"true", 1, QJsonObject{}, QJsonValue::Null}) {
+      QVERIFY(scenePcInfo({{"canWake", bad}, {"mac", "address"}, {"id", "private"},
+                           {"game", QJsonObject{}}, {"sleep", "yes"}}).isEmpty());
+    }
+    QCOMPARE(publicPcInfo({{"game", 1}, {"sleep", "true"}}, false),
+             (QJsonObject{{"canWake", false}}));
+  }
+
   void libraryViewScope() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());

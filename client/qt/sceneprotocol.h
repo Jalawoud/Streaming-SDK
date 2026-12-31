@@ -92,6 +92,32 @@ inline QJsonObject publicReply(const QVariantMap &source) {
   return out;
 }
 
+// The broker derives wake availability from its saved endpoint and policy.
+// Never serialize the address, pairing identity or a caller's wake hint.
+inline QJsonObject publicPcInfo(const QVariantMap &saved, bool canWake) {
+  QJsonObject result{{"canWake", canWake}};
+  const auto game = saved.value("game");
+  if (game.metaType().id() == QMetaType::QString) result["game"] = game.toString();
+  const auto sleep = saved.value("sleep");
+  if (sleep.metaType().id() == QMetaType::Bool) result["sleep"] = sleep.toBool();
+  return result;
+}
+
+// Earlier launcher-ui/1 scenes test the presence of lastInfo(ep).mac before
+// offering wakePc(ep). Expose the same single bit only in the local QML view.
+// A positive hint is never authority to send a packet.
+inline QVariantMap scenePcInfo(const QJsonObject &info) {
+  QVariantMap result;
+  if (info["game"].isString()) result.insert("game", info["game"].toString());
+  if (info["sleep"].isBool()) result.insert("sleep", info["sleep"].toBool());
+  if (info["canWake"].isBool()) {
+    const bool available = info["canWake"].toBool();
+    result.insert("canWake", available);
+    if (available) result.insert("mac", true);
+  }
+  return result;
+}
+
 // Translate the companion's fixed connectivity summary into a small public
 // result. Raw diagnostics, addresses, and unknown port labels never cross the
 // isolated-scene boundary.

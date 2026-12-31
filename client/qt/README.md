@@ -173,6 +173,13 @@ current library or invalidate a device list while the prompt is open.
 | `renamePc(ep, label)`, `forgetPc(ep)`, `setAutoDiscovery(enabled)` | Edit the app's PC list and discovery preference. Forgetting an entry preserves pairing. |
 | `setDirect(ep, app)`, `setHidden(ep, app, hidden)`, `setLaunchPreference(ep, enabled)` | The current authenticated library chooses the storage scope. An empty direct app removes the preference. |
 
+**Wake availability.** Use `backend.lastInfo(ep).canWake` in isolated scenes.
+The broker sends the availability flag through `SceneProtocol::publicPcInfo`.
+For older scenes that test `lastInfo(ep).mac` for presence, `scenePcInfo`
+adds the boolean `true` locally when wake is available and omits the field
+otherwise. No network address crosses the bridge. The app still confirms
+each request and rechecks the target and saved address before sending.
+
 **Controller changes.** Tsuki sends `controllersChanged()` once when an
 approved snapshot expires because a device connected or disconnected.
 This includes the first attachment after an approved empty list. Discard
