@@ -135,6 +135,10 @@ impl PostProcess for crate::plugins::LumaLut {
 // SDL feedback is optional. A future native presenter must own its own
 // swapchain and report correlated display feedback separately from submit.
 pub(super) trait Renderer {
+    #[cfg(streaming_media)]
+    fn fixture_drawing(&mut self) -> Option<&mut drawing::Drawing> {
+        None
+    }
     #[cfg(windows)]
     fn shared_texture(&mut self, _: &std::os::windows::io::OwnedHandle, _: u8) -> bool {
         false
@@ -361,6 +365,10 @@ crate::plugins::builtin!(
 );
 
 impl Renderer for SdlRenderer<'_> {
+    #[cfg(sdl_presenter)]
+    fn fixture_drawing(&mut self) -> Option<&mut drawing::Drawing> {
+        Some(&mut self.drawing.as_mut()?.plugins)
+    }
     #[cfg(target_os = "linux")]
     fn local_target(&mut self) -> Option<&mut Option<local::Picture>> {
         Some(&mut self.local)
