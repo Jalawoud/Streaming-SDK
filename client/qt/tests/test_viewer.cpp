@@ -204,6 +204,64 @@ int companion(const QStringList &args) {
 class ViewerTest : public QObject {
   Q_OBJECT
 private slots:
+  void shaderResourceSelection() {
+#if defined(Q_OS_LINUX) || defined(Q_OS_WIN)
+    namespace Resources = StreamingQt::DrawResources;
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QVERIFY(QDir(dir.path()).mkdir("core-plugins"));
+    const auto program = dir.filePath("client");
+    const QString id = "core.video-draw.test.effect";
+    const auto library = dir.filePath("core-plugins/" + id);
+    const auto data = dir.filePath(QString::fromUtf8("földer name.dll"));
+    const auto resource = QUrl::fromLocalFile(data);
+    auto write = [](const QString &path, const QByteArray &header) {
+      QFile file(path);
+      return file.open(QIODevice::WriteOnly) && file.write(header + QByteArray(64, 'z')) == header.size() + 64;
+    };
+#ifdef Q_OS_WIN
+    const auto draw = id + "=hardware";
+    QVERIFY(write(library + ".dll", "MZ"));
+#else
+    const auto draw = id + "=0000:01:00.0";
+    QVERIFY(write(library + ".so", "\177ELF"));
+#endif
+    QVERIFY(write(data, "MZ"));
+    const auto selection = Resources::select(program, id, draw, resource);
+    QCOMPARE(Resources::owner(selection), id);
+    const auto receipt = QJsonDocument::fromJson(selection.toUtf8()).object();
+    QCOMPARE(receipt.value("data").toObject().value("path").toString(), data);
+    QCOMPARE(receipt.value("data").toObject().value("digest").toString().size(), 64);
+    QCOMPARE(receipt.value("image").toString().size(), 64);
+    QVERIFY(Resources::select(program, id, "", resource).isEmpty());
+    QVERIFY(Resources::select(program, id + ".alias", draw, resource).isEmpty());
+    QVERIFY(Resources::select(program, id, draw, QUrl("https://example.org/preset.dll")).isEmpty());
+    QVERIFY(Resources::select(program, id, draw, QUrl("file://server/share/preset.dll")).isEmpty());
+    QVERIFY(Resources::select(program, id, draw, resource, resource).isEmpty());
+#ifdef Q_OS_LINUX
+    const auto helper = dir.filePath("libvkd3d-shader.so.1");
+    QVERIFY(write(helper, "\177ELF"));
+    const auto pair = Resources::select(program, id, draw, resource, QUrl::fromLocalFile(helper));
+    QCOMPARE(Resources::owner(pair), id);
+    QVERIFY(QJsonDocument::fromJson(pair.toUtf8()).object().contains("translator"));
+#endif
+    QVERIFY(write(data, "wrong format"));
+    QVERIFY(Resources::select(program, id, draw, resource).isEmpty());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
+    QCoreApplication::setOrganizationName("ViewerResourcesTest");
+    StreamingQt::PermissionSettings permissions;
+    permissions.setValue(Resources::key, selection);
+    auto env = pluginWorkerEnvironment(true, "");
+    QVERIFY(!env.contains("STREAMING_DRAW_RESOURCES"));
+    configureDrawResources(env, permissions);
+    QVERIFY(!env.contains("STREAMING_DRAW_RESOURCES"));
+    permissions.setValue("launcher/v1/drawGpu", draw);
+    configureDrawResources(env, permissions);
+    QCOMPARE(env.value("STREAMING_DRAW_RESOURCES"), selection);
+#endif
+  }
+
   void launcherPresentation() {
 #if defined(Q_OS_LINUX) || defined(Q_OS_WIN)
     const auto key = QStringLiteral("STREAMING_LAUNCHER_UI");

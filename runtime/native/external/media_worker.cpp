@@ -413,6 +413,19 @@ int main(int argc, char **argv) try {
   SDL_SetMainReady();
 #endif
   const bool gpu_effect = argc > 1 && std::strcmp(argv[1], "--isolated-gpu-effect") == 0;
+  // Legacy effect libraries use these names for local shader resources.
+  // Only the broker's private snapshots exist here, never the caller's paths.
+  if (gpu_effect) {
+#ifdef _WIN32
+    if (const auto *pack = _wgetenv(L"STREAMING_SHADER_PACK"))
+      _wputenv_s(L"MOONLIGHT_LOSSLESS_SCALING_DLL", pack);
+#elif defined(__linux__)
+    if (const auto *pack = std::getenv("STREAMING_SHADER_PACK"))
+      setenv("MOONLIGHT_LOSSLESS_SCALING_DLL", pack, 1);
+    if (const auto *translator = std::getenv("STREAMING_SHADER_TRANSLATOR"))
+      setenv("MOONLIGHT_VKD3D_SHADER_PATH", translator, 1);
+#endif
+  }
 #ifdef __linux__
   // Older gamepad launchers marked their streams with a private launch
   // note. Overlays use its presence to select their TV presentation. Do

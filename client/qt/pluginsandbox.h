@@ -1,5 +1,6 @@
 #pragma once
 #include <QProcess>
+#include "drawresources.h"
 #include "launchermodule.h"
 #include "permissionsettings.h"
 #include <QRegularExpression>
@@ -32,6 +33,8 @@ inline bool coreSandboxActive() { return coreWorkerIsolation; }
 inline QProcessEnvironment pluginWorkerEnvironment(bool stream, const QString &launcher) {
   auto env = QProcessEnvironment::systemEnvironment();
   env.remove("STREAMING_LAUNCHER_UI");
+  env.remove("STREAMING_DRAW_RESOURCES");
+  env.remove("STREAMING_DRAW_GPU");
   if (coreSandboxActive()) {
     env.remove("TSUKI_GAMEPAD_UI_STREAM");
     if (stream && StreamingQt::validLauncherUiId(launcher))
@@ -70,6 +73,16 @@ inline bool validDrawGpuAssignments(const QString &draw) {
   return true;
 }
 
+inline void configureDrawResources(QProcessEnvironment &env,
+                                   const StreamingQt::PermissionSettings &permissions) {
+  const auto draw = permissions.text("launcher/v1/drawGpu");
+  if (!coreSandboxActive() || draw.isEmpty() || !validDrawGpuAssignments(draw)) return;
+  env.insert("STREAMING_DRAW_GPU", draw);
+  const auto resources = permissions.text(StreamingQt::DrawResources::key);
+  if (StreamingQt::DrawResources::assigned(StreamingQt::DrawResources::owner(resources), draw))
+    env.insert("STREAMING_DRAW_RESOURCES", resources);
+}
+
 inline bool localFilterWorkersReady = false;
 #ifdef Q_OS_LINUX
 #include "../../plugins/native/plugin_guest.h"
@@ -83,14 +96,12 @@ inline void configurePluginWorker(QProcess &process, bool stream, const QString 
   env.remove("STREAMING_PLUGIN_USERNS_FD");
   env.remove("STREAMING_PLUGIN_GUEST_ADMIN");
   env.remove("STREAMING_PLUGIN_GPU");
-  env.remove("STREAMING_DRAW_GPU");
   int fd = -1;
   if (stream && localFilterWorkersReady) {
     const StreamingQt::PermissionSettings permissions;
     const auto gpu = permissions.text("launcher/v1/pluginGpu");
     if (!gpu.isEmpty()) env.insert("STREAMING_PLUGIN_GPU", gpu);
-    const auto draw = permissions.text("launcher/v1/drawGpu");
-    if (coreSandboxActive() && !draw.isEmpty() && validDrawGpuAssignments(draw)) env.insert("STREAMING_DRAW_GPU", draw);
+    configureDrawResources(env, permissions);
     if (pluginGuestRequested) {
       fd = pluginGuestFd;
       env.insert("STREAMING_PLUGIN_GUEST_ADMIN", "on");
@@ -105,11 +116,8 @@ inline void configurePluginWorker(QProcess &process, bool stream, const QString 
 #elif defined(Q_OS_WIN)
 inline void configurePluginWorker(QProcess &process, bool stream, const QString &launcher = {}) {
   auto env = pluginWorkerEnvironment(stream, launcher);
-  env.remove("STREAMING_DRAW_GPU");
-  if (stream && localFilterWorkersReady && coreSandboxActive()) {
-    const auto draw = StreamingQt::PermissionSettings{}.text("launcher/v1/drawGpu");
-    if (!draw.isEmpty() && validDrawGpuAssignments(draw)) env.insert("STREAMING_DRAW_GPU", draw);
-  }
+  if (stream && localFilterWorkersReady)
+    configureDrawResources(env, StreamingQt::PermissionSettings{});
   process.setProcessEnvironment(env);
 }
 #endif
@@ -118,7 +126,8 @@ inline void configurePluginWorker(QProcess &process, bool stream, const QString 
 // worker independently. Its Linux launcher needs Python and Bubblewrap.
 inline bool initializePluginRuntime(bool smoke) {
   for (const char *key : {"STREAMING_PLUGIN_SANDBOX", "STREAMING_PLUGIN_GUEST_ADMIN",
-                          "STREAMING_PLUGIN_USERNS_FD", "STREAMING_PLUGIN_GPU", "STREAMING_DRAW_GPU"})
+                          "STREAMING_PLUGIN_USERNS_FD", "STREAMING_PLUGIN_GPU", "STREAMING_DRAW_GPU",
+                          "STREAMING_DRAW_RESOURCES"})
     if (qEnvironmentVariableIsSet(key) && !qunsetenv(key)) return false;
   const StreamingQt::PermissionSettings settings;
   coreWorkerIsolation = savedCoreSandbox(settings);

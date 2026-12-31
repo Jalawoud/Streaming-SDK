@@ -179,6 +179,7 @@ impl Resources<'_> {
             Self {
                 client_plugin: None,
                 overlay_launcher: None,
+                shader_pack: None,
                 #[cfg(target_os = "linux")]
                     pacing_display: None,
                 #[cfg(target_os = "linux")]

@@ -202,6 +202,7 @@ pub(in crate::plugins) struct Row<'a> {
     #[serde(flatten)]
     descriptor: &'a Descriptor<String>,
     draw_gpu_eligible: bool,
+    draw_shader_resources: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     draw_gpu_library: Option<&'a str>,
     source: Option<&'a str>,
@@ -225,6 +226,9 @@ pub(in crate::plugins) fn report<'a>(
             draw_gpu_eligible: p.descriptor.packaged
                 && p.descriptor.contract == "video-draw/1"
                 && !p.effect_plan,
+            draw_shader_resources: p.descriptor.packaged
+                && p.descriptor.contract == "video-draw/1"
+                && p.standalone_picture(),
             draw_gpu_library: p.library.as_deref().filter(|library| {
                 p.descriptor.packaged
                     && p.descriptor.contract == "video-draw/1"

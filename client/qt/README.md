@@ -31,6 +31,21 @@ window. This allows related overlays to choose a matching theme during
 playback. The adapter clears inherited selection hints, including on
 non-stream commands. Keep the setter outside all scene interfaces.
 
+## Local shader resources
+
+For a selected standalone picture provider with `drawShaderResources`
+and an existing device grant, the trusted settings window may offer a
+file picker. Show the full binding and filenames before confirmation. A
+resource gives the effect every byte in that file. An optional Linux
+translator can also execute inside that worker. Use
+`StreamingQt::DrawResources::select` with the absolute companion path,
+binding, valid device assignments and local URLs from the user. Save a
+nonempty result under `StreamingQt::DrawResources::key` in the local
+`PermissionSettings`. Never accept a path or a receipt from a worker.
+Remove the receipt on withdrawal or a change of the associated device
+grant. The next stream will use the new selection. See the
+[worker file contract](../../runtime/sandbox-providers.md#local-shader-files).
+
 ## In-stream controls
 
 Install a `ViewerHost` on the trusted `ClientBridge` before launching playback.

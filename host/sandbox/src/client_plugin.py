@@ -3,6 +3,10 @@
 # one snapshot per descriptor, in order, before any RPC descriptors.
 def client_plugin(kind, args):
     import socket
+    pack = kind in ("effect-pack", "effect-translated")
+    translator = kind == "effect-translated"
+    if pack:
+        kind = "effect"
     if kind not in ("timing", "timing-display", "media", "library", "draw", "effect"):
         raise ValueError("Unknown client adapter")
     channel = socket.socket(fileno=2)
@@ -23,9 +27,15 @@ def client_plugin(kind, args):
         stage(b"X", "/core-plugins/libxcb.so.1")
     if kind in ("media", "draw", "effect", "timing", "timing-display"):
         stage(b"C", "/proc/self/cmdline")
+    if pack:
+        stage(b"R", "/resources/shaders.bin")
+        mounts += ["--setenv", "STREAMING_SHADER_PACK", "/resources/shaders.bin"]
+    if translator:
+        stage(b"T", "/resources/translator.so")
+        mounts += ["--setenv", "STREAMING_SHADER_TRANSLATOR", "/resources/translator.so"]
     channel.detach()
     if kind in ("draw", "effect"):
-        mounts += client_runtime(Path(args[0]))
+        mounts += client_runtime(Path(args[0]), pack and not translator)
         args = args[1:]
     elif kind == "media":
         mounts += client_runtime()
@@ -33,7 +43,7 @@ def client_plugin(kind, args):
     return args[:at] + mounts + args[at:]
 
 
-def client_runtime(node=None):
+def client_runtime(node=None, system_translator=False):
     cache = library_cache()
     # SDL2 can link libpulse directly. Its versioned helper is installed
     # beside libpulse in a private subdirectory absent from ldconfig.
@@ -43,6 +53,8 @@ def client_runtime(node=None):
         for helper in (pulse.parent / "pulseaudio").glob("libpulsecommon-*.so"):
             cache.setdefault(helper.name, helper)
     names = ["libSDL2-2.0.so.0", "libfreetype.so.6", "libGL.so.1", "libEGL.so.1"]
+    if system_translator and "libvkd3d-shader.so.1" in cache:
+        names.append("libvkd3d-shader.so.1")
     # SDL2-compat resolves SDL3 dynamically. A software EGL implementation
     # can be absent on headless/audio installations. Only a separately
     # authorized draw library can receive the chosen render node.

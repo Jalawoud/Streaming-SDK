@@ -1340,6 +1340,22 @@ fn isolated_scaler_settings() -> Result<()> {
         assert!(changed > 0, "setting had no visible effect");
         previous = next;
     }
+    // With no compatible shader pack, the provider must retain the other
+    // effects and allow ordinary scaling. A local pack can be tested with
+    // the same fixture without shipping any third-party shader code.
+    let ls1 = run("LS1", 0, "Strong", "Balanced", false, &mut canvas)?;
+    record("scaler-ordinary", &previous)?;
+    record("scaler-resource", &ls1)?;
+    let differences = ls1.iter().zip(&previous).filter(|(a, b)| a != b).count();
+    eprintln!("LS1 versus ordinary scaling: {differences} changed RGB values");
+    if std::env::var_os("STREAMING_REQUIRE_LS1").is_some() {
+        assert!(
+            differences > 1000,
+            "the installed shader pack was not applied"
+        );
+    } else if std::env::var_os("STREAMING_DRAW_RESOURCES").is_none() {
+        assert_eq!(differences, 0, "unavailable shaders disturbed the fallback");
+    }
     Ok(())
 }
 

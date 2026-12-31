@@ -24,6 +24,8 @@ mod platform;
 use platform::Endpoint;
 #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
 mod sealed_pacing;
+#[cfg(not(target_os = "macos"))]
+mod shader_pack;
 #[cfg(all(test, windows))]
 pub(crate) use platform::headless;
 
@@ -424,6 +426,10 @@ impl External {
                 Sandbox::new(id, image)
             };
             let gpu_effect = picture && gpu;
+            let pack = gpu_effect
+                .then(|| shader_pack::selected(path, _overlay, library))
+                .flatten();
+            sandbox.resources.shader_pack = pack.as_ref().map(shader_pack::Pack::view);
             if !headless && !picture {
                 sandbox.resources.overlay_launcher = companion_launcher(_overlay, &launcher);
             }

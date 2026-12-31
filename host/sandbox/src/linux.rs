@@ -103,7 +103,11 @@ pub(crate) fn spawn<A: Supervision>(
     }
     if let Some(package) = &resources.client_plugin {
         launch.arg("--client-plugin").arg(if package.gpu_effect {
-            "effect"
+            match resources.shader_pack {
+                Some(pack) if pack.translator.is_some() => "effect-translated",
+                Some(_) => "effect-pack",
+                None => "effect",
+            }
         } else if resources.gpu.is_some() {
             "draw"
         } else if package.media {
@@ -239,6 +243,12 @@ pub(crate) fn spawn<A: Supervision>(
                 b"example-client\0"
             };
             send_fd(&host, b"C", sealed_image(args)?.as_fd())?;
+        }
+        if let Some(pack) = resources.shader_pack {
+            send_fd(&host, b"R", sealed_image(pack.data)?.as_fd())?;
+            if let Some(helper) = pack.translator {
+                send_fd(&host, b"T", sealed_image(helper)?.as_fd())?;
+            }
         }
     }
     let mut media = None;

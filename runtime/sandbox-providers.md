@@ -16,6 +16,28 @@ read the host's launcher directory or the game's launch request. The name
 match is for presentation alone and cannot authorize any resources.
 An explicit style chosen by the user takes precedence in the provider.
 
+### Local shader files
+
+A GPU grant does not include shader files. Only a dedicated picture
+effect whose inventory row reports `drawShaderResources` can receive a
+separate, explicit file selection. The trusted Qt launcher records the
+binding and SHA-256 of the selected provider, shader resource DLL and any
+Linux translation library. A provider update or a changed file requires
+a new selection. The viewer checks the bytes it actually stages. Missing,
+changed or malformed selections leave the provider's fallback available.
+
+The effect receives `STREAMING_SHADER_PACK` pointing to an immutable copy
+of the selected DLL in the private worker image. Its contents are visible to
+the entire selected effect, including the paired frame copy. The original
+filename, other files and the containing directory remain private. The
+trusted viewer never loads the DLL. Linux can also supply a selected ELF
+library at `STREAMING_SHADER_TRANSLATOR`, which can run code with the
+effect's permissions. The resource DLL is limited to 64 MiB, the optional
+translator to 32 MiB. Existing clients of `MOONLIGHT_LOSSLESS_SCALING_DLL`
+and `MOONLIGHT_VKD3D_SHADER_PATH` see the same private paths. No Steam
+configuration or host environment is mounted. When no translator is
+selected, an installed system `libvkd3d-shader.so.1` can supply it on Linux.
+
 ### Detecting isolation and pairing a frame copy
 
 Check `STREAMING_OPEN_ISOLATED` in the media open flags instead of inferring

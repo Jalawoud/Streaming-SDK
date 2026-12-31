@@ -16,6 +16,7 @@ use streaming_host_sdk::{
 fn client_files(
     plugin: ClientPlugin<'_>,
     launcher: Option<&str>,
+    pack: Option<super::ShaderPack<'_>>,
 ) -> Result<streaming_worker_windows::ClientFiles, Error> {
     use std::io::Read;
     use streaming_worker_windows::{ClientFiles, SdlFiles, open_package_file};
@@ -73,6 +74,7 @@ fn client_files(
     Ok(ClientFiles {
         provider: plugin.library.to_vec(),
         overlay_launcher: launcher.map(str::to_owned),
+        shader_pack: pack.map(|p| p.data.to_vec()),
         gpu_effect: plugin.gpu_effect,
         stock_vrr: plugin.stock_vrr.map(<[u8]>::to_vec),
         sdl,
@@ -206,7 +208,7 @@ pub(crate) fn spawn<A: Supervision>(
     let logger = module.logger.clone();
     let package = resources
         .client_plugin
-        .map(|plugin| client_files(plugin, resources.overlay_launcher))
+        .map(|plugin| client_files(plugin, resources.overlay_launcher, resources.shader_pack))
         .transpose()?;
     let membership = module.unit.as_ref().map(|unit| unit.membership.clone());
     let launch_members = membership.clone();

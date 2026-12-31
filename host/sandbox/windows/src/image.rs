@@ -290,6 +290,7 @@ pub fn desktop_sdl() -> io::Result<PathBuf> {
 pub struct ClientFiles {
     pub provider: Vec<u8>,
     pub overlay_launcher: Option<String>,
+    pub shader_pack: Option<Vec<u8>>,
     pub gpu_effect: bool,
     pub stock_vrr: Option<Vec<u8>>,
     /// The trusted adapter exports SDL calls through this proxy. Its real
@@ -358,6 +359,15 @@ impl Image {
                 "provider.dll"
             };
             image.stage(plugins.join(name), &package.provider)?;
+            if let Some(data) = &package.shader_pack {
+                if !package.gpu_effect
+                    || !data.starts_with(b"MZ")
+                    || !(64..=64 << 20).contains(&data.len())
+                {
+                    return Err(io::ErrorKind::InvalidInput.into());
+                }
+                image.stage(image.shader_path(), data)?;
+            }
             if let Some(id) = &package.overlay_launcher {
                 if package.gpu_effect
                     || package.sdl.as_ref().is_none_or(|sdl| sdl.real.is_empty())
@@ -508,6 +518,10 @@ impl Image {
         }
         self.files.last_mut().unwrap().1 = Some(file);
         Ok(())
+    }
+
+    pub(super) fn shader_path(&self) -> PathBuf {
+        self.directory.join("shaders.bin")
     }
 
     pub(super) fn path(&self) -> Vec<u16> {

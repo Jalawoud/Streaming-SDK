@@ -114,6 +114,10 @@ fn environment(
     let mut values = BTreeMap::new();
     for (name, value) in vars {
         if !name.starts_with("STREAMING_")
+            || matches!(
+                name.as_str(),
+                "STREAMING_SHADER_PACK" | "STREAMING_SHADER_TRANSLATOR"
+            )
             || !name
                 .bytes()
                 .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
@@ -332,12 +336,20 @@ fn prepare_container(
     };
     let private = matches!(files, Package::Broker(_));
     let local = image::local_folder().map_err(stage("local application data"))?;
-    let env = environment(vars, Some(&local)).map_err(stage("worker environment"))?;
+    let mut env = environment(vars, Some(&local)).map_err(stage("worker environment"))?;
+    let pack = matches!(&files, Package::Plugin(Some(f)) if f.shader_pack.is_some());
     let user = account().map_err(stage("user token"))?;
     let (profile, sid) = identity::Profile::create().map_err(stage("AppContainer profile"))?;
     let package = sid.text().map_err(stage("AppContainer SID"))?;
     let image = image::Image::new(bytes, &user, &package, &local, files)
         .map_err(stage("locked worker image"))?;
+    if pack {
+        // Supply only the fixed path inside this activation's locked image.
+        env.pop();
+        env.extend("STREAMING_SHADER_PACK=".encode_utf16());
+        env.extend(image.shader_path().as_os_str().encode_wide());
+        env.extend([0, 0]);
+    }
     let limited = identity::limited_user().map_err(stage("limited user"))?;
     Ok(Launch {
         env,

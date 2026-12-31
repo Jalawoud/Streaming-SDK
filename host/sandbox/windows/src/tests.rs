@@ -291,6 +291,7 @@ fn locked_package_dlls_survive_until_worker_exit() -> io::Result<()> {
     let package = ClientFiles {
         provider: b"selected isolated provider".to_vec(),
         overlay_launcher: None,
+        shader_pack: None,
         gpu_effect: false,
         stock_vrr: Some(b"timing bridge".to_vec()),
         sdl: None,

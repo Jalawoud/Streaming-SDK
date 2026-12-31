@@ -186,11 +186,35 @@ pub struct ClientPlugin<'a> {
     pub sdl_proxy: Option<&'a [u8]>,
 }
 
+/// Approved local shader data for a single picture effect. No original
+/// filenames or host filesystem handles are part of the worker contract.
+#[derive(Clone, Copy)]
+pub struct ShaderPack<'a> {
+    pub data: &'a [u8],
+    /// Optional translator loaded only by the confined effect.
+    #[cfg(target_os = "linux")]
+    pub translator: Option<&'a [u8]>,
+}
+
+impl ShaderPack<'_> {
+    fn valid(self) -> bool {
+        #[cfg(target_os = "linux")]
+        if let Some(bytes) = self.translator
+            && (!bytes.starts_with(b"\x7fELF") || bytes.len() > 32 << 20)
+        {
+            return false;
+        }
+        self.data.starts_with(b"MZ") && (64..=64 << 20).contains(&self.data.len())
+    }
+}
+
 /// Optional endpoints supplied by a trusted host. A grant alone never creates
 /// a resource. Device endpoints are available only in the Linux launcher.
 #[derive(Default)]
 pub struct Resources<'a> {
     pub client_plugin: Option<ClientPlugin<'a>>,
+    /// Supplied separately from the GPU choice and only for a picture worker.
+    pub shader_pack: Option<ShaderPack<'a>>,
     /// Public launcher binding for a companion overlay. No launch arguments,
     /// package contents, settings or worker permissions accompany the name.
     pub overlay_launcher: Option<&'a str>,
@@ -481,6 +505,11 @@ impl WorkerAccount {
 
 impl Resources<'_> {
     fn prepare<A: Supervision>(&mut self, activation: Option<&A>) -> Result<(), Error> {
+        if let Some(pack) = self.shader_pack
+            && (!pack.valid() || !self.client_plugin.as_ref().is_some_and(|p| p.gpu_effect))
+        {
+            return Err("invalid shader resources for this worker".into());
+        }
         if let Some(id) = self.overlay_launcher {
             let valid = id.strip_prefix("core.launcher-ui.").is_some_and(|parts| {
                 parts.split('.').all(|part| {
@@ -674,6 +703,45 @@ impl Resources<'_> {
 #[cfg(all(test, any(target_os = "linux", feature = "security")))]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn shader_data_needs_a_dedicated_authorized_picture_worker() {
+        let mut data = [0u8; 64];
+        data[..2].copy_from_slice(b"MZ");
+        let pack = ShaderPack {
+            data: &data,
+            translator: None,
+        };
+        let mut sandbox =
+            Sandbox::for_draw("effect", b"worker", std::path::Path::new("/render")).unwrap();
+        let authority = sandbox.authority.as_ref();
+        let resources = &mut sandbox.resources;
+        resources.shader_pack = Some(pack);
+        assert!(resources.prepare(authority).is_err());
+        resources.client_plugin = Some(ClientPlugin {
+            library: b"provider",
+            stock_vrr: None,
+            media: true,
+            gpu_effect: false,
+            stats: false,
+        });
+        assert!(resources.prepare(authority).is_err());
+        resources.client_plugin.as_mut().unwrap().gpu_effect = true;
+        resources.prepare(authority).unwrap();
+        let unapproved = Sandbox::new("ordinary", b"worker");
+        assert!(resources.prepare(unapproved.authority.as_ref()).is_err());
+        resources.shader_pack = Some(ShaderPack {
+            data: b"MZ",
+            ..pack
+        });
+        assert!(resources.prepare(authority).is_err());
+        resources.shader_pack = Some(ShaderPack {
+            translator: Some(b"invalid"),
+            ..pack
+        });
+        assert!(resources.prepare(authority).is_err());
+    }
 
     #[cfg(target_os = "linux")]
     #[test]
