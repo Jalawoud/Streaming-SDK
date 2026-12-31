@@ -1183,7 +1183,7 @@ impl Slot {
         d.packaged = true;
         p.path = root.join(format!("{}.{ext}", p.library.as_ref().unwrap_or(&d.id)));
         #[cfg(target_os = "macos")]
-        if Self::MEDIA.contains(&self) && ext == "dylib" {
+        if (Self::MEDIA.contains(&self) || self == Self::Pacing) && ext == "dylib" {
             let sealed = p.path.with_extension("media");
             match fs::symlink_metadata(&sealed) {
                 Ok(meta) if meta.is_file() && !p.path.try_exists()? => p.path = sealed,

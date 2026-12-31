@@ -22,6 +22,8 @@ mod platform;
 #[path = "external/windows.rs"]
 mod platform;
 use platform::Endpoint;
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+mod sealed_pacing;
 #[cfg(all(test, windows))]
 pub(crate) use platform::headless;
 

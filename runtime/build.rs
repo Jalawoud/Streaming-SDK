@@ -331,7 +331,7 @@ fn main() {
         if sdl_presenter {
             cpp.file("native/sdl_timing.cpp");
         }
-        if linux || windows {
+        if linux || windows || macos {
             cpp.file("../modules/client/pacing_broker.cpp");
             if linux {
                 if let Ok(xcb) = pkg_config::probe_library("xcb") {

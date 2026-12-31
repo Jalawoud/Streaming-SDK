@@ -22,6 +22,8 @@
 #include <io.h>
 #include "../repair_planning.h"
 extern "C" int streaming_fsr_request(void *, const void *, size_t, void *, size_t);
+#elif defined(__APPLE__)
+#include <dlfcn.h>
 #elif defined(__linux__)
 #include <dlfcn.h>
 #include "playout_rpc.h"
@@ -78,7 +80,11 @@ template<class T> T exact_symbol(Module module, const char *name) {
 #else
 using Module = void *;
 Module load_package() {
+#ifdef __APPLE__
+  return dlopen("@executable_path/../Frameworks/provider.dylib", RTLD_NOW | RTLD_LOCAL);
+#else
   return dlopen("/core-plugins/provider.so", RTLD_NOW | RTLD_LOCAL);
+#endif
 }
 template<class T> T exact_symbol(Module module, const char *name) {
   return reinterpret_cast<T>(dlsym(module, name));

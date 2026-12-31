@@ -213,8 +213,8 @@ pub(super) fn install_frame_clock() {
 
 pub(crate) fn preflight(args: &[&str]) -> Result<bool> {
     #[cfg(target_os = "macos")]
-    if authority::isolated() && matches!(args, ["plugins", "check-pacing" | "check-workers", ..]) {
-        return Err("macOS App Sandbox supports signed media and launch packages only. External pacing and shared core workers are unavailable".into());
+    if authority::isolated() && matches!(args, ["plugins", "check-workers", ..]) {
+        return Err("Shared core workers are unavailable on macOS. The app links its built-ins and isolates sealed packages".into());
     }
     if args == ["plugins", "check-media"] {
         // SAFETY: check the authority and binding before each load. The

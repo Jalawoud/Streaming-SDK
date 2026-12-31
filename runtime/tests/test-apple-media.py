@@ -48,11 +48,10 @@ with tempfile.TemporaryDirectory() as tmp:
                                 timeout=16, capture_output=True, text=True)
         assert result.returncode and diag.casefold() in result.stderr.casefold(), result
         print("DENY", result.stderr.strip().splitlines()[-1])
-    for mode in ("check-workers", "check-pacing"):
-        refused = subprocess.run([player, "plugins", mode], cwd=root, env=env, capture_output=True,
-                                 text=True, timeout=8)
-        assert refused.returncode and "unavailable" in refused.stderr, refused
-        print("DENY", mode, refused.stderr.strip().splitlines()[-1])
+    refused = subprocess.run([player, "plugins", "check-workers"], cwd=root, env=env,
+                             capture_output=True, text=True, timeout=8)
+    assert refused.returncode and "unavailable" in refused.stderr, refused
+    print("DENY check-workers", refused.stderr.strip().splitlines()[-1])
     raw = Path(shutil.copy2(library, plugins))
     check("requires a sealed Apple")
     raw.unlink()

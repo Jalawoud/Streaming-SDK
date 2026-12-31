@@ -148,12 +148,26 @@ impl Command {
 // Ordinary library tests use synthetic native fixtures. Permit a serial
 // regression test to exercise the full stock worker startup on its own
 // thread without changing a process environment or any command grants.
-#[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
+#[cfg(all(
+    test,
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, target_env = "gnu")
+    )
+))]
 std::thread_local! {
     static TEST_WORKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
+#[cfg(all(
+    test,
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, target_env = "gnu")
+    )
+))]
 pub(crate) fn test_in_worker<T>(run: impl FnOnce() -> T) -> T {
     struct Restore(bool);
     impl Drop for Restore {
@@ -185,7 +199,14 @@ fn package_mode(available: bool, setting: Option<&std::ffi::OsStr>) -> PackageMo
 // Freeze the launcher preference before the first provider call. A missing
 // worker backend never implies permission to execute downloaded code.
 fn mode() -> PackageMode {
-    #[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
+    #[cfg(all(
+        test,
+        any(
+            target_os = "linux",
+            target_os = "macos",
+            all(windows, target_env = "gnu")
+        )
+    ))]
     if TEST_WORKER.get() {
         return PackageMode::Workers;
     }

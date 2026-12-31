@@ -1,12 +1,13 @@
 //! Player diagnostics for the same stack used by plugin-only applications.
 use crate::{control::Result, plugins::packaged::Arranged};
 use std::ffi::c_void;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 use streaming_client_plugins::pacing::{PacingAdjustment, PacingAdjustments};
 use streaming_client_plugins::pacing::{PacingBroker, PacingPlugin as Stack};
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 unsafe extern "C" {
+    #[cfg(not(target_os = "macos"))]
     fn streaming_pacing_broker_load(path: *const c_void) -> *mut c_void;
     fn streaming_pacing_broker_load_external(path: *const c_void) -> *mut c_void;
     fn streaming_pacing_broker_symbol(
@@ -32,12 +33,12 @@ unsafe extern "C" {
     ) -> i32;
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 extern "C" fn epoch() -> u64 {
     crate::plugins::authority::generation()
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 static ADJUSTMENTS: PacingAdjustments = PacingAdjustments {
     resolve: streaming_pacing_adjustment,
     bind: streaming_pacing_broker_bind,
@@ -52,7 +53,7 @@ static BROKER: PacingBroker = PacingBroker {
     unload: streaming_pacing_broker_unload,
 };
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 static EXTERNAL_BROKER: PacingBroker = PacingBroker {
     load: streaming_pacing_broker_load_external,
     symbol: streaming_pacing_broker_symbol,
@@ -89,6 +90,16 @@ impl PacingPlugin {
         let mut live_authority = None;
         let slot = Slot::Pacing;
         for layer in &selection.plugins {
+            #[cfg(target_os = "macos")]
+            if !layer.provider.is_linked() {
+                let sealed = layer.provider.path().extension().is_some_and(|e| e == "media");
+                if !sealed && authority::isolated() {
+                    return Err("pacing isolation requires a sealed Apple .media package".into());
+                }
+                if sealed && !authority::isolated() {
+                    return Err("Apple pacing packages require App Sandbox isolation".into());
+                }
+            }
             let grants = authority::callbacks(slot, &layer.provider)?;
             if (playback && !grants.allows(slot.interface(), 1, "open"))
                 || (!layer.config.is_empty() && !grants.allows(slot.interface(), 1, "settings"))
@@ -114,7 +125,12 @@ impl PacingPlugin {
                     selection.plugins.len() > 1 || std::ptr::eq(broker, &EXTERNAL_BROKER);
                 (Some(broker), bindings.then_some(&ADJUSTMENTS))
             }
-            #[cfg(not(any(windows, target_os = "linux")))]
+            #[cfg(target_os = "macos")]
+            {
+                // Each .media carries its own signed clock or adjustment.
+                (Some(&EXTERNAL_BROKER), Some(&ADJUSTMENTS))
+            }
+            #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
             return Err("no isolated pacing backend for this platform".into());
         };
         // SAFETY: The trusted resolver supplies the slot. In isolated mode

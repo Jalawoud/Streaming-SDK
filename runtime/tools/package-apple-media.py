@@ -19,6 +19,19 @@ def build(output):
                     "-Wl,-export_dynamic", "-o", Path(output).resolve()],
                    cwd=SDK / "runtime", check=True)
 
+def build_pacing(output):
+    # Link the timing implementation into the helper. No SDL display, FFmpeg
+    # decoder, host callback, or runtime-loaded package path is needed.
+    flags = subprocess.check_output(
+        ["pkg-config", "--cflags", "sdl2", "libavutil"], text=True).split()
+    sources = ("core-vrr/worker.cpp", "core-vrr/plugin.cpp", "pacing.cpp",
+               "qt-vrr/app/streaming/video/ffmpeg-renderers/pacer/vrr/vrrtimingcontroller.cpp")
+    subprocess.run(["clang++", "-std=c++17", "-O2", "-DSTREAMING_EMBEDDED",
+                    "-I../client/include", *flags, "native/external/pacing_worker.cpp",
+                    *(f"../modules/client/{src}" for src in sources),
+                    "-o", Path(output).resolve()], cwd=SDK / "runtime", check=True)
+
+
 def package(worker, library, output, signer, *, identity=None, grants=None):
     owner = output.stem
     if not re.fullmatch(r"core\.[A-Za-z0-9.-]{1,59}", owner) or output.suffix != ".media":
@@ -60,5 +73,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         exe = Path(tmp) / "worker"
-        build(exe)
+        if args.output.stem == "core.vrr" or args.output.stem.startswith("core.vrr."):
+            build_pacing(exe)
+        else:
+            build(exe)
         package(exe, args.library, args.output, args.sign)
