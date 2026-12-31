@@ -761,17 +761,19 @@ impl<Frame: Send + 'static, Output: Send + 'static> VideoLayer<Frame, Output> {
     pub(crate) fn try_invoke<V: 'static, R: Send + 'static>(
         &self,
         operation: &'static str,
+        wake: Option<Thread>,
         call: impl FnOnce(&mut V) -> Result<R, LayerError> + Send + 'static,
     ) -> Result<Pending<R>, LayerError> {
-        self.0.submit(operation, INSPECTION_BUDGET, |reply| {
-            VideoMessage::Invoke(Box::new(move |provider| {
-                let result = provider
-                    .downcast_mut::<V>()
-                    .ok_or(LayerError::Unavailable("video"))
-                    .and_then(call);
-                let _ = reply.send(result);
-            }))
-        })
+        self.0
+            .submit_with_wake(operation, INSPECTION_BUDGET, wake, |reply| {
+                VideoMessage::Invoke(Box::new(move |provider| {
+                    let result = provider
+                        .downcast_mut::<V>()
+                        .ok_or(LayerError::Unavailable("video"))
+                        .and_then(call);
+                    let _ = reply.send(result);
+                }))
+            })
     }
 }
 

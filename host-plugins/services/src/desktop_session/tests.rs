@@ -382,6 +382,49 @@ mod qualification {
     }
 
     #[test]
+    fn output_poll_wakes_the_media_waiter_even_when_empty() {
+        use std::{sync::mpsc, thread};
+
+        let state = Arc::new(State::default());
+        let encoder = encoder(&state);
+        let poll = || {
+            // Use a dedicated waiter: channel operations on the test thread can
+            // consume an unpark token. Bound a missing wake without timing a tick.
+            let (woke, observed) = mpsc::channel();
+            let waiter = thread::spawn(move || {
+                thread::park_timeout(Duration::from_secs(5));
+                let _ = woke.send(());
+            });
+            let receipt = encoder.request_output_and_wake(waiter.thread()).unwrap();
+            let notification = observed.recv_timeout(Duration::from_secs(2));
+            waiter.thread().unpark();
+            waiter.join().unwrap();
+            notification.expect("poll completion must wake the parked media thread");
+            receipt
+                .try_wait()
+                .expect("publish output before waking")
+                .unwrap()
+        };
+
+        // A completed empty poll unblocks submission of an already staged frame.
+        assert!(poll().is_empty());
+        NOW.set(1000);
+        assert!(
+            encoder
+                .encode(image())
+                .unwrap()
+                .unwrap_or_default()
+                .is_empty()
+        );
+        state.ready.store(true, Ordering::SeqCst);
+        let output = poll();
+        assert_eq!(output.len(), 1);
+        assert_eq!(output[0].timestamp_ns, 1000);
+        assert!(encoder.poll().unwrap().is_empty());
+        assert!(!state.draining.load(Ordering::SeqCst));
+    }
+
+    #[test]
     fn delayed_first_packet_is_polled_before_drain_and_encoding_continues() {
         let session = DesktopSession::start(Logger::stderr("static-desktop")).unwrap();
         let state = Arc::new(State::default());

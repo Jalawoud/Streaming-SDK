@@ -2151,7 +2151,7 @@ impl EncoderVideo {
         &self,
         control: EncoderControl,
     ) -> Result<Pending<Completion<ProviderResult<ControlResult>>>, LayerError> {
-        self.try_invoke_pending("encoder.control", move |state| {
+        self.try_invoke_pending("encoder.control", None, move |state| {
             Ok(Completion::run(|decision| state.control(control, decision)))
         })
     }
@@ -2161,7 +2161,7 @@ impl EncoderVideo {
         &self,
         bps: u64,
     ) -> Result<Pending<Completion<ProviderResult<Option<u64>>>>, LayerError> {
-        self.try_invoke_pending("encoder.control", move |state| {
+        self.try_invoke_pending("encoder.control", None, move |state| {
             Ok(Completion::run(|decision| {
                 let status = state.control(EncoderControl::SetBitrate(bps), decision)?;
                 Ok((status == ControlResult::Applied).then(|| {
@@ -2185,7 +2185,23 @@ impl EncoderVideo {
     /// Returns `Busy` without accepting the request when another operation is
     /// already queued; callers may retry without losing output.
     pub fn request_output(&self) -> Result<Pending<Vec<AccessUnit>>, LayerError> {
-        self.try_invoke_pending("encoder.poll", |state| {
+        self.request_output_with_wake(None)
+    }
+
+    /// Unpark the waiter after publishing the poll result. Even an empty
+    /// result can unblock submission of a frame captured during the poll.
+    pub fn request_output_and_wake(
+        &self,
+        waiter: &thread::Thread,
+    ) -> Result<Pending<Vec<AccessUnit>>, LayerError> {
+        self.request_output_with_wake(Some(waiter.clone()))
+    }
+
+    fn request_output_with_wake(
+        &self,
+        wake: Option<thread::Thread>,
+    ) -> Result<Pending<Vec<AccessUnit>>, LayerError> {
+        self.try_invoke_pending("encoder.poll", wake, |state| {
             if state.active.is_none() {
                 state.reopen()?;
             }
@@ -2224,7 +2240,7 @@ impl EncoderVideo {
     /// Starts a drain step if the worker queue has room, so teardown can use
     /// its remaining deadline without blocking on a queued provider operation.
     pub fn request_drain(&self) -> Result<Pending<DrainResult>, LayerError> {
-        self.try_invoke_pending("encoder.drain", SessionState::drain)
+        self.try_invoke_pending("encoder.drain", None, SessionState::drain)
     }
     fn invoke<R: Send + 'static>(
         &self,
@@ -2247,11 +2263,13 @@ impl EncoderVideo {
     fn try_invoke_pending<R: Send + 'static>(
         &self,
         operation: &'static str,
+        wake: Option<thread::Thread>,
         call: impl FnOnce(&mut SessionState) -> ProviderResult<R> + Send + 'static,
     ) -> Result<Pending<R>, LayerError> {
-        self.0.try_invoke(operation, move |runtime: &mut Runtime| {
-            call(&mut runtime.state).map_err(|error| LayerError::Provider("encoder", error))
-        })
+        self.0
+            .try_invoke(operation, wake, move |runtime: &mut Runtime| {
+                call(&mut runtime.state).map_err(|error| LayerError::Provider("encoder", error))
+            })
     }
 }
 
