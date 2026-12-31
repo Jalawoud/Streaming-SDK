@@ -18,6 +18,11 @@ mod client;
 mod config;
 mod pairing_policy;
 pub use pairing_policy::install_host_data;
+
+/// A verified deployment supplies the console for the entire host lifetime.
+pub fn has_verified_host_data() -> bool {
+    pairing_policy::console().is_some()
+}
 #[cfg(moonlight_host)]
 pub mod discovery;
 #[cfg(target_os = "linux")]

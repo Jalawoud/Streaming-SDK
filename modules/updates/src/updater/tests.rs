@@ -200,3 +200,27 @@ fn protocol_update_waits_for_exact_permission_review() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn custom_inventory_reports_stale_pins_without_disclosing_source_data() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let config = root.path().join("modules.json");
+    let src = json!({"repository":"/private-source","key":"ab".repeat(32)});
+    fs::write(
+        &config,
+        json!({
+            "host.current":src, "host.old":src, "client.other":src,
+        })
+        .to_string(),
+    )?;
+    let current = Module {
+        id: "host.current",
+        ..ITEM
+    };
+    let report = run_at("host", &[&current], "status", None, Some(&config), 1)?;
+    assert_eq!(report["unmatched_sources"], 1);
+    assert_eq!(report["modules"][0]["configured"], true);
+    assert!(!report.to_string().contains("private-source"));
+    assert!(!report.to_string().contains("host.old"));
+    Ok(())
+}

@@ -59,8 +59,11 @@ pub(super) fn installed_bundle(config: &Path) -> Result<Option<PathBuf>> {
 }
 
 fn inventory() -> Vec<Module<'static>> {
+    inventory_for(streaming_host_core::has_verified_host_data())
+}
+
+fn inventory_for(verified: bool) -> Vec<Module<'static>> {
     let mut modules: Vec<Module<'static>> = vec![
-        streaming_host_web_console::MODULE,
         #[cfg(any(windows, target_os = "linux"))]
         streaming_host_device_output::POINTER,
         #[cfg(windows)]
@@ -72,6 +75,11 @@ fn inventory() -> Vec<Module<'static>> {
         #[cfg(all(windows, feature = "multiuser"))]
         streaming_host_seat_helpers::MODULE,
     ];
+    // A verified console can only be replaced by the distribution. This
+    // also applies to custom sources supplied outside the built-in channels.
+    if !verified {
+        modules.insert(0, streaming_host_web_console::MODULE);
+    }
     // The distribution bootstrap handles the combined libraries, including
     // their rollback path. Do not expose a second contract under the same ID.
     if std::env::var_os("STREAMING_MODULAR_HOST").is_none() {
@@ -81,6 +89,17 @@ fn inventory() -> Vec<Module<'static>> {
         }
     }
     modules
+}
+
+#[test]
+fn only_a_linked_host_accepts_a_separate_console_update() {
+    let has_console = |verified| {
+        inventory_for(verified)
+            .iter()
+            .any(|m| m.id == streaming_host_web_console::MODULE.id)
+    };
+    assert!(has_console(false));
+    assert!(!has_console(true));
 }
 
 #[test]
