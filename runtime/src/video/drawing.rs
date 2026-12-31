@@ -94,7 +94,7 @@ pub(super) struct Drawing {
     draws: Plugins<VideoDraw>,
     sources: Plugins<VideoSource>,
     load: BTreeMap<String, Load>,
-    benchmark: Option<BTreeMap<String, DrawCounts>>,
+    counts: Option<BTreeMap<String, DrawCounts>>,
     // Longer than this, and a plugin is eating the time that pacing needs to
     // hit its deadline.
     budget_us: u64,
@@ -152,7 +152,7 @@ impl Drawing {
             draws,
             sources,
             load: Default::default(),
-            benchmark: None,
+            counts: None,
             budget_us: 250_000 / mode.fps.max(1) as u64,
             viewport: None,
             panels: vec![],
@@ -227,8 +227,8 @@ impl Drawing {
     }
 
     #[cfg(streaming_media)]
-    pub(super) fn start_benchmark(&mut self) {
-        self.benchmark = Some(
+    pub(super) fn start_counts(&mut self) {
+        self.counts = Some(
             self.draws
                 .running()
                 .map(|i| (self.draws[i].id().to_owned(), DrawCounts::default()))
@@ -237,11 +237,11 @@ impl Drawing {
     }
 
     #[cfg(streaming_media)]
-    pub(super) fn report_benchmark(&mut self) {
-        if let Some(counts) = self.benchmark.take() {
+    pub(super) fn report_counts(&mut self, source: &'static str) {
+        if let Some(counts) = self.counts.take() {
             for (id, c) in counts {
                 println!(
-                    "fixture draw: {id} effects={} layers={} visible={} repaints={} max_cpu_us={}",
+                    "{source} draw: {id} effects={} layers={} visible={} repaints={} max_cpu_us={}",
                     c.effects, c.layers, c.visible, c.repaints, c.max_cpu_us
                 );
             }
@@ -318,7 +318,7 @@ impl Drawing {
 
         self.raise = None;
         self.viewport = (inputs.moves != 0).then_some(inputs.shown);
-        if let Some(counts) = &mut self.benchmark {
+        if let Some(counts) = &mut self.counts {
             if let Some((i, ..)) = effect
                 && let Some(c) = counts.get_mut(self.draws[i].id())
             {

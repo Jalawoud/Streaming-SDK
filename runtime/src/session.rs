@@ -373,6 +373,7 @@ pub fn stream(
         }
         if options.wayland_feedback {
             playback.enable_wayland_feedback();
+            playback.start_draw_counts();
         }
         if options.verify_rgb {
             playback.oracle = Some(Oracle::new());
@@ -741,11 +742,12 @@ pub fn stream(
                 }
             };
 
-            let dropped = INGRESS
+            let (lost, pending) = INGRESS
                 .lock()
                 .expect("queue lock")
                 .as_mut()
-                .map_or(0, Queue::close);
+                .map_or((0, 0), Queue::close_counts);
+            let dropped = lost + pending;
             cancellation.stop();
             let stopping = Instant::now();
             while !worker.is_finished() {
@@ -760,6 +762,10 @@ pub fn stream(
             WAKE_ON_HEADER.store(false, Ordering::Release);
             INGRESS.lock().expect("queue lock").take();
             playback.report();
+            if options.wayland_feedback {
+                println!("stream ingress: discarded={lost} pending_at_stop={pending}");
+                playback.report_draw_counts("stream");
+            }
             println!(
                 "transport worker joined after {} ms; ingress released ({dropped} discarded units)",
                 stopping.elapsed().as_millis()
