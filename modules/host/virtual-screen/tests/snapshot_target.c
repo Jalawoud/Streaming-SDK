@@ -148,12 +148,28 @@ static void worker_copy(struct vibe_snapshot *s, struct vibe_snapshot_input in, 
 }
 
 int main(int argc, char **argv) {
+    assert(compressed_target(UINT64_C(0x0300000000e08014)));
+    assert(!compressed_target(UINT64_C(0x0300000000606014)));
+    assert(!compressed_target(DRM_FORMAT_MOD_LINEAR));
+    assert(!compressed_target(UINT64_C(0x0100000000e08014)));
     check_retirement();
     if (argc == 2 && strcmp(argv[1], "--retirement-only") == 0) return 0;
     assert(argc == 2 || (argc == 3 && strcmp(argv[2], "--workers") == 0));
     int fd = open(argv[1], O_RDWR | O_CLOEXEC);
     struct vibe_snapshot *s = vibe_snapshot_create(fd);
     assert(s);
+    struct vibe_snapshot_input mode = {
+        .width = 2560, .height = 1440, .fourcc = DRM_FORMAT_ABGR2101010,
+    };
+    struct vibe_snapshot_output target;
+    assert(prepare_target(s, &mode, 10, &target));
+    mode.modifier = target.modifier;
+    close(target.fd);
+    drop_target(s, true);
+    assert(create_target(s, &mode, mode.fourcc, GBM_BO_USE_RENDERING, 10, &target));
+    assert(!compressed_target(target.modifier));
+    close(target.fd);
+    drop_target(s, true);
     struct vibe_snapshot_input held = capture(s, 256, DRM_FORMAT_ARGB2101010, true);
     vibe_snapshot_prepare_next(s);
     assert(s->job.completion == EGL_NO_SYNC_KHR);
