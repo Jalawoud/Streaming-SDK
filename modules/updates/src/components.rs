@@ -5,7 +5,6 @@ use sha2::{Digest, Sha256};
 use std::{
     env,
     fs::{self, File},
-    io::Write,
     path::Path,
 };
 
@@ -61,11 +60,7 @@ impl Component {
             return Ok(());
         }
         // Replace by rename, never overwrite a library mapped by a live process.
-        let mut tmp = tempfile::NamedTempFile::new_in(root.join("active"))?;
-        tmp.write_all(&bytes)?;
-        tmp.as_file().sync_all()?;
-        tmp.persist(active)?;
-        Ok(())
+        crate::atomic(&active, &bytes)
     }
 }
 
