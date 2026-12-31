@@ -452,6 +452,9 @@ pub struct ExternalBroker {
     /// Check this worker's lifetime without keeping the worker alive.
     pub current: crate::viewer::Current,
     pub live: Option<([u8; 32], crate::viewer::Delivery)>,
+    /// Optional host shim returning the selected draw role's Open mask.
+    /// This reads host memory only, without another IPC or a provider call.
+    pub published: Option<unsafe extern "C" fn(Context) -> u32>,
 }
 
 /// The presenter owns this static device bridge. The isolated policy never
@@ -550,7 +553,9 @@ impl Module {
             None => ApiBindings::default(),
         };
         let mut apply_setting = None;
-        let live = if provider.live_settings.is_empty() {
+        let publishing =
+            provider.legacy_publication && external.as_ref().is_some_and(|b| b.published.is_some());
+        let live = if provider.live_settings.is_empty() && !publishing {
             None
         } else if let Some(broker) = external.as_ref() {
             let (digest, send) = broker
@@ -758,6 +763,20 @@ impl Factory {
             behind,
             off: false,
         };
+        if let Some(broker) = &instance.module.external
+            && let Some(published) = broker.published
+            && let Some(live) = &mut instance.module.live
+        {
+            // SAFETY: the host broker holds the reply for this exact Open.
+            // A stale reference must never acquire newly discovered keys.
+            let mask = unsafe { published(broker.context) };
+            if !std::sync::Arc::get_mut(live)
+                .is_some_and(|l| l.restrict_to_open(&self.config, mask))
+            {
+                live.retire();
+                instance.module.live = None;
+            }
+        }
         instance.negotiate_effect()?;
         Ok(instance)
     }

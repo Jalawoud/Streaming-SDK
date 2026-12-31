@@ -133,6 +133,8 @@ unsafe extern "C" {
     ) -> abi::Context;
     fn streaming_external_release(broker: abi::Context);
     fn streaming_external_has_settings(broker: abi::Context) -> bool;
+    fn streaming_external_publishes_settings(broker: abi::Context) -> bool;
+    fn streaming_external_published_keys(broker: abi::Context) -> u32;
     fn streaming_external_bind(broker: abi::Context, bindings: *const u8, len: usize) -> bool;
     fn streaming_external_support(
         broker: abi::Context,
@@ -372,6 +374,9 @@ fn bridge_with(
                 && generation == authority::generation()
         }),
         live,
+        // SAFETY: the host validated the flag against the draw role.
+        published: unsafe { streaming_external_publishes_settings(broker) }
+            .then_some(streaming_external_published_keys),
         table,
         context: broker,
         open: streaming_external_open,

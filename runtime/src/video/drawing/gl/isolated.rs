@@ -1286,3 +1286,114 @@ fn isolated_scaler_settings() -> Result<()> {
     }
     Ok(())
 }
+
+// Exercise the exact legacy export through the trusted viewer's control
+// path. The test's reviewer requests more fields than a typical menu.
+#[test]
+#[ignore = "requires Scaler in STREAMING_TEST_PLUGINS and offscreen GL"]
+fn isolated_published_draw_settings() -> Result<()> {
+    use std::sync::{Arc, atomic::AtomicBool};
+    use streaming_client_plugins::{Manager, Paths, viewer::LiveRequest};
+    let root = PathBuf::from(std::env::var("STREAMING_TEST_PLUGINS")?).join("scaler/core-plugins");
+    let tmp = tempfile::tempdir()?;
+    let paths = Paths {
+        private_data: Some(tmp.path().into()),
+        bundled_plugins: Some(root.clone()),
+    };
+    let (_sdl, mut canvas) = effects::offscreen(W, H)?;
+    let mut filters = Factories::<VideoFilter>::isolated_fixture(Slot::VideoFilter, &root)?;
+    let mut draws = Factories::<VideoDraw>::isolated_fixture(Slot::VideoDraw, &root)?;
+    filters.prepare_frame_copy(&mut draws, MODE, Profile::H264)?;
+    let mut filters = filters.filter(MODE, Profile::H264)?;
+    let mut drawing = GlDrawing::open(&canvas, draws, Factories::default(), MODE, Profile::H264)?
+        .ok_or("missing paired effect")?;
+    let live = drawing.plugins.draws[0]
+        .module()
+        .live
+        .clone()
+        .ok_or("no published settings")?;
+    let mut yuv = vec![128; Profile::H264.size(MODE)];
+    for (i, value) in yuv[..MODE.pixels()].iter_mut().enumerate() {
+        let (x, y) = (i % MODE.width as usize, i / MODE.width as usize);
+        *value = if y < 80 {
+            48 + (x / 8 * 2) as u8
+        } else if (x * 2 + y * 3) % 61 < 30 {
+            52
+        } else {
+            192
+        };
+    }
+    let mut show = |id| -> Result<Vec<u8>> {
+        let meta = FrameMeta {
+            tags: [id, id * 1500, 1, 0],
+            ..Default::default()
+        };
+        filters[0].filter(&mut yuv, &meta)?;
+        screen(&mut canvas, &mut drawing, &meta)
+    };
+    let mut last = show(1)?;
+    assert_eq!(last, show(2)?);
+    for (i, (key, value)) in [
+        ("fsr1_sharpness", serde_json::json!(100)),
+        ("upscaler", serde_json::json!("MAKO")),
+        ("mako_sharpness", serde_json::json!(0)),
+        ("debanding", serde_json::json!("Strong")),
+        ("dithering", serde_json::json!("Fast")),
+        ("dithering", serde_json::json!("Balanced")),
+        ("temporal", serde_json::json!(true)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let control = live.clone();
+        let paths = paths.clone();
+        std::thread::spawn(move || -> Result<()> {
+            let manager = Manager::new("test.viewer", "1.0.0", paths)?;
+            let request = [LiveRequest {
+                contract: "video-draw/1".into(),
+                key: key.into(),
+            }]
+            .into_iter()
+            .collect();
+            let mut fields = control.fields(&manager, &request)?;
+            assert_eq!(fields.len(), 1);
+            let field = fields.pop().unwrap();
+            assert_eq!(field.key, key);
+            let revoked = Arc::new(AtomicBool::new(true));
+            assert!(
+                control
+                    .save(&manager, &field, &value, revoked, || true)
+                    .is_err()
+            );
+            assert!(control.save(&manager, &field, &value, Arc::default(), || true)?);
+            // The revision before saving cannot be used twice.
+            assert!(
+                control
+                    .save(&manager, &field, &value, Arc::default(), || true)
+                    .is_err()
+            );
+            let saved = control.fields(&manager, &request)?;
+            assert_eq!(saved[0].value, value);
+            Ok(())
+        })
+        .join()
+        .unwrap()?;
+        let next = show(3 + i as u32)?;
+        let changed = last
+            .chunks_exact(3)
+            .zip(next.chunks_exact(3))
+            .filter(|(a, b)| a != b)
+            .count();
+        eprintln!("live {key} changed {changed} pixels");
+        assert!(changed > 0);
+        last = next;
+    }
+    assert_ne!(last, show(10)?);
+    drop(drawing);
+    assert!(!live.editable());
+    assert!(
+        live.apply("upscaler", &serde_json::json!("FSR1"), Arc::default())
+            .is_err()
+    );
+    Ok(())
+}

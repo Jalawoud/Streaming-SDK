@@ -1,6 +1,7 @@
 // Only this file and the host-side role adapters live in the player.
 // No package code or symbol resolution takes place in this process.
 #include "media_wire.h"
+#include "draw_wire.h"
 #include "apis_wire.h"
 #include "chain_host.h"
 #include "video_wire.h"
@@ -151,7 +152,8 @@ using Table = std::variant<StreamingMediaV1, StreamingDecodePolicyV1, StreamingD
 struct Broker {
   Host host;
   Bytes prepared;
-  bool live = false;
+  bool live = false, published = false;
+  uint32_t fields = 0;
   bool wraps_filter = false;
   std::string id;
   Table table;
@@ -308,12 +310,15 @@ extern "C" void *streaming_external_media(void *channel, uint32_t instance, cons
   Reader reply(out);
   if (!reply.read(h.capabilities) || !reply.read(h.callbacks) || reply.left()) return nullptr;
   if (h.contract == "video-draw/1" || h.contract == "video-filter/1") {
-    broker->live = (h.callbacks >> 63) != 0;
-    h.callbacks &= ~(UINT64_C(1) << 63);
+    broker->published = h.callbacks & PublishesSettings;
+    if (broker->published && (h.contract != "video-draw/1" || !(h.callbacks & drawing::Effect) ||
+                              (h.callbacks & AppliesSettings))) return nullptr;
+    broker->live = broker->published || (h.callbacks & AppliesSettings);
+    h.callbacks &= ~(AppliesSettings | PublishesSettings);
   }
   if (h.contract == "video-filter/1") {
-    broker->wraps_filter = (h.callbacks & (UINT64_C(1) << 62)) != 0;
-    h.callbacks &= ~(UINT64_C(1) << 62);
+    broker->wraps_filter = (h.callbacks & WrapsFilter) != 0;
+    h.callbacks &= ~WrapsFilter;
   }
   if (h.contract == "controller-source/1" && h.capabilities == STREAMING_PAD_SNAPSHOT)
     api = &broker->table.emplace<StreamingPadSnapshotSourceV1>().base;
@@ -326,6 +331,14 @@ extern "C" void *streaming_external_media(void *channel, uint32_t instance, cons
 
 extern "C" bool streaming_external_has_settings(void *broker) {
   return static_cast<Broker *>(broker)->live;
+}
+
+extern "C" bool streaming_external_publishes_settings(void *broker) {
+  return static_cast<Broker *>(broker)->published;
+}
+
+extern "C" uint32_t streaming_external_published_keys(void *broker) {
+  return static_cast<Broker *>(broker)->fields;
 }
 
 extern "C" void streaming_external_release(void *broker) {
@@ -438,7 +451,9 @@ static void *open_role(Broker &b, const StreamingOpenV1 *info, bool prepare) {
     if (backend == STREAMING_DRAW_GLES) append(in, DrawGLES);
 #endif
   }
+  size_t settings = 0;
   for (auto p = info->settings; p && p->key; ++p) {
+    ++settings;
     if (!put_string(in, p->key) || !put_string(in, p->value)) return nullptr;
   }
   const bool reuse = !b.prepared.empty() && b.prepared == in;
@@ -446,7 +461,15 @@ static void *open_role(Broker &b, const StreamingOpenV1 *info, bool prepare) {
   b.prepared.clear();
   if (!reuse) {
     const bool graphics = h.contract == "video-draw/1" && h.capabilities != STREAMING_DRAW_PLAN;
-    if (!call(&h, Open, in, out, graphics ? 1 : 0)) return nullptr;
+    b.fields = 0;
+    const size_t flags = graphics ? 1 : 0;
+    if (!call(&h, Open, in, out, flags + (b.published ? sizeof(b.fields) : 0))) return nullptr;
+    if (b.published) {
+      if (!graphics || out.size() != flags + sizeof(b.fields) || settings > 32) return nullptr;
+      memcpy(&b.fields, out.data() + flags, sizeof(b.fields));
+      if (settings < 32 && (b.fields >> settings)) return nullptr;
+      out.resize(flags);
+    }
     if (graphics) {
       // Diagnostic only. An untrusted claim can never authorize a shared
       // handle or replace the checks during the actual texture import.
