@@ -137,6 +137,19 @@ namespace Streaming.Distribution {
                 }
             } finally { File.Delete(pending); }
         }
+        internal static Process WatchParent(int pid) {
+            var parent = Process.GetProcessById(pid);
+            try {
+                // On .NET Framework, WaitForExit alone only borrows a handle for
+                // an attached PID. Keep one open before the check so ExitCode
+                // remains available even if the launcher exits during the request.
+                _ = parent.Handle;
+                return parent;
+            } catch {
+                parent.Dispose();
+                throw;
+            }
+        }
         [STAThread]
         static int Main(string[] args) {
             bool background = args.Length == 2 && args[0] == "/watch";
@@ -165,7 +178,7 @@ namespace Streaming.Distribution {
                     var last = Registry.GetValue(Key, "LastCheck", 0L);
                     long elapsed = DateTime.UtcNow.Ticks - (last is long ? (long)last : 0);
                     if (elapsed >= 0 && elapsed < TimeSpan.TicksPerDay) return 0;
-                    using (var parent = Process.GetProcessById(int.Parse(args[1]))) {
+                    using (var parent = WatchParent(int.Parse(args[1]))) {
                         var available = Check(channel);
                         if (available == null) {
                             if (Channel() == channel) Registry.SetValue(Key, "LastCheck", DateTime.UtcNow.Ticks, RegistryValueKind.QWord);

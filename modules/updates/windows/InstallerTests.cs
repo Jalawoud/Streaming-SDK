@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using I = Streaming.Distribution.InstallerUpdates;
@@ -28,7 +29,25 @@ namespace Streaming.Distribution {
                     Expect(I.ReadOffer(feed, "Stable") == null);
             }
         }
+        static void CheckAttachedExit(int code) {
+            var info = new ProcessStartInfo(typeof(InstallerTests).Assembly.Location, "--exit-test " + code) {
+                UseShellExecute = false, RedirectStandardInput = true, CreateNoWindow = true
+            };
+            using (var child = Process.Start(info))
+            using (var attached = I.WatchParent(child.Id)) {
+                child.StandardInput.Close();
+                Expect(attached.WaitForExit(10000));
+                Expect(attached.ExitCode == code);
+            }
+        }
         static void Main(string[] args) {
+            if (args.Length == 2 && args[0] == "--exit-test") {
+                Console.ReadLine();
+                Environment.ExitCode = int.Parse(args[1]);
+                return;
+            }
+            CheckAttachedExit(0);
+            CheckAttachedExit(17);
             CheckFeed();
             var release = Make("v80.1.0");
             var preview = Make("v80.2.0-beta.1");
