@@ -185,6 +185,10 @@ pub(super) struct Context<'a> {
 
 impl Context<'_> {
     pub(super) fn stopped(&self) -> bool {
+        #[cfg(windows)]
+        if self.pairing.greeter_client.is_some() && !crate::capture::desktop::login_active() {
+            return true;
+        }
         self.cancelled.load(Ordering::Acquire) || self.stopping.load(Ordering::Acquire)
     }
 
@@ -603,7 +607,9 @@ pub(super) fn prepare(
                 .pyrowave
                 .is_some_and(|wire| wire.bit_depth == streaming_host_sdk::encoder::BitDepth::Ten);
         // The display policy can leave the existing HDR mode untouched.
-        let hdr_policy = if snapshot
+        let hdr_policy = if ctx.pairing.greeter_client.is_some() {
+            Some(false)
+        } else if snapshot
             .value
             .option("dd_hdr_option")
             .and_then(serde_json::Value::as_str)

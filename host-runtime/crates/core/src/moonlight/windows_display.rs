@@ -30,6 +30,19 @@ impl crate::client::stream::Session {
 }
 
 impl Policy {
+    // Use the console's existing primary output without changing topology.
+    pub(super) fn sign_in(mut self) -> Self {
+        self.output = None;
+        self.remote_output = None;
+        self.virtual_route = None;
+        self.virtual_required = false;
+        self.unsupported_driver = false;
+        self.keep_while_paused = false;
+        self.layout_change_requested = false;
+        self.allow_hdr_switch = false;
+        self
+    }
+
     pub(super) fn remote_desktop(mut self, output: crate::capture::CaptureOutput) -> Self {
         self.output = None;
         self.remote_output = Some(output);
@@ -160,6 +173,20 @@ pub(super) fn may_prepare_hdr(settings: &Settings) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn sign_in_ignores_client_virtual_and_saved_output_preferences() {
+        let mut settings = Settings::default();
+        settings
+            .options
+            .insert("output_name".into(), json!("DISPLAY2"));
+        let policy = Policy::read(&settings, None, Some(true))
+            .private_monitor()
+            .sign_in();
+        assert!(policy.output.is_none() && policy.virtual_route.is_none());
+        assert!(!policy.virtual_required && !policy.allow_hdr_switch);
+        assert!(!policy.keep_while_paused && !policy.layout_change_requested);
+    }
 
     #[test]
     fn remote_display_layout_and_hdr_preference_are_preserved() {

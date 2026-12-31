@@ -726,8 +726,56 @@ fn query(stop: &Stop<'_>) -> Result<Layout, Failure> {
     serde_json::from_slice(&run(&["--json".into()], stop)?).map_err(|_| Failure::Compositor)
 }
 
+// KScreen runs inside the greeter. Never import its Wayland socket or bus.
+// The watcher supplies a distinct endpoint for each compositor lifetime.
+fn plasma_request(generation: &str, args: &[String], deadline: Instant) -> io::Result<Vec<u8>> {
+    use std::io::Write;
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixStream};
+    let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+    let (uid, nonce) = generation.split_once('.').ok_or_else(denied)?;
+    let uid = uid.parse::<u32>().map_err(|_| denied())?;
+    if uid == 0 || nonce.len() != 32 || !nonce.bytes().all(|x| x.is_ascii_hexdigit()) {
+        return Err(denied());
+    }
+    let addr = SocketAddr::from_abstract_name(format!("streaming.greeter.v1.{generation}"))?;
+    let mut channel = UnixStream::connect_addr(&addr)?;
+    if rustix::net::sockopt::socket_peercred(&channel)?
+        .uid
+        .as_raw()
+        != uid
+    {
+        return Err(denied());
+    }
+    let timeout = deadline
+        .saturating_duration_since(Instant::now())
+        .min(Duration::from_secs(2));
+    channel.set_write_timeout(Some(timeout))?;
+    channel.set_read_timeout(Some(timeout))?;
+    let mut request = serde_json::to_vec(args)?;
+    request.push(b'\n');
+    channel.write_all(&request)?;
+    let mut status = [0; 3];
+    channel.read_exact(&mut status)?;
+    if &status != b"OK\n" {
+        return Err(denied());
+    }
+    let mut bytes = Vec::new();
+    channel.take(1024 * 1024 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > 1024 * 1024 || Instant::now() >= deadline {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(bytes)
+}
+
 fn run(args: &[String], stop: &Stop<'_>) -> Result<Vec<u8>, Failure> {
     stop.check()?;
+    if let super::Desktop::Plasma(generation) = stop.desktop {
+        let bytes =
+            plasma_request(generation, args, stop.deadline).map_err(|_| Failure::Compositor)?;
+        stop.check()?;
+        return Ok(bytes);
+    }
     let mut child = stop
         .desktop
         .command("/usr/bin/kscreen-doctor")?
@@ -776,6 +824,37 @@ fn run(args: &[String], stop: &Stop<'_>) -> Result<Vec<u8>, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plasma_uses_only_the_pinned_compositor_generation() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::linux::net::SocketAddrExt;
+        use std::os::unix::net::{SocketAddr, UnixListener};
+        let uid = rustix::process::getuid().as_raw();
+        if uid == 0 {
+            return;
+        }
+        let generation = format!("{uid}.{:032x}", std::process::id());
+        let addr =
+            SocketAddr::from_abstract_name(format!("streaming.greeter.v1.{generation}")).unwrap();
+        let server = UnixListener::bind_addr(&addr).unwrap();
+        let reply = thread::spawn(move || {
+            let (mut channel, _) = server.accept().unwrap();
+            let mut request = String::new();
+            BufReader::new(&channel).read_line(&mut request).unwrap();
+            assert_eq!(request, "[\"--json\"]\n");
+            channel.write_all(b"OK\n{\"outputs\":[]}").unwrap();
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let args = ["--json".into()];
+        assert_eq!(
+            plasma_request(&generation, &args, deadline).unwrap(),
+            br#"{"outputs":[]}"#
+        );
+        reply.join().unwrap();
+        assert!(plasma_request(&generation, &args, deadline).is_err());
+        assert!(plasma_request("0.invalid", &args, deadline).is_err());
+    }
 
     fn hdmi(id: u32, enabled: bool, mode: &str) -> Layout {
         serde_json::from_value(serde_json::json!({"outputs": [{

@@ -966,6 +966,11 @@ impl Sessions {
             ..
         } = selected;
         use selection::Role;
+        if pairing.greeter_client.is_some()
+            && (role != Role::Launch || app.is_some() || source.is_some())
+        {
+            return Err(Failure::Forbidden("Only the sign-in desktop is available"));
+        }
         let joining = role == Role::Join;
         let remote_role = match role {
             Role::Remote(kind) => Some(kind),
@@ -1007,7 +1012,7 @@ impl Sessions {
                 display_request::needs_virtual(&facts, &plan),
             )?
         };
-        let global_prep = if resume {
+        let global_prep = if pairing.greeter_client.is_some() || resume {
             Vec::new()
         } else {
             library::launch_prep(&settings.value, app.as_ref())?
@@ -1087,7 +1092,10 @@ impl Sessions {
         {
             stream_settings.macos_output = macos_output;
         }
-        if input_only {
+        if pairing.greeter_client.is_some() {
+            stream_settings.audio = false;
+            stream_settings.controller = false;
+        } else if input_only {
             stream_settings.audio = false;
         } else if let Some(remote::Role::Monitor(monitor)) = remote_role {
             stream_settings.local_audio = true;
@@ -1247,14 +1255,15 @@ impl Sessions {
                 .profiles(pairing, false, self)
                 .standard,
         );
-        let limiter = if resume || input_only || remote_role.is_some() {
-            None
-        } else {
-            frame_limiter::Policy::read(
-                &settings.value,
-                app.as_ref().and_then(|app| app.limiter_overrides.as_ref()),
-            )
-        };
+        let limiter =
+            if pairing.greeter_client.is_some() || resume || input_only || remote_role.is_some() {
+                None
+            } else {
+                frame_limiter::Policy::read(
+                    &settings.value,
+                    app.as_ref().and_then(|app| app.limiter_overrides.as_ref()),
+                )
+            };
         #[cfg(windows)]
         let display_policy = windows_display::Policy::read(
             &settings.value,
@@ -1269,7 +1278,9 @@ impl Sessions {
             &self.logger,
         );
         #[cfg(windows)]
-        let mut display_policy = if let Some(output) = &pairing.extensions.remote_output {
+        let mut display_policy = if pairing.greeter_client.is_some() {
+            display_policy.sign_in()
+        } else if let Some(output) = &pairing.extensions.remote_output {
             display_policy.remote_desktop(output.clone())
         } else if self.parallel || session.remote_monitor().is_some() {
             display_policy.private_monitor()

@@ -274,13 +274,19 @@ pub fn prepare_hdr(
     logger: Logger,
     cancelled: impl Fn() -> bool,
 ) -> Completion<Result<Session, Failure>> {
+    // A greeter must acquire its own connector. Never fall back to another
+    // desktop's existing frames or apply the user's exclusive layout.
+    let desktop = Desktop::current();
+    if matches!(desktop, Desktop::Plasma(_)) {
+        return prepare_monitor(request, Some(false), logger, cancelled);
+    }
     prepare_with(
         request,
         manage,
         logger,
         cancelled,
         Native {
-            desktop: Desktop::current(),
+            desktop,
             layout: if exclusive {
                 Layout::Exclusive
             } else {
