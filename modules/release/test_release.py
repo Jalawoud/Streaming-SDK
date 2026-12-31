@@ -8,7 +8,22 @@ from unittest.mock import patch
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 
+import build
 import release as r
+
+
+class Workflow(unittest.TestCase):
+    def test_build_arguments(self):
+        for app, role, target in [('Tsuki', 'client', build.MAC[0]),
+                                  ('Amaterasu', 'host', build.WINDOWS),
+                                  ('client', 'client', build.LINUX), ('host', 'host', build.LINUX)]:
+            with self.subTest(app=app), tempfile.TemporaryDirectory() as output, \
+                    patch('sys.argv', ['build.py', app, output]), patch.dict(build.os.environ), \
+                    patch.object(build.subprocess, 'check_output', return_value='host: ' + target), \
+                    patch.object(build, role, return_value=[]) as builder:
+                build.main()
+                builder.assert_called_once()
+                self.assertEqual(builder.call_args.args[0], target)
 
 
 class Publisher(unittest.TestCase):
