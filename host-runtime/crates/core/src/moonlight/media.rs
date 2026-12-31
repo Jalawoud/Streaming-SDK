@@ -1705,7 +1705,7 @@ fn stream(
                             Err(LayerError::Busy(_)) => (),
                             Err(error) => runtime_error(ctx, &encoder, &error),
                         }
-                    } else if now >= next_poll {
+                    } else if now >= next_poll && encoder.has_pending_output() {
                         match encoder.request_output_and_wake(&media_thread) {
                             Ok(receipt) => poll_pending = Some(receipt),
                             Err(LayerError::Busy(_)) => (),
@@ -1888,7 +1888,7 @@ fn stream(
                             runtime_error(ctx, &encoder, &error);
                         }
                     }
-                } else if now >= next_poll {
+                } else if now >= next_poll && encoder.has_pending_output() {
                     match encoder.request_output_and_wake(&media_thread) {
                         Ok(receipt) => poll_pending = Some(receipt),
                         Err(LayerError::Busy(_)) => {}
