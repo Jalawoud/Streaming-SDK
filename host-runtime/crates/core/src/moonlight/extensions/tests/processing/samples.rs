@@ -65,10 +65,10 @@ fn with_filters(names: &[&str], methods: &[&str], exclusive: bool) -> Signed {
             graph: &graph,
         },
         names,
-        &[42, 43, 44, 45, 46, 47, 48],
+        &[42, 43, 44, 45, 46, 47, 48, 49],
         3,
         Some(
-            json!({"clients":[client],"seats":["primary"],"applications":[42,43,44,46,47,48],"gamepad_slots":1}),
+            json!({"clients":[client],"seats":["primary"],"applications":[42,43,44,46,47,48,49],"gamepad_slots":1}),
         ),
         &[CERT, OTHER],
     );
@@ -151,6 +151,7 @@ fn audio(b: &Bindings, effect: bool) {
     }
     assert_eq!(block, [[if effect { 5000 } else { 10000 }, -10000]; 240]);
 }
+#[track_caller]
 fn wait(mut condition: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(4);
     while !condition() {
@@ -376,6 +377,54 @@ fn signed_samples_two_independent_observers_survive_sibling_revoke() {
         metadata::<Pad>(&first, "pad"),
         Some((generation, 1, 1, 0, 0))
     );
+}
+
+#[test]
+#[ignore = "requires signed sample workers and native OS isolation"]
+fn signed_samples_slow_plans_leave_independent_observers_live() {
+    // Two 60 ms callbacks can use up the shared 100 ms PLAY budget.
+    // A third graph only observes and needs no synchronous callback.
+    let mut first = fixture(&["audio_plan"]);
+    let second = fixture(&["audio_plan"]);
+    let observer = fixture(&BOTH[..2]);
+    let processors = &mut Arc::get_mut(&mut first.pairing)
+        .unwrap()
+        .extensions
+        .listeners
+        .processors;
+    for source in [&second, &observer] {
+        Arc::make_mut(processors).extend(
+            source
+                .pairing
+                .extensions
+                .listeners
+                .processors
+                .iter()
+                .cloned(),
+        );
+    }
+    let start = Instant::now();
+    let (b, _watch) = begin(&first, CERT, true, 49, None);
+    eprintln!(
+        "PLAY returned after {:?} with two timed plans and an observer",
+        start.elapsed()
+    );
+    assert!(start.elapsed() < Duration::from_secs(1));
+    let generation = b.bound.as_ref().unwrap().info.generation;
+    audio(&b, false);
+    wait(|| metadata::<Audio>(&observer, "pcm") == Some((generation, 3, 160, 80, false)));
+    let mut events = input(&b);
+    submit(&mut events, stick(0, false), stick(0, false));
+    wait(|| metadata::<Pad>(&observer, "pad") == Some((generation, 1, 1, 0, 0)));
+    assert!(metadata::<Audio>(&first, "pcm").is_none());
+    assert!(metadata::<Audio>(&second, "pcm").is_none());
+    observer.revoke();
+    wait(|| stopped(&observer));
+    audio(&b, false);
+    submit(&mut events, stick(0, false), stick(0, false));
+    settled();
+    assert_eq!(metadata::<Audio>(&observer, "pcm").unwrap().1, 3);
+    assert_eq!(metadata::<Pad>(&observer, "pad").unwrap().1, 1);
 }
 
 #[test]

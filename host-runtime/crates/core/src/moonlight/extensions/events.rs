@@ -214,6 +214,17 @@ impl Listeners {
         }
         let now = Instant::now();
         let deadline = now + PREPARE_BUDGET;
+        let mut processing = super::processing::Plans::default();
+        // Collect the authorized observation leases before any synchronous
+        // request can consume the PLAY budget. This step never calls a worker.
+        // Delivery still starts below and rechecks the live PLAY and scope.
+        #[cfg(any(target_os = "linux", windows))]
+        for source in self.processors.iter() {
+            if deadline >= until || Instant::now() >= deadline {
+                break;
+            }
+            source.register_observers(&mut processing, &info, &self.subject);
+        }
         let mut replies = Vec::with_capacity(self.active.len());
         for listener in self.active.iter() {
             if !listener.callbacks.permits(Callback::Prepare) {
@@ -265,7 +276,6 @@ impl Listeners {
             }
             source.prepare(&info, &self.subject, generation.as_ref()?, deadline)
         });
-        let mut processing = super::processing::Plans::default();
         if let (Some(gate), Some(points)) = (&generation, linked) {
             processing.add_linked(info, points.clone(), gate.clone());
         }

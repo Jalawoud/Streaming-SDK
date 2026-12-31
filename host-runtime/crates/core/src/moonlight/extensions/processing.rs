@@ -167,43 +167,101 @@ mod broker {
     #[derive(Clone)]
     pub(in crate::moonlight::extensions) struct Source {
         graph: Arc<SessionInterfaces>,
-        grants: [Option<Vec<Grant>>; HOOKS.len()],
+        plans: [Option<Vec<Grant>>; PLANS.len()],
+        observers: [Option<Vec<Grant>>; OBSERVERS.len()],
     }
 
-    const HOOKS: [&str; 12] = [
+    const PLANS: [&str; 7] = [
         AUDIO_PLAN.name(),
         INPUT_PLAN.name(),
         GAMEPAD_PLAN.name(),
         LAUNCH_PLAN.name(),
         ENCODER_PLAN.name(),
+        PCM_FILTER.name(),
+        GAMEPAD_FILTER.name(),
+    ];
+    const OBSERVERS: [&str; 5] = [
         ENCODER_OBSERVE.name(),
         CAPTURE_OBSERVE.name(),
-        PCM_FILTER.name(),
         PCM_OBSERVE.name(),
         GAMEPAD_OBSERVE.name(),
-        GAMEPAD_FILTER.name(),
         HAPTICS_OBSERVE.name(),
     ];
 
     impl Source {
         pub(in crate::moonlight::extensions) fn configured(graph: &SessionInterfaces) -> bool {
-            HOOKS.iter().any(|name| graph.hook_grants(name).is_some())
+            PLANS
+                .iter()
+                .chain(&OBSERVERS)
+                .any(|name| graph.hook_grants(name).is_some())
         }
 
         pub(in crate::moonlight::extensions) fn bind(
             graph: &Arc<SessionInterfaces>,
         ) -> Result<Option<Self>, crate::Error> {
-            let grants = HOOKS.map(|name| graph.hook_grants(name));
-            if grants.iter().all(Option::is_none) {
+            let plans = PLANS.map(|name| graph.hook_grants(name));
+            let observers = OBSERVERS.map(|name| graph.hook_grants(name));
+            let grants = plans.iter().chain(&observers);
+            if grants.clone().all(Option::is_none) {
                 return Ok(None);
             }
-            for methods in grants.iter().flatten() {
+            for methods in grants.flatten() {
                 graph.builtin(CALLER, methods)?;
             }
             Ok(Some(Self {
                 graph: graph.clone(),
-                grants,
+                plans,
+                observers,
             }))
+        }
+
+        pub(in crate::moonlight::extensions) fn register_observers(
+            &self,
+            plans: &mut Plans,
+            info: &StreamInfo,
+            subject: &Subject,
+        ) {
+            let Some(mask) = self.graph.processing_slots(info.app_id) else {
+                return;
+            };
+            let [observe, capture, pcm, pads, haptics] = &self.observers;
+            if info.audio
+                && let Some(grants) = pcm
+            {
+                plans
+                    .pcm
+                    .register(PCM_OBSERVE.name(), &self.graph, grants, info, subject);
+            }
+            if info.controller
+                && mask != 0
+                && let Some(grants) = pads
+            {
+                plans
+                    .pads
+                    .register(GAMEPAD_OBSERVE.name(), &self.graph, grants, info, subject);
+            }
+            if info.controller
+                && mask != 0
+                && let Some(grants) = haptics
+            {
+                plans
+                    .haptics
+                    .register(HAPTICS_OBSERVE.name(), &self.graph, grants, info, subject);
+            }
+            if let Some(grants) = observe {
+                plans.observations.register(
+                    ENCODER_OBSERVE.name(),
+                    &self.graph,
+                    grants,
+                    info,
+                    subject,
+                );
+            }
+            if let Some(grants) = capture {
+                plans
+                    .captures
+                    .register(CAPTURE_OBSERVE.name(), &self.graph, grants, info, subject);
+            }
         }
 
         pub(in crate::moonlight::extensions) fn prepare(
@@ -224,41 +282,13 @@ mod broker {
                 generation,
                 deadline,
             };
-            let [
-                audio,
-                input,
-                gamepad,
-                launch,
-                encoder,
-                observe,
-                capture,
-                pcm_filter,
-                pcm,
-                pads,
-                filter,
-                haptics,
-            ] = &self.grants;
+            let [audio, input, gamepad, launch, encoder, pcm_filter, filter] = &self.plans;
             if info.audio
                 && let Some(grants) = pcm_filter
             {
                 plans
                     .pcm_filter
                     .register(&self.graph, grants, info, subject);
-            }
-            if info.audio
-                && let Some(grants) = pcm
-            {
-                plans
-                    .pcm
-                    .register(PCM_OBSERVE.name(), &self.graph, grants, info, subject);
-            }
-            if info.controller
-                && mask != 0
-                && let Some(grants) = pads
-            {
-                plans
-                    .pads
-                    .register(GAMEPAD_OBSERVE.name(), &self.graph, grants, info, subject);
             }
             if info.audio {
                 request.append(&mut plans.audio, audio, &AUDIO_PLAN, |_, _| true);
@@ -273,15 +303,6 @@ mod broker {
                         && plan.slots & !slots == 0
                         && (plan.state_buttons != 0 || plan.button_usages != 0)
                 });
-                if let Some(grants) = haptics {
-                    plans.haptics.register(
-                        HAPTICS_OBSERVE.name(),
-                        &self.graph,
-                        grants,
-                        info,
-                        subject,
-                    );
-                }
             }
             if !info.resuming && info.app_id > 1 {
                 request.append(&mut plans.launch, launch, &LAUNCH_PLAN, |plan, _| {
@@ -291,20 +312,6 @@ mod broker {
             request.append(&mut plans.encoder, encoder, &ENCODER_PLAN, |plan, _| {
                 plan.matches(info)
             });
-            if let Some(grants) = observe {
-                plans.observations.register(
-                    ENCODER_OBSERVE.name(),
-                    &self.graph,
-                    grants,
-                    info,
-                    subject,
-                );
-            }
-            if let Some(grants) = capture {
-                plans
-                    .captures
-                    .register(CAPTURE_OBSERVE.name(), &self.graph, grants, info, subject);
-            }
         }
     }
 

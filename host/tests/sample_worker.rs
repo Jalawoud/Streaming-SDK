@@ -40,7 +40,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     add_plan(
         &mut router,
         AUDIO_PLAN.method(ID, 1, 0, "gain"),
-        |_, _, d| d.fulfill(Ok(AudioPlan::new(50, 100))),
+        |stream, _, d| {
+            if stream.app_id == 49 {
+                // Exhaust the 60 ms plan timeout, without touching any real device.
+                std::thread::sleep(std::time::Duration::from_millis(350));
+            }
+            d.fulfill(Ok(AudioPlan::new(50, 100)))
+        },
     )?;
     add_plan(
         &mut router,
