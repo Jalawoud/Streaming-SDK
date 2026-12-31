@@ -81,8 +81,9 @@ namespace Streaming.Host {
                         start.UseShellExecute = false;
                         start.RedirectStandardInput = true;
                         start.CreateNoWindow = true;
-                        start.EnvironmentVariables["STREAMING_HOST_SUPERVISED"] = "1";
-                        if (!desktop) start.EnvironmentVariables["STREAMING_HOST_BACKGROUND"] = "1";
+                        string required = desktop ? "--supervised" : "--discovery-only";
+                        if (Array.IndexOf(start.Arguments.Split(' '), required) < 0)
+                            throw new InvalidOperationException("Missing host lifetime option");
                         using (var process = Process.Start(start)) {
                             try {
                                 while (!process.WaitForExit(500) && !stopped() &&

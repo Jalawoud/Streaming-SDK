@@ -19,6 +19,7 @@ use streaming_host_sdk::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     X11,
+    Greeter(std::num::NonZeroU32),
     PipeWire(std::num::NonZeroU64),
 }
 
@@ -26,6 +27,10 @@ impl Source {
     pub fn parse(value: &str) -> Result<Self, &'static str> {
         match value {
             "x11" => Ok(Self::X11),
+            _ if value.starts_with("greeter:") => value[8..]
+                .parse()
+                .map(Self::Greeter)
+                .map_err(|_| "invalid greeter uid"),
             _ => value
                 .strip_prefix("pipewire:")
                 .and_then(|v| v.parse().ok())
@@ -43,7 +48,7 @@ impl Source {
             return Err(io::Error::other("unsupported desktop geometry"));
         }
         let mut cmd = Command::new("/usr/bin/gst-launch-1.0");
-        cmd.arg("-q");
+        cmd.arg("-q").stdin(Stdio::null());
         match self {
             Self::X11 => {
                 if std::env::var_os("WAYLAND_DISPLAY").is_some()
@@ -52,6 +57,32 @@ impl Source {
                     return Err(io::Error::other("x11 requires a native X11 desktop"));
                 }
                 cmd.args(["ximagesrc", "use-damage=false"]);
+            }
+            Self::Greeter(uid) => {
+                use std::io::Write;
+                use std::os::linux::net::SocketAddrExt;
+                use std::os::unix::net::{SocketAddr, UnixStream};
+                let addr = SocketAddr::from_abstract_name(format!("streaming.greeter.v1.{uid}"))?;
+                let mut channel = UnixStream::connect_addr(&addr)?;
+                if rustix::net::sockopt::socket_peercred(&channel)?
+                    .uid
+                    .as_raw()
+                    != uid.get()
+                {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                channel.write_all(b"video\n")?;
+                cmd.stdin(Stdio::from(OwnedFd::from(channel)));
+                cmd.args([
+                    "fdsrc",
+                    "fd=0",
+                    "!",
+                    "rawvideoparse",
+                    "format=bgrx",
+                    "width=1280",
+                    "height=720",
+                    "framerate=30/1",
+                ]);
             }
             Self::PipeWire(serial) => {
                 cmd.args(["pipewiresrc", &format!("target-object={serial}")]);
@@ -117,7 +148,7 @@ impl DesktopCapture {
             })
             .find(|render| Self::export(render, width, height, &pixels).is_ok())
             .ok_or("no GPU render node could export a linear desktop DMA-BUF")?;
-        let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).spawn()?;
+        let mut child = cmd.stdout(Stdio::piped()).spawn()?;
         let pipe = child.stdout.take().expect("piped stdout");
         Ok(Self {
             child,
@@ -272,6 +303,36 @@ mod tests {
         capture.cleanup().unwrap();
         assert!(capture.child.try_wait().unwrap().is_some());
     }
+    #[test]
+    #[ignore = "requires GStreamer, an isolated network namespace and a GBM render node"]
+    fn greeter_socket_yields_scaled_frames() {
+        use std::io::Write;
+        use std::os::linux::net::SocketAddrExt;
+        use std::os::unix::net::{SocketAddr, UnixListener};
+        let uid = rustix::process::geteuid().as_raw();
+        let addr = SocketAddr::from_abstract_name(format!("streaming.greeter.v1.{uid}")).unwrap();
+        let socket = UnixListener::bind_addr(&addr).unwrap();
+        let publisher = std::thread::spawn(move || {
+            let (mut channel, _) = socket.accept().unwrap();
+            let mut header = [0; 6];
+            channel.read_exact(&mut header).unwrap();
+            assert_eq!(&header, b"video\n");
+            channel.write_all(&vec![100; 3 * 1280 * 720 * 4]).unwrap();
+        });
+        let mut capture = DesktopCapture::open(
+            Source::Greeter(uid.try_into().unwrap()),
+            640,
+            480,
+            30,
+            Logger::stderr("greeter-test"),
+        )
+        .unwrap();
+        let frame = capture.next().unwrap();
+        assert_eq!((frame.width, frame.height), (640, 480));
+        publisher.join().unwrap();
+        capture.cleanup().unwrap();
+    }
+
     #[test]
     fn requires_one_explicit_source_and_bounded_geometry() {
         for s in [

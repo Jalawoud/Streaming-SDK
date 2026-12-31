@@ -748,11 +748,30 @@ fn serve_with_operator(
                 .into(),
         );
     }
+    // Explicit arguments make older host selections reject supervised startup
+    // rather than silently running an unrestricted process in a service.
+    let (supervised, background, devices) = match devices {
+        [flag, rest @ ..] if matches!(flag.as_str(), "--supervised" | "--discovery-only") => {
+            if !cfg!(feature = "host-service") || args.get(1).is_some_and(|arg| arg == "--portable")
+            {
+                return Err(
+                    "service supervision requires a service-enabled, installed host".into(),
+                );
+            }
+            (true, flag == "--discovery-only", rest)
+        }
+        _ => (false, false, devices),
+    };
     #[cfg(all(feature = "host-service", moonlight_host))]
     let (greeter, devices) = match devices {
         [flag, pin, rest @ ..] if flag == "--greeter-client" => {
             if args.get(1).is_some_and(|arg| arg == "--portable") {
                 return Err("a portable host cannot serve a login screen".into());
+            }
+            if background || pin.len() != 64 {
+                return Err(
+                    "expected one greeter certificate fingerprint and a desktop session".into(),
+                );
             }
             let digest = <[u8; 32]>::try_from(
                 data_encoding::HEXLOWER.decode(pin.to_ascii_lowercase().as_bytes())?,
@@ -807,6 +826,9 @@ fn serve_with_operator(
     let pairing = configure_clients(pairing, &host)?;
     #[cfg(target_os = "linux")]
     let pairing = match desktop {
+        Some(value) if value.starts_with("greeter:") && greeter.is_none() => {
+            return Err("a display-manager source requires an enrolled greeter client".into());
+        }
         Some(value) => pairing.with_desktop_source(value)?,
         None => pairing,
     };
@@ -817,12 +839,6 @@ fn serve_with_operator(
         Some(pin) => pairing.for_greeter(pin),
         None => pairing,
     };
-    let supervised = std::env::var("STREAMING_HOST_SUPERVISED").as_deref() == Ok("1")
-        && args.get(1).is_none_or(|arg| arg != "--portable");
-    if supervised && !cfg!(feature = "host-service") {
-        return Err("this host was built without service supervision".into());
-    }
-    let background = supervised && std::env::var("STREAMING_HOST_BACKGROUND").as_deref() == Ok("1");
     let pairing = Arc::new(if background {
         pairing.for_discovery()
     } else {

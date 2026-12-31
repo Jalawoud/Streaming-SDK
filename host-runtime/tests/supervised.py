@@ -13,10 +13,10 @@ import xml.etree.ElementTree as ET
 
 def run(binary, root, port, background):
     env = dict(PATH=os.environ["PATH"], HOME=str(root), XDG_STATE_HOME=str(root),
-               STREAMING_WEB_DIR=str(root), STREAMING_HOST_SUPERVISED="1")
-    if background is True:
-        env["STREAMING_HOST_BACKGROUND"] = "1"
-    options = ["--greeter-client", "ab" * 32, "--desktop-source", "x11"] if background == "greeter" else []
+               STREAMING_WEB_DIR=str(root))
+    options = ["--discovery-only" if background is True else "--supervised"]
+    if background == "greeter":
+        options += ["--greeter-client", "ab" * 32, "--desktop-source", "x11"]
     with (root / "log").open("wb") as log, subprocess.Popen(
             [binary, "serve", root / "host.db", *options, "--init-port", str(port)],
             env=env, stdin=subprocess.PIPE, stderr=log) as child:
