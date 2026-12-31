@@ -189,7 +189,7 @@ pub(crate) struct Scope {
     read: Option<bool>,
     fields: fields::Fields,
     audio_cursor: u64,
-    media_slot: Option<usize>,
+    media_slot: Option<Arc<pcm::Lease>>,
     pacing_cursor: u64,
     pending: Option<Pending>,
     last_action: Option<Instant>,

@@ -46,6 +46,8 @@ pub struct Manifest {
     // Existing signed schema-1 packages can also exclude specific managed IDs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conflicts: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) exclusive_filter: bool,
     #[serde(default, rename = "supports", skip_serializing_if = "Option::is_none")]
     retired_support: Option<Value>,
     #[serde(default)]
@@ -279,7 +281,8 @@ impl Manifest {
     /// Endpoint preferences are not part of the local plugin store.
     pub fn conflicting_preference(&self) -> &'static str {
         match slot(&self.contract) {
-            Some(Slot::PostProcess) => "grayscale",
+            Some(Slot::PostProcess) if self.exclusive_filter => "grayscale",
+            Some(Slot::PostProcess) => "",
             Some(Slot::FaceMap) => "faceSwap",
             None => "",
         }
@@ -393,10 +396,19 @@ pub fn relationship_detail(candidate: &Manifest, enabled: &[&Manifest]) -> Optio
         #[cfg(any(target_os = "linux", windows))]
         if candidate.contract == super::local::CONTRACT && other.contract == super::local::CONTRACT
         {
+            if candidate.exclusive_filter || other.exclusive_filter {
+                return Some(Issue::new(
+                    "exclusive_filter",
+                    format!(
+                        "{} and {} cannot share video-filter. An owner declares exclusive access. Ask the authors to narrow the claim.",
+                        candidate.id, other.id
+                    ),
+                ));
+            }
             local_count += 1;
             if local_count > super::local::MAX_FILTERS {
                 return Some(Issue::new(
-                    "contract_conflict",
+                    "filter_capacity",
                     format!(
                         "At most {} local video filters can be enabled.",
                         super::local::MAX_FILTERS

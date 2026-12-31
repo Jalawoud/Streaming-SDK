@@ -88,3 +88,4 @@ plugins	streaming_client_plugins::native::session::Session::decoder_plan	adapter
 plugins	streaming_client_plugins::native::Module::activation_guard	owner	native.media.open	The application retains a liveness check for the current module and its approved activation.
 plugins	streaming_client_plugins::plugins::live::Live::save_scoped	owner	native.media.apply_setting	The application rechecks the caller, target and current file revision before committing an approved setting.
 plugins	streaming_client_plugins::plugins::packaged::Provider::isolated_bindings	owner	native.media.open	The client validates and serializes compatible library-local API imports for its worker.
+plugins	streaming_client_plugins::native::Plugins::filter_stages	owner	native.plugins.chain	The client schedules enabled filter roots independently and excludes explicit continuation children from duplicate dispatch.

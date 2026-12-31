@@ -271,6 +271,8 @@ pub enum Filter {
     #[cfg(any(target_os = "linux", windows))]
     Native(Vec<local::SelectedFilter>),
     Grayscale,
+    /// Built-in monochrome conversion precedes managed processing.
+    GrayscaleThen(Box<Filter>),
     Signed(String, Box<LumaLut>),
 }
 
@@ -424,7 +426,11 @@ impl Selected {
     /// External IDs carried by the actual verified operations, not the
     /// repository catalog or launcher preferences.
     fn ids(&self) -> impl Iterator<Item = &str> {
-        let signed = match &self.filter {
+        let filter = match &self.filter {
+            Some(Filter::GrayscaleThen(stage)) => Some(stage.as_ref()),
+            other => other.as_ref(),
+        };
+        let signed = match filter {
             Some(Filter::Signed(id, _)) => Some(id.as_str()),
             _ => None,
         };
@@ -433,7 +439,7 @@ impl Selected {
             .chain(self.pad.as_ref().map(|(id, _)| id.as_str()));
         #[cfg(any(target_os = "linux", windows))]
         let ids = {
-            let local = match &self.filter {
+            let local = match filter {
                 Some(Filter::Native(filters)) => filters.as_slice(),
                 _ => &[],
             };
@@ -462,6 +468,14 @@ impl Selected {
                 .into());
             }
         }
+        if matches!(self.filter, Some(Filter::Grayscale))
+            && state
+                .installed
+                .values()
+                .any(|p| p.enabled && p.manifest.exclusive_filter)
+        {
+            return Err(protocol::Problem::ExclusiveFilter.into());
+        }
         let (selected, ids) = self.merge(enabled)?;
         let active = ids
             .iter()
@@ -480,10 +494,10 @@ impl Selected {
     /// Keep the origins distinct: the launcher may report only managed
     /// modules actually used by this child. A matching manual ID isn't one.
     fn merge(self, managed: Selected) -> Result<(Selected, Vec<String>)> {
-        if self.filter.is_some() && managed.filter.is_some() {
-            if matches!(self.filter, Some(Filter::Grayscale)) {
-                return Err("Turn off Grayscale in Video settings, or disable the enabled video filter in Plugins.".into());
-            }
+        if self.filter.is_some()
+            && managed.filter.is_some()
+            && !matches!(self.filter, Some(Filter::Grayscale))
+        {
             return Err(
                 "choose either the enabled video filter or the selected post-process, not both"
                     .into(),
@@ -498,7 +512,12 @@ impl Selected {
         let ids = managed.ids().map(str::to_owned).collect();
         Ok((
             Selected {
-                filter: self.filter.or(managed.filter),
+                filter: match (self.filter, managed.filter) {
+                    (Some(Filter::Grayscale), Some(stage)) => {
+                        Some(Filter::GrayscaleThen(Box::new(stage)))
+                    }
+                    (manual, managed) => manual.or(managed),
+                },
                 pad: self.pad.or(managed.pad),
             },
             ids,
@@ -613,7 +632,9 @@ mod tests {
             filter: Some(Filter::Grayscale),
             pad: None,
         };
-        assert!(baseline.merge(video("managed.lut")).is_err());
+        let (merged, ids) = baseline.merge(video("managed.lut")).unwrap();
+        assert!(matches!(merged.filter, Some(Filter::GrayscaleThen(_))));
+        assert_eq!(ids, ["managed.lut"]);
         let (_, stock) = Selected::default().merge(Selected::default()).unwrap();
         assert!(stock.is_empty());
         let mut flags = Selection::default();

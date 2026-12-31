@@ -36,6 +36,13 @@ pub(crate) fn project(s: sdk::Selected, active: Vec<sdk::ActivePlugin>) -> Resul
             // A data-only ABI response cannot execute or export an isolated image.
             return Err(Error::failed("local filters require the player sandbox"));
         }
+        Some(sdk::Filter::GrayscaleThen(next)) => match *next {
+            sdk::Filter::Signed(id, table) => {
+                Some(object!({"kind":"signed","id":id,"grayscale_first":true,
+                "eight": &table.video_table(false)[..256],"ten": &table.video_table(true)[..]}))
+            }
+            _ => return Err(Error::failed("local filters require the player sandbox")),
+        },
         Some(sdk::Filter::Grayscale) => Some(object!({"kind":"grayscale"})),
         Some(sdk::Filter::Signed(id, table)) => Some(object!({"kind":"signed","id":id,
             "eight": &table.video_table(false)[..256],"ten": &table.video_table(true)[..]})),

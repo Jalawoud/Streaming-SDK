@@ -119,8 +119,8 @@ impl Viewer {
     /// is checked before selecting the GPU-direct route; it never waits for a
     /// scope, renderer, or worker.
     pub(crate) fn picture_download_required(&self) -> bool {
-        self.media_hooks.slots.iter().any(|slot| {
-            slot.get().is_some_and(|lease| {
+        self.media_hooks.snapshot().iter().any(|slot| {
+            slot.as_ref().is_some_and(|lease| {
                 if !lease.active() {
                     lease.withdraw();
                     return false;
@@ -152,8 +152,8 @@ impl Viewer {
         if mode.validate().is_err() || bytes.len() != profile.size(mode) {
             return;
         }
-        if !self.media_hooks.slots.iter().any(|slot| {
-            slot.get()
+        if !self.media_hooks.snapshot().iter().any(|slot| {
+            slot.as_ref()
                 .is_some_and(|lease| lease.monochrome.load(Ordering::Acquire) && lease.active())
         }) {
             return;
@@ -174,8 +174,8 @@ impl Viewer {
             return;
         }
         if mode.validate().is_err() || bytes.len() != profile.size(mode) {
-            for slot in &self.media_hooks.slots {
-                if let Some(lease) = slot.get()
+            for slot in &self.media_hooks.snapshot() {
+                if let Some(lease) = slot.as_ref()
                     && lease.active()
                 {
                     if let Some(observer) = &lease.picture {
@@ -188,8 +188,8 @@ impl Viewer {
             }
             return;
         }
-        for slot in &self.media_hooks.slots {
-            let Some(lease) = slot.get() else { break };
+        for slot in &self.media_hooks.snapshot() {
+            let Some(lease) = slot.as_ref() else { continue };
             if lease.active() {
                 if let Some(observer) = &lease.picture {
                     observer.publish(mode, profile, bytes);
@@ -205,31 +205,72 @@ impl Viewer {
         if mode.validate().is_err() {
             return None;
         }
-        self.media_hooks.slots.iter().find_map(|slot| {
-            let lease = slot.get()?;
-            if !lease.active() {
-                return None;
-            }
-            let output = lease.frames.as_ref()?.take(mode, profile, true)?;
-            lease.active().then_some(output)
-        })
+        self.collect_outputs(mode, profile, true)
     }
 
     fn take_frame_output(&self, mode: Mode, profile: Profile) -> Option<Vec<u8>> {
-        self.media_hooks.slots.iter().find_map(|slot| {
-            let lease = slot.get()?;
-            if !lease.active() {
-                return None;
+        self.collect_outputs(mode, profile, false)
+    }
+
+    fn collect_outputs(&self, mode: Mode, profile: Profile, generated: bool) -> Option<Vec<u8>> {
+        let leases = self.media_hooks.snapshot();
+        let mut selected: Option<frames::Output> = None;
+        let mut participants = [false; SLOTS];
+        let mut conflict = false;
+        for (index, slot) in leases.iter().enumerate() {
+            let Some(lease) = slot.as_ref().filter(|l| l.active()) else {
+                continue;
+            };
+            let Some(output) = lease
+                .frames
+                .as_ref()
+                .and_then(|f| f.take(mode, profile, generated))
+            else {
+                continue;
+            };
+            participants[index] = true;
+            if let Some(first) = &mut selected {
+                // Drain the entire batch even after the first disagreement.
+                if !conflict {
+                    conflict = !first.combine(output);
+                }
+            } else {
+                selected = Some(output)
             }
-            let output = lease.frames.as_ref()?.take(mode, profile, false)?;
-            lease.active().then_some(output)
-        })
+        }
+        let output = selected?;
+        let contributors = || {
+            leases
+                .iter()
+                .zip(participants)
+                .filter_map(|(s, used)| s.as_ref().filter(|_| used))
+        };
+        if contributors().any(|l| !l.active()) {
+            return None;
+        }
+        if conflict {
+            if !self.media_hooks.conflict.swap(true, Ordering::Relaxed) {
+                let owners = contributors()
+                    .map(|l| l.owner.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                crate::incident::warn(
+                    "viewer.frame.conflict",
+                    "Incompatible full-frame outputs",
+                    owners,
+                    "Discarding the conflicting batch. Use disjoint transforms or a single replacement per presentation slot",
+                );
+            }
+            return None;
+        }
+        self.media_hooks.conflict.store(false, Ordering::Relaxed);
+        Some(output.into_bytes())
     }
 
     pub(crate) fn generation_ready(&self, mode: Mode, profile: Profile) -> bool {
         mode.validate().is_ok()
-            && self.media_hooks.slots.iter().any(|slot| {
-                slot.get().is_some_and(|lease| {
+            && self.media_hooks.snapshot().iter().any(|slot| {
+                slot.as_ref().is_some_and(|lease| {
                     lease.active()
                         && lease
                             .frames

@@ -1459,15 +1459,26 @@ pub fn with_output<T>(
     let workers = providers
         .isolated
         .into_iter()
-        .map(|f| {
-            crate::plugins::sandbox::worker::Filter::open(
+        .filter_map(|f| {
+            match crate::plugins::sandbox::worker::Filter::open(
                 f.image,
                 f.config,
                 mode,
                 preference.profile(),
-            )
+            ) {
+                Ok(filter) => Some(filter),
+                Err(e) => {
+                    crate::incident::warn(
+                        "video.filter.open",
+                        "Local filter unavailable",
+                        format!("{}: {e}", f.id),
+                        "Continuing without this filter",
+                    );
+                    None
+                }
+            }
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<Vec<_>>();
     #[cfg(linux_pyrowave)]
     let mut workers = workers;
     #[cfg(linux_pyrowave)]

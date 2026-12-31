@@ -79,3 +79,4 @@ plugins	streaming_client_plugins::plugins::repository::release::Cache::artifact	
 plugins	streaming_client_plugins::plugins::repository::release::Import::install	owner	repository.install	The release import path checks the selected signed release. A worker cannot change installed providers.
 plugins	streaming_client_plugins::plugins::repository::release::imported	owner	repository.preview	The manager handles signed release inputs and channel selection. Preview metadata confers no trust.
 plugins	streaming_client_plugins::plugins::repository::release::load	owner	repository.preview	The manager handles signed release inputs and channel selection. Preview metadata confers no trust.
+plugins	streaming_client_plugins::plugins::packaged::Provider::exclusive_claim	owner	repository.slot.beside	The player checks the selected operation for an explicit exclusive declaration before composing local and managed stages.

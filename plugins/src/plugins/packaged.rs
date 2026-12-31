@@ -1239,7 +1239,16 @@ impl Slot {
             None => self
                 .default_claims()
                 .into_iter()
-                .map(|k| (k, Mode::Exclusive))
+                .map(|k| {
+                    (
+                        k,
+                        if self == Self::VideoFilter {
+                            Mode::Stackable
+                        } else {
+                            Mode::Exclusive
+                        },
+                    )
+                })
                 .collect(),
             Some(Declaration::Names(names)) => names
                 .iter()
@@ -1414,6 +1423,11 @@ impl Provider {
         }
     }
 
+    /// Check the same operation mode when combining managed and packaged stages.
+    pub fn exclusive_claim(&self, claim: &str) -> bool {
+        self.modes.get(claim) == Some(&Mode::Exclusive)
+    }
+
     /// What it wants to control alone, unless its own switch is off.
     pub fn claims(&self, off: bool) -> Vec<String> {
         if off {
@@ -1458,6 +1472,15 @@ fn wanted<'a>(
             map.entry(claim.clone())
                 .or_default()
                 .push(provider.claimant(&claim));
+        }
+    }
+    // Plain transforms need no knowledge of other packages. Keep legacy
+    // versioned supports graphs intact when a package declares one.
+    if let Some(filters) = map.get_mut("video-filter")
+        && filters.iter().all(|c| c.supports.is_empty())
+    {
+        for filter in filters {
+            filter.explicit = true;
         }
     }
     // Legacy effects hand a frame to a continuation. Plan-only providers
@@ -2686,7 +2709,7 @@ mod tests {
             json!({"claims":{"video-pacing":"exclusive"}}),
         );
         p.add("video-pacing.filter", json!({"supports":{"core.vrr":"*"}}));
-        assert_eq!(p.arranged(Slot::Pacing, &[]).0, ["vrr"]);
+        assert!(p.arranged(Slot::Pacing, &[]).0.is_empty());
         assert_eq!(p.questions(Slot::Pacing, &[]).len(), 1);
     }
 
@@ -2735,10 +2758,10 @@ mod tests {
             "video-pacing.steady",
             json!({"optionalDependencies":{url:">=1.9, <2"},"claims":{"video-pacing":"stackable"}}),
         );
-        assert_eq!(p.arranged(Slot::Pacing, &[]).0, ["vrr"]);
+        assert!(p.arranged(Slot::Pacing, &[]).0.is_empty());
         assert_eq!(
             p.questions(Slot::Pacing, &[]),
-            [("video-pacing".into(), true, vec!["core.vrr".into()])]
+            [("video-pacing".into(), true, vec![])]
         );
         p.add(
             "video-pacing",

@@ -125,6 +125,10 @@ struct Role {
     if (worker.gpu_effect && contract == "video-draw/1" && !(callbacks & drawing::Effect)) return false;
     if (contract == "video-draw/1" || contract == "video-filter/1") {
       apply = reinterpret_cast<StreamingApplySettingV1>(symbol(library, "streaming_apply_setting_v1"));
+      // Private inspect bit. A plain filter consumes a host-ordered frame,
+      // whereas a wrapper must receive and invoke its own continuation.
+      if (contract == "video-filter/1" && symbol(library, "streaming_support_v1"))
+        callbacks |= UINT64_C(1) << 62;
       if (apply) callbacks |= UINT64_C(1) << 63;
     }
     worker.api = api;

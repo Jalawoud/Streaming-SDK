@@ -29,6 +29,7 @@ enum Process {
     Sdk(Box<streaming_sandbox::WorkerProcess<streaming_sandbox::Local>>),
 }
 pub(crate) struct Filter {
+    pub(crate) owner: String,
     #[cfg(target_os = "linux")]
     feed: Option<linux::Feed>,
     child: Process,
@@ -68,6 +69,7 @@ impl Filter {
             #[cfg(windows)]
             let (socket, process) = windows::spawn(sandbox)?;
             let mut filter = Self {
+                owner: owner.into(),
                 #[cfg(target_os = "linux")]
                 feed: None,
                 child: Process::Sdk(Box::new(process)),

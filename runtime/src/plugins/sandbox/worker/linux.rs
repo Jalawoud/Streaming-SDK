@@ -184,6 +184,7 @@ pub(super) fn open(
     }
     let child = command.spawn()?;
     let mut filter = Filter {
+        owner: image.id().into(),
         feed: None,
         child: Process::Library(child),
         socket,

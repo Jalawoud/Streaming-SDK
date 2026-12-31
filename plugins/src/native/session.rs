@@ -310,7 +310,7 @@ impl Session {
         if let Some(lut) = &layout.lut {
             lut.map_luma(&mut bytes[..layout.luma_bytes], layout.ten_bit);
         }
-        if let Some(i) = self.claim("video-filter", 0) {
+        for i in self.providers.filter_stages() {
             let entry = &self.providers.list[i];
             // SAFETY: the loader validates the filter callback. This session
             // owns the context exclusively and lends a checked frame for one call.

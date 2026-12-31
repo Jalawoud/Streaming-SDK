@@ -152,7 +152,9 @@ def run(player, root):
                                      "--profile=h264", "--managed-plugins"], cwd=root,
                                     env=env, text=True, capture_output=True, timeout=30)
             if refuse:
-                assert result.returncode != 0 and "rejected core API binding" in result.stderr, result
+                assert result.returncode == 0 and "rejected core API binding" in result.stderr, result
+                hashes = re.findall(r"SHA-256: ([0-9a-f]{64})", result.stdout)
+                assert hashes == [hashlib.sha256(b"".join(frames(False))).hexdigest()] * 2, result
             else:
                 assert result.returncode == 0, result
                 hashes = re.findall(r"SHA-256: ([0-9a-f]{64})", result.stdout)

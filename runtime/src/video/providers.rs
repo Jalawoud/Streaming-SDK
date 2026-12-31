@@ -34,15 +34,47 @@ impl Providers {
         let mut post: Vec<Box<dyn PostProcess>> = Vec::new();
         #[cfg(any(target_os = "linux", windows))]
         let mut isolated = Vec::new();
-        match selected {
-            #[cfg(any(target_os = "linux", windows))]
-            Some(Filter::Native(filters)) => isolated = filters,
-            Some(Filter::Grayscale) => post.push(Box::new(Grayscale::from_preferences(prefs)?)),
-            Some(Filter::Signed(id, lut)) => {
-                println!("[post-process] verified {id}");
-                post.push(lut);
+        let mut stage = selected;
+        while let Some(selected) = stage.take() {
+            match selected {
+                Filter::GrayscaleThen(next) => {
+                    post.push(Box::new(Grayscale::from_preferences(prefs)?));
+                    stage = Some(*next);
+                }
+                #[cfg(any(target_os = "linux", windows))]
+                Filter::Native(filters) => isolated = filters,
+                Filter::Grayscale => post.push(Box::new(Grayscale::from_preferences(prefs)?)),
+                Filter::Signed(id, lut) => {
+                    println!("[post-process] verified {id}");
+                    post.push(lut);
+                }
             }
-            None => (),
+        }
+        let packaged = prefs.arrange(Slot::VideoFilter)?;
+        #[cfg(any(target_os = "linux", windows))]
+        let local = isolated.as_slice();
+        #[cfg(any(target_os = "linux", windows))]
+        if let Some(exclusive) = local.iter().find(|f| f.exclusive)
+            && let Some(other) = packaged.plugins.first()
+        {
+            return Err(format!(
+                "{} claims exclusive video-filter access and cannot compose with {}",
+                exclusive.id,
+                other.provider.id()
+            )
+            .into());
+        }
+        #[cfg(any(target_os = "linux", windows))]
+        let has_managed = !local.is_empty();
+        #[cfg(not(any(target_os = "linux", windows)))]
+        let has_managed = false;
+        if (!post.is_empty() || has_managed)
+            && let Some(stage) = packaged
+                .plugins
+                .iter()
+                .find(|s| s.provider.exclusive_claim(FILTER))
+        {
+            return Err(format!("{} claims exclusive video-filter access and cannot compose with local or built-in stages",stage.provider.id()).into());
         }
         let renderer = Factory::<VideoRenderer>::select(prefs)?;
         #[cfg(streaming_media)]
@@ -114,7 +146,7 @@ impl Providers {
         Ok(Self {
             decoder: Factory::<VideoDecoder>::select(prefs)?,
             renderer,
-            filters: Factories::<VideoFilter>::select(prefs)?,
+            filters: Factories::<VideoFilter>::load(Slot::VideoFilter, packaged)?,
             #[cfg(streaming_media)]
             draws,
             #[cfg(streaming_media)]
@@ -147,11 +179,12 @@ impl PostProcess for Option<crate::plugins::sandbox::worker::Filter> {
         {
             // Failed transfers never swap the frame. Stop the worker once
             // and continue with the original picture for this session.
+            let reason = format!("{}: {error}", worker.owner);
             *self = None;
             crate::incident::warn(
                 "video.filter.worker",
                 "Local filter stopped responding",
-                error,
+                reason,
                 "Continuing playback without the local filter",
             );
         }
@@ -162,25 +195,24 @@ impl PostProcess for Option<crate::plugins::sandbox::worker::Filter> {
 const FILTER: &str = "video-filter";
 impl PostProcess for Plugins<VideoFilter> {
     fn apply(&mut self, frame: &mut Frame) -> Result<()> {
-        let Some(front) = self.answer(FILTER, |_| true) else {
-            return Ok(());
-        };
         let run = |filter: &mut Instance<VideoFilter>, frame: &mut Frame| -> Result<()> {
             filter.filter(&mut frame.0, &frame.1)?;
             Ok(())
         };
-        if let Err(e) = run(&mut self[front], frame) {
-            let id = self[front].id().to_string();
-            if !self.turn_off(front) {
-                return Err(e);
+        for front in self.filter_stages() {
+            if let Err(e) = run(&mut self[front], frame) {
+                let id = self[front].id().to_string();
+                if !self.turn_off(front) {
+                    return Err(e);
+                }
+                crate::incident::warn(
+                    "video.filter",
+                    "Video filter turned off",
+                    format!("{id}: {e}"),
+                    "Remaining filters continue on the next frame",
+                );
+                return Ok(());
             }
-            crate::incident::warn(
-                "video.filter",
-                "Video filter turned off",
-                format!("{id}: {e}"),
-                "The filter it supports carries on alone",
-            );
-            return Ok(());
         }
         if let Some(i) = self.answer(FILTER, Instance::<VideoFilter>::moves_picture) {
             frame.5 = stack(frame.5, self[i].viewport()?);

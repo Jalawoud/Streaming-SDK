@@ -1,5 +1,5 @@
-//! Session-local decoded media. An approved hook owns one slot until the
-//! viewer closes. Only the hook thread can publish plans or read samples.
+//! Session-local decoded media. An approved hook holds one reusable
+//! lease until revocation or drop. Only the hook thread can publish plans or read samples.
 //! The decoder never waits for a poll, device callback or user prompt.
 use super::*;
 use crate::local_audio::Format;
@@ -18,10 +18,23 @@ mod picture;
 
 #[derive(Default)]
 pub(super) struct Media {
-    slots: [OnceLock<Lease>; SLOTS],
+    slots: std::sync::RwLock<[std::sync::Weak<Lease>; SLOTS]>,
+    conflict: AtomicBool,
 }
 
-struct Lease {
+impl Media {
+    // Keep ownership with the approved scope. Never wait for the registry
+    // on the decoder or audio thread and never hold it across processing.
+    fn snapshot(&self) -> [Option<Arc<Lease>>; SLOTS] {
+        let Ok(slots) = self.slots.try_read() else {
+            return Default::default();
+        };
+        std::array::from_fn(|i| slots[i].upgrade())
+    }
+}
+
+pub(super) struct Lease {
+    owner: String,
     current: Current,
     generation: u64,
     revoked: Arc<AtomicBool>,
@@ -155,7 +168,8 @@ impl Scope {
         if !launcher.active() || !(self.current)() || self.media_slot.is_some() {
             return false;
         }
-        let mut lease = Lease {
+        let lease = Arc::new(Lease {
+            owner: self.id.clone(),
             current: self.current.clone(),
             generation: fields::generation(),
             revoked: launcher.revoked.clone(),
@@ -172,21 +186,33 @@ impl Scope {
                 ))
             }),
             monochrome: AtomicBool::new(false),
+        });
+        let Ok(mut slots) = self.viewer.media_hooks.slots.write() else {
+            return false;
         };
-        for (index, slot) in self.viewer.media_hooks.slots.iter().enumerate() {
-            match slot.set(lease) {
-                Ok(()) => {
-                    self.media_slot = Some(index);
-                    return true;
-                }
-                Err(value) => lease = value,
-            }
-        }
-        false
+        let Some(slot) = slots
+            .iter_mut()
+            .find(|slot| slot.upgrade().is_none_or(|old| !old.active()))
+        else {
+            drop(slots);
+            crate::incident::warn(
+                "viewer.media.capacity",
+                "No available media leases",
+                format!(
+                    "{} requested a lease, all {SLOTS} slots are active",
+                    self.id
+                ),
+                "Keeping the existing media leases",
+            );
+            return false;
+        };
+        *slot = Arc::downgrade(&lease);
+        self.media_slot = Some(lease);
+        true
     }
 
     fn media_lease(&self) -> Option<&Lease> {
-        let lease = self.viewer.media_hooks.slots[self.media_slot?].get()?;
+        let lease = self.media_slot.as_deref()?;
         if !lease.active() {
             lease.withdraw();
             return None;
@@ -314,7 +340,8 @@ impl Viewer {
         packet: &'a [u8],
         scratch: &'a mut Vec<u8>,
     ) -> &'a [u8] {
-        if self.media_hooks.slots[0].get().is_none() {
+        let leases = self.media_hooks.snapshot();
+        if leases.iter().all(Option::is_none) {
             return packet;
         }
         let Some((header, bytes)) = packet.split_first_chunk::<4>() else {
@@ -330,8 +357,7 @@ impl Viewer {
             return packet;
         }
         let mut changed = false;
-        for slot in &self.media_hooks.slots {
-            let Some(lease) = slot.get() else { break };
+        for lease in leases.iter().flatten() {
             if !lease.active() {
                 continue;
             }
@@ -354,8 +380,7 @@ impl Viewer {
         }
         // All EQ/crossfeed runs before any gain, mute, ceiling or speaker
         // trim. A filter tail must not bring back an attenuated channel.
-        for slot in &self.media_hooks.slots {
-            let Some(lease) = slot.get() else { break };
+        for lease in leases.iter().flatten() {
             let plan = lease.plan.load(Ordering::Acquire);
             let trim = lease.trim.load(Ordering::Acquire);
             let matches_layout = trim != 0

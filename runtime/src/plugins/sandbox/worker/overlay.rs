@@ -263,7 +263,7 @@ fn over(top: u32, bottom: u32) -> u32 {
 // Layout shared with present.cpp and video.frag. A host-built directory keeps
 // unrelated rectangles cheap, without copying a whole 4K overlay every frame.
 const ATLAS_WORDS: usize = 4 + 40960 + 8192 * 256;
-fn compose<'a>(mode: Mode, layers: impl Iterator<Item = &'a Blit>, words: &mut Vec<u32>) {
+fn compose<'a>(mode: Mode, layers: impl Iterator<Item = &'a Blit>, words: &mut Vec<u32>) -> bool {
     words.clear();
     let stride = (mode.width as usize).div_ceil(16);
     for blit in layers {
@@ -280,7 +280,9 @@ fn compose<'a>(mode: Mode, layers: impl Iterator<Item = &'a Blit>, words: &mut V
                 let key = 1 + (y / 16) * stride + x / 16;
                 if words[key] == 0 {
                     if words.len() + 256 > ATLAS_WORDS {
-                        return;
+                        // Never present a prefix of an over-budget composition.
+                        words.clear();
+                        return false;
                     }
                     words[key] = words.len() as u32;
                     words.resize(words.len() + 256, 0);
@@ -293,6 +295,7 @@ fn compose<'a>(mode: Mode, layers: impl Iterator<Item = &'a Blit>, words: &mut V
             }
         }
     }
+    true
 }
 
 pub(crate) struct Overlay {
@@ -300,6 +303,7 @@ pub(crate) struct Overlay {
     layers: Vec<Layer>,
     mode: Mode,
     atlas: Vec<u32>,
+    capacity_warning: bool,
 }
 impl Overlay {
     // All workers must opt in. An ordinary filter, executable worker, or
@@ -311,13 +315,41 @@ impl Overlay {
         workers: &mut Vec<Filter>,
     ) -> Result<Option<Self>> {
         let sampled = direct && !workers.is_empty() && workers.iter().all(|f| f.sample.is_some());
-        for filter in workers.iter_mut().filter(|f| f.sample.is_some()) {
-            send(
+        if !workers.is_empty() {
+            let reason = if sampled {
+                "sampled overlay (all workers opted in)"
+            } else if !direct {
+                "full frame (direct Vulkan route unavailable or CPU stages active)"
+            } else {
+                "full frame (a worker requires ordinary frames)"
+            };
+            eprintln!(
+                "[plugins] local filter route: {reason}, {} workers",
+                workers.len()
+            );
+        }
+        workers.retain_mut(|filter| {
+            if filter.sample.is_none() {
+                return true;
+            }
+            if let Err(error) = send(
                 &mut filter.socket,
                 &[],
                 &[u8::from(sampled)],
                 Instant::now() + Duration::from_secs(1),
-            )?;
+            ) {
+                crate::incident::warn(
+                    "video.filter.open",
+                    "Filter route negotiation failed",
+                    format!("{}: {error}", filter.owner),
+                    "Continuing without this filter",
+                );
+                return false;
+            }
+            true
+        });
+        if workers.is_empty() {
+            return Ok(None);
         }
         if !sampled {
             return Ok(None);
@@ -327,11 +359,20 @@ impl Overlay {
             layers: Vec::new(),
             mode,
             atlas: Vec::new(),
+            capacity_warning: false,
         };
         for filter in workers.drain(..) {
-            state.add(filter)?;
+            let owner = filter.owner.clone();
+            if let Err(error) = state.add(filter) {
+                crate::incident::warn(
+                    "video.filter.open",
+                    "Filter relay unavailable",
+                    format!("{owner}: {error}"),
+                    "Continuing without this filter",
+                );
+            }
         }
-        Ok(Some(state))
+        Ok((!state.layers.is_empty()).then_some(state))
     }
     pub(crate) fn wants_color(&self) -> bool {
         self.layers.iter().any(|l| l.color)
@@ -449,11 +490,23 @@ impl Overlay {
             ready |= layer.available.is_some();
         }
         if dirty {
-            compose(
+            let complete = compose(
                 state.mode,
                 state.layers.iter().flat_map(|layer| &layer.latest),
                 &mut state.atlas,
             );
+            if !complete && !state.capacity_warning {
+                crate::incident::warn(
+                    "video.overlay.capacity",
+                    "Sampled overlay exceeds shared tile capacity",
+                    format!(
+                        "{} layers exceed the {ATLAS_WORDS} word atlas",
+                        state.layers.len()
+                    ),
+                    "Withholding the entire overlay until it fits",
+                );
+            }
+            state.capacity_warning = !complete;
         }
         // SAFETY: the display reserves capacity words, composed by the host only.
         unsafe {
@@ -487,6 +540,7 @@ mod overlay_tests {
             mode,
             layers: vec![],
             atlas: vec![],
+            capacity_warning: false,
         };
         let mut peer = |color| {
             let (send, frames) = sync_channel(1);
@@ -648,4 +702,22 @@ mod overlay_tests {
         compose(m, std::iter::empty(), &mut atlas);
         assert!(atlas.is_empty());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn atlas_overflow_is_atomic_and_next_composition_recovers() {
+    let mode = Mode::parse("3840x2160x60").unwrap();
+    let frame = vec![32; mode.pixels()];
+    let mut layers = Vec::new();
+    for i in 0..3 {
+        let mut reply = vec![0; Kind::Yuv.words()];
+        reply[..7].copy_from_slice(&[1, i * 1024, 0, 1024, 1024, 0xffbbbbbb, 0]);
+        layers.extend(blits(mode, &frame, false, Kind::Yuv, &reply).unwrap());
+    }
+    let mut out = Vec::new();
+    assert!(!compose(mode, layers.iter(), &mut out));
+    assert!(out.is_empty());
+    assert!(compose(mode, layers[..2].iter(), &mut out));
+    assert!(!out.is_empty());
 }

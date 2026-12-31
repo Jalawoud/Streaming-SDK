@@ -295,6 +295,9 @@ impl<Role> Plugins<Role> {
     pub fn running(&self) -> impl Iterator<Item = usize> {
         self.0.running()
     }
+    pub fn filter_stages(&self) -> Vec<usize> {
+        self.0.filter_stages()
+    }
     pub fn turn_off(&mut self, index: usize) -> bool {
         self.0.turn_off(index)
     }

@@ -139,7 +139,7 @@ fn settle_operations(who: &[Claimant<'_>], pick: Option<&str>) -> Settled {
         };
     }
     let selected = who.iter().find(|c| Some(c.id) == pick);
-    let active = selected.or_else(|| who.iter().find(|c| c.incumbent));
+    let active = selected;
     Settled {
         lead: active.map(|c| Lead {
             id: c.id.into(),
@@ -531,7 +531,7 @@ mod tests {
         };
         let result = settle(&[b, protected], None);
         assert!(result.clash);
-        assert_eq!(result.lead.unwrap().chain(), ["a"]);
+        assert!(result.lead.is_none());
         assert_eq!(
             settle(&[b, protected], Some("b")).lead.unwrap().chain(),
             ["b"]

@@ -459,6 +459,8 @@ impl State {
             if let Some(issue) = manifest::relationship_detail(&p.manifest, &others) {
                 return Err(match issue.code {
                     "dependency" => Problem::Dependency,
+                    "filter_capacity" => Problem::FilterCapacity,
+                    "exclusive_filter" => Problem::ExclusiveFilter,
                     _ => Problem::Conflict,
                 }
                 .into());
@@ -476,6 +478,7 @@ impl State {
                         return Err(Problem::Conflict.into());
                     };
                     filters.push(super::local::SelectedFilter {
+                        exclusive: p.manifest.exclusive_filter,
                         id: v.id,
                         image,
                         config: manifest::effective_config(&p.manifest, &p.config),

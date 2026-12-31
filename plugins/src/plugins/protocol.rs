@@ -60,6 +60,8 @@ problems! {
     SourceConflict => ("source_conflict", "A plugin with this ID is installed from a different repository. It has not been replaced."),
     Incompatible => ("incompatible", "This plugin is not compatible with this client or platform. Check its requirements."),
     Dependency => ("dependency", "A required plugin is missing or disabled. Enable the listed requirements first."),
+    FilterCapacity => ("filter_capacity", "All four local video filter workers are in use. Disable a local filter before enabling another."),
+    ExclusiveFilter => ("exclusive_filter", "An enabled filter or this filter claims exclusive access to video-filter. Review the conflicting IDs in Plugins. The authors must make their filters stackable to run together."),
     Conflict => ("conflict", "This choice conflicts with another enabled plugin. Review the requirements and disable the conflicting plugin first."),
     InUse => ("in_use", "Other plugins still need this item. Review installed plugins and remove or disable dependents first."),
     RepoInUse => ("repo_in_use", "This repository still has installed plugins. Uninstall them before removing their repository."),
@@ -1116,6 +1118,7 @@ mod tests {
             let owner = format!("core.video-filter.{name}");
             let binding = json!({
                 "id": owner, "name": name, "contract": "video-filter/1",
+                "claims":{"video-filter":"exclusive"},
                 "settings": [{"key": "amount", "label": "Amount", "kind": "integer",
                               "min": 0, "max": 100, "default": 5}]
             });
@@ -1169,7 +1172,7 @@ mod tests {
         assert_eq!(available["packageStatus"], "not_installed");
         assert_eq!(available["compatible"], true);
         assert_eq!(available["installable"], true);
-        assert_eq!(available["conflictingPreference"], "grayscale");
+        assert_eq!(available["conflictingPreference"], "");
         s.install(repository::OFFICIAL, ID, false).unwrap();
         let installed = rows(&s);
         assert!(

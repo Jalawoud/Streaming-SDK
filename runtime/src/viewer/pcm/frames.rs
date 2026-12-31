@@ -27,12 +27,51 @@ struct Write {
     next: usize,
 }
 
-struct Output {
+pub(super) struct Output {
+    // Retain the pinned basis only for authorized read/modify/write
+    // operations. A write-only output never gains a copy of the input.
+    basis: Option<Arc<Frame>>,
     mode: Mode,
     profile: Profile,
     bytes: Vec<u8>,
     kind: String,
     at: Instant,
+}
+
+impl Output {
+    pub(super) fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+
+    /// Merge independent edits against one immutable picture, sample by
+    /// sample (including 10-bit words). Distinct full replacements and
+    /// disagreements on a changed sample have no order-independent answer.
+    pub(super) fn combine(&mut self, other: Self) -> bool {
+        let (Some(a), Some(b)) = (&self.basis, &other.basis) else {
+            return false;
+        };
+        let (Some(src), Some(peer)) = (&a.bytes, &b.bytes) else {
+            return false;
+        };
+        if src != peer || src.len() != self.bytes.len() || src.len() != other.bytes.len() {
+            return false;
+        }
+        let unit = if self.profile.ten() { 2 } else { 1 };
+        for ((dst, base), update) in self
+            .bytes
+            .chunks_exact_mut(unit)
+            .zip(src.chunks_exact(unit))
+            .zip(other.bytes.chunks_exact(unit))
+        {
+            if update != base {
+                if dst != base && dst != update {
+                    return false;
+                }
+                dst.copy_from_slice(update);
+            }
+        }
+        true
+    }
 }
 
 #[derive(Default)]
@@ -278,6 +317,7 @@ impl Broker {
             let write = state.write.take().expect("write remains present");
             state.committed_sequence = sequence;
             state.output = Some(Output {
+                basis: (write.kind == "transform").then_some(frame),
                 mode: write.mode,
                 profile: write.profile,
                 bytes: write.bytes,
@@ -298,7 +338,7 @@ impl Broker {
         mode: Mode,
         profile: Profile,
         generated_only: bool,
-    ) -> Option<Vec<u8>> {
+    ) -> Option<Output> {
         let mut state = self.state.try_lock().ok()?;
         self.sync_locked(&mut state);
         expire_locked(&mut state);
@@ -313,7 +353,7 @@ impl Broker {
         if generated_only != (output.kind == "generate") {
             return None;
         }
-        state.output.take().map(|output| output.bytes)
+        state.output.take()
     }
 
     pub(super) fn ready(&self, mode: Mode, profile: Profile) -> bool {

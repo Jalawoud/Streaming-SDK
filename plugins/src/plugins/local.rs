@@ -48,6 +48,7 @@ pub(crate) const MAX_FILTERS: usize = 4;
 
 /// One revalidated installation. Settings and identity travel with this image.
 pub struct SelectedFilter {
+    pub exclusive: bool,
     pub id: String,
     pub image: Image,
     pub config: super::manifest::Config,
@@ -56,12 +57,28 @@ pub struct SelectedFilter {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Binding {
+    #[serde(default)]
+    claims: Claims,
     id: String,
     name: String,
     contract: String,
     version: String,
     #[serde(default)]
     settings: Vec<Setting>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Claims {
+    #[serde(default, rename = "video-filter")]
+    filter: FilterMode,
+}
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum FilterMode {
+    #[default]
+    Stackable,
+    Exclusive,
 }
 
 /// Immutable image admitted from the local store. Only the player sends
@@ -152,7 +169,7 @@ fn parse(binding: &[u8], image: &[u8]) -> Result<(Manifest, String, bool)> {
     };
     let manifest: Manifest = serde_json::from_value(json!({
         "id": format!("local.{}", &b.id[5..]), "name": b.name, "version": b.version,
-        "description": description,
+        "description": description, "exclusive_filter": matches!(b.claims.filter,FilterMode::Exclusive),
         "publisher": "Unsigned local plugin", "category": "Video", "contract": CONTRACT,
         "platforms": [std::env::consts::OS], "settings": b.settings, "sha256": hex::encode(sha256(image))
     }))?;
