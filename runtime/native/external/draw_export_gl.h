@@ -7,7 +7,7 @@
 #include <vulkan/vulkan_core.h>
 namespace external::drawing {
 // Common allocation rules for an existing Vulkan presenter or a private
-// temporary device supplying allocations to two GL contexts.
+// device supplying dedicated allocations to isolated GL contexts.
 struct VulkanExport {
   VkInstance instance{};
   VkDevice device{};

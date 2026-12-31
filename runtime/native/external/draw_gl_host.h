@@ -5,7 +5,9 @@
 #include "draw_gl_read.h"
 #include "draw_export_gl.h"
 #include "draw_vk.h"
-#include <thread>
+#if __has_include(<vulkan/vulkan_core.h>)
+#include "draw_gl_allocator.h"
+#endif
 
 namespace external::drawing {
 
@@ -14,6 +16,9 @@ namespace external::drawing {
 // before returning even when a readback fails.
 class Presenter {
   SharedGL pair;
+#if __has_include(<vulkan/vulkan_core.h>)
+  std::shared_ptr<GLAllocator<ExportGL>> allocator;
+#endif
   GLuint target_fbo = 0;
   GLsync sampled = nullptr;
   void *owner_context = nullptr;
@@ -86,17 +91,10 @@ class Presenter {
     glGetIntegerv(GL_MAJOR_VERSION, &major);
     glGetIntegerv(GL_MINOR_VERSION, &minor);
     if (major < 4 || (major == 4 && minor < 4)) return 0;
-    // Some Vulkan ICDs change the calling thread's GL dispatch on teardown.
-    // Keep all allocator operations off the presenter's current context.
     const bool layer_only = spec.op == ShareLayer;
     DrawFd input, output;
-    std::thread allocate([&] {
-      ExportGL exporter;
-      if (exporter.open(spec.device) && (layer_only || exporter.allocate(spec, input)))
-        exporter.allocate(spec, output);
-    });
-    allocate.join();
-    if ((!layer_only && input.fd < 0) || output.fd < 0) return 0;
+    allocator = GLAllocator<ExportGL>::acquire(owner_context, spec.device);
+    if (!allocator->allocate(spec, input, output)) return 0;
     pair.spec = spec;
     DrawFd a, b;
     if (!layer_only) {
