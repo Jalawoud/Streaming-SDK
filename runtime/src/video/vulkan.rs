@@ -2172,7 +2172,8 @@ mod tests {
                 verify_rgb: true,
                 ..Default::default()
             };
-            let error = with_output(false, &signal, &preference, config, |_| Ok(())).unwrap_err();
+            let source = OutputSource::Stream;
+            let error = with_output(source, &signal, &preference, config, |_| Ok(())).unwrap_err();
             assert!(error.to_string().contains("Vulkan output"));
         }
     }
@@ -2324,7 +2325,8 @@ mod tests {
         }
         let handoff = std::env::var_os("SOOKI_TEST_CONNECT_MS").is_some();
         config.hide_until_connected = handoff;
-        with_output(false, &signal, &preference, config, |player| {
+        let source = OutputSource::Stream;
+        with_output(source, &signal, &preference, config, |player| {
             if let Some(dir) = std::env::var_os("SOOKI_TEST_TRACE_DIR") {
                 player.start_trace(std::path::Path::new(&dir), "Wayland replay".into());
             }

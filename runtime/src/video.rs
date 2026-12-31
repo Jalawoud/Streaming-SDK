@@ -1381,13 +1381,31 @@ impl OutputConfig {
         Ok(())
     }
 }
+
+/// Benchmarks keep fixture display permissions, but use the stream's
+/// decoder and renderer path. Only the verification run needs CPU digests.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutputSource {
+    Stream,
+    Fixture,
+    Benchmark,
+}
+
+impl OutputSource {
+    #[cfg(sdl_presenter)]
+    fn gpu_codec(self, profile: Profile) -> bool {
+        self != Self::Fixture && profile.0 >= 0x10000
+    }
+}
+
 pub fn with_output<T>(
-    fixture: bool,
+    source: OutputSource,
     signal: &Arc<AtomicBool>,
     preference: &DecodePreference,
     mut config: OutputConfig,
     run: impl FnOnce(&mut Playback<'_>) -> Result<T>,
 ) -> Result<T> {
+    let fixture = source != OutputSource::Stream;
     // Android's video driver reaches SDLActivity through JNI during
     // subsystem startup, before current_video_driver() becomes available.
     #[cfg(target_os = "android")]
@@ -1439,7 +1457,7 @@ pub fn with_output<T>(
     #[cfg(sdl_presenter)]
     let vulkan = cfg!(linux_pyrowave)
         && providers.renderer.is_none()
-        && (planar || (!fixture && profile.0 >= 0x10000));
+        && (planar || source.gpu_codec(profile));
     #[cfg(sdl_presenter)]
     if !vulkan && providers.renderer.is_none() && planar {
         return Err(if cfg!(target_os = "linux") {
@@ -1459,9 +1477,8 @@ pub fn with_output<T>(
     };
     let mut post = providers.post;
     #[cfg(linux_pyrowave)]
-    let upload = fixture
-        || providers.decoder.as_ref().is_some_and(|d| !d.policy_only())
-        || profile.0 < 0x10000;
+    let upload =
+        !source.gpu_codec(profile) || providers.decoder.as_ref().is_some_and(|d| !d.policy_only());
     #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     let workers = providers
         .isolated
@@ -3179,7 +3196,7 @@ pub fn demo(
         )
     });
     with_output(
-        true,
+        OutputSource::Fixture,
         signal,
         &DecodePreference::Explicit(Profile::H264),
         config,
@@ -3336,7 +3353,12 @@ pub(crate) fn fixture(
     let mode = config.mode;
     config.providers = Providers::select(&mut crate::plugins::preferences(), filter)?;
     config.providers.check_display(feedback, false)?;
-    with_output(true, signal, preference, config, |playback| {
+    let source = if benchmark_seconds.is_some() {
+        OutputSource::Benchmark
+    } else {
+        OutputSource::Fixture
+    };
+    with_output(source, signal, preference, config, |playback| {
         if overlay {
             playback.start_overlay();
         }
@@ -3558,6 +3580,21 @@ fn read_timed_unit(input: &mut impl Read, sequence: u32, fps: u32) -> Result<Opt
 
 #[cfg(test)]
 mod tests {
+    #[cfg(sdl_presenter)]
+    #[test]
+    fn benchmark_matches_stream_codec_without_skipping_fixture_digests() {
+        for codec in ["pyrowave", "pyrowave-444", "pyrowave10-444-hdr"] {
+            let profile = Profile::parse(codec).unwrap();
+            assert!(OutputSource::Stream.gpu_codec(profile));
+            assert!(OutputSource::Benchmark.gpu_codec(profile));
+            assert!(!OutputSource::Fixture.gpu_codec(profile));
+        }
+        for codec in ["h264", "hevc", "av110-hdr"] {
+            let profile = Profile::parse(codec).unwrap();
+            assert!(!OutputSource::Benchmark.gpu_codec(profile));
+        }
+    }
+
     #[test]
     fn repeating_fixture_keeps_stream_time_and_rejects_empty_or_truncated_units() -> Result<()> {
         let mut clip = std::io::Cursor::new([0u8, 0, 0, 1, 7]);
@@ -4298,7 +4335,7 @@ mod tests {
         let mut input = std::io::BufReader::new(std::fs::File::open(path)?);
         let signal = Arc::new(AtomicBool::new(false));
         with_output(
-            true,
+            OutputSource::Fixture,
             &signal,
             &DecodePreference::Explicit(Profile::H264),
             OutputConfig {
@@ -4351,7 +4388,7 @@ mod tests {
         let preference =
             DecodePreference::vaapi(crate::VaapiDevice::Path(node.clone()), None).unwrap();
         with_output(
-            true,
+            OutputSource::Fixture,
             &signal,
             &preference,
             OutputConfig::default(),

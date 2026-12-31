@@ -20,7 +20,7 @@ pub(crate) mod wire;
 use crate::{
     control::{Cancellation, Result},
     rgb_oracle::Oracle,
-    video::{AccessUnit, DecodePreference, DecodeProgress, Queue, Ullm, with_output},
+    video::{AccessUnit, DecodePreference, DecodeProgress, OutputSource, Queue, Ullm, with_output},
 };
 use std::{
     sync::{
@@ -354,7 +354,8 @@ fn stream_active(
     let mut reveal_on_connect = output.hide_until_connected;
     #[cfg(sdl_controllers)]
     let haptics = options.haptics.take().or_else(crate::HapticsOutput::probe);
-    let result = with_output(false, signal, &options.decoder, output, |playback| {
+    let source = OutputSource::Stream;
+    let result = with_output(source, signal, &options.decoder, output, |playback| {
         if playback.quit_requested(signal) {
             return Ok(());
         }

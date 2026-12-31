@@ -207,7 +207,8 @@ fn isolated_decoder_vaapi_recovery() -> Result<()> {
                 ..Default::default()
             };
             config.providers.decoder = Some(factory);
-            with_output(true, &signal, &preference, config, |viewer| {
+            let source = OutputSource::Fixture;
+            with_output(source, &signal, &preference, config, |viewer| {
                 assert!(viewer.decoder.hardware);
                 assert_eq!(viewer.decoder.software_retry, retry);
                 assert!(count_fds()? > initial_fds);
