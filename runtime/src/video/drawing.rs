@@ -74,6 +74,8 @@ struct DrawCounts {
     effects: u64,
     layers: u64,
     visible: u64,
+    // Distinguish startup before a layer appears from a gap during playback.
+    visible_tail: u64,
     repaints: u64,
     max_cpu_us: u64,
 }
@@ -83,7 +85,10 @@ impl DrawCounts {
         self.layers += 1;
         if (0..=1).contains(&result) && area[2] > 0. && area[3] > 0. {
             self.visible += 1;
+            self.visible_tail += 1;
             self.repaints += u64::from(result == 1);
+        } else {
+            self.visible_tail = 0;
         }
         self.max_cpu_us = self.max_cpu_us.max(cpu_us);
     }
@@ -241,8 +246,8 @@ impl Drawing {
         if let Some(counts) = self.counts.take() {
             for (id, c) in counts {
                 println!(
-                    "{source} draw: {id} effects={} layers={} visible={} repaints={} max_cpu_us={}",
-                    c.effects, c.layers, c.visible, c.repaints, c.max_cpu_us
+                    "{source} draw: {id} effects={} layers={} visible={} repaints={} max_cpu_us={} visible_tail={}",
+                    c.effects, c.layers, c.visible, c.repaints, c.max_cpu_us, c.visible_tail
                 );
             }
         }
@@ -447,8 +452,13 @@ fn benchmark_separates_retained_layers_repaints_and_hidden_frames() {
     let area = [0., 0., 0.5, 1.];
     counts.layer(1, area, 50);
     counts.layer(0, area, 15);
+    assert_eq!(counts.visible_tail, 2);
     counts.layer(1, [0.; 4], 5);
+    assert_eq!(counts.visible_tail, 0);
+    counts.layer(1, area, 15);
+    assert_eq!(counts.visible_tail, 1);
     counts.layer(-1, area, 10);
+    assert_eq!(counts.visible_tail, 0);
     assert_eq!(
         (
             counts.layers,
@@ -456,7 +466,7 @@ fn benchmark_separates_retained_layers_repaints_and_hidden_frames() {
             counts.repaints,
             counts.max_cpu_us
         ),
-        (4, 2, 1, 50)
+        (5, 3, 2, 50)
     );
 }
 
