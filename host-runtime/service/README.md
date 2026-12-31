@@ -32,15 +32,15 @@ Run `bash tests/service.sh HOST STATE_BROKER` from host-runtime on Linux to
 exercise service-enabled binaries in a private namespace. The test does not
 access the machine's real login screen or change installed services.
 
-On Linux the optional `linux/greeter.py` adapter has two roles. A LightDM
-wrapper in the unprivileged X11 greeter offers a fixed SDR frame stream.
-The enrolled host's user service monitors that publisher and the user
-desktop publisher. Both peers check the kernel's local socket credentials.
-The wrapper checks the active seat and greeter class with logind, exits on
-greeter loss and never forwards X11 authorization files. The product must
-supply the two distinct UIDs, `paired` or a certificate fingerprint and
-host command. See the Amaterasu packaging for an example.
+On Linux the optional `linux/greeter.py` adapter verifies the active
+seat0 greeter. Plasma Login Manager uses a KWin output on a leased
+Virtual Screen. The adapter performs display operations in the greeter
+account and never forwards its Wayland socket or D-Bus address. The
+supervisor watches for the owner's published desktop generation. The
+LightDM wrapper instead offers a fixed SDR X11 frame stream and exits
+on greeter loss without forwarding X11 authorization files.
 
-The adapter supports only the X11 greeter on seat0 and the published
-Plasma Wayland desktop. The test in `tests/greeter.py` simulates the
-supervisor roles. It does not exercise LightDM, login input or a real client.
+Both peers check local socket credentials. The product supplies distinct
+non-root UIDs, `paired` or a certificate fingerprint, and a host command.
+See the Amaterasu packaging for an example. The tests in `tests/greeter.py`
+simulate supervisor roles without exercising OS authentication.

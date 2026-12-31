@@ -293,7 +293,7 @@ fn wrap_frame(frame: EncoderFrame, adapter: Option<Arc<str>>) -> SessionFrame {
     }
 }
 
-fn is_hdr_frame(frame: &SessionFrame) -> bool {
+fn is_scrgb_frame(frame: &SessionFrame) -> bool {
     frame.frame.kind() == FrameKind::Native(NativeFormat::D3d11Texture(PixelFormat::Rgba16Float))
 }
 
@@ -304,15 +304,38 @@ pub(super) fn matching_frame(frame: &SessionFrame, config: Config) -> bool {
         _ => (width, height) == (config.mode.width, config.mode.height),
     };
     geometry_matches
-        && is_hdr_frame(frame) == config.hdr_requested
-        && frame
-            .frame
-            .color()
-            .is_some_and(|color| matches!(color.space, ColorSpace::Srgb | ColorSpace::Bt709))
+        && frame.frame.color().is_some_and(|color| {
+            matches!(color.space, ColorSpace::Srgb | ColorSpace::Bt709)
+                && compatible_transfer(
+                    config.hdr_requested,
+                    is_scrgb_frame(frame),
+                    color.hdr.is_some(),
+                )
+        })
+}
+
+// FP16 identifies the source transfer. An SDR stream can use a linear
+// texture when the display provider selected an SDR route without HDR metadata.
+fn compatible_transfer(requested_hdr: bool, scrgb: bool, has_hdr_metadata: bool) -> bool {
+    if requested_hdr {
+        scrgb
+    } else {
+        !has_hdr_metadata
+    }
+}
+
+#[test]
+fn sdr_accepts_linear_desktop_duplication_without_advertising_hdr() {
+    assert!(compatible_transfer(false, true, false));
+    assert!(compatible_transfer(false, false, false));
+    assert!(!compatible_transfer(false, true, true));
+    assert!(!compatible_transfer(true, false, false));
+    assert!(compatible_transfer(true, true, false));
+    assert!(compatible_transfer(true, true, true));
 }
 
 pub(super) fn frame_hdr_state(frame: &SessionFrame, requested: bool) -> Option<HdrState> {
-    if requested && is_hdr_frame(frame) {
+    if requested && is_scrgb_frame(frame) {
         Some(
             frame
                 .frame

@@ -147,18 +147,10 @@ impl DesktopDuplication {
         })?;
         let device = device.ok_or(CaptureError::new("D3D11 did not return a capture device"))?;
         let context = context.ok_or(CaptureError::new("D3D11 did not return a capture context"))?;
-        let (duplication, dxgi_format, pixel_format) = if hdr.is_some() {
-            (
-                duplicate_hdr(&output, &device)?,
-                DXGI_FORMAT_R16G16B16A16_FLOAT,
-                PixelFormat::Rgba16Float,
-            )
+        let duplication = if hdr.is_some() {
+            duplicate_hdr(&output, &device)?
         } else {
-            (
-                duplicate(&output, &device, &logger)?,
-                DXGI_FORMAT_B8G8R8A8_UNORM,
-                PixelFormat::Bgra8,
-            )
+            duplicate(&output, &device, &logger)?
         };
         // SAFETY: the duplication interface is live and returns its mode descriptor by value.
         let description = unsafe { duplication.GetDesc() };
@@ -168,6 +160,15 @@ impl DesktopDuplication {
             ));
         }
         let mode = description.ModeDesc;
+        // Some drivers supply linear scRGB on an HDR monitor even for BGRA
+        // requests. Keep that texture native and let the encoder convert to
+        // the requested SDR transfer. CPU readback still requires packed BGRA.
+        let (dxgi_format, pixel_format) =
+            if hdr.is_some() || (native && mode.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
+                (DXGI_FORMAT_R16G16B16A16_FLOAT, PixelFormat::Rgba16Float)
+            } else {
+                (DXGI_FORMAT_B8G8R8A8_UNORM, PixelFormat::Bgra8)
+            };
         if mode.Width == 0 || mode.Height == 0 || (hdr.is_none() && mode.Format != dxgi_format) {
             return Err(CaptureError::new(
                 "Desktop Duplication did not provide the requested capture layout",
@@ -334,6 +335,9 @@ impl Session {
         let frame = if self.native {
             let (pixel, color) = match &mut self.hdr {
                 Some(hdr) => (PixelFormat::Rgba16Float, hdr.current()?.color()),
+                None if self.layout.Format == DXGI_FORMAT_R16G16B16A16_FLOAT => {
+                    (PixelFormat::Rgba16Float, SDR_COLOR)
+                }
                 None => (PixelFormat::Bgra8, SDR_COLOR),
             };
             self.idle.remember(&copy.target, pixel, color);
