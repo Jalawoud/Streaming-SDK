@@ -217,7 +217,7 @@ fn source(address: String, bytes: &[u8]) -> Result<(Source, Option<String>)> {
     Ok((src, envelope.rotation))
 }
 
-// Only call from explicit repository commands. Supplying a transport is private to this
+// Only call for repository operations. Supplying a transport is private to this
 // module's tests, not a way for unsigned configuration to change production trust.
 type Fetch<'a> = dyn Fn(&str, usize) -> Result<Vec<u8>> + 'a;
 
@@ -301,6 +301,12 @@ fn validate_refresh(old: &Source, mut next: Source, proof: Option<String>) -> Re
     Ok(next)
 }
 
+// Do not publish payloads from local ZIPs or private repository servers
+// into a machine-readable cache. Only public GitHub assets are shared.
+pub(super) fn shareable(address: &str) -> bool {
+    address.starts_with("release:https://github.com/") || address.starts_with("https://github.com/")
+}
+
 pub fn artifact(source: &Source, m: &Manifest) -> Result<(Vec<u8>, Vec<u8>)> {
     if release::imported(&source.address) {
         return Err(Problem::Reimport.into());
@@ -332,7 +338,13 @@ fn artifact_with(source: &Source, m: &Manifest, fetch: &Fetch<'_>) -> Result<(Ve
         } else {
             format!("{}artifacts/{hash}", source.address)
         };
-        let bytes = fetch(&format!("{prefix}.stream"), MODULE_LIMIT)?;
+        let cached = shareable(&source.address)
+            .then(|| streaming_updates::cache::get(hash, MODULE_LIMIT))
+            .flatten();
+        let bytes = match cached {
+            Some(bytes) => bytes,
+            None => fetch(&format!("{prefix}.stream"), MODULE_LIMIT)?,
+        };
         if bytes.len() > MODULE_LIMIT {
             return Err(Problem::Limit.into());
         }

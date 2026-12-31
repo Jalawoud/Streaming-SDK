@@ -1,5 +1,6 @@
 //! Signed, per-module updates. The distribution supplies the allowed module
 //! contracts. Only the distribution or local operator can pin sources.
+pub mod cache;
 mod channels;
 pub mod components;
 mod consent;
@@ -377,7 +378,10 @@ impl<'a> Store<'a> {
             }
         ));
         let bytes = if download {
-            self.fetch(&meta.sha256, meta.size)?
+            match cache::get(&meta.sha256, meta.size) {
+                Some(bytes) => bytes,
+                None => self.fetch(&meta.sha256, meta.size)?,
+            }
         } else {
             read(File::open(&path)?, meta.size)?
         };
@@ -387,6 +391,9 @@ impl<'a> Store<'a> {
         (m.validate)(&bytes)?;
         if let Some(check) = self.validation {
             check(m, &bytes)?;
+        }
+        if download {
+            cache::put(&meta.sha256, &bytes);
         }
         if download
             && !File::open(&path)

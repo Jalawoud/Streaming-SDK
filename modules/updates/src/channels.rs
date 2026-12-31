@@ -15,6 +15,8 @@ pub(crate) const NAMES: [&str; 2] = ["stable", "pre-release"];
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Pins {
+    // Supplied by the embedding application, never by a release manifest.
+    pub(crate) download_cache: Option<PathBuf>,
     #[serde(default)]
     pub(crate) default_mode: super::updater::Mode,
     repository: String,

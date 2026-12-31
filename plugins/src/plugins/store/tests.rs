@@ -229,7 +229,7 @@ fn signed_face_map_survives_enable_update_and_restart() {
                 TEST_REPO.into(),
                 signed_repo(&key, None, serial, vec![m.clone()]),
             );
-            s.install_with(TEST_REPO, id, serial > 1, |_, _| {
+            s.install_with(TEST_REPO, id, serial > 1, |_, _, _| {
                 Ok((bytes.clone(), sign(&key, &bytes)))
             })?;
             if serial == 1 {
@@ -283,7 +283,7 @@ fn compatibility_uses_the_current_manager_after_restart() {
         state
             .repositories
             .insert(TEST_REPO.into(), signed_repo(&key, None, 1, vec![manifest]));
-        state.install_with(TEST_REPO, LIFT, false, |_, _| {
+        state.install_with(TEST_REPO, LIFT, false, |_, _, _| {
             Ok((bytes.clone(), sign(&key, &bytes)))
         })?;
         state.enable(LIFT, true)
@@ -321,7 +321,7 @@ fn rotation_and_catalog_pruning_do_not_invalidate_old_installations() {
             TEST_REPO.into(),
             signed_repo(&old, None, 1, vec![m.clone()]),
         );
-        s.install_with(TEST_REPO, LIFT, false, |_, _| {
+        s.install_with(TEST_REPO, LIFT, false, |_, _, _| {
             Ok((bytes.clone(), sign(&old, &bytes)))
         })?;
         s.configure(LIFT, strength(json!(37)))?;
@@ -365,7 +365,7 @@ fn rotation_and_catalog_pruning_do_not_invalidate_old_installations() {
             signed_repo(&new, Some(&old), 3, vec![broken]),
         );
         assert_problem(
-            s.install_with(TEST_REPO, LIFT, true, |_, _| {
+            s.install_with(TEST_REPO, LIFT, true, |_, _, _| {
                 Ok((
                     bytes.clone(),
                     sign(
@@ -387,7 +387,7 @@ fn rotation_and_catalog_pruning_do_not_invalidate_old_installations() {
         TEST_REPO.into(),
         signed_repo(&new, Some(&old), 4, vec![next]),
     );
-    s.install_with(TEST_REPO, LIFT, true, |_, _| {
+    s.install_with(TEST_REPO, LIFT, true, |_, _, _| {
         Ok((bytes.clone(), sign(&new, &bytes)))
     })
     .unwrap();
@@ -420,7 +420,7 @@ fn authenticated_artifact_and_signed_catalog_must_agree_on_identity_and_contract
         s.repositories
             .insert(TEST_REPO.into(), signed_repo(&k, None, 1, vec![advertised]));
         assert_problem(
-            s.install_with(TEST_REPO, &id, false, |_, _| {
+            s.install_with(TEST_REPO, &id, false, |_, _, _| {
                 Ok((payload.clone(), sign(&k, &payload)))
             }),
             Problem::InvalidPackage,
@@ -520,7 +520,7 @@ fn admission_receipt_is_not_a_license_to_roll_back_or_fork_catalogs() {
     let mut s = State::default();
     s.repositories
         .insert(TEST_REPO.into(), signed_repo(&k, None, 9, vec![m.clone()]));
-    s.install_with(TEST_REPO, LIFT, false, |_, _| {
+    s.install_with(TEST_REPO, LIFT, false, |_, _, _| {
         Ok((bytes.clone(), sign(&k, &bytes)))
     })
     .unwrap();
@@ -540,7 +540,7 @@ fn admission_receipt_is_not_a_license_to_roll_back_or_fork_catalogs() {
             assert_problem(s.selected(false), problem);
         }
         assert_problem(
-            s.install_with(TEST_REPO, LIFT, true, |_, _| {
+            s.install_with(TEST_REPO, LIFT, true, |_, _, _| {
                 panic!("must reject before download")
             }),
             problem,
@@ -560,7 +560,7 @@ fn dependent_protection_does_not_trust_unsigned_edits() {
         .insert(OFFICIAL.into(), repository::official().unwrap());
     s.repositories
         .insert(TEST_REPO.into(), signed_repo(&k, None, 1, vec![consumer]));
-    s.install_with(TEST_REPO, LIFT, false, |_, _| {
+    s.install_with(TEST_REPO, LIFT, false, |_, _, _| {
         Ok((bytes.clone(), sign(&k, &bytes)))
     })
     .unwrap();
@@ -604,7 +604,7 @@ fn running_revision_identifies_the_admitted_source_manifest_and_effective_config
         TEST_REPO.into(),
         signed_repo(&signer, None, 1, vec![m.clone()]),
     );
-    let package = |_: &Source, _: &Manifest| Ok((bytes.clone(), sign(&signer, &bytes)));
+    let package = |_: &State, _: &Source, _: &Manifest| Ok((bytes.clone(), sign(&signer, &bytes)));
     s.install_with(TEST_REPO, LIFT, false, package).unwrap();
     s.enable(LIFT, true).unwrap();
     let replacement = active(&s);
@@ -643,7 +643,7 @@ fn signed_channels_are_scoped_and_cannot_downgrade() {
     let mut preview = stable.clone();
     preview.version = "2.0.0-rc.1".into();
     let dir = tempfile::tempdir().unwrap();
-    let load = |_: &Source, _: &Manifest| Ok((bytes.clone(), sign(&key, &bytes)));
+    let load = |_: &State, _: &Source, _: &Manifest| Ok((bytes.clone(), sign(&key, &bytes)));
     change_at(dir.path(), CLIENT, |s| {
         s.repositories.insert(
             TEST_REPO.into(),
@@ -740,7 +740,7 @@ fn signed_exclusive_filter_and_conflicts_are_checked_in_both_directions() -> Res
         state
             .repositories
             .insert(TEST_REPO.into(), signed_repo(&k, None, 1, vec![m]));
-        state.install_with(TEST_REPO, LIFT, false, |_, _| {
+        state.install_with(TEST_REPO, LIFT, false, |_, _, _| {
             Ok((bytes.clone(), sign(&k, &bytes)))
         })?;
         state.install(OFFICIAL, EVENING, false)?;
@@ -795,7 +795,7 @@ fn verified_face_maps_follow_dependencies_and_honor_exclusive_claims() -> Result
         s.repositories
             .insert(TEST_REPO.into(), signed_repo(&key, None, 1, manifests));
         for (id, bytes) in artifacts {
-            s.install_with(TEST_REPO, id, false, |_, _| {
+            s.install_with(TEST_REPO, id, false, |_, _, _| {
                 Ok((bytes.clone(), sign(&key, &bytes)))
             })?;
         }
@@ -828,5 +828,67 @@ fn verified_face_maps_follow_dependencies_and_honor_exclusive_claims() -> Result
             assert_problem(s.selected(false), Problem::Incompatible);
         }
     }
+    Ok(())
+}
+
+#[test]
+fn automatic_update_rechecks_consent_and_keeps_current_settings() -> Result<()> {
+    let (mut manifest, bytes) = artifact();
+    manifest.version = "1.0.0".into();
+    let key = PKey::generate_ed25519()?;
+    let payload = || (bytes.clone(), sign(&key, &bytes));
+    let dir = tempfile::tempdir()?;
+    change_at(dir.path(), CLIENT, |s| {
+        s.repositories.insert(
+            TEST_REPO.into(),
+            signed_repo(&key, None, 1, vec![manifest.clone()]),
+        );
+        s.install_with(TEST_REPO, LIFT, false, |_, _, _| Ok(payload()))?;
+        s.enable(LIFT, true)?;
+        manifest.version = "1.1.0".into();
+        s.repositories.insert(
+            TEST_REPO.into(),
+            signed_repo(&key, None, 2, vec![manifest.clone()]),
+        );
+        Ok(())
+    })?;
+    let snapshot = read_at(dir.path(), CLIENT)?;
+    assert!(automatic::eligible(&snapshot, TEST_REPO, LIFT)?);
+    assert!(!automatic::eligible(&snapshot, TEST_REPO, EVENING)?);
+    let mut current = read_at(dir.path(), CLIENT)?;
+    current.set_channel(TEST_REPO, LIFT, true)?;
+    assert_problem(
+        automatic::apply(&mut current, &snapshot, TEST_REPO, LIFT, payload()),
+        Problem::Busy,
+    );
+    current.set_channel(TEST_REPO, LIFT, false)?;
+    current.enable(LIFT, false)?;
+    current.configure(LIFT, strength(json!(42)))?;
+    assert!(
+        automatic::apply(
+            &mut current,
+            &snapshot,
+            TEST_REPO,
+            LIFT,
+            (bytes.clone(), vec![0; 64])
+        )
+        .is_err()
+    );
+    assert_eq!(current.installed[LIFT].manifest.version, "1.0.0");
+    automatic::apply(&mut current, &snapshot, TEST_REPO, LIFT, payload())?;
+    assert_eq!(current.installed[LIFT].manifest.version, "1.1.0");
+    assert!(!current.installed[LIFT].enabled);
+    assert_eq!(current.installed[LIFT].config, strength(json!(42)));
+    current.verify_installed(LIFT)?;
+    manifest.version = "1.2.0".into();
+    manifest.contract = super::super::PAD_CONTRACT.into();
+    manifest.settings.clear();
+    current
+        .repositories
+        .insert(TEST_REPO.into(), signed_repo(&key, None, 3, vec![manifest]));
+    assert_problem(
+        automatic::eligible(&current, TEST_REPO, LIFT),
+        Problem::ReviewRequired,
+    );
     Ok(())
 }
