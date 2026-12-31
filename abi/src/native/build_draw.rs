@@ -35,6 +35,7 @@ pub fn build() {
             "open",
             "close",
             "device",
+            "set_surfaces",
             "reset",
             "draw",
             "prepare_effect",
