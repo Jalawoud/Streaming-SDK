@@ -125,7 +125,10 @@ pub(super) fn open(
         unsafe { streaming_worker_clock_origin(crate::session::wire::ml_frame_clock) },
     ))?;
     let (socket, worker) = frame_sockets(bytes)?;
-    let mut command = Command::new(std::env::current_exe()?);
+    let executable = std::env::current_exe()?;
+    #[cfg(test)]
+    let executable = std::env::var_os("STREAMING_TEST_LOCAL_PLAYER").map_or(executable, Into::into);
+    let mut command = Command::new(executable);
     command
         .arg("--native-filter-worker")
         .env_clear()
@@ -403,6 +406,112 @@ pub(super) fn receive_data(socket: &mut UnixStream, enabled: bool) -> Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "run alone with STREAMING_TEST_LOCAL_PLAYER and a C compiler, five real polls"]
+    fn isolated_native_snapshot_resume_and_rotation() -> Result<()> {
+        use crate::plugins::authority;
+        use streaming_client_plugins::{FilterStages, Paths, storage};
+
+        // The Rust test executable has no player dispatch entry point.
+        assert!(std::env::var_os("STREAMING_TEST_LOCAL_PLAYER").is_some());
+        let root = tempfile::tempdir()?;
+        let base = root.path().canonicalize()?;
+        let id = "org.example.snapshot";
+        let _client = crate::Application::new("Snapshot", id).initialize_with_paths(Paths {
+            private_data: Some(base.clone()),
+            bundled_plugins: None,
+        })?;
+        let manager = crate::application::manager();
+        let binding = base.join("snapshot.json");
+        let library = base.join("snapshot.so");
+        fs::write(&binding, br#"{"id":"core.video-filter.data","name":"Snapshot","version":"1.0.0","contract":"video-filter/1"}"#)?;
+        assert!(
+            crate::fixture_compiler()?
+                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .args([
+                    "-std=c11",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-shared",
+                    "-fPIC",
+                    "-I../client/include",
+                    "native/tests/filtered_data.c",
+                    "-o"
+                ])
+                .arg(&library)
+                .status()?
+                .success()
+        );
+        let reply: serde_json::Value = serde_json::from_slice(&manager.request(&[
+            "install-native",
+            binding.to_str().unwrap(),
+            library.to_str().unwrap(),
+        ])?)?;
+        assert_eq!(reply["ok"], true, "{reply}");
+        manager.set_enabled("local.video-filter.data", true)?;
+        let folder = storage::ensure_plugin_root(manager.paths(), id)?;
+        let path = folder.join("core.video-filter.data.data");
+        fs::write(&path, [21])?;
+        let _scope = authority::playback(false, true)?;
+        let selected = FilterStages::from(manager.managed(false)?.0.filter.unwrap())
+            .local
+            .pop()
+            .unwrap();
+        let mut worker = Filter::open(
+            selected.image,
+            selected.config,
+            Mode::parse("256x256x60")?,
+            Profile(1, false),
+        )?;
+        let pending = worker.feed.as_ref().expect("opt-in worker").updates.clone();
+        let update = |bytes: &[u8], expected: Option<u8>| -> Result<()> {
+            let tmp = folder.join("next");
+            fs::write(&tmp, bytes)?;
+            fs::rename(tmp, &path)?;
+            // Poll the broker slot without draining it. Never substitute a
+            // simulated feed or guess when the filesystem thread has run.
+            let until = Instant::now() + Duration::from_secs(12);
+            loop {
+                let observed = pending.0.lock().unwrap().as_ref().map(|v| v[0]);
+                if observed == expected {
+                    return Ok(());
+                }
+                assert!(
+                    Instant::now() < until,
+                    "snapshot {expected:?} still {observed:?}"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let picture = |worker: &mut Filter, value: u8, calls: u8| -> Result<()> {
+            let mut bytes = vec![128; 98304];
+            worker.apply(&mut bytes, FrameMeta::default())?;
+            assert_eq!(&bytes[..2], &[value, calls]);
+            assert!(bytes[2..].iter().all(|&x| x == 128));
+            Ok(())
+        };
+        picture(&mut worker, 21, 1)?;
+        picture(&mut worker, 21, 1)?;
+        update(&[42], Some(42))?;
+        update(&vec![63; super::super::super::local::MAX_DATA], Some(63))?;
+        picture(&mut worker, 63, 2)?;
+        update(&[77], Some(77))?;
+        update(&vec![88; super::super::super::local::MAX_DATA + 1], None)?;
+        picture(&mut worker, 63, 2)?;
+        update(&[0], Some(0))?;
+        picture(&mut worker, 63, 3)?;
+        let mut bytes = vec![128; 98304];
+        worker.exchange(&bytes, FrameMeta::default())?;
+        authority::rotate();
+        assert!(worker.publish(&mut bytes).is_err());
+        assert!(bytes.iter().all(|&v| v == 128));
+        eprintln!(
+            "PASS real snapshot worker accepted latest 128 KiB, skipped stale and oversized data, preserved state on rejection, denied publication after rotation"
+        );
+        Ok(())
+    }
 
     #[test]
     fn paused_filter_receives_only_the_newest_snapshot_without_waiting() {

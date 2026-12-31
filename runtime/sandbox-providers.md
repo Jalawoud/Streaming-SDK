@@ -46,6 +46,27 @@ Read a little-endian 32-bit length and that many bytes of JSON containing `contr
 
 The player accepts up to four enabled local filters in ascending installed-ID order. Each has its own checked image, settings, process and deadline. Full-frame filters run in sequence; a failed transfer discards only that stage. Explicit conflicts still apply. A signed luma table or manual post-process still occupies the whole post-process slot. The standalone manager cannot execute local images. Rust consumers matching `Filter::Native` now receive a vector of `local::SelectedFilter` records rather than one `(id, image, config)` tuple.
 
+### Live data for Linux local library filters
+
+A local `video-filter/1` library can export `streaming_filter_data_v1` from
+[sampled_overlay.h](../client/include/sampled_overlay.h). The broker reads
+`<native-id>.data` under the active profile's plugin directory at startup
+and every five seconds. It sends changed, nonempty snapshots up to 128 KiB
+before a frame or sample. Only the latest pending snapshot survives a pause.
+A deleted, empty or oversized file cancels a pending update. Keep the last
+accepted state if the callback rejects the new bytes. The file path and the
+profile directory stay with the broker. Executable filter workers use their
+existing fixed frame protocol.
+
+Run this check on Linux with a C compiler and a player built from the same
+checkout. It takes five polling intervals and starts a new application.
+
+```sh
+STREAMING_TEST_LOCAL_PLAYER=/absolute/path/to/tsuki \
+  cargo test --manifest-path runtime/Cargo.toml --lib \
+  isolated_native_snapshot_resume_and_rotation -- --ignored --test-threads=1
+```
+
 ### Sampled overlays on Linux PyroWave
 
 For a Linux local `video-filter/1` library, keep the required `streaming_get_media_v1` or provider entry and ordinary `filter` callback. Optionally export a function from [sampled_overlay.h](../client/include/sampled_overlay.h) using C linkage and `STREAMING_MEDIA_EXPORT`. No manifest or permission changes are needed. The confined loader selects the first available export:
