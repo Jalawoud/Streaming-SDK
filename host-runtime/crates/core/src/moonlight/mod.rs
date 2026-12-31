@@ -181,6 +181,7 @@ struct Paused {
 /// An instance's cancellation flag doubles as its identity on asynchronous
 /// completion. A retired worker can release only its own slot.
 struct Launch {
+    attempt: u64,
     game: shared::Game,
     display: Option<media::DisplayHold>,
     authority: Option<Arc<streaming_host_services::SharedSession>>,
@@ -774,6 +775,20 @@ impl Sessions {
                 })
             },
         )?;
+        let provider = client
+            .profile
+            .provider
+            .as_ref()
+            .map_or("standard", |provider| provider.owner.as_str());
+        let device = if client.name.trim().is_empty() {
+            "unnamed"
+        } else {
+            &client.name
+        };
+        let _ = self.logger.info(format!(
+            "Moonlight connection #{}: paired device={:?} from {peer}; protocol provider={provider}",
+            request_context.log_id(), device.chars().take(80).collect::<String>()
+        ));
         let owner = certificate_id(certificate);
         let select = |client: &client::Client| {
             if !client.current(pairing)? {
@@ -877,7 +892,14 @@ impl Sessions {
                         "The selected session changed before launch",
                     ));
                 }
-                self.commit_launch(request, client, selected, preview.facts, plan)
+                self.commit_launch(
+                    request,
+                    client,
+                    selected,
+                    preview.facts,
+                    plan,
+                    request_context.log_id(),
+                )
             })
         })();
         if hooks {
@@ -900,6 +922,7 @@ impl Sessions {
         selected: selection::Selection<'_>,
         facts: protocol::Launch,
         plan: protocol::Plan,
+        attempt: u64,
     ) -> Result<LaunchReply, Failure> {
         let selection::Reservation {
             pairing,
@@ -1281,7 +1304,18 @@ impl Sessions {
         } else {
             force_player_one
         };
+        let app_label = app.as_ref().map_or_else(
+            || "desktop".to_owned(),
+            |app| {
+                format!(
+                    "{:?} (id={})",
+                    app.name.chars().take(100).collect::<String>(),
+                    app.id
+                )
+            },
+        );
         let launch = Launch {
+            attempt,
             game,
             display: shared_display,
             authority: None,
@@ -1318,6 +1352,8 @@ impl Sessions {
         } else {
             *slot = Some(launch);
         }
+        let [audio, video, control] = channel.ports;
+        let _ = self.logger.info(format!("Moonlight connection #{attempt}: reserved {app_label} {}x{} at {} fps; waiting for RTSP OPTIONS on TCP {}; UDP audio={audio} video={video} control={control}", mode.width, mode.height, mode.fps, self.rtsp_port));
         let url = SocketAddr::new(local, self.rtsp_port);
         let result = if wire_resume { "resume" } else { "gamesession" };
         Ok(LaunchReply {
@@ -1393,11 +1429,13 @@ impl Sessions {
 
     fn serve(self: &Arc<Self>, server: &GovernedRtspServer, pairing: &Arc<Pairing>) {
         let captured_launch = RefCell::new(None);
+        let connection = std::cell::Cell::new(None);
         match server.serve_exchange(
             |peer| {
                 let channel = self.pending_channel(peer.ip())?;
                 let slot = channel.lock();
                 let launch = pending_launch(slot.as_ref(), peer.ip())?;
+                connection.set(Some(launch.attempt));
                 captured_launch.replace(Some((channel.clone(), launch.cancelled.clone())));
                 Ok(Box::new(SharedEnvelope(launch.crypto.clone())))
             },
@@ -1421,6 +1459,10 @@ impl Sessions {
                         format!("RTSP transport I/O failed ({})", source.kind()),
                         audit_id,
                     ),
+                };
+                let reason = match connection.get() {
+                    Some(id) => format!("Connection #{id}: {reason}"),
+                    None => format!("RTSP exchange not associated with a launch: {reason}"),
                 };
                 let mut warning = Warning::new(
                     "Moonlight RTSP exchange did not complete",
@@ -1482,7 +1524,23 @@ impl Sessions {
                     "The authorized application has retired",
                 )));
             }
-            let reply = match launch.negotiation.advance(request, &self.logger) {
+            let attempt = launch.attempt;
+            let reply = match launch
+                .negotiation
+                .advance(request, &self.logger)
+                .inspect_err(|failure| {
+                    let reason = match failure {
+                        RtspRefusal::Unauthorized(s)
+                        | RtspRefusal::Invalid(s)
+                        | RtspRefusal::EncryptionRequired(s)
+                        | RtspRefusal::IncompatibleProfile(s) => *s,
+                        _ => "RTSP negotiation did not advance",
+                    };
+                    let _ = self.logger.info(format!(
+                        "Moonlight connection #{attempt}: RTSP request not accepted ({}): {reason}",
+                        launch.negotiation.progress()
+                    ));
+                }) {
                 Ok(reply) => reply,
                 Err(
                     failure @ (RtspRefusal::IncompatibleProfile(_)
@@ -1501,6 +1559,10 @@ impl Sessions {
                 Err(failure) => return Err(failure),
             };
             let Some(config) = reply.play else {
+                let _ = self.logger.info(format!(
+                    "Moonlight connection #{attempt}: RTSP {}",
+                    launch.negotiation.progress()
+                ));
                 return Ok(RtspExchangeReply::Success(reply.response));
             };
             let paused = launch.resume.then(|| self.paused());
@@ -1542,6 +1604,8 @@ impl Sessions {
             )
         };
         let started = Instant::now();
+        let attempt = claim.attempt;
+        let _ = self.logger.info(format!("Moonlight connection #{attempt}: RTSP PLAY received; preparing {:?} {:?} {:?} at {} bps", config.video.codec, config.video.chroma, config.video.bit_depth, config.bitrate_bps));
         let deadline = expires.min(started + PLAY_PREPARATION);
         if config.encoding_millihz.is_some()
             && let Some(session) = &extension
@@ -1558,6 +1622,7 @@ impl Sessions {
             retained_id,
             deadline,
         );
+        hooks.connection_id = Some(attempt);
         hooks.client = extension.clone();
         #[cfg(any(windows, target_os = "macos"))]
         {
@@ -1943,6 +2008,7 @@ fn cancel_launch(slot: &mut Option<Launch>) -> Option<Arc<AtomicBool>> {
 
 /// Owns the generation and its sockets until a reply commits the transition.
 struct PlayClaim {
+    attempt: u64,
     watch: RefCell<extensions::Watch>,
     runtime: Arc<Sessions>,
     channel: Arc<Channel>,
@@ -1953,6 +2019,7 @@ struct PlayClaim {
 impl PlayClaim {
     fn take(runtime: &Arc<Sessions>, channel: &Arc<Channel>, launch: &mut Launch) -> Self {
         Self {
+            attempt: launch.attempt,
             watch: RefCell::default(),
             runtime: runtime.clone(),
             channel: channel.clone(),
@@ -2120,12 +2187,15 @@ impl PlayClaim {
             failure,
             on_authorized: Box::new(move |action| {
                 let logger = self.runtime.logger.clone();
+                let attempt = self.attempt;
                 self.generation.store(true, Ordering::Release);
                 // Release only this generation, after authorization and before
                 // the client sees the reply and can request another launch.
                 drop(self);
                 let mut warning = Warning::new(
-                    "Moonlight negotiation could not complete",
+                    &format!(
+                        "Moonlight connection #{attempt}: RTSP negotiation could not complete"
+                    ),
                     action.reason().summary(),
                     "The host releases this reservation so the client can start a new launch",
                 )
@@ -2995,6 +3065,7 @@ mod tests {
         let register = || {
             let generation = Arc::new(AtomicBool::new(false));
             *sessions.lock() = Some(Launch {
+                attempt: 1,
                 game: Default::default(),
                 display: None,
                 authority: None,
@@ -3032,6 +3103,7 @@ mod tests {
                 },
             });
             PlayClaim {
+                attempt: 1,
                 watch: RefCell::default(),
                 runtime: sessions.clone(),
                 channel: sessions.primary.clone(),

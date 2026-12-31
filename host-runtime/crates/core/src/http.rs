@@ -523,6 +523,57 @@ fn launch_route(path: &str) -> (&str, Option<(&str, &str)>) {
     (path, None)
 }
 
+#[cfg(moonlight_host)]
+fn connection_client(pairing: &Pairing, leaf: Option<&[u8]>) -> String {
+    // Diagnostic only. Never authorize a request from this snapshot or trust
+    // a caller-supplied device name, ID, alias or certificate subject.
+    let Some(cert) = leaf else {
+        return "no TLS client certificate".into();
+    };
+    match pairing.host.trusted(cert) {
+        Ok(false) => return "unpaired or disabled client".into(),
+        Err(_) => return "client verification unavailable".into(),
+        Ok(true) => {}
+    }
+    let id = data_encoding::HEXLOWER.encode(&crate::moonlight::certificate_id(cert)[..6]);
+    let record = pairing.device_record(cert);
+    let name = match &record {
+        Ok(value) => value["name"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("unnamed"),
+        Err(_) => "name unavailable",
+    };
+    format!(
+        "paired device={:?} id={id}",
+        name.chars().take(80).collect::<String>()
+    )
+}
+
+#[cfg(all(test, moonlight_host))]
+#[test]
+fn moonlight_connection_identifies_only_paired_devices() {
+    let (_db, pairing) = crate::tests::moonlight_pairing_fixture();
+    let cert = b"private fixture certificate";
+    assert_eq!(
+        connection_client(&pairing, None),
+        "no TLS client certificate"
+    );
+    assert_eq!(
+        connection_client(&pairing, Some(cert)),
+        "unpaired or disabled client"
+    );
+    pairing
+        .host
+        .trust(cert, Some("Living room\nforged line"))
+        .unwrap();
+    let label = connection_client(&pairing, Some(cert));
+    assert!(label.contains("Living room"), "{label}");
+    assert!(label.contains("id="));
+    assert_eq!(label.lines().count(), 1);
+    assert!(!label.contains("private fixture"));
+}
+
 impl PairingHandler {
     pub(crate) fn serve_http(
         &self,
@@ -617,6 +668,28 @@ impl PairingHandler {
         let mut cover = None;
         #[cfg(moonlight_host)]
         let mut probe = None;
+        #[cfg(moonlight_host)]
+        let attempt = match launch_route(target.split('?').next().unwrap_or_default()).0 {
+            route @ ("/launch" | "/resume") => {
+                let id = incoming.context.log_id();
+                let client = connection_client(&self.pairing, wire.leaf().ok());
+                let app = target.split_once('?').and_then(|(_, query)| {
+                    form_urlencoded::parse(query.as_bytes()).find_map(|(key, value)| {
+                        matches!(key.as_ref(), "appid" | "pairedSessionApp")
+                            .then(|| value.parse::<u32>().ok())
+                            .flatten()
+                    })
+                });
+                let app = app.map_or(String::new(), |id| format!(" requested_app_id={id}"));
+                let label = format!(
+                    "Moonlight connection #{id}: {route} from {} {client}{app}",
+                    incoming.ip
+                );
+                let _ = logger.info(format!("{label}; request received"));
+                Some((label, Instant::now()))
+            }
+            _ => None,
+        };
         let result = self.observed_dispatch(incoming, || {
             self.dispatch(
                 incoming,
@@ -628,6 +701,14 @@ impl PairingHandler {
                 &mut probe,
             )
         });
+        #[cfg(moonlight_host)]
+        let refused = |reason: &str, audit_id| match &attempt {
+            Some((label, start)) => refused(
+                &format!("{label} after {} ms: {reason}", start.elapsed().as_millis()),
+                audit_id,
+            ),
+            None => refused(reason, audit_id),
+        };
         match result {
             Ok(xml) => {
                 #[cfg(moonlight_host)]
@@ -786,6 +867,12 @@ impl PairingHandler {
                 #[cfg(moonlight_host)]
                 if let Some(reply) = launch {
                     reply.sent();
+                    if let Some((label, start)) = attempt {
+                        let _ = logger.info(format!(
+                            "{label}; reply sent after {} ms",
+                            start.elapsed().as_millis()
+                        ));
+                    }
                 }
             }
             #[cfg(moonlight_host)]

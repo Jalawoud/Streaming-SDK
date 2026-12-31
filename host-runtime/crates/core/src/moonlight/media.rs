@@ -252,12 +252,12 @@ impl Context<'_> {
     }
 
     fn log_assessment(&self, route: &str, cause: &str, outcome: &str, audit_id: u64) {
-        let mut warning = Warning::new(
-            &format!("{route} could not fulfill a Moonlight operation"),
-            cause,
-            outcome,
-        )
-        .for_operation("moonlight.media", FailureAction::FailOperation);
+        let message = match self.hooks.connection_id {
+            Some(id) => format!("Moonlight connection #{id}: {route} operation failed"),
+            None => format!("{route} could not fulfill a Moonlight operation"),
+        };
+        let mut warning = Warning::new(&message, cause, outcome)
+            .for_operation("moonlight.media", FailureAction::FailOperation);
         warning.audit_id = Some(audit_id);
         let _ = self.logger.record_warning(warning);
     }
@@ -1210,12 +1210,17 @@ pub(super) fn run(
     prepared: Ready,
     application: Option<super::application::Running>,
 ) {
+    let attempt = claim.attempt;
+    let _ = ctx.logger.info(format!("Moonlight connection #{attempt}: PLAY reply sent; waiting for authenticated control and UDP video probe"));
     if let Err(error) = stream(&ctx, claim, peer_ip, config, prepared, application) {
         let cause = error.downcast_ref::<io::Error>().map_or_else(
             || "A required media or control operation did not complete".to_owned(),
             |io| format!("A stream I/O operation failed ({})", io.kind()),
         );
-        ctx.warn(&cause, "The media worker exits and releases its providers");
+        ctx.warn(
+            &format!("Connection #{attempt}: {cause}"),
+            "The media worker exits and releases its providers",
+        );
     }
 }
 
@@ -1503,6 +1508,7 @@ fn stream(
             };
             if !media_connected {
                 media_connected = true;
+                let _ = ctx.logger.info(format!("Moonlight connection #{}: control authenticated and UDP video probe received after {} ms", claim.attempt, started.elapsed().as_millis()));
                 if let Some(running) =
                     claim.resume_application(desktop.as_ref().map(|d| &d.display))
                 {
@@ -1946,7 +1952,14 @@ fn stream(
     // by encoder recovery. An already recorded critical decision wins over
     // an otherwise graceful stop, and later assessments cannot target it.
     if let Some(action) = settle_termination(&settlement, &termination) {
-        ctx.log_decision(action.reason().as_str(), action.audit_id().get());
+        let cause = format!(
+            "{}; elapsed={} ms; control authenticated={}; video probe received={}; media connected={media_connected}",
+            action.reason().as_str(),
+            started.elapsed().as_millis(),
+            peer.authenticated.is_some(),
+            video_peer.is_some()
+        );
+        ctx.log_decision(&cause, action.audit_id().get());
         close_code = termination_code(action.reason());
         terminal = true;
         // A withdrawal retires this connection. The claim checks whether

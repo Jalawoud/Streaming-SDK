@@ -565,6 +565,7 @@ impl Extensions {
 
 #[derive(Clone, Default)]
 pub(crate) struct Bindings {
+    pub(super) connection_id: Option<u64>,
     bound: Option<Arc<Bound>>,
     #[cfg(target_os = "macos")]
     pub(super) controller_pcm: Option<ControllerPcm>,
