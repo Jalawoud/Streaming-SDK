@@ -65,6 +65,40 @@ fn transfer(
 pub(super) struct Endpoint(UnixStream);
 
 impl Endpoint {
+    #[allow(unsafe_code)]
+    pub(super) fn send_draw(&self, handles: [usize; 2], until: Instant) -> Result<()> {
+        use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
+        use std::{io::IoSlice, mem::MaybeUninit, os::fd::BorrowedFd};
+        let [input, output] = handles;
+        let (input, output) = (i32::try_from(input)?, i32::try_from(output)?);
+        // SAFETY: the synchronous presenter keeps both exported allocations
+        // and their open descriptors alive through the worker acknowledgement.
+        let fds = unsafe {
+            [
+                BorrowedFd::borrow_raw(input),
+                BorrowedFd::borrow_raw(output),
+            ]
+        };
+        let sent = transfer(until, |timeout| {
+            let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
+            let mut control = SendAncillaryBuffer::new(&mut space);
+            self.0.set_write_timeout(Some(timeout))?;
+            if !control.push(SendAncillaryMessage::ScmRights(&fds)) {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            Ok(sendmsg(
+                &self.0,
+                &[IoSlice::new(b"G")],
+                &mut control,
+                SendFlags::NOSIGNAL,
+            )?)
+        })?;
+        if sent != 1 {
+            return Err("draw descriptor transfer failed".into());
+        }
+        Ok(())
+    }
+
     pub(super) fn spawn(sandbox: Sandbox<'_>) -> Result<(Self, WorkerProcess<Local>)> {
         let (socket, child) = UnixStream::pair()?;
         // Reduce short transfers on full video frames. The kernel caps

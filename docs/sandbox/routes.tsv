@@ -529,7 +529,7 @@ external.audio.Callback	client.data	View
 external.audio.Callback	client.metrics	Metrics
 external.audio.Operation	client.audio	Clock Period Render Submit
 external.audio.Operation	client.data	Data
-external.draw.uint32_t	client.draw	GetRedraw GetViewport PaintEffect PaintLayer
+external.draw.uint32_t	client.draw	GetRedraw GetViewport PaintEffect PaintLayer ShareTextures
 external.draw.uint32_t	client.effect	GetPlan
 external.draw.uint64_t	client.draw	Effect Layer Redraw Viewport
 external.draw.uint64_t	client.effect	Plan

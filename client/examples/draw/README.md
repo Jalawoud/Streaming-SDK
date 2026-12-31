@@ -120,11 +120,11 @@ not qualify sandbox enforcement on macOS or Android.
 
 ### Custom upscaling
 
-Custom shaders work in the worker's own graphics context. Windows uses
-D3D11 WARP. On Linux, use software Mesa or select one draw library and
-GPU in the trusted launcher. The Linux worker sets
+Custom shaders work in the worker's own graphics context. Windows defaults
+to D3D11 WARP and Linux to software Mesa. Select one draw library and GPU
+in the trusted launcher to request acceleration. The SDK sets
 `info->flags & STREAMING_DRAW_ACCELERATED` after opening a hardware GL
-context. Check the actual GL version and extensions for shader support.
+context or D3D11 device. Check the actual backend for shader support.
 If the device is unavailable, the worker tries software rendering. A provider
 that requires acceleration can decline the draw role. The presenter never
 executes plugin-supplied shader code.
@@ -147,8 +147,21 @@ Direct Linux clients can set
 `STREAMING_DRAW_GPU=core.video-draw.scale-luma=0000:00:02.0` using their
 GPU's PCI address. This gives that library and its same-worker companions
 access to the selected render device and driver. The choice follows the
-library ID across updates. Clear it to return to software. Frames still cross
-the worker boundary as copies. Measure the whole path at the intended resolution.
+library ID across updates. Direct Windows clients use the value
+`core.video-draw.example=hardware` with their library ID. Clear the setting
+to return to software.
+
+For a single current picture on the same adapter, look for
+`shared GPU textures` in the log. The presenter allocates a dedicated
+input and output per effect and replaces them on resize. The single-effect GL stage
+captures into the shared input and composites the shared output directly.
+D3D11 copies between the private backbuffer and dedicated GPU surfaces. Only metadata crosses
+the draw channel per frame. A companion planar filter still transfers data.
+Linux desktop GL requires RGBA8, GL 4.4, external memory FD import, and a
+matching Vulkan 1.1 device with external memory FD export. Windows requires
+matching adapter LUIDs and D3D11.1 shared NT handles with keyed mutexes.
+The viewer never imports a worker-provided resource. Measure the whole path
+at the intended resolution.
 
 ## Linux package
 
@@ -174,9 +187,8 @@ colours ensures that Warm colours runs first when both are installed. The
 [draw header](../../include/draw_provider.h) describes callback lifetimes
 and borrowed handles.
 
-Existing callback tables keep their ABI. On Linux and Windows an isolated
-legacy effect uses Mesa software OpenGL or D3D11 WARP and transfers pixels
-in both directions. A Vulkan-only callback expecting a borrowed device
+Existing callback tables keep their ABI. Software devices, unsupported sharing,
+history, layers and chains retain bounded pixel transfer. A Vulkan-only callback expecting a borrowed device
 cannot use that adapter. Migrate supported operations to a plan for the
 GPU path. Plans cannot load a shader, reproduce an arbitrary vendor scaler
 or grant direct hardware access. In trusted execution package code runs

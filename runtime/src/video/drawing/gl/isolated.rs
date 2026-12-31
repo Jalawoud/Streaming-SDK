@@ -544,3 +544,172 @@ fn isolated_draw_layers() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires an isolated Scaler package and an offscreen GL presenter"]
+fn throughput_scaler() -> Result<()> {
+    #[link(name = "GL")]
+    unsafe extern "C" {
+        fn glFinish();
+    }
+    let root = PathBuf::from(std::env::var("BENCH_ROOT")?).canonicalize()?;
+    let res = std::env::var("BENCH_RES")?
+        .split('x')
+        .map(str::parse::<u32>)
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    assert!(res.len() == 4 && res.iter().all(|v| (256..=8192).contains(v) && v % 2 == 0));
+    let paced = std::env::var_os("BENCH_PACED").is_some();
+    let shared = std::env::var_os("STREAMING_REQUIRE_SHARED").is_some();
+    let mode = Mode {
+        width: res[0],
+        height: res[1],
+        fps: 120,
+    };
+    let (w, h) = (res[2], res[3]);
+    let (_sdl, mut canvas) = effects::offscreen(w, h)?;
+    assert_eq!(canvas.output_size()?, (w, h));
+    let mut filters = Factories::<VideoFilter>::isolated_fixture(Slot::VideoFilter, &root)?;
+    let mut draws = Factories::<VideoDraw>::isolated_fixture(Slot::VideoDraw, &root)?;
+    filters.prepare_frame_copy(&mut draws, mode, Profile::H264)?;
+    let mut filter = filters.filter(mode, Profile::H264)?;
+    assert_eq!(filter.running().count(), 1);
+    let mut drawing = GlDrawing::open(&canvas, draws, Factories::default(), mode, Profile::H264)?
+        .ok_or("worker declined the OpenGL presenter")?;
+    let mut inputs = Vec::new();
+    for phase in 0..8 {
+        let mut yuv = vec![128; Profile::H264.size(mode)];
+        for (y, row) in yuv[..mode.pixels()]
+            .chunks_mut(mode.width as usize)
+            .enumerate()
+        {
+            for (x, c) in row.iter_mut().enumerate() {
+                *c = if (x % (mode.width as usize / 2)).abs_diff(mode.width as usize / 4) < 48
+                    && y.abs_diff(mode.height as usize / 2) < 48
+                {
+                    if (x < mode.width as usize / 2) == (phase % 2 == 0) {
+                        60
+                    } else {
+                        191
+                    }
+                } else {
+                    16 + ((x * 3 + y * 5 + phase * 27 + (x * y % 97)) % 219) as u8
+                };
+            }
+        }
+        inputs.push(yuv);
+    }
+    let run_ms: u128 = std::env::var("BENCH_MS")?.parse()?;
+    assert!((100..=600_000).contains(&run_ms));
+    let target_frames = run_ms * 120 / 1000;
+    let mut n = 0u32;
+    let mut frames = Vec::new();
+    let mut start = Instant::now();
+    loop {
+        let phase = n as usize % 8;
+        n += 1;
+        let meta = FrameMeta {
+            tags: [n, n * 750, 1, 0],
+            ..Default::default()
+        };
+        let slot = u64::from(n.saturating_sub(11));
+        let due = |i| start + std::time::Duration::from_nanos(i * 1_000_000_000u64 / 120);
+        if paced && n > 10 {
+            std::thread::sleep(due(slot).saturating_duration_since(Instant::now()));
+        }
+        let check = n <= 2
+            || n > 10
+                && if paced {
+                    u128::from(slot) >= target_frames
+                } else {
+                    start.elapsed().as_millis() >= run_ms
+                };
+        let t = Instant::now();
+        filter[0].filter(&mut inputs[phase], &meta)?;
+        let a = t.elapsed().as_micros();
+        Factories::<VideoDraw>::take_draw_traffic();
+        canvas.set_draw_color(Color::RGB(0, 128, 0));
+        canvas.clear();
+        assert!(drawing.draw(&meta, n as u64, 0));
+        assert_eq!(drawing.plugins.draws.running().count(), 1);
+        let b = t.elapsed().as_micros();
+        let (calls, tx, rx) = Factories::<VideoDraw>::take_draw_traffic();
+        if n == 2 {
+            eprintln!("draw IPC: {calls} calls, {tx} sent, {rx} received");
+        }
+        if shared {
+            assert!(
+                calls > 0 && tx < 4096 && rx < 4096,
+                "unexpected draw IPC {calls} {tx} {rx}"
+            );
+        }
+        if check {
+            let pixels = canvas.read_pixels(None, PixelFormatEnum::RGB24)?;
+            for (x, low) in [(w / 4, phase % 2 == 0), (3 * w / 4, phase % 2 == 1)] {
+                let i = ((h / 2 * w + x) * 3) as usize;
+                let band = if low { 44..=58 } else { 197..=211 };
+                assert!(
+                    pixels[i..i + 3].iter().all(|v| band.contains(v)),
+                    "wrong pixels {:?}",
+                    &pixels[i..i + 3]
+                );
+            }
+        }
+        canvas.present();
+        // SAFETY: the offscreen presenter still owns the current GL context. Include its GPU work.
+        unsafe { glFinish() };
+        let c = t.elapsed().as_micros();
+        if n == 10 {
+            start = Instant::now();
+        }
+        if n > 10 {
+            if check {
+                break;
+            }
+            let completed = start.elapsed().as_micros();
+            frames.push((a, b - a, c - b, c, completed));
+        }
+    }
+    assert!(!frames.is_empty());
+    for (a, b, c, total, elapsed) in frames {
+        eprintln!("SAMPLE {a} {b} {c} {total} {elapsed}");
+    }
+    Ok(())
+}
+
+// Unlike the paired Scaler, Warm reads the supplied picture. Exercise both
+// directions on every frame and replace both allocations on each resize.
+#[test]
+#[ignore = "requires isolated workers, offscreen GL and the SDK Warm sample"]
+fn isolated_draw_texture_resize() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    Factories::<VideoDraw>::draw_package(root.path(), "warm")?;
+    let (_sdl, mut canvas) = effects::offscreen(W, H)?;
+    let mut drawing = open(&canvas, root.path())?;
+    let shared = std::env::var_os("STREAMING_REQUIRE_SHARED").is_some();
+    let mut id = 0;
+    for (w, h) in [(W, H), (W / 2, H / 2), (W, H)] {
+        canvas.window_mut().set_size(w, h)?;
+        canvas.present();
+        assert_eq!(canvas.output_size()?, (w, h));
+        for b in [200, 30] {
+            id += 1;
+            canvas.set_draw_color(Color::RGB(180, 100, b));
+            canvas.clear();
+            Factories::<VideoDraw>::take_draw_traffic();
+            assert!(drawing.draw(&FrameMeta::default(), id, 0));
+            assert_eq!(drawing.plugins.draws.running().count(), 1);
+            let (calls, tx, rx) = Factories::<VideoDraw>::take_draw_traffic();
+            assert_eq!(calls, 1);
+            if shared {
+                assert!(tx < 4096 && rx < 4096);
+            } else {
+                let size = (w * h * 4) as usize;
+                assert!(tx >= size && rx >= size);
+            }
+            let output = canvas.read_pixels(None, PixelFormatEnum::RGB24)?;
+            assert!(output.chunks_exact(3).all(|rgb| rgb == [180, 100, b / 2]));
+            canvas.present();
+        }
+    }
+    Ok(())
+}

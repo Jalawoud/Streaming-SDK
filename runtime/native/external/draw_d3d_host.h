@@ -1,5 +1,5 @@
 #pragma once
-#include "draw_d3d.h"
+#include "draw_shared_d3d.h"
 
 namespace external::drawing {
 // The presenter keeps its real device. All resource identities, dimensions
@@ -8,6 +8,7 @@ class Presenter {
   d3d::ComPtr<ID3D11Device> device;
   d3d::ComPtr<ID3D11DeviceContext> context;
   d3d::Readback readback;
+  d3d::Pair pair;
 
   static d3d::ComPtr<ID3D11Texture2D> texture(ID3D11View *view) {
     d3d::ComPtr<ID3D11Texture2D> tex;
@@ -31,6 +32,35 @@ class Presenter {
     static_cast<ID3D11RenderTargetView *>(frame.target)->GetDesc(&d);
     return d.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D && !d.Texture2D.MipSlice &&
            d3d::packed(d.Format) ? uint32_t(d.Format) : 0;
+  }
+  bool eligible(const StreamingDrawFrameV1 &frame, const StreamingImageV1 &image) const {
+    const uint32_t f = format(frame);
+    return f && image.texture && d3d::matches(static_cast<ID3D11Texture2D *>(image.texture),
+        frame.width, frame.height, DXGI_FORMAT(f));
+  }
+  int share(Host &h, Share spec) {
+    pair = {};
+    d3d::Handle a, b;
+    if (!d3d::adapter_id(device.Get(), spec.device) ||
+        !pair.input.allocate(device.Get(), spec, a) || !pair.output.allocate(device.Get(), spec, b)) return 0;
+    return streaming_draw_share(h.channel, reinterpret_cast<const uint8_t *>(&spec),
+                               uintptr_t(a.value), uintptr_t(b.value));
+  }
+  bool publish(const StreamingImageV1 &image) {
+    auto src = static_cast<ID3D11Texture2D *>(image.texture);
+    d3d::ComPtr<ID3D11Device> owner;
+    src->GetDevice(&owner);
+    if (owner.Get() != device.Get() || !pair.acquire(0)) return false;
+    context->OMSetRenderTargets(0, nullptr, nullptr);
+    context->CopyResource(pair.input.texture.Get(), src);
+    return pair.release(1) && SUCCEEDED(device->GetDeviceRemovedReason());
+  }
+  bool consume(const StreamingDrawFrameV1 &frame, bool changed) {
+    auto dest = texture(static_cast<ID3D11RenderTargetView *>(frame.target));
+    if (!d3d::matches(dest.Get(), frame.width, frame.height, DXGI_FORMAT(format(frame))) ||
+        !pair.acquire(2)) return false;
+    if (changed) context->CopyResource(dest.Get(), pair.output.texture.Get());
+    return pair.release(0) && SUCCEEDED(device->GetDeviceRemovedReason());
   }
   bool read(const StreamingImageV1 &image, uint8_t *dest, size_t bytes, uint32_t &format) {
     auto tex = image.texture

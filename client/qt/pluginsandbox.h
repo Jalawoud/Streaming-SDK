@@ -49,6 +49,16 @@ inline void configurePluginWorker(QProcess &process, bool stream) {
     if (fd >= 3 && fcntl(fd, F_SETFD, 0) < 0) _exit(1);
   });
 }
+#elif defined(Q_OS_WIN)
+inline void configurePluginWorker(QProcess &process, bool stream) {
+  auto env = QProcessEnvironment::systemEnvironment();
+  env.remove("STREAMING_DRAW_GPU");
+  if (stream && localFilterWorkersReady && coreSandboxActive()) {
+    const auto draw = QSettings().value("launcher/v1/drawGpu").toString();
+    if (draw.endsWith("=hardware")) env.insert("STREAMING_DRAW_GPU", draw);
+  }
+  process.setProcessEnvironment(env);
+}
 #endif
 
 // Freeze the mode before starting Qt or any backend. The SDK confines each

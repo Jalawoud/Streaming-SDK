@@ -60,7 +60,7 @@ enum {
 };
 
 // Additional base.flags bit for isolated video-draw/1 opens. The SDK has
-// created a hardware GL context on the user-selected render node. A zero
+// created a hardware GL context or D3D11 device for this library. A zero
 // bit is also possible with older viewers and trusted native contexts.
 enum { STREAMING_DRAW_ACCELERATED = 1u << 20 };
 

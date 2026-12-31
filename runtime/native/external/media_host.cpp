@@ -355,7 +355,15 @@ static void *open_role(Broker &b, const StreamingOpenV1 *info, bool prepare) {
   Bytes in, out;
   // Select scalar fields explicitly. The window, device, stream and API
   // addresses belong to the viewer alone.
-  append(in, info->flags);
+  uint32_t flags = info->flags;
+#ifdef _WIN32
+  if (h.contract == "video-draw/1") {
+    flags &= ~STREAMING_DRAW_ACCELERATED;
+    if (h.capabilities != STREAMING_DRAW_PLAN && streaming_draw_authorized(h.channel))
+      flags |= STREAMING_DRAW_ACCELERATED;
+  }
+#endif
+  append(in, flags);
   append(in, info->width);
   append(in, info->height);
   append(in, info->fps);

@@ -22,6 +22,7 @@ fn isolated_draw_windows() -> crate::control::Result<()> {
     let root = PathBuf::from(
         std::env::var_os("STREAMING_TEST_PLUGINS").ok_or("set STREAMING_TEST_PLUGINS")?,
     );
+    let shared = std::env::var_os("STREAMING_REQUIRE_SHARED").is_some();
     for (mode, folder, library, name) in [
         (0, "scaler", "video-draw.xanderfrangos.scaler", "scaler"),
         (
@@ -32,6 +33,9 @@ fn isolated_draw_windows() -> crate::control::Result<()> {
         ),
         (2, "graphs", "video-draw.xanderfrangos.graphs", "graphs"),
     ] {
+        if shared && mode != 0 {
+            continue;
+        }
         let path = root
             .join(folder)
             .join("core-plugins")
@@ -55,7 +59,7 @@ fn isolated_draw_windows() -> crate::control::Result<()> {
         // has released its two instances and all of the WARP resources.
         let line = unsafe {
             streaming_test_external_draw(
-                mode,
+                if shared { 3 } else { mode },
                 draw.table.cast(),
                 draw.context,
                 aux.table.cast(),

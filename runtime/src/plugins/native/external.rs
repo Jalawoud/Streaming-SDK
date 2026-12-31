@@ -33,6 +33,7 @@ mod viewertest;
 mod windows_drawtest;
 
 struct Channel {
+    draw_gpu: bool,
     process: Mutex<Option<External>>,
     activation: Local,
     next: AtomicU32,
@@ -84,6 +85,7 @@ impl Channel {
             key.3.strip_prefix("overlay/"),
         )?;
         let channel = Arc::new(Self {
+            draw_gpu: worker.draw_gpu,
             activation: worker.activation()?,
             process: Mutex::new(Some(worker)),
             next: AtomicU32::new(1),
@@ -388,6 +390,42 @@ fn setting(
         return Err("invalid plan".into());
     }
     Ok(Some(plan))
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn streaming_draw_authorized(channel: *const c_void) -> bool {
+    // SAFETY: the presenter borrows a live channel from the host broker.
+    let channel = unsafe { &*channel.cast::<Channel>() };
+    channel.draw_gpu && active(channel)
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn streaming_draw_share(
+    channel: *const c_void,
+    packet: *const u8,
+    a: usize,
+    b: usize,
+) -> i32 {
+    // SAFETY: the trusted presenter lends a fixed 48-byte setup record
+    // and two freshly exported handles for the duration of this call.
+    let channel = unsafe { &*channel.cast::<Channel>() };
+    let request = unsafe { std::slice::from_raw_parts(packet, 48) };
+    let Some(mut guard) = Budget::acquire(&channel.process, || active(channel)) else {
+        return -1;
+    };
+    if !channel.draw_gpu || !active(channel) {
+        return -1;
+    }
+    let Some(worker) = guard.as_mut() else {
+        return -1;
+    };
+    match worker.share_draw(request, [a, b]) {
+        Ok(accepted) if active(channel) => i32::from(accepted),
+        _ => {
+            *guard = None;
+            -1
+        }
+    }
 }
 
 // The IPC response can only fill a bounded byte vector in the trusted

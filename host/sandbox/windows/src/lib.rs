@@ -1,5 +1,5 @@
 //! Native launch boundary for an already verified Windows worker image.
-//! The only child resources are explicit pipe handles. No host process
+//! At launch only explicit pipe handles are inherited. No host process
 //! environment, desktop command or publisher-selected path is accepted.
 #![cfg(windows)]
 #![allow(unsafe_code)]
@@ -561,6 +561,33 @@ pub struct Child {
 }
 
 impl Child {
+    /// Duplicate a dedicated DXGI texture into this exact job member.
+    /// Never expose the process handle, a name or an inheritable handle.
+    pub fn duplicate_draw_texture(
+        &self,
+        source: std::os::windows::io::BorrowedHandle<'_>,
+    ) -> io::Result<usize> {
+        use windows_sys::Win32::{
+            Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle},
+            System::Threading::GetCurrentProcess,
+        };
+        let mut out = null_mut();
+        // SAFETY: the caller owns the source through this synchronous call.
+        // The child process object is pinned by self, including during exit.
+        check(unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                source.as_raw_handle(),
+                self.process.as_raw_handle(),
+                &mut out,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            )
+        })?;
+        Ok(out as usize)
+    }
+
     fn poll(&self, wait_ms: u32) -> io::Result<Option<ExitStatus>> {
         let process = self.process.as_raw_handle();
         // SAFETY: the process handle is pinned for both calls. An exit code

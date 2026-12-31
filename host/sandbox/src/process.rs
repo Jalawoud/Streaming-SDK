@@ -194,6 +194,20 @@ fn exit_by(child: &mut Child, deadline: Instant) -> std::io::Result<Option<ExitS
 }
 
 impl<A: Supervision> WorkerProcess<A> {
+    #[cfg(windows)]
+    pub fn duplicate_draw_texture(
+        &self,
+        source: std::os::windows::io::BorrowedHandle<'_>,
+    ) -> std::io::Result<usize> {
+        let watch = self.watch.as_ref().ok_or(std::io::ErrorKind::BrokenPipe)?;
+        let owner = watch.owner.lock().unwrap_or_else(|e| e.into_inner());
+        let owner = owner
+            .as_ref()
+            .filter(|_| self.active())
+            .ok_or(std::io::ErrorKind::BrokenPipe)?;
+        owner.child.duplicate_draw_texture(source)
+    }
+
     /// Take the private pipes created by Sandbox::spawn_piped.
     pub fn take_pipes(&mut self) -> Option<(ChildStdout, ChildStdin)> {
         Some((self.stdout.take()?, self.stdin.take()?))

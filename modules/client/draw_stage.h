@@ -309,6 +309,12 @@ static int draw_below(const DrawLayer *a, const DrawLayer *b) {
   return strcmp(a->id, b->id) < 0;
 }
 
+#ifdef STREAMING_DXGI_BROKER
+// Only the runtime's own proxy can accept a private capture source. Its
+// worker receives a dedicated texture and can never bind the backbuffer.
+int streaming_external_capture(StreamingEffectFn run, void *context);
+#endif
+
 // The caller fills frame except for its images. Returns 1 if anything ran, in
 // which case the context is in its default state and needs rebinding.
 static int draw_stage_run(DrawStage *s, ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11Texture2D *back,
@@ -340,7 +346,14 @@ static int draw_stage_run(DrawStage *s, ID3D11Device *dev, ID3D11DeviceContext *
     const int keep = effect->flags & STREAMING_DRAW_PREVIOUS && !generated;
     const DrawImage *last = effect->flags & STREAMING_DRAW_PREVIOUS && s->previous ? &s->stream[s->latest] : NULL;
     DrawImage *now = keep ? &s->stream[s->latest ^ 1] : &s->work;
-    if (SUCCEEDED(draw_image_copy(now, dev, ctx, back))) {
+    int direct = 0;
+#ifdef STREAMING_DXGI_BROKER
+    DrawImage capture = {.texture = back, .width = frame->width, .height = frame->height};
+    direct = !sources && !in->layers && !in->moves && !(effect->flags & STREAMING_DRAW_PREVIOUS) &&
+             streaming_external_capture(effect->run, effect->context);
+    if (direct) now = &capture;
+#endif
+    if (direct || SUCCEEDED(draw_image_copy(now, dev, ctx, back))) {
       now->id = frame->id;
       current = now;
       uint32_t count = 0;
@@ -356,7 +369,8 @@ static int draw_stage_run(DrawStage *s, ID3D11Device *dev, ID3D11DeviceContext *
       effect->cpu_us = draw_clock_us() - start;
       draw_probe_stop(s, ctx, probe);
       ID3D11DeviceContext_ClearState(ctx);
-      if (effect->result == 1) current = NULL;
+      // The proxy writes the target only after validating the response.
+      if (direct || effect->result == 1) current = NULL;
       else if (effect->result) ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)back, (ID3D11Resource *)now->texture);
     }
     if (keep) {

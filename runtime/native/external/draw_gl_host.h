@@ -4,6 +4,8 @@
 #include <GL/gl.h>
 #include <GL/glext.h>
 #include "draw_gl_read.h"
+#include "draw_export_gl.h"
+#include <thread>
 
 namespace external::drawing {
 
@@ -11,6 +13,9 @@ namespace external::drawing {
 // each callback. Pixel pack state belongs to the application. Restore it
 // before returning even when a readback fails.
 class Presenter {
+  SharedGL pair;
+  GLuint target_fbo = 0;
+  void *owner_context = nullptr;
   VulkanUpload vk;
   bool vulkan = false, es = false, legacy = false;
   bool layer = false;
@@ -40,7 +45,105 @@ class Presenter {
   }
 
  public:
+  ~Presenter() {
+    if (owner_context && SDL_GL_GetCurrentContext() == owner_context) {
+      if (target_fbo) glDeleteFramebuffers(1, &target_fbo);
+      pair.reset();
+    }
+  }
+
+  // Only the ordinary, single-picture effect is eligible. Keep history,
+  // overlay, chain, ES and Vulkan layouts on their existing checked path.
+  bool desktop() const {
+    return !vulkan && !es && !legacy && owner_context && SDL_GL_GetCurrentContext() == owner_context;
+  }
+
+  void surfaces(unsigned *names) const {
+    names[0] = pair.input;
+    names[1] = pair.output;
+    names[2] = target_fbo;
+  }
+
+  bool eligible(const StreamingDrawFrameV1 &f, const StreamingImageV1 &image) const {
+    return desktop() && image.texture && image.colour == STREAMING_COLOUR_SRGB && f.colour == STREAMING_COLOUR_SRGB;
+  }
+
+  int share(Host &host, Share spec) {
+#if __has_include(<vulkan/vulkan_core.h>)
+    if (target_fbo) glDeleteFramebuffers(1, &target_fbo);
+    target_fbo = 0;
+    pair.reset();
+    if (!pair.load(SDL_GL_GetProcAddress, spec.device)) return 0;
+    GLint major = 0, minor = 0;
+    glGetIntegerv(GL_MAJOR_VERSION, &major);
+    glGetIntegerv(GL_MINOR_VERSION, &minor);
+    if (major < 4 || (major == 4 && minor < 4)) return 0;
+    // Some Vulkan ICDs change the calling thread's GL dispatch on teardown.
+    // Keep all allocator operations off the presenter's current context.
+    DrawFd input, output;
+    std::thread allocate([&] {
+      ExportGL exporter;
+      if (exporter.open(spec.device) && exporter.allocate(spec, input))
+        exporter.allocate(spec, output);
+    });
+    allocate.join();
+    if (input.fd < 0 || output.fd < 0) return 0;
+    pair.spec = spec;
+    DrawFd a, b;
+    a.fd = fcntl(input.fd, F_DUPFD_CLOEXEC, 3);
+    b.fd = fcntl(output.fd, F_DUPFD_CLOEXEC, 3);
+    if (a.fd < 0 || b.fd < 0 || !pair.attach(pair.input, a) || !pair.attach(pair.output, b)) return 0;
+    GLint previous = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previous);
+    glGenFramebuffers(1, &target_fbo);
+    if (!target_fbo) return 0;
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target_fbo);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, pair.output, 0);
+    bool complete = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previous);
+    if (!complete) return 0;
+    // Clear the entire visible allocation before sharing. Never export
+    // an existing decoder surface, backbuffer or application texture.
+    glClearTexImage(pair.input, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glClearTexImage(pair.output, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glFinish();
+    if (glGetError() != GL_NO_ERROR) return 0;
+    return streaming_draw_share(host.channel, reinterpret_cast<const uint8_t *>(&spec), input.fd, output.fd);
+#else
+    return 0;
+#endif
+  }
+
+  bool publish(const StreamingImageV1 &image) {
+    GLuint src = GLuint(uintptr_t(image.texture));
+    if (uintptr_t(image.texture) > UINT32_MAX || !dimensions(src, image.width, image.height)) return false;
+    if (src != pair.input)
+      glCopyImageSubData(src, GL_TEXTURE_2D, 0, 0, 0, 0, pair.input, GL_TEXTURE_2D, 0, 0, 0, 0,
+                         image.width, image.height, 1);
+    // Complete the previous output read and this input write before
+    // handing off ownership. Never wait on a worker-supplied GL fence.
+    glFinish();
+    return glGetError() == GL_NO_ERROR;
+  }
+
+  bool consume(const StreamingDrawFrameV1 &frame, bool changed) {
+    if (!changed) return true;
+    GLint target = 0, type = 0, name = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &target);
+    if (!target || GLuint(target) != uintptr_t(frame.target)) return false;
+    if (GLuint(target) == target_fbo) return true;
+    glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+        GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &type);
+    glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+        GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &name);
+    if (type != GL_TEXTURE || !dimensions(name, frame.width, frame.height)) return false;
+    glCopyImageSubData(pair.output, GL_TEXTURE_2D, 0, 0, 0, 0, name, GL_TEXTURE_2D, 0, 0, 0, 0,
+                       frame.width, frame.height, 1);
+    return glGetError() == GL_NO_ERROR;
+  }
+
   bool open(const Host &, const StreamingDrawOpenV1 &info) {
+    owner_context = SDL_GL_GetCurrentContext();
     vulkan = info.backend == STREAMING_DRAW_VULKAN;
     if (vulkan) return vk.open(info.device);
     es = info.backend == STREAMING_DRAW_GLES;

@@ -23,6 +23,7 @@ typedef struct {
 typedef struct {
     SDL_Renderer *renderer;
     SDL_GLContext context;
+    StreamingGlSurfaces surfaces;
     GLuint program, vao;
     GLuint effect_program, planes[3];
     GLint effect_source, effect_size, effect_settings, effect_range;
@@ -261,6 +262,10 @@ void *streaming_gl_open(SDL_Renderer *renderer) {
 
 void *streaming_gl_device(void *stage) { return ((Stage *)stage)->context; }
 
+void streaming_gl_set_surfaces(void *stage, StreamingGlSurfaces surfaces) {
+    ((Stage *)stage)->surfaces = surfaces;
+}
+
 void streaming_gl_reset(void *stage) {
     Stage *s = stage;
     s->epoch++;
@@ -464,8 +469,7 @@ static int layer(Stage *s, Layer *slot, LayerInput *in, StreamingDrawFrameV1 *fr
     return 1;
 }
 
-static Image *capture(Stage *s, GLuint back, uint64_t id) {
-    Image *image = &s->picture;
+static Image *capture(Stage *s, GLuint back, uint64_t id, Image *image) {
     if (!ensure(image, s->width, s->height)) return NULL;
     glBindFramebuffer(STREAMING_READ_FBO, back);
 #if STREAMING_GL_ES
@@ -541,7 +545,19 @@ int streaming_gl_draw(void *stage, DrawInputs *in, const StreamingFrameMeta *met
 
     Image *current = NULL;
     EffectInput *e = &in->effect;
-    if (e->run && (current = capture(s, saved.draw, id)) && ensure(&s->effect, w, h)) {
+    Image shared_input, shared_output;
+    Image *input = &s->picture, *output = &s->effect;
+    unsigned names[3];
+    // Never use worker-writable storage as history or as another layer's
+    // input. Capture directly and composite directly for a single effect.
+    if (e->run && s->surfaces && !n && !in->layers && !in->moves &&
+        !(e->flags & STREAMING_DRAW_PREVIOUS) && s->surfaces(e, w, h, names)) {
+        shared_input = (Image){.texture = names[0], .w = w, .h = h};
+        shared_output = (Image){.texture = names[1], .fbo = names[2], .w = w, .h = h};
+        input = &shared_input;
+        output = &shared_output;
+    }
+    if (e->run && (current = capture(s, saved.draw, id, input)) && ensure(output, w, h)) {
         int previous = e->flags & STREAMING_DRAW_PREVIOUS;
         images[0] = picture(current, whole.destination, STREAMING_IMAGE_PICTURE);
         unsigned count = 1;
@@ -549,8 +565,8 @@ int streaming_gl_draw(void *stage, DrawInputs *in, const StreamingFrameMeta *met
             images[count++] = picture(&s->history, whole.destination, STREAMING_IMAGE_PREVIOUS);
         memcpy(images + count, extra, n * sizeof(*extra));
         frame.image_count = count + n;
-        frame.target = handle(s->effect.fbo);
-        bind_target(s, s->effect.fbo);
+        frame.target = handle(output->fbo);
+        bind_target(s, output->fbo);
         int measure = start_gpu(s, 0, e->id);
         uint64_t start = clock_us();
         e->result = e->run(e->context, &frame);
@@ -564,12 +580,12 @@ int streaming_gl_draw(void *stage, DrawInputs *in, const StreamingFrameMeta *met
             current = &s->history;
         }
         if (e->result == 1) {
-            current = &s->effect;
+            current = output;
             current->id = id;
             if (!in->moves) blit(s, current->texture, whole.source);
         }
     }
-    if (in->moves && (current || (current = capture(s, saved.draw, id)))) {
+    if (in->moves && (current || (current = capture(s, saved.draw, id, &s->picture)))) {
         place(s, saved.draw, current, in);
         frame.picture = in->shown;
         current = NULL;
@@ -582,7 +598,7 @@ int streaming_gl_draw(void *stage, DrawInputs *in, const StreamingFrameMeta *met
         p->shown = p->order = 0;
         unsigned count = 0;
         if (p->flags & STREAMING_DRAW_PICTURE) {
-            if (!current) current = capture(s, saved.draw, id);
+            if (!current) current = capture(s, saved.draw, id, &s->picture);
             if (current) images[count++] = picture(current, frame.picture.destination, STREAMING_IMAGE_PICTURE);
         }
         memcpy(images + count, extra, n * sizeof(*extra));

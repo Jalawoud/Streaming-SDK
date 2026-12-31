@@ -114,6 +114,7 @@ pub(crate) fn snapshot(path: &Path) -> Result<Vec<u8>> {
 }
 
 pub(crate) struct External {
+    pub(super) draw_gpu: bool,
     process: WorkerProcess<Local>,
     socket: Option<Endpoint>,
     starting: bool,
@@ -196,7 +197,17 @@ impl External {
                 None
             },
         });
+        #[cfg(target_os = "linux")]
         let gpu = sandbox.resources.gpu.is_some();
+        #[cfg(windows)]
+        let gpu = !headless
+            && _overlay.is_some_and(|suffix| {
+                let owner = format!("core.video-draw.{suffix}");
+                !suffix.is_empty()
+                    && path.file_stem().and_then(|s| s.to_str()) == Some(owner.as_str())
+                    && std::env::var("STREAMING_DRAW_GPU").as_deref()
+                        == Ok(format!("{owner}=hardware").as_str())
+            });
         let (socket, process) = Endpoint::spawn(sandbox)?;
         if headless {
             eprintln!("[plugins] {id}: noninteractive station, headless media dispatcher");
@@ -211,9 +222,45 @@ impl External {
             process,
             socket: Some(socket),
             starting: true,
+            draw_gpu: gpu,
             reply: Vec::new(),
             peer_reply: Vec::new(),
         })
+    }
+
+    // Host-created, dedicated textures only. The child cannot name a
+    // resource, request duplication or return a descriptor to the player.
+    pub(super) fn share_draw(&mut self, request: &[u8], handles: [usize; 2]) -> Result<bool> {
+        if !self.draw_gpu || self.starting || request.len() != 48 {
+            return Err("unapproved draw transfer".into());
+        }
+        let (_budget, until) = Budget::enter(2)?;
+        let socket = self.socket.as_mut().ok_or("media worker retired")?;
+        send(socket, request, &[], until)?;
+        #[cfg(target_os = "linux")]
+        socket.send_draw(handles, until)?;
+        #[cfg(windows)]
+        for handle in handles {
+            use std::os::windows::io::BorrowedHandle;
+            // SAFETY: the trusted D3D presenter retains the DXGI handle until this call returns.
+            #[allow(unsafe_code)]
+            let texture = unsafe { BorrowedHandle::borrow_raw(handle as _) };
+            let value = self.process.duplicate_draw_texture(texture)?;
+            let bytes = (value as u64).to_le_bytes();
+            let mut left = &bytes[..];
+            while !left.is_empty() {
+                let written = socket.write(left, until)?;
+                if written == 0 {
+                    return Err("draw channel closed".into());
+                }
+                left = &left[written..];
+            }
+        }
+        let n = receive(socket, 10, until, &mut self.reply, request.len())?;
+        if n != 10 || self.reply[..8] != request[..8] || self.reply[8] != 1 || self.reply[9] > 1 {
+            return Err("invalid texture acknowledgement".into());
+        }
+        Ok(self.reply[9] == 1)
     }
 
     pub(crate) fn call(&mut self, request: &[u8], max_reply: usize) -> Result<&[u8]> {
