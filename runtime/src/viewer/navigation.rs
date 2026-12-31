@@ -1,6 +1,5 @@
-//! Session-local, one-way navigation. A grant can observe a dedicated opener
-//! and semantic actions in its own focused panel. It never sees a pad ID,
-//! transport button mask, axes or the controls of a second player.
+//! Session-local navigation. Button observation and whole-pad capture
+//! are separately approved extensions of the original semantic route.
 use super::*;
 use crate::desktop::Panel;
 use std::sync::{Weak, atomic::AtomicBool};
@@ -32,6 +31,44 @@ pub(super) struct Lease {
     start: Instant,
     heartbeat: AtomicU64,
     pending: AtomicU64,
+    capture: bool,
+    buttons: Option<Buttons>,
+}
+
+// One sampling thread, one hook. Keep short taps between snapshots. A
+// contended writer skips a sample and retries with the latest state next tick.
+struct Buttons {
+    valid: AtomicBool,
+    history: Mutex<History>,
+}
+
+struct History {
+    changes: VecDeque<(u64, u32)>,
+    latest: Option<(u64, u32)>,
+}
+
+impl Buttons {
+    fn observe(&self, now: u64, mask: Option<u32>) {
+        let Some(mask) = mask else {
+            self.valid.store(false, Ordering::Release);
+            return;
+        };
+        let Ok(mut history) = self.history.try_lock() else {
+            return;
+        };
+        if !self.valid.load(Ordering::Acquire) {
+            history.changes.clear();
+            history.latest = None;
+        }
+        if history.latest.is_none_or(|(_, last)| last != mask) {
+            if history.changes.len() == WINDOW {
+                history.changes.pop_front();
+            }
+            history.changes.push_back((now, mask));
+        }
+        history.latest = Some((now, mask));
+        self.valid.store(true, Ordering::Release);
+    }
 }
 
 impl Navigation {
@@ -41,6 +78,7 @@ impl Navigation {
         image: Option<[u8; 32]>,
         revoked: Arc<AtomicBool>,
         worker: Current,
+        grants: &BTreeSet<Grant>,
     ) -> Option<Arc<Lease>> {
         let suffix = hook.strip_prefix("core.session-hooks")?;
         let mut owner = self.owner.lock().ok()?;
@@ -56,6 +94,14 @@ impl Navigation {
             start: Instant::now(),
             heartbeat: AtomicU64::new(0),
             pending: AtomicU64::new(0),
+            capture: grants.contains(&Grant::NavigationCapture),
+            buttons: grants.contains(&Grant::NavigationButtons).then(|| Buttons {
+                valid: AtomicBool::new(false),
+                history: Mutex::new(History {
+                    changes: VecDeque::with_capacity(WINDOW),
+                    latest: None,
+                }),
+            }),
         });
         *owner = Arc::downgrade(&lease);
         self.epoch.fetch_add(1, Ordering::Release);
@@ -84,6 +130,30 @@ impl Lease {
             });
     }
 
+    pub(super) fn take_buttons(&self) -> Option<Vec<(u64, u32)>> {
+        let buttons = self.buttons.as_ref()?;
+        let mut history = buttons.history.lock().ok()?;
+        if !buttons.valid.load(Ordering::Acquire) || !self.current() {
+            return None;
+        }
+        let now = self.now();
+        let mut result: Vec<_> = history
+            .changes
+            .drain(..)
+            .filter(|(ms, _)| now.saturating_sub(*ms) <= EXPIRY_MS)
+            .collect();
+        // Preserve the edge time on a transition. Return a fresh level on
+        // subsequent polls so clients can also measure an ongoing hold.
+        if result.is_empty()
+            && let Some(sample) = history
+                .latest
+                .filter(|(ms, _)| now.saturating_sub(*ms) <= EXPIRY_MS)
+        {
+            result.push(sample);
+        }
+        Some(result)
+    }
+
     pub(super) fn read(&self) -> Option<Vec<&'static str>> {
         let now = self.now();
         let previous = self.heartbeat.swap(now, Ordering::AcqRel);
@@ -93,6 +163,9 @@ impl Lease {
         }
         if now.saturating_sub(previous) > EXPIRY_MS {
             bits = 0;
+            if let Some(buttons) = &self.buttons {
+                buttons.observe(now, None);
+            }
         }
         let mut events = Vec::new();
         while bits != 0 {
@@ -117,6 +190,7 @@ pub(crate) struct Cursor {
     previous: Option<u32>,
     captured: u32,
     panel: bool,
+    pub(crate) capture_pad: bool,
 }
 
 impl Cursor {
@@ -127,6 +201,7 @@ impl Cursor {
         panel: Option<&Panel>,
         buttons: Option<u32>,
     ) -> u32 {
+        self.capture_pad = false;
         let current = buttons.unwrap_or(0);
         self.captured &= current;
         let epoch = nav.epoch.load(Ordering::Acquire);
@@ -156,6 +231,9 @@ impl Cursor {
             self.previous = None;
             self.panel = false;
             lease.pending.store(0, Ordering::Release);
+            if let Some(buttons) = &lease.buttons {
+                buttons.observe(lease.now(), None);
+            }
             return self.captured;
         }
         let own =
@@ -166,6 +244,13 @@ impl Cursor {
         }
         let was_open = self.panel;
         self.panel = own;
+        if let Some(buttons) = &lease.buttons {
+            buttons.observe(lease.now(), (own || panel.is_none()).then_some(current));
+        }
+        self.capture_pad = own && lease.capture;
+        if self.capture_pad {
+            self.captured |= current;
+        }
         let Some(previous) = self.previous.replace(current) else {
             return self.captured;
         };
@@ -207,6 +292,8 @@ mod tests {
             start: Instant::now() - Duration::from_millis(EXPIRY_MS + 1),
             heartbeat: AtomicU64::new(0),
             pending: AtomicU64::new(OPEN_EVENT),
+            capture: false,
+            buttons: None,
         });
         *nav.owner.lock().unwrap() = Arc::downgrade(&lease);
         nav.epoch.store(1, Ordering::Release);
@@ -238,6 +325,7 @@ mod tests {
                 panel.image,
                 revoked.clone(),
                 Arc::new(|| true),
+                &BTreeSet::new(),
             )
             .unwrap();
         assert!(
@@ -245,7 +333,8 @@ mod tests {
                 "core.session-hooks.other",
                 None,
                 Default::default(),
-                Arc::new(|| true)
+                Arc::new(|| true),
+                &BTreeSet::new(),
             )
             .is_none()
         );
@@ -297,6 +386,7 @@ mod tests {
                 panel.image,
                 Default::default(),
                 Arc::new(|| true),
+                &BTreeSet::new(),
             )
             .unwrap();
         cursor.route(&nav, true, Some(&panel), Some(0x1000));

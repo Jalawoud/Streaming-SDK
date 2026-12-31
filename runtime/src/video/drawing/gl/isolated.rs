@@ -62,7 +62,8 @@ fn scaler(canvas: &mut Canvas<Window>, root: &Path) -> Result<()> {
     assert_eq!(filter.running().count(), 1);
     let mut drawing = open(canvas, root)?;
     let mut yuv = vec![128; Profile::H264.size(MODE)];
-    for n in 1..=2 {
+    let mut samples = Vec::new();
+    for n in 1..=12 {
         let meta = FrameMeta {
             tags: [n, n * 1500, 1, 0],
             ..Default::default()
@@ -72,13 +73,17 @@ fn scaler(canvas: &mut Canvas<Window>, root: &Path) -> Result<()> {
             .0
         {
             let (left, right) = row.split_at_mut(MODE.width as usize / 2);
-            left.fill(if n == 1 { 60 } else { 191 });
-            right.fill(if n == 1 { 191 } else { 60 });
+            left.fill(if n % 2 == 1 { 60 } else { 191 });
+            right.fill(if n % 2 == 1 { 191 } else { 60 });
         }
         // The input arrives via video-filter/1. The effect must find the
         // matching frame in the same worker, upscale it and replace green.
+        let start = Instant::now();
         filter[0].filter(&mut yuv, &meta)?;
         let pixels = screen(canvas, &mut drawing, &meta)?;
+        if n > 2 {
+            samples.push(start.elapsed().as_micros());
+        }
         let sample = |x| {
             let i = ((H / 2 * W + x) * 3) as usize;
             &pixels[i..i + 3]
@@ -88,14 +93,67 @@ fn scaler(canvas: &mut Canvas<Window>, root: &Path) -> Result<()> {
             "scaler frame {n}, {}x{} -> {W}x{H}, left {left:?}, right {right:?}",
             MODE.width, MODE.height
         );
-        let (dark, bright) = if n == 1 { (left, right) } else { (right, left) };
+        let (dark, bright) = if n % 2 == 1 {
+            (left, right)
+        } else {
+            (right, left)
+        };
         assert!(dark.iter().all(|v| (44..=58).contains(v)));
         assert!(bright.iter().all(|v| (197..=211).contains(v)));
         if n == 1 {
             record("scaler", &pixels)?;
         }
     }
+    samples.sort_unstable();
+    eprintln!(
+        "isolated filter, effect, offscreen readback and present (10 warmed samples, us): {samples:?}"
+    );
     Ok(())
+}
+
+#[test]
+#[ignore = "requires external paired scaler fixture in STREAMING_TEST_PLUGINS"]
+fn isolated_paired_scaler() -> Result<()> {
+    let root = PathBuf::from(std::env::var("STREAMING_TEST_PLUGINS")?);
+    let (_sdl, mut canvas) = effects::offscreen(W, H)?;
+    scaler(&mut canvas, &root.join("scaler/core-plugins"))
+}
+
+#[test]
+#[ignore = "requires isolated Linux media workers and GL 3.3"]
+fn isolated_shader_upscale() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../client/examples/draw/upscale");
+    let mut cc = crate::fixture_compiler()?;
+    if std::env::var("STREAMING_DRAW_GPU")
+        .is_ok_and(|s| s.starts_with("core.video-draw.scale-luma="))
+    {
+        cc.arg("-DREQUIRE_HARDWARE");
+    }
+    for role in ["video-draw", "video-filter"] {
+        let file = format!("{role}.scale-luma.json");
+        std::fs::copy(source.join(&file), dir.path().join(file))?;
+    }
+    assert!(
+        cc.current_dir(source)
+            .args([
+                "-std=c11",
+                "-fPIC",
+                "-shared",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-I../../../include",
+                "scale-luma.c",
+                "-lGL",
+                "-o"
+            ])
+            .arg(dir.path().join("core.video-draw.scale-luma.so"))
+            .status()?
+            .success()
+    );
+    let (_sdl, mut canvas) = effects::offscreen(W, H)?;
+    scaler(&mut canvas, dir.path())
 }
 
 fn overlay(canvas: &mut Canvas<Window>, root: &Path, menu: bool) -> Result<()> {

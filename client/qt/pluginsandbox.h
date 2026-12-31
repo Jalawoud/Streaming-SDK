@@ -31,10 +31,13 @@ inline void configurePluginWorker(QProcess &process, bool stream) {
   env.remove("STREAMING_PLUGIN_USERNS_FD");
   env.remove("STREAMING_PLUGIN_GUEST_ADMIN");
   env.remove("STREAMING_PLUGIN_GPU");
+  env.remove("STREAMING_DRAW_GPU");
   int fd = -1;
   if (stream && localFilterWorkersReady) {
     const auto gpu = QSettings().value("launcher/v1/pluginGpu").toString();
     if (!gpu.isEmpty()) env.insert("STREAMING_PLUGIN_GPU", gpu);
+    const auto draw = QSettings().value("launcher/v1/drawGpu").toString();
+    if (coreSandboxActive() && !draw.isEmpty()) env.insert("STREAMING_DRAW_GPU", draw);
     if (pluginGuestRequested) {
       fd = pluginGuestFd;
       env.insert("STREAMING_PLUGIN_GUEST_ADMIN", "on");
@@ -52,7 +55,7 @@ inline void configurePluginWorker(QProcess &process, bool stream) {
 // worker independently. Its Linux launcher needs Python and Bubblewrap.
 inline bool initializePluginRuntime(bool smoke) {
   for (const char *key : {"STREAMING_PLUGIN_SANDBOX", "STREAMING_PLUGIN_GUEST_ADMIN",
-                          "STREAMING_PLUGIN_USERNS_FD", "STREAMING_PLUGIN_GPU"})
+                          "STREAMING_PLUGIN_USERNS_FD", "STREAMING_PLUGIN_GPU", "STREAMING_DRAW_GPU"})
     if (qEnvironmentVariableIsSet(key) && !qunsetenv(key)) return false;
   const QSettings settings;
   coreWorkerIsolation = savedCoreSandbox(settings);

@@ -177,6 +177,9 @@ pub struct Sample {
     disconnect: bool,
     forward: bool,
     suppress_shortcuts: bool,
+    // The trusted device owner has routed player one to a focused panel.
+    // Other slots and the host's local shortcuts remain independent.
+    menu_captured: bool,
     // Primary-only input backends can still observe local chords on other
     // physical pads. Never combine buttons across devices.
     local_graph_down: u16,
@@ -224,6 +227,30 @@ impl Pad {
 }
 
 impl Sample {
+    #[cfg(any(sdl_controllers, test))]
+    fn route_menu(
+        &mut self,
+        cursor: &mut crate::viewer::navigation::Cursor,
+        viewer: &crate::viewer::Viewer,
+        focused: bool,
+        panel: Option<&crate::desktop::Panel>,
+    ) {
+        let captured = cursor.route(
+            &viewer.navigation,
+            focused && self.forward && !self.suppress_shortcuts && !self.disconnect,
+            panel,
+            self.primary.map(|p| p.buttons),
+        );
+        self.menu_captured = cursor.capture_pad;
+        if let Some(primary) = self.primary.as_mut() {
+            // Keep the host graph chord visible to reserve_graph() on the
+            // full-capture path. Suppress game reports at the final sink.
+            if !self.menu_captured {
+                primary.buttons &= !captured;
+            }
+        }
+    }
+
     fn local_shortcuts(&mut self, index: usize, buttons: u32) {
         if index < 16 && buttons & GRAPH_CHORD != 0 {
             self.local_graph_any |= 1 << index;
@@ -446,9 +473,10 @@ impl<S: Source, T: Sink> Route<S, T> {
         };
         // Only the selected pad is routed to player one. Focus loss sends
         // neutral while keeping that player attached.
+        let forward_primary = sample.forward && !sample.menu_captured;
         let state = sample
             .primary
-            .map(|p| if sample.forward { p } else { Pad::default() });
+            .map(|p| if forward_primary { p } else { Pad::default() });
         let touchpad = sample.touchpad.filter(|_| !self.intent.force_xbox());
         let mut feedback = if self.intent.force_xbox() && sample.family == Family::PlayStation {
             Feedback::default()
@@ -460,7 +488,7 @@ impl<S: Source, T: Sink> Route<S, T> {
         }
         let mut state = state;
         if let Some(p) = &mut state {
-            if sample.forward {
+            if forward_primary {
                 let buttons = p.buttons;
                 if let Some(map) = self.intent.face_map {
                     p.buttons = map.apply(buttons);
@@ -529,7 +557,7 @@ impl<S: Source, T: Sink> Route<S, T> {
             && !self.mouse_mode
             && let Some(hooks) = crate::HOOKS.get()
         {
-            if let Some(p) = &mut state {
+            if forward_primary && let Some(p) = &mut state {
                 p.cooperate(0, hooks);
             }
             for (index, pad) in sample.additional.iter_mut().enumerate() {
@@ -547,7 +575,7 @@ impl<S: Source, T: Sink> Route<S, T> {
         self.update(state, family, touchpad.is_some(), feedback);
         let forwarding = self.announced_surfaces > 0
             && self.last.is_some()
-            && sample.forward
+            && forward_primary
             && !self.mouse_mode;
         self.update_touch(0, touchpad.filter(|_| forwarding));
         self.update_touch(
@@ -561,7 +589,7 @@ impl<S: Source, T: Sink> Route<S, T> {
                 .slots(&sample.additional, sample.forward && !self.mouse_mode);
         }
         if self.live && self.last.is_some() {
-            self.telemetry(feedback, sample.forward && !self.mouse_mode);
+            self.telemetry(feedback, forward_primary && !self.mouse_mode);
         }
         false
     }
@@ -1475,15 +1503,7 @@ mod session_pads {
                 _ => (),
             }
             let mut sample = self.pads.sample()?;
-            let captured = self.navigation.route(
-                &viewer.navigation,
-                focused && sample.forward && !sample.suppress_shortcuts && !sample.disconnect,
-                panel,
-                sample.primary.map(|p| p.buttons),
-            );
-            if let Some(primary) = sample.primary.as_mut() {
-                primary.buttons &= !captured;
-            }
+            sample.route_menu(&mut self.navigation, viewer, focused, panel);
             sample.contribute(focused, buttons);
             if let Some(output) = &mut self.haptics {
                 if sample.family == Family::PlayStation {
@@ -1568,7 +1588,7 @@ mod tests {
         }
     }
     #[derive(Default)]
-    struct Recorder(Vec<(Pad, bool)>, Vec<Family>, bool);
+    struct Recorder(Vec<(Pad, bool)>, Vec<Family>, bool, Option<Pad>);
     impl Sink for Recorder {
         fn arrive(&mut self, family: Family, _touchpad: bool, _feedback: Feedback) -> bool {
             self.1.push(family);
@@ -1581,6 +1601,43 @@ mod tests {
             self.0.push((s, a));
             true
         }
+        fn slots(&mut self, pads: &[Option<IndexedPad>; 15], forward: bool) {
+            self.3 = pads[0].filter(|_| forward).map(|pad| pad.state);
+        }
+    }
+    #[test]
+    fn focused_menu_releases_only_player_one_and_resumes_after_close() {
+        let primary = Pad {
+            buttons: 0x1000,
+            lx: 123,
+            ..Default::default()
+        };
+        let second = Pad {
+            buttons: 0x2000,
+            ..Default::default()
+        };
+        let mut sample = Sample {
+            forward: true,
+            primary: Some(primary),
+            ..Default::default()
+        };
+        sample.additional[0] = Some(IndexedPad {
+            state: second,
+            ..Default::default()
+        });
+        let feed = PadFeed::new(sample);
+        let mut route = Route::new(feed.clone(), Recorder::default());
+        for captured in [false, true, false] {
+            sample.menu_captured = captured;
+            feed.publish(sample);
+            assert!(!route.poll());
+            assert_eq!(
+                route.sink.0.last().copied(),
+                Some((if captured { Pad::default() } else { primary }, true))
+            );
+            assert_eq!(route.sink.3, Some(second));
+        }
+        assert_eq!(route.sink.1.len(), 1);
     }
     #[test]
     fn worker_reads_latest_pad_state_and_retains_a_short_disconnect_chord() {

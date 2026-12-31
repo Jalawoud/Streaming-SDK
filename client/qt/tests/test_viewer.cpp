@@ -56,7 +56,7 @@ int companion(const QStringList &args) {
     ask = {{"op","access"},{"scopes",QJsonArray{"video.capture"}}};
   if (scenario == "bad-audio-scope")
     ask = {{"op","access"},{"scopes",QJsonArray{"audio.device"}}};
-  if (scenario == "navigation") ask = {{"op","access"},{"scopes",QJsonArray{"navigation.menu"}}};
+  if (scenario == "navigation") ask = {{"op","access"},{"scopes",QJsonArray{"navigation.menu","navigation.buttons","navigation.capture"}}};
   if (scenario == "controller-activity")
     ask = {{"op","access"},{"scopes",QJsonArray{"controller.activity"}}};
   if (scenario == "players-access")
@@ -227,7 +227,10 @@ private slots:
         if (scenario == "settings" || scenario == "reconnect") QVERIFY(text.contains("23500"));
         if (scenario == "horizon") QVERIFY(text.contains("12000") && text.contains("2000") && text.contains("20000") && text.contains("queue horizon"));
         if (scenario == "fields") QVERIFY(text.contains("bitrate") && text.contains("video-filter/1 / brightness"));
-        if (scenario == "navigation") QVERIFY(text.contains("Start+Y") && text.contains("menu has focus"));
+        if (scenario == "navigation") {
+          QVERIFY(text.contains("Start+Y") && text.contains("menu has focus"));
+          QVERIFY(text.contains("including during gameplay") && text.contains("pause player one's controller"));
+        }
         if (scenario == "controller-activity") QVERIFY(text.contains("stick movement") && text.contains("5%"));
         if (scenario == "players-access") QVERIFY(text.contains("additional players") && text.contains("player-specific"));
         if (scenario == "player") {

@@ -6,9 +6,14 @@
 #include <GL/glext.h>
 #include "draw_gl_read.h"
 #include <algorithm>
+#include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <string>
 #include <thread>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 namespace external::drawing {
 
@@ -20,6 +25,22 @@ class Canvas {
   bool es = false;
   EGLDisplay display = EGL_NO_DISPLAY;
   EGLContext context = EGL_NO_CONTEXT;
+  bool shared_display = false;
+  int render_fd = -1;
+  void *gbm = nullptr;
+  void *device = nullptr;
+  void (*destroy)(void *) = nullptr;
+
+  EGLDisplay hardware(const char *node) {
+    render_fd = ::open(node, O_RDWR | O_CLOEXEC);
+    if (render_fd < 0) return EGL_NO_DISPLAY;
+    gbm = dlopen("libgbm.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!gbm) return EGL_NO_DISPLAY;
+    auto create = reinterpret_cast<void *(*)(int)>(dlsym(gbm, "gbm_create_device"));
+    destroy = reinterpret_cast<void (*)(void *)>(dlsym(gbm, "gbm_device_destroy"));
+    if (!create || !destroy || !(device = create(render_fd))) return EGL_NO_DISPLAY;
+    return eglGetPlatformDisplay(EGL_PLATFORM_GBM_KHR, device, nullptr);
+  }
 
   struct Texture {
     GLuint id = 0;
@@ -60,21 +81,34 @@ class Canvas {
   }
 
   bool open(StreamingDrawOpenV1 &info, bool fullPicture) {
-    // This process gets no display server, GPU node or host shader cache.
-    setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
-    setenv("GALLIUM_DRIVER", "llvmpipe", 1);
+    // A hardware context is local to this worker. Open only the render
+    // node staged by the client. Never connect to a display server.
+    const char *node = getenv("STREAMING_RENDER_NODE");
     // Effects may shade every pixel several times. Leave resources for the
     // decoder and presenter and keep the smaller pool for overlay workers.
     const auto threads = fullPicture ? std::clamp(std::thread::hardware_concurrency() / 2, 2u, 8u) : 2u;
     setenv("LP_NUM_THREADS", std::to_string(threads).c_str(), 1);
     setenv("MESA_SHADER_CACHE_DISABLE", "true", 1);
-    const EGLDisplay d = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr);
+    if (node) {
+      if (initialize(info, hardware(node), true)) return true;
+      if (context != EGL_NO_CONTEXT) eglDestroyContext(display, context);
+      if (display != EGL_NO_DISPLAY) eglTerminate(display);
+      context = EGL_NO_CONTEXT;
+      display = EGL_NO_DISPLAY;
+      std::fprintf(stderr, "Draw GPU context unavailable, trying software EGL\n");
+    }
+    setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+    setenv("GALLIUM_DRIVER", "llvmpipe", 1);
+    return initialize(info, eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr), false);
+  }
+
+  bool initialize(StreamingDrawOpenV1 &info, EGLDisplay d, bool accelerated) {
     if (d == EGL_NO_DISPLAY || !eglInitialize(d, nullptr, nullptr)) return false;
+    if ((shared_display = !accelerated)) ++users;
     display = d;
-    ++users;
     es = info.backend == STREAMING_DRAW_GLES;
     const bool legacy = info.backend == STREAMING_DRAW_GL21;
-    const EGLint format[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE,
+    const EGLint format[] = {EGL_SURFACE_TYPE, accelerated ? EGL_WINDOW_BIT : EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE,
                              es ? EGL_OPENGL_ES3_BIT : EGL_OPENGL_BIT, EGL_NONE};
     EGLConfig cfg;
     EGLint count;
@@ -82,26 +116,43 @@ class Canvas {
         !eglChooseConfig(d, format, &cfg, 1, &count) || !count) return false;
     // Compatibility provides GLSL 1.20 and immediate mode. The worker
     // itself needs sampler objects and level queries, including for chains.
-    const EGLint desktop[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 3,
+    EGLint desktop[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 3,
                              EGL_CONTEXT_OPENGL_PROFILE_MASK, legacy ? EGL_CONTEXT_OPENGL_COMPATIBILITY_PROFILE_BIT
                                                                     : EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT, EGL_NONE};
     const EGLint mobile[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 1, EGL_NONE};
-    context = eglCreateContext(d, cfg, EGL_NO_CONTEXT, es ? mobile : desktop);
+    // Some drivers return precisely the requested version. Allow modern
+    // shaders on them while preserving the original 3.3 minimum.
+    if (es || legacy) {
+      context = eglCreateContext(d, cfg, EGL_NO_CONTEXT, es ? mobile : desktop);
+    } else {
+      for (int version : {46, 45, 44, 43, 42, 41, 40, 33}) {
+        desktop[1] = version / 10;
+        desktop[3] = version % 10;
+        context = eglCreateContext(d, cfg, EGL_NO_CONTEXT, desktop);
+        if (context != EGL_NO_CONTEXT) break;
+      }
+    }
     if (!current()) return false;
+    info.base.flags &= ~STREAMING_DRAW_ACCELERATED;
+    const char *renderer = reinterpret_cast<const char *>(glGetString(GL_RENDERER));
+    if (accelerated && renderer && !strstr(renderer, "llvmpipe") && !strstr(renderer, "softpipe"))
+      info.base.flags |= STREAMING_DRAW_ACCELERATED;
     info.device = context;
     if (!legacy && !es) info.backend = STREAMING_DRAW_OPENGL;
     return true;
   }
 
   ~Canvas() {
-    if (display == EGL_NO_DISPLAY) return;
-    if (context != EGL_NO_CONTEXT) {
+    if (display != EGL_NO_DISPLAY && context != EGL_NO_CONTEXT) {
       if (eglGetCurrentContext() == context)
         eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
       // The context does not share resources. Destroying it releases all GL objects.
       eglDestroyContext(display, context);
     }
-    if (!--users) eglTerminate(display);
+    if (display != EGL_NO_DISPLAY && (!shared_display || !--users)) eglTerminate(display);
+    if (device) destroy(device);
+    if (gbm) dlclose(gbm);
+    if (render_fd >= 0) ::close(render_fd);
   }
 
   bool image(size_t i, StreamingImageV1 &view, const uint8_t *rgba, size_t bytes, uint32_t format) {

@@ -85,6 +85,7 @@ template<class T> T exact_symbol(Module module, const char *name) {
 #endif
 
 struct Worker {
+  StreamingPacingDisplayFnV1 display = nullptr;
   const unsigned char *input = nullptr;
   void *output = nullptr;
   uint32_t interval = 0;
@@ -118,6 +119,7 @@ struct Worker {
     package = load_package();
     if (!package) return false;
     const auto get = exact_symbol<StreamingGetPacingV1>(package, "streaming_get_pacing_v1");
+    display = exact_symbol<StreamingPacingDisplayFnV1>(package, "streaming_pacing_display_v1");
     adjustment = exact_symbol<StreamingPacingAdjustmentPlanV1>(package, "streaming_pacing_adjustment_v1");
     api = get ? get() : nullptr;
     if (!streaming_pacing_compatible(api)) return adjustment != nullptr;
@@ -139,6 +141,7 @@ struct Worker {
 
   Ack capabilities() const {
     Ack result = 0;
+    if (display) result |= DisplayAvailable;
     if (configure) result |= Configure;
     if (streaming_pacing_has_capture_window(api)) result |= Window;
     if (streaming_pacing_has_proposal(api)) result |= Proposal;
@@ -417,6 +420,13 @@ struct Worker {
         return transact<Ack, GraphReply>(h, [this](Ack, GraphReply &out) {
           return capture_commands(api, picture, out);
         });
+      case Op::DisplayState:
+        if (!display) return false;
+        return transact<StreamingPacingDisplayV1, Ack>(h, [this](const auto &in, Ack &) {
+          if (in.size != sizeof(in)) return false;
+          display(policy, &in);
+          return true;
+        });
       case Op::Service:
         if (package && !(capabilities() & Recovery)) return false;
         return transact<Times, Ack>(h, [this](Times t, Ack &) {
@@ -509,7 +519,7 @@ static int request(void *session, void *repair, const unsigned char *bytes, size
         event.response != sizeof(Ack)) return 0;
     switch (event.op) {
       case Op::Prepared: case Op::Commit: case Op::Feedback: case Op::Displayed:
-      case Op::Service: case Op::Ready: case Op::ApplySetting: break;
+      case Op::Service: case Op::Ready: case Op::ApplySetting: case Op::DisplayState: break;
       default: return 0;
     }
     Packet<Ack> discarded{};

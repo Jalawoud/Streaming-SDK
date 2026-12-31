@@ -99,7 +99,7 @@ when opening an independent plugin. Build the same example with
 These flags select a provider ABI. They do not change the presenter's
 context. The regular Tsuki desktop GL presenter uses the first row above.
 
-Each isolated worker uses a private software Mesa context compatible
+By default each isolated worker uses a private software Mesa context compatible
 with GLSL 1.20 or ES 3.00. The worker runtime needs desktop GL 3.3
 compatibility or ES 3.1 respectively. Only copied RGBA pixels cross
 the callback boundary. A `video-source/1` worker can supply a texture in its
@@ -117,6 +117,38 @@ a worker. Run `python3 modules/client/tests/effect-plan.py --callbacks`
 from the SDK root with Linux SDL2, Mesa, GL, GLES and Vulkan development
 files. The extra profile tests use offscreen Linux contexts. They do
 not qualify sandbox enforcement on macOS or Android.
+
+### Custom upscaling
+
+Custom shaders work in the worker's own graphics context. Windows uses
+D3D11 WARP. On Linux, use software Mesa or select one draw library and
+GPU in the trusted launcher. The Linux worker sets
+`info->flags & STREAMING_DRAW_ACCELERATED` after opening a hardware GL
+context. Check the actual GL version and extensions for shader support.
+If the device is unavailable, the worker tries software rendering. A provider
+that requires acceleration can decline the draw role. The presenter never
+executes plugin-supplied shader code.
+
+The [Linux sample](upscale/scale-luma.c) uses two bindings in one library.
+The filter copies the original luma plane without resizing the decoder buffer.
+The effect matches sequence and RTP and draws into the full presentation
+target. Use `frame->width` and `frame->height` for the output and
+`frame->picture.destination` for the visible image. This sample is grayscale
+SDR with one pending picture. Real streams may need a bounded frame history.
+
+```sh
+mkdir -p package/core-plugins
+cc -std=c11 -shared -fPIC -Iclient/include client/examples/draw/upscale/scale-luma.c \
+  -lGL -o package/core-plugins/core.video-draw.scale-luma.so
+cp client/examples/draw/upscale/*.json package/core-plugins/
+```
+
+Direct Linux clients can set
+`STREAMING_DRAW_GPU=core.video-draw.scale-luma=0000:00:02.0` using their
+GPU's PCI address. This gives that library and its same-worker companions
+access to the selected render device and driver. The choice follows the
+library ID across updates. Clear it to return to software. Frames still cross
+the worker boundary as copies. Measure the whole path at the intended resolution.
 
 ## Linux package
 

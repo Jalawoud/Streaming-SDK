@@ -47,11 +47,19 @@ To compare retired samples against the CPU decoder on a machine with Vulkan enco
 | `video-filter/1` | Base and V2 layers, viewport, schedule and extra frames, submission results or idle redraw. The host bounds the picture format, lengths and schedule. |
 | `video-render/1` | A [windowless RGBA target](../client/examples/render/README.md) supports pure renderers on either platform. Legacy renderers use a private SDL software window where available. Both accept an optional decoder-output timestamp. The application uploads checked RGBA to its own surface. Native swapchains, HDR surfaces and direct presenter handles are unavailable. |
 | `video-source/1` | RGBA8/BGRA8 or a snapshot of a worker-private software graphics texture. A headless worker or an explicit CPU-only open reports `STREAMING_DRAW_PIXELS` and has no graphics device. Return packed pixels only in that mode. The viewer polls a coalescing one-slot producer. Return no image to withdraw the previous one. Direct camera access needs a separate trusted capture source. |
-| `video-draw/1` | Legacy effects use Mesa software rendering or WARP. Use a [draw plan](../client/include/draw_provider.h) for the viewer's fixed GPU operations without a per-frame worker call. |
+| `video-draw/1` | [Custom shaders and resizing](../client/examples/draw/README.md#custom-upscaling) use a private GL context on Linux or D3D11 WARP on Windows. Linux offers an explicit per-library GPU selection. A [draw plan](../client/include/draw_provider.h) uses the viewer's fixed GPU operations without a per-frame worker call. |
 | `video-repair/1` | Use [the FSR planning capability](../client/include/repair_provider.h) with an optional deadline-swap tail. The callback receives timing and phase data with no device handle. Host code validates decisions and owns the fixed shaders, texture history and presentation. Custom GPU programs and direct device callbacks are unavailable. |
 | `video-pacing/1` | One base policy plus up to three selected adjustment wrappers. Export [`streaming_pacing_adjustment_v1`](../client/examples/pacing/cushion.c) for a bounded precomputed delay. The wrapper receives its settings and the next selected ID and version. Its worker exits before playback. Combined delay is capped at 8 ms with a 40 ms presentation horizon. Arbitrary per-frame native wrappers require migration. |
 
 The pacing broker samples the viewer's capture clock at commit and on statistics requests. The provider's reader returns the sample for that call. It cannot query an arbitrary host timestamp. Pacing graphs replay bounded canvas commands using the existing 800-pixel layout, height 542 or 582, printable ASCII labels up to 159 bytes and strokes 1–4 pixels wide. The trusted renderer validates the full command list before drawing.
+
+An isolated base pacer can export the following optional C function from its library.
+
+```c
+void streaming_pacing_display_v1(Policy *policy, const StreamingPacingDisplayV1 *display);
+```
+
+The broker delivers the [display record](../client/include/pacing_provider.h) after open and on changes before planning. Copy it during the callback. `nominal_hz` is the scheduling reference from open. `refresh_hz` is compositor feedback or zero. Check `STREAMING_DISPLAY_VRR_KNOWN` before interpreting `STREAMING_DISPLAY_VRR_ACTIVE`. Adaptive scheduling alone does not establish VRR activity. Linux builds with XCB poll Gamescope feedback, including limiter and tearing, about four times a second on the current server or its matching primary on :0. Other environments get the scheduling reference and unknown compositor state. The worker needs no X socket or DRM handle.
 
 On Windows a noninteractive station selects the embedded headless dispatcher automatically. Libraries importing USER32, general SDL APIs or D3D can fail there. Pure host/session, data, codec, filter, hook, focused desktop, CPU source, windowless RGBA, snapshot and planning callbacks can run without a display. The trusted viewer can separately verify hardware decoder output without presenting a window.
 

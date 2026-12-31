@@ -8,9 +8,15 @@
 struct Policy {
     uint32_t events, intervals;
     int open;
+    int display;
     StreamingCaptureClockReader reader;
 };
 static Policy state;
+void streaming_pacing_display_v1(Policy *p, const StreamingPacingDisplayV1 *d) {
+    p->display = p == &state && p->open && d->size == sizeof(*d) &&
+        d->nominal_hz == 120 && (d->flags & STREAMING_DISPLAY_ADAPTIVE) &&
+        !(d->flags & STREAMING_DISPLAY_VRR_ACTIVE && !(d->flags & STREAMING_DISPLAY_VRR_KNOWN));
+}
 static uint32_t closes;
 static int width;
 static uint64_t (*clock_us)(void);
@@ -130,6 +136,7 @@ static void snapshot(Policy *p, uint64_t now, StreamingPolicyStats *out, char *t
     *out = (StreamingPolicyStats){.samples=p->events,.target_us=now,.present_intervals=p->intervals,
         .active=1,.goal_ppm=995000,.quality_ppm=999000,.coverage_frames=closes};
     if (text && n >= 7) memcpy(text, "policy", 7);
+    if (now == 116) out->samples = p->display;
 }
 static void effective(Policy *p, StreamingPolicyStats *out) {
     if (p->open) { out->applied_us = 34; out->extra_us = 19; }

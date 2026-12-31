@@ -35,7 +35,7 @@ unsafe extern "C" {
 }
 
 // Only PCI identities selected by the operator. A module never chooses a path.
-fn render_node(pci: &str) -> Result<Option<CString>> {
+pub(crate) fn render_node(pci: &str) -> Result<Option<std::path::PathBuf>> {
     if pci.is_empty() {
         return Ok(None);
     }
@@ -62,7 +62,7 @@ fn render_node(pci: &str) -> Result<Option<CString>> {
     {
         return Err("selected GPU render node unavailable".into());
     }
-    Ok(Some(CString::new(node.as_os_str().as_encoded_bytes())?))
+    Ok(Some(node))
 }
 
 pub(super) fn frame_sockets(bytes: usize) -> std::io::Result<(UnixStream, UnixStream)> {
@@ -261,7 +261,9 @@ pub(crate) fn serve() -> Result<()> {
     let [width, height, fps, format, hdr] = params;
     let mode = Mode::parse(&format!("{width}x{height}x{fps}"))?;
     let mut frame = vec![0; Profile(format as i32, hdr != 0).size(mode)];
-    let node = render_node(&pci)?;
+    let node = render_node(&pci)?
+        .map(|p| CString::new(p.as_os_str().as_encoded_bytes()))
+        .transpose()?;
     let id = CString::new(id)?;
     // SAFETY: no user-derived path is passed to the dynamic linker.
     let raw = unsafe {

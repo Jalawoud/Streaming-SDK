@@ -98,7 +98,7 @@ static int test_open(const StreamingPacingV1 *v, Policy *p) {
     return 0;
 }
 
-int exercise_pacing(const StreamingPacingV1 *v) {
+int exercise_pacing(const StreamingPacingV1 *v, int isolated) {
     CHECK(streaming_pacing_compatible(v) && streaming_pacing_has_apply_setting(v) &&
         streaming_pacing_has_detail(v) && streaming_pacing_has_timed_slot(v) &&
         streaming_pacing_has_capture_window(v) && streaming_pacing_has_recovery(v) &&
@@ -116,7 +116,7 @@ int exercise_pacing(const StreamingPacingV1 *v) {
     StreamingPolicyStats stats = {0};
     v->snapshot(p, 116, &stats, NULL, 0);
     v->close(p);
-    CHECK(stats.coverage_frames == 1 && stats.samples == 0);
+    CHECK(stats.coverage_frames == 1 && stats.samples == (uint64_t)isolated);
     return 0;
 }
 

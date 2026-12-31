@@ -156,7 +156,7 @@ bool draw_open(Host &h, const StreamingDrawOpenV1 &info) {
 #ifdef _WIN32
   std::fprintf(stderr, "[draw] isolated callback rendering on software D3D11 WARP\n");
 #else
-  std::fprintf(stderr, "[draw] isolated callback rendering on software Mesa llvmpipe\n");
+  std::fprintf(stderr, "[draw] isolated callback rendering on private EGL context\n");
 #endif
   h.extra = s.release();
   return true;

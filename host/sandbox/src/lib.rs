@@ -239,6 +239,25 @@ pub struct Sandbox<'a, A = Local> {
 }
 
 impl<'a> Sandbox<'a> {
+    /// Client has explicitly selected this draw library and render node.
+    /// Reuse the ordinary GPU grant, without encoder or frame-channel rights.
+    #[cfg(target_os = "linux")]
+    pub fn for_draw(
+        owner: &'a str,
+        image: &'a [u8],
+        node: &'a std::path::Path,
+    ) -> Result<Self, Error> {
+        let gpu = streaming_host_sdk::privileges::Operation {
+            interface: WORKER_INTERFACE.into(),
+            major: WORKER_MAJOR,
+            operation: "gpu".into(),
+        };
+        let grants = EffectiveGrants::new(Level::User, 1, vec![gpu])?;
+        let mut sandbox = Self::supervised(owner, image, Local::new(grants));
+        sandbox.resources.gpu = Some(node);
+        Ok(sandbox)
+    }
+
     pub fn new(owner: &'a str, image: &'a [u8]) -> Self {
         let empty = EffectiveGrants::new(Level::User, 1, vec![]).expect("empty user grant");
         Self::supervised(owner, image, Local::new(empty))
@@ -474,7 +493,10 @@ impl Resources<'_> {
                     .stock_vrr
                     .is_some_and(|v| v.is_empty() || v.len() > 64 << 20)
                 || (package.media && package.stock_vrr.is_some())
-                || self.gpu.is_some()
+                || (self.gpu.is_some()
+                    && (!cfg!(target_os = "linux")
+                        || !package.media
+                        || !activation.is_some_and(|a| a.allows_worker("gpu"))))
                 || self.encoder.is_some()
                 || self.network.is_some()
                 || self.named_network.is_some()
@@ -484,7 +506,8 @@ impl Resources<'_> {
                 || self.state.is_some()
             {
                 return Err(
-                    "client adapters require a bounded User package without extra grants".into(),
+                    "client adapters require a bounded User package and explicit device approval"
+                        .into(),
                 );
             }
             #[cfg(target_os = "linux")]
@@ -586,6 +609,26 @@ impl Resources<'_> {
 #[cfg(all(test, any(target_os = "linux", feature = "security")))]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn draw_gpu_requires_user_approval_and_a_media_worker() {
+        let node = std::path::Path::new("/dev/dri/renderD128");
+        let mut sandbox = Sandbox::for_draw("draw", b"worker", node).unwrap();
+        let plain = Sandbox::new("draw", b"worker");
+        let resources = &mut sandbox.resources;
+        resources.client_plugin = Some(ClientPlugin {
+            library: b"provider",
+            stock_vrr: None,
+            media: true,
+            stats: false,
+        });
+        assert!(resources.prepare(plain.authority.as_ref()).is_err());
+        resources.prepare(sandbox.authority.as_ref()).unwrap();
+        assert_eq!(resources.gpu, Some(node));
+        resources.client_plugin.as_mut().unwrap().media = false;
+        assert!(resources.prepare(sandbox.authority.as_ref()).is_err());
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

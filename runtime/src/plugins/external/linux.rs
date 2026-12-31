@@ -14,6 +14,26 @@ use streaming_sandbox::{Local, Sandbox, WorkerProcess};
 pub(super) const EXTENSION: &str = "so";
 pub(super) const MAGIC: &[u8] = b"\x7fELF";
 
+// The user selects one library, including its same-image overlay halves.
+// A worker for a plan, controller, private hook or another suffix never
+// inherits this permission, even if it loads the same bytes.
+pub(super) fn draw_node(
+    path: &Path,
+    overlay: Option<&str>,
+    selection: &str,
+) -> Result<Option<std::path::PathBuf>> {
+    let (Some(suffix), Some((owner, pci))) = (overlay, selection.split_once('=')) else {
+        return Ok(None);
+    };
+    if suffix.is_empty()
+        || owner.strip_prefix("core.video-draw.") != Some(suffix)
+        || path.file_stem().and_then(|s| s.to_str()) != Some(owner)
+    {
+        return Ok(None);
+    }
+    crate::plugins::sandbox::worker::render_node(pci)
+}
+
 pub(super) fn open(path: &Path) -> io::Result<File> {
     OpenOptions::new()
         .read(true)
@@ -77,6 +97,20 @@ impl Endpoint {
 mod tests {
     use super::super::{exchange, snapshot};
     use super::*;
+    #[test]
+    fn gpu_option_applies_only_to_selected_overlay_library() {
+        let path = Path::new("/test/core.video-draw.sample.so");
+        let value = "core.video-draw.sample=invalid";
+        assert!(draw_node(path, None, value).unwrap().is_none());
+        assert!(draw_node(path, Some("other"), value).unwrap().is_none());
+        assert!(
+            draw_node(Path::new("/test/core.other.so"), Some("sample"), value)
+                .unwrap()
+                .is_none()
+        );
+        assert!(draw_node(path, Some("sample"), "").unwrap().is_none());
+        assert!(draw_node(path, Some("sample"), value).is_err());
+    }
     #[test]
     fn interrupted_transfer_keeps_its_original_budget() {
         let mut calls = 0;

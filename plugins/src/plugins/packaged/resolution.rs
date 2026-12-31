@@ -201,6 +201,7 @@ pub(in crate::plugins) fn plan(
 pub(in crate::plugins) struct Row<'a> {
     #[serde(flatten)]
     descriptor: &'a Descriptor<String>,
+    draw_gpu_eligible: bool,
     source: Option<&'a str>,
     provides: &'a BTreeMap<String, String>,
     claims: &'a BTreeMap<String, Mode>,
@@ -219,6 +220,10 @@ pub(in crate::plugins) fn report<'a>(
         .zip(plan(providers, prefs, picks))
         .map(|(p, r)| Row {
             descriptor: &p.descriptor,
+            draw_gpu_eligible: p.descriptor.packaged
+                && p.descriptor.contract == "video-draw/1"
+                && p.library.is_none()
+                && !p.effect_plan,
             source: p.links.source.as_deref(),
             provides: &p.provides,
             claims: &p.modes,

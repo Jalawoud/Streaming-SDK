@@ -64,7 +64,7 @@ def library_cache():
     return cache
 
 
-def device_runtime(node, cache, *, processor=False):
+def device_runtime(node, cache, *, processor=False, draw=False):
 
     if not re.fullmatch(r"/dev/dri/renderD[0-9]+", str(node)):
         raise ValueError("Select a DRM render node under /dev/dri")
@@ -81,9 +81,11 @@ def device_runtime(node, cache, *, processor=False):
     vendor = (device / "vendor").read_text().strip()
     if processor and (vendor != "0x8086" or (device / "driver").resolve().name != "i915"):
         raise ValueError("The qualified processor route requires an Intel i915 render node")
-    args = ["--dev-bind", str(node), str(node), "--proc", "/proc",
-            "--tmpfs", "/proc/driver", "--size", "67108864", "--tmpfs", "/tmp",
+    args = ["--dev-bind", str(node), str(node),
+            "--size", "67108864", "--tmpfs", "/tmp",
             "--setenv", "STREAMING_RENDER_NODE", str(node)]
+    if not draw:
+        args += ["--proc", "/proc", "--tmpfs", "/proc/driver"]
     for name in ("null", "zero", "urandom"):
         args += ["--dev-bind", "/dev/" + name, "/dev/" + name]
 
@@ -113,7 +115,10 @@ def device_runtime(node, cache, *, processor=False):
         if "Device Minor" not in fields or "GPU UUID" not in fields:
             raise ValueError("The NVIDIA driver did not identify the selected PCI device")
         gpu_minor = int(fields["Device Minor"].strip())
-        for name in (f"nvidia{gpu_minor}", "nvidiactl", "nvidia-uvm"):
+        nodes = [f"nvidia{gpu_minor}", "nvidiactl"]
+        if not draw:
+            nodes.append("nvidia-uvm")
+        for name in nodes:
             path = Path("/dev") / name
             if not stat.S_ISCHR(path.lstat().st_mode):
                 raise ValueError(f"Expected a character device at {path}")
@@ -122,6 +127,20 @@ def device_runtime(node, cache, *, processor=False):
             args += ["--ro-bind", str(path), str(path)]
         args += ["--setenv", "CUDA_VISIBLE_DEVICES", fields["GPU UUID"].strip(),
                  "--size", "67108864", "--tmpfs", "/dev/shm"]
+        if draw:
+            for manifest in ("/usr/share/glvnd/egl_vendor.d/10_nvidia.json",
+                             "/usr/share/egl/egl_external_platform.d/15_nvidia_gbm.json"):
+                if not Path(manifest).is_file():
+                    raise ValueError("Missing NVIDIA EGL configuration")
+                args += ["--ro-bind", manifest, manifest]
+            roots = ["libEGL_nvidia.so.0", "libnvidia-egl-gbm.so.1", "libgbm.so.1",
+                     cache["libgbm.so.1"].parent / "gbm/nvidia-drm_gbm.so"]
+            # GLVND loads the vendor implementation, which dlopens private
+            # components with the complete installed driver version.
+            suffix = cache["libEGL_nvidia.so.0"].resolve().name.partition(".so.")[2]
+            roots.extend(name for lib in ("eglcore", "glcore", "gpucomp")
+                         if (name := f"libnvidia-{lib}.so.{suffix}") in cache)
+            return args, roots, {}
         for name in ("libnvidia-gpucomp.so", "libnvidia-ptxjitcompiler.so.1", "libnvidia-nvvm.so.4"):
             if name in cache:
                 roots.append(name)
@@ -137,6 +156,18 @@ def device_runtime(node, cache, *, processor=False):
                 emit_encoder_warning(str(error), "NVIDIA DMA-BUF import is unavailable. CUDA can still encode CPU frames.")
             else:
                 args += ["--ro-bind", egl, egl]
+    elif draw:
+        roots = ["libgbm.so.1"]
+        dri = cache["libEGL_mesa.so.0"].parent / "dri"
+        drivers = {"0x8086": ("iris", "crocus", "i915"), "0x1002": ("radeonsi", "r600"),
+                   "0x10de": ("nouveau",)}.get(vendor, ())
+        roots.extend(dri / (name + "_dri.so") for name in drivers if (dri / (name + "_dri.so")).is_file())
+        if len(roots) == 1:
+            raise ValueError("No installed Mesa driver for selected draw GPU")
+        backend = cache["libgbm.so.1"].parent / "gbm/dri_gbm.so"
+        if backend.is_file():
+            roots.append(backend)
+        return args, roots, {}
     else:
         roots.extend(["libva.so.2", "libva-drm.so.2"])
         va = cache.get("libva.so.2")

@@ -131,7 +131,13 @@ impl External {
             .ok_or_else(|| "unsupervised media worker".into())
     }
 
-    pub(crate) fn media(id: &str, path: &Path, library: &[u8], _audio: bool) -> Result<Self> {
+    pub(crate) fn media(
+        id: &str,
+        path: &Path,
+        library: &[u8],
+        _audio: bool,
+        _overlay: Option<&str>,
+    ) -> Result<Self> {
         // The library of a multi-role package may be named for a different
         // role. Launch under the selected binding, never an alias supplied
         // by the package's returned callback table.
@@ -155,6 +161,26 @@ impl External {
         } else {
             image
         };
+        #[cfg(target_os = "linux")]
+        let node = platform::draw_node(
+            path,
+            _overlay,
+            std::env::var("STREAMING_DRAW_GPU")
+                .as_deref()
+                .unwrap_or_default(),
+        )
+        .unwrap_or_else(|e| {
+            eprintln!(
+                "[plugins] {id}: selected draw GPU unavailable ({e}), using software rendering"
+            );
+            None
+        });
+        #[cfg(target_os = "linux")]
+        let mut sandbox = match &node {
+            Some(node) => Sandbox::for_draw(id, image, node)?,
+            None => Sandbox::new(id, image),
+        };
+        #[cfg(windows)]
         let mut sandbox = Sandbox::new(id, image);
         sandbox.resources.client_plugin = Some(ClientPlugin {
             library,
@@ -170,11 +196,17 @@ impl External {
                 None
             },
         });
+        let gpu = sandbox.resources.gpu.is_some();
         let (socket, process) = Endpoint::spawn(sandbox)?;
         if headless {
             eprintln!("[plugins] {id}: noninteractive station, headless media dispatcher");
         }
-        eprintln!("[plugins] {id}: independent SDK User media worker, no additional grants");
+        let access = if gpu {
+            "selected draw GPU"
+        } else {
+            "no additional grants"
+        };
+        eprintln!("[plugins] {id}: independent SDK User media worker, {access}");
         Ok(Self {
             process,
             socket: Some(socket),

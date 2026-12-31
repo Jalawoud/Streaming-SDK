@@ -40,7 +40,8 @@ enum {
   STREAMING_DRAW_PIXELS = 7, // video-source/1 only. Return RGBA8/BGRA8, no device or context.
 };
 
-// In all GL backends, device and context are the current SDL_GLContext.
+// In GL backends the current context belongs to this callback. A native
+// presenter can use SDL_GLContext, and an isolated worker uses private EGL.
 // Check the backend for the expected shader version and vertex API.
 // The target framebuffer is already bound. target is its GLuint name encoded
 // as (void *)(uintptr_t)name. texture, view and source view encode a GLuint
@@ -57,6 +58,11 @@ enum {
   STREAMING_DRAW_PREVIOUS = 4096, // also lend the effect the previous stream picture
   STREAMING_DRAW_PLAN = 8192, // exclusively a StreamingDrawPlanV1, no borrowed images
 };
+
+// Additional base.flags bit for isolated video-draw/1 opens. The SDK has
+// created a hardware GL context on the user-selected render node. A zero
+// bit is also possible with older viewers and trusted native contexts.
+enum { STREAMING_DRAW_ACCELERATED = 1u << 20 };
 
 typedef struct {
   StreamingOpenV1 base; // check base.size before reading past it

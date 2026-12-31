@@ -76,7 +76,13 @@ impl Channel {
         {
             return Ok(channel);
         }
-        let worker = External::media(id, path, &image, contract == "audio-output/1")?;
+        let worker = External::media(
+            id,
+            path,
+            &image,
+            contract == "audio-output/1",
+            key.3.strip_prefix("overlay/"),
+        )?;
         let channel = Arc::new(Self {
             activation: worker.activation()?,
             process: Mutex::new(Some(worker)),

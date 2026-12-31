@@ -1,6 +1,7 @@
 // Trusted adapter for core.vrr. The viewer owns all function pointers, the
 // clock reader and the HUD canvas. The worker sees only bounded value records.
 #include "pacing_broker.h"
+#include "pacing_display.h"
 #include "provider_settings.h"
 #include "provider_clock.h"
 #include "sdk_worker.h"
@@ -30,6 +31,10 @@ struct Connection {
   void *worker = nullptr;
   bool external = false;
   Ack capabilities = 0;
+  StreamingPacingDisplayV1 display{};
+#ifdef STREAMING_XCB_DISPLAY
+  std::unique_ptr<PacingDisplay> source;
+#endif
   StreamingPacingV1 callbacks{};
   // Only value notifications may wait. Every query (including teardown)
   // drains this bounded prefix in order on the same policy instance.
@@ -121,7 +126,7 @@ void notify(Op op, const Input &in) {
   }
   switch (op) {
     case Op::Prepared: case Op::Commit: case Op::Feedback: case Op::Displayed:
-    case Op::Service: case Op::Ready:
+    case Op::Service: case Op::Ready: case Op::DisplayState:
       if (connection.used + sizeof(Header) + sizeof(in) <= MaxPending) {
         const Header h{Version, op, sizeof(in), sizeof(Ack), 0, 0};
         auto *p = connection.pending + connection.used;
@@ -185,10 +190,23 @@ Policy *open(int fps, int refresh, int adaptive, int scheduled, int vsync, int o
   Ack ok;
   if (!exchange(Op::Open, in, ok) || ok != 1) return nullptr;
   connection.open = true;
+  if (connection.capabilities & DisplayAvailable) {
+    auto &display = connection.display;
+    display = {sizeof(display), adaptive ? uint32_t(STREAMING_DISPLAY_ADAPTIVE) : 0u,
+               refresh > 0 ? uint32_t(refresh) : 0u, 0};
+#ifdef STREAMING_XCB_DISPLAY
+    connection.source = std::make_unique<PacingDisplay>();
+    if (!connection.source->open(display)) connection.source.reset();
+#endif
+    notify(Op::DisplayState, display);
+  }
   return reinterpret_cast<Policy *>(&connection);
 }
 
 void close(Policy *) {
+#ifdef STREAMING_XCB_DISPLAY
+  connection.source.reset();
+#endif
   notify(Op::Close, Ack{});
   connection.open = false;
   connection.reader = nullptr;
@@ -221,6 +239,10 @@ uint64_t plan_frame(const StreamingFrameMeta *frame, uint64_t decoded, uint64_t 
   in.decoded = decoded;
   in.now = now;
   if (proposal && proposal->size >= sizeof(*proposal)) in.proposal = *proposal;
+#ifdef STREAMING_XCB_DISPLAY
+  if (connection.source && connection.source->poll(now, connection.display))
+    notify(Op::DisplayState, connection.display);
+#endif
   std::lock_guard<std::mutex> lock(channel);
   Deadline out{};
   bool ok;

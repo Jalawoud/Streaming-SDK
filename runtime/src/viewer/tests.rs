@@ -54,6 +54,72 @@ fn navigation_consent_ends_with_this_hook() {
 }
 
 #[test]
+fn menu_buttons_preserve_taps_and_capture_only_the_owning_panel() {
+    let stop = Cancellation::default();
+    let state = Arc::new(Viewer::default());
+    let mut menu = scope(
+        &state,
+        &[
+            Grant::Navigation,
+            Grant::NavigationButtons,
+            Grant::NavigationCapture,
+        ],
+    );
+    assert!(menu.request(&stop, 1, READ).unwrap().is_none());
+    menu.answer("1 allow");
+    assert!(menu.complete(&stop).unwrap().1.is_some());
+    let mut cursor = navigation::Cursor::default();
+    let panel = crate::desktop::Panel {
+        name: ".test".into(),
+        focus: true,
+        image: Some([0; 32]),
+        ..Default::default()
+    };
+    for mask in [0, 0x1000, 0x1100, 0] {
+        assert_eq!(cursor.route(&state.navigation, true, None, Some(mask)), 0);
+        assert!(!cursor.capture_pad);
+    }
+    let snapshot = serde_json::from_slice::<Value>(&menu.snapshot().unwrap()).unwrap();
+    let buttons: Vec<_> = snapshot["menu_buttons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|pair| pair[1].as_u64().unwrap())
+        .collect();
+    assert_eq!(buttons, [0, 0x1000, 0x1100, 0]);
+    assert_eq!(
+        cursor.route(&state.navigation, true, Some(&panel), Some(0x4200)),
+        0x4200
+    );
+    assert!(cursor.capture_pad);
+    let wrong = crate::desktop::Panel {
+        image: Some([1; 32]),
+        ..panel.clone()
+    };
+    assert_eq!(
+        cursor.route(&state.navigation, true, Some(&wrong), Some(0x4000)),
+        0x4000
+    );
+    assert!(!cursor.capture_pad);
+    assert!(
+        serde_json::from_slice::<Value>(&menu.snapshot().unwrap())
+            .unwrap()
+            .get("menu_buttons")
+            .is_none()
+    );
+    cursor.route(&state.navigation, true, Some(&panel), Some(0));
+    assert!(cursor.capture_pad);
+    cursor.route(&state.navigation, false, Some(&panel), Some(0));
+    assert!(!cursor.capture_pad);
+    menu.answer("revoke");
+    assert_eq!(
+        cursor.route(&state.navigation, true, Some(&panel), Some(0x4000)),
+        0
+    );
+    assert!(!cursor.capture_pad);
+}
+
+#[test]
 fn authority_and_revocation_are_per_hook_and_per_activation() {
     let stop = Cancellation::default();
     let viewer = Arc::new(Viewer::default());

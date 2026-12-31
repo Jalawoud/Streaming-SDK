@@ -102,18 +102,24 @@ pub(crate) fn spawn<A: Supervision>(
         launch.arg("--broker-only").arg(count.to_string());
     }
     if let Some(package) = &resources.client_plugin {
-        launch.arg("--client-plugin").arg(if package.media {
-            "media"
-        } else if package.stock_vrr.is_some() {
-            "timing"
-        } else {
-            "library"
-        });
+        launch
+            .arg("--client-plugin")
+            .arg(if resources.gpu.is_some() {
+                "draw"
+            } else if package.media {
+                "media"
+            } else if package.stock_vrr.is_some() {
+                "timing"
+            } else {
+                "library"
+            });
     }
     if let Some(node) = resources.processor {
         launch.arg("--processor").arg(node);
     }
-    if let Some(node) = resources.gpu {
+    if let Some(node) = resources.gpu.filter(|_| resources.client_plugin.is_some()) {
+        launch.arg(node);
+    } else if let Some(node) = resources.gpu {
         let device = EncoderDevice {
             render_node: node.into(),
             libraries: resources

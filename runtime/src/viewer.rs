@@ -283,7 +283,11 @@ impl Scope {
 
     fn read_grants(&self) -> impl Iterator<Item = Grant> + '_ {
         self.grants.iter().copied().filter(|g| {
-            (cfg!(any(sdl_controllers, test)) && *g == Grant::Navigation)
+            (cfg!(any(sdl_controllers, test))
+                && matches!(
+                    g,
+                    Grant::Navigation | Grant::NavigationCapture | Grant::NavigationButtons
+                ))
                 || (controller::SUPPORTED && *g == Grant::ControllerActivity)
                 || (controller::SUPPORTED && *g == Grant::ControllerPlayers)
                 || matches!(
@@ -373,6 +377,9 @@ impl Scope {
             && let Some(actions) = lease.read()
         {
             state.serialize_entry("navigation", &actions)?;
+            if let Some(buttons) = lease.take_buttons() {
+                state.serialize_entry("menu_buttons", &buttons)?;
+            }
         }
         if self.grants.contains(&Grant::StreamRead)
             && let Some(profile) = self.viewer.profile.get()
@@ -767,6 +774,7 @@ impl Scope {
                         self.digest,
                         self.launcher.as_ref()?.revoked.clone(),
                         self.current.clone(),
+                        &self.grants,
                     );
                 }
                 self.snapshot().ok()

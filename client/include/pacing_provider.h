@@ -6,6 +6,24 @@
 
 typedef struct Policy Policy;
 
+// Optional isolated provider export: streaming_pacing_display_v1. Called on
+// the policy thread after open and on changes, before the next plan. Borrowed
+// for the call only. Adaptive scheduling is independent of observed VRR.
+enum {
+  STREAMING_DISPLAY_ADAPTIVE = 1,
+  STREAMING_DISPLAY_VRR_KNOWN = 2,
+  STREAMING_DISPLAY_VRR_ACTIVE = 4,
+  STREAMING_DISPLAY_GAMESCOPE = 8,
+  STREAMING_DISPLAY_LIMITED = 16,
+  STREAMING_DISPLAY_TEARING = 32,
+};
+typedef struct {
+  uint32_t size, flags;
+  uint32_t nominal_hz; // open() reference, possibly stream FPS when unknown
+  uint32_t refresh_hz; // compositor feedback only, 0 when unavailable
+} StreamingPacingDisplayV1;
+typedef void (*StreamingPacingDisplayFnV1)(Policy *, const StreamingPacingDisplayV1 *);
+
 // Fixed-refresh options for open(). Bit 0 preserves the original 0/1 pacing
 // argument; bit 1 is retired. Bit 2 reports that the presenter owns the one-pending target.
 enum {

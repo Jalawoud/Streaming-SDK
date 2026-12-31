@@ -305,6 +305,12 @@ fn main() {
         }
         if linux || windows {
             cpp.file("../modules/client/pacing_broker.cpp");
+            if linux {
+                if let Ok(xcb) = pkg_config::probe_library("xcb") {
+                    cpp.includes(xcb.include_paths)
+                        .define("STREAMING_XCB_DISPLAY", None);
+                }
+            }
         }
         cpp.cpp(true)
             .std("c++17")

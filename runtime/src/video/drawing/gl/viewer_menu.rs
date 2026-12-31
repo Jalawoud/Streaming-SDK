@@ -77,6 +77,10 @@ fn isolated_viewer_menu_navigation() -> Result<()> {
     state.profile(20000, true, None);
     let hooks_selection = manager.preferences().arrange(Slot::SessionHooks)?;
     let share = protocol.share(hooks_selection.plugins[0].provider.id());
+    let captures = share
+        .plan
+        .viewer
+        .contains(&streaming_client_plugins::negotiation::ViewerGrant::NavigationCapture);
     let mut scope = hooks[0].viewer_scope(state.clone(), &share.plan);
     scope.fixture(manager);
     hooks[0].connected(b"{}");
@@ -126,6 +130,7 @@ fn isolated_viewer_menu_navigation() -> Result<()> {
     poll(&mut hooks[0], &mut scope, 5000000, "snapshot")?;
     for button in [2, 2, 0x1000, 0x1000] {
         cursor.route(&state.navigation, true, panel, Some(0));
+        assert_eq!(cursor.capture_pad, captures);
         assert_eq!(
             cursor.route(&state.navigation, true, panel, Some(button)),
             button
@@ -141,6 +146,7 @@ fn isolated_viewer_menu_navigation() -> Result<()> {
     assert!(drawing.plugins.panels.is_empty());
     scope.answer("revoke");
     cursor.route(&state.navigation, true, None, Some(0));
+    assert!(!cursor.capture_pad);
     assert_eq!(cursor.route(&state.navigation, true, None, Some(0x8010)), 0);
     eprintln!(
         "Start+Y opened isolated menu ({changed} changed pixels), Down Down A A toggled visibility, panel closed and revocation suppressed reopening"

@@ -516,7 +516,6 @@ tsuki-local	Tsuki/ui/windows/clientbridge.h	class Client : public	Bind applicati
 tsuki-locked	Tsuki/ui/windows/launcherpreferences.h	bool pluginGuestAdmin() const	Disallow independent changes to administrator permission
 tsuki-manager	Tsuki/ui/windows/isolated/workerbridge.h	class WorkerPlugins	Expose a read-only public plugin projection
 tsuki-manifest	Tsuki/ui/windows/launcherpreferences.h	class LauncherPreferences	Read the application-selected launcher preferences
-tsuki-modules	Tsuki/ui/windows/coreupdates.h	class CoreUpdates	Resolve updates from trusted core module channels
 tsuki-network	Tsuki/ui/windows/isolated/hostbridge.h	cmd == "test-network"	Require the saved PC and approved network-test command
 tsuki-no-path	Tsuki/ui/windows/isolated/workerbridge.h	QString diagnosticsDir()	Withhold local diagnostics paths and exports
 tsuki-open-settings	Tsuki/ui/windows/isolated/hostbridge.h	canOpenSettings(page)	Require a projected settings page and application confirmation
@@ -664,3 +663,4 @@ windows-encoder-owner	abi/src/broker/media.rs	self.pinned.playback_attempt()	The
 windows-encoder-selection	host-runtime/crates/core/src/encoder/playback.rs	pub(crate) fn cpu_capture_registry(	Require a provider-qualified preference and a current approval
 with-report	runtime/native/external/media_host.cpp	transfer(ctx, WithReport	Combine the permitted callback and its report into one worker exchange
 worker	host/src/interfaces/worker.rs	fn publish_with_context	Serve the negotiated descriptor and bounded worker requests
+qt-updates	client/qt/coreupdates.h	class CoreUpdates final	Keep core updates and viewer permission resets in the trusted application
