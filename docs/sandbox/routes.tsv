@@ -2088,10 +2088,11 @@ tsuki.LauncherPreferences.signal	tsuki.pref-display	controllerFullscreenChanged 
 tsuki.LauncherPreferences.signal	tsuki.pref-test	testModeChanged
 tsuki.LauncherPreferences.signal	tsuki.pref-visible	refreshRatesChanged
 tsuki.LauncherUpdates.method	tsuki.owner.LauncherUpdates	check dismiss openCommunity openDownload openSetupGuide
-tsuki.LauncherUpdates.property	tsuki.owner.LauncherUpdates	notifyPrereleases pendingVersion stateName version
-tsuki.LauncherUpdates.signal	tsuki.owner.LauncherUpdates	changed notifyPrereleasesChanged
+tsuki.LauncherUpdates.property	tsuki.owner.LauncherUpdates	automaticChecks notifyPrereleases pendingVersion stateName version
+tsuki.LauncherUpdates.signal	tsuki.owner.LauncherUpdates	automaticChecksChanged changed notifyPrereleasesChanged
 tsuki.SceneWindow.method	tsuki.input	markPhysicalInput routePadButton
 tsuki.SceneWindow.property	tsuki.input	gamepadConnected sessionOwnsInput
+tsuki.SceneWindow.signal	tsuki.builtin-settings	builtInRequested
 tsuki.WorkerArtwork.method	tsuki.artwork	cached queue reset setRevisions
 tsuki.WorkerArtwork.signal	tsuki.artwork	ready
 tsuki.WorkerBridge.method	tsuki.cancel	cancelPeerOperation
@@ -2127,6 +2128,7 @@ tsuki.WorkerCalibration.method	tsuki.calibration	apply back closeWizard configur
 tsuki.WorkerCalibration.property	tsuki.calibration	bandwidthReady budget busy canProbe cells endpoint message resultsReady stopping
 tsuki.WorkerCalibration.signal	tsuki.calibration	changed profileApplied
 tsuki.WorkerPlugins.method	tsuki.page-request	run
+tsuki.WorkerPlugins.method	tsuki.builtin-settings	openBuiltIn
 tsuki.WorkerPlugins.method	tsuki.show-settings	showSettings
 tsuki.WorkerPlugins.property	tsuki.page-state	action busy code loaded message ok providers settingsPages
 tsuki.WorkerPlugins.property	tsuki.plugin-admin	available choices installed repositories
@@ -2195,6 +2197,7 @@ tsuki.request	tsuki.paired	peerOperation/1
 tsuki.request	tsuki.run	run
 tsuki.request	tsuki.scene	cancelPair check disconnectLocal scan
 tsuki.request	tsuki.select	selection/1
+tsuki.request	tsuki.builtin-settings	builtInSettings/1
 tsuki.request	tsuki.show-settings	showSettings/1
 tsuki.request	tsuki.stopscan	stopScan
 type.windows	abi.application.windows	streaming_host_sdk::application::windows::ClientDesktop streaming_host_sdk::application::windows::ClientDesktopFactory
