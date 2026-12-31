@@ -15,6 +15,8 @@ pub(crate) const NAMES: [&str; 2] = ["stable", "pre-release"];
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Pins {
+    #[serde(default)]
+    pub(crate) default_mode: super::updater::Mode,
     repository: String,
     keys: BTreeMap<String, String>,
     modules: Vec<Coordinate>,
@@ -115,6 +117,17 @@ impl Release {
             return Err("unexpected signed release channel".into());
         }
         Ok(catalog)
+    }
+
+    // Report absence only after verifying the catalog. An offline or invalid
+    // response must never look like an empty channel.
+    pub(crate) fn published(&self, module: &Module) -> Option<bool> {
+        let catalog = self.cache.get()?.as_ref()?;
+        Some(
+            catalog
+                .modules
+                .contains_key(&format!("{}--{}", module.id, module.target)),
+        )
     }
 
     // Cache only for one batch. The individual signatures are also verified

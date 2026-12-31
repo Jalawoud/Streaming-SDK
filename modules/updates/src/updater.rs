@@ -18,7 +18,7 @@ const INTERVAL: u64 = 6 * 60 * 60;
 
 #[derive(Default, Clone, Copy, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
-enum Mode {
+pub(crate) enum Mode {
     #[default]
     Off,
     Check,
@@ -37,6 +37,8 @@ struct Schedule {
 
 #[derive(Default, Deserialize, Serialize)]
 struct Cached {
+    #[serde(default)]
+    published: Option<bool>,
     #[serde(default)]
     approval: Option<String>,
     available: Option<Version>,
@@ -71,7 +73,7 @@ impl Issue {
 }
 
 impl Schedule {
-    fn read(file: &Path) -> Result<Self> {
+    fn read(file: &Path, default_mode: Mode) -> Result<Self> {
         match File::open(file) {
             Ok(f) => {
                 let mut schedule: Self = serde_json::from_slice(&read(f, 1 << 20)?)?;
@@ -84,7 +86,10 @@ impl Schedule {
                 schedule.next_check = None;
                 Ok(schedule)
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self {
+                mode: default_mode,
+                ..Self::default()
+            }),
             Err(e) => Err(e.into()),
         }
     }
@@ -108,7 +113,7 @@ pub(crate) fn channel(path: &Path) -> Result<String> {
     let file = path
         .with_extension("installed")
         .join("channels/schedule.json");
-    Ok(Schedule::read(&file)?
+    Ok(Schedule::read(&file, Mode::Off)?
         .channel
         .unwrap_or_else(|| "stable".into()))
 }
@@ -314,7 +319,10 @@ fn run_at_with(
                 format!("updater-{app}")
             });
         let file = root.join("schedule.json");
-        schedule = Schedule::read(&file)?;
+        // Never infer consent from a missing/invalid field in existing state,
+        // or apply the distribution default to operator-provided publishers.
+        let default_mode = embedded.map_or(Mode::Off, |pins| pins.default_mode);
+        schedule = Schedule::read(&file, default_mode)?;
         if action != "status" && (action != "tick" || schedule.due(now, interval)) {
             super::private_dir(&root)?;
             let lock = File::options()
@@ -324,7 +332,7 @@ fn run_at_with(
                 .open(root.join("lock"))?;
             lock.try_lock()?;
             // A different launcher may have completed the same scheduled tick.
-            schedule = Schedule::read(&file)?;
+            schedule = Schedule::read(&file, default_mode)?;
             writer = Some((file, lock));
         }
     }
@@ -405,6 +413,7 @@ fn run_at_with(
         let mut changed = false;
         let mut rollback = false;
         let mut available = None;
+        let mut published = None;
         let mut held = None;
         let mut error = None;
         if let Some(store) = &store {
@@ -417,7 +426,11 @@ fn run_at_with(
                     return Err("Update changed. Review the current offer.".into());
                 }
                 changed = apply(store, module, job, approval, &mut cache);
+                if job != "rollback" && cache.error.is_none() {
+                    cache.published = release.as_ref().and_then(|r| r.published(module));
+                }
             }
+            published = cache.published;
             error = cache.error;
             match selection(module, store, action == "status") {
                 Ok(current) => {
@@ -441,7 +454,7 @@ fn run_at_with(
         }
         entries.push(json!({
             "id":module.id,"contract":module.contract,"target":module.target,"bundled":module.bundled,
-            "configured":store.is_some(),"selected":selected,"can_rollback":rollback,
+            "configured":store.is_some(),"published":published,"selected":selected,"can_rollback":rollback,
             "available":available,"approval":held,"error":error.map(Issue::message),"changed":changed
         }));
     }

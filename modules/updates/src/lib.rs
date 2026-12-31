@@ -1,5 +1,5 @@
-//! Opt-in, per-module updates. The distribution supplies the allowed module
-//! contracts. Only a local operator can pin a repository and signing key.
+//! Signed, per-module updates. The distribution supplies the allowed module
+//! contracts. Only the distribution or local operator can pin sources.
 mod channels;
 pub mod components;
 mod consent;

@@ -223,7 +223,14 @@ Open **Settings → About → Core module updates** in Tsuki or
 Only the local operator or distributor can provision a source. A browser
 request, community plugin or release manifest cannot add a module or pin.
 
-GitHub builds use **Stable** by default. Change the channel in the UI or
+GitHub builds use **Stable** by default. The distributor can set `default_mode`
+to `install` or `check` in its compiled `updates/channels.json`. This applies
+only when there is no saved schedule. An explicit `off` survives restarts and
+channel switches. Operator-provided sources and builds without this field
+start with automatic updates off. In the report, `published: false` means the
+verified catalog had no release for that module and target, not a failed check.
+
+Change the channel in the UI or
 with `tsuki modules updater channel pre-release` (on the host use
 `vibeshine-core`). Choices are `stable` and `pre-release`.
 Each channel keeps separate selections and rollback history. Components
@@ -272,7 +279,7 @@ pins, the updater makes no release requests.
 
 | Mode | Behavior while the launcher or host is running |
 | --- | --- |
-| `off` (default) | Manual checks, updates and rollback only |
+| `off` | Manual checks, updates and rollback only |
 | `check` | Check for signed offers and show availability |
 | `install` | Fetch and select eligible releases after verification |
 

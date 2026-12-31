@@ -159,17 +159,20 @@ def host(target, scratch):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("app", choices=["client", "host"])
+    # Existing distribution workflows pass their product name. Keep the SDK
+    # role names as well for independent consumers.
+    builders = {"Tsuki": client, "client": client, "Amaterasu": host, "host": host}
+    parser.add_argument("app", choices=builders)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     os.environ.update(SOURCE_DATE_EPOCH=EPOCH, QT_RCC_SOURCE_DATE_OVERRIDE=EPOCH, TZ="UTC")
     version = subprocess.check_output(["rustc", "-vV"], text=True)
     target, = [line.removeprefix("host: ") for line in version.splitlines() if line.startswith("host: ")]
-    if target not in (LINUX, WINDOWS) and not (args.app == "client" and target in MAC):
+    build = builders[args.app]
+    if target not in (LINUX, WINDOWS) and not (build is client and target in MAC):
         parser.error(f"unsupported {args.app} build target {target}")
     if args.output.exists() and any(args.output.iterdir()):
         parser.error("output directory must be empty")
-    build = client if args.app == "client" else host
     with tempfile.TemporaryDirectory() as tmp:
         artifacts = list(build(target, Path(tmp)))
         args.output.mkdir(parents=True, exist_ok=True)
