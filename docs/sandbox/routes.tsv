@@ -879,7 +879,7 @@ qt.LauncherPlugins.property	qt.plugins	action busy code loaded message ok provid
 qt.LauncherPlugins.signal	qt.manager	settingsRequested
 qt.LauncherPlugins.signal	qt.plugins	changed
 qt.policy	qt.policy	applyArgs merged validInput validPatch validVideo validVrr
-qt.protocol	qt.protocol	invocation names pairedRead publicReply
+qt.protocol	qt.protocol	invocation names pairedRead publicReply publicPcInfo scenePcInfo
 qt.protocol	qt.protocol	publicConnectivity validConnectivity connectivitySummary
 qt.request	qt.action	clearGame controllers forgetPc loadStream renamePc saveControllers saveStream setAutoDiscovery setDirect setHidden setLaunchPreference wake
 release	release.owner	client.input.policy client.launcher.input client.launcher.ui client.video.pacing client.video.repair host.input.controller host.input.desktop

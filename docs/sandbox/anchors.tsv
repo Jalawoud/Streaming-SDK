@@ -524,8 +524,8 @@ tsuki-manager	Tsuki/ui/windows/isolated/workerbridge.h	class WorkerPlugins	Expos
 tsuki-manifest	Tsuki/ui/windows/launcherpreferences.h	class LauncherPreferences	Read the application-selected launcher preferences
 tsuki-network	Tsuki/ui/windows/isolated/hostbridge.h	cmd == "test-network"	Require the saved PC and approved network-test command
 tsuki-no-path	Tsuki/ui/windows/isolated/workerbridge.h	QString diagnosticsDir()	Withhold local diagnostics paths and exports
-tsuki-builtin-settings	Tsuki/ui/windows/isolated/hostbridge.h	if (yes && openBuiltIn && canOpenSettings({}))	Recheck scene eligibility after confirming the built-in settings transition
-tsuki-open-settings	Tsuki/ui/windows/isolated/hostbridge.h	canOpenSettings(page)	Require a projected settings page and application confirmation
+tsuki-builtin-settings	Tsuki/ui/windows/isolated/hostbridge.h	!openBuiltIn || !canOpenSettings({}) || !due(settingsTime, 2000)	Check scene eligibility and throttle built-in settings transitions
+tsuki-open-settings	Tsuki/ui/windows/isolated/hostbridge.h	canOpenSettings(page)	Require a projected settings page in the active scene
 tsuki-options	Tsuki/ui/windows/isolated/hostbridge.h	bool launchArguments(	Validate launch options against the current host-generated seat choice
 tsuki-owned	Tsuki/ui/windows/isolated/hostbridge.h	canOpenSettings(sceneOwner)	Require a current editor and the approved scene owner
 tsuki-paired	Tsuki/ui/windows/isolated/hostbridge.h	void peerOperation(	Authorize a paired read for the current library with a deadline
