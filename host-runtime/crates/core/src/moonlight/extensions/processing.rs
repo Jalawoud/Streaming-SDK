@@ -108,6 +108,10 @@ pub(super) struct Plans {
     pub(super) pcm: observations::Observers,
     #[cfg(any(target_os = "linux", windows))]
     pub(super) pads: observations::Observers,
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) haptics: observations::Observers,
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) filter: Option<Leased<streaming_host_sdk::session::processing::GamepadFilter>>,
 }
 
 impl Bindings {
@@ -145,8 +149,9 @@ mod broker {
         session::{
             StreamInfo,
             processing::{
-                AUDIO_PLAN, CAPTURE_OBSERVE, ENCODER_OBSERVE, ENCODER_PLAN, GAMEPAD_OBSERVE,
-                GAMEPAD_PLAN, INPUT_PLAN, LAUNCH_PLAN, PCM_OBSERVE,
+                AUDIO_PLAN, CAPTURE_OBSERVE, ENCODER_OBSERVE, ENCODER_PLAN, GAMEPAD_FILTER,
+                GAMEPAD_OBSERVE, GAMEPAD_PLAN, HAPTICS_OBSERVE, INPUT_PLAN, LAUNCH_PLAN,
+                PCM_OBSERVE,
             },
         },
     };
@@ -157,7 +162,7 @@ mod broker {
         grants: [Option<Vec<Grant>>; HOOKS.len()],
     }
 
-    const HOOKS: [&str; 9] = [
+    const HOOKS: [&str; 11] = [
         AUDIO_PLAN.name(),
         INPUT_PLAN.name(),
         GAMEPAD_PLAN.name(),
@@ -167,6 +172,8 @@ mod broker {
         CAPTURE_OBSERVE.name(),
         PCM_OBSERVE.name(),
         GAMEPAD_OBSERVE.name(),
+        GAMEPAD_FILTER.name(),
+        HAPTICS_OBSERVE.name(),
     ];
 
     impl Source {
@@ -218,6 +225,8 @@ mod broker {
                 capture,
                 pcm,
                 pads,
+                filter,
+                haptics,
             ] = &self.grants;
             if info.audio
                 && let Some(grants) = pcm
@@ -242,6 +251,20 @@ mod broker {
                 request.append(&mut plans.gamepad, gamepad, &GAMEPAD_PLAN, |plan, slots| {
                     plan.slots() & !slots == 0
                 });
+                request.append(&mut plans.filter, filter, &GAMEPAD_FILTER, |plan, slots| {
+                    plan.slots != 0
+                        && plan.slots & !slots == 0
+                        && (plan.state_buttons != 0 || plan.button_usages != 0)
+                });
+                if let Some(grants) = haptics {
+                    plans.haptics.register(
+                        HAPTICS_OBSERVE.name(),
+                        &self.graph,
+                        grants,
+                        info,
+                        subject,
+                    );
+                }
             }
             if !info.resuming && info.app_id > 1 {
                 request.append(&mut plans.launch, launch, &LAUNCH_PLAN, |plan, _| {

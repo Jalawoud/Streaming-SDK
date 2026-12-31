@@ -281,6 +281,14 @@ fn plans(out: &mut Values<'_>) -> Result<()> {
         processing::ENCODER_PLAN.name(),
     )?;
     out.put(
+        "streaming_host_sdk::session::processing::GAMEPAD_FILTER",
+        processing::GAMEPAD_FILTER.name(),
+    )?;
+    out.put(
+        "streaming_host_sdk::session::processing::HAPTICS_OBSERVE",
+        processing::HAPTICS_OBSERVE.name(),
+    )?;
+    out.put(
         "streaming_host_sdk::session::processing::GAMEPAD_OBSERVE",
         processing::GAMEPAD_OBSERVE.name(),
     )?;

@@ -20,8 +20,8 @@ use streaming_host_sdk::{
         CaptureFrame, StreamInfo,
         processing::{
             CAPTURE_OBSERVE, CaptureObservation, CaptureStatus, ENCODER_OBSERVE,
-            EncoderObservation, GAMEPAD_OBSERVE, GamepadControl, GamepadObservation, PCM_OBSERVE,
-            PcmObservation,
+            EncoderObservation, GAMEPAD_OBSERVE, GamepadControl, GamepadObservation,
+            HAPTICS_OBSERVE, HapticEffect, HapticsObservation, PCM_OBSERVE, PcmObservation,
         },
     },
     stream::CaptureHooks,
@@ -58,6 +58,18 @@ enum Record {
     Pcm {
         first_frame: u64,
         count: usize,
+        samples: [[i16; 2]; PcmObservation::MAX_FRAMES],
+    },
+    Rumble {
+        sequence: u64,
+        slot: u8,
+        low: u16,
+        high: u16,
+    },
+    Haptics {
+        sequence: u64,
+        slot: u8,
+        first_frame: u16,
         samples: [[i16; 2]; PcmObservation::MAX_FRAMES],
     },
     Pad {
@@ -364,6 +376,7 @@ fn dispatch(
             Record::Encoded(_) => ENCODER_OBSERVE.name(),
             Record::Pcm { .. } => PCM_OBSERVE.name(),
             Record::Pad { .. } => GAMEPAD_OBSERVE.name(),
+            Record::Rumble { .. } | Record::Haptics { .. } => HAPTICS_OBSERVE.name(),
         };
         for destination in &mut destinations {
             if Instant::now() >= deadline || !live.ready() {
@@ -376,7 +389,9 @@ fn dispatch(
             {
                 continue;
             }
-            if let Record::Pad { slot, .. } = unit
+            if let Record::Pad { slot, .. }
+            | Record::Rumble { slot, .. }
+            | Record::Haptics { slot, .. } = unit
                 && !destination
                     .leases
                     .iter()
@@ -428,6 +443,37 @@ fn dispatch(
                             sequence,
                             slot,
                             control,
+                        },
+                    ),
+                    Record::Rumble {
+                        sequence,
+                        slot,
+                        low,
+                        high,
+                    } => HAPTICS_OBSERVE.broadcast(
+                        &host,
+                        &HapticsObservation {
+                            stream,
+                            sequence,
+                            slot,
+                            effect: HapticEffect::Rumble { low, high },
+                        },
+                    ),
+                    Record::Haptics {
+                        sequence,
+                        slot,
+                        first_frame,
+                        samples,
+                    } => HAPTICS_OBSERVE.broadcast(
+                        &host,
+                        &HapticsObservation {
+                            stream,
+                            sequence,
+                            slot,
+                            effect: HapticEffect::Pcm {
+                                first_frame,
+                                samples: samples.to_vec(),
+                            },
                         },
                     ),
                     Record::Encoded(unit) => {

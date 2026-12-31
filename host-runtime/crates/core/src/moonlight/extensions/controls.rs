@@ -7,6 +7,61 @@ use streaming_host_sdk::{
 };
 
 impl Bindings {
+    /// Installed inside the paired client's event permission check. The worker
+    /// returns only a mask at PLAY. It cannot observe, inject or reroute input.
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) fn install_button_filter(&self, input: &mut InputHooks) {
+        let Some(limits) = self
+            .bound
+            .as_ref()
+            .and_then(|b| b.processing.filter.clone())
+        else {
+            return;
+        };
+        let Some(client) = self.client.as_ref().map(std::sync::Arc::downgrade) else {
+            return;
+        };
+        input.push_named(
+            "vibeshine.gamepad-filter",
+            move |mut event, next, decision| {
+                if let Some(slot) = event.controller_slot().filter(|&s| s < 16)
+                    && client.upgrade().is_some_and(|c| {
+                        c.live()
+                            && c.controller_allowed()
+                            && !c
+                                .controller_observation_retired
+                                .load(std::sync::atomic::Ordering::Acquire)
+                    })
+                {
+                    for mask in limits.live().filter(|m| m.slots & (1 << slot) != 0) {
+                        match &mut event {
+                            InputEvent::GamepadState {
+                                active_mask,
+                                buttons,
+                                ..
+                            } if *active_mask & (1 << slot) != 0 => {
+                                *buttons &= !mask.state_buttons;
+                            }
+                            InputEvent::GamepadButton {
+                                usage,
+                                pressed: true,
+                                ..
+                            } if (1..=32).contains(usage)
+                                && mask.button_usages & (1 << (*usage - 1)) != 0 =>
+                            {
+                                // A release must still reach the provider even if the
+                                // corresponding press predated this PLAY.
+                                return decision.fulfill(Ok(()));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                next.call(event)
+            },
+        );
+    }
+
     pub(super) fn install_controls(&self, input: &mut InputHooks, feedback: &mut FeedbackHooks) {
         let Some(bound) = &self.bound else { return };
         // Pairing grants can expand without a provider reopen. Leave those

@@ -47,7 +47,10 @@ pub const CAPTURE_OBSERVE: Hook<CaptureObservation, ()> = Hook::new("session.cap
 #[cfg(feature = "interfaces")]
 mod samples;
 #[cfg(feature = "interfaces")]
-pub use samples::{GamepadControl, GamepadObservation, PcmObservation};
+pub use samples::{
+    GamepadControl, GamepadFilter, GamepadObservation, HapticEffect, HapticsObservation,
+    PcmObservation,
+};
 
 /// Optional signed User observation of stereo samples. Independent of AUDIO_PLAN.
 #[cfg(feature = "interfaces")]
@@ -55,3 +58,13 @@ pub const PCM_OBSERVE: Hook<PcmObservation, ()> = Hook::new("session.pcm_observe
 /// Optional signed User observation of translated local controller events.
 #[cfg(feature = "interfaces")]
 pub const GAMEPAD_OBSERVE: Hook<GamepadObservation, ()> = Hook::new("session.gamepad_observe.v1");
+
+/// The provider may request suppression for specific buttons on its assigned
+/// controller slots. No event is disclosed by this operation.
+#[cfg(feature = "interfaces")]
+pub const GAMEPAD_FILTER: Hook<StreamInfo, Option<GamepadFilter>> =
+    Hook::new("session.gamepad_filter.v1");
+
+/// Read-only, best-effort rumble and PCM from the approved feedback route.
+#[cfg(feature = "interfaces")]
+pub const HAPTICS_OBSERVE: Hook<HapticsObservation, ()> = Hook::new("session.haptics_observe.v1");

@@ -1,4 +1,4 @@
-//! Read-only, best-effort observations. Register with session::worker::add_observer.
+//! Register read-only reports with session::worker::add_observer and filters with add_plan.
 //! A gap is data loss. Never use reports to drive a device or enforce policy.
 use super::StreamInfo;
 use serde::{Deserialize, Serialize};
@@ -46,5 +46,45 @@ pub enum GamepadControl {
     Axis {
         usage: u16,
         value: i16,
+    },
+}
+
+/// Suppress presses, never releases. The host combines independently approved
+/// masks by union and keeps all connection, presence and axis fields intact.
+/// Empty slot selections and empty requests are invalid. The two mask formats
+/// are independent because HID usage numbers are not Moonlight button bits.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GamepadFilter {
+    /// Client-local slots 0..=15, restricted to the approved assignment.
+    pub slots: u16,
+    /// Bit mask in a complete Moonlight controller-state report.
+    pub state_buttons: u32,
+    /// Bit n selects one-based button usage n+1 on the translated HID page 9.
+    pub button_usages: u32,
+}
+
+/// One feedback effect for an approved controller. A 5 ms stereo packet
+/// arrives as three fragments with the same sequence and different offsets.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HapticsObservation {
+    pub stream: StreamInfo,
+    pub sequence: u64,
+    pub slot: u8,
+    pub effect: HapticEffect,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+pub enum HapticEffect {
+    Rumble {
+        low: u16,
+        high: u16,
+    },
+    /// 48 kHz stereo pairs. Offsets are in frames within this packet.
+    Pcm {
+        first_frame: u16,
+        samples: Vec<[i16; 2]>,
     },
 }

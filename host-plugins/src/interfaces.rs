@@ -1416,14 +1416,17 @@ impl Access<'_> {
                     .ok_or(InterfaceError::Denied)
             })
             .transpose()?;
-        if plan == Some("gamepad_observe") {
-            let report: streaming_host_sdk::session::processing::GamepadObservation =
-                serde_json::from_str(payload).map_err(|_| InterfaceError::InvalidPayload)?;
-            if report.slot >= 16
-                || lease
-                    .as_ref()
-                    .is_none_or(|l| l.slots() & (1 << report.slot) == 0)
-            {
+        if matches!(plan, Some("gamepad_observe" | "haptics_observe")) {
+            // Recheck the report against this provider and every participating layer.
+            use streaming_host_sdk::session::processing::{GamepadObservation, HapticsObservation};
+            let slot = match plan {
+                Some("gamepad_observe") => {
+                    serde_json::from_str::<GamepadObservation>(payload).map(|r| r.slot)
+                }
+                _ => serde_json::from_str::<HapticsObservation>(payload).map(|r| r.slot),
+            }
+            .map_err(|_| InterfaceError::InvalidPayload)?;
+            if slot >= 16 || lease.as_ref().is_none_or(|l| l.slots() & (1 << slot) == 0) {
                 return Err(InterfaceError::Denied);
             }
         }

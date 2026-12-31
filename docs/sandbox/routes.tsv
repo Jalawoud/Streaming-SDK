@@ -2476,3 +2476,10 @@ client.scope	client.no-grants	Unprivileged
 rust.base	client.picture-scope	streaming_client_plugins::native::Factories::prepare_frame_copy
 rust.base	client.filter-snapshot	streaming_client_plugins::plugins::local::filter_data
 value.public	client.snapshot-limit	streaming_client_plugins::plugins::local::MAX_DATA
+host.session	host.gamepad_filter	session.gamepad_filter.v1
+host.session	host.haptics_observe	session.haptics_observe.v1
+worker.grant	host.gamepad_filter	gamepad_filter
+worker.grant	host.haptics_observe	haptics_observe
+worker.policy	host.gamepad_filter	gamepad_filter
+worker.policy	host.haptics_observe	haptics_observe
+value.public	local.bridge	streaming_host_sdk::session::processing::GAMEPAD_FILTER streaming_host_sdk::session::processing::HAPTICS_OBSERVE

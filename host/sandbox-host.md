@@ -98,16 +98,18 @@ limits which PLAYs may report it. It does not isolate a process's audio.
 | --- | --- | --- |
 | `session.pcm_observe.v1` | `pcm_observe` | Post-effect desktop stereo before Opus, up to 80 pairs of signed 16-bit samples at 48 kHz per fragment, with first frame offset |
 | `session.gamepad_observe.v1` | `gamepad_observe` | Translated local state, button or axis after the paired input check, with local slot and per-slot sequence |
+| `session.haptics_observe.v1` | `haptics_observe` | Local rumble and negotiated stereo haptics after controller limits. A 5 ms packet uses three 80-frame fragments with a shared sequence and offsets 0, 80 and 160. |
 
 Register `session::worker::add_observer` on the provider router with
-`PCM_OBSERVE.method(ID, 1, 0, "samples")` or
+`PCM_OBSERVE.method(ID, 1, 0, "samples")`,
+`HAPTICS_OBSERVE.method(ID, 1, 0, "feedback")` or
 `GAMEPAD_OBSERVE.method(ID, 1, 0, "pad")`. Fulfill the unit response.
 Declare the matching signed operation and hook participant. Every provider
 and applicable layer needs a reviewed `session_scope` with nonempty
 `clients`, `seats` and `applications`. For gamepads include a nonzero
 `gamepad_slots` mask. Bit zero names local slot zero. The broker intersects
 the graph and endpoint masks. Changing a selector needs a fresh review.
-Only private state/settings, these reports and the audio and gamepad plans
+Only private state/settings, these reports, scoped filters and the audio and gamepad plans
 can coexist in this observer request. Operators should treat private storage,
 diagnostics and the reviewed publisher as sensitive. Do not log samples.
 
@@ -121,10 +123,27 @@ before delivery. A lost controller grant retires gamepad observation for
 that PLAY. Reapproval cannot revive an old worker. Already delivered copies
 cannot be recalled. Windows requires an eligible signed-in ordinary desktop.
 
-The worker receives no microphone source, raw HID access, keyboard, pointer,
-feedback, device handle or controller presence mask. A report cannot replace
-the block or event. No C binding or macOS worker transport is provided by
-these Rust hooks. The separate controller haptics writer has its own lifetime.
+These reports omit microphone sources, raw HID, keyboard and pointer
+events, device handles and controller presence masks. Only the separately
+approved feedback hook can read rumble or haptics. It receives no adaptive
+trigger, lightbar or motion-rate commands. An observer cannot replace a block
+or event. The Rust callbacks run in Linux and Windows workers. The separate
+controller haptics writer has its own lifetime.
+
+### Suppressing controller presses
+
+Use `session::worker::add_plan` with `GAMEPAD_FILTER.method(ID, 1, 0,
+"buttons")` and register `session.gamepad_filter.v1`. Request the separate
+User operation `gamepad_filter` and the same explicit client, seat, application
+and slot selection. Only stream configuration crosses this hook.
+Return `None` to abstain or a `GamepadFilter` with a nonzero slot mask and
+at least one button selected. In a complete controller report, the host
+clears the selected Moonlight `state_buttons` bits. In an individual button
+event, bit n of `button_usages` suppresses a press of one-based usage n+1
+on HID page 9. Releases, axes, inactive reports and other slots pass through.
+The host applies each live mask after verifying the client's controller
+grant. Losing that grant retires the mask for the rest of the PLAY. A plugin
+cannot inject events, intercept raw devices or suppress unrelated input.
 
 For the device-free tests, build the [test worker](tests/sample_worker.rs)
 with `cargo build --locked --manifest-path host/Cargo.toml --features worker

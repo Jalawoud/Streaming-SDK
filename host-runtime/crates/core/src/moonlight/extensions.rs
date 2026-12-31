@@ -552,7 +552,8 @@ impl Extensions {
             (processing.captures.enabled()
                 || processing.observations.enabled()
                 || processing.pcm.enabled()
-                || processing.pads.enabled())
+                || processing.pads.enabled()
+                || processing.haptics.enabled())
             .then(|| Arc::new(media_sources::Source::new()))
         });
         #[cfg(any(target_os = "linux", windows))]
@@ -782,6 +783,15 @@ impl Bindings {
     ) -> (InputHooks, FeedbackHooks) {
         let mut input = InputHooks::default();
         let mut feedback = FeedbackHooks::default();
+        // Feedback flows out of the nested provider calls. Observe only
+        // what survived the permission check and all attenuation.
+        #[cfg(any(target_os = "linux", windows))]
+        if let Some(bound) = &self.bound {
+            bound
+                .processing
+                .haptics
+                .attach_feedback(&mut feedback, bound.info.haptics_pcm);
+        }
         self.install_controls(&mut input, &mut feedback);
         self.install(
             context,
@@ -813,6 +823,7 @@ impl Bindings {
             );
             #[cfg(any(target_os = "linux", windows))]
             if enabled && let Some(bound) = &self.bound {
+                self.install_button_filter(&mut input);
                 bound.processing.pads.attach_pad(&mut input);
             }
             // Both backends run inside the translated-event permission

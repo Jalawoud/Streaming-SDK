@@ -213,7 +213,9 @@ impl<'a> Deployment<'a> {
         }
         let pcm = self.channels.contains(&"pcm_observe");
         let pad = self.channels.contains(&"gamepad_observe");
-        if pcm || pad {
+        let filter = self.channels.contains(&"gamepad_filter");
+        let feedback = self.channels.contains(&"haptics_observe");
+        if pcm || pad || filter || feedback {
             let selector = module
                 .session_scope
                 .as_ref()
@@ -221,7 +223,7 @@ impl<'a> Deployment<'a> {
             if selector.clients.as_ref().is_none_or(Vec::is_empty)
                 || selector.seats.as_ref().is_none_or(Vec::is_empty)
                 || selector.applications.as_ref().is_none_or(Vec::is_empty)
-                || (pad && selector.gamepad_slots.unwrap_or(0) == 0)
+                || ((pad || filter || feedback) && selector.gamepad_slots.unwrap_or(0) == 0)
             {
                 return Err("sample observers require clients, seats, applications and explicit controller slots for gamepad observation".into());
             }
@@ -234,7 +236,12 @@ impl<'a> Deployment<'a> {
                         && !(op.interface == WORKER_INTERFACE
                             && matches!(
                                 op.operation.as_str(),
-                                "pcm_observe" | "gamepad_observe" | "audio_plan" | "gamepad_plan"
+                                "pcm_observe"
+                                    | "gamepad_observe"
+                                    | "gamepad_filter"
+                                    | "haptics_observe"
+                                    | "audio_plan"
+                                    | "gamepad_plan"
                             ))
                 })
             {
@@ -248,13 +255,24 @@ impl<'a> Deployment<'a> {
             if pad {
                 scope.push_str(" · may read normalized controller buttons and axes");
             }
+            if filter {
+                scope.push_str(" · may suppress selected controller button presses");
+            }
+            if feedback {
+                scope.push_str(" · may read controller rumble and stereo haptics");
+            }
         }
         if let Some(selector) = &module.session_scope {
             if !self.channels.iter().any(|name| {
                 name.ends_with("_plan")
                     || matches!(
                         *name,
-                        "encoder_observe" | "capture_observe" | "pcm_observe" | "gamepad_observe"
+                        "encoder_observe"
+                            | "capture_observe"
+                            | "pcm_observe"
+                            | "gamepad_observe"
+                            | "gamepad_filter"
+                            | "haptics_observe"
                     )
             }) {
                 return Err("a session scope requires a registered session plan".into());

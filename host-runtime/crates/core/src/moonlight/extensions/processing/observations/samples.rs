@@ -3,7 +3,7 @@
 use super::*;
 use crate::client::stream::Session;
 use std::sync::{Mutex, Weak};
-use streaming_host_sdk::stream::{InputEvent, InputHooks};
+use streaming_host_sdk::stream::{FeedbackHooks, GamepadEffect, InputEvent, InputHooks};
 
 pub(super) struct Source {
     session: Weak<Session>,
@@ -110,6 +110,33 @@ impl Observers {
         })
     }
 
+    pub(in crate::moonlight::extensions) fn attach_feedback(
+        &self,
+        hooks: &mut FeedbackHooks,
+        pcm: bool,
+    ) {
+        let Some(sender) = self.sender.clone() else {
+            return;
+        };
+        let Some(source) = sender.live.source.clone() else {
+            return;
+        };
+        hooks.push_named("vibeshine.haptics-observe", move |(), next, _| {
+            let messages = next.call(())?;
+            if sender.live.can_offer() {
+                for msg in messages.iter().take(CAPACITY) {
+                    if msg.pad < 16 && source.slots & (1 << msg.pad) != 0 {
+                        sender.feedback(&source, msg.pad, &msg.effect, pcm);
+                    }
+                }
+                if messages.len() > CAPACITY {
+                    sender.missed.store(true, Ordering::Release);
+                }
+            }
+            Ok(messages)
+        });
+    }
+
     pub(in crate::moonlight::extensions) fn attach_pad(&self, hooks: &mut InputHooks) {
         let Some(sender) = self.sender.clone() else {
             return;
@@ -138,6 +165,58 @@ impl Sender {
         true
     }
 
+    fn feedback(&self, source: &Source, slot: u8, effect: &GamepadEffect, pcm: bool) {
+        if !matches!(effect, GamepadEffect::Rumble { .. })
+            && !(pcm && matches!(effect, GamepadEffect::HapticsPcm(_)))
+        {
+            return;
+        }
+        let Some(sequence) = self.next_sequence(source, slot) else {
+            return;
+        };
+        match effect {
+            GamepadEffect::Rumble { low, high } => {
+                self.offer(Record::Rumble {
+                    sequence,
+                    slot,
+                    low: *low,
+                    high: *high,
+                });
+            }
+            GamepadEffect::HapticsPcm(bytes) => {
+                const N: usize = PcmObservation::MAX_FRAMES;
+                for (i, frames) in bytes.chunks_exact(N * 4).enumerate() {
+                    let mut samples = [[0; 2]; N];
+                    for (pair, f) in samples.iter_mut().zip(frames.chunks_exact(4)) {
+                        *pair = [
+                            i16::from_le_bytes([f[0], f[1]]),
+                            i16::from_le_bytes([f[2], f[3]]),
+                        ];
+                    }
+                    if !self.offer(Record::Haptics {
+                        sequence,
+                        slot,
+                        first_frame: (i * N) as u16,
+                        samples,
+                    }) {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn next_sequence(&self, source: &Source, slot: u8) -> Option<u64> {
+        let Ok(mut counters) = source.counters.try_lock() else {
+            self.missed.store(true, Ordering::Release);
+            return None;
+        };
+        let sequence = &mut counters[usize::from(slot)];
+        *sequence = sequence.checked_add(1)?;
+        Some(*sequence)
+    }
+
     fn pad(&self, source: &Source, slot: u8, event: &InputEvent) {
         let control = match *event {
             InputEvent::GamepadState {
@@ -161,14 +240,11 @@ impl Sender {
             InputEvent::GamepadAxis { usage, value, .. } => GamepadControl::Axis { usage, value },
             _ => return,
         };
-        let Ok(mut counters) = source.counters.try_lock() else {
-            self.missed.store(true, Ordering::Release);
+        let Some(sequence) = self.next_sequence(source, slot) else {
             return;
         };
-        let sequence = &mut counters[usize::from(slot)];
-        *sequence = sequence.saturating_add(1);
         self.offer(Record::Pad {
-            sequence: *sequence,
+            sequence,
             slot,
             control,
         });

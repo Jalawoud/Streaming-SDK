@@ -247,10 +247,9 @@ fn policy(
                 "capture" | "capture.read" | "library" | "launch.resolve" => Access::Ordinary,
                 "process" | "audio_plan" | "frame_plan" | "input_plan" | "gamepad_plan"
                 | "launch_plan" | "encoder_plan" | "encoder_observe" | "capture_observe"
-                | "pcm_observe" | "gamepad_observe" | "portable.prepare" | "portable.event"
-                | "portable.invoke" | "media.raw_video" | "media.coded_video" | "media.opus" => {
-                    Access::UserOnly
-                }
+                | "pcm_observe" | "gamepad_observe" | "gamepad_filter" | "haptics_observe"
+                | "portable.prepare" | "portable.event" | "portable.invoke" | "media.raw_video"
+                | "media.coded_video" | "media.opus" => Access::UserOnly,
                 "settings" | "state" | "observe" | "network" | "encoder" | "gpu" => {
                     Access::Ordinary
                 }

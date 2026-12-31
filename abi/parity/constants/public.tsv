@@ -302,3 +302,5 @@ host	streaming_host_sdk::isolated::MAX_ARTWORK	owner	packages.assigned.review	Na
 host	streaming_host_sdk::session::processing::PCM_OBSERVE	adapter	bridge.constants	Registered PCM observation hook name. Sample access requires separate review.
 host	streaming_host_sdk::session::processing::GAMEPAD_OBSERVE	adapter	bridge.constants	Registered local gamepad observation hook name. Event access requires separate review.
 host	streaming_host_sdk::session::processing::samples::PcmObservation::MAX_FRAMES	direct	bridge.constants	SDK numeric value.
+host	streaming_host_sdk::session::processing::GAMEPAD_FILTER	adapter	bridge.constants	Request selected controller button suppression on explicitly assigned slots.
+host	streaming_host_sdk::session::processing::HAPTICS_OBSERVE	adapter	bridge.constants	Observe approved controller rumble and stereo haptics.

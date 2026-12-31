@@ -28,12 +28,16 @@ fn fixture(names: &[&str]) -> Signed {
             variable: "VIBESHINE_TEST_SAMPLE_WORKER",
             id: "test.samples",
             manifest: br#"{"version":3,"drivers":[],"privileges":{"level":"user","optional":[
+            {"interface":"streaming.worker","major":1,"operation":"gamepad_filter"},
+            {"interface":"streaming.worker","major":1,"operation":"haptics_observe"},
             {"interface":"streaming.worker","major":1,"operation":"pcm_observe"},
             {"interface":"streaming.worker","major":1,"operation":"gamepad_observe"},
             {"interface":"streaming.worker","major":1,"operation":"audio_plan"},
             {"interface":"streaming.worker","major":1,"operation":"gamepad_plan"}]}}"#,
             graph: r#"{"processing":{},"providers":[{"package":{"id":"test.samples","pinned_key":"plugin.pem","signature":"plugin.sig","executable":"worker"},"interface":"test.samples","major":1}],
         "hooks":[
+        {"name":"session.gamepad_filter.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"buttons"}]},
+        {"name":"session.haptics_observe.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"feedback"}]},
         {"name":"session.pcm_observe.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"samples"}]},
         {"name":"session.gamepad_observe.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"pad"}]},
         {"name":"session.audio_plan.v1","timeout_ms":60,"participants":[{"interface":"test.samples","major":1,"operation":"gain"}]},
@@ -75,8 +79,10 @@ fn begin(
     struct Synthetic;
     impl StreamHooks for Synthetic {}
     ext.gamepads = Some(Arc::new(Synthetic));
+    let mut video = config();
+    video.haptics_pcm = app == 42;
     let (mut b, mut watch) = ext.begin(
-        config(),
+        video,
         &settings(),
         app,
         previous,
@@ -320,5 +326,151 @@ fn signed_samples_two_independent_observers_survive_sibling_revoke() {
     assert_eq!(
         metadata::<Pad>(&first, "pad"),
         Some((generation, 1, 1, 0, 0))
+    );
+}
+
+#[test]
+#[ignore = "requires a signed sample_worker and native OS isolation"]
+fn signed_samples_filter_preserves_release_presence_and_other_slots() {
+    use streaming_host_sdk::outcome::Disposition;
+    let f = fixture(&["gamepad_filter"]);
+    assert!(
+        f.review
+            .scope
+            .contains("suppress selected controller button presses")
+    );
+    let button = |usage, pressed| InputEvent::GamepadButton {
+        pad: 0,
+        usage,
+        pressed,
+    };
+    // A different client, an unselected seat, an out-of-scope mask and an
+    // empty mask must all leave the real input continuation untouched.
+    for (cert, primary, app) in [
+        (OTHER, true, 42),
+        (CERT, false, 42),
+        (CERT, true, 43),
+        (CERT, true, 44),
+    ] {
+        let (b, _watch) = begin(&f, cert, primary, app, None);
+        submit(&mut input(&b), button(1, true), button(1, true));
+    }
+    let (b, _watch) = begin(&f, CERT, true, 42, None);
+    let mut events = input(&b);
+    let mut masked = stick(0, false);
+    if let InputEvent::GamepadState { buttons, .. } = &mut masked {
+        *buttons = 16;
+    }
+    submit(&mut events, stick(0, false), masked);
+    submit(&mut events, stick(1, false), stick(1, false));
+    let mut disconnected = stick(0, false);
+    if let InputEvent::GamepadState { active_mask, .. } = &mut disconnected {
+        *active_mask = 0;
+    }
+    submit(&mut events, disconnected.clone(), disconnected);
+    let mut decision = Decision::default();
+    events
+        .run(button(1, true), &mut decision, Result::is_ok, |_, _| {
+            panic!("masked press arrived")
+        })
+        .unwrap();
+    assert_eq!(decision.disposition(), Disposition::Fulfilled);
+    for event in [
+        button(1, false),
+        button(2, true),
+        button(33, true),
+        InputEvent::GamepadAxis {
+            pad: 0,
+            usage: 48,
+            value: 123,
+        },
+    ] {
+        submit(&mut events, event.clone(), event);
+    }
+    let client = b.client.as_ref().unwrap();
+    client.update(Grants(VIEW));
+    client.update(Grants(VIEW | CONTROLLER));
+    submit(&mut events, button(1, true), button(1, true));
+    let (b, _watch2) = begin(&f, CERT, true, 42, None);
+    let mut fresh = input(&b);
+    fresh
+        .run(
+            button(1, true),
+            &mut Decision::default(),
+            Result::is_ok,
+            |_, _| panic!("masked press arrived"),
+        )
+        .unwrap();
+    f.revoke();
+    submit(&mut fresh, button(1, true), button(1, true));
+    wait(|| stopped(&f));
+    assert!(metadata::<Pad>(&f, "pad").is_none());
+    println!(
+        "PASS signed controller filter: mask 18 to 16, release and other slot preserved, revoked and no event receipt"
+    );
+}
+
+#[test]
+#[ignore = "requires a signed sample_worker and native OS isolation"]
+fn signed_samples_haptics_follow_authorized_post_limit_feedback() {
+    use super::super::processing_perf::effects;
+    type Rumble = (u64, u64, bool);
+    type Haptics = (u64, u64, bool, usize);
+    let poll = |b: &Bindings, limited: bool| {
+        let scope = ProviderScope::new(Logger::new(|_| Err(std::io::ErrorKind::BrokenPipe.into())));
+        let mut feedback = b
+            .input(
+                &scope.context(),
+                #[cfg(windows)]
+                None,
+            )
+            .1;
+        let delivered = feedback
+            .run((), &mut Decision::default(), Result::is_ok, |(), d| {
+                d.fulfill(Ok(effects(false)))
+            })
+            .unwrap();
+        assert_eq!(delivered, effects(limited));
+    };
+    let f = fixture(&["gamepad_plan"]);
+    let (b, _watch) = begin(&f, CERT, true, 42, None);
+    poll(&b, true);
+    settled();
+    assert!(metadata::<Rumble>(&f, "rumble").is_none());
+    assert!(metadata::<Haptics>(&f, "haptics").is_none());
+    let f = fixture(&["haptics_observe", "gamepad_plan"]);
+    assert!(
+        f.review
+            .scope
+            .contains("read controller rumble and stereo haptics")
+    );
+    let (unassigned, _watch) = begin(&f, OTHER, true, 42, None);
+    poll(&unassigned, false);
+    settled();
+    assert!(metadata::<Rumble>(&f, "rumble").is_none());
+    let (disabled, _watch) = begin(&f, CERT, true, 43, None);
+    poll(&disabled, true);
+    wait(|| metadata::<Rumble>(&f, "rumble").is_some());
+    settled();
+    assert!(metadata::<Haptics>(&f, "haptics").is_none());
+    let (b, _watch) = begin(&f, CERT, true, 42, None);
+    let generation = b.bound.as_ref().unwrap().info.generation;
+    poll(&b, true);
+    wait(|| metadata::<Rumble>(&f, "rumble") == Some((generation, 1, true)));
+    let receipt = Some((generation, 2, true, 240));
+    wait(|| metadata::<Haptics>(&f, "haptics") == receipt);
+    let client = b.client.as_ref().unwrap();
+    client.update(Grants(VIEW));
+    client.update(Grants(VIEW | CONTROLLER));
+    poll(&b, true);
+    settled();
+    assert_eq!(metadata::<Haptics>(&f, "haptics"), receipt);
+    f.revoke();
+    poll(&b, false);
+    wait(|| stopped(&f));
+    assert_eq!(metadata::<Haptics>(&f, "haptics"), receipt);
+    assert!(metadata::<Pad>(&f, "pad").is_none());
+    println!(
+        "PASS signed feedback: slot 0 rumble 600/1200, 240 post-limit frames, no other slot, stale or unnegotiated PCM"
     );
 }

@@ -543,10 +543,13 @@ impl Access<'_> {
                 && self.play.is_none_or(BoundPlay::active)
                 && (!matches!(operation, "encoder_observe" | "capture_observe")
                     || self.play.is_some_and(|p| p.live.is_some()))
-                && (!matches!(operation, "pcm_observe" | "gamepad_observe")
-                    || self
-                        .play
-                        .is_some_and(|p| p.authorized.is_some() && p.live.is_some()))
+                && (operation != "gamepad_filter" || self.play.is_some_and(|p| p.live.is_some()))
+                && (!matches!(
+                    operation,
+                    "pcm_observe" | "gamepad_observe" | "haptics_observe"
+                ) || self
+                    .play
+                    .is_some_and(|p| p.authorized.is_some() && p.live.is_some()))
                 && self.routes.extensions.processing.permits(
                     operation,
                     &run,

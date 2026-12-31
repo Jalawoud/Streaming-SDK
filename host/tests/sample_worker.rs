@@ -27,7 +27,67 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     add_plan(
         &mut router,
         GAMEPAD_PLAN.method(ID, 1, 0, "zone"),
-        |_, _, d| d.fulfill(Ok(GamepadPlan::new(1, 2400, 100, 100))),
+        |_, _, d| d.fulfill(Ok(GamepadPlan::new(1, 2400, 60, 50))),
+    )?;
+    add_plan(
+        &mut router,
+        GAMEPAD_FILTER.method(ID, 1, 0, "buttons"),
+        |stream, _, d| {
+            let slots = match stream.app_id {
+                43 => 2,
+                44 => 0,
+                _ => 1,
+            };
+            d.fulfill(Ok(Some(GamepadFilter {
+                slots,
+                state_buttons: 2,
+                button_usages: 1,
+            })))
+        },
+    )?;
+    let mut packet = None;
+    add_observer(
+        &mut router,
+        HAPTICS_OBSERVE.method(ID, 1, 0, "feedback"),
+        move |report, _, d| {
+            assert_eq!(report.slot, 0);
+            let generation = report.stream.generation;
+            let sequence = report.sequence;
+            match &report.effect {
+                HapticEffect::Rumble { low, high } => {
+                    store
+                        .put_json(
+                            "rumble",
+                            &(generation, sequence, (*low, *high) == (600, 1200)),
+                        )
+                        .map_err(|_| InterfaceError::ProviderFailed)?;
+                }
+                HapticEffect::Pcm {
+                    first_frame,
+                    samples,
+                } => {
+                    assert!(report.stream.haptics_pcm);
+                    assert_eq!(samples.len(), 80);
+                    let value = samples[0];
+                    assert!(samples.iter().all(|&v| v == value));
+                    if *first_frame == 0 {
+                        packet = Some((generation, sequence, value, 0));
+                    }
+                    assert_eq!(packet, Some((generation, sequence, value, *first_frame)));
+                    packet = Some((generation, sequence, value, *first_frame + 80));
+                    if *first_frame == 160 {
+                        store
+                            .put_json(
+                                "haptics",
+                                &(generation, sequence, value == [-2500, -2500], 240),
+                            )
+                            .map_err(|_| InterfaceError::ProviderFailed)?;
+                        packet = None;
+                    }
+                }
+            }
+            d.fulfill(Ok(()))
+        },
     )?;
     // Keep disk writes out of the fragment loop. The host offers a synthetic
     // 240-frame mix in three fragments. Check *each* one before committing a

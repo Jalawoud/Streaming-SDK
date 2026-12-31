@@ -288,6 +288,13 @@ impl Listeners {
                 &self.connection,
                 false,
             );
+            processing.haptics.start_samples(
+                info,
+                &self.subject,
+                generation.clone(),
+                &self.connection,
+                true,
+            );
             processing.pads.start_samples(
                 info,
                 &self.subject,

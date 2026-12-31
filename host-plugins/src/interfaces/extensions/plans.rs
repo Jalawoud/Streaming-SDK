@@ -12,13 +12,16 @@ use streaming_host_sdk::session::{
     FRAME_PLAN, StreamInfo,
     processing::{
         AUDIO_PLAN, CAPTURE_OBSERVE, CaptureObservation, ENCODER_OBSERVE, ENCODER_PLAN,
-        EncoderObservation, GAMEPAD_OBSERVE, GAMEPAD_PLAN, GamepadObservation, INPUT_PLAN,
-        LAUNCH_PLAN, PCM_OBSERVE, PcmObservation,
+        EncoderObservation, GAMEPAD_FILTER, GAMEPAD_OBSERVE, GAMEPAD_PLAN, GamepadObservation,
+        HAPTICS_OBSERVE, HapticEffect, HapticsObservation, INPUT_PLAN, LAUNCH_PLAN, PCM_OBSERVE,
+        PcmObservation,
     },
 };
 use streaming_security::session::{Play, Subject};
 
-const PLAN_CHANNELS: [(&str, &str); 10] = [
+const PLAN_CHANNELS: [(&str, &str); 12] = [
+    (GAMEPAD_FILTER.name(), "gamepad_filter"),
+    (HAPTICS_OBSERVE.name(), "haptics_observe"),
     (PCM_OBSERVE.name(), "pcm_observe"),
     (GAMEPAD_OBSERVE.name(), "gamepad_observe"),
     (FRAME_PLAN.name(), "frame_plan"),
@@ -52,7 +55,12 @@ impl ProcessingScope {
             Some(ids) => format!("{:?} and {} more in graph", &ids[..16], ids.len() - 16),
         };
         role.push_str(&format!(" · processing apps {apps}"));
-        if channels.contains(&"gamepad_plan") || channels.contains(&"gamepad_observe") {
+        if channels.iter().any(|name| {
+            matches!(
+                *name,
+                "gamepad_plan" | "gamepad_observe" | "gamepad_filter" | "haptics_observe"
+            )
+        }) {
             let slots = match self.gamepad_slots.unwrap_or(u16::MAX) {
                 0 => "none".into(),
                 u16::MAX => "all authorized".into(),
@@ -91,6 +99,33 @@ impl ProcessingScope {
                         && play.is_some_and(|p| p.stream == &r.stream)
                         && self.slots(r.stream.app_id).is_some();
                 }
+                "haptics_observe" => {
+                    let Ok(r) = serde_json::from_str::<HapticsObservation>(&run.payload) else {
+                        return false;
+                    };
+                    return run.mode == Mode::Broadcast
+                        && r.stream.controller
+                        && r.sequence != 0
+                        && r.slot < 16
+                        && play.is_some_and(|p| p.stream == &r.stream)
+                        && self
+                            .slots(r.stream.app_id)
+                            .is_some_and(|mask| mask & (1 << r.slot) != 0)
+                        && match r.effect {
+                            HapticEffect::Rumble { .. } => true,
+                            HapticEffect::Pcm {
+                                first_frame,
+                                samples,
+                            } => {
+                                let offset = usize::from(first_frame);
+                                r.stream.haptics_pcm
+                                    && offset.is_multiple_of(PcmObservation::MAX_FRAMES)
+                                    && samples.len() == PcmObservation::MAX_FRAMES
+                                    && offset + samples.len()
+                                        <= streaming_host_sdk::stream::GAMEPAD_HAPTICS_BYTES / 4
+                            }
+                        };
+                }
                 "gamepad_observe" => {
                     let Ok(r) = serde_json::from_str::<GamepadObservation>(&run.payload) else {
                         return false;
@@ -118,11 +153,12 @@ impl ProcessingScope {
                 channel,
                 "encoder_plan" | "encoder_observe" | "capture_observe"
             ) || play.is_some())
+            && (channel != "gamepad_filter" || (info.controller && play.is_some()))
             && play.is_none_or(|p| p.stream == &info)
             && (channel == "frame_plan"
-                || self
-                    .slots(info.app_id)
-                    .is_some_and(|mask| channel != "gamepad_plan" || mask != 0))
+                || self.slots(info.app_id).is_some_and(|mask| {
+                    !matches!(channel, "gamepad_plan" | "gamepad_filter") || mask != 0
+                }))
     }
 }
 
@@ -205,7 +241,10 @@ impl HookConfig {
                 .plan_channel()
                 .ok_or("a scoped worker can participate only in session plan hooks")?;
             matched = true;
-            gamepad |= matches!(channel, "gamepad_plan" | "gamepad_observe");
+            gamepad |= matches!(
+                channel,
+                "gamepad_plan" | "gamepad_observe" | "gamepad_filter" | "haptics_observe"
+            );
         }
         if !matched || (scope.gamepad_slots.is_some() && !gamepad) {
             return Err("a session scope requires the corresponding plan hook".into());
@@ -299,12 +338,15 @@ impl Provider {
         };
         let mut gates = Vec::with_capacity(1 + self.layers.len());
         let mut add = |endpoint: &crate::interfaces::Endpoint| {
-            if matches!(channel, "pcm_observe" | "gamepad_observe") {
+            if matches!(
+                channel,
+                "pcm_observe" | "gamepad_observe" | "gamepad_filter" | "haptics_observe"
+            ) {
                 let scope = endpoint.session_scope.as_ref()?;
                 if scope.clients.is_none()
                     || scope.seats.is_none()
                     || scope.applications.is_none()
-                    || (channel == "gamepad_observe" && scope.gamepad_slots.is_none())
+                    || (channel != "pcm_observe" && scope.gamepad_slots.is_none())
                 {
                     return None;
                 }
@@ -327,7 +369,11 @@ impl Provider {
             gates: gates.into(),
             slots,
         };
-        (lease.active() && (!matches!(channel, "gamepad_plan" | "gamepad_observe") || slots != 0))
+        (lease.active()
+            && (!matches!(
+                channel,
+                "gamepad_plan" | "gamepad_observe" | "gamepad_filter" | "haptics_observe"
+            ) || slots != 0))
             .then_some(lease)
     }
 }
@@ -531,8 +577,10 @@ mod tests {
                 "encoder_observe",
                 "encoder_plan",
                 "frame_plan",
+                "gamepad_filter",
                 "gamepad_observe",
                 "gamepad_plan",
+                "haptics_observe",
                 "input_plan",
                 "launch_plan",
                 "pcm_observe"

@@ -706,3 +706,5 @@ local-snapshot	plugins/src/plugins/local.rs	pub fn filter_data(	Read only the bo
 local-refresh	runtime/src/plugins/sandbox/worker/linux.rs	fn start(id: String, generation: u64)	Stop scheduling private updates at the end of a worker activation
 local-limit	abi/src/constants.rs	MAX_DATA	Publish the Linux snapshot byte limit with the client plugin feature
 scope-empty	runtime/src/plugins/authority.rs	unwrap_or(Command::Unprivileged)	Keep a command without grants exclusive until teardown
+button-filter	host-runtime/crates/core/src/moonlight/extensions/controls.rs	fn install_button_filter(	Suppress only selected presses after verifying the controller grant
+feedback-sample	host-runtime/crates/core/src/moonlight/extensions/processing/observations/samples.rs	fn attach_feedback(	Observe post-limit rumble and negotiated stereo haptics
