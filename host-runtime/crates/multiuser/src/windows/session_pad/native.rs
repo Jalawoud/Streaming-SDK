@@ -1,7 +1,7 @@
 //! Only the elevated console opens VHF. A limited worker sends fixed-size
 //! controller reports, never a device ID, user, session or driver command.
 use super::*;
-use crate::{Snapshot, windows::vhf::managed};
+use crate::{Snapshot, private::Model, windows::vhf::managed};
 use std::{
     sync::{Arc, atomic::AtomicBool},
     thread,
@@ -92,10 +92,14 @@ impl Broker {
                         continue;
                     }
                     let mut tick = || -> Result<(), Fault> {
+                        let model = Model::decode(active)?;
                         if device.is_none() {
-                            device = Some(managed::Pad::open(session, &user)?);
+                            device = Some((model, managed::Pad::open(session, &user, model)?));
                         }
-                        let pad = device.as_ref().unwrap();
+                        let (attached, pad) = device.as_ref().unwrap();
+                        if *attached != model {
+                            return Err("Controller model changed during ownership".into());
+                        }
                         if let Some(state) = data.snapshot()
                             && previous != Some(state)
                             && !exit.load(SeqCst)
@@ -156,11 +160,12 @@ impl Drop for Broker {
     }
 }
 struct Client {
+    model: Model,
     page: Arc<Page>,
     _broker: Option<Broker>,
 }
 impl Client {
-    fn attach(page: Arc<Page>, broker: Option<Broker>) -> Result<Self, Fault> {
+    fn attach(page: Arc<Page>, broker: Option<Broker>, model: Model) -> Result<Self, Fault> {
         let start = Instant::now();
         while page.word(STATUS).load(SeqCst) != 0 {
             if start.elapsed() > Duration::from_secs(2) {
@@ -169,9 +174,10 @@ impl Client {
             thread::sleep(Duration::from_millis(5));
         }
         page.word(ACTIVE)
-            .compare_exchange(0, 1, SeqCst, SeqCst)
+            .compare_exchange(0, model as u32, SeqCst, SeqCst)
             .map_err(|_| ERROR)?;
         let client = Self {
+            model,
             page,
             _broker: broker,
         };
@@ -187,6 +193,9 @@ impl Client {
     }
 }
 impl Channel for Client {
+    fn model(&self) -> Model {
+        self.model
+    }
     fn publish(&self, report: &[u8; 12]) -> Result<(), Fault> {
         self.page.word(SEQUENCE).fetch_add(1, SeqCst);
         for (i, bytes) in report.as_chunks::<4>().0.iter().enumerate() {
@@ -213,15 +222,16 @@ impl Drop for Client {
 }
 
 pub fn native_worker_pads(pid: u32, session: u32) -> PrivatePads {
-    PrivatePads::new(move || {
+    PrivatePads::with_preference(move |hint| {
         Ok(Box::new(Client::attach(
             Arc::new(Page::open_broker(pid, session)?),
             None,
+            Model::select(hint, Model::Xbox),
         )?))
     })
 }
 pub(crate) fn console_pads() -> PrivatePads {
-    PrivatePads::new(move || {
+    PrivatePads::with_preference(move |hint| {
         let mut session = 0;
         let user = account(&std::env::var("USERNAME").map_err(|_| IDENTITY)?)?;
         // SAFETY: verify only the actual host identity and interactive session.
@@ -234,7 +244,12 @@ pub(crate) fn console_pads() -> PrivatePads {
             return Err(IDENTITY.into());
         }
         let broker = Broker::start(std::process::id(), session, sid_text(&user)?)?;
-        Ok(Box::new(Client::attach(broker.page.clone(), Some(broker))?))
+        // Without a hint, avoid competing for a second XInput slot.
+        Ok(Box::new(Client::attach(
+            broker.page.clone(),
+            Some(broker),
+            Model::select(hint, Model::DualShock),
+        )?))
     })
 }
 
@@ -248,6 +263,7 @@ fn worker_report_is_fixed_size_and_coherent() {
     assert!(Page::create(&name, &users, true).is_err());
     assert!(Page::open_broker(pid, 18).is_err());
     let client = Client {
+        model: Model::DualShock,
         page: Arc::new(Page::open_broker(pid, 17).unwrap()),
         _broker: None,
     };

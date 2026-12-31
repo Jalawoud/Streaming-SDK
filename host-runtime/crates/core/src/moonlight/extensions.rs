@@ -121,6 +121,8 @@ pub(crate) struct Extensions {
     pub(super) worker: Option<DesktopWorker>,
     #[cfg(windows)]
     session_audio: bool,
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    pub(super) worker_audio_budget: Option<std::time::Duration>,
     listeners: Listeners,
     #[cfg(all(test, target_os = "linux"))]
     pub(super) test_frame_plan: bool,
@@ -356,6 +358,13 @@ impl Pairing {
             callbacks,
         });
         Ok(self)
+    }
+
+    /// Request a best-effort endpoint check before the first worker launch.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    pub fn with_worker_audio_budget(mut self, budget: std::time::Duration) -> Self {
+        self.extensions.worker_audio_budget = Some(budget);
+        self
     }
 
     /// Require a verified render endpoint on non-console Windows desktops.
@@ -654,10 +663,23 @@ impl Bindings {
         }
     }
 
+    #[cfg(windows)]
+    fn controller_context(&self, context: &ProviderContext) -> ProviderContext {
+        let hint = self
+            .client
+            .as_ref()
+            .filter(|s| s.controller_enabled && s.controller_allowed())
+            .map(|s| s.windows_gamepad.player_one_hint())
+            .unwrap_or_default();
+        context.clone().with_gamepad(hint)
+    }
+
     pub(super) fn application(
         &self,
         context: &ProviderContext,
     ) -> impl FnMut(ApplicationPhase) + '_ {
+        #[cfg(windows)]
+        let context = &self.controller_context(context);
         self.install(
             context,
             &[Callback::Application],
@@ -799,6 +821,8 @@ impl Bindings {
                         if callbacks.permits(Callback::Input)
                             || callbacks.permits(Callback::Feedback)
                         {
+                            #[cfg(windows)]
+                            let context = &self.controller_context(context);
                             factory.input(&bound.info, context, &mut apply, &mut poll);
                         }
                         (apply, poll)

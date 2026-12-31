@@ -117,17 +117,18 @@ pub(crate) struct Pad {
     created: bool,
 }
 impl Pad {
-    pub(crate) fn open(session: u32, sid: &str) -> Result<Self, Fault> {
-        let model = if super::session()? == session {
+    pub(crate) fn open(session: u32, sid: &str, model: Model) -> Result<Self, Fault> {
+        let (mut driver, root) = connect()?;
+        let model = if model == Model::DualSense && !driver.supports(vhf::DUALSENSE) {
+            let _ = Logger::stderr(crate::MODULE_ID).log_warning(
+                "DualSense profile unavailable",
+                "The managed controller driver does not support DualSense",
+                "The broker will try a private DualShock 4 instead",
+            );
             Model::DualShock
         } else {
-            Model::Xbox
+            model
         };
-        Self::open_model(session, sid, model)
-    }
-
-    fn open_model(session: u32, sid: &str, model: Model) -> Result<Self, Fault> {
-        let (mut driver, root) = connect()?;
         if !driver.supports(model.profile()) || !driver.feedback_supported() {
             return Err(LOST.into());
         }
@@ -422,7 +423,7 @@ fn managed_neutral() {
         unsafe { windows_sys::Win32::System::RemoteDesktop::WTSGetActiveConsoleSessionId() };
     assert!(!matches!(session, 0 | u32::MAX));
     for model in [Model::DualShock, Model::Xbox] {
-        let pad = Pad::open_model(session, &user, model).unwrap();
+        let pad = Pad::open(session, &user, model).unwrap();
         pad.write(Snapshot::default()).unwrap();
         pad.poll().unwrap();
         let ids = pad.policy.instances.clone();

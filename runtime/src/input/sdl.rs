@@ -704,6 +704,7 @@ impl Pads {
                     sample.local_shortcuts(index, state.buttons);
                     continue;
                 }
+                sample.dualsense = u16::from(pad.model == SdlModel::DualSense);
                 sample.touchpad = match family {
                     Family::PlayStation | Family::Steam => pad.touchpad(0),
                     _ => None,
@@ -1081,6 +1082,7 @@ mod tests {
         let (sample, label) = capture.read_matching(|id| id == handheld.id).unwrap();
         assert_eq!(label, Some("SDL mapped gamepad"));
         assert_eq!(sample.primary.unwrap().buttons, 0x2000);
+        assert_eq!(sample.dualsense, 0);
 
         let dualsense = VirtualPad::attach(true);
         let dualsense_id = dualsense.id;
@@ -1100,6 +1102,7 @@ mod tests {
         dualsense.axis(Axis::SDL_CONTROLLER_AXIS_TRIGGERRIGHT, i16::MAX);
         let (sample, label) = capture.read_matching(matches).unwrap();
         assert_eq!(label, Some("SDL DualSense"));
+        assert_eq!(sample.dualsense, 1);
         assert_eq!(
             sample.primary,
             Some(Pad {

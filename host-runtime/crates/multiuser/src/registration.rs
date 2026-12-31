@@ -153,6 +153,13 @@ impl Controller {
         }
     }
 
+    // Only newly created RDP desktops can publish their first output after
+    // the game has chosen its audio device. Keep time for the application
+    // launch inside the broker's cold-start budget.
+    pub fn startup_audio_budget(&self) -> Option<std::time::Duration> {
+        matches!(self, Self::Worker(_)).then_some(std::time::Duration::from_secs(22))
+    }
+
     pub fn session_audio(&self) -> bool {
         matches!(self, Self::Driver(_))
     }

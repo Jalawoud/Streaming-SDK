@@ -68,6 +68,7 @@ pub mod encoder;
 mod network;
 #[path = "../../../modules/host/layers/src/plugin_cleanup.rs"]
 pub mod plugin_cleanup;
+pub mod retained_gamepad;
 mod plugin_network;
 mod policy;
 #[path = "../../../modules/host/layers/src/stream_layers/mod.rs"]

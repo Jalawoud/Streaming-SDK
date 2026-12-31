@@ -2892,6 +2892,168 @@ fn retired_fields_import_once_and_stay_out_of_core_edits() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn desktop_retained_worker_exposes_generation_and_only_accepts_matching_quit() {
+    use serde_json::{Value, json};
+    let db = Database::new();
+    let feature = ClientFeature {
+        provider: "multiuser",
+        feature: "multiseat",
+        client: "core.multiseat",
+        version: 1,
+        capability: || Some("console"),
+        exclusive: Some(streaming_host_sdk::session::ExclusiveLaunch {
+            namespace: "seat-v1",
+            selector: "pairedSeatV1",
+        }),
+    };
+    let mut svc = Service::configure(&db, |p| {
+        apollo::install(p)
+            .with_client_feature(feature)
+            .unwrap()
+            .with_session_worker(
+                feature.provider,
+                "seat-v1",
+                "isolated",
+                Box::new(move |_, _, _, _| {
+                    let mut cancelled = false;
+                    Ok(Box::new(move |message, _, out| {
+                        let request: Value = serde_json::from_slice(message)?;
+                        let reply =
+                            if request.get("Start").is_some() || request.get("Resume").is_some() {
+                                json!({"Reserved": 50000})
+                            } else if request.get("Delivered").is_some() {
+                                json!("Acknowledged")
+                            } else if let Some(id) = request.get("Cancel") {
+                                assert_eq!(id, 1);
+                                cancelled = true;
+                                json!("Cancelled")
+                            } else if cancelled {
+                                json!("Empty")
+                            } else {
+                                json!("Retained")
+                            };
+                        out.extend(serde_json::to_vec(&reply)?);
+                        Ok(())
+                    }))
+                }),
+            )
+            .unwrap()
+    });
+    svc.enable_streaming();
+    let device = Device::new();
+    let other = Device::new();
+    let pin = &svc.pairing.host.cert;
+    for d in [&device, &other] {
+        svc.pairing.host.trust(&d.cert, None).unwrap();
+    }
+    let call = |path: &str| https(&svc.server, pin, Some(&device), path);
+    let path = "/seat-v1/isolated/launch?appid=1&mode=1280x720x60&rikey=88888888888888888888888888888888&rikeyid=5";
+    let info = "/seat-v1/isolated/serverinfo";
+    assert!(call(path).contains("sessionUrl0"));
+    let until = std::time::Instant::now() + Duration::from_secs(3);
+    let status = loop {
+        let status = call(info);
+        if status.contains("WorkerGeneration") {
+            break status;
+        }
+        assert!(std::time::Instant::now() < until, "{status}");
+        thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(field(&status, "currentgame"), "1");
+    let generation = field(&status, "WorkerGeneration");
+    assert_eq!(generation.len(), 32);
+    assert!(!call("/serverinfo").contains("WorkerGeneration"));
+    assert!(!https(&svc.server, pin, Some(&other), info).contains("WorkerGeneration"));
+    let quit = format!("/seat-v1/isolated/cancel?pairedSessionApp=1&workerGeneration={generation}");
+    for bad in [
+        quit.replace(&generation, "00000000000000000000000000000000"),
+        quit.replace("App=1", "App=2"),
+        quit.replace("/seat-v1/isolated", ""),
+        quit.replace("isolated", "console"),
+        format!("{quit}&pairedSessionApp=1"),
+    ] {
+        assert!(!call(&bad).contains("<cancel>1"), "{bad}");
+    }
+    assert!(!https(&svc.server, pin, Some(&other), &quit).contains("<cancel>1"));
+    assert!(call(&path.replace("launch", "resume")).contains("sessionUrl0"));
+    assert_eq!(field(&call(info), "WorkerGeneration"), generation);
+    assert!(call(&quit).contains("<cancel>1"));
+    assert!(!call(&quit).contains("<cancel>1"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn desktop_worker_failures_reach_the_client_and_matching_audit_without_private_data() {
+    use std::io;
+    use streaming_host_sdk::session::WorkerDiagnostic;
+    let db = Database::new();
+    let feature = ClientFeature {
+        provider: "multiuser",
+        feature: "multiseat",
+        client: "core.multiseat",
+        version: 1,
+        capability: || Some("console"),
+        exclusive: Some(streaming_host_sdk::session::ExclusiveLaunch {
+            namespace: "seat-v1",
+            selector: "pairedSeatV1",
+        }),
+    };
+    let attempt = std::sync::atomic::AtomicUsize::new(0);
+    let mut svc = Service::configure(&db, |p| {
+        apollo::install(p)
+            .with_client_feature(feature)
+            .unwrap()
+            .with_session_worker(
+                feature.provider,
+                "seat-v1",
+                "isolated",
+                Box::new(move |_, _, _, _| {
+                    match attempt.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                        0 => Err(io::Error::other(WorkerDiagnostic(
+                            "RDP sign-in failed",
+                            Some(42),
+                        ))),
+                        1 => Ok(Box::new(|_, _, _| {
+                            Err(io::Error::new(io::ErrorKind::BrokenPipe, "private payload"))
+                        })),
+                        _ => Ok(Box::new(|_, _, out| {
+                            out.extend_from_slice(br#"{"Failed":"Output"}"#);
+                            Ok(())
+                        })),
+                    }
+                }),
+            )
+            .unwrap()
+    });
+    svc.enable_streaming();
+    let device = Device::new();
+    svc.pairing.host.trust(&device.cert, None).unwrap();
+    for expected in [
+        "Desktop worker startup: RDP sign-in failed (code 42)",
+        "Desktop launch: broken pipe",
+        "Desktop worker could not prepare the remote display",
+    ] {
+        let reply = https(
+            &svc.server,
+            &svc.pairing.host.cert,
+            Some(&device),
+            "/seat-v1/isolated/launch?appid=1&mode=1280x720x60&rikey=88888888888888888888888888888888&rikeyid=5",
+        );
+        assert!(
+            reply.contains("status_code=\"404\" status_message=\"STREAM_TARGET_UNAVAILABLE\""),
+            "{reply}"
+        );
+        assert!(!reply.contains("private payload") && !reply.contains("sessionUrl0"));
+        assert_eq!(field(&reply, "status_detail"), expected);
+        let id: u64 = field(&reply, "audit_id").parse().unwrap();
+        let events = svc.audit.snapshot().unwrap();
+        let event = events.iter().find(|event| event.id.get() == id).unwrap();
+        assert_eq!(event.condition.error.as_deref(), Some(expected));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn one_pin_routes_only_verified_desktop_requests_to_the_worker() {
     check_desktop_requests(simulated_desktop);
 }

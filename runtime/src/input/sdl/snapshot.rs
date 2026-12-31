@@ -468,6 +468,7 @@ impl Broker {
         self.effects(focused);
 
         let mut snapshots = [PadSnapshot::default(); LIMIT];
+        let mut dualsense = 0;
         let mut count = 0;
         {
             let _lock = JoystickLock::acquire();
@@ -481,6 +482,9 @@ impl Broker {
                 else {
                     continue;
                 };
+                if device.model == super::SdlModel::DualSense {
+                    dualsense |= 1 << index;
+                }
                 snapshots[count] = capture(
                     device,
                     binding,
@@ -501,6 +505,7 @@ impl Broker {
                 .map(|p| [p.lx, p.ly, p.rx, p.ry])
         });
         let mut sample = self.map(snapshots, enabled, focused)?;
+        sample.dualsense = dualsense;
         if enabled && focused {
             if let Some(p) = &mut sample.primary {
                 self.pads

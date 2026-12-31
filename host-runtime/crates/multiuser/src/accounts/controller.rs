@@ -1,6 +1,7 @@
 //! Console-owned controller and private seat channel. The account record is
 //! never exposed to a network handler, the scheduler or the streaming worker.
 #![allow(unsafe_code)]
+use super::handshake::{failure, session};
 use super::{DesktopAccount, broker, selection, valid_id, verified};
 use crate::windows::account;
 use std::{
@@ -87,36 +88,27 @@ impl Controller {
         height: u32,
         preferences: &streaming_host_sdk::settings::Values,
     ) -> io::Result<Self> {
-        Self::open(store, id, width, height, preferences).inspect_err(|_| {
-            let _ = streaming_host_sdk::logging::Logger::stderr(crate::MODULE_ID).log_warning(
-                "Isolated Windows sign-in unavailable",
-                "The selected account, Windows sign-in or session ownership could not be verified",
-                "No other profile is substituted. Check the device mapping and local sign-in setup",
-            );
-        })
-    }
-
-    fn open(
-        store: &Arc<dyn ProtectedStateStore>,
-        id: &str,
-        width: u32,
-        height: u32,
-        preferences: &streaming_host_sdk::settings::Values,
-    ) -> io::Result<Self> {
         if !enabled()
             || !valid_id(id)
             || !(640..=7680).contains(&width)
             || !(480..=4320).contains(&height)
         {
-            return Err(unavailable());
+            return Err(failure(
+                "Windows desktop controller disabled, invalid device ID or unsupported dimensions",
+            ));
         }
-        let selected = selection(preferences).map_err(|_| unavailable())?;
-        let console = std::env::var("USERNAME").map_err(|_| unavailable())?;
-        let console_sid = account(&console).map_err(|_| unavailable())?;
+        let selected = selection(preferences)
+            .map_err(|_| failure("Invalid Windows desktop account selection"))?;
+        let console = std::env::var("USERNAME")
+            .map_err(|_| failure("Windows console identity is unavailable"))?;
+        let console_sid =
+            account(&console).map_err(|_| failure("Windows console account lookup failed"))?;
         // SAFETY: pseudo-handle for this process. An environment variable cannot
         // grant access to another identity.
         if !crate::pacing::matches_player(unsafe { GetCurrentProcess() }, &console_sid) {
-            return Err(unavailable());
+            return Err(failure(
+                "Windows console process identity did not match the console account",
+            ));
         }
         // The console user cannot sign in twice, and has no password here. The
         // paired account owns the desktop shell. The worker and its games
@@ -125,27 +117,38 @@ impl Controller {
         let bytes;
         let user = match selected {
             DesktopAccount::Paired | DesktopAccount::Console => {
-                bytes = Zeroizing::new(
+                bytes = super::worker_binding(
+                    &selected,
                     store
                         .get_secret(&format!("players/v1/{id}"))
-                        .map_err(|_| unavailable())?
-                        .ok_or_else(unavailable)?,
-                );
-                verified(&bytes, account).map_err(|_| unavailable())?
+                        .map(|value| value.map(Zeroizing::new))
+                        .map_err(|_| super::UNAVAILABLE),
+                    || super::native::first_worker_binding(store, id),
+                )
+                .map_err(failure)?;
+                verified(&bytes, account).map_err(|_| {
+                    failure("Paired Windows desktop account record or identity did not verify")
+                })?
             }
             DesktopAccount::Named(name) => super::Record {
                 name,
-                sid: account(name).map_err(|_| unavailable())?,
+                sid: account(name)
+                    .map_err(|_| failure("Selected Windows desktop account lookup failed"))?,
                 password: &[],
             },
         };
         if user.sid == console_sid {
-            return Err(unavailable());
+            return Err(failure(
+                "The desktop account must differ from the console account",
+            ));
         }
         if broker::active(user.name) != Err(broker::Availability::SignedOut) {
-            return Err(unavailable());
+            return Err(failure(
+                "Windows could not verify that the desktop account is signed out",
+            ));
         }
-        let machine = std::env::var("COMPUTERNAME").map_err(|_| unavailable())?;
+        let machine = std::env::var("COMPUTERNAME")
+            .map_err(|_| failure("Windows computer name is unavailable"))?;
         let mut frame = Zeroizing::new(Vec::with_capacity(514));
         frame.extend_from_slice(b"\0\0AMS1\x03");
         frame.push(if hosted {
@@ -160,7 +163,7 @@ impl Controller {
             .take(if user.password.is_empty() { 2 } else { 3 })
         {
             if field.is_empty() || field.len() > 128 {
-                return Err(unavailable());
+                return Err(failure("Invalid Windows desktop sign-in field length"));
             }
             frame.extend_from_slice(&(field.len() as u16).to_le_bytes());
             frame.extend_from_slice(field);
@@ -171,9 +174,11 @@ impl Controller {
         let size = (frame.len() - 2) as u16;
         frame[..2].copy_from_slice(&size.to_le_bytes());
         let directory = super::helper_directory()?;
-        let shell =
-            std::path::PathBuf::from(std::env::var_os("SystemRoot").ok_or_else(unavailable)?)
-                .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        let shell = std::path::PathBuf::from(
+            std::env::var_os("SystemRoot")
+                .ok_or_else(|| failure("Windows system directory is unavailable"))?,
+        )
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
         let physical = if crate::windows::native::enabled() {
             crate::windows::ConsolePad::bind().unwrap_or_else(|_| {
                 let _ = streaming_host_sdk::logging::Logger::stderr(crate::MODULE_ID).log_warning(
@@ -242,11 +247,11 @@ impl Controller {
         let reply = controller
             .reader
             .recv_timeout(Duration::from_secs(52))
-            .map_err(|_| unavailable())??;
-        if &reply[..6] != b"AMS2\x02\x01" || reply[10] != 0 {
-            return Err(unavailable());
-        }
-        controller.session = u32::from_le_bytes(reply[6..10].try_into().unwrap());
+            .map_err(|e| match e {
+                std::sync::mpsc::RecvTimeoutError::Timeout => io::ErrorKind::TimedOut,
+                std::sync::mpsc::RecvTimeoutError::Disconnected => io::ErrorKind::BrokenPipe,
+            })??;
+        controller.session = session(&reply)?;
         controller.check()?;
         if crate::windows::native::enabled() {
             // Both desktops run the console user's games in hosted mode. Only
@@ -283,7 +288,9 @@ impl Controller {
             || account(&self.name) != Ok(self.sid)
             || broker::active(&self.name) != Ok(self.session)
         {
-            return Err(unavailable());
+            return Err(failure(
+                "Windows desktop session ownership verification failed",
+            ));
         }
         Ok(())
     }
@@ -295,10 +302,10 @@ impl Controller {
         let input = self.child.stdin.as_mut().ok_or_else(unavailable)?;
         input.write_all(&(msg.len() as u32).to_le_bytes())?;
         input.write_all(msg)?;
-        let result = self
-            .reader
-            .recv_timeout(timeout)
-            .map_err(|_| unavailable())??;
+        let result = self.reader.recv_timeout(timeout).map_err(|e| match e {
+            std::sync::mpsc::RecvTimeoutError::Timeout => io::ErrorKind::TimedOut,
+            std::sync::mpsc::RecvTimeoutError::Disconnected => io::ErrorKind::BrokenPipe,
+        })??;
         self.check()?;
         Ok(result)
     }

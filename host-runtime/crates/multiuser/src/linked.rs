@@ -89,6 +89,13 @@ mod tests {
                 DesktopProfile::Interactive
             );
         }
+        for controller in [&private, &driver, &Controller::Managed] {
+            assert_eq!(controller.startup_audio_budget(), None);
+        }
+        assert_eq!(
+            worker.startup_audio_budget(),
+            Some(std::time::Duration::from_secs(22))
+        );
         let options = worker.launch_options();
         assert_eq!(
             options.profile,

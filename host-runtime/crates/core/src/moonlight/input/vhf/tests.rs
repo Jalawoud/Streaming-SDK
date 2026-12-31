@@ -413,7 +413,7 @@ fn auto_selection_respects_motion_and_touchpad_switches() {
     let logger = Logger::new(|_| Ok(()));
     let mut settings = crate::config::Settings::default();
     let choose = |settings: &crate::config::Settings| {
-        Preference::for_launch(GamepadMode::Auto, settings, None, &logger)
+        Preference::for_launch(GamepadMode::Auto, settings, None, None, &logger)
     };
     let unknown = InputEvent::GamepadConnected {
         pad: 0,
@@ -497,3 +497,72 @@ fn driver_retry_preserves_the_access_error_and_recovers_on_the_next_open() {
 }
 
 mod retained;
+
+#[test]
+fn replacement_player_one_gets_the_standard_launch_preference() {
+    let logger = Logger::new(|_| Ok(()));
+    let hint = |app, host, mask| {
+        Preference::resolve(app, Some(host), Some(mask), &logger).player_one_hint()
+    };
+    let ps = hint(GamepadMode::Inherit, "auto", "1");
+    assert_eq!(ps.family, Some(GamepadFamily::PlayStation));
+    assert_eq!(ps.mode, GamepadMode::Auto);
+    for mask in ["0", "2", "65536", "invalid"] {
+        assert_eq!(hint(GamepadMode::Auto, "vhf_ds5", mask).family, None);
+    }
+    let xbox = hint(GamepadMode::Inherit, "vhf_xbox", "1");
+    assert_eq!(xbox.family, Some(GamepadFamily::Xbox));
+    assert_eq!(
+        hint(GamepadMode::Inherit, "vhf_ds5", "0").mode,
+        GamepadMode::DualSense
+    );
+    assert_eq!(
+        hint(GamepadMode::DualShock4, "vhf_xbox", "0").mode,
+        GamepadMode::DualShock4
+    );
+    assert_eq!(
+        hint(GamepadMode::XboxOne, "vhf_ds5", "1").mode,
+        GamepadMode::XboxOne
+    );
+}
+
+#[test]
+fn exact_launch_model_is_shared_by_standard_and_replacement_pads() {
+    let logger = Logger::new(|_| Ok(()));
+    let auto = Preference::resolve(GamepadMode::Auto, None, Some("3"), &logger);
+    let launch = |p: Preference| p.preferred(0, InputEvent::GamepadArrival { pad: 0 });
+    let ds5 = auto.with_dualsense(Some("1"), &logger);
+    assert_eq!(launch(ds5), DUALSENSE);
+    assert_eq!(ds5.preferred(0, announce(0)), DUALSENSE);
+    assert_eq!(ds5.preferred(1, report(1)), DUALSHOCK);
+    assert_eq!(ds5.player_one_hint().mode, GamepadMode::DualSense);
+    assert_eq!(
+        ds5.player_one_hint().family,
+        Some(GamepadFamily::PlayStation)
+    );
+    for bits in [
+        None,
+        Some("0"),
+        Some("2"),
+        Some("5"),
+        Some("65536"),
+        Some("bad"),
+    ] {
+        let legacy = auto.with_dualsense(bits, &logger);
+        assert_eq!(launch(legacy), DUALSHOCK);
+        assert_eq!(legacy.player_one_hint().mode, GamepadMode::Auto);
+    }
+    let fixed = Preference::resolve(
+        GamepadMode::Inherit,
+        Some("vhf_xbox_one"),
+        Some("1"),
+        &logger,
+    )
+    .with_dualsense(Some("1"), &logger);
+    assert_eq!(launch(fixed), XBOX_ONE);
+    assert_eq!(fixed.player_one_hint().mode, GamepadMode::XboxOne);
+    let fixed = Preference::resolve(GamepadMode::DualShock4, None, Some("1"), &logger)
+        .with_dualsense(Some("1"), &logger);
+    assert_eq!(launch(fixed), DUALSHOCK);
+    assert_eq!(fixed.player_one_hint().mode, GamepadMode::DualShock4);
+}

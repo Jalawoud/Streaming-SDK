@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{io::Write, sync::atomic::AtomicU32};
 use streaming_host_sdk::{
-    session::{WorkerChannel, WorkerFactory},
+    session::{WorkerChannel, WorkerDiagnostic, WorkerFactory},
     settings::Values,
 };
 use streaming_security::callbacks::{Callback, Callbacks};
@@ -16,7 +16,6 @@ pub type DesktopChannel = Box<dyn FnMut(&[u8], Duration) -> io::Result<Zeroizing
 type Owner = [u8; 32];
 const BUSY: &str = "This pairing already owns a desktop or its previous desktop is still closing";
 const MISSING: &str = "The independent desktop has no matching retained application";
-const FAILED: &str = "Windows could not start and verify the independent desktop worker";
 const START: Duration = Duration::from_secs(80);
 const RESUME: Duration = Duration::from_secs(120);
 
@@ -31,6 +30,7 @@ pub(crate) struct Broker {
 }
 
 struct Seat {
+    generation: String,
     preferences: Values,
     requests: mpsc::SyncSender<Call>,
     entry: protocol::Entry,
@@ -42,8 +42,9 @@ struct Seat {
     access: AtomicU32,
 }
 struct Call {
+    cancel: bool,
     message: Zeroizing<Vec<u8>>,
-    result: mpsc::Sender<u16>,
+    result: mpsc::Sender<Result<u16, String>>,
     delivered: mpsc::Receiver<bool>,
 }
 
@@ -65,16 +66,61 @@ enum Request {
     Resume(BTreeMap<String, String>),
     Poll { access: u32, disconnect: bool },
     Delivered(bool),
+    Cancel(u32),
 }
 #[derive(Serialize, Deserialize)]
 enum Reply {
     Reserved(u16),
+    Failed(WorkerStage),
     Busy,
     Live,
     Retained,
     Pending,
     Empty,
     Acknowledged,
+    Cancelled,
+}
+
+// The child can identify the failed operation but cannot supply arbitrary
+// strings to the console log or to a paired client.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+enum WorkerStage {
+    Configure,
+    Pairing,
+    Policy,
+    Settings,
+    Catalog,
+    Output,
+    Route,
+    Listener,
+    Selector,
+    Authorization,
+    Launch,
+    Target,
+    Prerequisite,
+    Reservation,
+}
+impl WorkerStage {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Configure => "Desktop worker configuration failed",
+            Self::Pairing => "Desktop worker could not import the pairing",
+            Self::Policy => "Desktop worker could not verify the parent permission limits",
+            Self::Settings => "Desktop worker could not apply stream settings",
+            Self::Catalog => "Desktop worker could not import the application catalog",
+            Self::Output => "Desktop worker could not prepare the remote display",
+            Self::Route => "Desktop worker could not select a local streaming address",
+            Self::Listener => "Desktop worker could not start the RTSP session service",
+            Self::Selector => "Desktop worker could not verify the exclusive launch selector",
+            Self::Authorization => "Desktop worker denied launch authorization",
+            Self::Launch => "Desktop worker rejected invalid launch parameters",
+            Self::Target => {
+                "Desktop worker could not find the requested application or retained session"
+            }
+            Self::Prerequisite => "Desktop worker could not satisfy a required stream prerequisite",
+            Self::Reservation => "Desktop worker encountered an internal reservation error",
+        }
+    }
 }
 
 impl Pairing {
@@ -197,13 +243,74 @@ impl Broker {
         }
     }
 
-    pub(crate) fn current(&self, cert: &[u8]) -> Option<protocol::Entry> {
+    pub(crate) fn current(&self, cert: &[u8]) -> Option<(protocol::Entry, String)> {
         self.seats
             .lock()
             .ok()?
             .get(&certificate_id(cert))
             .filter(|s| s.ready.load(Ordering::Acquire))
-            .map(|s| s.entry.clone())
+            .map(|s| (s.entry.clone(), s.generation.clone()))
+    }
+
+    pub(crate) fn cancel(
+        &self,
+        pairing: &Pairing,
+        peer: IpAddr,
+        cert: &[u8],
+        fields: &compatibility::Fields<'_>,
+    ) -> Result<(), Failure> {
+        let client = pairing.request_client(Some(cert), "/cancel", |key| {
+            fields.get(key).map(|v| v.as_ref())
+        })?;
+        let grants = client.profile.policy.grants();
+        if !grants.view()
+            || !grants.catalog()
+            || !grants.allows(access::LAUNCH)
+            || client.profile.participation != client::Participation::Ordinary
+        {
+            return Err(Failure::Forbidden(
+                "The device lacks independent launch access",
+            ));
+        }
+        let app = fields
+            .get("pairedSessionApp")
+            .and_then(|s| s.parse::<u32>().ok())
+            .filter(|id| *id != 0)
+            .ok_or(Failure::Invalid)?;
+        let generation = fields.get("workerGeneration").ok_or(Failure::Invalid)?;
+        let (result, rx) = mpsc::channel();
+        let call = Call {
+            cancel: true,
+            message: Zeroizing::new(
+                serde_json::to_vec(&Request::Cancel(app)).map_err(|_| Failure::Invalid)?,
+            ),
+            result,
+            delivered: mpsc::channel().1,
+        };
+        pairing.authorize_launch(cert, || {
+            if !client.current(pairing)? {
+                return Err(Failure::Forbidden("The pairing policy changed"));
+            }
+            let seats = self.seats.lock().unwrap_or_else(|e| e.into_inner());
+            let seat = seats
+                .get(&certificate_id(cert))
+                .filter(|seat| {
+                    seat.peer == peer
+                        && seat.entry.id == app
+                        && seat.generation == generation.as_ref()
+                        && seat.initial == grants.0
+                        && seat.access.load(Ordering::Acquire) == grants.0
+                        && seat.ready.load(Ordering::Acquire)
+                })
+                .ok_or(Failure::StreamTargetUnavailable(MISSING))?;
+            seat.requests
+                .try_send(call)
+                .map_err(|_| Failure::StreamCapacity(BUSY))
+        })?;
+        rx.recv_timeout(Duration::from_secs(12))
+            .map_err(|_| Failure::DesktopWorker("Desktop quit was not confirmed".into()))?
+            .map_err(Failure::DesktopWorker)?;
+        Ok(())
     }
 
     pub(crate) fn launch(
@@ -267,9 +374,9 @@ impl Broker {
                 "Missing stream key or key identifier",
             ));
         }
-        let local = sessions
-            .calibration_local_ip(peer)
-            .map_err(|_| Failure::StreamTargetUnavailable(FAILED))?;
+        let local = sessions.calibration_local_ip(peer).map_err(|_| {
+            Failure::DesktopWorker("Could not determine the local desktop streaming address".into())
+        })?;
         let profile = pairing.device_record(cert)?;
         let preferences = pairing.protocol.desktop_values(self.provider, &profile);
         let provider = pairing
@@ -293,6 +400,7 @@ impl Broker {
                 "keyboard_mouse_backend",
                 "native_pen_touch",
                 "controller",
+                "gamepad",
                 "audio_channels",
                 "encoder",
                 "capture",
@@ -331,6 +439,7 @@ impl Broker {
         let (result, rx) = mpsc::channel();
         let (ack, delivered) = mpsc::channel();
         let call = Call {
+            cancel: false,
             message,
             result,
             delivered,
@@ -362,7 +471,11 @@ impl Broker {
                 return Err(Failure::StreamCapacity(BUSY));
             }
             let (requests, queue) = mpsc::sync_channel(1);
+            let mut generation = [0; 16];
+            aws_lc_rs::rand::fill(&mut generation)
+                .map_err(|_| Failure::DesktopWorker("Cannot allocate desktop generation".into()))?;
             let seat = Arc::new(Seat {
+                generation: data_encoding::HEXLOWER.encode(&generation),
                 preferences,
                 requests,
                 entry,
@@ -391,23 +504,29 @@ impl Broker {
                                 .upgrade()
                                 .is_some_and(|p| p.host.trusted(&cert) == Ok(true))
                     };
-                    let result = if authorized() {
-                        (broker.factory)(&id, mode.width, mode.height, &seat.preferences).and_then(
-                            |mut channel| {
-                                let result = manage(&mut channel, &seat, call, queue, authorized);
-                                // Stop advertising resume before Windows begins logoff.
-                                seat.ready.store(false, Ordering::Release);
-                                seat.live.store(false, Ordering::Release);
-                                result
-                            },
-                        )
+                    let channel = if authorized() {
+                        (broker.factory)(&id, mode.width, mode.height, &seat.preferences)
+                            .map_err(|e| diagnostic("Desktop worker startup", &e))
                     } else {
-                        Err(io::ErrorKind::PermissionDenied.into())
+                        Err("Desktop worker authorization was withdrawn before startup".into())
                     };
-                    if result.is_err() {
+                    let result = match channel {
+                        Ok(mut channel) => {
+                            let result = manage(&mut channel, &seat, call, queue, authorized);
+                            // Stop advertising resume before Windows begins logoff.
+                            seat.ready.store(false, Ordering::Release);
+                            seat.live.store(false, Ordering::Release);
+                            result
+                        }
+                        Err(reason) => {
+                            let _ = call.result.send(Err(reason.clone()));
+                            Err(reason)
+                        }
+                    };
+                    if let Err(reason) = result {
                         let _ = logger.log_warning(
                             "Desktop worker unavailable",
-                            "The private session channel or media readiness check failed",
+                            &reason,
                             "The independent desktop is retiring. The console stream is unchanged",
                         );
                     }
@@ -417,9 +536,12 @@ impl Broker {
                         .unwrap_or_else(|e| e.into_inner())
                         .remove(&owner);
                 });
-            if spawn.is_err() {
+            if let Err(error) = spawn {
                 seats.remove(&owner);
-                return Err(Failure::StreamTargetUnavailable(FAILED));
+                return Err(Failure::DesktopWorker(diagnostic(
+                    "Starting desktop broker thread",
+                    &error,
+                )));
             }
             Ok(())
         })?;
@@ -429,7 +551,23 @@ impl Broker {
             } else {
                 START
             })
-            .map_err(|_| Failure::StreamTargetUnavailable(FAILED))?;
+            .map_err(|e| {
+                Failure::DesktopWorker(
+                    match e {
+                        mpsc::RecvTimeoutError::Timeout if resume => {
+                            "Desktop resume timed out after 12 seconds"
+                        }
+                        mpsc::RecvTimeoutError::Timeout => {
+                            "Desktop startup timed out after 80 seconds"
+                        }
+                        mpsc::RecvTimeoutError::Disconnected => {
+                            "Desktop broker closed before returning a reservation"
+                        }
+                    }
+                    .into(),
+                )
+            })?
+            .map_err(Failure::DesktopWorker)?;
         if port == 0 {
             return Err(Failure::StreamCapacity(BUSY));
         }
@@ -448,10 +586,30 @@ impl Broker {
     }
 }
 
-fn exchange(channel: &mut WorkerChannel, data: &[u8], timeout: Duration) -> io::Result<Reply> {
+// Provider text and JSON errors may contain private request data. Only
+// intentionally public diagnostics, error kinds and numeric codes cross HTTPS.
+fn diagnostic(stage: &str, error: &io::Error) -> String {
+    if let Some(detail) = error
+        .get_ref()
+        .and_then(|e| e.downcast_ref::<WorkerDiagnostic>())
+    {
+        format!("{stage}: {detail}")
+    } else if let Some(code) = error.raw_os_error() {
+        format!("{stage}: {} (OS code {code})", error.kind())
+    } else {
+        format!("{stage}: {}", error.kind())
+    }
+}
+
+fn exchange(
+    channel: &mut WorkerChannel,
+    data: &[u8],
+    timeout: Duration,
+    stage: &str,
+) -> Result<Reply, String> {
     let mut reply = Zeroizing::new(Vec::new());
-    channel(data, timeout, &mut reply)?;
-    Ok(serde_json::from_slice(&reply)?)
+    channel(data, timeout, &mut reply).map_err(|e| diagnostic(stage, &e))?;
+    serde_json::from_slice(&reply).map_err(|_| format!("{stage}: invalid desktop worker response"))
 }
 
 fn manage(
@@ -460,7 +618,7 @@ fn manage(
     first: Call,
     queue: mpsc::Receiver<Call>,
     authorized: impl Fn() -> bool,
-) -> io::Result<()> {
+) -> Result<(), String> {
     let mut next = Some(first);
     let mut idle = None;
     let mut cold = true;
@@ -473,44 +631,98 @@ fn manage(
         };
         let disconnect = seat.disconnect.swap(false, Ordering::AcqRel);
         if !access::Grants(access).view() || disconnect {
+            if let Some(call) = next.take() {
+                let reason = if disconnect {
+                    "Desktop disconnected before reservation"
+                } else {
+                    "Desktop access was withdrawn before reservation"
+                };
+                let _ = call.result.send(Err(reason.into()));
+            }
             if !cold {
                 exchange(
                     channel,
-                    &serde_json::to_vec(&Request::Poll { access, disconnect })?,
+                    &serde_json::to_vec(&Request::Poll { access, disconnect })
+                        .map_err(|_| "Could not encode desktop disconnect")?,
                     short,
+                    "Desktop disconnect",
                 )?;
             }
             break;
         }
         if let Some(call) = next.take() {
-            let reply = exchange(
-                channel,
-                &call.message,
-                if cold { Duration::from_secs(35) } else { short },
-            )?;
-            match reply {
-                Reply::Reserved(port) if port != 0 => {
-                    let sent = call.result.send(port).is_ok()
-                        && call.delivered.recv_timeout(short) == Ok(true);
-                    let response = exchange(
-                        channel,
-                        &serde_json::to_vec(&Request::Delivered(sent))?,
-                        short,
-                    )?;
-                    if !matches!(response, Reply::Acknowledged) {
-                        return Err(io::Error::other(FAILED));
-                    }
-                    if !sent && cold {
-                        return Ok(());
-                    }
+            if call.cancel {
+                if cold || access != seat.initial || !seat.ready.load(Ordering::Acquire) {
+                    let _ = call.result.send(Err(MISSING.into()));
+                    continue;
                 }
-                Reply::Busy => {
-                    let _ = call.result.send(0);
+                let response = exchange(channel, &call.message, short, "Desktop quit");
+                let result = match response {
+                    Ok(Reply::Cancelled) => {
+                        seat.ready.store(false, Ordering::Release);
+                        Ok(0)
+                    }
+                    Ok(_) => Err("Desktop worker declined the selected quit request".into()),
+                    Err(reason) => {
+                        let _ = call.result.send(Err(reason.clone()));
+                        return Err(reason);
+                    }
+                };
+                let _ = call.result.send(result);
+            } else {
+                let reply = exchange(
+                    channel,
+                    &call.message,
+                    if cold { Duration::from_secs(35) } else { short },
                     if cold {
-                        return Ok(());
+                        "Desktop launch"
+                    } else {
+                        "Desktop resume"
+                    },
+                )
+                .inspect_err(|reason| {
+                    let _ = call.result.send(Err(reason.clone()));
+                })?;
+                match reply {
+                    Reply::Reserved(port) if port != 0 => {
+                        let sent = call.result.send(Ok(port)).is_ok()
+                            && call.delivered.recv_timeout(short) == Ok(true);
+                        let response = exchange(
+                            channel,
+                            &serde_json::to_vec(&Request::Delivered(sent))
+                                .map_err(|_| "Could not encode desktop delivery")?,
+                            short,
+                            "Desktop delivery acknowledgement",
+                        )?;
+                        if !matches!(response, Reply::Acknowledged) {
+                            return Err("Desktop worker did not acknowledge delivery".into());
+                        }
+                        if !sent && cold {
+                            return Ok(());
+                        }
+                    }
+                    Reply::Busy => {
+                        let _ = call.result.send(Ok(0));
+                        if cold {
+                            return Ok(());
+                        }
+                    }
+                    // A declined resume is not a transport failure. Keep polling
+                    // the retained desktop just as for a capacity refusal.
+                    Reply::Failed(stage) if !cold => {
+                        let _ = call.result.send(Err(stage.reason().into()));
+                    }
+                    other => {
+                        let reason = match other {
+                            Reply::Reserved(_) => "Desktop worker returned an invalid RTSP port",
+                            Reply::Failed(stage) => stage.reason(),
+                            _ => "Unexpected desktop reservation response",
+                        }
+                        .to_owned();
+                        let _ = call.result.send(Err(reason.clone()));
+                        return Err(reason);
                     }
                 }
-                _ => return Err(io::Error::other(FAILED)),
             }
             cold = false;
         }
@@ -519,8 +731,10 @@ fn manage(
             &serde_json::to_vec(&Request::Poll {
                 access,
                 disconnect: false,
-            })?,
+            })
+            .map_err(|_| "Could not encode desktop poll")?,
             short,
+            "Desktop status poll",
         )?;
         seat.live
             .store(matches!(state, Reply::Live), Ordering::Release);
@@ -536,7 +750,7 @@ fn manage(
                 }
             }
             Reply::Empty => break,
-            _ => return Err(io::Error::other(FAILED)),
+            _ => return Err("Unexpected desktop status response".into()),
         }
         next = queue.recv_timeout(Duration::from_millis(400)).ok();
     }
@@ -563,6 +777,51 @@ fn write(output: &mut impl Write, reply: Reply) -> Result<(), Error> {
     Ok(())
 }
 
+// Count display preparation against the same budget. Bound even a stalled
+// COM query; the probe holds no audio stream and cannot change routing.
+#[cfg(any(test, all(windows, target_arch = "x86_64")))]
+fn await_worker_audio(start: Instant, budget: Duration, ready: fn() -> bool) -> bool {
+    let deadline = start + budget.min(Duration::from_secs(23));
+    if Instant::now() >= deadline {
+        return false;
+    }
+    let (send, receive) = mpsc::channel();
+    if thread::Builder::new()
+        .name("worker-audio-ready".into())
+        .spawn(move || {
+            while Instant::now() < deadline {
+                if ready() {
+                    let _ = send.send(());
+                    return;
+                }
+                thread::sleep(Duration::from_millis(200));
+            }
+        })
+        .is_err()
+    {
+        return false;
+    }
+    receive
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .is_ok()
+}
+
+#[test]
+fn worker_audio_retries_late_devices_but_never_extends_spent_budget() {
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    assert!(await_worker_audio(
+        Instant::now(),
+        Duration::from_secs(2),
+        || { CALLS.fetch_add(1, Ordering::Relaxed) > 0 }
+    ));
+    assert!(!await_worker_audio(Instant::now(), Duration::ZERO, || true));
+    assert!(!await_worker_audio(
+        Instant::now(),
+        Duration::from_millis(20),
+        || false
+    ));
+}
+
 /// Only called after the distribution verifies the worker token, interactive
 /// session, private pipe server and the exclusive selector's local capability.
 pub fn run_desktop_worker(
@@ -573,52 +832,85 @@ pub fn run_desktop_worker(
     let Request::Start(setup, fields) = read(&mut pipe)? else {
         return Err("Expected desktop initialization".into());
     };
-    let mut pairing = configure(Pairing::temporary()?)?;
-    pairing.extensions.managed_desktop = true;
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    let started = Instant::now();
     let cert = &setup.cert;
-    pairing
-        .host
-        .trust_with_defaults(cert, None, serde_json::from_value(setup.profile.clone())?)?;
-    if let Some(provider) = setup.provider.as_ref() {
-        let key = data_encoding::HEXLOWER.encode(&crate::identity::hash(&[cert]));
-        pairing
-            .host
-            .records
-            .put(&format!("client-provider/{key}"), provider)?;
+    let mut stage = WorkerStage::Configure;
+    let initialized = (|| -> Result<_, Error> {
+        let mut pairing = configure(Pairing::temporary()?)?;
+        pairing.extensions.managed_desktop = true;
+
+        stage = WorkerStage::Pairing;
+        pairing.host.trust_with_defaults(
+            cert,
+            None,
+            serde_json::from_value(setup.profile.clone())?,
+        )?;
+        if let Some(provider) = setup.provider.as_ref() {
+            let key = data_encoding::HEXLOWER.encode(&crate::identity::hash(&[cert]));
+            pairing
+                .host
+                .records
+                .put(&format!("client-provider/{key}"), provider)?;
+        }
+        stage = WorkerStage::Policy;
+        if pairing.protocol.grants(&pairing.device_record(cert)?).0 & !setup.access != 0 {
+            return Err("Worker policy exceeds parent grants".into());
+        }
+        stage = WorkerStage::Settings;
+        pairing.config.save(&setup.settings, false, None)?;
+        stage = WorkerStage::Catalog;
+        CatalogStore::new(pairing.host.database.clone())
+            .update(None, |_| Ok(setup.apps.clone()))?;
+        #[cfg(windows)]
+        let pairing = {
+            // The audio transport owns endpoint discovery and retries. Windows
+            // can publish Remote Audio well after the first video frame. Every
+            // open and reopen must still require the worker session's endpoint.
+            let mut pairing = pairing.with_windows_session_audio();
+            stage = WorkerStage::Output;
+            let (_, output) = crate::capture::prepare_remote_output(setup.width, setup.height)?;
+            pairing.extensions.remote_output = Some(output);
+            pairing
+        };
+        let pairing = Arc::new(pairing);
+        stage = WorkerStage::Route;
+        let bind = SocketAddr::new(local_ip("0.0.0.0".parse()?, setup.peer)?, 0);
+        let mut grants = streaming_host_services::PluginNetworkGrants::default();
+        grants.allow_rtsp(bind, [setup.peer]);
+        let network = host.plugin_network("vibeshine-core", grants);
+        stage = WorkerStage::Listener;
+        let sessions = Sessions::start(
+            bind,
+            bind,
+            host,
+            &network,
+            &pairing,
+            Arc::new(AtomicBool::new(false)),
+            None,
+        )?;
+        #[cfg(windows)]
+        sessions
+            .standard_capabilities
+            .warm_desktop(&pairing, &sessions);
+        Ok((pairing, sessions))
+    })();
+    let (pairing, sessions) = initialized.inspect_err(|_| {
+        // Preserve the local source even if the parent has already gone away.
+        let _ = write(&mut pipe, Reply::Failed(stage));
+    })?;
+    // Run once, outside the request loop. Capture still validates ownership
+    // on every open, including after a timeout, disconnect or resume.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    if let Some(budget) = pairing.extensions.worker_audio_budget
+        && !await_worker_audio(started, budget, crate::drivers::remote_audio_ready)
+    {
+        let _ = streaming_host_sdk::logging::Logger::stderr("desktop-worker").log_warning(
+            "Remote Audio not ready before application launch",
+            "Windows has not confirmed a render endpoint assigned to this desktop",
+            "Launch continues; capture will retry. Applications that choose audio once may need restarting",
+        );
     }
-    if pairing.protocol.grants(&pairing.device_record(cert)?).0 & !setup.access != 0 {
-        return Err("Worker policy exceeds parent grants".into());
-    }
-    pairing.config.save(&setup.settings, false, None)?;
-    CatalogStore::new(pairing.host.database.clone()).update(None, |_| Ok(setup.apps.clone()))?;
-    #[cfg(windows)]
-    let pairing = {
-        // The audio transport owns endpoint discovery and retries. Windows
-        // can publish Remote Audio well after the first video frame. Every
-        // open and reopen must still require the worker session's endpoint.
-        let mut pairing = pairing.with_windows_session_audio();
-        let (_, output) = crate::capture::prepare_remote_output(setup.width, setup.height)?;
-        pairing.extensions.remote_output = Some(output);
-        pairing
-    };
-    let pairing = Arc::new(pairing);
-    let bind = SocketAddr::new(local_ip("0.0.0.0".parse()?, setup.peer)?, 0);
-    let mut grants = streaming_host_services::PluginNetworkGrants::default();
-    grants.allow_rtsp(bind, [setup.peer]);
-    let network = host.plugin_network("vibeshine-core", grants);
-    let sessions = Sessions::start(
-        bind,
-        bind,
-        host,
-        &network,
-        &pairing,
-        Arc::new(AtomicBool::new(false)),
-        None,
-    )?;
-    #[cfg(windows)]
-    sessions
-        .standard_capabilities
-        .warm_desktop(&pairing, &sessions);
     let mut next = Some(Request::Resume(fields));
     let mut resume = false;
     let mut pending: Option<LaunchReply> = None;
@@ -638,6 +930,7 @@ pub fn run_desktop_worker(
                     .map(|(k, v)| (k.as_str().into(), v.as_str().into()))
                     .collect();
                 if !pairing.extensions.exclusive(&fields).is_ok_and(|v| v) {
+                    write(&mut pipe, Reply::Failed(WorkerStage::Selector))?;
                     break;
                 }
                 let result = sessions.reserve(
@@ -654,12 +947,41 @@ pub fn run_desktop_worker(
                         pending = Some(reply);
                         Reply::Reserved(sessions.rtsp_port)
                     }
-                    Err(_) => {
-                        let _=sessions.logger.log_warning("Desktop reservation unavailable",
-                            "The selected app or the retained session did not pass exclusive admission",
-                            "No stream is replaced and no media authority is transferred");
-                        Reply::Busy
-                    }
+                    Err(Failure::StreamCapacity(_)) => Reply::Busy,
+                    Err(error) => Reply::Failed(match error {
+                        Failure::Forbidden(_) | Failure::Deny(..) | Failure::PairingDisabled => {
+                            WorkerStage::Authorization
+                        }
+                        Failure::InvalidLaunch(_) | Failure::Invalid => WorkerStage::Launch,
+                        Failure::StreamTargetUnavailable(_) | Failure::Terminated(_) => {
+                            WorkerStage::Target
+                        }
+                        Failure::StreamPrerequisite { .. } => WorkerStage::Prerequisite,
+                        _ => WorkerStage::Reservation,
+                    }),
+                }
+            }
+            Request::Cancel(app) => {
+                let fields = [("pairedSessionApp".into(), app.to_string().into())].into();
+                if pending.is_none()
+                    && effective == setup.access
+                    && pairing
+                        .request_client(Some(cert), "/cancel", |_| None)
+                        .map_err(Failure::from)
+                        .and_then(|client| {
+                            sessions.request_cancel(
+                                &pairing,
+                                cert,
+                                &client,
+                                &fields,
+                                &client::hooks::RequestContext::new(),
+                            )
+                        })
+                        .is_ok()
+                {
+                    Reply::Cancelled
+                } else {
+                    Reply::Failed(WorkerStage::Target)
                 }
             }
             Request::Delivered(sent) if pending.is_some() => {

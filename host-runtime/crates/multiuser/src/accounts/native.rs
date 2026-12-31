@@ -149,6 +149,14 @@ struct Player {
     pads: PrivatePads,
 }
 
+/// An isolated launch can precede the first console game. Use the same
+/// create-only, race-safe binding as console preparation. Never select an
+/// account by the device's display name, which need not be unique.
+pub(super) fn first_worker_binding(store: &Store, id: &str) -> Result<Bytes, Failure> {
+    let player = Player::new(id, "player", store.clone());
+    player.resolve(&Logger::stderr(crate::MODULE_ID))
+}
+
 impl Player {
     fn new(id: &str, label: &str, store: Store) -> Self {
         let sid = Arc::new(OnceLock::new());

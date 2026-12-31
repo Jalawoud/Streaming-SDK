@@ -1103,10 +1103,15 @@ fn replacement_owns_controller_lifetime_inside_live_grants() {
         fn input(
             &self,
             _: &StreamInfo,
-            _: &ProviderContext,
+            _context: &ProviderContext,
             input: &mut InputHooks,
             feedback: &mut FeedbackHooks,
         ) {
+            #[cfg(windows)]
+            assert_eq!(
+                _context.gamepad().family,
+                Some(streaming_host_sdk::stream::GamepadFamily::PlayStation)
+            );
             let writes = self.0.clone();
             input.push(move |event, _, decision| {
                 writes.send(event.controller_slot().unwrap()).unwrap();
@@ -1163,7 +1168,7 @@ fn replacement_owns_controller_lifetime_inside_live_grants() {
     );
     assert!(pairing.extensions.gamepad_environment(None).is_empty());
     let (sessions, _) = sessions_fixture();
-    reserve_desktop_with(&sessions, &pairing, &[("gcpersist", "1")])
+    reserve_desktop_with(&sessions, &pairing, &[("gcpersist", "1"), ("psmap", "1")])
         .unwrap_or_else(|_| panic!("desktop launch refused"))
         .sent();
     let session = {

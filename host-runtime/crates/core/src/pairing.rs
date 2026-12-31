@@ -130,6 +130,8 @@ pub(crate) enum Failure {
     #[cfg(moonlight_host)]
     StreamTargetUnavailable(&'static str),
     #[cfg(moonlight_host)]
+    DesktopWorker(String),
+    #[cfg(moonlight_host)]
     InvalidLaunch(&'static str),
     #[cfg(moonlight_host)]
     Forbidden(&'static str),

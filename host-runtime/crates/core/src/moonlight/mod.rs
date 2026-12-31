@@ -13,6 +13,7 @@ mod compatibility;
 pub(crate) mod console;
 mod probes;
 mod projection;
+pub(crate) use projection::escape;
 pub(crate) mod remote;
 pub(crate) use projection::{advertisements, discovery_on};
 mod client_plan;
@@ -1156,11 +1157,14 @@ impl Sessions {
                     "The host uses Windows SendInput for keyboard and relative pointer events",
                 );
             }
-            if session.controller_enabled && !pairing.extensions.replaces_gamepads() {
+            // Replacement providers need the same launch preference, not a
+            // second device. Device creation remains gated at input binding.
+            if session.controller_enabled {
                 session.windows_gamepad = WindowsGamepad::for_launch(
                     session.gamepad,
                     &settings.value,
                     fields.get("psmap").map(|value| value.as_ref()),
+                    fields.get("ds5map").map(|value| value.as_ref()),
                     &self.logger,
                 );
             }

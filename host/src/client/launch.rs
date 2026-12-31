@@ -33,32 +33,7 @@ impl DisplayMode {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GamepadMode {
-    #[default]
-    Inherit,
-    Disabled,
-    Auto,
-    Xbox360,
-    XboxOne,
-    DualShock4,
-    DualSense,
-    Switch,
-    Unsupported,
-}
-
-impl GamepadMode {
-    pub fn family(self) -> Option<crate::stream::GamepadFamily> {
-        use crate::stream::GamepadFamily;
-        match self {
-            Self::Xbox360 | Self::XboxOne => Some(GamepadFamily::Xbox),
-            Self::DualShock4 | Self::DualSense => Some(GamepadFamily::PlayStation),
-            Self::Switch => Some(GamepadFamily::Nintendo),
-            _ => None,
-        }
-    }
-}
+pub use crate::stream::GamepadMode;
 
 /// Saved application preferences. These are a public subset of the
 /// record and contain no executable, arguments, paths or environment.

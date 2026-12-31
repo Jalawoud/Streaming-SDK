@@ -15,6 +15,45 @@ pub use blank::BlackFrames;
 pub type ProviderError = Box<dyn std::error::Error + Send + Sync>;
 pub type ProviderResult<T> = Result<T, ProviderError>;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "json",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "snake_case")
+)]
+pub enum GamepadMode {
+    #[default]
+    Inherit,
+    Disabled,
+    Auto,
+    Xbox360,
+    XboxOne,
+    DualShock4,
+    DualSense,
+    Switch,
+    Unsupported,
+}
+
+impl GamepadMode {
+    pub fn family(self) -> Option<crate::stream::GamepadFamily> {
+        use crate::stream::GamepadFamily;
+        match self {
+            Self::Xbox360 | Self::XboxOne => Some(GamepadFamily::Xbox),
+            Self::DualShock4 | Self::DualSense => Some(GamepadFamily::PlayStation),
+            Self::Switch => Some(GamepadFamily::Nintendo),
+            _ => None,
+        }
+    }
+}
+
+/// Advisory player-one preference for a device prepared before the first
+/// input report. A family hint is not a grant or a device identifier.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GamepadPreference {
+    pub mode: GamepadMode,
+    pub family: Option<GamepadFamily>,
+}
+
 /// One complete Moonlight text packet. Its contents are never included in
 /// debug output. Longer strings must be split on UTF-8 character boundaries.
 #[derive(Clone, Copy, PartialEq, Eq)]

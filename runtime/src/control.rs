@@ -780,7 +780,7 @@ impl Paired {
             HttpOp::ConfirmedSleep,
         )?;
         let doc = document_status(str::from_utf8(&ack)?, "202")?;
-        if power_field(doc.root_element(), "SleepAccepted") != Some("1") {
+        if single_text(doc.root_element(), "SleepAccepted") != Some("1") {
             return Err("sleep not acknowledged; confirm again before retrying".into());
         }
         Ok(())
@@ -907,7 +907,7 @@ impl Paired {
         let id = random::<4>()?;
         let mut iv = [0; 16];
         iv[..4].copy_from_slice(&id);
-        let query = format!(
+        let mut query = format!(
             "appid={app}&mode={width}x{height}x{fps}&hdrMode={hdr_mode}&additionalStates=1&sops={optimize}&rikey={}&rikeyid={}&localAudioPlayMode={}&surroundAudioInfo={surround}&remoteControllersBitmap={pads}&gcmap={pads}&psmap={playstation}&gcpersist={persist}{native_query}",
             hex::encode(key),
             i32::from_be_bytes(id),
@@ -922,6 +922,11 @@ impl Paired {
             fps = protocol.mode_rate(mode.fps)?,
             hdr_mode = u8::from(hdr)
         );
+        // Preserve the legacy family mask. A retained pad must be identified
+        // before launch, without waiting for a later input or haptics packet.
+        if pads.dualsense != 0 {
+            query.push_str(&format!("&ds5map={}", pads.dualsense));
+        }
         let (command, result, mut query) = action.request(app, query);
         let command = route.map_or(command, |r| (r.path)(action.is_resume()));
         if !public_fields.is_empty() {
@@ -947,7 +952,7 @@ impl Paired {
             .and_then(|r| r.launch_timeout)
             .unwrap_or(Duration::from_secs(15));
         let xml = self.secure(command, &query, timeout, Some(cancellation))?;
-        let doc = document(&xml)?;
+        let doc = launch_document(&xml)?;
         let root = doc.root_element();
         if field(root, result)? != "1" {
             return Err("host did not start the requested app/session".into());
@@ -1264,6 +1269,14 @@ pub(crate) fn document(xml: &str) -> Result<Document<'_>> {
     document_status(xml, "200")
 }
 fn document_status<'a>(xml: &'a str, status: &str) -> Result<Document<'a>> {
+    parse_response(xml, status, false)
+}
+
+fn launch_document(xml: &str) -> Result<Document<'_>> {
+    parse_response(xml, "200", true)
+}
+
+fn parse_response<'a>(xml: &'a str, status: &str, launch: bool) -> Result<Document<'a>> {
     let doc = Document::parse_with_options(
         xml,
         roxmltree::ParsingOptions {
@@ -1273,6 +1286,24 @@ fn document_status<'a>(xml: &'a str, status: &str) -> Result<Document<'a>> {
     )?;
     let root = doc.root_element();
     if !root.has_tag_name("root") || root.attribute("status_code") != Some(status) {
+        // Only surface bounded text from the pinned launch/resume endpoint.
+        // A worker refusal is not a missing resume mode, despite sharing its 404.
+        if launch
+            && root.has_tag_name("root")
+            && root.attribute("status_code") == Some("404")
+            && let Some(detail) = single_text(root, "status_detail").map(str::trim)
+            && !detail.is_empty()
+            && detail.len() <= 512
+            && !detail
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '<' | '>'))
+        {
+            let audit = single_text(root, "audit_id")
+                .and_then(|id| id.parse::<u64>().ok())
+                .map(|id| format!(", audit {id}"))
+                .unwrap_or_default();
+            return Err(format!("{detail} (GameStream 404{audit})").into());
+        }
         return Err(HostStatus {
             source: "GameStream",
             code: root
@@ -1285,7 +1316,7 @@ fn document_status<'a>(xml: &'a str, status: &str) -> Result<Document<'a>> {
     Ok(doc)
 }
 
-fn power_field<'a>(root: Node<'a, '_>, name: &str) -> Option<&'a str> {
+fn single_text<'a>(root: Node<'a, '_>, name: &str) -> Option<&'a str> {
     let mut nodes = root.children().filter(|n| n.has_tag_name(name));
     let node = nodes.next()?;
     if nodes.next().is_some() || node.children().any(|n| n.is_element()) {
@@ -1296,15 +1327,15 @@ fn power_field<'a>(root: Node<'a, '_>, name: &str) -> Option<&'a str> {
 fn power_advertised(root: Node<'_, '_>) -> bool {
     ["PowerActionVersion", "SleepSupported", "SleepAllowed"]
         .iter()
-        .all(|k| power_field(root, k) == Some("1"))
+        .all(|k| single_text(root, k) == Some("1"))
 }
 fn sleep_token(xml: &str) -> Result<String> {
     let doc = document(xml)?;
     let root = doc.root_element();
-    let token = power_field(root, "SleepToken").unwrap_or("");
+    let token = single_text(root, "SleepToken").unwrap_or("");
     if !power_advertised(root)
-        || power_field(root, "SleepAvailable") != Some("1")
-        || power_field(root, "SleepActiveSessionPolicy") != Some("idle-only")
+        || single_text(root, "SleepAvailable") != Some("1")
+        || single_text(root, "SleepActiveSessionPolicy") != Some("idle-only")
         || token.len() != 64
         || !token
             .bytes()
@@ -2017,6 +2048,31 @@ mod tests {
             MAX_COVER + 1
         );
         assert!(read_http_response(too_large.as_bytes(), 200, None, MAX_COVER).is_err());
+    }
+
+    #[test]
+    fn launch_refusal_shows_worker_detail_instead_of_resume_advice() {
+        let detail = "Desktop worker startup: Windows desktop sign-in failed over RDP (code 3)";
+        let xml = format!(
+            r#"<root status_code="404" status_message="STREAM_TARGET_UNAVAILABLE"><gamesession>0</gamesession><status_detail>{detail}</status_detail><audit_id>58</audit_id></root>"#
+        );
+        let err = launch_document(&xml).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("{detail} (GameStream 404, audit 58)")
+        );
+        assert!(!is_gamestream_not_found(&*err));
+        assert!(is_gamestream_not_found(&*document(&xml).unwrap_err()));
+        for body in [
+            "",
+            "<status_detail>bad\nline</status_detail>",
+            "<status_detail>bad</status_detail><status_detail>duplicate</status_detail>",
+        ] {
+            let xml = format!(r#"<root status_code="404">{body}</root>"#);
+            assert!(is_gamestream_not_found(
+                &*launch_document(&xml).unwrap_err()
+            ));
+        }
     }
 
     #[test]

@@ -3,6 +3,7 @@
 pub(crate) mod broker;
 #[cfg(windows)]
 pub mod controller;
+mod handshake;
 #[cfg(windows)]
 pub mod hosted;
 #[cfg(windows)]
@@ -49,6 +50,23 @@ enum DesktopAccount<'a> {
     Console,
     Paired,
     Named(&'a str),
+}
+
+/// Only the default hosted desktop may bootstrap its sign-in account.
+/// An explicit @paired selection requires the previous private profile.
+fn worker_binding<T>(
+    selected: &DesktopAccount<'_>,
+    existing: Result<Option<T>, &'static str>,
+    first_use: impl FnOnce() -> Result<T, &'static str>,
+) -> Result<T, &'static str> {
+    match (selected, existing?) {
+        (DesktopAccount::Named(_), _) => Err(BAD),
+        (_, Some(binding)) => Ok(binding),
+        (DesktopAccount::Console, None) => first_use(),
+        (DesktopAccount::Paired, None) => {
+            Err("No Windows desktop account is bound to this pairing")
+        }
+    }
 }
 
 fn selection(
@@ -161,6 +179,27 @@ fn verified<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn isolated_first_launch_only_provisions_a_missing_default_binding() {
+        use DesktopAccount::*;
+        let never = || -> Result<u8, &'static str> { panic!("must not create an account") };
+        assert_eq!(worker_binding(&Console, Ok(None), || Ok(7)), Ok(7));
+        assert_eq!(
+            worker_binding(&Console, Ok(None::<u8>), || Err(UNAVAILABLE)),
+            Err(UNAVAILABLE)
+        );
+        for selected in [Console, Paired] {
+            assert_eq!(worker_binding(&selected, Ok(Some(3)), never), Ok(3));
+            assert_eq!(
+                worker_binding(&selected, Err(UNAVAILABLE), never),
+                Err(UNAVAILABLE)
+            );
+        }
+        for selected in [Named("Other User"), Paired] {
+            assert!(worker_binding(&selected, Ok(None), never).is_err());
+        }
+    }
+
     #[test]
     fn operator_selection_defaults_only_when_the_schema_supplies_an_empty_name() {
         use streaming_host_sdk::client::Protocol;

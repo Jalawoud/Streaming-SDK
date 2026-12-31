@@ -650,6 +650,7 @@ fn isolated_snapshot_two_identical_sdl_controllers_and_hotplug() -> Result<()> {
         "an external mapper cannot claim a pointer"
     );
     assert_eq!(sample.primary.unwrap().buttons, 0x1000);
+    assert_eq!(sample.dualsense, 3);
     let second = sample.additional[0].unwrap();
     assert_eq!((second.family, second.state.buttons), (2, 0x2000));
     assert_ne!(sample.feedback.caps & RGB, 0);
@@ -811,6 +812,7 @@ fn isolated_snapshot_pointer_tracks_only_the_visible_focused_primary() -> Result
     assert!(sample.touchpad.unwrap().fingers[0].is_some());
     assert_eq!(sample.primary.unwrap().buttons, 0x2000);
     assert_eq!(claims(&broker.pads), [false, true]);
+    assert_eq!(sample.dualsense, 1); // Only the visible pad in its assigned slot.
     broker.read(true, false)?; // background forwarding is not focus
     assert_eq!(claims(&broker.pads), [false, false]);
     broker.read(true, true)?;

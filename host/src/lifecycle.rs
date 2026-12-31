@@ -199,6 +199,7 @@ impl ProviderScope {
 
     pub fn context(&self) -> ProviderContext {
         ProviderContext {
+            gamepad: Default::default(),
             local: self.local.clone(),
         }
     }
@@ -344,10 +345,22 @@ impl Drop for ProviderScope {
 /// and the read-only cancellation token need to cross thread boundaries.
 #[derive(Clone)]
 pub struct ProviderContext {
+    gamepad: crate::stream::GamepadPreference,
     local: Rc<Local>,
 }
 
 impl ProviderContext {
+    /// Scope the host's controller preference to this callback only. This
+    /// does not change permission checks, resource claims or cancellation.
+    pub fn with_gamepad(mut self, preference: crate::stream::GamepadPreference) -> Self {
+        self.gamepad = preference;
+        self
+    }
+
+    pub fn gamepad(&self) -> crate::stream::GamepadPreference {
+        self.gamepad
+    }
+
     /// Reserve a resource before acquisition. The owning scope must outlive
     /// its backend and destructors. Failed cleanup leaves this resource fenced.
     /// Independently releasable resources can use individual ResourceClaims.

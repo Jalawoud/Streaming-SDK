@@ -25,6 +25,23 @@ pub mod media_copy;
 pub type WorkerChannel =
     Box<dyn FnMut(&[u8], std::time::Duration, &mut Vec<u8>) -> std::io::Result<()> + Send>;
 
+/// A trusted worker provider may attach a client-safe explanation to its
+/// I/O error. Only fixed messages and diagnostic codes belong here, never
+/// account names, request fields, pipe contents or arbitrary error text.
+#[derive(Debug)]
+pub struct WorkerDiagnostic(pub &'static str, pub Option<i32>);
+
+impl std::fmt::Display for WorkerDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)?;
+        if let Some(code) = self.1 {
+            write!(f, " (code {code})")?;
+        }
+        Ok(())
+    }
+}
+impl std::error::Error for WorkerDiagnostic {}
+
 /// Invoked only for an authorized launch. The host supplies an opaque
 /// device ID, negotiated dimensions and this provider's device settings.
 /// Dropping the channel releases that instance's transport.

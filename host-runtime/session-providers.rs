@@ -67,6 +67,9 @@ fn install(
             Callbacks::new(MODULE_ID, &[Callback::Application])?,
         );
     }
+    if let Some(budget) = controller.startup_audio_budget() {
+        pairing = pairing.with_worker_audio_budget(budget);
+    }
     if controller.session_audio() {
         pairing = pairing.with_windows_session_audio();
     }

@@ -11,6 +11,7 @@ use streaming_host_sdk::{
 pub(crate) struct Preference {
     fixed: Option<u16>,
     playstation: u16,
+    dualsense: u16,
     ignore_motion: bool,
     ignore_touchpad: bool,
     pub(super) xbox_360: bool,
@@ -22,6 +23,7 @@ impl Preference {
         mode: GamepadMode,
         settings: &crate::config::Settings,
         psmap: Option<&str>,
+        ds5map: Option<&str>,
         logger: &Logger,
     ) -> Self {
         let disabled = |name| settings.option(name).and_then(|v| v.as_bool()) == Some(false);
@@ -34,6 +36,7 @@ impl Preference {
                 psmap,
                 logger,
             )
+            .with_dualsense(ds5map, logger)
         }
     }
 
@@ -101,8 +104,66 @@ impl Preference {
         selected
     }
 
+    // A client may refine a PlayStation slot, never override an operator
+    // selection or request another device. Older clients send only psmap.
+    pub(super) fn with_dualsense(mut self, mask: Option<&str>, logger: &Logger) -> Self {
+        if self.fixed.is_none()
+            && let Some(mask) = mask
+        {
+            match mask.parse::<u16>() {
+                Ok(bits) if bits & !self.playstation == 0 => self.dualsense = bits,
+                _ => {
+                    let _ = logger.record_warning(
+                        Warning::new(
+                            "Windows controller preference adjusted",
+                            "The DualSense mask does not describe valid PlayStation slots",
+                            "The host uses the existing controller family hints",
+                        )
+                        .for_operation("client.gamepad", FailureAction::UseFallback),
+                    );
+                }
+            }
+        }
+        self
+    }
+
+    fn launch_profile(self, pad: u8) -> Option<u16> {
+        self.fixed
+            .or_else(|| (self.dualsense & (1 << pad) != 0).then_some(DUALSENSE))
+    }
+
+    #[cfg(any(windows, test))]
+    pub(crate) fn player_one_hint(self) -> streaming_host_sdk::stream::GamepadPreference {
+        let profile = self.launch_profile(0);
+        let mode = match profile {
+            Some(DUALSHOCK) => GamepadMode::DualShock4,
+            Some(DUALSENSE) => GamepadMode::DualSense,
+            Some(SWITCH) => GamepadMode::Switch,
+            Some(XBOX_ONE) => GamepadMode::XboxOne,
+            Some(_) if self.xbox_360 => GamepadMode::Xbox360,
+            _ => GamepadMode::Auto,
+        };
+        let family = match profile {
+            Some(XBOX_SERIES) => Some(GamepadFamily::Xbox),
+            Some(_) => mode.family(),
+            None if self.playstation & 1 != 0 => Some(GamepadFamily::PlayStation),
+            None => None,
+        };
+        streaming_host_sdk::stream::GamepadPreference { mode, family }
+    }
+
     pub(super) fn preferred(self, pad: u8, event: InputEvent) -> u16 {
-        if let Some(profile) = self.fixed {
+        // A later non-PlayStation arrival can replace a non-retained slot.
+        if let Some(profile) = self.launch_profile(pad)
+            && (self.fixed.is_some()
+                || !matches!(
+                    event,
+                    InputEvent::GamepadConnected {
+                        family: GamepadFamily::Xbox | GamepadFamily::Nintendo,
+                        ..
+                    }
+                ))
+        {
             return profile;
         }
         // Old clients can send state before an arrival report. The launch

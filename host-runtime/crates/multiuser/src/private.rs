@@ -1,9 +1,48 @@
 //! A neutral controller lives with the authorized application, including pause.
 //! A desktop with no application acquires its pad on the first input report.
 use super::*;
-use std::{sync::Weak, thread, time::Duration};
+use std::time::{Duration, Instant};
+use streaming_host_services::retained_gamepad::{Backend, SinglePlayer};
+
+use streaming_host_sdk::stream::{GamepadMode, GamepadPreference};
+
+// The broker accepts a closed set of model hints, not driver commands or
+// device identifiers. Code 1 is the original worker's Xbox activation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub(crate) enum Model {
+    Xbox = 1,
+    DualShock = 2,
+    DualSense = 3,
+}
+
+impl Model {
+    pub(crate) fn select(hint: GamepadPreference, default: Self) -> Self {
+        match hint.mode {
+            GamepadMode::DualSense => Self::DualSense,
+            GamepadMode::DualShock4 => Self::DualShock,
+            GamepadMode::Xbox360 | GamepadMode::XboxOne => Self::Xbox,
+            _ => match hint.family {
+                Some(GamepadFamily::PlayStation) => Self::DualShock,
+                Some(GamepadFamily::Xbox) => Self::Xbox,
+                _ => default,
+            },
+        }
+    }
+    pub(crate) fn decode(value: u32) -> Result<Self, Fault> {
+        match value {
+            1 => Ok(Self::Xbox),
+            2 => Ok(Self::DualShock),
+            3 => Ok(Self::DualSense),
+            _ => Err("Unknown managed controller model".into()),
+        }
+    }
+}
 
 pub(super) trait Channel: Send + Sync {
+    fn model(&self) -> Model {
+        Model::Xbox
+    }
     fn publish(&self, report: &[u8; 12]) -> Result<(), Fault>;
     fn motors(&self) -> Result<[u16; 2], Fault>;
     fn reset(&self) -> Result<(), Fault> {
@@ -11,83 +50,46 @@ pub(super) trait Channel: Send + Sync {
     }
 }
 
-struct Binding {
-    device: Box<dyn Channel>,
-    busy: AtomicBool,
-}
-
-type Open = dyn Fn() -> Result<Box<dyn Channel>, Fault> + Send + Sync;
-type Reservation = Option<(u64, Weak<Binding>)>;
-
 #[derive(Clone)]
-pub struct PrivatePads {
-    open: Arc<Open>,
-    // Only this instance's application or active controller holds a strong
-    // reference. Another PLAY cannot adopt a retiring stream's handle.
-    current: Arc<Mutex<Reservation>>,
-}
-
-pub struct Prepare(PrivatePads);
+pub struct PrivatePads(SinglePlayer);
+pub struct Prepare(SinglePlayer);
 
 impl PrivatePads {
     pub(super) fn new(
         open: impl Fn() -> Result<Box<dyn Channel>, Fault> + Send + Sync + 'static,
     ) -> Self {
-        Self {
-            open: Arc::new(open),
-            current: Default::default(),
-        }
+        Self::with_preference(move |_| open())
+    }
+    pub(super) fn with_preference(
+        open: impl Fn(GamepadPreference) -> Result<Box<dyn Channel>, Fault> + Send + Sync + 'static,
+    ) -> Self {
+        Self(SinglePlayer::new(MODULE_ID, move |ctx| {
+            let device = open(ctx.gamepad()).map_err(|fault| {
+                let _ = degraded(ctx.logger(), fault, "The private controller could not open");
+                fault.0
+            })?;
+            Ok(Device {
+                device,
+                logger: ctx.logger().clone(),
+                snapshot: Snapshot::default(),
+                rumble: true,
+                motors: [0; 2],
+                next_edge: Instant::now(),
+                limited: None,
+            })
+        }))
     }
     pub fn preparation(&self) -> Prepare {
-        Prepare(self.clone())
-    }
-
-    fn acquire(&self, id: u64) -> Result<Arc<Binding>, Fault> {
-        let mut current = self
-            .current
-            .lock()
-            .map_err(|_| "The private controller reservation failed")?;
-        if let Some((owner, weak)) = current.as_ref()
-            && let Some(binding) = weak.upgrade()
-        {
-            return if id == *owner {
-                Ok(binding)
-            } else {
-                Err("Another application still owns this private controller".into())
-            };
-        }
-        let binding = Arc::new(Binding {
-            device: (self.open)()?,
-            busy: AtomicBool::new(false),
-        });
-        *current = Some((id, Arc::downgrade(&binding)));
-        Ok(binding)
+        Prepare(self.0.clone())
     }
 }
-
-// The native application factory and replacement gamepad factory have
-// separate registrations so input cannot run before live grant checks.
+// Keep the application and input registrations separate: only the latter
+// runs inside the host's live controller permission check.
 impl StreamHooks for Prepare {
     fn application(&self, info: &StreamInfo, ctx: &ProviderContext) {
-        if !info.controller || ctx.cancellation().is_cancelled() {
-            return;
-        }
-        match self.0.acquire(info.session_id) {
-            Ok(binding) => ctx.defer_cleanup(move || {
-                drop(binding);
-                Ok(())
-            }),
-            Err(fault) => {
-                let _ = degraded(
-                    ctx.logger(),
-                    fault,
-                    "The game starts without a private pad. Its first controller report can retry",
-                );
-            }
-        }
+        self.0.application(info, ctx)
     }
 }
-
 impl StreamHooks for PrivatePads {
     fn input(
         &self,
@@ -96,38 +98,108 @@ impl StreamHooks for PrivatePads {
         input: &mut InputHooks,
         feedback: &mut FeedbackHooks,
     ) {
-        let pads = self.clone();
-        let id = info.session_id;
-        let allowed = info.controller;
-        let plugin = Multiuser(
-            Mode::Private,
-            Arc::new(move |link, cancel| {
-                if !allowed {
-                    return Err("Controller input is disabled for this stream".into());
-                }
-                let pad = pads.acquire(id)?;
-                if pad.busy.swap(true, Ordering::AcqRel) {
-                    return Err("The previous private controller is still active".into());
-                }
-                let _guard = Active(&pad, &link.logger);
-                pump(&*pad.device, link, cancel)
-            }),
-        );
-        plugin.input(info, ctx, input, feedback)
+        self.0.input(info, ctx, input, feedback)
     }
 }
 
-struct Active<'a>(&'a Binding, &'a Logger);
-impl Drop for Active<'_> {
-    fn drop(&mut self) {
-        if let Err(fault) = self.0.device.reset() {
-            let _ = degraded(
-                self.1,
-                fault,
-                "Windows could not reset the departing controller. The other seat continues",
-            );
+// The fixed-width button and axis report is independent of the HID identity.
+struct Device {
+    device: Box<dyn Channel>,
+    logger: Logger,
+    snapshot: Snapshot,
+    rumble: bool,
+    motors: [u16; 2],
+    next_edge: Instant,
+    limited: Option<Decision>,
+}
+impl Backend for Device {
+    fn attach(&mut self) -> Decision {
+        self.rumble = true;
+        self.limited = None;
+        self.motors = self.device.motors().unwrap_or_default();
+        Decision::fulfilled()
+    }
+    fn apply(&mut self, event: InputEvent) -> Decision {
+        match event {
+            InputEvent::GamepadArrival { .. } => return Decision::fulfilled(),
+            InputEvent::GamepadConnected {
+                capabilities,
+                family,
+                ..
+            } => {
+                self.rumble = capabilities.rumble;
+                let matches = match self.device.model() {
+                    Model::Xbox => family == GamepadFamily::Xbox,
+                    Model::DualShock | Model::DualSense => family == GamepadFamily::PlayStation,
+                };
+                if (matches || family == GamepadFamily::Unknown) && !capabilities.pcm_haptics {
+                    return Decision::fulfilled();
+                }
+            }
+            _ => {
+                if let Ok(Some(snapshot)) = self.snapshot.updated(event) {
+                    // The channel holds one report. Let a 60 Hz reader observe
+                    // a short tap before overwriting it with its release.
+                    let edge = snapshot.buttons != self.snapshot.buttons;
+                    if edge && self.next_edge > Instant::now() {
+                        std::thread::sleep(
+                            self.next_edge.saturating_duration_since(Instant::now()),
+                        );
+                    }
+                    if let Err(fault) = self.device.publish(&report(snapshot)) {
+                        return degraded(
+                            &self.logger,
+                            fault,
+                            "The private controller report was not delivered",
+                        );
+                    }
+                    if edge {
+                        self.next_edge = Instant::now() + Duration::from_millis(17);
+                    }
+                    self.snapshot = snapshot;
+                    if snapshot.buttons & !0x0030_f7ff == 0 {
+                        return Decision::fulfilled();
+                    }
+                }
+            }
         }
-        self.0.busy.store(false, Ordering::Release);
+        self.limited
+            .get_or_insert_with(|| {
+                degraded(
+                    &self.logger,
+                    "The private controller supports standard buttons, sticks, triggers and rumble",
+                    "Unsupported features are skipped; standard controls remain available",
+                )
+            })
+            .clone()
+    }
+    fn feedback(&mut self, decision: &mut Decision) -> Vec<GamepadFeedback> {
+        match self.device.motors() {
+            Ok([low, high]) if self.rumble && self.motors != [low, high] => {
+                self.motors = [low, high];
+                decision.fulfill(vec![GamepadFeedback {
+                    pad: 0,
+                    effect: GamepadEffect::Rumble { low, high },
+                }])
+            }
+            Ok(_) => decision.fulfill(Vec::new()),
+            Err(fault) => {
+                *decision = degraded(&self.logger, fault, "The controller cannot report rumble");
+                Vec::new()
+            }
+        }
+    }
+    fn park(&mut self) -> Decision {
+        self.snapshot = Snapshot::default();
+        self.next_edge = Instant::now();
+        match self.device.reset() {
+            Ok(()) => Decision::fulfilled(),
+            Err(fault) => degraded(
+                &self.logger,
+                fault,
+                "The controller could not reset and will be reopened",
+            ),
+        }
     }
 }
 
@@ -145,36 +217,4 @@ fn report(state: Snapshot) -> [u8; 12] {
         dest.copy_from_slice(&value.to_le_bytes());
     }
     bytes
-}
-
-fn pump(device: &dyn Channel, link: &Link, cancel: &Cancellation) -> Result<(), Fault> {
-    let mut last = None;
-    let mut motors = [0; 2];
-    while !link.stopped(cancel) {
-        let snapshot = {
-            let mut state = link.state.lock().unwrap();
-            state.wake = Some(thread::current());
-            state.snapshot
-        };
-        let bytes = report(snapshot);
-        if last != Some(bytes) && !link.stopped(cancel) {
-            device.publish(&bytes)?;
-            last = Some(bytes);
-        }
-        let next = device.motors()?;
-        {
-            let mut state = link.state.lock().unwrap();
-            state.phase = Phase::Live;
-            if state.caps.rumble && next != motors {
-                motors = next;
-                state.feedback.clear();
-                state.feedback.push(GamepadEffect::Rumble {
-                    low: next[0],
-                    high: next[1],
-                });
-            }
-        }
-        thread::park_timeout(Duration::from_millis(4));
-    }
-    Ok(())
 }

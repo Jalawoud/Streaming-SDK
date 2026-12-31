@@ -245,6 +245,12 @@ impl Pads {
         let driver = self.driver.as_ref().unwrap();
         let profile = [
             preferred,
+            // Keep a Sony identity on older drivers without the DualSense profile.
+            if preferred == DUALSENSE {
+                DUALSHOCK
+            } else {
+                XBOX_SERIES
+            },
             XBOX_SERIES,
             XBOX_ONE,
             DUALSHOCK,

@@ -77,6 +77,8 @@ enum RefusalSubject {
     Pairing,
     #[cfg(moonlight_host)]
     Launch(Option<Error>),
+    #[cfg(moonlight_host)]
+    DesktopWorker,
 }
 
 /// Keep the authorized denial and the original service or delivery error.
@@ -509,12 +511,13 @@ fn launch_route(path: &str) -> (&str, Option<(&str, &str)>) {
             .rsplit_once("-v")
             .is_some_and(|(id, v)| !id.is_empty() && v.parse::<u16>().is_ok())
         && let Some((value, op)) = rest.split_once('/')
-        && matches!(op, "launch" | "resume" | "serverinfo")
+        && matches!(op, "launch" | "resume" | "serverinfo" | "cancel")
     {
         return (
             match op {
                 "launch" => "/launch",
                 "resume" => "/resume",
+                "cancel" => "/cancel",
                 _ => "/serverinfo",
             },
             Some((namespace, value)),
@@ -816,6 +819,18 @@ impl PairingHandler {
                 return Err(error);
             }
             #[cfg(moonlight_host)]
+            Err(Failure::DesktopWorker(detail)) => {
+                let evidence = required_route("Independent desktop worker", &detail);
+                return self.refuse(
+                    wire,
+                    404,
+                    Condition::new(ReasonCode::StreamTargetUnavailable).with_error(detail),
+                    evidence,
+                    RefusalSubject::DesktopWorker,
+                    refused,
+                );
+            }
+            #[cfg(moonlight_host)]
             Err(Failure::StreamPrerequisite {
                 route,
                 cause,
@@ -903,14 +918,24 @@ impl PairingHandler {
         warn: impl FnOnce(&str, Option<u64>) -> Decision,
     ) -> Result<Decision, Error> {
         let extension = matches!(&subject, RefusalSubject::Extension);
-        let (origin, fields, source): (_, _, Option<Error>) = match subject {
-            RefusalSubject::Extension => ("Paired client action", "", None),
-            RefusalSubject::Framing => ("Moonlight HTTP", "", None),
-            RefusalSubject::Pairing => ("Moonlight pairing", "<paired>0</paired>", None),
+        let (origin, fields, source): (_, String, Option<Error>) = match subject {
+            RefusalSubject::Extension => ("Paired client action", String::new(), None),
+            RefusalSubject::Framing => ("Moonlight HTTP", String::new(), None),
+            RefusalSubject::Pairing => ("Moonlight pairing", "<paired>0</paired>".into(), None),
             #[cfg(moonlight_host)]
-            RefusalSubject::Launch(source) => {
-                ("Moonlight launch", "<gamesession>0</gamesession>", source)
+            RefusalSubject::DesktopWorker => {
+                let detail =
+                    crate::moonlight::escape(condition.error.as_deref().unwrap_or_default());
+                let desktop_fields =
+                    format!("<gamesession>0</gamesession><status_detail>{detail}</status_detail>");
+                ("Moonlight launch", desktop_fields, None)
             }
+            #[cfg(moonlight_host)]
+            RefusalSubject::Launch(source) => (
+                "Moonlight launch",
+                "<gamesession>0</gamesession>".into(),
+                source,
+            ),
         };
         let cause = condition
             .error
@@ -1023,7 +1048,7 @@ impl PairingHandler {
             return Err(Failure::Invalid);
         }
         #[cfg(moonlight_host)]
-        let worker_entry: Option<Option<streaming_host_sdk::client::Entry>> = None;
+        let worker_entry: Option<Option<(streaming_host_sdk::client::Entry, String)>> = None;
         #[cfg(all(moonlight_host, any(windows, test)))]
         let mut worker_entry = worker_entry;
         #[cfg(all(moonlight_host, any(windows, test)))]
@@ -1031,7 +1056,7 @@ impl PairingHandler {
             && fields
                 .get(broker.selector)
                 .is_some_and(|s| s == broker.capability)
-            && (stream_request || path == "/serverinfo" && alias.is_some())
+            && (stream_request || matches!(path, "/serverinfo" | "/cancel") && alias.is_some())
         {
             let leaf = transport.leaf()?;
             self.pairing.authorize_launch(leaf, || Ok(()))?;
@@ -1059,8 +1084,22 @@ impl PairingHandler {
                 *launch = Some(reply);
                 return Ok(xml);
             }
+            if path == "/cancel" {
+                broker.cancel(&self.pairing, ip, leaf, &fields)?;
+                return Ok("<cancel>1</cancel>".into());
+            }
             worker_entry = Some(broker.current(leaf));
         }
+        #[cfg(moonlight_host)]
+        if path == "/cancel" && (alias.is_some() || fields.contains_key("workerGeneration")) {
+            // Never downgrade a worker-specific request to a console cancellation.
+            return Err(Failure::Invalid);
+        }
+        #[cfg(moonlight_host)]
+        let (worker_entry, worker_generation) = match worker_entry {
+            Some(Some((entry, generation))) => (Some(Some(entry)), Some(generation)),
+            other => (other.map(|_| None), None),
+        };
         #[cfg(moonlight_host)]
         let selected = {
             let ext = &self.pairing.extensions;
@@ -1075,7 +1114,9 @@ impl PairingHandler {
                 }
                 ext.exclusive(&fields)?;
             }
-            if parallel && (stream_request || path == "/serverinfo" && alias.is_some()) {
+            if parallel
+                && (stream_request || matches!(path, "/serverinfo" | "/cancel") && alias.is_some())
+            {
                 self.pairing
                     .authorize_launch(transport.leaf()?, || Ok(()))?;
                 Some(
@@ -1406,6 +1447,15 @@ impl PairingHandler {
                         && grants.view()
                         && grants.allows(crate::client::access::LAUNCH)
                     {
+                        let mut extension = extension;
+                        if game != 0
+                            && Some(game) == current_app
+                            && let Some(generation) = worker_generation
+                        {
+                            extension.push_str(&format!(
+                                "<WorkerGeneration>{generation}</WorkerGeneration>"
+                            ));
+                        }
                         extension
                             + &self
                                 .pairing

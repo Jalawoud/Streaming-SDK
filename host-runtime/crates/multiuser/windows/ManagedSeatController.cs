@@ -14,6 +14,125 @@ using System.Threading;
 using System.Windows.Forms;
 
 namespace Amaterasu {
+    // Only for a verified, plugin-owned SID on the isolated local listener.
+    // Windows Home may not even have the built-in Remote Desktop Users group.
+    internal sealed class SeatAccess : IDisposable {
+        const string Listener = "Sunshine-Idd";
+        const string Logon = "SeRemoteInteractiveLogonRight";
+        const int Security = 12; // WTS requires both DACL and SACL.
+        const int Access = 0x121; // query, logon and connect, like Remote Desktop Users
+        readonly SecurityIdentifier owner;
+        readonly byte[] sid;
+        bool addedRight, addedAce;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct Attributes {
+            internal uint length;
+            internal IntPtr root, name;
+            internal uint flags;
+            internal IntPtr security, qos;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        struct Text {
+            internal ushort length, capacity;
+            internal IntPtr data;
+        }
+        [DllImport("advapi32.dll")] static extern uint LsaOpenPolicy(IntPtr system, ref Attributes attributes, uint access, out IntPtr policy);
+        [DllImport("advapi32.dll")] static extern uint LsaClose(IntPtr policy);
+        [DllImport("advapi32.dll")] static extern uint LsaNtStatusToWinError(uint status);
+        [DllImport("advapi32.dll")] static extern uint LsaEnumerateAccountRights(IntPtr policy, byte[] sid, out IntPtr rights, out int count);
+        [DllImport("advapi32.dll")] static extern uint LsaFreeMemory(IntPtr data);
+        [DllImport("advapi32.dll")] static extern uint LsaAddAccountRights(IntPtr policy, byte[] sid, ref Text right, int count);
+        [DllImport("advapi32.dll")] static extern uint LsaRemoveAccountRights(IntPtr policy, byte[] sid, byte all, ref Text right, int count);
+        [DllImport("wtsapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+        static extern bool WTSGetListenerSecurity(IntPtr server, IntPtr reserved, int flags, string listener,
+            int security, [Out] byte[] buffer, int length, out int needed);
+        [DllImport("wtsapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+        static extern bool WTSSetListenerSecurity(IntPtr server, IntPtr reserved, int flags, string listener,
+            int security, byte[] buffer);
+
+        internal SeatAccess(SecurityIdentifier owner) {
+            this.owner = owner;
+            sid = new byte[owner.BinaryLength];
+            owner.GetBinaryForm(sid, 0);
+        }
+        static void Check(uint status) {
+            if (status != 0) throw new System.ComponentModel.Win32Exception((int)LsaNtStatusToWinError(status));
+        }
+        bool HasRight(IntPtr policy) {
+            IntPtr rights;
+            int count;
+            uint status = LsaEnumerateAccountRights(policy, sid, out rights, out count);
+            if (status == 0xc0000034) return false; // no account policy yet
+            Check(status);
+            try {
+                for (int i = 0; i < count; i++) {
+                    var text = (Text)Marshal.PtrToStructure(IntPtr.Add(rights, i * Marshal.SizeOf(typeof(Text))), typeof(Text));
+                    if (Marshal.PtrToStringUni(text.data, text.length / 2) == Logon) return true;
+                }
+                return false;
+            } finally { LsaFreeMemory(rights); }
+        }
+        void ChangeRight(bool grant) {
+            IntPtr policy;
+            var attr = new Attributes();
+            Check(LsaOpenPolicy(IntPtr.Zero, ref attr, 0x810, out policy)); // lookup names, create account
+            try {
+                if (HasRight(policy) == grant) return;
+                var right = new Text { length = (ushort)(Logon.Length * 2), capacity = (ushort)(Logon.Length * 2 + 2),
+                    data = Marshal.StringToHGlobalUni(Logon) };
+                try {
+                    Check(grant ? LsaAddAccountRights(policy, sid, ref right, 1)
+                                : LsaRemoveAccountRights(policy, sid, 0, ref right, 1));
+                    addedRight = grant;
+                } finally { Marshal.FreeHGlobal(right.data); }
+            } finally { LsaClose(policy); }
+        }
+        // Re-read on release: other seats can be signing in at the same time.
+        void ChangeListener(bool grant) {
+            using (var gate = new Mutex(false, @"Local\Amaterasu-Sunshine-Idd-Access")) {
+                try { if (!gate.WaitOne(5000)) throw new System.ComponentModel.Win32Exception(1460); }
+                catch (AbandonedMutexException) { }
+                try {
+                    byte[] data = new byte[65536];
+                    int size;
+                    if (!WTSGetListenerSecurity(IntPtr.Zero, IntPtr.Zero, 0, Listener, Security, data, data.Length, out size))
+                        throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                    var descriptor = new RawSecurityDescriptor(data, 0);
+                    if (!Edit(descriptor.DiscretionaryAcl, owner, grant)) return;
+                    data = new byte[descriptor.BinaryLength];
+                    descriptor.GetBinaryForm(data, 0);
+                    if (!WTSSetListenerSecurity(IntPtr.Zero, IntPtr.Zero, 0, Listener, Security, data))
+                        throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                    addedAce = grant;
+                } finally { gate.ReleaseMutex(); }
+            }
+        }
+        internal static bool Edit(RawAcl acl, SecurityIdentifier owner, bool grant) {
+            if (acl == null) throw new System.ComponentModel.Win32Exception(1336);
+            for (int i = 0; i < acl.Count; i++) {
+                var ace = acl[i] as CommonAce;
+                if (ace == null || !ace.SecurityIdentifier.Equals(owner) || ace.AceType != AceType.AccessAllowed) continue;
+                if (grant && (ace.AccessMask & Access) == Access) return false;
+                if (!grant && ace.AccessMask == Access && ace.AceFlags == AceFlags.None) {
+                    acl.RemoveAce(i);
+                    return true;
+                }
+            }
+            if (!grant) return false;
+            acl.InsertAce(acl.Count, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed, Access, owner, false, null));
+            return true;
+        }
+        internal void Acquire() {
+            ChangeListener(true);
+            ChangeRight(true);
+        }
+        public void Dispose() {
+            try { if (addedRight) ChangeRight(false); }
+            finally { if (addedAce) ChangeListener(false); }
+        }
+    }
+
     public sealed class ManagedSeatController : AxHost {
         const uint Request = 0x31534D41;  // AMS1
         const uint Response = 0x32534D41; // AMS2
@@ -47,6 +166,17 @@ namespace Amaterasu {
         bool connecting, hosted;
         uint workerId;
         Mutex reservation;
+        SeatAccess signIn;
+
+        bool ReleaseAccess() {
+            if (signIn == null) return true;
+            try { signIn.Dispose(); signIn = null; return true; }
+            catch (System.ComponentModel.Win32Exception e) {
+                Console.Error.WriteLine("Could not release managed desktop sign-in permissions (Windows {0}).", e.NativeErrorCode);
+                if (!answered) Reply(false, (uint)e.NativeErrorCode, 7);
+                return false;
+            }
+        }
 
         string MappedPassword() {
             string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -64,6 +194,26 @@ namespace Amaterasu {
         [DllImport("kernel32.dll", SetLastError=true)]
         static extern bool GetNamedPipeClientProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint pid);
 
+        // OOBE reads this policy before the worker starts. Don't supply consent
+        // values or overwrite an explicit policy. Only the elevated controller
+        // can write Policies; target the verified player's loaded hive by SID.
+        internal static void ConfigureFirstRun(Microsoft.Win32.RegistryKey profile) {
+            using (var key = profile.CreateSubKey(@"Software\Policies\Microsoft\Windows\OOBE")) {
+                if (key.GetValue("DisablePrivacyExperience") == null)
+                    key.SetValue("DisablePrivacyExperience", 1, Microsoft.Win32.RegistryValueKind.DWord);
+            }
+        }
+        void PrepareFirstRun() {
+            try {
+                using (var profile = Microsoft.Win32.Registry.Users.OpenSubKey(owner.Value, true)) {
+                    if (profile != null) { ConfigureFirstRun(profile); return; }
+                }
+            } catch (UnauthorizedAccessException) { }
+              catch (System.Security.SecurityException) { }
+              catch (IOException) { }
+            Console.Error.WriteLine("Could not suppress the managed player's Windows privacy setup page.");
+        }
+
         // Explorer reads this setting during sign-in, before StartWorker.
         // Load only the verified player's profile, even on the first launch.
         // Never use the controller's HKCU or change machine-wide Xbox mode.
@@ -73,9 +223,11 @@ namespace Amaterasu {
                     foreach (char c in password) secret.AppendChar(c);
                     secret.MakeReadOnly();
                     var start = new ProcessStartInfo {
-                        FileName = Path.Combine(Environment.SystemDirectory, "reg.exe"),
+                        FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe"),
                         WorkingDirectory = Environment.SystemDirectory,
-                        Arguments = @"add HKCU\Software\Microsoft\Windows\CurrentVersion\GamingConfiguration /v StartupToGamingHome /t REG_DWORD /d 0 /f",
+                        // Hold the profile open until the controller closes stdin.
+                        // No account data or input is interpolated into the command.
+                        Arguments = @"/d /q /c set /p hold= & reg.exe add HKCU\Software\Microsoft\Windows\CurrentVersion\GamingConfiguration /v StartupToGamingHome /t REG_DWORD /d 0 /f",
                         Domain = domain, UserName = user, Password = secret,
                         LoadUserProfile = true, UseShellExecute = false, CreateNoWindow = true,
                         // stdout belongs exclusively to the controller protocol.
@@ -83,7 +235,8 @@ namespace Amaterasu {
                         RedirectStandardInput = true
                     };
                     using (var setup = Process.Start(start)) {
-                        setup.StandardInput.Close();
+                        try { PrepareFirstRun(); }
+                        finally { setup.StandardInput.Close(); }
                         if (setup.WaitForExit(5000) && setup.ExitCode == 0) return;
                     }
                 }
@@ -295,6 +448,7 @@ namespace Amaterasu {
             if (stopping) return;
             stopping = true;
             timer.Stop();
+            ReleaseAccess();
             if (pipe != null) pipe.Dispose();
             RemoveTask();
             if (OwnsSeat() && !WTSLogoffSession(IntPtr.Zero, seat, false))
@@ -315,6 +469,7 @@ namespace Amaterasu {
             if (!answered && !connecting && active != 0 &&
                 Convert.ToInt32(Member(GetOcx(), "Connected", BindingFlags.GetProperty)) == 1) {
                 seat = active;
+                if (!ReleaseAccess()) { Stop(); return; }
                 connecting = true;
                 try { StartWorker(); }
                 catch { Reply(false, 0, 4); Stop(); }
@@ -325,7 +480,7 @@ namespace Amaterasu {
                 int step = HelperFailure();
                 if (step != 0) {
                     Console.Error.WriteLine("The console user's desktop logon stopped at step {0}. No alternate account was used.", step);
-                    Reply(false, 0, 5);
+                    Reply(false, unchecked((uint)step), 5);
                     Stop();
                     return;
                 }
@@ -400,12 +555,22 @@ namespace Amaterasu {
                     ChildSignIn.RequireAutomatic(client, reason => {
                         if (!answered) {
                             Console.Error.WriteLine("Windows desktop sign-in failed (RDP {0}). No alternate account was used.", reason);
-                            Reply(false, 0, 2);
+                            Reply(false, unchecked((uint)reason), 2);
                         }
                         Stop();
                     });
                     playback = new ParentPlayback();
                     playback.Check();
+                    if (mode != 1 && Environment.GetEnvironmentVariable("VIBESHINE_MULTIUSER_REMOTE_IDD") == "1") {
+                        signIn = new SeatAccess(owner);
+                        try { signIn.Acquire(); }
+                        catch (System.ComponentModel.Win32Exception e) {
+                            Console.Error.WriteLine("Could not authorize managed desktop sign-in (Windows {0}).", e.NativeErrorCode);
+                            Reply(false, (uint)e.NativeErrorCode, 6);
+                            Stop();
+                            return;
+                        }
+                    }
                     Member(client, "Connect", BindingFlags.InvokeMethod);
                 }
             } finally { password = null; Array.Clear(frame, 0, frame.Length); }
@@ -442,6 +607,7 @@ namespace Amaterasu {
             try { Application.Run(form); }
             finally {
                 controller.Stop();
+                controller.ReleaseAccess();
                 form.Dispose();
                 if (controller.playback != null) controller.playback.Dispose();
                 var wait = Stopwatch.StartNew();

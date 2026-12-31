@@ -172,6 +172,8 @@ pub struct Sample {
     second: Option<Touchpad>,
     primary: Option<Pad>,
     family: Family,
+    // Slot bitmap from the local owner, never a mapper or a feedback capability.
+    dualsense: u16,
     touchpad: Option<Touchpad>,
     feedback: Feedback,
     disconnect: bool,
@@ -325,6 +327,7 @@ impl Sample {
 pub struct LaunchPads {
     pub connected: u16,
     pub playstation: u16,
+    pub dualsense: u16,
     pub haptics_pcm: bool,
 }
 
@@ -341,6 +344,7 @@ impl Sample {
         let mut pads = LaunchPads {
             connected: u16::from(intent.force || self.primary.is_some()),
             playstation: u16::from(self.family == Family::PlayStation),
+            dualsense: 0,
             haptics_pcm: self.feedback.caps & streaming_compat::controller::HapticsPcm::CAPABILITY
                 != 0,
         };
@@ -352,6 +356,7 @@ impl Sample {
                 }
             }
         }
+        pads.dualsense = self.dualsense & pads.playstation & pads.connected;
         (intent, pads)
     }
 }
@@ -2447,6 +2452,32 @@ mod tests {
         route.poll_at(now + Duration::from_secs(1));
         assert!(!route.mouse_mode);
         assert_eq!(route.sink.0, [(start, true), (Pad::default(), true)]);
+    }
+
+    #[test]
+    fn launch_model_only_describes_present_playstation_slots() {
+        let mut sample = Sample {
+            primary: Some(Pad::default()),
+            family: Family::PlayStation,
+            dualsense: u16::MAX,
+            ..Default::default()
+        };
+        sample.additional[0] = Some(IndexedPad {
+            family: 1,
+            ..Default::default()
+        });
+        sample.additional[2] = Some(IndexedPad {
+            family: 2,
+            ..Default::default()
+        });
+        let intent = Intent::parse("0,1,0,0").unwrap();
+        let (_, pads) = sample.launch(intent);
+        assert_eq!(
+            (pads.connected, pads.playstation, pads.dualsense),
+            (11, 9, 9)
+        );
+        sample.dualsense = 0;
+        assert_eq!(sample.launch(intent).1.dualsense, 0);
     }
 
     #[test]

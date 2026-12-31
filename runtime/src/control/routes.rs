@@ -91,7 +91,7 @@ impl Paired {
                 protocol.check_current_run(root)?;
             }
             if let Some(key) = r.requires
-                && !matches!(power_field(root, key), Some("1" | "true"))
+                && !matches!(single_text(root, key), Some("1" | "true"))
             {
                 return Err("peer did not advertise the declared operation".into());
             }

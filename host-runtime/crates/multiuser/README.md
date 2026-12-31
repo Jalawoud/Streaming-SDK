@@ -6,6 +6,29 @@ The application chooses which modes to enable and packages the companion
 programs. The plugin checks the authenticated player binding and the Windows
 session before assigning a controller.
 
+## Private controller lifecycle
+
+The private and independent desktop providers each create one
+`streaming_host_services::retained_gamepad::SinglePlayer` per authorized
+controller resource. Clone it for the application and input hooks; do not
+share it across desktops. The application hook can reserve the controller
+before launch. Only the permission-checked input hook delivers events.
+
+The SDK owns the worker, ordered input queue, feedback gate and handoff.
+The provider supplies a `Backend` for the selected channel: establish a
+rumble baseline on attach, translate and pace device reports, and send a
+neutral report on park. A failed park retires the worker instead of handing
+held input to the next stream. Never fall back to the console device.
+
+For managed VHF, the SDK supplies a launch hint through `ProviderContext`.
+The worker requests a supported model, never a device ID or Windows identity.
+In automatic mode a player-one PlayStation mask selects DualShock 4; an
+explicit DualSense selection uses that profile if the driver supports it.
+Without a hint the original desktop defaults apply. The application retains
+its selection across reconnect and controller reset. The fixed-size private
+report covers ordinary buttons, sticks, triggers and rumble, not motion,
+touch or USB audio haptics.
+
 ## Managed desktop helper
 
 Use [`run_seat`](src/seat.rs) from a separate Windows GUI-subsystem executable.
@@ -32,6 +55,17 @@ Package the [controller script](windows/ManagedSeatController.ps1) with
 [ChildDesktop.cs](windows/ChildDesktop.cs). The optional
 [remote display provider](windows/ManagedDisplay/README.md) is built separately.
 The distribution supplies its own launcher and installation policy.
+
+With the dedicated `Sunshine-Idd` listener enabled, the elevated controller
+allows the verified managed player SID to sign in without administrator or
+Remote Desktop Users membership. During sign-in it grants the local remote
+interactive logon right and query/logon/connect on that listener only. The
+logon right itself is machine-wide. Keep the listener firewall blocks in place.
+The controller removes only its additions when the session is established or
+startup fails. Named accounts and the standard listener are not provisioned.
+After a forced controller termination during sign-in, check the player SID for
+residual grants before retrying. Run `windows/Test-SeatAccess.ps1` in Windows
+PowerShell to test ACL handling without changing machine policy.
 
 ## Build and test
 

@@ -119,6 +119,7 @@ fn public_query(key: &str) -> bool {
                 | "remotecontrollersbitmap"
                 | "gcmap"
                 | "psmap"
+                | "ds5map"
                 | "gcpersist"
                 | "corever"
                 | "phrase"
@@ -874,6 +875,7 @@ mod tests {
             "corever",
             "mode",
             "gcmap",
+            "DS5Map",
             "x&b",
             "name=value",
             "word%00",

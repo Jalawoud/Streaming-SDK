@@ -1,4 +1,4 @@
-//! Bind only the Xbox device and collection under our open VHF interface.
+//! Bind only the selected device and collection under our open VHF interface.
 //! The shared root, physical controllers and other driver slots are read-only.
 pub(crate) mod managed;
 mod visibility;
@@ -12,32 +12,26 @@ const INTERFACE: GUID = GUID::from_u128(0x27debbf5_1d1e_4e9c_906d_d104b1418b2b);
 const XUSB: GUID = GUID::from_u128(0xec87f1e3_c13b_4100_b5f7_8b84d54260cb);
 const XBOX: &str = "HID\\VID_045E&PID_0B12&IG_00\\";
 
-// Use a native HID controller for the console. With two XInput pads,
-// Windows can return neutral input to one foreground game even when
-// device permissions and the XInput indices are independent.
-#[derive(Clone, Copy)]
-enum Model {
-    Xbox,
-    DualShock,
-}
+use crate::private::Model;
 
 impl Model {
     fn profile(self) -> u16 {
         match self {
             Self::Xbox => XBOX_SERIES,
             Self::DualShock => vhf::DUALSHOCK,
+            Self::DualSense => vhf::DUALSENSE,
         }
     }
     fn parent(self) -> &'static str {
         match self {
             Self::Xbox => XBOX,
-            Self::DualShock => r"VHF\HID_DEVICE_SYSTEM_VHF\",
+            Self::DualShock | Self::DualSense => r"VHF\HID_DEVICE_SYSTEM_VHF\",
         }
     }
     fn collection(self) -> &'static str {
         match self {
             Self::Xbox => XBOX,
-            Self::DualShock => r"HID\HID_DEVICE_SYSTEM_VHF\",
+            Self::DualShock | Self::DualSense => r"HID\HID_DEVICE_SYSTEM_VHF\",
         }
     }
 }
@@ -49,7 +43,7 @@ pub(crate) fn managed_readiness() -> &'static str {
             && driver.feedback_supported()
             && driver.capacity >= 2
     }) {
-        "VHF supports DualShock 4 on the console and Xbox Series on the isolated desktop"
+        "Managed VHF supports session-bound DualShock 4 and Xbox Series controllers"
     } else {
         "Managed VHF is unavailable. Check driver support for DualShock 4, Xbox Series and vibration"
     }
