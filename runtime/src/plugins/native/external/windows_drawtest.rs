@@ -27,6 +27,11 @@ fn isolated_draw_windows() -> crate::control::Result<()> {
         std::env::var_os("STREAMING_TEST_PLUGINS").ok_or("set STREAMING_TEST_PLUGINS")?,
     );
     let shared = std::env::var_os("STREAMING_REQUIRE_SHARED").is_some();
+    let visible = std::env::var("BENCH_OVERLAYS").as_deref() == Ok("visible");
+    let mapped = std::env::var_os("STREAMING_REQUIRE_MAPPED_LAYER").is_some();
+    if std::env::var_os("BENCH_REQUIRE_120").is_some() && !(visible && shared) {
+        return Err("a hardware composite with visible Graphs is required for timing".into());
+    }
     for (mode, folder, library, name) in [
         (0, "scaler", "video-draw.xanderfrangos.scaler", "scaler"),
         (
@@ -59,7 +64,7 @@ fn isolated_draw_windows() -> crate::control::Result<()> {
             &format!("{role}/1"),
             &path,
         )?;
-        let graphs = if shared && std::env::var("BENCH_OVERLAYS").as_deref() == Ok("visible") {
+        let graphs = if mode == 0 && visible {
             let panel = root.join("graphs/core-plugins/core.video-draw.xanderfrangos.graphs.dll");
             Some((
                 bridge(
@@ -89,7 +94,7 @@ fn isolated_draw_windows() -> crate::control::Result<()> {
         // has released every callback instance and D3D11 resource.
         let line = unsafe {
             streaming_test_external_draw(
-                if graphs.is_some() {
+                if shared && graphs.is_some() && !mapped {
                     4
                 } else if shared {
                     3

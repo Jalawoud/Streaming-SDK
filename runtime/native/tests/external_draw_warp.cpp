@@ -11,7 +11,7 @@
 
 extern "C" void *streaming_external_open(void *, const StreamingOpenV1 *);
 
-extern "C" bool streaming_test_draw_shared(void *);
+extern "C" bool streaming_test_draw_transfer(void *, bool shared, bool mapped_layer);
 extern "C" void *streaming_test_compositor_open();
 extern "C" void streaming_test_compositor_close(void *);
 extern "C" int streaming_test_compositor_draw(void *, ID3D11Device *, ID3D11DeviceContext *,
@@ -73,18 +73,22 @@ struct Screen {
 } // namespace
 
 // mode: 0 = picture effect, 1 = controller menu, 2 = graph overlay, 3 = shared hardware effect,
-// 4 = paced hardware composite with the live overlay.
+// 4 = shared hardware effect and overlay. Passing the Graphs callbacks
+// exercises the complete compositor, including the unshared WARP path.
 // On failure report the exact check instead of accepting a successful open.
 extern "C" int streaming_test_external_draw(unsigned mode, const StreamingMediaV1 *draw, void *draw_channel,
                                      const StreamingMediaV1 *aux, void *aux_channel,
                                      const StreamingMediaV1 *panel, void *panel_channel,
                                      const StreamingMediaV1 *keyboard, void *keyboard_channel) try {
   Screen screen;
-  const bool combo = mode == 4;
-  const bool shared = mode == 3 || combo;
+  const bool combo = panel && keyboard;
+  const bool shared_layer = mode == 4;
+  const bool shared = mode == 3 || shared_layer;
+  const bool paced = shared && combo;
+  if (shared_layer && !combo) return __LINE__;
   if (shared) mode = 0;
-  const UINT W = shared ? 3840 : 960, H = shared ? 2160 : 540;
-  const UINT SW = shared ? 2560 : W / 2, SH = shared ? 1440 : H / 2;
+  const UINT W = shared || combo ? 3840 : 960, H = shared || combo ? 2160 : 540;
+  const UINT SW = shared || combo ? 2560 : W / 2, SH = shared || combo ? 1440 : H / 2;
   if (!screen.open(shared, W, H)) return __LINE__;
   const StreamingSettingV1 settings[] = {{"enabled", "true"}, {"upscaler", "FSR1"},
       {"chips", "true"}, {"incoming_frametime", "true"}, {"position", "Right"},
@@ -150,6 +154,21 @@ extern "C" int streaming_test_external_draw(unsigned mode, const StreamingMediaV
         combo ? streaming_test_compositor_open() : nullptr, streaming_test_compositor_close);
     LayerInput layer{};
     DrawInputs draws{};
+    const auto *keys = reinterpret_cast<const StreamingMapperV1 *>(keyboard);
+    auto toggle = [&]() {
+      StreamingFocusedEventV1 key{};
+      key.base.width = W;
+      key.base.height = H;
+      key.base.flags = STREAMING_INPUT_WATCH;
+      key.base.modifiers = 7;
+      key.base.code = 22;
+      StreamingInputReportV1 reports[16]{};
+      for (unsigned kind : {STREAMING_KEY_DOWN, STREAMING_KEY_UP}) {
+        key.base.kind = kind;
+        if (keys->map(input.ctx, &key, reports, 16) == -1) return false;
+      }
+      return true;
+    };
     if (combo) {
       if (!stage || !overlay.ctx || !input.ctx || panel->size < sizeof(StreamingDrawMediaV1) ||
           keyboard->size < sizeof(StreamingMapperV1)) return __LINE__;
@@ -163,49 +182,57 @@ extern "C" int streaming_test_external_draw(unsigned mode, const StreamingMediaV
       draws.effect.flags = draw->capabilities;
       draws.layer = &layer;
       draws.layers = 1;
-      auto *keys = reinterpret_cast<const StreamingMapperV1 *>(keyboard);
       if (!keys->map || !layer.run) return __LINE__;
-      StreamingFocusedEventV1 key{};
-      key.base.width = W;
-      key.base.height = H;
-      key.base.flags = STREAMING_INPUT_WATCH;
-      key.base.modifiers = 7;
-      key.base.code = 22;
-      StreamingInputReportV1 reports[16]{};
-      for (unsigned kind : {STREAMING_KEY_DOWN, STREAMING_KEY_UP}) {
-        key.base.kind = kind;
-        if (keys->map(input.ctx, &key, reports, 16) == -1) return __LINE__;
-      }
     }
-    const auto warm_until = Clock::now() + std::chrono::seconds(5);
+    std::vector<uint32_t> unmasked;
+    Clock::time_point warm_until;
     std::vector<double> times;
     times.reserve(7200);
     Clock::time_point origin, last;
     PeriodTimer cadence;
     unsigned missed = 0, repaints = 0;
     const unsigned frames = shared ? 7211 : 2;
+    // One extra frame after timing proves the overlay withdraws cleanly.
+    // Its asynchronous close may take several callbacks.
     unsigned next = 0;
-    while (next < frames) {
+    auto close_until = Clock::time_point{};
+    while (next < frames + unsigned(combo)) {
       const unsigned pass = next;
+      const bool closing = pass == frames;
+      if (closing && close_until == Clock::time_point{}) {
+        if (!toggle()) return __LINE__;
+        close_until = Clock::now() + std::chrono::seconds(5);
+      }
       advance();
       image.id = frame.id;
-      auto &yuv = patterns[pass % 2];
+      // Render exactly the closing pattern before showing Graphs. Only
+      // the two untimed controls have identical inputs and no overlay.
+      const bool baseline = combo && unmasked.empty();
+      auto &yuv = patterns[(baseline ? frames : pass) % 2];
       auto due = [&](unsigned i) { return origin + std::chrono::nanoseconds(i * 1000000000ull / 120); };
-      if (combo && pass == 10) origin = Clock::now();
-      if (combo && pass > 10 && !cadence.wait(due(pass - 10))) return __LINE__;
+      if (paced && pass == 10) origin = Clock::now();
+      if (paced && pass > 10 && !closing && !cadence.wait(due(pass - 10))) return __LINE__;
       const auto start = Clock::now();
       if (aux->filter(other.ctx, yuv.data(), yuv.size(), &meta)) return __LINE__;
       screen.context->ClearRenderTargetView(screen.view.Get(), green);
       if (combo) {
         if (!streaming_test_compositor_draw(stage.get(), screen.device.Get(), screen.context.Get(),
                  screen.texture.Get(), screen.view.Get(), &frame, &draws) || draws.effect.result != 1 ||
-            layer.result < 0 || !streaming_test_draw_shared(overlay.ctx)) return __LINE__;
+            layer.result < 0 || !streaming_test_draw_transfer(overlay.ctx, shared_layer,
+                !shared_layer && layer.result == 1 && layer.area[2] > 0 && layer.area[3] > 0)) return __LINE__;
       } else if (api->effect(picture.ctx, &frame) != 1) return __LINE__;
-      if (streaming_test_draw_shared(picture.ctx) != shared || (shared && !screen.synchronize())) return __LINE__;
-      if (combo && (layer.area[2] <= 0 || layer.area[3] <= 0)) {
-        if (pass || Clock::now() >= warm_until) return __LINE__;
+      if (!streaming_test_draw_transfer(picture.ctx, shared, false) || (shared && !screen.synchronize())) return __LINE__;
+      const bool visible = layer.area[2] > 0 && layer.area[3] > 0;
+      if (baseline) {
+        if (visible || !screen.read() || !toggle()) return __LINE__;
+        unmasked = screen.pixels;
+        warm_until = Clock::now() + std::chrono::seconds(5);
+        continue;
+      }
+      if (combo && visible == closing) {
+        if (!closing && pass) return __LINE__;
+        if (Clock::now() >= (closing ? close_until : warm_until)) return __LINE__;
         Sleep(5);
-        // Repeat the first warmup until the asynchronous painter is visible.
         continue;
       }
       ++next;
@@ -226,7 +253,12 @@ extern "C" int streaming_test_external_draw(unsigned mode, const StreamingMediaV
         for (UINT y = 0; y < H; ++y)
           for (UINT x = W * 3 / 4; x < W; ++x)
             different += std::abs(int(screen.pixels[y * W + x] & 255) - int(plain & 255)) > 12;
-        if (different < 10000) return __LINE__;
+        std::fprintf(stderr, "D3D11 Graphs %s: %u contrasting pixels, shared=%d\n",
+                     closing ? "hidden" : "visible", different, int(shared_layer));
+        if (closing) {
+          if (unmasked != screen.pixels) return __LINE__;
+          std::fprintf(stderr, "D3D11 restored all %zu pixels after closing Graphs\n", unmasked.size());
+        } else if (different < 10000) return __LINE__;
       }
       auto left = screen.pixels[H / 2 * W + W / 4], right = screen.pixels[H / 2 * W + W * 5 / 8];
       std::fprintf(stderr, "D3D11 scaler %u: left=%08x right=%08x\n", pass, left, right);
@@ -236,7 +268,7 @@ extern "C" int streaming_test_external_draw(unsigned mode, const StreamingMediaV
         if (dark < 40 || dark > 65 || bright < 190 || bright > 220) return __LINE__;
       }
     }
-    if (combo) {
+    if (paced) {
       std::fprintf(stderr, "D3D11 composite at 120 Hz: %zu frames, %u repaints, %u late completions\n",
                    times.size(), repaints, missed);
       std::fprintf(stderr, "Paced D3D11 throughput %.4f FPS\n",

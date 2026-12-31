@@ -30,21 +30,32 @@ fn video() -> Result<(sdl2::Sdl, Canvas<Window>)> {
 }
 
 pub(super) fn offscreen(width: u32, height: u32) -> Result<(sdl2::Sdl, Canvas<Window>)> {
+    presenter(width, height, false)
+}
+
+pub(super) fn presenter(
+    width: u32,
+    height: u32,
+    wayland: bool,
+) -> Result<(sdl2::Sdl, Canvas<Window>)> {
     let sdl = sdl2::init()?;
     let video = sdl.video()?;
-    let window = video
-        .window("SDK graphics test", width, height)
-        .hidden()
-        .opengl()
-        .build()?;
+    let mut window = video.window("SDK graphics test", width, height);
+    if wayland {
+        assert_eq!(video.current_video_driver(), "wayland");
+        window.fullscreen_desktop();
+    } else {
+        window.hidden();
+    }
+    let window = window.opengl().build()?;
     let index = sdl2::render::drivers()
         .position(|d| d.name == "opengl")
         .ok_or("no GL driver")?;
-    let mut canvas = window
-        .into_canvas()
-        .index(index as u32)
-        .accelerated()
-        .build()?;
+    let mut builder = window.into_canvas().index(index as u32).accelerated();
+    if wayland {
+        builder = builder.present_vsync();
+    }
+    let mut canvas = builder.build()?;
     canvas.present();
     // SAFETY: the SDL renderer owns a current desktop GL context. The
     // returned string is read while that context remains current.

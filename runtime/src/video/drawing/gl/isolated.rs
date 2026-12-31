@@ -553,8 +553,10 @@ fn isolated_draw_layers() -> Result<()> {
     Ok(())
 }
 
+mod presentation;
+
 #[test]
-#[ignore = "requires an isolated Scaler package and an offscreen GL presenter"]
+#[ignore = "requires an isolated Scaler package and a GL presenter"]
 fn throughput_scaler() -> Result<()> {
     #[link(name = "GL")]
     unsafe extern "C" {
@@ -581,7 +583,12 @@ fn throughput_scaler() -> Result<()> {
         fps: 120,
     };
     let (w, h) = (res[2], res[3]);
-    let (_sdl, mut canvas) = effects::offscreen(w, h)?;
+    let wayland = std::env::var_os("BENCH_WAYLAND").is_some();
+    let (sdl, mut canvas) = effects::presenter(w, h, wayland)?;
+    // The tracker borrows the SDL window and must be dropped first.
+    let mut display = wayland
+        .then(|| presentation::Display::open(&sdl, canvas.window()))
+        .transpose()?;
     assert_eq!(canvas.output_size()?, (w, h));
     let mut filters = Factories::<VideoFilter>::isolated_fixture(Slot::VideoFilter, &root)?;
     let mut draws = Factories::<VideoDraw>::isolated_fixture(Slot::VideoDraw, &root)?;
@@ -622,7 +629,7 @@ fn throughput_scaler() -> Result<()> {
         }
     }
     let mut inputs = Vec::new();
-    for phase in 0..8 {
+    for phase in 0usize..8 {
         let mut yuv = vec![128; profile.size(mode)];
         for (y, row) in yuv[..mode.pixels()]
             .chunks_mut(mode.width as usize)
@@ -633,7 +640,7 @@ fn throughput_scaler() -> Result<()> {
                     || x.abs_diff(mode.width as usize * 5 / 8) < 48)
                     && y.abs_diff(mode.height as usize / 2) < 48
                 {
-                    if (x < mode.width as usize / 2) == (phase % 2 == 0) {
+                    if (x < mode.width as usize / 2) == phase.is_multiple_of(2) {
                         60
                     } else {
                         191
@@ -692,6 +699,11 @@ fn throughput_scaler() -> Result<()> {
     let mut repaints = 0;
     let mut max_bytes = (0, 0);
     let mut updates = Vec::with_capacity(capacity);
+    let verify = std::env::var_os("BENCH_VERIFY_PIXELS").is_some();
+    if verify && ((w, h) != (3840, 2160) || decoder.is_none() || !visible) {
+        return Err("per-frame checks require the 4K decode fixture with visible Graphs".into());
+    }
+    let mut pixels = Vec::with_capacity(if verify { capacity } else { 0 });
     let mut frames = Vec::with_capacity(capacity);
     let mut start = Instant::now();
     let mut counters = hooks::Counters::default();
@@ -713,6 +725,9 @@ fn throughput_scaler() -> Result<()> {
                     start.elapsed().as_millis() >= run_ms
                 };
         let t = Instant::now();
+        if let Some(display) = &mut display {
+            display.poll()?;
+        }
         let at = clock();
         let mut meta = FrameMeta {
             tags: [n, n * 750, 1, 0],
@@ -775,7 +790,7 @@ fn throughput_scaler() -> Result<()> {
                 submitted_us: meta.decode_submit_us,
                 output_us,
             }));
-            if n % 12 == 0 {
+            if n.is_multiple_of(12) {
                 hooks[k].counters(|| counters);
             }
         }
@@ -821,6 +836,9 @@ fn throughput_scaler() -> Result<()> {
                 "unexpected draw IPC {calls} {tx} {rx}"
             );
         }
+        if verify && n > warmup && !check {
+            pixels.push(presentation::Pixels::read(&canvas, n, changed > 0)?);
+        }
         let mut reference = None;
         if check {
             let pixels = canvas.read_pixels(None, PixelFormatEnum::RGB24)?;
@@ -833,7 +851,10 @@ fn throughput_scaler() -> Result<()> {
                 ppm.write_all(&pixels)?;
             }
             // Keep both reference patches clear of the right-hand graph.
-            for (x, low) in [(w / 4, phase % 2 == 0), (5 * w / 8, phase % 2 == 1)] {
+            for (x, low) in [
+                (w / 4, phase.is_multiple_of(2)),
+                (5 * w / 8, !phase.is_multiple_of(2)),
+            ] {
                 let i = ((h / 2 * w + x) * 3) as usize;
                 let band = if low { 44..=58 } else { 197..=211 };
                 assert!(
@@ -846,13 +867,19 @@ fn throughput_scaler() -> Result<()> {
                 reference = Some(pixels);
             }
         }
+        if let Some(display) = &display {
+            display.request(n);
+        }
         let present_us = clock();
         canvas.present();
         let observed_us = clock();
-        // SAFETY: the offscreen presenter still owns the current GL context. Include its GPU work.
+        if let Some(display) = &display {
+            display.submitted();
+        }
+        // SAFETY: the presenter still owns the current GL context. Include its GPU work.
         unsafe { glFinish() };
-        // Deliver the real submit and present-call samples. Offscreen
-        // rendering does not generate display refresh observations.
+        // Deliver actual submit and present-call samples. Score compositor
+        // feedback separately, since it arrives after the swap returns.
         for k in 0..nh {
             for kind in [0, 3] {
                 hooks[k].dispatch(hooks::Event::Presentation(hooks::Presentation {
@@ -877,6 +904,9 @@ fn throughput_scaler() -> Result<()> {
         }
         if n > warmup {
             if check {
+                if let Some(display) = display.take() {
+                    display.finish(n, warmup)?;
+                }
                 // Outside the timed run, hide through the real shortcut
                 // and recompose the same frame. Check actual pixel changes
                 // in the default right-hand Graphs area.
@@ -900,8 +930,10 @@ fn throughput_scaler() -> Result<()> {
                     let plain = canvas.read_pixels(None, PixelFormatEnum::RGB24)?;
                     let mut changes = [0usize; 2];
                     for (i, (on, off)) in with_overlay
-                        .chunks_exact(3)
-                        .zip(plain.chunks_exact(3))
+                        .as_chunks::<3>()
+                        .0
+                        .iter()
+                        .zip(plain.as_chunks::<3>().0)
                         .enumerate()
                     {
                         if on.iter().zip(off).any(|(&a, &b)| a.abs_diff(b) > 8) {
@@ -963,6 +995,12 @@ fn throughput_scaler() -> Result<()> {
             eprintln!("DECODE {us}");
         }
     }
+    if verify {
+        assert_eq!(pixels.len(), frames.len());
+        for pixel in pixels {
+            pixel.report();
+        }
+    }
     for i in updates {
         eprintln!("UPDATE {i}");
     }
@@ -1017,7 +1055,13 @@ fn isolated_draw_texture_resize() -> Result<()> {
                 assert!(tx >= size && rx >= size);
             }
             let output = canvas.read_pixels(None, PixelFormatEnum::RGB24)?;
-            assert!(output.chunks_exact(3).all(|rgb| rgb == [180, 100, b / 2]));
+            assert!(
+                output
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .all(|rgb| *rgb == [180, 100, b / 2])
+            );
             canvas.present();
         }
     }
@@ -1069,7 +1113,7 @@ fn isolated_draw_overlay_pixels() -> Result<()> {
                 7 => [255, 0, 255],
                 _ => [0, 255, 0],
             };
-            for (i, pixel) in output.chunks_exact(3).enumerate() {
+            for (i, &pixel) in output.as_chunks::<3>().0.iter().enumerate() {
                 let (x, y) = (i as u32 % w, i as u32 / w);
                 let inside = (id <= 3 || id == 7 && x < w / 2)
                     && (w / 4..3 * w / 4).contains(&x)
@@ -1170,7 +1214,7 @@ fn isolated_scaler_settings() -> Result<()> {
             };
             filters[0].filter(&mut frame, &meta)?;
             let current = screen(canvas, &mut drawing, &meta)?;
-            assert!(current.chunks_exact(3).all(|p| p != [0, 128, 0]));
+            assert!(current.as_chunks::<3>().0.iter().all(|p| *p != [0, 128, 0]));
             if temporal && id == 3 {
                 assert!(previous != current, "expected a changing dither pattern");
             }

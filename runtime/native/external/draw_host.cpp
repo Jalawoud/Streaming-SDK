@@ -313,9 +313,13 @@ extern "C" int streaming_external_capture(StreamingEffectFn run, void *ctx) {
 }
 
 // The Windows fixture must distinguish shared draws from successful pixel fallback.
-extern "C" bool streaming_test_draw_shared(void *ctx) {
+extern "C" bool streaming_test_draw_transfer(void *ctx, bool shared, bool mapped_layer) {
   const auto *s = static_cast<const Session *>(static_cast<Host *>(ctx)->extra);
-  return s && s->shared;
+  if (!s || s->shared != shared) return false;
+  // A visible repaint has pixels. A short reply and an accepted mapping
+  // prove they crossed the fallback boundary outside the command pipe.
+  return !mapped_layer || (!shared && s->output.size &&
+      s->response.size() == sizeof(int32_t) + sizeof(StreamingLayerV1));
 }
 #endif
 

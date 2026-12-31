@@ -155,7 +155,7 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn ml_feedback_open(window: *mut c_void, reset_on_suspend: i32) -> *mut c_void;
     fn ml_feedback_enable_logging(tracker: *mut c_void) -> i32;
-    #[cfg(not(sdl_presenter))]
+    #[cfg(any(not(sdl_presenter), all(test, target_os = "linux")))]
     fn ml_feedback_poll(tracker: *mut c_void);
     fn ml_feedback_suspend(tracker: *mut c_void);
     fn ml_feedback_resize(tracker: *mut c_void);
