@@ -56,7 +56,9 @@ with tempfile.TemporaryDirectory() as tmp:
     check("requires a sealed Apple")
     raw.unlink()
     for args, diag in ((dict(identity="local.streaming.media.core.audio-output.other"), "identity"),
-                       (dict(grants={}), "sandbox")):
+                       (dict(grants={}), "sandbox"),
+                       (dict(grants={"com.apple.security.app-sandbox": True,
+                                     "com.apple.security.network.client": True}), "only App Sandbox")):
         tools["package"](worker,library,media,"-",**args)
         check(diag)
         media.unlink()
@@ -65,6 +67,8 @@ with tempfile.TemporaryDirectory() as tmp:
     original = media.read_bytes()
     media.write_bytes(original + b"unexpected")
     check("trailing")
+    media.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+    check("signature or identity rejected")
     media.write_bytes(original)
     legacy_id = "core.controller-source.legacy"
     source = (sdk / "runtime/native/tests/legacy_pad_provider.c").read_text()

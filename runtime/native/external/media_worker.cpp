@@ -413,7 +413,7 @@ int main(int argc, char **argv) try {
   SDL_SetMainReady();
 #endif
   const bool gpu_effect = argc > 1 && std::strcmp(argv[1], "--isolated-gpu-effect") == 0;
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
   // Older gamepad launchers marked their streams with a private launch
   // note. Overlays use its presence to select their TV presentation. Do
   // not forward the note, its paths or any reply channel to the worker.

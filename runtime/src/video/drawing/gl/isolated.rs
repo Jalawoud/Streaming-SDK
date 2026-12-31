@@ -114,6 +114,7 @@ fn scaler(canvas: &mut Canvas<Window>, root: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires external paired scaler fixture in STREAMING_TEST_PLUGINS"]
 fn isolated_paired_scaler() -> Result<()> {
@@ -122,6 +123,7 @@ fn isolated_paired_scaler() -> Result<()> {
     scaler(&mut canvas, &root.join("scaler/core-plugins"))
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires a paired provider that explicitly declines isolated draw"]
 fn isolated_declined_pair_skips_frame_copy() -> Result<()> {
@@ -154,6 +156,7 @@ fn isolated_declined_pair_skips_frame_copy() -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires isolated Linux media workers and GL 3.3"]
 fn isolated_shader_upscale() -> Result<()> {
@@ -198,6 +201,7 @@ fn overlay(
     menu: bool,
     style: Option<&str>,
 ) -> Result<Vec<u8>> {
+    #[cfg(target_os = "linux")]
     Factories::<VideoDraw>::take_shared_draws();
     let mut drawing = if let Some(style) = style {
         let mut selected = Slot::VideoDraw.arranged(root, &[])?;
@@ -329,6 +333,7 @@ fn overlay(
             thread::sleep(Duration::from_millis(20));
         }
     }
+    #[cfg(target_os = "linux")]
     if std::env::var_os("STREAMING_REQUIRE_SHARED").is_some() {
         assert_eq!(
             Factories::<VideoDraw>::take_shared_draws(),
@@ -339,25 +344,103 @@ fn overlay(
     Ok(shown)
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires Linux SDK sandbox, desktop GL 3.3 and the external tsuki-plugins fixture"]
 fn isolated_draw_plugins() -> Result<()> {
     draw_fixtures(true, false)
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires the isolated controller and graphs fixtures, independent of picture effects"]
 fn isolated_draw_overlays() -> Result<()> {
     draw_fixtures(false, false)
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires the current controller and graphs fixtures with Automatic, Desktop and TV styles"]
 fn isolated_automatic_overlay_style() -> Result<()> {
     draw_fixtures(false, true)
 }
 
-fn draw_fixtures(include_scaler: bool, compare_styles: bool) -> Result<()> {
+#[cfg(target_os = "macos")]
+fn apple_frame() -> Frame {
+    let mut yuv = vec![128; Profile::H264.size(MODE)];
+    for row in yuv[..MODE.pixels()]
+        .as_chunks_mut::<{ MODE.width as usize }>()
+        .0
+        .iter_mut()
+    {
+        // Low-contrast bands, then a high-contrast edge and a flat field.
+        for (x, y) in row.iter_mut().enumerate() {
+            *y = if x < 256 {
+                28 + (x / 16) as u8 * 4
+            } else if x < 320 {
+                60
+            } else {
+                191
+            };
+        }
+    }
+    Frame(
+        yuv,
+        FrameMeta {
+            tags: [1, 1500, 3, 0],
+            ..Default::default()
+        },
+        Profile::H264,
+        MODE,
+        0,
+        None,
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn apple_picture(canvas: &mut Canvas<Window>, root: &Path) -> Result<()> {
+    let frame = apple_frame();
+    let mut previous = Vec::new();
+    for (sharp, deband, dither) in [(false, 0, 0), (true, 0, 0), (true, 8, 0), (true, 8, 2)] {
+        let mut selection = Slot::VideoDraw.arranged(root, &[])?;
+        assert_eq!(selection.plugins.len(), 1);
+        let binding = &mut selection.plugins[0];
+        assert_eq!(
+            binding.provider.id(),
+            "core.video-draw.xanderfrangos.picture"
+        );
+        binding.config.insert("sharp".into(), sharp.into());
+        binding.config.insert(
+            "debanding".into(),
+            if deband == 0 { "Off" } else { "Strong" }.into(),
+        );
+        binding.config.insert(
+            "dithering".into(),
+            if dither == 0 { "Off" } else { "Normal" }.into(),
+        );
+        let draws = Factories::<VideoDraw>::isolated_selection(Slot::VideoDraw, selection)?;
+        let mut gl = GlDrawing::open(canvas, draws, Factories::default(), MODE, Profile::H264)?
+            .ok_or("no Mac effect presenter")?;
+        let (_, plan) = gl.plugins.draws.effect_plan().ok_or("missing plan")?;
+        assert_eq!(
+            (plan.scale, plan.deband, plan.dither),
+            (u32::from(sharp), deband, dither)
+        );
+        assert!(gl.effect(&frame) && gl.draw(&frame.1, 1, 0));
+        let pixels = canvas.read_pixels(None, PixelFormatEnum::RGB24)?;
+        assert_eq!(pixels.len(), (W * H * 3) as usize);
+        if !previous.is_empty() {
+            let changed = pixels.iter().zip(&previous).filter(|(x, y)| x != y).count();
+            eprintln!("Picture Effects {plan:?}: {changed} changed RGB channels");
+            assert!(changed > 0);
+        }
+        previous = pixels;
+        canvas.present();
+    }
+    record("picture", &previous)
+}
+
+pub(crate) fn draw_fixtures(include_scaler: bool, compare_styles: bool) -> Result<()> {
     let root = PathBuf::from(
         std::env::var_os("STREAMING_TEST_PLUGINS").ok_or("set STREAMING_TEST_PLUGINS")?,
     );
@@ -377,8 +460,12 @@ fn draw_fixtures(include_scaler: bool, compare_styles: bool) -> Result<()> {
         .accelerated()
         .build()?;
     canvas.present();
+    #[cfg(target_os = "macos")]
+    apple_picture(&mut canvas, &root.join("picture-effects/core-plugins"))?;
     if include_scaler {
         scaler(&mut canvas, &root.join("scaler/core-plugins"))?;
+        #[cfg(target_os = "macos")]
+        scaler_settings(&mut canvas)?;
     }
     for (folder, menu) in [("controllers", true), ("graphs", false)] {
         let path = root.join(folder).join("core-plugins");
@@ -410,6 +497,7 @@ fn draw_fixtures(include_scaler: bool, compare_styles: bool) -> Result<()> {
 
 // A separate test because this one deliberately runs the same two example
 // binaries in native mode too. Never load the external package fixtures here.
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires Linux SDK workers, cc and a dedicated desktop GL 3.3 context"]
 fn isolated_draw_continuation() -> Result<()> {
@@ -480,11 +568,13 @@ fn isolated_draw_continuation() -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 #[path = "viewer_menu.rs"]
 mod viewer_menu;
 
 // The same binaries provide a source, independent crop and placement
 // callbacks, a cached layer and a second layer sharing its input half.
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires Linux SDK workers, cc and a dedicated desktop GL 3.3 context"]
 fn isolated_draw_layers() -> Result<()> {
@@ -609,8 +699,10 @@ fn isolated_draw_layers() -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 mod presentation;
 
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires an isolated Scaler package and a GL presenter"]
 fn throughput_scaler() -> Result<()> {
@@ -1116,6 +1208,7 @@ fn throughput_scaler() -> Result<()> {
 
 // Unlike the paired Scaler, Warm reads the supplied picture. Exercise both
 // directions on every frame and replace both allocations on each resize.
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires isolated workers, offscreen GL and the SDK Warm sample"]
 fn isolated_draw_texture_resize() -> Result<()> {
@@ -1158,6 +1251,7 @@ fn isolated_draw_texture_resize() -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires isolated workers, cc and an offscreen GL presenter"]
 fn isolated_draw_overlay_pixels() -> Result<()> {
@@ -1229,9 +1323,15 @@ fn isolated_draw_overlay_pixels() -> Result<()> {
 
 // Save settings through the ordinary SDK manager in an empty temporary
 // profile. No library, manifest, active user setting or permission changes.
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires a released Scaler in STREAMING_TEST_PLUGINS and offscreen GL"]
 fn isolated_scaler_settings() -> Result<()> {
+    let (_sdl, mut canvas) = effects::offscreen(W, H)?;
+    scaler_settings(&mut canvas)
+}
+
+fn scaler_settings(canvas: &mut Canvas<Window>) -> Result<()> {
     use streaming_client_plugins::{Config, Manager, Paths};
     const OWNER: &str = "core.video-draw.xanderfrangos.scaler";
     let root = PathBuf::from(
@@ -1247,7 +1347,6 @@ fn isolated_scaler_settings() -> Result<()> {
             bundled_plugins: Some(root),
         },
     )?;
-    let (_sdl, mut canvas) = effects::offscreen(W, H)?;
     let run = |upscaler: &str,
                sharpness: u32,
                debanding: &str,
@@ -1300,6 +1399,7 @@ fn isolated_scaler_settings() -> Result<()> {
                 192
             };
         }
+        #[cfg(target_os = "linux")]
         Factories::<VideoDraw>::take_shared_draws();
         let mut previous = Vec::new();
         for id in 1..=3 {
@@ -1315,6 +1415,7 @@ fn isolated_scaler_settings() -> Result<()> {
             }
             previous = current;
         }
+        #[cfg(target_os = "linux")]
         if std::env::var_os("STREAMING_REQUIRE_SHARED").is_some() {
             assert_eq!(Factories::<VideoDraw>::take_shared_draws(), (1, 0));
         }
@@ -1323,7 +1424,7 @@ fn isolated_scaler_settings() -> Result<()> {
         );
         Ok(previous)
     };
-    let mut previous = run("FSR1", 0, "Off", "Off", false, &mut canvas)?;
+    let mut previous = run("FSR1", 0, "Off", "Off", false, canvas)?;
     for (mode, sharp, band, dither, temporal) in [
         ("FSR1", 100, "Off", "Off", false),
         ("MAKO", 100, "Off", "Off", false),
@@ -1334,7 +1435,7 @@ fn isolated_scaler_settings() -> Result<()> {
         ("MAKO", 0, "Strong", "Balanced", true),
         ("Off", 0, "Strong", "Balanced", false),
     ] {
-        let next = run(mode, sharp, band, dither, temporal, &mut canvas)?;
+        let next = run(mode, sharp, band, dither, temporal, canvas)?;
         let changed = previous.iter().zip(&next).filter(|(a, b)| a != b).count();
         eprintln!("{changed} RGB values changed");
         assert!(changed > 0, "setting had no visible effect");
@@ -1345,6 +1446,7 @@ fn isolated_scaler_settings() -> Result<()> {
 
 // Exercise the exact legacy export through the trusted viewer's control
 // path. The test's reviewer requests more fields than a typical menu.
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires Scaler in STREAMING_TEST_PLUGINS and offscreen GL"]
 fn isolated_published_draw_settings() -> Result<()> {

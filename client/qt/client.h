@@ -527,7 +527,7 @@ public:
     stderrTail.clear();
     cancelled = false;
     task = "ui-operation-v1";
-#if defined(Q_OS_LINUX) || defined(Q_OS_WIN)
+#if defined(Q_OS_LINUX) || defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     configurePluginWorker(child, false);
 #endif
     child.start(executable, {task, endpoint, library.identity});
@@ -572,7 +572,7 @@ private:
       emit videoStarting();
       output.clear();
       stderrTail.clear();
-#if defined(Q_OS_LINUX) || defined(Q_OS_WIN)
+#if defined(Q_OS_LINUX) || defined(Q_OS_WIN) || defined(Q_OS_MACOS)
       configurePluginWorker(child, false);
 #endif
       child.start(executable, QStringList{cmd} + args);
@@ -667,7 +667,7 @@ private:
     if (serviceEndpoint.isEmpty()) emit endpointUsed(endpoint);
     const auto command = cmd == "pair" ? QStringLiteral("ui-pair-v1")
         : cmd == "refresh-library" ? QStringLiteral("ui-library-v3") : cmd;
-#if defined(Q_OS_LINUX) || defined(Q_OS_WIN)
+#if defined(Q_OS_LINUX) || defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     configurePluginWorker(child, command == "stream", launcherBinding);
 #endif
     if (command == "ui-library-v3" || !serviceEndpoint.isEmpty()) {

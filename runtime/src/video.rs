@@ -28,7 +28,7 @@ pub(crate) use fsr_trace::trace_ingress;
 #[cfg(linux_pyrowave)]
 pub(crate) use vulkan::Mastering;
 #[cfg(any(streaming_media, test))]
-mod drawing;
+pub(crate) mod drawing;
 #[cfg(streaming_media)]
 pub(crate) mod pacing_plugin;
 mod providers;

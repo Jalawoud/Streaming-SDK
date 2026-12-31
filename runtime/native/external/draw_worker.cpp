@@ -6,6 +6,8 @@
 #include <memory>
 #ifdef _WIN32
 #include "draw_d3d_worker.h"
+#elif defined(__APPLE__)
+#include "draw_apple_worker.h"
 #else
 #include "draw_gl_worker.h"
 #endif

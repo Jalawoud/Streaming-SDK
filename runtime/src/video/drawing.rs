@@ -1,7 +1,7 @@
 //! The video-draw/1 and video-source/1 plugins of one session, for a presenter
 //! that consumes DrawInputs. Knows no graphics API and never presents.
 #[cfg(sdl_presenter)]
-mod gl;
+pub(crate) mod gl;
 use super::*;
 use crate::desktop::{Panel, provider::Viewport};
 use crate::plugins::native::{

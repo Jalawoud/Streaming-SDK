@@ -177,7 +177,11 @@ impl PacingPlugin {
 #[path = "isolated_pacing.rs"]
 mod isolated_pacing;
 
-#[cfg(all(test, any(windows, target_os = "linux"), target_pointer_width = "64"))]
+#[cfg(all(
+    test,
+    any(windows, target_os = "linux", target_os = "macos"),
+    target_pointer_width = "64"
+))]
 mod tests {
     use super::*;
     use crate::plugins::packaged::Slot;
@@ -213,6 +217,12 @@ mod tests {
         sandbox: bool,
         live: bool,
     ) -> Result<(Vec<u64>, Vec<PacingDetail>)> {
+        #[cfg(target_os = "macos")]
+        return crate::plugins::authority::test_in_worker(|| {
+            let _scope = crate::plugins::authority::playback(false, false)?;
+            replay_with_display(enabled, sandbox, live, |_| Ok(()))
+        });
+        #[cfg(not(target_os = "macos"))]
         replay_with_display(enabled, sandbox, live, |_| Ok(()))
     }
 
@@ -244,7 +254,7 @@ mod tests {
         let broker = sandbox.then_some(&EXTERNAL_BROKER);
         let stack = unsafe { Stack::load_with_broker(&selection, broker)? };
         // Only the non-Windows API exposes a playout library path.
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         if sandbox {
             assert!(stack.planner().is_null());
         }
@@ -431,6 +441,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     #[ignore = "explicitly trusted test package with detail and liveSettings, stock core.vrr next to test executable and SDK isolation"]
     fn timestamp_pacing_live_matches_trusted() -> Result<()> {

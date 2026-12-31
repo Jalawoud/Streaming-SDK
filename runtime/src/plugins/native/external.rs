@@ -2,6 +2,17 @@
 //! companion bindings can share an exact selected library and activation.
 //! A role never receives another library's descriptor or channel.
 use super::abi;
+#[cfg(all(
+    test,
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, target_env = "gnu")
+    )
+))]
+use super::{
+    Arranged, Factories, Mode, PhantomData, Plugins, Profile, Slot, Stream, isolated, video_open,
+};
 use crate::plugins::authority;
 #[cfg(target_os = "macos")]
 use crate::plugins::external::Local;
@@ -22,22 +33,60 @@ use std::{
 #[cfg(not(target_os = "macos"))]
 use streaming_sandbox::{Local, Supervision};
 
+#[cfg(all(test, target_os = "macos"))]
+mod apple_tests;
 #[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
 mod decodertest;
 #[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
 mod drawtest;
-#[cfg(all(test, target_os = "macos"))]
-mod apple_tests;
-#[cfg(all(test, not(target_os = "macos")))]
+#[cfg(test)]
 mod inputtest;
 #[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
 mod parity;
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod queue_test;
 #[cfg(all(test, streaming_media, any(target_os = "linux", target_os = "macos")))]
 mod repairtest;
 #[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
 mod viewertest;
 #[cfg(all(test, windows))]
 mod windows_drawtest;
+
+#[cfg(all(
+    test,
+    any(
+        target_os = "macos",
+        target_os = "linux",
+        all(windows, target_env = "gnu")
+    )
+))]
+impl<Role> Factories<Role> {
+    pub(crate) fn isolated_fixture(slot: Slot, root: &std::path::Path) -> Result<Self> {
+        Self::isolated_selection(slot, slot.arranged(root, &[])?)
+    }
+
+    pub(crate) fn isolated_selection(slot: Slot, arranged: Arranged) -> Result<Self> {
+        // SAFETY: isolated supplies only host-owned callback tables.
+        let factories = unsafe { abi::Factories::load_with(slot, arranged, Some(isolated))? };
+        assert!(
+            !factories.is_empty(),
+            "no {} worker loaded",
+            slot.interface()
+        );
+        Ok(Self(factories, PhantomData))
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+impl Plugins<Stream> {
+    pub(crate) fn isolated_hooks(root: &std::path::Path, mode: Mode) -> Result<Self> {
+        Factories::<Stream>::isolated_fixture(Slot::SessionHooks, root)?.open(
+            video_open(mode, Profile::H264),
+            ptr::null_mut(),
+            0,
+        )
+    }
+}
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Domain {
@@ -96,6 +145,17 @@ impl Channel {
         if let Some(channel) = live.get(&key).and_then(Weak::upgrade)
             && active(&channel)
         {
+            // Sharing a process never extends the package's signed role list.
+            #[cfg(target_os = "macos")]
+            if !channel
+                .process
+                .lock()
+                .map_err(|_| "media worker unavailable")?
+                .as_ref()
+                .is_some_and(|worker| worker.permits_binding(id))
+            {
+                return Err("undeclared Apple media role".into());
+            }
             return Ok(channel);
         }
         let worker = External::media(
@@ -317,10 +377,12 @@ fn bridge_with(
         #[cfg(target_os = "macos")]
         let reason = match contract {
             "controller-source/1" => {
-                "Apple workers require controller snapshots. Legacy SDL handles are unavailable"
+                "Apple workers require controller snapshots or an interactive virtual SDL adapter"
             }
             "video-render/1" => "Apple workers require a host-owned RGBA surface",
-            "video-draw/1" => "Apple workers support numerical effect plans only",
+            "video-draw/1" => {
+                "Apple workers require a numerical effect plan or an interactive draw adapter"
+            }
             "video-repair/1" => "Apple workers require a metadata-only repair planner",
             _ => "check the App Sandbox package and callback table",
         };

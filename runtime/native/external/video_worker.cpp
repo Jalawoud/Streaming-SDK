@@ -8,6 +8,8 @@
 #include <SDL.h>
 #ifdef _WIN32
 #include "draw_d3d_worker.h"
+#elif defined(__APPLE__)
+#include "draw_apple_worker.h"
 #else
 #include "draw_gl_worker.h"
 #endif
@@ -114,8 +116,12 @@ struct Source {
     if (!pixels_only) return canvas.current();
     // A previous role from the same package may have left its EGL context
     // current on the dispatcher. A CPU source must not inherit that context.
+#ifdef __APPLE__
+    return CGLSetCurrentContext(nullptr) == kCGLNoError;
+#else
     return eglGetCurrentContext() == EGL_NO_CONTEXT ||
            eglMakeCurrent(eglGetCurrentDisplay(), EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+#endif
   }
 #else
   bool current() { return pixels_only || canvas.current(); }

@@ -89,8 +89,9 @@ inline void *load_library(bool gpu_effect) {
       LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
   if (!lib) std::fprintf(stderr, "[plugins] cannot load isolated media library (error %lu)\n", GetLastError());
 #elif defined(__APPLE__)
-  if (gpu_effect) return nullptr;
+  (void)gpu_effect;
   auto lib = dlopen("@executable_path/../Frameworks/provider.dylib", RTLD_NOW | RTLD_LOCAL);
+  if (!lib) std::fprintf(stderr, "[plugins] cannot load sealed library: %s\n", dlerror());
 #else
   const char *path = gpu_effect ? "/core-plugins/isolated-gpu-effect.so" : "/core-plugins/provider.so";
   auto lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);

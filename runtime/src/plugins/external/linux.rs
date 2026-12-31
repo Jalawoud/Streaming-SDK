@@ -1,6 +1,11 @@
+#[cfg(target_os = "linux")]
 use crate::control::Result;
 #[cfg(target_os = "linux")]
 pub(super) use crate::plugins::sandbox::worker::valid_render_id as valid_draw_device;
+#[cfg(target_os = "macos")]
+pub(super) fn valid_draw_device(device: &str) -> bool {
+    device == "hardware"
+}
 #[cfg(target_os = "linux")]
 use std::os::fd::OwnedFd;
 use std::{
