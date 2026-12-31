@@ -118,6 +118,10 @@ bool with_report(void *ctx, uint32_t op, Buffer metadata, Buffer payload, Bytes 
   append(prefix, metadata.data, metadata.size);
   if (!transfer(ctx, WithReport, {prefix.data(), prefix.size()}, payload, out, max_reply + extra) ||
       out.size() < extra + sizeof(int32_t)) return false;
+  // An audio callback can run after the submitter samples "now" but
+  // before the worker snapshots the clock. Bound that snapshot by the
+  // trusted reply time. Feedback expiry still uses the original request.
+  if (clock) h.report.clock_received = streaming_external_sample_clock();
   Reader samples(out.data() + out.size() - extra, extra);
   if ((clock && !samples.read(h.report.clock)) || (pulse && !samples.read(h.report.pulse)))
     return false;

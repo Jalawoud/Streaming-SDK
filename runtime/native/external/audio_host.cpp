@@ -259,7 +259,8 @@ int32_t position(void *ctx, uint64_t now, StreamingAudioClockV1 *clock) try {
   StreamingAudioClockV1 value{};
   if (h.report.clock_ready) {
     h.report.clock_ready = false;
-    if (!streaming_external_active(h.channel) || h.report.clock.time_us > h.report.sampled)
+    if (!streaming_external_active(h.channel) || h.report.clock_received < h.report.sampled ||
+        h.report.clock_received > now || h.report.clock.time_us > h.report.clock_received)
       return 0;
     value = h.report.clock;
   } else {

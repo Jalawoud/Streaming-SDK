@@ -78,6 +78,7 @@ struct Host {
   bool audio_reports = false;
   struct {
     uint64_t sampled = 0;
+    uint64_t clock_received = 0;
     bool clock_ready = false, pulse_ready = false;
     StreamingAudioClockV1 clock{};
     StreamingLocalFeedbackV1 pulse{};

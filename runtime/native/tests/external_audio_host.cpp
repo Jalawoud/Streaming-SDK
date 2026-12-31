@@ -84,6 +84,24 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
   clock_value = {12, 100, 48000, 1};
   assert(output.clock(&h, 99, &clock) == 0 && !clock.position);
   assert(output.clock(&h, 101, &clock) == 1 && clock.position == 12);
+  // A refill between request and reply is valid. A timestamp after the
+  // reply is invalid even if the caller consumes the report much later.
+  auto cached = [&](uint64_t stamp, uint64_t received, uint64_t now) {
+    h.report.sampled = 100;
+    h.report.clock_received = received;
+    h.report.clock_ready = true;
+    h.report.clock = {25, stamp, 48000, 1};
+    const auto ok = output.clock(&h, now, &clock);
+    assert(!h.report.clock_ready);
+    return ok;
+  };
+  assert(cached(98, 103, 104) == 1);
+  assert(cached(102, 103, 104) == 1 && clock.time_us == 102);
+  assert(cached(103, 103, 103) == 1);
+  assert(cached(104, 103, 150) == 0);
+  assert(cached(98, 99, 104) == 0);
+  assert(cached(102, 105, 104) == 0);
+  assert(cached(0, 103, 104) == 0);
   clock_value.rate = 44100;
   assert(output.clock(&h, 101, &clock) == 0);
   audio_reset(h);

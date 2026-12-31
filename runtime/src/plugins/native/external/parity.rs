@@ -272,6 +272,17 @@ fn isolated_call_costs() -> Result<()> {
             output.clear();
             assert!(output.submit(&[21; 480])?);
             assert_eq!(output.report().unwrap().clock.position, 240);
+            // A callback can update the clock between the broker's request
+            // and the response. Keep it, but reject future time independently
+            // of the valid metrics in the same response.
+            assert!(output.submit(&[23; 480])?);
+            let current = output.report().unwrap();
+            assert_eq!(current.clock.position, 480);
+            assert_ne!(current.clock.time_us, 0);
+            assert!(output.submit(&[24; 480])?);
+            let future = output.report().unwrap();
+            assert_eq!(future.clock.position, 0);
+            assert_eq!(future.metrics.sequence, 3);
             if sandbox {
                 // No follow-up RPC or delivery after the channel is retired,
                 // even for an already acknowledged audio block.
