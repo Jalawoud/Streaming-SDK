@@ -1,6 +1,7 @@
 //! Optional sampled path for Linux library filters. The viewer owns all plane
 //! sizes, timestamps, coordinates and tile offsets. No worker owns a GPU object.
 use super::{Filter, Mode, Profile, Result, Socket, receive, send};
+use crate::plugins::authority;
 use std::{
     io::{Read, Write},
     sync::mpsc::{Receiver, SyncSender, TryRecvError},
@@ -299,6 +300,7 @@ fn compose<'a>(mode: Mode, layers: impl Iterator<Item = &'a Blit>, words: &mut V
 }
 
 pub(crate) struct Overlay {
+    generation: u64,
     profile: Profile,
     layers: Vec<Layer>,
     mode: Mode,
@@ -314,6 +316,10 @@ impl Overlay {
         direct: bool,
         workers: &mut Vec<Filter>,
     ) -> Result<Option<Self>> {
+        let generation = authority::generation();
+        for worker in workers.iter() {
+            worker.active()?;
+        }
         let sampled = direct && !workers.is_empty() && workers.iter().all(|f| f.sample.is_some());
         if !workers.is_empty() {
             let reason = if sampled {
@@ -355,6 +361,7 @@ impl Overlay {
             return Ok(None);
         }
         let mut state = Self {
+            generation,
             profile,
             layers: Vec::new(),
             mode,
@@ -409,9 +416,11 @@ impl Overlay {
                     let result = filter
                         .send_data(until)
                         .and_then(|()| {
+                            filter.active()?;
                             send(&mut filter.socket, &flags.to_le_bytes(), &frame, until)
                         })
-                        .and_then(|()| receive(&mut filter.socket, wire_bytes(&mut wire), until));
+                        .and_then(|()| receive(&mut filter.socket, wire_bytes(&mut wire), until))
+                        .and_then(|()| filter.active());
                     if let Err(e) = result {
                         eprintln!("[plugins] overlay stopped: {e}");
                         break;
@@ -420,7 +429,10 @@ impl Overlay {
                         eprintln!("[plugins] invalid overlay dropped");
                         break;
                     };
-                    if output.try_send((frame, patches)).is_err() {
+                    if Instant::now() >= until
+                        || filter.active().is_err()
+                        || output.try_send((frame, patches)).is_err()
+                    {
                         break;
                     }
                 }
@@ -448,6 +460,11 @@ impl Overlay {
         }
         // SAFETY: stable box retained until the display has closed.
         let state = unsafe { &mut *owner.cast::<Self>() };
+        if state.generation != authority::generation() {
+            // SAFETY: capacity was checked before borrowing the state.
+            unsafe { dst.write(0) };
+            return false;
+        }
         let mut dirty = false;
         let mut ready = false;
         for layer in &mut state.layers {
@@ -510,6 +527,10 @@ impl Overlay {
         }
         // SAFETY: the display reserves capacity words, composed by the host only.
         unsafe {
+            if state.generation != authority::generation() {
+                dst.write(0);
+                return false;
+            }
             if state.atlas.is_empty() || state.atlas.len() > capacity {
                 dst.write(0);
             } else {
@@ -536,6 +557,7 @@ mod overlay_tests {
         let mode = Mode::parse("256x256x60").unwrap();
         let profile = Profile(0x80000, true);
         let mut overlay = Overlay {
+            generation: authority::generation(),
             profile,
             mode,
             layers: vec![],
@@ -612,6 +634,32 @@ mod overlay_tests {
         assert_eq!(poll(std::ptr::null()), [0, 0xff00ff00]);
         yuv_reply.send((vec![], vec![])).unwrap();
         assert_eq!(poll(std::ptr::null()), [0, 0]);
+    }
+
+    #[test]
+    fn expired_overlay_cannot_republish_the_previous_atlas() {
+        let mut overlay = Overlay {
+            generation: authority::generation().wrapping_sub(1),
+            profile: Profile(0x80000, true),
+            mode: Mode::parse("256x256x60").unwrap(),
+            layers: Vec::new(),
+            atlas: vec![16, 2, 0xffff0000],
+            capacity_warning: false,
+        };
+        let mut words = vec![42; ATLAS_WORDS];
+        // SAFETY: the overlay and destination remain live through the poll.
+        let ready = unsafe {
+            Overlay::sample(
+                std::ptr::from_mut(&mut overlay).cast(),
+                std::ptr::null(),
+                0,
+                words.as_mut_ptr(),
+                words.len(),
+            )
+        };
+        assert!(!ready);
+        assert_eq!(words[0], 0);
+        assert_eq!(words[1], 42);
     }
 
     #[test]

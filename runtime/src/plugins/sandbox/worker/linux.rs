@@ -94,14 +94,21 @@ pub(super) fn open(
     mode: Mode,
     profile: Profile,
     permissions: &LocalPermissions,
+    generation: u64,
 ) -> Result<Filter> {
     let bytes = profile.size(mode);
     let gpu = &permissions.gpu;
     render_node(gpu)?;
-    let guest = permissions.guest;
-    if guest == Some(-1) {
-        return Err("plugin guest administrator namespace unavailable".into());
-    }
+    let guest = permissions
+        .guest
+        .as_ref()
+        .map(|result| {
+            result
+                .as_ref()
+                .map(AsRawFd::as_raw_fd)
+                .map_err(|_| "plugin guest administrator namespace unavailable")
+        })
+        .transpose()?;
     let options = serde_json::to_vec(&(
         image.id(),
         config,
@@ -146,6 +153,7 @@ pub(super) fn open(
     let child = command.spawn()?;
     let mut filter = Filter {
         owner: image.id().into(),
+        generation,
         feed: None,
         child: Process::Library(child),
         socket,
@@ -155,6 +163,7 @@ pub(super) fn open(
     };
     let until = Instant::now() + Duration::from_secs(4);
     for blob in [options.as_slice(), image.bytes()] {
+        filter.active()?;
         send(
             &mut filter.socket,
             &(blob.len() as u32).to_ne_bytes(),
@@ -164,8 +173,9 @@ pub(super) fn open(
     }
     let mut status = [0];
     receive(&mut filter.socket, &mut status, until)?;
+    filter.active()?;
     if status[0] == WITH_DATA {
-        filter.feed = Some(Feed::start(image.id().to_owned())?);
+        filter.feed = Some(Feed::start(image.id().to_owned(), generation)?);
         status[0] = 0;
     }
     match status[0] {
@@ -176,6 +186,7 @@ pub(super) fn open(
                 receive(&mut filter.socket, &mut offer, until)?;
                 filter.sample = super::overlay::Kind::parse(offer[0])?;
             }
+            filter.active()?;
             Ok(filter)
         }
         1 => Err("could not establish native plugin restrictions".into()),
@@ -300,7 +311,7 @@ pub(super) struct Feed {
 }
 
 impl Feed {
-    fn start(id: String) -> Result<Self> {
+    fn start(id: String, generation: u64) -> Result<Self> {
         use std::sync::mpsc::{RecvTimeoutError, TrySendError, channel, sync_channel};
         let (tx, updates) = sync_channel(1);
         let (stop, stopped) = channel();
@@ -317,6 +328,9 @@ impl Feed {
                 while let Err(RecvTimeoutError::Timeout) =
                     stopped.recv_timeout(Duration::from_secs(5))
                 {
+                    if generation != crate::plugins::authority::generation() {
+                        break;
+                    }
                     let next = read();
                     if next.is_empty() || next == last {
                         continue;
@@ -337,6 +351,7 @@ impl Feed {
 
 impl Filter {
     pub(super) fn send_data(&mut self, until: Instant) -> Result<()> {
+        self.active()?;
         if let Some(feed) = &self.feed {
             let data = feed.updates.try_recv().unwrap_or_default();
             send(

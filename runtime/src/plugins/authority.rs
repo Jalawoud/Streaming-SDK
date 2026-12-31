@@ -9,6 +9,7 @@ use streaming_security::{Mediator, Operation};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Command {
+    Unprivileged,
     Host(String),
     Stream,
     Video,
@@ -44,7 +45,10 @@ pub(crate) struct Scope;
 impl Drop for Scope {
     fn drop(&mut self) {
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-        rotate();
+        {
+            super::sandbox::retire_local();
+            rotate();
+        }
         #[cfg(any(windows, target_os = "linux"))]
         super::sdk_worker::shutdown();
         ACTIVE.lock().unwrap().take();
@@ -177,13 +181,14 @@ pub(crate) fn isolated() -> bool {
 }
 
 pub(crate) fn playback(live: bool, managed: bool) -> Result<Scope> {
+    let scope = enter(&[if live { "stream" } else { "video-fixture" }])?;
     #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     if managed {
         super::sandbox::prepare_managed();
     }
     #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     let _ = managed;
-    enter(&[if live { "stream" } else { "video-fixture" }])
+    Ok(scope)
 }
 
 pub(crate) fn enter(args: &[&str]) -> Result<Scope> {
@@ -205,7 +210,8 @@ pub(crate) fn enter(args: &[&str]) -> Result<Scope> {
     super::sandbox::prepare_local(args);
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     rotate();
-    *active = Command::select(args);
+    // An operation with no grants still owns its scope until it exits.
+    *active = Some(Command::select(args).unwrap_or(Command::Unprivileged));
     Ok(Scope)
 }
 

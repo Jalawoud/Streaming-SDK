@@ -67,6 +67,7 @@ def main():
     suite(["isolated_snapshot_mapping_native_parity_and_generation_cutoff"], env)
     suite(["isolated_snapshot_async_scope_revocation_and_worker_recovery"], env)
     suite(["isolated_legacy_controller_output_and_payload"], dict(env, SDL_JOYSTICK_HIDAPI="0"))
+    suite(["isolated_local_filter_lifetime"], env)
     suite(["isolated_viewer_audio"], env)
     suite(["isolated_pcm_device"], env)
     suite(["isolated_pilot_same_binary"], env)
