@@ -55,7 +55,7 @@ bool map_pixels(PixelViews &views, size_t size, bool layer) {
   if (!read_exact(&handle, sizeof(handle))) return false;
   const bool ready = views.map(uintptr_t(handle), size, layer);
   CloseHandle(reinterpret_cast<HANDLE>(uintptr_t(handle)));
-#else
+#elif defined(__linux__)
   char tag;
   iovec iov{&tag, 1};
   alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))]{};
@@ -73,6 +73,9 @@ bool map_pixels(PixelViews &views, size_t size, bool layer) {
   memcpy(&fd, CMSG_DATA(c), sizeof(fd));
   const bool ready = tag == 'G' && !(msg.msg_flags & MSG_CTRUNC) && views.map(uintptr_t(fd), size, layer);
   ::close(fd);
+#else
+  // Match offer_pixels. Apple workers use bounded copies, without descriptor transfer.
+  const bool ready = false;
 #endif
   return ready;
 }
