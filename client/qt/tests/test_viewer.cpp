@@ -100,7 +100,8 @@ int companion(const QStringList &args) {
   if (scenario == "bad-audio-scope")
     ask = {{"op","access"},{"scopes",QJsonArray{"audio.device"}}};
   if (scenario == "navigation") ask = {{"op","access"},{"scopes",QJsonArray{"navigation.menu","navigation.buttons","navigation.capture"}}};
-  if (scenario == "legacy-menu" || scenario == "protected-menu" || scenario == "bad-focus")
+  if (scenario == "legacy-menu" || scenario == "protected-menu" || scenario == "bad-focus" ||
+      scenario == "all-pads" || scenario == "bad-pads" || scenario == "bad-pads-focus")
     ask = {{"op","access"},{"scopes",QJsonArray{"navigation.menu"}}};
   if (scenario == "controller-activity")
     ask = {{"op","access"},{"scopes",QJsonArray{"controller.activity"}}};
@@ -173,7 +174,10 @@ int companion(const QStringList &args) {
     ask["scopes"] = QJsonArray{"visibility.read"};
     request["proposal"] = ask;
   }
-  if (scenario == "protected-menu") request["protect_gamepad"] = true;
+  if (scenario == "protected-menu" || scenario == "all-pads" || scenario == "bad-pads")
+    request["protect_gamepad"] = true;
+  if (scenario == "all-pads" || scenario == "bad-pads-focus") request["shared_navigation"] = true;
+  if (scenario == "bad-pads") request["shared_navigation"] = 1;
   if (scenario == "bad-focus") request["protect_gamepad"] = "true";
   auto json = QJsonDocument(request).toJson(QJsonDocument::Compact);
   print("ui-viewer-ask invalid " + json); // another process/session
@@ -183,6 +187,7 @@ int companion(const QStringList &args) {
     print("ui-viewer-commit " + key + " 1"); // no authorization
     return reply == "viewer 1 deny" ? 0 : 16;
   }
+  if (scenario == "all-pads") return reply == "viewer 1 allow-controllers" ? 0 : 27;
   if (scenario == "protected-menu") return reply == "viewer 1 allow-focus" ? 0 : 26;
   if (reply != "viewer 1 allow") return 17;
   if (scenario == "legacy-menu") return 0;
@@ -483,11 +488,17 @@ private slots:
     QCoreApplication::setOrganizationName("ViewerPermissionTest");
     int prompts = 0;
     for (auto scenario : {"access", "access", "fields", "transfer", "transfer", "disconnect", "disconnect",
-                          "legacy-menu", "protected-menu", "protected-menu", "legacy-menu", "bad-focus"}) {
+                          "legacy-menu", "protected-menu", "protected-menu", "legacy-menu", "bad-focus", "bad-pads",
+                          "bad-pads-focus", "all-pads", "all-pads", "protected-menu"}) {
       qputenv("VIEWER_TRACE", dir.filePath(QString::number(prompts) + "-" + scenario).toUtf8());
       qputenv("VIEWER_CASE", scenario);
       ClientBridge bridge(QCoreApplication::applicationFilePath(), dir.path());
       bridge.installViewerHost({[&](const QString &text, StreamingQt::ViewerHost::Decision answer) {
+        if (QByteArray(scenario) == "all-pads") {
+          QCOMPARE(prompts, 10);
+          QVERIFY(text.contains("from all controllers") && text.contains("D-pad, stick"));
+          QVERIFY(!text.contains("player one's"));
+        }
         if (QByteArray(scenario) == "protected-menu") {
           QCOMPARE(prompts, 9);
           QVERIFY(text.contains("pauses player one") && text.contains("Start+Y goes back"));
@@ -509,7 +520,7 @@ private slots:
       QVERIFY(done.wait());
       QVERIFY(done.takeFirst().first().toBool());
     }
-    QCOMPARE(prompts, 10);
+    QCOMPARE(prompts, 11);
   }
 
   void savedAccessRequiresExplicitConsent() {

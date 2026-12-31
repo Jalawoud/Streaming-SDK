@@ -17,7 +17,7 @@ pub(super) fn current() -> Option<Arc<Launcher>> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Response {
     Allow,
-    AllowFocusedMenu,
+    AllowFocusedMenu(MenuFocus),
     Deny,
     Applied,
     User(controls::Selection),
@@ -72,7 +72,7 @@ impl Launcher {
             answer,
             at: Instant::now(),
             committing: false,
-            protected_menu: None,
+            menu_focus: None,
         })
     }
 
@@ -128,9 +128,10 @@ impl Launcher {
             json!({"ticket":ticket.to_string(),"id":id,"digest":digest,"proposal":proposal});
         if offer {
             body["protect_gamepad"] = Value::Bool(true);
+            body["shared_navigation"] = Value::Bool(true);
         }
         self.send("ask", &body.to_string());
-        question.protected_menu = offer.then_some(false);
+        question.menu_focus = offer.then_some(MenuFocus::Actions);
         Ok(question)
     }
 
@@ -162,7 +163,8 @@ impl Launcher {
         };
         let reply = match command {
             "allow" => Response::Allow,
-            "allow-focus" => Response::AllowFocusedMenu,
+            "allow-focus" => Response::AllowFocusedMenu(MenuFocus::PlayerOne),
+            "allow-controllers" => Response::AllowFocusedMenu(MenuFocus::All),
             "deny" => Response::Deny,
             "applied" => Response::Applied,
             "reconnect" if self.has_controls() => Response::Reconnect,
@@ -194,12 +196,12 @@ pub(super) struct Question {
     answer: mpsc::Receiver<Response>,
     at: Instant,
     committing: bool,
-    protected_menu: Option<bool>,
+    menu_focus: Option<MenuFocus>,
 }
 
 impl Question {
-    pub(super) fn protected_menu(&self) -> bool {
-        self.protected_menu == Some(true)
+    pub(super) fn menu_focus(&self) -> Option<MenuFocus> {
+        self.menu_focus
     }
 
     pub(super) fn poll(&mut self, access: bool) -> Option<bool> {
@@ -207,10 +209,10 @@ impl Question {
             return Some(false);
         }
         match self.answer.try_recv() {
-            Ok(Response::AllowFocusedMenu)
-                if access && !self.committing && self.protected_menu.is_some() =>
+            Ok(Response::AllowFocusedMenu(focus))
+                if access && !self.committing && self.menu_focus.is_some() =>
             {
-                self.protected_menu = Some(true);
+                self.menu_focus = Some(focus);
                 Some(true)
             }
             Ok(Response::Allow) if !self.committing && access => Some(true),
@@ -300,9 +302,16 @@ mod tests {
         let owner = Arc::new(Launcher::default());
         assert!(owner.receive(&format!("viewer hello {NONCE}")));
         assert!(owner.receive(&format!("viewer controls {NONCE}")));
-        for (i, command) in ["allow", "allow-focus", "field 3 40", "deny", "guide"]
-            .iter()
-            .enumerate()
+        for (i, command) in [
+            "allow",
+            "allow-focus",
+            "field 3 40",
+            "deny",
+            "guide",
+            "allow-controllers",
+        ]
+        .iter()
+        .enumerate()
         {
             owner.lines.lock().unwrap().clear();
             let selected = std::thread::scope(|scope| {

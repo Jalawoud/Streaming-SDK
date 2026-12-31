@@ -187,7 +187,7 @@ class ViewerSession {
     return request.size() == 2 && StreamSettings::applyArgs(flags, request["patch"].toObject());
   }
 
-  QString question(const QString &id, const QString &digest) const {
+  QString question(const QString &id, const QString &digest, bool shared = false) const {
     const auto op = proposal["op"].toString();
     auto text = tr("Request from %1\n").arg(source(id, digest));
     if (op == "confirm-video-transfer")
@@ -207,7 +207,9 @@ class ViewerSession {
         else if (key == "visibility.change") list << tr("change graph visibility");
         else if (key == "stream.read") list << tr("read requested bitrate, V-Sync and VRR mode");
         else if (key == "navigation.menu")
-          list << tr("use player one's Start+Y to open its menu and receive D-pad, A and B actions only while its menu has focus");
+          list << (shared
+              ? tr("open its menu on any controller's Start+Y and receive D-pad, stick, A and B actions while focused")
+              : tr("use player one's Start+Y to open its menu and receive D-pad, A and B actions only while its menu has focus"));
         else if (key == "navigation.buttons")
           list << tr("read player one's button presses and releases for custom shortcuts while the viewer has focus, including during gameplay");
         else if (key == "navigation.capture")
@@ -457,17 +459,21 @@ public:
       if (!number.toULongLong() || QByteArray::number(number.toULongLong()) != number) return;
       ticket = number;
       proposal = body["proposal"].toObject();
+      const bool shared = body.contains("shared_navigation");
       auto text = hookIdentity(id, body["digest"]) && valid(proposal)
-          ? question(id, digest) : QString{};
+          ? question(id, digest, shared) : QString{};
       // Only the trusted viewer can offer to withhold game input. No new
       // button data is sent to the scene. An old receipt covers navigation
       // alone, so keep its answer and its saved identity separate.
       const bool protect = body.contains("protect_gamepad");
+      if (shared && (!protect || body["shared_navigation"] != true)) text.clear();
       if (protect && !text.isEmpty()) {
         const auto scopes = proposal["scopes"].toArray();
         if (body["protect_gamepad"] != true || proposal["op"] != "access" ||
             !scopes.contains("navigation.menu") || scopes.contains("navigation.buttons") ||
             scopes.contains("navigation.capture")) text.clear();
+        else if (shared)
+          text += tr(" Menu focus pauses game input from all controllers. Start+Y goes back.");
         else text += tr(" Menu focus pauses player one's game input. Start+Y goes back.");
       }
       if (text.isEmpty()) {
@@ -477,12 +483,13 @@ public:
       }
       // Persist access only. Actions such as quit, settings changes and
       // controller adjustments always require a fresh user decision.
-      const QByteArray allow = protect ? "allow-focus" : "allow";
+      const QByteArray allow = shared ? "allow-controllers" : (protect ? "allow-focus" : "allow");
       QString permission;
       if (host.rememberAccess && !digest.isEmpty() && proposal["op"] == "access" &&
           !proposal.contains("combinations")) {
         QJsonArray identity{id, digest, target.identity, target.endpoint, target.app, proposal};
         if (protect) identity.append("protect_gamepad");
+        if (shared) identity.append("shared_navigation");
         const auto subject = QJsonDocument(identity).toJson(QJsonDocument::Compact);
         permission = "viewerPermissions/v1/" + QString::fromLatin1(
             QCryptographicHash::hash(subject, QCryptographicHash::Sha256).toHex());

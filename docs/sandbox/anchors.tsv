@@ -325,9 +325,10 @@ native-authorize	abi/src/native.rs	fn authorize(&self, contract:	Require an affi
 native-mode	plugins/src/plugins/packaged.rs	fn requires_native_mode(	Distinguish a staged native table from a matching executable worker
 native-operation	host-plugins/capi/src/operation.rs	fn streaming_host_plugins_operation_register(	Register a trusted linked provider or decorator
 native-portable	abi/src/portable/mod.rs	fn authorize(	Validate the portable grant and operation version
-navigation	runtime/src/viewer/navigation.rs	fn route(	Route only the permitted primary controller navigation actions
+navigation	runtime/src/viewer/navigation.rs	fn route_pads(	Route approved controller actions to the focused panel, applying the reviewed pad scope
 navigation-grant	runtime/src/viewer/navigation.rs	fn grant(	Bind a navigation lease to this viewer and owner
 navigation-read	runtime/src/viewer/navigation.rs	fn read(&self)	Project bounded menu actions into an approved snapshot
+navigation-review	runtime/src/viewer/launcher.rs	"allow-controllers" => Response::AllowFocusedMenu(MenuFocus::All),	Require a distinct answer for shared menu control
 network-address	host/src/network.rs	fn local_addr(&self) -> SocketAddr	Read the socket owner’s local address
 network-peer	host/src/network/streaming.rs	fn open_sender(	Bind the approved peer, purpose and transport
 network-recv	host/src/network/streaming.rs	fn receive_packet(	Receive a bounded packet through the assigned broker

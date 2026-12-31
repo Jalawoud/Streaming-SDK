@@ -8,6 +8,16 @@ use std::sync::Arc;
 use streaming_client_plugins::{Manager, Paths, client_protocol::Protocol};
 
 fn poll(hook: &mut Instance<Stream>, scope: &mut Scope, now: u64, expected: &str) -> Result<()> {
+    poll_approved(hook, scope, now, expected, "1 allow")
+}
+
+fn poll_approved(
+    hook: &mut Instance<Stream>,
+    scope: &mut Scope,
+    now: u64,
+    expected: &str,
+    approval: &str,
+) -> Result<()> {
     let (tx, _rx) = std::sync::mpsc::sync_channel(2);
     let stop = Cancellation::default();
     let mut seen = false;
@@ -27,7 +37,7 @@ fn poll(hook: &mut Instance<Stream>, scope: &mut Scope, now: u64, expected: &str
     assert!(seen);
     if scope.waiting() {
         assert_eq!(expected, "snapshot");
-        scope.answer("1 allow");
+        scope.answer(approval);
         let (tag, reply) = scope.complete(&stop).ok_or("no access decision")?;
         let payload = reply.ok_or("menu scope unavailable")?;
         let snapshot: serde_json::Value = serde_json::from_slice(&payload)?;
@@ -42,22 +52,44 @@ fn poll(hook: &mut Instance<Stream>, scope: &mut Scope, now: u64, expected: &str
 #[test]
 #[ignore = "requires the optional migrated menu with navigation.menu, Linux isolation and GL 3.3"]
 fn isolated_viewer_menu_navigation() -> Result<()> {
-    exercise_menu("STREAMING_TEST_MENU_DIR", false, false)
+    exercise_menu(Open::Primary)
+}
+
+#[test]
+#[ignore = "requires the optional isolated menu fixture with navigation.menu and GL 3.3"]
+fn isolated_viewer_menu_shared_navigation() -> Result<()> {
+    exercise_menu(Open::Shared)
 }
 
 #[test]
 #[ignore = "requires the optional isolated menu fixture and GL 3.3"]
 fn isolated_viewer_menu_local_request() -> Result<()> {
-    exercise_menu("STREAMING_TEST_MENU_DIR", false, true)
+    exercise_menu(Open::Local)
 }
 
 #[test]
 #[ignore = "requires an isolated menu configured for Start+Select and both navigation extensions"]
 fn isolated_viewer_menu_shortcut() -> Result<()> {
-    exercise_menu("STREAMING_TEST_MENU_SHORTCUT_DIR", true, false)
+    exercise_menu(Open::Custom)
 }
 
-fn exercise_menu(variable: &str, custom: bool, local: bool) -> Result<()> {
+#[derive(PartialEq)]
+enum Open {
+    Primary,
+    Local,
+    Custom,
+    Shared,
+}
+
+fn exercise_menu(opening: Open) -> Result<()> {
+    let custom = opening == Open::Custom;
+    let local = opening == Open::Local;
+    let shared = opening == Open::Shared;
+    let variable = if custom {
+        "STREAMING_TEST_MENU_SHORTCUT_DIR"
+    } else {
+        "STREAMING_TEST_MENU_DIR"
+    };
     let root = PathBuf::from(std::env::var(variable)?).canonicalize()?;
     let tmp = tempfile::tempdir()?;
     let manager = Arc::new(Manager::new(
@@ -115,9 +147,27 @@ fn exercise_menu(variable: &str, custom: bool, local: bool) -> Result<()> {
     let blank = screen(&mut canvas, &mut drawing, &meta)?;
     let mut cursor = Cursor::default();
     assert_eq!(cursor.route(&state.navigation, true, None, Some(0x8010)), 0);
-    poll(&mut hooks[0], &mut scope, 1, "snapshot")?;
+    let approval = if shared {
+        "1 allow-controllers"
+    } else {
+        "1 allow"
+    };
+    poll_approved(&mut hooks[0], &mut scope, 1, "snapshot", approval)?;
     cursor.route(&state.navigation, true, None, Some(0));
-    if local {
+    let mut pads = [None; 16];
+    if shared {
+        // Open on a secondary controller, then navigate on the last slot.
+        // The primary may be disconnected throughout the interaction.
+        assert!(!captures);
+        pads[1] = Some((0, 0));
+        pads[15] = Some((0, 0));
+        cursor.route_pads(&state.navigation, true, None, &pads, None);
+        pads[1] = Some((0x8010, 0));
+        let held = cursor.route_pads(&state.navigation, true, None, &pads, None);
+        assert_eq!(held[1], 0x8010);
+        assert!(!cursor.capture_all);
+        pads[1] = Some((0, 0));
+    } else if local {
         let image = drawing.plugins.draws[0].overlay_image();
         assert!(image.is_some());
         assert_eq!(
@@ -167,6 +217,18 @@ fn exercise_menu(variable: &str, custom: bool, local: bool) -> Result<()> {
     let panel = drawing.plugins.panels.first();
     poll(&mut hooks[0], &mut scope, 5000000, "snapshot")?;
     for button in [2, 2, 0x1000, 0x1000] {
+        if shared {
+            pads[15] = Some((0, 0));
+            cursor.route_pads(&state.navigation, true, panel, &pads, None);
+            assert!(cursor.capture_all && cursor.capture_pad);
+            pads[15] = Some(if button == 2 {
+                (0, -24000)
+            } else {
+                (button, 0)
+            });
+            cursor.route_pads(&state.navigation, true, panel, &pads, None);
+            continue;
+        }
         cursor.route(&state.navigation, true, panel, Some(0));
         assert_eq!(cursor.capture_pad, captures);
         assert_eq!(
@@ -186,7 +248,9 @@ fn exercise_menu(variable: &str, custom: bool, local: bool) -> Result<()> {
     cursor.route(&state.navigation, true, None, Some(0));
     assert!(!cursor.capture_pad);
     assert_eq!(cursor.route(&state.navigation, true, None, Some(0x8010)), 0);
-    let shortcut = if local {
+    let shortcut = if shared {
+        "Second controller Start+Y and last controller stick"
+    } else if local {
         "Local request"
     } else if custom {
         "Start+Select"

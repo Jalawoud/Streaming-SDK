@@ -180,8 +180,9 @@ pub struct Sample {
     forward: bool,
     suppress_shortcuts: bool,
     // The trusted device owner has routed player one to a focused panel.
-    // Other slots and the host's local shortcuts remain independent.
+    // Other slots require a separate shared navigation approval.
     menu_captured: bool,
+    menu_all: bool,
     // Focus of the playback window, independent of background forwarding.
     controls_focused: bool,
     // Physical attachment and buttons from the trusted owner only. Never
@@ -294,19 +295,33 @@ impl Sample {
         focused: bool,
         panel: Option<&crate::desktop::Panel>,
     ) {
-        let captured = cursor.route_request(
+        let mut pads = [None; 16];
+        let read = |p: Pad| (p.buttons, p.ly);
+        pads[0] = self.primary.map(read);
+        for (dst, pad) in pads[1..].iter_mut().zip(&self.additional) {
+            *dst = pad.map(|p| read(p.state));
+        }
+        let captured = cursor.route_pads(
             &viewer.navigation,
             focused && self.forward && !self.suppress_shortcuts && !self.disconnect,
             panel,
-            self.primary.map(|p| p.buttons),
+            &pads,
             self.menu_request.take(),
         );
         self.menu_captured = cursor.capture_pad;
+        self.menu_all = cursor.capture_all;
+        if !self.menu_all {
+            for (pad, consumed) in self.additional.iter_mut().zip(&captured[1..]) {
+                if let Some(pad) = pad {
+                    pad.state.buttons &= !consumed;
+                }
+            }
+        }
         if let Some(primary) = self.primary.as_mut() {
             // Keep the host graph chord visible to reserve_graph() on the
             // full-capture path. Suppress game reports at the final sink.
             if !self.menu_captured {
-                primary.buttons &= !captured;
+                primary.buttons &= !captured[0];
             }
         }
     }
@@ -737,7 +752,9 @@ impl<S: Source, T: Sink> Route<S, T> {
                 p.cooperate(0, hooks);
             }
             for (index, pad) in sample.additional.iter_mut().enumerate() {
-                if let Some(p) = pad {
+                if !sample.menu_all
+                    && let Some(p) = pad
+                {
                     p.state.cooperate(index as u8 + 1, hooks);
                 }
             }
@@ -769,7 +786,7 @@ impl<S: Source, T: Sink> Route<S, T> {
         if self.live {
             self.sink.slots(
                 &sample.additional,
-                sample.forward && (!self.mouse_mode || self.pointer.is_some()),
+                sample.forward && !sample.menu_all && (!self.mouse_mode || self.pointer.is_some()),
             );
         }
         if self.live && self.last.is_some() {
@@ -2101,6 +2118,39 @@ mod tests {
         }
         assert_eq!(route.sink.1.len(), 1);
     }
+    #[test]
+    fn shared_menu_pauses_game_reports_without_detaching_other_slots() {
+        let pad = Pad {
+            buttons: 0x4000,
+            lt: 201,
+            rx: 2345,
+            ..Default::default()
+        };
+        let mut sample = Sample {
+            forward: true,
+            primary: Some(pad),
+            ..Default::default()
+        };
+        sample.additional[0] = Some(IndexedPad {
+            state: pad,
+            ..Default::default()
+        });
+        let feed = PadFeed::new(sample);
+        let mut route = Route::new(feed.clone(), Recorder::default());
+        for captured in [false, true, false] {
+            sample.menu_captured = captured;
+            sample.menu_all = captured;
+            feed.publish(sample);
+            assert!(!route.poll());
+            assert_eq!(
+                route.sink.0.last().copied(),
+                Some((if captured { Pad::default() } else { pad }, true))
+            );
+            assert_eq!(route.sink.3, (!captured).then_some(pad));
+        }
+        assert_eq!(route.sink.1.len(), 1);
+    }
+
     #[test]
     fn worker_reads_latest_pad_state_and_retains_a_short_disconnect_chord() {
         let feed = PadFeed::new(Sample::default());

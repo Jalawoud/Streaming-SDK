@@ -105,12 +105,81 @@ fn protected_menu_needs_a_distinct_answer_and_shares_only_semantic_events() {
         vec![Grant::Navigation, Grant::NavigationButtons],
         vec![Grant::Navigation, Grant::NavigationCapture],
     ] {
+        for answer in ["1 allow-focus", "1 allow-controllers"] {
+            let state = Arc::new(Viewer::default());
+            let mut menu = scope(&state, &grants);
+            assert!(menu.request(&stop, 1, READ).unwrap().is_none());
+            menu.answer(answer);
+            assert!(menu.complete(&stop).unwrap().1.is_none());
+            assert!(menu.navigation.is_none());
+        }
+    }
+}
+
+#[test]
+fn shared_navigation_needs_its_own_receipt_and_sends_only_actions() {
+    let stop = Cancellation::default();
+    let panel = crate::desktop::Panel {
+        name: ".test".into(),
+        focus: true,
+        image: Some([0; 32]),
+        ..Default::default()
+    };
+    for answer in ["1 allow", "1 allow-focus", "1 allow-controllers"] {
+        let all = answer.ends_with("controllers");
         let state = Arc::new(Viewer::default());
-        let mut menu = scope(&state, &grants);
+        let mut menu = scope(&state, &[Grant::Navigation]);
         assert!(menu.request(&stop, 1, READ).unwrap().is_none());
-        menu.answer("1 allow-focus");
-        assert!(menu.complete(&stop).unwrap().1.is_none());
-        assert!(menu.navigation.is_none());
+        menu.answer(answer);
+        assert!(menu.complete(&stop).unwrap().1.is_some());
+        let mut cursor = navigation::Cursor::default();
+        let mut pads = [Some((0, 0)); 16];
+        let read =
+            |menu: &mut Scope| serde_json::from_slice::<Value>(&menu.snapshot().unwrap()).unwrap();
+        cursor.route_pads(&state.navigation, true, None, &pads, None);
+        // Combining the two buttons across pads must never open a menu.
+        pads[1] = Some((0x10, 0));
+        pads[15] = Some((0x8000, 0));
+        assert_eq!(
+            cursor.route_pads(&state.navigation, true, None, &pads, None),
+            [0; 16]
+        );
+        assert_eq!(read(&mut menu), json!({"version":1,"navigation":[]}));
+        pads[15] = Some((0x8010, 0));
+        let mask = cursor.route_pads(&state.navigation, true, None, &pads, None);
+        assert_eq!(mask[15], if all { 0x8010 } else { 0 });
+        assert_eq!(mask[1], 0);
+        let opened = if all { vec!["open"] } else { vec![] };
+        assert_eq!(read(&mut menu), json!({"version":1,"navigation":opened}));
+        cursor.route_pads(&state.navigation, true, Some(&panel), &pads, None);
+        assert_eq!(cursor.capture_all, all);
+        assert_eq!(cursor.capture_pad, answer != "1 allow");
+        pads[1] = Some((0x4000, 25000));
+        pads[15] = Some((0x1000, 0));
+        cursor.route_pads(&state.navigation, true, Some(&panel), &pads, None);
+        let expected = if all { vec!["up", "select"] } else { vec![] };
+        assert_eq!(read(&mut menu), json!({"version":1,"navigation":expected}));
+        let held = cursor.route_pads(&state.navigation, true, None, &pads, None);
+        assert!(!cursor.capture_all && !cursor.capture_pad);
+        assert_eq!(held[1], if all { 0x4000 } else { 0 });
+        assert_eq!(held[15], if all { 0x1000 } else { 0 });
+        pads[15] = None;
+        pads[1] = Some((0, 0));
+        assert_eq!(
+            cursor.route_pads(&state.navigation, true, None, &pads, None),
+            [0; 16]
+        );
+        // A hotplug with a held opener and a return from the background
+        // both require new edges. An unpolled or revoked menu loses capture.
+        pads[15] = Some((0x8010, 0));
+        cursor.route_pads(&state.navigation, true, None, &pads, None);
+        cursor.route_pads(&state.navigation, false, Some(&panel), &pads, None);
+        assert!(!cursor.capture_all && !cursor.capture_pad);
+        cursor.route_pads(&state.navigation, true, Some(&panel), &pads, None);
+        assert_eq!(read(&mut menu), json!({"version":1,"navigation":[]}));
+        menu.answer("revoke");
+        cursor.route_pads(&state.navigation, true, Some(&panel), &pads, None);
+        assert!(!cursor.capture_all && !cursor.capture_pad);
     }
 }
 

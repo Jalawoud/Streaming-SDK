@@ -356,6 +356,15 @@ Named surfaces have separate eight-row capacities and do not expose or consume l
   keeps all other controls local. The plugin receives no extra button data
   or grants. A menu that requests raw buttons or explicit capture keeps its
   declared behavior.
+* For the same semantic menu, the viewer can offer shared navigation by
+  also sending `shared_navigation: true`. A separate `allow-controllers`
+  receipt authorizes Start+Y on any single controller. While that exact
+  menu has focus, all controllers pause game input and can navigate with
+  the D-pad, left stick, A or B. Vertical movement repeats after 400 ms
+  and every 120 ms thereafter. The menu receives only actions, never an
+  axis value, slot or device identity. Held buttons remain consumed until
+  release. A hotplug or return to focus needs a fresh edge. A previous
+  player-one approval cannot authorize shared navigation.
 * Isolated `controller-source/1` providers that see `STREAMING_OPEN_ISOLATED`
   can pulse `STREAMING_PAD_REQUEST_MENU` in player one's `controllers()`
   result instead of synthesizing Start+Y. Release it between requests. The

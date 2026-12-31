@@ -29,6 +29,16 @@ pub(crate) mod navigation;
 mod pcm;
 pub(crate) use launcher::listen;
 
+// The paired launcher, never the hook, decides whether navigation may
+// suspend any gameplay. Keep existing player-one approvals narrow.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuFocus {
+    #[default]
+    Actions,
+    PlayerOne,
+    All,
+}
+
 const WINDOW: usize = 32;
 const FRESH: Duration = Duration::from_secs(1);
 
@@ -170,7 +180,7 @@ struct Pending {
     proposal: Proposal,
     question: launcher::Question,
     confirmation: Option<Value>,
-    protected_menu: bool,
+    menu_focus: MenuFocus,
 }
 
 /// Never shared between hooks or carried to a subsequent activation.
@@ -712,7 +722,7 @@ impl Scope {
             proposal,
             question,
             confirmation,
-            protected_menu: false,
+            menu_focus: MenuFocus::Actions,
         });
         Ok(None) // Continue observations while the trusted user prompt is open.
     }
@@ -741,7 +751,9 @@ impl Scope {
             self.pending = Some(pending);
             return None;
         };
-        pending.protected_menu |= pending.question.protected_menu();
+        if let Some(focus) = pending.question.menu_focus() {
+            pending.menu_focus = focus;
+        }
         // A second independent ticket is required before releasing any
         // snapshot. A stale answer to the ordinary prompt cannot satisfy it.
         if accepted && let Some(confirm) = pending.confirmation.take() {
@@ -773,7 +785,7 @@ impl Scope {
                         self.launcher.as_ref()?.revoked.clone(),
                         self.current.clone(),
                         &self.grants,
-                        pending.protected_menu,
+                        pending.menu_focus,
                     );
                     navigation.is_some()
                 });

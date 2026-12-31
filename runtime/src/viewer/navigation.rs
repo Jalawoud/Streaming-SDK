@@ -48,7 +48,7 @@ pub(super) struct Lease {
     heartbeat: AtomicU64,
     pending: AtomicU64,
     capture: bool,
-    protected_menu: bool,
+    menu_focus: MenuFocus,
     buttons: Option<Buttons>,
 }
 
@@ -96,7 +96,7 @@ impl Navigation {
         revoked: Arc<AtomicBool>,
         worker: Current,
         grants: &BTreeSet<Grant>,
-        protected_menu: bool,
+        menu_focus: MenuFocus,
     ) -> Option<Arc<Lease>> {
         let suffix = hook.strip_prefix("core.session-hooks")?;
         let mut slots = self.leases.lock().ok()?;
@@ -122,7 +122,7 @@ impl Navigation {
             heartbeat: AtomicU64::new(0),
             pending: AtomicU64::new(0),
             capture: grants.contains(&Grant::NavigationCapture),
-            protected_menu,
+            menu_focus,
             buttons: grants.contains(&Grant::NavigationButtons).then(|| Buttons {
                 valid: AtomicBool::new(false),
                 history: Mutex::new(History {
@@ -220,16 +220,52 @@ pub(crate) struct Cursor {
     seen: u64,
     routes: [Route; MAX_HOOKS],
     requesting: bool,
-    captured: u32,
+    // A button stays consumed on its own slot until release, including
+    // when the overlay closes or a different overlay takes focus.
+    captured: [u32; 16],
     pub(crate) capture_pad: bool,
+    pub(crate) capture_all: bool,
 }
 
 #[derive(Default)]
 struct Route {
     owner: Weak<Lease>,
-    previous: Option<u32>,
+    pads: [Reader; 16],
     panel: bool,
 }
+
+// The viewer receives the local direction, never the axis value or identity.
+// Each reader arms only after sampling this pad under the current approval.
+#[derive(Clone, Copy, Default)]
+struct Reader {
+    previous: Option<u32>,
+    repeat: Option<u64>,
+}
+
+impl Reader {
+    fn actions(&mut self, buttons: u32, now: u64, active: bool) -> u32 {
+        let Some(previous) = self.previous.replace(buttons) else {
+            return 0;
+        };
+        if !active {
+            self.repeat = None;
+            return 0;
+        }
+        let mut edge = buttons & !previous;
+        let direction = buttons & 3;
+        if !matches!(direction, 1 | 2) {
+            self.repeat = None;
+        } else if direction != previous & 3 {
+            self.repeat = Some(now + 400);
+        } else if self.repeat.is_some_and(|at| now >= at) {
+            edge |= direction;
+            self.repeat = Some(now + 120);
+        }
+        edge
+    }
+}
+
+pub(crate) type Pads = [Option<(u32, i16)>; 16];
 
 impl Cursor {
     #[cfg(test)]
@@ -243,6 +279,7 @@ impl Cursor {
         self.route_request(nav, focused, panel, buttons, None)
     }
 
+    #[cfg(test)]
     pub(crate) fn route_request(
         &mut self,
         nav: &Navigation,
@@ -251,11 +288,26 @@ impl Cursor {
         buttons: Option<u32>,
         request: Option<[u8; 32]>,
     ) -> u32 {
+        let mut pads = [None; 16];
+        pads[0] = buttons.map(|b| (b, 0));
+        self.route_pads(nav, focused, panel, &pads, request)[0]
+    }
+
+    pub(crate) fn route_pads(
+        &mut self,
+        nav: &Navigation,
+        focused: bool,
+        panel: Option<&Panel>,
+        pads: &Pads,
+        request: Option<[u8; 32]>,
+    ) -> [u32; 16] {
         let edge = request.is_some() && !self.requesting;
         self.requesting = request.is_some();
         self.capture_pad = false;
-        let current = buttons.unwrap_or(0);
-        self.captured &= current;
+        self.capture_all = false;
+        for (held, pad) in self.captured.iter_mut().zip(pads) {
+            *held &= pad.map_or(0, |(buttons, _)| buttons);
+        }
         if self.id != nav.id {
             self.id = nav.id;
             self.seen = 0;
@@ -279,20 +331,20 @@ impl Cursor {
         if self.seen == 0 {
             return self.captured;
         }
-        let chord_available = self.captured & OPEN == 0;
+        let chord_available = self.captured.map(|held| held & OPEN == 0);
         for route in &mut self.routes {
             let Some(lease) = route.owner.upgrade() else {
                 continue;
             };
+            let all = lease.menu_focus == MenuFocus::All;
+            let count = if all { pads.len() } else { 1 };
+            let now = lease.now();
             if !focused
-                || buttons.is_none()
+                || pads[..count].iter().all(Option::is_none)
                 || !lease.current()
-                || lease
-                    .now()
-                    .saturating_sub(lease.heartbeat.load(Ordering::Acquire))
-                    > EXPIRY_MS
+                || now.saturating_sub(lease.heartbeat.load(Ordering::Acquire)) > EXPIRY_MS
             {
-                route.previous = None;
+                route.pads = Default::default();
                 route.panel = false;
                 lease.pending.store(0, Ordering::Release);
                 if let Some(buttons) = &lease.buttons {
@@ -309,43 +361,58 @@ impl Cursor {
             let was_open = route.panel;
             route.panel = own;
             if let Some(buttons) = &lease.buttons {
-                buttons.observe(lease.now(), (own || panel.is_none()).then_some(current));
+                // Raw button readers retain their separately approved, primary-only view.
+                buttons.observe(now, pads[0].filter(|_| own || panel.is_none()).map(|p| p.0));
             }
-            if own && (lease.capture || lease.protected_menu) {
-                self.capture_pad = true;
-                self.captured |= current;
-            }
-            let Some(previous) = route.previous.replace(current) else {
-                continue;
-            };
-            if own {
-                // Back is a semantic event for this focused menu alone.
-                // Holding the opener as focus changes must not close it.
-                if lease.protected_menu
-                    && was_open
-                    && ((current == OPEN && previous & OPEN != OPEN)
-                        || (edge && request == lease.image))
-                {
-                    lease.push(BACK_EVENT);
-                }
-                for (index, &(mask, _)) in BUTTONS.iter().enumerate() {
-                    if current & mask == 0 {
-                        continue;
+            let protected = lease.menu_focus != MenuFocus::Actions;
+            let capture = own && (lease.capture || protected);
+            self.capture_pad |= capture;
+            self.capture_all |= capture && all;
+            let mut toggle = false;
+            for (slot, reader) in route.pads[..count].iter_mut().enumerate() {
+                let Some((current, vertical)) = pads[slot] else {
+                    *reader = Reader::default();
+                    continue;
+                };
+                let mut buttons = current;
+                if all && current & 3 == 0 {
+                    if vertical > 16384 {
+                        buttons |= 1;
                     }
-                    self.captured |= mask;
-                    if was_open && previous & mask == 0 {
-                        lease.push(index as u64 + 1);
+                    if vertical < -16384 {
+                        buttons |= 2;
                     }
                 }
-            } else if panel.is_none()
-                && current == OPEN
-                && previous & OPEN != OPEN
-                && chord_available
-            {
-                self.captured |= OPEN;
-                lease.push(OPEN_EVENT);
-            } else if panel.is_none() && edge && request == lease.image {
-                lease.push(OPEN_EVENT);
+                let previous = reader.previous;
+                let pressed = reader.actions(buttons, now, own && was_open);
+                let Some(previous) = previous else { continue };
+                let opener = current == OPEN && previous & OPEN != OPEN;
+                let asked = slot == 0 && edge && request == lease.image;
+                if own {
+                    // Never repeat an activation. Only direction keys may repeat
+                    // on the shared route. No pad index is attached to an event.
+                    toggle |= protected && was_open && (opener || asked);
+                    for (index, &(mask, _)) in BUTTONS.iter().enumerate() {
+                        self.captured[slot] |= current & mask;
+                        if pressed & mask != 0 && (all || previous & mask == 0) {
+                            lease.push(index as u64 + 1);
+                        }
+                    }
+                } else if panel.is_none() {
+                    if opener && chord_available[slot] {
+                        self.captured[slot] |= OPEN;
+                        toggle = true;
+                    }
+                    toggle |= asked;
+                }
+            }
+            if capture {
+                for (held, pad) in self.captured.iter_mut().zip(&pads[..count]) {
+                    *held |= pad.map_or(0, |p| p.0);
+                }
+            }
+            if toggle {
+                lease.push(if own { BACK_EVENT } else { OPEN_EVENT });
             }
         }
         self.captured
@@ -355,6 +422,20 @@ impl Cursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeat_only_directions_while_the_same_panel_owns_focus() {
+        let mut reader = Reader::default();
+        assert_eq!(reader.actions(0, 0, false), 0);
+        assert_eq!(reader.actions(0x1002, 1, true), 0x1002);
+        assert_eq!(reader.actions(0x1002, 400, true), 0);
+        assert_eq!(reader.actions(0x1002, 401, true), 2);
+        assert_eq!(reader.actions(0x1002, 520, true), 0);
+        assert_eq!(reader.actions(0x1002, 521, true), 2);
+        assert_eq!(reader.actions(0x1001, 545, true), 1);
+        assert_eq!(reader.actions(0x1001, 1000, false), 0);
+        assert_eq!(reader.actions(0x1001, 1010, true), 0);
+    }
 
     #[test]
     fn local_requests_require_a_fresh_focused_same_image_owner() {
@@ -368,7 +449,7 @@ mod tests {
                 revoked.clone(),
                 Arc::new(|| true),
                 &BTreeSet::from([Grant::Navigation]),
-                false,
+                MenuFocus::Actions,
             )
             .unwrap();
         let mut request = |focused, image| {
@@ -399,7 +480,7 @@ mod tests {
                 Default::default(),
                 Arc::new(|| true),
                 &BTreeSet::from([Grant::Navigation]),
-                false,
+                MenuFocus::Actions,
             )
             .unwrap()
         };
@@ -440,7 +521,7 @@ mod tests {
             heartbeat: AtomicU64::new(0),
             pending: AtomicU64::new(OPEN_EVENT),
             capture: false,
-            protected_menu: false,
+            menu_focus: MenuFocus::Actions,
             buttons: None,
         });
         nav.leases.lock().unwrap()[0] = Arc::downgrade(&lease);
@@ -474,7 +555,7 @@ mod tests {
                 revoked.clone(),
                 Arc::new(|| true),
                 &BTreeSet::new(),
-                false,
+                MenuFocus::Actions,
             )
             .unwrap();
         assert!(
@@ -484,7 +565,7 @@ mod tests {
                 Default::default(),
                 Arc::new(|| true),
                 &BTreeSet::new(),
-                false,
+                MenuFocus::Actions,
             )
             .is_none()
         );
@@ -537,7 +618,7 @@ mod tests {
                 Default::default(),
                 Arc::new(|| true),
                 &BTreeSet::new(),
-                false,
+                MenuFocus::Actions,
             )
             .unwrap();
         cursor.route(&nav, true, Some(&panel), Some(0x1000));
