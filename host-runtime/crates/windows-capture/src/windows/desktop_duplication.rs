@@ -150,7 +150,18 @@ impl DesktopDuplication {
         let duplication = if hdr.is_some() {
             duplicate_hdr(&output, &device)?
         } else {
-            duplicate(&output, &device, &logger)?
+            let sdr = duplicate(&output, &device, &logger)?;
+            // The mode can describe an FP16 desktop even though a BGRA-only
+            // request converts some or all frames. Explicitly request linear
+            // textures on this output so the format stays fixed across presents.
+            // SAFETY: the duplication is live and the descriptor is returned by value.
+            if native && unsafe { sdr.GetDesc() }.ModeDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT
+            {
+                drop(sdr);
+                duplicate_hdr(&output, &device)?
+            } else {
+                sdr
+            }
         };
         // SAFETY: the duplication interface is live and returns its mode descriptor by value.
         let description = unsafe { duplication.GetDesc() };
@@ -413,6 +424,22 @@ impl Session {
             || description.ArraySize != 1
             || description.SampleDesc != self.layout.SampleDesc
         {
+            let _ = self.logger.record_warning(
+                Warning::new(
+                    "DXGI desktop texture changed",
+                    &format!(
+                        "Acquired {}x{} format {}, expected {}x{} format {}",
+                        description.Width,
+                        description.Height,
+                        description.Format.0,
+                        self.layout.Width,
+                        self.layout.Height,
+                        self.layout.Format.0
+                    ),
+                    "The frame is discarded before copying.",
+                )
+                .for_operation("capture.frame", FailureAction::FailOperation),
+            );
             return Err(CaptureError::new(
                 "The acquired desktop texture differs from the pinned capture layout",
             ));
