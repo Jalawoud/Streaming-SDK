@@ -9,7 +9,9 @@ from scenarios import Scenario
 VECTORS = Path(__file__).resolve().parents[1] / "vectors.tsv"
 # Unlike the full Linux qualification this suite never opens devices, starts
 # a worker or uses a real transport. Review new vectors against that boundary.
-REVIEWED = "b3e86621ae227b4d2f600c8c398102e68b8624d367f99ad4a3649f0ef3e14f1b"
+# The preference vectors validate JSON schemas. Gamepad input and feedback
+# use value-only plan transforms, with no controller or event loop.
+REVIEWED = "40a314fcb7f82128a1d49a4b71f26301ecbfd153815812a82f0b77ab119cd0a7"
 POSIX_ONLY = {
     ("capture", "gamma.pack"), ("capture", "gamma.read"), ("capture", "gamma.sample"),
     ("capture", "processor.validate"), ("codecs", "pyrowave.supports_dmabuf_size"),
