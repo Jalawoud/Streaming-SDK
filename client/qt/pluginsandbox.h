@@ -13,7 +13,8 @@ inline bool savedCoreSandbox(const QSettings &settings) {
   return settings.value(coreSandboxKey, true).toString() != "false";
 #else
   Q_UNUSED(settings);
-  return false;
+  // No loader backend means compiled controls only, even with a stale opt-out.
+  return true;
 #endif
 }
 

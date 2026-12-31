@@ -114,7 +114,7 @@ fn dispatch(slot: Slot, provider: &Provider) -> Result<abi::Dispatch> {
             return Err("Apple media packages require App Sandbox isolation".into());
         }
     }
-    if provider.is_linked() || !authority::isolated() {
+    if provider.is_linked() || authority::native_packages() {
         return Ok(abi::Dispatch {
             grants: authority::callbacks(slot, provider)?,
             repair: None,
@@ -226,13 +226,10 @@ pub(crate) fn preflight(args: &[&str]) -> Result<bool> {
         println!("checked {} package media providers", checked.len());
         return Ok(true);
     }
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(streaming_media)]
     return crate::video::pacing_plugin::preflight(args);
-    #[cfg(not(any(windows, target_os = "linux")))]
-    // SAFETY: only explicit distributor checks run trusted package code.
-    unsafe {
-        crate::plugins::manager().run_preflight(args)
-    }
+    #[cfg(not(streaming_media))]
+    Ok(false)
 }
 
 // The same ABI table is used for every slot. Keep the role in the Rust type

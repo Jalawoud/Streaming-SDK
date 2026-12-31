@@ -165,19 +165,48 @@ pub(crate) fn test_in_worker<T>(run: impl FnOnce() -> T) -> T {
     run()
 }
 
-// The launcher supplies its saved Diagnostics preference before spawning a
-// backend. Freeze the choice before any plugin or callback can run.
-pub(crate) fn isolated() -> bool {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PackageMode {
+    LinkedOnly,
+    Workers,
+    Native,
+}
+
+fn package_mode(available: bool, setting: Option<&std::ffi::OsStr>) -> PackageMode {
+    if !available {
+        PackageMode::LinkedOnly
+    } else if setting == Some("off".as_ref()) {
+        PackageMode::Native
+    } else {
+        PackageMode::Workers
+    }
+}
+
+// Freeze the launcher preference before the first provider call. A missing
+// worker backend never implies permission to execute downloaded code.
+fn mode() -> PackageMode {
     #[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
     if TEST_WORKER.get() {
-        return true;
+        return PackageMode::Workers;
     }
-    static ISOLATED: OnceLock<bool> = OnceLock::new();
-    *ISOLATED.get_or_init(|| {
-        cfg!(any(target_os = "linux", windows, target_os = "macos"))
-            && !cfg!(test)
-            && std::env::var_os("STREAMING_CORE_SANDBOX").as_deref() != Some("off".as_ref())
+    static MODE: OnceLock<PackageMode> = OnceLock::new();
+    *MODE.get_or_init(|| {
+        if cfg!(test) {
+            return PackageMode::Native;
+        }
+        package_mode(
+            cfg!(any(target_os = "linux", windows, target_os = "macos")),
+            std::env::var_os("STREAMING_CORE_SANDBOX").as_deref(),
+        )
     })
+}
+
+pub(crate) fn isolated() -> bool {
+    mode() == PackageMode::Workers
+}
+
+pub(crate) fn native_packages() -> bool {
+    mode() == PackageMode::Native
 }
 
 pub(crate) fn playback(live: bool, managed: bool) -> Result<Scope> {
@@ -192,7 +221,7 @@ pub(crate) fn playback(live: bool, managed: bool) -> Result<Scope> {
 }
 
 pub(crate) fn enter(args: &[&str]) -> Result<Scope> {
-    if cfg!(any(target_os = "linux", windows, target_os = "macos")) && !isolated() && !cfg!(test) {
+    if native_packages() && !cfg!(test) {
         eprintln!("[plugins] WARNING: native core plugins have full client access");
     }
     #[cfg(target_os = "macos")]
@@ -242,6 +271,29 @@ pub(crate) fn callbacks(slot: Slot, provider: &Provider) -> Result<Mediator> {
 mod tests {
     use super::*;
     use streaming_security::Level;
+
+    #[test]
+    fn absent_worker_backend_never_selects_native_package_code() {
+        for setting in [
+            None,
+            Some("on"),
+            Some("off"),
+            Some("false"),
+            Some("OFF"),
+            Some(""),
+        ] {
+            let value = setting.map(std::ffi::OsStr::new);
+            assert_eq!(package_mode(false, value), PackageMode::LinkedOnly);
+            assert_eq!(
+                package_mode(true, value),
+                if setting == Some("off") {
+                    PackageMode::Native
+                } else {
+                    PackageMode::Workers
+                }
+            );
+        }
+    }
 
     #[test]
     fn only_the_selected_host_action_is_available() {

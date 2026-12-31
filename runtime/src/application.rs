@@ -198,7 +198,7 @@ impl<'a> Application<&'a str> {
         }
         let mut plugins = self.plugin_manager(paths)?;
         configure(&mut plugins)?;
-        if crate::plugins::authority::isolated()
+        if !crate::plugins::authority::native_packages()
             && !streaming_client_input::policy::prepare_bundled()
         {
             return Err("native input policy is already active".into());
