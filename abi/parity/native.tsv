@@ -43,6 +43,7 @@ plugins	streaming_client_plugins::pacing::loader::PacingPlugin::table	callback	n
 plugins	streaming_client_plugins::Manager::check_media_with	owner	native.check_media	The Rust player supplies the isolated dispatch adapter. The common native preflight by itself only checks trusted package execution.
 plugins	streaming_client_plugins::Manager::with_bundled_providers_only	owner	native.@open	The embedding player sets worker versus native update policy before selection. The ABI config does not choose that policy.
 plugins	streaming_client_plugins::native::Factories::load_with	owner	native.factories.load	The player supplies a per-provider dispatch function. ABI factories alone do not install an isolation adapter.
+plugins	streaming_client_plugins::native::Factories::prepare_frame_copy	owner	native.factories.load	The player alone pairs a permitted draw provider with its filter before opening a decoder. The ABI does not supply policy or graphics callbacks.
 plugins	streaming_client_plugins::native::Factory::prepare_with	owner	native.factory.prepare	The player chooses the role-specific broker before opening a native package.
 plugins	streaming_client_plugins::native::Module::allows	owner	native.factory.module	The player tests the module's live callback grant before dispatch. Module metadata alone grants nothing.
 plugins	streaming_client_plugins::native::apis::ApiBindings::pacing	owner	native.pacing.load	Direct dependencies pin trusted libraries and entry tables until teardown. Workers do not receive native tables.

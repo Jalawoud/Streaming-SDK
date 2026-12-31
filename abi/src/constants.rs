@@ -151,6 +151,13 @@ fn viewer(out: &mut Values<'_>) -> Result<()> {
         streaming_client_plugins::local,
         MAX_IMAGE
     );
+    #[cfg(target_os = "linux")]
+    values!(
+        out,
+        "streaming_client_plugins::plugins::local",
+        streaming_client_plugins::local,
+        MAX_DATA
+    );
     values!(
         out,
         "streaming_client_plugins::plugins::packaged",
