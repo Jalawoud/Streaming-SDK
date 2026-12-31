@@ -45,6 +45,7 @@ def test(tmp, backend):
     assert contract == "launcher-input/1"
     major = int(version.split(".")[0]) + 1
     check("bundled")
+    check("inspector")
     for number, (mode, flags) in enumerate([("fixture", []), ("bundled", ["-DABI=2"]),
                                              ("poll-error", ["-DBAD_POLL"]), ("production", [])]):
         library = provider

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "padrouter.h"
+#include <QRegularExpression>
 #ifdef LAUNCHER_SDL_GAMEPAD
 #include <SDL3/SDL.h>
 #endif
@@ -43,6 +44,15 @@ inline unsigned stickDirection(int x, int y, unsigned held) {
   return qAbs(x) >= qAbs(y) ? bit(x < 0 ? Left : Right) : bit(y < 0 ? Up : Down);
 }
 
+// Local to the trusted launcher. Never include these in a Sample, a scene
+// message or the launcher-input/1 ABI. A reopen invalidates the attachment.
+struct PadInfo {
+  unsigned id = 0;
+  quint64 attachment = 0;
+  QString name, power, details;
+  bool identify = false;
+};
+
 // Launcher-only adapter. It neither owns nor injects playback input.
 namespace Bundled {
 class Source {
@@ -81,11 +91,75 @@ public:
   void suspend() {
     sticks.clear();
 #ifdef LAUNCHER_SDL_GAMEPAD
-    for (auto pad : pads)
-      SDL_CloseGamepad(pad);
+    stopIdentify();
+    for (const auto &device : std::as_const(pads))
+      SDL_CloseGamepad(device.pad);
     pads.clear();
 #endif
   }
+
+#ifdef LAUNCHER_SDL_GAMEPAD
+  bool inspectorAvailable() const { return sdl; }
+
+  bool inspectorPressed(unsigned id) const {
+    const auto it = pads.constFind(id);
+    return it != pads.cend() && it->pressed;
+  }
+
+  PadInfo info(unsigned id) const {
+    const auto it = pads.constFind(id);
+    if (it == pads.cend() || !SDL_GamepadConnected(it->pad)) return {};
+    auto *pad = it->pad;
+    static const QRegularExpression unsafe(R"([^\p{L}\p{N}\p{M} ._()+-])");
+    const auto *raw = SDL_GetGamepadName(pad);
+    QString name = raw ? QString::fromUtf8(raw).left(60).remove(unsafe).simplified() : QString{};
+    const auto tr = [](const char *s) { return QCoreApplication::translate("PadDevices", s); };
+    int percent = -1;
+    const auto state = SDL_GetGamepadPowerInfo(pad, &percent);
+    QString power;
+    switch (state) {
+    case SDL_POWERSTATE_NO_BATTERY: power = tr("No battery"); break;
+    case SDL_POWERSTATE_CHARGING: power = tr("Charging"); break;
+    case SDL_POWERSTATE_CHARGED: power = tr("Charged"); break;
+    case SDL_POWERSTATE_ON_BATTERY: power = tr("On battery"); break;
+    default: power = tr("Battery unknown"); break;
+    }
+    if ((state == SDL_POWERSTATE_ON_BATTERY || state == SDL_POWERSTATE_CHARGING ||
+         state == SDL_POWERSTATE_CHARGED) && percent >= 0 && percent <= 100)
+      power += tr(" %1%").arg(percent);
+    QStringList parts;
+    switch (SDL_GetGamepadConnectionState(pad)) {
+    case SDL_JOYSTICK_CONNECTION_WIRED: parts << tr("Wired"); break;
+    case SDL_JOYSTICK_CONNECTION_WIRELESS: parts << tr("Wireless"); break;
+    default: break;
+    }
+    if (SDL_GetGamepadVendor(pad) || SDL_GetGamepadProduct(pad))
+      parts << QStringLiteral("VID %1  PID %2")
+                   .arg(SDL_GetGamepadVendor(pad), 4, 16, QLatin1Char('0'))
+                   .arg(SDL_GetGamepadProduct(pad), 4, 16, QLatin1Char('0')).toUpper();
+    return {id, it->attachment, name, power, parts.join(QStringLiteral(" \u00b7 ")),
+            SDL_GetBooleanProperty(SDL_GetGamepadProperties(pad), SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false)};
+  }
+
+  bool identify(const PadInfo &requested) {
+    const auto device = pads.value(requested.id);
+    if (!device.pad || !requested.identify || requested.attachment != device.attachment ||
+        !SDL_GamepadConnected(device.pad)) return false;
+    stopIdentify();
+    if (!SDL_RumbleGamepad(device.pad, 0x4000, 0x4000, 200)) return false;
+    vibrating = device.pad;
+    return true;
+  }
+  void stopIdentify() {
+    if (vibrating) SDL_RumbleGamepad(std::exchange(vibrating, nullptr), 0, 0, 0);
+  }
+#else
+  bool inspectorAvailable() const { return false; }
+  bool inspectorPressed(unsigned) const { return false; }
+  PadInfo info(unsigned) const { return {}; }
+  bool identify(const PadInfo &) { return false; }
+  void stopIdentify() {}
+#endif
 
   QVector<Sample> samples() {
 #ifdef LAUNCHER_SDL_GAMEPAD
@@ -100,13 +174,20 @@ public:
       QVector<Sample> result;
       for (int i = 0; i < count; ++i) {
         auto id = ids[i];
-        auto pad = pads.value(id);
+        auto pad = pads.value(id).pad;
+        const bool opened = !pad;
         if (!pad) {
           pad = SDL_OpenGamepad(id);
           if (!pad)
             continue;
-          pads.insert(id, pad);
+          pads.insert(id, {pad, ++generation});
         }
+        auto &device = pads[id];
+        const bool chord = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START) &&
+                           SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK) &&
+                           SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_WEST);
+        device.pressed = chord && !opened && !device.held;
+        device.held = chord;
         constexpr SDL_GamepadButton buttons[] = {
             SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST,
             SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH,
@@ -124,8 +205,9 @@ public:
       }
       SDL_free(ids);
       for (auto it = pads.begin(); it != pads.end();) {
-        if (!SDL_GamepadConnected(it.value())) {
-          SDL_CloseGamepad(it.value());
+        if (!SDL_GamepadConnected(it->pad)) {
+          if (it->pad == vibrating) stopIdentify();
+          SDL_CloseGamepad(it->pad);
           sticks.remove(it.key());
           it = pads.erase(it);
         } else {
@@ -163,7 +245,14 @@ private:
   QHash<unsigned, unsigned> sticks;
 #ifdef LAUNCHER_SDL_GAMEPAD
   bool sdl = false, restartPending = false, restoreEvents = false;
-  QHash<SDL_JoystickID, SDL_Gamepad *> pads;
+  struct Device {
+    SDL_Gamepad *pad = nullptr;
+    quint64 attachment = 0;
+    bool held = false, pressed = false;
+  };
+  quint64 generation = 0;
+  SDL_Gamepad *vibrating = nullptr;
+  QHash<SDL_JoystickID, Device> pads;
 #endif
 };
 inline const StreamingLauncherInputV1 *api() {

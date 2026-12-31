@@ -34,6 +34,37 @@ public:
     if (context) api->suspend(context, 1);
   }
 
+  // These operations are for a focused, native window only. The host passes
+  // the same ordered and filtered samples that it uses for navigation.
+  bool inspectorAvailable() const {
+    return bundled() && bundled()->inspectorAvailable();
+  }
+  bool inspectorPressed(const QVector<Sample> &visible) const {
+    if (const auto *source = bundled())
+      for (const auto &sample : visible)
+        if (source->inspectorPressed(sample.id)) return true;
+    return false;
+  }
+  QVector<PadInfo> inspect(const QVector<Sample> &visible) const {
+    QVector<PadInfo> result;
+    if (const auto *source = bundled())
+      for (const auto &sample : visible) {
+        const auto info = source->info(sample.id);
+        if (!info.attachment) return {};
+        result.append(info);
+      }
+    return result;
+  }
+  bool identify(const PadInfo &requested, const QVector<Sample> &visible) {
+    if (auto *source = bundled())
+      for (const auto &sample : visible)
+        if (sample.id == requested.id) return source->identify(requested);
+    return false;
+  }
+  void stopIdentify() {
+    if (auto *source = bundled()) source->stopIdentify();
+  }
+
   QVector<Sample> samples() {
     Batch batch;
     if (context && api->poll(context, append, &batch) == 1 && batch.valid)
@@ -50,6 +81,9 @@ public:
   }
 
 private:
+  Bundled::Source *bundled() const {
+    return api == Bundled::api() ? static_cast<Bundled::Source *>(context) : nullptr;
+  }
   struct Batch {
     QVector<Sample> samples;
     bool valid = true;

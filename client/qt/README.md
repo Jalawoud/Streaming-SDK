@@ -293,6 +293,18 @@ from QML. Pin only a trusted native publisher in `STREAMING_MODULES`.
 Missing, unverifiable, incompatible and failed providers fall back to built-in
 controls. Restart the launcher to apply an update or rollback.
 
+For local inspection, pass the current output of `ControllerPolicy::filter`
+to `PadDevices::inspect`. The bundled SDL3 adapter reads the open handles
+only. Keep the display name, battery, connection and product details in
+trusted UI. The native input ABI and the launcher scene receive no extra
+fields. Check `inspectorPressed` on each active poll for Start + Back + the
+west face button. A held chord at attachment or refocus has no effect.
+On an explicit Identify action, pass the selected row and current filtered
+samples to `identify`. Reopening a controller invalidates previous rows.
+Call `stopIdentify` on dismissal, `suspend` on loss of input and
+`releaseForPlayback` before handoff. The adapter also bounds a pulse to
+200 ms. External input providers cannot supply local inspection handles.
+
 Build the standalone library with the target launcher's Qt and SDL3 toolchain.
 For Windows pass the same `SDL3_DIR` used for the launcher. For Linux, from
 the SDK root, run the following with a fresh output directory.
