@@ -53,6 +53,13 @@ unsafe extern "C" {
     pub(super) fn ml_feedback_commit(tracker: *mut c_void, id: u64, submit: u64, ready: u64);
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SwapTiming {
+    Unmanaged,
+    Deadlines,
+    Adaptive,
+}
+
 impl Request {
     pub fn requested(&self) -> bool {
         self.ullm
@@ -65,18 +72,22 @@ impl Request {
             && self.presentation.is_some_and(|p| p.vsync)
     }
 
-    fn swap_interval(&self, driver: &str, gl: bool, feedback: bool) -> Option<i32> {
+    fn swap_interval(&self, driver: &str, gl: bool, timing: SwapTiming) -> Option<i32> {
+        let feedback = timing != SwapTiming::Unmanaged;
         let configure_gl =
             gl && (self.presentation.is_some() || self.ullm || driver == "x11" && feedback);
         let native = matches!(driver, "cocoa" | "android") && self.presentation.is_some();
         if !configure_gl && !native && !self.vsync_requested(driver) {
             return None;
         }
-        // Wayland admission already synchronizes the frame. A second EGL
-        // frame callback inside RenderPresent would add another wait. Other
-        // drivers still need the requested swap interval alongside CPU deadlines.
+        // A fixed policy proposes CPU deadlines. Unless one-pending admission
+        // is active, nothing stops a late burst from replacing queued frames.
+        // Keep the requested EGL interval there. Adaptive and one-pending modes
+        // already control delivery and must not wait for an extra frame callback.
+        let managed =
+            driver == "wayland" && feedback && (self.ullm || timing == SwapTiming::Adaptive);
         Some(i32::from(
-            (driver != "wayland" || !feedback) && self.presentation.unwrap_or_default().vsync,
+            !managed && self.presentation.unwrap_or_default().vsync,
         ))
     }
 
@@ -88,8 +99,12 @@ impl Request {
         let (feedback, scheduled, adaptive) = self.tracker(canvas.window(), mode)?;
         let driver = canvas.window().subsystem().current_video_driver();
         let renderer = canvas.info().name;
-        if let Some(interval) = self.swap_interval(driver, renderer == "opengl", feedback.is_some())
-        {
+        let timing = match (feedback.is_some(), adaptive) {
+            (false, _) => SwapTiming::Unmanaged,
+            (true, false) => SwapTiming::Deadlines,
+            (true, true) => SwapTiming::Adaptive,
+        };
+        if let Some(interval) = self.swap_interval(driver, renderer == "opengl", timing) {
             if unsafe { sdl2::sys::SDL_RenderSetVSync(canvas.raw(), interval) } != 0 {
                 eprintln!(
                     "[display] {renderer} could not set swap interval {interval}: {}",
@@ -304,6 +319,7 @@ pub(super) fn wait_for_slot(
 #[cfg(test)]
 #[test]
 fn explicit_vsync_is_independent_of_plugin_pacing() {
+    use SwapTiming::*;
     let mut request = Request {
         presentation: None,
         vrr: None,
@@ -312,7 +328,7 @@ fn explicit_vsync_is_independent_of_plugin_pacing() {
         loaded: Default::default(),
     };
     assert!(!request.vsync_requested("x11"));
-    assert_eq!(request.swap_interval("x11", false, false), None);
+    assert_eq!(request.swap_interval("x11", false, Unmanaged), None);
     for pacing in [true, false] {
         request.presentation = Some(Presentation {
             vsync: true,
@@ -322,24 +338,31 @@ fn explicit_vsync_is_independent_of_plugin_pacing() {
         assert_eq!(request.requested(), pacing);
         for driver in ["x11", "wayland", "cocoa", "android"] {
             assert!(request.vsync_requested(driver));
-            assert_eq!(request.swap_interval(driver, true, false), Some(1));
-            assert_eq!(request.swap_interval(driver, false, false), Some(1));
+            assert_eq!(request.swap_interval(driver, true, Unmanaged), Some(1));
+            assert_eq!(request.swap_interval(driver, false, Unmanaged), Some(1));
+            assert_eq!(request.swap_interval(driver, true, Deadlines), Some(1));
         }
         for driver in ["x11", "cocoa", "android"] {
-            assert_eq!(request.swap_interval(driver, true, true), Some(1));
+            assert_eq!(request.swap_interval(driver, true, Adaptive), Some(1));
         }
-        assert_eq!(request.swap_interval("wayland", true, true), Some(0));
+        assert_eq!(request.swap_interval("wayland", true, Adaptive), Some(0));
+        request.ullm = true;
+        assert_eq!(request.swap_interval("wayland", true, Deadlines), Some(0));
+        // Opening a tracker can fail even when one-pending was requested.
+        assert_eq!(request.swap_interval("wayland", true, Unmanaged), Some(1));
+        request.ullm = false;
         assert!(!request.vsync_requested("dummy"));
-        assert_eq!(request.swap_interval("dummy", false, false), None);
+        assert_eq!(request.swap_interval("dummy", false, Unmanaged), None);
         request.presentation = Some(Presentation {
             vsync: false,
             pacing,
             ..Default::default()
         });
         assert!(!request.vsync_requested("x11"));
-        assert_eq!(request.swap_interval("x11", true, false), Some(0));
+        assert_eq!(request.swap_interval("wayland", true, Deadlines), Some(0));
+        assert_eq!(request.swap_interval("x11", true, Unmanaged), Some(0));
         for driver in ["cocoa", "android"] {
-            assert_eq!(request.swap_interval(driver, false, true), Some(0));
+            assert_eq!(request.swap_interval(driver, false, Deadlines), Some(0));
         }
     }
 }
