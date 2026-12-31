@@ -2084,12 +2084,15 @@ tsuki.Client.method	tsuki.wake	wakePc
 tsuki.Client.property	tsuki.action	actions
 tsuki.Confirmation.method	tsuki.owner.Confirmation	routePadButton
 tsuki.LauncherPreferences.method	tsuki.pref-admin	pluginGpuLabel
+tsuki.LauncherPreferences.method	tsuki.pref-shaders	cancelDrawResources forgetDrawResources prepareDrawResources saveDrawResources
 tsuki.LauncherPreferences.property	tsuki.pref-admin	activeCoreSandbox drawGpu pluginGpu pluginGpus pluginGuestAdmin sandboxCorePlugins
 tsuki.LauncherPreferences.property	tsuki.pref-display	controllerFullscreen displayMode language
+tsuki.LauncherPreferences.property	tsuki.pref-shaders	drawResourceOwner
 tsuki.LauncherPreferences.property	tsuki.pref-test	testMode
 tsuki.LauncherPreferences.property	tsuki.pref-visible	languages refreshRates restrictedScene uiProviderId
 tsuki.LauncherPreferences.signal	tsuki.pref-admin	drawGpuChanged pluginGpuChanged pluginGuestAdminChanged sandboxCorePluginsChanged
 tsuki.LauncherPreferences.signal	tsuki.pref-display	controllerFullscreenChanged displayModeChanged languageChanged
+tsuki.LauncherPreferences.signal	tsuki.pref-shaders	drawResourcesChanged
 tsuki.LauncherPreferences.signal	tsuki.pref-test	testModeChanged
 tsuki.LauncherPreferences.signal	tsuki.pref-visible	refreshRatesChanged
 tsuki.LauncherUpdates.method	tsuki.owner.LauncherUpdates	check dismiss openCommunity openDownload openSetupGuide

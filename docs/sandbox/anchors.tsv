@@ -557,6 +557,10 @@ tsuki-root	Tsuki/ui/windows/isolated/sandbox.h	bool start(QProcess	Start the sel
 tsuki-run	Tsuki/ui/windows/isolated/hostbridge.h	void run(const QJsonObject &request)	Check command, argument count, selected PC and current library
 tsuki-save	Tsuki/ui/windows/clientbridge.h	bool saveStreamPatch(	Persist the validated patch and check the stored result
 tsuki-scene	Tsuki/ui/windows/isolated/scene.h	class SceneWindow	Bind the scene to the currently selected input context
+tsuki-shader-approval	Tsuki/ui/windows/launcherpreferences.h	Q_INVOKABLE bool saveDrawResources(	Recheck the reviewed device, files and provider before saving in the trusted launcher
+tsuki-shader-files	client/qt/drawresources.h	inline QString select(	Read only a local selection for the specific approved effect
+tsuki-shader-review	Tsuki/ui/windows/launcherpreferences.h	Q_INVOKABLE QString prepareDrawResources(	Refuse requests from replaceable launcher scenes before reading any file
+tsuki-shader-snapshot	runtime/src/plugins/external/shader_pack.rs	fn resolve(grant:	Verify the provider and resource bytes before handing private copies to the isolated GPU effect
 tsuki-stage	Tsuki/ui/windows/isolated/workerbridge.h	void stage(	Stage allowed legacy preferences through the new stream action
 tsuki-stopscan	Tsuki/ui/windows/isolated/hostbridge.h	op == "stopScan"	Stop only the discovery scan started for this scene
 tsuki-summary	Tsuki/ui/windows/isolated/hostbridge.h	client.probeStatus(playing, paired)	Return the bounded paired and playing flags only
