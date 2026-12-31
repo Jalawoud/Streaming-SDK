@@ -39,14 +39,14 @@ def run(*args, **kwargs):
 def cargo_example(target, crate, name, *flags, manifest=MODULES / "Cargo.toml"):
     # Use Cargo's actual artifact, including when a CI cache changes the target directory.
     env = os.environ.copy()
-    if target == WINDOWS:
-        env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS"] = " ".join(rust_flags(target))
+    if target in (WINDOWS, MINGW):
+        env["CARGO_TARGET_" + target.upper().replace("-", "_") + "_RUSTFLAGS"] = " ".join(rust_flags(target))
     results = subprocess.check_output([
         "cargo", "build", "--manifest-path", manifest, "--release", "--locked",
         "--target", target, "-p", crate, "--example", name, *flags,
         "--message-format=json-render-diagnostics",
     ], text=True, env=env)
-    extension = ".dll" if target == WINDOWS else ".so"
+    extension = ".dll" if target in (WINDOWS, MINGW) else ".so"
     artifact, = [Path(path) for record in map(json.loads, results.splitlines())
                  if record["reason"] == "compiler-artifact" and record["target"]["name"] == name
                  for path in record["filenames"]
@@ -145,11 +145,18 @@ def host(target, scratch):
         keyboard = scratch / "host.input.devices.json"
         keyboard.write_bytes(subprocess.check_output([binary, "export", "host.input.devices"]))
         yield "host.input.devices", "any", keyboard
+    # The packaged Windows host is GNU; independent hosts can use MSVC.
+    # Build each target, never relabel a DLL built for the other toolchain.
+    for platform in ((WINDOWS, MINGW) if target == WINDOWS else (target,)):
+        yield from host_native(platform)
+
+
+def host_native(target):
     # Linking the host updater into the converter changes the Linux exception
     # table on unrelated updater edits. Keep the converter independent.
     yield "host.input.pointer", target, cargo_example(
         target, "streaming-host-device-output", "pointer_output", "--no-default-features")
-    if target == WINDOWS:
+    if target in (WINDOWS, MINGW):
         yield "host.input.desktop", target, cargo_example(target, "streaming-host-device-output", "desktop_input")
         yield "host.input.controller", target, cargo_example(target, "streaming-host-device-output", "vhf_port")
         yield "host.video.capture", target, cargo_example(
@@ -169,7 +176,8 @@ def main():
     version = subprocess.check_output(["rustc", "-vV"], text=True)
     target, = [line.removeprefix("host: ") for line in version.splitlines() if line.startswith("host: ")]
     build = builders[args.app]
-    if target not in (LINUX, WINDOWS) and not (build is client and target in MAC):
+    if not (target in (LINUX, WINDOWS) or (build is client and target in MAC)
+            or (build is host and target == MINGW)):
         parser.error(f"unsupported {args.app} build target {target}")
     if args.output.exists() and any(args.output.iterdir()):
         parser.error("output directory must be empty")

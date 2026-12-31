@@ -14,6 +14,15 @@ import release as r
 
 
 class Workflow(unittest.TestCase):
+    def test_host_windows_builds_native_modules_for_both_toolchains(self):
+        expected = {'host.input.pointer', 'host.input.desktop', 'host.input.controller', 'host.video.capture'}
+        with patch.object(build, 'cargo_example', side_effect=lambda target, *args, **kwargs: target):
+            entries = list(build.host(build.WINDOWS, None))
+            self.assertEqual(len(entries), 8)
+            for target in (build.WINDOWS, build.MINGW):
+                self.assertEqual({name for name, platform, source in entries if source == platform == target}, expected)
+
+
     def test_build_arguments(self):
         for app, role, target in [('Tsuki', 'client', build.MAC[0]),
                                   ('Amaterasu', 'host', build.WINDOWS),
