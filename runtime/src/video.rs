@@ -1987,6 +1987,10 @@ impl Output {
         #[cfg(sdl_presenter)]
         let (feedback, scheduled, adaptive) =
             self.pacing.open(&mut self.canvas, self.decoder.mode)?;
+        #[cfg(all(sdl_presenter, target_os = "linux"))]
+        if let Some(drawing) = &mut self.drawing {
+            drawing.prepare_stream(&self.canvas);
+        }
         let renderer = Box::new(SdlRenderer {
             #[cfg(target_os = "linux")]
             local: None,

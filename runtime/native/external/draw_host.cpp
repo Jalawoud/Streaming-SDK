@@ -27,14 +27,14 @@ struct Session {
   // contents with transient picture input/output or the presenter's spare.
   std::unique_ptr<Session> overlay;
   Share current{};
-  bool shared = false, sampled = false;
+  bool shared = false, sampled = false, direct_reported = false;
   PixelSurface output;
   size_t offered = 0;
 
   int connect(Host &h, uint32_t width, uint32_t height, uint32_t format,
               const StreamingDrawFrameV1 *frame = nullptr, bool layer = false) {
     if (current.width != width || current.height != height || current.format != format) {
-      shared = false;
+      shared = direct_reported = false;
       current = {h.instance, layer ? ShareLayer : ShareTextures, width, height, format, current.generation + 1, 0, {}};
       if (!current.generation) return -1;
       const int result = presenter.share(h, current, frame);
@@ -278,15 +278,40 @@ extern "C" int32_t streaming_external_present_layer(const LayerInput *in, const 
 }
 
 #ifndef _WIN32
+// Warm only the selected local proxy. There is no frame, plugin callback
+// or borrowed SDL surface here. The first draw still checks eligibility,
+// the actual extent and the live grant before publishing any pixels.
+extern "C" void streaming_external_prepare_gl(void *ctx, StreamingEffectFn picture, StreamingLayerFn layer,
+                                              unsigned width, unsigned height) try {
+  if (!ctx || !drawing::pixels(width, height) ||
+      !((picture == effect && !layer) || (layer == paint && !picture))) return;
+  auto &host = *static_cast<Host *>(ctx);
+  if (!host.next.empty() || !streaming_draw_authorized(host.channel) ||
+      (picture && (host.capabilities & STREAMING_DRAW_PREVIOUS))) return;
+  auto &base = *static_cast<Session *>(host.extra);
+  auto &s = layer && base.overlay ? *base.overlay : base;
+  if (!s.presenter.desktop() || s.current.generation) return;
+  // The normal compositor saves the texture binding around a frame. This
+  // setup runs before it, while SDL still owns the context state.
+  struct Binding {
+    GLint texture;
+    Binding() { glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture); }
+    ~Binding() { glBindTexture(GL_TEXTURE_2D, texture); }
+  } restore;
+  s.connect(host, width, height, 0, nullptr, layer != nullptr);
+} catch (...) {
+  // Optional preparation. Never expose a partially created pair.
+}
+
 extern "C" int streaming_external_gl_surfaces(const EffectInput *in, unsigned w, unsigned h,
                                              unsigned *names) try {
   if (in->run != effect || !drawing::pixels(w, h)) return 0;
   auto &host = *static_cast<Host *>(in->context);
   auto &s = *static_cast<Session *>(host.extra);
-  const bool changed = s.current.width != w || s.current.height != h;
   if (!host.next.empty() || !streaming_draw_authorized(host.channel) ||
       !s.presenter.desktop() || s.connect(host, w, h, 0) != 1) return 0;
-  if (changed) std::fprintf(stderr, "[draw] direct GL capture and composite\n");
+  if (!s.direct_reported) std::fprintf(stderr, "[draw] direct GL capture and composite\n");
+  s.direct_reported = true;
   s.presenter.surfaces(names);
   return 1;
 } catch (...) {

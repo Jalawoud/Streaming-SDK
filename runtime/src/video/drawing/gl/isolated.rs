@@ -597,6 +597,14 @@ fn throughput_scaler() -> Result<()> {
     assert_eq!(filter.running().count(), 1);
     let mut drawing = GlDrawing::open(&canvas, draws, Factories::default(), mode, profile)?
         .ok_or("worker declined the OpenGL presenter")?;
+    // A repeated preparation must neither import twice nor paint a frame.
+    drawing.prepare_stream(&canvas);
+    drawing.prepare_stream(&canvas);
+    let prepared = Factories::<VideoDraw>::take_shared_draws();
+    eprintln!(
+        "PREPARED_GPU effect_pairs={} layer_textures={}",
+        prepared.0, prepared.1
+    );
     // Optionally load the two overlay libraries together with their input
     // and hook roles. Open Graphs through the real keyboard callback.
     let selection = std::env::var("BENCH_OVERLAYS").unwrap_or_else(|_| "absent".into());
@@ -980,13 +988,13 @@ fn throughput_scaler() -> Result<()> {
         }
     }
     assert!(!frames.is_empty());
-    let (effects, layers) = Factories::<VideoDraw>::take_shared_draws();
+    let later = Factories::<VideoDraw>::take_shared_draws();
+    let (effects, layers) = (prepared.0 + later.0, prepared.1 + later.1);
     eprintln!("SHARED_GPU effect_pairs={effects} layer_textures={layers}");
     if shared {
-        assert!(
-            effects > 0 && (!visible || layers > 0),
-            "missing GPU texture transfer"
-        );
+        assert_eq!(later, (0, 0), "texture import on the playback path");
+        assert_eq!(effects, 1);
+        assert_eq!(layers, expected - 1);
     }
     if visible && std::env::var_os("STREAMING_REQUIRE_MAPPED_LAYER").is_some() {
         assert_eq!(layers, 0, "expected software overlay");
