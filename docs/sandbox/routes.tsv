@@ -551,6 +551,9 @@ external.media.Operation	client.filter	Filter MapFilter MappedFilter
 external.media.Operation	client.lifetime	Close Inspect Open Release Reset
 external.media.Operation	client.live	ApplySettings
 external.media.Operation	client.reports	WithReport
+external.platform.Profile	client.audio	AudioOutput
+external.platform.Profile	client.draw	GpuEffect
+external.platform.Profile	client.lifetime	General
 external.stream.Operation	client.connected-host	ConnectedCommand
 external.stream.Operation	client.connected-session	ConnectedNegotiate
 external.stream.Operation	client.host	Command

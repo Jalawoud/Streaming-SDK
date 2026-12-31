@@ -45,6 +45,15 @@ execution mode from a path. Older runtimes can omit this flag. Check draw
 acceleration separately. Neither flag conveys a host graphics handle.
 For controller menus see [viewer navigation](viewer.md).
 
+On Linux and Windows the client runs an isolated `audio-output/1` in a
+dedicated `--isolated-audio-output` worker with one immutable image named
+`isolated-audio-output.so` or `isolated-audio-output.dll`. The dispatcher
+accepts only playback roles. The virtual SDL sink honors the requested
+callback period, including 480 samples at 48 kHz. The trusted broker owns
+the actual playback device and handles device periods independently.
+The worker receives no recording endpoint, draw GPU, overlay preferences,
+or other plugin image. The isolated flag stays set on open.
+
 The broker places a standalone `picture.effect` in a separate channel from
 ordinary overlay groups. A matching private frame copy can join that
 channel, in either load order. An approved GPU selection uses a dedicated

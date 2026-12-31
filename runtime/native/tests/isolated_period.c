@@ -58,7 +58,10 @@ static void *start(const StreamingOpenV1 *open) {
     if (!open || open->channels != CHANNELS || open->rate != 48000 ||
         SDL_AudioInit(NULL)) return NULL;
     const char *name = SDL_GetCurrentAudioDriver();
-    if (!name || (strcmp(name, "disk") && strcmp(name, "streaming-broker"))) {
+    // The dedicated playback profile must still advertise isolation.
+    // No isolated provider should ever see the broker's actual driver.
+    const int isolated = (open->flags & STREAMING_OPEN_ISOLATED) != 0;
+    if (!name || strcmp(name, isolated ? "streaming-broker" : "disk")) {
         stop(NULL);
         return NULL;
     }
@@ -71,7 +74,7 @@ static void *start(const StreamingOpenV1 *open) {
         .callback=render, .userdata=p
     };
     SDL_AudioSpec response = {0};
-    if (!strcmp(name, "streaming-broker")) {
+    if (isolated) {
         SDL_AudioSpec invalid = request;
         invalid.samples = 1;
         if (SDL_OpenAudioDevice(NULL, 1, &request, NULL, 0) ||

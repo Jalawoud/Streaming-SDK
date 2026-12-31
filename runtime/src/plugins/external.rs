@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 #[cfg(not(target_os = "macos"))]
-use streaming_sandbox::{ClientPlugin, Local, Sandbox, WorkerProcess};
+use streaming_sandbox::{ClientPlugin, ClientProfile, Local, Sandbox, WorkerProcess};
 #[cfg(target_os = "macos")]
 #[path = "external/apple.rs"]
 mod apple;
@@ -355,7 +355,7 @@ impl External {
         id: &str,
         path: &Path,
         library: &[u8],
-        _audio: bool,
+        audio_output: bool,
         _overlay: Option<&str>,
         picture: bool,
     ) -> Result<Self> {
@@ -426,6 +426,13 @@ impl External {
                 Sandbox::new(id, image)
             };
             let gpu_effect = picture && gpu;
+            sandbox.resources.client_profile = if audio_output {
+                ClientProfile::AudioOutput
+            } else if gpu_effect {
+                ClientProfile::GpuEffect
+            } else {
+                ClientProfile::General
+            };
             let pack = gpu_effect
                 .then(|| shader_pack::selected(path, _overlay, library))
                 .flatten();
@@ -437,12 +444,11 @@ impl External {
                 library,
                 stock_vrr: None,
                 media: !headless,
-                gpu_effect,
-                stats: std::env::args_os().any(|arg| arg == "--stats"),
+                stats: !audio_output && std::env::args_os().any(|arg| arg == "--stats"),
                 #[cfg(windows)]
                 sdl_proxy: if !headless {
                     Some(include_bytes!(env!("STREAMING_SDL_PROXY_IMAGE")))
-                } else if _audio {
+                } else if audio_output {
                     Some(include_bytes!(env!("STREAMING_SDL_AUDIO_IMAGE")))
                 } else {
                     None
@@ -456,6 +462,8 @@ impl External {
         };
         let access = if gpu_effect {
             "selected draw GPU, isolated picture effect"
+        } else if audio_output && !cfg!(target_os = "macos") {
+            "isolated audio output, virtual playback only"
         } else if gpu {
             "selected draw GPU"
         } else {

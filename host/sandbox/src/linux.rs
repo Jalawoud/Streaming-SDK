@@ -102,23 +102,27 @@ pub(crate) fn spawn<A: Supervision>(
         launch.arg("--broker-only").arg(count.to_string());
     }
     if let Some(package) = &resources.client_plugin {
-        launch.arg("--client-plugin").arg(if package.gpu_effect {
-            match resources.shader_pack {
-                Some(pack) if pack.translator.is_some() => "effect-translated",
-                Some(_) => "effect-pack",
-                None => "effect",
-            }
-        } else if resources.gpu.is_some() {
-            "draw"
-        } else if package.media {
-            "media"
-        } else if resources.pacing_display.is_some() {
-            "timing-display"
-        } else if package.stock_vrr.is_some() {
-            "timing"
-        } else {
-            "library"
-        });
+        launch.arg("--client-plugin").arg(
+            if resources.client_profile == ClientProfile::GpuEffect {
+                match resources.shader_pack {
+                    Some(pack) if pack.translator.is_some() => "effect-translated",
+                    Some(_) => "effect-pack",
+                    None => "effect",
+                }
+            } else if resources.client_profile == ClientProfile::AudioOutput {
+                "audio-output"
+            } else if resources.gpu.is_some() {
+                "draw"
+            } else if package.media {
+                "media"
+            } else if resources.pacing_display.is_some() {
+                "timing-display"
+            } else if package.stock_vrr.is_some() {
+                "timing"
+            } else {
+                "library"
+            },
+        );
     }
     if let Some(node) = resources.processor {
         launch.arg("--processor").arg(node);
@@ -331,12 +335,14 @@ pub(crate) fn spawn<A: Supervision>(
         .stdin(input)
         .stdout(output)
         .stderr(OwnedFd::from(diagnostics));
-    if resources
-        .client_plugin
-        .as_ref()
-        .is_some_and(|p| p.gpu_effect)
-    {
-        launch.arg("--isolated-gpu-effect");
+    match resources.client_profile {
+        ClientProfile::GpuEffect => {
+            launch.arg("--isolated-gpu-effect");
+        }
+        ClientProfile::AudioOutput => {
+            launch.arg("--isolated-audio-output");
+        }
+        ClientProfile::General => {}
     }
     let (mut process, watch) = start(module, trace, activation.clone(), host, move || {
         launch.spawn()

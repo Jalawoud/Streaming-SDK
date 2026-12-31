@@ -8,7 +8,7 @@ mod identity;
 mod image;
 pub use identity::{account, eligible_user_session, native_account};
 pub use image::{
-    ClientFiles, SdlFiles, desktop_sdl, open_data_file, open_package_file,
+    ClientFiles, ClientImage, SdlFiles, desktop_sdl, open_data_file, open_package_file,
     open_package_file_with_id, open_package_files, read_package_dir,
 };
 
@@ -327,10 +327,15 @@ fn prepare_container(
     let command = match files {
         Package::Scene { smoke: false, .. } => "worker.exe --isolated-scene",
         Package::Scene { smoke: true, .. } => "worker.exe --isolated-scene --smoke",
-        Package::Plugin(Some(f)) if f.gpu_effect && f.stats => {
+        Package::Plugin(Some(f)) if f.image == ClientImage::AudioOutput => {
+            "worker.exe --isolated-audio-output"
+        }
+        Package::Plugin(Some(f)) if f.image == ClientImage::GpuEffect && f.stats => {
             "worker.exe --isolated-gpu-effect --stats"
         }
-        Package::Plugin(Some(f)) if f.gpu_effect => "worker.exe --isolated-gpu-effect",
+        Package::Plugin(Some(f)) if f.image == ClientImage::GpuEffect => {
+            "worker.exe --isolated-gpu-effect"
+        }
         Package::Plugin(Some(f)) if f.stats => "worker.exe --stats",
         Package::Plugin(_) | Package::Broker(_) => "worker.exe",
     };

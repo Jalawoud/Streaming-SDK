@@ -128,7 +128,7 @@ draw-d3d-worker	runtime/native/external/draw_worker.cpp	#ifdef _WIN32 #include "
 draw-device	runtime/src/plugins/external.rs	fn draw_selection	Match the exact library and approved device in the trusted viewer
 draw-effect-approval	runtime/src/plugins/external.rs	let gpu_effect = picture && gpu;	Use the effect dispatcher only for a hardware selection on the eligible binding
 draw-effect-domain	runtime/src/plugins/native/external.rs	domain == Domain::Picture	Keep the same-library picture and copy in a different channel from ordinary overlays
-draw-effect-roles	runtime/native/external/media_worker.cpp	if (worker.gpu_effect && contract != "video-draw/1" && contract != "video-filter/1")	Limit the dedicated dispatcher to draw and filter callbacks
+draw-effect-roles	runtime/native/external/media_worker.cpp	if (profile == Profile::GpuEffect && contract != "video-draw/1" && contract != "video-filter/1")	Limit the dedicated dispatcher to draw and filter callbacks
 draw-effect-select	plugins/src/plugins/packaged.rs	pub fn standalone_picture(	Check the isolated picture library and its companion bindings
 draw-gl-backend	runtime/native/external/draw_gl_worker.h	info.backend = STREAMING_DRAW_OPENGL	Use a separate OpenGL context in the worker
 draw-gl-compat	runtime/native/external/draw_gl_worker.h	info.backend == STREAMING_DRAW_GL21	Provide a private software compatibility context for GL 2.1 providers
@@ -586,6 +586,7 @@ viewer-accept	runtime/native/external/video_host.cpp	bool table(	Build the valid
 viewer-activate	runtime/src/plugins/authority.rs	fn callbacks(slot: Slot, provider:	Check active command, contract and current callback grants
 viewer-apply	runtime/src/viewer.rs	fn complete(&mut self	Correlate the response with the pending request and live session
 viewer-audio	runtime/src/viewer.rs	fn audio(&self, sample:	Append a measured audio sample
+viewer-audio-dispatch	runtime/native/external/media_worker.cpp	if (profile == Profile::AudioOutput && contract != "audio-output/1")	Limit the playback dispatcher to the audio sink before any provider lookup
 viewer-audio-in	runtime/native/external/audio_worker.cpp	bool audio_call(	Perform the bounded audio operation
 viewer-audio-out	runtime/native/external/audio_host.cpp	audio_open(	Negotiate the host-owned output format
 viewer-binds	runtime/native/external/media_worker.cpp	if (op == Bind)	Install the bounded API bindings in the worker

@@ -176,9 +176,6 @@ pub struct ClientPlugin<'a> {
     pub stock_vrr: Option<&'a [u8]>,
     /// Include the software rendering and SDL runtime for media providers.
     pub media: bool,
-    /// A dedicated picture effect, with only its own optional frame copy.
-    /// Requires a separate GPU approval. This field cannot grant one.
-    pub gpu_effect: bool,
     /// A presentation preference, never the player's full command line.
     pub stats: bool,
     /// The host-built SDL facade exporting the worker's broker callbacks.
@@ -208,11 +205,24 @@ impl ShaderPack<'_> {
     }
 }
 
+/// Restricted dispatchers can narrow a client activation, never grant
+/// access to an adapter or confer any other device permission.
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+pub enum ClientProfile {
+    #[default]
+    General,
+    /// One approved GPU picture effect and its own optional frame copy.
+    GpuEffect,
+    /// Playback callbacks with a virtual SDL sink. No other media roles.
+    AudioOutput,
+}
+
 /// Optional endpoints supplied by a trusted host. A grant alone never creates
 /// a resource. Device endpoints are available only in the Linux launcher.
 #[derive(Default)]
 pub struct Resources<'a> {
     pub client_plugin: Option<ClientPlugin<'a>>,
+    pub client_profile: ClientProfile,
     /// Supplied separately from the GPU choice and only for a picture worker.
     pub shader_pack: Option<ShaderPack<'a>>,
     /// Public launcher binding for a companion overlay. No launch arguments,
@@ -505,8 +515,11 @@ impl WorkerAccount {
 
 impl Resources<'_> {
     fn prepare<A: Supervision>(&mut self, activation: Option<&A>) -> Result<(), Error> {
+        if self.client_profile != ClientProfile::General && self.client_plugin.is_none() {
+            return Err("a restricted dispatcher requires a client image".into());
+        }
         if let Some(pack) = self.shader_pack
-            && (!pack.valid() || !self.client_plugin.as_ref().is_some_and(|p| p.gpu_effect))
+            && (!pack.valid() || self.client_profile != ClientProfile::GpuEffect)
         {
             return Err("invalid shader resources for this worker".into());
         }
@@ -521,10 +534,8 @@ impl Resources<'_> {
             });
             if id.len() > 64
                 || !valid
-                || !self
-                    .client_plugin
-                    .as_ref()
-                    .is_some_and(|p| p.media && !p.gpu_effect)
+                || self.client_profile != ClientProfile::General
+                || !self.client_plugin.as_ref().is_some_and(|p| p.media)
             {
                 return Err("invalid overlay launcher binding".into());
             }
@@ -576,6 +587,20 @@ impl Resources<'_> {
             return Err("Windows network access requires named peers".into());
         }
         if let Some(package) = &self.client_plugin {
+            if self.client_profile == ClientProfile::AudioOutput {
+                #[cfg(target_os = "linux")]
+                let has_sink = package.media;
+                #[cfg(windows)]
+                let has_sink = package.sdl_proxy.is_some_and(|bytes| !bytes.is_empty());
+                if !has_sink
+                    || package.stock_vrr.is_some()
+                    || package.stats
+                    || self.gpu.is_some()
+                    || activation.is_some_and(|a| a.allows_worker("gpu"))
+                {
+                    return Err("audio output requires a private playback adapter".into());
+                }
+            }
             if !activation.is_some_and(|a| a.level() == Level::User)
                 || package.library.is_empty()
                 || package.library.len() > 64 << 20
@@ -583,7 +608,7 @@ impl Resources<'_> {
                     .stock_vrr
                     .is_some_and(|v| v.is_empty() || v.len() > 64 << 20)
                 || (package.media && package.stock_vrr.is_some())
-                || (package.gpu_effect
+                || (self.client_profile == ClientProfile::GpuEffect
                     && (!package.media
                         || (cfg!(target_os = "linux") && self.gpu.is_none())
                         || !activation.is_some_and(|a| a.allows_worker("gpu"))))
@@ -704,6 +729,45 @@ impl Resources<'_> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn isolated_audio_requires_an_exclusive_virtual_sink() {
+        let mut sandbox = Sandbox::new("audio", b"worker");
+        let authority = sandbox.authority.as_ref();
+        let resources = &mut sandbox.resources;
+        resources.client_profile = ClientProfile::AudioOutput;
+        assert!(resources.prepare(authority).is_err());
+        assert!(resources.require_empty().is_err());
+        resources.client_plugin = Some(ClientPlugin {
+            library: b"provider",
+            stock_vrr: None,
+            media: true,
+            stats: false,
+            #[cfg(windows)]
+            sdl_proxy: Some(b"playback facade"),
+        });
+        resources.prepare(authority).unwrap();
+        resources.overlay_launcher = Some("core.launcher-ui.vendor.gamepad");
+        assert!(resources.prepare(authority).is_err());
+        resources.overlay_launcher = None;
+        resources.client_plugin.as_mut().unwrap().stats = true;
+        assert!(resources.prepare(authority).is_err());
+        resources.client_plugin.as_mut().unwrap().stats = false;
+        #[cfg(target_os = "linux")]
+        {
+            let draw =
+                Sandbox::for_draw("draw", b"worker", std::path::Path::new("/render")).unwrap();
+            assert!(resources.prepare(draw.authority.as_ref()).is_err());
+        }
+        resources.client_plugin.as_mut().unwrap().media = false;
+        #[cfg(windows)]
+        {
+            // Noninteractive Windows playback uses just the audio proxy.
+            resources.prepare(authority).unwrap();
+            resources.client_plugin.as_mut().unwrap().sdl_proxy = None;
+        }
+        assert!(resources.prepare(authority).is_err());
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn shader_data_needs_a_dedicated_authorized_picture_worker() {
@@ -723,11 +787,10 @@ mod tests {
             library: b"provider",
             stock_vrr: None,
             media: true,
-            gpu_effect: false,
             stats: false,
         });
         assert!(resources.prepare(authority).is_err());
-        resources.client_plugin.as_mut().unwrap().gpu_effect = true;
+        resources.client_profile = ClientProfile::GpuEffect;
         resources.prepare(authority).unwrap();
         let unapproved = Sandbox::new("ordinary", b"worker");
         assert!(resources.prepare(unapproved.authority.as_ref()).is_err());
@@ -756,7 +819,6 @@ mod tests {
             library: b"provider",
             stock_vrr: None,
             media: true,
-            gpu_effect: false,
             stats: false,
         });
         resources.prepare(authority).unwrap();
@@ -790,7 +852,6 @@ mod tests {
             library: b"provider",
             stock_vrr: None,
             media: false,
-            gpu_effect: false,
             stats: false,
         });
         assert!(resources.prepare(authority).is_err());
@@ -835,13 +896,12 @@ mod tests {
             library: b"provider",
             stock_vrr: None,
             media: true,
-            gpu_effect: false,
             stats: false,
         });
         assert!(resources.prepare(plain.authority.as_ref()).is_err());
         resources.prepare(sandbox.authority.as_ref()).unwrap();
         assert_eq!(resources.gpu, Some(node));
-        resources.client_plugin.as_mut().unwrap().gpu_effect = true;
+        resources.client_profile = ClientProfile::GpuEffect;
         resources.prepare(sandbox.authority.as_ref()).unwrap();
         resources.gpu = None;
         assert!(resources.prepare(sandbox.authority.as_ref()).is_err());

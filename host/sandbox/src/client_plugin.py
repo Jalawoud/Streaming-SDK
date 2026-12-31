@@ -7,7 +7,7 @@ def client_plugin(kind, args):
     translator = kind == "effect-translated"
     if pack:
         kind = "effect"
-    if kind not in ("timing", "timing-display", "media", "library", "draw", "effect"):
+    if kind not in ("timing", "timing-display", "media", "library", "draw", "effect", "audio-output"):
         raise ValueError("Unknown client adapter")
     channel = socket.socket(fileno=2)
     mounts = []
@@ -16,10 +16,11 @@ def client_plugin(kind, args):
         fd = descriptor(channel, tag)
         mounts.extend(["--perms", "0400", "--ro-bind-data", str(fd), path])
 
-    # One fixed image per domain. An effect worker cannot fall through to
-    # the general dispatcher or load an extra package from a search path.
-    stage(b"P", "/core-plugins/isolated-gpu-effect.so" if kind == "effect"
-          else "/core-plugins/provider.so")
+    # One fixed image per domain. Restricted workers cannot fall through
+    # to a general image or load an extra package from a search path.
+    images = {"effect": "/core-plugins/isolated-gpu-effect.so",
+              "audio-output": "/core-plugins/isolated-audio-output.so"}
+    stage(b"P", images.get(kind, "/core-plugins/provider.so"))
     if kind in ("timing", "timing-display"):
         stage(b"V", "/core-plugins/core.vrr.so")
     if kind == "timing-display":
@@ -37,7 +38,7 @@ def client_plugin(kind, args):
     if kind in ("draw", "effect"):
         mounts += client_runtime(Path(args[0]), pack and not translator)
         args = args[1:]
-    elif kind == "media":
+    elif kind in ("media", "audio-output"):
         mounts += client_runtime()
     at = args.index("--remount-ro")
     return args[:at] + mounts + args[at:]

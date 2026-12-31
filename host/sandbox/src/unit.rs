@@ -178,6 +178,7 @@ impl Resources<'_> {
         match self {
             Self {
                 client_plugin: None,
+                client_profile: super::ClientProfile::General,
                 overlay_launcher: None,
                 shader_pack: None,
                 #[cfg(target_os = "linux")]
@@ -208,6 +209,7 @@ impl Resources<'_> {
         approval: Option<&'b A>,
     ) -> Result<&'b EffectiveGrants, Error> {
         if self.client_plugin.is_some()
+            || self.client_profile != super::ClientProfile::General
             || self.gpu.is_some()
             || self.encoder.is_some()
             || self.encoder_channel.is_some()

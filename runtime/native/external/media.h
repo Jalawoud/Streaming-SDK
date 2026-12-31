@@ -86,7 +86,6 @@ struct Host {
 };
 
 struct Worker {
-  bool gpu_effect = false;
   const StreamingMediaV1 *api = nullptr;
   void *context = nullptr;
   void *extra = nullptr;

@@ -90,10 +90,11 @@ struct Role {
   StreamingApplySettingV1 apply = nullptr;
   PublishedSettings published;
 
-  bool inspect(void *library, Reader &in, Bytes &out) {
+  bool inspect(void *library, Profile profile, Reader &in, Bytes &out) {
     std::string id;
     if (!get_string(in, id) || !get_string(in, contract) || in.left()) return false;
-    if (worker.gpu_effect && contract != "video-draw/1" && contract != "video-filter/1") return false;
+    if (profile == Profile::AudioOutput && contract != "audio-output/1") return false;
+    if (profile == Profile::GpuEffect && contract != "video-draw/1" && contract != "video-filter/1") return false;
     auto get = reinterpret_cast<StreamingGetProviderV1>(symbol(library, "streaming_get_provider_v1"));
     auto single = reinterpret_cast<const StreamingMediaV1 *(*)()>(symbol(library, "streaming_get_media_v1"));
     // Original v1 packages predate the SDK rename. Resolve only in this
@@ -126,7 +127,7 @@ struct Role {
     if (!callbacks) return false;
     // A picture effect may also paint its own layer. It may not use a
     // layer-only or a planning table to enter this worker.
-    if (worker.gpu_effect && contract == "video-draw/1" && !(callbacks & drawing::Effect)) return false;
+    if (profile == Profile::GpuEffect && contract == "video-draw/1" && !(callbacks & drawing::Effect)) return false;
     if (contract == "video-draw/1" || contract == "video-filter/1") {
       apply = reinterpret_cast<StreamingApplySettingV1>(symbol(library, "streaming_apply_setting_v1"));
       // Private inspect bit. A plain filter consumes a host-ordered frame,
@@ -345,7 +346,7 @@ struct Role {
 
 struct Server {
   void *library;
-  bool gpu_effect;
+  Profile profile;
   std::map<uint32_t, Role> roles;
 
   bool dispatch(uint32_t instance, uint32_t op, Reader &in, Bytes &out) {
@@ -353,8 +354,7 @@ struct Server {
       if (roles.size() >= 256) return false;
       auto [it, created] = roles.try_emplace(instance);
       if (!created) return false;
-      it->second.worker.gpu_effect = gpu_effect;
-      return it->second.inspect(library, in, out);
+      return it->second.inspect(library, profile, in, out);
     }
     auto it = roles.find(instance);
     if (it == roles.end()) return false;
@@ -412,10 +412,13 @@ int main(int argc, char **argv) try {
 #if defined(_WIN32) && !defined(STREAMING_MEDIA_HEADLESS)
   SDL_SetMainReady();
 #endif
-  const bool gpu_effect = argc > 1 && std::strcmp(argv[1], "--isolated-gpu-effect") == 0;
+  using external::Profile;
+  auto profile = Profile::General;
+  if (argc > 1 && std::strcmp(argv[1], "--isolated-gpu-effect") == 0) profile = Profile::GpuEffect;
+  if (argc > 1 && std::strcmp(argv[1], "--isolated-audio-output") == 0) profile = Profile::AudioOutput;
   // Legacy effect libraries use these names for local shader resources.
   // Only the broker's private snapshots exist here, never the caller's paths.
-  if (gpu_effect) {
+  if (profile == Profile::GpuEffect) {
 #ifdef _WIN32
     if (const auto *pack = _wgetenv(L"STREAMING_SHADER_PACK"))
       _wputenv_s(L"MOONLIGHT_LOSSLESS_SCALING_DLL", pack);
@@ -436,13 +439,13 @@ int main(int argc, char **argv) try {
       setenv("TSUKI_GAMEPAD_UI_STREAM", "{}", 1);
   }
 #endif
-  auto *library = external::load_library(gpu_effect);
+  auto *library = external::load_library(profile);
   if (!library) return 1;
   // Close and Release have already run the per-role cleanup callbacks on
   // normal shutdown. On EOF the private worker has no more services to
   // provide. Do not run arbitrary library exit handlers or global C++
   // destructors after the host has closed the only channel.
-  const int status = external::Server{library, gpu_effect, {}}.serve();
+  const int status = external::Server{library, profile, {}}.serve();
   std::_Exit(status);
 } catch (...) {
   return 1;

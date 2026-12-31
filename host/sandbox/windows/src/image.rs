@@ -286,12 +286,19 @@ pub fn desktop_sdl() -> io::Result<PathBuf> {
     Ok(OsString::from_wide(&path[..n]).into())
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum ClientImage {
+    Provider,
+    GpuEffect,
+    AudioOutput,
+}
+
 /// Fixed package layout. No filename or directory is chosen by plugin code.
 pub struct ClientFiles {
     pub provider: Vec<u8>,
     pub overlay_launcher: Option<String>,
     pub shader_pack: Option<Vec<u8>>,
-    pub gpu_effect: bool,
+    pub image: ClientImage,
     pub stock_vrr: Option<Vec<u8>>,
     /// The trusted adapter exports SDL calls through this proxy. Its real
     /// SDL runtime can be a standalone SDL2 or a desktop compatibility build.
@@ -350,17 +357,21 @@ impl Image {
         } else if let Package::Plugin(Some(package)) = files {
             let plugins = image.directory.join("core-plugins");
             image.subdirectory(&plugins, &acl)?;
-            let name = if package.gpu_effect {
-                if package.stock_vrr.is_some() || package.sdl.is_none() {
-                    return Err(io::ErrorKind::InvalidInput.into());
+            let name = match package.image {
+                ClientImage::Provider => "provider.dll",
+                ClientImage::GpuEffect if package.stock_vrr.is_none() && package.sdl.is_some() => {
+                    "isolated-gpu-effect.dll"
                 }
-                "isolated-gpu-effect.dll"
-            } else {
-                "provider.dll"
+                ClientImage::AudioOutput
+                    if package.stock_vrr.is_none() && package.sdl.is_some() && !package.stats =>
+                {
+                    "isolated-audio-output.dll"
+                }
+                _ => return Err(io::ErrorKind::InvalidInput.into()),
             };
             image.stage(plugins.join(name), &package.provider)?;
             if let Some(data) = &package.shader_pack {
-                if !package.gpu_effect
+                if package.image != ClientImage::GpuEffect
                     || !data.starts_with(b"MZ")
                     || !(64..=64 << 20).contains(&data.len())
                 {
@@ -369,7 +380,7 @@ impl Image {
                 image.stage(image.shader_path(), data)?;
             }
             if let Some(id) = &package.overlay_launcher {
-                if package.gpu_effect
+                if package.image != ClientImage::Provider
                     || package.sdl.as_ref().is_none_or(|sdl| sdl.real.is_empty())
                     || !id.starts_with("core.launcher-ui.")
                     || id.len() > 64

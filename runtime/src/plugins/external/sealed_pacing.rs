@@ -59,7 +59,6 @@ impl Channel {
                 library: &image,
                 stock_vrr: None,
                 media: false,
-                gpu_effect: false,
                 stats: false,
             });
             Endpoint::spawn(sandbox)?

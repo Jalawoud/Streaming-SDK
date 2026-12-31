@@ -15,11 +15,12 @@ use streaming_host_sdk::{
 // installation tree or an arbitrary package-selected dependency path.
 fn client_files(
     plugin: ClientPlugin<'_>,
+    profile: ClientProfile,
     launcher: Option<&str>,
     pack: Option<super::ShaderPack<'_>>,
 ) -> Result<streaming_worker_windows::ClientFiles, Error> {
     use std::io::Read;
-    use streaming_worker_windows::{ClientFiles, SdlFiles, open_package_file};
+    use streaming_worker_windows::{ClientFiles, ClientImage, SdlFiles, open_package_file};
 
     let sdl = if plugin.media {
         let proxy = plugin.sdl_proxy.ok_or("missing media adapter")?;
@@ -75,7 +76,11 @@ fn client_files(
         provider: plugin.library.to_vec(),
         overlay_launcher: launcher.map(str::to_owned),
         shader_pack: pack.map(|p| p.data.to_vec()),
-        gpu_effect: plugin.gpu_effect,
+        image: match profile {
+            ClientProfile::General => ClientImage::Provider,
+            ClientProfile::GpuEffect => ClientImage::GpuEffect,
+            ClientProfile::AudioOutput => ClientImage::AudioOutput,
+        },
         stock_vrr: plugin.stock_vrr.map(<[u8]>::to_vec),
         sdl,
         stats: plugin.stats,
@@ -208,7 +213,14 @@ pub(crate) fn spawn<A: Supervision>(
     let logger = module.logger.clone();
     let package = resources
         .client_plugin
-        .map(|plugin| client_files(plugin, resources.overlay_launcher, resources.shader_pack))
+        .map(|plugin| {
+            client_files(
+                plugin,
+                resources.client_profile,
+                resources.overlay_launcher,
+                resources.shader_pack,
+            )
+        })
         .transpose()?;
     let membership = module.unit.as_ref().map(|unit| unit.membership.clone());
     let launch_members = membership.clone();
