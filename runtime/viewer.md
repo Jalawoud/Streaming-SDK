@@ -409,6 +409,18 @@ channels. See the [Trim example](../client/examples/controllers/README.md#indepe
   saved and live application remains unconfirmed. Cancellation discards an undelivered live
   update without undoing an approved save. A stopped, busy or unsupported provider may
   require the next stream. Stacked pacing policies cannot expose per-layer live fields.
+* **Legacy isolated picture effects** can publish through `tsuki_live_v1` when
+  `streaming_apply_setting_v1` is absent. The [worker](native/external/live_worker.h)
+  checks the table size, both accessors and the exact provider ID. On open it asks
+  about the effective settings of this draw role only. Each matching key and value
+  sets one bit in a 32-bit reply. The viewer matches these positions to its own
+  configuration. An explicit `liveSettings` list limits publication, including
+  `[]` for none. An omitted list allows the table to publish the matching keys.
+  The same viewer grants, requested keys, revisions and per-edit approvals apply.
+  Confirmation requires both a successful setter and matching readback inside the
+  worker. This interface never loads a second library into the worker or exposes
+  one provider's functions to another. Use the declared list and standard callback
+  for new effects.
 
 Only the trusted application calls `ClientBridge::installViewerHost`. Keep confirmation and
 profile persistence outside any plugin-controlled scene. The Rust and Qt [validators](../client/qt/streamsettings.h)

@@ -24,6 +24,7 @@ fn owned(mut descriptor: Descriptor<String>, fields: Vec<Setting>) -> Result<Pro
         control_peer: None,
         private_hook: false,
         live_settings: Default::default(),
+        legacy_publication: false,
         library: None,
         links: Default::default(),
         provides: Default::default(),

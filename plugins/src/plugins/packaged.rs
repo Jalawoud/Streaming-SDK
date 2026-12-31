@@ -132,6 +132,10 @@ pub struct Provider {
     pub settings: Vec<Setting>,
     #[serde(default, rename = "liveSettings")]
     pub live_settings: std::collections::BTreeSet<String>,
+    /// A legacy draw table can publish keys only if the file omitted
+    /// liveSettings entirely. An explicit empty list disables publication.
+    #[serde(skip)]
+    pub(crate) legacy_publication: bool,
     /// A plan-only draw binding receives no device, image or layer callbacks.
     /// Require agreement with the binary, including after a package update.
     #[serde(default, rename = "effectPlan")]
@@ -1173,6 +1177,13 @@ impl Slot {
         let mut p: Provider =
             serde_json::from_slice(&bytes).map_err(|_| format!("invalid {slot} binding"))?;
         self.validate_binding(&mut p, name)?;
+        p.legacy_publication = self == Self::VideoDraw
+            && !p.effect_plan
+            && !p.settings.is_empty()
+            && p.live_settings.is_empty()
+            && serde_json::from_slice::<serde_json::Value>(&bytes)?
+                .get("liveSettings")
+                .is_none();
         let d = &mut p.descriptor;
         d.packaged = true;
         p.path = root.join(format!("{}.{ext}", p.library.as_ref().unwrap_or(&d.id)));
@@ -1327,6 +1338,7 @@ impl Provider {
             control_peer: None,
             private_hook: false,
             live_settings: Default::default(),
+            legacy_publication: false,
             library: None,
             links: Default::default(),
             provides: Default::default(),
@@ -2073,6 +2085,71 @@ mod tests {
         assert!(shared.to_string().contains(owner));
         assert!(manager.module("status", "core.video-filter").is_err());
         assert!(manager.module("status", "tsuki.shadow-lift").is_err());
+    }
+
+    #[test]
+    fn published_draw_settings_obey_the_binding_and_open_order() -> Result<()> {
+        use crate::viewer::Live;
+        use serde_json::json;
+        use std::sync::{Arc, atomic::AtomicBool};
+
+        let p = Package::new();
+        let bind = |scope: Option<serde_json::Value>| -> Result<Provider> {
+            let mut fields = json!({"settings": [
+                {"key":"z","kind":"boolean","label":"Last","default":true},
+                {"key":"a","kind":"boolean","label":"First","default":false}
+            ]});
+            if let Some(scope) = scope {
+                fields["liveSettings"] = scope;
+            }
+            p.add("video-draw.test", fields);
+            Ok(Slot::VideoDraw.read(p.0.path(), "test")?.unwrap())
+        };
+        let absent = bind(None)?;
+        assert!(absent.legacy_publication);
+        let disabled = bind(Some(json!([])))?;
+        assert!(!disabled.legacy_publication);
+        let declared = bind(Some(json!(["a"])))?;
+        assert!(!declared.legacy_publication);
+
+        // The wire follows the effective configuration, which may differ
+        // from the schema order. The table cannot add settings of its own.
+        let config = crate::Config::from([
+            ("a".to_owned(), json!(false)),
+            ("other".to_owned(), json!(false)),
+            ("z".to_owned(), json!(true)),
+        ]);
+        for (provider, mask, a, z) in [
+            (&absent, 1, true, false),
+            (&absent, 4, false, true),
+            (&absent, 7, true, true),
+            (&absent, 0, false, false),
+            (&disabled, 7, false, false),
+            (&declared, 7, true, false),
+            (&declared, 4, false, false),
+        ] {
+            let mut live = Live::new(
+                provider,
+                Some([0; 32]),
+                Some((Arc::new(|| true), Arc::new(|_, _| Ok(None)))),
+            )?;
+            let accepted = Arc::get_mut(&mut live)
+                .unwrap()
+                .restrict_to_open(&config, mask);
+            assert_eq!(accepted, a || z);
+            let edit = |key: &str, value| live.apply(key, &value, Arc::new(AtomicBool::new(false)));
+            assert_eq!(edit("a", json!(true)).ok(), a.then_some(true));
+            assert_eq!(edit("z", json!(false)).ok(), z.then_some(true));
+            assert!(edit("other", json!(true)).is_err());
+            assert!(edit("a", json!("true")).is_err());
+            assert!(
+                live.apply("a", &json!(true), Arc::new(AtomicBool::new(true)))
+                    .is_err()
+            );
+            live.retire();
+            assert!(edit("a", json!(true)).is_err());
+        }
+        Ok(())
     }
 
     #[test]

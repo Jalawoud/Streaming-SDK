@@ -11,6 +11,7 @@
 #include "audio.h"
 #include "platform.h"
 #include "pixel_surface.h"
+#include "live_worker.h"
 #ifndef _WIN32
 #include <sys/socket.h>
 #endif
@@ -84,6 +85,7 @@ struct Role {
   std::string contract;
   StreamingPollLocalFeedbackV1 feedback = nullptr;
   StreamingApplySettingV1 apply = nullptr;
+  PublishedSettings published;
 
   bool inspect(void *library, Reader &in, Bytes &out) {
     std::string id;
@@ -124,7 +126,11 @@ struct Role {
     if (worker.gpu_effect && contract == "video-draw/1" && !(callbacks & drawing::Effect)) return false;
     if (contract == "video-draw/1" || contract == "video-filter/1") {
       apply = reinterpret_cast<StreamingApplySettingV1>(symbol(library, "streaming_apply_setting_v1"));
-      if (apply) callbacks |= UINT64_C(1) << 63;
+      if (apply) callbacks |= AppliesSettings;
+      else if (contract == "video-draw/1" && (callbacks & drawing::Effect)) {
+        published.lookup = reinterpret_cast<PublishedSettings::Export>(symbol(library, "tsuki_live_v1"));
+        if (published.lookup) callbacks |= PublishesSettings;
+      }
     }
     worker.api = api;
     worker.pad_telemetry = nullptr;
@@ -182,6 +188,7 @@ struct Role {
       if (!draw_open(worker, draw)) return false;
       if (worker.api->capabilities != STREAMING_DRAW_PLAN)
         append(out, uint8_t(!!(info.flags & STREAMING_DRAW_ACCELERATED)));
+      if (published.lookup) append(out, published.open(worker.api->id, values));
       return true;
     }
     if (video::handles(contract)) return video::open(worker, draw);
@@ -194,6 +201,7 @@ struct Role {
   void close() {
     if (!worker.context) return;
     views.clear();
+    published.close();
     if (contract == "video-draw/1") draw_close(worker);
     else if (video::handles(contract)) video::close(worker);
     else if (contract == "audio-output/1") audio_close(worker);
@@ -257,11 +265,12 @@ struct Role {
     }
     if (op == Reset) return reset();
     if (op == WithReport) return reported(in, out);
-    if (op == ApplySettings && apply) {
+    if (op == ApplySettings && (apply || published.lookup)) {
       std::string key, value;
       if (in.left() > 200 || !get_string(in, key) || !get_string(in, value) ||
           in.left() || key.empty() || key.size() > 64 || value.size() > 128) return false;
-      const auto ok = apply(worker.context, key.c_str(), value.c_str()) == 1;
+      const bool ok = apply ? apply(worker.context, key.c_str(), value.c_str()) == 1
+                            : published.set(key, value);
       append(out, uint8_t(ok));
       if (ok && contract == "video-draw/1" && worker.api->capabilities == STREAMING_DRAW_PLAN) {
         StreamingEffectPlanV1 plan{sizeof(plan), 0, 0, 0};
