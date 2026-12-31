@@ -2098,6 +2098,9 @@ tsuki.LauncherPreferences.signal	tsuki.pref-display	controllerFullscreenChanged 
 tsuki.LauncherPreferences.signal	tsuki.pref-shaders	drawResourcesChanged
 tsuki.LauncherPreferences.signal	tsuki.pref-test	testModeChanged
 tsuki.LauncherPreferences.signal	tsuki.pref-visible	refreshRatesChanged
+tsuki.LauncherTools.method	tsuki.owner.LauncherTools	activate
+tsuki.LauncherTools.property	tsuki.owner.LauncherTools	endpoint exporting notice recording
+tsuki.LauncherTools.signal	tsuki.owner.LauncherTools	changed
 tsuki.LauncherUpdates.method	tsuki.owner.LauncherUpdates	check dismiss openCommunity openDownload openSetupGuide
 tsuki.LauncherUpdates.property	tsuki.owner.LauncherUpdates	automaticChecks notifyPrereleases pendingVersion stateName version
 tsuki.LauncherUpdates.signal	tsuki.owner.LauncherUpdates	automaticChecksChanged changed notifyPrereleasesChanged

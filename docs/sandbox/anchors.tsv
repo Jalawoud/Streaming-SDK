@@ -566,6 +566,9 @@ tsuki-stopscan	Tsuki/ui/windows/isolated/hostbridge.h	op == "stopScan"	Stop only
 tsuki-summary	Tsuki/ui/windows/isolated/hostbridge.h	client.probeStatus(playing, paired)	Return the bounded paired and playing flags only
 tsuki-test	Tsuki/ui/windows/isolated/calibrationhost.h	wizard.testBandwidth()	Run approved bandwidth or decoder work through the trusted wizard
 tsuki-testing	Tsuki/ui/windows/launcherpreferences.h	void setTestMode(	Apply the scene-local development flag
+tsuki-tools	Tsuki/ui/windows/isolated/launchertools.h	class LauncherTools final	Create the compiled tools window in the trusted launcher
+tsuki-tools-active	Tsuki/ui/windows/isolated/launchertools.h	void activate(const QString &action)	Require the visible focused host window and select a local command
+tsuki-tools-record	Tsuki/ui/windows/clientbridge.h	bool updateRecording(	Recheck the recording scope and preference before saving
 tsuki-updates	Tsuki/ui/windows/launcherupdates.h	class LauncherUpdates	Apply trusted launcher update policy
 tsuki-view	Tsuki/ui/windows/isolated/hostbridge.h	void snapshot(	Project the active library for the private scene
 tsuki-wake	Tsuki/ui/windows/launcherbroker.h	action == "wake"	Verify a saved PC and recheck its stored address after confirmation
