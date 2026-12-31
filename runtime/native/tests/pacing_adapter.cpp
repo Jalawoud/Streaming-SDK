@@ -60,6 +60,37 @@ static void check_display_smoothness() {
   assert(plan.quality_ppm == 994999);
   assert(!score.snapshot(now+window,window).severity.duration_us);
 }
+// The decoder is three frames behind the source. On recovery some source
+// frames were lost, so the next original arrives with a shorter queue. It
+// must not reserve refreshes for the pictures which never reached the viewer.
+static void check_fixed_recovery(const StreamingPacingV1 *api, unsigned fps, bool pacing) {
+  for (unsigned missing : {0u, 1u, 2u, 6u}) {
+    auto *policy = api->open(fps, 120, 0, 0, 1, pacing ? STREAMING_FIXED_PACING : 0, nullptr);
+    assert(policy);
+    constexpr uint64_t period = 1000000/120;
+    for (unsigned id=1; id<=72; ++id) {
+      const unsigned skip = id >= 65 ? missing : 0;
+      const unsigned source = id + skip;
+      const uint64_t receive = 1000000 + source * 1000000ULL / fps;
+      const uint64_t decode = receive + (3 - std::min(skip, 3u)) * 1000000ULL / fps;
+      const uint64_t ready = decode+6000;
+      StreamingFrameMeta frame = {{source,source * (90000/fps),1,0},receive,receive,decode,0,0,0};
+      int latch = 0;
+      const auto target = api->plan(policy,&frame,decode+2000,ready,&latch);
+      if (id >= 64) {
+        assert(latch && target >= ready && target <= ready+period);
+        if (!pacing) assert(target == ready);
+        if (pacing && fps == 120 && (id == 64 || !missing)) assert(target > ready);
+      }
+      api->prepared(policy,decode+2000,ready);
+      const uint64_t submit = ready+100;
+      api->commit(policy,id,submit,1,latch,std::max(target,submit));
+      api->displayed(policy,id,decode+period,decode+period+10);
+    }
+    api->close(policy);
+  }
+}
+
 int main(int argc, char **argv) {
   check_display_smoothness();
   assert(argc == 2);
@@ -203,6 +234,9 @@ int main(int argc, char **argv) {
   assert(labels.score && labels.counts && labels.history && labels.raw && labels.display && labels.buffer);
   api->reset(p); StreamingPolicyStats empty{}; api->snapshot(p,now,&empty,nullptr,0);
   assert(!empty.active && !api->points(p,now,pts,64)); api->close(p);
+  check_fixed_recovery(api, 120, true);
+  check_fixed_recovery(api, 120, false);
+  check_fixed_recovery(api, 60, true);
   // Run through the viewer ABI: scheduled fixed refresh must assign distinct
   // windows on the actual display grid even with patterned decoder jitter.
   const int legacyLow[6]={0,500,9900,60,250,0}, legacyHigh[6]={0,4000,9995,300,2000,1};

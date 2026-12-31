@@ -1999,6 +1999,12 @@ VrrTimingDecision VrrTimingController::schedule(const PacedFrame& frame,
             }
         }
         else if (m_Parameters.fixedRefreshWorkerPaced()) {
+            // After a gap the decoder can be several pictures closer to the
+            // source. Scheduling the missing IDs reserves those slots a second
+            // time and can refill the ingress queue immediately. Keep the
+            // measured refresh grid, but start spacing from this picture.
+            // A slower source with consecutive IDs still uses its full period.
+            if (cadence.frameDelta > 1) m_RefreshSlots.breakSequence();
             // The frame goes to the compositor as soon as it is ready, held
             // only until its predecessor's refresh with Frame Pacing. Its
             // deadline is the cutoff of the refresh it is planned on.
