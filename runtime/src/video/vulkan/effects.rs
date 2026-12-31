@@ -20,6 +20,15 @@ fn isolated_vulkan_pq_halves() -> Result<()> {
 #[test]
 #[ignore = "requires Linux SDK User isolation, Vulkan 1.3 and worker GL"]
 fn isolated_vulkan_overlay_pixels() -> Result<()> {
+    let shared = std::env::var_os("STREAMING_REQUIRE_SHARED").is_some();
+    check_overlay(shared, false)?;
+    if shared {
+        check_overlay(shared, true)?;
+    }
+    Ok(())
+}
+
+fn check_overlay(shared: bool, sample: bool) -> Result<()> {
     unsafe extern "C" {
         fn streaming_test_vk_layer(
             display: *mut c_void,
@@ -69,7 +78,6 @@ fn isolated_vulkan_overlay_pixels() -> Result<()> {
         device,
         STREAMING_DRAW_VULKAN,
     )?;
-    let shared = std::env::var_os("STREAMING_REQUIRE_SHARED").is_some();
     let mut pixels = vec![0; 4 * mode.pixels()];
     for id in 1..=8 {
         let frame = FrameMeta {
@@ -82,11 +90,18 @@ fn isolated_vulkan_overlay_pixels() -> Result<()> {
         );
         Factories::<VideoDraw>::take_draw_traffic();
         pixels.fill(0x55);
-        // SAFETY: the test observer borrows this session's inputs only
-        // during recording and writes exactly one RGBA8 layer.
-        let result = drawing.around(|inputs| unsafe {
-            streaming_test_vk_layer(display, inputs, &frame, pixels.as_mut_ptr(), pixels.len())
-        });
+        // Frame 3 requests a private target without asking for a repaint.
+        // Its green band must survive the switch from direct sampling.
+        let direct = sample && id != 3;
+        let (dst, len) = if direct {
+            (std::ptr::null_mut(), 0)
+        } else {
+            (pixels.as_mut_ptr(), pixels.len())
+        };
+        // SAFETY: the observer borrows this session's inputs only during
+        // recording. A null destination checks the loan without readback.
+        let result = drawing
+            .around(|inputs| unsafe { streaming_test_vk_layer(display, inputs, &frame, dst, len) });
         assert_eq!(result, 0, "{}", sdl2::get_error());
         let (calls, tx, rx) = Factories::<VideoDraw>::take_draw_traffic();
         assert_eq!(calls, 1);
@@ -95,12 +110,15 @@ fn isolated_vulkan_overlay_pixels() -> Result<()> {
         if shared || (3..=6).contains(&id) {
             assert!(rx < 128, "unexpected layer pixels");
         }
-        eprintln!("Vulkan overlay frame={id} bytes={tx}/{rx}");
+        eprintln!("Vulkan overlay frame={id} bytes={tx}/{rx} direct={direct}");
         if (4..=6).contains(&id) {
             assert!(drawing.panels.is_empty());
             continue;
         }
         assert_eq!(drawing.panels.len(), 1);
+        if direct {
+            continue;
+        }
         // The diagnostic readback returns bottom-up GL rows. Check
         // every visible pixel, including the edges of newly exposed clips.
         let top = if id == 1 || id == 7 { 32 } else { 160 };

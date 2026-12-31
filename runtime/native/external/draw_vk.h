@@ -14,8 +14,8 @@ namespace external {
 // separate upload storage per retired draw slot. Readback storage is shared
 // across slots because the trusted presenter submits and waits for that
 // part of the command buffer before the worker receives any pixel data.
-// Vulkan is top down. Flip on the GPU between trusted presenter images
-// and dedicated external allocations in GL row order. A layer receives
+// Vulkan is top down. The compositor flips a shared overlay at sampling
+// time. Other transfers flip during a GPU blit. A layer receives
 // only its own output. A single-picture effect also receives a separate
 // copy of its authorized input. Never export a presenter image or queue.
 class ExternalImages : private drawing::VulkanExport {
@@ -23,6 +23,9 @@ class ExternalImages : private drawing::VulkanExport {
     VkImage image{};
     VkDeviceMemory memory{};
   } input, output;
+  VkImageView layerView{};
+  VkFence sampled{};
+  bool staleTarget{};
   PFN_vkCmdPipelineBarrier barrier{};
   PFN_vkCmdClearColorImage clear{};
   PFN_vkCmdBlitImage blit{};
@@ -31,6 +34,15 @@ class ExternalImages : private drawing::VulkanExport {
   static constexpr VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 
   void reset() {
+    // The normal close path drains the display first. A failed callback
+    // can also remove a provider between frames, before slot retirement.
+    if (sampled && !retire(true)) {
+      dev<PFN_vkDeviceWaitIdle>("vkDeviceWaitIdle")(device);
+      sampled = {};
+    }
+    if (layerView) dev<PFN_vkDestroyImageView>("vkDestroyImageView")(device, layerView, nullptr);
+    layerView = {};
+    staleTarget = false;
     for (auto *s : {&input, &output}) {
       if (s->image) dev<PFN_vkDestroyImage>("vkDestroyImage")(device, s->image, nullptr);
       if (s->memory) dev<PFN_vkFreeMemory>("vkFreeMemory")(device, s->memory, nullptr);
@@ -154,6 +166,18 @@ class ExternalImages : private drawing::VulkanExport {
       reset();
       return 0;
     }
+    if (layer) {
+      VkImageViewCreateInfo view{};
+      view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+      view.image = output.image;
+      view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+      view.format = VK_FORMAT_R8G8B8A8_UNORM;
+      view.subresourceRange = range;
+      // A driver that cannot sample the image can still copy it on the GPU.
+      auto create = dev<PFN_vkCreateImageView>("vkCreateImageView");
+      VkImageView candidate{};
+      if (create && create(device, &view, nullptr, &candidate) == VK_SUCCESS) layerView = candidate;
+    }
     const auto &b = *broker(frame);
     VkClearColorValue zero{};
     for (VkImage image : {input.image, output.image}) {
@@ -173,9 +197,37 @@ class ExternalImages : private drawing::VulkanExport {
     return input.image && eligible(frame, image) && transfer(frame, input.image, source(image)->image, true);
   }
 
-  bool copy(const StreamingDrawFrameV1 &frame) {
+  bool retire(bool wait) {
+    if (!sampled) return true;
+    // The fence belongs to the presenter's previous submission. It is
+    // never imported or signalled by an external provider.
+    auto done = dev<PFN_vkWaitForFences>("vkWaitForFences");
+    if (done(device, 1, &sampled, VK_TRUE, wait ? 32000000 : 0) != VK_SUCCESS) return false;
+    sampled = {};
+    return true;
+  }
+
+  bool lend(const StreamingDrawFrameV1 &frame, bool visible) {
+    const auto *b = broker(frame);
+    if (!layerView || !b || !b->layer || !b->layer->completion || sampled) return false;
+    staleTarget = true;
+    if (visible) {
+      b->layer->image = output.image;
+      b->layer->view = layerView;
+      sampled = b->layer->completion;
+    }
+    return true;
+  }
+
+  bool copy(const StreamingDrawFrameV1 &frame, bool changed) {
+    // A caller can request a private target after sampling directly.
+    // Refresh it even if the provider retained the last frame.
+    if (!changed && !staleTarget) return true;
     const auto *dst = static_cast<const StreamingVulkanImageV1 *>(frame.target);
-    return output.image && available(frame) && transfer(frame, output.image, dst->image, false);
+    if (!output.image || !available(frame) || !transfer(frame, output.image, dst->image, false))
+      return false;
+    staleTarget = false;
+    return true;
   }
 };
 
@@ -350,7 +402,9 @@ class VulkanUpload {
   bool publish(const StreamingDrawFrameV1 &frame, const StreamingImageV1 &image) {
     return external.publish(frame, image);
   }
-  bool consume(const StreamingDrawFrameV1 &frame) { return external.copy(frame); }
+  bool consume(const StreamingDrawFrameV1 &frame, bool changed) { return external.copy(frame, changed); }
+  bool retire(bool wait) { return external.retire(wait); }
+  bool lend(const StreamingDrawFrameV1 &frame, bool visible) { return external.lend(frame, visible); }
 
   bool prepare_read(const StreamingDrawFrameV1 &frame) {
     count = 0;
@@ -439,7 +493,9 @@ struct VulkanUpload {
   int share(Host &, drawing::Share, const StreamingDrawFrameV1 &) { return 0; }
   bool eligible(const StreamingDrawFrameV1 &, const StreamingImageV1 &) const { return false; }
   bool publish(const StreamingDrawFrameV1 &, const StreamingImageV1 &) { return false; }
-  bool consume(const StreamingDrawFrameV1 &) { return false; }
+  bool consume(const StreamingDrawFrameV1 &, bool) { return false; }
+  bool retire(bool) { return true; }
+  bool lend(const StreamingDrawFrameV1 &, bool) { return false; }
   bool open(const void *) { return false; }
   uint32_t format(const StreamingDrawFrameV1 &) const { return 2; }
   bool prepare_read(const StreamingDrawFrameV1 &) { return false; }
