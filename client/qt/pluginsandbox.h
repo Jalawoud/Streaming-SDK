@@ -1,16 +1,21 @@
 #pragma once
 #include <QProcess>
-#include <QSettings>
+#include "permissionsettings.h"
 #include <QRegularExpression>
 #include <QSet>
 
 inline constexpr auto coreSandboxKey = "launcher/v1/sandboxCorePlugins";
+inline constexpr auto pluginGuestAdminKey = "launcher/v1/pluginGuestAdmin";
+
+inline bool savedPluginGuestAdmin(const QSettings &settings) {
+  return StreamingQt::permissionMatches(settings, pluginGuestAdminKey, true);
+}
 
 // Require an explicit opt-out. Missing, malformed and pre-worker settings
 // must all keep the SDK's default User workers.
 inline bool savedCoreSandbox(const QSettings &settings) {
 #if defined(Q_OS_LINUX) || defined(Q_OS_WIN) || defined(Q_OS_MACOS)
-  return settings.value(coreSandboxKey, true).toString() != "false";
+  return !StreamingQt::permissionMatches(settings, coreSandboxKey, false);
 #else
   Q_UNUSED(settings);
   // No loader backend means compiled controls only, even with a stale opt-out.
@@ -67,9 +72,10 @@ inline void configurePluginWorker(QProcess &process, bool stream) {
   env.remove("STREAMING_DRAW_GPU");
   int fd = -1;
   if (stream && localFilterWorkersReady) {
-    const auto gpu = QSettings().value("launcher/v1/pluginGpu").toString();
+    const StreamingQt::PermissionSettings permissions;
+    const auto gpu = permissions.text("launcher/v1/pluginGpu");
     if (!gpu.isEmpty()) env.insert("STREAMING_PLUGIN_GPU", gpu);
-    const auto draw = QSettings().value("launcher/v1/drawGpu").toString();
+    const auto draw = permissions.text("launcher/v1/drawGpu");
     if (coreSandboxActive() && !draw.isEmpty() && validDrawGpuAssignments(draw)) env.insert("STREAMING_DRAW_GPU", draw);
     if (pluginGuestRequested) {
       fd = pluginGuestFd;
@@ -87,7 +93,7 @@ inline void configurePluginWorker(QProcess &process, bool stream) {
   auto env = QProcessEnvironment::systemEnvironment();
   env.remove("STREAMING_DRAW_GPU");
   if (stream && localFilterWorkersReady && coreSandboxActive()) {
-    const auto draw = QSettings().value("launcher/v1/drawGpu").toString();
+    const auto draw = StreamingQt::PermissionSettings{}.text("launcher/v1/drawGpu");
     if (!draw.isEmpty() && validDrawGpuAssignments(draw)) env.insert("STREAMING_DRAW_GPU", draw);
   }
   process.setProcessEnvironment(env);
@@ -100,13 +106,13 @@ inline bool initializePluginRuntime(bool smoke) {
   for (const char *key : {"STREAMING_PLUGIN_SANDBOX", "STREAMING_PLUGIN_GUEST_ADMIN",
                           "STREAMING_PLUGIN_USERNS_FD", "STREAMING_PLUGIN_GPU", "STREAMING_DRAW_GPU"})
     if (qEnvironmentVariableIsSet(key) && !qunsetenv(key)) return false;
-  const QSettings settings;
+  const StreamingQt::PermissionSettings settings;
   coreWorkerIsolation = savedCoreSandbox(settings);
   if (!qputenv("STREAMING_CORE_SANDBOX", coreSandboxActive() ? "on" : "off")) return false;
   if (!coreSandboxActive())
     qWarning("Core plugin isolation disabled in Diagnostics. Core plugins have full client access.");
 #ifdef Q_OS_LINUX
-  if (!smoke && settings.value("launcher/v1/pluginGuestAdmin", false).toBool()) {
+  if (!smoke && savedPluginGuestAdmin(settings)) {
     pluginGuestRequested = true;
     pluginGuestFd = streaming_guest_namespace();
     if (pluginGuestFd < 0) qWarning("Cannot create a guest administrator namespace for local filters");

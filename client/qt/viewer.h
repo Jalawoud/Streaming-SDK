@@ -3,7 +3,7 @@
 #include <QElapsedTimer>
 #include <QCoreApplication>
 #include <QTimer>
-#include <QSettings>
+#include "permissionsettings.h"
 #include <QCryptographicHash>
 #include <QJsonArray>
 #include <QProcess>
@@ -375,7 +375,7 @@ public:
             target.endpoint, target.app, proposal}).toJson(QJsonDocument::Compact);
         permission = "viewerPermissions/v1/" + QString::fromLatin1(
             QCryptographicHash::hash(subject, QCryptographicHash::Sha256).toHex());
-        if (QSettings().value(permission, false).toBool()) {
+        if (permissionMatches(PermissionSettings{}, permission, true)) {
           respond(child, "allow");
           clear();
           return;
@@ -398,7 +398,7 @@ public:
         if (!current() || approved) return;
         approved = yes && !clock.hasExpired(29000);
         const bool sent = respond(*guard, approved ? "allow" : "deny");
-        if (sent && approved && !permission.isEmpty()) QSettings().setValue(permission, true);
+        if (sent && approved && !permission.isEmpty()) PermissionSettings{}.setValue(permission, true);
         if (!sent || !approved ||
             proposal["op"] == "access" || proposal["op"] == "confirm-settings-transfer" ||
             proposal["op"] == "confirm-video-transfer" || proposal["op"] == "set" ||
