@@ -141,7 +141,9 @@ int32_t paint_to(void *ctx, const StreamingDrawFrameV1 *frame, StreamingLayerV1 
   const bool mapped = layer && bytes && bytes <= s.output.size;
   if (reader.left() != (mapped ? 0 : bytes)) return -1;
   if (shared) {
-    if (sample) {
+    // Fresh + unchanged has no visible pixels. Complete the handoff
+    // without lending a view or fencing a sample that will never run.
+    if (sample && !(frame->fresh && !changed)) {
       if (!s.presenter.sample(*sample)) return -1;
       if (!s.sampled) std::fprintf(stderr, "[draw] direct shared overlay sampling\n");
       s.sampled = true;

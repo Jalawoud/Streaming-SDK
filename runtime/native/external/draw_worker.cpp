@@ -72,6 +72,7 @@ bool render(Worker &w, Canvas &canvas, const StreamingDrawMediaV1 &api, bool lay
   const StreamingLayerV1 prior = state;
   const int32_t changed = layer ? api.layer(w.context, &f, &state) : api.effect(w.context, &f);
   if (shared && !canvas.complete(layer, changed)) return false;
+  if (layer) canvas.contents.painted(shared, req.fresh, changed);
   append(out, changed);
   if (layer) append(out, state);
   if (shared || (changed != 0 && changed != 1)) return true;

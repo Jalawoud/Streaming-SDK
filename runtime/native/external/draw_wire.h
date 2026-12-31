@@ -4,6 +4,19 @@
 
 namespace external::drawing {
 
+// Private to one worker canvas. The mapped fallback and the imported
+// texture have independent contents. A fresh layer that returned zero
+// left its transparent target alone, even if it stays hidden for hours.
+struct LayerContents {
+  bool empty[2]{};
+  bool clear(bool shared, bool replaced, bool fresh) const {
+    return replaced || (fresh && !empty[shared]);
+  }
+  void painted(bool shared, bool fresh, int32_t result) {
+    empty[shared] = fresh && result == 0;
+  }
+};
+
 // Fixed-width metadata. Only the fallback appends packed 4-byte pixels
 // (RGBA8 on GL, native DXGI on D3D). Never serialize
 // StreamingDrawFrameV1, StreamingImageV1, or any GL object names, even as placeholders.

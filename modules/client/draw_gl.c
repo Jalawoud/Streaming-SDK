@@ -10,6 +10,7 @@ typedef struct {
     GLuint texture, fbo;
     int w, h;
     uint64_t id;
+    int empty; // only a spare returned unchanged after a clear
     char owner[65]; // package IDs are at most 64 bytes
 } Image;
 
@@ -445,12 +446,15 @@ static int layer(Stage *s, Layer *slot, LayerInput *in, StreamingDrawFrameV1 *fr
     if (!ensure(surface, s->width, s->height)) return 0;
     frame->target = handle(surface->fbo);
     bind_target(s, surface->fbo);
-    if (frame->fresh) glClear(GL_COLOR_BUFFER_BIT);
+    // A hidden layer can decline the same empty spare every frame.
+    // Allocation, errors and any paint invalidate the empty state.
+    if (frame->fresh && !surface->empty) glClear(GL_COLOR_BUFFER_BIT);
     int measure = start_gpu(s, turn, in->id);
     uint64_t start = clock_us();
     in->result = s->present_layer ? s->present_layer(in, frame, &slot->state, &slot->sample)
                                   : in->run(in->context, frame, &slot->state);
     in->cpu_us = clock_us() - start;
+    if (frame->fresh) surface->empty = in->result == 0;
     stop_gpu(s, measure);
     bind_target(s, 0);
     slot->state.size = sizeof(slot->state);

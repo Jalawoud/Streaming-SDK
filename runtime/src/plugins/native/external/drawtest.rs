@@ -222,7 +222,10 @@ impl Factories<VideoDraw> {
 #[cfg(any(target_os = "linux", all(windows, target_env = "gnu")))]
 impl<Role> Factories<Role> {
     pub(crate) fn isolated_fixture(slot: Slot, root: &Path) -> Result<Self> {
-        let arranged = slot.arranged(root, &[])?;
+        Self::isolated_selection(slot, slot.arranged(root, &[])?)
+    }
+
+    pub(crate) fn isolated_selection(slot: Slot, arranged: Arranged) -> Result<Self> {
         // SAFETY: isolated supplies only host-owned callback tables.
         let factories = unsafe { abi::Factories::load_with(slot, arranged, Some(isolated))? };
         assert!(

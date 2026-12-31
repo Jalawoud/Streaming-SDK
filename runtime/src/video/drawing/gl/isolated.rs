@@ -571,6 +571,10 @@ fn throughput_scaler() -> Result<()> {
     assert!(res.len() == 4 && res.iter().all(|v| (256..=8192).contains(v) && v % 2 == 0));
     let paced = std::env::var_os("BENCH_PACED").is_some();
     let shared = std::env::var_os("STREAMING_REQUIRE_SHARED").is_some();
+    let codec = std::env::var("BENCH_CODEC").unwrap_or_else(|_| "h264".into());
+    assert!(matches!(codec.as_str(), "h264" | "hevc" | "av1"));
+    assert!(codec == "h264" || std::env::var_os("BENCH_BITSTREAM").is_some());
+    let profile = Profile::parse(&codec).unwrap();
     let mode = Mode {
         width: res[0],
         height: res[1],
@@ -581,10 +585,10 @@ fn throughput_scaler() -> Result<()> {
     assert_eq!(canvas.output_size()?, (w, h));
     let mut filters = Factories::<VideoFilter>::isolated_fixture(Slot::VideoFilter, &root)?;
     let mut draws = Factories::<VideoDraw>::isolated_fixture(Slot::VideoDraw, &root)?;
-    filters.prepare_frame_copy(&mut draws, mode, Profile::H264)?;
-    let mut filter = filters.filter(mode, Profile::H264)?;
+    filters.prepare_frame_copy(&mut draws, mode, profile)?;
+    let mut filter = filters.filter(mode, profile)?;
     assert_eq!(filter.running().count(), 1);
-    let mut drawing = GlDrawing::open(&canvas, draws, Factories::default(), mode, Profile::H264)?
+    let mut drawing = GlDrawing::open(&canvas, draws, Factories::default(), mode, profile)?
         .ok_or("worker declined the OpenGL presenter")?;
     // Optionally load the two overlay libraries together with their input
     // and hook roles. Open Graphs through the real keyboard callback.
@@ -619,7 +623,7 @@ fn throughput_scaler() -> Result<()> {
     }
     let mut inputs = Vec::new();
     for phase in 0..8 {
-        let mut yuv = vec![128; Profile::H264.size(mode)];
+        let mut yuv = vec![128; profile.size(mode)];
         for (y, row) in yuv[..mode.pixels()]
             .chunks_mut(mode.width as usize)
             .enumerate()
@@ -641,19 +645,28 @@ fn throughput_scaler() -> Result<()> {
         }
         inputs.push(yuv);
     }
-    // An optional length-prefixed Annex B clip exercises the actual
-    // hardware decoder as well. It starts at an IDR, has no B frames and
+    // A length-prefixed clip exercises the hardware decoder. It starts
+    // with a random access picture, has no frame reordering and
     // uses the same two alternating reference levels as the raw fixture.
     let mut decoder = if let Some(path) = std::env::var_os("BENCH_BITSTREAM") {
         let device = PathBuf::from(
             std::env::var_os("MOONLIGHT_TEST_RENDER_NODE").ok_or("specify a VA-API render node")?,
         );
-        let pref = DecodePreference::vaapi(crate::VaapiDevice::Path(device), None)?;
+        let pref = DecodePreference::vaapi(crate::VaapiDevice::Path(device), Some(&codec))?;
+        eprintln!(
+            "Hardware decode fixture: {codec}, {}x{}",
+            mode.width, mode.height
+        );
         let decoder = Decoder::selected(None, &pref, mode, DecoderPolicy::Hardware)?;
         assert!(decoder.hardware);
         let mut input = std::io::BufReader::new(std::fs::File::open(path)?);
         let mut units = Vec::new();
-        while let Some(unit) = read_fixture_unit(&mut input, units.len() as u32)? {
+        while let Some(mut unit) = read_fixture_unit(&mut input, units.len() as u32)? {
+            // The stock reader recognizes H.264 NAL types only. Other
+            // benchmark clips must contain exactly one low-delay GOP.
+            if codec != "h264" {
+                unit.idr = units.is_empty();
+            }
             units.push(unit);
         }
         assert!(!units.is_empty() && units[0].idr && units.len() % 2 == 0);
@@ -1027,7 +1040,7 @@ fn isolated_draw_overlay_pixels() -> Result<()> {
         canvas.window_mut().set_size(w, h)?;
         canvas.present();
         assert_eq!(canvas.output_size()?, (w, h));
-        for id in 1..=5 {
+        for id in 1..=8 {
             let frame = FrameMeta {
                 tags: [id, id * 1500, 1, 0],
                 ..Default::default()
@@ -1045,20 +1058,22 @@ fn isolated_draw_overlay_pixels() -> Result<()> {
                     assert!(mapped, "software overlay did not use the pixel mapping");
                 }
             }
-            if shared || mapped || id == 3 || id == 4 {
+            if shared || mapped || (3..=6).contains(&id) {
+                assert!(rx < 128, "unexpected overlay pixels on frame {id}");
             } else {
                 assert!((rect..rect + 128).contains(&rx));
             }
-            let top = if id == 1 || id == 5 { h / 8 } else { h * 5 / 8 };
+            let top = if id == 1 || id == 7 { h / 8 } else { h * 5 / 8 };
             let ink = match id {
                 1 => [255, 0, 0],
-                5 => [255, 0, 255],
+                7 => [255, 0, 255],
                 _ => [0, 255, 0],
             };
             for (i, pixel) in output.chunks_exact(3).enumerate() {
                 let (x, y) = (i as u32 % w, i as u32 / w);
-                let inside =
-                    id != 4 && (w / 4..3 * w / 4).contains(&x) && (top..top + h / 4).contains(&y);
+                let inside = (id <= 3 || id == 7 && x < w / 2)
+                    && (w / 4..3 * w / 4).contains(&x)
+                    && (top..top + h / 4).contains(&y);
                 assert_eq!(
                     pixel,
                     if inside { ink } else { [0, 128, 0] },
@@ -1069,6 +1084,122 @@ fn isolated_draw_overlay_pixels() -> Result<()> {
     }
     if shared {
         assert_eq!(Factories::<VideoDraw>::take_shared_draws(), (0, 4));
+    }
+    Ok(())
+}
+
+// Save settings through the ordinary SDK manager in an empty temporary
+// profile. No library, manifest, active user setting or permission changes.
+#[test]
+#[ignore = "requires a released Scaler in STREAMING_TEST_PLUGINS and offscreen GL"]
+fn isolated_scaler_settings() -> Result<()> {
+    use streaming_client_plugins::{Config, Manager, Paths};
+    const OWNER: &str = "core.video-draw.xanderfrangos.scaler";
+    let root = PathBuf::from(
+        std::env::var_os("STREAMING_TEST_PLUGINS").ok_or("set STREAMING_TEST_PLUGINS")?,
+    )
+    .join("scaler/core-plugins");
+    let tmp = tempfile::tempdir()?;
+    let manager = Manager::new(
+        "test.viewer",
+        "1.0.0",
+        Paths {
+            private_data: Some(tmp.path().into()),
+            bundled_plugins: Some(root),
+        },
+    )?;
+    let (_sdl, mut canvas) = effects::offscreen(W, H)?;
+    let run = |upscaler: &str,
+               sharpness: u32,
+               debanding: &str,
+               dithering: &str,
+               temporal: bool,
+               canvas: &mut Canvas<Window>|
+     -> Result<Vec<u8>> {
+        let state = manager.state()?;
+        let page = state["settings"]["pages"]
+            .as_array()
+            .ok_or("missing settings")?
+            .iter()
+            .find(|p| p["id"] == OWNER)
+            .ok_or("missing Scaler page")?;
+        let revision = page["revision"]
+            .as_str()
+            .ok_or("missing settings revision")?;
+        let mut config: Config = serde_json::from_value(page["config"].clone())?;
+        config.insert("upscaler".into(), upscaler.into());
+        config.insert("fsr1_sharpness".into(), sharpness.into());
+        config.insert("mako_sharpness".into(), sharpness.into());
+        config.insert("debanding".into(), debanding.into());
+        config.insert("dithering".into(), dithering.into());
+        config.insert("temporal".into(), temporal.into());
+        manager.save_settings(OWNER, revision, &config)?;
+        let mut prefs = manager.preferences();
+        let mut filters = Factories::<VideoFilter>::isolated_selection(
+            Slot::VideoFilter,
+            prefs.arrange(Slot::VideoFilter)?,
+        )?;
+        let selected = prefs.arrange(Slot::VideoDraw)?;
+        assert_eq!(selected.plugins.len(), 1);
+        assert_eq!(selected.plugins[0].config, config);
+        let mut draws = Factories::<VideoDraw>::isolated_selection(Slot::VideoDraw, selected)?;
+        filters.prepare_frame_copy(&mut draws, MODE, Profile::H264)?;
+        let mut filters = filters.filter(MODE, Profile::H264)?;
+        assert_eq!(filters.running().count(), 1);
+        let mut drawing =
+            GlDrawing::open(canvas, draws, Factories::default(), MODE, Profile::H264)?
+                .ok_or("missing Scaler effect")?;
+        let mut frame = vec![128; Profile::H264.size(MODE)];
+        // Include soft gradients with steps, slanted edges and broad plateaus.
+        for (i, value) in frame[..MODE.pixels()].iter_mut().enumerate() {
+            let (x, y) = (i % MODE.width as usize, i / MODE.width as usize);
+            *value = if y < 80 {
+                48 + (x / 8 * 2) as u8
+            } else if (x * 2 + y * 3) % 61 < 30 {
+                52
+            } else {
+                192
+            };
+        }
+        Factories::<VideoDraw>::take_shared_draws();
+        let mut previous = Vec::new();
+        for id in 1..=3 {
+            let meta = FrameMeta {
+                tags: [id, id * 1500, 1, 0],
+                ..Default::default()
+            };
+            filters[0].filter(&mut frame, &meta)?;
+            let current = screen(canvas, &mut drawing, &meta)?;
+            assert!(current.chunks_exact(3).all(|p| p != [0, 128, 0]));
+            if temporal && id == 3 {
+                assert!(previous != current, "expected a changing dither pattern");
+            }
+            previous = current;
+        }
+        if std::env::var_os("STREAMING_REQUIRE_SHARED").is_some() {
+            assert_eq!(Factories::<VideoDraw>::take_shared_draws(), (1, 0));
+        }
+        eprintln!(
+            "Scaler {upscaler}, sharpness {sharpness}, {debanding}, {dithering}, temporal={temporal}"
+        );
+        Ok(previous)
+    };
+    let mut previous = run("FSR1", 0, "Off", "Off", false, &mut canvas)?;
+    for (mode, sharp, band, dither, temporal) in [
+        ("FSR1", 100, "Off", "Off", false),
+        ("MAKO", 100, "Off", "Off", false),
+        ("MAKO", 0, "Off", "Off", false),
+        ("MAKO", 0, "Strong", "Off", false),
+        ("MAKO", 0, "Strong", "Fast", false),
+        ("MAKO", 0, "Strong", "Balanced", false),
+        ("MAKO", 0, "Strong", "Balanced", true),
+        ("Off", 0, "Strong", "Balanced", false),
+    ] {
+        let next = run(mode, sharp, band, dither, temporal, &mut canvas)?;
+        let changed = previous.iter().zip(&next).filter(|(a, b)| a != b).count();
+        eprintln!("{changed} RGB values changed");
+        assert!(changed > 0, "setting had no visible effect");
+        previous = next;
     }
     Ok(())
 }

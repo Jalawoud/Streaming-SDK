@@ -26,6 +26,7 @@ class Canvas {
     d3d::ComPtr<ID3D11RenderTargetView> target;
   } effect, overlay;
  public:
+  LayerContents contents;
   bool open(StreamingDrawOpenV1 &info, bool /*fullPicture*/) {
     if (info.base.flags & STREAMING_DRAW_ACCELERATED) {
       accelerated = SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
@@ -121,7 +122,7 @@ class Canvas {
           FAILED(device->CreateRenderTargetView(out.texture.Get(), nullptr, &out.target))) return false;
     }
     auto *target = shared ? (layer ? layer_target.Get() : output.Get()) : out.target.Get();
-    if (!layer || frame.fresh || (shared ? layer_fresh : resize)) {
+    if (!layer || contents.clear(shared, shared ? layer_fresh : resize, frame.fresh)) {
       const float clear[4] = {};
       context->ClearRenderTargetView(target, clear);
     }

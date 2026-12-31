@@ -718,18 +718,26 @@ unsafe extern "C" fn streaming_external_stream(
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
 #[test]
-#[ignore = "requires Linux SDK User isolation and a C compiler"]
+#[ignore = "requires SDK User isolation and a C compiler"]
 fn isolated_filter_adjusts_luma_and_rejects_incorrect_identity() -> Result<()> {
-    use super::{Factories, FrameMeta, Mode, Profile, Slot, VideoFilter};
+    use super::{Factories, FrameMeta, Mode, Profile, Slot, VideoDraw, VideoFilter};
     let root = tempfile::tempdir()?;
-    let image = root.path().join("core.video-filter.levels.so");
-    let build = std::process::Command::new("cc")
+    let image = root.path().join(format!(
+        "core.video-filter.levels.{}",
+        std::env::consts::DLL_EXTENSION
+    ));
+    let mut cc = std::process::Command::new(if cfg!(windows) { "gcc" } else { "cc" });
+    if cfg!(windows) {
+        cc.arg("-static-libgcc");
+    } else {
+        cc.arg("-fPIC");
+    }
+    let build = cc
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .args([
             "-std=c11",
-            "-fPIC",
             "-shared",
             "-I../client/include",
             "../client/examples/levels.c",
@@ -753,6 +761,7 @@ fn isolated_filter_adjusts_luma_and_rejects_incorrect_identity() -> Result<()> {
     // call must not see any private pages retained from this frame.
     let mut pixels = vec![255u8; Profile::H264.size(mode)];
     assert!(pixels.len() >= 256 * 1024);
+    Factories::<VideoDraw>::take_draw_traffic();
     filters[0].filter(&mut pixels, &FrameMeta::default())?;
     assert!(pixels.iter().all(|v| *v == 255));
     pixels.fill(48);
@@ -764,5 +773,13 @@ fn isolated_filter_adjusts_luma_and_rejects_incorrect_identity() -> Result<()> {
     pixels.fill(255);
     filters[0].filter(&mut pixels, &FrameMeta::default())?;
     assert!(pixels.iter().all(|v| *v == 255));
+    let (calls, sent, _) = Factories::<VideoDraw>::take_draw_traffic();
+    assert_eq!(calls, 3);
+    if std::env::var_os("STREAMING_REQUIRE_MAPPED_FILTER").is_some() {
+        assert!(
+            sent < 4096,
+            "planar data sent over the control pipe: {sent}"
+        );
+    }
     Ok(())
 }

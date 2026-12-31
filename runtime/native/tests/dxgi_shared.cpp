@@ -110,6 +110,7 @@ int main() {
             static_cast<ID3D11RenderTargetView *>(frame.target), ink);
       }
       CHECK(worker.complete(true, repaint));
+      worker.contents.painted(true, frame.fresh, repaint);
       StreamingLayerSample sample{};
       CHECK(overlay.sample(sample));
       ComPtr<ID3D11Resource> surface;
@@ -119,6 +120,30 @@ int main() {
       CHECK(check(texture.Get(), i / 3 % 2 ? 0xff00ffffu : 0xff00ff00u));
       CHECK(streaming_sample_done(&sample) && !sample.view && !sample.finish);
     }
+    // A hidden layer declines the empty canvas. Release key 2 even
+    // when no view is sampled. On re-open no old ink may reappear.
+    for (int i = 0; i < 4; ++i) {
+      frame.fresh = 1;
+      CHECK(worker.contents.clear(true, false, true) == (i == 0));
+      CHECK(worker.acquire_layer(request) && worker.begin(frame, true, format, true));
+      CHECK(worker.complete(true, 0));
+      worker.contents.painted(true, true, 0);
+      frame.context = context.Get();
+      frame.target = target.Get();
+      if (i < 3) {
+        CHECK(overlay.consume(frame, false));
+      } else {
+        StreamingLayerSample sample{};
+        CHECK(overlay.sample(sample));
+        ComPtr<ID3D11Resource> surface;
+        static_cast<ID3D11ShaderResourceView *>(sample.view)->GetResource(&surface);
+        ComPtr<ID3D11Texture2D> texture;
+        CHECK(SUCCEEDED(surface.As(&texture)) && check(texture.Get(), 0));
+        CHECK(streaming_sample_done(&sample));
+      }
+    }
+    CHECK(worker.contents.clear(true, true, true));
+    CHECK(worker.contents.clear(false, false, true));
     std::printf("D3D11 NT handles %ux%u: 240 effects, 80 repaints, 160 retained layers verified\n", side, side);
   }
   _close(wire::input);

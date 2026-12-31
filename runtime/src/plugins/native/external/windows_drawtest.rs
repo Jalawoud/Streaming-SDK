@@ -115,16 +115,7 @@ fn isolated_draw_windows() -> crate::control::Result<()> {
 #[test]
 #[ignore = "requires Windows AppContainer, D3D11 and a GNU C compiler"]
 fn isolated_effect_plans_windows() -> crate::control::Result<()> {
-    use super::super::{Factories, Mode, Profile, VideoDraw, draw::EffectPlan, video_open};
-    unsafe extern "C" {
-        fn streaming_test_dxgi_effect(
-            plans: *const EffectPlan,
-            hardware: i32,
-            output: *mut u32,
-            count: usize,
-        ) -> i32;
-    }
-
+    use super::super::{Factories, Mode, Profile, VideoDraw, video_open};
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();
     Factories::<VideoDraw>::draw_package(root, "plan")?;
@@ -135,7 +126,6 @@ fn isolated_effect_plans_windows() -> crate::control::Result<()> {
         height: 64,
         fps: 60,
     };
-    let hardware = std::env::var_os("STREAMING_REQUIRE_HARDWARE").is_some();
     let mut reference = None;
     for sandbox in [false, true] {
         let mut plans = vec![];
@@ -173,18 +163,7 @@ fn isolated_effect_plans_windows() -> crate::control::Result<()> {
         assert_eq!(plans[4], combined);
         plans[4] = combined;
         eprintln!("sandbox={sandbox} D3D11 combined case from two plans {combined:?}");
-        let mut pixels = vec![0; 2 * 6 * 256 * 128];
-        // SAFETY: five checked records and two sets of six 256x128 surfaces.
-        // The test uses only a trusted offscreen D3D11 device and retains no pointers.
-        let line = unsafe {
-            streaming_test_dxgi_effect(
-                plans.as_ptr(),
-                i32::from(hardware),
-                pixels.as_mut_ptr(),
-                pixels.len(),
-            )
-        };
-        assert_eq!(line, 0, "offscreen test failed at dxgi_effect.c:{line}");
+        let pixels = check_dxgi_plans(&plans);
         leases["core.video-draw.upscale"].revoke();
         assert_eq!(group.effect_plan().unwrap().1.scale, 0);
         leases["core.video-draw.plan"].revoke();
@@ -205,5 +184,83 @@ fn isolated_effect_plans_windows() -> crate::control::Result<()> {
             reference = Some(pixels);
         }
     }
+    Ok(())
+}
+
+#[cfg(target_env = "gnu")]
+fn check_dxgi_plans(plans: &[super::super::draw::EffectPlan]) -> Vec<u32> {
+    use super::super::draw::EffectPlan;
+    unsafe extern "C" {
+        fn streaming_test_dxgi_effect(
+            plans: *const EffectPlan,
+            hardware: i32,
+            output: *mut u32,
+            count: usize,
+        ) -> i32;
+    }
+
+    let hardware = std::env::var_os("STREAMING_REQUIRE_HARDWARE").is_some();
+    assert_eq!(plans.len(), 5);
+    let mut pixels = vec![0; 2 * 6 * 256 * 128];
+    // SAFETY: five checked records and two sets of six 256x128 surfaces.
+    // The test uses only a trusted offscreen D3D11 device and retains no pointers.
+    let line = unsafe {
+        streaming_test_dxgi_effect(
+            plans.as_ptr(),
+            i32::from(hardware),
+            pixels.as_mut_ptr(),
+            pixels.len(),
+        )
+    };
+    assert_eq!(line, 0, "offscreen test failed at dxgi_effect.c:{line}");
+    pixels
+}
+
+#[cfg(target_env = "gnu")]
+#[test]
+#[ignore = "requires Windows AppContainer, D3D11 and the external Picture Effects fixture"]
+fn isolated_picture_settings_windows() -> crate::control::Result<()> {
+    use super::super::{Factories, Mode, Profile, VideoDraw, video_open};
+    let root = PathBuf::from(
+        std::env::var_os("STREAMING_TEST_PLUGINS").ok_or("set STREAMING_TEST_PLUGINS")?,
+    )
+    .join("picture-effects/core-plugins");
+    let mode = Mode {
+        width: 128,
+        height: 64,
+        fps: 60,
+    };
+    let (factory, lease) = Factories::<VideoDraw>::plan_fixture(&root, true)?;
+    let opened = factory.open(video_open(mode, Profile::H264), std::ptr::null_mut(), 0)?;
+    assert_eq!(opened.running().count(), 1);
+    assert!(
+        opened[0]
+            .module()
+            .external_owner::<super::Owner>()
+            .is_some()
+    );
+    let live = opened[0].module().live.as_ref().ok_or("no live settings")?;
+    let mut plans = vec![];
+    for (sharp, debanding, dithering, want) in [
+        (false, "Off", "Off", (0, 0, 0)),
+        (true, "Off", "Off", (1, 0, 0)),
+        (false, "Strong", "Off", (0, 8, 0)),
+        (false, "Off", "Normal", (0, 0, 2)),
+        (true, "Strong", "Normal", (1, 8, 2)),
+    ] {
+        live.apply("sharp", &sharp.into(), Default::default())?;
+        live.apply("debanding", &debanding.into(), Default::default())?;
+        live.apply("dithering", &dithering.into(), Default::default())?;
+        let (_, plan) = opened.effect_plan().ok_or("missing live effect plan")?;
+        assert_eq!((plan.scale, plan.deband, plan.dither), want);
+        plans.push(plan);
+    }
+    check_dxgi_plans(&plans);
+    lease.revoke();
+    assert!(opened.effect_plan().is_none());
+    assert!(
+        live.apply("sharp", &false.into(), Default::default())
+            .is_err()
+    );
     Ok(())
 }

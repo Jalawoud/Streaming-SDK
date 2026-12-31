@@ -79,6 +79,7 @@ class Canvas {
   Target overlay, effect;
 
  public:
+  LayerContents contents;
   bool uses_es() const { return es; }
 
   bool current() {
@@ -92,7 +93,8 @@ class Canvas {
     const char *node = getenv("STREAMING_RENDER_NODE");
     // Effects may shade every pixel several times. Leave resources for the
     // decoder and presenter and keep the smaller pool for overlay workers.
-    const auto threads = fullPicture ? std::clamp(std::thread::hardware_concurrency() / 2, 2u, 8u) : 2u;
+    const auto cores = std::thread::hardware_concurrency();
+    const auto threads = fullPicture ? std::clamp(cores / 2, 2u, 8u) : std::clamp(cores / 4, 2u, 4u);
     setenv("LP_NUM_THREADS", std::to_string(threads).c_str(), 1);
     setenv("MESA_SHADER_CACHE_DISABLE", "true", 1);
     if (node) {
@@ -233,8 +235,9 @@ class Canvas {
     if (format > 1) return false;
     auto &target = layer ? overlay : effect;
     const bool resize = shared ? layer_fresh :
-        target.texture.width != frame.width || target.texture.height != frame.height;
-    const bool clear = !layer || frame.fresh || resize;
+        target.texture.width != frame.width || target.texture.height != frame.height ||
+        target.texture.format != format;
+    const bool clear = !layer || contents.clear(shared, resize, frame.fresh);
     if (shared && layer) layer_fresh = false;
     glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
     if (!shared && !target.texture.bind(frame.width, frame.height, format)) return false;
