@@ -4,6 +4,7 @@
 #include "graph_rpc.h"
 #include "../pacing.h"
 #include "../provider_settings.h"
+#include "../support_provider.h"
 #include "../provider_bindings.h"
 #include <cstdio>
 #include <cstdlib>
@@ -85,6 +86,7 @@ template<class T> T exact_symbol(Module module, const char *name) {
 #endif
 
 struct Worker {
+  StreamingPacingDisplayFnV1 display = nullptr;
   const unsigned char *input = nullptr;
   void *output = nullptr;
   uint32_t interval = 0;
@@ -108,6 +110,13 @@ struct Worker {
   // The private process owns this module for its entire lifetime. Even
   // constructors and the first table query run after SDK confinement.
   Module package = nullptr;
+  // Before standalone v1 tables, timing wrappers implemented only the
+  // plan and its associated notifications. Their continuation is always
+  // the compiled stock clock in THIS worker, never a host or peer pointer.
+  StreamingSupportV1 support = nullptr;
+  StreamingSupportedV1 stock{};
+  const StreamingPacingV1 *wrapper = nullptr;
+  Policy *outer = nullptr;
   StreamingConfigurePacingV1 configure = nullptr;
   StreamingPacingAdjustmentPlanV1 adjustment = nullptr;
   bool bound = false;
@@ -117,21 +126,34 @@ struct Worker {
   bool load() {
     package = load_package();
     if (!package) return false;
-    const auto get = exact_symbol<StreamingGetPacingV1>(package, "streaming_get_pacing_v1");
+    auto get = exact_symbol<StreamingGetPacingV1>(package, "streaming_get_pacing_v1");
+    const bool legacy = !get;
+    if (legacy) get = exact_symbol<StreamingGetPacingV1>(package, "m7_get_pacing_v1");
+    display = exact_symbol<StreamingPacingDisplayFnV1>(package, "streaming_pacing_display_v1");
     adjustment = exact_symbol<StreamingPacingAdjustmentPlanV1>(package, "streaming_pacing_adjustment_v1");
     api = get ? get() : nullptr;
+    if (legacy && get && !streaming_pacing_compatible(api)) {
+      support = exact_symbol<StreamingSupportV1>(package, "m7_support_v1");
+      if (!support || !api || api->version != 1 ||
+          api->size < offsetof(StreamingPacingV1, capture_stats_with_window) ||
+          !api->open || !api->close || !api->reset || !api->plan ||
+          !api->prepared || !api->commit || !api->snapshot ||
+          !streaming_pacing_has_proposal(api)) return false;
+      wrapper = api;
+      api = streaming_get_pacing_v1();
+    }
     if (!streaming_pacing_compatible(api)) return adjustment != nullptr;
-    configure = exact_symbol<StreamingConfigurePacingV1>(package, "streaming_configure_pacing_v1");
+    configure = exact_symbol<StreamingConfigurePacingV1>(package, legacy ? "m7_configure_pacing_v1" : "streaming_configure_pacing_v1");
 #ifdef __linux__
     playout = {
-      exact_symbol<decltype(playout.deadline)>(package, "streaming_vrr_deadline_v1"),
-      exact_symbol<decltype(playout.cursor)>(package, "streaming_vrr_playout_v1"),
-      exact_symbol<decltype(playout.fifo)>(package, "streaming_vrr_playout_v2"),
-      exact_symbol<decltype(playout.buffered)>(package, "streaming_vrr_playout_v3"),
-      exact_symbol<decltype(playout.adaptive)>(package, "streaming_vrr_playout_v4"),
-      exact_symbol<decltype(playout.predictive)>(package, "streaming_vrr_playout_v5"),
-      exact_symbol<decltype(playout.at_age)>(package, "streaming_vrr_playout_v6"),
-      exact_symbol<decltype(playout.smooth)>(package, "streaming_vrr_playout_v6_smooth"),
+      exact_symbol<decltype(playout.deadline)>(package, legacy ? "m7_vrr_deadline_v1" : "streaming_vrr_deadline_v1"),
+      exact_symbol<decltype(playout.cursor)>(package, legacy ? "m7_vrr_playout_v1" : "streaming_vrr_playout_v1"),
+      exact_symbol<decltype(playout.fifo)>(package, legacy ? "m7_vrr_playout_v2" : "streaming_vrr_playout_v2"),
+      exact_symbol<decltype(playout.buffered)>(package, legacy ? "m7_vrr_playout_v3" : "streaming_vrr_playout_v3"),
+      exact_symbol<decltype(playout.adaptive)>(package, legacy ? "m7_vrr_playout_v4" : "streaming_vrr_playout_v4"),
+      exact_symbol<decltype(playout.predictive)>(package, legacy ? "m7_vrr_playout_v5" : "streaming_vrr_playout_v5"),
+      exact_symbol<decltype(playout.at_age)>(package, legacy ? "m7_vrr_playout_v6" : "streaming_vrr_playout_v6"),
+      exact_symbol<decltype(playout.smooth)>(package, legacy ? "m7_vrr_playout_v6_smooth" : "streaming_vrr_playout_v6_smooth"),
     };
 #endif
     return true;
@@ -139,6 +161,7 @@ struct Worker {
 
   Ack capabilities() const {
     Ack result = 0;
+    if (display) result |= DisplayAvailable;
     if (configure) result |= Configure;
     if (streaming_pacing_has_capture_window(api)) result |= Window;
     if (streaming_pacing_has_proposal(api)) result |= Proposal;
@@ -165,6 +188,9 @@ struct Worker {
   const void *picture = nullptr;
 
   void close() {
+    if (outer) wrapper->close(outer);
+    outer = nullptr;
+    stock = {};
     if (policy) api->close(policy);
     policy = nullptr;
     picture = nullptr;
@@ -174,7 +200,8 @@ struct Worker {
 
   void snapshot(uint64_t now, Counters &out, char *text = nullptr, size_t size = 0,
                 bool want_score = false) {
-    api->snapshot(policy, now, &out.stats, text, size);
+    if (outer) wrapper->snapshot(outer, now, &out.stats, text, size);
+    else api->snapshot(policy, now, &out.stats, text, size);
     StreamingPolicyStats effective{};
     effective.applied_us = UINT64_MAX;
     streaming_pacing_effective_plan(api, policy, &effective);
@@ -200,10 +227,12 @@ struct Worker {
 
   void plan(const StreamingFrameMeta &frame, uint64_t decoded, uint64_t now,
             const StreamingTimingProposalV1 *proposal, Deadline &out) {
-    if (streaming_pacing_has_proposal(api) && (proposal || !package))
-      out.target = api->plan_with_proposal(policy, &frame, decoded, now, &out.latch, proposal);
+    const auto *planner = outer ? wrapper : api;
+    Policy *context = outer ? outer : policy;
+    if (streaming_pacing_has_proposal(planner) && (proposal || !package))
+      out.target = planner->plan_with_proposal(context, &frame, decoded, now, &out.latch, proposal);
     else
-      out.target = api->plan(policy, &frame, decoded, now, &out.latch);
+      out.target = planner->plan(context, &frame, decoded, now, &out.latch);
     if (streaming_pacing_has_timed_slot(api)) out.slot = api->timed_slot(policy);
     // ml_pace_can_recover inspects a private stock Policy. A package owns
     // its own opaque handle, even when its open wraps the stock policy.
@@ -292,6 +321,13 @@ struct Worker {
 #endif
           policy = api->open(in.fps, in.refresh, in.adaptive, in.scheduled, in.vsync, in.options,
                              in.configured ? in.settings : nullptr);
+          if (policy && wrapper) {
+            stock = {sizeof(stock), "core.vrr", "video-pacing/1", nullptr, api, policy};
+            // A declined continuation (e.g. Wayland) retains stock policy.
+            if (!support(stock.contract, &stock, 1))
+              outer = wrapper->open(in.fps, in.refresh, in.adaptive, in.scheduled, in.vsync,
+                                    in.options, in.configured ? in.settings : nullptr);
+          }
           out = policy != nullptr;
           return true;
         });
@@ -308,7 +344,12 @@ struct Worker {
       case Op::Close:
         return transact<Ack, Ack>(h, [this](Ack, Ack &) { close(); return true; });
       case Op::Reset:
-        return transact<Ack, Ack>(h, [this](Ack, Ack &) { latest = {}; api->reset(policy); return true; });
+        return transact<Ack, Ack>(h, [this](Ack, Ack &) {
+          latest = {};
+          api->reset(policy);
+          if (outer) wrapper->reset(outer);
+          return true;
+        });
       case Op::PlanDetail:
         if (!package || !streaming_pacing_has_detail(api)) return false;
         return transact<Plan, DetailDeadline>(h, [this](const Plan &in, DetailDeadline &out) {
@@ -338,13 +379,15 @@ struct Worker {
 #endif
       case Op::Prepared:
         return transact<Times, Ack>(h, [this](Times t, Ack &) {
-          api->prepared(policy, t.a, t.b);
+          if (outer) wrapper->prepared(outer, t.a, t.b);
+          else api->prepared(policy, t.a, t.b);
           return true;
         });
       case Op::Commit:
         return transact<Commit, Ack>(h, [this](const Commit &in, Ack &) {
           correlation = in.clock;
-          api->commit(policy, in.id, in.submitted, in.success, in.latch, in.scheduled);
+          if (outer) wrapper->commit(outer, in.id, in.submitted, in.success, in.latch, in.scheduled);
+          else api->commit(policy, in.id, in.submitted, in.success, in.latch, in.scheduled);
           latest = {};
           if (package && in.success && streaming_pacing_has_detail(api)
               && api->detail(policy, &latest) != 1) latest = {};
@@ -354,7 +397,8 @@ struct Worker {
         });
       case Op::Feedback:
         return transact<Feedback, Ack>(h, [this](Feedback in, Ack &) {
-          api->feedback(policy, in.id, in.qpc, in.refresh, in.count, in.observed);
+          if (outer && wrapper->feedback) wrapper->feedback(outer, in.id, in.qpc, in.refresh, in.count, in.observed);
+          else api->feedback(policy, in.id, in.qpc, in.refresh, in.count, in.observed);
           return true;
         });
       case Op::Displayed:
@@ -363,10 +407,15 @@ struct Worker {
           return true;
         });
       case Op::Disjoint:
-        return transact<Ack, Ack>(h, [this](Ack, Ack &) { api->disjoint(policy); return true; });
+        return transact<Ack, Ack>(h, [this](Ack, Ack &) {
+          if (outer && wrapper->disjoint) wrapper->disjoint(outer);
+          else api->disjoint(policy);
+          return true;
+        });
       case Op::Reader:
         return transact<Ack, Ack>(h, [this](Ack enabled, Ack &) {
-          api->capture_reader(policy, enabled ? read_clock : nullptr);
+          if (outer && wrapper->capture_reader) wrapper->capture_reader(outer, enabled ? read_clock : nullptr);
+          else api->capture_reader(policy, enabled ? read_clock : nullptr);
           return true;
         });
       case Op::Capture:
@@ -416,6 +465,13 @@ struct Worker {
       case Op::Draw:
         return transact<Ack, GraphReply>(h, [this](Ack, GraphReply &out) {
           return capture_commands(api, picture, out);
+        });
+      case Op::DisplayState:
+        if (!display) return false;
+        return transact<StreamingPacingDisplayV1, Ack>(h, [this](const auto &in, Ack &) {
+          if (in.size != sizeof(in)) return false;
+          display(policy, &in);
+          return true;
         });
       case Op::Service:
         if (package && !(capabilities() & Recovery)) return false;
@@ -509,7 +565,7 @@ static int request(void *session, void *repair, const unsigned char *bytes, size
         event.response != sizeof(Ack)) return 0;
     switch (event.op) {
       case Op::Prepared: case Op::Commit: case Op::Feedback: case Op::Displayed:
-      case Op::Service: case Op::Ready: case Op::ApplySetting: break;
+      case Op::Service: case Op::Ready: case Op::ApplySetting: case Op::DisplayState: break;
       default: return 0;
     }
     Packet<Ack> discarded{};

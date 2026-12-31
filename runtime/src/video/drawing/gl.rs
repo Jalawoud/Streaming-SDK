@@ -8,6 +8,10 @@ mod history;
 #[cfg(all(test, target_os = "linux"))]
 mod isolated;
 
+#[cfg(target_os = "linux")]
+type PresentLayer =
+    unsafe extern "C" fn(*const LayerInput, *const c_void, *mut c_void, *mut c_void) -> i32;
+
 unsafe extern "C" {
     fn streaming_gl_prepare_effect(stage: *mut c_void) -> i32;
     fn streaming_gl_effect(
@@ -21,6 +25,39 @@ unsafe extern "C" {
     ) -> i32;
     fn streaming_gl_open(renderer: *mut sdl2::sys::SDL_Renderer) -> *mut c_void;
     fn streaming_gl_device(stage: *mut c_void) -> *mut c_void;
+    #[cfg(target_os = "linux")]
+    fn streaming_gl_set_surfaces(
+        stage: *mut c_void,
+        callback: unsafe extern "C" fn(*const EffectInput, u32, u32, *mut u32) -> i32,
+        layer: PresentLayer,
+        begin: unsafe extern "C" fn(
+            *const EffectInput,
+            *const LayerInput,
+            *const c_void,
+            *const c_void,
+        ),
+    );
+    #[cfg(target_os = "linux")]
+    fn streaming_external_begin_layer(
+        effect: *const EffectInput,
+        input: *const LayerInput,
+        frame: *const c_void,
+        state: *const c_void,
+    );
+    #[cfg(target_os = "linux")]
+    fn streaming_external_present_layer(
+        input: *const LayerInput,
+        frame: *const c_void,
+        state: *mut c_void,
+        sample: *mut c_void,
+    ) -> i32;
+    #[cfg(target_os = "linux")]
+    fn streaming_external_gl_surfaces(
+        effect: *const EffectInput,
+        width: u32,
+        height: u32,
+        names: *mut u32,
+    ) -> i32;
     fn streaming_gl_draw(
         stage: *mut c_void,
         inputs: *mut DrawInputs,
@@ -71,6 +108,17 @@ impl GlDrawing {
             NonNull::new(unsafe { streaming_gl_open(canvas.raw()) })
                 .ok_or("Unable to initialize the OpenGL drawing stage")?,
         );
+        // SAFETY: the trusted adapter is linked into the runtime. Its texture
+        // names belong to this context and are borrowed only during draw.
+        #[cfg(target_os = "linux")]
+        unsafe {
+            streaming_gl_set_surfaces(
+                stage.0.as_ptr(),
+                streaming_external_gl_surfaces,
+                streaming_external_present_layer,
+                streaming_external_begin_layer,
+            );
+        }
         let device = NonNull::new(unsafe { streaming_gl_device(stage.0.as_ptr()) })
             .ok_or("No current OpenGL context")?;
         let mut plugins = Drawing::open_backend(draws, sources, mode, profile, device, backend)?;

@@ -136,7 +136,7 @@ const USAGE: &str = "Usage: {program} <command>\n\
       [--pad-map=DIR (requires --plugin-key)]
       SDL options [--repair-tolerance-us=US] [--verify-rgb] Linux options [--vaapi[=DEVICE]] [--wayland-feedback]\n\
     demo-video [--timing-feed=NEW-FILE] [--trace-dir=DIR] [--stats-layout=JSON-FILE] [--stats] [--overlay] [--pacing-sweep] [--check-backbuffer] [--presentation=MODE,VSYNC,PACING --vrr=SETTINGS --decoder=POLICY --ultra-low-latency | --fixed-composition-control]\n\
-    video-fixture LENGTH-PREFIXED-VIDEO [--planar-only | --absolute-pacing] [--mode=WIDTHxHEIGHTxFPS] [--decoder=auto|software|hardware] [--profile=CODEC] [--vaapi[=DEVICE] (Linux)] [--wayland-feedback (Linux)] [--managed-plugins] [--grayscale | --post-process=DIR --plugin-key=TRUSTED-PUBLIC.pem] [--overlay]\n\
+    video-fixture LENGTH-PREFIXED-VIDEO [--planar-only | --absolute-pacing] [--benchmark-seconds=1..600] [--stats] [--presentation=MODE,VSYNC,PACING] [--mode=WIDTHxHEIGHTxFPS] [--decoder=auto|software|hardware] [--profile=CODEC] [--vaapi[=DEVICE] (Linux)] [--wayland-feedback (Linux)] [--managed-plugins] [--grayscale | --post-process=DIR --plugin-key=TRUSTED-PUBLIC.pem] [--overlay]\n\
     data-stream-v1 audio-output|data-output\n\
     audio-fixture [--channels=2]";
 

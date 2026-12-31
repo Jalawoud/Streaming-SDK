@@ -91,7 +91,11 @@ features and installed providers.
   from [the client headers](client/include). The media factory is
   `streaming_get_media_v1`. The portable bridge uses `streaming_portable.h`,
   `streaming_portable.hpp` and `streaming_plugin_v1`. Rebuild providers that
-  export older factory names. Filter workers must send the `STFILT01` handshake.
+  export older factory names. Isolated media and pacing workers also
+  accept the original v1 factory spellings for compatible packages.
+  Timing continuations use the worker's private stock clock. This does
+  not change public headers or in-process lookup. Filter workers must
+  send the `STFILT01` handshake.
 - Import `org.streaming.sdk` for the JVM application binding and
   `org.streaming.portable.sdk` for portable plugins. The portable Swift package
   uses `StreamingPortable` and `CStreamingPortable`. The launcher QML module

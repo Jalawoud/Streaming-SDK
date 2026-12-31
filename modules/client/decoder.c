@@ -530,9 +530,25 @@ int ml_decoder_receive(Decoder *decoder, uint8_t *out, int out_len,
       surface != (decoder->download != NULL)) {
     result = AVERROR_INVALIDDATA;
   } else if (decoder->download) {
-    result = av_hwframe_transfer_data(decoder->download, frame, 0);
-    if (result >= 0) {
-      result = export_frame(decoder, decoder->download, out, out_len);
+    // VA-API can often expose a read-only CPU view while we own this
+    // frame. Convert that view straight into the requested planar output
+    // instead of copying the complete NV12/P010 image through another
+    // AVFrame. The mapping never goes to a plugin or outlives the frame.
+    result = AVERROR(ENOSYS);
+#ifdef __linux__
+    if (decoder->hw == AV_PIX_FMT_VAAPI) {
+      AVFrame *view = decoder->download;
+      if (av_hwframe_map(view, frame, AV_HWFRAME_MAP_READ) >= 0 &&
+          view->width >= decoder->width && view->height >= decoder->height &&
+          supported_pool_format(decoder, view->format))
+        result = export_frame(decoder, view, out, out_len);
+    }
+#endif
+    if (result < 0) {
+      av_frame_unref(decoder->download);
+      result = av_hwframe_transfer_data(decoder->download, frame, 0);
+      if (result >= 0)
+        result = export_frame(decoder, decoder->download, out, out_len);
     }
     av_frame_unref(decoder->download);
   } else {

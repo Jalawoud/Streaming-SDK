@@ -69,6 +69,7 @@ fn client_files(plugin: ClientPlugin<'_>) -> Result<streaming_worker_windows::Cl
     };
     Ok(ClientFiles {
         provider: plugin.library.to_vec(),
+        gpu_effect: plugin.gpu_effect,
         stock_vrr: plugin.stock_vrr.map(<[u8]>::to_vec),
         sdl,
         stats: plugin.stats,

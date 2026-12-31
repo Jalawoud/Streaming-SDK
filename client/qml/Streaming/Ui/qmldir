@@ -24,6 +24,8 @@ NavItem 1.0 NavItem.qml
 Notice 1.0 Notice.qml
 Pager 1.0 Pager.qml
 Panel 1.0 Panel.qml
+singleton PluginPermissions 1.0 PluginPermissions.qml
+PluginReview 1.0 PluginReview.qml
 PluginRow 1.0 PluginRow.qml
 ProgressBar 1.0 ProgressBar.qml
 RadioButton 1.0 RadioButton.qml

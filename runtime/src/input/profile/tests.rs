@@ -1,6 +1,51 @@
 use super::*;
 
 #[test]
+fn sparse_layout_ranks_only_attached_devices_without_moving_permissions() -> Result<()> {
+    let saved = [pad(b"one", b""), pad(b"two", b""), pad(b"three", b"")];
+    let selected = Approval::new("core.controller-source.assist", [1; 32], Some("1.0.0"));
+    let mut profile = Profile::fresh()?;
+    let views = profile.views(&saved, Some(&selected))?;
+    profile.apply(
+        request(
+            &views,
+            &[(0, true, false), (1, true, true), (2, false, false)],
+        ),
+        &saved,
+        Some(&selected),
+    )?;
+    let routes = |pads: &[Hardware]| -> Result<Vec<_>> {
+        Ok(profile
+            .plan(pads, Some(&selected))?
+            .into_iter()
+            .map(|p| (p.rank, p.visible, p.telemetry))
+            .collect())
+    };
+    assert!(routes(&[])?.is_empty());
+    assert_eq!(routes(&saved[1..2])?, [(0, true, true)]);
+    assert_eq!(routes(&[pad(b"new", b"")])?, [(0, true, false)]);
+    assert_eq!(
+        routes(&[
+            pad(b"new", b""),
+            pad(b"three", b""),
+            pad(b"two", b""),
+            pad(b"extra", b"")
+        ])?,
+        [
+            (2, true, false),
+            (1, false, false),
+            (0, true, true),
+            (3, true, false)
+        ]
+    );
+    assert_eq!(
+        routes(&saved)?,
+        [(0, true, false), (1, true, true), (2, false, false)]
+    );
+    Ok(())
+}
+
+#[test]
 fn shared_launcher_fixture_retains_anonymous_ordinals_after_unplug() -> Result<()> {
     let mut profile = Profile {
         salt: hex::encode((0u8..32).collect::<Vec<_>>()),

@@ -5,6 +5,7 @@
 #include "chain_host.h"
 #include "video_wire.h"
 #include "planes.h"
+#include "pixel_surface.h"
 #include "stream_wire.h"
 #include "audio.h"
 #include <memory>
@@ -25,6 +26,43 @@ extern "C" bool streaming_external_exchange(const void *channel, const uint8_t *
                                      size_t len, const void *payload, size_t bytes,
                                      size_t max_reply, void *output,
                                      bool (*receive)(void *, const uint8_t *, size_t));
+
+extern "C" int streaming_pixel_share(const void *, const uint8_t *, uintptr_t);
+
+int offer_pixels(Host &h, PixelSurface &surface, size_t size, FilterPair pair) {
+  const bool layer = h.contract == "video-draw/1";
+  if (!size || size > LIMIT || surface.data ||
+      (layer ? !(h.callbacks & drawing::Layer) || size != layer_buffer_size(size) : h.contract != "video-filter/1"))
+    return 0;
+  const uint32_t req[] = {h.instance, layer ? MapLayer : MapFilter, uint32_t(size), pair.first, pair.second};
+  const auto *header = reinterpret_cast<const uint8_t *>(req);
+  int result = 0;
+#ifdef _WIN32
+  HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, DWORD(size), nullptr);
+  if (!section) return 0;
+  HANDLE peer = nullptr;
+  if (surface.map(uintptr_t(section), size, !layer) &&
+      DuplicateHandle(GetCurrentProcess(), section, GetCurrentProcess(), &peer,
+                      layer ? FILE_MAP_WRITE : FILE_MAP_READ, FALSE, 0)) {
+    result = streaming_pixel_share(h.channel, header, uintptr_t(peer));
+    CloseHandle(peer);
+  }
+  CloseHandle(section);
+#elif defined(__linux__) && defined(F_SEAL_FUTURE_WRITE) && defined(MFD_NOEXEC_SEAL)
+  const int fd = memfd_create(layer ? "layer-output" : "filter-input",
+                              MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL);
+  if (fd < 0) return 0;
+  // Seal the size and keep the file non-executable. Only a layer can
+  // be shared writable. Seal the filter after mapping the host writer.
+  const int seals = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL | (layer ? 0 : F_SEAL_FUTURE_WRITE);
+  if (!ftruncate(fd, off_t(size)) && surface.map(uintptr_t(fd), size, !layer) &&
+      !fcntl(fd, F_ADD_SEALS, seals))
+    result = streaming_pixel_share(h.channel, header, uintptr_t(fd));
+  ::close(fd);
+#endif
+  if (result != 1) surface.clear();
+  return result;
+}
 
 static bool receive(void *dest, const uint8_t *data, size_t size) try {
   static_cast<Bytes *>(dest)->assign(data, data + size);
@@ -112,6 +150,7 @@ using Table = std::variant<StreamingMediaV1, StreamingDecodePolicyV1, StreamingD
                            StreamingConnectedHostV1, StreamingConnectedSessionV1>;
 struct Broker {
   Host host;
+  Bytes prepared;
   bool live = false;
   std::string id;
   Table table;
@@ -134,10 +173,15 @@ bool replace(void *dest, const uint8_t *data, size_t size) {
 int32_t filter(void *ctx, uint8_t *pixels, size_t size, const StreamingFrameMeta *meta) try {
   static_assert(sizeof(StreamingFrameMeta) == 56);
   if (!pixels || !size || !meta || size > LIMIT - sizeof(*meta)) return -1;
-  const auto &host = *static_cast<Host *>(ctx);
+  auto &host = *static_cast<Host *>(ctx);
   PlaneBuffer dest{pixels, size};
-  if (host.next.empty())
-    return transfer(ctx, Filter, {meta, sizeof(*meta)}, {pixels, size}, &dest, replace, size) ? 0 : -1;
+  if (host.next.empty()) {
+    FilterLocality locality;
+    const int ready = video::stage_filter(host, pixels, size, locality);
+    if (ready < 0) return -1;
+    return transfer(ctx, ready ? MappedFilter : Filter, {meta, sizeof(*meta)},
+                    ready ? Buffer{} : Buffer{pixels, size}, &dest, replace, size) ? 0 : -1;
+  }
   // A nested invocation owns a separate header on its own stack. The
   // receiver changes these pixels only after transport finishes borrowing.
   const uint32_t prefix[] = {host.instance, uint32_t(Filter)};
@@ -343,8 +387,10 @@ extern "C" bool streaming_external_bind(void *broker, const uint8_t *bindings, s
   return false;
 }
 
-extern "C" void *streaming_external_open(void *broker, const StreamingOpenV1 *info) try {
-  auto &h = static_cast<Broker *>(broker)->host;
+// Negotiate a paired effect on the worker's own canvas before the
+// decoder chooses its memory path. Release closes an unused preparation.
+static void *open_role(Broker &b, const StreamingOpenV1 *info, bool prepare) {
+  auto &h = b.host;
   const bool renderer = h.contract == "video-render/1";
   const bool target = renderer && (h.capabilities & STREAMING_RENDER_RGBA);
   if (!info || info->size < sizeof(*info) || (bool(info->window) != (renderer && !target)) ||
@@ -352,7 +398,15 @@ extern "C" void *streaming_external_open(void *broker, const StreamingOpenV1 *in
   Bytes in, out;
   // Select scalar fields explicitly. The window, device, stream and API
   // addresses belong to the viewer alone.
-  append(in, info->flags);
+  uint32_t flags = info->flags;
+#ifdef _WIN32
+  if (h.contract == "video-draw/1") {
+    flags &= ~STREAMING_DRAW_ACCELERATED;
+    if (h.capabilities != STREAMING_DRAW_PLAN && streaming_draw_authorized(h.channel))
+      flags |= STREAMING_DRAW_ACCELERATED;
+  }
+#endif
+  append(in, flags);
   append(in, info->width);
   append(in, info->height);
   append(in, info->fps);
@@ -380,7 +434,23 @@ extern "C" void *streaming_external_open(void *broker, const StreamingOpenV1 *in
   for (auto p = info->settings; p && p->key; ++p) {
     if (!put_string(in, p->key) || !put_string(in, p->value)) return nullptr;
   }
-  if (!call(&h, Open, in, out, 0)) return nullptr;
+  const bool reuse = !b.prepared.empty() && b.prepared == in;
+  if (!b.prepared.empty() && !reuse && !call(&h, Close, {}, out, 0)) return nullptr;
+  b.prepared.clear();
+  if (!reuse) {
+    const bool graphics = h.contract == "video-draw/1" && h.capabilities != STREAMING_DRAW_PLAN;
+    if (!call(&h, Open, in, out, graphics ? 1 : 0)) return nullptr;
+    if (graphics) {
+      // Diagnostic only. An untrusted claim can never authorize a shared
+      // handle or replace the checks during the actual texture import.
+      if (out.size() != 1 || out[0] > 1 || (out[0] && !streaming_draw_authorized(h.channel))) return nullptr;
+      std::fprintf(stderr, "[draw] worker reports %s rendering\n", out[0] ? "accelerated" : "software");
+    }
+  }
+  if (prepare) {
+    b.prepared = std::move(in);
+    return &h;
+  }
   bool ok = true;
   if (h.contract == "video-draw/1") {
     if (info->size < sizeof(StreamingDrawOpenV1)) return nullptr;
@@ -400,6 +470,22 @@ extern "C" void *streaming_external_open(void *broker, const StreamingOpenV1 *in
     return nullptr;
   }
   return &h;
+}
+
+extern "C" bool streaming_external_prepare_draw(void *broker, const StreamingOpenV1 *info) try {
+  auto &b = *static_cast<Broker *>(broker);
+  if (!info || b.host.contract != "video-draw/1" || b.host.capabilities == STREAMING_DRAW_PLAN ||
+      !b.host.next.empty() || !(b.host.callbacks & drawing::Effect)) return false;
+  StreamingDrawOpenV1 draw{};
+  draw.base = *info;
+  draw.base.size = sizeof(draw);
+  return open_role(b, &draw.base, true) != nullptr;
+} catch (...) {
+  return false;
+}
+
+extern "C" void *streaming_external_open(void *broker, const StreamingOpenV1 *info) try {
+  return open_role(*static_cast<Broker *>(broker), info, false);
 } catch (...) {
   return nullptr;
 }

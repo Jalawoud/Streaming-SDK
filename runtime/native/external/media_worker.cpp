@@ -2,6 +2,7 @@
 // exported by one library. This preserves shared state without admitting
 // external code to the built-in worker or the player.
 #include "data_wire.h"
+#include "draw_wire.h"
 #include "video_wire.h"
 #include "input_wire.h"
 #include "planes.h"
@@ -9,18 +10,75 @@
 #include "stream_wire.h"
 #include "audio.h"
 #include "platform.h"
+#include "pixel_surface.h"
+#ifndef _WIN32
+#include <sys/socket.h>
+#endif
 #include "apis_worker.h"
 #include "chain_worker.h"
 #if defined(_WIN32) && !defined(STREAMING_MEDIA_HEADLESS)
 #include <SDL_main.h>
 #endif
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <utility>
 
 namespace external {
 namespace {
+struct PixelViews {
+  PixelSurface pixels, scratch;
+  FilterPair pair{};
+  void clear() { scratch.clear(); pixels.clear(); pair = {}; }
+  bool map(uintptr_t handle, size_t n, bool layer) {
+    if (layer) return pixels.map_layer(handle, n);
+    if (!pixels.map(handle, n, false)) return false;
+#ifdef __linux__
+    // A failed private mapping falls back to the ordinary writable copy.
+    scratch.map(handle, n, true, true);
+#endif
+    return true;
+  }
+  uint8_t *reset_private() {
+#ifdef __linux__
+    // Even if the worker wrote and restored the same bytes last time,
+    // discard every private page before exposing a new input frame.
+    if (scratch.data && !madvise(scratch.data, scratch.size, MADV_DONTNEED)) return scratch.data;
+#endif
+    return nullptr;
+  }
+};
+
+bool map_pixels(PixelViews &views, size_t size, bool layer) {
+#ifdef _WIN32
+  uint64_t handle;
+  if (!read_exact(&handle, sizeof(handle))) return false;
+  const bool ready = views.map(uintptr_t(handle), size, layer);
+  CloseHandle(reinterpret_cast<HANDLE>(uintptr_t(handle)));
+#else
+  char tag;
+  iovec iov{&tag, 1};
+  alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))]{};
+  msghdr msg{};
+  msg.msg_iov = &iov;
+  msg.msg_iovlen = 1;
+  msg.msg_control = control;
+  msg.msg_controllen = sizeof(control);
+  ssize_t n;
+  do { n = recvmsg(wire::input, &msg, MSG_CMSG_CLOEXEC); } while (n < 0 && errno == EINTR);
+  const auto *c = CMSG_FIRSTHDR(&msg);
+  if (n != 1 || !c || c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS ||
+      c->cmsg_len != CMSG_LEN(sizeof(int))) return false;
+  int fd;
+  memcpy(&fd, CMSG_DATA(c), sizeof(fd));
+  const bool ready = tag == 'G' && !(msg.msg_flags & MSG_CTRUNC) && views.map(uintptr_t(fd), size, layer);
+  ::close(fd);
+#endif
+  return ready;
+}
+
 struct Role {
+  PixelViews views;
   Worker worker;
   chain::Chain chain;
   bool bound = false;
@@ -31,8 +89,15 @@ struct Role {
   bool inspect(void *library, Reader &in, Bytes &out) {
     std::string id;
     if (!get_string(in, id) || !get_string(in, contract) || in.left()) return false;
+    if (worker.gpu_effect && contract != "video-draw/1" && contract != "video-filter/1") return false;
     auto get = reinterpret_cast<StreamingGetProviderV1>(symbol(library, "streaming_get_provider_v1"));
     auto single = reinterpret_cast<const StreamingMediaV1 *(*)()>(symbol(library, "streaming_get_media_v1"));
+    // Original v1 packages predate the SDK rename. Resolve only in this
+    // isolated worker and apply the same contract and table checks below.
+    if (!get && !single) {
+      get = reinterpret_cast<StreamingGetProviderV1>(symbol(library, "m7_get_provider_v1"));
+      single = reinterpret_cast<const StreamingMediaV1 *(*)()>(symbol(library, "m7_get_media_v1"));
+    }
     const auto *api = get ? get(contract.c_str()) : single ? single() : nullptr;
     if (!api || api->version != STREAMING_MEDIA_ABI || api->size < sizeof(*api) ||
         !api->id || !api->contract || api->id != id || api->contract != contract ||
@@ -55,6 +120,9 @@ struct Role {
     else if (contract == "audio-output/1") callbacks = audio_callbacks(api);
     else if (is_input(contract)) callbacks = input_callbacks(api);
     if (!callbacks) return false;
+    // A picture effect may also paint its own layer. It may not use a
+    // layer-only or a planning table to enter this worker.
+    if (worker.gpu_effect && contract == "video-draw/1" && !(callbacks & drawing::Effect)) return false;
     if (contract == "video-draw/1" || contract == "video-filter/1") {
       apply = reinterpret_cast<StreamingApplySettingV1>(symbol(library, "streaming_apply_setting_v1"));
       if (apply) callbacks |= UINT64_C(1) << 63;
@@ -71,7 +139,7 @@ struct Role {
     return true;
   }
 
-  bool open(Reader &in) {
+  bool open(Reader &in, Bytes &out) {
     StreamingDrawOpenV1 draw{};
     auto &info = draw.base;
     if (!in.read(info.flags) || !in.read(info.width) || !in.read(info.height) ||
@@ -107,11 +175,15 @@ struct Role {
       settings.push_back({pair.first.c_str(), pair.second.c_str()});
     settings.push_back({nullptr, nullptr});
     info.settings = settings.data();
+    info.flags |= STREAMING_OPEN_ISOLATED;
     info.size = sizeof(info);
     if (contract == "video-repair/1") return repair::open(worker, info, tolerance);
     if (contract == "video-draw/1") {
       info.size = sizeof(draw);
-      return draw_open(worker, draw);
+      if (!draw_open(worker, draw)) return false;
+      if (worker.api->capabilities != STREAMING_DRAW_PLAN)
+        append(out, uint8_t(!!(info.flags & STREAMING_DRAW_ACCELERATED)));
+      return true;
     }
     if (video::handles(contract)) return video::open(worker, draw);
     if (contract == "audio-output/1") return audio_open(worker, info);
@@ -122,6 +194,7 @@ struct Role {
 
   void close() {
     if (!worker.context) return;
+    views.clear();
     if (contract == "video-draw/1") draw_close(worker);
     else if (video::handles(contract)) video::close(worker);
     else if (contract == "audio-output/1") audio_close(worker);
@@ -177,7 +250,7 @@ struct Role {
   }
 
   bool run(uint32_t instance, uint32_t op, Reader &in, Bytes &out) {
-    if (op == Open) return !worker.context && open(in);
+    if (op == Open) return !worker.context && open(in, out);
     if (!worker.context) return false;
     if (op == Close) {
       close();
@@ -199,14 +272,36 @@ struct Role {
       }
       return true;
     }
-    if (op == Filter && contract == "video-filter/1") {
+    if ((op == MapFilter && contract == "video-filter/1") ||
+        (op == MapLayer && contract == "video-draw/1" && worker.extra)) {
+      const bool layer = op == MapLayer;
+      uint32_t size;
+      if (!in.read(size) || !in.read(views.pair) || in.left() || !size || size > LIMIT) return false;
+      if (layer) {
+        if (size != layer_buffer_size(size) || size <= views.pixels.size ||
+            views.pair.first || views.pair.second) return false;
+      } else if (views.pixels.data) return false;
+      append(out, uint8_t(map_pixels(views, size, layer)));
+      return true;
+    }
+    if ((op == Filter || op == MappedFilter) && contract == "video-filter/1") {
       StreamingFrameMeta frame;
-      if (!in.read(frame) || !in.left()) return false;
-      const auto size = in.left();
-      const auto *pixels = in.take(size);
-      out.assign(pixels, pixels + size);
-      chain::Scope scope(chain, instance, op, &frame, size);
-      if (worker.api->filter(worker.context, out.data(), size, &frame) != 0) return false;
+      if (!in.read(frame) || (op == MappedFilter && in.left())) return false;
+      const auto size = op == Filter ? in.left() : views.pixels.size;
+      const auto *pixels = op == Filter ? in.take(size) : views.pixels.data;
+      if (!pixels || !size) return false;
+      FilterLocality locality;
+      if (op == MappedFilter) locality.enter(views.pair);
+      auto *local = op == MappedFilter ? views.reset_private() : nullptr;
+      if (!local) out.assign(pixels, pixels + size);
+      chain::Scope scope(chain, instance, Filter, &frame, size);
+      if (worker.api->filter(worker.context, local ? local : out.data(), size, &frame) != 0) return false;
+      if (local) {
+        if (!memcmp(local, pixels, size)) return true;
+        out.assign(local, local + size);
+        // Full-frame writers are faster on the preallocated writable path.
+        views.scratch.clear();
+      }
       planes::compact(pixels, out);
       return true;
     }
@@ -228,7 +323,7 @@ struct Role {
     }
     if (contract == "video-draw/1") {
       chain::Scope scope(chain, instance, op, nullptr, 0);
-      return draw_call(worker, op, in, out);
+      return draw_call(worker, op, in, out, views.pixels);
     }
     if (video::handles(contract)) return video::run(worker, op, in, out);
     if (contract == "audio-output/1") return audio_call(worker, op, in, out);
@@ -238,13 +333,16 @@ struct Role {
 
 struct Server {
   void *library;
+  bool gpu_effect;
   std::map<uint32_t, Role> roles;
 
   bool dispatch(uint32_t instance, uint32_t op, Reader &in, Bytes &out) {
     if (op == Inspect) {
       if (roles.size() >= 256) return false;
       auto [it, created] = roles.try_emplace(instance);
-      return created && it->second.inspect(library, in, out);
+      if (!created) return false;
+      it->second.worker.gpu_effect = gpu_effect;
+      return it->second.inspect(library, in, out);
     }
     auto it = roles.find(instance);
     if (it == roles.end()) return false;
@@ -297,18 +395,19 @@ struct Server {
 } // namespace
 } // namespace external
 
-int main() try {
+int main(int argc, char **argv) try {
   if (!external::setup_pipes()) return 1;
 #if defined(_WIN32) && !defined(STREAMING_MEDIA_HEADLESS)
   SDL_SetMainReady();
 #endif
-  auto *library = external::load_library();
+  const bool gpu_effect = argc > 1 && std::strcmp(argv[1], "--isolated-gpu-effect") == 0;
+  auto *library = external::load_library(gpu_effect);
   if (!library) return 1;
   // Close and Release have already run the per-role cleanup callbacks on
   // normal shutdown. On EOF the private worker has no more services to
   // provide. Do not run arbitrary library exit handlers or global C++
   // destructors after the host has closed the only channel.
-  const int status = external::Server{library, {}}.serve();
+  const int status = external::Server{library, gpu_effect, {}}.serve();
   std::_Exit(status);
 } catch (...) {
   return 1;

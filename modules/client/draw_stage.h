@@ -20,6 +20,7 @@ typedef struct {
 typedef struct {
   const char *id;
   DrawImage image; // empty while hidden
+  StreamingLayerSample sample;
   StreamingLayerV1 state;
   uint64_t raised;
 } DrawLayer;
@@ -260,6 +261,13 @@ static int draw_area_ok(StreamingLayerV1 *l) {
   return 1;
 }
 
+#ifdef STREAMING_DXGI_BROKER
+void streaming_external_begin_layer(const EffectInput *, const LayerInput *,
+                                   const StreamingDrawFrameV1 *, const StreamingLayerV1 *);
+int32_t streaming_external_present_layer(const LayerInput *, const StreamingDrawFrameV1 *,
+                                         StreamingLayerV1 *, StreamingLayerSample *);
+#endif
+
 static void draw_layer_run(DrawStage *s, ID3D11Device *dev, ID3D11DeviceContext *ctx, LayerInput *in, DrawLayer *slot,
                            StreamingDrawFrameV1 *frame, const StreamingImageV1 *images, uint32_t count, unsigned turn) {
   const DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -277,7 +285,11 @@ static void draw_layer_run(DrawStage *s, ID3D11Device *dev, ID3D11DeviceContext 
   StreamingLayerV1 wanted = slot->state;
   int probe = draw_probe_start(s, ctx, turn, in->id);
   uint64_t start = draw_clock_us();
+#ifdef STREAMING_DXGI_BROKER
+  in->result = streaming_external_present_layer(in, frame, &wanted, &slot->sample);
+#else
   in->result = in->run(in->context, frame, &wanted);
+#endif
   in->cpu_us = draw_clock_us() - start;
   draw_probe_stop(s, ctx, probe);
   // One plugin's bindings must not leak into the next one, or into the HUD.
@@ -309,6 +321,12 @@ static int draw_below(const DrawLayer *a, const DrawLayer *b) {
   return strcmp(a->id, b->id) < 0;
 }
 
+#ifdef STREAMING_DXGI_BROKER
+// Only the runtime's own proxy can accept a private capture source. Its
+// worker receives a dedicated texture and can never bind the backbuffer.
+int streaming_external_capture(StreamingEffectFn run, void *context);
+#endif
+
 // The caller fills frame except for its images. Returns 1 if anything ran, in
 // which case the context is in its default state and needs rebinding.
 static int draw_stage_run(DrawStage *s, ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11Texture2D *back,
@@ -335,12 +353,34 @@ static int draw_stage_run(DrawStage *s, ID3D11Device *dev, ID3D11DeviceContext *
   EffectInput *effect = &in->effect;
   effect->result = 0;
   if (effect->run) {
+#ifdef STREAMING_DXGI_BROKER
+    if (!sources && !in->moves) {
+      for (uint32_t i = 0; i < in->layers; ++i) {
+        DrawLayer *slot = draw_layer_slot(s, in->layer[i].id);
+        if (!slot || !slot->image.view || slot->image.width != frame->width ||
+            slot->image.height != frame->height) continue;
+        StreamingDrawFrameV1 pending = *frame;
+        pending.target = slot->image.target;
+        streaming_external_begin_layer(effect, &in->layer[i], &pending, &slot->state);
+      }
+    }
+#endif
     // A generated picture is not a stream picture. It can look back at the
     // last real one but never replaces it.
     const int keep = effect->flags & STREAMING_DRAW_PREVIOUS && !generated;
     const DrawImage *last = effect->flags & STREAMING_DRAW_PREVIOUS && s->previous ? &s->stream[s->latest] : NULL;
     DrawImage *now = keep ? &s->stream[s->latest ^ 1] : &s->work;
-    if (SUCCEEDED(draw_image_copy(now, dev, ctx, back))) {
+    int direct = 0;
+#ifdef STREAMING_DXGI_BROKER
+    DrawImage capture = {.texture = back, .width = frame->width, .height = frame->height};
+    unsigned lend_picture = 0;
+    for (unsigned i = 0; i < in->layers; ++i)
+      lend_picture |= in->layer[i].flags & STREAMING_DRAW_PICTURE;
+    direct = !sources && !lend_picture && !in->moves && !(effect->flags & STREAMING_DRAW_PREVIOUS) &&
+             streaming_external_capture(effect->run, effect->context);
+    if (direct) now = &capture;
+#endif
+    if (direct || SUCCEEDED(draw_image_copy(now, dev, ctx, back))) {
       now->id = frame->id;
       current = now;
       uint32_t count = 0;
@@ -356,7 +396,8 @@ static int draw_stage_run(DrawStage *s, ID3D11Device *dev, ID3D11DeviceContext *
       effect->cpu_us = draw_clock_us() - start;
       draw_probe_stop(s, ctx, probe);
       ID3D11DeviceContext_ClearState(ctx);
-      if (effect->result == 1) current = NULL;
+      // The proxy writes the target only after validating the response.
+      if (direct || effect->result == 1) current = NULL;
       else if (effect->result) ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)back, (ID3D11Resource *)now->texture);
     }
     if (keep) {
@@ -412,7 +453,10 @@ static int draw_stage_run(DrawStage *s, ID3D11Device *dev, ID3D11DeviceContext *
     }
     memcpy(images + count, extra, sources * sizeof(*extra));
     draw_layer_run(s, dev, ctx, layer, slot, frame, images, count + sources, turn++);
-    if (!slot->image.view || !draw_visible(&slot->state)) continue;
+    if (!slot->image.view || !draw_visible(&slot->state)) {
+      if (!streaming_sample_done(&slot->sample)) layer->result = -1;
+      continue;
+    }
     uint32_t at = visible++;
     for (; at && draw_below(slot, stack[at - 1]); --at) { stack[at] = stack[at - 1]; who[at] = who[at - 1]; }
     stack[at] = slot; who[at] = layer;
@@ -424,12 +468,16 @@ static int draw_stage_run(DrawStage *s, ID3D11Device *dev, ID3D11DeviceContext *
     const float x = floorf(a[0] * w), y = floorf(a[1] * h), x2 = ceilf((a[0] + a[2]) * w), y2 = ceilf((a[1] + a[3]) * h);
     const D3D11_VIEWPORT area = {x, y, x2 - x, y2 - y, 0, 1};
     const float part[4] = {x / w, y / h, (x2 - x) / w, (y2 - y) / h};
-    draw_part(s, ctx, &stack[i]->image, part, target, &area, colour == STREAMING_COLOUR_PQ_BT2020 ? s->to_pq : s->copy, 1);
+    DrawImage source = stack[i]->image;
+    if (stack[i]->sample.view) source.view = (ID3D11ShaderResourceView *)stack[i]->sample.view;
+    draw_part(s, ctx, &source, part, target, &area, colour == STREAMING_COLOUR_PQ_BT2020 ? s->to_pq : s->copy, 1);
     who[i]->order = i;
     who[i]->shown = stack[i]->state.flags;
     memcpy(who[i]->area, a, sizeof(who[i]->area));
   }
   ID3D11DeviceContext_ClearState(ctx);
+  for (uint32_t i = 0; i < visible; ++i)
+    if (!streaming_sample_done(&stack[i]->sample)) who[i]->result = -1;
   s->turn = turn ? (s->turn + 1) % turn : 0;
   frame->images = NULL;
   frame->image_count = 0;

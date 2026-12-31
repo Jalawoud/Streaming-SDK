@@ -194,8 +194,14 @@ def measure_planar(exe, root, env, isolated, stacked=False):
     if isolated:
         # A wrapper also sends its modified picture, calls its neighbor and
         # receives the neighbor result, all within the same frame deadline.
-        full = 5 if stacked else 2
-        assert calls == (6 if stacked else 4) * count, log
+        # The last unwrapped filter may receive one dedicated read-only
+        # mapping instead of another full picture on the control channel.
+        mapped = f"[filter] shared read-only input ({frame} bytes)" in log
+        full = (5 if stacked else 2) - int(mapped)
+        setup = calls - (6 if stacked else 4) * count
+        # The offer itself has one acknowledgement even if an OS cannot
+        # map the handle and the worker stays on the ordinary byte path.
+        assert setup == 1 if mapped else setup in (0, 1), log
         overhead = 16384 if stacked else 8192
         assert full * frame * count < sent + received < (full * frame + overhead) * count, log
     else:

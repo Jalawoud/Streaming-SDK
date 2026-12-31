@@ -19,6 +19,31 @@ pub(crate) const SOURCE: &str = "local:sandbox";
 pub(crate) const CONTRACT: &str = "sandbox/video-filter/1";
 const MAX_BINDING: usize = 64 * 1024;
 pub const MAX_IMAGE: usize = 3 * 1024 * 1024;
+#[cfg(target_os = "linux")]
+pub const MAX_DATA: usize = 128 * 1024;
+
+/// Read a private snapshot for an admitted native filter. The worker cannot
+/// supply a path or change the identity used for subsequent refreshes.
+#[cfg(target_os = "linux")]
+pub fn filter_data(manager: &crate::Manager, id: &str) -> Result<Vec<u8>> {
+    use std::io::Read;
+    if !packaged::valid_core_id(id) || !id.starts_with("core.video-filter.") {
+        return Err(Problem::InvalidPackage.into());
+    }
+    let Some(root) = crate::storage::existing_plugin_root(&manager.paths, &manager.id)? else {
+        return Ok(Vec::new());
+    };
+    let Some(file) = super::store::open_regular(&root.join(format!("{id}.data")), false)? else {
+        return Ok(Vec::new());
+    };
+    let mut data = Vec::new();
+    file.take(MAX_DATA as u64 + 1).read_to_end(&mut data)?;
+    if data.len() > MAX_DATA {
+        return Err(Problem::Limit.into());
+    }
+    Ok(data)
+}
+
 pub(crate) const MAX_FILTERS: usize = 4;
 
 /// One revalidated installation. Settings and identity travel with this image.
@@ -206,6 +231,35 @@ pub(crate) fn checked(item: &Installed) -> Result<Image> {
 #[cfg(all(test, any(target_arch = "x86_64", target_arch = "aarch64")))]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn snapshots_are_bounded_and_scoped_to_the_native_id() -> Result<()> {
+        use std::{fs, os::unix::fs::symlink};
+        let dir = tempfile::tempdir()?;
+        let manager = crate::Manager::new(
+            "probe",
+            "1.0.0",
+            crate::Paths {
+                private_data: Some(dir.path().to_owned()),
+                bundled_plugins: None,
+            },
+        )?;
+        let root = crate::storage::ensure_plugin_root(&manager.paths, &manager.id)?;
+        let id = "core.video-filter.test";
+        let path = root.join(format!("{id}.data"));
+        assert!(filter_data(&manager, id)?.is_empty());
+        assert!(filter_data(&manager, "core.video-filter../other").is_err());
+        fs::write(&path, vec![1; MAX_DATA])?;
+        assert_eq!(filter_data(&manager, id)?.len(), MAX_DATA);
+        assert!(filter_data(&manager, "core.video-filter.other")?.is_empty());
+        fs::write(&path, vec![2; MAX_DATA + 1])?;
+        assert!(filter_data(&manager, id).is_err());
+        fs::rename(&path, root.join("other"))?;
+        symlink("other", &path)?;
+        assert!(filter_data(&manager, id).is_err());
+        Ok(())
+    }
 
     fn console() -> Vec<u8> {
         let mut image = vec![0; 64 + 24 + 240 + 40];

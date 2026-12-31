@@ -32,7 +32,15 @@ mod viewertest;
 #[cfg(all(test, windows))]
 mod windows_drawtest;
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Domain {
+    Private,
+    Standard,
+    Picture,
+}
+
 struct Channel {
+    draw_gpu: bool,
     process: Mutex<Option<External>>,
     activation: Local,
     next: AtomicU32,
@@ -43,7 +51,7 @@ struct Channel {
 }
 
 impl Channel {
-    fn acquire(path: &Path, id: &str, contract: &str, private: bool) -> Result<Arc<Self>> {
+    fn acquire(path: &Path, id: &str, contract: &str, domain: Domain) -> Result<Arc<Self>> {
         // Digest the exact bounded image passed to the supervisor. An update
         // at the same path must not inherit an existing channel. A session
         // provider can dispatch callbacks into another role during a call,
@@ -53,7 +61,14 @@ impl Channel {
         let generation = authority::generation();
         let image = crate::plugins::external::snapshot(path)?;
         let digest = openssl::sha::sha256(&image);
+        let private = domain == Domain::Private;
         let partition = match contract {
+            // The host never lends a GPU effect's channel to input or
+            // session code. Only this image's matching frame copy joins it.
+            "video-draw/1" | "video-filter/1" if domain == Domain::Picture => {
+                format!("picture/{}", id.splitn(3, '.').nth(2).unwrap_or(""))
+            }
+            _ if domain == Domain::Picture => return Err("invalid picture worker role".into()),
             // A plan binding cannot receive pixels or focused input even
             // through a companion binding resolving to the same library.
             "video-draw/1" if private => format!("plan/{id}"),
@@ -76,8 +91,18 @@ impl Channel {
         {
             return Ok(channel);
         }
-        let worker = External::media(id, path, &image, contract == "audio-output/1")?;
+        let worker = External::media(
+            id,
+            path,
+            &image,
+            contract == "audio-output/1",
+            key.3
+                .strip_prefix("overlay/")
+                .or_else(|| key.3.strip_prefix("picture/")),
+            domain == Domain::Picture,
+        )?;
         let channel = Arc::new(Self {
+            draw_gpu: worker.draw_gpu,
             activation: worker.activation()?,
             process: Mutex::new(Some(worker)),
             next: AtomicU32::new(1),
@@ -114,6 +139,7 @@ unsafe extern "C" {
     ) -> i32;
     fn streaming_external_open(broker: abi::Context, info: *const abi::Open) -> abi::Context;
     fn streaming_external_audio_reports(context: abi::Context);
+    fn streaming_external_prepare_draw(broker: abi::Context, info: *const abi::Open) -> bool;
 }
 
 #[unsafe(no_mangle)]
@@ -136,6 +162,41 @@ struct Owner {
     broker: abi::Context,
     alive: Arc<AtomicBool>,
     private_session_hooks: bool,
+    frame_copy_for: Option<String>,
+}
+
+#[cfg(streaming_media)]
+impl super::Factories<super::VideoFilter> {
+    pub(crate) fn prepare_frame_copy(
+        &mut self,
+        draws: &mut super::Factories<super::VideoDraw>,
+        mode: super::Mode,
+        profile: super::Profile,
+    ) -> Result<()> {
+        self.0.prepare_frame_copy(
+            &mut draws.0,
+            super::video_open(mode, profile),
+            |filter| filter.external_owner::<Owner>()?.frame_copy_for.as_deref(),
+            |filter, module| {
+                let Some(copy) = filter.external_owner::<Owner>() else {
+                    return false;
+                };
+                let Some(owner) = module.external_owner::<Owner>() else {
+                    return false;
+                };
+                Arc::ptr_eq(&copy._channel, &owner._channel)
+            },
+            |module, info| {
+                let Some(owner) = module.external_owner::<Owner>() else {
+                    return false;
+                };
+                // SAFETY: Only the validated broker and borrowed scalar settings
+                // enter this synchronous request. No presenter device is passed.
+                active(&owner._channel)
+                    && unsafe { streaming_external_prepare_draw(owner.broker, info) }
+            },
+        )
+    }
 }
 
 pub(super) fn image_digest(module: &abi::Module) -> Option<[u8; 32]> {
@@ -202,13 +263,19 @@ pub(super) fn bridge_provider(p: &super::Provider) -> Result<abi::ExternalBroker
         &p.descriptor.contract,
         p.path(),
         &bindings,
-        p.effect_plan || p.control_peer.is_some() || p.private_hook,
+        if p.effect_plan || p.control_peer.is_some() || p.private_hook {
+            Domain::Private
+        } else if p.standalone_picture() {
+            Domain::Picture
+        } else {
+            Domain::Standard
+        },
     )
 }
 
 #[cfg(test)]
 fn bridge(id: &str, contract: &str, path: &Path) -> Result<abi::ExternalBroker> {
-    bridge_with(id, contract, path, &[0; 12], false)
+    bridge_with(id, contract, path, &[0; 12], Domain::Standard)
 }
 
 fn bridge_with(
@@ -216,9 +283,9 @@ fn bridge_with(
     contract: &str,
     path: &Path,
     bindings: &[u8],
-    private: bool,
+    domain: Domain,
 ) -> Result<abi::ExternalBroker> {
-    let channel = Channel::acquire(path, id, contract, private)?;
+    let channel = Channel::acquire(path, id, contract, domain)?;
     let instance = channel
         .next
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
@@ -244,7 +311,11 @@ fn bridge_with(
         _channel: channel,
         broker,
         alive: Arc::new(AtomicBool::new(true)),
-        private_session_hooks: contract == "session-hooks/1" && private,
+        private_session_hooks: contract == "session-hooks/1" && domain == Domain::Private,
+        frame_copy_for: id.strip_prefix("core.video-filter.").and_then(|suffix| {
+            let draw = format!("core.video-draw.{suffix}");
+            (path.file_stem()?.to_str()? == draw).then_some(draw)
+        }),
     });
     // SAFETY: the metadata and broker live through the synchronous bind.
     if !unsafe { streaming_external_bind(broker, bindings.as_ptr(), bindings.len()) } {
@@ -342,6 +413,104 @@ fn setting(
         return Err("invalid plan".into());
     }
     Ok(Some(plan))
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn streaming_draw_authorized(channel: *const c_void) -> bool {
+    // SAFETY: the presenter borrows a live channel from the host broker.
+    let channel = unsafe { &*channel.cast::<Channel>() };
+    channel.draw_gpu && active(channel)
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn streaming_draw_share(
+    channel: *const c_void,
+    packet: *const u8,
+    a: usize,
+    b: usize,
+) -> i32 {
+    // SAFETY: the trusted presenter lends a fixed 48-byte setup record
+    // and either one dedicated layer or the effect input/output pair.
+    // usize::MAX is the absent input, never a native handle.
+    let channel = unsafe { &*channel.cast::<Channel>() };
+    let request = unsafe { std::slice::from_raw_parts(packet, 48) };
+    let Some(mut guard) = Budget::acquire(&channel.process, || active(channel)) else {
+        return -1;
+    };
+    if !channel.draw_gpu || !active(channel) {
+        return -1;
+    }
+    let Some(worker) = guard.as_mut() else {
+        return -1;
+    };
+    let handles = [a, b];
+    let start = usize::from(a == usize::MAX);
+    match worker.share_draw(request, &handles[start..]) {
+        Ok(accepted) if active(channel) => {
+            #[cfg(all(test, target_os = "linux"))]
+            if accepted {
+                drawtest::record_shared(start == 1);
+            }
+            i32::from(accepted)
+        }
+        _ => {
+            *guard = None;
+            -1
+        }
+    }
+}
+
+// The native pixel adapter supplies a dedicated, fixed-size section
+// used by this role. Worker messages can never request a handle transfer.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn streaming_pixel_share(
+    channel: *const c_void,
+    packet: *const u8,
+    handle: usize,
+) -> i32 {
+    // SAFETY: the host lends the current channel, five u32s and a sealed
+    // pixel descriptor (or reduced-access section) for this exchange.
+    let channel = unsafe { &*channel.cast::<Channel>() };
+    let request = unsafe { std::slice::from_raw_parts(packet, 20) };
+    let Some(mut guard) = Budget::acquire(&channel.process, || active(channel)) else {
+        return -1;
+    };
+    let Some(worker) = guard.as_mut().filter(|_| active(channel)) else {
+        return -1;
+    };
+    match worker.share_pixels(request, handle) {
+        Ok(accepted) if active(channel) => i32::from(accepted),
+        _ => {
+            *guard = None;
+            -1
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn streaming_draw_submit_layer(
+    channel: *const c_void,
+    request: *const u8,
+    size: usize,
+    max_reply: usize,
+) {
+    use crate::plugins::external::LAYER_REQUEST;
+    if size != LAYER_REQUEST || max_reply > 64 << 20 {
+        return;
+    }
+    // SAFETY: the presenter supplies the live channel and fixed-size
+    // request, both borrowed only for the duration of this call.
+    let channel = unsafe { &*channel.cast::<Channel>() };
+    let packet = unsafe { &*request.cast::<[u8; LAYER_REQUEST]>() };
+    let Some(mut guard) = Budget::acquire(&channel.process, || active(channel)) else {
+        return;
+    };
+    if let Some(worker) = guard.as_mut().filter(|_| active(channel))
+        && let Err(e) = worker.submit_layer(packet, max_reply + 9)
+    {
+        eprintln!("[plugins] isolated layer submit failed: {e}");
+        *guard = None;
+    }
 }
 
 // The IPC response can only fill a bounded byte vector in the trusted
@@ -572,18 +741,26 @@ unsafe extern "C" fn streaming_external_stream(
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", all(windows, target_env = "gnu"))))]
 #[test]
-#[ignore = "requires Linux SDK User isolation and a C compiler"]
+#[ignore = "requires SDK User isolation and a C compiler"]
 fn isolated_filter_adjusts_luma_and_rejects_incorrect_identity() -> Result<()> {
-    use super::{Factories, FrameMeta, Mode, Profile, Slot, VideoFilter};
+    use super::{Factories, FrameMeta, Mode, Profile, Slot, VideoDraw, VideoFilter};
     let root = tempfile::tempdir()?;
-    let image = root.path().join("core.video-filter.levels.so");
-    let build = std::process::Command::new("cc")
+    let image = root.path().join(format!(
+        "core.video-filter.levels.{}",
+        std::env::consts::DLL_EXTENSION
+    ));
+    let mut cc = std::process::Command::new(if cfg!(windows) { "gcc" } else { "cc" });
+    if cfg!(windows) {
+        cc.arg("-static-libgcc");
+    } else {
+        cc.arg("-fPIC");
+    }
+    let build = cc
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .args([
             "-std=c11",
-            "-fPIC",
             "-shared",
             "-I../client/include",
             "../client/examples/levels.c",
@@ -603,7 +780,14 @@ fn isolated_filter_adjusts_luma_and_rejects_incorrect_identity() -> Result<()> {
     // A mismatched second binding fails its own inspection without changing
     // the first role's effective settings or interrupting its next callback.
     assert!(bridge("core.video-filter.other", "video-filter/1", &image).is_err());
-    let mut pixels = vec![48u8; Profile::H264.size(mode)];
+    // Levels writes every luma byte even if already saturated. The next
+    // call must not see any private pages retained from this frame.
+    let mut pixels = vec![255u8; Profile::H264.size(mode)];
+    assert!(pixels.len() >= 256 * 1024);
+    Factories::<VideoDraw>::take_draw_traffic();
+    filters[0].filter(&mut pixels, &FrameMeta::default())?;
+    assert!(pixels.iter().all(|v| *v == 255));
+    pixels.fill(48);
     filters[0].filter(&mut pixels, &FrameMeta::default())?;
     let (luma, chroma) = pixels.split_at(mode.pixels());
     assert!(luma.iter().all(|v| *v == 61));
@@ -612,5 +796,13 @@ fn isolated_filter_adjusts_luma_and_rejects_incorrect_identity() -> Result<()> {
     pixels.fill(255);
     filters[0].filter(&mut pixels, &FrameMeta::default())?;
     assert!(pixels.iter().all(|v| *v == 255));
+    let (calls, sent, _) = Factories::<VideoDraw>::take_draw_traffic();
+    assert_eq!(calls, 3);
+    if std::env::var_os("STREAMING_REQUIRE_MAPPED_FILTER").is_some() {
+        assert!(
+            sent < 4096,
+            "planar data sent over the control pipe: {sent}"
+        );
+    }
     Ok(())
 }

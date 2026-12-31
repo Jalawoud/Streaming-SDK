@@ -156,8 +156,13 @@ fn isolated_audio_period() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let root = tmp.path().canonicalize()?;
         fixture(&root, Slot::Audio, name, "isolated_period")?;
-        for sandbox in [false, true] {
-            let filename = if sandbox { "worker.raw" } else { "native.raw" };
+        // SDL2-compat can drain multiple fixed 256-frame plugin callbacks at
+        // once. The disk recording must contain contiguous PCM in both modes.
+        for (device_frames, sandbox) in [256, 480, 512, 1024]
+            .into_iter()
+            .flat_map(|n| [(n, false), (n, true)])
+        {
+            let filename = format!("period-{device_frames}-{sandbox}.raw");
             let mut command = Command::new(std::env::current_exe()?);
             command
                 .current_dir(&root)
@@ -169,8 +174,9 @@ fn isolated_audio_period() -> Result<()> {
                 ])
                 .env("SDL_AUDIODRIVER", "disk")
                 .env("SDL_AUDIO_DRIVER", "disk")
-                .env("SDL_DISKAUDIOFILE", filename)
-                .env("SDL_AUDIO_DISK_OUTPUT_FILE", filename)
+                .env("SDL_AUDIO_DEVICE_SAMPLE_FRAMES", device_frames.to_string())
+                .env("SDL_DISKAUDIOFILE", &filename)
+                .env("SDL_AUDIO_DISK_OUTPUT_FILE", &filename)
                 .env_remove("STREAMING_TEST_AUDIO_ISOLATED")
                 .env(PROBE, name);
             if sandbox {
@@ -204,14 +210,14 @@ fn isolated_audio_period() -> Result<()> {
                     .position(|part| part == samples)
                     .unwrap_or_else(|| {
                         panic!(
-                            "{name}, isolated={sandbox}, phase={phase}, {} recorded bytes",
+                            "{name}, isolated={sandbox}, device={device_frames}, phase={phase}, {} recorded bytes",
                             recording.len()
                         )
                     });
                 next += offset + samples.len();
             }
             eprintln!(
-                "{name}, isolated={sandbox}, SDL disk confirmed two distinct sets of 3 stereo periods of 256 frames across reset"
+                "{name}, isolated={sandbox}, device={device_frames}, SDL disk confirmed two distinct sets of 3 stereo periods of 256 frames across reset"
             );
         }
     }

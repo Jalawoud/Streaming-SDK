@@ -3,7 +3,7 @@
 # one snapshot per descriptor, in order, before any RPC descriptors.
 def client_plugin(kind, args):
     import socket
-    if kind not in ("timing", "media", "library"):
+    if kind not in ("timing", "media", "library", "draw", "effect"):
         raise ValueError("Unknown client adapter")
     channel = socket.socket(fileno=2)
     mounts = []
@@ -12,19 +12,25 @@ def client_plugin(kind, args):
         fd = descriptor(channel, tag)
         mounts.extend(["--perms", "0400", "--ro-bind-data", str(fd), path])
 
-    stage(b"P", "/core-plugins/provider.so")
+    # One fixed image per domain. An effect worker cannot fall through to
+    # the general dispatcher or load an extra package from a search path.
+    stage(b"P", "/core-plugins/isolated-gpu-effect.so" if kind == "effect"
+          else "/core-plugins/provider.so")
     if kind == "timing":
         stage(b"V", "/core-plugins/core.vrr.so")
-    if kind == "media":
+    if kind in ("media", "draw", "effect"):
         stage(b"C", "/proc/self/cmdline")
     channel.detach()
-    if kind == "media":
+    if kind in ("draw", "effect"):
+        mounts += client_runtime(Path(args[0]))
+        args = args[1:]
+    elif kind == "media":
         mounts += client_runtime()
     at = args.index("--remount-ro")
     return args[:at] + mounts + args[at:]
 
 
-def client_runtime():
+def client_runtime(node=None):
     cache = library_cache()
     # SDL2 can link libpulse directly. Its versioned helper is installed
     # beside libpulse in a private subdirectory absent from ldconfig.
@@ -35,8 +41,8 @@ def client_runtime():
             cache.setdefault(helper.name, helper)
     names = ["libSDL2-2.0.so.0", "libfreetype.so.6", "libGL.so.1", "libEGL.so.1"]
     # SDL2-compat resolves SDL3 dynamically. A software EGL implementation
-    # can be absent on headless/audio installations. Never mount a GPU node,
-    # window server, audio socket, user home or input device for a provider.
+    # can be absent on headless/audio installations. Only a separately
+    # authorized draw library can receive the chosen render node.
     if "libSDL3.so.0" in cache:
         names.append("libSDL3.so.0")
     args = []
@@ -45,7 +51,7 @@ def client_runtime():
     if mesa and Path(manifest).is_file():
         names.append("libEGL_mesa.so.0")
         # ES providers link the GLVND ES dispatch library instead of libGL.
-        # The only EGL vendor remains the same private software Mesa.
+        # Keep software Mesa available even if a selected device fails.
         if "libGLESv2.so.2" in cache:
             names.append("libGLESv2.so.2")
         args += ["--ro-bind", manifest, manifest]
@@ -58,7 +64,17 @@ def client_runtime():
                 names.append(str(driver))
                 args += ["--setenv", "LIBGL_DRIVERS_PATH", str(folder)]
                 break
-    mounts = installed_libraries(names, cache)
+    if node is not None:
+        try:
+            gpu, drivers, _ = device_runtime(node, cache, draw=True)
+            mounts = installed_libraries(names + drivers, cache)
+        except (OSError, KeyError, ValueError, subprocess.SubprocessError):
+            os.write(2, b"Selected draw GPU unavailable, using software rendering\n")
+            mounts = installed_libraries(names, cache)
+        else:
+            args += gpu
+    else:
+        mounts = installed_libraries(names, cache)
     for path, source in mounts.items():
         args += ["--ro-bind", str(source), str(path)]
     args += ["--setenv", "LD_LIBRARY_PATH", ":".join(sorted({str(p.parent) for p in mounts}))]

@@ -289,6 +289,7 @@ pub fn desktop_sdl() -> io::Result<PathBuf> {
 /// Fixed package layout. No filename or directory is chosen by plugin code.
 pub struct ClientFiles {
     pub provider: Vec<u8>,
+    pub gpu_effect: bool,
     pub stock_vrr: Option<Vec<u8>>,
     /// The trusted adapter exports SDL calls through this proxy. Its real
     /// SDL runtime can be a standalone SDL2 or a desktop compatibility build.
@@ -347,7 +348,15 @@ impl Image {
         } else if let Package::Plugin(Some(package)) = files {
             let plugins = image.directory.join("core-plugins");
             image.subdirectory(&plugins, &acl)?;
-            image.stage(plugins.join("provider.dll"), &package.provider)?;
+            let name = if package.gpu_effect {
+                if package.stock_vrr.is_some() || package.sdl.is_none() {
+                    return Err(io::ErrorKind::InvalidInput.into());
+                }
+                "isolated-gpu-effect.dll"
+            } else {
+                "provider.dll"
+            };
+            image.stage(plugins.join(name), &package.provider)?;
             if let Some(bridge) = &package.stock_vrr {
                 image.stage(plugins.join("core.vrr.dll"), bridge)?;
             }

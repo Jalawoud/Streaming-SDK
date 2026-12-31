@@ -90,6 +90,118 @@ impl Drop for Budget {
     }
 }
 
+// Grants for a draw binding in a different library must name both IDs.
+// The channel partition supplies the validated overlay suffix. Plans,
+// controllers and private hooks have no such partition, even when loaded
+// from the same image. A changed mapping requires a new grant.
+fn draw_selection<'a>(path: &Path, overlay: Option<&str>, grants: &'a str) -> Option<&'a str> {
+    let suffix = overlay.filter(|v| !v.is_empty())?;
+    let library = path.file_stem()?.to_str()?;
+    if grants.len() > 4096 {
+        return None;
+    }
+    let valid = |id: &str, prefix: &str| {
+        id.len() <= 64
+            && id.strip_prefix(prefix).is_some_and(|value| {
+                value.split('.').all(|part| {
+                    part.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                        && part
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                })
+            })
+    };
+    let mut selected = None;
+    let mut seen = std::collections::BTreeSet::new();
+    for entry in grants.split(',') {
+        let (binding, device) = entry.split_once('=')?;
+        let (owner, image) = binding.split_once('@').unwrap_or((binding, binding));
+        let matches = image == library && owner.strip_prefix("core.video-draw.")? == suffix;
+        if !valid(owner, "core.video-draw.")
+            || !valid(image, "core.")
+            || (binding != owner && image == owner)
+            || device.is_empty()
+            // The selected entry is resolved (and diagnosed) by the local
+            // backend. Malformed sibling entries invalidate the whole list.
+            || (!matches && !platform::valid_draw_device(device))
+            || !seen.insert(owner)
+            || seen.len() > 32
+        {
+            return None;
+        }
+        if matches {
+            selected = Some(device);
+        }
+    }
+    selected
+}
+
+#[cfg(test)]
+#[test]
+fn only_granted_draw_libraries_get_their_own_adapter() {
+    let path = Path::new("core.video-draw.panel.dll");
+    fn selected(list: &str) -> Option<&str> {
+        draw_selection(Path::new("core.video-draw.panel.dll"), Some("panel"), list)
+    }
+    let device = if cfg!(windows) {
+        "hardware"
+    } else {
+        "0000:01:00.0"
+    };
+    let other = if cfg!(windows) {
+        "hardware"
+    } else {
+        "0000:04:00.0"
+    };
+    let grants = format!("core.video-draw.effect={other},core.video-draw.panel={device}");
+    let list = grants.as_str();
+    assert_eq!(selected(list), Some(device));
+    assert_eq!(
+        draw_selection(Path::new("core.video-draw.effect.so"), Some("effect"), list),
+        Some(other)
+    );
+    assert_eq!(
+        selected(&format!("{list},core.video-draw.other=invalid")),
+        None
+    );
+    assert_eq!(draw_selection(path, Some("effect"), list), None);
+    assert_eq!(draw_selection(path, None, list), None);
+    assert_eq!(selected(&format!("core.video-draw.panel2={device}")), None);
+    assert_eq!(
+        selected(&format!("{list},core.video-draw.panel={device}")),
+        None
+    );
+    assert_eq!(selected(&format!("{list},")), None);
+    assert_eq!(selected(&format!("{list},*={device}")), None);
+    let image = Path::new("core.controller-source.pads.dll");
+    let alias = format!("core.video-draw.overlay@core.controller-source.pads={device}");
+    let both = format!("{list},{alias}");
+    assert_eq!(selected(&both), Some(device));
+    assert_eq!(draw_selection(image, Some("overlay"), &both), Some(device));
+    assert_eq!(draw_selection(image, None, &both), None);
+    assert_eq!(draw_selection(image, Some("pads"), &both), None);
+    assert_eq!(draw_selection(path, Some("overlay"), &both), None);
+    assert_eq!(draw_selection(image, Some("panel"), list), None);
+    assert_eq!(
+        draw_selection(
+            Path::new("core.video-draw.overlay.so"),
+            Some("overlay"),
+            &alias
+        ),
+        None
+    );
+    for binding in [
+        "core.video-draw.overlay",
+        "core.video-draw.overlay@core.controller-source.other",
+        "core.video-draw.other@core.video-draw.other",
+        "core.video-draw.other@core..other",
+        "core.video-draw.other@core.pads@core.bad",
+        "core.video-draw.other@../core.pads",
+    ] {
+        assert_eq!(selected(&format!("{both},{binding}={device}")), None);
+    }
+}
+
 // The caller resolves an installed library. The worker never reopens a
 // supplied path or sees a directory containing another package.
 pub(crate) fn snapshot(path: &Path) -> Result<Vec<u8>> {
@@ -113,13 +225,61 @@ pub(crate) fn snapshot(path: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+// One independent, input-free overlay may render concurrently with the
+// picture effect. Keep only its exact fixed-size request and a separate
+// bounded response. A sibling binding can use this channel in the interim:
+// drain the overlay first, never hand its response to the sibling.
+pub(super) const LAYER_REQUEST: usize = 8 + 144 + 24;
+struct PendingLayer {
+    request: [u8; LAYER_REQUEST],
+    until: Instant,
+    limit: usize,
+    length: Option<usize>,
+}
+
+impl PendingLayer {
+    // The first callback on this channel after submission has to drain
+    // the reply, which still belongs to the scheduled layer.
+    fn drain(&mut self, socket: &mut Endpoint, until: Instant, reply: &mut Vec<u8>) -> Result<()> {
+        if self.length.is_none() {
+            let n = receive(
+                socket,
+                self.limit,
+                until.min(self.until),
+                reply,
+                LAYER_REQUEST,
+            )?;
+            if n < 9 || reply[..8] != self.request[..8] {
+                return Err("invalid early layer response".into());
+            }
+            self.length = Some(n);
+        }
+        Ok(())
+    }
+
+    fn response(&self, request: &[u8], payload: &[u8], limit: usize) -> Result<Option<usize>> {
+        if request != &self.request[..8] {
+            return Ok(None);
+        }
+        // Only the scheduled instance and identical frame metadata
+        // may consume this reply through the normal validation path.
+        if payload != &self.request[8..] || limit != self.limit {
+            return Err("overlay frame changed before composition".into());
+        }
+        Ok(Some(self.length.ok_or("missing overlay reply")?))
+    }
+}
+
 pub(crate) struct External {
+    pub(super) draw_gpu: bool,
     process: WorkerProcess<Local>,
     socket: Option<Endpoint>,
     starting: bool,
     // Reuse storage across frames, even with small metadata calls in between.
     reply: Vec<u8>,
     peer_reply: Vec<u8>,
+    layer: Option<PendingLayer>,
+    layer_reply: Vec<u8>,
 }
 
 impl External {
@@ -131,7 +291,14 @@ impl External {
             .ok_or_else(|| "unsupervised media worker".into())
     }
 
-    pub(crate) fn media(id: &str, path: &Path, library: &[u8], _audio: bool) -> Result<Self> {
+    pub(crate) fn media(
+        id: &str,
+        path: &Path,
+        library: &[u8],
+        _audio: bool,
+        _overlay: Option<&str>,
+        picture: bool,
+    ) -> Result<Self> {
         // The library of a multi-role package may be named for a different
         // role. Launch under the selected binding, never an alias supplied
         // by the package's returned callback table.
@@ -155,11 +322,46 @@ impl External {
         } else {
             image
         };
-        let mut sandbox = Sandbox::new(id, image);
+        #[cfg(target_os = "linux")]
+        let node = platform::draw_node(
+            path,
+            _overlay,
+            std::env::var("STREAMING_DRAW_GPU")
+                .as_deref()
+                .unwrap_or_default(),
+        )
+        .unwrap_or_else(|e| {
+            eprintln!(
+                "[plugins] {id}: selected draw GPU unavailable ({e}), using software rendering"
+            );
+            None
+        });
+        #[cfg(target_os = "linux")]
+        let mut sandbox = match &node {
+            Some(node) => Sandbox::for_draw(id, image, node)?,
+            None => Sandbox::new(id, image),
+        };
+        #[cfg(target_os = "linux")]
+        let gpu = sandbox.resources.gpu.is_some();
+        #[cfg(windows)]
+        let gpu = !headless
+            && draw_selection(
+                path,
+                _overlay,
+                &std::env::var("STREAMING_DRAW_GPU").unwrap_or_default(),
+            ) == Some("hardware");
+        #[cfg(windows)]
+        let mut sandbox = if gpu {
+            Sandbox::for_draw(id, image)?
+        } else {
+            Sandbox::new(id, image)
+        };
+        let gpu_effect = picture && gpu;
         sandbox.resources.client_plugin = Some(ClientPlugin {
             library,
             stock_vrr: None,
             media: !headless,
+            gpu_effect,
             stats: std::env::args_os().any(|arg| arg == "--stats"),
             #[cfg(windows)]
             sdl_proxy: if !headless {
@@ -174,14 +376,110 @@ impl External {
         if headless {
             eprintln!("[plugins] {id}: noninteractive station, headless media dispatcher");
         }
-        eprintln!("[plugins] {id}: independent SDK User media worker, no additional grants");
+        let access = if gpu_effect {
+            "selected draw GPU, isolated picture effect"
+        } else if gpu {
+            "selected draw GPU"
+        } else {
+            "no additional grants"
+        };
+        eprintln!("[plugins] {id}: independent SDK User media worker, {access}");
         Ok(Self {
             process,
             socket: Some(socket),
             starting: true,
+            draw_gpu: gpu,
             reply: Vec::new(),
             peer_reply: Vec::new(),
+            layer: None,
+            layer_reply: Vec::new(),
         })
+    }
+
+    pub(super) fn submit_layer(
+        &mut self,
+        request: &[u8; LAYER_REQUEST],
+        limit: usize,
+    ) -> Result<()> {
+        if self.starting
+            || self.layer.is_some()
+            || limit > MESSAGE_LIMIT
+            || request[4..8] != 10_u32.to_le_bytes()
+        {
+            return Err("invalid early layer request".into());
+        }
+        let (_budget, until) = Budget::enter(2)?;
+        let socket = self.socket.as_mut().ok_or("draw worker retired")?;
+        send(socket, request, &[], until)?;
+        self.layer = Some(PendingLayer {
+            request: *request,
+            until,
+            limit,
+            length: None,
+        });
+        Ok(())
+    }
+
+    fn drain_layer(&mut self, until: Instant) -> Result<()> {
+        let Some(layer) = &mut self.layer else {
+            return Ok(());
+        };
+        let socket = self.socket.as_mut().ok_or("draw worker retired")?;
+        layer.drain(socket, until, &mut self.layer_reply)
+    }
+
+    // Host-created, dedicated textures only. The child cannot name a
+    // resource, request duplication or return a descriptor to the player.
+    pub(super) fn share_draw(&mut self, request: &[u8], handles: &[usize]) -> Result<bool> {
+        if !self.draw_gpu
+            || self.starting
+            || request.len() != 48
+            || !(1..=2).contains(&handles.len())
+        {
+            return Err("unapproved draw transfer".into());
+        }
+        self.share_surfaces(request, handles)
+    }
+
+    // Fixed storage for the pixel tail of a filter request (read-only)
+    // or layer response (writeable). It conveys no graphics device.
+    pub(super) fn share_pixels(&mut self, request: &[u8], handle: usize) -> Result<bool> {
+        if self.starting || request.len() != 20 {
+            return Err("invalid pixel transfer".into());
+        }
+        self.share_surfaces(request, &[handle])
+    }
+
+    fn share_surfaces(&mut self, request: &[u8], handles: &[usize]) -> Result<bool> {
+        let (_budget, until) = Budget::enter(2)?;
+        self.drain_layer(until)?;
+        let socket = self.socket.as_mut().ok_or("media worker retired")?;
+        send(socket, request, &[], until)?;
+        #[cfg(target_os = "linux")]
+        socket.send_surfaces(handles, until)?;
+        #[cfg(windows)]
+        for &handle in handles {
+            use std::os::windows::io::BorrowedHandle;
+            // SAFETY: the trusted adapter retains the DXGI texture or
+            // reduced-access pixel section until this call returns.
+            #[allow(unsafe_code)]
+            let surface = unsafe { BorrowedHandle::borrow_raw(handle as _) };
+            let value = self.process.duplicate_media_surface(surface)?;
+            let bytes = (value as u64).to_le_bytes();
+            let mut left = &bytes[..];
+            while !left.is_empty() {
+                let written = socket.write(left, until)?;
+                if written == 0 {
+                    return Err("surface channel closed".into());
+                }
+                left = &left[written..];
+            }
+        }
+        let n = receive(socket, 10, until, &mut self.reply, request.len())?;
+        if n != 10 || self.reply[..8] != request[..8] || self.reply[8] != 1 || self.reply[9] > 1 {
+            return Err("invalid surface acknowledgement".into());
+        }
+        Ok(self.reply[9] == 1)
     }
 
     pub(crate) fn call(&mut self, request: &[u8], max_reply: usize) -> Result<&[u8]> {
@@ -202,6 +500,15 @@ impl External {
         }
         let budget = if self.starting { 5 } else { 2 };
         let (_budget, until) = Budget::enter(budget)?;
+        if self.layer.is_some() {
+            self.drain_layer(until)?;
+            if let Some(layer) = &self.layer
+                && let Some(n) = layer.response(request, payload, max_reply)?
+            {
+                self.layer = None;
+                return Ok(&self.layer_reply[..n]);
+            }
+        }
         let socket = self.socket.as_mut().ok_or("media worker retired")?;
         match exchange(socket, request, payload, max_reply, until, &mut self.reply) {
             Ok(reply) => {
@@ -239,8 +546,9 @@ impl External {
         {
             return Err("invalid isolated session request".into());
         }
-        let socket = self.socket.as_mut().ok_or("session worker retired")?;
         let (_budget, until) = Budget::enter(2)?;
+        self.drain_layer(until)?;
+        let socket = self.socket.as_mut().ok_or("session worker retired")?;
         let mut short = [0u8; HEADER + 1 + 64];
         let output = if peer {
             self.peer_reply.resize(
@@ -316,6 +624,7 @@ impl External {
         {
             return Err("invalid wrapper request".into());
         }
+        self.drain_layer(until)?;
         let socket = self.socket.as_mut().ok_or("wrapper retired")?;
         let mut n = 0;
         let mut remaining = LIMIT + 512;

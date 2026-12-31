@@ -3,7 +3,7 @@
 //! RGB10 image. Its software GL readback is confined to this test.
 use super::*;
 use crate::plugins::packaged::Slot;
-use std::{fs, process::Command};
+use std::fs;
 
 #[test]
 #[ignore = "requires Linux SDK User isolation, Vulkan 1.3 and Mesa worker GL"]
@@ -17,44 +17,131 @@ fn isolated_vulkan_pq_halves() -> Result<()> {
     observe(true)
 }
 
-fn build(root: &std::path::Path, name: &str) -> Result<()> {
-    let file = root.join(format!("core.video-draw.{name}.so"));
-    assert!(
-        Command::new("cc")
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .args([
-                "-std=c11",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-shared",
-                "-fPIC",
-                "-I../client/include"
-            ])
-            .arg(format!("native/tests/draw_vulkan_{name}.c"))
-            .args(["-lGL", "-o"])
-            .arg(&file)
-            .status()?
-            .success()
-    );
-    eprintln!(
-        "external {name} SHA256 {}",
-        openssl::sha::sha256(&fs::read(file)?)
-            .iter()
-            .map(|v| format!("{v:02x}"))
-            .collect::<String>()
-    );
+#[test]
+#[ignore = "requires Linux SDK User isolation, Vulkan 1.3 and worker GL"]
+fn isolated_vulkan_overlay_pixels() -> Result<()> {
+    unsafe extern "C" {
+        fn streaming_test_vk_layer(
+            display: *mut c_void,
+            inputs: *mut DrawInputs,
+            meta: *const FrameMeta,
+            pixels: *mut u8,
+            length: usize,
+        ) -> i32;
+    }
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    Factories::<VideoDraw>::take_shared_draws();
+    Factories::<VideoDraw>::draw_fixture(root, "marker")?;
+    let mode = Mode {
+        width: 256,
+        height: 256,
+        fps: 60,
+    };
+    let profile = Profile::parse("pyrowave10").unwrap();
+    let planes = vec![0; profile.size(mode)];
+    let draws = Factories::<VideoDraw>::isolated_fixture(Slot::VideoDraw, root)?;
+    // SAFETY: private headless display and decoder-owned planes, as below.
+    let display = unsafe {
+        streaming_display_open_input(
+            std::ptr::null_mut(),
+            profile.0,
+            256,
+            256,
+            0,
+            1,
+            0,
+            0,
+            std::ptr::null(),
+            0,
+            0,
+            Input::Decoder,
+        )
+    };
+    assert!(!display.is_null(), "{}", sdl2::get_error());
+    let device = NonNull::new(unsafe { streaming_display_draw_device(display) })
+        .ok_or_else(sdl2::get_error)?;
+    let mut drawing = Drawing::open_backend(
+        draws,
+        Factories::default(),
+        mode,
+        profile,
+        device,
+        STREAMING_DRAW_VULKAN,
+    )?;
+    let shared = std::env::var_os("STREAMING_REQUIRE_SHARED").is_some();
+    let mut pixels = vec![0; 4 * mode.pixels()];
+    for id in 1..=8 {
+        let frame = FrameMeta {
+            tags: [id, id * 1500, 1, 0],
+            ..Default::default()
+        };
+        assert_eq!(
+            unsafe { streaming_display_upload(display, planes.as_ptr(), planes.len()) },
+            1
+        );
+        Factories::<VideoDraw>::take_draw_traffic();
+        pixels.fill(0x55);
+        // SAFETY: the test observer borrows this session's inputs only
+        // during recording and writes exactly one RGBA8 layer.
+        let result = drawing.around(|inputs| unsafe {
+            streaming_test_vk_layer(display, inputs, &frame, pixels.as_mut_ptr(), pixels.len())
+        });
+        assert_eq!(result, 0, "{}", sdl2::get_error());
+        let (calls, tx, rx) = Factories::<VideoDraw>::take_draw_traffic();
+        assert_eq!(calls, 1);
+        assert!(tx < 512, "unexpected image inputs");
+        assert!(rx < 128 + 4 * 130 * 66, "oversized overlay reply");
+        if shared || (3..=6).contains(&id) {
+            assert!(rx < 128, "unexpected layer pixels");
+        }
+        eprintln!("Vulkan overlay frame={id} bytes={tx}/{rx}");
+        if (4..=6).contains(&id) {
+            assert!(drawing.panels.is_empty());
+            continue;
+        }
+        assert_eq!(drawing.panels.len(), 1);
+        // The diagnostic readback returns bottom-up GL rows. Check
+        // every visible pixel, including the edges of newly exposed clips.
+        let top = if id == 1 || id == 7 { 32 } else { 160 };
+        let rgb = match id {
+            1 => [255, 0, 0, 255],
+            7 => [255, 0, 255, 255],
+            _ => [0, 255, 0, 255],
+        };
+        for y in top..top + 64 {
+            for x in 64..192 {
+                let i = ((255 - y) * 256 + x) * 4;
+                let expected = if id == 8 || id == 7 && x >= 128 {
+                    [0; 4]
+                } else {
+                    rgb
+                };
+                assert_eq!(pixels[i..i + 4], expected, "frame {id}, x={x}, y={y}");
+            }
+        }
+    }
+    unsafe { streaming_display_finish_draw(display) };
+    drop(drawing);
+    unsafe { streaming_display_close(display) };
+    if shared {
+        assert_eq!(Factories::<VideoDraw>::take_shared_draws(), (0, 1));
+    }
     Ok(())
+}
+
+fn stage_probe(root: &std::path::Path) -> Result<()> {
+    fs::write(
+        root.join("video-draw.probe.json"),
+        r#"{"contract":"video-draw/1","id":"core.video-draw.probe","name":"Pixel probe"}"#,
+    )?;
+    Factories::<VideoDraw>::draw_fixture(root, "probe")
 }
 
 fn observe(pq: bool) -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();
-    fs::write(
-        root.join("video-draw.probe.json"),
-        r#"{"contract":"video-draw/1","id":"core.video-draw.probe","name":"Pixel probe"}"#,
-    )?;
-    build(root, "probe")?;
+    stage_probe(root)?;
 
     let mode = Mode {
         width: 256,
@@ -80,7 +167,7 @@ fn observe(pq: bool) -> Result<()> {
                 root.join("video-draw.halves.json"),
                 r#"{"contract":"video-draw/1","id":"core.video-draw.halves","name":"Swap halves","claims":["picture.effect"]}"#,
             )?;
-            build(root, "halves")?;
+            Factories::<VideoDraw>::draw_fixture(root, "halves")?;
         } else if count == 1 && !isolated {
             Factories::<VideoDraw>::draw_package(root, "plan")?;
         } else if count == 2 && !isolated {
@@ -129,6 +216,7 @@ fn observe(pq: bool) -> Result<()> {
             device,
             STREAMING_DRAW_VULKAN,
         )?);
+        Factories::<VideoDraw>::take_shared_draws();
         for id in 1..=if pq || count == 2 { 4 } else { 2 } {
             if !pq && id == 3 {
                 leases["core.video-draw.plan"].revoke();
@@ -166,8 +254,24 @@ fn observe(pq: bool) -> Result<()> {
             );
             // The diagnostic layer always transfers an image. A plan adds
             // no frame exchange. A worker callback does transfer an image.
-            let calls = Factories::<VideoDraw>::take_draw_traffic().0;
+            let (calls, _, received) = Factories::<VideoDraw>::take_draw_traffic();
             assert_eq!(calls, 1 + usize::from(pq && isolated));
+            let (pairs, _) = Factories::<VideoDraw>::take_shared_draws();
+            if pq && isolated {
+                let shared = std::env::var_os("STREAMING_REQUIRE_SHARED").is_some();
+                if shared {
+                    assert_eq!(
+                        pairs,
+                        usize::from(id == 1),
+                        "expected one retained effect pair"
+                    );
+                    assert!(received < 4096, "unexpected effect pixel reply");
+                } else if pairs == 0 && id == 1 {
+                    assert!(received >= 256 * 256 * 4, "expected pixel fallback");
+                }
+            } else {
+                assert_eq!(pairs, 0);
+            }
             let panels = &drawing.as_ref().unwrap().panels;
             assert_eq!(panels.len(), 1);
             let codes = panels[0].area.map(|v| (1024. * v).round() as i32);
@@ -211,6 +315,172 @@ fn observe(pq: bool) -> Result<()> {
         }
         unsafe { streaming_display_finish_draw(display) };
         drop(drawing);
+        unsafe { streaming_display_close(display) };
+    }
+    Ok(())
+}
+
+/// Keep the two real package bindings in one isolated worker. A separate
+/// test-only probe can read the finished picture. The neutral background
+/// cannot satisfy either of the alternating corner checks by itself.
+#[test]
+#[ignore = "requires the isolated Scaler fixture, Vulkan 1.3 and worker GL"]
+fn isolated_vulkan_scaler_pixels() -> Result<()> {
+    use crate::plugins::native::VideoFilter;
+    let package = std::path::PathBuf::from(
+        std::env::var_os("STREAMING_TEST_PLUGINS").ok_or("set STREAMING_TEST_PLUGINS")?,
+    )
+    .join("scaler/core-plugins");
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    for file in [
+        "core.video-draw.xanderfrangos.scaler.so",
+        "video-filter.xanderfrangos.scaler.json",
+        "video-draw.xanderfrangos.scaler.json",
+    ] {
+        fs::copy(package.join(file), root.join(file))?;
+    }
+    stage_probe(root)?;
+    let mode = Mode {
+        width: 128,
+        height: 128,
+        fps: 60,
+    };
+    let output = Mode {
+        width: 256,
+        height: 256,
+        fps: 60,
+    };
+    let shared = std::env::var_os("STREAMING_REQUIRE_SHARED").is_some();
+    for codec in [
+        "pyrowave",
+        "pyrowave-444",
+        "pyrowave10",
+        "pyrowave10-hdr",
+        "pyrowave10-444-hdr",
+    ] {
+        let profile = Profile::parse(codec).unwrap();
+        let pq = codec.ends_with("-hdr");
+        let unit = if profile.ten() { 2 } else { 1 };
+        let mut planes = vec![128; profile.size(mode)];
+        let mut background = vec![128; profile.size(output)];
+        if profile.ten() {
+            for plane in [&mut planes, &mut background] {
+                for word in plane.as_chunks_mut::<2>().0 {
+                    word.copy_from_slice(&512_u16.to_le_bytes());
+                }
+            }
+        }
+        let mut filters = Factories::<VideoFilter>::isolated_fixture(Slot::VideoFilter, root)?;
+        let mut draws = Factories::<VideoDraw>::isolated_fixture(Slot::VideoDraw, root)?;
+        filters.prepare_frame_copy(&mut draws, mode, profile)?;
+        let mut filter = filters.filter(mode, profile)?;
+        assert_eq!(filter.running().count(), 1);
+        // SAFETY: offscreen display, no window or borrowed decoder device.
+        let display = unsafe {
+            streaming_display_open_input(
+                std::ptr::null_mut(),
+                profile.0,
+                256,
+                256,
+                i32::from(pq),
+                1,
+                0,
+                0,
+                std::ptr::null(),
+                0,
+                0,
+                Input::Decoder,
+            )
+        };
+        assert!(!display.is_null(), "{}", sdl2::get_error());
+        let device = NonNull::new(unsafe { streaming_display_draw_device(display) })
+            .ok_or_else(sdl2::get_error)?;
+        let mut drawing = Some(Drawing::open_backend(
+            draws,
+            Factories::default(),
+            mode,
+            profile,
+            device,
+            STREAMING_DRAW_VULKAN,
+        )?);
+        Factories::<VideoDraw>::take_shared_draws();
+        for id in 1..=4u32 {
+            let frame = FrameMeta {
+                tags: [id, id * 1500, 3, u32::from(pq)],
+                ..Default::default()
+            };
+            for (i, code) in planes[..mode.pixels() * unit]
+                .chunks_exact_mut(unit)
+                .enumerate()
+            {
+                let right = (i % 128) >= 64;
+                let bottom = (i / 128) >= 64;
+                let level: u8 = if right ^ bottom ^ (id % 2 == 0) {
+                    60
+                } else {
+                    191
+                };
+                if unit == 1 {
+                    code[0] = level;
+                } else {
+                    code.copy_from_slice(&(u16::from(level) * 4).to_le_bytes());
+                }
+            }
+            filter[0].filter(&mut planes, &frame)?;
+            Factories::<VideoDraw>::take_draw_traffic();
+            // SAFETY: complete planar input and metadata stay live during submission.
+            assert_eq!(
+                unsafe { streaming_display_upload(display, background.as_ptr(), background.len()) },
+                1
+            );
+            assert_eq!(
+                with_drawing(&mut drawing, display, id.into(), || unsafe {
+                    streaming_display_draw_frame(
+                        display,
+                        2 | i32::from(pq),
+                        0.,
+                        std::ptr::null(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        std::ptr::null(),
+                        -1,
+                        &frame,
+                    )
+                }),
+                0,
+                "{}",
+                sdl2::get_error()
+            );
+            let (calls, _, received) = Factories::<VideoDraw>::take_draw_traffic();
+            assert_eq!(calls, 2);
+            if shared {
+                assert!(received < 4096, "unexpected pixel response");
+            }
+            let panels = &drawing.as_ref().unwrap().panels;
+            assert_eq!(panels.len(), 1);
+            let codes = panels[0].area.map(|v| (1024. * v).round() as i32);
+            eprintln!("Scaler {codec} frame={id} RGB10 {codes:?}");
+            // The probe reads the bottom row in GL coordinates, from
+            // the right half first. Check both sides and the row flip.
+            let expected = if id % 2 == 1 {
+                [764, 764, 240, 240]
+            } else {
+                [240, 240, 764, 764]
+            };
+            for (v, want) in codes.into_iter().zip(expected) {
+                assert!((v - want).abs() <= 8, "{codec}: {codes:?} vs {expected:?}");
+            }
+        }
+        let pairs = Factories::<VideoDraw>::take_shared_draws();
+        if shared {
+            assert_eq!(pairs, (1, 1), "expected one effect and one probe overlay");
+        }
+        unsafe { streaming_display_finish_draw(display) };
+        drop(drawing);
+        drop(filter);
         unsafe { streaming_display_close(display) };
     }
     Ok(())

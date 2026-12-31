@@ -71,6 +71,11 @@ inline bool plugin(const QJsonObject &o) {
       o["id"].toString() == "core" || !fingerprint(o["sha256"].toString()) ||
       !o["settings"].isArray() || !o["config"].isObject())
     return false;
+  if (o.contains("review")) {
+    const auto review = o["review"].toObject();
+    if (!fingerprint(review["pin"].toString()) || review["contract"].toString().isEmpty())
+      return false;
+  }
   if (!strings(o["platforms"]) ||
       (!strings(o["dependencies"]) && !o["dependencies"].isObject()) ||
       (o.contains("optionalDependencies") && !o["optionalDependencies"].isObject()))
@@ -457,7 +462,10 @@ class LauncherPlugins : public QObject {
       if (s.isEmpty() || s.contains(QChar::Null))
         return false;
     const bool releasePreview = action == "preview" && args.size() == 2;
-    if (!releasePreview && arity.value(action, -1) != args.size())
+    const bool reviewed = (action == "install" || action == "update") &&
+                          args.size() == arity.value(action) + 1;
+    if (reviewed && !PluginWire::fingerprint(args.last().toString())) return false;
+    if (!reviewed && !releasePreview && arity.value(action, -1) != args.size())
       return false;
     if ((releasePreview || action == "install-release") &&
         !QStringList{"stable", "prerelease", "zip", "zip-prerelease"}.contains(args.value(1).toString()))

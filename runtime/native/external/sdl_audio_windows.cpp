@@ -1,11 +1,19 @@
 // In the AppContainer, providers import SDL2.dll just as in a native build.
 // Forward callback audio to the worker's virtual sink. Interactive builds
 // add PE export forwarders to the staged SDL runtime. The headless build
-// exports these seven callbacks alone, with no SDL import library.
+// exports only virtual calls and a local diagnostic, with no SDL import library.
 #include <SDL_audio.h>
 #include <windows.h>
 #include <cstdlib>
 #include <cstring>
+
+#ifdef STREAMING_AUDIO_ONLY
+// Providers may import SDL_GetError even if device setup never fails.
+// Keep diagnostics local. No dependency on the interactive SDL runtime.
+extern "C" __declspec(dllexport) const char *SDLCALL SDL_GetError() {
+  return "Virtual audio request failed";
+}
+#endif
 
 namespace {
 template <typename T>

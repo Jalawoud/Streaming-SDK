@@ -73,7 +73,12 @@ int main(int argc, char **argv) {
     qCritical("Expected the supplied package and the bundled collection");
     return 1;
   }
-  if (!request(manager, "refresh", {repo}) || !request(manager, "install", {repo, filter}))
+  const auto review = row(manager.available(), filter).value("review").toMap();
+  if (review.value("contract") != "post-process/luma-lut/1" ||
+      !request(manager, "install", {repo, filter, "invalid"}, "invalid_arguments") ||
+      !request(manager, "install", {repo, filter, QString(64, '0')}, "review_required") ||
+      !request(manager, "refresh", {repo}) ||
+      !request(manager, "install", {repo, filter, review.value("pin")}))
     return 1;
   const auto revision = row(manager.settingsPages(), filter).value("revision");
   const QVariantMap settings{{"strength", 27}};

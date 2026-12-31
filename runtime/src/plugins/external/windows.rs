@@ -4,6 +4,10 @@ use std::{fs::File, io, path::Path};
 pub(super) const EXTENSION: &str = "dll";
 pub(super) const MAGIC: &[u8] = b"MZ";
 
+pub(super) fn valid_draw_device(value: &str) -> bool {
+    value == "hardware"
+}
+
 #[allow(unsafe_code)]
 pub(crate) fn headless() -> bool {
     unsafe extern "C" {

@@ -156,6 +156,21 @@ SDL's built-in texture accepts 8-bit 4:2:0. Linux builds with Vulkan preserve 10
 | PyroWave | Direct Vulkan is the default. Packaged decoders, CPU filters and renderers can use planar frames. CPU filtering of GPU output requires synchronous readback and upload. [Sampled local overlays](sandbox-providers.md#sampled-overlays-on-linux-pyrowave) can use retired planes instead. |
 | Optional pacing and repair | Build and install the SDK's core-vrr and core-repair modules beside the executable as shown in [smoke.sh](../examples/client/smoke.sh). |
 
+For local playback, `video-fixture CLIP --stats` enables the stats display
+and the corresponding plugin option. The default diagnostic still computes
+the decoded and processed frame digests and checks luma changes. First run
+that check on a moving clip.
+
+For throughput, add `--benchmark-seconds=N` (1–600) and specify the input
+mode and codec. Use a loopable, length-prefixed clip beginning with a key
+frame. Set `--presentation=borderless,1,1` for the same window, V-Sync and
+pacing request as a stream with those settings. The client repeats the clip
+with continuous timestamps, allows the first frame to initialize the renderer,
+paces one second of warmup and reports submission time and counts. It skips both
+digest passes and motion hashing. This mode measures the normal playback
+work without checking pixel content. Deadlines count returns from the
+processing call. A submission count cannot prove display cadence.
+
 Use `--wayland-feedback` to log actual compositor callbacks. The client reuses an existing pacing or timing subscription. A missing callback stays unmeasured. Use `--timing-feed=NEW-FILE` for the JSON Lines feed and `--trace-dir=ABSOLUTE-DIRECTORY` for diagnostics. Linux PyroWave builds also run SDR decoder calibration. HDR recommendations require the Windows display probe.
 
 A replacement renderer owns final presentation, including any drawing, HUD, pacing and repair. The runtime rejects incompatible timing feeds and stats layouts. See the [provider headers](../client/include).

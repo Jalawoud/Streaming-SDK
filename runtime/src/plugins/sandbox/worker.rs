@@ -12,9 +12,9 @@ mod linux;
 #[cfg(linux_pyrowave)]
 pub(crate) mod overlay;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::serve;
-#[cfg(target_os = "linux")]
 use linux::{frame_sockets, receive, send};
+#[cfg(target_os = "linux")]
+pub(crate) use linux::{render_node, serve, valid_render_id};
 #[cfg(target_os = "linux")]
 use std::os::{fd::OwnedFd, unix::net::UnixStream as Socket};
 
@@ -29,6 +29,8 @@ enum Process {
     Sdk(Box<streaming_sandbox::WorkerProcess<streaming_sandbox::Local>>),
 }
 pub(crate) struct Filter {
+    #[cfg(target_os = "linux")]
+    feed: Option<linux::Feed>,
     child: Process,
     socket: Socket,
     output: Vec<u8>,
@@ -66,6 +68,8 @@ impl Filter {
             #[cfg(windows)]
             let (socket, process) = windows::spawn(sandbox)?;
             let mut filter = Self {
+                #[cfg(target_os = "linux")]
+                feed: None,
                 child: Process::Sdk(Box::new(process)),
                 socket,
                 output: vec![0; bytes],
@@ -108,6 +112,8 @@ impl Filter {
             return Err("invalid native filter frame size".into());
         }
         let until = Instant::now() + Duration::from_millis(250);
+        #[cfg(target_os = "linux")]
+        self.send_data(until)?;
         send(&mut self.socket, metadata(&mut meta), data, until)?;
         receive(&mut self.socket, &mut self.output, until)?;
         std::mem::swap(data, &mut self.output);

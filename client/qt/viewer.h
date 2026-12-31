@@ -85,6 +85,8 @@ class ViewerSession {
           (combined && (risks.isEmpty() || risks.size() > 5)) ||
           scopes.isEmpty() || scopes.size() > 16 || fields.size() > 16 ||
           (scopes.contains("visibility.change") && !scopes.contains("visibility.read")) ||
+          ((scopes.contains("navigation.buttons") || scopes.contains("navigation.capture")) &&
+           !scopes.contains("navigation.menu")) ||
           (scopes.contains("ui.menu.action") && !scopes.contains("ui.menu.contribute")) ||
           (scopes.contains("ui.menu.activate") && !scopes.contains("ui.menu.read")) ||
           (scopes.contains("ui.surface.action") && !scopes.contains("ui.surface.contribute")) ||
@@ -198,6 +200,10 @@ class ViewerSession {
         else if (key == "stream.read") list << tr("read requested bitrate, V-Sync and VRR mode");
         else if (key == "navigation.menu")
           list << tr("use player one's Start+Y to open its menu and receive D-pad, A and B actions only while its menu has focus");
+        else if (key == "navigation.buttons")
+          list << tr("read player one's button presses and releases for custom shortcuts while the viewer has focus, including during gameplay");
+        else if (key == "navigation.capture")
+          list << tr("pause player one's controller input to the game while this menu has focus");
         else if (key == "controller.activity")
           list << tr("read player one's stick movement in 5% steps while this viewer has focus");
         else if (key == "controller.players")

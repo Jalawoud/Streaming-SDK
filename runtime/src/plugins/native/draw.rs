@@ -34,9 +34,18 @@ pub(crate) struct Load {
 #[cfg(any(streaming_media, test))]
 impl Load {
     /// True the moment it has been over budget for 30 measurements in a row.
-    pub fn add(&mut self, cpu: u64, gpu: u64, budget: u64) -> bool {
+    pub fn add(&mut self, elapsed: u64, gpu: u64, budget: u64, isolated: bool) -> bool {
         self.gpu |= gpu != 0;
-        if cpu + gpu > budget {
+        // A synchronous worker waits for publication and completion inside
+        // the measured callback. A presenter timestamp around that call
+        // can include the very same wait. Keep both overrun signals without
+        // billing the interval twice. In-process callbacks can queue work.
+        let cost = if isolated {
+            elapsed.max(gpu)
+        } else {
+            elapsed.saturating_add(gpu)
+        };
+        if cost > budget {
             self.over = self.over.saturating_add(1);
             return self.over == 30;
         }
@@ -191,20 +200,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn isolated_waits_count_once_but_either_overrun_warns() {
+        let mut worker = Load::default();
+        assert!(!(0..120).any(|_| worker.add(1_324, 1_483, 2_083, true)));
+        for (wall, gpu) in [(2_200, 1_100), (1_100, 2_200)] {
+            let mut worker = Load::default();
+            assert_eq!(
+                (0..60)
+                    .filter(|_| worker.add(wall, gpu, 2_083, true))
+                    .count(),
+                1
+            );
+        }
+        let mut local = Load::default();
+        assert_eq!(
+            (0..60)
+                .filter(|_| local.add(1_324, 1_483, 2_083, false))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
     fn a_slow_plugin_is_reported_once() {
         let mut cpu = Load::default();
-        assert!(!(0..29).any(|_| cpu.add(9, 0, 5)) && !cpu.add(1, 0, 5));
-        assert_eq!((0..99).filter(|_| cpu.add(9, 0, 5)).count(), 1);
+        assert!(!(0..29).any(|_| cpu.add(9, 0, 5, false)) && !cpu.add(1, 0, 5, false));
+        assert_eq!((0..99).filter(|_| cpu.add(9, 0, 5, false)).count(), 1);
         // Its GPU time comes in on every fourth picture.
         let mut gpu = Load::default();
         assert_eq!(
             (0..400)
-                .filter(|n| gpu.add(1, if n % 4 == 0 { 9 } else { 0 }, 5))
+                .filter(|n| gpu.add(1, if n % 4 == 0 { 9 } else { 0 }, 5, false))
                 .count(),
             1
         );
         let mut spikes = Load::default();
-        assert!(!(0..400).any(|n| spikes.add(if n % 5 == 0 { 9 } else { 1 }, 1, 5)));
+        assert!(!(0..400).any(|n| spikes.add(if n % 5 == 0 { 9 } else { 1 }, 1, 5, false)));
     }
 
     // One library, three contracts, one shared counter.

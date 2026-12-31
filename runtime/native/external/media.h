@@ -85,6 +85,7 @@ struct Host {
 };
 
 struct Worker {
+  bool gpu_effect = false;
   const StreamingMediaV1 *api = nullptr;
   void *context = nullptr;
   void *extra = nullptr;
@@ -107,6 +108,8 @@ bool with_report(void *ctx, uint32_t op, Buffer metadata, Buffer payload, Bytes 
 // Cached samples never call into the worker. Recheck their activation
 // without blocking on a concurrent request before they can be consumed.
 extern "C" bool streaming_external_active(const void *channel);
+extern "C" bool streaming_draw_authorized(const void *channel);
+extern "C" int streaming_draw_share(const void *channel, const uint8_t *packet, uintptr_t input, uintptr_t output);
 
 bool draw_table(StreamingDrawPlanV1 &table, uint64_t callbacks, uint32_t capabilities);
 bool draw_open(Host &h, const StreamingDrawOpenV1 &info);
@@ -115,7 +118,8 @@ uint64_t draw_callbacks(const StreamingMediaV1 *api);
 bool draw_open(Worker &w, StreamingDrawOpenV1 &info);
 void draw_close(Worker &w);
 bool draw_reset(Worker &w);
-bool draw_call(Worker &w, uint32_t op, Reader &in, Bytes &out);
+struct PixelSurface;
+bool draw_call(Worker &w, uint32_t op, Reader &in, Bytes &out, const PixelSurface &output);
 
 int32_t submit_data(void *ctx, const StreamingDataViewV1 *view);
 bool audio_table(StreamingAudioOutputMetricsV2 &table, uint64_t callbacks);

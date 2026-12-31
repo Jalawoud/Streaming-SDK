@@ -219,6 +219,7 @@ impl Channel {
             library: &library,
             stock_vrr: Some(include_bytes!(env!("STREAMING_VRR_BRIDGE"))),
             media: false,
+            gpu_effect: false,
             stats: false,
             #[cfg(windows)]
             sdl_proxy: None,

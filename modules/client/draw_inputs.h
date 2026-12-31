@@ -23,6 +23,23 @@ typedef struct {
   float area[4];
   uint64_t cpu_us, gpu_us;
 } LayerInput;
+
+// A host-only loan for the final composite. The proxy owns the native
+// view and the completion routine. Neither crosses the worker protocol.
+typedef struct {
+  void *view, *owner;
+  int (*finish)(void *);
+} StreamingLayerSample;
+typedef void (*StreamingBeginLayer)(const EffectInput *, const LayerInput *,
+                                    const StreamingDrawFrameV1 *, const StreamingLayerV1 *);
+typedef int32_t (*StreamingPresentLayer)(const LayerInput *, const StreamingDrawFrameV1 *,
+                                         StreamingLayerV1 *, StreamingLayerSample *);
+static inline int streaming_sample_done(StreamingLayerSample *sample) {
+  int ok = !sample->finish || sample->finish(sample->owner);
+  sample->view = sample->owner = NULL;
+  sample->finish = NULL;
+  return ok;
+}
 typedef struct {
   void *context;
   StreamingSourceFn read;

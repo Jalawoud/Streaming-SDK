@@ -110,6 +110,7 @@ pub fn build(root: &Path) {
             "-O2",
             "-static",
             "-shared",
+            "-DSTREAMING_AUDIO_ONLY",
             "native/external/sdl_audio_windows.cpp",
         ])
         .arg(&audio_exports)

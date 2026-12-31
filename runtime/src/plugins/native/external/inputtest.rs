@@ -163,10 +163,11 @@ fn isolated_input_multiple_controllers() -> Result<()> {
         0,
         "test needs a dedicated SDL session"
     );
-    // Xbox is connected first. The real plugin prefers PlayStation and keeps
-    // the second player's index even when the first pad is disconnected.
+    // Xbox attaches first, but the saved layout puts PlayStation first.
+    // Removing the first player leaves a sparse saved rank for the second.
     let second = VirtualPad::connect(false, Button::SDL_CONTROLLER_BUTTON_B);
     let first = VirtualPad::connect(true, Button::SDL_CONTROLLER_BUTTON_A);
+    crate::input::profile::install_test_order(&mut controller, &[(1, true), (0, true)])?;
     let mut sample = [Controller::default(); 16];
     let buttons = |pad: &Controller| {
         serde_json::to_value(pad.state).unwrap()["buttons"]
@@ -199,5 +200,27 @@ fn isolated_input_multiple_controllers() -> Result<()> {
     assert_eq!((buttons(&sample[0]), buttons(&sample[1])), (0, 0x2000));
     drop(second);
     assert_eq!(controller.controllers(&mut sample)?, 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires packaged Controllers plugin, SDK sandbox and no physical controllers"]
+fn isolated_input_new_pad_after_customizing() -> Result<()> {
+    unsafe extern "C" {
+        fn streaming_external_input_focus(enabled: i32);
+    }
+    let mut source =
+        Factory::<Controllers>(fixture(Slot::Controllers, "controllers")?, PhantomData)
+            .controllers()?;
+    // SAFETY: real SDL session owned by this test, only virtual pads below.
+    assert_eq!(unsafe { sys::SDL_NumJoysticks() }, 0);
+    let saved = VirtualPad::connect(false, Button::SDL_CONTROLLER_BUTTON_B);
+    crate::input::profile::install_test_order(&mut source, &[(0, true)])?;
+    drop(saved);
+    let _new = VirtualPad::connect(true, Button::SDL_CONTROLLER_BUTTON_A);
+    let mut sample = [Controller::default(); 16];
+    unsafe { streaming_external_input_focus(1) };
+    assert_eq!(source.controllers(&mut sample)?, 1);
+    assert_eq!(sample[0].family, 2);
     Ok(())
 }

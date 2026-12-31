@@ -796,6 +796,74 @@ impl Factories {
         self.list.is_empty()
     }
 
+    /// A same-suffix video filter supplied by its draw library can copy
+    /// frames to a private effect. Resolve simple pairs before choosing a
+    /// decoder. Never alter a continuation chain or open an unapproved role.
+    pub fn prepare_frame_copy(
+        &mut self,
+        draws: &mut Self,
+        mut info: Open,
+        companion: impl Fn(&Module) -> Option<&str>,
+        paired: impl Fn(&Module, &Module) -> bool,
+        prepare: impl Fn(&Module, &Open) -> bool,
+    ) -> Result<()> {
+        let [filter] = self.list.as_slice() else {
+            return Ok(());
+        };
+        if filter.module.slot != Slot::VideoFilter || !filter.next.is_empty() {
+            return Ok(());
+        }
+        let Some(id) = companion(&filter.module) else {
+            return Ok(());
+        };
+        let reason = if let Some(i) = draws.list.iter().position(|d| d.module.id == id) {
+            let draw = &draws.list[i];
+            if draw.module.slot != Slot::VideoDraw
+                || !draw.next.is_empty()
+                || draws
+                    .list
+                    .iter()
+                    .any(|other| other.next.contains(&draw.module.id))
+                || draw.module.claims != ["picture.effect"]
+                || draw.module.extensions.draw.plan.is_some()
+                || !paired(&filter.module, &draw.module)
+            {
+                return Ok(());
+            }
+            let allowed = draw.module.allows("open")
+                && draw.module.allows("device")
+                && (draw.config.is_empty() || draw.module.allows("settings"));
+            if allowed
+                && with_settings(&draw.config, |settings| {
+                    info.settings = settings;
+                    prepare(&draw.module, &info)
+                })?
+            {
+                return Ok(());
+            }
+            draws.list.remove(i);
+            draws.chain.retain(|_, chain| {
+                chain.retain(|name| name != id);
+                !chain.is_empty()
+            });
+            if allowed {
+                "could not open on the private canvas"
+            } else {
+                "lacks permission for its drawing callbacks"
+            }
+        } else {
+            "is inactive"
+        };
+        crate::incident::warn(
+            "video.filter.pair",
+            "Frame copy disabled",
+            format!("{id} {reason}"),
+            "Continuing without the paired video filter",
+        );
+        *self = Self::default();
+        Ok(())
+    }
+
     /// # Safety
     /// Use arguments appropriate to this contract and keep any device and
     /// window on this thread until the returned collection closes.

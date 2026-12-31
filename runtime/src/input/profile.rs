@@ -489,11 +489,16 @@ impl Profile {
     }
 
     pub(super) fn plan(&self, pads: &[Hardware], selected: Option<&Approval>) -> Result<Vec<Plan>> {
-        Ok(self
-            .entries(pads, selected)?
-            .into_iter()
-            .map(|entry| entry.plan)
-            .collect())
+        let mut entries = self.entries(pads, selected)?;
+        // Saved positions include missing devices and unknown pads sort after
+        // every saved position. The SDL bridge needs a permutation of the
+        // attached set, including hidden pads. Keep flags on their identities.
+        let mut order: Vec<_> = (0..entries.len()).collect();
+        order.sort_unstable_by_key(|&i| entries[i].plan.rank);
+        for (rank, index) in order.into_iter().enumerate() {
+            entries[index].plan.rank = rank;
+        }
+        Ok(entries.into_iter().map(|entry| entry.plan).collect())
     }
 
     pub(super) fn customized(&self) -> bool {
@@ -693,33 +698,53 @@ struct LegacyPolicy {
     virtual_ids: Option<[sys::SDL_JoystickID; 2]>,
 }
 
+#[cfg(test)]
+pub(crate) fn install_test_order(
+    source: &mut crate::plugins::native::Instance<crate::plugins::native::Controllers>,
+    order: &[(usize, bool)],
+) -> Result<()> {
+    let pads = enumerate()?;
+    assert_eq!(pads.len(), order.len());
+    assert!(
+        source.image_digest().is_some() && source.module().extensions.extra.snapshots.map.is_none()
+    );
+    attach_legacy(source, Profile::test_layout(&pads, order)?, None);
+    Ok(())
+}
+
 pub(crate) fn install_legacy(
     source: &mut crate::plugins::native::Instance<crate::plugins::native::Controllers>,
 ) -> Result<()> {
-    use std::ffi::c_void;
-    unsafe extern "C" {
-        fn streaming_external_pad_policy(context: *mut c_void, policy: *mut c_void);
-    }
     if source.image_digest().is_none() || source.module().extensions.extra.snapshots.map.is_some() {
         return Ok(());
     }
     if let Some(profile) = Profile::existing()?.filter(Profile::customized) {
         let lease = Lease::new(Some(&profile))?;
-        let policy = Box::new(LegacyPolicy {
-            profile,
-            approval: Approval::for_source(source),
-            lease,
-            attachments: std::sync::Mutex::default(),
-            #[cfg(test)]
-            virtual_ids: None,
-        });
-        // SAFETY: a live legacy controller instance with a verified external
-        // owner always has an input broker. Close frees the policy exactly once.
-        unsafe {
-            streaming_external_pad_policy(source.raw().as_ptr(), Box::into_raw(policy).cast())
-        };
+        attach_legacy(source, profile, lease);
     }
     Ok(())
+}
+
+fn attach_legacy(
+    source: &mut crate::plugins::native::Instance<crate::plugins::native::Controllers>,
+    profile: Profile,
+    lease: Option<Lease>,
+) {
+    use std::ffi::c_void;
+    unsafe extern "C" {
+        fn streaming_external_pad_policy(context: *mut c_void, policy: *mut c_void);
+    }
+    let policy = Box::new(LegacyPolicy {
+        profile,
+        approval: Approval::for_source(source),
+        lease,
+        attachments: std::sync::Mutex::default(),
+        #[cfg(test)]
+        virtual_ids: None,
+    });
+    // SAFETY: a live legacy controller instance with a verified external
+    // owner always has an input broker. Close frees the policy exactly once.
+    unsafe { streaming_external_pad_policy(source.raw().as_ptr(), Box::into_raw(policy).cast()) };
 }
 
 #[unsafe(no_mangle)]

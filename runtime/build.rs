@@ -126,6 +126,8 @@ fn build_linux_media(root: &Path) {
         cpp.file(format!("native/external/{part}_host.cpp"));
         worker.arg(format!("native/external/{part}_worker.cpp"));
     }
+    // This archive member is referenced only by the Vulkan pixel tests.
+    cpp.file("native/tests/vulkan_layer.cpp");
     cpp.compile("streaming_media_broker");
     println!("cargo:rustc-link-lib=GL");
     let exe = root.join("streaming-media-worker");
@@ -305,6 +307,12 @@ fn main() {
         }
         if linux || windows {
             cpp.file("../modules/client/pacing_broker.cpp");
+            if linux {
+                if let Ok(xcb) = pkg_config::probe_library("xcb") {
+                    cpp.includes(xcb.include_paths)
+                        .define("STREAMING_XCB_DISPLAY", None);
+                }
+            }
         }
         cpp.cpp(true)
             .std("c++17")

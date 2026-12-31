@@ -9,7 +9,7 @@ enum { SIDE = 256 };
 static void *start(const StreamingOpenV1 *info) {
     const StreamingDrawOpenV1 *open = (const StreamingDrawOpenV1 *)info;
     if (info->size < sizeof(*open) || open->backend != STREAMING_DRAW_OPENGL ||
-        info->width != SIDE || info->height != SIDE) return NULL;
+        info->width != info->height || (info->width != SIDE && info->width != SIDE/2)) return NULL;
     return calloc(SIDE*SIDE, sizeof(uint32_t));
 }
 

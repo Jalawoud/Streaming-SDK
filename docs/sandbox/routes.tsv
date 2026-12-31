@@ -351,8 +351,8 @@ client.hook	linked.transport	transport_constraints
 client.local	client.local-filter	video-filter/1
 client.local	client.local-sdk	video-filter-worker/1
 client.manager	client.local-import	install-native(3)
-client.manager	client.manager	channel(4) choose(3) configure(3) disable(2) enable(2) install(3) install-release(5) preview(2) preview(3) refresh(2) remove-repo(2)
-client.manager	client.manager	save-settings(4) state(1) trust(3) uninstall(2) update(2)
+client.manager	client.manager	channel(4) choose(3) configure(3) disable(2) enable(2) install(3) install(4) install-release(5) preview(2) preview(3) refresh(2) remove-repo(2)
+client.manager	client.manager	save-settings(4) state(1) trust(3) uninstall(2) update(2) update(3)
 client.operator	data.operation	data-stream-v1
 client.proposal	client.audio.equalizer	Equalizer
 client.proposal	client.audio.mix	Mix Trim
@@ -385,7 +385,7 @@ client.viewer	client.menu-action	ui.menu.action
 client.viewer	client.menu-activate	ui.menu.activate
 client.viewer	client.menu-contribute	ui.menu.contribute
 client.viewer	client.menu-read	ui.menu.read
-client.viewer	client.navigation	navigation.menu
+client.viewer	client.navigation	navigation.buttons navigation.capture navigation.menu
 client.viewer	client.profile	stream.read
 client.viewer	client.surface-action	ui.surface.action
 client.viewer	client.surface-activate	ui.surface.activate
@@ -459,7 +459,7 @@ enum.desktop_provider	client.desktop	STREAMING_ABSOLUTE_POINTER STREAMING_DESKTO
 enum.desktop_provider	client.desktop	STREAMING_MOUSE_DOWN STREAMING_MOUSE_MOVE STREAMING_MOUSE_UP STREAMING_MOUSE_WHEEL STREAMING_REVERSE_SCROLL STREAMING_SEND_ABSOLUTE
 enum.desktop_provider	client.desktop	STREAMING_SEND_BUTTON STREAMING_SEND_KEY STREAMING_SEND_RELATIVE STREAMING_SEND_SCROLL STREAMING_SWAP_BUTTONS STREAMING_TOUCH_DOWN
 enum.desktop_provider	client.desktop	STREAMING_TOUCH_MOVE STREAMING_TOUCH_UP STREAMING_TRACKPAD
-enum.draw_provider	client.draw	STREAMING_COLOUR_PQ_BT2020 STREAMING_COLOUR_SRGB STREAMING_DRAW_PICTURE STREAMING_DRAW_PLANNING STREAMING_DRAW_PREVIOUS
+enum.draw_provider	client.draw	STREAMING_COLOUR_PQ_BT2020 STREAMING_COLOUR_SRGB STREAMING_DRAW_ACCELERATED STREAMING_DRAW_PICTURE STREAMING_DRAW_PLANNING STREAMING_DRAW_PREVIOUS
 enum.draw_provider	client.draw	STREAMING_IMAGE_PICTURE STREAMING_IMAGE_PREVIOUS STREAMING_IMAGE_SOURCE STREAMING_LAYER_BACK STREAMING_LAYER_CURSOR STREAMING_LAYER_FOCUS
 enum.draw_provider	client.draw	STREAMING_LAYER_POINTER
 enum.draw_provider	client.draw-d3d11	STREAMING_DRAW_D3D11
@@ -474,14 +474,15 @@ enum.draw_vulkan	client.device	STREAMING_VULKAN_DRAW_SLOTS
 enum.launcher_input	stock.launcher-input	STREAMING_PAD_COUNT STREAMING_PAD_DOWN STREAMING_PAD_EAST STREAMING_PAD_L STREAMING_PAD_LEFT STREAMING_PAD_NINTENDO STREAMING_PAD_NORTH
 enum.launcher_input	stock.launcher-input	STREAMING_PAD_PLAYSTATION STREAMING_PAD_R STREAMING_PAD_RIGHT STREAMING_PAD_SOUTH STREAMING_PAD_STANDARD STREAMING_PAD_UP STREAMING_PAD_WEST
 enum.launcher_input	stock.launcher-input	STREAMING_PAD_XBOX
-enum.media_provider	client.controller	STREAMING_CONTROLLER_BATTERY
+enum.media_provider	client.controller	STREAMING_CONTROLLER_BATTERY STREAMING_PAD_REQUEST_MENU
 enum.media_provider	client.decode	STREAMING_HARDWARE_DECODER
 enum.media_provider	client.decoder-policy	STREAMING_DECODE_HARDWARE STREAMING_DECODE_POLICY STREAMING_DECODE_SOFTWARE
-enum.media_provider	client.lifetime	STREAMING_MEDIA_ABI
+enum.media_provider	client.lifetime	STREAMING_MEDIA_ABI STREAMING_OPEN_ISOLATED
 enum.media_provider	client.render	STREAMING_RENDER_DECODE_OUTPUT STREAMING_WINDOW_OPENGL STREAMING_WINDOW_VULKAN
 enum.media_provider	client.render-layout	STREAMING_FORMAT_444 STREAMING_FORMAT_TEN_BIT STREAMING_VIDEO_HDR STREAMING_VIDEO_PACING STREAMING_VIDEO_VSYNC
 enum.media_provider	client.rgba	STREAMING_RENDER_RGBA
 enum.pacing_provider	client.pacing	STREAMING_ACCEPTS_CAPTURE_BOUNDS STREAMING_ACCEPTS_DXGI_PRESENT_WINDOW STREAMING_FIXED_BUFFER_TIME STREAMING_FIXED_ONE_PENDING
+enum.pacing_provider	client.pacing	STREAMING_DISPLAY_ADAPTIVE STREAMING_DISPLAY_GAMESCOPE STREAMING_DISPLAY_LIMITED STREAMING_DISPLAY_TEARING STREAMING_DISPLAY_VRR_ACTIVE STREAMING_DISPLAY_VRR_KNOWN
 enum.pacing_provider	client.pacing	STREAMING_FIXED_PACING STREAMING_TIMING_CADENCE STREAMING_TIMING_RECONSTRUCTED
 enum.pacing_provider	client.pacing-detail	STREAMING_DETAIL_ACTIVE STREAMING_DETAIL_JERK STREAMING_DETAIL_PACED STREAMING_DETAIL_PLANNED STREAMING_DETAIL_POSSIBLE STREAMING_DETAIL_QUEUE
 enum.pacing_provider	client.pacing-detail	STREAMING_DETAIL_REANCHORED STREAMING_DETAIL_VBLANK STREAMING_DETAIL_VRR STREAMING_DETAIL_VSYNC
@@ -528,7 +529,7 @@ external.audio.Callback	client.data	View
 external.audio.Callback	client.metrics	Metrics
 external.audio.Operation	client.audio	Clock Period Render Submit
 external.audio.Operation	client.data	Data
-external.draw.uint32_t	client.draw	GetRedraw GetViewport PaintEffect PaintLayer
+external.draw.uint32_t	client.draw	GetRedraw GetViewport PaintEffect PaintLayer ShareLayer ShareTextures
 external.draw.uint32_t	client.effect	GetPlan
 external.draw.uint64_t	client.draw	Effect Layer Redraw Viewport
 external.draw.uint64_t	client.effect	Plan
@@ -543,8 +544,9 @@ external.input.Op	client.pad-surface	Surface
 external.input.Op	client.snapshot	PadMap
 external.input.Op	client.snapshot-feedback	PadEffect
 external.media.Operation	client.bindings	Bind Support
+external.media.Operation	client.draw	MapLayer
 external.media.Operation	client.feedback	LocalFeedback
-external.media.Operation	client.filter	Filter
+external.media.Operation	client.filter	Filter MapFilter MappedFilter
 external.media.Operation	client.lifetime	Close Inspect Open Release Reset
 external.media.Operation	client.live	ApplySettings
 external.media.Operation	client.reports	WithReport
@@ -651,8 +653,8 @@ native.callback_types	client.feedback	StreamingPollLocalFeedbackV1
 native.callback_types	client.host	StreamingWriteV1
 native.callback_types	client.lifetime	StreamingGetProviderV1
 native.callback_types	client.live	StreamingApplySettingV1
-native.callback_types	client.local-filter	StreamingLumaOverlayV1 StreamingLumaOverlayV2 StreamingYuvOverlayV1
-native.callback_types	client.pacing	StreamingConfigurePacingV1 StreamingGetPacingV1
+native.callback_types	client.local-filter	StreamingFilterDataV1 StreamingLumaOverlayV1 StreamingLumaOverlayV2 StreamingYuvOverlayV1
+native.callback_types	client.pacing	StreamingConfigurePacingV1 StreamingGetPacingV1 StreamingPacingDisplayFnV1
 native.callback_types	client.pacing-graph	StreamingCaptureClockReader
 native.callback_types	client.repair	StreamingRepairFn
 native.callback_types	client.source	StreamingSourceFn
@@ -865,6 +867,9 @@ qt.LauncherActions.method	qt.action	wakePc
 qt.LauncherActions.property	qt.action	busy version
 qt.LauncherActions.signal	qt.action	busyChanged finished
 qt.LauncherActions.signal	qt.topology	controllersChanged
+qt.CoreUpdates.method	qt.updates	forgetViewerPermissions run
+qt.CoreUpdates.property	qt.updates	error operation report selections
+qt.CoreUpdates.signal	qt.updates	changed reportChanged
 qt.LauncherPlugins.method	qt.editor	showSettings
 qt.LauncherPlugins.method	qt.manage-request	run
 qt.LauncherPlugins.method	qt.manager	cancel localFilters
@@ -2025,14 +2030,14 @@ stock.renderer	stock.dxgi-render	DXGI_MODE DXGI_WINDOW
 stock.renderer	stock.sdl-render	SDL VULKAN_IMAGES VULKAN_SLOTS
 stock.repair.flags	stock.linux-repair	LONG_GAP RX_ADAPTIVE RX_ASYNC_UHD RX_EARLIEST RX_OBSERVE RX_STALL
 stock.repair.flags	stock.repair	CANDIDATE COPY_ORIGINAL REPAIR_WIRE_V1 RUN_REPAIR RX_LARGE RX_RESET RX_SCHEDULE
-stock.vrr.Capability	timing.package	Comparison Configure Detail Effective Interval LiveSetting Proposal Recovery Repaint ScoreAvailable TimedReady TimedSlot Window
+stock.vrr.Capability	timing.package	Comparison Configure Detail DisplayAvailable Effective Interval LiveSetting Proposal Recovery Repaint ScoreAvailable TimedReady TimedSlot Window
 stock.vrr.Capability	timing.playable	Playout
 stock.vrr.Op	client.pacing-graph	Draw Graph Points Reader
 stock.vrr.Op	stock.vrr	Configure
 stock.vrr.Op	timing.batch	PlanRepair
 stock.vrr.Op	timing.common	Capture Close Commit Counters Disjoint Displayed Effective Feedback Hello Horizon Interval Open Plan Prepared Repaint Repair Reset Score
 stock.vrr.Op	timing.common	Service Snapshot
-stock.vrr.Op	timing.package	Capabilities
+stock.vrr.Op	timing.package	Capabilities DisplayState
 stock.vrr.Op	timing.panel	Panel
 stock.vrr.Op	timing.playout	Playout
 stock.vrr.Op	timing.ready	Ready
@@ -2075,23 +2080,21 @@ tsuki.Client.method	tsuki.setHidden	setHidden
 tsuki.Client.method	tsuki.wake	wakePc
 tsuki.Client.property	tsuki.action	actions
 tsuki.Confirmation.method	tsuki.owner.Confirmation	routePadButton
-tsuki.CoreUpdates.method	tsuki.owner.CoreUpdates	forgetViewerPermissions run
-tsuki.CoreUpdates.property	tsuki.owner.CoreUpdates	error operation report selections
-tsuki.CoreUpdates.signal	tsuki.owner.CoreUpdates	changed reportChanged
 tsuki.LauncherPreferences.method	tsuki.pref-admin	pluginGpuLabel
-tsuki.LauncherPreferences.property	tsuki.pref-admin	activeCoreSandbox pluginGpu pluginGpus pluginGuestAdmin sandboxCorePlugins
+tsuki.LauncherPreferences.property	tsuki.pref-admin	activeCoreSandbox drawGpu pluginGpu pluginGpus pluginGuestAdmin sandboxCorePlugins
 tsuki.LauncherPreferences.property	tsuki.pref-display	controllerFullscreen displayMode language
 tsuki.LauncherPreferences.property	tsuki.pref-test	testMode
 tsuki.LauncherPreferences.property	tsuki.pref-visible	languages refreshRates restrictedScene uiProviderId
-tsuki.LauncherPreferences.signal	tsuki.pref-admin	pluginGpuChanged pluginGuestAdminChanged sandboxCorePluginsChanged
+tsuki.LauncherPreferences.signal	tsuki.pref-admin	drawGpuChanged pluginGpuChanged pluginGuestAdminChanged sandboxCorePluginsChanged
 tsuki.LauncherPreferences.signal	tsuki.pref-display	controllerFullscreenChanged displayModeChanged languageChanged
 tsuki.LauncherPreferences.signal	tsuki.pref-test	testModeChanged
 tsuki.LauncherPreferences.signal	tsuki.pref-visible	refreshRatesChanged
 tsuki.LauncherUpdates.method	tsuki.owner.LauncherUpdates	check dismiss openCommunity openDownload openSetupGuide
-tsuki.LauncherUpdates.property	tsuki.owner.LauncherUpdates	notifyPrereleases pendingVersion stateName version
-tsuki.LauncherUpdates.signal	tsuki.owner.LauncherUpdates	changed notifyPrereleasesChanged
+tsuki.LauncherUpdates.property	tsuki.owner.LauncherUpdates	automaticChecks notifyPrereleases pendingVersion stateName version
+tsuki.LauncherUpdates.signal	tsuki.owner.LauncherUpdates	automaticChecksChanged changed notifyPrereleasesChanged
 tsuki.SceneWindow.method	tsuki.input	markPhysicalInput routePadButton
 tsuki.SceneWindow.property	tsuki.input	gamepadConnected sessionOwnsInput
+tsuki.SceneWindow.signal	tsuki.show-settings	builtInRequested
 tsuki.WorkerArtwork.method	tsuki.artwork	cached queue reset setRevisions
 tsuki.WorkerArtwork.signal	tsuki.artwork	ready
 tsuki.WorkerBridge.method	tsuki.cancel	cancelPeerOperation
@@ -2127,7 +2130,7 @@ tsuki.WorkerCalibration.method	tsuki.calibration	apply back closeWizard configur
 tsuki.WorkerCalibration.property	tsuki.calibration	bandwidthReady budget busy canProbe cells endpoint message resultsReady stopping
 tsuki.WorkerCalibration.signal	tsuki.calibration	changed profileApplied
 tsuki.WorkerPlugins.method	tsuki.page-request	run
-tsuki.WorkerPlugins.method	tsuki.show-settings	showSettings
+tsuki.WorkerPlugins.method	tsuki.show-settings	openBuiltIn showSettings
 tsuki.WorkerPlugins.property	tsuki.page-state	action busy code loaded message ok providers settingsPages
 tsuki.WorkerPlugins.property	tsuki.plugin-admin	available choices installed repositories
 tsuki.WorkerPlugins.signal	tsuki.page-state	changed
@@ -2195,7 +2198,7 @@ tsuki.request	tsuki.paired	peerOperation/1
 tsuki.request	tsuki.run	run
 tsuki.request	tsuki.scene	cancelPair check disconnectLocal scan
 tsuki.request	tsuki.select	selection/1
-tsuki.request	tsuki.show-settings	showSettings/1
+tsuki.request	tsuki.show-settings	builtInSettings/1 showSettings/1
 tsuki.request	tsuki.stopscan	stopScan
 type.windows	abi.application.windows	streaming_host_sdk::application::windows::ClientDesktop streaming_host_sdk::application::windows::ClientDesktopFactory
 type.windows	abi.application.windows	streaming_host_sdk::application::windows::CreateProcess streaming_host_sdk::application::windows::DesktopLaunch::handles

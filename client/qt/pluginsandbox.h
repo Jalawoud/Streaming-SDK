@@ -1,6 +1,8 @@
 #pragma once
 #include <QProcess>
 #include <QSettings>
+#include <QRegularExpression>
+#include <QSet>
 
 inline constexpr auto coreSandboxKey = "launcher/v1/sandboxCorePlugins";
 
@@ -18,6 +20,36 @@ inline bool savedCoreSandbox(const QSettings &settings) {
 inline bool coreWorkerIsolation = true;
 inline bool coreSandboxActive() { return coreWorkerIsolation; }
 
+// Preserve the legacy one-entry spelling. No wildcard, repeated owner,
+// mixed platform or partially parsed list is a valid device selection.
+inline bool validDrawGpuAssignments(const QString &draw) {
+  if (draw.isEmpty()) return true;
+  if (draw.size() > 4096) return false;
+  static const QRegularExpression id(R"(\Acore(?:\.[a-z][a-z0-9-]*)+\z)");
+  QSet<QString> seen;
+  for (const auto &grant : draw.split(',')) {
+    const auto parts = grant.split('=');
+    if (parts.size() != 2) return false;
+    const auto binding = parts[0].split('@');
+    const auto &owner = binding[0];
+    if (binding.size() > 2 || !owner.startsWith("core.video-draw.") ||
+        seen.contains(owner) || seen.size() >= 32 ||
+        (binding.size() == 2 && owner == binding[1])) return false;
+    for (const auto &name : binding)
+      if (name.size() > 64 || !id.match(name).hasMatch()) return false;
+    seen.insert(owner);
+#ifdef Q_OS_WIN
+    if (parts[1] != "hardware") return false;
+#elif defined(Q_OS_LINUX)
+    static const QRegularExpression pci(R"(\A[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-9a-fA-F]\z)");
+    if (!pci.match(parts[1]).hasMatch()) return false;
+#else
+    return false;
+#endif
+  }
+  return true;
+}
+
 inline bool localFilterWorkersReady = false;
 #ifdef Q_OS_LINUX
 #include "../../plugins/native/plugin_guest.h"
@@ -31,10 +63,13 @@ inline void configurePluginWorker(QProcess &process, bool stream) {
   env.remove("STREAMING_PLUGIN_USERNS_FD");
   env.remove("STREAMING_PLUGIN_GUEST_ADMIN");
   env.remove("STREAMING_PLUGIN_GPU");
+  env.remove("STREAMING_DRAW_GPU");
   int fd = -1;
   if (stream && localFilterWorkersReady) {
     const auto gpu = QSettings().value("launcher/v1/pluginGpu").toString();
     if (!gpu.isEmpty()) env.insert("STREAMING_PLUGIN_GPU", gpu);
+    const auto draw = QSettings().value("launcher/v1/drawGpu").toString();
+    if (coreSandboxActive() && !draw.isEmpty() && validDrawGpuAssignments(draw)) env.insert("STREAMING_DRAW_GPU", draw);
     if (pluginGuestRequested) {
       fd = pluginGuestFd;
       env.insert("STREAMING_PLUGIN_GUEST_ADMIN", "on");
@@ -46,13 +81,23 @@ inline void configurePluginWorker(QProcess &process, bool stream) {
     if (fd >= 3 && fcntl(fd, F_SETFD, 0) < 0) _exit(1);
   });
 }
+#elif defined(Q_OS_WIN)
+inline void configurePluginWorker(QProcess &process, bool stream) {
+  auto env = QProcessEnvironment::systemEnvironment();
+  env.remove("STREAMING_DRAW_GPU");
+  if (stream && localFilterWorkersReady && coreSandboxActive()) {
+    const auto draw = QSettings().value("launcher/v1/drawGpu").toString();
+    if (!draw.isEmpty() && validDrawGpuAssignments(draw)) env.insert("STREAMING_DRAW_GPU", draw);
+  }
+  process.setProcessEnvironment(env);
+}
 #endif
 
 // Freeze the mode before starting Qt or any backend. The SDK confines each
 // worker independently. Its Linux launcher needs Python and Bubblewrap.
 inline bool initializePluginRuntime(bool smoke) {
   for (const char *key : {"STREAMING_PLUGIN_SANDBOX", "STREAMING_PLUGIN_GUEST_ADMIN",
-                          "STREAMING_PLUGIN_USERNS_FD", "STREAMING_PLUGIN_GPU"})
+                          "STREAMING_PLUGIN_USERNS_FD", "STREAMING_PLUGIN_GPU", "STREAMING_DRAW_GPU"})
     if (qEnvironmentVariableIsSet(key) && !qunsetenv(key)) return false;
   const QSettings settings;
   coreWorkerIsolation = savedCoreSandbox(settings);

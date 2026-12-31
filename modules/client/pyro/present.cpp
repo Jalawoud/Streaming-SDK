@@ -491,6 +491,16 @@ struct StreamingDisplay {
         timing.prepareDevice(gpu, surface, available, deviceExtensions, f13);
       }
     }
+#if defined(__linux__)
+    // Only dedicated images created by the trusted media adapter are
+    // exportable. Decoder surfaces and the swapchain stay private.
+    if (!vkEnumerateDeviceExtensionProperties(gpu, nullptr, &count, nullptr)) {
+      std::vector<VkExtensionProperties> available(count);
+      if (!vkEnumerateDeviceExtensionProperties(gpu, nullptr, &count, available.data()) &&
+          hasExtension(available, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME))
+        deviceExtensions.push_back(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
+    }
+#endif
     bool calibrate = timing.enabled;
     if (!calibrate && (timed || !window) &&
         !vkEnumerateDeviceExtensionProperties(gpu, nullptr, &count, nullptr)) {

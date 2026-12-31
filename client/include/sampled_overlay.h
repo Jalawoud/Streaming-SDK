@@ -34,3 +34,9 @@ typedef int (*StreamingYuvOverlayV1)(void *instance, const uint8_t *yuv,
 typedef int (*StreamingLumaOverlayV2)(void *instance, const uint8_t *y,
     size_t bytes, uint32_t *out, size_t words);
 typedef StreamingLumaOverlayV2 StreamingLumaOverlayV1;
+
+// Optional Linux export streaming_filter_data_v1 for local video-filter/1.
+// Before a frame or sample, the broker may deliver a changed, nonempty
+// <native-id>.data snapshot (at most 128 KiB). Bytes are borrowed for this
+// call only. Return zero on acceptance. On rejection keep the last good state.
+typedef int (*StreamingFilterDataV1)(void *instance, const uint8_t *bytes, size_t length);

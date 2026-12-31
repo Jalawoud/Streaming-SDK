@@ -1,6 +1,9 @@
 // Trusted end of the audio-output bridge. Only this process owns SDL. Its
 // audio thread consumes a bounded queue and never waits for plugin IPC.
 #include "audio.h"
+#ifdef _WIN32
+#include "period_timer.h"
+#endif
 #include "data_wire.h"
 #include <SDL_audio.h>
 #include <SDL_thread.h>
@@ -70,15 +73,26 @@ struct Sink {
     return true;
   }
 
-  // Request a new period as the driver takes the previous one. A late or
-  // failed worker cannot grow the queue or block the hardware callback.
+  // SDL may drain several provider periods per device callback. Keep the
+  // low-latency one-period path when the device keeps up. Otherwise ask for
+  // one more period as it falls due, without blocking the hardware callback.
   void pump(Host *h) noexcept {
     try {
       const uint32_t bytes = frames * channels * sizeof(int16_t);
+      using Clock = std::chrono::steady_clock;
+      const auto period = std::chrono::nanoseconds(1'000'000'000ULL * frames / rate);
+      // Limit extra buffering to one maximum supported device period (100 ms).
+      const uint32_t limit = rate / 10 * channels * sizeof(int16_t);
+      auto next = Clock::time_point::max();
+      uint32_t previous = 0;
       bool started = false;
+#ifdef _WIN32
+      PeriodTimer timer;
+#endif
       Bytes pcm;
       while (!stop) {
-        if (SDL_GetAudioDeviceStatus(device) == SDL_AUDIO_STOPPED) {
+        const auto status = SDL_GetAudioDeviceStatus(device);
+        if (status == SDL_AUDIO_STOPPED) {
           // SDL does not revive a removed device. Drop new input while
           // reopening the system default, with no hardware handles in IPC.
           disconnected = true;
@@ -90,16 +104,40 @@ struct Sink {
           }
           disconnected = false;
           started = false;
+          next = Clock::time_point::max();
           continue;
         }
-        if (reset.exchange(false)) SDL_ClearQueuedAudio(device);
-        if (SDL_GetQueuedAudioSize(device) >= bytes) {
+        if (reset.exchange(false)) {
+          SDL_ClearQueuedAudio(device);
+          next = Clock::time_point::max();
+        }
+        const auto queued = SDL_GetQueuedAudioSize(device);
+        const auto now = Clock::now();
+        // Let excess buffering drain when the device resumes or shrinks
+        // its requests. Only prefetch while a full period sits untouched.
+        if (queued < previous) next = now + period + 1ms;
+        previous = queued;
+        if (queued >= bytes &&
+            (status != SDL_AUDIO_PLAYING || queued > limit - bytes || now < next)) {
+          // A coarse sleep may run past the entire queued period. Keep
+          // the provider's requested latency, even on a 15 ms timer tick.
+#ifdef _WIN32
+          if (timer.wait(std::chrono::steady_clock::now() + 1ms)) continue;
+#endif
           std::this_thread::sleep_for(1ms);
           continue;
         }
+        // One poll of slack avoids prefetching on ordinary timer jitter.
+        // Use absolute intervals within a burst, with no catch-up after a stall.
+        if (queued < bytes || now - next >= period)
+          next = now + period + 1ms;
+        else
+          next += period;
         pcm.clear();
-        if (!call(h, audio::Render, {}, pcm, bytes) || pcm.size() != bytes ||
-            SDL_QueueAudio(device, pcm.data(), bytes) != 0) break;
+        if (!call(h, audio::Render, {}, pcm, bytes) || pcm.size() != bytes) break;
+        if (stop || reset) continue;
+        if (SDL_QueueAudio(device, pcm.data(), bytes) != 0) break;
+        previous += bytes;
         if (!started) {
           SDL_PauseAudioDevice(device, 0);
           started = true;

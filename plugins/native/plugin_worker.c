@@ -88,6 +88,11 @@ static void *instance;
 static StreamingYuvOverlayV1 yuv;
 static StreamingLumaOverlayV2 luma;
 static StreamingLumaOverlayV1 badge;
+static StreamingFilterDataV1 update;
+int streaming_worker_accepts_data(void) { return update != NULL; }
+int streaming_worker_data(const uint8_t *src, size_t n) {
+  return update ? update(instance, src, n) : -1;
+}
 int streaming_worker_open(const char *image, const char *id, const StreamingSettingV1 *settings,
                    const uint32_t *mode, const char *node, uint64_t origin) {
   if (prctl(PR_SET_DUMPABLE, 0) || limit(RLIMIT_CORE, 0) ||
@@ -120,6 +125,7 @@ int streaming_worker_open(const char *image, const char *id, const StreamingSett
   yuv = dlsym(lib, "streaming_yuv_overlay_v1");
   luma = dlsym(lib, "streaming_luma_overlay_v2");
   badge = dlsym(lib, "streaming_luma_overlay_v1");
+  update = dlsym(lib, "streaming_filter_data_v1");
   instance = table->open(&info);
   return instance ? 0 : -4;
 }

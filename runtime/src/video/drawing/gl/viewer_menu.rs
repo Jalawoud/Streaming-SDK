@@ -42,7 +42,23 @@ fn poll(hook: &mut Instance<Stream>, scope: &mut Scope, now: u64, expected: &str
 #[test]
 #[ignore = "requires the optional migrated menu with navigation.menu, Linux isolation and GL 3.3"]
 fn isolated_viewer_menu_navigation() -> Result<()> {
-    let root = PathBuf::from(std::env::var("STREAMING_TEST_MENU_DIR")?).canonicalize()?;
+    exercise_menu("STREAMING_TEST_MENU_DIR", false, false)
+}
+
+#[test]
+#[ignore = "requires the optional isolated menu fixture and GL 3.3"]
+fn isolated_viewer_menu_local_request() -> Result<()> {
+    exercise_menu("STREAMING_TEST_MENU_DIR", false, true)
+}
+
+#[test]
+#[ignore = "requires an isolated menu configured for Start+Select and both navigation extensions"]
+fn isolated_viewer_menu_shortcut() -> Result<()> {
+    exercise_menu("STREAMING_TEST_MENU_SHORTCUT_DIR", true, false)
+}
+
+fn exercise_menu(variable: &str, custom: bool, local: bool) -> Result<()> {
+    let root = PathBuf::from(std::env::var(variable)?).canonicalize()?;
     let tmp = tempfile::tempdir()?;
     let manager = Arc::new(Manager::new(
         "test.menu",
@@ -77,6 +93,18 @@ fn isolated_viewer_menu_navigation() -> Result<()> {
     state.profile(20000, true, None);
     let hooks_selection = manager.preferences().arrange(Slot::SessionHooks)?;
     let share = protocol.share(hooks_selection.plugins[0].provider.id());
+    let captures = share
+        .plan
+        .viewer
+        .contains(&streaming_client_plugins::negotiation::ViewerGrant::NavigationCapture);
+    if custom {
+        assert!(
+            captures
+                && share.plan.viewer.contains(
+                    &streaming_client_plugins::negotiation::ViewerGrant::NavigationButtons
+                )
+        );
+    }
     let mut scope = hooks[0].viewer_scope(state.clone(), &share.plan);
     scope.fixture(manager);
     hooks[0].connected(b"{}");
@@ -89,10 +117,24 @@ fn isolated_viewer_menu_navigation() -> Result<()> {
     assert_eq!(cursor.route(&state.navigation, true, None, Some(0x8010)), 0);
     poll(&mut hooks[0], &mut scope, 1, "snapshot")?;
     cursor.route(&state.navigation, true, None, Some(0));
-    assert_eq!(
-        cursor.route(&state.navigation, true, None, Some(0x8010)),
-        0x8010
-    );
+    if local {
+        let image = drawing.plugins.draws[0].overlay_image();
+        assert!(image.is_some());
+        assert_eq!(
+            cursor.route_request(&state.navigation, true, None, Some(0), image),
+            0
+        );
+    } else if custom {
+        // Entire tap between polls. Neither button is a semantic open event.
+        for mask in [0x10, 0x30, 0] {
+            assert_eq!(cursor.route(&state.navigation, true, None, Some(mask)), 0);
+        }
+    } else {
+        assert_eq!(
+            cursor.route(&state.navigation, true, None, Some(0x8010)),
+            0x8010
+        );
+    }
     poll(&mut hooks[0], &mut scope, 50001, "snapshot")?;
     let start = Instant::now();
     let changed = loop {
@@ -126,6 +168,7 @@ fn isolated_viewer_menu_navigation() -> Result<()> {
     poll(&mut hooks[0], &mut scope, 5000000, "snapshot")?;
     for button in [2, 2, 0x1000, 0x1000] {
         cursor.route(&state.navigation, true, panel, Some(0));
+        assert_eq!(cursor.capture_pad, captures);
         assert_eq!(
             cursor.route(&state.navigation, true, panel, Some(button)),
             button
@@ -141,9 +184,17 @@ fn isolated_viewer_menu_navigation() -> Result<()> {
     assert!(drawing.plugins.panels.is_empty());
     scope.answer("revoke");
     cursor.route(&state.navigation, true, None, Some(0));
+    assert!(!cursor.capture_pad);
     assert_eq!(cursor.route(&state.navigation, true, None, Some(0x8010)), 0);
+    let shortcut = if local {
+        "Local request"
+    } else if custom {
+        "Start+Select"
+    } else {
+        "Start+Y"
+    };
     eprintln!(
-        "Start+Y opened isolated menu ({changed} changed pixels), Down Down A A toggled visibility, panel closed and revocation suppressed reopening"
+        "{shortcut} opened isolated menu ({changed} changed pixels), Down Down A A toggled visibility, panel closed and revocation suppressed reopening"
     );
     Ok(())
 }

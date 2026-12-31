@@ -75,9 +75,9 @@ fn isolated_pacing_callbacks() -> Result<()> {
     let selection = Slot::Pacing.arranged(root, &[])?;
     let file = root.join(format!("harness.{EXT}"));
     let name = std::ffi::CString::new(file.as_os_str().as_encoded_bytes())?;
-    type Run = unsafe extern "C" fn(*const c_void) -> i32;
+    type Run = unsafe extern "C" fn(*const c_void, i32) -> i32;
     // SAFETY: only the test consumer built from pacing_host.c is loaded
-    // here. Its sole argument is the selected public StreamingPacingV1.
+    // here. Pass the public table and the expected broker mode.
     let (library, run) = unsafe {
         let library = sdl2::sys::SDL_LoadObject(name.as_ptr());
         assert!(!library.is_null(), "{}", sdl2::get_error());
@@ -115,7 +115,7 @@ fn isolated_pacing_callbacks() -> Result<()> {
                     "isolated={isolated}: 8 independent playout variants through RTP wrap and bounded release passed"
                 );
             }
-            let rc = run(stack.table());
+            let rc = run(stack.table(), i32::from(isolated));
             #[cfg(all(windows, target_env = "gnu"))]
             if rc == 0 && isolated {
                 stock::independent_panel(library, stack.table());

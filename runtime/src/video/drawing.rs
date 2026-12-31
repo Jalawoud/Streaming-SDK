@@ -77,6 +77,12 @@ pub(super) struct Drawing {
     budget_us: u64,
     pub viewport: Option<Viewport>,
     pub panels: Vec<Panel>, // topmost first
+    #[cfg(test)]
+    layer_stats: (usize, usize), // visible layers, repaints
+    #[cfg(test)]
+    callback_times: [u64; 3],
+    #[cfg(test)]
+    effect_result: i32,
     pub raise: Option<String>,
     /// A failed plugin may own resources referenced by an earlier GPU submission.
     /// The Vulkan presenter retires that work before its close callback runs.
@@ -126,6 +132,12 @@ impl Drawing {
             budget_us: 250_000 / mode.fps.max(1) as u64,
             viewport: None,
             panels: vec![],
+            #[cfg(test)]
+            layer_stats: (0, 0),
+            #[cfg(test)]
+            callback_times: [0; 3],
+            #[cfg(test)]
+            effect_result: 0,
             raise: None,
             #[cfg(linux_pyrowave)]
             before_close: None,
@@ -260,6 +272,20 @@ impl Drawing {
 
         self.raise = None;
         self.viewport = (inputs.moves != 0).then_some(inputs.shown);
+        #[cfg(test)]
+        {
+            self.effect_result = inputs.effect.result;
+            self.callback_times = [
+                inputs.effect.cpu_us,
+                layers.first().map_or(0, |l| l.cpu_us),
+                layers.get(1).map_or(0, |l| l.cpu_us),
+            ];
+            let visible = layers.iter().filter(|l| l.area[2] > 0. && l.area[3] > 0.);
+            self.layer_stats = (
+                visible.clone().count(),
+                visible.filter(|l| l.result == 1).count(),
+            );
+        }
         layers
             .iter()
             .zip(&which)
@@ -316,12 +342,18 @@ impl Drawing {
         if !self.load.contains_key(id) {
             self.load.insert(id.into(), Load::default());
         }
-        if self.load.get_mut(id).unwrap().add(cpu, gpu, self.budget_us) {
+        let isolated = self.draws[i].overlay_image().is_some();
+        if self
+            .load
+            .get_mut(id)
+            .unwrap()
+            .add(cpu, gpu, self.budget_us, isolated)
+        {
             crate::incident::warn(
                 "video.draw.slow",
                 "Draw plugin is slow",
                 format!(
-                    "{id} took {cpu} us of CPU and {gpu} us of GPU time, with {} us to spare",
+                    "{id} callback took {cpu} us, GPU interval {gpu} us, warning threshold {} us",
                     self.budget_us
                 ),
                 "Frame pacing may suffer while it is on",

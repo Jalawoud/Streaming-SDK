@@ -119,6 +119,10 @@ pub enum ViewerGrant {
     StreamRead,
     #[serde(rename = "navigation.menu")]
     Navigation,
+    #[serde(rename = "navigation.buttons")]
+    NavigationButtons,
+    #[serde(rename = "navigation.capture")]
+    NavigationCapture,
     #[serde(rename = "ui.menu.contribute")]
     MenuContribute,
     #[serde(rename = "ui.menu.action")]
@@ -357,6 +361,18 @@ impl Plan {
             &[MenuContribute, SurfaceContribute],
         ) {
             return Err("private video, audio or controller observations cannot be published to menu or surface readers".into());
+        }
+        if (self.viewer.contains(&NavigationButtons) || self.viewer.contains(&NavigationCapture))
+            && !self.viewer.contains(&Navigation)
+        {
+            return Err("controller menu extensions require navigation.menu".into());
+        }
+        if self.viewer.contains(&NavigationButtons)
+            && (!self.channels.is_empty()
+                || self.viewer.contains(&MenuContribute)
+                || self.viewer.contains(&SurfaceContribute))
+        {
+            return Err("menu button samples are local to this playback".into());
         }
         if !self.valid_surface()
             || self.channels.len() > 16 * files
@@ -635,6 +651,25 @@ mod tests {
         }
         let metrics: Plan = serde_json::from_value(json!({"viewer":["metrics.audio"]})).unwrap();
         assert!(!metrics.private_viewer());
+    }
+
+    #[test]
+    fn extended_menu_input_needs_its_own_local_approval() {
+        let plan = |names: &[&str]| -> Plan {
+            serde_json::from_value(json!({"viewer":names,"poll_ms":30})).unwrap()
+        };
+        let valid = |p: &Plan| p.validate(std::iter::empty(), &[], 1).is_ok();
+        for name in ["navigation.buttons", "navigation.capture"] {
+            assert!(!valid(&plan(&[name])));
+            let menu = plan(&["navigation.menu", name]);
+            assert!(valid(&menu));
+            assert!(!menu.automatic_playback() && !menu.private_viewer());
+        }
+        assert!(!valid(&plan(&[
+            "navigation.menu",
+            "navigation.buttons",
+            "ui.menu.contribute"
+        ])));
     }
 
     #[test]

@@ -59,7 +59,15 @@ for directory in ("abi/include", "client/include", "host/portable/include", "hos
             if brand.search(text):
                 errors.append(f"{header}:{line}: branded API declaration")
 
-# Check loaders as well as headers so retired aliases cannot return as fallbacks.
+# Only isolated v1 workers accept pre-rename binaries. Keep the public
+# headers, nonisolated loaders and all unrelated entry points brand-free.
+clock_names = {"m7_get_pacing_v1", "m7_configure_pacing_v1", "m7_vrr_deadline_v1",
+               "m7_vrr_playout_v6_smooth", *(f"m7_vrr_playout_v{i}" for i in range(1, 7))}
+worker_compat = {
+    "modules/client/core-vrr/plugin.cpp": clock_names,
+    "modules/client/core-vrr/worker.cpp": clock_names | {"m7_support_v1"},
+    "runtime/native/external/media_worker.cpp": {"m7_get_media_v1", "m7_get_provider_v1"},
+}
 legacy = re.compile(r'(?i)\bm[0-9]+(?:_|filt[0-9]+\b)|\.m[0-9]+\b|"m[0-9]+"')
 pairing = re.compile(r'(?i)\b(?:tsuki|amaterasu|vibeshine)[-_]?(?:pair(?:port|cert|version|qr)|qr-v)')
 for directory in ("plugins/src", "plugins/native", "modules/client", "runtime/native",
@@ -68,6 +76,8 @@ for directory in ("plugins/src", "plugins/native", "modules/client", "runtime/na
         if source.suffix not in {".c", ".cpp", ".h", ".hpp", ".rs"} or not source.is_file():
             continue
         text = source.read_text()
+        for symbol in worker_compat.get(source.relative_to(root).as_posix(), ()):
+            text = re.sub(r"\b" + re.escape(symbol) + r"\b", "", text)
         if legacy.search(text) or pairing.search(text):
             errors.append(f"{source}: legacy plugin or application-specific pairing name")
 
