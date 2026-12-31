@@ -199,14 +199,28 @@ impl Application {
         console: Vec<u8>,
         ready: fn(SocketAddr) -> Result<(), Error>,
     ) -> Result<(), Error> {
+        self.run_verified_with_updates(args, policy, console, ready, None)
+    }
+
+    /// A distribution can include its signed host selection in the core
+    /// updater. The same callback serves the authenticated console and CLI.
+    /// The SDK supplies the existing updater for independent module actions.
+    pub fn run_verified_with_updates(
+        self,
+        args: impl IntoIterator<Item = String>,
+        policy: &[u8],
+        console: Vec<u8>,
+        ready: fn(SocketAddr) -> Result<(), Error>,
+        updates: Option<DistributionUpdates>,
+    ) -> Result<(), Error> {
         streaming_host_core::install_host_data(policy, console)?;
-        self.run_inner(args, Some(ready))
+        self.run_inner(args, Some(Verified { ready, updates }))
     }
 
     fn run_inner(
         self,
         args: impl IntoIterator<Item = String>,
-        selected: Option<Ready>,
+        selected: Option<Verified>,
     ) -> Result<(), Error> {
         // Confine an inherited capability before any other thread can copy it.
         let elevated = streaming_host_priority::adopt()?;
@@ -264,18 +278,28 @@ impl Application {
     }
 }
 
-type Ready = fn(SocketAddr) -> Result<(), Error>;
+/// Runs the configured SDK updater, including its existing consent and scheduling gates.
+pub type ModuleUpdates = fn(&str, Option<&str>) -> Result<serde_json::Value, Error>;
+/// Receives the SDK updater and the validated operator action and argument.
+pub type DistributionUpdates =
+    fn(ModuleUpdates, &str, Option<&str>) -> Result<serde_json::Value, Error>;
+
+#[derive(Clone, Copy)]
+struct Verified {
+    ready: fn(SocketAddr) -> Result<(), Error>,
+    updates: Option<DistributionUpdates>,
+}
 
 fn dispatch(
     app: &Application,
     elevated: bool,
     args: &[String],
-    selected: Option<Ready>,
+    selected: Option<Verified>,
 ) -> Result<(), Error> {
     if let [command, rest @ ..] = args
         && command == "modules"
     {
-        return modules::command(rest);
+        return modules::command(rest, selected.and_then(|v| v.updates));
     }
     #[cfg(all(windows, target_arch = "x86_64"))]
     if let [command, w, h] = args
@@ -628,7 +652,7 @@ fn serve(
     args: &[String],
     database: &Path,
     devices: &[String],
-    selected: Option<Ready>,
+    selected: Option<Verified>,
 ) -> Result<(), Error> {
     serve_with_operator(
         app,
@@ -641,8 +665,8 @@ fn serve(
                 request.ticket, request.peer
             )
         },
-        |_, address| selected.map_or(Ok(()), |ready| ready(address)),
-        selected.is_some(),
+        |_, address| selected.map_or(Ok(()), |v| (v.ready)(address)),
+        selected,
     )
 }
 
@@ -655,8 +679,9 @@ fn serve_with_operator(
     devices: &[String],
     notify: impl Fn(streaming_host_core::ApprovalRequest) + Send + Sync + 'static,
     ready: impl Fn(&Arc<Pairing>, SocketAddr) -> Result<(), Error>,
-    selected: bool,
+    verified: Option<Verified>,
 ) -> Result<(), Error> {
+    let selected = verified.is_some();
     use std::net::Ipv4Addr;
     use std::sync::atomic::{AtomicBool, Ordering};
     #[cfg(moonlight_host)]
@@ -760,7 +785,10 @@ fn serve_with_operator(
     if let Some(port) = init_port {
         pairing.initialize_port(port)?;
     }
-    let core_updates = streaming_host_core::CoreUpdates::new(modules::updater);
+    let provider = verified.and_then(|v| v.updates);
+    let core_updates = streaming_host_core::CoreUpdates::new(move |action, argument| {
+        modules::run_updates(provider, action, argument)
+    });
     let port_logger = streaming_host_module_state::diagnostic_logger("vibeshine-core");
     #[cfg(moonlight_host)]
     let discovery_logger = streaming_host_module_state::diagnostic_logger("moonlight-discovery");

@@ -468,10 +468,16 @@ fn run_at_with(
         schedule.results = results;
         atomic(&file, &serde_json::to_vec(&schedule)?)?;
     }
-    Ok(
-        json!({"channel":release.as_ref().map(|r| &r.channel),"mode":schedule.mode, "last_check":schedule.last_check,
-              "next_check":schedule.next_check, "modules":entries}),
-    )
+    let mut report = json!({"channel":release.as_ref().map(|r| &r.channel),"mode":schedule.mode,
+        "last_check":schedule.last_check, "next_check":schedule.next_check, "modules":entries});
+    // A distribution that shares our schedule must never infer permission to
+    // install from a saved mode or a wall clock. Only the lock winner ran it.
+    if action == "tick"
+        && let Some(job) = job
+    {
+        report["scheduled_action"] = json!(job);
+    }
+    Ok(report)
 }
 
 #[cfg(test)]

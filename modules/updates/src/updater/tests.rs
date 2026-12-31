@@ -73,7 +73,11 @@ fn due_time_and_operator_changes_are_durable_and_scoped() -> Result<()> {
     assert_eq!(current["modules"][0]["changed"], false);
     assert_eq!(run("policy", Some("check"), 101)?["next_check"], 101);
     offer("1.0.1", b"ok")?;
-    let tick = run("tick", None, 101)?;
+    let mut tick = run("tick", None, 101)?;
+    assert_eq!(
+        tick.as_object_mut().unwrap().remove("scheduled_action"),
+        Some(json!("check"))
+    );
     assert_eq!(tick["modules"][0]["available"], "1.0.1");
     assert_eq!(tick["next_check"], 101 + INTERVAL);
     assert_eq!(
@@ -102,6 +106,7 @@ fn due_time_and_operator_changes_are_durable_and_scoped() -> Result<()> {
     pins(tmp.path())?;
     run("policy", Some("install"), 104 + INTERVAL)?;
     let installed = run("tick", None, 104 + INTERVAL)?;
+    assert_eq!(installed["scheduled_action"], "update");
     assert_eq!(installed["modules"][0]["changed"], true);
     assert_eq!(installed["modules"][0]["selected"], "1.0.2");
     let blob = tmp

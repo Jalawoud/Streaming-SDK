@@ -156,12 +156,34 @@ pub(super) fn updater(action: &str, argument: Option<&str>) -> Result<Value> {
     )?)
 }
 
-pub(super) fn command(args: &[String]) -> Result<()> {
+pub(super) fn run_updates(
+    provider: Option<super::DistributionUpdates>,
+    action: &str,
+    argument: Option<&str>,
+) -> Result<Value> {
+    match provider {
+        Some(run) => run(updater, action, argument),
+        None => updater(action, argument),
+    }
+}
+
+#[test]
+fn distribution_updates_are_opt_in() {
+    let provider =
+        |_: super::ModuleUpdates, action: &str, id: Option<&str>| Ok(json!([action, id]));
+    assert_eq!(
+        run_updates(Some(provider), "check", Some("example")).unwrap(),
+        json!(["check", "example"])
+    );
+    assert!(run_updates(None, "unknown", None).is_err());
+}
+
+pub(super) fn command(args: &[String], provider: Option<super::DistributionUpdates>) -> Result<()> {
     if let [verb, action, rest @ ..] = args
         && verb == "updater"
         && rest.len() <= 1
     {
-        let report = updater(action, rest.first().map(String::as_str))?;
+        let report = run_updates(provider, action, rest.first().map(String::as_str))?;
         println!("{report}");
         return Ok(());
     }
